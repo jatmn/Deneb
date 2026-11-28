@@ -3,6 +3,7 @@
 
 #undef NDEBUG
 #include <assert.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -132,6 +133,7 @@ static void simulate_controller(int fd, peer_case_t scenario)
 static void verify_case(const char *binary, const char *image_path,
                         peer_case_t scenario, const char *expected, int exit_code)
 {
+    const int image_input = 3;
     int peer[2];
     int output[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0);
@@ -149,7 +151,16 @@ static void verify_case(const char *binary, const char *image_path,
         if (peer[1] != STDIN_FILENO)
             close(peer[1]);
         close(output[1]);
-        execl(binary, binary, image_path, (char *)NULL);
+        if (image_path) {
+            int image_fd = open(image_path, O_RDONLY);
+            if (image_fd < 0 || dup2(image_fd, image_input) < 0)
+                _exit(126);
+            if (image_fd != image_input)
+                close(image_fd);
+        } else {
+            close(image_input);
+        }
+        execl(binary, binary, (char *)NULL);
         _exit(127);
     }
     close(peer[1]);
@@ -200,6 +211,9 @@ int main(int argc, char **argv)
     assert(len > 0 && (size_t)len < sizeof(image_path));
     int fd = mkstemp(image_path);
     assert(fd >= 0 && close(fd) == 0);
+
+    verify_case(argv[1], NULL, PEER_UNUSED,
+                "Cannot open firmware image on file descriptor 3 (use 3<IMAGE.hex)\n", 3);
 
     static const char *const invalid_images[] = {
         ":01000100xA54\n:00000001FF\n",                         /* Non-hex. */

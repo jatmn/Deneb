@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 enum {
+    IMAGE_FD = 3,
     /* ATmega2560 flash minus the largest possible bootloader section. */
     APPLICATION_BYTES = 0x3e000,
     HEX_RECORD_BYTES = 5 + UINT8_MAX,
@@ -305,8 +306,8 @@ static verify_result_t compare_flash(int fd, const firmware_image_t *image)
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s IMAGE.hex (connected local stream socket on stdin)\n", argv[0]);
+    if (argc != 1) {
+        fprintf(stderr, "Usage: %s 3<IMAGE.hex (connected local stream socket on stdin)\n", argv[0]);
         return VERIFY_USAGE;
     }
     firmware_image_t *image = calloc(1, sizeof(*image));
@@ -314,10 +315,15 @@ int main(int argc, char **argv)
         perror("Allocating firmware image");
         return VERIFY_IMAGE;
     }
-    FILE *hex = fopen(argv[1], "rb");
-    bool valid = hex && read_image(hex, image);
-    if (hex)
-        fclose(hex);
+    FILE *hex = fdopen(IMAGE_FD, "rb");
+    if (!hex) {
+        fprintf(stderr, "Cannot open firmware image on file descriptor %d (use %d<IMAGE.hex)\n",
+                IMAGE_FD, IMAGE_FD);
+        free(image);
+        return VERIFY_IMAGE;
+    }
+    bool valid = read_image(hex, image);
+    fclose(hex);
 
     verify_result_t result;
     if (!valid)
