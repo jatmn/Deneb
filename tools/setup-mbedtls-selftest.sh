@@ -92,9 +92,14 @@ make_install() {
     echo source > "$1-source/sub/s"
     echo build > "$1-build/b"
 }
+# Setup exits 22 from the curl stub once it goes on to build, and 1 when it
+# refuses or rolls back.
 run_setup() {
-    PATH="$work/bin:$PATH" sh "$setup" "$p" > "$work/out" 2>&1 || :
+    status=0
+    PATH="$work/bin:$PATH" sh "$setup" "$p" > "$work/out" 2>&1 || status=$?
 }
+built() { [ "$status" = 22 ]; }
+refused() { [ "$status" = 1 ]; }
 whole() {
     [ -f "$p/lib/libmbedtls.a" ] && [ -f "$p-source/sub/s" ] && [ -f "$p-build/b" ]
 }
@@ -117,7 +122,7 @@ if [ "${1:-}" = --overlay ]; then
     "$real_mkdir" "$p-build"
     echo build > "$p-build/b"
     run_setup
-    check "an EXDEV rename on OverlayFS leaves the earlier install whole" 'whole && no_backups'
+    check "an EXDEV rename on OverlayFS leaves the earlier install whole" 'refused && whole && no_backups'
     check "an EXDEV rename is reported as a failed move" "said 'left the earlier install in place'"
     umount "$work/fs/m"
     umount "$work/fs"
@@ -127,59 +132,73 @@ fi
 p=$work/x
 
 make_install "$p"
-run_setup
-check "an earlier install moves aside" \
-    '[ ! -e "$p" ] && [ -f "$p.replaced-$old/lib/libmbedtls.a" ] && [ -f "$p-source.replaced-$old/sub/s" ] && [ -f "$p-build.replaced-$old/b" ]'
-check "the move aside is reported" "said 'Moved Mbed TLS $old aside'"
+MV_NO_COPY=absent run_setup
+check "an mv without --no-copy moves nothing" 'refused && whole && no_backups'
+check "an mv without --no-copy is reported" "said 'this mv has no --no-copy option'"
+
+# Every other case needs setup to rename, which it does only with --no-copy.
+if ! "$real_mv" --help 2> /dev/null | grep -q -e '--no-copy'; then
+    make_install "$p"
+    run_setup
+    check "this host's mv, which has no --no-copy, moves nothing" 'refused && whole && no_backups'
+    if [ "$failed" -ne 0 ]; then
+        echo "Mbed TLS setup self-test: FAIL"
+        exit 1
+    fi
+    echo "SKIP: move and rollback cases (this host's mv has no --no-copy)"
+    echo "Mbed TLS setup self-test: PASS"
+    exit 0
+fi
 
 make_install "$p"
-MV_NO_COPY=absent run_setup
-check "an mv without --no-copy moves nothing" 'whole && no_backups'
-check "an mv without --no-copy is reported" "said 'this mv has no --no-copy option'"
+run_setup
+check "an earlier install moves aside" \
+    'built && [ ! -e "$p" ] && [ -f "$p.replaced-$old/lib/libmbedtls.a" ] && [ -f "$p-source.replaced-$old/sub/s" ] && [ -f "$p-build.replaced-$old/b" ]'
+check "the move aside is reported" "said 'Moved Mbed TLS $old aside'"
 
 make_install "$p"
 rm -rf "$p-build"
 ln -s "$p-source" "$p-build"
 run_setup
-check "a symlinked path stops setup before any move" '[ -L "$p-build" ] && [ -f "$p/lib/libmbedtls.a" ] && no_backups'
+check "a symlinked path stops setup before any move" 'refused && [ -L "$p-build" ] && [ -f "$p/lib/libmbedtls.a" ] && no_backups'
 check "a symlinked path is reported" "said '$p-build is not a directory'"
 rm -f "$p-build"
 
 make_install "$p"
 MV_ACT="*-build.replaced-$old=occupy" run_setup
-check "a backup path filled during the move keeps the install whole" 'whole && [ -f "$p-build.replaced-$old/racer" ]'
+check "a backup path filled during the move keeps the install whole" 'refused && whole && [ -f "$p-build.replaced-$old/racer" ]'
 check "a failed move is reported" "said 'left the earlier install in place'"
 
 make_install "$p"
 MKDIR_ACT="*-source.replaced-$old" run_setup
 check "a backup path created before the move keeps the install whole" \
-    'whole && [ -d "$p-source.replaced-$old" ] && [ -z "$(ls -A "$p-source.replaced-$old")" ]'
+    'refused && whole && [ -d "$p-source.replaced-$old" ] && [ -z "$(ls -A "$p-source.replaced-$old")" ]'
 
 make_install "$p"
 MV_ACT="*-source.replaced-$old=skip0" run_setup
-check "an mv that skips and exits 0 counts as a failed move" 'whole && no_backups'
+check "an mv that skips and exits 0 counts as a failed move" 'refused && whole && no_backups'
 
 make_install "$p"
 MV_ACT="*-build.replaced-$old=doneerr" run_setup
 check "an mv that moves and exits nonzero counts as a move" \
-    '[ ! -e "$p-build" ] && [ -f "$p-build.replaced-$old/b" ] && said "Moved Mbed TLS $old aside"'
+    'built && [ ! -e "$p-build" ] && [ -f "$p-build.replaced-$old/b" ] && said "Moved Mbed TLS $old aside"'
 
 make_install "$p"
 MV_ACT="*-build.replaced-$old=fail *-source=doneerr" run_setup
 check "a restore that moves and exits nonzero counts as restored" \
-    "whole && no_backups && said 'left the earlier install in place'"
+    "refused && whole && no_backups && said 'left the earlier install in place'"
 
 make_install "$p"
 MV_ACT="*-build.replaced-$old=fail" MKDIR_ACT="*/x" run_setup
 check "a restore path recreated before the restore is not replaced" \
-    '[ -d "$p" ] && [ -z "$(ls -A "$p")" ] && [ -f "$p.replaced-$old/lib/libmbedtls.a" ] && [ -f "$p-source/sub/s" ]'
+    'refused && [ -d "$p" ] && [ -z "$(ls -A "$p")" ] && [ -f "$p.replaced-$old/lib/libmbedtls.a" ] && [ -f "$p-source/sub/s" ]'
 check "a partial restore names the backup" \
     "said 'Could not restore $p; it is still at $p.replaced-$old' && said 'only partly restored'"
 
 make_install "$p"
 MV_ACT="*-build.replaced-$old=fail */x=occupy" run_setup
 check "a restore path filled during the restore is not merged" \
-    '[ -f "$p/racer" ] && [ ! -e "$p/lib" ] && [ -f "$p.replaced-$old/lib/libmbedtls.a" ]'
+    'refused && [ -f "$p/racer" ] && [ ! -e "$p/lib" ] && [ -f "$p.replaced-$old/lib/libmbedtls.a" ]'
 
 # Run the OverlayFS cases only where this user may mount tmpfs and overlay in
 # a private namespace; some hosts restrict unprivileged user namespaces.
