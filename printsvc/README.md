@@ -121,10 +121,12 @@ is clean. They do not replace target-side `/proc`, log, and hardware evidence.
 
 ### Motion controller readback
 
-The host-stub build includes `deneb-motion-firmware-verify IMAGE.hex`. It
-expects a connected local stream socket on standard input, already speaking
-STK500v2. The CTest peer exercises the verifier over a socket pair with synthetic
-firmware. Run it with `ctest --test-dir /tmp/deneb-printsvc-host -R deneb-motion-firmware-verify-tests`.
+The host-stub build includes `deneb-motion-firmware-verify`. Run it as
+`deneb-motion-firmware-verify 3<IMAGE.hex` with a connected local stream socket
+on standard input, already speaking STK500v2. The caller opens the Intel HEX
+image on file descriptor 3. The CTest peer exercises the verifier over a
+socket pair with synthetic firmware. Run it with
+`ctest --test-dir /tmp/deneb-printsvc-host -R deneb-motion-firmware-verify-tests`.
 
 The verifier requires a nonempty Intel HEX image ending in one EOF record. It
 accepts data (00), EOF (01), extended segment address (02), and extended linear
