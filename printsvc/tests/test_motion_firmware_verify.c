@@ -212,7 +212,8 @@ int main(int argc, char **argv)
     int fd = mkstemp(image_path);
     assert(fd >= 0 && close(fd) == 0);
 
-    verify_case(argv[1], NULL, PEER_UNUSED, "Invalid Intel HEX application image\n", 3);
+    verify_case(argv[1], NULL, PEER_UNUSED,
+                "Cannot open firmware image on file descriptor 3 (use 3<IMAGE.hex)\n", 3);
 
     static const char *const invalid_images[] = {
         ":01000100xA54\n:00000001FF\n",                         /* Non-hex. */
