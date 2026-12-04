@@ -6,6 +6,7 @@
 
 #include "screen_mgr.h"
 #include "locale.h"
+#include "ui_theme.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -58,29 +59,49 @@ void screen_mgr_init(void)
     memset(screen_objs, 0, sizeof(screen_objs));
 
     header_bar = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(header_bar, 320, 32);
+    lv_obj_set_size(header_bar, UI_SCREEN_W, UI_HEADER_H);
     lv_obj_align(header_bar, LV_ALIGN_TOP_LEFT, 0, 0);
-    lv_obj_set_style_bg_color(header_bar, lv_color_hex(0x1a1a2e), 0);
+    lv_obj_set_style_bg_color(header_bar, lv_color_hex(UI_COLOR_HEADER), 0);
+    lv_obj_set_style_bg_opa(header_bar, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(header_bar, 0, 0);
-    lv_obj_set_style_border_width(header_bar, 0, 0);
-    lv_obj_set_style_pad_all(header_bar, 4, 0);
+    lv_obj_set_style_border_color(header_bar, lv_color_hex(UI_COLOR_HEADER_BORDER), 0);
+    lv_obj_set_style_border_width(header_bar, 1, 0);
+    lv_obj_set_style_border_side(header_bar, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_pad_hor(header_bar, 6, 0);
+    lv_obj_set_style_pad_ver(header_bar, 3, 0);
     lv_obj_set_style_text_font(header_bar, &deneb_font_14, 0);
     lv_obj_remove_flag(header_bar, LV_OBJ_FLAG_SCROLLABLE);
 
     back_btn = lv_button_create(header_bar);
-    lv_obj_set_size(back_btn, 48, 28);
+    lv_obj_set_size(back_btn, 44, 24);
     lv_obj_align(back_btn, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_set_style_bg_color(back_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(back_btn, 4, 0);
+    lv_obj_set_style_bg_color(back_btn, lv_color_hex(UI_COLOR_CARD_ALT), 0);
+    lv_obj_set_style_bg_color(back_btn, lv_color_hex(UI_COLOR_BTN_PRESSED), LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(back_btn, lv_color_hex(UI_COLOR_BTN_BORDER), 0);
+    lv_obj_set_style_border_width(back_btn, 1, 0);
+    lv_obj_set_style_radius(back_btn, UI_RADIUS_BTN, 0);
+    lv_obj_set_style_shadow_width(back_btn, 0, 0);
+    lv_obj_set_style_pad_all(back_btn, 0, 0);
     lv_obj_t *back_label = lv_label_create(back_btn);
     lv_label_set_text(back_label, LV_SYMBOL_LEFT);
+    lv_obj_set_style_text_color(back_label, lv_color_hex(UI_COLOR_GOLD), 0);
+    lv_obj_set_style_text_font(back_label, &deneb_font_14, 0);
     lv_obj_center(back_label);
     lv_obj_add_event_cb(back_btn, back_btn_click_cb, LV_EVENT_CLICKED, NULL);
 
     header_title = lv_label_create(header_bar);
-    lv_obj_set_style_text_color(header_title, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(header_title, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(header_title, &deneb_font_14, 0);
     lv_obj_align(header_title, LV_ALIGN_CENTER, 0, 0);
+
+    lv_obj_t *accent_dot = lv_obj_create(header_bar);
+    lv_obj_set_size(accent_dot, 6, 6);
+    lv_obj_align(accent_dot, LV_ALIGN_RIGHT_MID, -4, 0);
+    lv_obj_set_style_bg_color(accent_dot, lv_color_hex(UI_COLOR_GOLD), 0);
+    lv_obj_set_style_bg_opa(accent_dot, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(accent_dot, 3, 0);
+    lv_obj_set_style_border_width(accent_dot, 0, 0);
+    lv_obj_remove_flag(accent_dot, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_add_flag(header_bar, LV_OBJ_FLAG_HIDDEN);
 }

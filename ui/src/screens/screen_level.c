@@ -8,15 +8,16 @@
 #include "locale.h"
 #include "backend_comm.h"
 #include "buildplate_level.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 #include <stdint.h>
-
 
 static lv_obj_t *level_screen = NULL;
 static lv_obj_t *status_label = NULL;
 static lv_obj_t *next_btn = NULL;
 static lv_obj_t *next_btn_label = NULL;
 static lv_obj_t *cancel_btn = NULL;
+static lv_obj_t *level_step_nodes[5] = {NULL, NULL, NULL, NULL, NULL};
 static lv_timer_t *level_macro_timer = NULL;
 static deneb_buildplate_level_workflow_t level_workflow;
 static int level_macro_running = 0;
@@ -84,6 +85,36 @@ static void set_btn_enabled(lv_obj_t *btn, int enabled)
         lv_obj_add_state(btn, LV_STATE_DISABLED);
 }
 
+static void level_update_step_nodes(void)
+{
+    int completed = (int)level_workflow.step_count;
+    int active_idx = -1;
+
+    if (level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_FINAL) {
+        completed = 5;
+    } else if (level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_MOVING ||
+               level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_AT_TARGET ||
+               level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_PREPARED) {
+        active_idx = completed;
+        if (active_idx > 4)
+            active_idx = 4;
+    }
+
+    for (int i = 0; i < 5; i++) {
+        if (!level_step_nodes[i])
+            continue;
+        if (i < completed)
+            lv_obj_add_state(level_step_nodes[i], LV_STATE_CHECKED);
+        else
+            lv_obj_remove_state(level_step_nodes[i], LV_STATE_CHECKED);
+
+        if (i == active_idx)
+            lv_obj_add_state(level_step_nodes[i], LV_STATE_USER_1);
+        else
+            lv_obj_remove_state(level_step_nodes[i], LV_STATE_USER_1);
+    }
+}
+
 static void level_update(void)
 {
     deneb_buildplate_level_step_t next;
@@ -110,6 +141,7 @@ static void level_update(void)
     if (status_label)
         lv_label_set_text(status_label, level_status_text());
 
+    level_update_step_nodes();
     set_btn_enabled(next_btn, can_run_next);
     set_btn_enabled(cancel_btn,
                     (level_workflow.state ==
@@ -225,21 +257,34 @@ static void level_cancel_cb(lv_event_t *e)
     level_update();
 }
 
-static lv_obj_t *create_level_btn(lv_obj_t *parent, const char *label,
-                                  lv_event_cb_t cb, lv_color_t color)
+static lv_obj_t *level_create_step_node(lv_obj_t *parent, const char *text)
 {
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_set_size(btn, 142, 34);
-    lv_obj_set_style_bg_color(btn, color, 0);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(0x343448), LV_STATE_DISABLED);
-    lv_obj_set_style_radius(btn, 4, 0);
-    lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *node = lv_obj_create(parent);
+    lv_obj_set_size(node, 30, 30);
+    lv_obj_set_style_bg_color(node, lv_color_hex(UI_COLOR_CARD_ALT), 0);
+    lv_obj_set_style_bg_opa(node, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(node, lv_color_hex(UI_COLOR_BORDER), 0);
+    lv_obj_set_style_border_width(node, 1, 0);
+    lv_obj_set_style_text_color(node, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+    lv_obj_set_style_radius(node, 15, 0);
+    lv_obj_set_style_pad_all(node, 0, 0);
+    lv_obj_remove_flag(node, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, label);
+    /* Active step (USER_1) */
+    lv_obj_set_style_bg_color(node, lv_color_hex(UI_COLOR_GOLD), LV_STATE_USER_1);
+    lv_obj_set_style_border_color(node, lv_color_hex(UI_COLOR_GOLD), LV_STATE_USER_1);
+    lv_obj_set_style_text_color(node, lv_color_hex(UI_COLOR_TEXT_ON_GOLD), LV_STATE_USER_1);
+
+    /* Completed step (CHECKED) */
+    lv_obj_set_style_bg_color(node, lv_color_hex(UI_COLOR_OK_SOFT), LV_STATE_CHECKED);
+    lv_obj_set_style_border_color(node, lv_color_hex(UI_COLOR_OK), LV_STATE_CHECKED);
+    lv_obj_set_style_text_color(node, lv_color_hex(UI_COLOR_OK), LV_STATE_CHECKED);
+
+    lv_obj_t *lbl = lv_label_create(node);
+    lv_label_set_text(lbl, text);
     lv_obj_set_style_text_font(lbl, &deneb_font_12, 0);
     lv_obj_center(lbl);
-    return btn;
+    return node;
 }
 
 static lv_obj_t *level_create(void)
@@ -249,53 +294,48 @@ static lv_obj_t *level_create(void)
         deneb_buildplate_level_workflow_prepare(&level_workflow);
     }
 
-    level_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(level_screen, 320, 208);
-    lv_obj_align(level_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(level_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(level_screen, 0, 0);
-    lv_obj_set_style_border_width(level_screen, 0, 0);
-    lv_obj_set_style_pad_all(level_screen, 10, 0);
+    level_screen = ui_create_screen(8, 10, false);
     lv_obj_set_flex_flow(level_screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(level_screen, LV_FLEX_ALIGN_START,
+    lv_obj_set_flex_align(level_screen, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_gap(level_screen, 8, 0);
-    lv_obj_set_scroll_dir(level_screen, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(level_screen, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_remove_flag(level_screen, LV_OBJ_FLAG_SCROLL_ELASTIC);
-    lv_obj_remove_flag(level_screen, LV_OBJ_FLAG_SCROLL_MOMENTUM);
 
-    status_label = lv_label_create(level_screen);
+    /* 5-step visual progress bar */
+    lv_obj_t *steps_card = ui_create_card(level_screen, 304, 48, 8);
+    lv_obj_set_flex_flow(steps_card, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(steps_card, LV_FLEX_ALIGN_SPACE_EVENLY,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    static const char *const step_labels[5] = {"1", "2", "3", "4", LV_SYMBOL_OK};
+    for (int i = 0; i < 5; i++)
+        level_step_nodes[i] = level_create_step_node(steps_card, step_labels[i]);
+
+    /* Instruction / status card */
+    lv_obj_t *info_card = ui_create_card(level_screen, 304, 82, 10);
+    ui_card_set_accent(info_card, UI_COLOR_GOLD);
+    lv_obj_set_style_pad_left(info_card, 12, 0);
+
+    status_label = lv_label_create(info_card);
     lv_label_set_text(status_label, locale_get("level.message"));
-    lv_obj_set_width(status_label, 300);
+    lv_obj_set_width(status_label, 276);
     lv_label_set_long_mode(status_label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(status_label, lv_color_hex(0xa0a0a0), 0);
-    lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
+    lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_TEXT), 0);
+    lv_obj_set_style_text_font(status_label, &deneb_font_14, 0);
+    lv_obj_center(status_label);
 
-    lv_obj_t *actions = lv_obj_create(level_screen);
-    lv_obj_set_size(actions, 300, 40);
-    lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(actions, 0, 0);
-    lv_obj_set_style_pad_all(actions, 0, 0);
+    /* Primary Next + Cancel actions */
+    lv_obj_t *actions = ui_create_transparent_box(level_screen, 304, 40);
     lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(actions, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    next_btn = lv_button_create(actions);
-    lv_obj_set_size(next_btn, 142, 34);
-    lv_obj_set_style_bg_color(next_btn, lv_color_hex(0x1f7a5a), 0);
-    lv_obj_set_style_bg_color(next_btn, lv_color_hex(0x343448),
-                              LV_STATE_DISABLED);
-    lv_obj_set_style_radius(next_btn, 4, 0);
-    lv_obj_add_event_cb(next_btn, level_next_cb, LV_EVENT_CLICKED, NULL);
-    next_btn_label = lv_label_create(next_btn);
-    lv_label_set_text(next_btn_label, locale_get("level.step1"));
-    lv_obj_set_style_text_font(next_btn_label, &deneb_font_12, 0);
-    lv_obj_center(next_btn_label);
+    next_btn = ui_create_btn(actions, 178, 38, locale_get("level.step1"),
+                             &deneb_font_12, UI_BTN_PRIMARY, level_next_cb,
+                             NULL, &next_btn_label);
 
-    cancel_btn = create_level_btn(actions, locale_get("print.cancel"),
-                                  level_cancel_cb, lv_color_hex(0xe94560));
+    cancel_btn = ui_create_btn(actions, 118, 38, locale_get("print.cancel"),
+                               &deneb_font_12, UI_BTN_DANGER, level_cancel_cb,
+                               NULL, NULL);
 
     level_update();
 
@@ -309,6 +349,8 @@ static void level_destroy(void)
     next_btn = NULL;
     next_btn_label = NULL;
     cancel_btn = NULL;
+    for (int i = 0; i < 5; i++)
+        level_step_nodes[i] = NULL;
     if (level_macro_running && (!level_macro_cancelled || level_cancel_unconfirmed))
         level_cancel_cb(NULL);
 }

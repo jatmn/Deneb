@@ -7,6 +7,7 @@
 
 #include "screen_mgr.h"
 #include "locale.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 
 static lv_obj_t *error_screen = NULL;
@@ -39,57 +40,60 @@ void error_screen_show(const char *er_code, const char *description,
 
 static lv_obj_t *error_create(void)
 {
-    error_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(error_screen, 320, 208);
-    lv_obj_align(error_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(error_screen, lv_color_hex(0x1a0a0a), 0);
-    lv_obj_set_style_radius(error_screen, 0, 0);
-    lv_obj_set_style_border_width(error_screen, 0, 0);
-    lv_obj_set_style_pad_all(error_screen, 12, 0);
+    error_screen = ui_create_screen(8, 0, false);
     lv_obj_set_flex_flow(error_screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(error_screen, LV_FLEX_ALIGN_START,
+    lv_obj_set_flex_align(error_screen, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_gap(error_screen, 8, 0);
 
-    /* Error icon */
-    lv_obj_t *icon = lv_label_create(error_screen);
+    lv_obj_t *card = ui_create_card(error_screen, 304, 192, 10);
+    ui_card_set_accent(card, UI_COLOR_DANGER);
+    lv_obj_set_style_pad_left(card, 12, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    /* Top severity row: danger icon pill + ER code */
+    lv_obj_t *badge = lv_obj_create(card);
+    lv_obj_set_size(badge, LV_SIZE_CONTENT, 30);
+    lv_obj_set_style_pad_hor(badge, 12, 0);
+    lv_obj_set_style_pad_ver(badge, 0, 0);
+    lv_obj_set_flex_flow(badge, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(badge, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_gap(badge, 8, 0);
+    lv_obj_remove_flag(badge, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *icon = lv_label_create(badge);
     lv_label_set_text(icon, LV_SYMBOL_WARNING);
-    lv_obj_set_style_text_color(icon, lv_color_hex(0xe94560), 0);
+    lv_obj_set_style_text_color(icon, lv_color_hex(UI_COLOR_DANGER), 0);
     lv_obj_set_style_text_font(icon, &deneb_font_16, 0);
 
-    /* ER code */
-    er_code_label = lv_label_create(error_screen);
+    er_code_label = lv_label_create(badge);
     lv_label_set_text(er_code_label, "ER???");
-    lv_obj_set_style_text_color(er_code_label, lv_color_hex(0xe94560), 0);
     lv_obj_set_style_text_font(er_code_label, &deneb_font_16, 0);
+    ui_style_badge(badge, er_code_label, UI_COLOR_DANGER_SOFT, UI_COLOR_DANGER);
 
     /* Description */
-    er_desc_label = lv_label_create(error_screen);
+    er_desc_label = lv_label_create(card);
     lv_label_set_text(er_desc_label, "");
-    lv_obj_set_style_text_color(er_desc_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(er_desc_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(er_desc_label, &deneb_font_12, 0);
-    lv_obj_set_width(er_desc_label, 280);
+    lv_obj_set_width(er_desc_label, 276);
     lv_label_set_long_mode(er_desc_label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(er_desc_label, LV_TEXT_ALIGN_CENTER, 0);
 
     /* Recommended action */
-    er_action_label = lv_label_create(error_screen);
+    er_action_label = lv_label_create(card);
     lv_label_set_text(er_action_label, "");
-    lv_obj_set_style_text_color(er_action_label, lv_color_hex(0xa0a0a0), 0);
+    lv_obj_set_style_text_color(er_action_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(er_action_label, &deneb_font_12, 0);
-    lv_obj_set_width(er_action_label, 280);
+    lv_obj_set_width(er_action_label, 276);
     lv_label_set_long_mode(er_action_label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(er_action_label, LV_TEXT_ALIGN_CENTER, 0);
 
     /* Dismiss button */
-    lv_obj_t *ok_btn = lv_button_create(error_screen);
-    lv_obj_set_size(ok_btn, 120, 32);
-    lv_obj_set_style_bg_color(ok_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(ok_btn, 6, 0);
-    lv_obj_add_event_cb(ok_btn, dismiss_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *ok_lbl = lv_label_create(ok_btn);
-    lv_label_set_text(ok_lbl, locale_get("error.ok"));
-    lv_obj_center(ok_lbl);
+    ui_create_btn(card, 144, 34, locale_get("error.ok"), &deneb_font_14,
+                  UI_BTN_DEFAULT, dismiss_btn_cb, NULL, NULL);
 
     return error_screen;
 }

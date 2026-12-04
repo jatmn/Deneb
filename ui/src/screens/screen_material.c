@@ -11,6 +11,7 @@
 #include "gcode_command.h"
 #include "material_workflow.h"
 #include "print_state_rules.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -301,50 +302,31 @@ static void set_material_btn_cb(lv_event_t *e)
     screen_mgr_push(&screen_set_material);
 }
 
-static void create_action_btn(lv_obj_t *parent, const char *label,
-                              lv_event_cb_t cb)
-{
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_set_size(btn, 280, 36);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(btn, 4, 0);
-    lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, label);
-    lv_obj_set_style_text_font(lbl, &deneb_font_12, 0);
-    lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 8, 0);
-}
-
 static lv_obj_t *material_create(void)
 {
-    material_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(material_screen, 320, 208);
-    lv_obj_align(material_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(material_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(material_screen, 0, 0);
-    lv_obj_set_style_border_width(material_screen, 0, 0);
-    lv_obj_set_style_pad_all(material_screen, 10, 0);
+    material_screen = ui_create_screen(8, 8, true);
     lv_obj_set_flex_flow(material_screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(material_screen, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_gap(material_screen, 6, 0);
-    lv_obj_set_scroll_dir(material_screen, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(material_screen, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_remove_flag(material_screen, LV_OBJ_FLAG_SCROLL_ELASTIC);
-    lv_obj_remove_flag(material_screen, LV_OBJ_FLAG_SCROLL_MOMENTUM);
 
-    lv_obj_t *info_label = lv_label_create(material_screen);
+    lv_obj_t *info_card = ui_create_card(material_screen, 300, LV_SIZE_CONTENT, 10);
+    ui_card_set_accent(info_card, UI_COLOR_CYAN);
+    lv_obj_set_style_pad_left(info_card, 12, 0);
+
+    lv_obj_t *info_label = lv_label_create(info_card);
     lv_label_set_text(info_label, locale_get("material.insert_material"));
-    lv_obj_set_style_text_color(info_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(info_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(info_label, &deneb_font_14, 0);
-    lv_obj_set_width(info_label, 280);
+    lv_obj_set_width(info_label, 272);
     lv_label_set_long_mode(info_label, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_align(info_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_align(info_label, LV_TEXT_ALIGN_LEFT, 0);
 
-    create_action_btn(material_screen, locale_get("material.load_change"),
-                      load_change_btn_cb);
-    create_action_btn(material_screen, locale_get("material.set"),
-                      set_material_btn_cb);
+    ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LOOP, UI_COLOR_GOLD,
+                       locale_get("material.load_change"), &deneb_font_14,
+                       true, false, load_change_btn_cb, NULL);
+    ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LIST, UI_COLOR_CYAN,
+                       locale_get("material.set"), &deneb_font_14,
+                       true, false, set_material_btn_cb, NULL);
 
     return material_screen;
 }
@@ -361,25 +343,6 @@ const screen_ops_t screen_material = {
     .show_back = true,
 };
 
-static lv_obj_t *create_workflow_btn(lv_obj_t *parent, const char *label,
-                                     lv_event_cb_t cb, lv_color_t color)
-{
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_set_size(btn, 88, 34);
-    lv_obj_set_style_bg_color(btn, color, 0);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(0x343448),
-                              LV_STATE_DISABLED);
-    lv_obj_set_style_radius(btn, 4, 0);
-    lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, label);
-    lv_obj_set_style_text_font(lbl, &deneb_font_12, 0);
-    lv_obj_center(lbl);
-
-    return btn;
-}
-
 static lv_obj_t *material_workflow_create(void)
 {
     deneb_material_workflow_init(&workflow_state);
@@ -389,101 +352,88 @@ static lv_obj_t *material_workflow_create(void)
     workflow_move_unconfirmed = 0;
     workflow_stop_unconfirmed = 0;
 
-    workflow_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(workflow_screen, 320, 208);
-    lv_obj_align(workflow_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(workflow_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(workflow_screen, 0, 0);
-    lv_obj_set_style_border_width(workflow_screen, 0, 0);
-    lv_obj_set_style_pad_all(workflow_screen, 10, 0);
+    workflow_screen = ui_create_screen(8, 8, false);
     lv_obj_set_flex_flow(workflow_screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(workflow_screen, LV_FLEX_ALIGN_START,
+    lv_obj_set_flex_align(workflow_screen, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_gap(workflow_screen, 8, 0);
 
-    lv_obj_t *panel = lv_obj_create(workflow_screen);
-    lv_obj_set_size(panel, 300, 82);
-    lv_obj_set_style_bg_color(panel, lv_color_hex(0x0f0f23), 0);
-    lv_obj_set_style_border_color(panel, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(panel, 6, 0);
-    lv_obj_set_style_pad_all(panel, 8, 0);
+    lv_obj_t *panel = ui_create_card(workflow_screen, 304, 82, 8);
+    ui_card_set_accent(panel, UI_COLOR_GOLD);
+    lv_obj_set_style_pad_left(panel, 10, 0);
+    lv_obj_set_style_pad_right(panel, 9, 0);
 
     lv_obj_t *nozzle_lbl = lv_label_create(panel);
     lv_label_set_text(nozzle_lbl, locale_get("temp.nozzle"));
-    lv_obj_set_style_text_color(nozzle_lbl, lv_color_hex(0x53a8b6), 0);
+    lv_obj_set_style_text_color(nozzle_lbl, lv_color_hex(UI_COLOR_GOLD), 0);
     lv_obj_set_style_text_font(nozzle_lbl, &deneb_font_12, 0);
-    lv_obj_align(nozzle_lbl, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_align(nozzle_lbl, LV_ALIGN_TOP_LEFT, 0, 1);
 
-    workflow_temp_label = lv_label_create(panel);
+    lv_obj_t *nums = ui_create_transparent_box(panel, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(nums, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(nums, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_gap(nums, 6, 0);
+    lv_obj_align(nums, LV_ALIGN_TOP_RIGHT, 0, -1);
+
+    workflow_temp_label = lv_label_create(nums);
     lv_label_set_text(workflow_temp_label, "---\u00b0C");
-    lv_obj_set_style_text_color(workflow_temp_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(workflow_temp_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(workflow_temp_label, &deneb_font_14, 0);
-    lv_obj_align(workflow_temp_label, LV_ALIGN_TOP_LEFT, 74, -1);
 
-    workflow_target_label = lv_label_create(panel);
+    lv_obj_t *sep_lbl = lv_label_create(nums);
+    lv_label_set_text(sep_lbl, LV_SYMBOL_RIGHT);
+    lv_obj_set_style_text_color(sep_lbl, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+    lv_obj_set_style_text_font(sep_lbl, &deneb_font_12, 0);
+
+    workflow_target_label = lv_label_create(nums);
     lv_label_set_text_fmt(workflow_target_label, "%d\u00b0C",
                           workflow_state.target_temp_c);
-    lv_obj_set_style_text_color(workflow_target_label,
-                                lv_color_hex(0xe94560), 0);
+    lv_obj_set_style_text_color(workflow_target_label, lv_color_hex(UI_COLOR_GOLD), 0);
     lv_obj_set_style_text_font(workflow_target_label, &deneb_font_14, 0);
-    lv_obj_align(workflow_target_label, LV_ALIGN_TOP_RIGHT, 0, -1);
 
     workflow_slider = lv_slider_create(panel);
-    lv_obj_set_size(workflow_slider, 210, 12);
-    lv_obj_align(workflow_slider, LV_ALIGN_BOTTOM_LEFT, 0, -4);
+    lv_obj_set_size(workflow_slider, 206, 10);
+    lv_obj_align(workflow_slider, LV_ALIGN_BOTTOM_LEFT, 6, -9);
     lv_slider_set_range(workflow_slider, 0,
                         (int)DENEB_GCODE_MAX_NOZZLE_TEMP_C);
     lv_slider_set_value(workflow_slider, workflow_state.target_temp_c,
                         LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(workflow_slider, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_bg_color(workflow_slider, lv_color_hex(0xe94560),
-                              LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(workflow_slider, lv_color_hex(0xe0e0e0),
-                              LV_PART_KNOB);
+    ui_style_slider(workflow_slider, UI_COLOR_GOLD);
     lv_obj_add_event_cb(workflow_slider, workflow_slider_cb,
                         LV_EVENT_VALUE_CHANGED, NULL);
 
-    lv_obj_t *set_btn = lv_button_create(panel);
-    lv_obj_set_size(set_btn, 52, 24);
-    lv_obj_set_style_bg_color(set_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(set_btn, 4, 0);
+    lv_obj_t *set_btn = ui_create_btn(panel, 58, 28, locale_get("temp.set"),
+                                      &deneb_font_12, UI_BTN_PRIMARY,
+                                      workflow_set_temp_cb, NULL, NULL);
     lv_obj_align(set_btn, LV_ALIGN_BOTTOM_RIGHT, 0, -1);
-    lv_obj_add_event_cb(set_btn, workflow_set_temp_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *set_lbl = lv_label_create(set_btn);
-    lv_label_set_text(set_lbl, locale_get("temp.set"));
-    lv_obj_set_style_text_font(set_lbl, &deneb_font_12, 0);
-    lv_obj_center(set_lbl);
-
-    workflow_status_label = lv_label_create(workflow_screen);
+    lv_obj_t *status_card = ui_create_card(workflow_screen, 304, 48, 6);
+    workflow_status_label = lv_label_create(status_card);
     lv_label_set_text(workflow_status_label, "");
-    lv_obj_set_width(workflow_status_label, 300);
+    lv_obj_set_width(workflow_status_label, 286);
     lv_label_set_long_mode(workflow_status_label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(workflow_status_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(workflow_status_label, lv_color_hex(0xa0a0a0),
-                                0);
+    lv_obj_set_style_text_color(workflow_status_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(workflow_status_label, &deneb_font_12, 0);
+    lv_obj_center(workflow_status_label);
 
-    lv_obj_t *actions = lv_obj_create(workflow_screen);
-    lv_obj_set_size(actions, 300, 38);
-    lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(actions, 0, 0);
-    lv_obj_set_style_pad_all(actions, 0, 0);
+    lv_obj_t *actions = ui_create_transparent_box(workflow_screen, 304, 38);
     lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(actions, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    workflow_load_btn = create_workflow_btn(actions,
-                                            locale_get("material.load_short"),
-                                            workflow_load_cb,
-                                            lv_color_hex(0x1f7a5a));
-    workflow_unload_btn = create_workflow_btn(actions,
-                                              locale_get("material.unload_short"),
-                                              workflow_unload_cb,
-                                              lv_color_hex(0x8a6b24));
-    workflow_stop_btn = create_workflow_btn(actions, locale_get("material.stop"),
-                                            workflow_stop_cb,
-                                            lv_color_hex(0xe94560));
+    workflow_load_btn = ui_create_btn(actions, 96, 36,
+                                      locale_get("material.load_short"),
+                                      &deneb_font_12, UI_BTN_SUCCESS,
+                                      workflow_load_cb, NULL, NULL);
+    workflow_unload_btn = ui_create_btn(actions, 96, 36,
+                                        locale_get("material.unload_short"),
+                                        &deneb_font_12, UI_BTN_WARN,
+                                        workflow_unload_cb, NULL, NULL);
+    workflow_stop_btn = ui_create_btn(actions, 96, 36,
+                                      locale_get("material.stop"),
+                                      &deneb_font_12, UI_BTN_DANGER,
+                                      workflow_stop_cb, NULL, NULL);
 
     workflow_update();
     workflow_timer = lv_timer_create(workflow_timer_cb, 500, NULL);

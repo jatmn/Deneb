@@ -10,6 +10,7 @@
 #include "wifi_setup.h"
 #include "eth_setup.h"
 #include "net_utils.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 
 #include <stdio.h>
@@ -153,7 +154,6 @@ static void refresh_buttons(void)
         return;
     }
 #endif
-    int wifi_cfg = wifi_setup_is_configured();
     int eth_static = eth_setup_is_static();
     bool busy = network_busy();
 
@@ -345,61 +345,53 @@ static void wifi_switch_cb(lv_event_t *e)
 /* ------------------------------------------------------------------ */
 
 static void create_status_row(lv_obj_t *parent, const char *label_text,
-                              lv_obj_t **value_out)
+                              uint32_t value_color, lv_obj_t **value_out)
 {
-    lv_obj_t *row = lv_obj_create(parent);
-    lv_obj_set_size(row, 300, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(row, 0, 0);
-    lv_obj_set_style_pad_all(row, 0, 0);
+    lv_obj_t *row = ui_create_transparent_box(parent, 278, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_gap(row, 6, 0);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *lbl = lv_label_create(row);
     lv_label_set_text(lbl, label_text);
-    lv_obj_set_style_text_color(lbl, lv_color_hex(0x8080ff), 0);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(lbl, &deneb_font_12, 0);
 
     *value_out = lv_label_create(row);
-    lv_obj_set_style_text_color(*value_out, lv_color_hex(0x80ff80), 0);
+    lv_obj_set_style_text_color(*value_out, lv_color_hex(value_color), 0);
     lv_obj_set_style_text_font(*value_out, &deneb_font_12, 0);
+    lv_label_set_long_mode(*value_out, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(*value_out, 196);
+    lv_obj_set_style_text_align(*value_out, LV_TEXT_ALIGN_RIGHT, 0);
 }
 
-static void create_action_btn(lv_obj_t *parent, const char *text,
+static void create_action_btn(lv_obj_t *parent, const char *icon,
+                              uint32_t icon_color, const char *text,
                               lv_event_cb_t cb, lv_obj_t **btn_out)
 {
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_set_size(btn, 300, 30);
-    lv_obj_set_style_margin_top(btn, 3, 0);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(btn, 4, 0);
-    lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, text);
-    lv_obj_center(lbl);
+    lv_obj_t *btn = ui_create_list_row(parent, 300, 32, icon, icon_color,
+                                       text, &deneb_font_12, false, false,
+                                       cb, NULL);
     if (btn_out)
         *btn_out = btn;
 }
 
 static void create_wifi_switch(lv_obj_t *parent)
 {
-    lv_obj_t *row = lv_obj_create(parent);
-    lv_obj_set_size(row, 300, 34);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(row, 0, 0);
-    lv_obj_set_style_pad_all(row, 0, 0);
-    lv_obj_set_style_margin_top(row, 6, 0);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN,
+    lv_obj_t *card = ui_create_card(parent, 300, 36, 6);
+    lv_obj_set_style_pad_hor(card, 10, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    lv_obj_t *lbl = lv_label_create(row);
+    lv_obj_t *lbl = lv_label_create(card);
     lv_label_set_text(lbl, locale_get("network.wifi_power"));
-    lv_obj_set_style_text_color(lbl, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(lbl, &deneb_font_12, 0);
 
-    wifi_switch = lv_switch_create(row);
-    lv_obj_set_size(wifi_switch, 52, 28);
+    wifi_switch = lv_switch_create(card);
+    lv_obj_set_size(wifi_switch, 46, 24);
+    ui_style_switch(wifi_switch);
     lv_obj_add_event_cb(wifi_switch, wifi_switch_cb, LV_EVENT_VALUE_CHANGED,
                         NULL);
     refresh_wifi_switch();
@@ -419,47 +411,45 @@ static lv_obj_t *network_create(void)
                      "uci -q get ultimaker.system.printer_name 2>/dev/null || "
                      "cat /proc/sys/kernel/hostname");
 
-    network_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(network_screen, 320, 208);
-    lv_obj_align(network_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(network_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(network_screen, 0, 0);
-    lv_obj_set_style_border_width(network_screen, 0, 0);
-    lv_obj_set_style_pad_all(network_screen, 8, 0);
+    network_screen = ui_create_screen(8, 6, true);
     lv_obj_set_flex_flow(network_screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_gap(network_screen, 3, 0);
-    lv_obj_set_scroll_dir(network_screen, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(network_screen, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_remove_flag(network_screen, LV_OBJ_FLAG_SCROLL_ELASTIC);
-    lv_obj_remove_flag(network_screen, LV_OBJ_FLAG_SCROLL_MOMENTUM);
+    lv_obj_set_flex_align(network_screen, LV_FLEX_ALIGN_START,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    create_status_row(network_screen, locale_get("network.hostname_label"),
-                      &hostname_label);
+    /* Structured connection telemetry card */
+    lv_obj_t *info_card = ui_create_card(network_screen, 300, LV_SIZE_CONTENT, 7);
+    ui_card_set_accent(info_card, UI_COLOR_CYAN);
+    lv_obj_set_style_pad_left(info_card, 10, 0);
+    lv_obj_set_style_pad_right(info_card, 9, 0);
+    lv_obj_set_flex_flow(info_card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_gap(info_card, 5, 0);
+
+    create_status_row(info_card, locale_get("network.hostname_label"),
+                      UI_COLOR_TEXT, &hostname_label);
     lv_label_set_text(hostname_label,
                       name[0] ? name : locale_get("diagnostics.unknown"));
-    lv_label_set_long_mode(hostname_label, LV_LABEL_LONG_MODE_DOTS);
 
-    /* WiFi status row */
-    create_status_row(network_screen, locale_get("network.wifi_label"),
-                      &wifi_status_label);
+    ui_create_divider(info_card, 278);
+
+    create_status_row(info_card, locale_get("network.wifi_label"),
+                      UI_COLOR_CYAN, &wifi_status_label);
     refresh_wifi_status();
 
-    /* Ethernet status row */
-    create_status_row(network_screen, locale_get("network.eth_label"),
-                      &eth_status_label);
+    ui_create_divider(info_card, 278);
+
+    create_status_row(info_card, locale_get("network.eth_label"),
+                      UI_COLOR_TEXT, &eth_status_label);
     refresh_eth_status();
 
     create_wifi_switch(network_screen);
 
-    create_action_btn(network_screen,
+    create_action_btn(network_screen, LV_SYMBOL_WIFI, UI_COLOR_GOLD,
                       locale_get("network.import_wifi"),
                       import_wifi_cb, &import_wifi_btn);
-    create_action_btn(network_screen,
+    create_action_btn(network_screen, LV_SYMBOL_USB, UI_COLOR_CYAN,
                       locale_get("network.import_eth"),
                       import_eth_cb, &import_eth_btn);
-
-    /* Ethernet maintenance */
-    create_action_btn(network_screen,
+    create_action_btn(network_screen, LV_SYMBOL_REFRESH, UI_COLOR_TEXT_DIM,
                       locale_get("network.reset_eth"),
                       reset_eth_cb, &reset_eth_btn);
 
@@ -467,7 +457,8 @@ static lv_obj_t *network_create(void)
     lv_label_set_text(status_label, "");
     lv_obj_set_width(status_label, 300);
     lv_label_set_long_mode(status_label, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_color(status_label, lv_color_hex(0xa0a0a0), 0);
+    lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
     lv_obj_add_flag(status_label, LV_OBJ_FLAG_HIDDEN);
 

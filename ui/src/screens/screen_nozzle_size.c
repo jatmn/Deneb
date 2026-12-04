@@ -6,6 +6,7 @@
 
 #include "screen_mgr.h"
 #include "locale.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 #include "print_profile.h"
 
@@ -28,11 +29,9 @@ static void load_selected_size(void)
 
 static void style_size_button(lv_obj_t *btn, int selected)
 {
-    lv_obj_set_style_bg_color(btn,
-                              lv_color_hex(selected ? 0x53a8b6 : 0x16213e),
-                              0);
-    lv_obj_set_style_border_width(btn, selected ? 2 : 0, 0);
-    lv_obj_set_style_border_color(btn, lv_color_hex(0xe0e0e0), 0);
+    ui_style_btn(btn, selected ? UI_BTN_SELECTED : UI_BTN_DEFAULT);
+    if (!selected)
+        lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_CARD), 0);
 }
 
 static void update_button_highlights(void)
@@ -70,47 +69,53 @@ static void make_btn(lv_obj_t *parent, size_t index)
 {
     const deneb_print_profile_nozzle_choice_t *choice =
         deneb_print_profile_nozzle_choice(index);
-    lv_obj_t *btn = lv_button_create(parent);
 
     if (!choice)
         return;
 
-    lv_obj_set_size(btn, 140, 36);
+    lv_obj_t *btn = ui_create_btn(parent, 146, 46, choice->label,
+                                  &deneb_font_14, UI_BTN_DEFAULT, size_cb,
+                                  (void *)choice->size, NULL);
     size_buttons[index] = btn;
     style_size_button(btn, strcmp(selected_size, choice->size) == 0);
-    lv_obj_set_style_radius(btn, 4, 0);
-    lv_obj_add_event_cb(btn, size_cb, LV_EVENT_CLICKED, (void *)choice->size);
-    lv_obj_t *lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, choice->label);
-    lv_obj_center(lbl);
 }
 
 static lv_obj_t *nozzle_create(void)
 {
     load_selected_size();
 
-    nozzle_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(nozzle_screen, 320, 208);
-    lv_obj_align(nozzle_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(nozzle_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(nozzle_screen, 0, 0);
-    lv_obj_set_style_border_width(nozzle_screen, 0, 0);
-    lv_obj_set_style_pad_all(nozzle_screen, 12, 0);
-    lv_obj_set_flex_flow(nozzle_screen, LV_FLEX_FLOW_ROW_WRAP);
+    nozzle_screen = ui_create_screen(10, 10, false);
+    lv_obj_set_flex_flow(nozzle_screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(nozzle_screen, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_gap(nozzle_screen, 8, 0);
+
+    lv_obj_t *hint = lv_label_create(nozzle_screen);
+    lv_label_set_text(hint, locale_get("settings.nozzle_size_hint"));
+    lv_obj_set_width(hint, 300);
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(hint, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+    lv_obj_set_style_text_font(hint, &deneb_font_12, 0);
+
+    lv_obj_t *grid = ui_create_transparent_box(nozzle_screen, 300, 102);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_flex_align(grid, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_SPACE_BETWEEN);
+    lv_obj_set_style_pad_gap(grid, 8, 0);
 
     for (size_t i = 0; i < deneb_print_profile_nozzle_choice_count(); i++)
-        make_btn(nozzle_screen, i);
+        make_btn(grid, i);
 
-    status_label = lv_label_create(nozzle_screen);
+    lv_obj_t *status_card = ui_create_card(nozzle_screen, 300, 32, 6);
+    status_label = lv_label_create(status_card);
     lv_obj_set_width(status_label, 280);
     lv_label_set_text(status_label,
                       deneb_print_profile_nozzle_label_from_size(selected_size));
-    lv_label_set_long_mode(status_label, LV_LABEL_LONG_MODE_WRAP);
+    lv_label_set_long_mode(status_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(status_label, lv_color_hex(0xa0a0a0), 0);
+    lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_GOLD), 0);
+    lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
+    lv_obj_center(status_label);
 
     return nozzle_screen;
 }

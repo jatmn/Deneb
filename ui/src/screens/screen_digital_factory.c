@@ -6,6 +6,7 @@
 
 #include "screen_mgr.h"
 #include "locale.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 
 #include <errno.h>
@@ -127,11 +128,9 @@ disconnect:
         return;
     if (can_disconnect) {
         lv_obj_remove_state(disconnect_button, LV_STATE_DISABLED);
-        lv_obj_set_style_bg_color(disconnect_button, lv_color_hex(0xe94560), 0);
     } else {
         disconnect_armed = 0;
         lv_obj_add_state(disconnect_button, LV_STATE_DISABLED);
-        lv_obj_set_style_bg_color(disconnect_button, lv_color_hex(0x555b66), 0);
     }
 }
 
@@ -205,16 +204,16 @@ static lv_color_t status_text_color(const char *status)
     char state[32];
 
     if (!status_value(status, "state", state, sizeof(state)))
-        return lv_color_hex(0xffffff);
+        return lv_color_hex(UI_COLOR_TEXT);
     if (strcmp(state, "connected") == 0)
-        return lv_color_hex(0x7bd88f);
+        return lv_color_hex(UI_COLOR_OK);
     if (strcmp(state, "enter_pin") == 0)
-        return lv_color_hex(0xffd166);
+        return lv_color_hex(UI_COLOR_GOLD);
     if (strcmp(state, "reconnecting") == 0 ||
         strcmp(state, "connecting") == 0 ||
         strcmp(state, "disconnecting") == 0)
-        return lv_color_hex(0x8ecae6);
-    return lv_color_hex(0xf2f2f2);
+        return lv_color_hex(UI_COLOR_CYAN);
+    return lv_color_hex(UI_COLOR_TEXT_DIM);
 }
 
 static void refresh_status(void)
@@ -275,7 +274,7 @@ static void connect_cb(lv_event_t *e)
         lv_obj_set_style_text_color(status_label, status_text_color(status), 0);
     } else {
         lv_label_set_text(status_label, locale_get("digital_factory.requesting_pin"));
-        lv_obj_set_style_text_color(status_label, lv_color_hex(0xffd166), 0);
+        lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_GOLD), 0);
     }
 }
 
@@ -314,54 +313,40 @@ static void disconnect_cb(lv_event_t *e)
 
 static lv_obj_t *df_create(void)
 {
-    df_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(df_screen, 320, 208);
-    lv_obj_align(df_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(df_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(df_screen, 0, 0);
-    lv_obj_set_style_border_width(df_screen, 0, 0);
-    lv_obj_set_style_pad_all(df_screen, 8, 0);
+    df_screen = ui_create_screen(10, 10, false);
     lv_obj_set_flex_flow(df_screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(df_screen, LV_FLEX_ALIGN_START,
+    lv_obj_set_flex_align(df_screen, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_gap(df_screen, 6, 0);
-    lv_obj_set_scroll_dir(df_screen, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(df_screen, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_remove_flag(df_screen, LV_OBJ_FLAG_SCROLL_ELASTIC);
-    lv_obj_remove_flag(df_screen, LV_OBJ_FLAG_SCROLL_MOMENTUM);
 
-    info_label = lv_label_create(df_screen);
-    lv_label_set_text(info_label, locale_get("digital_factory.title"));
-    lv_obj_set_width(info_label, 280);
-    lv_label_set_long_mode(info_label, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_t *status_card = ui_create_card(df_screen, 300, 82, 10);
+    ui_card_set_accent(status_card, UI_COLOR_CYAN);
+    lv_obj_set_style_pad_left(status_card, 12, 0);
+    lv_obj_set_flex_flow(status_card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(status_card, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_gap(status_card, 4, 0);
+
+    info_label = lv_label_create(status_card);
+    lv_label_set_text(info_label, locale_get("digital_factory.service"));
+    lv_obj_set_width(info_label, 272);
     lv_obj_set_style_text_align(info_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(info_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(info_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
 
-    status_label = lv_label_create(df_screen);
+    status_label = lv_label_create(status_card);
     lv_label_set_text(status_label, "");
-    lv_obj_set_width(status_label, 280);
+    lv_obj_set_width(status_label, 272);
     lv_label_set_long_mode(status_label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(status_label, lv_color_hex(0xf2f2f2), 0);
+    lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(status_label, &deneb_font_16, 0);
 
-    connect_button = lv_button_create(df_screen);
-    lv_obj_set_size(connect_button, 240, 36);
-    lv_obj_set_style_bg_color(connect_button, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(connect_button, 4, 0);
-    lv_obj_add_event_cb(connect_button, connect_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *connect_lbl = lv_label_create(connect_button);
-    lv_label_set_text(connect_lbl, locale_get("digital_factory.pair_show_pin"));
-    lv_obj_center(connect_lbl);
+    connect_button = ui_create_btn(df_screen, 300, 40,
+                                   locale_get("digital_factory.pair_show_pin"),
+                                   NULL, UI_BTN_PRIMARY, connect_cb, NULL, NULL);
 
-    disconnect_button = lv_button_create(df_screen);
-    lv_obj_set_size(disconnect_button, 240, 36);
-    lv_obj_set_style_bg_color(disconnect_button, lv_color_hex(0xe94560), 0);
-    lv_obj_set_style_radius(disconnect_button, 4, 0);
-    lv_obj_add_event_cb(disconnect_button, disconnect_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *disconnect_lbl = lv_label_create(disconnect_button);
-    lv_label_set_text(disconnect_lbl, locale_get("digital_factory.disconnect"));
-    lv_obj_center(disconnect_lbl);
+    disconnect_button = ui_create_btn(df_screen, 300, 40,
+                                      locale_get("digital_factory.disconnect"),
+                                      NULL, UI_BTN_DANGER, disconnect_cb, NULL, NULL);
 
     return df_screen;
 }

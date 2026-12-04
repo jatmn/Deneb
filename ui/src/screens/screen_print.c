@@ -10,6 +10,7 @@
 #include "backend_comm.h"
 #include "print_job_file.h"
 #include "print_state_rules.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 #include <dirent.h>
 #include <stdio.h>
@@ -27,6 +28,8 @@ static lv_obj_t *time_left_label = NULL;
 
 static char selected_path[MAX_FILE_PATH];
 static char selected_name[MAX_FILENAME];
+static lv_obj_t *file_buttons[MAX_FILES];
+static int selected_idx = -1;
 
 extern const screen_ops_t screen_material;
 
@@ -91,20 +94,35 @@ static void scan_print_files(const char *path)
     closedir(dir);
 }
 
+static void update_file_selection_styles(void)
+{
+    for (int i = 0; i < file_count; i++) {
+        if (!file_buttons[i])
+            continue;
+        ui_style_btn(file_buttons[i], i == selected_idx ? UI_BTN_SELECTED : UI_BTN_DEFAULT);
+        if (i != selected_idx)
+            lv_obj_set_style_bg_color(file_buttons[i], lv_color_hex(UI_COLOR_CARD_ALT), 0);
+    }
+}
+
 static void file_click_cb(lv_event_t *e)
 {
-    const char *filepath = (const char *)lv_event_get_user_data(e);
-    const char *filename = strrchr(filepath, '/');
-    filename = filename ? filename + 1 : filepath;
+    int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    if (idx < 0 || idx >= file_count)
+        return;
+
+    selected_idx = idx;
+    const char *filepath = file_paths[idx];
+    const char *filename = file_names[idx];
 
     strncpy(selected_path, filepath, sizeof(selected_path) - 1);
     selected_path[sizeof(selected_path) - 1] = '\0';
     strncpy(selected_name, filename, sizeof(selected_name) - 1);
     selected_name[sizeof(selected_name) - 1] = '\0';
 
-    lv_label_set_text_fmt(preview_label,
-                          locale_get("print.selected_fmt"),
-                          selected_name);
+    update_file_selection_styles();
+    lv_label_set_text(preview_label, selected_name);
+    lv_obj_set_style_text_color(preview_label, lv_color_hex(UI_COLOR_GOLD), 0);
     const printer_state_t *s = backend_get_state();
     lv_label_set_text(status_msg,
                       s && s->connected ? locale_get("print.ready")
@@ -173,13 +191,11 @@ static void stop_btn_cb(lv_event_t *e)
         lv_label_set_text(status_msg, locale_get("print.cancelled"));
 }
 
-static void refresh_btn_cb(lv_event_t *e)
+static void populate_file_list(void)
 {
-    (void)e;
-    if (file_list) {
-        lv_obj_delete(file_list);
-        file_list = NULL;
-    }
+    lv_obj_clean(file_list);
+    memset(file_buttons, 0, sizeof(file_buttons));
+    selected_idx = -1;
 
     scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR);
     if (file_count == 0)
@@ -188,158 +204,114 @@ static void refresh_btn_cb(lv_event_t *e)
     selected_path[0] = '\0';
     selected_name[0] = '\0';
     lv_label_set_text(preview_label, locale_get("print.select_usb_file"));
-
-    file_list = lv_obj_create(print_screen);
-    lv_obj_set_size(file_list, 300, 56);
-    lv_obj_align(file_list, LV_ALIGN_TOP_MID, 0, 52);
-    lv_obj_set_style_bg_color(file_list, lv_color_hex(0x0f0f23), 0);
-    lv_obj_set_style_radius(file_list, 4, 0);
-    lv_obj_set_style_border_color(file_list, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_pad_all(file_list, 4, 0);
-    lv_obj_set_flex_flow(file_list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_gap(file_list, 2, 0);
-    lv_obj_set_scroll_dir(file_list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(file_list, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_remove_flag(file_list, LV_OBJ_FLAG_SCROLL_ELASTIC);
-    lv_obj_remove_flag(file_list, LV_OBJ_FLAG_SCROLL_MOMENTUM);
+    lv_obj_set_style_text_color(preview_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
 
     if (file_count == 0) {
         lv_obj_t *empty = lv_label_create(file_list);
         lv_label_set_text(empty, locale_get("print.no_files"));
-        lv_obj_set_style_text_color(empty, lv_color_hex(0xa0a0a0), 0);
+        lv_obj_set_style_text_color(empty, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+        lv_obj_set_style_text_font(empty, &deneb_font_12, 0);
+        lv_obj_set_style_pad_top(empty, 24, 0);
+        lv_obj_set_width(empty, 294);
+        lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
         return;
     }
 
     for (int i = 0; i < file_count; i++) {
-        lv_obj_t *btn = lv_button_create(file_list);
-        lv_obj_set_size(btn, 288, 32);
-        lv_obj_set_style_bg_color(btn, lv_color_hex(0x16213e), 0);
-        lv_obj_set_style_radius(btn, 4, 0);
-        lv_obj_remove_flag(btn, LV_OBJ_FLAG_PRESS_LOCK);
-
-        lv_obj_t *lbl = lv_label_create(btn);
-        lv_label_set_text(lbl, file_names[i]);
-        lv_obj_set_style_text_font(lbl, &deneb_font_12, 0);
-        lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 4, 0);
-        lv_label_set_long_mode(lbl, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_width(lbl, 270);
-
-        lv_obj_add_event_cb(btn, file_click_cb, LV_EVENT_CLICKED, file_paths[i]);
+        lv_obj_t *btn = ui_create_list_row(file_list, 294, 28, LV_SYMBOL_FILE,
+                                           UI_COLOR_CYAN, file_names[i],
+                                           &deneb_font_12, false, false,
+                                           file_click_cb, (void *)(intptr_t)i);
+        lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_CARD_ALT), 0);
+        file_buttons[i] = btn;
     }
+}
+
+static void refresh_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    if (file_list)
+        populate_file_list();
 }
 
 static lv_obj_t *print_create(void)
 {
-    print_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(print_screen, 320, 208);
-    lv_obj_align(print_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(print_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(print_screen, 0, 0);
-    lv_obj_set_style_border_width(print_screen, 0, 0);
-    lv_obj_set_style_pad_all(print_screen, 10, 0);
+    print_screen = ui_create_screen(6, 4, false);
+    lv_obj_set_flex_flow(print_screen, LV_FLEX_FLOW_COLUMN);
 
-    /* Refresh button */
-    lv_obj_t *refresh_btn = lv_button_create(print_screen);
-    lv_obj_set_size(refresh_btn, 88, 32);
-    lv_obj_align(refresh_btn, LV_ALIGN_TOP_RIGHT, 0, 0);
-    lv_obj_set_style_bg_color(refresh_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_add_event_cb(refresh_btn, refresh_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *ref_lbl = lv_label_create(refresh_btn);
-    lv_label_set_text(ref_lbl, LV_SYMBOL_REFRESH);
-    lv_obj_center(ref_lbl);
+    /* Top strip: selected file badge + time left + refresh */
+    lv_obj_t *top_row = ui_create_transparent_box(print_screen, 308, 28);
+    lv_obj_set_flex_flow(top_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(top_row, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    preview_label = lv_label_create(print_screen);
+    lv_obj_t *sel_card = ui_create_card(top_row, 192, 28, 4);
+    lv_obj_set_style_pad_hor(sel_card, 8, 0);
+    preview_label = lv_label_create(sel_card);
     lv_label_set_text(preview_label, locale_get("print.select_usb_file"));
-    lv_obj_set_width(preview_label, 202);
-    lv_label_set_long_mode(preview_label, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_color(preview_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_width(preview_label, 174);
+    lv_label_set_long_mode(preview_label, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_color(preview_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(preview_label, &deneb_font_12, 0);
-    lv_obj_align(preview_label, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_align(preview_label, LV_ALIGN_LEFT_MID, 0, 0);
 
-    time_left_label = lv_label_create(print_screen);
+    time_left_label = lv_label_create(top_row);
     lv_label_set_text(time_left_label, "Left --:--");
-    lv_obj_set_width(time_left_label, 88);
+    lv_obj_set_width(time_left_label, 74);
     lv_label_set_long_mode(time_left_label, LV_LABEL_LONG_MODE_CLIP);
-    lv_obj_set_style_text_color(time_left_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(time_left_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(time_left_label, &deneb_font_12, 0);
     lv_obj_set_style_text_align(time_left_label, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(time_left_label, LV_ALIGN_TOP_RIGHT, 0, 36);
 
-    /* Control buttons row */
-    lv_obj_t *ctrl_row = lv_obj_create(print_screen);
-    lv_obj_set_size(ctrl_row, 300, 64);
-    lv_obj_align(ctrl_row, LV_ALIGN_BOTTOM_LEFT, 0, -24);
-    lv_obj_set_style_bg_opa(ctrl_row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(ctrl_row, 0, 0);
-    lv_obj_set_style_pad_all(ctrl_row, 0, 0);
-    lv_obj_set_flex_flow(ctrl_row, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_flex_align(ctrl_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
-                          LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_gap(ctrl_row, 4, 0);
-    lv_obj_remove_flag(ctrl_row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *refresh_btn = ui_create_btn(top_row, 34, 28, LV_SYMBOL_REFRESH,
+                                          &deneb_font_14, UI_BTN_DEFAULT,
+                                          refresh_btn_cb, NULL, NULL);
+    lv_obj_set_style_text_color(refresh_btn, lv_color_hex(UI_COLOR_CYAN), 0);
 
-    lv_obj_t *start_btn = lv_button_create(ctrl_row);
-    lv_obj_set_size(start_btn, 92, 30);
-    lv_obj_set_style_bg_color(start_btn, lv_color_hex(0x0f3460), 0);
-    lv_obj_set_style_radius(start_btn, 4, 0);
-    lv_obj_add_event_cb(start_btn, start_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *s_lbl = lv_label_create(start_btn);
-    lv_label_set_text(s_lbl, locale_get("print.start"));
-    lv_obj_set_style_text_font(s_lbl, &deneb_font_12, 0);
-    lv_obj_center(s_lbl);
+    /* Scrollable file list card */
+    file_list = ui_create_card(print_screen, 308, 84, 4);
+    lv_obj_set_flex_flow(file_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_gap(file_list, 3, 0);
+    lv_obj_add_flag(file_list, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(file_list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(file_list, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_remove_flag(file_list, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_remove_flag(file_list, LV_OBJ_FLAG_SCROLL_MOMENTUM);
+    ui_style_scrollbar(file_list);
 
-    lv_obj_t *mat_btn = lv_button_create(ctrl_row);
-    lv_obj_set_size(mat_btn, 92, 30);
-    lv_obj_set_style_bg_color(mat_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(mat_btn, 4, 0);
-    lv_obj_add_event_cb(mat_btn, change_material_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *m_lbl = lv_label_create(mat_btn);
-    lv_label_set_text(m_lbl, locale_get("menu.material"));
-    lv_obj_set_style_text_font(m_lbl, &deneb_font_12, 0);
-    lv_obj_center(m_lbl);
+    /* Primary action row: Start Print + Material */
+    lv_obj_t *row1 = ui_create_transparent_box(print_screen, 308, 28);
+    lv_obj_set_flex_flow(row1, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row1, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    /* Pause */
-    lv_obj_t *pause_btn = lv_button_create(ctrl_row);
-    lv_obj_set_size(pause_btn, 92, 30);
-    lv_obj_set_style_bg_color(pause_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(pause_btn, 4, 0);
-    lv_obj_add_event_cb(pause_btn, pause_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *p_lbl = lv_label_create(pause_btn);
-    lv_label_set_text(p_lbl, locale_get("print.pause"));
-    lv_obj_set_style_text_font(p_lbl, &deneb_font_12, 0);
-    lv_obj_center(p_lbl);
+    ui_create_btn(row1, 151, 28, locale_get("print.start"), &deneb_font_12,
+                  UI_BTN_PRIMARY, start_btn_cb, NULL, NULL);
+    ui_create_btn(row1, 151, 28, locale_get("menu.material"), &deneb_font_12,
+                  UI_BTN_DEFAULT, change_material_cb, NULL, NULL);
 
-    /* Resume */
-    lv_obj_t *resume_btn = lv_button_create(ctrl_row);
-    lv_obj_set_size(resume_btn, 92, 30);
-    lv_obj_set_style_bg_color(resume_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(resume_btn, 4, 0);
-    lv_obj_add_event_cb(resume_btn, resume_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *r_lbl = lv_label_create(resume_btn);
-    lv_label_set_text(r_lbl, locale_get("print.resume"));
-    lv_obj_set_style_text_font(r_lbl, &deneb_font_12, 0);
-    lv_obj_center(r_lbl);
+    /* Runtime control row: Pause + Resume + Stop */
+    lv_obj_t *row2 = ui_create_transparent_box(print_screen, 308, 28);
+    lv_obj_set_flex_flow(row2, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row2, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    /* Cancel */
-    lv_obj_t *stop_btn = lv_button_create(ctrl_row);
-    lv_obj_set_size(stop_btn, 92, 30);
-    lv_obj_set_style_bg_color(stop_btn, lv_color_hex(0xe94560), 0);
-    lv_obj_set_style_radius(stop_btn, 4, 0);
-    lv_obj_add_event_cb(stop_btn, stop_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *c_lbl = lv_label_create(stop_btn);
-    lv_label_set_text(c_lbl, locale_get("print.stop"));
-    lv_obj_set_style_text_font(c_lbl, &deneb_font_12, 0);
-    lv_obj_center(c_lbl);
+    ui_create_btn(row2, 99, 28, locale_get("print.pause"), &deneb_font_12,
+                  UI_BTN_DEFAULT, pause_btn_cb, NULL, NULL);
+    ui_create_btn(row2, 99, 28, locale_get("print.resume"), &deneb_font_12,
+                  UI_BTN_DEFAULT, resume_btn_cb, NULL, NULL);
+    ui_create_btn(row2, 100, 28, locale_get("print.stop"), &deneb_font_12,
+                  UI_BTN_DANGER, stop_btn_cb, NULL, NULL);
 
-    /* Status message */
+    /* Status feedback strip */
     status_msg = lv_label_create(print_screen);
     lv_label_set_text(status_msg, "");
-    lv_obj_set_style_text_color(status_msg, lv_color_hex(0xa0a0a0), 0);
+    lv_obj_set_width(status_msg, 308);
+    lv_label_set_long_mode(status_msg, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_color(status_msg, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(status_msg, &deneb_font_12, 0);
-    lv_obj_align(status_msg, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
-    /* Initial scan */
-    refresh_btn_cb(NULL);
+    populate_file_list();
 
     return print_screen;
 }
@@ -353,6 +325,8 @@ static void print_destroy(void)
     time_left_label = NULL;
     selected_path[0] = '\0';
     selected_name[0] = '\0';
+    selected_idx = -1;
+    memset(file_buttons, 0, sizeof(file_buttons));
 }
 
 const screen_ops_t screen_print = {

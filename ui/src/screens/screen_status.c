@@ -9,6 +9,7 @@
 #include "backend_comm.h"
 #include "print_job_file.h"
 #include "print_state_rules.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 #include "misc/cache/instance/lv_image_cache.h"
 #include <stdio.h>
@@ -24,6 +25,7 @@ LV_IMAGE_DECLARE(ic_bed_16);
 #define STATUS_THUMB_BYTES (STATUS_THUMB_STRIDE * STATUS_THUMB_SIZE)
 
 static lv_obj_t *status_screen = NULL;
+static lv_obj_t *state_badge = NULL;
 static lv_obj_t *state_label = NULL;
 static lv_obj_t *nozzle_temp_label = NULL;
 static lv_obj_t *bed_temp_label = NULL;
@@ -37,6 +39,7 @@ static lv_obj_t *thumb = NULL;
 static lv_obj_t *pause_resume_btn = NULL;
 static lv_obj_t *pause_resume_label = NULL;
 static lv_obj_t *stop_btn = NULL;
+static int last_badge_state = -1;
 static int stop_inflight = 0;
 static int thumb_is_job = 0;
 static ino_t thumb_inode = 0;
@@ -98,6 +101,42 @@ static void set_btn_enabled(lv_obj_t *btn, int enabled)
         lv_obj_remove_state(btn, LV_STATE_DISABLED);
     else
         lv_obj_add_state(btn, LV_STATE_DISABLED);
+}
+
+static void apply_badge_state(deneb_print_display_state_t state)
+{
+    if (!state_badge || (int)state == last_badge_state)
+        return;
+    last_badge_state = (int)state;
+
+    uint32_t bg = UI_COLOR_GOLD_SOFT;
+    uint32_t fg = UI_COLOR_GOLD;
+
+    switch (state) {
+        case DENEB_PRINT_DISPLAY_STATE_PRINTING:
+            bg = UI_COLOR_OK_SOFT;
+            fg = UI_COLOR_OK;
+            break;
+        case DENEB_PRINT_DISPLAY_STATE_ERROR:
+            bg = UI_COLOR_DANGER_SOFT;
+            fg = UI_COLOR_DANGER;
+            break;
+        case DENEB_PRINT_DISPLAY_STATE_COOLING:
+            bg = UI_COLOR_CYAN_SOFT;
+            fg = UI_COLOR_CYAN;
+            break;
+        case DENEB_PRINT_DISPLAY_STATE_PAUSED:
+        case DENEB_PRINT_DISPLAY_STATE_PAUSING:
+        case DENEB_PRINT_DISPLAY_STATE_PREPARING:
+            bg = UI_COLOR_WARN_SOFT;
+            fg = UI_COLOR_WARN;
+            break;
+        case DENEB_PRINT_DISPLAY_STATE_IDLE:
+        default:
+            break;
+    }
+
+    ui_style_badge(state_badge, state_label, bg, fg);
 }
 
 static void stop_btn_cb(lv_event_t *e)
@@ -233,6 +272,7 @@ static void update_status(void)
 
     const printer_state_t *s = backend_get_state();
     if (!s->connected) {
+        apply_badge_state(DENEB_PRINT_DISPLAY_STATE_PREPARING);
         set_label_text(state_label, locale_get("status.preparing"));
         set_label_text(nozzle_temp_label, "-- / --");
         set_label_text(bed_temp_label, "-- / --");
@@ -261,6 +301,7 @@ static void update_status(void)
         display_name = resolved_name;
 
     /* Printer state */
+    apply_badge_state(display_state);
     set_label_text(state_label, locale_get(display_state_locale_key(display_state)));
 
     /* Temperatures */
@@ -297,157 +338,157 @@ static void update_status(void)
     set_thumb_source(job_active);
 }
 
-static lv_obj_t *create_temp_row(lv_obj_t *parent, const lv_image_dsc_t *icon)
+static lv_obj_t *create_temp_row(lv_obj_t *parent, const lv_image_dsc_t *icon,
+                                 uint32_t icon_color)
 {
-    lv_obj_t *row = lv_obj_create(parent);
-    lv_obj_set_size(row, 108, 24);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(row, 0, 0);
-    lv_obj_set_style_pad_all(row, 0, 0);
-    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *row = ui_create_transparent_box(parent, 166, 22);
 
     lv_obj_t *icon_img = lv_image_create(row);
     lv_image_set_src(icon_img, icon);
+    lv_obj_set_style_image_recolor(icon_img, lv_color_hex(icon_color), 0);
+    lv_obj_set_style_image_recolor_opa(icon_img, LV_OPA_COVER, 0);
     lv_obj_align(icon_img, LV_ALIGN_LEFT_MID, 0, 0);
 
     lv_obj_t *temp_lbl = lv_label_create(row);
     lv_label_set_text(temp_lbl, "-- / --");
-    lv_obj_set_width(temp_lbl, 80);
+    lv_obj_set_width(temp_lbl, 140);
     lv_obj_set_style_text_align(temp_lbl, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_style_text_color(temp_lbl, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(temp_lbl, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(temp_lbl, &deneb_font_14, 0);
-    lv_obj_align(temp_lbl, LV_ALIGN_LEFT_MID, 28, 0);
+    lv_obj_align(temp_lbl, LV_ALIGN_RIGHT_MID, 0, 0);
 
     return temp_lbl;
 }
 
 static lv_obj_t *status_create(void)
 {
-    status_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(status_screen, 320, 208);
-    lv_obj_align(status_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(status_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(status_screen, 0, 0);
-    lv_obj_set_style_border_width(status_screen, 0, 0);
-    lv_obj_set_style_pad_all(status_screen, 4, 0);
+    last_badge_state = -1;
+
+    status_screen = ui_create_screen(6, 4, false);
     lv_obj_set_flex_flow(status_screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_gap(status_screen, 3, 0);
 
-    /* Top row: thumbnail + info */
-    lv_obj_t *top_row = lv_obj_create(status_screen);
-    lv_obj_set_size(top_row, 312, 116);
+    /* Top row: 116x116 framed thumbnail + telemetry column */
+    lv_obj_t *top_row = ui_create_transparent_box(status_screen, 308, 116);
     lv_obj_set_flex_flow(top_row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_all(top_row, 0, 0);
-    lv_obj_set_style_pad_gap(top_row, 4, 0);
-    lv_obj_set_style_bg_opa(top_row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(top_row, 0, 0);
-    lv_obj_remove_flag(top_row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_pad_gap(top_row, 8, 0);
 
-    thumb = lv_image_create(top_row);
+    lv_obj_t *thumb_frame = lv_obj_create(top_row);
+    lv_obj_set_size(thumb_frame, 116, 116);
+    lv_obj_set_style_bg_color(thumb_frame, lv_color_hex(0x04101F), 0);
+    lv_obj_set_style_bg_opa(thumb_frame, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(thumb_frame, lv_color_hex(UI_COLOR_BORDER), 0);
+    lv_obj_set_style_border_width(thumb_frame, 1, 0);
+    lv_obj_set_style_radius(thumb_frame, UI_RADIUS_CARD, 0);
+    lv_obj_set_style_pad_all(thumb_frame, 0, 0);
+    lv_obj_set_style_clip_corner(thumb_frame, true, 0);
+    lv_obj_remove_flag(thumb_frame, LV_OBJ_FLAG_SCROLLABLE);
+
+    thumb = lv_image_create(thumb_frame);
     lv_image_set_src(thumb, &deneb_logo_116);
     lv_obj_set_size(thumb, 116, 116);
+    lv_obj_center(thumb);
     lv_image_set_inner_align(thumb, LV_IMAGE_ALIGN_CONTAIN);
     thumb_is_job = 0;
 
-    lv_obj_t *info_col = lv_obj_create(top_row);
-    lv_obj_set_size(info_col, 192, 116);
+    lv_obj_t *info_col = ui_create_transparent_box(top_row, 184, 116);
     lv_obj_set_flex_flow(info_col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_all(info_col, 0, 0);
-    lv_obj_set_style_pad_gap(info_col, 2, 0);
-    lv_obj_set_style_bg_opa(info_col, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(info_col, 0, 0);
-    lv_obj_set_flex_align(info_col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END,
-                          LV_FLEX_ALIGN_START);
-    lv_obj_remove_flag(info_col, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_align(info_col, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
-    /* State */
-    state_label = lv_label_create(info_col);
+    /* State pill badge */
+    state_badge = lv_obj_create(info_col);
+    lv_obj_set_size(state_badge, LV_SIZE_CONTENT, 24);
+    lv_obj_set_style_min_width(state_badge, 92, 0);
+    lv_obj_set_style_max_width(state_badge, 184, 0);
+    lv_obj_set_style_pad_hor(state_badge, 10, 0);
+    lv_obj_set_style_pad_ver(state_badge, 0, 0);
+    lv_obj_set_style_shadow_width(state_badge, 0, 0);
+    lv_obj_remove_flag(state_badge, LV_OBJ_FLAG_SCROLLABLE);
+
+    state_label = lv_label_create(state_badge);
     lv_label_set_text(state_label, locale_get("status.idle"));
-    lv_obj_set_width(state_label, 192);
-    lv_obj_set_style_text_color(state_label, lv_color_hex(0x53a8b6), 0);
-    lv_obj_set_style_text_font(state_label, &deneb_font_16, 0);
+    lv_obj_set_style_text_font(state_label, &deneb_font_12, 0);
+    lv_obj_center(state_label);
+    apply_badge_state(DENEB_PRINT_DISPLAY_STATE_IDLE);
 
-    /* Temps */
-    nozzle_temp_label = create_temp_row(info_col, &ic_nozzle_16);
-    bed_temp_label = create_temp_row(info_col, &ic_bed_16);
+    /* Temperature telemetry card with gold left accent bar */
+    lv_obj_t *telem_card = ui_create_card(info_col, 184, 56, 5);
+    ui_card_set_accent(telem_card, UI_COLOR_GOLD);
+    lv_obj_set_style_pad_left(telem_card, 8, 0);
+    lv_obj_set_style_pad_right(telem_card, 8, 0);
+    lv_obj_set_flex_flow(telem_card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(telem_card, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
-    /* Time remaining */
-    time_left_label = lv_label_create(info_col);
+    nozzle_temp_label = create_temp_row(telem_card, &ic_nozzle_16, UI_COLOR_GOLD);
+    ui_create_divider(telem_card, 166);
+    bed_temp_label = create_temp_row(telem_card, &ic_bed_16, UI_COLOR_CYAN);
+
+    /* Time remaining strip */
+    lv_obj_t *time_card = ui_create_card(info_col, 184, 26, 4);
+    lv_obj_set_style_pad_hor(time_card, 8, 0);
+
+    time_left_label = lv_label_create(time_card);
     lv_label_set_text(time_left_label, "Left --:--");
-    lv_obj_set_width(time_left_label, 192);
+    lv_obj_set_width(time_left_label, 166);
     lv_label_set_long_mode(time_left_label, LV_LABEL_LONG_MODE_CLIP);
-    lv_obj_set_style_text_color(time_left_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(time_left_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(time_left_label, &deneb_font_12, 0);
-    lv_obj_set_style_text_align(time_left_label, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_align(time_left_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(time_left_label);
 
-    /* File name */
-    file_label = lv_label_create(status_screen);
+    /* File & progress card */
+    lv_obj_t *prog_card = ui_create_card(status_screen, 308, 36, 5);
+    lv_obj_set_style_pad_hor(prog_card, 8, 0);
+    lv_obj_set_flex_flow(prog_card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(prog_card, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+
+    lv_obj_t *meta_row = ui_create_transparent_box(prog_card, 290, 14);
+    file_label = lv_label_create(meta_row);
     file_label_text_valid = false;
     set_file_label_text(locale_get("status.no_file"));
-    lv_obj_set_width(file_label, 312);
-    lv_obj_set_style_text_color(file_label, lv_color_hex(0xa0a0a0), 0);
+    lv_obj_set_width(file_label, 240);
+    lv_obj_set_style_text_color(file_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(file_label, &deneb_font_12, 0);
     lv_label_set_long_mode(file_label, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(file_label, LV_ALIGN_LEFT_MID, 0, 0);
 
-    /* Progress bar */
-    lv_obj_t *prog_row = lv_obj_create(status_screen);
-    lv_obj_set_size(prog_row, 312, 18);
-    lv_obj_set_style_bg_opa(prog_row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(prog_row, 0, 0);
-    lv_obj_set_style_pad_all(prog_row, 0, 0);
-    lv_obj_remove_flag(prog_row, LV_OBJ_FLAG_SCROLLABLE);
-
-    progress_bar = lv_bar_create(prog_row);
-    lv_obj_set_size(progress_bar, 262, 12);
-    lv_obj_align(progress_bar, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_bar_set_range(progress_bar, 0, 100);
-    lv_bar_set_value(progress_bar, 0, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(progress_bar, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_bg_color(progress_bar, lv_color_hex(0x53a8b6),
-                              LV_PART_INDICATOR);
-
-    progress_label = lv_label_create(prog_row);
+    progress_label = lv_label_create(meta_row);
     lv_label_set_text(progress_label, "0%");
-    lv_obj_set_style_text_color(progress_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(progress_label, lv_color_hex(UI_COLOR_GOLD), 0);
     lv_obj_set_style_text_font(progress_label, &deneb_font_12, 0);
-    lv_obj_set_width(progress_label, 44);
+    lv_obj_set_width(progress_label, 46);
+    lv_obj_set_style_text_align(progress_label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(progress_label, LV_LABEL_LONG_MODE_CLIP);
     lv_obj_align(progress_label, LV_ALIGN_RIGHT_MID, 0, 0);
 
+    progress_bar = lv_bar_create(prog_card);
+    lv_obj_set_size(progress_bar, 290, 8);
+    lv_bar_set_range(progress_bar, 0, 100);
+    lv_bar_set_value(progress_bar, 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(progress_bar, lv_color_hex(UI_COLOR_TRACK), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(progress_bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(progress_bar, 4, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(progress_bar, lv_color_hex(UI_COLOR_GOLD), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(progress_bar, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(progress_bar, 4, LV_PART_INDICATOR);
+
     /* Controls */
-    lv_obj_t *ctrl_row = lv_obj_create(status_screen);
-    lv_obj_set_size(ctrl_row, 312, 36);
-    lv_obj_set_style_bg_opa(ctrl_row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(ctrl_row, 0, 0);
-    lv_obj_set_style_pad_all(ctrl_row, 0, 0);
+    lv_obj_t *ctrl_row = ui_create_transparent_box(status_screen, 308, 36);
     lv_obj_set_flex_flow(ctrl_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(ctrl_row, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_remove_flag(ctrl_row, LV_OBJ_FLAG_SCROLLABLE);
 
-    pause_resume_btn = lv_button_create(ctrl_row);
-    lv_obj_set_size(pause_resume_btn, 150, 36);
-    lv_obj_set_style_bg_color(pause_resume_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(pause_resume_btn, 4, 0);
-    lv_obj_add_event_cb(pause_resume_btn, pause_resume_btn_cb,
-                        LV_EVENT_CLICKED, NULL);
-    lv_obj_set_style_text_color(pause_resume_btn, lv_color_hex(0xe0e0e0), 0);
-    pause_resume_label = lv_label_create(pause_resume_btn);
-    lv_label_set_text(pause_resume_label, locale_get("print.pause"));
-    lv_obj_set_style_text_font(pause_resume_label, &deneb_font_12, 0);
-    lv_obj_center(pause_resume_label);
+    pause_resume_btn = ui_create_btn(ctrl_row, 150, 36,
+                                     locale_get("print.pause"), &deneb_font_12,
+                                     UI_BTN_DEFAULT, pause_resume_btn_cb, NULL,
+                                     &pause_resume_label);
     set_btn_enabled(pause_resume_btn, 0);
 
-    stop_btn = lv_button_create(ctrl_row);
-    lv_obj_set_size(stop_btn, 150, 36);
-    lv_obj_set_style_bg_color(stop_btn, lv_color_hex(0xe94560), 0);
-    lv_obj_set_style_radius(stop_btn, 4, 0);
-    lv_obj_add_event_cb(stop_btn, stop_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_set_style_text_color(stop_btn, lv_color_hex(0xe0e0e0), 0);
-    lv_obj_t *stop_lbl = lv_label_create(stop_btn);
-    lv_label_set_text(stop_lbl, locale_get("print.stop"));
-    lv_obj_set_style_text_font(stop_lbl, &deneb_font_12, 0);
-    lv_obj_center(stop_lbl);
+    stop_btn = ui_create_btn(ctrl_row, 150, 36,
+                             locale_get("print.stop"), &deneb_font_12,
+                             UI_BTN_DANGER, stop_btn_cb, NULL, NULL);
     set_btn_enabled(stop_btn, 0);
 
     return status_screen;
@@ -456,6 +497,7 @@ static lv_obj_t *status_create(void)
 static void status_destroy(void)
 {
     status_screen = NULL;
+    state_badge = NULL;
     state_label = NULL;
     nozzle_temp_label = NULL;
     bed_temp_label = NULL;
@@ -467,6 +509,7 @@ static void status_destroy(void)
     pause_resume_btn = NULL;
     pause_resume_label = NULL;
     stop_btn = NULL;
+    last_badge_state = -1;
     stop_inflight = 0;
     thumb_is_job = 0;
     thumb_inode = 0;
