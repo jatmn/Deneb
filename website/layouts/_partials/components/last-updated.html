@@ -5,16 +5,17 @@
   {{- with .Lastmod -}}
     {{ $datetime := (time.Format "2006-01-02T15:04:05Z07:00" .) }}
     <div class="deneb-last-updated">
-      {{ $lastUpdated }} <time datetime="{{ $datetime }}">{{ partial "utils/format-date" . }}</time>
+      <span class="deneb-last-updated-dot" aria-hidden="true"></span>
+      <span>{{ $lastUpdated }} <time datetime="{{ $datetime }}">{{ partial "utils/format-date" . }}</time></span>
       {{- if site.Params.displayUpdatedAuthor -}}
         {{- with $page.GitInfo -}}
-          {{ print " • " .AuthorName }}
+          {{ print " · " .AuthorName }}
         {{- end -}}
       {{- end -}}
     </div>
   {{- else -}}
-    <div class="hx:mt-16"></div>
+    <div class="hx:mt-12"></div>
   {{- end -}}
 {{- else -}}
-  <div class="hx:mt-16"></div>
+  <div class="hx:mt-12"></div>
 {{- end -}}

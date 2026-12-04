@@ -1,5 +1,11 @@
 ---
 title: Touchscreen
+kicker: "02 // Using Deneb"
+subtitle: "Every 320×240 screen rebuilt in native LVGL with vertical swipe scrolling, horizontal drag sliders, and direct access to status, temperature, and manual control."
+badge: "21 screens · Interactive gallery"
+badgeType: info
+audience: "Printer operators"
+artifact: "deneb-ui (LVGL)"
 weight: 40
 ---
 
@@ -9,202 +15,342 @@ Unlike stock firmware, Deneb supports **vertical swipe scrolling** and
 Lighting. Dragging moves the visible content or control; it does not change
 screens. Use the on-screen buttons and Back control to navigate.
 
+<div class="deneb-compare" aria-label="Stock UI vs Deneb LVGL touchscreen">
+  <div class="deneb-compare-card">
+    <span class="deneb-compare-kicker">Stock Cygnus UI</span>
+    <h3>Tap-only legacy menus</h3>
+    <ul class="deneb-compare-list">
+      <li><span class="deneb-check-no">×</span> Tap-only pagination and incremental controls</li>
+      <li><span class="deneb-check-no">×</span> Wi-Fi configured via AP captive portal</li>
+      <li><span class="deneb-check-no">×</span> Status, Manual Control, and Temperature buried in submenus</li>
+    </ul>
+  </div>
+  <div class="deneb-compare-card is-accent">
+    <span class="deneb-compare-kicker">Deneb Native LVGL</span>
+    <h3>Gesture-driven 320×240 interface</h3>
+    <ul class="deneb-compare-list">
+      <li><span class="deneb-check-yes">✓</span> Vertical swipe scrolling &amp; horizontal drag sliders</li>
+      <li><span class="deneb-check-yes">✓</span> USB file import (<code>wifi.txt</code> / <code>eth.txt</code>) directly from Network</li>
+      <li><span class="deneb-check-yes">✓</span> Status, Manual Control &amp; Temperature promoted to Home</li>
+    </ul>
+  </div>
+</div>
+
 These captures are layout references with placeholder data, not live printer
-photos. Click a screen to view it at full size.
+photos. Click any screen to inspect it at 2× pixel-crisp scale—use arrow keys
+or the modal buttons to step through the filtered gallery.
 
 ## Screen catalog
 
+<div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
+  <div class="deneb-filter-pills">
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (21)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (4)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (8)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (9)</button>
+  </div>
+  <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 21 of 21</span>
+</div>
+
 <div class="deneb-catalog">
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/home.png">
-    <img src="/images/screens/home.png" width="320" height="240" alt="Home screen">
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/home.png" data-title="Home" data-caption="Scrollable root menu. Open Status, Print from USB, Material, Maintenance, Manual Control, Temperature, and Settings.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/home.png" width="320" height="240" alt="Home screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Home</h3>
     <p>Scrollable root menu. Open Status, Print from USB, Material, Maintenance, Manual Control, Temperature, and Settings.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/status.png">
-    <img src="/images/screens/status.png" width="320" height="240" alt="Status screen">
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/status.png" data-title="Status" data-caption="Live print overview: state, nozzle and bed readings, progress, remaining time, active file, position, Pause/Resume, and Stop.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/status.png" width="320" height="240" alt="Status screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Status</h3>
     <p>Live print overview: state, nozzle and bed readings, progress, remaining time, active file, position, Pause/Resume, and Stop.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/print-from-usb.png">
-    <img src="/images/screens/print-from-usb.png" width="320" height="240" alt="Print from USB screen">
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/print-from-usb.png" data-title="Print from USB" data-caption="Choose a G-code file from a USB stick, then start, open Material, pause, resume, or stop the job.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/print-from-usb.png" width="320" height="240" alt="Print from USB screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Print from USB</h3>
     <p>Choose a G-code file from a USB stick, then start, open Material, pause, resume, or stop the job.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/print-conflict.png">
-    <img src="/images/screens/print-conflict.png" width="320" height="240" alt="Print conflict screen">
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/print-conflict.png" data-title="Print conflict" data-caption="A pending job needs a choice before it can continue. Continue the job or cancel it.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/print-conflict.png" width="320" height="240" alt="Print conflict screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Print conflict</h3>
     <p>A pending job needs a choice before it can continue. Continue the job or cancel it.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/material.png">
-    <img src="/images/screens/material.png" width="320" height="240" alt="Material screen">
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/material.png" data-title="Material" data-caption="Load, unload, choose a material, move filament, finish movement, import profiles, and set the workflow temperature.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/material.png" width="320" height="240" alt="Material screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Material</h3>
     <p>Load, unload, choose a material, move filament, finish movement, import profiles, and set the workflow temperature.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/set-material.png">
-    <img src="/images/screens/set-material.png" width="320" height="240" alt="Set Material screen">
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/set-material.png" data-title="Set Material" data-caption="Pick the installed material profile from the catalog.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/set-material.png" width="320" height="240" alt="Set Material screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Set Material</h3>
     <p>Pick the installed material profile from the catalog.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/maintenance.png">
-    <img src="/images/screens/maintenance.png" width="320" height="240" alt="Maintenance screen">
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/maintenance.png" data-title="Maintenance" data-caption="Temperature, Update Firmware, Move Build Plate, Level Build Plate, and Diagnostics.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/maintenance.png" width="320" height="240" alt="Maintenance screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Maintenance</h3>
     <p>Temperature, Update Firmware, Move Build Plate, Level Build Plate, and Diagnostics.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/temperature.png">
-    <img src="/images/screens/temperature.png" width="320" height="240" alt="Temperature screen">
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/temperature.png" data-title="Temperature" data-caption="Drag the nozzle and bed targets, apply them, or cool down both heaters.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/temperature.png" width="320" height="240" alt="Temperature screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Temperature</h3>
     <p>Drag the nozzle and bed targets, apply them, or cool down both heaters.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/update-firmware.png">
-    <img src="/images/screens/update-firmware.png" width="320" height="240" alt="Update Firmware screen">
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/update-firmware.png" data-title="Update Firmware" data-caption="Lists USB .deneb packages. Select a package, then tap again to confirm. This screen does not install official UltiMaker .img files.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/update-firmware.png" width="320" height="240" alt="Update Firmware screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Update Firmware</h3>
     <p>Lists USB <code>.deneb</code> packages. Select a package, then tap again to confirm. This screen does not install official UltiMaker <code>.img</code> files.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/manual-control.png">
-    <img src="/images/screens/manual-control.png" width="320" height="240" alt="Manual Control screen">
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/manual-control.png" data-title="Manual Control" data-caption="Jog X/Y, home XY, choose step size, home Z, and move the build plate up or down.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/manual-control.png" width="320" height="240" alt="Manual Control screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Manual Control</h3>
     <p>Jog X/Y, home XY, choose step size, home Z, and move the build plate up or down.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/level-build-plate.png">
-    <img src="/images/screens/level-build-plate.png" width="320" height="240" alt="Level Build Plate screen">
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/level-build-plate.png" data-title="Level Build Plate" data-caption="Guided leveling. Advance each step with the single action button.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/level-build-plate.png" width="320" height="240" alt="Level Build Plate screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Level Build Plate</h3>
     <p>Guided leveling. Advance each step with the single action button.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/diagnostics.png">
-    <img src="/images/screens/diagnostics.png" width="320" height="240" alt="Diagnostics screen">
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Hardware summary plus log export to USB, including Air Manager, build-volume, and fan information when present.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/diagnostics.png" width="320" height="240" alt="Diagnostics screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Diagnostics</h3>
     <p>Hardware summary plus log export to USB, including Air Manager, build-volume, and fan information when present.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/settings.png">
-    <img src="/images/screens/settings.png" width="320" height="240" alt="Settings screen">
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/settings.png" data-title="Settings" data-caption="Language, Nozzle Size, Network, Digital Factory, Frame Lighting, Factory Reset, and About Deneb.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/settings.png" width="320" height="240" alt="Settings screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Settings</h3>
     <p>Language, Nozzle Size, Network, Digital Factory, Frame Lighting, Factory Reset, and About Deneb.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/language.png">
-    <img src="/images/screens/language.png" width="320" height="240" alt="Language screen">
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/language.png" data-title="Language" data-caption="English, Dutch, German, French, Simplified Chinese, Pirate English, or L33T English.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/language.png" width="320" height="240" alt="Language screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Language</h3>
     <p>English, Dutch, German, French, Simplified Chinese, Pirate English, or L33T English.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/nozzle-size.png">
-    <img src="/images/screens/nozzle-size.png" width="320" height="240" alt="Nozzle Size screen">
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/nozzle-size.png" data-title="Nozzle Size" data-caption="Select the installed nozzle diameter.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/nozzle-size.png" width="320" height="240" alt="Nozzle Size screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Nozzle Size</h3>
     <p>Select the installed nozzle diameter.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/network.png">
-    <img src="/images/screens/network.png" width="320" height="240" alt="Network screen">
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/network.png" data-title="Network" data-caption="Hostname, Wi-Fi, and Ethernet status. Toggle Wi-Fi, import settings from a USB stick, or reset Ethernet to DHCP. There is no stock captive portal.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/network.png" width="320" height="240" alt="Network screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Network</h3>
     <p>Hostname, Wi-Fi, and Ethernet status. Toggle Wi-Fi, import settings from a USB stick, or reset Ethernet to DHCP. There is no stock captive portal.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/digital-factory.png">
-    <img src="/images/screens/digital-factory.png" width="320" height="240" alt="Digital Factory screen">
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/digital-factory.png" data-title="Digital Factory" data-caption="Connect to start pairing and show a PIN. Disconnect is available only while a cloud session can be ended.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/digital-factory.png" width="320" height="240" alt="Digital Factory screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Digital Factory</h3>
     <p>Connect to start pairing and show a PIN. Disconnect is available only while a cloud session can be ended.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/frame-lighting.png">
-    <img src="/images/screens/frame-lighting.png" width="320" height="240" alt="Frame Lighting screen">
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/frame-lighting.png" data-title="Frame Lighting" data-caption="Turn the frame light on or off and drag brightness.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/frame-lighting.png" width="320" height="240" alt="Frame Lighting screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Frame Lighting</h3>
     <p>Turn the frame light on or off and drag brightness.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/factory-reset.png">
-    <img src="/images/screens/factory-reset.png" width="320" height="240" alt="Factory Reset screen">
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/factory-reset.png" data-title="Factory Reset" data-caption="Tap Reset, then tap again to clear local settings and reboot.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/factory-reset.png" width="320" height="240" alt="Factory Reset screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Factory Reset</h3>
     <p>Tap Reset, then tap again to clear local settings and reboot.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/about.png">
-    <img src="/images/screens/about.png" width="320" height="240" alt="About Deneb screen">
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/about.png" data-title="About Deneb" data-caption="Deneb version, stock base, repository, printer ID, and certifications.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/about.png" width="320" height="240" alt="About Deneb screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>About Deneb</h3>
     <p>Deneb version, stock base, repository, printer ID, and certifications.</p>
   </div>
 </article>
-<article class="deneb-screen">
-  <a class="deneb-zoom" href="/images/screens/error.png">
-    <img src="/images/screens/error.png" width="320" height="240" alt="Error screen">
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/error.png" data-title="Error" data-caption="Blocking recovery prompt with an ER code, description, recommended action, and OK to dismiss.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/error.png" width="320" height="240" alt="Error screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
   </a>
-  <div>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Error</h3>
     <p>Blocking recovery prompt with an ER code, description, recommended action, and OK to dismiss.</p>
   </div>
 </article>
 </div>
+
+<p class="deneb-empty-state" data-screen-empty hidden>No screens match that filter. Try clearing the search box or switching to All (21).</p>
 
 ## Compared with stock
 

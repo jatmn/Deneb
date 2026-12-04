@@ -1,8 +1,13 @@
 ---
 title: Wi-Fi setup
+kicker: "03 // Network Setup"
+subtitle: "Configure WPA2/WPA3 Wi-Fi, optional static IP, custom hostname, and NTP servers with a plain-text wifi.txt file on a FAT32 USB drive—no captive portal."
+badge: "Interactive wifi.txt builder"
+badgeType: ok
+audience: "Wireless LAN"
+artifact: "wifi.txt"
 weight: 90
 ---
-
 
 Deneb replaces the stock WiFi setup (AP captive portal) with a simple file-based
 approach: create a `wifi.txt` file on a USB drive, insert it into the printer,
@@ -11,12 +16,93 @@ and import via the touchscreen.
 Related: [Ethernet setup](/docs/ethernet-setup/), [UI README](https://github.com/jatmn/Deneb/blob/main/ui/README.md), and
 the [wifi.txt example template](https://github.com/jatmn/Deneb/blob/main/ui/wifi.txt.example).
 
+## Interactive `wifi.txt` builder
+
+Build and download a clean UTF-8 (no BOM) `wifi.txt` locally in your browser—nothing leaves your computer. Copy it to the root of a FAT32 USB drive and import via **Settings > Network > Load WiFi Settings from USB**.
+
+<div class="deneb-builder" data-net-builder="wifi">
+  <div class="deneb-builder-bar">
+    <span class="deneb-builder-title">wifi.txt generator</span>
+    <div class="deneb-builder-presets" role="group" aria-label="Wi-Fi presets">
+      <button type="button" class="deneb-filter-btn is-active" data-preset="wpa2" aria-pressed="true">WPA2 Home</button>
+      <button type="button" class="deneb-filter-btn" data-preset="static" aria-pressed="false">Static + NTP</button>
+      <button type="button" class="deneb-filter-btn" data-preset="wpa3" aria-pressed="false">WPA3 SAE</button>
+      <button type="button" class="deneb-filter-btn" data-preset="open" aria-pressed="false">Open</button>
+    </div>
+  </div>
+  <div class="deneb-builder-body">
+    <div class="deneb-builder-form">
+      <div class="deneb-field">
+        <label for="wifi-ssid">SSID (required)</label>
+        <input id="wifi-ssid" type="text" data-field="ssid" value="MyHomeWiFi" autocomplete="off">
+      </div>
+      <div class="deneb-field">
+        <label for="wifi-pass">Password</label>
+        <input id="wifi-pass" type="text" data-field="password" value="MySecretPassword" autocomplete="off">
+      </div>
+      <div class="deneb-field">
+        <label for="wifi-enc">Encryption</label>
+        <select id="wifi-enc" data-field="encryption">
+          <option value="auto" selected>Auto (psk2 if password set)</option>
+          <option value="psk2">psk2 (WPA2-Personal)</option>
+          <option value="sae">sae (WPA3-Personal)</option>
+          <option value="psk">psk (WPA-Personal)</option>
+          <option value="none">none (Open)</option>
+          <option value="wep">wep (Legacy)</option>
+        </select>
+      </div>
+      <div class="deneb-field">
+        <label for="wifi-country">Country code</label>
+        <input id="wifi-country" type="text" data-field="country" value="US" maxlength="2" autocomplete="off">
+      </div>
+      <div class="deneb-field">
+        <label for="wifi-host">Hostname (optional)</label>
+        <input id="wifi-host" type="text" data-field="hostname" placeholder="Ultimaker-2C" autocomplete="off">
+      </div>
+      <div class="deneb-field">
+        <label for="wifi-ip">Static IP (optional)</label>
+        <input id="wifi-ip" type="text" data-field="ip" placeholder="192.168.1.100" autocomplete="off">
+      </div>
+      <div class="deneb-field">
+        <label for="wifi-mask">Netmask</label>
+        <input id="wifi-mask" type="text" data-field="netmask" placeholder="255.255.255.0" autocomplete="off">
+      </div>
+      <div class="deneb-field">
+        <label for="wifi-gw">Gateway</label>
+        <input id="wifi-gw" type="text" data-field="gateway" placeholder="192.168.1.1" autocomplete="off">
+      </div>
+      <div class="deneb-field is-full">
+        <label for="wifi-dns">DNS server(s) (space-separated)</label>
+        <input id="wifi-dns" type="text" data-field="dns" placeholder="8.8.8.8 8.8.4.4" autocomplete="off">
+      </div>
+      <div class="deneb-field is-full">
+        <label for="wifi-ntp">NTP server(s) (blank keeps existing)</label>
+        <input id="wifi-ntp" type="text" data-field="ntp" placeholder="0.us.pool.ntp.org 1.us.pool.ntp.org" autocomplete="off">
+      </div>
+    </div>
+    <div class="deneb-builder-preview">
+      <div class="deneb-builder-preview-head">
+        <span>USB_ROOT/wifi.txt</span>
+        <div class="deneb-builder-actions">
+          <button type="button" class="deneb-builder-btn" data-builder-copy data-label="Copy">Copy</button>
+          <button type="button" class="deneb-builder-btn is-primary" data-builder-download>Download</button>
+        </div>
+      </div>
+      <pre class="deneb-builder-code" data-builder-output>ssid=MyHomeWiFi
+password=MySecretPassword
+country=US
+</pre>
+      <div class="deneb-builder-foot">Runs 100% locally in your browser · UTF-8 (no BOM) · LF line endings</div>
+    </div>
+  </div>
+</div>
+
 ## Quick Start
 
 1. Create a file called `wifi.txt` on a USB drive (FAT32 formatted)
 2. Add at minimum your network name:
 
-```
+```ini
 ssid=MyHomeNetwork
 password=MyPassword
 ```
@@ -122,21 +208,21 @@ For convenience, several field names are accepted for the same setting:
 
 ### Simple WPA2 network (most common)
 
-```
+```ini
 ssid=MyHomeWiFi
 password=MySecretPassword
 ```
 
 ### Open network (no password)
 
-```
+```ini
 ssid=GuestNetwork
 encryption=none
 ```
 
 ### Static IP with custom DNS, NTP, and hostname
 
-```
+```ini
 ssid=OfficeNetwork
 password=OfficePass123
 hostname=Printer-3D-01
@@ -150,7 +236,7 @@ country=US
 
 ### WPA3 network with DHCP
 
-```
+```ini
 ssid=SecureNetwork
 password=WPA3Passphrase
 encryption=sae
@@ -159,7 +245,7 @@ country=US
 
 ### WEP legacy network (not recommended)
 
-```
+```ini
 ssid=OldRouter
 password=abcde
 encryption=wep

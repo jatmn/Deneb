@@ -1,8 +1,13 @@
 ---
 title: Updating
+kicker: "01 // Getting Started"
+subtitle: "Day-2 package builds, SHA-256 verification handoff, and USB flashing for printers already bootstrapped with Deneb."
+badge: "Day-2 workflow"
+badgeType: ok
+audience: "Already running Deneb"
+artifact: "Deneb_Update_*.deneb"
 weight: 20
 ---
-
 
 This guide covers day-2 package updates after the first successful Deneb
 install. For the stock-firmware bootstrap path, start with
@@ -10,46 +15,47 @@ install. For the stock-firmware bootstrap path, start with
 
 ## Update model
 
-Deneb currently uses two package kinds:
-
-| Package | When you need it | Extension | Result |
-| --- | --- | --- | --- |
-| `Deneb_get_started.img` | First install from stock, or repair of the bootstrap/SSH/`.deneb` lane | `.img` | Enables SSH and the Deneb USB update lane |
-| `Deneb_Update_<version>.deneb` | First full install and every later Deneb stack update | `.deneb` | Installs/replaces the native UI and services |
-
 Once bootstrap is in place, normal project updates are **only** `.deneb`
 packages. You do not rebuild or reflash the bootstrap image for ordinary UI,
 print-service, Web, or Digital Factory changes.
 
-The USB installer that can select `.img` files is the stock/bootstrap Cygnus
-firmware update flow. After a full `.deneb` install, native Deneb
-**Maintenance > Update Firmware** lists `.deneb` packages only.
-
-```text
-Already bootstrapped printer
-        |
-        |  USB: Deneb_Update_<new-version>.deneb
-        v
-Updated experimental Deneb stack
-```
+<div class="deneb-compare" aria-label="Package kind comparison">
+  <div class="deneb-compare-card">
+    <span class="deneb-compare-kicker">One-time bridge · .img</span>
+    <h3><code>Deneb_get_started.img</code></h3>
+    <p>Only needed for first install from stock firmware, or repairing the bootstrap/SSH/<code>.deneb</code> lane while still on the stock Cygnus updater.</p>
+    <ul class="deneb-compare-list">
+      <li><span class="deneb-check-yes">✓</span> Enables SSH and the Deneb USB update lane</li>
+      <li><span class="deneb-check-no">×</span> Not selectable from the native Deneb updater</li>
+    </ul>
+  </div>
+  <div class="deneb-compare-card is-accent">
+    <span class="deneb-compare-kicker">Day-2 standard · .deneb</span>
+    <h3><code>Deneb_Update_&lt;version&gt;.deneb</code></h3>
+    <p>Used for the first full install and every subsequent Deneb firmware stack update.</p>
+    <ul class="deneb-compare-list">
+      <li><span class="deneb-check-yes">✓</span> Replaces all Deneb-managed native services &amp; UI</li>
+      <li><span class="deneb-check-yes">✓</span> Installed via <strong>Maintenance &gt; Update Firmware</strong></li>
+    </ul>
+  </div>
+</div>
 
 ## Before you update
 
 - Finish or cancel any active print.
-- Use a FAT32 USB drive.
-- Prefer a single update file on the stick.
+- Use a FAT32 USB drive and prefer a single update file on the stick.
 - Update only on a trusted local network.
-- Know how you built or obtained the package. Prefer packages produced by the
-  release wrappers in this repository.
-- Read [Project status](https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md) before moving between significantly
-  different revisions; experimental builds can still change behavior.
+- Prefer packages produced by the release wrappers in this repository.
+- Read [Project status](https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md) before moving between significantly different revisions; experimental builds can still change behavior.
 
 ## Build a newer update package
 
 Use one complete build lane from
 [Debian/Linux build environment](/docs/build-environment/).
 
-### Native Debian/Linux
+{{< tabs >}}
+{{< tab name="Native Debian / Linux" selected=true >}}
+Routine rebuild:
 
 ```sh
 bash tools/build-update-release.sh
@@ -61,12 +67,13 @@ First-time hosts still need setup and dependency bootstrap:
 bash tools/setup-linux-build.sh "$PWD"
 bash tools/build-update-release.sh --rebuild-zmq --rebuild-lighttpd
 ```
-
-### Windows with Debian WSL 2
-
+{{< /tab >}}
+{{< tab name="Windows PowerShell" >}}
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1
 ```
+{{< /tab >}}
+{{< /tabs >}}
 
 ### Release channels
 
@@ -74,9 +81,9 @@ The package manifest records a channel:
 
 | Channel | Intended meaning | Extra build requirements |
 | --- | --- | --- |
-| `experimental` | Default development packages | None beyond a clean release-wrapper build |
-| `nightly` | Higher-bar packaged builds | Verified stock/native print-service summaries |
-| `stable` | Highest current packaging bar | Verified stock/native print-service summaries |
+| <span class="deneb-badge deneb-badge-warn">experimental</span> | Default development packages | None beyond a clean release-wrapper build |
+| <span class="deneb-badge deneb-badge-info">nightly</span> | Higher-bar packaged builds | Verified stock/native print-service summaries |
+| <span class="deneb-badge deneb-badge-ok">stable</span> | Highest current packaging bar | Verified stock/native print-service summaries |
 
 Example non-experimental native build:
 
@@ -87,25 +94,18 @@ bash tools/build-update-release.sh \
   --printsvc-native-summary /absolute/path/to/native-summary
 ```
 
-Only trust a package when the wrapper exits zero and prints a verification line
-similar to:
-
-```text
-Verified native-only print service package: /path/to/dist/Deneb_Update_<version>.deneb
-```
-
-The successful wrapper also produces the post-audit sidecar
-`dist/Deneb_Update_<version>.deneb.sha256`. If that sidecar is absent, the
-release audits or checksum publication did not finish; do not install the
-package merely because the `.deneb` file exists.
+<div class="deneb-callout deneb-callout-ok">
+  <p class="deneb-callout-title">Post-audit verification rule</p>
+  <p>Only trust a package when the wrapper exits zero, prints <code>Verified native-only print service package: /path/to/dist/Deneb_Update_&lt;version&gt;.deneb</code>, and produces the matching <code>.deneb.sha256</code> sidecar. If that sidecar is absent, do not install the package merely because the <code>.deneb</code> file exists.</p>
+</div>
 
 ### Verify and copy the update package
 
 Use this handoff for both the first full Deneb install and every later update.
 Replace the example package version, mount path, or drive letter with yours.
 
-Native Debian/Linux:
-
+{{< tabs >}}
+{{< tab name="Native Debian / Linux" selected=true >}}
 ```sh
 package=dist/Deneb_Update_abc1234.deneb
 checksum="$package.sha256"
@@ -116,9 +116,8 @@ expected=$(awk '{print $1}' "$checksum")
 actual=$(sha256sum "$usb_package" | awk '{print $1}')
 [ "$actual" = "$expected" ] || { echo "USB package checksum mismatch" >&2; false; }
 ```
-
-Windows PowerShell:
-
+{{< /tab >}}
+{{< tab name="Windows PowerShell" >}}
 ```powershell
 $package = "dist\Deneb_Update_abc1234.deneb"
 $checksum = "$package.sha256"
@@ -131,6 +130,8 @@ Copy-Item $package $usbPackage
 $usbHash = (Get-FileHash $usbPackage -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($usbHash -ne $expected) { throw "USB package checksum mismatch" }
 ```
+{{< /tab >}}
+{{< /tabs >}}
 
 Do not continue after either mismatch. Rebuild or recopy, verify the actual USB
 file again, and safely eject the drive before inserting it into the printer.
@@ -150,14 +151,24 @@ part of the install path; do not interrupt power during the update.
 
 ### What an update replaces
 
-A current `.deneb` package refreshes the Deneb-managed runtime, including:
-
-- `deneb-ui`
-- `deneb-printsvc`
-- `deneb-api` / Web assets / lighttpd front end
-- `deneb-mdns`
-- `deneb-dfsvc` and the native Digital Factory init path
-- package manifest, locales, macros, and installer helper/audit tools
+<div class="deneb-mini-grid" aria-label="Components refreshed by a .deneb update">
+  <div class="deneb-mini-card">
+    <h3><code>deneb-ui</code> &amp; locales</h3>
+    <p>Native 320×240 LVGL touchscreen binary, translations, macros, and installer helper/audit tools.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3><code>deneb-printsvc</code></h3>
+    <p>Native C print service, G-code policies, and print lifecycle controller.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3><code>deneb-api</code> &amp; lighttpd</h3>
+    <p>Local REST/cluster API backend, static Web UI assets, and lighttpd HTTP front end.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3><code>deneb-mdns</code> &amp; <code>deneb-dfsvc</code></h3>
+    <p>Cura local-network mDNS announcer and native Digital Factory cloud connector init path.</p>
+  </div>
+</div>
 
 Stock read-only vendor image contents are not turned into a fully independent
 Deneb OS image by this process. Deneb still overlays and replaces selected
@@ -165,16 +176,18 @@ runtime paths on the existing platform.
 
 ## Verify after updating
 
-After reboot, spot-check:
+<div class="deneb-checklist">
+  <p class="deneb-checklist-head">5-point post-update spot-check</p>
+  <ul>
+    <li><span class="deneb-checklist-num">01</span><span>Touchscreen boots cleanly into the Deneb LVGL UI.</span></li>
+    <li><span class="deneb-checklist-num">02</span><span><strong>Settings &gt; Network</strong> still shows expected Wi-Fi or Ethernet connectivity.</span></li>
+    <li><span class="deneb-checklist-num">03</span><span>Local Web UI responds on the LAN (if you use it).</span></li>
+    <li><span class="deneb-checklist-num">04</span><span>A simple non-production status check succeeds before any unattended print.</span></li>
+    <li><span class="deneb-checklist-num">05</span><span>SSH still works with your expected password if you rely on it for recovery or logs.</span></li>
+  </ul>
+</div>
 
-1. Touchscreen boots into Deneb UI.
-2. Settings > Network still shows expected connectivity.
-3. Local Web UI responds on the LAN, if you use it.
-4. A simple non-production status check works before any unattended print.
-5. SSH still works if you rely on it for recovery or logs.
-
-If you keep SSH enabled, confirm the password you expect still works. Normal
-`.deneb` updates are not the bootstrap password-reset path. Reinstalling
+Normal `.deneb` updates are not the bootstrap password-reset path. Reinstalling
 `Deneb_get_started.img` from the stock/bootstrap USB updater intentionally
 restores the known password `deneb` on `root` and on `ultimaker` when that
 account exists. The native Deneb update screen cannot install that `.img`.

@@ -1,5 +1,11 @@
 ---
 title: Browser Web UI
+kicker: "02 // Using Deneb"
+subtitle: "A lightweight, trusted-LAN browser dashboard served directly from the printer—monitor status, upload jobs, and control prints without stock cloud lock-in."
+badge: "MVP · Trusted LAN"
+badgeType: warn
+audience: "Full Deneb stack"
+artifact: "http://PRINTER_IP/"
 weight: 50
 ---
 
@@ -7,10 +13,33 @@ Deneb adds a local-network browser UI that stock UltiMaker 2+ Connect firmware
 did not ship. After a full `.deneb` install it is available at
 `http://PRINTER_IP/`.
 
-Keep the printer on a **trusted LAN**. Bootstrap SSH still uses the known
-password `deneb` until you change it. The Cura cluster upload/control path is
-intentionally unauthenticated so stock Cura can print; do not expose the
-printer to the public internet.
+<div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">01 · Client</span>
+    <span class="deneb-arch-node-title">LAN Browser</span>
+    <span class="deneb-arch-node-desc">Opens <code>http://PRINTER_IP/</code> on your home or workshop network.</span>
+  </div>
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">02 · HTTP Front End</span>
+    <span class="deneb-arch-node-title">lighttpd</span>
+    <span class="deneb-arch-node-desc">Serves the compact vanilla HTML/CSS/JS UI and proxies API routes.</span>
+  </div>
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">03 · REST Backend</span>
+    <span class="deneb-arch-node-title">deneb-api</span>
+    <span class="deneb-arch-node-desc">Handles auth/Open Access, streaming uploads, and job commands.</span>
+  </div>
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">04 · Motion Owner</span>
+    <span class="deneb-arch-node-title">deneb-printsvc</span>
+    <span class="deneb-arch-node-desc">Single native C backend shared by Web UI, Cura, and USB jobs.</span>
+  </div>
+</div>
+
+<div class="deneb-callout deneb-callout-danger">
+  <p class="deneb-callout-title">Trusted LAN only</p>
+  <p>Keep the printer on a <strong>trusted LAN</strong>. Bootstrap SSH still uses the known password <code>deneb</code> until you change it. The Cura cluster upload/control path is intentionally unauthenticated so stock Cura can print; do not expose the printer to the public internet.</p>
+</div>
 
 ## Open it
 
@@ -20,19 +49,44 @@ printer to the public internet.
 3. Browse to `http://PRINTER_IP/`.
 4. On first visit, set a Web UI password or choose Open Access.
 
-The UI is a small vanilla HTML/CSS/JS front end served by lighttpd. It talks
-to `deneb-api` for status, uploads, and print control.
+<div class="deneb-compare" aria-label="Web UI authentication vs Cura cluster endpoints">
+  <div class="deneb-compare-card is-accent">
+    <span class="deneb-compare-kicker">Browser UI &amp; UM API v1</span>
+    <h3>Password or Open Access</h3>
+    <p>First-visit setup lets you lock Web UI and UM API v1 write actions behind a local password, or keep Open Access on a private LAN.</p>
+  </div>
+  <div class="deneb-compare-card is-warn">
+    <span class="deneb-compare-kicker">Cura Cluster API</span>
+    <h3>Unauthenticated on LAN</h3>
+    <p>Stock Cura 5.13 does not send Deneb web-session credentials on cluster writes, so <code>/cluster-api/v1/</code> stays open on the local network.</p>
+  </div>
+</div>
 
 ## What it can do today
 
-- Show printer and job status
-- Upload and start local jobs
-- Pause, resume, and cancel through the Web UI
-- Work alongside Cura local discovery (see [Cura](/docs/cura/))
+<div class="deneb-mini-grid">
+  <div class="deneb-mini-card">
+    <h3>Live telemetry</h3>
+    <p>Show current printer state, nozzle and bed readings, and active job status from any browser on your LAN.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3>Local job upload</h3>
+    <p>Upload and start local print jobs directly through the browser without swapping a USB stick.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3>Print control</h3>
+    <p>Pause, resume, and cancel active prints directly through the Web UI.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3>Cura coexistence</h3>
+    <p>Works alongside Cura local-network discovery and printing (see <a href="/docs/cura/">Cura plugin setup</a>).</p>
+  </div>
+</div>
 
-It is still an MVP. Connection cleanup, storage UX, security hardening, and
-failure recovery remain open on the
-[project status board](https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md).
+<div class="deneb-callout deneb-callout-warn">
+  <p class="deneb-callout-title">MVP status</p>
+  <p>The Web UI is still an MVP. Connection cleanup, storage UX, security hardening, and failure recovery remain open on the <a href="https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md" target="_blank" rel="noopener noreferrer">project status board</a>.</p>
+</div>
 
 ## Related
 

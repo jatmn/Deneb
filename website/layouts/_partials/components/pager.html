@@ -1,0 +1,53 @@
+{{/* Article navigation on the footer of the article, skipping sidebar separator hub pages */}}
+{{- $pages := where .CurrentSection.RegularPages.ByWeight "Params.sidebar.separator" "!=" true -}}
+{{- $prev := false -}}
+{{- $next := false -}}
+{{- $currentPath := .RelPermalink -}}
+
+{{- range $idx, $p := $pages -}}
+  {{- if eq $p.RelPermalink $currentPath -}}
+    {{- if gt $idx 0 -}}
+      {{- $prev = index $pages (sub $idx 1) -}}
+    {{- end -}}
+    {{- if lt (add $idx 1) (len $pages) -}}
+      {{- $next = index $pages (add $idx 1) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- if eq .Params.prev false -}}
+  {{- $prev = false -}}
+{{- else -}}
+  {{- with .Params.prev -}}
+    {{- with $.Site.GetPage . -}}{{- $prev = . -}}{{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- if eq .Params.next false -}}
+  {{- $next = false -}}
+{{- else -}}
+  {{- with .Params.next -}}
+    {{- with $.Site.GetPage . -}}{{- $next = . -}}{{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- if or $prev $next -}}
+  <nav class="deneb-pager hx:print:hidden" aria-label="Page navigation">
+    {{- if $prev -}}
+      {{- $prevTitle := partial "utils/title" $prev -}}
+      <a href="{{ $prev.RelPermalink }}" class="deneb-pager-card deneb-pager-prev">
+        <span class="deneb-pager-label">← Previous</span>
+        <span class="deneb-pager-title">{{ $prevTitle }}</span>
+      </a>
+    {{- else -}}
+      <span class="deneb-pager-spacer" aria-hidden="true"></span>
+    {{- end -}}
+    {{- if $next -}}
+      {{- $nextTitle := partial "utils/title" $next -}}
+      <a href="{{ $next.RelPermalink }}" class="deneb-pager-card deneb-pager-next">
+        <span class="deneb-pager-label">Next →</span>
+        <span class="deneb-pager-title">{{ $nextTitle }}</span>
+      </a>
+    {{- end -}}
+  </nav>
+{{- end -}}

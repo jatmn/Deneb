@@ -47,20 +47,26 @@ markup:
 
 menu:
   main:
+    - name: Quick Start
+      pageRef: /docs/quick-start
+      weight: 1
     - name: Docs
       pageRef: /docs
-      weight: 1
-    - name: Search
       weight: 2
+    - name: Touchscreen
+      pageRef: /docs/touchscreen
+      weight: 3
+    - name: Search
+      weight: 4
       params:
         type: search
     - name: GitHub
-      weight: 3
+      weight: 5
       url: https://github.com/jatmn/Deneb
       params:
         icon: github
     - name: Theme
-      weight: 4
+      weight: 6
       params:
         type: theme-toggle
 
@@ -85,6 +91,8 @@ params:
     displayToggle: false
   page:
     width: wide
+    tabs:
+      sync: true
   search:
     enable: true
     type: flexsearch

@@ -1,10 +1,13 @@
 ---
 title: Slicer compatibility
+kicker: "05 // Technical Reference"
+subtitle: "User-facing slicer support matrix, UltiMaker 2+ Connect controller protocol hazards, and G-code safety boundaries."
+badge: "Reconciled: 2026-07-10"
+badgeType: info
+audience: "Slicer & profile authors"
+artifact: "ultimaker2_plus_connect"
 weight: 140
 ---
-
-
-Last reconciled: 2026-07-10
 
 This is the user-facing slicer contract for Deneb. The detailed controller-source
 evidence is in
@@ -12,36 +15,84 @@ evidence is in
 
 ## Current support
 
-| Slicer path | Status |
-| --- | --- |
-| Cura 5.13 with the Deneb plugin and stock UltiMaker 2+ Connect definition | **Target-proven happy path; broader failures remain** |
-| PrusaSlicer, OrcaSlicer, SuperSlicer, and generic custom profiles | **Not yet released or target-proven** |
-| Direct USB/UART streaming to the motion controller | **Unsupported and unsafe** |
+<div class="deneb-compare deneb-compare-3" aria-label="Slicer support matrix">
+  <div class="deneb-compare-card is-ok">
+    <span class="deneb-compare-kicker">Target-proven happy path</span>
+    <h3>Cura 5.13 + Deneb plugin</h3>
+    <p>Maps Deneb to Cura's maintained <code>ultimaker2_plus_connect</code> definition. Broader failure modes still remain open.</p>
+  </div>
+  <div class="deneb-compare-card is-warn">
+    <span class="deneb-compare-kicker">Not yet released</span>
+    <h3>PrusaSlicer / Orca / Super</h3>
+    <p>Third-party and generic custom profiles are not target-proven or release-ready yet.</p>
+  </div>
+  <div class="deneb-compare-card is-danger">
+    <span class="deneb-compare-kicker">Unsupported &amp; unsafe</span>
+    <h3>Direct USB / UART stream</h3>
+    <p>Never connect a slicer directly to the motion controller serial line—always upload files through Deneb.</p>
+  </div>
+</div>
 
 The Cura plugin maps Deneb to Cura's maintained
-ultimaker2_plus_connect definition. That is the current reference for machine
+`ultimaker2_plus_connect` definition. That is the current reference for machine
 geometry, nozzle variants, material profiles, and generated print metadata.
 
 ## Why generic Marlin profiles are unsafe
 
-The Connect controller is not standard modern Marlin. It uses a framed
-sequence/CRC serial transport and private command meanings. In particular:
+<div class="deneb-callout deneb-callout-danger">
+  <p class="deneb-callout-title">Controller protocol hazard</p>
+  <p>The UltiMaker 2+ Connect controller is <strong>not</strong> standard modern Marlin. It uses a framed sequence/CRC serial transport and private G-code/M-code meanings—generic Marlin start/end templates can trigger unintended quick-stops or power-budget commands.</p>
+</div>
 
 | Code | Connect/Deneb meaning | Generic modern-Marlin risk |
 | --- | --- | --- |
-| M401 | Quick-stop and stopped-position report | Modern Marlin uses it to deploy a probe |
-| M290 | Controller power budget | Modern Marlin uses it for babystepping |
-| M405-M407 | Connect flow-sensor control/readout | Modern Marlin uses them for filament-width sensing |
-| M142 w... | Frame light | Connect requires lowercase w |
-| M12030 | Top-cap fan | Private Connect command |
-| M109/M190 | Deneb accepts and host-rewrites heater waits | Connect controller has no native handlers |
-| G280 | Deneb/legacy prime marker | Not a controller G-code |
-| G10/G11 | Not implemented by public Connect source | Firmware-retract output is unsafe to assume |
+| `M401` | Quick-stop and stopped-position report | Modern Marlin uses it to deploy a probe |
+| `M290` | Controller power budget | Modern Marlin uses it for babystepping |
+| `M405`–`M407` | Connect flow-sensor control/readout | Modern Marlin uses them for filament-width sensing |
+| `M142 w...` | Frame light | Connect requires lowercase `w` |
+| `M12030` | Top-cap fan | Private Connect command |
+| `M109`/`M190` | Deneb accepts and host-rewrites heater waits | Connect controller has no native handlers |
+| `G280` | Deneb/legacy prime marker | Not a controller G-code |
+| `G10`/`G11` | Not implemented by public Connect source | Firmware-retract output is unsafe to assume |
 
 These differences matter both before and after the modern Marlin port. Profiles
 must be versioned against the Deneb host and controller protocol versions.
 
 ## Draft configuration for unsupported slicers
+
+<div class="deneb-chip-panel">
+  <p class="deneb-chip-panel-head">Intended Deneb boundary (draft — not yet a final allowlist)</p>
+  <div class="deneb-chip-group">
+    <span class="deneb-chip deneb-chip-ok">M104</span>
+    <span class="deneb-chip deneb-chip-ok">M140</span>
+    <span class="deneb-chip deneb-chip-ok">M109</span>
+    <span class="deneb-chip deneb-chip-ok">M190</span>
+    <span class="deneb-chip deneb-chip-ok">M106</span>
+    <span class="deneb-chip deneb-chip-ok">M107</span>
+    <span class="deneb-chip deneb-chip-ok">M82</span>
+    <span class="deneb-chip deneb-chip-ok">M83</span>
+    <span class="deneb-chip deneb-chip-ok">M400</span>
+    <span class="deneb-chip deneb-chip-ok">G0 / G1</span>
+    <span class="deneb-chip deneb-chip-ok">G2 / G3</span>
+    <span class="deneb-chip deneb-chip-ok">G90</span>
+    <span class="deneb-chip deneb-chip-ok">G91</span>
+    <span class="deneb-chip deneb-chip-ok">G92</span>
+  </div>
+</div>
+
+<div class="deneb-chip-panel">
+  <p class="deneb-chip-panel-head">Do not emit from generic printer profiles</p>
+  <div class="deneb-chip-group">
+    <span class="deneb-chip deneb-chip-danger">M290</span>
+    <span class="deneb-chip deneb-chip-danger">M401</span>
+    <span class="deneb-chip deneb-chip-danger">M405</span>
+    <span class="deneb-chip deneb-chip-danger">M406</span>
+    <span class="deneb-chip deneb-chip-danger">M407</span>
+    <span class="deneb-chip deneb-chip-danger">M998</span>
+    <span class="deneb-chip deneb-chip-danger">M12000+</span>
+    <span class="deneb-chip deneb-chip-danger">G10 / G11</span>
+  </div>
+</div>
 
 This is a compatibility-development starting point, not a release-ready profile:
 
@@ -50,11 +101,11 @@ This is a compatibility-development starting point, not a release-ready profile:
    limits from the matching Cura definition; do not guess them.
 2. Select file-based Marlin G-code output, but upload the completed file through
    Deneb. Never connect the slicer directly to the controller UART.
-3. Use slicer-generated extrusion moves rather than firmware retract G10/G11.
-4. M104, M140, M109, M190, M106, M107, M82, M83, M400, G0/G1, G2/G3, G90,
-   G91, and G92 are within the current intended Deneb boundary. This is not yet
+3. Use slicer-generated extrusion moves rather than firmware retract `G10`/`G11`.
+4. `M104`, `M140`, `M109`, `M190`, `M106`, `M107`, `M82`, `M83`, `M400`, `G0`/`G1`, `G2`/`G3`, `G90`,
+   `G91`, and `G92` are within the current intended Deneb boundary. This is not yet
    a complete allowlist or third-party-profile proof.
-5. Do not emit M290, M401, M405, M406, M407, M998, or M12000-series commands
+5. Do not emit `M290`, `M401`, `M405`, `M406`, `M407`, `M998`, or `M12000`-series commands
    from a generic printer profile.
 6. Do not add lighting, top-cap, homing, probing, or controller-configuration
    commands to ordinary print-job start/end G-code.
@@ -69,21 +120,21 @@ fixtures prove the combined behavior.
 
 ## Required work before calling a slicer supported
 
-- Export and version the actual profile and reviewed start/end templates.
-- Generate representative jobs covering layers, arcs, retracts, travel, support,
-  cooling, heating, pauses, completion, and abort.
-- Add a preflight validator that classifies every command as pass-through,
-  rewritten, Deneb-only, controller-private, unsupported, or
-  unsafe/conflicting.
-- Reject unknown or unsafe commands before any heat or motion.
-- Run host conformance first, then target testing under the physical-machine
-  safety contract.
-- Publish the Deneb version, controller-firmware version, slicer version, and
-  profile hash used for each accepted profile.
+<div class="deneb-checklist">
+  <p class="deneb-checklist-head">Conformance checklist for third-party slicers</p>
+  <ul>
+    <li><span class="deneb-checklist-num">01</span><span>Export and version the actual profile and reviewed start/end templates.</span></li>
+    <li><span class="deneb-checklist-num">02</span><span>Generate representative jobs covering layers, arcs, retracts, travel, support, cooling, heating, pauses, completion, and abort.</span></li>
+    <li><span class="deneb-checklist-num">03</span><span>Add a preflight validator classifying every command as pass-through, rewritten, Deneb-only, controller-private, unsupported, or unsafe/conflicting.</span></li>
+    <li><span class="deneb-checklist-num">04</span><span>Reject unknown or unsafe commands before any heat or motion.</span></li>
+    <li><span class="deneb-checklist-num">05</span><span>Run host conformance first, then target testing under the physical-machine safety contract.</span></li>
+    <li><span class="deneb-checklist-num">06</span><span>Publish the Deneb version, controller-firmware version, slicer version, and profile hash used for each accepted profile.</span></li>
+  </ul>
+</div>
 
 ## Known source discrepancy
 
-Current native prime paths emit G10, while public Connect source removed G10 and
-G11. Existing Cura happy-path target evidence does not prove those individual
-commands behaved as intended. Resolve that discrepancy before publishing
-third-party profiles or treating the command table as a final allowlist.
+<div class="deneb-callout deneb-callout-warn">
+  <p class="deneb-callout-title">Open firmware-retract discrepancy</p>
+  <p>Current native prime paths emit <code>G10</code>, while public Connect source removed <code>G10</code> and <code>G11</code>. Existing Cura happy-path target evidence does not prove those individual commands behaved as intended. Resolve that discrepancy before publishing third-party profiles or treating the command table as a final allowlist.</p>
+</div>
