@@ -271,9 +271,9 @@ static lv_obj_t *level_create_step_node(lv_obj_t *parent, const char *text)
     lv_obj_remove_flag(node, LV_OBJ_FLAG_SCROLLABLE);
 
     /* Active step (USER_1) */
-    lv_obj_set_style_bg_color(node, lv_color_hex(UI_COLOR_GOLD), LV_STATE_USER_1);
-    lv_obj_set_style_border_color(node, lv_color_hex(UI_COLOR_GOLD), LV_STATE_USER_1);
-    lv_obj_set_style_text_color(node, lv_color_hex(UI_COLOR_TEXT_ON_GOLD), LV_STATE_USER_1);
+    lv_obj_set_style_bg_color(node, lv_color_hex(UI_COLOR_PRIMARY), LV_STATE_USER_1);
+    lv_obj_set_style_border_color(node, lv_color_hex(UI_COLOR_PRIMARY_BDR), LV_STATE_USER_1);
+    lv_obj_set_style_text_color(node, lv_color_hex(UI_COLOR_TEXT_ON_ACCENT), LV_STATE_USER_1);
 
     /* Completed step (CHECKED) */
     lv_obj_set_style_bg_color(node, lv_color_hex(UI_COLOR_OK_SOFT), LV_STATE_CHECKED);
@@ -311,8 +311,6 @@ static lv_obj_t *level_create(void)
 
     /* Instruction / status card */
     lv_obj_t *info_card = ui_create_card(level_screen, 304, 82, 10);
-    ui_card_set_accent(info_card, UI_COLOR_GOLD);
-    lv_obj_set_style_pad_left(info_card, 12, 0);
 
     status_label = lv_label_create(info_card);
     lv_label_set_text(status_label, locale_get("level.message"));

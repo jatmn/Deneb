@@ -310,18 +310,16 @@ static lv_obj_t *material_create(void)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *info_card = ui_create_card(material_screen, 300, LV_SIZE_CONTENT, 10);
-    ui_card_set_accent(info_card, UI_COLOR_CYAN);
-    lv_obj_set_style_pad_left(info_card, 12, 0);
 
     lv_obj_t *info_label = lv_label_create(info_card);
     lv_label_set_text(info_label, locale_get("material.insert_material"));
     lv_obj_set_style_text_color(info_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(info_label, &deneb_font_14, 0);
-    lv_obj_set_width(info_label, 272);
+    lv_obj_set_width(info_label, 276);
     lv_label_set_long_mode(info_label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(info_label, LV_TEXT_ALIGN_LEFT, 0);
 
-    ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LOOP, UI_COLOR_GOLD,
+    ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LOOP, UI_COLOR_CYAN,
                        locale_get("material.load_change"), &deneb_font_14,
                        true, false, load_change_btn_cb, NULL);
     ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LIST, UI_COLOR_CYAN,
@@ -358,9 +356,7 @@ static lv_obj_t *material_workflow_create(void)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *panel = ui_create_card(workflow_screen, 304, 82, 8);
-    ui_card_set_accent(panel, UI_COLOR_GOLD);
-    lv_obj_set_style_pad_left(panel, 10, 0);
-    lv_obj_set_style_pad_right(panel, 9, 0);
+    lv_obj_set_style_pad_hor(panel, 9, 0);
 
     lv_obj_t *nozzle_lbl = lv_label_create(panel);
     lv_label_set_text(nozzle_lbl, locale_get("temp.nozzle"));

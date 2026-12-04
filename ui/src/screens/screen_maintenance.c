@@ -44,7 +44,7 @@ static lv_obj_t *maintenance_create(void)
                 locale_get("maintenance.update_firmware"), &screen_update);
     create_item(maintenance_screen, LV_SYMBOL_GPS, UI_COLOR_CYAN,
                 locale_get("maintenance.move_buildplate"), &screen_jog);
-    create_item(maintenance_screen, LV_SYMBOL_EDIT, UI_COLOR_GOLD,
+    create_item(maintenance_screen, LV_SYMBOL_EDIT, UI_COLOR_CYAN,
                 locale_get("maintenance.level_buildplate"), &screen_level);
     create_item(maintenance_screen, LV_SYMBOL_LIST, UI_COLOR_OK,
                 locale_get("maintenance.diagnostics"), &screen_diagnostics);

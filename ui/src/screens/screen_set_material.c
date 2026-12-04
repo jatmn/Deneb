@@ -116,8 +116,7 @@ static lv_obj_t *set_material_create(void)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *status_card = ui_create_card(screen, 300, LV_SIZE_CONTENT, 7);
-    ui_card_set_accent(status_card, UI_COLOR_CYAN);
-    lv_obj_set_style_pad_left(status_card, 10, 0);
+    lv_obj_set_style_pad_hor(status_card, 10, 0);
 
     status_label = lv_label_create(status_card);
     lv_label_set_text(status_label, "");

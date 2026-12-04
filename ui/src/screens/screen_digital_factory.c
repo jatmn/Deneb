@@ -319,8 +319,6 @@ static lv_obj_t *df_create(void)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *status_card = ui_create_card(df_screen, 300, 82, 10);
-    ui_card_set_accent(status_card, UI_COLOR_CYAN);
-    lv_obj_set_style_pad_left(status_card, 12, 0);
     lv_obj_set_flex_flow(status_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(status_card, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);

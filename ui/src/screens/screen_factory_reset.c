@@ -63,8 +63,7 @@ static lv_obj_t *reset_create(void)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *card = ui_create_card(reset_screen, 300, 186, 12);
-    ui_card_set_accent(card, UI_COLOR_DANGER);
-    lv_obj_set_style_pad_left(card, 14, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(UI_COLOR_DANGER), 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);

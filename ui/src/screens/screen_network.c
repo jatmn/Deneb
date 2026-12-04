@@ -418,9 +418,7 @@ static lv_obj_t *network_create(void)
 
     /* Structured connection telemetry card */
     lv_obj_t *info_card = ui_create_card(network_screen, 300, LV_SIZE_CONTENT, 7);
-    ui_card_set_accent(info_card, UI_COLOR_CYAN);
-    lv_obj_set_style_pad_left(info_card, 10, 0);
-    lv_obj_set_style_pad_right(info_card, 9, 0);
+    lv_obj_set_style_pad_hor(info_card, 10, 0);
     lv_obj_set_flex_flow(info_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_gap(info_card, 5, 0);
 
@@ -443,7 +441,7 @@ static lv_obj_t *network_create(void)
 
     create_wifi_switch(network_screen);
 
-    create_action_btn(network_screen, LV_SYMBOL_WIFI, UI_COLOR_GOLD,
+    create_action_btn(network_screen, LV_SYMBOL_WIFI, UI_COLOR_CYAN,
                       locale_get("network.import_wifi"),
                       import_wifi_cb, &import_wifi_btn);
     create_action_btn(network_screen, LV_SYMBOL_USB, UI_COLOR_CYAN,

@@ -36,11 +36,18 @@
 #define UI_COLOR_TEXT          0xEDF2F7
 #define UI_COLOR_TEXT_DIM      0x8A96AC
 #define UI_COLOR_TEXT_DISABLED 0x4F5B70
-#define UI_COLOR_TEXT_ON_GOLD  0x0B0E14
+#define UI_COLOR_TEXT_ON_ACCENT 0xF8FAFC
 
-#define UI_COLOR_GOLD          0xF0B429
-#define UI_COLOR_GOLD_PRESSED  0xD99B16
-#define UI_COLOR_GOLD_SOFT     0x2A2312
+/* Primary celestial blue for CTAs & selected states */
+#define UI_COLOR_PRIMARY       0x1D4E89
+#define UI_COLOR_PRIMARY_PR    0x2762AA
+#define UI_COLOR_PRIMARY_BDR   0x3B82F6
+#define UI_COLOR_SELECT_BG     0x12263F
+
+/* Subtle starlight gold reserved for brand accent, nozzle heat, and caution */
+#define UI_COLOR_GOLD          0xE5A93B
+#define UI_COLOR_GOLD_PRESSED  0xC99028
+#define UI_COLOR_GOLD_SOFT     0x261F12
 
 #define UI_COLOR_CYAN          0x38BDF8
 #define UI_COLOR_CYAN_PRESSED  0x229ED9
@@ -65,7 +72,7 @@
 /* Radii */
 #define UI_RADIUS_SM           4
 #define UI_RADIUS_BTN          6
-#define UI_RADIUS_CARD         7
+#define UI_RADIUS_CARD         6
 #define UI_RADIUS_PILL         12
 
 typedef enum {
@@ -129,16 +136,6 @@ static inline lv_obj_t *ui_create_card(lv_obj_t *parent, int32_t w, int32_t h,
     return card;
 }
 
-static inline void ui_card_set_accent(lv_obj_t *card, uint32_t color_hex)
-{
-    lv_obj_set_style_border_color(card, lv_color_hex(color_hex), 0);
-    lv_obj_set_style_border_width(card, 3, 0);
-    lv_obj_set_style_border_side(card, LV_BORDER_SIDE_LEFT, 0);
-    lv_obj_set_style_outline_color(card, lv_color_hex(UI_COLOR_BORDER), 0);
-    lv_obj_set_style_outline_width(card, 1, 0);
-    lv_obj_set_style_outline_pad(card, 0, 0);
-}
-
 static inline lv_obj_t *ui_create_transparent_box(lv_obj_t *parent, int32_t w, int32_t h)
 {
     lv_obj_t *box = lv_obj_create(parent);
@@ -175,10 +172,10 @@ static inline void ui_style_btn(lv_obj_t *btn, ui_btn_variant_t variant)
 
     switch (variant) {
         case UI_BTN_PRIMARY:
-            bg = UI_COLOR_GOLD;
-            bg_pr = UI_COLOR_GOLD_PRESSED;
-            bdr = UI_COLOR_GOLD;
-            fg = UI_COLOR_TEXT_ON_GOLD;
+            bg = UI_COLOR_PRIMARY;
+            bg_pr = UI_COLOR_PRIMARY_PR;
+            bdr = UI_COLOR_PRIMARY_BDR;
+            fg = UI_COLOR_TEXT_ON_ACCENT;
             break;
         case UI_BTN_COOL:
             bg = UI_COLOR_CYAN_SOFT;
@@ -205,10 +202,10 @@ static inline void ui_style_btn(lv_obj_t *btn, ui_btn_variant_t variant)
             fg = 0xFFFFFF;
             break;
         case UI_BTN_SELECTED:
-            bg = UI_COLOR_GOLD_SOFT;
+            bg = UI_COLOR_SELECT_BG;
             bg_pr = UI_COLOR_CARD_ALT;
-            bdr = UI_COLOR_GOLD;
-            fg = UI_COLOR_GOLD;
+            bdr = UI_COLOR_CYAN;
+            fg = UI_COLOR_TEXT;
             break;
         case UI_BTN_DEFAULT:
         default:
@@ -295,7 +292,7 @@ static inline lv_obj_t *ui_create_list_row(lv_obj_t *parent, int32_t w, int32_t 
     if (chevron) {
         lv_obj_t *chev = lv_label_create(btn);
         lv_label_set_text(chev, LV_SYMBOL_RIGHT);
-        lv_obj_set_style_text_color(chev, lv_color_hex(selected ? UI_COLOR_GOLD : UI_COLOR_TEXT_DIM), 0);
+        lv_obj_set_style_text_color(chev, lv_color_hex(selected ? UI_COLOR_CYAN : UI_COLOR_TEXT_DIM), 0);
         lv_obj_set_style_text_font(chev, &deneb_font_12, 0);
         lv_obj_align(chev, LV_ALIGN_RIGHT_MID, 0, 0);
     }

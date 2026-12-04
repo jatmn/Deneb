@@ -108,8 +108,7 @@ static lv_obj_t *diagnostics_create(void)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *telem_card = ui_create_card(diagnostics_screen, 300, LV_SIZE_CONTENT, 8);
-    ui_card_set_accent(telem_card, UI_COLOR_CYAN);
-    lv_obj_set_style_pad_left(telem_card, 11, 0);
+    lv_obj_set_style_pad_hor(telem_card, 10, 0);
     lv_obj_set_flex_flow(telem_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_gap(telem_card, 5, 0);
 

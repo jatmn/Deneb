@@ -213,9 +213,9 @@ static lv_obj_t *jog_create(void)
         step_btns[i] = ui_create_btn(step_row, 52, 26, label_buf, &deneb_font_12,
                                      UI_BTN_DEFAULT, step_select_cb,
                                      (void *)(intptr_t)i, NULL);
-        lv_obj_set_style_bg_color(step_btns[i], lv_color_hex(UI_COLOR_GOLD_SOFT), LV_STATE_CHECKED);
-        lv_obj_set_style_border_color(step_btns[i], lv_color_hex(UI_COLOR_GOLD), LV_STATE_CHECKED);
-        lv_obj_set_style_text_color(step_btns[i], lv_color_hex(UI_COLOR_GOLD), LV_STATE_CHECKED);
+        lv_obj_set_style_bg_color(step_btns[i], lv_color_hex(UI_COLOR_SELECT_BG), LV_STATE_CHECKED);
+        lv_obj_set_style_border_color(step_btns[i], lv_color_hex(UI_COLOR_CYAN), LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(step_btns[i], lv_color_hex(UI_COLOR_TEXT), LV_STATE_CHECKED);
     }
     update_step_buttons();
 
@@ -226,9 +226,7 @@ static lv_obj_t *jog_create(void)
                           LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
     lv_obj_t *z_card = ui_create_card(right_col, 134, 82, 5);
-    ui_card_set_accent(z_card, UI_COLOR_CYAN);
-    lv_obj_set_style_pad_left(z_card, 8, 0);
-    lv_obj_set_style_pad_right(z_card, 6, 0);
+    lv_obj_set_style_pad_hor(z_card, 7, 0);
     lv_obj_set_flex_flow(z_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(z_card, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);

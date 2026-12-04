@@ -47,13 +47,13 @@ static lv_obj_t *settings_create(void)
 
     create_nav_btn(settings_screen, LV_SYMBOL_EDIT, UI_COLOR_CYAN,
                    locale_get("settings.language"), &screen_language);
-    create_nav_btn(settings_screen, LV_SYMBOL_SETTINGS, UI_COLOR_GOLD,
+    create_nav_btn(settings_screen, LV_SYMBOL_SETTINGS, UI_COLOR_CYAN,
                    locale_get("settings.nozzle_size"), &screen_nozzle_size);
     create_nav_btn(settings_screen, LV_SYMBOL_WIFI, UI_COLOR_OK,
                    locale_get("settings.network"), &screen_network);
     create_nav_btn(settings_screen, LV_SYMBOL_UPLOAD, UI_COLOR_CYAN,
                    locale_get("settings.digital_factory"), &screen_digital_factory);
-    create_nav_btn(settings_screen, LV_SYMBOL_EYE_OPEN, UI_COLOR_GOLD,
+    create_nav_btn(settings_screen, LV_SYMBOL_EYE_OPEN, UI_COLOR_TEXT,
                    locale_get("settings.frame_lighting"), &screen_frame_lighting);
     create_nav_btn(settings_screen, LV_SYMBOL_WARNING, UI_COLOR_DANGER,
                    locale_get("settings.factory_reset"), &screen_factory_reset);

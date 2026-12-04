@@ -113,9 +113,7 @@ static lv_obj_t *create_temp_control(lv_obj_t *parent, const char *title,
                                      lv_obj_t **out_target)
 {
     lv_obj_t *panel = ui_create_card(parent, 304, 70, 7);
-    ui_card_set_accent(panel, accent_hex);
-    lv_obj_set_style_pad_left(panel, 10, 0);
-    lv_obj_set_style_pad_right(panel, 9, 0);
+    lv_obj_set_style_pad_hor(panel, 9, 0);
 
     lv_obj_t *icon_img = lv_image_create(panel);
     lv_image_set_src(icon_img, icon);

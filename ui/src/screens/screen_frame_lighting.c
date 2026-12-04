@@ -128,9 +128,7 @@ static lv_obj_t *frame_create(void)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *slider_card = ui_create_card(frame_screen, 300, 80, 10);
-    ui_card_set_accent(slider_card, UI_COLOR_GOLD);
-    lv_obj_set_style_pad_left(slider_card, 14, 0);
-    lv_obj_set_style_pad_right(slider_card, 14, 0);
+    lv_obj_set_style_pad_hor(slider_card, 14, 0);
 
     brightness_label = lv_label_create(slider_card);
     lv_obj_set_width(brightness_label, 270);
@@ -145,7 +143,7 @@ static lv_obj_t *frame_create(void)
     lv_obj_align(brightness_slider, LV_ALIGN_BOTTOM_MID, 0, -10);
     lv_slider_set_range(brightness_slider, 1, 100);
     lv_slider_set_value(brightness_slider, saved_light.brightness, LV_ANIM_OFF);
-    ui_style_slider(brightness_slider, UI_COLOR_GOLD);
+    ui_style_slider(brightness_slider, UI_COLOR_CYAN);
     lv_obj_add_event_cb(brightness_slider, brightness_slider_cb,
                         LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(brightness_slider, brightness_slider_release_cb,

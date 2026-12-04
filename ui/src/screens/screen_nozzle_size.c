@@ -113,7 +113,7 @@ static lv_obj_t *nozzle_create(void)
                       deneb_print_profile_nozzle_label_from_size(selected_size));
     lv_label_set_long_mode(status_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_GOLD), 0);
+    lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_CYAN), 0);
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
     lv_obj_center(status_label);
 

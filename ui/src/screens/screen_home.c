@@ -29,13 +29,11 @@ static void btn_click_cb(lv_event_t *e)
 
 static void create_menu_item(lv_obj_t *parent, const char *icon,
                              uint32_t icon_color, const char *text,
-                             const screen_ops_t *target, bool featured)
+                             const screen_ops_t *target)
 {
-    lv_obj_t *btn = ui_create_list_row(parent, 300, 36, icon, icon_color,
-                                       text, &deneb_font_14, true, false,
-                                       btn_click_cb, (void *)target);
-    if (featured)
-        ui_card_set_accent(btn, UI_COLOR_GOLD);
+    ui_create_list_row(parent, 300, 36, icon, icon_color,
+                       text, &deneb_font_14, true, false,
+                       btn_click_cb, (void *)target);
 }
 
 static lv_obj_t *home_create(void)
@@ -45,20 +43,20 @@ static lv_obj_t *home_create(void)
     lv_obj_set_flex_align(home_screen, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    create_menu_item(home_screen, LV_SYMBOL_HOME, UI_COLOR_GOLD,
-                     locale_get("menu.status"), &screen_status, true);
+    create_menu_item(home_screen, LV_SYMBOL_HOME, UI_COLOR_CYAN,
+                     locale_get("menu.status"), &screen_status);
     create_menu_item(home_screen, LV_SYMBOL_SD_CARD, UI_COLOR_OK,
-                     locale_get("menu.print"), &screen_print, false);
+                     locale_get("menu.print"), &screen_print);
     create_menu_item(home_screen, LV_SYMBOL_LOOP, UI_COLOR_CYAN,
-                     locale_get("menu.material"), &screen_material, false);
+                     locale_get("menu.material"), &screen_material);
     create_menu_item(home_screen, LV_SYMBOL_CHARGE, UI_COLOR_GOLD,
-                     locale_get("menu.temp"), &screen_temp, false);
+                     locale_get("menu.temp"), &screen_temp);
     create_menu_item(home_screen, LV_SYMBOL_GPS, UI_COLOR_CYAN,
-                     locale_get("menu.jog"), &screen_jog, false);
-    create_menu_item(home_screen, LV_SYMBOL_EDIT, UI_COLOR_WARN,
-                     locale_get("menu.maintenance"), &screen_maintenance, false);
+                     locale_get("menu.jog"), &screen_jog);
+    create_menu_item(home_screen, LV_SYMBOL_EDIT, UI_COLOR_TEXT_DIM,
+                     locale_get("menu.maintenance"), &screen_maintenance);
     create_menu_item(home_screen, LV_SYMBOL_SETTINGS, UI_COLOR_TEXT_DIM,
-                     locale_get("menu.settings"), &screen_settings, false);
+                     locale_get("menu.settings"), &screen_settings);
 
     return home_screen;
 }

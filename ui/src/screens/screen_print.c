@@ -122,7 +122,7 @@ static void file_click_cb(lv_event_t *e)
 
     update_file_selection_styles();
     lv_label_set_text(preview_label, selected_name);
-    lv_obj_set_style_text_color(preview_label, lv_color_hex(UI_COLOR_GOLD), 0);
+    lv_obj_set_style_text_color(preview_label, lv_color_hex(UI_COLOR_CYAN), 0);
     const printer_state_t *s = backend_get_state();
     lv_label_set_text(status_msg,
                       s && s->connected ? locale_get("print.ready")

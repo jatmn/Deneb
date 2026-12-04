@@ -109,8 +109,8 @@ static void apply_badge_state(deneb_print_display_state_t state)
         return;
     last_badge_state = (int)state;
 
-    uint32_t bg = UI_COLOR_GOLD_SOFT;
-    uint32_t fg = UI_COLOR_GOLD;
+    uint32_t bg = UI_COLOR_CYAN_SOFT;
+    uint32_t fg = UI_COLOR_CYAN;
 
     switch (state) {
         case DENEB_PRINT_DISPLAY_STATE_PRINTING:
@@ -411,11 +411,9 @@ static lv_obj_t *status_create(void)
     lv_obj_center(state_label);
     apply_badge_state(DENEB_PRINT_DISPLAY_STATE_IDLE);
 
-    /* Temperature telemetry card with gold left accent bar */
+    /* Temperature telemetry card */
     lv_obj_t *telem_card = ui_create_card(info_col, 184, 56, 5);
-    ui_card_set_accent(telem_card, UI_COLOR_GOLD);
-    lv_obj_set_style_pad_left(telem_card, 8, 0);
-    lv_obj_set_style_pad_right(telem_card, 8, 0);
+    lv_obj_set_style_pad_hor(telem_card, 8, 0);
     lv_obj_set_flex_flow(telem_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(telem_card, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
@@ -456,7 +454,7 @@ static lv_obj_t *status_create(void)
 
     progress_label = lv_label_create(meta_row);
     lv_label_set_text(progress_label, "0%");
-    lv_obj_set_style_text_color(progress_label, lv_color_hex(UI_COLOR_GOLD), 0);
+    lv_obj_set_style_text_color(progress_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(progress_label, &deneb_font_12, 0);
     lv_obj_set_width(progress_label, 46);
     lv_obj_set_style_text_align(progress_label, LV_TEXT_ALIGN_RIGHT, 0);
@@ -470,7 +468,7 @@ static lv_obj_t *status_create(void)
     lv_obj_set_style_bg_color(progress_bar, lv_color_hex(UI_COLOR_TRACK), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(progress_bar, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(progress_bar, 4, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(progress_bar, lv_color_hex(UI_COLOR_GOLD), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(progress_bar, lv_color_hex(UI_COLOR_CYAN), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(progress_bar, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(progress_bar, 4, LV_PART_INDICATOR);
 

@@ -63,14 +63,12 @@ static lv_obj_t *language_create(void)
             continue;
 
         bool selected = active_lang && strcmp(active_lang, choice->code) == 0;
-        lv_obj_t *btn = ui_create_list_row(language_screen, 300, 34,
-                                           selected ? LV_SYMBOL_OK : NULL,
-                                           UI_COLOR_GOLD,
-                                           locale_get(choice->label_key),
-                                           &deneb_font_12, false, selected,
-                                           lang_btn_cb, (void *)choice->code);
-        if (selected)
-            ui_card_set_accent(btn, UI_COLOR_GOLD);
+        ui_create_list_row(language_screen, 300, 34,
+                           selected ? LV_SYMBOL_OK : NULL,
+                           UI_COLOR_CYAN,
+                           locale_get(choice->label_key),
+                           &deneb_font_12, false, selected,
+                           lang_btn_cb, (void *)choice->code);
     }
 
     status_label = lv_label_create(language_screen);
