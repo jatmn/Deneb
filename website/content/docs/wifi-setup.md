@@ -64,15 +64,15 @@ Build and download a clean UTF-8 (no BOM) `wifi.txt` locally in your browser—n
         <input id="wifi-ip" type="text" data-field="ip" placeholder="192.168.1.100" autocomplete="off">
       </div>
       <div class="deneb-field">
-        <label for="wifi-mask">Netmask</label>
+        <label for="wifi-mask">Netmask (static IP only)</label>
         <input id="wifi-mask" type="text" data-field="netmask" placeholder="255.255.255.0" autocomplete="off">
       </div>
       <div class="deneb-field">
-        <label for="wifi-gw">Gateway</label>
+        <label for="wifi-gw">Gateway (static IP only)</label>
         <input id="wifi-gw" type="text" data-field="gateway" placeholder="192.168.1.1" autocomplete="off">
       </div>
       <div class="deneb-field is-full">
-        <label for="wifi-dns">DNS server(s) (space-separated)</label>
+        <label for="wifi-dns">DNS server(s) (static IP only, space-separated)</label>
         <input id="wifi-dns" type="text" data-field="dns" placeholder="8.8.8.8 8.8.4.4" autocomplete="off">
       </div>
       <div class="deneb-field is-full">
@@ -92,6 +92,7 @@ Build and download a clean UTF-8 (no BOM) `wifi.txt` locally in your browser—n
 password=MySecretPassword
 country=US
 </pre>
+      <p class="deneb-builder-status" data-builder-status role="status" aria-live="polite" hidden></p>
       <div class="deneb-builder-foot">Runs 100% locally in your browser · UTF-8 (no BOM) · LF line endings</div>
     </div>
   </div>

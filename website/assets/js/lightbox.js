@@ -8,6 +8,10 @@
     }
   }
 
+  function trim(str) {
+    return String(str || "").replace(/[\r\n]+/g, "").replace(/^\s+|\s+$/g, "");
+  }
+
   function getVisibleLinks() {
     var all = document.querySelectorAll("a.deneb-zoom");
     var visible = [];
@@ -158,7 +162,7 @@
     var activeGroup = "all";
 
     function applyFilter() {
-      var query = searchInput ? searchInput.value.replace(/^\s+|\s+$/g, "").toLowerCase() : "";
+      var query = searchInput ? trim(searchInput.value).toLowerCase() : "";
       var shown = 0;
       for (var i = 0; i < cards.length; i += 1) {
         var cat = cards[i].getAttribute("data-category") || "";
@@ -202,15 +206,7 @@
     }
   }
 
-  function copyText(text, onDone) {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      navigator.clipboard.writeText(text).then(function () {
-        onDone(true);
-      }, function () {
-        onDone(false);
-      });
-      return;
-    }
+  function copyViaTextarea(text) {
     var area = document.createElement("textarea");
     area.value = text;
     area.setAttribute("readonly", "");
@@ -220,12 +216,33 @@
     area.select();
     var ok;
     try {
-      ok = document.execCommand("copy");
+      ok = Boolean(document.execCommand("copy"));
     } catch (err) {
       ok = false;
     }
     document.body.removeChild(area);
-    onDone(ok);
+    return ok;
+  }
+
+  function copyText(text, isCurrent, onDone) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).then(function () {
+        if (!isCurrent()) {
+          return;
+        }
+        onDone(true);
+      }, function () {
+        if (!isCurrent()) {
+          return;
+        }
+        onDone(copyViaTextarea(text));
+      });
+      return;
+    }
+    if (!isCurrent()) {
+      return;
+    }
+    onDone(copyViaTextarea(text));
   }
 
   function downloadFile(filename, text) {
@@ -253,10 +270,13 @@
     var kind = root.getAttribute("data-net-builder");
     var filename = kind === "eth" ? "eth.txt" : "wifi.txt";
     var output = root.querySelector("[data-builder-output]");
+    var statusEl = root.querySelector("[data-builder-status]");
     var copyBtn = root.querySelector("[data-builder-copy]");
     var dlBtn = root.querySelector("[data-builder-download]");
     var presets = root.querySelectorAll("button[data-preset]");
     var fields = root.querySelectorAll("[data-field]");
+    var copySeq = 0;
+    var copyTimer = null;
 
     function fieldMap() {
       var map = {};
@@ -267,19 +287,63 @@
       return map;
     }
 
-    function buildText() {
+    function clearPresets() {
+      for (var p = 0; p < presets.length; p += 1) {
+        presets[p].classList.remove("is-active");
+        presets[p].setAttribute("aria-pressed", "false");
+      }
+    }
+
+    function buildState() {
       var map = fieldMap();
+      var warnings = [];
+      var ipVal = map.ip ? trim(map.ip.value) : "";
+
+      if (kind === "wifi") {
+        var ssidVal = map.ssid ? trim(map.ssid.value) : "";
+        if (!ssidVal) {
+          return {
+            valid: false,
+            text: "# Enter an SSID above before copying or downloading wifi.txt\n",
+            message: "SSID is required; the printer rejects wifi.txt without an ssid= entry.",
+            level: "error"
+          };
+        }
+      }
+
+      var ignoredStatic = [];
+      if (!ipVal) {
+        var staticKeys = ["netmask", "gateway", "dns"];
+        for (var s = 0; s < staticKeys.length; s += 1) {
+          var sKey = staticKeys[s];
+          if (map[sKey] && trim(map[sKey].value)) {
+            ignoredStatic.push(sKey);
+          }
+        }
+        if (ignoredStatic.length) {
+          warnings.push(
+            "DHCP mode (static IP blank): omitted " +
+            ignoredStatic.join(", ") +
+            " because Deneb uses DHCP-provided network settings unless ip= is set."
+          );
+        }
+      }
+
       var lines = [];
       var order = kind === "eth"
         ? ["hostname", "ip", "netmask", "gateway", "dns", "ntp"]
         : ["ssid", "password", "encryption", "country", "hostname", "ip", "netmask", "gateway", "dns", "ntp"];
+
       for (var i = 0; i < order.length; i += 1) {
         var key = order[i];
         var el = map[key];
         if (!el) {
           continue;
         }
-        var val = el.value.replace(/[\r\n]+/g, "").replace(/^\s+|\s+$/g, "");
+        if (!ipVal && (key === "netmask" || key === "gateway" || key === "dns")) {
+          continue;
+        }
+        var val = trim(el.value);
         if (!val) {
           continue;
         }
@@ -288,19 +352,42 @@
         }
         lines.push(key + "=" + val);
       }
-      if (!lines.length) {
-        if (kind === "eth") {
-          return "# Omit ip= to reset Ethernet to DHCP\n";
-        }
-        return "# Enter at least ssid= above\n";
+
+      if (!lines.length && kind === "eth") {
+        return {
+          valid: true,
+          text: "# Omit ip= to reset Ethernet to DHCP\n",
+          message: warnings.join(" "),
+          level: warnings.length ? "warn" : ""
+        };
       }
-      return lines.join("\n") + "\n";
+
+      return {
+        valid: true,
+        text: lines.join("\n") + "\n",
+        message: warnings.join(" "),
+        level: warnings.length ? "warn" : ""
+      };
     }
 
     function update() {
+      var state = buildState();
       if (output) {
-        output.textContent = buildText();
+        output.textContent = state.text;
       }
+      if (copyBtn) {
+        copyBtn.disabled = !state.valid;
+      }
+      if (dlBtn) {
+        dlBtn.disabled = !state.valid;
+      }
+      if (statusEl) {
+        statusEl.textContent = state.message;
+        statusEl.hidden = !state.message;
+        statusEl.classList.toggle("is-error", state.level === "error");
+        statusEl.classList.toggle("is-warn", state.level === "warn");
+      }
+      return state;
     }
 
     function applyPreset(name) {
@@ -338,9 +425,14 @@
       update();
     }
 
+    function onFieldEdit() {
+      clearPresets();
+      update();
+    }
+
     for (var j = 0; j < fields.length; j += 1) {
-      fields[j].addEventListener("input", update);
-      fields[j].addEventListener("change", update);
+      fields[j].addEventListener("input", onFieldEdit);
+      fields[j].addEventListener("change", onFieldEdit);
     }
 
     root.addEventListener("click", function (event) {
@@ -352,12 +444,27 @@
 
     if (copyBtn) {
       copyBtn.addEventListener("click", function () {
-        var text = buildText();
-        copyText(text, function (ok) {
+        var state = update();
+        if (!state.valid) {
+          return;
+        }
+        copySeq += 1;
+        var seq = copySeq;
+        if (copyTimer !== null) {
+          window.clearTimeout(copyTimer);
+          copyTimer = null;
+        }
+        copyText(state.text, function () {
+          return seq === copySeq;
+        }, function (ok) {
           var original = copyBtn.getAttribute("data-label") || "Copy";
           copyBtn.textContent = ok ? "Copied ✓" : "Copy failed";
-          window.setTimeout(function () {
+          copyTimer = window.setTimeout(function () {
+            if (seq !== copySeq) {
+              return;
+            }
             copyBtn.textContent = original;
+            copyTimer = null;
           }, 1600);
         });
       });
@@ -365,7 +472,11 @@
 
     if (dlBtn) {
       dlBtn.addEventListener("click", function () {
-        downloadFile(filename, buildText());
+        var state = update();
+        if (!state.valid) {
+          return;
+        }
+        downloadFile(filename, state.text);
       });
     }
 

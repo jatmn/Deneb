@@ -1644,6 +1644,10 @@ html:not(.dark) .deneb-filter-btn.is-active {
   gap: 0.45rem;
 }
 
+.deneb-zoom-nav[hidden] {
+  display: none;
+}
+
 /* ==========================================================================
    Bottom Docs Pager (Previous / Next Cards)
    ========================================================================== */
@@ -2044,7 +2048,7 @@ main#content .content .hextra-tabs-panel {
    Enhanced Ordered Lists & Vertical Step Timelines
    ========================================================================== */
 
-main#content .content ol {
+main#content .content > ol {
   counter-reset: deneb-ol;
   list-style: none !important;
   padding-left: 0 !important;
@@ -2054,7 +2058,7 @@ main#content .content ol {
   gap: 0.72rem;
 }
 
-main#content .content ol > li {
+main#content .content > ol > li {
   counter-increment: deneb-ol;
   position: relative;
   padding: 0.72rem 1rem 0.72rem 2.95rem;
@@ -2064,7 +2068,7 @@ main#content .content ol > li {
   margin: 0 !important;
 }
 
-main#content .content ol > li::before {
+main#content .content > ol > li::before {
   content: counter(deneb-ol, decimal-leading-zero);
   position: absolute;
   left: 0.85rem;
@@ -2082,6 +2086,16 @@ main#content .content ol > li::before {
   align-items: center;
   justify-content: center;
   line-height: 1;
+}
+
+main#content .content ol ol {
+  list-style: lower-alpha !important;
+  padding-left: 1.4rem !important;
+  margin: 0.5rem 0 0.25rem;
+}
+
+main#content .content ol ol > li {
+  margin: 0.25rem 0 !important;
 }
 
 /* ==========================================================================
@@ -2745,6 +2759,34 @@ main#content .content ol > li::before {
 
 .deneb-builder-btn.is-primary:hover {
   background: #8be4f4;
+}
+
+.deneb-builder-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.deneb-builder-status {
+  margin: 0;
+  padding: 0.6rem 1rem;
+  border-top: 1px solid rgba(148, 184, 224, 0.16);
+  font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.deneb-builder-status[hidden] {
+  display: none;
+}
+
+.deneb-builder-status.is-warn {
+  background: rgba(244, 186, 73, 0.12);
+  color: #f4ba49;
+}
+
+.deneb-builder-status.is-error {
+  background: rgba(240, 86, 112, 0.14);
+  color: #ff889d;
 }
 
 .deneb-builder-code {

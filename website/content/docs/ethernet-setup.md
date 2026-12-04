@@ -36,11 +36,11 @@ Generate a clean `eth.txt` locally in your browser, copy it to a FAT32 USB root,
         <input id="eth-ip" type="text" data-field="ip" value="192.168.1.100" autocomplete="off">
       </div>
       <div class="deneb-field">
-        <label for="eth-mask">Netmask</label>
+        <label for="eth-mask">Netmask (static IP only)</label>
         <input id="eth-mask" type="text" data-field="netmask" value="255.255.255.0" autocomplete="off">
       </div>
       <div class="deneb-field">
-        <label for="eth-gw">Gateway</label>
+        <label for="eth-gw">Gateway (static IP only)</label>
         <input id="eth-gw" type="text" data-field="gateway" value="192.168.1.1" autocomplete="off">
       </div>
       <div class="deneb-field">
@@ -48,7 +48,7 @@ Generate a clean `eth.txt` locally in your browser, copy it to a FAT32 USB root,
         <input id="eth-host" type="text" data-field="hostname" placeholder="Printer-3D-01" autocomplete="off">
       </div>
       <div class="deneb-field is-full">
-        <label for="eth-dns">DNS server(s) (space-separated)</label>
+        <label for="eth-dns">DNS server(s) (static IP only, space-separated)</label>
         <input id="eth-dns" type="text" data-field="dns" value="8.8.8.8" autocomplete="off">
       </div>
       <div class="deneb-field is-full">
@@ -69,6 +69,7 @@ netmask=255.255.255.0
 gateway=192.168.1.1
 dns=8.8.8.8
 </pre>
+      <p class="deneb-builder-status" data-builder-status role="status" aria-live="polite" hidden></p>
       <div class="deneb-builder-foot">Runs 100% locally in your browser · UTF-8 (no BOM) · LF line endings</div>
     </div>
   </div>
