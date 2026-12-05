@@ -17,17 +17,11 @@
 #define LV_COLOR_FORMAT_DEFAULT LV_COLOR_FORMAT_RGB565
 
 /*====================
-   MEMORY
- *====================*/
-#define LV_MEM_CUSTOM           0
-#define LV_MEM_SIZE             (160U * 1024U)
-
-/*====================
    STDLIB
  *====================*/
-#define LV_USE_STDLIB_MALLOC    LV_STDLIB_BUILTIN
-#define LV_USE_STDLIB_STRING    LV_STDLIB_BUILTIN
-#define LV_USE_STDLIB_SPRINTF   LV_STDLIB_BUILTIN
+#define LV_USE_STDLIB_MALLOC    LV_STDLIB_CLIB
+#define LV_USE_STDLIB_STRING    LV_STDLIB_CLIB
+#define LV_USE_STDLIB_SPRINTF   LV_STDLIB_CLIB
 
 /*====================
    HAL / OS
@@ -42,6 +36,18 @@
 #define LV_USE_DRAW_SW          1
 #define LV_DRAW_BUF_STRIDE_ALIGN  1
 #define LV_DRAW_BUF_ALIGN         4
+/* Only compile software blenders for color formats Deneb actually uses. */
+#define LV_DRAW_SW_SUPPORT_RGB565                 1
+#define LV_DRAW_SW_SUPPORT_RGB565_SWAPPED         0
+#define LV_DRAW_SW_SUPPORT_RGB565A8               0
+#define LV_DRAW_SW_SUPPORT_RGB888                 0
+#define LV_DRAW_SW_SUPPORT_XRGB8888               0
+#define LV_DRAW_SW_SUPPORT_ARGB8888               1
+#define LV_DRAW_SW_SUPPORT_ARGB8888_PREMULTIPLIED 0
+#define LV_DRAW_SW_SUPPORT_L8                     0
+#define LV_DRAW_SW_SUPPORT_AL88                   0
+#define LV_DRAW_SW_SUPPORT_A8                     1
+#define LV_DRAW_SW_SUPPORT_I1                     0
 
 /*====================
    FEATURE CONFIG
@@ -177,7 +183,7 @@
 #define LV_FS_POSIX_PATH           ""
 #define LV_FS_POSIX_CACHE_SIZE     0
 
-#define LV_CACHE_DEF_SIZE          (80U * 1024U)
+#define LV_CACHE_DEF_SIZE          (16U * 1024U)
 
 #define LV_USE_LODEPNG             1
 #define LV_USE_LIBPNG              0

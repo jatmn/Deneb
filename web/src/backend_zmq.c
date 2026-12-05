@@ -412,6 +412,21 @@ static size_t serialize_status_event(char *event)
     return n > 0 && (size_t)n < STATUS_EVENT_CAP ? (size_t)n : 0;
 }
 
+static void configure_zmq_context(void *ctx)
+{
+    if (!ctx)
+        return;
+#ifdef ZMQ_IO_THREADS
+    (void)zmq_ctx_set(ctx, ZMQ_IO_THREADS, 1);
+#endif
+#ifdef ZMQ_MAX_SOCKETS
+    (void)zmq_ctx_set(ctx, ZMQ_MAX_SOCKETS, 16);
+#endif
+#ifdef ZMQ_THREAD_STACK_SIZE
+    (void)zmq_ctx_set(ctx, ZMQ_THREAD_STACK_SIZE, 65536);
+#endif
+}
+
 int backend_zmq_init(void)
 {
     memset(&state, 0, sizeof(state));
@@ -421,6 +436,7 @@ int backend_zmq_init(void)
 
     zmq_ctx = zmq_ctx_new();
     if (!zmq_ctx) return -1;
+    configure_zmq_context(zmq_ctx);
 
     /* Status SUB socket */
     status_sock = zmq_socket(zmq_ctx, ZMQ_SUB);

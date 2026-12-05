@@ -123,12 +123,44 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
         goto fail;
     }
 
+    int serial_poll_error = 0;
+
     for (;;) {
-        zmq_pollitem_t items[] = {{rep, 0, ZMQ_POLLIN, 0}};
-        int timeout = deneb_print_service_has_active_work(svc) ?
-                          DENEB_PRINTSVC_ACTIVE_POLL_MS :
-                          DENEB_PRINTSVC_IDLE_POLL_MS;
-        int rc = zmq_poll(items, 1, timeout);
+        zmq_pollitem_t items[2];
+        int item_count = 1;
+        int timeout;
+        int active = deneb_print_service_has_active_work(svc);
+
+        items[0] = (zmq_pollitem_t){rep, 0, ZMQ_POLLIN, 0};
+        if (svc->serial_ready && svc->serial.fd >= 0 && !serial_poll_error) {
+            items[item_count++] =
+                (zmq_pollitem_t){NULL, svc->serial.fd, ZMQ_POLLIN, 0};
+        }
+
+        if (last_status_publish_ms == 0 ||
+            (svc->serial_ready &&
+             svc->serial.rx_pending_pos < svc->serial.rx_pending_len)) {
+            timeout = 0;
+        } else if (active) {
+            timeout = DENEB_PRINTSVC_ACTIVE_POLL_MS;
+        } else if (svc->firmware_probe_pending ||
+                   deneb_flow_inflight(&svc->flow) != 0 ||
+                   serial_poll_error) {
+            timeout = DENEB_PRINTSVC_IDLE_POLL_MS;
+        } else {
+            long long now_ms = monotonic_ms();
+            long long elapsed = now_ms - last_status_publish_ms;
+            if (elapsed >= DENEB_PRINTSVC_IDLE_STATUS_PUBLISH_MS)
+                timeout = 0;
+            else if (elapsed < 0)
+                timeout = DENEB_PRINTSVC_IDLE_STATUS_PUBLISH_MS;
+            else
+                timeout = (int)(DENEB_PRINTSVC_IDLE_STATUS_PUBLISH_MS - elapsed);
+        }
+
+        int rc = zmq_poll(items, item_count, timeout);
+        if (item_count > 1 && rc > 0 && (items[1].revents & ZMQ_POLLERR))
+            serial_poll_error = 1;
 
         if (rc > 0 && (items[0].revents & ZMQ_POLLIN)) {
             char buf[1024];
@@ -148,7 +180,8 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
             }
         }
 
-        deneb_print_service_poll_motion(svc);
+        if (deneb_print_service_poll_motion(svc) >= 0 && svc->serial_ready)
+            serial_poll_error = 0;
         poll_job_burst(svc);
         {
             long long now_ms = monotonic_ms();

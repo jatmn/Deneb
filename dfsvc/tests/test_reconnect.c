@@ -65,6 +65,26 @@ int main(void)
     start = monotonic_ms();
     wait_for_retry(input, input, 0, &want_connect, &connect_requested);
     assert(monotonic_ms() - start < 100);
+
+    /* Connected loop deadline calculation and immediate ZMQ command wakeup. */
+    assert(next_connected_wait_ms(1000, 6000, 11000, 1000, DF_STATE_CONNECTED, 1000) == 5000);
+    assert(next_connected_wait_ms(1000, 6000, 3500, 1000, DF_STATE_CONNECTED, 1000) == 2500);
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    ws_client_t idle_ws;
+    memset(&idle_ws, 0, sizeof(idle_ws));
+    mbedtls_ssl_init(&idle_ws.ssl);
+    idle_ws.net.fd = sv[0];
+    publish_request(output, bridge, DISCONNECT_SERVICE "@execute|D1");
+    start = monotonic_ms();
+    assert(ws_wait_readable_or_command(&idle_ws, input, 5000) == 0);
+    assert(monotonic_ms() - start < 500);
+    assert(poll_connector_commands(input, input, &want_connect, &connect_requested));
+    assert(!want_connect);
+    mbedtls_ssl_free(&idle_ws.ssl);
+    close(sv[0]);
+    close(sv[1]);
+
     zmq_close(output);
     zmq_close(input);
     zmq_ctx_term(ctx);

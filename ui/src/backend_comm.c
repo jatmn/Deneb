@@ -125,6 +125,7 @@ static deneb_print_backend_route_t backend_route;
 static void *zmq_ctx = NULL;
 static void *status_socket = NULL;  /* SUB - native print status */
 static void *rpc_socket = NULL;     /* REQ - native print commands */
+static const char *rpc_socket_url = NULL;
 
 static printer_state_t state = {0};
 static int had_previous_status = 0;
@@ -151,17 +152,33 @@ static void configure_status_socket(void *socket)
     zmq_setsockopt(socket, ZMQ_CONFLATE, &conflate, sizeof(conflate));
 }
 
+static void configure_zmq_context(void *ctx)
+{
+    if (!ctx)
+        return;
+#ifdef ZMQ_IO_THREADS
+    (void)zmq_ctx_set(ctx, ZMQ_IO_THREADS, 1);
+#endif
+#ifdef ZMQ_MAX_SOCKETS
+    (void)zmq_ctx_set(ctx, ZMQ_MAX_SOCKETS, 16);
+#endif
+#ifdef ZMQ_THREAD_STACK_SIZE
+    (void)zmq_ctx_set(ctx, ZMQ_THREAD_STACK_SIZE, 65536);
+#endif
+}
+
 static void close_rpc_socket(void)
 {
     if (rpc_socket) {
         zmq_close(rpc_socket);
         rpc_socket = NULL;
     }
+    rpc_socket_url = NULL;
 }
 
 static int open_rpc_socket(void)
 {
-    if (!zmq_ctx)
+    if (!zmq_ctx || !backend_route.command_url)
         return -1;
 
     close_rpc_socket();
@@ -181,6 +198,7 @@ static int open_rpc_socket(void)
         return -1;
     }
 
+    rpc_socket_url = backend_route.command_url;
     return 0;
 }
 
@@ -289,6 +307,7 @@ int backend_init(void)
         fprintf(stderr, "backend: zmq_ctx_new failed\n");
         return -1;
     }
+    configure_zmq_context(zmq_ctx);
 
     /* SUB socket for status updates */
     status_socket = zmq_socket(zmq_ctx, ZMQ_SUB);
@@ -484,44 +503,44 @@ int backend_is_stop_print_inflight(void)
 
 static int send_rpc(const char *msg, size_t len)
 {
-    void *socket;
     int rc;
 
-    if (!zmq_ctx)
+    if (!zmq_ctx || !backend_route.command_url)
         return -1;
 
-    socket = zmq_socket(zmq_ctx, ZMQ_REQ);
-    if (!socket) {
-        fprintf(stderr, "backend: rpc socket failed\n");
-        return -1;
-    }
-    configure_socket_linger(socket);
-    if (zmq_connect(socket, backend_route.command_url) != 0) {
-        fprintf(stderr, "backend: connect %s failed: %s\n",
-                backend_route.command_url, zmq_strerror(errno));
-        zmq_close(socket);
-        return -1;
+    if (!rpc_socket || !rpc_socket_url ||
+        (rpc_socket_url != backend_route.command_url &&
+         strcmp(rpc_socket_url, backend_route.command_url) != 0)) {
+        if (open_rpc_socket() != 0)
+            return -1;
     }
 
-    rc = zmq_send(socket, msg, len, ZMQ_DONTWAIT);
+    rc = zmq_send(rpc_socket, msg, len, ZMQ_DONTWAIT);
     if (rc < 0) {
         fprintf(stderr, "backend: send failed: %s\n", zmq_strerror(errno));
-        zmq_close(socket);
+        close_rpc_socket();
         return -1;
     }
 
-    zmq_pollitem_t items[] = {{socket, 0, ZMQ_POLLIN, 0}};
+    zmq_pollitem_t items[] = {{rpc_socket, 0, ZMQ_POLLIN, 0}};
     rc = zmq_poll(items, 1, BACKEND_RPC_TIMEOUT_MS);
     if (rc > 0) {
         zmq_msg_t reply;
         zmq_msg_init(&reply);
-        rc = zmq_msg_recv(&reply, socket, 0);
-        int accepted = rc >= 0 && deneb_command_reply_accepted(
+        rc = zmq_msg_recv(&reply, rpc_socket, 0);
+        if (rc < 0) {
+            zmq_msg_close(&reply);
+            close_rpc_socket();
+            return -1;
+        }
+        int accepted = deneb_command_reply_accepted(
             zmq_msg_data(&reply), zmq_msg_size(&reply));
         last_operation_id = 0;
         if (accepted) {
             char json[1025];
             size_t size = zmq_msg_size(&reply);
+            if (size >= sizeof(json))
+                size = sizeof(json) - 1;
             memcpy(json, zmq_msg_data(&reply), size);
             json[size] = '\0';
             char id[32] = {0};
@@ -529,23 +548,17 @@ static int send_rpc(const char *msg, size_t len)
                 last_operation_id = deneb_manual_id_parse(id);
         }
         zmq_msg_close(&reply);
-        if (!accepted) {
-            zmq_close(socket);
-            return -1;
-        }
-    } else {
-        if (rc == 0)
-            fprintf(stderr, "backend: rpc reply timeout after %d ms\n",
-                    BACKEND_RPC_TIMEOUT_MS);
-        else
-            fprintf(stderr, "backend: rpc poll failed: %s\n",
-                    zmq_strerror(errno));
-        zmq_close(socket);
-        return -1;
+        return accepted ? 0 : -1;
     }
 
-    zmq_close(socket);
-    return 0;
+    if (rc == 0)
+        fprintf(stderr, "backend: rpc reply timeout after %d ms\n",
+                BACKEND_RPC_TIMEOUT_MS);
+    else
+        fprintf(stderr, "backend: rpc poll failed: %s\n",
+                zmq_strerror(errno));
+    close_rpc_socket();
+    return -1;
 }
 
 static int send_formatted_rpc(const char *msg, int len, size_t msg_size)

@@ -142,16 +142,18 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
 
 int deneb_status_serialize_frame(const deneb_status_t *status, char *out, size_t out_sz)
 {
-    char payload[1536];
+    static const char prefix[] = DENEB_PRINTSVC_STATUS_TOPIC "<";
+    const size_t prefix_len = sizeof(prefix) - 1;
     int payload_len;
-    int n;
 
-    payload_len = deneb_status_serialize_payload(status, payload, sizeof(payload));
+    if (!status || !out || out_sz <= prefix_len)
+        return -1;
+
+    memcpy(out, prefix, prefix_len);
+    payload_len = deneb_status_serialize_payload(status, out + prefix_len,
+                                                 out_sz - prefix_len);
     if (payload_len < 0)
         return -1;
 
-    n = snprintf(out, out_sz, "%s<%s", DENEB_PRINTSVC_STATUS_TOPIC, payload);
-    if (n < 0 || (size_t)n >= out_sz)
-        return -1;
-    return n;
+    return (int)prefix_len + payload_len;
 }

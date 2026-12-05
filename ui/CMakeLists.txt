@@ -101,7 +101,7 @@ set(LVGL_SOURCE_GLOBS
     "${LVGL_DIR}/src/osal/lv_os.c"
     "${LVGL_DIR}/src/osal/lv_os_none.c"
     "${LVGL_DIR}/src/stdlib/*.c"
-    "${LVGL_DIR}/src/stdlib/builtin/*.c"
+    "${LVGL_DIR}/src/stdlib/clib/*.c"
     "${LVGL_DIR}/src/themes/lv_theme.c"
     "${LVGL_DIR}/src/themes/default/*.c"
     "${LVGL_DIR}/src/tick/*.c"

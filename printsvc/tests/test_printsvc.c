@@ -4721,6 +4721,36 @@ static void test_print_job_file_metadata(void)
     deneb_print_job_file_metadata_init(&meta);
     assert(deneb_print_job_file_metadata_load(path, &meta) != 0);
 
+    /* Exercise streaming chunk boundaries, cross-chunk precedence, and 128 KiB limit. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    fputs(";EXTRUDER_TRAIN.0.MATERIAL.GUID:fallback-guid\n"
+          ";nozzle_size=0.4\n;TIME:10\n", f);
+    for (int i = 0; i < 4020; i++)
+        fputc(';', f);
+    fputs("\n;material_guid=primary-across-boundary\n"
+          ";print_core_id=0.8\n;PRINT.TIME:777\n"
+          ";PRINT.MIN.X:1.0\n;PRINT.MAX.Y:180.5\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(strcmp(meta.material_guid, "primary-across-boundary") == 0);
+    assert(strcmp(meta.nozzle_size, "0.8") == 0);
+    assert(meta.print_time_seconds == 777);
+    assert(meta.has_bounds && !meta.bounds_invalid);
+    assert(meta.bounds_field_mask == ((1u << 0) | (1u << 4)));
+    assert(meta.min_x == 1.0f && meta.max_y == 180.5f);
+
+    /* Metadata strictly past the 128 KiB scan window must not be loaded. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 131072; i++)
+        fputc(';', f);
+    fputs("\n;PRINT.TIME:999\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) != 0);
+
     f = fopen(path, "wb");
     assert(f != NULL);
     fputs("G28\n", f);

@@ -137,7 +137,19 @@ void api_http_init(void)
 
 int api_http_parse(http_request_t *req, const char *raw, size_t len)
 {
-    memset(req, 0, sizeof(*req));
+    /* Avoid zeroing the ~10 KiB headers/body arrays on every HTTP request. */
+    req->method[0] = '\0';
+    req->path[0] = '\0';
+    req->query[0] = '\0';
+    req->header_count = 0;
+    req->body[0] = '\0';
+    req->body_len = 0;
+    req->content_type[0] = '\0';
+    req->content_length = 0;
+    req->upload_path[0] = '\0';
+    req->upload_size = 0;
+    req->multipart_boundary[0] = '\0';
+    req->is_multipart = 0;
 
     /* Parse request line: METHOD PATH HTTP/1.x */
     const char *p = raw;
@@ -156,7 +168,7 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
     /* Split query string */
     char *q = strchr(req->path, '?');
     if (q) {
-        strncpy(req->query, q + 1, sizeof(req->query) - 1);
+        snprintf(req->query, sizeof(req->query), "%s", q + 1);
         *q = '\0';
     }
 
@@ -189,7 +201,8 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
 
             /* Extract specific headers */
             if (strcasecmp(req->headers[req->header_count].name, "Content-Type") == 0) {
-                strncpy(req->content_type, req->headers[req->header_count].value, sizeof(req->content_type) - 1);
+                snprintf(req->content_type, sizeof(req->content_type), "%s",
+                         req->headers[req->header_count].value);
                 /* Parse multipart boundary */
                 const char *bp = strstr(req->headers[req->header_count].value, "boundary=");
                 if (bp) {
@@ -222,8 +235,9 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
     if (body_start) {
         body_start += (body_start[0] == '\r' ? 4 : 2);
         size_t body_avail = (size_t)(raw + len - body_start);
-        if (body_avail > HTTP_MAX_BODY) body_avail = HTTP_MAX_BODY;
+        if (body_avail >= HTTP_MAX_BODY) body_avail = HTTP_MAX_BODY - 1;
         memcpy(req->body, body_start, body_avail);
+        req->body[body_avail] = '\0';
         req->body_len = (int)body_avail;
     }
 

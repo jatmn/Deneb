@@ -29,6 +29,7 @@ static uint8_t *fb_mem = NULL;
 static size_t fb_size = 0;
 static uint32_t fb_stride = FB_WIDTH * (FB_BPP / 8);
 static bool fb_bgr565 = false;
+static size_t fb_page_size = 0;
 
 _Alignas(LV_DRAW_BUF_ALIGN) static uint8_t buf1[FB_DRAW_BYTES];
 
@@ -36,8 +37,7 @@ static lv_display_t *disp = NULL;
 
 static void fb_sync_area(const lv_area_t *area)
 {
-    long page_size = sysconf(_SC_PAGESIZE);
-    if (page_size <= 0) {
+    if (fb_page_size == 0) {
         msync(fb_mem, fb_size, MS_ASYNC);
         return;
     }
@@ -47,7 +47,7 @@ static void fb_sync_area(const lv_area_t *area)
     if (end > fb_size)
         end = fb_size;
 
-    size_t page_mask = (size_t)page_size - 1U;
+    size_t page_mask = fb_page_size - 1U;
     size_t aligned_start = start & ~page_mask;
     size_t aligned_end = (end + page_mask) & ~page_mask;
     if (aligned_end > fb_size)
@@ -133,6 +133,8 @@ int fb_driver_init(void)
 
     fb_stride = finfo.line_length;
     fb_bgr565 = vinfo.red.offset == 0 && vinfo.blue.offset == 11;
+    long page_size = sysconf(_SC_PAGESIZE);
+    fb_page_size = page_size > 0 ? (size_t)page_size : 0;
 
     fb_size = finfo.smem_len;
     fb_mem = mmap(NULL, fb_size, PROT_READ | PROT_WRITE, MAP_SHARED, fb_fd, 0);

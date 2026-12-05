@@ -249,14 +249,23 @@ void api_deneb_locale_get(const http_request_t *req, http_response_t *resp)
     fseek(f, 0, SEEK_SET);
 
     /* Cap at 64KB to prevent OOM on corrupted files */
-    if (sz > 65536) { fclose(f); resp->status_code = 500; api_http_set_body_str(resp, "{}"); return; }
+    if (sz < 0 || sz > 65536) {
+        fclose(f);
+        resp->status_code = 500;
+        api_http_set_body_str(resp, "{}");
+        return;
+    }
 
     char *buf = malloc((size_t)sz + 1);
     if (buf) {
-        fread(buf, 1, (size_t)sz, f);
-        buf[sz] = '\0';
-        api_http_set_body(resp, buf, (size_t)sz);
-        free(buf);
+        size_t n = fread(buf, 1, (size_t)sz, f);
+        buf[n] = '\0';
+        free(resp->body);
+        resp->body = buf;
+        resp->body_len = n;
+    } else {
+        resp->status_code = 500;
+        api_http_set_body_str(resp, "{}");
     }
     fclose(f);
 }
@@ -282,11 +291,20 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
 
 void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
 {
+    enum { PRINT_JOBS_BODY_CAP = 32768, PRINT_JOBS_FILE_CAP = 16384 };
     (void)req;
-    static char buf[32768];
-    static char file_buf[16384];
+    char *buf = malloc(PRINT_JOBS_BODY_CAP);
+    char *file_buf = malloc(PRINT_JOBS_FILE_CAP);
+    if (!buf || !file_buf) {
+        free(buf);
+        free(file_buf);
+        resp->status_code = 500;
+        api_http_set_body_str(resp, "{\"message\":\"Out of memory\"}");
+        return;
+    }
+
     json_writer_t w;
-    json_init(&w, buf, sizeof(buf));
+    json_init(&w, buf, PRINT_JOBS_BODY_CAP);
     json_obj_open(&w);
 
     /* Current job */
@@ -296,6 +314,8 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
         char current_buf[512];
         if (deneb_print_job_summary_format_deneb_current_response(
                 &summary, current_buf, sizeof(current_buf)) < 0) {
+            free(file_buf);
+            free(buf);
             resp->status_code = 500;
             api_http_set_body_str(
                 resp, "{\"message\":\"Print job response too large\"}");
@@ -307,15 +327,19 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
     }
 
     /* Pending jobs */
-    deneb_pending_job_file_read_default_array_or_empty(file_buf, sizeof(file_buf));
+    deneb_pending_job_file_read_default_array_or_empty(file_buf, PRINT_JOBS_FILE_CAP);
     json_raw(&w, "pending", file_buf);
 
     /* History */
     deneb_print_history_read_default_array_or_empty(file_buf,
                                                    DENEB_PRINT_HISTORY_MAX_BYTES + 1);
     json_raw(&w, "history", file_buf);
+    free(file_buf);
 
     json_obj_close(&w);
-    json_len(&w);
-    api_http_set_body_str(resp, buf);
+    size_t body_len = (size_t)json_len(&w);
+    char *shrunk = realloc(buf, body_len + 1);
+    free(resp->body);
+    resp->body = shrunk ? shrunk : buf;
+    resp->body_len = body_len;
 }
