@@ -1,30 +1,58 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "config.h"
+
+#include <asm/ioctls.h>
+#include <asm/termbits.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 enum {
     IMAGE_FD = 3,
+    RESET_FD = 4,
+    CACHE_FD = 5,
     /* ATmega2560 flash minus the largest possible bootloader section. */
     APPLICATION_BYTES = 0x3e000,
     HEX_RECORD_BYTES = 5 + UINT8_MAX,
-    FLASH_READ_BYTES = 256,
+    FLASH_PAGE_BYTES = 256,
     FRAME_HEADER_BYTES = 5,
-    REQUEST_BYTES = 6,
-    RESPONSE_BYTES = FLASH_READ_BYTES + 3,
+    PROGRAM_HEADER_BYTES = 10,
+    REQUEST_BYTES = PROGRAM_HEADER_BYTES + FLASH_PAGE_BYTES,
+    RESPONSE_BYTES = FLASH_PAGE_BYTES + 3,
+    SIGN_ON_MAX_SIG_BYTES = 32,
+    SIGN_ON_NOISE_LIMIT = 256,
     COMMAND_TIMEOUT_MS = 1000,
-    FLASH_READ_TIMEOUT_MS = 5000,
+    SIGN_ON_TTY_TIMEOUT_MS = 250,
+    SIGN_ON_TTY_ATTEMPTS = 5,
+    FLASH_IO_TIMEOUT_MS = 5000,
+    RESET_HOLD_MS = 20,
+    RESET_SETTLE_MS = 150,
+    RESET_WRITE_TIMEOUT_MS = 100,
+    RESET_RELEASE_ATTEMPTS = 3,
+    RESET_RELEASE_RETRY_MS = 5,
+    DEFAULT_BAUD = 115200,
+    MIN_BAUD = 9600,
+    MAX_BAUD = 2000000,
     STK_START = 0x1b,
     STK_TOKEN = 0x0e,
     STK_OK = 0,
+    STK_SIGN_ON = 0x01,
     STK_LOAD_ADDRESS = 0x06,
+    STK_ENTER_PROGMODE = 0x10,
+    STK_LEAVE_PROGMODE = 0x11,
+    STK_PROGRAM_FLASH = 0x13,
     STK_READ_FLASH = 0x14,
     STK_READ_SIGNATURE = 0x1b
 };
@@ -33,6 +61,26 @@ typedef struct {
     uint8_t bytes[APPLICATION_BYTES];
     uint8_t present[APPLICATION_BYTES / 8];
 } firmware_image_t;
+
+typedef struct {
+    bool session;
+    bool write_flash;
+    bool reset;
+    bool cache_fd;
+    bool baud_set;
+    unsigned int baud;
+} verify_options_t;
+
+typedef struct {
+    int fd;
+    bool is_tty;
+    bool posix_locked;
+    bool locked;
+    struct termios2 saved_tio;
+    bool tio_saved;
+    int saved_flags;
+    bool flags_saved;
+} peer_t;
 
 typedef enum {
     VERIFY_MATCH = 0,
@@ -44,8 +92,66 @@ typedef enum {
     VERIFY_DISCONNECT,
     VERIFY_TRUNCATED,
     VERIFY_PROTOCOL,
-    VERIFY_MISMATCH
+    VERIFY_MISMATCH,
+    VERIFY_BUSY,
+    VERIFY_RESET,
+    VERIFY_PROGRAM,
+    VERIFY_CACHE
 } verify_result_t;
+
+static void print_usage(const char *program)
+{
+    fprintf(stderr,
+            "Usage: %s [--session] [--write-flash] [--reset] [--cache-fd] [--baud RATE] "
+            "3<IMAGE.hex (connected local stream socket or RW TTY on stdin; "
+            "optional writable reset GPIO on fd 4; optional writable cache receipt on fd 5)\n",
+            program);
+}
+
+static bool parse_baud(const char *arg, unsigned int *out_baud)
+{
+    if (!arg || arg[0] < '0' || arg[0] > '9')
+        return false;
+    errno = 0;
+    char *end = NULL;
+    unsigned long value = strtoul(arg, &end, 10);
+    if (errno != 0 || !end || *end != '\0' || value < MIN_BAUD || value > MAX_BAUD)
+        return false;
+    *out_baud = (unsigned int)value;
+    return true;
+}
+
+static bool parse_options(int argc, char **argv, verify_options_t *opts)
+{
+    opts->session = false;
+    opts->write_flash = false;
+    opts->reset = false;
+    opts->cache_fd = false;
+    opts->baud_set = false;
+    opts->baud = DEFAULT_BAUD;
+
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--session") == 0) {
+            opts->session = true;
+        } else if (strcmp(argv[i], "--write-flash") == 0) {
+            opts->write_flash = true;
+        } else if (strcmp(argv[i], "--reset") == 0) {
+            opts->reset = true;
+        } else if (strcmp(argv[i], "--cache-fd") == 0) {
+            opts->cache_fd = true;
+        } else if (strcmp(argv[i], "--baud") == 0) {
+            if (i + 1 >= argc || !parse_baud(argv[i + 1], &opts->baud))
+                return false;
+            opts->baud_set = true;
+            ++i;
+        } else {
+            return false;
+        }
+    }
+    if (opts->cache_fd && !opts->write_flash)
+        return false;
+    return true;
+}
 
 static int nibble(int ch)
 {
@@ -154,6 +260,145 @@ static bool connected_local_stream(int fd)
            type == SOCK_STREAM;
 }
 
+static bool configure_tty(peer_t *peer, unsigned int baud)
+{
+    struct termios2 orig;
+    struct termios2 tio;
+
+    if (ioctl(peer->fd, TCGETS2, &orig) != 0)
+        return false;
+    tio = orig;
+
+    tio.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP |
+                     INLCR | IGNCR | ICRNL | IXON | IXOFF | IXANY);
+    tio.c_oflag &= ~OPOST;
+    tio.c_lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    tio.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CSTOPB | CRTSCTS | CBAUD | CIBAUD);
+    tio.c_cflag |= (CLOCAL | CREAD | CS8 | BOTHER);
+    tio.c_cc[VMIN] = 0;
+    tio.c_cc[VTIME] = 0;
+    tio.c_ispeed = baud;
+    tio.c_ospeed = baud;
+
+    if (ioctl(peer->fd, TCSETS2, &tio) != 0)
+        return false;
+    peer->saved_tio = orig;
+    peer->tio_saved = true;
+    return true;
+}
+
+static int lock_posix_exclusive(int fd)
+{
+    struct flock fl = {
+        .l_type = F_WRLCK,
+        .l_whence = SEEK_SET,
+        .l_start = 0,
+        .l_len = 0
+    };
+    int rc;
+    do {
+        rc = fcntl(fd, F_SETLK, &fl);
+    } while (rc < 0 && errno == EINTR);
+    return rc;
+}
+
+static void unlock_posix(int fd)
+{
+    struct flock fl = {
+        .l_type = F_UNLCK,
+        .l_whence = SEEK_SET,
+        .l_start = 0,
+        .l_len = 0
+    };
+    int rc;
+    do {
+        rc = fcntl(fd, F_SETLK, &fl);
+    } while (rc < 0 && errno == EINTR);
+}
+
+static void close_peer(peer_t *peer)
+{
+    if (peer->flags_saved) {
+        (void)fcntl(peer->fd, F_SETFL, peer->saved_flags);
+        peer->flags_saved = false;
+    }
+    if (peer->tio_saved) {
+        (void)ioctl(peer->fd, TCSETS2, &peer->saved_tio);
+        peer->tio_saved = false;
+    }
+    if (peer->locked) {
+        (void)flock(peer->fd, LOCK_UN);
+        peer->locked = false;
+    }
+    if (peer->posix_locked) {
+        unlock_posix(peer->fd);
+        peer->posix_locked = false;
+    }
+}
+
+static verify_result_t open_peer(peer_t *peer, const verify_options_t *opts)
+{
+    memset(peer, 0, sizeof(*peer));
+    peer->fd = STDIN_FILENO;
+
+    if (connected_local_stream(STDIN_FILENO)) {
+        if (opts->baud_set)
+            return VERIFY_USAGE;
+        return VERIFY_MATCH;
+    }
+
+    if (!isatty(STDIN_FILENO))
+        return VERIFY_PEER;
+
+    int flags = fcntl(STDIN_FILENO, F_GETFL);
+    if (flags < 0 || (flags & O_ACCMODE) != O_RDWR)
+        return VERIFY_PEER;
+
+    /*
+     * Acquire a per-process POSIX record lock before flock() so concurrent
+     * verifier processes inheriting the same open TTY file description still
+     * mutually exclude each other without disturbing the holder's flock().
+     */
+    if (lock_posix_exclusive(STDIN_FILENO) < 0)
+        return (errno == EACCES || errno == EAGAIN) ? VERIFY_BUSY : VERIFY_PEER;
+    peer->posix_locked = true;
+
+    int lock_rc;
+    do {
+        lock_rc = flock(STDIN_FILENO, LOCK_EX | LOCK_NB);
+    } while (lock_rc < 0 && errno == EINTR);
+    if (lock_rc < 0) {
+        int err = errno;
+        close_peer(peer);
+        return (err == EWOULDBLOCK || err == EAGAIN) ? VERIFY_BUSY : VERIFY_PEER;
+    }
+    peer->locked = true;
+
+    if (!configure_tty(peer, opts->baud)) {
+        close_peer(peer);
+        return VERIFY_PEER;
+    }
+
+    /* Re-read status flags under both locks so a prior holder's O_NONBLOCK restore cannot race. */
+    flags = fcntl(STDIN_FILENO, F_GETFL);
+    if (flags < 0) {
+        close_peer(peer);
+        return VERIFY_PEER;
+    }
+    if (!(flags & O_NONBLOCK)) {
+        if (fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0) {
+            close_peer(peer);
+            return VERIFY_PEER;
+        }
+        peer->saved_flags = flags;
+        peer->flags_saved = true;
+    }
+
+    (void)ioctl(STDIN_FILENO, TCFLSH, TCIFLUSH);
+    peer->is_tty = true;
+    return VERIFY_MATCH;
+}
+
 static int64_t monotonic_ms(void)
 {
     struct timespec now;
@@ -162,10 +407,99 @@ static int64_t monotonic_ms(void)
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-static verify_result_t transfer(int fd, bool input, uint8_t *bytes, size_t len,
-                                int64_t deadline, bool receiving_frame)
+static bool sleep_ms(int ms)
 {
-    struct pollfd pfd = { .fd = fd, .events = input ? POLLIN : POLLOUT };
+    struct timespec rem = {
+        .tv_sec = ms / 1000,
+        .tv_nsec = (long)(ms % 1000) * 1000000L
+    };
+    while (nanosleep(&rem, &rem) < 0) {
+        if (errno != EINTR)
+            return false;
+    }
+    return true;
+}
+
+static bool write_reset_level(char level)
+{
+    if (lseek(RESET_FD, 0, SEEK_SET) < 0 && errno != ESPIPE)
+        return false;
+    int64_t start = monotonic_ms();
+    if (start < 0)
+        return false;
+    int64_t deadline = start + RESET_WRITE_TIMEOUT_MS;
+    for (;;) {
+        ssize_t n = write(RESET_FD, &level, 1);
+        if (n == 1)
+            return true;
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n == 0 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))) {
+            int64_t now = monotonic_ms();
+            if (now < 0 || now >= deadline)
+                return false;
+            struct pollfd pfd = { .fd = RESET_FD, .events = POLLOUT };
+            int ready = poll(&pfd, 1, (int)(deadline - now));
+            if (ready < 0 && errno == EINTR)
+                continue;
+            if (ready <= 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)))
+                return false;
+            continue;
+        }
+        return false;
+    }
+}
+
+static bool release_reset_gpio(void)
+{
+    for (int attempt = 0; attempt < RESET_RELEASE_ATTEMPTS; ++attempt) {
+        if (write_reset_level('1'))
+            return true;
+        if (attempt + 1 < RESET_RELEASE_ATTEMPTS)
+            (void)sleep_ms(RESET_RELEASE_RETRY_MS);
+    }
+    return false;
+}
+
+static verify_result_t pulse_reset_gpio(const peer_t *peer)
+{
+    int flags = fcntl(RESET_FD, F_GETFL);
+    if (flags < 0)
+        return VERIFY_RESET;
+    int acc = flags & O_ACCMODE;
+    if (acc != O_WRONLY && acc != O_RDWR)
+        return VERIFY_RESET;
+
+    bool flags_saved = false;
+    if (!(flags & O_NONBLOCK)) {
+        if (fcntl(RESET_FD, F_SETFL, flags | O_NONBLOCK) < 0)
+            return VERIFY_RESET;
+        flags_saved = true;
+    }
+
+    verify_result_t result = VERIFY_MATCH;
+    if (!write_reset_level('0')) {
+        result = VERIFY_RESET;
+    } else if (!sleep_ms(RESET_HOLD_MS)) {
+        (void)release_reset_gpio();
+        result = VERIFY_RESET;
+    } else if (!release_reset_gpio()) {
+        result = VERIFY_RESET;
+    } else if (!sleep_ms(RESET_SETTLE_MS)) {
+        result = VERIFY_RESET;
+    } else if (peer->is_tty) {
+        (void)ioctl(peer->fd, TCFLSH, TCIFLUSH);
+    }
+
+    if (flags_saved)
+        (void)fcntl(RESET_FD, F_SETFL, flags);
+    return result;
+}
+
+static verify_result_t transfer(const peer_t *peer, bool input, uint8_t *bytes,
+                                size_t len, int64_t deadline, bool receiving_frame)
+{
+    struct pollfd pfd = { .fd = peer->fd, .events = input ? POLLIN : POLLOUT };
     size_t done = 0;
     while (done < len) {
         bool partial_reply = input && (receiving_frame || done != 0);
@@ -181,12 +515,21 @@ static verify_result_t transfer(int fd, bool input, uint8_t *bytes, size_t len,
         if (ready < 0 || (pfd.revents & POLLNVAL))
             return VERIFY_PEER;
 
-        ssize_t n = input
-            ? recv(fd, bytes + done, len - done, MSG_DONTWAIT)
-            : send(fd, bytes + done, len - done, MSG_DONTWAIT | MSG_NOSIGNAL);
+        ssize_t n;
+        if (peer->is_tty) {
+            n = input
+                ? read(peer->fd, bytes + done, len - done)
+                : write(peer->fd, bytes + done, len - done);
+        } else {
+            n = input
+                ? recv(peer->fd, bytes + done, len - done, MSG_DONTWAIT)
+                : send(peer->fd, bytes + done, len - done, MSG_DONTWAIT | MSG_NOSIGNAL);
+        }
         if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
             continue;
-        if (n == 0 || (n < 0 && (errno == ECONNRESET || errno == EPIPE)))
+        if (n == 0 ||
+            (n < 0 && (errno == ECONNRESET || errno == EPIPE ||
+                       (peer->is_tty && errno == EIO))))
             return partial_reply ? VERIFY_TRUNCATED : VERIFY_DISCONNECT;
         if (n < 0)
             return VERIFY_PEER;
@@ -203,12 +546,17 @@ static uint8_t frame_xor(const uint8_t *p, size_t len)
     return checksum;
 }
 
-static verify_result_t exchange(int fd, uint8_t *sequence,
-                                const uint8_t *request, size_t request_size,
-                                uint8_t *reply, size_t reply_size)
+static verify_result_t exchange_frame(const peer_t *peer, uint8_t *sequence,
+                                      const uint8_t *request, size_t request_size,
+                                      uint8_t *reply, size_t max_reply_size,
+                                      size_t expected_reply_size,
+                                      size_t *actual_reply_size,
+                                      int timeout_ms, bool skip_leading_noise)
 {
     uint8_t frame[FRAME_HEADER_BYTES + REQUEST_BYTES + 1] = {
-        STK_START, *sequence, 0, (uint8_t)request_size, STK_TOKEN
+        STK_START, *sequence,
+        (uint8_t)(request_size >> 8), (uint8_t)(request_size & 0xff),
+        STK_TOKEN
     };
     size_t body_end = FRAME_HEADER_BYTES + request_size;
     memcpy(frame + FRAME_HEADER_BYTES, request, request_size);
@@ -217,7 +565,7 @@ static verify_result_t exchange(int fd, uint8_t *sequence,
     int64_t start = monotonic_ms();
     if (start < 0)
         return VERIFY_PEER;
-    verify_result_t result = transfer(fd, false, frame, body_end + 1,
+    verify_result_t result = transfer(peer, false, frame, body_end + 1,
                                       start + COMMAND_TIMEOUT_MS, false);
     if (result != VERIFY_MATCH)
         return result;
@@ -226,49 +574,153 @@ static verify_result_t exchange(int fd, uint8_t *sequence,
     start = monotonic_ms();
     if (start < 0)
         return VERIFY_PEER;
-    int timeout_ms = request[0] == STK_READ_FLASH ? FLASH_READ_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
     int64_t deadline = start + timeout_ms;
-    result = transfer(fd, true, frame, FRAME_HEADER_BYTES, deadline, false);
+
+    if (skip_leading_noise) {
+        bool found_start = false;
+        for (int discarded = 0; discarded < SIGN_ON_NOISE_LIMIT; ++discarded) {
+            result = transfer(peer, true, &frame[0], 1, deadline, false);
+            if (result != VERIFY_MATCH)
+                return result;
+            if (frame[0] == STK_START) {
+                found_start = true;
+                break;
+            }
+        }
+        if (!found_start)
+            return VERIFY_PROTOCOL;
+        result = transfer(peer, true, frame + 1, FRAME_HEADER_BYTES - 1, deadline, true);
+    } else {
+        result = transfer(peer, true, frame, FRAME_HEADER_BYTES, deadline, false);
+    }
     if (result != VERIFY_MATCH)
         return result;
 
     size_t claimed_size = ((size_t)frame[2] << 8) | frame[3];
     if (frame[0] != STK_START || frame[1] != *sequence || frame[4] != STK_TOKEN ||
-        claimed_size < 2 || claimed_size > reply_size)
+        claimed_size < 2 || claimed_size > max_reply_size)
         return VERIFY_PROTOCOL;
-    result = transfer(fd, true, reply, claimed_size + 1, deadline, true);
+    result = transfer(peer, true, reply, claimed_size + 1, deadline, true);
     if (result != VERIFY_MATCH)
         return result;
     if ((frame_xor(frame, FRAME_HEADER_BYTES) ^ frame_xor(reply, claimed_size + 1)) != 0 ||
-        reply[0] != request[0] || reply[1] != STK_OK)
+        reply[0] != request[0])
         return VERIFY_PROTOCOL;
-    if (claimed_size < reply_size)
-        return VERIFY_TRUNCATED;
-    if (reply[reply_size - 1] != STK_OK)
+    if (reply[1] != STK_OK) {
+        ++*sequence;
+        if (request[0] == STK_PROGRAM_FLASH && claimed_size == 2)
+            return VERIFY_PROGRAM;
         return VERIFY_PROTOCOL;
+    }
+    if (expected_reply_size != 0) {
+        if (claimed_size < expected_reply_size)
+            return VERIFY_TRUNCATED;
+        if (reply[expected_reply_size - 1] != STK_OK)
+            return VERIFY_PROTOCOL;
+    }
+    if (actual_reply_size)
+        *actual_reply_size = claimed_size;
 
     ++*sequence;
     return VERIFY_MATCH;
 }
 
-static verify_result_t compare_flash(int fd, const firmware_image_t *image)
+static verify_result_t exchange(const peer_t *peer, uint8_t *sequence,
+                                const uint8_t *request, size_t request_size,
+                                uint8_t *reply, size_t reply_size)
+{
+    int timeout_ms = (request[0] == STK_READ_FLASH || request[0] == STK_PROGRAM_FLASH)
+        ? FLASH_IO_TIMEOUT_MS
+        : COMMAND_TIMEOUT_MS;
+    return exchange_frame(peer, sequence, request, request_size,
+                          reply, reply_size, reply_size, NULL, timeout_ms, false);
+}
+
+static verify_result_t sign_on(const peer_t *peer, uint8_t *sequence)
+{
+    const uint8_t request[] = { STK_SIGN_ON };
+    uint8_t reply[3 + SIGN_ON_MAX_SIG_BYTES + 1];
+    int attempts = peer->is_tty ? SIGN_ON_TTY_ATTEMPTS : 1;
+    int timeout_ms = peer->is_tty ? SIGN_ON_TTY_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
+
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        size_t reply_len = 0;
+        verify_result_t result = exchange_frame(
+            peer, sequence, request, sizeof(request),
+            reply, 3 + SIGN_ON_MAX_SIG_BYTES, 0, &reply_len,
+            timeout_ms, peer->is_tty);
+        if (result == VERIFY_MATCH) {
+            if (reply_len < 4 || reply[2] == 0 || reply_len != 3 + (size_t)reply[2])
+                return VERIFY_PROTOCOL;
+            for (size_t i = 0; i < reply[2]; ++i) {
+                if (reply[3 + i] < 0x20 || reply[3 + i] > 0x7e)
+                    return VERIFY_PROTOCOL;
+            }
+            return VERIFY_MATCH;
+        }
+        bool retryable = (result == VERIFY_TIMEOUT ||
+                          result == VERIFY_TRUNCATED ||
+                          result == VERIFY_PROTOCOL);
+        if (!retryable || attempt + 1 == attempts)
+            return result;
+        ++*sequence;
+        (void)ioctl(peer->fd, TCFLSH, TCIFLUSH);
+    }
+    return VERIFY_TIMEOUT;
+}
+
+static verify_result_t enter_progmode(const peer_t *peer, uint8_t *sequence)
+{
+    /* AVR068 CMD_ENTER_PROGMODE_ISP parameters for ATmega2560 ISP/bootloader. */
+    const uint8_t request[] = {
+        STK_ENTER_PROGMODE, 200, 100, 25, 32, 0, 0x53, 3, 0xac, 0x53, 0x00, 0x00
+    };
+    uint8_t reply[3];
+    return exchange(peer, sequence, request, sizeof(request), reply, 2);
+}
+
+static verify_result_t leave_progmode(const peer_t *peer, uint8_t *sequence)
+{
+    const uint8_t request[] = { STK_LEAVE_PROGMODE, 1, 1 };
+    uint8_t reply[3];
+    return exchange(peer, sequence, request, sizeof(request), reply, 2);
+}
+
+static verify_result_t verify_signature(const peer_t *peer, uint8_t *sequence)
 {
     static const uint8_t signature[] = { 0x1e, 0x98, 0x01 };
-    uint8_t sequence = 1;
-    uint8_t reply[RESPONSE_BYTES + 1];
+    uint8_t reply[5];
 
     for (size_t i = 0; i < sizeof(signature); ++i) {
         const uint8_t request[] = { STK_READ_SIGNATURE, 4, 0x30, 0, (uint8_t)i, 0 };
-        verify_result_t result = exchange(fd, &sequence, request, sizeof(request), reply, 4);
+        verify_result_t result = exchange(peer, sequence, request, sizeof(request), reply, 4);
         if (result != VERIFY_MATCH)
             return result;
         if (reply[2] != signature[i])
             return VERIFY_IDENTITY;
     }
+    return VERIFY_MATCH;
+}
 
-    for (uint32_t page = 0; page < APPLICATION_BYTES; page += FLASH_READ_BYTES) {
+static verify_result_t load_word_address(const peer_t *peer, uint8_t *sequence, uint32_t byte_addr)
+{
+    uint32_t word = byte_addr / 2;
+    const uint8_t address[] = {
+        STK_LOAD_ADDRESS, 0x80, (uint8_t)(word >> 16),
+        (uint8_t)(word >> 8), (uint8_t)word
+    };
+    uint8_t reply[3];
+    return exchange(peer, sequence, address, sizeof(address), reply, 2);
+}
+
+static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence,
+                                           const firmware_image_t *image)
+{
+    uint8_t reply[RESPONSE_BYTES + 1];
+
+    for (uint32_t page = 0; page < APPLICATION_BYTES; page += FLASH_PAGE_BYTES) {
         uint32_t start = page;
-        uint32_t end = page + FLASH_READ_BYTES;
+        uint32_t end = page + FLASH_PAGE_BYTES;
         while (start < end && !image_has_byte(image, start))
             ++start;
         if (start == end)
@@ -279,19 +731,14 @@ static verify_result_t compare_flash(int fd, const firmware_image_t *image)
         /* The bootloader reads complete words. Compare only bytes in the HEX. */
         start &= ~1u;
         end = (end + 1) & ~1u;
-        uint32_t word = start / 2;
-        const uint8_t address[] = {
-            STK_LOAD_ADDRESS, 0x80, (uint8_t)(word >> 16),
-            (uint8_t)(word >> 8), (uint8_t)word
-        };
-        verify_result_t result = exchange(fd, &sequence, address, sizeof(address), reply, 2);
+        verify_result_t result = load_word_address(peer, sequence, start);
         if (result != VERIFY_MATCH)
             return result;
         uint32_t count = end - start;
         const uint8_t read_flash[] = {
             STK_READ_FLASH, (uint8_t)(count >> 8), (uint8_t)count, 0x20
         };
-        result = exchange(fd, &sequence, read_flash, sizeof(read_flash), reply, count + 3);
+        result = exchange(peer, sequence, read_flash, sizeof(read_flash), reply, count + 3);
         if (result != VERIFY_MATCH)
             return result;
         for (uint32_t a = start; a < end; ++a) {
@@ -304,12 +751,242 @@ static verify_result_t compare_flash(int fd, const firmware_image_t *image)
     return VERIFY_MATCH;
 }
 
+static bool validate_cache_fd(void)
+{
+    int flags = fcntl(CACHE_FD, F_GETFL);
+    if (flags < 0)
+        return false;
+    int acc = flags & O_ACCMODE;
+    if (acc != O_WRONLY && acc != O_RDWR)
+        return false;
+    struct stat st;
+    return fstat(CACHE_FD, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static bool sync_fd(int fd)
+{
+    int rc;
+    do {
+        rc = fsync(fd);
+    } while (rc < 0 && errno == EINTR);
+    return rc == 0;
+}
+
+static bool sync_parent_dir(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    if (!slash)
+        return false;
+    char dir_path[256];
+    size_t len = (slash == path) ? 1u : (size_t)(slash - path);
+    if (len >= sizeof(dir_path))
+        return false;
+    memcpy(dir_path, path, len);
+    dir_path[len] = '\0';
+
+    for (;;) {
+        int dir_fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dir_fd >= 0) {
+            bool ok = sync_fd(dir_fd);
+            close(dir_fd);
+            return ok;
+        }
+        if (errno != ENOENT)
+            return false;
+        if (strcmp(dir_path, "/") == 0 || strcmp(dir_path, ".") == 0)
+            return false;
+        char *parent = strrchr(dir_path, '/');
+        if (!parent) {
+            strcpy(dir_path, ".");
+        } else if (parent == dir_path) {
+            dir_path[1] = '\0';
+        } else {
+            *parent = '\0';
+        }
+    }
+}
+
+static verify_result_t invalidate_firmware_cache(const peer_t *peer,
+                                                 const verify_options_t *opts)
+{
+    if (opts->cache_fd) {
+        if (!validate_cache_fd())
+            return VERIFY_CACHE;
+        int rc;
+        do {
+            rc = ftruncate(CACHE_FD, 0);
+        } while (rc < 0 && errno == EINTR);
+        if (rc < 0 || !sync_fd(CACHE_FD))
+            return VERIFY_CACHE;
+        return VERIFY_MATCH;
+    }
+
+    if (peer->is_tty) {
+        /*
+         * Sync the parent directory even on ENOENT so a retry after a prior
+         * unlink() + failed directory fsync() cannot program flash before the
+         * deletion is durable on storage.
+         */
+        if (unlink(DENEB_MOTION_FW_CACHE) == 0 || errno == ENOENT) {
+            if (!sync_parent_dir(DENEB_MOTION_FW_CACHE))
+                return VERIFY_CACHE;
+        } else {
+            return VERIFY_CACHE;
+        }
+    }
+    return VERIFY_MATCH;
+}
+
+static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *sequence,
+                                                const firmware_image_t *image,
+                                                const verify_options_t *opts,
+                                                bool *flash_mutated)
+{
+    uint32_t max_page = 0;
+    bool found = false;
+    for (uint32_t page = 0; page < APPLICATION_BYTES; page += FLASH_PAGE_BYTES) {
+        for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
+            if (image_has_byte(image, page + i)) {
+                max_page = page;
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found)
+        return VERIFY_IMAGE;
+
+    /*
+     * Invalidate any deployed firmware SHA-256 receipt before the first flash
+     * mutation so an interrupted write or different image cannot leave the
+     * service or stock wrapper believing the previous image is still intact.
+     */
+    verify_result_t cache_result = invalidate_firmware_cache(peer, opts);
+    if (cache_result != VERIFY_MATCH)
+        return cache_result;
+
+    uint8_t request[PROGRAM_HEADER_BYTES + FLASH_PAGE_BYTES];
+    uint8_t reply[RESPONSE_BYTES + 1];
+
+    /*
+     * Program sequentially from page 0 through the highest populated page,
+     * padding unpopulated bytes with 0xFF (erased flash). Sequential page
+     * programming keeps ATmega2560 STK500v2 bootloaders that auto-erase on
+     * write aligned with the target page address while staying strictly below
+     * the 8 KiB bootloader boundary (APPLICATION_BYTES = 0x3e000).
+     */
+    for (uint32_t page = 0; page <= max_page; page += FLASH_PAGE_BYTES) {
+        verify_result_t result = load_word_address(peer, sequence, page);
+        if (result != VERIFY_MATCH)
+            return result;
+
+        request[0] = STK_PROGRAM_FLASH;
+        request[1] = (uint8_t)(FLASH_PAGE_BYTES >> 8);
+        request[2] = (uint8_t)(FLASH_PAGE_BYTES & 0xff);
+        request[3] = 0xc1;  /* Page mode, RDY/BSY poll, write page (AVR068). */
+        request[4] = 10;    /* Delay ms (ATmega2560 tWD_FLASH >= 4.5 ms). */
+        request[5] = 0x40;  /* Load Program Memory Page, Low byte. */
+        request[6] = 0x4c;  /* Write Program Memory Page. */
+        request[7] = 0x20;  /* Read Program Memory, Low byte. */
+        request[8] = 0xff;
+        request[9] = 0xff;
+        for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
+            uint32_t a = page + i;
+            request[PROGRAM_HEADER_BYTES + i] =
+                image_has_byte(image, a) ? image->bytes[a] : 0xff;
+        }
+        *flash_mutated = true;
+        result = exchange(peer, sequence, request, sizeof(request), reply, 2);
+        if (result != VERIFY_MATCH)
+            return result;
+    }
+
+    /* Mandatory full readback verification across every programmed page. */
+    for (uint32_t page = 0; page <= max_page; page += FLASH_PAGE_BYTES) {
+        verify_result_t result = load_word_address(peer, sequence, page);
+        if (result != VERIFY_MATCH)
+            return result;
+
+        const uint8_t read_flash[] = {
+            STK_READ_FLASH, (uint8_t)(FLASH_PAGE_BYTES >> 8),
+            (uint8_t)(FLASH_PAGE_BYTES & 0xff), 0x20
+        };
+        result = exchange(peer, sequence, read_flash, sizeof(read_flash),
+                          reply, FLASH_PAGE_BYTES + 3);
+        if (result != VERIFY_MATCH)
+            return result;
+
+        for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
+            uint32_t a = page + i;
+            uint8_t expected = image_has_byte(image, a) ? image->bytes[a] : 0xff;
+            if (reply[2 + i] != expected) {
+                fprintf(stderr, "Flash mismatch at byte 0x%05lx\n", (unsigned long)a);
+                return VERIFY_MISMATCH;
+            }
+        }
+    }
+    return VERIFY_MATCH;
+}
+
+static verify_result_t run_controller(const peer_t *peer, const firmware_image_t *image,
+                                      const verify_options_t *opts)
+{
+    uint8_t sequence = 1;
+    bool use_session = opts->session || opts->write_flash || peer->is_tty;
+    bool in_progmode = false;
+    bool flash_mutated = false;
+    verify_result_t result = VERIFY_MATCH;
+
+    if (use_session) {
+        result = sign_on(peer, &sequence);
+        if (result != VERIFY_MATCH)
+            return result;
+        result = enter_progmode(peer, &sequence);
+        if (result != VERIFY_MATCH)
+            return result;
+        in_progmode = true;
+    }
+
+    result = verify_signature(peer, &sequence);
+    if (result == VERIFY_MATCH) {
+        result = opts->write_flash
+            ? program_and_verify_flash(peer, &sequence, image, opts, &flash_mutated)
+            : verify_flash_sparse(peer, &sequence, image);
+    }
+
+    if (in_progmode) {
+        if (result == VERIFY_MATCH) {
+            result = leave_progmode(peer, &sequence);
+        } else if (!flash_mutated &&
+                   result != VERIFY_DISCONNECT &&
+                   result != VERIFY_PEER) {
+            /*
+             * Leave programming mode on failure whenever flash was never
+             * mutated and the peer remains connected. After a flash write has
+             * been attempted and failed or mismatched, do not explicitly start
+             * an unverified application image.
+             */
+            if (result == VERIFY_TIMEOUT || result == VERIFY_TRUNCATED) {
+                if (peer->is_tty)
+                    (void)ioctl(peer->fd, TCFLSH, TCIFLUSH);
+                ++sequence;
+            }
+            (void)leave_progmode(peer, &sequence);
+        }
+    }
+    return result;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 1) {
-        fprintf(stderr, "Usage: %s 3<IMAGE.hex (connected local stream socket on stdin)\n", argv[0]);
+    verify_options_t opts;
+
+    (void)signal(SIGPIPE, SIG_IGN);
+    if (!parse_options(argc, argv, &opts)) {
+        print_usage(argv[0]);
         return VERIFY_USAGE;
     }
+
     firmware_image_t *image = calloc(1, sizeof(*image));
     if (!image) {
         perror("Allocating firmware image");
@@ -325,13 +1002,24 @@ int main(int argc, char **argv)
     bool valid = read_image(hex, image);
     fclose(hex);
 
+    peer_t peer;
+    memset(&peer, 0, sizeof(peer));
     verify_result_t result;
-    if (!valid)
+    if (!valid) {
         result = VERIFY_IMAGE;
-    else if (!connected_local_stream(STDIN_FILENO))
-        result = VERIFY_PEER;
-    else
-        result = compare_flash(STDIN_FILENO, image);
+    } else if (opts.cache_fd && !validate_cache_fd()) {
+        result = VERIFY_CACHE;
+    } else {
+        result = open_peer(&peer, &opts);
+        if (result == VERIFY_USAGE) {
+            fprintf(stderr, "Option --baud requires a serial TTY on stdin\n");
+        } else if (result == VERIFY_MATCH && opts.reset) {
+            result = pulse_reset_gpio(&peer);
+        }
+        if (result == VERIFY_MATCH)
+            result = run_controller(&peer, image, &opts);
+        close_peer(&peer);
+    }
     free(image);
 
     static const char *const errors[] = {
@@ -341,11 +1029,18 @@ int main(int argc, char **argv)
         [VERIFY_TIMEOUT] = "Controller reply timed out",
         [VERIFY_DISCONNECT] = "Controller disconnected",
         [VERIFY_TRUNCATED] = "Truncated controller reply",
-        [VERIFY_PROTOCOL] = "Invalid STK500v2 controller reply"
+        [VERIFY_PROTOCOL] = "Invalid STK500v2 controller reply",
+        [VERIFY_BUSY] = "Controller serial device is busy",
+        [VERIFY_RESET] = "Controller reset GPIO unavailable",
+        [VERIFY_PROGRAM] = "Controller flash programming failed",
+        [VERIFY_CACHE] = "Firmware cache receipt invalidation failed"
     };
-    if (result == VERIFY_MATCH)
-        puts("ATmega2560 application image bytes verified by readback");
-    else if (result != VERIFY_MISMATCH)
+    if (result == VERIFY_MATCH) {
+        puts(opts.write_flash
+             ? "ATmega2560 application image programmed and verified by readback"
+             : "ATmega2560 application image bytes verified by readback");
+    } else if (result != VERIFY_MISMATCH && result != VERIFY_USAGE) {
         fprintf(stderr, "%s\n", errors[result]);
+    }
     return result;
 }
