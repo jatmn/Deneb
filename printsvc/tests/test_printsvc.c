@@ -4751,6 +4751,54 @@ static void test_print_job_file_metadata(void)
     deneb_print_job_file_metadata_init(&meta);
     assert(deneb_print_job_file_metadata_load(path, &meta) != 0);
 
+    /* Unfinished bounds value and leading whitespace crossing the 4 KiB window. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 3800; i++)
+        fputc(';', f);
+    fputs("\n;PRINT.MAX.X:", f);
+    /* Push the float value across byte 4096 while the key starts before search_limit. */
+    for (int i = 0; i < 280; i++)
+        fputc(' ', f);
+    fputs("180.5\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && !meta.bounds_invalid);
+    assert(meta.bounds_field_mask == (1u << 3));
+    assert(meta.max_x == 180.5f);
+
+    /* Float digits split right at byte 4096 (key < search_limit, "180" before, ".5" after). */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 3820; i++)
+        fputc(';', f);
+    fputs("\n;PRINT.MAX.Y:", f);
+    for (int i = 0; i < 259; i++)
+        fputc(' ', f);
+    fputs("180.5\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && !meta.bounds_invalid);
+    assert(meta.bounds_field_mask == (1u << 4));
+    assert(meta.max_y == 180.5f);
+
+    /* Idle controller probe wait accounts for probe timestamp newer than publish. */
+    {
+        deneb_print_service_t probe_svc;
+        deneb_print_service_init(&probe_svc);
+        probe_svc.serial_ready = 1;
+        probe_svc.startup_status_probe_pending = 0;
+        probe_svc.last_status_probe_ms = 1050;
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 2000) == 50);
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 2050) == 0);
+        probe_svc.startup_status_probe_pending = 1;
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 1100) == 0);
+        probe_svc.serial_ready = 0;
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 1100) == -1);
+    }
+
     f = fopen(path, "wb");
     assert(f != NULL);
     fputs("G28\n", f);

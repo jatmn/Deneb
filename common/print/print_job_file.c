@@ -113,30 +113,48 @@ int deneb_print_job_start_plan_file(const char *path, const char *source,
                                              0.0f, plan);
 }
 
+static void record_defer(const char **defer_at, const char *match)
+{
+    if (defer_at && match && (!*defer_at || match < *defer_at))
+        *defer_at = match;
+}
+
 static int metadata_extract_value_bounded(const char *buf,
                                           size_t search_limit,
                                           const char *key,
                                           char *out,
-                                          size_t out_sz)
+                                          size_t out_sz,
+                                          int at_end,
+                                          const char **defer_at)
 {
+    const char *match;
     const char *p;
     size_t i = 0;
 
     if (!buf || !key || !out || out_sz == 0)
         return -1;
 
-    p = strstr(buf, key);
-    if (!p || (size_t)(p - buf) >= search_limit)
+    match = strstr(buf, key);
+    if (!match || (size_t)(match - buf) >= search_limit)
         return -1;
     out[0] = '\0';
-    p += strlen(key);
+    p = match + strlen(key);
     while (*p && (*p == ' ' || *p == '\t' || *p == ':' || *p == '=' ||
                   *p == '"' || *p == '\''))
         p++;
+    if (!at_end && *p == '\0') {
+        record_defer(defer_at, match);
+        return -1;
+    }
     while (*p && *p != '"' && *p != '\'' && *p != ',' && *p != ';' &&
            *p != '\r' && *p != '\n' && !isspace((unsigned char)*p) &&
            i < out_sz - 1) {
         out[i++] = *p++;
+    }
+    if (!at_end && *p == '\0' && i < out_sz - 1) {
+        out[0] = '\0';
+        record_defer(defer_at, match);
+        return -1;
     }
     out[i] = '\0';
     return i > 0 ? 0 : -1;
@@ -149,13 +167,16 @@ int deneb_print_job_file_metadata_extract_value(const char *buf,
 {
     if (!buf)
         return -1;
-    return metadata_extract_value_bounded(buf, strlen(buf), key, out, out_sz);
+    return metadata_extract_value_bounded(buf, strlen(buf), key, out, out_sz,
+                                          1, NULL);
 }
 
 static int metadata_extract_positive_int(const char *buf,
                                          size_t search_limit,
                                          const char *key,
-                                         int *out)
+                                         int *out,
+                                         int at_end,
+                                         const char **defer_at)
 {
     const char *p;
     size_t key_len;
@@ -176,12 +197,20 @@ static int metadata_extract_positive_int(const char *buf,
         while (*v && (*v == ' ' || *v == '\t' || *v == ':' ||
                       *v == '=' || *v == '"' || *v == '\''))
             v++;
+        if (!at_end && *v == '\0') {
+            record_defer(defer_at, p);
+            return -1;
+        }
         while (*v >= '0' && *v <= '9') {
             value = value * 10 + (*v - '0');
             if (value > 2147483647L)
                 return -1;
             v++;
             digits++;
+        }
+        if (!at_end && *v == '\0') {
+            record_defer(defer_at, p);
+            return -1;
         }
         if (digits > 0) {
             *out = (int)value;
@@ -192,7 +221,8 @@ static int metadata_extract_positive_int(const char *buf,
 }
 
 static int metadata_extract_float(const char *buf, size_t search_limit,
-                                  const char *key, float *out)
+                                  const char *key, float *out,
+                                  int at_end, const char **defer_at)
 {
     const char *p;
     size_t key_len;
@@ -205,6 +235,7 @@ static int metadata_extract_float(const char *buf, size_t search_limit,
          p = strstr(p + 1, key)) {
         const char *v = p + key_len;
         float value;
+        int consumed = 0;
 
         if (*v && *v != ' ' && *v != '\t' && *v != ':' && *v != '=' &&
             *v != '"' && *v != '\'' && *v != '-' && *v != '+')
@@ -212,9 +243,21 @@ static int metadata_extract_float(const char *buf, size_t search_limit,
         while (*v && (*v == ' ' || *v == '\t' || *v == ':' ||
                       *v == '=' || *v == '"' || *v == '\''))
             v++;
-        if (sscanf(v, "%f", &value) == 1) {
+        if (!at_end && *v == '\0') {
+            record_defer(defer_at, p);
+            return -1;
+        }
+        if (sscanf(v, "%f%n", &value, &consumed) == 1) {
+            if (!at_end && v[consumed] == '\0') {
+                record_defer(defer_at, p);
+                return -1;
+            }
             *out = value;
             return 0;
+        }
+        if (!at_end && v[strcspn(v, " \t\r\n,;'\"")] == '\0') {
+            record_defer(defer_at, p);
+            return -1;
         }
         return 1;
     }
@@ -227,7 +270,7 @@ int deneb_print_job_file_metadata_load(const char *path,
     enum {
         META_MAX_SCAN_BYTES = 131072,
         META_CHUNK_BYTES = 4096,
-        META_OVERLAP_BYTES = 128
+        META_OVERLAP_BYTES = 256
     };
     static const char *const bound_keys[6] = {
         "PRINT.MIN.X", "PRINT.MIN.Y", "PRINT.MIN.Z",
@@ -278,6 +321,7 @@ int deneb_print_job_file_metadata_load(const char *path,
         size_t search_limit = at_end
             ? len
             : (len > META_OVERLAP_BYTES ? len - META_OVERLAP_BYTES : 0);
+        const char *defer_at = NULL;
 
         if (search_limit > 0) {
             char tmp_guid[sizeof(meta->material_guid)];
@@ -286,7 +330,7 @@ int deneb_print_job_file_metadata_load(const char *path,
             if (!have_material_guid &&
                 metadata_extract_value_bounded(
                     buf, search_limit, "material_guid", tmp_guid,
-                    sizeof(tmp_guid)) == 0) {
+                    sizeof(tmp_guid), at_end, &defer_at) == 0) {
                 memcpy(meta->material_guid, tmp_guid, sizeof(tmp_guid));
                 have_material_guid = 1;
                 found = 1;
@@ -294,7 +338,7 @@ int deneb_print_job_file_metadata_load(const char *path,
             if (!have_material_guid && !have_material_fallback &&
                 metadata_extract_value_bounded(
                     buf, search_limit, "EXTRUDER_TRAIN.0.MATERIAL.GUID",
-                    tmp_guid, sizeof(tmp_guid)) == 0) {
+                    tmp_guid, sizeof(tmp_guid), at_end, &defer_at) == 0) {
                 memcpy(meta->material_guid, tmp_guid, sizeof(tmp_guid));
                 have_material_fallback = 1;
                 found = 1;
@@ -302,7 +346,7 @@ int deneb_print_job_file_metadata_load(const char *path,
             if (!have_print_core_id &&
                 metadata_extract_value_bounded(
                     buf, search_limit, "print_core_id", tmp_nozzle,
-                    sizeof(tmp_nozzle)) == 0) {
+                    sizeof(tmp_nozzle), at_end, &defer_at) == 0) {
                 memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
                 have_print_core_id = 1;
                 found = 1;
@@ -310,7 +354,7 @@ int deneb_print_job_file_metadata_load(const char *path,
             if (!have_print_core_id && !have_nozzle_size &&
                 metadata_extract_value_bounded(
                     buf, search_limit, "nozzle_size", tmp_nozzle,
-                    sizeof(tmp_nozzle)) == 0) {
+                    sizeof(tmp_nozzle), at_end, &defer_at) == 0) {
                 memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
                 have_nozzle_size = 1;
                 found = 1;
@@ -319,7 +363,7 @@ int deneb_print_job_file_metadata_load(const char *path,
                 !have_nozzle_fallback &&
                 metadata_extract_value_bounded(
                     buf, search_limit, "EXTRUDER_TRAIN.0.NOZZLE.DIAMETER",
-                    tmp_nozzle, sizeof(tmp_nozzle)) == 0) {
+                    tmp_nozzle, sizeof(tmp_nozzle), at_end, &defer_at) == 0) {
                 memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
                 have_nozzle_fallback = 1;
                 found = 1;
@@ -327,14 +371,14 @@ int deneb_print_job_file_metadata_load(const char *path,
             if (!have_print_time &&
                 metadata_extract_positive_int(
                     buf, search_limit, "PRINT.TIME",
-                    &meta->print_time_seconds) == 0) {
+                    &meta->print_time_seconds, at_end, &defer_at) == 0) {
                 have_print_time = 1;
                 found = 1;
             }
             if (!have_print_time && !have_time_fallback &&
                 metadata_extract_positive_int(
                     buf, search_limit, "TIME",
-                    &meta->print_time_seconds) == 0) {
+                    &meta->print_time_seconds, at_end, &defer_at) == 0) {
                 have_time_fallback = 1;
                 found = 1;
             }
@@ -342,7 +386,8 @@ int deneb_print_job_file_metadata_load(const char *path,
                 if (bounds_seen_mask & (1u << i))
                     continue;
                 int rc = metadata_extract_float(buf, search_limit,
-                                                bound_keys[i], &bounds[i]);
+                                                bound_keys[i], &bounds[i],
+                                                at_end, &defer_at);
                 if (rc == 0) {
                     bounds_seen_mask |= (1u << i);
                     bounds_field_mask |= (1u << i);
@@ -358,7 +403,15 @@ int deneb_print_job_file_metadata_load(const char *path,
              have_print_time && bounds_seen_mask == 0x3fu))
             break;
 
-        carry = len > META_OVERLAP_BYTES ? META_OVERLAP_BYTES : len;
+        size_t next_carry = len > META_OVERLAP_BYTES ? META_OVERLAP_BYTES : len;
+        if (defer_at) {
+            size_t needed = (size_t)((buf + len) - defer_at);
+            if (needed > META_CHUNK_BYTES / 2)
+                needed = META_CHUNK_BYTES / 2;
+            if (needed > next_carry)
+                next_carry = needed;
+        }
+        carry = next_carry;
         memmove(buf, buf + len - carry, carry);
     }
 

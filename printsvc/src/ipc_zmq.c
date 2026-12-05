@@ -150,12 +150,19 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
         } else {
             long long now_ms = monotonic_ms();
             long long elapsed = now_ms - last_status_publish_ms;
+            int publish_wait;
+            int probe_wait;
+
             if (elapsed >= DENEB_PRINTSVC_IDLE_STATUS_PUBLISH_MS)
-                timeout = 0;
+                publish_wait = 0;
             else if (elapsed < 0)
-                timeout = DENEB_PRINTSVC_IDLE_STATUS_PUBLISH_MS;
+                publish_wait = DENEB_PRINTSVC_IDLE_STATUS_PUBLISH_MS;
             else
-                timeout = (int)(DENEB_PRINTSVC_IDLE_STATUS_PUBLISH_MS - elapsed);
+                publish_wait = (int)(DENEB_PRINTSVC_IDLE_STATUS_PUBLISH_MS - elapsed);
+
+            probe_wait = deneb_print_service_idle_probe_wait_ms(svc, now_ms);
+            timeout = (probe_wait >= 0 && probe_wait < publish_wait) ?
+                probe_wait : publish_wait;
         }
 
         int rc = zmq_poll(items, item_count, timeout);
@@ -180,7 +187,10 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
             }
         }
 
-        if (deneb_print_service_poll_motion(svc) >= 0 && svc->serial_ready)
+        /* Only clear serial_poll_error once the transport closes or delivers
+         * real data; a hung-up fd returning 0-byte EOF must stay backed off. */
+        int motion_rc = deneb_print_service_poll_motion(svc);
+        if (!svc->serial_ready || motion_rc > 0)
             serial_poll_error = 0;
         poll_job_burst(svc);
         {

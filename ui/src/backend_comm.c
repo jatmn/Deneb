@@ -162,9 +162,6 @@ static void configure_zmq_context(void *ctx)
 #ifdef ZMQ_MAX_SOCKETS
     (void)zmq_ctx_set(ctx, ZMQ_MAX_SOCKETS, 16);
 #endif
-#ifdef ZMQ_THREAD_STACK_SIZE
-    (void)zmq_ctx_set(ctx, ZMQ_THREAD_STACK_SIZE, 65536);
-#endif
 }
 
 static void close_rpc_socket(void)
