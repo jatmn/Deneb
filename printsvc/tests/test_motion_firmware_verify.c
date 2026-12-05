@@ -1222,16 +1222,25 @@ int main(int argc, char **argv)
             close(peer[0]);
             close(output[0]);
             close(reset_pipe[0]);
+            int reset_wr = reset_pipe[1];
+            if (reset_wr <= 4) {
+                reset_wr = fcntl(reset_wr, F_DUPFD_CLOEXEC, 10);
+                if (reset_wr < 0)
+                    _exit(126);
+                close(reset_pipe[1]);
+            }
             if (dup2(peer[1], STDIN_FILENO) < 0 ||
                 dup2(output[1], STDOUT_FILENO) < 0 ||
-                dup2(output[1], STDERR_FILENO) < 0 ||
-                dup2(reset_pipe[1], 4) < 0)
+                dup2(output[1], STDERR_FILENO) < 0)
                 _exit(126);
             if (peer[1] != STDIN_FILENO)
                 close(peer[1]);
-            if (reset_pipe[1] != 4)
-                close(reset_pipe[1]);
-            close(output[1]);
+            if (output[1] > STDERR_FILENO)
+                close(output[1]);
+            if (dup2(reset_wr, 4) < 0)
+                _exit(126);
+            if (reset_wr != 4)
+                close(reset_wr);
             int image_fd = open(image_path, O_RDONLY);
             if (image_fd < 0 || dup2(image_fd, 3) < 0)
                 _exit(126);
@@ -1309,7 +1318,10 @@ int main(int argc, char **argv)
         }
         assert(prefilled >= sizeof(fill));
         read_exact(reset_pipe[0], fill, sizeof(fill));
-        assert(write(reset_pipe[1], fill, sizeof(fill) - 1) == (ssize_t)(sizeof(fill) - 1));
+        prefilled -= sizeof(fill);
+        ssize_t almost = write(reset_pipe[1], fill, sizeof(fill) - 1);
+        assert(almost == (ssize_t)(sizeof(fill) - 1));
+        prefilled += (size_t)almost;
         assert(fcntl(reset_pipe[1], F_SETFL, orig_flags) == 0);
 
         pid_t child = fork();
@@ -1318,16 +1330,25 @@ int main(int argc, char **argv)
             close(peer[0]);
             close(output[0]);
             close(reset_pipe[0]);
+            int reset_wr = reset_pipe[1];
+            if (reset_wr <= 4) {
+                reset_wr = fcntl(reset_wr, F_DUPFD_CLOEXEC, 10);
+                if (reset_wr < 0)
+                    _exit(126);
+                close(reset_pipe[1]);
+            }
             if (dup2(peer[1], STDIN_FILENO) < 0 ||
                 dup2(output[1], STDOUT_FILENO) < 0 ||
-                dup2(output[1], STDERR_FILENO) < 0 ||
-                dup2(reset_pipe[1], 4) < 0)
+                dup2(output[1], STDERR_FILENO) < 0)
                 _exit(126);
             if (peer[1] != STDIN_FILENO)
                 close(peer[1]);
-            if (reset_pipe[1] != 4)
-                close(reset_pipe[1]);
-            close(output[1]);
+            if (output[1] > STDERR_FILENO)
+                close(output[1]);
+            if (dup2(reset_wr, 4) < 0)
+                _exit(126);
+            if (reset_wr != 4)
+                close(reset_wr);
             int image_fd = open(image_path, O_RDONLY);
             if (image_fd < 0 || dup2(image_fd, 3) < 0)
                 _exit(126);
@@ -1341,9 +1362,26 @@ int main(int argc, char **argv)
 
         int64_t t0 = monotonic_ms();
         collect_child(child, output[0], "Controller reset GPIO unavailable\n", 12, true);
-        assert(monotonic_ms() - t0 < 2000);
+        int64_t elapsed = monotonic_ms() - t0;
+        assert(elapsed >= 250 && elapsed < 2000);
         int after_flags = fcntl(reset_pipe[1], F_GETFL);
         assert(after_flags >= 0 && !(after_flags & O_NONBLOCK));
+
+        /* Confirm '0' actually landed in the last free byte before '1' timed out. */
+        int avail_after = 0;
+        assert(ioctl(reset_pipe[0], FIONREAD, &avail_after) == 0);
+        assert((size_t)avail_after == prefilled + 1);
+        size_t drained = 0;
+        while (drained < prefilled) {
+            size_t chunk = prefilled - drained;
+            if (chunk > sizeof(fill))
+                chunk = sizeof(fill);
+            read_exact(reset_pipe[0], fill, chunk);
+            drained += chunk;
+        }
+        uint8_t asserted = 0;
+        read_exact(reset_pipe[0], &asserted, 1);
+        assert(asserted == '0');
 
         char extra = 0;
         assert(read(peer[0], &extra, 1) == 0);
@@ -1367,16 +1405,25 @@ int main(int argc, char **argv)
             close(peer[0]);
             close(output[0]);
             close(reset_pipe[0]);
+            int reset_wr = reset_pipe[1];
+            if (reset_wr <= 4) {
+                reset_wr = fcntl(reset_wr, F_DUPFD_CLOEXEC, 10);
+                if (reset_wr < 0)
+                    _exit(126);
+                close(reset_pipe[1]);
+            }
             if (dup2(peer[1], STDIN_FILENO) < 0 ||
                 dup2(output[1], STDOUT_FILENO) < 0 ||
-                dup2(output[1], STDERR_FILENO) < 0 ||
-                dup2(reset_pipe[1], 4) < 0)
+                dup2(output[1], STDERR_FILENO) < 0)
                 _exit(126);
             if (peer[1] != STDIN_FILENO)
                 close(peer[1]);
-            if (reset_pipe[1] != 4)
-                close(reset_pipe[1]);
-            close(output[1]);
+            if (output[1] > STDERR_FILENO)
+                close(output[1]);
+            if (dup2(reset_wr, 4) < 0)
+                _exit(126);
+            if (reset_wr != 4)
+                close(reset_wr);
             int image_fd = open(image_path, O_RDONLY);
             if (image_fd < 0 || dup2(image_fd, 3) < 0)
                 _exit(126);
