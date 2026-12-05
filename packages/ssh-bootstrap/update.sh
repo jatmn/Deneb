@@ -5,7 +5,8 @@ set -eu
 
 DENEB_HASH='$1$deneb$wCyvDhYQ1xixNsW2sCDBW0'
 DENEB_HOME="/home/deneb"
-DENEB_BACKUP_DIR="${DENEB_HOME}/backups/get-started"
+DENEB_BACKUP_DIR="${DENEB_BACKUP_DIR:-${DENEB_HOME}/backups/get-started}"
+DENEB_CYGNUS_ROOT="${DENEB_CYGNUS_ROOT:-/home/cygnus}"
 DENEB_REBOOT_SCHEDULED=0
 
 log() {
@@ -89,6 +90,398 @@ ensure_dropbear_enabled_at_boot() {
 
     log "dropbear boot enable verification failed"
     exit 1
+}
+
+patch_replace_known_block() {
+    in_file=$1
+    out_file=$2
+    label=$3
+
+    (
+        cat "$in_file" && printf '\nX'
+    ) | PATCH_OLD1="$PATCH_OLD1" PATCH_OLD2="${PATCH_OLD2:-}" PATCH_NEW="$PATCH_NEW" PATCH_LABEL="$label" \
+        "${DENEB_PATCH_AWK:-awk}" '
+        function count_lit(text, pat,    pos, n, plen, rest) {
+            if (pat == "") return 0
+            plen = length(pat)
+            rest = text
+            n = 0
+            while ((pos = index(rest, pat)) > 0) {
+                n++
+                rest = substr(rest, pos + plen)
+            }
+            return n
+        }
+        NR == 1 { text = $0; next }
+        { text = text "\n" $0 }
+        END {
+            if (length(text) < 2 || substr(text, length(text) - 1) != "\nX") {
+                printf "ERROR: truncated input while patching %s\n", ENVIRON["PATCH_LABEL"] > "/dev/stderr"
+                exit 1
+            }
+            text = substr(text, 1, length(text) - 2)
+            old1 = ENVIRON["PATCH_OLD1"]
+            old2 = ENVIRON["PATCH_OLD2"]
+            rep = ENVIRON["PATCH_NEW"]
+            label = ENVIRON["PATCH_LABEL"]
+
+            new_count = count_lit(text, rep)
+            if (new_count == 1) {
+                pos = index(text, rep)
+                rem = substr(text, 1, pos - 1) substr(text, pos + length(rep))
+                if (count_lit(rem, rep) == 0 &&
+                    count_lit(rem, old1) == 0 &&
+                    (old2 == "" || count_lit(rem, old2) == 0)) {
+                    printf "%s", text
+                    exit 0
+                }
+                printf "ERROR: %s contains ambiguous old/new blocks\n", label > "/dev/stderr"
+                exit 1
+            }
+            c1 = count_lit(text, old1)
+            c2 = (old2 != "") ? count_lit(text, old2) : 0
+            if (new_count == 0 && c1 + c2 == 1) {
+                matched = (c1 == 1) ? old1 : old2
+                pos = index(text, matched)
+                printf "%s", substr(text, 1, pos - 1) rep substr(text, pos + length(matched))
+                exit 0
+            }
+            printf "ERROR: %s is not an exact known preimage or postimage\n", label > "/dev/stderr"
+            exit 1
+        }
+    ' > "$out_file"
+}
+
+patch_ensure_import_os() {
+    in_file=$1
+    out_file=$2
+
+    (
+        cat "$in_file" && printf '\nX'
+    ) | "${DENEB_PATCH_AWK:-awk}" '
+        NR == 1 { text = $0; next }
+        { text = text "\n" $0 }
+        END {
+            if (length(text) < 2 || substr(text, length(text) - 1) != "\nX") {
+                exit 1
+            }
+            text = substr(text, 1, length(text) - 2)
+            if (index(text, "import os\n") > 0) {
+                printf "%s", text
+                exit 0
+            }
+            rest = text
+            prefix = ""
+            while (length(rest) > 0) {
+                nl = index(rest, "\n")
+                if (nl > 0) {
+                    line = substr(rest, 1, nl)
+                    body = substr(rest, 1, nl - 1)
+                    tail = substr(rest, nl + 1)
+                } else {
+                    line = rest
+                    body = rest
+                    tail = ""
+                }
+                if (substr(body, 1, 15) == "from __future__" || body ~ /^[ \t\r\f\v]*$/) {
+                    prefix = prefix line
+                    rest = tail
+                } else {
+                    break
+                }
+            }
+            printf "%simport os\n%s", prefix, rest
+        }
+    ' > "$out_file"
+}
+
+patch_target_path() {
+    case "$1" in
+        navigator) printf '%s/menu/navigator/settings/update_firmware_navigator.py' "$DENEB_CYGNUS_ROOT" ;;
+        browse) printf '%s/menu/screens/update_firmware_browse_page.py' "$DENEB_CYGNUS_ROOT" ;;
+        version_page) printf '%s/menu/screens/update_firmware_version_page.py' "$DENEB_CYGNUS_ROOT" ;;
+        main_menu) printf '%s/menu/screens/main_menu_page.py' "$DENEB_CYGNUS_ROOT" ;;
+        root_navigator) printf '%s/menu/navigator/root_navigator.py' "$DENEB_CYGNUS_ROOT" ;;
+        handler) printf '%s/coordinator/handlers/firmwareupdatehandling.py' "$DENEB_CYGNUS_ROOT" ;;
+        *) return 1 ;;
+    esac
+}
+
+patch_stage_all() {
+    stage_dir=$1
+
+    nav=$(patch_target_path navigator) || return 1
+    [ -f "$nav" ] || { log "missing stock file: $nav"; return 1; }
+    PATCH_OLD1='    found_imgs = list(USB_PATH.glob('\''*.img'\''))
+
+    if len(list(found_imgs)) == 1:
+        return found_imgs[0]
+'
+    PATCH_OLD2=''
+    PATCH_NEW='    update_files = []
+    for pattern in ('\''*.img'\'', '\''*.IMG'\'', '\''*.deneb'\'', '\''*.DENEB'\''):
+        update_files.extend(USB_PATH.glob(pattern))
+
+    unique_files = sorted(set(update_files))
+    if len(unique_files) == 1:
+        return unique_files[0]
+'
+    patch_replace_known_block "$nav" "$stage_dir/navigator.out" "Deneb auto-selection support in $nav" || return 1
+
+    browse=$(patch_target_path browse) || return 1
+    [ -f "$browse" ] || { log "missing stock file: $browse"; return 1; }
+    PATCH_OLD1='                if item_path.suffix.upper() == ".IMG":
+'
+    PATCH_OLD2=''
+    PATCH_NEW='                if item_path.suffix.upper() in (".IMG", ".DENEB"):
+'
+    patch_replace_known_block "$browse" "$stage_dir/browse.step1" "Deneb browse filter in $browse" || return 1
+    PATCH_OLD1='Explore the USB drive for IMG files'
+    PATCH_OLD2=''
+    PATCH_NEW='Explore the USB drive for IMG and DENEB files'
+    patch_replace_known_block "$stage_dir/browse.step1" "$stage_dir/browse.step2" "Deneb browse help in $browse" || return 1
+    PATCH_OLD1='Scan the USB'\''s current directory for IMG files'
+    PATCH_OLD2=''
+    PATCH_NEW='Scan the USB'\''s current directory for IMG and DENEB files'
+    patch_replace_known_block "$stage_dir/browse.step2" "$stage_dir/browse.out" "Deneb browse scan help in $browse" || return 1
+
+    handler=$(patch_target_path handler) || return 1
+    [ -f "$handler" ] || { log "missing stock file: $handler"; return 1; }
+    patch_ensure_import_os "$handler" "$stage_dir/handler.step1" || return 1
+    PATCH_OLD1='        # Check signature
+        logger.info("Starting to verify signature")
+        try:
+            # Use get_process because we want the return code
+            verify_P = subprocess.run_subprocess(["/home/scripts/verify_image.sh",
+                                                  str(menu_settings.FW_IMG_EXTRACT_DIR)],
+                                                 get_process=True)
+
+            # Wait until verify is done
+            while verify_P.poll() is None:
+                yield Duration(100)
+
+            output, _ = verify_P.communicate()
+
+            if verify_P.returncode != 0:
+                raise Exception(f"Signature failure {output} {verify_P.returncode}")
+        except Exception:
+            logger.exception(f"Signature check failed!")
+            """ Activate this section again when we make the signature check blocking
+            self.drop(FaultBreadcrumb.id, FaultInstance.create(Fault.UPDATE_VERIFICATION_ERROR))
+
+            shutil.rmtree(menu_settings.FW_IMG_EXTRACT_DIR)
+
+            # Undo process killing
+            subprocess.run_subprocess(["/etc/init.d/digitalfactory", "start"])
+            subprocess.run_subprocess(["/etc/init.d/printserver", "start"])
+
+            return
+            """
+'
+    PATCH_OLD2='        # Check signature. Deneb packages use the same tar/update.sh transport,
+        # but are intentionally project-local packages rather than UltiMaker firmware images.
+        if str(self._shared.meta['\''src'\'']).lower().endswith(".deneb"):
+            logger.info("Skipping UltiMaker signature verification for Deneb package")
+        else:
+            logger.info("Starting to verify signature")
+            try:
+                # Use get_process because we want the return code
+                verify_P = subprocess.run_subprocess(["/home/scripts/verify_image.sh",
+                                                      str(menu_settings.FW_IMG_EXTRACT_DIR)],
+                                                     get_process=True)
+
+                # Wait until verify is done
+                while verify_P.poll() is None:
+                    yield Duration(100)
+
+                output, _ = verify_P.communicate()
+
+                if verify_P.returncode != 0:
+                    raise Exception(f"Signature failure {output} {verify_P.returncode}")
+            except Exception:
+                logger.exception(f"Signature check failed!")
+                """ Activate this section again when we make the signature check blocking
+                self.drop(FaultBreadcrumb.id, FaultInstance.create(Fault.UPDATE_VERIFICATION_ERROR))
+
+                shutil.rmtree(menu_settings.FW_IMG_EXTRACT_DIR)
+
+                # Undo process killing
+                subprocess.run_subprocess(["/etc/init.d/digitalfactory", "start"])
+                subprocess.run_subprocess(["/etc/init.d/printserver", "start"])
+
+                return
+                """
+'
+    PATCH_NEW='        # Check signature. Deneb packages use the same tar/update.sh transport,
+        # but are intentionally project-local packages rather than UltiMaker firmware images.
+        update_source = str(self._shared.meta['\''src'\''])
+        update_source_name = os.path.basename(update_source).lower()
+        is_deneb_package = update_source.lower().endswith(".deneb") or update_source_name == "deneb_get_started.img"
+        if is_deneb_package:
+            logger.info("Skipping UltiMaker signature verification for Deneb package")
+        else:
+            logger.info("Starting to verify signature")
+            try:
+                # Use get_process because we want the return code
+                verify_P = subprocess.run_subprocess(["/home/scripts/verify_image.sh",
+                                                      str(menu_settings.FW_IMG_EXTRACT_DIR)],
+                                                     get_process=True)
+
+                # Wait until verify is done
+                while verify_P.poll() is None:
+                    yield Duration(100)
+
+                output, _ = verify_P.communicate()
+
+                if verify_P.returncode != 0:
+                    raise Exception(f"Signature failure {output} {verify_P.returncode}")
+            except Exception:
+                logger.exception(f"Signature check failed!")
+                """ Activate this section again when we make the signature check blocking
+                self.drop(FaultBreadcrumb.id, FaultInstance.create(Fault.UPDATE_VERIFICATION_ERROR))
+
+                shutil.rmtree(menu_settings.FW_IMG_EXTRACT_DIR)
+
+                # Undo process killing
+                subprocess.run_subprocess(["/etc/init.d/digitalfactory", "start"])
+                subprocess.run_subprocess(["/etc/init.d/printserver", "start"])
+
+                return
+                """
+'
+    patch_replace_known_block "$stage_dir/handler.step1" "$stage_dir/handler.out" "Deneb signature bypass in $handler" || return 1
+
+    version_page=$(patch_target_path version_page) || return 1
+    [ -f "$version_page" ] || { log "missing stock file: $version_page"; return 1; }
+    PATCH_OLD1='        install_from_usb_button = ("Install firmware via USB", self._on_update_from_usb, True)
+        install_via_internet_button = ("Update firmware", self._on_update_from_internet, True)
+
+        if latest_version != "-" and latest_version != current_version and is_online():
+            buttons = [install_via_internet_button]
+        else:
+            buttons = [install_from_usb_button]
+'
+    PATCH_OLD2=''
+    PATCH_NEW='        install_from_usb_button = ("Install firmware via USB", self._on_update_from_usb, True)
+
+        # Deneb handles project updates through USB .deneb packages for now.
+        buttons = [install_from_usb_button]
+'
+    patch_replace_known_block "$version_page" "$stage_dir/version_page.step1" "Deneb USB update buttons in $version_page" || return 1
+    PATCH_OLD1='        if latest_version == "-" or not is_online():
+            icon_src = ImageSource.usb
+            message = "No internet connection, printer could not check for updates"
+        elif current_version == latest_version:
+            icon_src = ImageSource.ok_white
+            message = "Your firmware is up to date"
+        else:
+            icon_src = ImageSource.update
+            message = "There is an update available"
+'
+    PATCH_OLD2=''
+    PATCH_NEW='        icon_src = ImageSource.usb
+        message = "Install firmware from USB"
+'
+    patch_replace_known_block "$stage_dir/version_page.step1" "$stage_dir/version_page.out" "Deneb USB update message in $version_page" || return 1
+
+    main_menu=$(patch_target_path main_menu) || return 1
+    [ -f "$main_menu" ] || { log "missing stock file: $main_menu"; return 1; }
+    PATCH_OLD1='        if is_time_for_version_check() and is_online():
+            # Update last check moment in UCI
+            configuration.set_version("last_update_check", str(datetime.datetime.now().timestamp()))
+
+            yield from self._async_update_uci_latest_firmware()
+
+            # Compare current to latest version
+            current_version = configuration.get_version("nr")
+            latest_version = configuration.get_version("latest")
+            is_version_mismatch = (current_version != latest_version and latest_version is not None)
+
+            # Check whether the last popup that happened, was related to the latest available version
+            popup_version_shown = configuration.get_version("update_popup_shown")
+            is_latest_popup_shown = popup_version_shown == latest_version
+
+            if is_version_mismatch and not is_latest_popup_shown:
+                self.get_controller().goto(UpdateFirmwareNotificationPage)
+'
+    PATCH_OLD2=''
+    PATCH_NEW='        logger.info("Deneb disables stock internet firmware update checks")
+        return
+'
+    patch_replace_known_block "$main_menu" "$stage_dir/main_menu.out" "stock internet update checks in $main_menu" || return 1
+
+    root_navigator=$(patch_target_path root_navigator) || return 1
+    [ -f "$root_navigator" ] || { log "missing stock file: $root_navigator"; return 1; }
+    PATCH_OLD1='        if configuration.get_version("welcome", "true") == "true":
+            # If we installed the firmware for the first time show welcome screen once
+            self.goto(ShowWelcomeHello)
+        else:
+            # Otherwise just to goto main menu directly
+            self.goto(MenuNavigator)
+'
+    PATCH_OLD2='        # Deneb uses the first welcome page as an always-on boot splash.
+        self.goto(ShowWelcomeHello)
+'
+    PATCH_NEW='        # Deneb: the early-boot init script (S11deneb-splash) already shows
+        # the Deneb splash on the framebuffer from ~2s into boot.  Skip the
+        # LVGL welcome screen entirely so the raw splash stays visible until
+        # the main menu is ready -- no stock "Ultimaker 2+ Connect" text.
+        self.goto(MenuNavigator)
+'
+    patch_replace_known_block "$root_navigator" "$stage_dir/root_navigator.out" "Deneb boot splash navigation in $root_navigator" || return 1
+}
+
+patch_apply_staged() {
+    stage_dir=$1
+    changed_keys=''
+
+    for key in navigator browse handler version_page main_menu root_navigator; do
+        target_path=$(patch_target_path "$key") || return 1
+        if ! cmp -s "$target_path" "$stage_dir/${key}.out"; then
+            changed_keys="$changed_keys $key"
+        fi
+    done
+
+    mkdir -p "$DENEB_BACKUP_DIR" || return 1
+    for key in $changed_keys; do
+        target_path=$(patch_target_path "$key") || return 1
+        cp -p "$target_path" "$stage_dir/${key}.orig" || return 1
+        backup_path="${DENEB_BACKUP_DIR}/$(basename "$target_path").orig"
+        if [ ! -f "$backup_path" ]; then
+            cp -p "$target_path" "$backup_path" || return 1
+        fi
+    done
+
+    written_rev=''
+    for key in $changed_keys; do
+        target_path=$(patch_target_path "$key") || return 1
+        written_rev="$key $written_rev"
+        if ! cat "$stage_dir/${key}.out" > "$target_path"; then
+            for wkey in $written_rev; do
+                wpath=$(patch_target_path "$wkey") || continue
+                cat "$stage_dir/${wkey}.orig" > "$wpath" 2>/dev/null || true
+            done
+            return 1
+        fi
+    done
+    return 0
+}
+
+patch_stock_cygnus_files() {
+    patch_mode=$1
+    stage_dir=$(mktemp -d) || return 1
+    patch_rc=0
+
+    if ! patch_stage_all "$stage_dir"; then
+        patch_rc=1
+    elif [ "$patch_mode" = apply ]; then
+        if ! patch_apply_staged "$stage_dir"; then
+            patch_rc=1
+        fi
+    fi
+
+    rm -rf "$stage_dir"
+    return "$patch_rc"
 }
 
 install_deneb_update_lane() {
@@ -201,308 +594,7 @@ INITEOF
         /etc/init.d/deneb-splash enable
     fi
 
-    patch_preflight=0
-    [ "$mode" = apply ] || patch_preflight=1
-    DENEB_PATCH_PREFLIGHT="$patch_preflight" python3 - <<'PY'
-from pathlib import Path
-import os
-import shutil
-import sys
-
-preflight = os.environ.get("DENEB_PATCH_PREFLIGHT") == "1"
-backup_dir = Path("/home/deneb/backups/get-started")
-
-def replace_known_block(text, old_blocks, new, label):
-    if isinstance(old_blocks, str):
-        old_blocks = [old_blocks]
-    new_count = text.count(new)
-    if new_count == 1:
-        remainder = text.replace(new, "", 1)
-        if new not in remainder and not any(old in remainder for old in old_blocks):
-            return text
-        raise RuntimeError("{} contains ambiguous old/new blocks".format(label))
-    old_counts = [text.count(old) for old in old_blocks]
-    if new_count == 0 and old_counts.count(1) == 1 and sum(old_counts) == 1:
-        return text.replace(old_blocks[old_counts.index(1)], new, 1)
-    raise RuntimeError("{} is not an exact known preimage or postimage".format(label))
-
-if os.environ.get("DENEB_PATCH_SELFTEST") == "1":
-    old = "active stock block\n"
-    new = "active Deneb block\n"
-    assert replace_known_block(old, old, new, "old fixture") == new
-    assert replace_known_block(new, old, new, "new fixture") == new
-    for invalid in ("# mentions *.deneb only\n", old + new, old + old):
-        try:
-            replace_known_block(invalid, old, new, "invalid fixture")
-        except RuntimeError:
-            continue
-        raise AssertionError("invalid patch fixture was accepted")
-    print("SSH bootstrap patch helper self-test: PASS")
-    sys.exit(0)
-
-files = {
-    "navigator": Path("/home/cygnus/menu/navigator/settings/update_firmware_navigator.py"),
-    "browse": Path("/home/cygnus/menu/screens/update_firmware_browse_page.py"),
-    "version_page": Path("/home/cygnus/menu/screens/update_firmware_version_page.py"),
-    "main_menu": Path("/home/cygnus/menu/screens/main_menu_page.py"),
-    "root_navigator": Path("/home/cygnus/menu/navigator/root_navigator.py"),
-    "handler": Path("/home/cygnus/coordinator/handlers/firmwareupdatehandling.py"),
-}
-
-def backup_once(path):
-    backup = backup_dir / (path.name + ".orig")
-    if not backup.exists():
-        shutil.copy2(str(path), str(backup))
-
-pending_writes = []
-
-def queue_if_changed(path, content):
-    original = path.read_text()
-    if original != content:
-        pending_writes.append((path, original, content))
-
-nav = files["navigator"]
-text = nav.read_text()
-old = "    found_imgs = list(USB_PATH.glob('*.img'))\n\n    if len(list(found_imgs)) == 1:\n        return found_imgs[0]\n"
-new = """    update_files = []\n    for pattern in ('*.img', '*.IMG', '*.deneb', '*.DENEB'):\n        update_files.extend(USB_PATH.glob(pattern))\n\n    unique_files = sorted(set(update_files))\n    if len(unique_files) == 1:\n        return unique_files[0]\n"""
-text = replace_known_block(text, old, new, "Deneb auto-selection support in {}".format(nav))
-queue_if_changed(nav, text)
-
-browse = files["browse"]
-text = browse.read_text()
-old = '                if item_path.suffix.upper() == ".IMG":\n'
-new = '                if item_path.suffix.upper() in (".IMG", ".DENEB"):\n'
-text = replace_known_block(text, old, new, "Deneb browse filter in {}".format(browse))
-text = replace_known_block(
-    text,
-    "Explore the USB drive for IMG files",
-    "Explore the USB drive for IMG and DENEB files",
-    "Deneb browse help in {}".format(browse),
-)
-text = replace_known_block(
-    text,
-    "Scan the USB's current directory for IMG files",
-    "Scan the USB's current directory for IMG and DENEB files",
-    "Deneb browse scan help in {}".format(browse),
-)
-queue_if_changed(browse, text)
-
-handler = files["handler"]
-text = handler.read_text()
-if "import os\n" not in text:
-    lines = text.splitlines(True)
-    insert_at = 0
-    while insert_at < len(lines) and (lines[insert_at].startswith("from __future__") or lines[insert_at].strip() == ""):
-        insert_at += 1
-    lines.insert(insert_at, "import os\n")
-    text = "".join(lines)
-old = '''        # Check signature
-        logger.info("Starting to verify signature")
-        try:
-            # Use get_process because we want the return code
-            verify_P = subprocess.run_subprocess(["/home/scripts/verify_image.sh",
-                                                  str(menu_settings.FW_IMG_EXTRACT_DIR)],
-                                                 get_process=True)
-
-            # Wait until verify is done
-            while verify_P.poll() is None:
-                yield Duration(100)
-
-            output, _ = verify_P.communicate()
-
-            if verify_P.returncode != 0:
-                raise Exception(f"Signature failure {output} {verify_P.returncode}")
-        except Exception:
-            logger.exception(f"Signature check failed!")
-            """ Activate this section again when we make the signature check blocking
-            self.drop(FaultBreadcrumb.id, FaultInstance.create(Fault.UPDATE_VERIFICATION_ERROR))
-
-            shutil.rmtree(menu_settings.FW_IMG_EXTRACT_DIR)
-
-            # Undo process killing
-            subprocess.run_subprocess(["/etc/init.d/digitalfactory", "start"])
-            subprocess.run_subprocess(["/etc/init.d/printserver", "start"])
-
-            return
-            """
-'''
-new = '''        # Check signature. Deneb packages use the same tar/update.sh transport,
-        # but are intentionally project-local packages rather than UltiMaker firmware images.
-        update_source = str(self._shared.meta['src'])
-        update_source_name = os.path.basename(update_source).lower()
-        is_deneb_package = update_source.lower().endswith(".deneb") or update_source_name == "deneb_get_started.img"
-        if is_deneb_package:
-            logger.info("Skipping UltiMaker signature verification for Deneb package")
-        else:
-            logger.info("Starting to verify signature")
-            try:
-                # Use get_process because we want the return code
-                verify_P = subprocess.run_subprocess(["/home/scripts/verify_image.sh",
-                                                      str(menu_settings.FW_IMG_EXTRACT_DIR)],
-                                                     get_process=True)
-
-                # Wait until verify is done
-                while verify_P.poll() is None:
-                    yield Duration(100)
-
-                output, _ = verify_P.communicate()
-
-                if verify_P.returncode != 0:
-                    raise Exception(f"Signature failure {output} {verify_P.returncode}")
-            except Exception:
-                logger.exception(f"Signature check failed!")
-                """ Activate this section again when we make the signature check blocking
-                self.drop(FaultBreadcrumb.id, FaultInstance.create(Fault.UPDATE_VERIFICATION_ERROR))
-
-                shutil.rmtree(menu_settings.FW_IMG_EXTRACT_DIR)
-
-                # Undo process killing
-                subprocess.run_subprocess(["/etc/init.d/digitalfactory", "start"])
-                subprocess.run_subprocess(["/etc/init.d/printserver", "start"])
-
-                return
-                """
-'''
-old_deneb_only = '''        # Check signature. Deneb packages use the same tar/update.sh transport,
-        # but are intentionally project-local packages rather than UltiMaker firmware images.
-        if str(self._shared.meta['src']).lower().endswith(".deneb"):
-            logger.info("Skipping UltiMaker signature verification for Deneb package")
-        else:
-            logger.info("Starting to verify signature")
-            try:
-                # Use get_process because we want the return code
-                verify_P = subprocess.run_subprocess(["/home/scripts/verify_image.sh",
-                                                      str(menu_settings.FW_IMG_EXTRACT_DIR)],
-                                                     get_process=True)
-
-                # Wait until verify is done
-                while verify_P.poll() is None:
-                    yield Duration(100)
-
-                output, _ = verify_P.communicate()
-
-                if verify_P.returncode != 0:
-                    raise Exception(f"Signature failure {output} {verify_P.returncode}")
-            except Exception:
-                logger.exception(f"Signature check failed!")
-                """ Activate this section again when we make the signature check blocking
-                self.drop(FaultBreadcrumb.id, FaultInstance.create(Fault.UPDATE_VERIFICATION_ERROR))
-
-                shutil.rmtree(menu_settings.FW_IMG_EXTRACT_DIR)
-
-                # Undo process killing
-                subprocess.run_subprocess(["/etc/init.d/digitalfactory", "start"])
-                subprocess.run_subprocess(["/etc/init.d/printserver", "start"])
-
-                return
-                """
-'''
-text = replace_known_block(
-    text,
-    [old, old_deneb_only],
-    new,
-    "Deneb signature bypass in {}".format(handler),
-)
-queue_if_changed(handler, text)
-
-version_page = files["version_page"]
-text = version_page.read_text()
-old = '''        install_from_usb_button = ("Install firmware via USB", self._on_update_from_usb, True)
-        install_via_internet_button = ("Update firmware", self._on_update_from_internet, True)
-
-        if latest_version != "-" and latest_version != current_version and is_online():
-            buttons = [install_via_internet_button]
-        else:
-            buttons = [install_from_usb_button]
-'''
-new = '''        install_from_usb_button = ("Install firmware via USB", self._on_update_from_usb, True)
-
-        # Deneb handles project updates through USB .deneb packages for now.
-        buttons = [install_from_usb_button]
-'''
-text = replace_known_block(text, old, new, "Deneb USB update buttons in {}".format(version_page))
-old = '''        if latest_version == "-" or not is_online():
-            icon_src = ImageSource.usb
-            message = "No internet connection, printer could not check for updates"
-        elif current_version == latest_version:
-            icon_src = ImageSource.ok_white
-            message = "Your firmware is up to date"
-        else:
-            icon_src = ImageSource.update
-            message = "There is an update available"
-'''
-new = '''        icon_src = ImageSource.usb
-        message = "Install firmware from USB"
-'''
-text = replace_known_block(text, old, new, "Deneb USB update message in {}".format(version_page))
-queue_if_changed(version_page, text)
-
-main_menu = files["main_menu"]
-text = main_menu.read_text()
-old = '''        if is_time_for_version_check() and is_online():
-            # Update last check moment in UCI
-            configuration.set_version("last_update_check", str(datetime.datetime.now().timestamp()))
-
-            yield from self._async_update_uci_latest_firmware()
-
-            # Compare current to latest version
-            current_version = configuration.get_version("nr")
-            latest_version = configuration.get_version("latest")
-            is_version_mismatch = (current_version != latest_version and latest_version is not None)
-
-            # Check whether the last popup that happened, was related to the latest available version
-            popup_version_shown = configuration.get_version("update_popup_shown")
-            is_latest_popup_shown = popup_version_shown == latest_version
-
-            if is_version_mismatch and not is_latest_popup_shown:
-                self.get_controller().goto(UpdateFirmwareNotificationPage)
-'''
-new = '''        logger.info("Deneb disables stock internet firmware update checks")
-        return
-'''
-text = replace_known_block(text, old, new, "stock internet update checks in {}".format(main_menu))
-queue_if_changed(main_menu, text)
-
-root_navigator = files["root_navigator"]
-text = root_navigator.read_text()
-old_blocks = [
-'''        if configuration.get_version("welcome", "true") == "true":
-            # If we installed the firmware for the first time show welcome screen once
-            self.goto(ShowWelcomeHello)
-        else:
-            # Otherwise just to goto main menu directly
-            self.goto(MenuNavigator)
-''',
-'''        # Deneb uses the first welcome page as an always-on boot splash.
-        self.goto(ShowWelcomeHello)
-''',
-]
-new = '''        # Deneb: the early-boot init script (S11deneb-splash) already shows
-        # the Deneb splash on the framebuffer from ~2s into boot.  Skip the
-        # LVGL welcome screen entirely so the raw splash stays visible until
-        # the main menu is ready -- no stock "Ultimaker 2+ Connect" text.
-        self.goto(MenuNavigator)
-'''
-text = replace_known_block(text, old_blocks, new, "Deneb boot splash navigation in {}".format(root_navigator))
-queue_if_changed(root_navigator, text)
-
-if not preflight:
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    for path, _, _ in pending_writes:
-        backup_once(path)
-    written = []
-    try:
-        for path, original, content in pending_writes:
-            written.append((path, original))
-            path.write_text(content)
-    except Exception:
-        for path, original in reversed(written):
-            try:
-                path.write_text(original)
-            except Exception:
-                pass
-        raise
-PY
+    patch_stock_cygnus_files "$mode"
 
     if [ "$mode" = preflight ]; then
         log "stock Cygnus patch preflight passed"
@@ -515,6 +607,10 @@ PY
     uci set ultimaker.version.new='false'
     uci commit ultimaker
 }
+
+if [ "${DENEB_SSH_BOOTSTRAP_SOURCE_ONLY:-0}" = "1" ]; then
+    return 0 2>/dev/null || exit 0
+fi
 
 log "starting"
 trap schedule_reboot EXIT
