@@ -19,17 +19,29 @@ if grep -Eiq '(^|[^A-Za-z0-9_])python3?([^A-Za-z0-9_]|$)' "$installer"; then
     exit 1
 fi
 
+if grep -Eq 'DENEB_PATCH_AWK|DENEB_SSH_BOOTSTRAP_SOURCE_ONLY' "$installer"; then
+    echo "packages/ssh-bootstrap/update.sh must not expose test-only execution hooks" >&2
+    exit 1
+fi
+
+installer_lib="$work_dir/update-lib.sh"
+awk '
+    $0 == "log \"starting\"" { found = 1; exit }
+    { print }
+    END { if (!found) exit 1 }
+' "$installer" > "$installer_lib"
+sh -n "$installer_lib"
+
 run_patch_suite() {
     suite_dir=$1
     cygnus_root="$suite_dir/cygnus"
     backup_dir="$suite_dir/backups"
 
-    DENEB_SSH_BOOTSTRAP_SOURCE_ONLY=1
     DENEB_CYGNUS_ROOT="$cygnus_root"
     DENEB_BACKUP_DIR="$backup_dir"
-    export DENEB_SSH_BOOTSTRAP_SOURCE_ONLY DENEB_CYGNUS_ROOT DENEB_BACKUP_DIR
+    export DENEB_CYGNUS_ROOT DENEB_BACKUP_DIR
     # shellcheck disable=SC1090
-    . "$installer"
+    . "$installer_lib"
 
     # Unit tests for patch_replace_known_block (literal matching, no regex expansion).
     u_in="$suite_dir/unit.in"
@@ -63,7 +75,7 @@ run_patch_suite() {
     printf 'prefix new_token suffix' > "$suite_dir/unit.want"
     cmp -s "$u_out" "$suite_dir/unit.want"
 
-    # Normalize CRLF input to LF just like Python Path.read_text().
+    # Normalize CRLF and lone-CR input to LF just like Python Path.read_text().
     PATCH_OLD1='active stock block
 '
     PATCH_OLD2=''
@@ -74,13 +86,57 @@ run_patch_suite() {
     printf 'hdr\nactive Deneb block\nftr\n' > "$suite_dir/unit.want"
     cmp -s "$u_out" "$suite_dir/unit.want"
 
+    printf 'hdr\ractive stock block\rftr\r' > "$u_in"
+    patch_replace_known_block "$u_in" "$u_out" "cr-only fixture"
+    cmp -s "$u_out" "$suite_dir/unit.want"
+
+    # Reject a failed reader even when partial output contains the block and ends in \nX.
+    mkdir -p "$suite_dir/fail-cat-bin"
+    real_cat=$(command -v cat)
+    cat > "$suite_dir/fail-cat-bin/cat" <<EOF
+#!/bin/sh
+if [ "\$1" = "$u_in" ]; then
+    printf 'active stock block\n\nX'
+    exit 1
+fi
+exec "$real_cat" "\$@"
+EOF
+    chmod 0755 "$suite_dir/fail-cat-bin/cat"
+    suite_saved_path=$PATH
+    PATH="$suite_dir/fail-cat-bin:$suite_saved_path"
+    export PATH
+    if patch_replace_known_block "$u_in" "$u_out" "partial read" >/dev/null 2>&1; then
+        PATH=$suite_saved_path
+        echo "failed cat partial read was accepted by patch_replace_known_block" >&2
+        exit 1
+    fi
+    if patch_ensure_import_os "$u_in" "$u_out" "partial read" >/dev/null 2>&1; then
+        PATH=$suite_saved_path
+        echo "failed cat partial read was accepted by patch_ensure_import_os" >&2
+        exit 1
+    fi
+    PATH=$suite_saved_path
+
     # Reject truncated staging writes (for example BusyBox awk under ENOSPC/ulimit -f).
-    {
-        printf 'active stock block\n'
-        awk 'BEGIN { for (i = 0; i < 40; i++) printf "0123456789abcdef0123456789abcdef\n" }'
-    } > "$u_in"
+    printf 'active stock block\n' > "$u_in"
+    PATCH_OLD1='active stock block
+'
+    PATCH_OLD2=''
+    PATCH_NEW=$(awk 'BEGIN { for (i = 0; i < 40; i++) printf "0123456789abcdef0123456789abcdef\n" }')
     if ( ulimit -f 1 && patch_replace_known_block "$u_in" "$u_out" "truncated write" ) >/dev/null 2>&1; then
         echo "truncated staging write was accepted" >&2
+        exit 1
+    fi
+
+    # Log expected and actual byte counts when staged output verification fails.
+    printf 'short' > "$u_out"
+    printf '999\n' > "${u_out}.len"
+    verify_rc=0
+    verify_diag=$(patch_verify_staged_output "$u_out" "${u_out}.len" "mismatch fixture" 2>&1) || verify_rc=$?
+    [ "$verify_rc" -ne 0 ]
+    printf '%s\n' "$verify_diag" | grep -Fq 'expected 999, actual 5'
+    if patch_verify_staged_output "$u_out" "${u_out}.len" "mismatch fixture" >/dev/null 2>&1; then
+        echo "missing length file was accepted" >&2
         exit 1
     fi
 
@@ -105,10 +161,14 @@ run_patch_suite() {
         fi
     done
 
-    # Unit tests for patch_ensure_import_os (LF, CRLF, and idempotent).
+    # Unit tests for patch_ensure_import_os (LF, CRLF, CR-only, and idempotent).
     printf 'from __future__ import annotations\r\n\r\nimport logging\r\n' > "$u_in"
     patch_ensure_import_os "$u_in" "$u_out"
     printf 'from __future__ import annotations\n\nimport os\nimport logging\n' > "$suite_dir/unit.want"
+    cmp -s "$u_out" "$suite_dir/unit.want"
+
+    printf 'from __future__ import annotations\r\rimport logging\r' > "$u_in"
+    patch_ensure_import_os "$u_in" "$u_out"
     cmp -s "$u_out" "$suite_dir/unit.want"
 
     # Idempotent when import os already exists.
@@ -314,6 +374,56 @@ EOF
     cmp -s "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py" "$suite_dir/handler.after"
     cmp -s "$backup_dir/update_firmware_navigator.py.orig" "$suite_dir/nav.before"
 
+    # Already-patched CRLF and CR-only files on disk must be skipped without rewriting or creating backups.
+    for eol_mode in crlf cr; do
+        mkdir -p "$suite_dir/eol-$eol_mode"
+        for key in navigator browse handler version_page main_menu root_navigator; do
+            target_path=$(patch_target_path "$key")
+            if [ "$eol_mode" = crlf ]; then
+                awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$target_path" > "$suite_dir/eol-$eol_mode/$key.want"
+            else
+                awk '{ sub(/\r$/, ""); printf "%s\r", $0 }' "$target_path" > "$suite_dir/eol-$eol_mode/$key.want"
+            fi
+            cp "$suite_dir/eol-$eol_mode/$key.want" "$target_path"
+        done
+        rm -rf "$backup_dir"
+        patch_stock_cygnus_files preflight
+        patch_stock_cygnus_files apply
+        [ ! -e "$backup_dir" ]
+        for key in navigator browse handler version_page main_menu root_navigator; do
+            target_path=$(patch_target_path "$key")
+            cmp -s "$target_path" "$suite_dir/eol-$eol_mode/$key.want"
+        done
+        # Restore LF postimages before the next EOL iteration.
+        for key in navigator browse handler version_page main_menu root_navigator; do
+            target_path=$(patch_target_path "$key")
+            patch_normalize_input "$target_path" "$suite_dir/eol-$eol_mode/$key.lf" "$key"
+            cp "$suite_dir/eol-$eol_mode/$key.lf" "$target_path"
+        done
+    done
+
+    # Unpatched CR-only stock files pass preflight, patch cleanly, and preserve raw CR-only backups.
+    populate_stock_tree stock
+    mkdir -p "$suite_dir/cr-stock"
+    for key in navigator browse handler version_page main_menu root_navigator; do
+        target_path=$(patch_target_path "$key")
+        awk '{ sub(/\r$/, ""); printf "%s\r", $0 }' "$target_path" > "$suite_dir/cr-stock/$key.orig"
+        cp "$suite_dir/cr-stock/$key.orig" "$target_path"
+    done
+    patch_stock_cygnus_files preflight
+    [ ! -e "$backup_dir" ]
+    patch_stock_cygnus_files apply
+    for key in navigator browse handler version_page main_menu root_navigator; do
+        target_path=$(patch_target_path "$key")
+        cmp -s "$backup_dir/$(basename "$target_path").orig" "$suite_dir/cr-stock/$key.orig"
+    done
+    grep -Fq "('*.img', '*.IMG', '*.deneb', '*.DENEB')" \
+        "$cygnus_root/menu/navigator/settings/update_firmware_navigator.py"
+    grep -Fq 'deneb_get_started.img' \
+        "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py"
+    grep -Fx 'import os' \
+        "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py" >/dev/null
+
     # Legacy Deneb preimages upgrade cleanly without duplicating import os.
     populate_stock_tree legacy_deneb
     patch_stock_cygnus_files preflight
@@ -361,34 +471,36 @@ mkdir -p "$work_dir/default"
 run_patch_suite "$work_dir/default"
 
 if command -v busybox >/dev/null 2>&1; then
-    mkdir -p "$work_dir/busybox"
-    cat > "$work_dir/busybox-awk.sh" <<'EOF'
+    mkdir -p "$work_dir/busybox" "$work_dir/busybox-bin"
+    cat > "$work_dir/busybox-bin/awk" <<'EOF'
 #!/bin/sh
 exec busybox awk "$@"
 EOF
-    chmod 0755 "$work_dir/busybox-awk.sh"
+    chmod 0755 "$work_dir/busybox-bin/awk"
+    saved_path=$PATH
+    PATH="$work_dir/busybox-bin:$saved_path"
+    export PATH
     # shellcheck disable=SC2016
-    DENEB_PATCH_AWK="$work_dir/busybox-awk.sh" \
-        DENEB_SSH_BOOTSTRAP_SOURCE_ONLY=1 \
-        busybox ash -eu -c '
-            . "$1"
-            DENEB_CYGNUS_ROOT="$2/cygnus"
-            DENEB_BACKUP_DIR="$2/backups"
-            export DENEB_CYGNUS_ROOT DENEB_BACKUP_DIR
-            mkdir -p "$DENEB_CYGNUS_ROOT"
-            u_in="$2/bb.in"
-            u_out="$2/bb.out"
-            PATCH_OLD1="old line
+    busybox ash -eu -c '
+        . "$1"
+        DENEB_CYGNUS_ROOT="$2/cygnus"
+        DENEB_BACKUP_DIR="$2/backups"
+        export DENEB_CYGNUS_ROOT DENEB_BACKUP_DIR
+        mkdir -p "$DENEB_CYGNUS_ROOT"
+        u_in="$2/bb.in"
+        u_out="$2/bb.out"
+        PATCH_OLD1="old line
 "
-            PATCH_OLD2=""
-            PATCH_NEW="new line
+        PATCH_OLD2=""
+        PATCH_NEW="new line
 "
-            printf "%s" "$PATCH_OLD1" > "$u_in"
-            patch_replace_known_block "$u_in" "$u_out" "busybox unit"
-            printf "%s" "$PATCH_NEW" > "$2/bb.want"
-            cmp -s "$u_out" "$2/bb.want"
-        ' -- "$installer" "$work_dir/busybox"
-    DENEB_PATCH_AWK="$work_dir/busybox-awk.sh" run_patch_suite "$work_dir/busybox"
+        printf "%s" "$PATCH_OLD1" > "$u_in"
+        patch_replace_known_block "$u_in" "$u_out" "busybox unit"
+        printf "%s" "$PATCH_NEW" > "$2/bb.want"
+        cmp -s "$u_out" "$2/bb.want"
+    ' -- "$installer_lib" "$work_dir/busybox"
+    run_patch_suite "$work_dir/busybox"
+    PATH=$saved_path
 fi
 
 preflight_line=$(grep -n '^install_deneb_update_lane preflight$' "$installer" | cut -d: -f1)

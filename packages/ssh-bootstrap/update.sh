@@ -95,28 +95,99 @@ ensure_dropbear_enabled_at_boot() {
 patch_verify_staged_output() {
     out_file=$1
     len_file=$2
+    label=${3:-$out_file}
 
     expected_bytes=$(cat "$len_file" 2>/dev/null || true)
     rm -f "$len_file"
     case "$expected_bytes" in
-        ''|*[!0-9]*) return 1 ;;
+        ''|*[!0-9]*)
+            log "missing or invalid staged byte count for ${label}"
+            return 1
+            ;;
     esac
     actual_bytes=$(wc -c < "$out_file" 2>/dev/null | tr -d ' \t\r\n' || true)
-    [ "$actual_bytes" = "$expected_bytes" ]
+    if [ "$actual_bytes" != "$expected_bytes" ]; then
+        log "staged output byte count mismatch for ${label}: expected ${expected_bytes}, actual ${actual_bytes:-unreadable}"
+        return 1
+    fi
+    return 0
+}
+
+patch_stage_input() {
+    in_file=$1
+    in_tmp=$2
+    label=$3
+
+    if ! { cat "$in_file" && printf '\nX'; } > "$in_tmp"; then
+        rm -f "$in_tmp"
+        log "failed to read input for ${label}"
+        return 1
+    fi
+    in_bytes=$(wc -c < "$in_tmp" 2>/dev/null | tr -d ' \t\r\n' || true)
+    case "$in_bytes" in
+        ''|*[!0-9]*)
+            rm -f "$in_tmp"
+            log "failed to measure staged input for ${label}"
+            return 1
+            ;;
+    esac
+    PATCH_IN_BYTES=$in_bytes
+}
+
+patch_normalize_input() {
+    in_file=$1
+    out_file=$2
+    label=${3:-$in_file}
+    in_tmp="${out_file}.in"
+    len_file="${out_file}.len"
+    rm -f "$in_tmp" "$len_file"
+
+    patch_stage_input "$in_file" "$in_tmp" "$label" || return 1
+
+    if ! LC_ALL=C PATCH_IN_BYTES="$PATCH_IN_BYTES" PATCH_LABEL="$label" PATCH_LEN_FILE="$len_file" \
+        awk '
+        {
+            if (NR == 1) text = $0
+            else text = text "\n" $0
+            raw_bytes += length($0)
+        }
+        END {
+            in_bytes = ENVIRON["PATCH_IN_BYTES"] + 0
+            total_bytes = (NR > 0) ? raw_bytes + NR - 1 : 0
+            if (total_bytes != in_bytes || length(text) < 2 || substr(text, length(text) - 1) != "\nX") {
+                printf "ERROR: truncated input while reading %s\n", ENVIRON["PATCH_LABEL"] > "/dev/stderr"
+                exit 1
+            }
+            text = substr(text, 1, length(text) - 2)
+            gsub(/\r\n/, "\n", text)
+            gsub(/\r/, "\n", text)
+            len_file = ENVIRON["PATCH_LEN_FILE"]
+            printf "%s", text
+            printf "%d\n", length(text) > len_file
+            if (close(len_file) != 0) exit 1
+        }
+    ' < "$in_tmp" > "$out_file"; then
+        rm -f "$in_tmp" "$len_file"
+        return 1
+    fi
+    rm -f "$in_tmp"
+    patch_verify_staged_output "$out_file" "$len_file" "$label"
 }
 
 patch_replace_known_block() {
     in_file=$1
     out_file=$2
     label=$3
+    in_tmp="${out_file}.in"
     len_file="${out_file}.len"
-    rm -f "$len_file"
+    rm -f "$in_tmp" "$len_file"
 
-    if ! (
-        cat "$in_file" && printf '\nX'
-    ) | LC_ALL=C PATCH_OLD1="$PATCH_OLD1" PATCH_OLD2="${PATCH_OLD2:-}" PATCH_NEW="$PATCH_NEW" \
+    patch_stage_input "$in_file" "$in_tmp" "$label" || return 1
+
+    if ! LC_ALL=C PATCH_IN_BYTES="$PATCH_IN_BYTES" PATCH_OLD1="$PATCH_OLD1" \
+        PATCH_OLD2="${PATCH_OLD2:-}" PATCH_NEW="$PATCH_NEW" \
         PATCH_LABEL="$label" PATCH_LEN_FILE="$len_file" \
-        "${DENEB_PATCH_AWK:-awk}" '
+        awk '
         function count_lit(text, pat,    pos, n, plen, rest) {
             if (pat == "") return 0
             plen = length(pat)
@@ -129,18 +200,20 @@ patch_replace_known_block() {
             return n
         }
         {
-            line = $0
-            if (length(line) > 0 && substr(line, length(line), 1) == "\r")
-                line = substr(line, 1, length(line) - 1)
-            if (NR == 1) text = line
-            else text = text "\n" line
+            if (NR == 1) text = $0
+            else text = text "\n" $0
+            raw_bytes += length($0)
         }
         END {
-            if (length(text) < 2 || substr(text, length(text) - 1) != "\nX") {
+            in_bytes = ENVIRON["PATCH_IN_BYTES"] + 0
+            total_bytes = (NR > 0) ? raw_bytes + NR - 1 : 0
+            if (total_bytes != in_bytes || length(text) < 2 || substr(text, length(text) - 1) != "\nX") {
                 printf "ERROR: truncated input while patching %s\n", ENVIRON["PATCH_LABEL"] > "/dev/stderr"
                 exit 1
             }
             text = substr(text, 1, length(text) - 2)
+            gsub(/\r\n/, "\n", text)
+            gsub(/\r/, "\n", text)
             old1 = ENVIRON["PATCH_OLD1"]
             old2 = ENVIRON["PATCH_OLD2"]
             rep = ENVIRON["PATCH_NEW"]
@@ -175,34 +248,41 @@ patch_replace_known_block() {
             printf "%d\n", length(out) > len_file
             if (close(len_file) != 0) exit 1
         }
-    ' > "$out_file"; then
-        rm -f "$len_file"
+    ' < "$in_tmp" > "$out_file"; then
+        rm -f "$in_tmp" "$len_file"
         return 1
     fi
-    patch_verify_staged_output "$out_file" "$len_file"
+    rm -f "$in_tmp"
+    patch_verify_staged_output "$out_file" "$len_file" "$label"
 }
 
 patch_ensure_import_os() {
     in_file=$1
     out_file=$2
+    label=${3:-"import os in $in_file"}
+    in_tmp="${out_file}.in"
     len_file="${out_file}.len"
-    rm -f "$len_file"
+    rm -f "$in_tmp" "$len_file"
 
-    if ! (
-        cat "$in_file" && printf '\nX'
-    ) | LC_ALL=C PATCH_LEN_FILE="$len_file" "${DENEB_PATCH_AWK:-awk}" '
+    patch_stage_input "$in_file" "$in_tmp" "$label" || return 1
+
+    if ! LC_ALL=C PATCH_IN_BYTES="$PATCH_IN_BYTES" PATCH_LABEL="$label" PATCH_LEN_FILE="$len_file" \
+        awk '
         {
-            line = $0
-            if (length(line) > 0 && substr(line, length(line), 1) == "\r")
-                line = substr(line, 1, length(line) - 1)
-            if (NR == 1) text = line
-            else text = text "\n" line
+            if (NR == 1) text = $0
+            else text = text "\n" $0
+            raw_bytes += length($0)
         }
         END {
-            if (length(text) < 2 || substr(text, length(text) - 1) != "\nX") {
+            in_bytes = ENVIRON["PATCH_IN_BYTES"] + 0
+            total_bytes = (NR > 0) ? raw_bytes + NR - 1 : 0
+            if (total_bytes != in_bytes || length(text) < 2 || substr(text, length(text) - 1) != "\nX") {
+                printf "ERROR: truncated input while patching %s\n", ENVIRON["PATCH_LABEL"] > "/dev/stderr"
                 exit 1
             }
             text = substr(text, 1, length(text) - 2)
+            gsub(/\r\n/, "\n", text)
+            gsub(/\r/, "\n", text)
             len_file = ENVIRON["PATCH_LEN_FILE"]
             if (index(text, "import os\n") > 0) {
                 out = text
@@ -233,11 +313,12 @@ patch_ensure_import_os() {
             printf "%d\n", length(out) > len_file
             if (close(len_file) != 0) exit 1
         }
-    ' > "$out_file"; then
-        rm -f "$len_file"
+    ' < "$in_tmp" > "$out_file"; then
+        rm -f "$in_tmp" "$len_file"
         return 1
     fi
-    patch_verify_staged_output "$out_file" "$len_file"
+    rm -f "$in_tmp"
+    patch_verify_staged_output "$out_file" "$len_file" "$label"
 }
 
 patch_target_path() {
@@ -257,6 +338,7 @@ patch_stage_all() {
 
     nav=$(patch_target_path navigator) || return 1
     [ -f "$nav" ] || { log "missing stock file: $nav"; return 1; }
+    patch_normalize_input "$nav" "$stage_dir/navigator.norm" "$nav" || return 1
     PATCH_OLD1='    found_imgs = list(USB_PATH.glob('\''*.img'\''))
 
     if len(list(found_imgs)) == 1:
@@ -271,16 +353,17 @@ patch_stage_all() {
     if len(unique_files) == 1:
         return unique_files[0]
 '
-    patch_replace_known_block "$nav" "$stage_dir/navigator.out" "Deneb auto-selection support in $nav" || return 1
+    patch_replace_known_block "$stage_dir/navigator.norm" "$stage_dir/navigator.out" "Deneb auto-selection support in $nav" || return 1
 
     browse=$(patch_target_path browse) || return 1
     [ -f "$browse" ] || { log "missing stock file: $browse"; return 1; }
+    patch_normalize_input "$browse" "$stage_dir/browse.norm" "$browse" || return 1
     PATCH_OLD1='                if item_path.suffix.upper() == ".IMG":
 '
     PATCH_OLD2=''
     PATCH_NEW='                if item_path.suffix.upper() in (".IMG", ".DENEB"):
 '
-    patch_replace_known_block "$browse" "$stage_dir/browse.step1" "Deneb browse filter in $browse" || return 1
+    patch_replace_known_block "$stage_dir/browse.norm" "$stage_dir/browse.step1" "Deneb browse filter in $browse" || return 1
     PATCH_OLD1='Explore the USB drive for IMG files'
     PATCH_OLD2=''
     PATCH_NEW='Explore the USB drive for IMG and DENEB files'
@@ -292,7 +375,8 @@ patch_stage_all() {
 
     handler=$(patch_target_path handler) || return 1
     [ -f "$handler" ] || { log "missing stock file: $handler"; return 1; }
-    patch_ensure_import_os "$handler" "$stage_dir/handler.step1" || return 1
+    patch_normalize_input "$handler" "$stage_dir/handler.norm" "$handler" || return 1
+    patch_ensure_import_os "$stage_dir/handler.norm" "$stage_dir/handler.step1" "import os in $handler" || return 1
     PATCH_OLD1='        # Check signature
         logger.info("Starting to verify signature")
         try:
@@ -398,6 +482,7 @@ patch_stage_all() {
 
     version_page=$(patch_target_path version_page) || return 1
     [ -f "$version_page" ] || { log "missing stock file: $version_page"; return 1; }
+    patch_normalize_input "$version_page" "$stage_dir/version_page.norm" "$version_page" || return 1
     PATCH_OLD1='        install_from_usb_button = ("Install firmware via USB", self._on_update_from_usb, True)
         install_via_internet_button = ("Update firmware", self._on_update_from_internet, True)
 
@@ -412,7 +497,7 @@ patch_stage_all() {
         # Deneb handles project updates through USB .deneb packages for now.
         buttons = [install_from_usb_button]
 '
-    patch_replace_known_block "$version_page" "$stage_dir/version_page.step1" "Deneb USB update buttons in $version_page" || return 1
+    patch_replace_known_block "$stage_dir/version_page.norm" "$stage_dir/version_page.step1" "Deneb USB update buttons in $version_page" || return 1
     PATCH_OLD1='        if latest_version == "-" or not is_online():
             icon_src = ImageSource.usb
             message = "No internet connection, printer could not check for updates"
@@ -431,6 +516,7 @@ patch_stage_all() {
 
     main_menu=$(patch_target_path main_menu) || return 1
     [ -f "$main_menu" ] || { log "missing stock file: $main_menu"; return 1; }
+    patch_normalize_input "$main_menu" "$stage_dir/main_menu.norm" "$main_menu" || return 1
     PATCH_OLD1='        if is_time_for_version_check() and is_online():
             # Update last check moment in UCI
             configuration.set_version("last_update_check", str(datetime.datetime.now().timestamp()))
@@ -453,10 +539,11 @@ patch_stage_all() {
     PATCH_NEW='        logger.info("Deneb disables stock internet firmware update checks")
         return
 '
-    patch_replace_known_block "$main_menu" "$stage_dir/main_menu.out" "stock internet update checks in $main_menu" || return 1
+    patch_replace_known_block "$stage_dir/main_menu.norm" "$stage_dir/main_menu.out" "stock internet update checks in $main_menu" || return 1
 
     root_navigator=$(patch_target_path root_navigator) || return 1
     [ -f "$root_navigator" ] || { log "missing stock file: $root_navigator"; return 1; }
+    patch_normalize_input "$root_navigator" "$stage_dir/root_navigator.norm" "$root_navigator" || return 1
     PATCH_OLD1='        if configuration.get_version("welcome", "true") == "true":
             # If we installed the firmware for the first time show welcome screen once
             self.goto(ShowWelcomeHello)
@@ -473,7 +560,7 @@ patch_stage_all() {
         # the main menu is ready -- no stock "Ultimaker 2+ Connect" text.
         self.goto(MenuNavigator)
 '
-    patch_replace_known_block "$root_navigator" "$stage_dir/root_navigator.out" "Deneb boot splash navigation in $root_navigator" || return 1
+    patch_replace_known_block "$stage_dir/root_navigator.norm" "$stage_dir/root_navigator.out" "Deneb boot splash navigation in $root_navigator" || return 1
 }
 
 patch_apply_staged() {
@@ -481,11 +568,21 @@ patch_apply_staged() {
     changed_keys=''
 
     for key in navigator browse handler version_page main_menu root_navigator; do
-        target_path=$(patch_target_path "$key") || return 1
-        if ! cmp -s "$target_path" "$stage_dir/${key}.out"; then
-            changed_keys="$changed_keys $key"
-        fi
+        cmp_rc=0
+        cmp -s "$stage_dir/${key}.norm" "$stage_dir/${key}.out" || cmp_rc=$?
+        case "$cmp_rc" in
+            0) ;;
+            1) changed_keys="$changed_keys $key" ;;
+            *)
+                log "failed to compare staged output for $key"
+                return 1
+                ;;
+        esac
     done
+
+    if [ -z "$changed_keys" ]; then
+        return 0
+    fi
 
     mkdir -p "$DENEB_BACKUP_DIR" || return 1
     for key in $changed_keys; do
@@ -652,10 +749,6 @@ INITEOF
     uci set ultimaker.version.new='false'
     uci commit ultimaker
 }
-
-if [ "${DENEB_SSH_BOOTSTRAP_SOURCE_ONLY:-0}" = "1" ]; then
-    return 0 2>/dev/null || exit 0
-fi
 
 log "starting"
 trap schedule_reboot EXIT
