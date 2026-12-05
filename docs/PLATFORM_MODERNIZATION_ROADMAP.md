@@ -83,8 +83,10 @@ Scope: close the remaining legacy-base workflow and recovery gates recorded in
      risk review;
    - verify MCU identification, flash, verify, failure interruption, bootloader
      restore, and application restore on hardware;
-   - keep the stock Python tool (`/home/atmel_programmer/prog.sh.stock`)
-     available only in the laboratory until parity is proven.
+   - keep `/home/atmel_programmer/prog.sh.stock` as the legacy cache-miss
+     fallback on existing targets until native flash and recovery parity is
+     proven, and require the Phase 1 Python-free acceptance run to exercise the
+     native path without invoking it.
 7. Remove embedded target-side Python from the legacy bootstrap
    (`packages/ssh-bootstrap/update.sh`) or freeze that installer as a
    legacy-only migration tool that runs on stock firmware before Phase 3/4

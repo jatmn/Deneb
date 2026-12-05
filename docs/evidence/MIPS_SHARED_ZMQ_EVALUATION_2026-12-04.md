@@ -24,7 +24,7 @@ All native MIPS inputs were verified current against upstream via `bash tools/ch
 | `lighttpd` | `1.4.85` | Current |
 | LVGL submodule | `v9.6` maintenance @ `cd75ce0c` | `v9.6.0` tag current |
 
-Note on Phase 3 SDK alignment: these measurements used Deneb's currently pinned OpenWrt `25.12.6` cross-toolchain (`tools/native-dependency-pins.sh`), while [PLATFORM_MODERNIZATION_ROADMAP.md](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-3---reproducible-current-openwrt-image) still records OpenWrt `v25.12.5` as the initial Phase 3 image baseline. Final Phase 3 adoption must re-verify ABI and sizes against the exact OpenWrt SDK used to build that image.
+Note on Phase 3 SDK alignment: these measurements used Deneb's currently pinned OpenWrt `25.12.6` cross-toolchain (`tools/native-dependency-pins.sh`), while [PLATFORM_MODERNIZATION_ROADMAP.md](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-3---reproducible-current-openwrt-image) recorded OpenWrt `v25.12.5` as the initial Phase 3 image baseline at the evaluated revision `d4e7c8b8` (later aligned to `v25.12.6`). Final Phase 3 adoption must re-verify ABI and sizes against the exact OpenWrt SDK used to build that image.
 
 Earlier numbers in issue #33 were measured at `6c6e54a1` before the switch to OpenWrt `25.12.6` (which already reduced the four-binary static baseline by 367,200 B / 5.8% from 6,299,056 B to 5,931,856 B and fixed the `-march=24kec -msoft-float` ABI target).
 
