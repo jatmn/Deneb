@@ -70,6 +70,25 @@ int deneb_print_service_has_active_work(const deneb_print_service_t *svc)
             svc->resume_policy_pending || svc->heater_wait.active);
 }
 
+int deneb_print_service_idle_probe_wait_ms(const deneb_print_service_t *svc,
+                                           long long now_ms)
+{
+    long long elapsed;
+
+    if (!svc || !svc->serial_ready || now_ms < 0 ||
+        svc->status.fault || svc->status.state == DENEB_PRINT_STATE_ERROR)
+        return -1;
+    if (svc->startup_status_probe_pending || svc->last_status_probe_ms < 0)
+        return 0;
+
+    elapsed = now_ms - svc->last_status_probe_ms;
+    if (elapsed >= DENEB_PRINTSVC_IDLE_STATUS_PROBE_MS)
+        return 0;
+    if (elapsed < 0)
+        return DENEB_PRINTSVC_IDLE_STATUS_PROBE_MS;
+    return (int)(DENEB_PRINTSVC_IDLE_STATUS_PROBE_MS - elapsed);
+}
+
 static int status_probe_due(deneb_print_service_t *svc)
 {
     long long now = deneb_service_context_monotonic_ms();

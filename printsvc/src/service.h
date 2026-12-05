@@ -88,6 +88,8 @@ int deneb_print_service_handle_command(deneb_print_service_t *svc,
                                        char *reply, size_t reply_sz);
 int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc);
 int deneb_print_service_has_active_work(const deneb_print_service_t *svc);
+int deneb_print_service_idle_probe_wait_ms(const deneb_print_service_t *svc,
+                                           long long now_ms);
 int deneb_print_service_poll_motion(deneb_print_service_t *svc);
 int deneb_print_service_poll_job(deneb_print_service_t *svc);
 void deneb_print_service_refresh_diagnostics(deneb_print_service_t *svc);

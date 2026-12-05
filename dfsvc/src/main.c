@@ -52,7 +52,9 @@
 #endif
 #define DF_DOWNLOAD_DIR "/tmp"
 #define DF_FD_PATH "/proc/self/fd/%d"
+#ifndef DF_STATUS_FILE
 #define DF_STATUS_FILE "/tmp/deneb-df-status"
+#endif
 #define DF_PAIR_REQUEST_FILE "/tmp/deneb-df-pair-request"
 
 #define DF_STATE_DISCONNECTED 0
@@ -65,6 +67,12 @@
 #define DF_WS_UPGRADE_CHUNK 256
 #define DF_STATUS_REQUEST_STALE_MS 120000
 #define DF_PAIR_REQUEST_TTL_SECONDS 120
+
+#if defined(__GNUC__)
+#define DF_NOINLINE __attribute__((noinline))
+#else
+#define DF_NOINLINE
+#endif
 
 static volatile sig_atomic_t g_stop = 0;
 
@@ -91,7 +99,6 @@ typedef struct {
     mbedtls_net_context net;
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config conf;
-    mbedtls_x509_crt ca;
     bool connected;
     bool immediate_read;
     int64_t read_deadline_ms;
@@ -440,7 +447,7 @@ static void normalize_nozzle_id(const char *in, char *out, size_t out_size)
 }
 
 /* Takes ownership of file_fd, including on failure. */
-static int local_api_upload_file(int file_fd, const char *file_name,
+static DF_NOINLINE int local_api_upload_file(int file_fd, const char *file_name,
                                  const char *job_instance_uuid,
                                  const char *cloud_job_id,
                                  char *out, size_t out_size)
@@ -1113,14 +1120,51 @@ static const char *df_state_name(int state)
 
 static void write_status_file(int state, const char *pin)
 {
-    FILE *fp = deneb_fopen_write(DF_STATUS_FILE, 0644);
-    if (!fp)
+    static int last_state = -1;
+    static char last_pin[64];
+    static bool last_stat_valid = false;
+    static dev_t last_dev = 0;
+    static ino_t last_ino = 0;
+    static struct timespec last_mtim = {0, 0};
+    static off_t last_size = 0;
+
+    const char *pin_str = pin ? pin : "";
+    struct stat st;
+    if (last_stat_valid && state == last_state &&
+        strcmp(last_pin, pin_str) == 0 &&
+        stat(DF_STATUS_FILE, &st) == 0 &&
+        st.st_dev == last_dev &&
+        st.st_ino == last_ino &&
+        st.st_mtim.tv_sec == last_mtim.tv_sec &&
+        st.st_mtim.tv_nsec == last_mtim.tv_nsec &&
+        st.st_size == last_size)
         return;
-    if (pin && pin[0])
-        fprintf(fp, "state=%s pin=%s\n", df_state_name(state), pin);
-    else
-        fprintf(fp, "state=%s\n", df_state_name(state));
-    fclose(fp);
+
+    FILE *fp = deneb_fopen_write(DF_STATUS_FILE, 0644);
+    if (!fp) {
+        last_stat_valid = false;
+        return;
+    }
+    int written = pin_str[0]
+        ? fprintf(fp, "state=%s pin=%s\n", df_state_name(state), pin_str)
+        : fprintf(fp, "state=%s\n", df_state_name(state));
+    int closed = fclose(fp);
+    if (written < 0 || closed != 0) {
+        last_stat_valid = false;
+        return;
+    }
+
+    last_state = state;
+    snprintf(last_pin, sizeof(last_pin), "%s", pin_str);
+    if (stat(DF_STATUS_FILE, &st) == 0 && st.st_size == (off_t)written) {
+        last_dev = st.st_dev;
+        last_ino = st.st_ino;
+        last_mtim = st.st_mtim;
+        last_size = st.st_size;
+        last_stat_valid = true;
+    } else {
+        last_stat_valid = false;
+    }
 }
 
 static int publish_status(void *pub, int state, const char *pin)
@@ -1198,7 +1242,6 @@ static void ws_free(ws_client_t *ws)
     mbedtls_net_free(&ws->net);
     mbedtls_ssl_free(&ws->ssl);
     mbedtls_ssl_config_free(&ws->conf);
-    mbedtls_x509_crt_free(&ws->ca);
     memset(ws, 0, sizeof(*ws));
 }
 
@@ -1397,36 +1440,43 @@ static void ws_send_close(ws_client_t *ws)
 
 static int ws_connect(ws_client_t *ws, const df_url_t *url, const char *ca_directory)
 {
+    mbedtls_x509_crt ca;
     memset(ws, 0, sizeof(*ws));
     mbedtls_net_init(&ws->net);
     mbedtls_ssl_init(&ws->ssl);
     mbedtls_ssl_config_init(&ws->conf);
-    mbedtls_x509_crt_init(&ws->ca);
+    mbedtls_x509_crt_init(&ca);
 
     if (psa_crypto_init() != PSA_SUCCESS)
         return -1;
-    (void)mbedtls_x509_crt_parse_path(&ws->ca, ca_directory);
+    /* Establish TCP before loading CA certificates so offline retries avoid
+     * parsing the entire certificate directory. */
     if (mbedtls_net_connect(&ws->net, url->host, url->port, MBEDTLS_NET_PROTO_TCP) != 0)
         return -1;
+    (void)mbedtls_x509_crt_parse_path(&ca, ca_directory);
     if (mbedtls_ssl_config_defaults(&ws->conf, MBEDTLS_SSL_IS_CLIENT,
                                     MBEDTLS_SSL_TRANSPORT_STREAM,
                                     MBEDTLS_SSL_PRESET_DEFAULT) != 0)
-        return -1;
+        goto fail_ca;
     mbedtls_ssl_conf_authmode(&ws->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-    mbedtls_ssl_conf_ca_chain(&ws->conf, &ws->ca, NULL);
+    mbedtls_ssl_conf_ca_chain(&ws->conf, &ca, NULL);
     mbedtls_ssl_conf_read_timeout(&ws->conf, DF_WS_PING_TIMEOUT_MS);
     if (mbedtls_ssl_setup(&ws->ssl, &ws->conf) != 0)
-        return -1;
+        goto fail_ca;
     if (mbedtls_ssl_set_hostname(&ws->ssl, url->host) != 0)
-        return -1;
+        goto fail_ca;
     mbedtls_ssl_set_bio(&ws->ssl, ws, ws_tls_send, NULL, ws_tls_receive);
     int rc;
     while ((rc = mbedtls_ssl_handshake(&ws->ssl)) != 0) {
         if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE)
-            return -1;
+            goto fail_ca;
     }
     if (mbedtls_ssl_get_verify_result(&ws->ssl) != 0)
-        return -1;
+        goto fail_ca;
+    /* Mbed TLS only inspects conf.ca_chain during handshake verification;
+     * release the parsed CA store immediately to reclaim ~0.5-1.2 MiB heap. */
+    mbedtls_ssl_conf_ca_chain(&ws->conf, NULL, NULL);
+    mbedtls_x509_crt_free(&ca);
 
     char key[25];
     char expected_accept[32];
@@ -1478,6 +1528,11 @@ static int ws_connect(ws_client_t *ws, const df_url_t *url, const char *ca_direc
         return -1;
     ws->connected = true;
     return 0;
+
+fail_ca:
+    mbedtls_ssl_conf_ca_chain(&ws->conf, NULL, NULL);
+    mbedtls_x509_crt_free(&ca);
+    return -1;
 }
 
 static int ws_wait_readable(ws_client_t *ws, uint32_t timeout_ms)
@@ -2092,7 +2147,7 @@ static bool build_local_status_response(char *out, size_t out_size)
     return true;
 }
 
-static bool build_status_response(char *out, size_t out_size)
+static DF_NOINLINE bool build_status_response(char *out, size_t out_size)
 {
     if (build_local_status_response(out, out_size))
         return true;
@@ -2217,7 +2272,7 @@ static void handle_print_job_action_request(ws_client_t *ws, const char *msg)
     (void)ws_send_text(ws, api_body);
 }
 
-static void handle_print_request(ws_client_t *ws, const char *msg)
+static DF_NOINLINE void handle_print_request(ws_client_t *ws, const char *msg)
 {
     char job_id[96] = "";
     char job_instance_uuid[96] = "";
@@ -2460,7 +2515,7 @@ static void handle_cluster_account_status(void *pub, ws_client_t *ws,
     }
 }
 
-static void handle_cloud_message(void *pub, ws_client_t *ws, const char *msg,
+static DF_NOINLINE void handle_cloud_message(void *pub, ws_client_t *ws, const char *msg,
                                  int *current_state, char *current_pin,
                                  size_t current_pin_size,
                                  int64_t *last_status_request,
@@ -2616,6 +2671,80 @@ static bool poll_connector_commands(void *sub, void *pub, bool *want_connect,
     return handled;
 }
 
+static void configure_zmq_context(void *ctx)
+{
+    if (!ctx)
+        return;
+#ifdef ZMQ_IO_THREADS
+    (void)zmq_ctx_set(ctx, ZMQ_IO_THREADS, 1);
+#endif
+#ifdef ZMQ_MAX_SOCKETS
+    (void)zmq_ctx_set(ctx, ZMQ_MAX_SOCKETS, 16);
+#endif
+}
+
+/* Wait for either buffered/socket WebSocket input or a ZMQ command.
+ * Returns 1 if WebSocket is readable, 0 if ZMQ or timeout woke us, -1 on error. */
+static int ws_wait_readable_or_command(ws_client_t *ws, void *sub, long timeout_ms)
+{
+    if (ws->upgrade_tail_pos < ws->upgrade_tail_len ||
+        (ws->connected && mbedtls_ssl_check_pending(&ws->ssl)))
+        return 1;
+
+    zmq_pollitem_t items[] = {
+        {sub, 0, ZMQ_POLLIN, 0},
+        {NULL, ws->net.fd, ZMQ_POLLIN, 0},
+    };
+    int rc = zmq_poll(items, 2, timeout_ms < 0 ? 0 : timeout_ms);
+    if (rc < 0)
+        return errno == EINTR ? 0 : -1;
+    if (rc == 0)
+        return 0;
+    if (items[1].revents & ZMQ_POLLERR)
+        return -1;
+    return (items[1].revents & ZMQ_POLLIN) ? 1 : 0;
+}
+
+static DF_NOINLINE int read_and_handle_ws_message(
+    void *pub, ws_client_t *ws, int *current_state, char *current_pin,
+    size_t current_pin_size, int64_t *last_status_request, int64_t *last_rx,
+    bool *want_connect, bool pairing_requested)
+{
+    char msg[8192];
+    int rc = ws_read_text(ws, msg, sizeof(msg));
+    if (rc < 0)
+        return -1;
+    if (rc == WS_READ_IDLE)
+        return 0;
+    *last_rx = monotonic_ms();
+    if (rc == 0)
+        handle_cloud_message(pub, ws, msg, current_state, current_pin,
+                             current_pin_size, last_status_request,
+                             want_connect, pairing_requested);
+    return 0;
+}
+
+static long next_connected_wait_ms(int64_t now, int64_t next_status_publish,
+                                   int64_t next_ping, int64_t last_rx,
+                                   int current_state, int64_t last_status_request)
+{
+    int64_t earliest = next_status_publish;
+    if (next_ping < earliest)
+        earliest = next_ping;
+    int64_t ping_deadline = last_rx + DF_WS_PING_TIMEOUT_MS + 1;
+    if (ping_deadline < earliest)
+        earliest = ping_deadline;
+    if (current_state == DF_STATE_CONNECTED && last_status_request > 0) {
+        int64_t stale_deadline = last_status_request + DF_STATUS_REQUEST_STALE_MS + 1;
+        if (stale_deadline < earliest)
+            earliest = stale_deadline;
+    }
+    int64_t wait = earliest - now;
+    if (wait < 0)
+        return 0;
+    return wait > 5000 ? 5000 : (long)wait;
+}
+
 /* Only connector intent can interrupt the retry deadline. */
 static void wait_for_retry(void *sub, void *pub, int seconds, bool *want_connect,
                            bool *connect_requested)
@@ -2640,6 +2769,7 @@ int main(void)
     log_line("info", "starting native Digital Factory connector");
 
     void *ctx = zmq_ctx_new();
+    configure_zmq_context(ctx);
     void *pub = zmq_socket(ctx, ZMQ_PUB);
     void *sub = zmq_socket(ctx, ZMQ_SUB);
     int linger = 0;
@@ -2683,7 +2813,7 @@ int main(void)
             current_state = DF_STATE_DISCONNECTED;
             current_pin[0] = '\0';
             publish_status(pub, current_state, current_pin);
-            wait_for_retry(sub, pub, 1, &want_connect, &connect_requested);
+            wait_for_retry(sub, pub, 5, &want_connect, &connect_requested);
             continue;
         }
 
@@ -2761,7 +2891,11 @@ int main(void)
                           current_state);
                 break;
             }
-            int ready = ws_wait_readable(&ws, 1000);
+            long wait_ms = next_connected_wait_ms(now, next_status_publish,
+                                                  next_ping, last_rx,
+                                                  current_state,
+                                                  last_status_request);
+            int ready = ws_wait_readable_or_command(&ws, sub, wait_ms);
             if (ready < 0) {
                 logf_line("warn", "Digital Factory websocket wait failed state=%d",
                           current_state);
@@ -2769,21 +2903,15 @@ int main(void)
             }
             if (ready == 0)
                 continue;
-            char msg[8192];
-            int rc = ws_read_text(&ws, msg, sizeof(msg));
-            if (rc < 0) {
+            if (read_and_handle_ws_message(pub, &ws, &current_state,
+                                           current_pin, sizeof(current_pin),
+                                           &last_status_request, &last_rx,
+                                           &want_connect,
+                                           pairing_requested) < 0) {
                 logf_line("warn", "Digital Factory websocket read failed state=%d",
                           current_state);
                 break;
             }
-            if (rc == WS_READ_IDLE)
-                continue;
-            last_rx = monotonic_ms();
-            if (rc == 0)
-                handle_cloud_message(pub, &ws, msg, &current_state,
-                                     current_pin, sizeof(current_pin),
-                                     &last_status_request, &want_connect,
-                                     pairing_requested);
         }
         if (!want_connect || g_stop)
             ws_send_close(&ws);

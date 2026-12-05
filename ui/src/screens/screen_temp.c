@@ -11,6 +11,7 @@
 #include "ui_theme.h"
 #include "lvgl.h"
 #include <stdio.h>
+#include <string.h>
 
 LV_IMAGE_DECLARE(ic_nozzle_16);
 LV_IMAGE_DECLARE(ic_bed_16);
@@ -32,7 +33,9 @@ static void set_celsius_label(lv_obj_t *label, float temp)
 {
     char text[16];
     snprintf(text, sizeof(text), "%.0f\u00b0C", temp);
-    lv_label_set_text(label, text);
+    const char *current = lv_label_get_text(label);
+    if (!current || strcmp(current, text) != 0)
+        lv_label_set_text(label, text);
 }
 
 /* Live temperature update from backend */

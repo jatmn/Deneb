@@ -22,6 +22,7 @@
 #include "lvgl.h"
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 static lv_obj_t *jog_screen = NULL;
 static lv_obj_t *x_pos_label = NULL;
@@ -50,7 +51,9 @@ static void set_position_label(lv_obj_t *label, const char *axis, float pos)
 {
     char text[16];
     snprintf(text, sizeof(text), "%s:%.1f", axis, pos);
-    lv_label_set_text(label, text);
+    const char *current = lv_label_get_text(label);
+    if (!current || strcmp(current, text) != 0)
+        lv_label_set_text(label, text);
 }
 
 static void update_step_buttons(void)

@@ -20,11 +20,15 @@
 #define MAX_PATH    160
 #define MAX_NAME    80
 
+typedef struct {
+    char path[MAX_PATH];
+    char name[MAX_NAME];
+} update_entry_t;
+
 static lv_obj_t *update_screen = NULL;
 static lv_obj_t *list = NULL;
 static lv_obj_t *status_label = NULL;
-static char update_paths[MAX_UPDATES][MAX_PATH];
-static char update_names[MAX_UPDATES][MAX_NAME];
+static update_entry_t *update_entries = NULL;
 static int update_count = 0;
 static int confirm_idx = -1;
 static pid_t update_pid;
@@ -83,6 +87,8 @@ static void shell_quote(char *dst, size_t dst_size, const char *src)
 
 static void scan_dir(const char *path)
 {
+    if (!update_entries)
+        return;
     DIR *dir = opendir(path);
     if (!dir)
         return;
@@ -92,10 +98,10 @@ static void scan_dir(const char *path)
         if (!has_suffix(ent->d_name, ".deneb"))
             continue;
 
-        snprintf(update_paths[update_count], MAX_PATH, "%s/%s",
+        snprintf(update_entries[update_count].path, MAX_PATH, "%s/%s",
                  path, ent->d_name);
-        strncpy(update_names[update_count], ent->d_name, MAX_NAME - 1);
-        update_names[update_count][MAX_NAME - 1] = '\0';
+        snprintf(update_entries[update_count].name, MAX_NAME, "%s",
+                 ent->d_name);
         update_count++;
     }
 
@@ -106,8 +112,11 @@ static void scan_updates(void)
 {
     update_count = 0;
     confirm_idx = -1;
-    memset(update_paths, 0, sizeof(update_paths));
-    memset(update_names, 0, sizeof(update_names));
+    if (!update_entries) {
+        update_entries = calloc(MAX_UPDATES, sizeof(*update_entries));
+        if (!update_entries)
+            return;
+    }
     scan_dir("/mnt/sda1");
     scan_dir("/mnt/usb");
     scan_dir("/media/usb");
@@ -118,19 +127,19 @@ static void update_click_cb(lv_event_t *e)
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
     if (update_timer || deneb_background_action_running(UPDATE_LOCK))
         return;
-    if (idx < 0 || idx >= update_count)
+    if (!update_entries || idx < 0 || idx >= update_count)
         return;
 
     if (confirm_idx != idx) {
         confirm_idx = idx;
         lv_label_set_text_fmt(status_label, locale_get("update.tap_again_fmt"),
-                              update_names[idx]);
+                              update_entries[idx].name);
         return;
     }
 
     char quoted[MAX_PATH * 5];
     char cmd[1200];
-    shell_quote(quoted, sizeof(quoted), update_paths[idx]);
+    shell_quote(quoted, sizeof(quoted), update_entries[idx].path);
     snprintf(cmd, sizeof(cmd),
              "rm -rf /tmp/update && mkdir -p /tmp/update && "
              "tar xf %s -C /tmp/update && "
@@ -179,7 +188,7 @@ static void refresh_list(void)
 
     for (int i = 0; i < update_count; i++) {
         lv_obj_t *btn = ui_create_list_row(list, 288, 32, LV_SYMBOL_DOWNLOAD,
-                                           UI_COLOR_CYAN, update_names[i],
+                                           UI_COLOR_CYAN, update_entries[i].name,
                                            &deneb_font_12, false, false,
                                            update_click_cb, (void *)(intptr_t)i);
         lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_CARD_ALT), 0);
@@ -220,6 +229,9 @@ static void update_destroy(void)
     list = NULL;
     status_label = NULL;
     confirm_idx = -1;
+    update_count = 0;
+    free(update_entries);
+    update_entries = NULL;
 }
 
 const screen_ops_t screen_update = {

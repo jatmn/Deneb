@@ -25,6 +25,26 @@ static uint64_t prompt_time_ms;
 static bool prompt_evaluated;
 static unsigned sleeps;
 static unsigned iterations;
+static int test_touch_fd = -1;
+static int test_zmq_fd = -1;
+static unsigned touch_services;
+
+int touch_driver_get_fd(void) { return test_touch_fd; }
+void touch_driver_service_events(void)
+{
+    char b;
+    if (test_touch_fd >= 0)
+        (void)read(test_touch_fd, &b, 1);
+    touch_services++;
+    signal_handler(SIGTERM);
+}
+int backend_get_status_fd(void) { return test_zmq_fd; }
+bool backend_status_readable(void) { return false; }
+uint32_t backend_status_expiry_wait_ms(uint32_t now)
+{
+    (void)now;
+    return DENEB_STATUS_STALE_MS;
+}
 
 const screen_ops_t screen_print_conflict = {0};
 
@@ -64,6 +84,13 @@ uint32_t lv_timer_handler(void)
 
 void backend_poll(void)
 {
+    if (test_zmq_fd >= 0 && status_polls > 0) {
+        char b;
+        (void)read(test_zmq_fd, &b, 1);
+        status_polls++;
+        signal_handler(SIGTERM);
+        return;
+    }
     assert(status_polls == 0 || now_ms - last_status_ms >= 50);
     last_status_ms = now_ms;
     if (status_polls++ == 0)
@@ -126,5 +153,28 @@ int main(void)
     run_main_loop();
     assert(status_polls == 21 && conflict_checks == 2 && conflict_prompts == 1);
     assert(prompt_evaluated);
+
+    /* Event-driven mode wakes immediately from poll() on readable touch input. */
+    int pfd[2];
+    assert(pipe(pfd) == 0);
+    assert(write(pfd[1], "t", 1) == 1);
+    reset_fixture(5000, 5000, LV_NO_TIMER_READY, 0);
+    test_touch_fd = pfd[0];
+    test_zmq_fd = -1;
+    touch_services = 0;
+    run_main_loop();
+    assert(touch_services == 1 && sleeps == 0);
+    test_touch_fd = -1;
+
+    /* Event-driven mode also wakes immediately from poll() on readable ZMQ status fd. */
+    assert(write(pfd[1], "z", 1) == 1);
+    reset_fixture(6000, 5000, LV_NO_TIMER_READY, 0);
+    test_zmq_fd = pfd[0];
+    run_main_loop();
+    assert(status_polls == 2 && sleeps == 0);
+    test_zmq_fd = -1;
+
+    close(pfd[0]);
+    close(pfd[1]);
     return 0;
 }

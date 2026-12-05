@@ -29,8 +29,8 @@ set(CMAKE_RANLIB "${MUSL_CROSS}/bin/mipsel-openwrt-linux-musl-ranlib")
 set(CMAKE_STRIP "${MUSL_CROSS}/bin/mipsel-openwrt-linux-musl-strip")
 
 # MT7688: MIPS 24KEc, little-endian, soft-float
-set(CMAKE_C_FLAGS_INIT "-march=24kec -mtune=24kec -msoft-float -fno-pie")
-set(CMAKE_CXX_FLAGS_INIT "-march=24kec -mtune=24kec -msoft-float -fno-pie")
+set(CMAKE_C_FLAGS_INIT "-march=24kec -mtune=24kec -msoft-float -fno-pie -ffunction-sections -fdata-sections")
+set(CMAKE_CXX_FLAGS_INIT "-march=24kec -mtune=24kec -msoft-float -fno-pie -ffunction-sections -fdata-sections")
 set(CMAKE_C_FLAGS_RELEASE "-Os -ffunction-sections -fdata-sections")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-Wl,--gc-sections -static -no-pie")
 set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
