@@ -74,11 +74,13 @@ Scope: close the remaining legacy-base workflow and recovery gates recorded in
 5. Prove diagnostics, update, reboot-after-complete, reboot-after-abort, USB,
    Cura, Web, and Digital Factory paths with the coordinator disabled.
 6. Replace the Python AVR programmer:
-   - extend the existing **HOST**-tested Intel HEX parser and read-only
-     ATmega2560 signature / STK500v2 flash readback verifier
-     (`deneb-motion-firmware-verify`) into a target-capable native programmer;
-   - implement the known `/dev/ttyS1` UART/STK500v2 and `/dev/gpio/avr_reset`
-     ownership, flash write/erase, and verification route;
+   - extend `deneb-motion-firmware-verify` into a target-capable native
+     STK500v2 programmer (**SOURCE + HOST** implemented for TTY/`termios2`,
+     shared `flock` serial ownership with `deneb-printsvc`, inherited reset
+     GPIO pulsing, STK500v2 session handshake, opt-in `--write-flash`, and full
+     post-write readback verification);
+   - validate the `/dev/ttyS1` UART/STK500v2 and `/dev/gpio/avr_reset`
+     ownership, flash write/erase, and verification route on hardware;
    - implement or deliberately omit software-ISP recovery only after a recovery
      risk review;
    - verify MCU identification, flash, verify, failure interruption, bootloader
