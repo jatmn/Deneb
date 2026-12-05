@@ -307,6 +307,71 @@
     }, 1000);
   }
 
+  function normalizeTokenList(str) {
+    var parts = trim(str).split(/[\s,;]+/);
+    var out = [];
+    for (var i = 0; i < parts.length; i += 1) {
+      if (parts[i]) {
+        out.push(parts[i]);
+      }
+    }
+    return out;
+  }
+
+  function isValidWpaPsk(str) {
+    if (/^[0-9A-Fa-f]{64}$/.test(str)) {
+      return true;
+    }
+    if (str.length < 8 || str.length > 63) {
+      return false;
+    }
+    for (var i = 0; i < str.length; i += 1) {
+      var code = str.charCodeAt(i);
+      if (code < 0x20 || code > 0x7e) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function initTabHashSync() {
+    function activateHashTarget() {
+      if (!window.location || !window.location.hash) {
+        return;
+      }
+      var raw = window.location.hash.slice(1);
+      if (!raw) {
+        return;
+      }
+      var id;
+      try {
+        id = decodeURIComponent(raw);
+      } catch (err) {
+        id = raw;
+      }
+      var target = document.getElementById(id);
+      if (!target) {
+        return;
+      }
+      var panel = target.closest(".hextra-tabs-panel");
+      if (panel) {
+        var tabId = panel.getAttribute("aria-labelledby");
+        var tabBtn = tabId ? document.getElementById(tabId) : null;
+        if (tabBtn && tabBtn.getAttribute("data-state") !== "selected") {
+          tabBtn.click();
+        }
+      }
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView();
+      }
+    }
+
+    activateHashTarget();
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("hashchange", activateHashTarget);
+    }
+  }
+
   function validateNetFields(kind, map, ipVal) {
     var errors = [];
     var ssidVal = map.ssid ? trim(map.ssid.value) : "";
@@ -316,8 +381,10 @@
     var hostVal = map.hostname ? trim(map.hostname.value) : "";
     var maskVal = map.netmask ? trim(map.netmask.value) : "";
     var gwVal = map.gateway ? trim(map.gateway.value) : "";
-    var dnsVal = map.dns ? trim(map.dns.value) : "";
-    var ntpVal = map.ntp ? trim(map.ntp.value) : "";
+    var dnsTokens = map.dns ? normalizeTokenList(map.dns.value) : [];
+    var dnsVal = dnsTokens.join(" ");
+    var ntpTokens = map.ntp ? normalizeTokenList(map.ntp.value) : [];
+    var ntpVal = ntpTokens.join(" ");
 
     if (kind === "wifi") {
       if (!ssidVal) {
@@ -328,8 +395,11 @@
       if (utf8ByteLength(passVal) > 127) {
         errors.push("Password exceeds the 127-byte firmware parser limit.");
       }
+      var effectiveEnc = (!encVal || encVal === "auto") ? (passVal ? "psk2" : "none") : encVal;
       if ((encVal === "psk2" || encVal === "psk" || encVal === "sae" || encVal === "wep") && !passVal) {
         errors.push("Password is required when encryption is set to " + encVal + ".");
+      } else if ((effectiveEnc === "psk2" || effectiveEnc === "psk") && passVal && !isValidWpaPsk(passVal)) {
+        errors.push("WPA/WPA2 password must be 8–63 printable ASCII characters or a 64-character hex PSK.");
       }
       if (encVal === "none" && passVal) {
         errors.push("Clear the password when using open (none) encryption.");
@@ -361,9 +431,8 @@
         if (utf8ByteLength(dnsVal) > 127) {
           errors.push("DNS list exceeds the 127-byte firmware parser limit.");
         } else {
-          var dnsTokens = dnsVal.split(/[\s,;]+/);
           for (var d = 0; d < dnsTokens.length; d += 1) {
-            if (dnsTokens[d] && parseIPv4(dnsTokens[d]) === null) {
+            if (parseIPv4(dnsTokens[d]) === null) {
               errors.push("Each DNS entry must be a valid IPv4 address.");
               break;
             }
@@ -376,9 +445,8 @@
       if (utf8ByteLength(ntpVal) > 127) {
         errors.push("NTP list exceeds the 127-byte firmware parser limit.");
       } else {
-        var ntpTokens = ntpVal.split(/[\s,;]+/);
         for (var n = 0; n < ntpTokens.length; n += 1) {
-          if (ntpTokens[n] && parseIPv4(ntpTokens[n]) === null && !isValidHostname(ntpTokens[n])) {
+          if (parseIPv4(ntpTokens[n]) === null && !isValidHostname(ntpTokens[n])) {
             errors.push("Each NTP server must be a valid hostname or IPv4 address.");
             break;
           }
@@ -547,7 +615,9 @@
         if (!ipVal && (key === "netmask" || key === "gateway" || key === "dns")) {
           continue;
         }
-        var val = trim(el.value);
+        var val = (key === "dns" || key === "ntp")
+          ? normalizeTokenList(el.value).join(" ")
+          : trim(el.value);
         if (!val) {
           continue;
         }
@@ -687,5 +757,6 @@
     initLightbox();
     initScreenFilters();
     initNetBuilders();
+    initTabHashSync();
   });
 })();

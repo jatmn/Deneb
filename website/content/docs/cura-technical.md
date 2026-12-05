@@ -115,7 +115,7 @@ profile directly.
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs` | Stream `.ufp` upload and register print job |
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs/` | Trailing-slash alias for job submission |
 | <span class="deneb-method deneb-method-put">PUT</span> | `/cluster-api/v1/print_jobs/{uuid}/action` | Pause, resume, or abort a job |
-| <span class="deneb-method deneb-method-delete">DELETE</span> | `/cluster-api/v1/print_jobs/{uuid}` | Remove or cancel a queued/pending job |
+| <span class="deneb-method deneb-method-delete">DELETE</span> | `/cluster-api/v1/print_jobs/{uuid}` | Ignores the supplied UUID; aborts the active print if one is running, otherwise clears the pending job |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs/{uuid}/preview` | Placeholder route; currently returns HTTP 404 with an empty body (preview retrieval not yet implemented) |
 
 ### UM API v1-shaped Web Endpoints

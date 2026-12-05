@@ -2044,12 +2044,22 @@ main#content .content .hextra-tabs-panel {
   padding-top: 0.9rem !important;
 }
 
+.deneb-tab-anchor {
+  margin: 0 0 0.75rem !important;
+  font-family: "IBM Plex Mono", ui-monospace, monospace !important;
+  font-size: 0.74rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--deneb-accent) !important;
+  scroll-margin-top: 5.5rem;
+}
+
 /* ==========================================================================
    Enhanced Ordered Lists & Vertical Step Timelines
    ========================================================================== */
 
 main#content .content > ol {
-  counter-reset: deneb-ol;
   list-style: none !important;
   padding-left: 0 !important;
   margin: 1.15rem 0 1.4rem;
@@ -2059,7 +2069,7 @@ main#content .content > ol {
 }
 
 main#content .content > ol > li {
-  counter-increment: deneb-ol;
+  display: list-item;
   position: relative;
   padding: 0.72rem 1rem 0.72rem 2.95rem;
   border-radius: 0.75rem;
@@ -2069,7 +2079,7 @@ main#content .content > ol > li {
 }
 
 main#content .content > ol > li::before {
-  content: counter(deneb-ol, decimal-leading-zero);
+  content: counter(list-item, decimal-leading-zero);
   position: absolute;
   left: 0.85rem;
   top: 0.78rem;

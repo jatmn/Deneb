@@ -55,6 +55,8 @@ Use one complete build lane from
 
 {{< tabs >}}
 {{< tab name="Native Debian / Linux" selected=true >}}
+<h3 id="native-debianlinux" class="deneb-tab-anchor">Native Debian/Linux</h3>
+
 Routine rebuild:
 
 ```sh
@@ -69,6 +71,8 @@ bash tools/build-update-release.sh --rebuild-zmq --rebuild-lighttpd
 ```
 {{< /tab >}}
 {{< tab name="Windows PowerShell" >}}
+<h3 id="windows-with-debian-wsl-2" class="deneb-tab-anchor">Windows with Debian WSL 2</h3>
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1
 ```

@@ -150,6 +150,8 @@ This produces `dist/Deneb_get_started.img` and `dist/Deneb_get_started.img.sha25
 
 {{< tabs >}}
 {{< tab name="Native Debian / Linux" selected=true >}}
+<h3 id="native-debianlinux" class="deneb-tab-anchor">Native Debian/Linux</h3>
+
 Host packages needed for the bootstrap package (CPython 3.11 or newer):
 
 ```sh
@@ -168,6 +170,8 @@ DENEB_BOOTSTRAP_PYTHON="$PWD/build/bootstrap-python/bin/python" \
 ```
 {{< /tab >}}
 {{< tab name="Windows PowerShell" >}}
+<h3 id="windows-with-debian-wsl-2-or-native-powershell-tooling" class="deneb-tab-anchor">Windows with Debian WSL 2 or native PowerShell tooling</h3>
+
 CPython 3.11 or newer with Pillow is required on the Windows side for the
 splash conversion:
 
@@ -331,6 +335,8 @@ native checkout dependency tree with the Windows/WSL `/root` dependency tree.
 
 {{< tabs >}}
 {{< tab name="Native Debian / Linux" selected=true >}}
+<h3 id="native-debianlinux-1" class="deneb-tab-anchor">Native Debian/Linux</h3>
+
 First-time dependency setup and experimental package build:
 
 ```sh
@@ -345,6 +351,8 @@ bash tools/build-update-release.sh
 ```
 {{< /tab >}}
 {{< tab name="Windows PowerShell" >}}
+<h3 id="windows-with-debian-wsl-2" class="deneb-tab-anchor">Windows with Debian WSL 2</h3>
+
 Start with the Windows/WSL lane's
 [Prerequisites](/docs/build-environment/#prerequisites), then complete
 [Setup](/docs/build-environment/#setup) and

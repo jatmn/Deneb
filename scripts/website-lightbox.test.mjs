@@ -125,6 +125,7 @@ class FakeElement {
     if (sel === '.deneb-zoom-count') return this.classList.contains('deneb-zoom-count');
     if (sel === '.deneb-zoom-caption') return this.classList.contains('deneb-zoom-caption');
     if (sel === '.deneb-zoom-nav') return this.classList.contains('deneb-zoom-nav');
+    if (sel === '.hextra-tabs-panel') return this.classList.contains('hextra-tabs-panel');
     if (sel === '[data-step="-1"]') return this.getAttribute('data-step') === '-1';
     if (sel === '[data-step="1"]') return this.getAttribute('data-step') === '1';
     if (sel === 'button[data-filter]') return this.tagName === 'BUTTON' && this.getAttribute('data-filter') !== null;
@@ -175,18 +176,29 @@ class FakeElement {
   click() { this.dispatch('click'); }
 }
 
-function createHarness({ clipboard, execCommand = () => true } = {}) {
+function createHarness({ clipboard, execCommand = () => true, hash = '' } = {}) {
   const docRoot = new FakeElement('html');
   const body = docRoot.appendChild(new FakeElement('body'));
   const timers = [];
   let nextTimerId = 1;
   const downloads = [];
   const execCalls = [];
+  const winListeners = new Map();
+
+  const findById = (node, id) => {
+    for (const child of node.children) {
+      if (child.getAttribute('id') === id) return child;
+      const found = findById(child, id);
+      if (found) return found;
+    }
+    return null;
+  };
 
   const document = {
     readyState: 'complete',
     body,
     addEventListener(type, fn) { docRoot.addEventListener(type, fn); },
+    getElementById(id) { return findById(docRoot, id); },
     querySelector(sel) { return docRoot.querySelector(sel); },
     querySelectorAll(sel) { return docRoot.querySelectorAll(sel); },
     createElement(tag) {
@@ -207,6 +219,14 @@ function createHarness({ clipboard, execCommand = () => true } = {}) {
   };
 
   const windowObj = {
+    location: { hash },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    dispatch(type) {
+      for (const fn of winListeners.get(type) || []) fn();
+    },
     setTimeout(fn, delay) {
       const id = nextTimerId++;
       timers.push({ id, fn, delay, cleared: false });
@@ -248,7 +268,7 @@ function createHarness({ clipboard, execCommand = () => true } = {}) {
     }
   }
 
-  return { body, document, boot, timers, flushTimers, downloads, blobs, execCalls };
+  return { body, document, window: windowObj, boot, timers, flushTimers, downloads, blobs, execCalls };
 }
 
 function buildGallery(body) {
@@ -588,4 +608,103 @@ test('ethernet builder omits DNS/netmask/gateway when IP is cleared and supports
   f.presets.dhcp.click();
   assert.equal(f.output.textContent, '# Omit ip= to reset Ethernet to DHCP\n');
   assert.equal(f.status.hidden, true);
+});
+
+test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP lists to spaces', () => {
+  const h = createHarness();
+  const wifi = buildNetForm(h.body, 'wifi');
+  const eth = buildNetForm(h.body, 'eth');
+  h.boot();
+
+  // Auto + short password infers psk2 -> must be rejected.
+  wifi.fields.encryption.value = 'auto';
+  wifi.fields.password.value = 'short';
+  wifi.fields.password.dispatch('input');
+  assert.equal(wifi.copyBtn.disabled, true);
+  assert.equal(wifi.dlBtn.disabled, true);
+  assert.equal(wifi.status.classList.contains('is-error'), true);
+
+  // Explicit psk also rejects <8 chars and >63 non-hex chars, accepts 64-digit hex PSK.
+  wifi.fields.encryption.value = 'psk';
+  wifi.fields.encryption.dispatch('change');
+  assert.equal(wifi.dlBtn.disabled, true);
+
+  wifi.fields.password.value = 'a'.repeat(64); // valid 64-hex PSK
+  wifi.fields.password.dispatch('input');
+  assert.equal(wifi.dlBtn.disabled, false);
+
+  wifi.fields.password.value = 'z'.repeat(64); // 64 non-hex chars -> invalid
+  wifi.fields.password.dispatch('input');
+  assert.equal(wifi.dlBtn.disabled, true);
+
+  // Pasted tabs in DNS and NTP are normalized to single spaces for firmware strtok(" ,;").
+  wifi.fields.encryption.value = 'auto';
+  wifi.fields.password.value = 'ValidPass123';
+  wifi.fields.ip.value = '10.0.0.50';
+  wifi.fields.dns.value = '1.1.1.1\t8.8.8.8,9.9.9.9';
+  wifi.fields.ntp.value = '0.us.pool.ntp.org\t1.us.pool.ntp.org';
+  wifi.fields.ntp.dispatch('input');
+  assert.equal(wifi.dlBtn.disabled, false);
+  assert.equal(wifi.output.textContent.includes('dns=1.1.1.1 8.8.8.8 9.9.9.9\n'), true);
+  assert.equal(wifi.output.textContent.includes('ntp=0.us.pool.ntp.org 1.us.pool.ntp.org\n'), true);
+  assert.equal(wifi.output.textContent.includes('\t'), false);
+
+  eth.fields.dns.value = '8.8.8.8\t8.8.4.4';
+  eth.fields.ntp.value = '0.us.pool.ntp.org\t1.us.pool.ntp.org';
+  eth.fields.ntp.dispatch('input');
+  assert.equal(eth.dlBtn.disabled, false);
+  assert.equal(eth.output.textContent.includes('dns=8.8.8.8 8.8.4.4\n'), true);
+  assert.equal(eth.output.textContent.includes('ntp=0.us.pool.ntp.org 1.us.pool.ntp.org\n'), true);
+  assert.equal(eth.output.textContent.includes('\t'), false);
+});
+
+test('OS fragment hash activates the corresponding tab panel and scrolls to target', () => {
+  const h = createHarness({ hash: '#windows-with-debian-wsl-2' });
+  const scrolled = [];
+  const clicked = [];
+
+  const tabLinux = h.body.appendChild(new FakeElement('button', {
+    id: 'tabs-tab-0',
+    class: 'hextra-tabs-toggle',
+    'data-state': 'selected',
+  }, 'Native Debian / Linux'));
+  const tabWin = h.body.appendChild(new FakeElement('button', {
+    id: 'tabs-tab-1',
+    class: 'hextra-tabs-toggle',
+  }, 'Windows PowerShell'));
+
+  tabLinux.addEventListener('click', () => {
+    clicked.push('linux');
+    tabLinux.setAttribute('data-state', 'selected');
+    tabWin.setAttribute('data-state', '');
+  });
+  tabWin.addEventListener('click', () => {
+    clicked.push('windows');
+    tabWin.setAttribute('data-state', 'selected');
+    tabLinux.setAttribute('data-state', '');
+  });
+
+  const panelLinux = h.body.appendChild(new FakeElement('div', {
+    class: 'hextra-tabs-panel',
+    'aria-labelledby': 'tabs-tab-0',
+  }));
+  const hLinux = panelLinux.appendChild(new FakeElement('h3', { id: 'native-debianlinux' }, 'Native Debian/Linux'));
+  hLinux.scrollIntoView = () => { scrolled.push('native-debianlinux'); };
+
+  const panelWin = h.body.appendChild(new FakeElement('div', {
+    class: 'hextra-tabs-panel',
+    'aria-labelledby': 'tabs-tab-1',
+  }));
+  const hWin = panelWin.appendChild(new FakeElement('h3', { id: 'windows-with-debian-wsl-2' }, 'Windows with Debian WSL 2'));
+  hWin.scrollIntoView = () => { scrolled.push('windows-with-debian-wsl-2'); };
+
+  h.boot();
+  assert.deepEqual(clicked, ['windows']);
+  assert.deepEqual(scrolled, ['windows-with-debian-wsl-2']);
+
+  // Switching hash later activates Linux tab and scrolls to Linux anchor.
+  h.window.location.hash = '#native-debianlinux';
+  h.window.dispatch('hashchange');
+  assert.deepEqual(clicked, ['windows', 'linux']);
+  assert.deepEqual(scrolled, ['windows-with-debian-wsl-2', 'native-debianlinux']);
 });
