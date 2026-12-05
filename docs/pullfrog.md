@@ -40,10 +40,11 @@ requested PR command; it does not enable automatic reviews or approving reviews.
 ## Maintenance and checks
 
 Both workflow jobs use the same full commit SHA for the Pullfrog action
-bootstrap. Its npm runtime accepts compatible 0.1.x updates. Dependabot ignores
-`pullfrog/pullfrog` because each bump must be coordinated with `PULLFROG_VERSION`
-and the repository's exact-SHA Actions allowlist; the monthly `Upstream pins`
-report tracks new Pullfrog releases instead.
+bootstrap. Its npm runtime accepts compatible 0.1.x updates. Dependabot only
+updates GitHub-owned Actions (`actions/*` and `github/*`), not
+`pullfrog/pullfrog`, because each Pullfrog bump must be coordinated with
+`PULLFROG_VERSION` and the repository's exact-SHA Actions allowlist; the
+monthly `Upstream pins` report tracks new Pullfrog releases instead.
 
 1. Verify that the proposed SHA belongs to the upstream release. Add
    `pullfrog/pullfrog@<full-sha>` to the exact allowlist in

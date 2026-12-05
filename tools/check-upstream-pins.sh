@@ -136,7 +136,7 @@ resolve_reuse_pin() {
     fi
 }
 
-# Every Pullfrog action pin version comment in WORKFLOW, one per line. A pin
+# Every Pullfrog action pin in WORKFLOW as "SHA VERSION", one per line. A pin
 # without a 40-hex SHA and `# v<version>` comment is returned as raw text so
 # resolve_pullfrog_pin reports it invalid instead of silently accepting it.
 pullfrog_workflow_pins() {
@@ -151,7 +151,7 @@ pullfrog_workflow_pins() {
             n = split(rest, parts, /[ \t]+/)
             if (n == 3 && length(parts[1]) == 40 && parts[1] ~ /^[0-9a-f]+$/ &&
                 parts[2] == "#" && substr(parts[3], 1, 1) == "v" && length(parts[3]) > 1) {
-                print substr(parts[3], 2)
+                print parts[1] " " substr(parts[3], 2)
             } else {
                 print line
             }
@@ -182,10 +182,11 @@ pullfrog_helper_pins() {
 
 # Resolve the Pullfrog pin across workflow and helper: "ok VERSION",
 # "missing FILE", "invalid VALUE ...", or "disagree V1 V2 ...".
+# Workflow pins must also agree on the exact 40-hex commit SHA across jobs.
 resolve_pullfrog_pin() {
-    local workflow=$1 helper=$2 wf_pins helper_pins all bad
-    wf_pins=$(pullfrog_workflow_pins "$workflow")
-    if [ -z "$wf_pins" ]; then
+    local workflow=$1 helper=$2 wf_entries wf_shas wf_pins helper_pins all bad
+    wf_entries=$(pullfrog_workflow_pins "$workflow")
+    if [ -z "$wf_entries" ]; then
         echo "missing ${workflow#"$REPO_ROOT"/}"
         return
     fi
@@ -194,12 +195,21 @@ resolve_pullfrog_pin() {
         echo "missing ${helper#"$REPO_ROOT"/}"
         return
     fi
+    bad=$(printf '%s\n' "$wf_entries" | awk '!(NF == 2 && length($1) == 40 && $1 ~ /^[0-9a-f]+$/)' || true)
+    if [ -n "$bad" ]; then
+        echo "invalid $(printf '%s' "$bad" | tr '\n' ' ')"
+        return
+    fi
+    wf_shas=$(printf '%s\n' "$wf_entries" | awk '{ print $1 }' | sort -u)
+    wf_pins=$(printf '%s\n' "$wf_entries" | awk '{ print $2 }' | sort -u)
     all=$(printf '%s\n%s\n' "$wf_pins" "$helper_pins" | sort -u)
     bad=$(printf '%s\n' "$all" | grep -vE "$VERSION_RE" || true)
     if [ -n "$bad" ]; then
         echo "invalid $(printf '%s' "$bad" | tr '\n' ' ')"
     elif [ "$(printf '%s\n' "$all" | wc -l)" -gt 1 ]; then
         echo "disagree $(printf '%s' "$all" | tr '\n' ' ')"
+    elif [ "$(printf '%s\n' "$wf_shas" | wc -l)" -gt 1 ]; then
+        echo "disagree $(printf '%s' "$wf_shas" | tr '\n' ' ')"
     else
         echo "ok $all"
     fi
@@ -704,6 +714,7 @@ run_selftest() {
     # Pullfrog workflow + helper pin resolution.
     printf '        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712 # v0.1.149\n        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712 # v0.1.149\n' > "$dir/pullfrog-ok.yml"
     printf '        uses: pullfrog/pullfrog@cc7c25c594a85f6521b0dc6cabe00c29014a06fe # v0.1.158\n        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712 # v0.1.149\n' > "$dir/pullfrog-split.yml"
+    printf '        uses: pullfrog/pullfrog@cc7c25c594a85f6521b0dc6cabe00c29014a06fe # v0.1.149\n        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712 # v0.1.149\n' > "$dir/pullfrog-sha-drift.yml"
     printf '        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712\n' > "$dir/pullfrog-nocomment.yml"
     printf "const PULLFROG_VERSION = '0.1.149';\n" > "$dir/helper-ok.mjs"
     printf "const PULLFROG_VERSION = '0.1.158';\n" > "$dir/helper-newer.mjs"
@@ -715,6 +726,9 @@ run_selftest() {
         resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-newer.mjs"
     expect "mismatched Pullfrog workflow jobs disagree" "disagree 0.1.149 0.1.158" "" \
         resolve_pullfrog_pin "$dir/pullfrog-split.yml" "$dir/helper-ok.mjs"
+    expect "Pullfrog workflow SHA drift with matching version comments disagrees" \
+        "disagree 6c7f71f5f3883690dbf2d5a88663da12f4cc4712 cc7c25c594a85f6521b0dc6cabe00c29014a06fe" "" \
+        resolve_pullfrog_pin "$dir/pullfrog-sha-drift.yml" "$dir/helper-ok.mjs"
     expect "uncommented Pullfrog SHA pin is invalid" \
         "invalid uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712" "" \
         resolve_pullfrog_pin "$dir/pullfrog-nocomment.yml" "$dir/helper-ok.mjs"

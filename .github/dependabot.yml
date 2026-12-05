@@ -11,10 +11,12 @@ updates:
     directory: /
     schedule:
       interval: monthly
-    ignore:
-      # Pullfrog bumps also require syncing scripts/pullfrog-command-check.mjs
-      # and the exact-SHA Actions allowlist in Settings -> Actions -> General.
-      - dependency-name: "pullfrog/pullfrog"
+    allow:
+      # Only GitHub-owned Actions are permitted by Settings -> Actions -> General
+      # without per-SHA allowlist entries; third-party actions such as
+      # pullfrog/pullfrog are excluded automatically.
+      - dependency-name: "actions/*"
+      - dependency-name: "github/*"
     groups:
       workflow-actions:
         patterns: ["*"]

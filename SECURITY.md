@@ -72,7 +72,8 @@ issue titled "Upstream pin review" when any of them is behind:
   bootstrap Pillow pin (`tools/bootstrap-requirements.txt`).
 
 Only Mbed TLS and LVGL are compared within their documented major lines;
-every other pin is compared with the newest stable release of any version.
+npm packages are compared with the registry's `latest` dist-tag, and every
+other pin is compared with the newest stable release of any version.
 A malformed, missing, or disagreeing pin also needs review. The report always
 reads the default branch, and a later clean run rewrites the open issue to say
 nothing needs review instead of closing it. The report never changes a pin,
