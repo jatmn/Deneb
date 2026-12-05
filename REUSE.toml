@@ -43,13 +43,13 @@ SPDX-FileCopyrightText = ["1997-2011 Secret Labs AB", "1995-2011 Fredrik Lundh a
 SPDX-License-Identifier = "MIT-CMU"
 
 [[annotations]]
-path = "notices/ESLINT-10.15.0-LICENSE.txt"
+path = "notices/ESLINT-10.16.0-LICENSE.txt"
 precedence = "override"
 SPDX-FileCopyrightText = "OpenJS Foundation and other contributors"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
-path = "notices/GLOBALS-17.14.0-LICENSE.txt"
+path = "notices/GLOBALS-17.15.0-LICENSE.txt"
 precedence = "override"
 SPDX-FileCopyrightText = "Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)"
 SPDX-License-Identifier = "MIT"
