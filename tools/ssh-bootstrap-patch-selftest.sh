@@ -91,31 +91,34 @@ run_patch_suite() {
     cmp -s "$u_out" "$suite_dir/unit.want"
 
     # Reject a failed reader even when partial output contains the block and ends in \nX.
-    mkdir -p "$suite_dir/fail-cat-bin"
-    real_cat=$(command -v cat)
-    cat > "$suite_dir/fail-cat-bin/cat" <<EOF
-#!/bin/sh
-if [ "\$1" = "$u_in" ]; then
-    printf 'active stock block\n\nX'
-    exit 1
-fi
-exec "$real_cat" "\$@"
+    # Define the stub as a subshell-scoped function (sourced from a temporary file)
+    # rather than a PATH wrapper so BusyBox ash builds that prefer internal applets
+    # still invoke it.
+    cat > "$suite_dir/fail-cat.sh" <<'EOF'
+cat() {
+    if [ "${1:-}" = "$u_in" ]; then
+        printf 'active stock block\n\nX'
+        return 1
+    fi
+    command cat "$@"
+}
 EOF
-    chmod 0755 "$suite_dir/fail-cat-bin/cat"
-    suite_saved_path=$PATH
-    PATH="$suite_dir/fail-cat-bin:$suite_saved_path"
-    export PATH
-    if patch_replace_known_block "$u_in" "$u_out" "partial read" >/dev/null 2>&1; then
-        PATH=$suite_saved_path
+    if (
+        # shellcheck disable=SC1091
+        . "$suite_dir/fail-cat.sh"
+        patch_replace_known_block "$u_in" "$u_out" "partial read"
+    ) >/dev/null 2>&1; then
         echo "failed cat partial read was accepted by patch_replace_known_block" >&2
         exit 1
     fi
-    if patch_ensure_import_os "$u_in" "$u_out" "partial read" >/dev/null 2>&1; then
-        PATH=$suite_saved_path
+    if (
+        # shellcheck disable=SC1091
+        . "$suite_dir/fail-cat.sh"
+        patch_ensure_import_os "$u_in" "$u_out" "partial read"
+    ) >/dev/null 2>&1; then
         echo "failed cat partial read was accepted by patch_ensure_import_os" >&2
         exit 1
     fi
-    PATH=$suite_saved_path
 
     # Reject truncated staging writes (for example BusyBox awk under ENOSPC/ulimit -f).
     printf 'active stock block\n' > "$u_in"
