@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 #
-# Report pins that Dependabot cannot update: native sources, the OpenWrt
-# toolchain, the LVGL submodule, Hugo, Gitleaks, and reuse. Each current
-# version is read from the file that pins it. Prints a Markdown table.
+# Report pins that Dependabot does not update: native sources, the OpenWrt
+# toolchain, the LVGL submodule, Hugo, Gitleaks, reuse, Pullfrog, ESLint
+# tooling, FlexSearch, Hextra, and Pillow. Each current version is read from
+# the file that pins it. Prints a Markdown table.
 #
 #   bash tools/check-upstream-pins.sh             # live lookups
 #   bash tools/check-upstream-pins.sh --selftest  # offline parser checks
@@ -64,6 +65,11 @@ latest_pypi_release() {
     jq -r '.releases | to_entries[]
         | select((.value | length) > 0 and any(.value[]; .yanked != true)) | .key' |
         grep -E "$VERSION_RE" | sort -V | tail -n 1 | grep .
+}
+
+# Latest stable version from npm registry `/<package>/latest` metadata.
+latest_npm_release() {
+    jq -er '.version | select(type == "string")' | grep -E "$VERSION_RE"
 }
 
 # GitHub compare API result as "STATUS AHEAD BEHIND"; fails on an error body.
@@ -130,6 +136,75 @@ resolve_reuse_pin() {
     fi
 }
 
+# Every Pullfrog action pin version comment in WORKFLOW, one per line. A pin
+# without a 40-hex SHA and `# v<version>` comment is returned as raw text so
+# resolve_pullfrog_pin reports it invalid instead of silently accepting it.
+pullfrog_workflow_pins() {
+    [ -f "$1" ] || return 0
+    awk '
+        /^[ \t]*uses:[ \t]*pullfrog\/pullfrog@/ {
+            line = $0
+            sub(/^[ \t]+/, "", line)
+            sub(/[ \t]+$/, "", line)
+            rest = line
+            sub(/^uses:[ \t]*pullfrog\/pullfrog@/, "", rest)
+            n = split(rest, parts, /[ \t]+/)
+            if (n == 3 && length(parts[1]) == 40 && parts[1] ~ /^[0-9a-f]+$/ &&
+                parts[2] == "#" && substr(parts[3], 1, 1) == "v" && length(parts[3]) > 1) {
+                print substr(parts[3], 2)
+            } else {
+                print line
+            }
+        }
+    ' "$1" 2>/dev/null | sort -u || true
+}
+
+# Every PULLFROG_VERSION assignment in HELPER, one per line.
+pullfrog_helper_pins() {
+    [ -f "$1" ] || return 0
+    awk -v sq="'" '
+        /^[ \t]*const[ \t]+PULLFROG_VERSION[ \t]*=/ {
+            line = $0
+            sub(/^[ \t]+/, "", line)
+            sub(/[ \t]+$/, "", line)
+            val = line
+            sub(/^const[ \t]+PULLFROG_VERSION[ \t]*=[ \t]*/, "", val)
+            sub(/[ \t]*;$/, "", val)
+            q = substr(val, 1, 1)
+            if ((q == sq || q == "\"") && length(val) >= 3 && substr(val, length(val), 1) == q) {
+                print substr(val, 2, length(val) - 2)
+            } else {
+                print line
+            }
+        }
+    ' "$1" 2>/dev/null | sort -u || true
+}
+
+# Resolve the Pullfrog pin across workflow and helper: "ok VERSION",
+# "missing FILE", "invalid VALUE ...", or "disagree V1 V2 ...".
+resolve_pullfrog_pin() {
+    local workflow=$1 helper=$2 wf_pins helper_pins all bad
+    wf_pins=$(pullfrog_workflow_pins "$workflow")
+    if [ -z "$wf_pins" ]; then
+        echo "missing ${workflow#"$REPO_ROOT"/}"
+        return
+    fi
+    helper_pins=$(pullfrog_helper_pins "$helper")
+    if [ -z "$helper_pins" ]; then
+        echo "missing ${helper#"$REPO_ROOT"/}"
+        return
+    fi
+    all=$(printf '%s\n%s\n' "$wf_pins" "$helper_pins" | sort -u)
+    bad=$(printf '%s\n' "$all" | grep -vE "$VERSION_RE" || true)
+    if [ -n "$bad" ]; then
+        echo "invalid $(printf '%s' "$bad" | tr '\n' ' ')"
+    elif [ "$(printf '%s\n' "$all" | wc -l)" -gt 1 ]; then
+        echo "disagree $(printf '%s' "$all" | tr '\n' ' ')"
+    else
+        echo "ok $all"
+    fi
+}
+
 # --- Report rows ---
 
 ROWS=()
@@ -185,6 +260,42 @@ pin_from_file() {
     { tr -d '[:space:]' < "$1"; } 2>/dev/null || true
 }
 
+# Installed version of a top-level package in an npm v3 lockfile, or empty when
+# missing or unreadable.
+npm_lock_version() {
+    [ -f "$1" ] || return 0
+    jq -r --arg pkg "node_modules/$2" '
+        (.packages[$pkg].version // "") | if type == "string" then . else "" end
+    ' "$1" 2>/dev/null || true
+}
+
+# Version required for MODULE in go.mod (leading v stripped), or empty when
+# missing.
+gomod_version() {
+    [ -f "$1" ] || return 0
+    awk -v mod="$2" '
+        in_req && /^[ \t]*\)[ \t]*(\/\/.*)?$/ { in_req = 0; next }
+        in_req && $1 == mod { print $2; exit }
+        /^[ \t]*require[ \t]*\(/ { in_req = 1; next }
+        $1 == "require" && $2 == mod { print $3; exit }
+    ' "$1" 2>/dev/null | sed 's/^v//' || true
+}
+
+# Exact == pin for PACKAGE in a requirements file, or empty when missing.
+# Non-exact specifiers (such as >=) stay non-plain so check_version reports invalid.
+pip_pin_version() {
+    [ -f "$1" ] || return 0
+    awk -v pkg="$2" '
+        $0 ~ "^" pkg "[=<>!~]" {
+            v = $0
+            sub(/[[:space:]\\].*/, "", v)
+            sub("^" pkg "==", "", v)
+            print v
+            exit
+        }
+    ' "$1" 2>/dev/null || true
+}
+
 # Source the native pin file when present. A missing file or variable leaves
 # that pin empty, so it reports as missing instead of aborting: nounset is off
 # while the file is read, and an error inside it does not stop the report.
@@ -222,6 +333,10 @@ openwrt_musl() {
 
 pypi_latest() {
     fetch_url "https://pypi.org/pypi/$1/json" | latest_pypi_release
+}
+
+npm_latest() {
+    fetch_url "https://registry.npmjs.org/$1/latest" | latest_npm_release
 }
 
 check_lvgl() {
@@ -282,6 +397,19 @@ check_reuse() {
     esac
 }
 
+check_pullfrog() {
+    local result
+    result=$(resolve_pullfrog_pin \
+        "$REPO_ROOT/.github/workflows/pullfrog.yml" \
+        "$REPO_ROOT/scripts/pullfrog-command-check.mjs")
+    case "$result" in
+        ok\ *) check_version Pullfrog "${result#ok }" "pullfrog/pullfrog releases; pins: pullfrog.yml, pullfrog-command-check.mjs" gh_latest pullfrog/pullfrog v . ;;
+        missing\ *) add_row Pullfrog "?" "-" "${result#missing }" missing ;;
+        invalid\ *) add_row Pullfrog "${result#invalid }" "-" "pullfrog.yml, pullfrog-command-check.mjs" invalid ;;
+        *) add_row Pullfrog "${result#disagree }" "-" "pullfrog.yml, pullfrog-command-check.mjs" disagree ;;
+    esac
+}
+
 # GCC and musl come from the OpenWrt toolchain archive, so they are compared
 # with the newest OpenWrt release, not with GCC or musl upstream. When the
 # OpenWrt index is down, check_version still reports a missing or malformed
@@ -330,6 +458,19 @@ run_live() {
     check_version Hugo "$hugo" "gohugoio/hugo releases; pin: website/vendor-pins/hugo.version" gh_latest gohugoio/hugo v .
     check_version Gitleaks "$gitleaks" "gitleaks/gitleaks releases; pin: ci.yml" gh_latest gitleaks/gitleaks v .
     check_reuse
+    check_pullfrog
+    check_version eslint "$(npm_lock_version "$REPO_ROOT/tools/eslint/package-lock.json" eslint)" \
+        "npm; lock: tools/eslint/package-lock.json" npm_latest eslint
+    check_version "@eslint/js" "$(npm_lock_version "$REPO_ROOT/tools/eslint/package-lock.json" @eslint/js)" \
+        "npm; lock: tools/eslint/package-lock.json" npm_latest @eslint/js
+    check_version globals "$(npm_lock_version "$REPO_ROOT/tools/eslint/package-lock.json" globals)" \
+        "npm; lock: tools/eslint/package-lock.json" npm_latest globals
+    check_version FlexSearch "$(npm_lock_version "$REPO_ROOT/website/package-lock.json" flexsearch)" \
+        "npm; lock: website/package-lock.json" npm_latest flexsearch
+    check_version Hextra "$(gomod_version "$REPO_ROOT/website/go.mod" github.com/imfing/hextra)" \
+        "imfing/hextra releases; pin: website/go.mod" gh_latest imfing/hextra v .
+    check_version Pillow "$(pip_pin_version "$REPO_ROOT/tools/bootstrap-requirements.txt" Pillow)" \
+        "PyPI; pin: tools/bootstrap-requirements.txt" pypi_latest Pillow
 
     {
         echo "| Pin | Current | Latest | Source | Status |"
@@ -437,6 +578,10 @@ run_selftest() {
         "6.4.0": [{"yanked": true}], "6.5.0": [],
         "7.0.0a1": [{"yanked": false}], "7.0.0.dev1": [{"yanked": false}]}}'
     expect "PyPI skips pre-releases, yanked, and empty releases" 6.3.0 "$pypi" latest_pypi_release
+
+    expect "npm latest reads plain version" 10.16.0 '{"version":"10.16.0"}' latest_npm_release
+    expect_failure "npm latest rejects pre-release version" '{"version":"10.17.0-rc.1"}' latest_npm_release
+    expect_failure "npm latest rejects missing version" '{}' latest_npm_release
 
     expect "compare status" "ahead 28 0" '{"status":"ahead","ahead_by":28,"behind_by":0}' compare_status
     expect_failure "a compare error body fails" \
@@ -555,6 +700,52 @@ run_selftest() {
     expect "a missing pin is actionable" "1 0" "" echo "$behind $failed"
     add_row Hugo 0.170.1 "?" gohugoio "lookup failed"
     expect "a tracked lookup failure is fatal" "1 1" "" echo "$behind $failed"
+
+    # Pullfrog workflow + helper pin resolution.
+    printf '        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712 # v0.1.149\n        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712 # v0.1.149\n' > "$dir/pullfrog-ok.yml"
+    printf '        uses: pullfrog/pullfrog@cc7c25c594a85f6521b0dc6cabe00c29014a06fe # v0.1.158\n        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712 # v0.1.149\n' > "$dir/pullfrog-split.yml"
+    printf '        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712\n' > "$dir/pullfrog-nocomment.yml"
+    printf "const PULLFROG_VERSION = '0.1.149';\n" > "$dir/helper-ok.mjs"
+    printf "const PULLFROG_VERSION = '0.1.158';\n" > "$dir/helper-newer.mjs"
+    printf "const PULLFROG_VERSION = process.env.V;\n" > "$dir/helper-bad.mjs"
+    printf 'no version here\n' > "$dir/helper-none.mjs"
+    expect "matching Pullfrog pins resolve" "ok 0.1.149" "" \
+        resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-ok.mjs"
+    expect "workflow and helper Pullfrog drift disagrees" "disagree 0.1.149 0.1.158" "" \
+        resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-newer.mjs"
+    expect "mismatched Pullfrog workflow jobs disagree" "disagree 0.1.149 0.1.158" "" \
+        resolve_pullfrog_pin "$dir/pullfrog-split.yml" "$dir/helper-ok.mjs"
+    expect "uncommented Pullfrog SHA pin is invalid" \
+        "invalid uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712" "" \
+        resolve_pullfrog_pin "$dir/pullfrog-nocomment.yml" "$dir/helper-ok.mjs"
+    expect "non-literal PULLFROG_VERSION is invalid" \
+        "invalid const PULLFROG_VERSION = process.env.V;" "" \
+        resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-bad.mjs"
+    expect "missing Pullfrog helper pin reports missing" "missing $dir/helper-none.mjs" "" \
+        resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-none.mjs"
+    expect "missing Pullfrog workflow reports missing" "missing $dir/absent-pullfrog.yml" "" \
+        resolve_pullfrog_pin "$dir/absent-pullfrog.yml" "$dir/helper-ok.mjs"
+
+    # npm lockfile, go.mod, and pip pin readers.
+    printf '{"packages":{"node_modules/eslint":{"version":"10.16.0"},"node_modules/@eslint/js":{"version":"10.0.1"}}}\n' > "$dir/package-lock.json"
+    printf 'not json\n' > "$dir/bad-lock.json"
+    expect "npm lock reader extracts unscoped package" 10.16.0 "" npm_lock_version "$dir/package-lock.json" eslint
+    expect "npm lock reader extracts scoped package" 10.0.1 "" npm_lock_version "$dir/package-lock.json" @eslint/js
+    expect "npm lock reader returns empty for missing package" "" "" npm_lock_version "$dir/package-lock.json" absent
+    expect "npm lock reader returns empty for bad json" "" "" npm_lock_version "$dir/bad-lock.json" eslint
+    expect "npm lock reader returns empty for absent file" "" "" npm_lock_version "$dir/absent-lock.json" eslint
+
+    printf 'module example.com/site\n\nreplace (\n\tgithub.com/imfing/hextra => ../fork\n)\n\nrequire github.com/imfing/hextra v0.13.0 // indirect\n' > "$dir/go-single.mod"
+    printf 'module example.com/site\n\nrequire (\n\tgithub.com/imfing/hextra v0.14.1\n)\n' > "$dir/go-block.mod"
+    expect "go.mod single-line require ignores replace block" 0.13.0 "" gomod_version "$dir/go-single.mod" github.com/imfing/hextra
+    expect "go.mod block require extracts version" 0.14.1 "" gomod_version "$dir/go-block.mod" github.com/imfing/hextra
+    expect "go.mod returns empty for absent file" "" "" gomod_version "$dir/absent.mod" github.com/imfing/hextra
+
+    printf '# comment\nPillow==13.0.0 \\\n    --hash=sha256:abcd\n' > "$dir/req-ok.txt"
+    printf 'Pillow>=13.0.0\n' > "$dir/req-range.txt"
+    expect "pip pin reader extracts == pin with continuation" 13.0.0 "" pip_pin_version "$dir/req-ok.txt" Pillow
+    expect "pip pin reader preserves range as invalid" "Pillow>=13.0.0" "" pip_pin_version "$dir/req-range.txt" Pillow
+    expect "pip pin reader returns empty for absent file" "" "" pip_pin_version "$dir/absent-req.txt" Pillow
 
     echo "Upstream pin self-test: PASS"
 }

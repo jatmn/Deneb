@@ -1,35 +1,20 @@
 # SPDX-License-Identifier: MPL-2.0
 version: 2
 updates:
+  # Dependabot version updates stay limited to GitHub-owned Actions, whose PRs
+  # are self-contained and mergeable as opened. Pullfrog and the npm, Go, and
+  # pip pins require coordinated helper, allowlist, provenance, notice, or
+  # checksum updates that Dependabot cannot make; those are reported monthly by
+  # .github/workflows/upstream-pins.yml instead. GitHub Dependabot security
+  # alerts and security updates remain controlled by repository settings.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # Pullfrog bumps also require syncing scripts/pullfrog-command-check.mjs
+      # and the exact-SHA Actions allowlist in Settings -> Actions -> General.
+      - dependency-name: "pullfrog/pullfrog"
     groups:
       workflow-actions:
         patterns: ["*"]
-        # Pullfrog bumps need a separate Actions allowlist update.
-        exclude-patterns: ["pullfrog/pullfrog"]
-
-  - package-ecosystem: npm
-    directory: /tools/eslint
-    schedule:
-      interval: monthly
-    groups:
-      eslint-tooling:
-        patterns: ["*"]
-
-  - package-ecosystem: gomod
-    directory: /website
-    schedule:
-      interval: monthly
-
-  - package-ecosystem: npm
-    directory: /website
-    schedule:
-      interval: monthly
-
-  - package-ecosystem: pip
-    directory: /tools
-    schedule:
-      interval: monthly

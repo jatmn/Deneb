@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 name: Upstream pins
 
-# Monthly report for pins Dependabot cannot read: native sources, the OpenWrt
-# toolchain, the LVGL submodule, Hugo, Gitleaks, and reuse. When a pin needs
+# Monthly report for pins Dependabot does not update: native sources, the
+# OpenWrt toolchain, the LVGL submodule, Hugo, Gitleaks, reuse, Pullfrog,
+# ESLint tooling, FlexSearch, Hextra, and Pillow. When a pin needs
 # review, one open issue titled "Upstream pin review" is created or updated.
 # A later clean run rewrites that issue to say nothing needs review; it is
 # never closed automatically. The report never edits pins; review each bump
@@ -105,7 +106,7 @@ jobs:
               echo "No pin needs review as of this run. Close this issue once any open follow-up is done."
             else
               grep -q '| behind |$' "$table" &&
-                echo "- At least one pin that Dependabot cannot update is behind upstream."
+                echo "- At least one pin tracked outside Dependabot is behind upstream."
               grep -q '| disagree |$' "$table" &&
                 echo "- Two copies of a pin disagree."
               grep -qE '\| (invalid|missing) \|$' "$table" &&
