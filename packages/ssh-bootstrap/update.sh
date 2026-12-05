@@ -92,14 +92,30 @@ ensure_dropbear_enabled_at_boot() {
     exit 1
 }
 
+patch_verify_staged_output() {
+    out_file=$1
+    len_file=$2
+
+    expected_bytes=$(cat "$len_file" 2>/dev/null || true)
+    rm -f "$len_file"
+    case "$expected_bytes" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    actual_bytes=$(wc -c < "$out_file" 2>/dev/null | tr -d ' \t\r\n' || true)
+    [ "$actual_bytes" = "$expected_bytes" ]
+}
+
 patch_replace_known_block() {
     in_file=$1
     out_file=$2
     label=$3
+    len_file="${out_file}.len"
+    rm -f "$len_file"
 
-    (
+    if ! (
         cat "$in_file" && printf '\nX'
-    ) | PATCH_OLD1="$PATCH_OLD1" PATCH_OLD2="${PATCH_OLD2:-}" PATCH_NEW="$PATCH_NEW" PATCH_LABEL="$label" \
+    ) | LC_ALL=C PATCH_OLD1="$PATCH_OLD1" PATCH_OLD2="${PATCH_OLD2:-}" PATCH_NEW="$PATCH_NEW" \
+        PATCH_LABEL="$label" PATCH_LEN_FILE="$len_file" \
         "${DENEB_PATCH_AWK:-awk}" '
         function count_lit(text, pat,    pos, n, plen, rest) {
             if (pat == "") return 0
@@ -112,8 +128,13 @@ patch_replace_known_block() {
             }
             return n
         }
-        NR == 1 { text = $0; next }
-        { text = text "\n" $0 }
+        {
+            line = $0
+            if (length(line) > 0 && substr(line, length(line), 1) == "\r")
+                line = substr(line, 1, length(line) - 1)
+            if (NR == 1) text = line
+            else text = text "\n" line
+        }
         END {
             if (length(text) < 2 || substr(text, length(text) - 1) != "\nX") {
                 printf "ERROR: truncated input while patching %s\n", ENVIRON["PATCH_LABEL"] > "/dev/stderr"
@@ -124,6 +145,7 @@ patch_replace_known_block() {
             old2 = ENVIRON["PATCH_OLD2"]
             rep = ENVIRON["PATCH_NEW"]
             label = ENVIRON["PATCH_LABEL"]
+            len_file = ENVIRON["PATCH_LEN_FILE"]
 
             new_count = count_lit(text, rep)
             if (new_count == 1) {
@@ -132,67 +154,90 @@ patch_replace_known_block() {
                 if (count_lit(rem, rep) == 0 &&
                     count_lit(rem, old1) == 0 &&
                     (old2 == "" || count_lit(rem, old2) == 0)) {
-                    printf "%s", text
-                    exit 0
+                    out = text
+                } else {
+                    printf "ERROR: %s contains ambiguous old/new blocks\n", label > "/dev/stderr"
+                    exit 1
                 }
-                printf "ERROR: %s contains ambiguous old/new blocks\n", label > "/dev/stderr"
-                exit 1
+            } else {
+                c1 = count_lit(text, old1)
+                c2 = (old2 != "") ? count_lit(text, old2) : 0
+                if (new_count == 0 && c1 + c2 == 1) {
+                    matched = (c1 == 1) ? old1 : old2
+                    pos = index(text, matched)
+                    out = substr(text, 1, pos - 1) rep substr(text, pos + length(matched))
+                } else {
+                    printf "ERROR: %s is not an exact known preimage or postimage\n", label > "/dev/stderr"
+                    exit 1
+                }
             }
-            c1 = count_lit(text, old1)
-            c2 = (old2 != "") ? count_lit(text, old2) : 0
-            if (new_count == 0 && c1 + c2 == 1) {
-                matched = (c1 == 1) ? old1 : old2
-                pos = index(text, matched)
-                printf "%s", substr(text, 1, pos - 1) rep substr(text, pos + length(matched))
-                exit 0
-            }
-            printf "ERROR: %s is not an exact known preimage or postimage\n", label > "/dev/stderr"
-            exit 1
+            printf "%s", out
+            printf "%d\n", length(out) > len_file
+            if (close(len_file) != 0) exit 1
         }
-    ' > "$out_file"
+    ' > "$out_file"; then
+        rm -f "$len_file"
+        return 1
+    fi
+    patch_verify_staged_output "$out_file" "$len_file"
 }
 
 patch_ensure_import_os() {
     in_file=$1
     out_file=$2
+    len_file="${out_file}.len"
+    rm -f "$len_file"
 
-    (
+    if ! (
         cat "$in_file" && printf '\nX'
-    ) | "${DENEB_PATCH_AWK:-awk}" '
-        NR == 1 { text = $0; next }
-        { text = text "\n" $0 }
+    ) | LC_ALL=C PATCH_LEN_FILE="$len_file" "${DENEB_PATCH_AWK:-awk}" '
+        {
+            line = $0
+            if (length(line) > 0 && substr(line, length(line), 1) == "\r")
+                line = substr(line, 1, length(line) - 1)
+            if (NR == 1) text = line
+            else text = text "\n" line
+        }
         END {
             if (length(text) < 2 || substr(text, length(text) - 1) != "\nX") {
                 exit 1
             }
             text = substr(text, 1, length(text) - 2)
+            len_file = ENVIRON["PATCH_LEN_FILE"]
             if (index(text, "import os\n") > 0) {
-                printf "%s", text
-                exit 0
-            }
-            rest = text
-            prefix = ""
-            while (length(rest) > 0) {
-                nl = index(rest, "\n")
-                if (nl > 0) {
-                    line = substr(rest, 1, nl)
-                    body = substr(rest, 1, nl - 1)
-                    tail = substr(rest, nl + 1)
-                } else {
-                    line = rest
-                    body = rest
-                    tail = ""
+                out = text
+            } else {
+                rest = text
+                prefix = ""
+                while (length(rest) > 0) {
+                    nl = index(rest, "\n")
+                    if (nl > 0) {
+                        line = substr(rest, 1, nl)
+                        body = substr(rest, 1, nl - 1)
+                        tail = substr(rest, nl + 1)
+                    } else {
+                        line = rest
+                        body = rest
+                        tail = ""
+                    }
+                    if (substr(body, 1, 15) == "from __future__" || body ~ /^[ \t\r\f\v]*$/) {
+                        prefix = prefix line
+                        rest = tail
+                    } else {
+                        break
+                    }
                 }
-                if (substr(body, 1, 15) == "from __future__" || body ~ /^[ \t\r\f\v]*$/) {
-                    prefix = prefix line
-                    rest = tail
-                } else {
-                    break
-                }
+                out = prefix "import os\n" rest
             }
-            printf "%simport os\n%s", prefix, rest
+            printf "%s", out
+            printf "%d\n", length(out) > len_file
+            if (close(len_file) != 0) exit 1
         }
-    ' > "$out_file"
+    ' > "$out_file"; then
+        rm -f "$len_file"
+        return 1
+    fi
+    patch_verify_staged_output "$out_file" "$len_file"
 }
 
 patch_target_path() {

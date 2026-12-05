@@ -63,6 +63,27 @@ run_patch_suite() {
     printf 'prefix new_token suffix' > "$suite_dir/unit.want"
     cmp -s "$u_out" "$suite_dir/unit.want"
 
+    # Normalize CRLF input to LF just like Python Path.read_text().
+    PATCH_OLD1='active stock block
+'
+    PATCH_OLD2=''
+    PATCH_NEW='active Deneb block
+'
+    printf 'hdr\r\nactive stock block\r\nftr\r\n' > "$u_in"
+    patch_replace_known_block "$u_in" "$u_out" "crlf fixture"
+    printf 'hdr\nactive Deneb block\nftr\n' > "$suite_dir/unit.want"
+    cmp -s "$u_out" "$suite_dir/unit.want"
+
+    # Reject truncated staging writes (for example BusyBox awk under ENOSPC/ulimit -f).
+    {
+        printf 'active stock block\n'
+        awk 'BEGIN { for (i = 0; i < 40; i++) printf "0123456789abcdef0123456789abcdef\n" }'
+    } > "$u_in"
+    if ( ulimit -f 1 && patch_replace_known_block "$u_in" "$u_out" "truncated write" ) >/dev/null 2>&1; then
+        echo "truncated staging write was accepted" >&2
+        exit 1
+    fi
+
     # Reject unknown, ambiguous, and duplicate blocks.
     PATCH_OLD1='active stock block
 '
@@ -84,8 +105,8 @@ run_patch_suite() {
         fi
     done
 
-    # Unit tests for patch_ensure_import_os.
-    printf 'from __future__ import annotations\n\nimport logging\n' > "$u_in"
+    # Unit tests for patch_ensure_import_os (LF, CRLF, and idempotent).
+    printf 'from __future__ import annotations\r\n\r\nimport logging\r\n' > "$u_in"
     patch_ensure_import_os "$u_in" "$u_out"
     printf 'from __future__ import annotations\n\nimport os\nimport logging\n' > "$suite_dir/unit.want"
     cmp -s "$u_out" "$suite_dir/unit.want"
