@@ -45,9 +45,13 @@ release SBOM.
 
 Dependabot version updates cover GitHub-owned workflow Actions (`actions/*` and
 `github/*`), which are self-contained and do not carry notices, provenance
-rows, or allowlist entries. GitHub Dependabot security alerts and security
-updates remain controlled by repository settings. The printer Web UI uses
-first-party browser scripts.
+rows, or allowlist entries. Dependabot security alerts remain active for all
+manifests, while automatic security-fix PRs are scoped to self-contained
+updates (GitHub-owned Actions and transitive lockfile dependencies); `allow`
+and `ignore` rules in `.github/dependabot.yml` suppress incomplete automatic
+PRs for excluded Actions and provenance-gated direct packages, whose alerts
+maintainers handle manually alongside their required allowlist, provenance,
+notice, and hash updates. The printer Web UI uses first-party browser scripts.
 
 All remaining pins require coordinated provenance, notice, checksum, helper, or
 Actions allowlist updates that Dependabot cannot make. The monthly `Upstream pins`
