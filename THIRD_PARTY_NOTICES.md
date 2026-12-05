@@ -54,7 +54,7 @@ See docs/SOURCE_PROVENANCE.md for the audited source boundary.
 - Component: LVGL runtime subset
 - Location: `ui/lib/lvgl`
 - Upstream: https://github.com/lvgl/lvgl
-- Revision: `cd75ce0c46657d4668889048cd43f16ff6e6121c` (v9.6 maintenance)
+- Revision: `776f4c4983aeaffa9cca2895845f7b3f59ad42da` (v9.6 maintenance)
 - License: MIT
 - Repository form: pinned git submodule
 - Notice files kept in the LVGL submodule:
@@ -125,7 +125,7 @@ payload, not copied from stock notices.
 These components are used to generate or render the public docs site. They are
 not installed on the printer.
 
-- Hugo 0.170.1, Apache-2.0, https://github.com/gohugoio/hugo
+- Hugo 0.171.0, Apache-2.0, https://github.com/gohugoio/hugo
 - Hextra v0.13.0, MIT, https://github.com/imfing/hextra (Hugo module)
 - FlexSearch 0.8.212, Apache-2.0, https://github.com/nextapps-de/flexsearch
   (fetched at build; pin in `website/vendor-pins/flexsearch.bundle.min.js.sha256`)

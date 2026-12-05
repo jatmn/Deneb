@@ -2,7 +2,7 @@ SPDX-License-Identifier: MIT
 SPDX-FileCopyrightText: 2025 LVGL Kft
 SPDX-FileCopyrightText: 2026 Deneb contributors
 
-Defensive fixes for LVGL v9.6 at cd75ce0c46657d4668889048cd43f16ff6e6121c.
+Defensive fixes for LVGL v9.6 at 776f4c4983aeaffa9cca2895845f7b3f59ad42da.
 
 diff --git a/src/core/lv_refr.c b/src/core/lv_refr.c
 index c718a7b..b3f8168 100644
@@ -325,10 +325,10 @@ index 17c9c86..789a450 100644
              uint32_t letter;
              uint32_t letter_next;
 diff --git a/src/themes/default/lv_theme_default.c b/src/themes/default/lv_theme_default.c
-index 9331a12..44091af 100644
+index e6c3932..17ff4fb 100644
 --- a/src/themes/default/lv_theme_default.c
 +++ b/src/themes/default/lv_theme_default.c
-@@ -720,11 +720,107 @@ void lv_theme_default_deinit(void)
+@@ -721,11 +721,107 @@ void lv_theme_default_deinit(void)
      my_theme_t * theme = theme_def;
      if(theme) {
          if(theme->inited) {

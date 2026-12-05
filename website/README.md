@@ -7,7 +7,7 @@ This tree is not a printer runtime.
 
 ## Build
 
-Requires Hugo 0.170.1 (see `vendor-pins/hugo.version`), Go for the
+Requires Hugo 0.171.0 (see `vendor-pins/hugo.version`), Go for the
 Hextra v0.13.0 module, and Node.js 22 with npm to stage FlexSearch.
 
 Run from this directory (`website/`):
