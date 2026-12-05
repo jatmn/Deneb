@@ -4784,7 +4784,20 @@ static void test_print_job_file_metadata(void)
     assert(meta.bounds_field_mask == (1u << 4));
     assert(meta.max_y == 180.5f);
 
-    /* Idle controller probe wait accounts for probe timestamp newer than publish. */
+    /* Unfinished bound exceeding the half-window carry cap fails closed. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    fputs(";PRINT.MAX.X:", f);
+    for (int i = 0; i < 4200; i++)
+        fputc(' ', f);
+    fputs("300.0\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && meta.bounds_invalid);
+
+    /* Idle controller probe wait accounts for probe timestamp newer than publish
+     * and disables probe wakeups when a controller fault or error is latched. */
     {
         deneb_print_service_t probe_svc;
         deneb_print_service_init(&probe_svc);
@@ -4793,6 +4806,12 @@ static void test_print_job_file_metadata(void)
         probe_svc.last_status_probe_ms = 1050;
         assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 2000) == 50);
         assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 2050) == 0);
+        probe_svc.status.fault = true;
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 5000) == -1);
+        probe_svc.status.fault = false;
+        probe_svc.status.state = DENEB_PRINT_STATE_ERROR;
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 5000) == -1);
+        probe_svc.status.state = DENEB_PRINT_STATE_IDLE;
         probe_svc.startup_status_probe_pending = 1;
         assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 1100) == 0);
         probe_svc.serial_ready = 0;

@@ -75,7 +75,8 @@ int deneb_print_service_idle_probe_wait_ms(const deneb_print_service_t *svc,
 {
     long long elapsed;
 
-    if (!svc || !svc->serial_ready || now_ms < 0)
+    if (!svc || !svc->serial_ready || now_ms < 0 ||
+        svc->status.fault || svc->status.state == DENEB_PRINT_STATE_ERROR)
         return -1;
     if (svc->startup_status_probe_pending || svc->last_status_probe_ms < 0)
         return 0;

@@ -385,15 +385,26 @@ int deneb_print_job_file_metadata_load(const char *path,
             for (unsigned i = 0; i < 6; i++) {
                 if (bounds_seen_mask & (1u << i))
                     continue;
+                const char *bound_defer = NULL;
                 int rc = metadata_extract_float(buf, search_limit,
                                                 bound_keys[i], &bounds[i],
-                                                at_end, &defer_at);
+                                                at_end, &bound_defer);
                 if (rc == 0) {
                     bounds_seen_mask |= (1u << i);
                     bounds_field_mask |= (1u << i);
                 } else if (rc > 0) {
                     bounds_seen_mask |= (1u << i);
                     bounds_invalid = 1;
+                } else if (bound_defer) {
+                    size_t needed = (size_t)((buf + len) - bound_defer);
+                    if (needed > META_CHUNK_BYTES / 2) {
+                        /* Fail closed rather than discarding an unparseable
+                         * bound across the carry cap. */
+                        bounds_seen_mask |= (1u << i);
+                        bounds_invalid = 1;
+                    } else {
+                        record_defer(&defer_at, bound_defer);
+                    }
                 }
             }
         }
