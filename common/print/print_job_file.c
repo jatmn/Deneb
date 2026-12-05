@@ -220,6 +220,21 @@ static int metadata_extract_positive_int(const char *buf,
     return -1;
 }
 
+static int is_incomplete_float_suffix(const char *s)
+{
+    if (*s == '\0')
+        return 1;
+    if (*s == 'e' || *s == 'E' || *s == 'p' || *s == 'P') {
+        if (s[1] == '\0')
+            return 1;
+        if ((s[1] == '+' || s[1] == '-') && s[2] == '\0')
+            return 1;
+    }
+    if ((*s == 'x' || *s == 'X') && s[1] == '\0')
+        return 1;
+    return 0;
+}
+
 static int metadata_extract_float(const char *buf, size_t search_limit,
                                   const char *key, float *out,
                                   int at_end, const char **defer_at)
@@ -248,7 +263,7 @@ static int metadata_extract_float(const char *buf, size_t search_limit,
             return -1;
         }
         if (sscanf(v, "%f%n", &value, &consumed) == 1) {
-            if (!at_end && v[consumed] == '\0') {
+            if (!at_end && is_incomplete_float_suffix(v + consumed)) {
                 record_defer(defer_at, p);
                 return -1;
             }
@@ -316,9 +331,10 @@ int deneb_print_job_file_metadata_load(const char *path,
             break;
         buf[len] = '\0';
 
-        int at_end = (got < want) || (total_read >= META_MAX_SCAN_BYTES) ||
-                     (memchr(buf + carry, '\0', got) != NULL);
-        size_t search_limit = at_end
+        int at_eof = (got < want) || (memchr(buf + carry, '\0', got) != NULL) ||
+                     (total_read >= META_MAX_SCAN_BYTES && fgetc(f) == EOF);
+        int at_stop = at_eof || (total_read >= META_MAX_SCAN_BYTES);
+        size_t search_limit = at_stop
             ? len
             : (len > META_OVERLAP_BYTES ? len - META_OVERLAP_BYTES : 0);
         const char *defer_at = NULL;
@@ -330,7 +346,7 @@ int deneb_print_job_file_metadata_load(const char *path,
             if (!have_material_guid &&
                 metadata_extract_value_bounded(
                     buf, search_limit, "material_guid", tmp_guid,
-                    sizeof(tmp_guid), at_end, &defer_at) == 0) {
+                    sizeof(tmp_guid), at_eof, &defer_at) == 0) {
                 memcpy(meta->material_guid, tmp_guid, sizeof(tmp_guid));
                 have_material_guid = 1;
                 found = 1;
@@ -338,7 +354,7 @@ int deneb_print_job_file_metadata_load(const char *path,
             if (!have_material_guid && !have_material_fallback &&
                 metadata_extract_value_bounded(
                     buf, search_limit, "EXTRUDER_TRAIN.0.MATERIAL.GUID",
-                    tmp_guid, sizeof(tmp_guid), at_end, &defer_at) == 0) {
+                    tmp_guid, sizeof(tmp_guid), at_eof, &defer_at) == 0) {
                 memcpy(meta->material_guid, tmp_guid, sizeof(tmp_guid));
                 have_material_fallback = 1;
                 found = 1;
@@ -346,7 +362,7 @@ int deneb_print_job_file_metadata_load(const char *path,
             if (!have_print_core_id &&
                 metadata_extract_value_bounded(
                     buf, search_limit, "print_core_id", tmp_nozzle,
-                    sizeof(tmp_nozzle), at_end, &defer_at) == 0) {
+                    sizeof(tmp_nozzle), at_eof, &defer_at) == 0) {
                 memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
                 have_print_core_id = 1;
                 found = 1;
@@ -354,7 +370,7 @@ int deneb_print_job_file_metadata_load(const char *path,
             if (!have_print_core_id && !have_nozzle_size &&
                 metadata_extract_value_bounded(
                     buf, search_limit, "nozzle_size", tmp_nozzle,
-                    sizeof(tmp_nozzle), at_end, &defer_at) == 0) {
+                    sizeof(tmp_nozzle), at_eof, &defer_at) == 0) {
                 memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
                 have_nozzle_size = 1;
                 found = 1;
@@ -363,7 +379,7 @@ int deneb_print_job_file_metadata_load(const char *path,
                 !have_nozzle_fallback &&
                 metadata_extract_value_bounded(
                     buf, search_limit, "EXTRUDER_TRAIN.0.NOZZLE.DIAMETER",
-                    tmp_nozzle, sizeof(tmp_nozzle), at_end, &defer_at) == 0) {
+                    tmp_nozzle, sizeof(tmp_nozzle), at_eof, &defer_at) == 0) {
                 memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
                 have_nozzle_fallback = 1;
                 found = 1;
@@ -371,14 +387,14 @@ int deneb_print_job_file_metadata_load(const char *path,
             if (!have_print_time &&
                 metadata_extract_positive_int(
                     buf, search_limit, "PRINT.TIME",
-                    &meta->print_time_seconds, at_end, &defer_at) == 0) {
+                    &meta->print_time_seconds, at_eof, &defer_at) == 0) {
                 have_print_time = 1;
                 found = 1;
             }
             if (!have_print_time && !have_time_fallback &&
                 metadata_extract_positive_int(
                     buf, search_limit, "TIME",
-                    &meta->print_time_seconds, at_end, &defer_at) == 0) {
+                    &meta->print_time_seconds, at_eof, &defer_at) == 0) {
                 have_time_fallback = 1;
                 found = 1;
             }
@@ -388,7 +404,7 @@ int deneb_print_job_file_metadata_load(const char *path,
                 const char *bound_defer = NULL;
                 int rc = metadata_extract_float(buf, search_limit,
                                                 bound_keys[i], &bounds[i],
-                                                at_end, &bound_defer);
+                                                at_eof, &bound_defer);
                 if (rc == 0) {
                     bounds_seen_mask |= (1u << i);
                     bounds_field_mask |= (1u << i);
@@ -397,9 +413,9 @@ int deneb_print_job_file_metadata_load(const char *path,
                     bounds_invalid = 1;
                 } else if (bound_defer) {
                     size_t needed = (size_t)((buf + len) - bound_defer);
-                    if (needed > META_CHUNK_BYTES / 2) {
-                        /* Fail closed rather than discarding an unparseable
-                         * bound across the carry cap. */
+                    if (at_stop || needed > META_CHUNK_BYTES / 2) {
+                        /* Fail closed rather than accepting a truncated bound
+                         * at the scan limit or discarding one past carry cap. */
                         bounds_seen_mask |= (1u << i);
                         bounds_invalid = 1;
                     } else {
@@ -409,7 +425,7 @@ int deneb_print_job_file_metadata_load(const char *path,
             }
         }
 
-        if (at_end ||
+        if (at_stop ||
             (have_material_guid && have_print_core_id &&
              have_print_time && bounds_seen_mask == 0x3fu))
             break;

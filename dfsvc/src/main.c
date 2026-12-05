@@ -52,7 +52,9 @@
 #endif
 #define DF_DOWNLOAD_DIR "/tmp"
 #define DF_FD_PATH "/proc/self/fd/%d"
+#ifndef DF_STATUS_FILE
 #define DF_STATUS_FILE "/tmp/deneb-df-status"
+#endif
 #define DF_PAIR_REQUEST_FILE "/tmp/deneb-df-pair-request"
 
 #define DF_STATE_DISCONNECTED 0
@@ -1121,6 +1123,7 @@ static void write_status_file(int state, const char *pin)
     static int last_state = -1;
     static char last_pin[64];
     static bool last_stat_valid = false;
+    static dev_t last_dev = 0;
     static ino_t last_ino = 0;
     static struct timespec last_mtim = {0, 0};
     static off_t last_size = 0;
@@ -1130,6 +1133,7 @@ static void write_status_file(int state, const char *pin)
     if (last_stat_valid && state == last_state &&
         strcmp(last_pin, pin_str) == 0 &&
         stat(DF_STATUS_FILE, &st) == 0 &&
+        st.st_dev == last_dev &&
         st.st_ino == last_ino &&
         st.st_mtim.tv_sec == last_mtim.tv_sec &&
         st.st_mtim.tv_nsec == last_mtim.tv_nsec &&
@@ -1137,17 +1141,23 @@ static void write_status_file(int state, const char *pin)
         return;
 
     FILE *fp = deneb_fopen_write(DF_STATUS_FILE, 0644);
-    if (!fp)
+    if (!fp) {
+        last_stat_valid = false;
         return;
-    if (pin_str[0])
-        fprintf(fp, "state=%s pin=%s\n", df_state_name(state), pin_str);
-    else
-        fprintf(fp, "state=%s\n", df_state_name(state));
-    fclose(fp);
+    }
+    int written = pin_str[0]
+        ? fprintf(fp, "state=%s pin=%s\n", df_state_name(state), pin_str)
+        : fprintf(fp, "state=%s\n", df_state_name(state));
+    int closed = fclose(fp);
+    if (written < 0 || closed != 0) {
+        last_stat_valid = false;
+        return;
+    }
 
     last_state = state;
     snprintf(last_pin, sizeof(last_pin), "%s", pin_str);
-    if (stat(DF_STATUS_FILE, &st) == 0) {
+    if (stat(DF_STATUS_FILE, &st) == 0 && st.st_size == (off_t)written) {
+        last_dev = st.st_dev;
         last_ino = st.st_ino;
         last_mtim = st.st_mtim;
         last_size = st.st_size;
@@ -2745,7 +2755,7 @@ static void wait_for_retry(void *sub, void *pub, int seconds, bool *want_connect
         if (remaining <= 0)
             return;
         zmq_pollitem_t item = {sub, 0, ZMQ_POLLIN, 0};
-        int rc = zmq_poll(&item, 1, (long)remaining);
+        int rc = zmq_poll(&item, 1, remaining > 1000 ? 1000 : (long)remaining);
         if (rc < 0 || (rc > 0 &&
                        poll_connector_commands(sub, pub, want_connect, connect_requested)))
             return;

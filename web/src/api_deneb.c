@@ -337,7 +337,7 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
     free(file_buf);
 
     json_obj_close(&w);
-    size_t body_len = (size_t)json_len(&w);
+    size_t body_len = json_len(&w);
     char *shrunk = realloc(buf, body_len + 1);
     free(resp->body);
     resp->body = shrunk ? shrunk : buf;
