@@ -18,14 +18,16 @@
 #include "backend_comm.h"
 #include "gcode_command.h"
 #include "manual_motion.h"
+#include "ui_theme.h"
 #include "lvgl.h"
+#include <stdint.h>
 #include <stdio.h>
 
 static lv_obj_t *jog_screen = NULL;
 static lv_obj_t *x_pos_label = NULL;
 static lv_obj_t *y_pos_label = NULL;
 static lv_obj_t *z_pos_label = NULL;
-static lv_obj_t *step_label = NULL;
+static lv_obj_t *step_btns[3] = {NULL, NULL, NULL};
 static lv_obj_t *jog_status_label = NULL;
 
 static const int step_sizes[] = {1, 10, 50};
@@ -51,10 +53,16 @@ static void set_position_label(lv_obj_t *label, const char *axis, float pos)
     lv_label_set_text(label, text);
 }
 
-static void update_step_label(void)
+static void update_step_buttons(void)
 {
-    if (step_label)
-        lv_label_set_text_fmt(step_label, "%d mm", step_sizes[current_step_idx]);
+    for (int i = 0; i < 3; i++) {
+        if (!step_btns[i])
+            continue;
+        if (i == current_step_idx)
+            lv_obj_add_state(step_btns[i], LV_STATE_CHECKED);
+        else
+            lv_obj_remove_state(step_btns[i], LV_STATE_CHECKED);
+    }
 }
 
 static void update_position(void)
@@ -110,11 +118,13 @@ static void home_z_btn_cb(lv_event_t *e)
         show_command_result(backend_send_gcode(plan.command));
 }
 
-static void step_btn_cb(lv_event_t *e)
+static void step_select_cb(lv_event_t *e)
 {
-    (void)e;
-    current_step_idx = (current_step_idx + 1) % 3;
-    update_step_label();
+    int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    if (idx < 0 || idx >= 3)
+        return;
+    current_step_idx = idx;
+    update_step_buttons();
 }
 
 static void bed_up_btn_cb(lv_event_t *e)
@@ -143,147 +153,145 @@ static void bed_down_btn_cb(lv_event_t *e)
         show_command_result(backend_send_macro(plan.command));
 }
 
-static lv_obj_t *create_jog_btn(lv_obj_t *parent, const char *symbol,
-                                const char *user_data, lv_event_cb_t cb)
+static lv_obj_t *create_jog_btn(lv_obj_t *parent, int32_t w, int32_t h,
+                                const char *symbol, const char *user_data,
+                                ui_btn_variant_t variant, lv_event_cb_t cb)
 {
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_set_size(btn, 56, 36);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(0x0f3460), LV_STATE_PRESSED);
-    lv_obj_set_style_radius(btn, 4, 0);
-    lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)user_data);
-    lv_obj_t *lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, symbol);
-    lv_obj_set_style_text_font(lbl, &deneb_font_14, 0);
-    lv_obj_center(lbl);
-    return btn;
+    return ui_create_btn(parent, w, h, symbol, &deneb_font_14, variant,
+                         cb, (void *)user_data, NULL);
 }
 
 static lv_obj_t *jog_create(void)
 {
-    jog_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(jog_screen, 320, 208);
-    lv_obj_align(jog_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(jog_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(jog_screen, 0, 0);
-    lv_obj_set_style_border_width(jog_screen, 0, 0);
-    lv_obj_set_style_pad_all(jog_screen, 8, 0);
+    jog_screen = ui_create_screen(6, 4, false);
+    lv_obj_set_flex_flow(jog_screen, LV_FLEX_FLOW_COLUMN);
+
+    /* Main split area: XY D-pad + step strip on left, Z & Bed cards on right */
+    lv_obj_t *main_row = ui_create_transparent_box(jog_screen, 308, 150);
+    lv_obj_set_flex_flow(main_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(main_row, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+
+    /* Left column */
+    lv_obj_t *left_col = ui_create_transparent_box(main_row, 166, 150);
+    lv_obj_set_flex_flow(left_col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(left_col, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
     /* XY D-pad */
-    create_jog_btn(jog_screen, LV_SYMBOL_UP, "Y+", jog_btn_cb);
-    lv_obj_align(lv_obj_get_child(jog_screen, -1), LV_ALIGN_TOP_LEFT, 56, 4);
+    lv_obj_t *dpad = ui_create_transparent_box(left_col, 166, 116);
 
-    create_jog_btn(jog_screen, LV_SYMBOL_LEFT, "X-", jog_btn_cb);
-    lv_obj_align(lv_obj_get_child(jog_screen, -1), LV_ALIGN_TOP_LEFT, 0, 44);
+    lv_obj_t *y_up = create_jog_btn(dpad, 52, 36, LV_SYMBOL_UP, "Y+",
+                                    UI_BTN_DEFAULT, jog_btn_cb);
+    lv_obj_align(y_up, LV_ALIGN_TOP_MID, 0, 0);
 
-    /* Home XY (center) */
-    lv_obj_t *home_btn = lv_button_create(jog_screen);
-    lv_obj_set_size(home_btn, 56, 36);
-    lv_obj_set_style_bg_color(home_btn, lv_color_hex(0x53a8b6), 0);
-    lv_obj_set_style_radius(home_btn, 4, 0);
-    lv_obj_add_event_cb(home_btn, home_xy_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *home_lbl = lv_label_create(home_btn);
-    lv_label_set_text(home_lbl, LV_SYMBOL_HOME);
-    lv_obj_center(home_lbl);
-    lv_obj_align(home_btn, LV_ALIGN_TOP_LEFT, 56, 44);
+    lv_obj_t *x_left = create_jog_btn(dpad, 52, 36, LV_SYMBOL_LEFT, "X-",
+                                      UI_BTN_DEFAULT, jog_btn_cb);
+    lv_obj_align(x_left, LV_ALIGN_LEFT_MID, 0, 0);
 
-    create_jog_btn(jog_screen, LV_SYMBOL_RIGHT, "X+", jog_btn_cb);
-    lv_obj_align(lv_obj_get_child(jog_screen, -1), LV_ALIGN_TOP_LEFT, 112, 44);
+    lv_obj_t *home_btn = create_jog_btn(dpad, 52, 36, LV_SYMBOL_HOME, NULL,
+                                        UI_BTN_PRIMARY, home_xy_btn_cb);
+    lv_obj_align(home_btn, LV_ALIGN_CENTER, 0, 0);
 
-    create_jog_btn(jog_screen, LV_SYMBOL_DOWN, "Y-", jog_btn_cb);
-    lv_obj_align(lv_obj_get_child(jog_screen, -1), LV_ALIGN_TOP_LEFT, 56, 84);
+    lv_obj_t *x_right = create_jog_btn(dpad, 52, 36, LV_SYMBOL_RIGHT, "X+",
+                                       UI_BTN_DEFAULT, jog_btn_cb);
+    lv_obj_align(x_right, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    /* Step size */
-    lv_obj_t *step_btn = lv_button_create(jog_screen);
-    lv_obj_set_size(step_btn, 80, 28);
-    lv_obj_set_style_bg_color(step_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(step_btn, 4, 0);
-    lv_obj_add_event_cb(step_btn, step_btn_cb, LV_EVENT_CLICKED, NULL);
-    step_label = lv_label_create(step_btn);
-    lv_obj_center(step_label);
-    update_step_label();
-    lv_obj_align(step_btn, LV_ALIGN_TOP_LEFT, 0, 130);
+    lv_obj_t *y_down = create_jog_btn(dpad, 52, 36, LV_SYMBOL_DOWN, "Y-",
+                                      UI_BTN_DEFAULT, jog_btn_cb);
+    lv_obj_align(y_down, LV_ALIGN_BOTTOM_MID, 0, 0);
 
-    /* Right panel: Z + Bed */
-    lv_obj_t *z_title = lv_label_create(jog_screen);
-    lv_label_set_text(z_title, "Z");
-    lv_obj_set_style_text_color(z_title, lv_color_hex(0xa0a0a0), 0);
-    lv_obj_set_style_text_font(z_title, &deneb_font_14, 0);
-    lv_obj_align(z_title, LV_ALIGN_TOP_LEFT, 190, 8);
+    /* Step size selector (1 / 10 / 50 mm) */
+    lv_obj_t *step_row = ui_create_transparent_box(left_col, 166, 28);
+    lv_obj_set_flex_flow(step_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(step_row, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    create_jog_btn(jog_screen, LV_SYMBOL_UP, "Z-", jog_btn_cb);
-    lv_obj_align(lv_obj_get_child(jog_screen, -1), LV_ALIGN_TOP_LEFT, 190, 28);
+    for (int i = 0; i < 3; i++) {
+        char label_buf[12];
+        snprintf(label_buf, sizeof(label_buf), "%dmm", step_sizes[i]);
+        step_btns[i] = ui_create_btn(step_row, 52, 26, label_buf, &deneb_font_12,
+                                     UI_BTN_DEFAULT, step_select_cb,
+                                     (void *)(intptr_t)i, NULL);
+        lv_obj_set_style_bg_color(step_btns[i], lv_color_hex(UI_COLOR_SELECT_BG), LV_STATE_CHECKED);
+        lv_obj_set_style_border_color(step_btns[i], lv_color_hex(UI_COLOR_CYAN), LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(step_btns[i], lv_color_hex(UI_COLOR_TEXT), LV_STATE_CHECKED);
+    }
+    update_step_buttons();
 
-    create_jog_btn(jog_screen, LV_SYMBOL_DOWN, "Z+", jog_btn_cb);
-    lv_obj_align(lv_obj_get_child(jog_screen, -1), LV_ALIGN_TOP_LEFT, 190, 68);
+    /* Right column: Z card + Bed card */
+    lv_obj_t *right_col = ui_create_transparent_box(main_row, 134, 150);
+    lv_obj_set_flex_flow(right_col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(right_col, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
-    /* Home Z */
-    lv_obj_t *home_z_btn = lv_button_create(jog_screen);
-    lv_obj_set_size(home_z_btn, 56, 24);
-    lv_obj_set_style_bg_color(home_z_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(home_z_btn, 4, 0);
-    lv_obj_add_event_cb(home_z_btn, home_z_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *hz_lbl = lv_label_create(home_z_btn);
-    lv_label_set_text(hz_lbl, locale_get("jog.z_home"));
-    lv_obj_set_style_text_font(hz_lbl, &deneb_font_12, 0);
-    lv_obj_center(hz_lbl);
-    lv_obj_align(home_z_btn, LV_ALIGN_TOP_LEFT, 250, 28);
+    lv_obj_t *z_card = ui_create_card(right_col, 134, 82, 5);
+    lv_obj_set_style_pad_hor(z_card, 7, 0);
+    lv_obj_set_flex_flow(z_card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(z_card, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
-    /* Bed up/down */
-    lv_obj_t *bed_title = lv_label_create(jog_screen);
+    lv_obj_t *z_title = lv_label_create(z_card);
+    lv_label_set_text(z_title, locale_get("jog.z"));
+    lv_obj_set_style_text_color(z_title, lv_color_hex(UI_COLOR_CYAN), 0);
+    lv_obj_set_style_text_font(z_title, &deneb_font_12, 0);
+
+    lv_obj_t *z_btn_row = ui_create_transparent_box(z_card, 118, 28);
+    lv_obj_set_flex_flow(z_btn_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(z_btn_row, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    create_jog_btn(z_btn_row, 56, 28, LV_SYMBOL_UP, "Z-", UI_BTN_DEFAULT, jog_btn_cb);
+    create_jog_btn(z_btn_row, 56, 28, LV_SYMBOL_DOWN, "Z+", UI_BTN_DEFAULT, jog_btn_cb);
+
+    ui_create_btn(z_card, 118, 24, locale_get("jog.z_home"), &deneb_font_12,
+                  UI_BTN_COOL, home_z_btn_cb, NULL, NULL);
+
+    lv_obj_t *bed_card = ui_create_card(right_col, 134, 62, 5);
+    lv_obj_set_style_pad_hor(bed_card, 7, 0);
+    lv_obj_set_flex_flow(bed_card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(bed_card, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+
+    lv_obj_t *bed_title = lv_label_create(bed_card);
     lv_label_set_text(bed_title, locale_get("status.bed"));
-    lv_obj_set_style_text_color(bed_title, lv_color_hex(0xa0a0a0), 0);
-    lv_obj_set_style_text_font(bed_title, &deneb_font_14, 0);
-    lv_obj_align(bed_title, LV_ALIGN_TOP_LEFT, 250, 58);
+    lv_obj_set_style_text_color(bed_title, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+    lv_obj_set_style_text_font(bed_title, &deneb_font_12, 0);
 
-    lv_obj_t *bed_up_btn = lv_button_create(jog_screen);
-    lv_obj_set_size(bed_up_btn, 56, 24);
-    lv_obj_set_style_bg_color(bed_up_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(bed_up_btn, 4, 0);
-    lv_obj_add_event_cb(bed_up_btn, bed_up_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *bu_lbl = lv_label_create(bed_up_btn);
-    lv_label_set_text(bu_lbl, LV_SYMBOL_UP);
-    lv_obj_center(bu_lbl);
-    lv_obj_align(bed_up_btn, LV_ALIGN_TOP_LEFT, 250, 76);
+    lv_obj_t *bed_btn_row = ui_create_transparent_box(bed_card, 118, 30);
+    lv_obj_set_flex_flow(bed_btn_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(bed_btn_row, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    create_jog_btn(bed_btn_row, 56, 30, LV_SYMBOL_UP, NULL, UI_BTN_DEFAULT, bed_up_btn_cb);
+    create_jog_btn(bed_btn_row, 56, 30, LV_SYMBOL_DOWN, NULL, UI_BTN_DEFAULT, bed_down_btn_cb);
 
-    lv_obj_t *bed_down_btn = lv_button_create(jog_screen);
-    lv_obj_set_size(bed_down_btn, 56, 24);
-    lv_obj_set_style_bg_color(bed_down_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(bed_down_btn, 4, 0);
-    lv_obj_add_event_cb(bed_down_btn, bed_down_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *bd_lbl = lv_label_create(bed_down_btn);
-    lv_label_set_text(bd_lbl, LV_SYMBOL_DOWN);
-    lv_obj_center(bd_lbl);
-    lv_obj_align(bed_down_btn, LV_ALIGN_TOP_LEFT, 250, 104);
-
+    /* Status message */
     jog_status_label = lv_label_create(jog_screen);
     lv_label_set_text(jog_status_label, "");
+    lv_obj_set_width(jog_status_label, 308);
+    lv_label_set_long_mode(jog_status_label, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(jog_status_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(jog_status_label, lv_color_hex(UI_COLOR_WARN), 0);
     lv_obj_set_style_text_font(jog_status_label, &deneb_font_12, 0);
-    lv_obj_align(jog_status_label, LV_ALIGN_BOTTOM_MID, 0, -23);
 
-    /* Position display */
-    lv_obj_t *pos_row = lv_obj_create(jog_screen);
-    lv_obj_set_size(pos_row, 300, 20);
-    lv_obj_align(pos_row, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    lv_obj_set_style_bg_opa(pos_row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(pos_row, 0, 0);
-    lv_obj_set_style_pad_all(pos_row, 0, 0);
+    /* Position display bar */
+    lv_obj_t *pos_bar = ui_create_card(jog_screen, 308, 24, 3);
+    lv_obj_set_style_pad_hor(pos_bar, 10, 0);
 
-    x_pos_label = lv_label_create(pos_row);
+    x_pos_label = lv_label_create(pos_bar);
     lv_label_set_text(x_pos_label, "X:---");
-    lv_obj_set_style_text_color(x_pos_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(x_pos_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(x_pos_label, &deneb_font_12, 0);
     lv_obj_align(x_pos_label, LV_ALIGN_LEFT_MID, 0, 0);
 
-    y_pos_label = lv_label_create(pos_row);
+    y_pos_label = lv_label_create(pos_bar);
     lv_label_set_text(y_pos_label, "Y:---");
-    lv_obj_set_style_text_color(y_pos_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(y_pos_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(y_pos_label, &deneb_font_12, 0);
     lv_obj_align(y_pos_label, LV_ALIGN_CENTER, 0, 0);
 
-    z_pos_label = lv_label_create(pos_row);
+    z_pos_label = lv_label_create(pos_bar);
     lv_label_set_text(z_pos_label, "Z:---");
-    lv_obj_set_style_text_color(z_pos_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(z_pos_label, lv_color_hex(UI_COLOR_CYAN), 0);
     lv_obj_set_style_text_font(z_pos_label, &deneb_font_12, 0);
     lv_obj_align(z_pos_label, LV_ALIGN_RIGHT_MID, 0, 0);
 
@@ -296,7 +304,8 @@ static void jog_destroy(void)
     x_pos_label = NULL;
     y_pos_label = NULL;
     z_pos_label = NULL;
-    step_label = NULL;
+    for (int i = 0; i < 3; i++)
+        step_btns[i] = NULL;
     jog_status_label = NULL;
 }
 

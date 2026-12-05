@@ -6,6 +6,7 @@
 
 #include "screen_mgr.h"
 #include "locale.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 
 extern const screen_ops_t screen_temp;
@@ -23,48 +24,30 @@ static void nav_btn_cb(lv_event_t *e)
         screen_mgr_push(target);
 }
 
-static void create_item(lv_obj_t *parent, const char *label,
-                        const screen_ops_t *target)
+static void create_item(lv_obj_t *parent, const char *icon, uint32_t icon_color,
+                        const char *label, const screen_ops_t *target)
 {
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_set_size(btn, 300, 36);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(0x0f3460), LV_STATE_PRESSED);
-    lv_obj_set_style_radius(btn, 4, 0);
-    lv_obj_add_event_cb(btn, nav_btn_cb, LV_EVENT_CLICKED, (void *)target);
-
-    lv_obj_t *lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, label);
-    lv_obj_set_style_text_font(lbl, &deneb_font_12, 0);
-    lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 8, 0);
+    ui_create_list_row(parent, 300, 36, icon, icon_color, label,
+                       &deneb_font_12, true, false, nav_btn_cb, (void *)target);
 }
 
 static lv_obj_t *maintenance_create(void)
 {
-    maintenance_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(maintenance_screen, 320, 208);
-    lv_obj_align(maintenance_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(maintenance_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(maintenance_screen, 0, 0);
-    lv_obj_set_style_border_width(maintenance_screen, 0, 0);
-    lv_obj_set_style_pad_all(maintenance_screen, 8, 0);
+    maintenance_screen = ui_create_screen(8, 5, true);
     lv_obj_set_flex_flow(maintenance_screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_gap(maintenance_screen, 6, 0);
-    lv_obj_set_scroll_dir(maintenance_screen, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(maintenance_screen, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_remove_flag(maintenance_screen, LV_OBJ_FLAG_SCROLL_ELASTIC);
-    lv_obj_remove_flag(maintenance_screen, LV_OBJ_FLAG_SCROLL_MOMENTUM);
+    lv_obj_set_flex_align(maintenance_screen, LV_FLEX_ALIGN_START,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    create_item(maintenance_screen, locale_get("maintenance.temperature"),
-                &screen_temp);
-    create_item(maintenance_screen, locale_get("maintenance.update_firmware"),
-                &screen_update);
-    create_item(maintenance_screen, locale_get("maintenance.move_buildplate"),
-                &screen_jog);
-    create_item(maintenance_screen, locale_get("maintenance.level_buildplate"),
-                &screen_level);
-    create_item(maintenance_screen, locale_get("maintenance.diagnostics"),
-                &screen_diagnostics);
+    create_item(maintenance_screen, LV_SYMBOL_CHARGE, UI_COLOR_GOLD,
+                locale_get("maintenance.temperature"), &screen_temp);
+    create_item(maintenance_screen, LV_SYMBOL_DOWNLOAD, UI_COLOR_CYAN,
+                locale_get("maintenance.update_firmware"), &screen_update);
+    create_item(maintenance_screen, LV_SYMBOL_GPS, UI_COLOR_CYAN,
+                locale_get("maintenance.move_buildplate"), &screen_jog);
+    create_item(maintenance_screen, LV_SYMBOL_EDIT, UI_COLOR_CYAN,
+                locale_get("maintenance.level_buildplate"), &screen_level);
+    create_item(maintenance_screen, LV_SYMBOL_LIST, UI_COLOR_OK,
+                locale_get("maintenance.diagnostics"), &screen_diagnostics);
 
     return maintenance_screen;
 }

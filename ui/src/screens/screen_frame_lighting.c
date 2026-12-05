@@ -9,6 +9,7 @@
 #include "backend_comm.h"
 #include "frame_light.h"
 #include "gcode_command.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 
 #include <stdint.h>
@@ -19,6 +20,8 @@ static lv_obj_t *frame_screen = NULL;
 static lv_obj_t *status_label = NULL;
 static lv_obj_t *brightness_label = NULL;
 static lv_obj_t *brightness_slider = NULL;
+static lv_obj_t *on_btn = NULL;
+static lv_obj_t *off_btn = NULL;
 static lv_timer_t *startup_apply_timer = NULL;
 
 static deneb_frame_light_state_t saved_light;
@@ -50,6 +53,14 @@ static int apply_light_pwm(int brightness)
     return backend_send_gcode(gcode);
 }
 
+static void update_toggle_buttons(void)
+{
+    if (on_btn)
+        ui_style_btn(on_btn, saved_light.enabled ? UI_BTN_PRIMARY : UI_BTN_DEFAULT);
+    if (off_btn)
+        ui_style_btn(off_btn, !saved_light.enabled ? UI_BTN_SELECTED : UI_BTN_DEFAULT);
+}
+
 static void update_brightness_label(void)
 {
     if (brightness_label)
@@ -68,16 +79,19 @@ static void update_status_label(void)
                           saved_light.enabled ? locale_get("diagnostics.on")
                                         : locale_get("diagnostics.off"),
                           saved_light.brightness);
+    update_toggle_buttons();
 }
 
 static void light_cb(lv_event_t *e)
 {
     int enabled = (int)(intptr_t)lv_event_get_user_data(e);
+    deneb_frame_light_state_t next_light = saved_light;
     int output_brightness;
 
-    saved_light.enabled = enabled ? 1 : 0;
-    output_brightness = deneb_frame_light_output_brightness(&saved_light);
+    next_light.enabled = enabled ? 1 : 0;
+    output_brightness = deneb_frame_light_output_brightness(&next_light);
     if (apply_light_pwm(output_brightness) == 0) {
+        saved_light = next_light;
         save_light_state();
         update_status_label();
     } else if (status_label) {
@@ -106,75 +120,57 @@ static void brightness_slider_release_cb(lv_event_t *e)
     update_status_label();
 }
 
-static void make_btn(lv_obj_t *parent, const char *label, int enabled)
-{
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_set_size(btn, 136, 38);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(btn, 4, 0);
-    lv_obj_add_event_cb(btn, light_cb, LV_EVENT_CLICKED,
-                        (void *)(intptr_t)enabled);
-    lv_obj_t *lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, label);
-    lv_obj_set_style_text_font(lbl, &deneb_font_12, 0);
-    lv_obj_center(lbl);
-}
-
 static lv_obj_t *frame_create(void)
 {
     load_saved_light_state();
 
-    frame_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(frame_screen, 320, 208);
-    lv_obj_align(frame_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(frame_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(frame_screen, 0, 0);
-    lv_obj_set_style_border_width(frame_screen, 0, 0);
-    lv_obj_set_style_pad_all(frame_screen, 12, 0);
+    frame_screen = ui_create_screen(10, 10, false);
     lv_obj_set_flex_flow(frame_screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(frame_screen, LV_FLEX_ALIGN_START,
+    lv_obj_set_flex_align(frame_screen, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_gap(frame_screen, 10, 0);
 
-    brightness_label = lv_label_create(frame_screen);
-    lv_obj_set_width(brightness_label, 292);
-    lv_obj_set_style_text_color(brightness_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_t *slider_card = ui_create_card(frame_screen, 300, 80, 10);
+    lv_obj_set_style_pad_hor(slider_card, 14, 0);
+
+    brightness_label = lv_label_create(slider_card);
+    lv_obj_set_width(brightness_label, 270);
+    lv_obj_set_style_text_color(brightness_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(brightness_label, &deneb_font_14, 0);
     lv_obj_set_style_text_align(brightness_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(brightness_label, LV_ALIGN_TOP_MID, 0, 0);
     update_brightness_label();
 
-    brightness_slider = lv_slider_create(frame_screen);
-    lv_obj_set_size(brightness_slider, 280, 18);
+    brightness_slider = lv_slider_create(slider_card);
+    lv_obj_set_size(brightness_slider, 256, 10);
+    lv_obj_align(brightness_slider, LV_ALIGN_BOTTOM_MID, 0, -10);
     lv_slider_set_range(brightness_slider, 1, 100);
     lv_slider_set_value(brightness_slider, saved_light.brightness, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(brightness_slider, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_bg_color(brightness_slider, lv_color_hex(0x53a8b6),
-                              LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(brightness_slider, lv_color_hex(0xe0e0e0),
-                              LV_PART_KNOB);
+    ui_style_slider(brightness_slider, UI_COLOR_CYAN);
     lv_obj_add_event_cb(brightness_slider, brightness_slider_cb,
                         LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(brightness_slider, brightness_slider_release_cb,
                         LV_EVENT_RELEASED, NULL);
 
-    lv_obj_t *actions = lv_obj_create(frame_screen);
-    lv_obj_set_size(actions, 292, 42);
-    lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(actions, 0, 0);
-    lv_obj_set_style_pad_all(actions, 0, 0);
+    lv_obj_t *actions = ui_create_transparent_box(frame_screen, 300, 40);
     lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(actions, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    make_btn(actions, locale_get("frame_lighting.on"), 1);
-    make_btn(actions, locale_get("frame_lighting.off"), 0);
+    on_btn = ui_create_btn(actions, 145, 38, locale_get("frame_lighting.on"),
+                           &deneb_font_12, UI_BTN_DEFAULT, light_cb,
+                           (void *)(intptr_t)1, NULL);
+    off_btn = ui_create_btn(actions, 145, 38, locale_get("frame_lighting.off"),
+                            &deneb_font_12, UI_BTN_DEFAULT, light_cb,
+                            (void *)(intptr_t)0, NULL);
 
-    status_label = lv_label_create(frame_screen);
-    lv_obj_set_width(status_label, 292);
+    lv_obj_t *status_card = ui_create_card(frame_screen, 300, 36, 6);
+    status_label = lv_label_create(status_card);
+    lv_obj_set_width(status_label, 280);
     lv_label_set_long_mode(status_label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(status_label, lv_color_hex(0xa0a0a0), 0);
+    lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
+    lv_obj_center(status_label);
     update_status_label();
 
     return frame_screen;
@@ -186,6 +182,8 @@ static void frame_destroy(void)
     status_label = NULL;
     brightness_label = NULL;
     brightness_slider = NULL;
+    on_btn = NULL;
+    off_btn = NULL;
 }
 
 static void startup_apply_timer_cb(lv_timer_t *timer)

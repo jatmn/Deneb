@@ -7,6 +7,7 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "background_action.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 
 #include <dirent.h>
@@ -154,69 +155,54 @@ static void refresh_list(void)
 
     scan_updates();
 
-    list = lv_obj_create(update_screen);
-    lv_obj_set_size(list, 300, 140);
-    lv_obj_set_style_bg_color(list, lv_color_hex(0x0f0f23), 0);
-    lv_obj_set_style_border_color(list, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_pad_all(list, 4, 0);
+    list = ui_create_card(update_screen, 304, 108, 6);
     lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_gap(list, 4, 0);
+    lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
     lv_obj_remove_flag(list, LV_OBJ_FLAG_SCROLL_ELASTIC);
     lv_obj_remove_flag(list, LV_OBJ_FLAG_SCROLL_MOMENTUM);
+    ui_style_scrollbar(list);
 
     if (update_count == 0) {
         lv_obj_t *empty = lv_label_create(list);
         lv_label_set_text(empty, locale_get("update.no_files"));
-        lv_obj_set_style_text_color(empty, lv_color_hex(0xa0a0a0), 0);
+        lv_obj_set_width(empty, 286);
+        lv_label_set_long_mode(empty, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_color(empty, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+        lv_obj_set_style_text_font(empty, &deneb_font_12, 0);
+        lv_obj_set_style_pad_top(empty, 34, 0);
         return;
     }
 
     for (int i = 0; i < update_count; i++) {
-        lv_obj_t *btn = lv_button_create(list);
-        lv_obj_set_size(btn, 288, 32);
-        lv_obj_set_style_bg_color(btn, lv_color_hex(0x16213e), 0);
-        lv_obj_set_style_radius(btn, 4, 0);
-        lv_obj_add_event_cb(btn, update_click_cb, LV_EVENT_CLICKED,
-                            (void *)(intptr_t)i);
-
-        lv_obj_t *lbl = lv_label_create(btn);
-        lv_label_set_text(lbl, update_names[i]);
-        lv_label_set_long_mode(lbl, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_width(lbl, 268);
-        lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 6, 0);
+        lv_obj_t *btn = ui_create_list_row(list, 288, 32, LV_SYMBOL_DOWNLOAD,
+                                           UI_COLOR_CYAN, update_names[i],
+                                           &deneb_font_12, false, false,
+                                           update_click_cb, (void *)(intptr_t)i);
+        lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_CARD_ALT), 0);
     }
 }
 
 static lv_obj_t *update_create(void)
 {
-    update_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(update_screen, 320, 208);
-    lv_obj_align(update_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(update_screen, lv_color_hex(0x0a0a1a), 0);
-    lv_obj_set_style_radius(update_screen, 0, 0);
-    lv_obj_set_style_border_width(update_screen, 0, 0);
-    lv_obj_set_style_pad_all(update_screen, 10, 0);
+    update_screen = ui_create_screen(8, 6, false);
     lv_obj_set_flex_flow(update_screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_gap(update_screen, 8, 0);
 
-    status_label = lv_label_create(update_screen);
+    lv_obj_t *status_card = ui_create_card(update_screen, 304, LV_SIZE_CONTENT, 6);
+    lv_obj_set_style_pad_hor(status_card, 10, 0);
+
+    status_label = lv_label_create(status_card);
     lv_label_set_text(status_label, locale_get("update.select"));
-    lv_obj_set_width(status_label, 300);
+    lv_obj_set_width(status_label, 280);
     lv_label_set_long_mode(status_label, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_color(status_label, lv_color_hex(0xe0e0e0), 0);
+    lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
 
-    lv_obj_t *check_btn = lv_button_create(update_screen);
-    lv_obj_set_size(check_btn, 300, 30);
-    lv_obj_set_style_bg_color(check_btn, lv_color_hex(0x16213e), 0);
-    lv_obj_set_style_radius(check_btn, 4, 0);
-    lv_obj_add_event_cb(check_btn, check_releases_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *check_lbl = lv_label_create(check_btn);
-    lv_label_set_text(check_lbl, locale_get("update.check_releases"));
-    lv_obj_set_style_text_font(check_lbl, &deneb_font_12, 0);
-    lv_obj_center(check_lbl);
+    ui_create_btn(update_screen, 304, 32, locale_get("update.check_releases"),
+                  &deneb_font_12, UI_BTN_COOL, check_releases_cb, NULL, NULL);
 
     refresh_list();
     if (update_timer || deneb_background_action_running(UPDATE_LOCK)) {

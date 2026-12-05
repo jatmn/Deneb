@@ -6,6 +6,7 @@
 
 #include "screen_mgr.h"
 #include "locale.h"
+#include "ui_theme.h"
 #include "lvgl.h"
 #include "backend_comm.h"
 #include "command_format.h"
@@ -55,22 +56,6 @@ static void cancel_btn_cb(lv_event_t *e)
         lv_label_set_text(status_label, locale_get("print_conflict.action_failed"));
 }
 
-static lv_obj_t *make_button(lv_obj_t *parent, const char *text,
-                             lv_event_cb_t cb, lv_color_t color)
-{
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_set_size(btn, 138, 34);
-    lv_obj_set_style_radius(btn, 6, 0);
-    lv_obj_set_style_bg_color(btn, color, 0);
-    lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, text);
-    lv_obj_set_style_text_font(lbl, &deneb_font_12, 0);
-    lv_obj_center(lbl);
-    return btn;
-}
-
 static void load_prompt_text(void)
 {
     deneb_pending_job_conflict_prompt_t prompt;
@@ -94,56 +79,61 @@ static void load_prompt_text(void)
 
 static lv_obj_t *conflict_create(void)
 {
-    conflict_screen = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(conflict_screen, 320, 208);
-    lv_obj_align(conflict_screen, LV_ALIGN_TOP_LEFT, 0, 32);
-    lv_obj_set_style_bg_color(conflict_screen, lv_color_hex(0x151515), 0);
-    lv_obj_set_style_radius(conflict_screen, 0, 0);
-    lv_obj_set_style_border_width(conflict_screen, 0, 0);
-    lv_obj_set_style_pad_all(conflict_screen, 10, 0);
+    conflict_screen = ui_create_screen(8, 0, false);
     lv_obj_set_flex_flow(conflict_screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(conflict_screen, LV_FLEX_ALIGN_START,
+    lv_obj_set_flex_align(conflict_screen, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_gap(conflict_screen, 7, 0);
 
-    lv_obj_t *icon = lv_label_create(conflict_screen);
+    lv_obj_t *card = ui_create_card(conflict_screen, 304, 192, 10);
+    lv_obj_set_style_border_color(card, lv_color_hex(UI_COLOR_WARN), 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t *icon_badge = lv_obj_create(card);
+    lv_obj_set_size(icon_badge, 32, 32);
+    lv_obj_set_style_bg_color(icon_badge, lv_color_hex(UI_COLOR_WARN_SOFT), 0);
+    lv_obj_set_style_border_color(icon_badge, lv_color_hex(UI_COLOR_WARN), 0);
+    lv_obj_set_style_border_width(icon_badge, 1, 0);
+    lv_obj_set_style_radius(icon_badge, 16, 0);
+    lv_obj_set_style_pad_all(icon_badge, 0, 0);
+    lv_obj_remove_flag(icon_badge, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *icon = lv_label_create(icon_badge);
     lv_label_set_text(icon, LV_SYMBOL_WARNING);
-    lv_obj_set_style_text_color(icon, lv_color_hex(0xffc924), 0);
-    lv_obj_set_style_text_font(icon, &deneb_font_16, 0);
+    lv_obj_set_style_text_color(icon, lv_color_hex(UI_COLOR_WARN), 0);
+    lv_obj_set_style_text_font(icon, &deneb_font_14, 0);
+    lv_obj_center(icon);
 
-    message_label = lv_label_create(conflict_screen);
-    lv_obj_set_width(message_label, 292);
+    message_label = lv_label_create(card);
+    lv_obj_set_width(message_label, 276);
     lv_label_set_long_mode(message_label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(message_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(message_label, lv_color_hex(0xf2f2f2), 0);
+    lv_obj_set_style_text_color(message_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(message_label, &deneb_font_12, 0);
 
-    detail_label = lv_label_create(conflict_screen);
-    lv_obj_set_width(detail_label, 292);
+    detail_label = lv_label_create(card);
+    lv_obj_set_width(detail_label, 276);
     lv_label_set_long_mode(detail_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(detail_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(detail_label, lv_color_hex(0xa8b0bd), 0);
+    lv_obj_set_style_text_color(detail_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(detail_label, &deneb_font_12, 0);
 
-    lv_obj_t *actions = lv_obj_create(conflict_screen);
-    lv_obj_set_size(actions, 300, 40);
-    lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(actions, 0, 0);
-    lv_obj_set_style_pad_all(actions, 0, 0);
+    lv_obj_t *actions = ui_create_transparent_box(card, 276, 36);
     lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(actions, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    make_button(actions, locale_get("print_conflict.cancel"), cancel_btn_cb,
-                lv_color_hex(0x4a4f59));
-    make_button(actions, locale_get("print_conflict.continue"), continue_btn_cb,
-                lv_color_hex(0x1d5fd3));
+    ui_create_btn(actions, 132, 34, locale_get("print_conflict.cancel"),
+                  &deneb_font_12, UI_BTN_DEFAULT, cancel_btn_cb, NULL, NULL);
+    ui_create_btn(actions, 136, 34, locale_get("print_conflict.continue"),
+                  &deneb_font_12, UI_BTN_PRIMARY, continue_btn_cb, NULL, NULL);
 
-    status_label = lv_label_create(conflict_screen);
-    lv_obj_set_width(status_label, 292);
+    status_label = lv_label_create(card);
+    lv_obj_set_width(status_label, 276);
     lv_label_set_long_mode(status_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(status_label, lv_color_hex(0xa8b0bd), 0);
+    lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
 
     load_prompt_text();

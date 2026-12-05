@@ -93,8 +93,9 @@ int deneb_print_profile_format_set_material_command(const char *guid,
         return -1;
 
     n = snprintf(out, out_sz,
-                 "uci -q set ultimaker.option.material_guid='%s'; "
-                 "uci -q commit ultimaker",
+                 "uci -q set ultimaker.option.material_guid='%s' && "
+                 "{ uci -q commit ultimaker || "
+                 "{ uci -q revert ultimaker.option.material_guid; false; }; }",
                  guid);
     if (n < 0 || n >= (int)out_sz)
         return -1;
