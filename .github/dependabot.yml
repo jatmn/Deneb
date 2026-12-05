@@ -28,11 +28,14 @@ updates:
   # Disable version-update PRs (open-pull-requests-limit: 0) and suppress
   # incomplete security-update PRs for provenance-gated direct packages while
   # allowing self-contained transitive security fixes in package-lock.json.
+  # versioning-strategy: lockfile-only prevents a transitive npm security fix
+  # from bumping an exact-pinned direct dependency in package.json (as in #22).
   - package-ecosystem: npm
     directory: /tools/eslint
     schedule:
       interval: monthly
     open-pull-requests-limit: 0
+    versioning-strategy: lockfile-only
     ignore:
       - dependency-name: "eslint"
       - dependency-name: "@eslint/js"
@@ -51,6 +54,7 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 0
+    versioning-strategy: lockfile-only
     ignore:
       - dependency-name: "flexsearch"
 
