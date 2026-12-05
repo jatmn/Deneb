@@ -183,11 +183,17 @@ int main(void)
     assert(rpc_sock);
 #endif
     const int expected[] = {-1, 0, -1, -1, -1, 0};
+#ifndef TEST_WEB_BACKEND
+    void *first_rpc_socket = NULL;
+#endif
     for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) {
 #ifdef TEST_WEB_BACKEND
         int rc = backend_zmq_send_frame("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"));
 #else
         int rc = send_rpc("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"));
+        if (i == 0)
+            first_rpc_socket = rpc_socket;
+        assert(rpc_socket != NULL && rpc_socket == first_rpc_socket);
 #endif
         assert(rc == expected[i]);
     }
@@ -209,6 +215,7 @@ int main(void)
     struct timespec start, end;
     assert(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
     assert(backend_send_macro("home") == -1);
+    assert(rpc_socket == NULL);
     assert(clock_gettime(CLOCK_MONOTONIC, &end) == 0);
     long elapsed_ms = (end.tv_sec - start.tv_sec) * 1000 +
                       (end.tv_nsec - start.tv_nsec) / 1000000;

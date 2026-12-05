@@ -246,13 +246,16 @@ static int manual_admit(deneb_print_service_t *svc, char *reply, size_t reply_sz
 
 static int manual_accept(deneb_print_service_t *svc, char *reply, size_t reply_sz)
 {
-    deneb_gcode_rewrite_t drain;
-    if (deneb_gcode_rewrite_line("M400", &drain) < 0 ||
-        enqueue_rewrite(svc, &drain) != 0) {
+    if (svc->gcode_queue_count >= DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS) {
         clear_queue(svc);
         deneb_command_reply_error(reply, reply_sz, "gcode queue full");
         return -1;
     }
+    size_t slot = svc->gcode_queue_count++;
+    memcpy(svc->gcode_queue[slot], "M400", sizeof("M400"));
+    svc->gcode_queue_wait_bed[slot] = 0;
+    svc->gcode_queue_wait_nozzle[slot] = 0;
+    svc->gcode_queue_wait_target[slot] = 0.0f;
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
         clear_queue(svc);

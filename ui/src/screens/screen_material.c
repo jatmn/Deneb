@@ -15,6 +15,7 @@
 #include "lvgl.h"
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 static lv_obj_t *material_screen = NULL;
 static lv_obj_t *workflow_screen = NULL;
@@ -55,9 +56,16 @@ static int material_temp_ready(const printer_state_t *s)
                                 workflow_state.target_temp_c));
 }
 
+static void set_label_if_changed(lv_obj_t *label, const char *text)
+{
+    const char *current = lv_label_get_text(label);
+    if (!current || strcmp(current, text) != 0)
+        lv_label_set_text(label, text);
+}
+
 static void set_btn_enabled(lv_obj_t *btn, int enabled)
 {
-    if (!btn)
+    if (!btn || lv_obj_has_state(btn, LV_STATE_DISABLED) == !enabled)
         return;
 
     if (enabled)
@@ -70,7 +78,7 @@ static void set_celsius_label(lv_obj_t *label, float temp)
 {
     char text[16];
     snprintf(text, sizeof(text), "%.0f\u00b0C", temp);
-    lv_label_set_text(label, text);
+    set_label_if_changed(label, text);
 }
 
 static const char *workflow_status_locale_key(
@@ -136,12 +144,15 @@ static void workflow_update(void)
     if (workflow_temp_label && s)
         set_celsius_label(workflow_temp_label, s->nozzle_temp_cur);
 
-    if (workflow_target_label)
-        lv_label_set_text_fmt(workflow_target_label, "%d\u00b0C",
-                              workflow_state.target_temp_c);
+    if (workflow_target_label) {
+        char target_text[16];
+        snprintf(target_text, sizeof(target_text), "%d\u00b0C",
+                 workflow_state.target_temp_c);
+        set_label_if_changed(workflow_target_label, target_text);
+    }
 
     if (workflow_status_label)
-        lv_label_set_text(
+        set_label_if_changed(
             workflow_status_label,
             locale_get(workflow_stop_unconfirmed ? "material.stop_unconfirmed" :
                        workflow_move_unconfirmed ? "material.move_unconfirmed" :

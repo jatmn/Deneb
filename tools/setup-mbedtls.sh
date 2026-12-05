@@ -144,6 +144,7 @@ mkdir -p "$source_dir"
 tar xf "$archive" -C "$source_dir" --strip-components=1
 cmake -S "$source_dir" -B "$build_dir" \
     -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_C_FLAGS_MINSIZEREL_INIT="-Os -DNDEBUG -ffunction-sections -fdata-sections" \
     -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF \
     -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DUSE_STATIC_MBEDTLS_LIBRARY=ON \
     -DUSE_SHARED_TF_PSA_CRYPTO_LIBRARY=OFF -DUSE_STATIC_TF_PSA_CRYPTO_LIBRARY=ON "$@"

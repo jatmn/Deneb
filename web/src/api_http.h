@@ -22,11 +22,7 @@ typedef struct {
     char method[8];                    /* GET, POST, PUT, DELETE */
     char path[HTTP_MAX_PATH];          /* e.g. /api/v1/printer/status */
     char query[HTTP_MAX_PATH];         /* query string after ? */
-    struct {
-        char name[64];
-        char value[HTTP_HEADER_VALUE_SIZE];
-    } headers[HTTP_MAX_HEADERS];
-    int header_count;
+    char authorization[HTTP_HEADER_VALUE_SIZE]; /* first Bearer/Digest Authorization header */
     char body[HTTP_MAX_BODY];
     int body_len;
     char content_type[64];

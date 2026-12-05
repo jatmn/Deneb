@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
 #include "pending_job_file.h"
 #include "file_write.h"
 #include "command_format.h"
@@ -10,6 +11,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 void deneb_pending_job_file_init(deneb_pending_job_file_t *job)
 {
@@ -169,6 +171,12 @@ int deneb_pending_job_file_has_pending_default(void)
 
 int deneb_pending_job_file_has_conflict_default(void)
 {
+    struct stat st;
+
+    if (stat(DENEB_PENDING_JOB_PATH, &st) != 0 &&
+        (errno == ENOENT || errno == ENOTDIR))
+        return 0;
+
     deneb_pending_job_file_t job;
     return deneb_pending_job_file_load_conflict_default(&job) == 0;
 }

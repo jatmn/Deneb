@@ -265,15 +265,11 @@ void api_auth_check_get(const http_request_t *req, http_response_t *resp)
     }
 
     /* Check if there's a valid session token in the request */
-    for (int i = 0; i < req->header_count; i++) {
-        if (strcasecmp(req->headers[i].name, "Authorization") == 0) {
-            if (strncasecmp(req->headers[i].value, "Bearer ", 7) == 0) {
-                if (api_auth_validate_token(req->headers[i].value + 7)) {
-                    api_http_set_body_str(resp, "{\"message\":\"authorized\"}");
-                    return;
-                }
-            }
-        }
+    const char *auth = api_http_authorization(req);
+    if (auth && strncasecmp(auth, "Bearer ", 7) == 0 &&
+        api_auth_validate_token(auth + 7)) {
+        api_http_set_body_str(resp, "{\"message\":\"authorized\"}");
+        return;
     }
 
     api_http_set_body_str(resp, "{\"message\":\"unauthorized\"}");

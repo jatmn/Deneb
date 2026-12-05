@@ -457,8 +457,9 @@ static void write_cluster_materials_response(http_response_t *resp)
         api_http_set_body_str(resp, "{\"message\":\"Material catalog response too large\"}");
         return;
     }
-    api_http_set_body(resp, body, pos);
-    free(body);
+    free(resp->body);
+    resp->body = body;
+    resp->body_len = pos;
 }
 
 void api_cluster_printers_get(const http_request_t *req, http_response_t *resp)

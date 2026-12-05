@@ -553,10 +553,8 @@ static int route_completed_upload(upload_t *upload, http_response_t *resp)
     req.content_length = saved->content_length;
     req.upload_size = saved->upload_size;
     if (saved->authorization[0]) {
-        memcpy(req.headers[0].name, "Authorization", sizeof("Authorization"));
-        snprintf(req.headers[0].value, sizeof(req.headers[0].value), "%s",
+        snprintf(req.authorization, sizeof(req.authorization), "%s",
                  saved->authorization);
-        req.header_count = 1;
     }
 
     /* Preserve the initial body prefix for POST handlers that read req.body. */

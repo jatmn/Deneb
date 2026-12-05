@@ -4470,6 +4470,35 @@ static void test_pending_job_upload_default_check(void)
     assert(deneb_pending_job_file_has_pending_default());
     assert(deneb_pending_job_file_has_conflict_default());
 
+    /* Same-inode, same-size, same-mtime in-place update must still be observed. */
+    {
+        struct stat before_st;
+        struct timespec times[2];
+        FILE *fp;
+        /* Pad no_conflict by 1 space so both payloads have identical byte length. */
+        const char *no_conflict =
+            "[{\"deneb_tracker\":88,\"status\":\"configuration_changes_handled\", \"material_change\":0}]";
+        const char *with_conflict =
+            "[{\"deneb_tracker\":88,\"status\":\"configuration_changes_required\",\"material_change\":1}]";
+        assert(strlen(no_conflict) == strlen(with_conflict));
+
+        fp = fopen(DENEB_PENDING_JOB_PATH, "wb");
+        assert(fp != NULL);
+        assert(fwrite(no_conflict, 1, strlen(no_conflict), fp) == strlen(no_conflict));
+        assert(fclose(fp) == 0);
+        assert(stat(DENEB_PENDING_JOB_PATH, &before_st) == 0);
+        assert(!deneb_pending_job_file_has_conflict_default());
+
+        fp = fopen(DENEB_PENDING_JOB_PATH, "wb");
+        assert(fp != NULL);
+        assert(fwrite(with_conflict, 1, strlen(with_conflict), fp) == strlen(with_conflict));
+        assert(fclose(fp) == 0);
+        times[0] = before_st.st_atim;
+        times[1] = before_st.st_mtim;
+        assert(utimensat(AT_FDCWD, DENEB_PENDING_JOB_PATH, times, 0) == 0);
+        assert(deneb_pending_job_file_has_conflict_default());
+    }
+
     deneb_pending_job_file_clear_default();
 }
 
@@ -4720,6 +4749,187 @@ static void test_print_job_file_metadata(void)
     fclose(f);
     deneb_print_job_file_metadata_init(&meta);
     assert(deneb_print_job_file_metadata_load(path, &meta) != 0);
+
+    /* Exercise streaming chunk boundaries, cross-chunk precedence, and 128 KiB limit. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    fputs(";EXTRUDER_TRAIN.0.MATERIAL.GUID:fallback-guid\n"
+          ";nozzle_size=0.4\n;TIME:10\n", f);
+    for (int i = 0; i < 4020; i++)
+        fputc(';', f);
+    fputs("\n;material_guid=primary-across-boundary\n"
+          ";print_core_id=0.8\n;PRINT.TIME:777\n"
+          ";PRINT.MIN.X:1.0\n;PRINT.MAX.Y:180.5\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(strcmp(meta.material_guid, "primary-across-boundary") == 0);
+    assert(strcmp(meta.nozzle_size, "0.8") == 0);
+    assert(meta.print_time_seconds == 777);
+    assert(meta.has_bounds && !meta.bounds_invalid);
+    assert(meta.bounds_field_mask == ((1u << 0) | (1u << 4)));
+    assert(meta.min_x == 1.0f && meta.max_y == 180.5f);
+
+    /* Metadata strictly past the 128 KiB scan window must not be loaded. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 131072; i++)
+        fputc(';', f);
+    fputs("\n;PRINT.TIME:999\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) != 0);
+
+    /* Unfinished bounds value and leading whitespace crossing the 4 KiB window. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 3800; i++)
+        fputc(';', f);
+    fputs("\n;PRINT.MAX.X:", f);
+    /* Push the float value across byte 4096 while the key starts before search_limit. */
+    for (int i = 0; i < 280; i++)
+        fputc(' ', f);
+    fputs("180.5\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && !meta.bounds_invalid);
+    assert(meta.bounds_field_mask == (1u << 3));
+    assert(meta.max_x == 180.5f);
+
+    /* Float digits split right at byte 4096 (key < search_limit, "180" before, ".5" after). */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 3820; i++)
+        fputc(';', f);
+    fputs("\n;PRINT.MAX.Y:", f);
+    for (int i = 0; i < 259; i++)
+        fputc(' ', f);
+    fputs("180.5\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && !meta.bounds_invalid);
+    assert(meta.bounds_field_mask == (1u << 4));
+    assert(meta.max_y == 180.5f);
+
+    /* Unfinished bound exceeding the half-window carry cap fails closed. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    fputs(";PRINT.MAX.X:", f);
+    for (int i = 0; i < 4200; i++)
+        fputc(' ', f);
+    fputs("300.0\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && meta.bounds_invalid);
+
+    /* Scientific-notation exponent split across byte 4096 ("180e" / "-2" and "180e-" / "2"). */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 3820; i++)
+        fputc(';', f);
+    fputs("\n;PRINT.MAX.X:", f);
+    /* 3820 + 14 = 3834; add 258 spaces so "180e" ends exactly at byte 4096. */
+    for (int i = 0; i < 258; i++)
+        fputc(' ', f);
+    fputs("180e-2\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && !meta.bounds_invalid);
+    assert(meta.bounds_field_mask == (1u << 3));
+    assert(meta.max_x > 1.79f && meta.max_x < 1.81f);
+
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 3820; i++)
+        fputc(';', f);
+    fputs("\n;PRINT.MAX.Y:", f);
+    /* 3820 + 14 = 3834; add 257 spaces so "180e-" ends exactly at byte 4096. */
+    for (int i = 0; i < 257; i++)
+        fputc(' ', f);
+    fputs("180e-2\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && !meta.bounds_invalid);
+    assert(meta.bounds_field_mask == (1u << 4));
+    assert(meta.max_y > 1.79f && meta.max_y < 1.81f);
+
+    /* Metadata values cut off by the 128 KiB scan limit must not be accepted as complete. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 131072 - 22; i++)
+        fputc(';', f);
+    /* ";material_guid=506c9f0" (22 bytes) before 131072, remainder past limit. */
+    fputs(";material_guid=506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) != 0);
+    assert(meta.material_guid[0] == '\0');
+
+    /* Bounds cut off by the 128 KiB scan limit must fail closed rather than truncating. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 131072 - 15; i++)
+        fputc(';', f);
+    /* ";PRINT.MAX.X:25" (15 bytes) before 131072, "0.0\n" past limit. */
+    fputs(";PRINT.MAX.X:250.0\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && meta.bounds_invalid);
+    assert(meta.bounds_field_mask == 0);
+
+    /* A file ending cleanly at exact 128 KiB EOF without trailing newline is accepted. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 131072 - 18; i++)
+        fputc(';', f);
+    fputs(";PRINT.MAX.Z:180.5", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && !meta.bounds_invalid);
+    assert(meta.bounds_field_mask == (1u << 5));
+    assert(meta.max_z == 180.5f);
+
+    /* A complete bound whose last digit is byte 131072 followed by '\n' at byte 131073 is accepted. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 131072 - 18; i++)
+        fputc(';', f);
+    fputs(";PRINT.MAX.Z:180.5\nG28\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && !meta.bounds_invalid);
+    assert(meta.bounds_field_mask == (1u << 5));
+    assert(meta.max_z == 180.5f);
+
+    /* Idle controller probe wait accounts for probe timestamp newer than publish
+     * and disables probe wakeups when a controller fault or error is latched. */
+    {
+        deneb_print_service_t probe_svc;
+        deneb_print_service_init(&probe_svc);
+        probe_svc.serial_ready = 1;
+        probe_svc.startup_status_probe_pending = 0;
+        probe_svc.last_status_probe_ms = 1050;
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 2000) == 50);
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 2050) == 0);
+        probe_svc.status.fault = true;
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 5000) == -1);
+        probe_svc.status.fault = false;
+        probe_svc.status.state = DENEB_PRINT_STATE_ERROR;
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 5000) == -1);
+        probe_svc.status.state = DENEB_PRINT_STATE_IDLE;
+        probe_svc.startup_status_probe_pending = 1;
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 1100) == 0);
+        probe_svc.serial_ready = 0;
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 1100) == -1);
+    }
 
     f = fopen(path, "wb");
     assert(f != NULL);

@@ -113,37 +113,70 @@ int deneb_print_job_start_plan_file(const char *path, const char *source,
                                              0.0f, plan);
 }
 
-int deneb_print_job_file_metadata_extract_value(const char *buf,
-                                                const char *key,
-                                                char *out,
-                                                size_t out_sz)
+static void record_defer(const char **defer_at, const char *match)
 {
+    if (defer_at && match && (!*defer_at || match < *defer_at))
+        *defer_at = match;
+}
+
+static int metadata_extract_value_bounded(const char *buf,
+                                          size_t search_limit,
+                                          const char *key,
+                                          char *out,
+                                          size_t out_sz,
+                                          int at_end,
+                                          const char **defer_at)
+{
+    const char *match;
     const char *p;
     size_t i = 0;
 
     if (!buf || !key || !out || out_sz == 0)
         return -1;
 
-    p = strstr(buf, key);
-    if (!p)
+    match = strstr(buf, key);
+    if (!match || (size_t)(match - buf) >= search_limit)
         return -1;
     out[0] = '\0';
-    p += strlen(key);
+    p = match + strlen(key);
     while (*p && (*p == ' ' || *p == '\t' || *p == ':' || *p == '=' ||
                   *p == '"' || *p == '\''))
         p++;
+    if (!at_end && *p == '\0') {
+        record_defer(defer_at, match);
+        return -1;
+    }
     while (*p && *p != '"' && *p != '\'' && *p != ',' && *p != ';' &&
            *p != '\r' && *p != '\n' && !isspace((unsigned char)*p) &&
            i < out_sz - 1) {
         out[i++] = *p++;
     }
+    if (!at_end && *p == '\0' && i < out_sz - 1) {
+        out[0] = '\0';
+        record_defer(defer_at, match);
+        return -1;
+    }
     out[i] = '\0';
     return i > 0 ? 0 : -1;
 }
 
+int deneb_print_job_file_metadata_extract_value(const char *buf,
+                                                const char *key,
+                                                char *out,
+                                                size_t out_sz)
+{
+    if (!buf)
+        return -1;
+    return metadata_extract_value_bounded(buf, strlen(buf), key, out, out_sz,
+                                          1, NULL);
+}
+
 static int metadata_extract_positive_int(const char *buf,
+                                         size_t search_limit,
                                          const char *key,
-                                         int *out)
+                                         int *out,
+                                         int at_end,
+                                         const char **defer_at)
 {
     const char *p;
     size_t key_len;
@@ -152,7 +185,8 @@ static int metadata_extract_positive_int(const char *buf,
         return -1;
 
     key_len = strlen(key);
-    for (p = strstr(buf, key); p; p = strstr(p + 1, key)) {
+    for (p = strstr(buf, key); p && (size_t)(p - buf) < search_limit;
+         p = strstr(p + 1, key)) {
         const char *v = p + key_len;
         long value = 0;
         int digits = 0;
@@ -163,12 +197,20 @@ static int metadata_extract_positive_int(const char *buf,
         while (*v && (*v == ' ' || *v == '\t' || *v == ':' ||
                       *v == '=' || *v == '"' || *v == '\''))
             v++;
+        if (!at_end && *v == '\0') {
+            record_defer(defer_at, p);
+            return -1;
+        }
         while (*v >= '0' && *v <= '9') {
             value = value * 10 + (*v - '0');
             if (value > 2147483647L)
                 return -1;
             v++;
             digits++;
+        }
+        if (!at_end && *v == '\0') {
+            record_defer(defer_at, p);
+            return -1;
         }
         if (digits > 0) {
             *out = (int)value;
@@ -178,7 +220,24 @@ static int metadata_extract_positive_int(const char *buf,
     return -1;
 }
 
-static int metadata_extract_float(const char *buf, const char *key, float *out)
+static int is_incomplete_float_suffix(const char *s)
+{
+    if (*s == '\0')
+        return 1;
+    if (*s == 'e' || *s == 'E' || *s == 'p' || *s == 'P') {
+        if (s[1] == '\0')
+            return 1;
+        if ((s[1] == '+' || s[1] == '-') && s[2] == '\0')
+            return 1;
+    }
+    if ((*s == 'x' || *s == 'X') && s[1] == '\0')
+        return 1;
+    return 0;
+}
+
+static int metadata_extract_float(const char *buf, size_t search_limit,
+                                  const char *key, float *out,
+                                  int at_end, const char **defer_at)
 {
     const char *p;
     size_t key_len;
@@ -187,9 +246,11 @@ static int metadata_extract_float(const char *buf, const char *key, float *out)
         return -1;
 
     key_len = strlen(key);
-    for (p = strstr(buf, key); p; p = strstr(p + 1, key)) {
+    for (p = strstr(buf, key); p && (size_t)(p - buf) < search_limit;
+         p = strstr(p + 1, key)) {
         const char *v = p + key_len;
         float value;
+        int consumed = 0;
 
         if (*v && *v != ' ' && *v != '\t' && *v != ':' && *v != '=' &&
             *v != '"' && *v != '\'' && *v != '-' && *v != '+')
@@ -197,9 +258,21 @@ static int metadata_extract_float(const char *buf, const char *key, float *out)
         while (*v && (*v == ' ' || *v == '\t' || *v == ':' ||
                       *v == '=' || *v == '"' || *v == '\''))
             v++;
-        if (sscanf(v, "%f", &value) == 1) {
+        if (!at_end && *v == '\0') {
+            record_defer(defer_at, p);
+            return -1;
+        }
+        if (sscanf(v, "%f%n", &value, &consumed) == 1) {
+            if (!at_end && is_incomplete_float_suffix(v + consumed)) {
+                record_defer(defer_at, p);
+                return -1;
+            }
             *out = value;
             return 0;
+        }
+        if (!at_end && v[strcspn(v, " \t\r\n,;'\"")] == '\0') {
+            record_defer(defer_at, p);
+            return -1;
         }
         return 1;
     }
@@ -209,10 +282,31 @@ static int metadata_extract_float(const char *buf, const char *key, float *out)
 int deneb_print_job_file_metadata_load(const char *path,
                                        deneb_print_job_file_metadata_t *meta)
 {
-    char buf[131073];
+    enum {
+        META_MAX_SCAN_BYTES = 131072,
+        META_CHUNK_BYTES = 4096,
+        META_OVERLAP_BYTES = 256
+    };
+    static const char *const bound_keys[6] = {
+        "PRINT.MIN.X", "PRINT.MIN.Y", "PRINT.MIN.Z",
+        "PRINT.MAX.X", "PRINT.MAX.Y", "PRINT.MAX.Z"
+    };
+    char buf[META_CHUNK_BYTES + 1];
     FILE *f;
-    size_t n;
+    size_t carry = 0;
+    size_t total_read = 0;
     int found = 0;
+    int have_material_guid = 0;
+    int have_material_fallback = 0;
+    int have_print_core_id = 0;
+    int have_nozzle_size = 0;
+    int have_nozzle_fallback = 0;
+    int have_print_time = 0;
+    int have_time_fallback = 0;
+    unsigned bounds_seen_mask = 0;
+    unsigned bounds_field_mask = 0;
+    int bounds_invalid = 0;
+    float bounds[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
     if (!path || !meta)
         return -1;
@@ -221,88 +315,152 @@ int deneb_print_job_file_metadata_load(const char *path,
     if (!f)
         return -1;
 
-    n = fread(buf, 1, sizeof(buf) - 1, f);
-    fclose(f);
-    buf[n] = '\0';
+    have_material_fallback = meta->material_guid[0] != '\0';
+    have_nozzle_fallback = meta->nozzle_size[0] != '\0';
 
-    if (deneb_print_job_file_metadata_extract_value(
-            buf, "material_guid", meta->material_guid,
-            sizeof(meta->material_guid)) == 0)
-        found = 1;
-    if (!meta->material_guid[0] &&
-        deneb_print_job_file_metadata_extract_value(
-            buf, "EXTRUDER_TRAIN.0.MATERIAL.GUID", meta->material_guid,
-            sizeof(meta->material_guid)) == 0)
-        found = 1;
-    if (deneb_print_job_file_metadata_extract_value(
-            buf, "nozzle_size", meta->nozzle_size,
-            sizeof(meta->nozzle_size)) == 0)
-        found = 1;
-    if (deneb_print_job_file_metadata_extract_value(
-            buf, "print_core_id", meta->nozzle_size,
-            sizeof(meta->nozzle_size)) == 0)
-        found = 1;
-    if (!meta->nozzle_size[0] &&
-        deneb_print_job_file_metadata_extract_value(
-            buf, "EXTRUDER_TRAIN.0.NOZZLE.DIAMETER", meta->nozzle_size,
-            sizeof(meta->nozzle_size)) == 0)
-        found = 1;
-    if (metadata_extract_positive_int(buf, "PRINT.TIME",
-                                      &meta->print_time_seconds) == 0)
-        found = 1;
-    else if (metadata_extract_positive_int(buf, "TIME",
-                                           &meta->print_time_seconds) == 0)
-        found = 1;
+    while (total_read < META_MAX_SCAN_BYTES) {
+        size_t want = META_CHUNK_BYTES - carry;
+        size_t remaining = META_MAX_SCAN_BYTES - total_read;
+        if (want > remaining)
+            want = remaining;
 
-    {
-        unsigned bounds_field_mask = 0;
-        int bounds_invalid = 0;
-        float min_x = 0.0f, min_y = 0.0f, min_z = 0.0f;
-        float max_x = 0.0f, max_y = 0.0f, max_z = 0.0f;
-        int rc;
+        size_t got = fread(buf + carry, 1, want, f);
+        total_read += got;
+        size_t len = carry + got;
+        if (len == 0)
+            break;
+        buf[len] = '\0';
 
-        rc = metadata_extract_float(buf, "PRINT.MIN.X", &min_x);
-        if (rc == 0)
-            bounds_field_mask |= (1u << 0);
-        else if (rc > 0)
-            bounds_invalid = 1;
-        rc = metadata_extract_float(buf, "PRINT.MIN.Y", &min_y);
-        if (rc == 0)
-            bounds_field_mask |= (1u << 1);
-        else if (rc > 0)
-            bounds_invalid = 1;
-        rc = metadata_extract_float(buf, "PRINT.MIN.Z", &min_z);
-        if (rc == 0)
-            bounds_field_mask |= (1u << 2);
-        else if (rc > 0)
-            bounds_invalid = 1;
-        rc = metadata_extract_float(buf, "PRINT.MAX.X", &max_x);
-        if (rc == 0)
-            bounds_field_mask |= (1u << 3);
-        else if (rc > 0)
-            bounds_invalid = 1;
-        rc = metadata_extract_float(buf, "PRINT.MAX.Y", &max_y);
-        if (rc == 0)
-            bounds_field_mask |= (1u << 4);
-        else if (rc > 0)
-            bounds_invalid = 1;
-        rc = metadata_extract_float(buf, "PRINT.MAX.Z", &max_z);
-        if (rc == 0)
-            bounds_field_mask |= (1u << 5);
-        else if (rc > 0)
-            bounds_invalid = 1;
-        if (bounds_field_mask != 0 || bounds_invalid) {
-            meta->has_bounds = 1;
-            meta->bounds_invalid = bounds_invalid;
-            meta->bounds_field_mask = bounds_field_mask;
-            meta->min_x = min_x;
-            meta->min_y = min_y;
-            meta->min_z = min_z;
-            meta->max_x = max_x;
-            meta->max_y = max_y;
-            meta->max_z = max_z;
-            found = 1;
+        int has_nul = memchr(buf + carry, '\0', got) != NULL;
+        int at_eof = (got < want) || has_nul;
+        if (!at_eof && total_read >= META_MAX_SCAN_BYTES) {
+            int peek = fgetc(f);
+            if (peek == EOF || peek == '\0' || peek == ',' || peek == ';' ||
+                peek == '"' || peek == '\'' || isspace((unsigned char)peek))
+                at_eof = 1;
         }
+        int at_stop = at_eof || (total_read >= META_MAX_SCAN_BYTES);
+        size_t search_limit = at_stop
+            ? len
+            : (len > META_OVERLAP_BYTES ? len - META_OVERLAP_BYTES : 0);
+        const char *defer_at = NULL;
+
+        if (search_limit > 0) {
+            char tmp_guid[sizeof(meta->material_guid)];
+            char tmp_nozzle[sizeof(meta->nozzle_size)];
+
+            if (!have_material_guid &&
+                metadata_extract_value_bounded(
+                    buf, search_limit, "material_guid", tmp_guid,
+                    sizeof(tmp_guid), at_eof, &defer_at) == 0) {
+                memcpy(meta->material_guid, tmp_guid, sizeof(tmp_guid));
+                have_material_guid = 1;
+                found = 1;
+            }
+            if (!have_material_guid && !have_material_fallback &&
+                metadata_extract_value_bounded(
+                    buf, search_limit, "EXTRUDER_TRAIN.0.MATERIAL.GUID",
+                    tmp_guid, sizeof(tmp_guid), at_eof, &defer_at) == 0) {
+                memcpy(meta->material_guid, tmp_guid, sizeof(tmp_guid));
+                have_material_fallback = 1;
+                found = 1;
+            }
+            if (!have_print_core_id &&
+                metadata_extract_value_bounded(
+                    buf, search_limit, "print_core_id", tmp_nozzle,
+                    sizeof(tmp_nozzle), at_eof, &defer_at) == 0) {
+                memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
+                have_print_core_id = 1;
+                found = 1;
+            }
+            if (!have_print_core_id && !have_nozzle_size &&
+                metadata_extract_value_bounded(
+                    buf, search_limit, "nozzle_size", tmp_nozzle,
+                    sizeof(tmp_nozzle), at_eof, &defer_at) == 0) {
+                memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
+                have_nozzle_size = 1;
+                found = 1;
+            }
+            if (!have_print_core_id && !have_nozzle_size &&
+                !have_nozzle_fallback &&
+                metadata_extract_value_bounded(
+                    buf, search_limit, "EXTRUDER_TRAIN.0.NOZZLE.DIAMETER",
+                    tmp_nozzle, sizeof(tmp_nozzle), at_eof, &defer_at) == 0) {
+                memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
+                have_nozzle_fallback = 1;
+                found = 1;
+            }
+            if (!have_print_time &&
+                metadata_extract_positive_int(
+                    buf, search_limit, "PRINT.TIME",
+                    &meta->print_time_seconds, at_eof, &defer_at) == 0) {
+                have_print_time = 1;
+                found = 1;
+            }
+            if (!have_print_time && !have_time_fallback &&
+                metadata_extract_positive_int(
+                    buf, search_limit, "TIME",
+                    &meta->print_time_seconds, at_eof, &defer_at) == 0) {
+                have_time_fallback = 1;
+                found = 1;
+            }
+            for (unsigned i = 0; i < 6; i++) {
+                if (bounds_seen_mask & (1u << i))
+                    continue;
+                const char *bound_defer = NULL;
+                int rc = metadata_extract_float(buf, search_limit,
+                                                bound_keys[i], &bounds[i],
+                                                at_eof, &bound_defer);
+                if (rc == 0) {
+                    bounds_seen_mask |= (1u << i);
+                    bounds_field_mask |= (1u << i);
+                } else if (rc > 0) {
+                    bounds_seen_mask |= (1u << i);
+                    bounds_invalid = 1;
+                } else if (bound_defer) {
+                    size_t needed = (size_t)((buf + len) - bound_defer);
+                    if (at_stop || needed > META_CHUNK_BYTES / 2) {
+                        /* Fail closed rather than accepting a truncated bound
+                         * at the scan limit or discarding one past carry cap. */
+                        bounds_seen_mask |= (1u << i);
+                        bounds_invalid = 1;
+                    } else {
+                        record_defer(&defer_at, bound_defer);
+                    }
+                }
+            }
+        }
+
+        if (at_stop ||
+            (have_material_guid && have_print_core_id &&
+             have_print_time && bounds_seen_mask == 0x3fu))
+            break;
+
+        size_t next_carry = len > META_OVERLAP_BYTES ? META_OVERLAP_BYTES : len;
+        if (defer_at) {
+            size_t needed = (size_t)((buf + len) - defer_at);
+            if (needed > META_CHUNK_BYTES / 2)
+                needed = META_CHUNK_BYTES / 2;
+            if (needed > next_carry)
+                next_carry = needed;
+        }
+        carry = next_carry;
+        memmove(buf, buf + len - carry, carry);
+    }
+
+    fclose(f);
+
+    if (bounds_field_mask != 0 || bounds_invalid) {
+        meta->has_bounds = 1;
+        meta->bounds_invalid = bounds_invalid;
+        meta->bounds_field_mask = bounds_field_mask;
+        meta->min_x = bounds[0];
+        meta->min_y = bounds[1];
+        meta->min_z = bounds[2];
+        meta->max_x = bounds[3];
+        meta->max_y = bounds[4];
+        meta->max_z = bounds[5];
+        found = 1;
     }
 
     return found ? 0 : -1;
@@ -598,12 +756,28 @@ static int read_file_at(FILE *f, uint32_t offset, void *buf, size_t size)
     return fread(buf, 1, size, f) == size ? 0 : -1;
 }
 
+static int scan_eocd(const unsigned char *buf, size_t size, uint32_t *cd_offset)
+{
+    if (size < 22)
+        return -1;
+    for (size_t i = size - 22;; i--) {
+        if (buf[i] == 0x50 && buf[i + 1] == 0x4b &&
+            buf[i + 2] == 0x05 && buf[i + 3] == 0x06) {
+            *cd_offset = read_le32(buf + i + 16);
+            return 0;
+        }
+        if (i == 0)
+            break;
+    }
+    return -1;
+}
+
 static int find_zip_central_directory(FILE *f, uint32_t *cd_offset)
 {
+    unsigned char small_tail[512];
     long file_size;
     size_t tail_size;
     unsigned char *tail;
-    size_t i;
     int found = -1;
 
     if (!f || !cd_offset || fseek(f, 0, SEEK_END) < 0)
@@ -613,27 +787,23 @@ static int find_zip_central_directory(FILE *f, uint32_t *cd_offset)
     if (file_size < 22)
         return -1;
 
+    /* Most ZIP/UFP archives have no trailing comment; avoid malloc(66000). */
+    tail_size = (size_t)(file_size < (long)sizeof(small_tail) ? file_size : (long)sizeof(small_tail));
+    if (fseek(f, file_size - (long)tail_size, SEEK_SET) == 0 &&
+        fread(small_tail, 1, tail_size, f) == tail_size &&
+        scan_eocd(small_tail, tail_size, cd_offset) == 0)
+        return 0;
+    if (file_size <= (long)sizeof(small_tail))
+        return -1;
+
     tail_size = (size_t)(file_size < 66000 ? file_size : 66000);
     tail = malloc(tail_size);
     if (!tail)
         return -1;
 
-    if (fseek(f, file_size - (long)tail_size, SEEK_SET) < 0 ||
-        fread(tail, 1, tail_size, f) != tail_size) {
-        free(tail);
-        return -1;
-    }
-
-    for (i = tail_size - 22;; i--) {
-        if (tail[i] == 0x50 && tail[i + 1] == 0x4b &&
-            tail[i + 2] == 0x05 && tail[i + 3] == 0x06) {
-            *cd_offset = read_le32(tail + i + 16);
-            found = 0;
-            break;
-        }
-        if (i == 0)
-            break;
-    }
+    if (fseek(f, file_size - (long)tail_size, SEEK_SET) == 0 &&
+        fread(tail, 1, tail_size, f) == tail_size)
+        found = scan_eocd(tail, tail_size, cd_offset);
 
     free(tail);
     return found;
@@ -649,26 +819,19 @@ static bool ufp_thumbnail_sizes_valid(uint16_t method, uint32_t compressed_size,
            (method != 0 || compressed_size == uncompressed_size);
 }
 
-static size_t list_ufp_thumbnail_members(
-    const char *ufp_path,
+static size_t list_ufp_thumbnail_members_file(
+    FILE *f,
     deneb_ufp_thumb_candidate_t candidates[],
     size_t max_candidates)
 {
-    FILE *f;
     uint32_t offset;
     size_t count = 0;
 
-    if (!ufp_path || !candidates || max_candidates == 0)
+    if (!f || !candidates || max_candidates == 0)
         return 0;
 
-    f = fopen(ufp_path, "rbe");
-    if (!f)
+    if (find_zip_central_directory(f, &offset) < 0)
         return 0;
-
-    if (find_zip_central_directory(f, &offset) < 0) {
-        fclose(f);
-        return 0;
-    }
 
     for (size_t scanned = 0;
          scanned < DENEB_UFP_THUMB_MAX_RECORDS && count < max_candidates;
@@ -721,16 +884,14 @@ static size_t list_ufp_thumbnail_members(
         offset = (uint32_t)next_offset;
     }
 
-    fclose(f);
     return count;
 }
 
-static int extract_zip_candidate(const char *ufp_path,
-                                 const deneb_ufp_thumb_candidate_t *candidate,
-                                 unsigned char **out,
-                                 size_t *out_size)
+static int extract_zip_candidate_file(FILE *f,
+                                      const deneb_ufp_thumb_candidate_t *candidate,
+                                      unsigned char **out,
+                                      size_t *out_size)
 {
-    FILE *f;
     unsigned char local[30];
     uint16_t name_len;
     uint16_t extra_len;
@@ -740,15 +901,12 @@ static int extract_zip_candidate(const char *ufp_path,
     size_t inflated_size = 0;
     int rc = -1;
 
-    if (!ufp_path || !candidate || !out || !out_size)
+    if (!f || !candidate || !out || !out_size)
         return -1;
 
     const uint32_t compressed_size = candidate->compressed_size;
     *out = NULL;
     *out_size = 0;
-    f = fopen(ufp_path, "rbe");
-    if (!f)
-        return -1;
 
     if (read_file_at(f, candidate->local_header_offset, local,
                      sizeof(local)) < 0 ||
@@ -791,7 +949,6 @@ static int extract_zip_candidate(const char *ufp_path,
 
 done:
     free(inflated);
-    fclose(f);
     return rc;
 }
 
@@ -876,6 +1033,8 @@ static int inflate_png_scanlines(const unsigned char *png_data, size_t png_size,
                                  unsigned char **out_raw,
                                  deneb_png_layout_t *layout)
 {
+    const unsigned char *single_idat = NULL;
+    size_t single_idat_size = 0;
     unsigned char *idat = NULL;
     unsigned char *raw = NULL;
     size_t idat_size = 0;
@@ -900,9 +1059,22 @@ static int inflate_png_scanlines(const unsigned char *png_data, size_t png_size,
                 goto done;
             saw_ihdr = 1;
         } else if (memcmp(type, "IDAT", 4) == 0) {
-            if (append_png_chunk(&idat, &idat_size, &idat_cap, chunk,
-                                 chunk_len) < 0)
-                goto done;
+            if (!idat && !single_idat) {
+                /* Zero-copy fast path for single-IDAT PNGs. */
+                single_idat = chunk;
+                single_idat_size = chunk_len;
+            } else {
+                if (!idat && single_idat) {
+                    if (append_png_chunk(&idat, &idat_size, &idat_cap,
+                                         single_idat, single_idat_size) < 0)
+                        goto done;
+                    single_idat = NULL;
+                    single_idat_size = 0;
+                }
+                if (append_png_chunk(&idat, &idat_size, &idat_cap, chunk,
+                                     chunk_len) < 0)
+                    goto done;
+            }
         } else if (memcmp(type, "IEND", 4) == 0) {
             saw_iend = 1;
             break;
@@ -911,7 +1083,9 @@ static int inflate_png_scanlines(const unsigned char *png_data, size_t png_size,
         pos += (size_t)chunk_len + 4U;
     }
 
-    if (!saw_ihdr || !saw_iend || idat_size == 0)
+    const unsigned char *zlib_in = idat ? idat : single_idat;
+    size_t zlib_size = idat ? idat_size : single_idat_size;
+    if (!saw_ihdr || !saw_iend || !zlib_in || zlib_size == 0)
         goto done;
 
     {
@@ -919,7 +1093,7 @@ static int inflate_png_scanlines(const unsigned char *png_data, size_t png_size,
 
         lodepng_decompress_settings_init(&settings);
         settings.max_output_size = layout->scanline_bytes;
-        if (lodepng_zlib_decompress(&raw, &raw_size, idat, idat_size,
+        if (lodepng_zlib_decompress(&raw, &raw_size, zlib_in, zlib_size,
                                     &settings) != 0 ||
             raw_size != layout->scanline_bytes)
             goto done;
@@ -962,7 +1136,7 @@ static int unfilter_png_scanline(unsigned char *row, const unsigned char *prev,
     return 0;
 }
 
-static int write_png_thumbnail_rgb565(const unsigned char *png_data,
+static int write_png_thumbnail_rgb565(unsigned char **png_data_ptr,
                                       size_t png_size,
                                       const char *target_path)
 {
@@ -983,11 +1157,16 @@ static int write_png_thumbnail_rgb565(const unsigned char *png_data,
     unsigned short bg_color = rgb_to_rgb565(bg_r, bg_g, bg_b);
     int rc = -1;
 
-    if (!png_data || png_size == 0 || !target_path || !*target_path)
+    if (!png_data_ptr || !*png_data_ptr || png_size == 0 ||
+        !target_path || !*target_path)
         return -1;
 
-    if (inflate_png_scanlines(png_data, png_size, &raw, &layout) < 0)
+    if (inflate_png_scanlines(*png_data_ptr, png_size, &raw, &layout) < 0)
         goto done;
+
+    /* Release the compressed PNG buffer before allocating output pixels. */
+    free(*png_data_ptr);
+    *png_data_ptr = NULL;
 
     unsigned width = layout.width;
     unsigned height = layout.height;
@@ -1095,10 +1274,16 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
         return -1;
     }
 
-    candidate_count = list_ufp_thumbnail_members(
-        ufp_path, candidates, DENEB_UFP_THUMB_MAX_CANDIDATES);
-    if (candidate_count == 0)
+    FILE *f = fopen(ufp_path, "rbe");
+    if (!f)
         return -1;
+
+    candidate_count = list_ufp_thumbnail_members_file(
+        f, candidates, DENEB_UFP_THUMB_MAX_CANDIDATES);
+    if (candidate_count == 0) {
+        fclose(f);
+        return -1;
+    }
 
     for (i = 0; i < candidate_count; i++) {
         unsigned char *data = NULL;
@@ -1106,8 +1291,8 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
         deneb_png_layout_t layout;
         unsigned score;
 
-        if (extract_zip_candidate(ufp_path, &candidates[i], &data,
-                                  &data_size) != 0 ||
+        if (extract_zip_candidate_file(f, &candidates[i], &data,
+                                       &data_size) != 0 ||
             read_png_layout(data, data_size, &layout) != 0) {
             free(data);
             continue;
@@ -1126,13 +1311,14 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
         }
         free(data);
     }
+    fclose(f);
 
     if (!best_ready) {
         free(best_data);
         return -1;
     }
 
-    if (write_png_thumbnail_rgb565(best_data, best_size, target_path) < 0) {
+    if (write_png_thumbnail_rgb565(&best_data, best_size, target_path) < 0) {
         free(best_data);
         return -1;
     }

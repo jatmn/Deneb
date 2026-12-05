@@ -13,6 +13,7 @@
 #include "lvgl.h"
 #include "misc/cache/instance/lv_image_cache.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -45,7 +46,7 @@ static int thumb_is_job = 0;
 static ino_t thumb_inode = 0;
 static time_t thumb_mtime = 0;
 static off_t thumb_size = 0;
-static uint8_t active_thumb_map[STATUS_THUMB_BYTES];
+static uint8_t *active_thumb_map = NULL;
 static lv_image_dsc_t active_thumb_dsc = {
   .header = {
     .magic = LV_IMAGE_HEADER_MAGIC,
@@ -56,8 +57,8 @@ static lv_image_dsc_t active_thumb_dsc = {
     .stride = STATUS_THUMB_STRIDE,
     .reserved_2 = 0,
   },
-  .data_size = sizeof(active_thumb_map),
-  .data = active_thumb_map,
+  .data_size = STATUS_THUMB_BYTES,
+  .data = NULL,
   .reserved = NULL,
 };
 
@@ -238,34 +239,51 @@ static void set_thumb_source(int job_active)
 
     want_job = job_active &&
                stat(DENEB_ACTIVE_THUMB_PATH, &st) == 0 &&
-               st.st_size == (off_t)sizeof(active_thumb_map);
+               st.st_size == (off_t)STATUS_THUMB_BYTES;
 
     if (want_job == thumb_is_job &&
-        (!want_job || (st.st_ino == thumb_inode &&
+        (!want_job || (active_thumb_map != NULL &&
+                       st.st_ino == thumb_inode &&
                        st.st_mtime == thumb_mtime &&
                        st.st_size == thumb_size)))
         return;
 
+    uint8_t *loaded_map = NULL;
     if (want_job) {
-        f = fopen(DENEB_ACTIVE_THUMB_PATH, "rb");
+        loaded_map = malloc(STATUS_THUMB_BYTES);
+        f = loaded_map ? fopen(DENEB_ACTIVE_THUMB_PATH, "rb") : NULL;
         if (!f ||
-            fread(active_thumb_map, 1, sizeof(active_thumb_map), f) !=
-                sizeof(active_thumb_map)) {
+            fread(loaded_map, 1, STATUS_THUMB_BYTES, f) != STATUS_THUMB_BYTES) {
             if (f)
                 fclose(f);
+            free(loaded_map);
+            loaded_map = NULL;
             want_job = 0;
-        } else
+        } else {
             fclose(f);
+        }
     }
 
-    src = want_job ? (const void *)&active_thumb_dsc
-                   : (const void *)&deneb_logo_116;
+    /* Detach any previous dynamic thumbnail buffer before freeing it. */
+    lv_image_cache_drop(NULL);
+    if (want_job) {
+        free(active_thumb_map);
+        active_thumb_map = loaded_map;
+        active_thumb_dsc.data = active_thumb_map;
+        src = (const void *)&active_thumb_dsc;
+    } else {
+        src = (const void *)&deneb_logo_116;
+    }
     thumb_is_job = want_job;
     thumb_inode = want_job ? st.st_ino : 0;
     thumb_mtime = want_job ? st.st_mtime : 0;
     thumb_size = want_job ? st.st_size : 0;
-    lv_image_cache_drop(NULL);
     lv_image_set_src(thumb, src);
+    if (!want_job && active_thumb_map) {
+        free(active_thumb_map);
+        active_thumb_map = NULL;
+        active_thumb_dsc.data = NULL;
+    }
     lv_obj_invalidate(thumb);
 }
 
@@ -516,6 +534,12 @@ static void status_destroy(void)
     thumb_inode = 0;
     thumb_mtime = 0;
     thumb_size = 0;
+    if (thumb)
+        lv_image_set_src(thumb, &deneb_logo_116);
+    lv_image_cache_drop(NULL);
+    free(active_thumb_map);
+    active_thumb_map = NULL;
+    active_thumb_dsc.data = NULL;
 }
 
 const screen_ops_t screen_status = {

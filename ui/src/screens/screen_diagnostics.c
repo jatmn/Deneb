@@ -111,6 +111,15 @@ static void format_build_volume_temp(char *out, size_t out_sz, float temp_c)
     out[used] = '\0';
 }
 
+static int last_fan_btn_state = -1;
+
+static void set_label_if_changed(lv_obj_t *label, const char *text)
+{
+    const char *current = lv_label_get_text(label);
+    if (!current || strcmp(current, text) != 0)
+        lv_label_set_text(label, text);
+}
+
 static void update_diag_labels(void)
 {
     const printer_state_t *s = backend_get_state();
@@ -119,17 +128,21 @@ static void update_diag_labels(void)
     if (!s)
         return;
 
-    lv_label_set_text_fmt(air_label, locale_get("diagnostics.air_manager_fmt"),
-                          s->topcap_present
-                              ? locale_get("diagnostics.present")
-                              : locale_get("diagnostics.not_present"));
+    locale_format_s(buf, sizeof(buf), "diagnostics.air_manager_fmt",
+                    s->topcap_present
+                        ? locale_get("diagnostics.present")
+                        : locale_get("diagnostics.not_present"));
+    set_label_if_changed(air_label, buf);
     format_build_volume_temp(buf, sizeof(buf), s->topcap_temp_cur);
-    lv_label_set_text(build_temp_label, buf);
-    lv_label_set_text_fmt(fan_label, locale_get("diagnostics.fan_fmt"),
-                          fan_on ? locale_get("diagnostics.on")
-                                 : locale_get("diagnostics.off"));
-    if (fan_btn)
+    set_label_if_changed(build_temp_label, buf);
+    locale_format_s(buf, sizeof(buf), "diagnostics.fan_fmt",
+                    fan_on ? locale_get("diagnostics.on")
+                           : locale_get("diagnostics.off"));
+    set_label_if_changed(fan_label, buf);
+    if (fan_btn && last_fan_btn_state != fan_on) {
+        last_fan_btn_state = fan_on;
         ui_style_btn(fan_btn, fan_on ? UI_BTN_SUCCESS : UI_BTN_DEFAULT);
+    }
 }
 
 static void fan_toggle_cb(lv_event_t *e)
@@ -231,6 +244,7 @@ static void diagnostics_destroy(void)
     build_temp_label = NULL;
     fan_btn = NULL;
     fan_label = NULL;
+    last_fan_btn_state = -1;
 }
 
 const screen_ops_t screen_diagnostics = {
