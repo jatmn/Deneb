@@ -60,6 +60,11 @@ int backend_init(void) {
 void backend_poll(void) { /* no-op in stub */ }
 int backend_get_status_fd(void) { return -1; }
 bool backend_status_readable(void) { return false; }
+uint32_t backend_status_expiry_wait_ms(uint32_t now_ms)
+{
+    (void)now_ms;
+    return DENEB_STATUS_STALE_MS;
+}
 const printer_state_t *backend_get_state(void) { return &state; }
 deneb_print_context_flags_t backend_get_print_display_context(
     char *display_name, size_t display_name_sz)
@@ -355,6 +360,14 @@ bool backend_status_readable(void)
     size_t length = sizeof(events);
     return zmq_getsockopt(status_socket, ZMQ_EVENTS, &events, &length) == 0 &&
            (events & ZMQ_POLLIN);
+}
+
+uint32_t backend_status_expiry_wait_ms(uint32_t now_ms)
+{
+    if (!state.connected)
+        return DENEB_STATUS_STALE_MS;
+    uint32_t elapsed = now_ms - state.last_update_ms;
+    return elapsed >= DENEB_STATUS_STALE_MS ? 0 : DENEB_STATUS_STALE_MS - elapsed;
 }
 
 void backend_poll(void)

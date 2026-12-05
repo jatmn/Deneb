@@ -40,6 +40,11 @@ void touch_driver_service_events(void)
 }
 int backend_get_status_fd(void) { return test_zmq_fd; }
 bool backend_status_readable(void) { return false; }
+uint32_t backend_status_expiry_wait_ms(uint32_t now)
+{
+    (void)now;
+    return DENEB_STATUS_STALE_MS;
+}
 
 const screen_ops_t screen_print_conflict = {0};
 

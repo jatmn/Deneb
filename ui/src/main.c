@@ -91,8 +91,7 @@ static void run_main_loop(void)
 #if !defined(_WIN32)
     int touch_fd = touch_driver_get_fd();
     int zmq_fd = backend_get_status_fd();
-    if (zmq_fd >= 0)
-        last_status_poll = now - DENEB_STATUS_STALE_MS;
+    bool initial_zmq_poll = zmq_fd >= 0;
 #endif
 
     while (running) {
@@ -102,9 +101,9 @@ static void run_main_loop(void)
 
 #if !defined(_WIN32)
         if (zmq_fd >= 0) {
-            if (backend_status_readable() ||
-                now - last_status_poll >= DENEB_STATUS_STALE_MS) {
-                last_status_poll = now;
+            if (initial_zmq_poll || backend_status_readable() ||
+                backend_status_expiry_wait_ms(now) == 0) {
+                initial_zmq_poll = false;
                 backend_poll();
                 now = monotonic_ms();
             }
@@ -130,15 +129,15 @@ static void run_main_loop(void)
         }
 #endif
 
-        uint32_t status_period = STATUS_POLL_MS;
+        uint32_t wait_ms;
 #if !defined(_WIN32)
         if (zmq_fd >= 0) {
-            status_period = DENEB_STATUS_STALE_MS;
             if (backend_status_readable())
                 continue;
-        }
+            wait_ms = backend_status_expiry_wait_ms(now);
+        } else
 #endif
-        uint32_t wait_ms = time_remaining_ms(now, last_status_poll, status_period);
+        wait_ms = time_remaining_ms(now, last_status_poll, STATUS_POLL_MS);
 #ifndef BACKEND_COMM_STUB
         wait_ms = LV_MIN(wait_ms, time_remaining_ms(now, last_conflict_poll, CONFLICT_POLL_MS));
 #endif
@@ -169,10 +168,10 @@ static void run_main_loop(void)
                             touch_driver_service_events();
                     }
                     if (zmq_idx >= 0) {
-                        if (fds[zmq_idx].revents & (POLLERR | POLLHUP | POLLNVAL))
+                        if (fds[zmq_idx].revents & (POLLERR | POLLHUP | POLLNVAL)) {
                             zmq_fd = -1;
-                        else if (fds[zmq_idx].revents & POLLIN) {
                             last_status_poll = monotonic_ms();
+                        } else if (fds[zmq_idx].revents & POLLIN) {
                             backend_poll();
                         }
                     }

@@ -510,7 +510,7 @@ void api_cluster_printers_get(const http_request_t *req, http_response_t *resp)
 void api_cluster_print_jobs_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    char hostname[64];
+    char guid[48];
     char created_at[32];
     char buf[2048];
     deneb_print_job_summary_t summary;
@@ -523,8 +523,7 @@ void api_cluster_print_jobs_get(const http_request_t *req, http_response_t *resp
         return;
     }
 
-    deneb_printer_identity_hostname(hostname, sizeof(hostname));
-    refresh_configuration(hostname);
+    deneb_printer_identity_guid(guid, sizeof(guid));
     if (summary.created_at > 0)
         format_utc_time((time_t)summary.created_at, created_at,
                         sizeof(created_at));
@@ -532,7 +531,7 @@ void api_cluster_print_jobs_get(const http_request_t *req, http_response_t *resp
         format_utc_now(created_at, sizeof(created_at));
 
     if (deneb_print_job_summary_format_cluster_active_response(
-            &summary, configuration.snapshot.guid, created_at, buf, sizeof(buf)) < 0) {
+            &summary, guid, created_at, buf, sizeof(buf)) < 0) {
         resp->status_code = 500;
         api_http_set_body_str(resp, "{\"message\":\"Print job response too large\"}");
         return;

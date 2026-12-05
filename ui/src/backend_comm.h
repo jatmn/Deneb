@@ -48,6 +48,11 @@ int backend_get_status_fd(void);
 bool backend_status_readable(void);
 
 /**
+ * Return milliseconds remaining until the cached status becomes stale.
+ */
+uint32_t backend_status_expiry_wait_ms(uint32_t now_ms);
+
+/**
  * Get the current cached printer state.
  * Safe to call from any screen at any time.
  */
