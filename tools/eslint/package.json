@@ -5,7 +5,7 @@
   "description": "Host-only ESLint pin for Deneb browser JavaScript and host Node.js scripts. Not installed on the printer.",
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "eslint": "10.15.0",
-    "globals": "17.14.0"
+    "eslint": "10.16.0",
+    "globals": "17.15.0"
   }
 }
