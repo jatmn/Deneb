@@ -354,8 +354,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd)
 
         if (mode == SIM_WRITE_PROGRAM_FAIL && page == 1) {
             reply(fd, seq, (uint8_t[]){ 0x13, 0xc0 }, 2, PEER_MATCH);
-            ++seq;
-            expect_leave_progmode(fd, &seq, 0x00);
+            /* Must NOT send CMD_LEAVE_PROGMODE_ISP after flash mutation failed. */
             return;
         }
         if (mode == SIM_WRITE_DISCONNECT_MIDWRITE && page == 1) {
@@ -397,7 +396,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd)
         expect_flash_read(fd, seq, word, flash + byte_addr, 256, false);
         seq = (uint8_t)(seq + 2);
         if (mode == SIM_WRITE_READBACK_MISMATCH && page == 2) {
-            expect_leave_progmode(fd, &seq, 0x00);
+            /* Must NOT send CMD_LEAVE_PROGMODE_ISP after post-write readback failed. */
             return;
         }
     }
@@ -434,20 +433,25 @@ static void collect_child(pid_t child, int output_fd, const char *expected, int 
     }
 }
 
-static void run_socket_case(const char *binary, const char *const *extra_args,
-                            const char *image_path, int reset_mode,
-                            peer_case_t legacy_scenario, bool use_sim, sim_mode_t sim_mode,
-                            const char *expected, int exit_code, bool exact_match)
+static void run_socket_case_ex(const char *binary, const char *const *extra_args,
+                               const char *image_path, int reset_mode,
+                               const char *cache_path, int cache_mode,
+                               peer_case_t legacy_scenario, bool use_sim, sim_mode_t sim_mode,
+                               const char *expected, int exit_code, bool exact_match)
 {
     const int image_input = 3;
     const int reset_input = 4;
+    const int cache_input = 5;
     int peer[2];
     int output[2];
     int reset_pipe[2] = { -1, -1 };
+    int cache_pipe[2] = { -1, -1 };
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0);
     assert(pipe(output) == 0);
     if (reset_mode != 0)
         assert(pipe(reset_pipe) == 0);
+    if (cache_mode == 3)
+        assert(pipe(cache_pipe) == 0);
 
     pid_t child = fork();
     assert(child >= 0);
@@ -487,6 +491,30 @@ static void run_socket_case(const char *binary, const char *const *extra_args,
         } else {
             close(reset_input);
         }
+        if (cache_mode == 1 && cache_path) {
+            /* Writable regular receipt file on fd 5. */
+            int cfd = open(cache_path, O_RDWR);
+            if (cfd < 0 || dup2(cfd, cache_input) < 0)
+                _exit(126);
+            if (cfd != cache_input)
+                close(cfd);
+        } else if (cache_mode == 2 && cache_path) {
+            /* Read-only regular receipt file on fd 5 (invalid). */
+            int cfd = open(cache_path, O_RDONLY);
+            if (cfd < 0 || dup2(cfd, cache_input) < 0)
+                _exit(126);
+            if (cfd != cache_input)
+                close(cfd);
+        } else if (cache_mode == 3) {
+            /* Non-regular writable pipe on fd 5 (invalid). */
+            close(cache_pipe[0]);
+            if (dup2(cache_pipe[1], cache_input) < 0)
+                _exit(126);
+            if (cache_pipe[1] != cache_input)
+                close(cache_pipe[1]);
+        } else {
+            close(cache_input);
+        }
         char *argv[12];
         int argc = 0;
         argv[argc++] = (char *)binary;
@@ -504,6 +532,8 @@ static void run_socket_case(const char *binary, const char *const *extra_args,
         close(reset_pipe[1]);
     else if (reset_mode == 2)
         close(reset_pipe[0]);
+    if (cache_mode == 3)
+        close(cache_pipe[1]);
 
     if (use_sim)
         simulate_bootloader(peer[0], sim_mode, reset_mode == 1 ? reset_pipe[0] : -1);
@@ -521,8 +551,19 @@ static void run_socket_case(const char *binary, const char *const *extra_args,
     } else if (reset_mode == 2) {
         assert(close(reset_pipe[1]) == 0);
     }
+    if (cache_mode == 3)
+        assert(close(cache_pipe[0]) == 0);
 
     collect_child(child, output[0], expected, exit_code, exact_match);
+}
+
+static void run_socket_case(const char *binary, const char *const *extra_args,
+                            const char *image_path, int reset_mode,
+                            peer_case_t legacy_scenario, bool use_sim, sim_mode_t sim_mode,
+                            const char *expected, int exit_code, bool exact_match)
+{
+    run_socket_case_ex(binary, extra_args, image_path, reset_mode, NULL, 0,
+                       legacy_scenario, use_sim, sim_mode, expected, exit_code, exact_match);
 }
 
 static void verify_case(const char *binary, const char *image_path,
@@ -783,6 +824,50 @@ int main(int argc, char **argv)
                     SIM_WRITE_READBACK_MISMATCH, "Flash mismatch at byte 0x00202\n", 10, true);
     run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
                     SIM_WRITE_DISCONNECT_MIDWRITE, "Controller disconnected\n", 7, true);
+
+    /* Firmware SHA-256 receipt invalidation (--cache-fd on fd 5). */
+    const char *cache_without_write[] = { "--cache-fd", NULL };
+    run_socket_case(binary, cache_without_write, image_path, 0, PEER_UNUSED, false,
+                    SIM_SESSION_READ_OK, "Usage: ", 2, false);
+    const char *write_cache_args[] = { "--write-flash", "--cache-fd", NULL };
+    run_socket_case_ex(binary, write_cache_args, image_path, 0, NULL, 0, PEER_UNUSED, false,
+                       SIM_SESSION_READ_OK, "Firmware cache receipt invalidation failed\n", 14, true);
+    assert(deneb_motion_firmware_hash_file(image_path, hash) == 0);
+    write_image(cache_path, hash, strlen(hash));
+    run_socket_case_ex(binary, write_cache_args, image_path, 0, cache_path, 2, PEER_UNUSED, false,
+                       SIM_SESSION_READ_OK, "Firmware cache receipt invalidation failed\n", 14, true);
+    run_socket_case_ex(binary, write_cache_args, image_path, 0, NULL, 3, PEER_UNUSED, false,
+                       SIM_SESSION_READ_OK, "Firmware cache receipt invalidation failed\n", 14, true);
+
+    /* Wrong signature aborts before flash mutation and leaves existing receipt intact. */
+    assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
+           DENEB_MOTION_FW_CACHE_MATCH);
+    run_socket_case_ex(binary, write_cache_args, image_path, 0, cache_path, 1, PEER_UNUSED, true,
+                       SIM_WRITE_BAD_IDENTITY, "Unexpected controller signature\n", 5, true);
+    assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
+           DENEB_MOTION_FW_CACHE_MATCH);
+
+    /* Successful write invalidates the old receipt before mutating flash. */
+    run_socket_case_ex(binary, write_cache_args, image_path, 0, cache_path, 1, PEER_UNUSED, true,
+                       SIM_WRITE_OK_COMPACT,
+                       "ATmega2560 application image programmed and verified by readback\n", 0, true);
+    assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
+           DENEB_MOTION_FW_PROGRAM_REQUIRED);
+
+    /* Interrupted and failed writes also leave the old receipt invalidated. */
+    write_image(cache_path, hash, strlen(hash));
+    assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
+           DENEB_MOTION_FW_CACHE_MATCH);
+    run_socket_case_ex(binary, write_cache_args, image_path, 0, cache_path, 1, PEER_UNUSED, true,
+                       SIM_WRITE_DISCONNECT_MIDWRITE, "Controller disconnected\n", 7, true);
+    assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
+           DENEB_MOTION_FW_PROGRAM_REQUIRED);
+
+    write_image(cache_path, hash, strlen(hash));
+    run_socket_case_ex(binary, write_cache_args, image_path, 0, cache_path, 1, PEER_UNUSED, true,
+                       SIM_WRITE_PROGRAM_FAIL, "Controller flash programming failed\n", 13, true);
+    assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
+           DENEB_MOTION_FW_PROGRAM_REQUIRED);
 
     /* Real Linux PTY serial transport, reset GPIO pulse, noise/retry, and flock exclusion. */
     const char *pty_read_args[] = { "--baud", "115200", "--reset", NULL };

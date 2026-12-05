@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "config.h"
+
 #include <asm/ioctls.h>
 #include <asm/termbits.h>
 #include <errno.h>
@@ -13,12 +15,14 @@
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 enum {
     IMAGE_FD = 3,
     RESET_FD = 4,
+    CACHE_FD = 5,
     /* ATmega2560 flash minus the largest possible bootloader section. */
     APPLICATION_BYTES = 0x3e000,
     HEX_RECORD_BYTES = 5 + UINT8_MAX,
@@ -59,6 +63,7 @@ typedef struct {
     bool session;
     bool write_flash;
     bool reset;
+    bool cache_fd;
     bool baud_set;
     unsigned int baud;
 } verify_options_t;
@@ -84,15 +89,16 @@ typedef enum {
     VERIFY_MISMATCH,
     VERIFY_BUSY,
     VERIFY_RESET,
-    VERIFY_PROGRAM
+    VERIFY_PROGRAM,
+    VERIFY_CACHE
 } verify_result_t;
 
 static void print_usage(const char *program)
 {
     fprintf(stderr,
-            "Usage: %s [--session] [--write-flash] [--reset] [--baud RATE] "
+            "Usage: %s [--session] [--write-flash] [--reset] [--cache-fd] [--baud RATE] "
             "3<IMAGE.hex (connected local stream socket or RW TTY on stdin; "
-            "optional writable reset GPIO on fd 4)\n",
+            "optional writable reset GPIO on fd 4; optional writable cache receipt on fd 5)\n",
             program);
 }
 
@@ -114,6 +120,7 @@ static bool parse_options(int argc, char **argv, verify_options_t *opts)
     opts->session = false;
     opts->write_flash = false;
     opts->reset = false;
+    opts->cache_fd = false;
     opts->baud_set = false;
     opts->baud = DEFAULT_BAUD;
 
@@ -124,6 +131,8 @@ static bool parse_options(int argc, char **argv, verify_options_t *opts)
             opts->write_flash = true;
         } else if (strcmp(argv[i], "--reset") == 0) {
             opts->reset = true;
+        } else if (strcmp(argv[i], "--cache-fd") == 0) {
+            opts->cache_fd = true;
         } else if (strcmp(argv[i], "--baud") == 0) {
             if (i + 1 >= argc || !parse_baud(argv[i + 1], &opts->baud))
                 return false;
@@ -133,6 +142,8 @@ static bool parse_options(int argc, char **argv, verify_options_t *opts)
             return false;
         }
     }
+    if (opts->cache_fd && !opts->write_flash)
+        return false;
     return true;
 }
 
@@ -636,8 +647,48 @@ static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence
     return VERIFY_MATCH;
 }
 
+static bool validate_cache_fd(void)
+{
+    int flags = fcntl(CACHE_FD, F_GETFL);
+    if (flags < 0)
+        return false;
+    int acc = flags & O_ACCMODE;
+    if (acc != O_WRONLY && acc != O_RDWR)
+        return false;
+    struct stat st;
+    return fstat(CACHE_FD, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static verify_result_t invalidate_firmware_cache(const peer_t *peer,
+                                                 const verify_options_t *opts)
+{
+    if (opts->cache_fd) {
+        if (!validate_cache_fd())
+            return VERIFY_CACHE;
+        int rc;
+        do {
+            rc = ftruncate(CACHE_FD, 0);
+        } while (rc < 0 && errno == EINTR);
+        if (rc < 0)
+            return VERIFY_CACHE;
+        do {
+            rc = fsync(CACHE_FD);
+        } while (rc < 0 && errno == EINTR);
+        if (rc < 0 && errno != EINVAL)
+            return VERIFY_CACHE;
+        return VERIFY_MATCH;
+    }
+
+    if (peer->is_tty) {
+        if (unlink(DENEB_MOTION_FW_CACHE) < 0 && errno != ENOENT)
+            return VERIFY_CACHE;
+    }
+    return VERIFY_MATCH;
+}
+
 static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *sequence,
-                                                const firmware_image_t *image)
+                                                const firmware_image_t *image,
+                                                const verify_options_t *opts)
 {
     uint32_t max_page = 0;
     bool found = false;
@@ -652,6 +703,15 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
     }
     if (!found)
         return VERIFY_IMAGE;
+
+    /*
+     * Invalidate any deployed firmware SHA-256 receipt before the first flash
+     * mutation so an interrupted write or different image cannot leave the
+     * service or stock wrapper believing the previous image is still intact.
+     */
+    verify_result_t cache_result = invalidate_firmware_cache(peer, opts);
+    if (cache_result != VERIFY_MATCH)
+        return cache_result;
 
     uint8_t request[PROGRAM_HEADER_BYTES + FLASH_PAGE_BYTES];
     uint8_t reply[RESPONSE_BYTES + 1];
@@ -736,15 +796,21 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
     result = verify_signature(peer, &sequence);
     if (result == VERIFY_MATCH) {
         result = opts->write_flash
-            ? program_and_verify_flash(peer, &sequence, image)
+            ? program_and_verify_flash(peer, &sequence, image, opts)
             : verify_flash_sparse(peer, &sequence, image);
     }
 
     if (in_progmode) {
         if (result == VERIFY_MATCH) {
             result = leave_progmode(peer, &sequence);
-        } else if (result == VERIFY_IDENTITY || result == VERIFY_MISMATCH ||
-                   result == VERIFY_PROGRAM) {
+        } else if (result == VERIFY_IDENTITY ||
+                   (!opts->write_flash && result == VERIFY_MISMATCH) ||
+                   (opts->write_flash && result == VERIFY_CACHE)) {
+            /*
+             * Only leave programming mode on failure when flash was never
+             * mutated. After a failed write or post-write readback mismatch,
+             * do not explicitly start an unverified application image.
+             */
             (void)leave_progmode(peer, &sequence);
         }
     }
@@ -781,6 +847,8 @@ int main(int argc, char **argv)
     verify_result_t result;
     if (!valid) {
         result = VERIFY_IMAGE;
+    } else if (opts.cache_fd && !validate_cache_fd()) {
+        result = VERIFY_CACHE;
     } else {
         result = open_peer(&peer, &opts);
         if (result == VERIFY_USAGE) {
@@ -804,7 +872,8 @@ int main(int argc, char **argv)
         [VERIFY_PROTOCOL] = "Invalid STK500v2 controller reply",
         [VERIFY_BUSY] = "Controller serial device is busy",
         [VERIFY_RESET] = "Controller reset GPIO unavailable",
-        [VERIFY_PROGRAM] = "Controller flash programming failed"
+        [VERIFY_PROGRAM] = "Controller flash programming failed",
+        [VERIFY_CACHE] = "Firmware cache receipt invalidation failed"
     };
     if (result == VERIFY_MATCH) {
         puts(opts.write_flash

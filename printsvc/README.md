@@ -128,7 +128,9 @@ caller owns file and device selection through inherited descriptors:
   read-write serial TTY (`0<>/dev/ttyS1`);
 - file descriptor 3: the Intel HEX application image (`3<IMAGE.hex`);
 - file descriptor 4 (optional, with `--reset`): a writable AVR reset GPIO
-  descriptor (`4>/dev/gpio/avr_reset`).
+  descriptor (`4>/dev/gpio/avr_reset`);
+- file descriptor 5 (optional, with `--write-flash --cache-fd`): a writable
+  regular firmware receipt file (`5<>/etc/deneb/motion-controller-firmware.sha256`).
 
 Default invocation (`deneb-motion-firmware-verify 3<IMAGE.hex`) is strictly
 read-only and sends no write or erase commands. Over a connected local stream
@@ -146,11 +148,18 @@ with `--session`, it runs the full STK500v2 session (`CMD_SIGN_ON`,
 Explicit opt-in flash programming requires `--write-flash`. After validating the
 complete Intel HEX image, locking the serial peer, signing on, entering
 programming mode, and confirming the ATmega2560 signature (`0x1e 0x98 0x01`), it
-programs 256-byte pages sequentially from `0x00000` through the highest
-populated page (strictly below the `0x3e000` bootloader boundary, padding
-unpopulated bytes with `0xff`), verifies every programmed page by full readback,
-and leaves programming mode cleanly. The CTest suite exercises socket peers,
-real Linux PTYs, reset-pulse timing, serial lock exclusion, and negative paths;
+invalidates any deployed SHA-256 firmware receipt before the first flash write
+(truncating and syncing fd 5 when `--cache-fd` is passed, or unlinking
+`/etc/deneb/motion-controller-firmware.sha256` on TTY peers when `--cache-fd` is
+omitted), then programs 256-byte pages sequentially from `0x00000` through the
+highest populated page (strictly below the `0x3e000` bootloader boundary,
+padding unpopulated bytes with `0xff`), verifies every programmed page by full
+readback, and leaves programming mode cleanly. If flash programming or
+post-write readback fails, it does not send `CMD_LEAVE_PROGMODE_ISP` so it never
+explicitly starts an unverified application image; writing a fresh SHA-256
+receipt remains the responsibility of the target caller after verification
+succeeds. The CTest suite exercises socket peers, real Linux PTYs, reset-pulse
+timing, cache-receipt invalidation, serial lock exclusion, and negative paths;
 run it with
 `ctest --test-dir /tmp/deneb-printsvc-host -R deneb-motion-firmware-verify-tests`.
 
@@ -172,9 +181,11 @@ defines the STK500v2 framing and commands.
 
 Before replacing the deployed `/home/atmel_programmer/prog.sh.stock` fallback,
 supervised target acceptance must confirm the stock loader's sign-on, baud rate,
-identity, readback, and flash programming (including high flash addresses),
-validate failure and interruption recovery using a known-good restorable image,
-and prove application and bootloader restoration. See the
+timeout behavior on failed writes, identity, readback, and flash programming
+(including high flash addresses), coordinate serial and reset ownership across
+any retained wrapper entry point, validate failure and interruption recovery
+using a known-good restorable image, and prove application and bootloader
+restoration. See the
 [platform roadmap](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#phase-1---finish-runtime-de-pythonization-on-the-legacy-base).
 
 ## Release Package Gate
