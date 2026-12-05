@@ -35,7 +35,7 @@ Deneb now exposes:
 | Stock area | Stock options | Deneb status |
 | --- | --- | --- |
 | Print | Select from USB, browse, preview, prepare, pause/resume/abort, conflict/error pages | Partial. USB browse, file selection, explicit start controls, pause/resume/abort controls, preheat Stop availability, mismatch continue handling, and abort status cleanup exist. Thumbnail preview and richer stock conflict/error pages are still incomplete. |
-| Materials | Change material, load material, unload material, set material, move material; import material appears inside Set Material as "Add a new material" | Mostly present. Load/unload/change/move shortcuts exist; Set Material writes stock Generic material GUIDs; Import Material invokes the stock USB profile importer. The deeper stock brand/type/color browser is still richer. Deneb currently also exposes Import Material as a top-level shortcut. |
+| Materials | Change material, load material, unload material, set material, move material; import material appears inside Set Material as "Add a new material" | Mostly present. Load/unload/change/move shortcuts exist; Set Material writes stock Generic material GUIDs; Import Material uses the native `deneb_material_catalog_import_tree` USB profile importer. The deeper stock brand/type/color browser is still richer. Deneb currently also exposes Import Material as a top-level shortcut. |
 | Maintenance | Set nozzle temperature, update firmware, move build plate, level build plate, diagnostics/save logs | Mostly present. Temperature, Deneb package update from USB, move build plate, leveling macro steps, diagnostics telemetry, Air Manager fan toggle, and stock-shaped log export exist. Deneb intentionally does not install stock UltiMaker firmware updates. |
 | Settings | Set nozzle size, network configuration, Digital Factory, frame lighting, factory reset, about | Mostly present. Nozzle size, network info, USB WiFi/Ethernet config import, Digital Factory status/disconnect/PIN pairing, frame lighting, factory reset, language, and about exist. |
 | About | About, printer ID, certifications | Present. Deneb About shows version/project info, stock base version, printer ID, and stock certification text. |
@@ -100,7 +100,8 @@ navigation or safety-related actions.
    Deneb now exposes all stock material menu entries. Load, unload, change, and
    move are backed by known stock macros/G-code. Set Material persists the same
    `ultimaker.option.material_guid` value as stock for Generic materials, and
-   Import Material runs the stock USB material-profile importer.
+   Import Material runs the native `deneb_material_catalog_import_tree` USB
+   material-profile importer.
 
 6. Digital Factory pairing
 

@@ -2,7 +2,7 @@
 title: Slicer compatibility
 kicker: "05 // Technical Reference"
 subtitle: "User-facing slicer support matrix, UltiMaker 2+ Connect controller protocol hazards, and G-code safety boundaries."
-badge: "Reconciled: 2026-07-10"
+badge: "Reconciled: 2026-12-04"
 badgeType: info
 audience: "Slicer & profile authors"
 artifact: "ultimaker2_plus_connect"
@@ -136,5 +136,5 @@ fixtures prove the combined behavior.
 
 <div class="deneb-callout deneb-callout-warn">
   <p class="deneb-callout-title">Open firmware-retract discrepancy</p>
-  <p>Current native prime paths emit <code>G10</code>, while public Connect source removed <code>G10</code> and <code>G11</code>. Existing Cura happy-path target evidence does not prove those individual commands behaved as intended. Resolve that discrepancy before publishing third-party profiles or treating the command table as a final allowlist.</p>
+  <p>Current native prime, abort, pause, and resume paths emit <code>G10</code>, while public Connect source removed <code>G10</code> and <code>G11</code>. Existing Cura happy-path target evidence does not prove those individual commands behaved as intended. Resolve that discrepancy before publishing third-party profiles or treating the command table as a final allowlist.</p>
 </div>

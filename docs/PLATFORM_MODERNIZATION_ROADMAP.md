@@ -1,6 +1,6 @@
 # Deneb Platform Modernization Roadmap
 
-Last updated: 2026-07-22
+Last updated: 2026-12-04
 
 This is the active sequencing and acceptance-gate document. Current completion,
 blockers, and defects belong in [PROJECT_STATUS.md](PROJECT_STATUS.md); dated
@@ -14,9 +14,11 @@ major-version package upgrades on the production printer.
 ## Starting Point
 
 The stock image is an OpenWrt 18.06 snapshot. The selected initial replacement
-baseline is pinned OpenWrt `v25.12.5`, which supports the Onion Omega2+ base
-hardware but is not a printer-specific image. Detailed versions, support
-findings, and source links are preserved in
+baseline is pinned OpenWrt `v25.12.6` (matching Deneb's currently pinned
+`ramips/mt76x8` cross-toolchain in `tools/native-dependency-pins.sh`), which
+supports the Onion Omega2+ base hardware but is not a printer-specific image.
+Initial baseline research (`v25.12.5`), support findings, and source links are
+preserved in
 [the dated upstream research](evidence/UPSTREAM_PLATFORM_RESEARCH_2026-07-22.md)
 and [the stock firmware audit](evidence/FIRMWARE_AUDIT.md).
 
@@ -72,19 +74,29 @@ Scope: close the remaining legacy-base workflow and recovery gates recorded in
 5. Prove diagnostics, update, reboot-after-complete, reboot-after-abort, USB,
    Cura, Web, and Digital Factory paths with the coordinator disabled.
 6. Replace the Python AVR programmer:
-   - implement Intel HEX parsing;
-   - implement the known UART/STK500v2 and GPIO reset route;
+   - extend the existing **HOST**-tested Intel HEX parser and read-only
+     ATmega2560 signature / STK500v2 flash readback verifier
+     (`deneb-motion-firmware-verify`) into a target-capable native programmer;
+   - implement the known `/dev/ttyS1` UART/STK500v2 and `/dev/gpio/avr_reset`
+     ownership, flash write/erase, and verification route;
    - implement or deliberately omit software-ISP recovery only after a recovery
      risk review;
    - verify MCU identification, flash, verify, failure interruption, bootloader
-     restore, and application restore;
-   - keep the stock Python tool available only in the laboratory until parity is
-     proven.
-7. Remove embedded target-side Python from the legacy bootstrap or freeze that
-   installer as a legacy-only migration tool that runs before Python removal.
+     restore, and application restore on hardware;
+   - keep the stock Python tool (`/home/atmel_programmer/prog.sh.stock`)
+     available only in the laboratory until parity is proven.
+7. Remove embedded target-side Python from the legacy bootstrap
+   (`packages/ssh-bootstrap/update.sh`) or freeze that installer as a
+   legacy-only migration tool that runs on stock firmware before Phase 3/4
+   replaces the read-only stock squashfs image.
 
 Exit gate: the full target workflow matrix and controller update/recovery run
-without Python, and the only Python files in Git are desktop Cura/build tools.
+without Python on the legacy base, and the only Python files remaining in Git
+are the bounded desktop Cura plugin (`cura/`, external Cura API boundary) and
+optional host-only build/screenshot tools (`tools/png-to-rgb565.py`,
+`tools/generate-ui-assets.py`, removable independently if zero non-Cura host
+Python is desired). Complete removal of the read-only stock Python 3.6 binary
+and `/home/cygnus` tree from the printer flash requires Phase 3/4.
 
 ## Phase 2 - Web/API Hardening And Productization
 
@@ -149,7 +161,9 @@ explicitly approved.
 
 ## Phase 3 - Reproducible Current OpenWrt Image
 
-1. Pin OpenWrt `v25.12.5` initially. Do not develop against moving `main`.
+1. Pin OpenWrt `v25.12.6` initially (aligned with the current cross-toolchain
+   pin in `tools/native-dependency-pins.sh`). Do not develop against moving
+   `main`.
 2. Add a Deneb image-builder configuration/package feed with:
    - Omega2+ ramips/mt76x8 base;
    - Deneb UI, print service, API/web, optional Digital Factory, and tools;
