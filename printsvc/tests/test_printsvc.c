@@ -4896,6 +4896,19 @@ static void test_print_job_file_metadata(void)
     assert(meta.bounds_field_mask == (1u << 5));
     assert(meta.max_z == 180.5f);
 
+    /* A complete bound whose last digit is byte 131072 followed by '\n' at byte 131073 is accepted. */
+    f = fopen(path, "wb");
+    assert(f != NULL);
+    for (int i = 0; i < 131072 - 18; i++)
+        fputc(';', f);
+    fputs(";PRINT.MAX.Z:180.5\nG28\n", f);
+    fclose(f);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(meta.has_bounds && !meta.bounds_invalid);
+    assert(meta.bounds_field_mask == (1u << 5));
+    assert(meta.max_z == 180.5f);
+
     /* Idle controller probe wait accounts for probe timestamp newer than publish
      * and disables probe wakeups when a controller fault or error is latched. */
     {

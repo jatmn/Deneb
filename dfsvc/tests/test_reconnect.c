@@ -1,13 +1,19 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <zmq.h>
 
 static char g_test_status_file[256];
 static bool g_fail_next_status_close = false;
 static int g_status_close_count = 0;
+static bool g_stop_on_long_poll = false;
+static int g_long_poll_calls = 0;
+static long g_last_poll_timeout = -1;
+static volatile sig_atomic_t *g_stop_ptr = NULL;
 
 static int test_fclose(FILE *fp)
 {
@@ -24,11 +30,25 @@ static int test_fclose(FILE *fp)
     return rc;
 }
 
+static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
+{
+    if (g_stop_on_long_poll) {
+        g_long_poll_calls++;
+        g_last_poll_timeout = timeout;
+        if (g_stop_ptr)
+            *g_stop_ptr = 1;
+        return 0;
+    }
+    return zmq_poll(items, nitems, timeout);
+}
+
 #define DF_STATUS_FILE g_test_status_file
 #define fclose test_fclose
+#define zmq_poll test_zmq_poll
 #define main deneb_connector_main
 #include "../src/main.c"
 #undef main
+#undef zmq_poll
 #undef fclose
 #include <assert.h>
 
@@ -65,15 +85,6 @@ static void *delayed_publish_thread(void *arg)
     struct timespec ts = { ctx->delay_ms / 1000, (ctx->delay_ms % 1000) * 1000000L };
     nanosleep(&ts, NULL);
     publish_request(ctx->socket, ctx->source, ctx->target);
-    return NULL;
-}
-
-static void *delayed_stop_thread(void *arg)
-{
-    int delay_ms = *(int *)arg;
-    struct timespec ts = { delay_ms / 1000, (delay_ms % 1000) * 1000000L };
-    nanosleep(&ts, NULL);
-    g_stop = 1;
     return NULL;
 }
 
@@ -128,18 +139,23 @@ int main(void)
     wait_for_retry(input, input, 0, &want_connect, &connect_requested);
     assert(monotonic_ms() - start < 100);
 
-    /* Setting g_stop during a long backoff must exit promptly, not wait 30s. */
+    /* Bounded retry polling must cap each zmq_poll slice at <= 1000 ms and
+     * observe g_stop on the test thread without waiting the full 30 s. */
     {
-        pthread_t stop_tid;
-        int stop_delay_ms = 100;
         g_stop = 0;
-        assert(pthread_create(&stop_tid, NULL, delayed_stop_thread, &stop_delay_ms) == 0);
+        g_stop_ptr = &g_stop;
+        g_long_poll_calls = 0;
+        g_last_poll_timeout = -1;
+        g_stop_on_long_poll = true;
         start = monotonic_ms();
         wait_for_retry(input, input, 30, &want_connect, &connect_requested);
         int64_t elapsed = monotonic_ms() - start;
-        assert(pthread_join(stop_tid, NULL) == 0);
+        g_stop_on_long_poll = false;
+        g_stop_ptr = NULL;
         g_stop = 0;
-        assert(elapsed >= 50 && elapsed < 2000);
+        assert(g_long_poll_calls == 1);
+        assert(g_last_poll_timeout > 0 && g_last_poll_timeout <= 1000);
+        assert(elapsed < 500);
     }
 
     /* Connected loop deadline calculation, idle wait, and ZMQ command wakeup. */

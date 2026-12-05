@@ -331,8 +331,14 @@ int deneb_print_job_file_metadata_load(const char *path,
             break;
         buf[len] = '\0';
 
-        int at_eof = (got < want) || (memchr(buf + carry, '\0', got) != NULL) ||
-                     (total_read >= META_MAX_SCAN_BYTES && fgetc(f) == EOF);
+        int has_nul = memchr(buf + carry, '\0', got) != NULL;
+        int at_eof = (got < want) || has_nul;
+        if (!at_eof && total_read >= META_MAX_SCAN_BYTES) {
+            int peek = fgetc(f);
+            if (peek == EOF || peek == '\0' || peek == ',' || peek == ';' ||
+                peek == '"' || peek == '\'' || isspace((unsigned char)peek))
+                at_eof = 1;
+        }
         int at_stop = at_eof || (total_read >= META_MAX_SCAN_BYTES);
         size_t search_limit = at_stop
             ? len
