@@ -54,18 +54,19 @@ The checked-in [ui/cmake/mipsel-musl-toolchain.cmake](../../ui/cmake/mipsel-musl
 2. Build shared ZeroMQ `4.3.5` with `-DBUILD_SHARED=ON -DBUILD_STATIC=OFF -DWITH_LIBSODIUM=OFF -DZMQ_BUILD_TESTS=OFF -DWITH_DOCS=OFF -DWITH_LIBBSD=OFF`.
    - For **Cand 1**, use default dynamic C++/GCC runtime links.
    - For **Cand 2 / 2P / 2M**, add `-DCMAKE_CXX_STANDARD_LIBRARIES="-lgcc_eh"` and `-DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,--gc-sections -Wl,--as-needed -Wl,--no-undefined"`.
-3. Configure each of the four consumers (`ui`, `web`, `printsvc`, `dfsvc`) with `-DCMAKE_SKIP_RPATH=ON` and `-DZMQ_LIB=<path/to/libzmq.so>` (leaving `ZMQ_STATIC_PATH` and `ZMQ_LIBRARY` unset so CMake uses the `find_library(ZMQ_LIB zmq)` branch and omits direct `stdc++` linking), plus `-DCMAKE_C_FLAGS="-I<zmq-include>"` (and `-DZMQ_INCLUDE_DIR=<zmq-include>` + `-DMBEDTLS_ROOT=<mips-mbedtls>` for `dfsvc`).
-   - For **Cand 2 / 2M**, add `-DCMAKE_EXE_LINKER_FLAGS="-Wl,--gc-sections -Wl,--as-needed -static-libgcc"`.
-   - For **Cand 2P**, add `-Wl,--dynamic-linker=/usr/lib/deneb/ld-musl-mipsel-sf.so.1 -Wl,--enable-new-dtags -Wl,-rpath,/usr/lib/deneb`.
+3. Configure each of the four consumers (`ui`, `web`, `printsvc`, `dfsvc`) with `-DCMAKE_SKIP_RPATH=ON` and `-DZMQ_LIB=<path/to/libzmq.so>` (leaving `ZMQ_STATIC_PATH` and `ZMQ_LIBRARY` unset so CMake uses the `find_library(ZMQ_LIB zmq)` branch and omits direct `stdc++` linking). Pass the full combined `-DCMAKE_C_FLAGS="-march=24kec -mtune=24kec -msoft-float -ffunction-sections -fdata-sections -I<zmq-include>"` (or put `-I<zmq-include>` alongside those flags in the dynamic toolchain file) so CMake does not discard `CMAKE_C_FLAGS_INIT`; for `dfsvc`, also pass `-DZMQ_INCLUDE_DIR=<zmq-include>` and `-DMBEDTLS_ROOT=<mips-mbedtls>`.
+   - For **Cand 1**, use `-DCMAKE_EXE_LINKER_FLAGS="-Wl,--gc-sections -Wl,--as-needed"`.
+   - For **Cand 2 / 2M**, use `-DCMAKE_EXE_LINKER_FLAGS="-Wl,--gc-sections -Wl,--as-needed -static-libgcc"`.
+   - For **Cand 2P**, use Cand 2's full executable linker flags (`-Wl,--gc-sections -Wl,--as-needed -static-libgcc`) plus `-Wl,--dynamic-linker=/usr/lib/deneb/ld-musl-mipsel-sf.so.1 -Wl,--enable-new-dtags -Wl,-rpath,/usr/lib/deneb`.
 
 ### Standalone file totals (counting all required shared files)
 
 | Layout | Four executables + required shared files | Raw saving vs static | Tar + gzip-9 (host proxy) | Tar + xz (host proxy) |
 | --- | ---: | ---: | ---: | ---: |
-| **Static baseline** | 5,931,856 B (5.66 MiB) | Baseline | 2,451,616 B | 1,050,160 B |
-| **Cand 1:** Shared `libzmq.so.5` + separate `libstdc++.so.6`, `libgcc_s.so.1`, `libc.so` | 5,294,388 B (5.05 MiB) | +637,468 B (+10.7%) | 2,037,425 B (+16.9%) | 1,464,528 B (-39.5%) |
-| **Cand 2:** Shared `libzmq.so.5` (embedded C++/GCC + `-lgcc_eh`) + `libc.so` | 3,562,556 B (3.40 MiB) | +2,369,300 B (+39.9%) | 1,519,136 B (+38.0%) | 1,103,792 B (-5.1%) |
-| **Cand 2P:** Cand 2 with private `PT_INTERP=/usr/lib/deneb/ld-musl-mipsel-sf.so.1` (`-> libc.so`) and `DT_RUNPATH=/usr/lib/deneb` | 3,562,780 B (3.40 MiB) | +2,369,076 B (+39.9%) | 1,519,304 B (+38.0%) | 1,104,056 B (-5.1%) |
+| **Static baseline** | 5,931,856 B (5.66 MiB) | Baseline | 2,451,628 B | 1,049,652 B |
+| **Cand 1:** Shared `libzmq.so.5` + separate `libstdc++.so.6`, `libgcc_s.so.1`, `libc.so` | 5,245,076 B (5.00 MiB) | +686,780 B (+11.6%) | 2,031,589 B (+17.1%) | 1,463,744 B (-39.5%) |
+| **Cand 2:** Shared `libzmq.so.5` (embedded C++/GCC + `-lgcc_eh`) + `libc.so` | 3,513,276 B (3.35 MiB) | +2,418,580 B (+40.8%) | 1,515,832 B (+38.2%) | 1,102,788 B (-5.1%) |
+| **Cand 2P:** Cand 2 with private `PT_INTERP=/usr/lib/deneb/ld-musl-mipsel-sf.so.1` (`-> libc.so`) and `DT_RUNPATH=/usr/lib/deneb` | 3,513,436 B (3.35 MiB) | +2,418,420 B (+40.8%) | 1,515,874 B (+38.2%) | 1,102,832 B (-5.1%) |
 
 In musl, the dynamic loader is `libc.so` itself: for **Cand 2P**, `/usr/lib/deneb/ld-musl-mipsel-sf.so.1` is either a symlink to `/usr/lib/deneb/libc.so` (0 extra file-content bytes; included as a symlink entry in the Cand 2P tar/gzip/xz proxies above) or `libc.so` installed directly at that interpreter path (identical 791,840 B file size).
 
@@ -75,17 +76,17 @@ On OpenWrt, the base `libc` package already depends on `libgcc`, so both `libc.s
 
 | Phase 3 candidate (added on top of OpenWrt base `libc` + `libgcc`) | Added stripped bytes | Raw saving vs static | Tar + gzip-9 (host proxy) | Tar + xz (host proxy) |
 | --- | ---: | ---: | ---: | ---: |
-| **Static baseline** (4 static executables) | 5,931,856 B (5.66 MiB) | Baseline | 2,451,616 B | 1,050,160 B |
-| **Cand 1M (no other `libstdc++` user):** 4 dynamic apps + `libzmq.so.5` + `libstdc++.so.6` | 4,362,608 B (4.16 MiB) | +1,569,248 B (+26.5%) | 1,626,844 B (+33.6%) | 1,165,828 B (-11.0%) |
-| **Cand 2M (recommended Phase 3 candidate):** 4 dynamic apps + `libzmq.so.5` (embedded C++/GCC) | 2,770,716 B (2.64 MiB) | +3,161,140 B (+53.3%) | 1,150,736 B (+53.1%) | 830,756 B (+20.9%) |
-| **Cand 1M (if another Phase 3 package already installs `libstdc++.so.6`):** 4 dynamic apps + `libzmq.so.5` | 2,248,024 B (2.14 MiB) | +3,683,832 B (+62.1%) | 963,387 B (+60.7%) | 715,724 B (+31.8%) |
+| **Static baseline** (4 static executables) | 5,931,856 B (5.66 MiB) | Baseline | 2,451,628 B | 1,049,652 B |
+| **Cand 1M (no other `libstdc++` user):** 4 dynamic apps + `libzmq.so.5` + `libstdc++.so.6` | 4,313,296 B (4.11 MiB) | +1,618,560 B (+27.3%) | 1,625,055 B (+33.7%) | 1,164,804 B (-11.0%) |
+| **Cand 2M (recommended Phase 3 candidate):** 4 dynamic apps + `libzmq.so.5` (embedded C++/GCC) | 2,721,436 B (2.60 MiB) | +3,210,420 B (+54.1%) | 1,148,224 B (+53.2%) | 830,044 B (+20.9%) |
+| **Cand 1M (if another Phase 3 package already installs `libstdc++.so.6`):** 4 dynamic apps + `libzmq.so.5` | 2,198,712 B (2.10 MiB) | +3,733,144 B (+62.9%) | 960,059 B (+60.8%) | 714,908 B (+31.9%) |
 
-Deneb's Phase 3 image is C-only and does not plan any other `libstdc++.so.6` consumer, so **Cand 2M** saves 1,591,892 B (1.52 MiB) raw over **Cand 1M** while avoiding a standalone `libstdc++.so.6` package. If a future Phase 3 package independently requires `libstdc++.so.6`, **Cand 1M** should be re-evaluated.
+Deneb's Phase 3 image is C-only and does not plan any other `libstdc++.so.6` consumer, so **Cand 2M** saves 1,591,860 B (1.52 MiB) raw over **Cand 1M** while avoiding a standalone `libstdc++.so.6` package. If a future Phase 3 package independently requires `libstdc++.so.6`, **Cand 1M** should be re-evaluated.
 
 Per-file stripped sizes:
 
-- **Cand 1 / 1M:** `deneb-ui` 724,052 B, `deneb-api` 170,164 B, `deneb-printsvc` 80,900 B, `deneb-dfsvc` 568,308 B, `libzmq.so.5` 704,600 B, `libstdc++.so.6` 2,114,584 B, `libgcc_s.so.1` 139,940 B, `libc.so` 791,840 B.
-- **Cand 2 / 2P / 2M:** `deneb-ui` 731,604 B (2P: 731,732 B), `deneb-api` 174,248 B (2P: 174,280 B), `deneb-printsvc` 85,072 B (2P: 85,136 B), `deneb-dfsvc` 571,536 B, `libzmq.so.5` 1,208,256 B, `libc.so` 791,840 B.
+- **Cand 1 / 1M:** `deneb-ui` 682,868 B, `deneb-api` 166,068 B, `deneb-printsvc` 76,868 B, `deneb-dfsvc` 568,308 B, `libzmq.so.5` 704,600 B, `libstdc++.so.6` 2,114,584 B, `libgcc_s.so.1` 139,940 B, `libc.so` 791,840 B.
+- **Cand 2 / 2P / 2M:** `deneb-ui` 690,516 B (2P: 690,644 B), `deneb-api` 170,056 B, `deneb-printsvc` 81,072 B (2P: 81,104 B), `deneb-dfsvc` 571,536 B, `libzmq.so.5` 1,208,256 B, `libc.so` 791,840 B.
 
 Host `gzip -9` and `xz` figures are archive-compression proxies only, not target JFFS2 or SquashFS storage proofs. `lighttpd` and `deneb-mdns` do not link ZeroMQ or `libstdc++` and remain independent of this change.
 
