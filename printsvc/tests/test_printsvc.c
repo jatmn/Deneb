@@ -4009,6 +4009,7 @@ static void test_print_profile_helpers(void)
     assert(deneb_print_profile_format_set_material_command(
                material->guid, command, sizeof(command)) == 0);
     assert(strstr(command, "material_guid='506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9'") != NULL);
+    assert(strstr(command, " && uci -q commit ultimaker") != NULL);
 
     assert(deneb_print_profile_nozzle_choice_count() == 4);
     nozzle = deneb_print_profile_nozzle_choice(1);

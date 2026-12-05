@@ -16,12 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_MATERIAL_BUTTONS 16
-
 static lv_obj_t *screen = NULL;
 static lv_obj_t *status_label = NULL;
-static lv_obj_t *material_buttons[MAX_MATERIAL_BUTTONS];
-static size_t material_button_count = 0;
+static lv_obj_t *material_list = NULL;
 static char current_guid[64];
 
 static int import_usb_material_profiles(void)
@@ -38,15 +35,20 @@ static int import_usb_material_profiles(void)
 
 static void update_material_highlights(void)
 {
-    for (size_t i = 0; i < material_button_count; i++) {
+    if (!material_list)
+        return;
+
+    uint32_t child_count = lv_obj_get_child_count(material_list);
+    for (uint32_t i = 0; i < child_count; i++) {
+        lv_obj_t *btn = lv_obj_get_child(material_list, (int32_t)i);
         const deneb_print_profile_material_choice_t *choice =
-            deneb_print_profile_material_choice(i);
-        if (!material_buttons[i] || !choice)
+            deneb_print_profile_material_choice((size_t)i);
+        if (!btn || !choice)
             continue;
         bool active = current_guid[0] && strcmp(current_guid, choice->guid) == 0;
-        ui_style_btn(material_buttons[i], active ? UI_BTN_SELECTED : UI_BTN_DEFAULT);
+        ui_style_btn(btn, active ? UI_BTN_SELECTED : UI_BTN_DEFAULT);
         if (!active)
-            lv_obj_set_style_bg_color(material_buttons[i], lv_color_hex(UI_COLOR_CARD), 0);
+            lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_CARD), 0);
     }
 }
 
@@ -107,9 +109,6 @@ static void import_material_cb(lv_event_t *e)
 
 static lv_obj_t *set_material_create(void)
 {
-    material_button_count = 0;
-    memset(material_buttons, 0, sizeof(material_buttons));
-
     screen = ui_create_screen(8, 5, true);
     lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(screen, LV_FLEX_ALIGN_START,
@@ -125,18 +124,20 @@ static lv_obj_t *set_material_create(void)
     lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
 
+    material_list = ui_create_transparent_box(screen, 300, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(material_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_gap(material_list, 5, 0);
+
     size_t count = deneb_print_profile_material_choice_count();
     for (size_t i = 0; i < count; i++) {
         const deneb_print_profile_material_choice_t *choice =
             deneb_print_profile_material_choice(i);
         if (!choice)
             continue;
-        lv_obj_t *btn = ui_create_list_row(screen, 300, 34, NULL, 0,
-                                           choice->label, &deneb_font_12,
-                                           false, false, set_material_cb,
-                                           (void *)(intptr_t)i);
-        if (material_button_count < MAX_MATERIAL_BUTTONS)
-            material_buttons[material_button_count++] = btn;
+        ui_create_list_row(material_list, 300, 34, NULL, 0,
+                           choice->label, &deneb_font_12,
+                           false, false, set_material_cb,
+                           (void *)(intptr_t)i);
     }
 
     ui_create_list_row(screen, 300, 36, LV_SYMBOL_DOWNLOAD, UI_COLOR_CYAN,
@@ -152,8 +153,7 @@ static void set_material_destroy(void)
 {
     screen = NULL;
     status_label = NULL;
-    material_button_count = 0;
-    memset(material_buttons, 0, sizeof(material_buttons));
+    material_list = NULL;
 }
 
 const screen_ops_t screen_set_material = {

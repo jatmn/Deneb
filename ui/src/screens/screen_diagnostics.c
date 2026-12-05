@@ -24,20 +24,91 @@ static lv_obj_t *fan_btn = NULL;
 static lv_obj_t *fan_label = NULL;
 static int fan_on = 0;
 
-static void format_build_volume_temp(char *out, size_t out_sz, float temp_c)
+static void append_str(char *out, size_t out_sz, size_t *used, const char *s)
 {
-    const char *tmpl = locale_get("diagnostics.build_volume_fmt");
-    const char *marker = strstr(tmpl, "%.0f");
-    char num[16];
+    while (s && *s && *used + 1 < out_sz)
+        out[(*used)++] = *s++;
+}
 
-    snprintf(num, sizeof(num), "%.0f", temp_c);
-    if (!marker) {
-        snprintf(out, out_sz, "%s", tmpl);
+static void format_temp_value(char *out, size_t out_sz, float temp_c,
+                              char spec, int precision)
+{
+    if (spec == 'd' || spec == 'i') {
+        int rounded = (int)(temp_c >= 0.0f ? temp_c + 0.5f : temp_c - 0.5f);
+        snprintf(out, out_sz, "%d", rounded);
         return;
     }
 
-    size_t prefix_len = (size_t)(marker - tmpl);
-    snprintf(out, out_sz, "%.*s%s%s", (int)prefix_len, tmpl, num, marker + 4);
+    if (precision == 1)
+        snprintf(out, out_sz, "%.1f", temp_c);
+    else if (precision >= 2)
+        snprintf(out, out_sz, "%.2f", temp_c);
+    else
+        snprintf(out, out_sz, "%.0f", temp_c);
+}
+
+static void format_build_volume_temp(char *out, size_t out_sz, float temp_c)
+{
+    const char *tmpl = locale_get("diagnostics.build_volume_fmt");
+    size_t used = 0;
+    bool substituted = false;
+
+    if (!out || out_sz == 0)
+        return;
+    out[0] = '\0';
+
+    for (const char *p = tmpl; *p && used + 1 < out_sz;) {
+        if (p[0] == '%' && p[1] == '%') {
+            out[used++] = '%';
+            p += 2;
+            continue;
+        }
+        if (p[0] == '%' && !substituted) {
+            const char *q = p + 1;
+            int precision = 0;
+
+            /* Optional single-argument positional specifier "1$" */
+            if (q[0] == '1' && q[1] == '$')
+                q += 2;
+
+            while (*q == '-' || *q == '+' || *q == ' ' || *q == '#' || *q == '0')
+                q++;
+            while (*q >= '0' && *q <= '9')
+                q++;
+
+            if (*q == '.') {
+                q++;
+                int prec_val = 0;
+                while (*q >= '0' && *q <= '9') {
+                    if (prec_val < 10)
+                        prec_val = prec_val * 10 + (*q - '0');
+                    q++;
+                }
+                precision = prec_val;
+            }
+
+            if (*q == 'l' || *q == 'L')
+                q++;
+
+            if (*q == 'f' || *q == 'F' || *q == 'g' || *q == 'G' ||
+                *q == 'd' || *q == 'i' || *q == 's') {
+                char num[24];
+                format_temp_value(num, sizeof(num), temp_c, *q, precision);
+                append_str(out, out_sz, &used, num);
+                p = q + 1;
+                substituted = true;
+                continue;
+            }
+        }
+        out[used++] = *p++;
+    }
+
+    if (!substituted) {
+        char fallback[24];
+        snprintf(fallback, sizeof(fallback), " %.0f C", temp_c);
+        append_str(out, out_sz, &used, fallback);
+    }
+    out[used] = '\0';
 }
 
 static void update_diag_labels(void)

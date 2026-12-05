@@ -125,11 +125,14 @@ static void apply_badge_state(deneb_print_display_state_t state)
             bg = UI_COLOR_CYAN_SOFT;
             fg = UI_COLOR_CYAN;
             break;
+        case DENEB_PRINT_DISPLAY_STATE_PREPARING:
+            bg = UI_COLOR_SELECT_BG;
+            fg = UI_COLOR_PRIMARY_BDR;
+            break;
         case DENEB_PRINT_DISPLAY_STATE_PAUSED:
         case DENEB_PRINT_DISPLAY_STATE_PAUSING:
-        case DENEB_PRINT_DISPLAY_STATE_PREPARING:
-            bg = UI_COLOR_WARN_SOFT;
-            fg = UI_COLOR_WARN;
+            bg = UI_COLOR_CARD_ALT;
+            fg = UI_COLOR_TEXT;
             break;
         case DENEB_PRINT_DISPLAY_STATE_IDLE:
         default:
