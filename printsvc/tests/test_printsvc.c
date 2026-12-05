@@ -3985,6 +3985,82 @@ static void test_status_state_helpers(void)
                                          1) < 0);
 }
 
+static void verify_set_material_command_execution(const char *command)
+{
+    const char *tmp = getenv("TMPDIR");
+    char dir[256];
+    char uci_path[sizeof(dir) + sizeof("/uci")];
+    char log_path[sizeof(dir) + sizeof("/uci.log")];
+    char exec_cmd[1024];
+    char log_buf[512];
+    FILE *f;
+    size_t nread;
+
+    int len = snprintf(dir, sizeof(dir), "%s/deneb-material-cmd-XXXXXX",
+                       tmp ? tmp : "/tmp");
+    assert(len >= 0 && (size_t)len < sizeof(dir) && mkdtemp(dir));
+    snprintf(uci_path, sizeof(uci_path), "%s/uci", dir);
+    snprintf(log_path, sizeof(log_path), "%s/uci.log", dir);
+
+    f = fopen(uci_path, "w");
+    assert(f != NULL);
+    fputs("#!/bin/sh\n"
+          "printf '%s\\n' \"$*\" >> \"$UCI_LOG\"\n"
+          "if [ \"$2\" = \"$UCI_FAIL_OP\" ]; then exit 1; fi\n"
+          "exit 0\n",
+          f);
+    assert(fclose(f) == 0);
+    assert(chmod(uci_path, 0700) == 0);
+
+    /* Case 1: uci set fails -> command fails and commit is never invoked. */
+    snprintf(exec_cmd, sizeof(exec_cmd),
+             "export PATH='%s':\"$PATH\" UCI_LOG='%s' UCI_FAIL_OP=set; %s",
+             dir, log_path, command);
+    assert(system(exec_cmd) != 0);
+    f = fopen(log_path, "r");
+    assert(f != NULL);
+    nread = fread(log_buf, 1, sizeof(log_buf) - 1, f);
+    log_buf[nread] = '\0';
+    assert(fclose(f) == 0);
+    assert(strstr(log_buf, "-q set ultimaker.option.material_guid=") != NULL);
+    assert(strstr(log_buf, "commit") == NULL);
+    assert(strstr(log_buf, "revert") == NULL);
+    assert(unlink(log_path) == 0);
+
+    /* Case 2: uci set succeeds, commit fails -> command fails and reverts GUID. */
+    snprintf(exec_cmd, sizeof(exec_cmd),
+             "export PATH='%s':\"$PATH\" UCI_LOG='%s' UCI_FAIL_OP=commit; %s",
+             dir, log_path, command);
+    assert(system(exec_cmd) != 0);
+    f = fopen(log_path, "r");
+    assert(f != NULL);
+    nread = fread(log_buf, 1, sizeof(log_buf) - 1, f);
+    log_buf[nread] = '\0';
+    assert(fclose(f) == 0);
+    assert(strstr(log_buf, "-q set ultimaker.option.material_guid=") != NULL);
+    assert(strstr(log_buf, "-q commit ultimaker") != NULL);
+    assert(strstr(log_buf, "-q revert ultimaker.option.material_guid") != NULL);
+    assert(unlink(log_path) == 0);
+
+    /* Case 3: both set and commit succeed -> exits 0 without revert. */
+    snprintf(exec_cmd, sizeof(exec_cmd),
+             "export PATH='%s':\"$PATH\" UCI_LOG='%s' UCI_FAIL_OP=none; %s",
+             dir, log_path, command);
+    assert(system(exec_cmd) == 0);
+    f = fopen(log_path, "r");
+    assert(f != NULL);
+    nread = fread(log_buf, 1, sizeof(log_buf) - 1, f);
+    log_buf[nread] = '\0';
+    assert(fclose(f) == 0);
+    assert(strstr(log_buf, "-q set ultimaker.option.material_guid=") != NULL);
+    assert(strstr(log_buf, "-q commit ultimaker") != NULL);
+    assert(strstr(log_buf, "revert") == NULL);
+
+    assert(unlink(log_path) == 0);
+    assert(unlink(uci_path) == 0);
+    assert(rmdir(dir) == 0);
+}
+
 static void test_print_profile_helpers(void)
 {
     char value[64];
@@ -4009,7 +4085,7 @@ static void test_print_profile_helpers(void)
     assert(deneb_print_profile_format_set_material_command(
                material->guid, command, sizeof(command)) == 0);
     assert(strstr(command, "material_guid='506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9'") != NULL);
-    assert(strstr(command, " && uci -q commit ultimaker") != NULL);
+    verify_set_material_command_execution(command);
 
     assert(deneb_print_profile_nozzle_choice_count() == 4);
     nozzle = deneb_print_profile_nozzle_choice(1);

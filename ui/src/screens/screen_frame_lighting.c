@@ -85,11 +85,13 @@ static void update_status_label(void)
 static void light_cb(lv_event_t *e)
 {
     int enabled = (int)(intptr_t)lv_event_get_user_data(e);
+    deneb_frame_light_state_t next_light = saved_light;
     int output_brightness;
 
-    saved_light.enabled = enabled ? 1 : 0;
-    output_brightness = deneb_frame_light_output_brightness(&saved_light);
+    next_light.enabled = enabled ? 1 : 0;
+    output_brightness = deneb_frame_light_output_brightness(&next_light);
     if (apply_light_pwm(output_brightness) == 0) {
+        saved_light = next_light;
         save_light_state();
         update_status_label();
     } else if (status_label) {

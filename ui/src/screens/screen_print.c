@@ -269,7 +269,7 @@ static lv_obj_t *print_create(void)
     lv_obj_set_style_text_color(refresh_btn, lv_color_hex(UI_COLOR_CYAN), 0);
 
     /* Scrollable file list card */
-    file_list = ui_create_card(print_screen, 308, 84, 4);
+    file_list = ui_create_card(print_screen, 308, 78, 4);
     lv_obj_set_flex_flow(file_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_gap(file_list, 3, 0);
     lv_obj_add_flag(file_list, LV_OBJ_FLAG_SCROLLABLE);
