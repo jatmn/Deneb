@@ -167,6 +167,11 @@ explicitly approved.
 4. Cross-build every Deneb component against the new OpenWrt SDK. Prefer dynamic
    linking for libc and genuinely shared large libraries only after measuring
    total flash/RSS; keep leaf utilities static when it improves recovery.
+   Sharing `libzmq.so.5` (with statically embedded C++ and GCC runtimes) is
+   scoped to this phase rather than the legacy OpenWrt 18.06 `.deneb` lane; see
+   [the 2026-12-04 MIPS shared ZeroMQ evaluation](evidence/MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md)
+   for the host size/ABI/license record and the remaining target flash, RSS,
+   four-client IPC, and rollback gates.
 5. Boot non-destructively first (U-Boot RAM/TFTP if supported, otherwise a
    dedicated recovery-safe test method). Validate hardware without heating or
    motion, then progress through the functional matrix.
