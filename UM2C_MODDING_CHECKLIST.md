@@ -1,6 +1,6 @@
 # Deneb UM2C Modding Checklist
 
-Reconciled: 2026-07-22
+Reconciled: 2026-12-04
 
 > **Machine-audited acceptance inventory:** release scripts validate portions
 > of this file at its current path. It is not the current project dashboard or
@@ -85,7 +85,8 @@ Documentation navigation and historical evidence are indexed in
   channels unless stock/native summaries pass verifier and strict comparator
   checks.
 - [x] Diagnostics log growth from native print-service flow-counter churn was
-  mitigated with throttling and startup truncation.
+  mitigated with throttling, startup truncation, and runtime 1 MiB
+  two-generation log rotation (runtime rotation has **HOST** coverage).
 - [ ] Establish broader stock baselines for booting, printing, paused,
   uploading, updating, diagnostics export, web polling, and Cura monitor paths.
 - [ ] Run Valgrind Memcheck where practical for host-buildable native C changes,
@@ -179,8 +180,10 @@ long-soak proof.
   mitigation, short repeated-job stability, strict stock/native resource
   comparison, and historical bounded pause/resume for the named packages.
   Historical Pause evidence does not satisfy the current promotion gate: the
-  newest hands-on Pause matrix failed and the source mitigation has host proof
-  only.
+  newest hands-on Pause matrix failed, current source mitigations (`Pausing`
+  state, one-in-flight streaming, `M400` drain before `M114`, repeated-Pause
+  snapshot preservation) have **HOST** proof only, and `motion_policy.c` still
+  commands `Z205`.
 - [ ] Prove LCD hands-on workflow against native service. Some start/abort and
   completion slices pass, but the newest physical Pause test failed and
   material/leveling flows remain incomplete.

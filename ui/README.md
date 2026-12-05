@@ -48,7 +48,7 @@ ui/
     mipsel-linux-gnu-toolchain.cmake    Alternative (glibc)
     mips-openwrt-toolchain.cmake        OpenWrt SDK toolchain
   config/
-    lv_conf.h                           LVGL v9 config (320x240, 48KB heap)
+    lv_conf.h                           LVGL v9 config (320x240, 160KB heap)
   init/
     deneb-ui.init                       OpenWrt procd init script
   installer/
@@ -67,6 +67,7 @@ ui/
     net_utils.c / net_utils.h           Shared USB network config helpers
     wifi_setup.c / wifi_setup.h         wifi.txt import and UCI apply logic
     eth_setup.c / eth_setup.h           eth.txt import and UCI apply logic
+    ui_theme.h                          Cygnus Observatory palette and style helpers
     drivers/
       fb_driver.c / fb_driver.h         /dev/fb0 mmap (Linux target)
       touch_driver.c / touch_driver.h   evdev touchscreen (Linux target)
@@ -74,8 +75,9 @@ ui/
       touch_driver_stub.c               Host build stub
     screens/
       screen_home.c                     Main menu
-      screen_status.c                   Live status from coordinator
+      screen_status.c                   Live status from native deneb-printsvc
       screen_print.c                    USB file browser + print control
+      screen_print_conflict.c           Material/nozzle mismatch confirmation
       screen_material.c                 Material workflows
       screen_maintenance.c              Maintenance menu
       screen_jog.c                      X/Y/Z jogging + bed control
@@ -107,7 +109,7 @@ ui/
 
 Requires the complete Debian/Linux environment (native Debian or Debian under WSL 2) in
 [../docs/WSL_BUILD_ENVIRONMENT.md](../docs/WSL_BUILD_ENVIRONMENT.md), including
-the manually bootstrapped static mbedTLS tree. The abbreviated commands below
+the scripted static Mbed TLS tree. The abbreviated commands below
 are not sufficient on a fresh machine by themselves.
 
 #### Native Debian/Linux
@@ -155,17 +157,17 @@ https://deneb3d.dev/docs/updating/. Stock firmware cannot install `.deneb`
 packages until bootstrap is present.
 
 The installer will:
-- Back up the stock menu init script
-- Disable the stock Cygnus menu (S96)
-- Install the Deneb UI, web/API runtime, init scripts, and locales. Digital
+- Back up the stock menu, printserver, coordinator, digitalfactory, and compile_all init scripts
+- Disable the stock Cygnus menu (S96), prune stock Python touchscreen UI files (retaining shared `menu_settings.py` and `machine_config.json`), and disable stock `compile_all`
+- Install the Deneb UI, native `deneb-printsvc`, native `deneb-dfsvc`, web/API runtime, init scripts, and locales. Digital
   Factory touchscreen actions are handled by the local `deneb-api
   digital-factory` command mode.
-- Patch the stock coordinator ZMQ poll-state issue that can pin CPU after updates
+- Replace `/etc/init.d/printserver` with the native handoff shim and `/etc/init.d/coordinator` with the disabled shim so stock Python print/coordinator services do not start by default
 - Disable the stock WiFi AP/captive portal, remove the obsolete stock web
   assets from the live filesystem view with overlayfs, disable AP-side
   DHCP/DNS/IPv6 server services without removing their read-only base-image
   binaries, and replace setup with USB import
-- Reboot into the new UI
+- Reboot into the new UI after all install and audit steps succeed
 
 ## Network Setup
 
@@ -184,7 +186,8 @@ Command format: `COMMAND<json_payload`
 - `GCODE<["M140 S60"]` - Send G-code
 - `MACRO<{"macro":"home_and_center_head.gcode"}` - Run macro
 - `JOB<{"file":"/mnt/sda1/file.gcode","source":"USB","uuid":"0"}` - Start print
-- `PAUSE<{} / RESUME<{} / ABORT<{} - Print control
+- `PAUSE<{}` / `RESUME<{}` / `ABORT<{}` - Print control
+- `CANCEL_MANUAL<{"operation":"<id>"}` - Cancel an active manual/macro operation
 
 See docs/BACKEND_IPC_PROTOCOL.md for full details.
 
@@ -193,7 +196,7 @@ See docs/BACKEND_IPC_PROTOCOL.md for full details.
 Deneb uses the existing `/usr/bin/deneb-api digital-factory` local command mode
 for UI-side Digital Factory status, connect, and disconnect actions. This keeps
 the connector logic out of `deneb-ui` while reusing the C web/API binary that
-already links the coordinator ZeroMQ stack. No Deneb-owned Python Digital
+already links the ZeroMQ stack. No Deneb-owned Python Digital
 Factory bridge and no standalone `deneb-df-bridge` binary are packaged or kept
 as runtime fallbacks.
 

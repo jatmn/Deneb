@@ -1,6 +1,6 @@
 # Third-Party Slicer Compatibility
 
-Last reconciled: 2026-07-10
+Last reconciled: 2026-12-04
 
 Operator summary: https://deneb3d.dev/docs/slicer-compatibility/
 
@@ -81,7 +81,9 @@ fixtures prove the combined behavior.
 
 ## Known source discrepancy
 
-Current native prime paths emit G10, while public Connect source removed G10 and
-G11. Existing Cura happy-path target evidence does not prove those individual
-commands behaved as intended. Resolve that discrepancy before publishing
-third-party profiles or treating the command table as a final allowlist.
+Current native prime, abort, pause, and resume paths (`printsvc/src/job_streamer.c`,
+`gcode_rewrite.c`, and `motion_policy.c`) emit `G10`, while public Connect
+source removed `G10` and `G11`. Existing Cura happy-path target evidence does
+not prove those individual commands behaved as intended. Resolve that
+discrepancy before publishing third-party profiles or treating the command
+table as a final allowlist.

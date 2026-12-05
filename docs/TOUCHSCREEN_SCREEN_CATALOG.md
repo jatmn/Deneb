@@ -7,7 +7,7 @@ This file is the host-renderer capture procedure. Screenshots are written to
 `BACKEND_COMM_STUB=ON`. They are deterministic layout references with stub
 data, not live printer photos.
 
-Screenshot set regenerated from commit `ab2741a` on 2026-07-22.
+Screenshot set regenerated from commit `846ad5e` (PR #148, Cygnus Observatory theme overhaul) on 2026-12-04.
 
 ## Regenerate
 

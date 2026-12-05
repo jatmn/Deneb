@@ -16,7 +16,7 @@ The first-stage native service preserves the stock client contract:
 - Command REP: `tcp://127.0.0.1:5556`
 - Status topic: `10001`
 - Command framing: `COMMAND<json>`
-- Commands: `GCODE`, `MACRO`, `JOB`, `ABORT`, `PAUSE`, and `RESUME`
+- Commands: `GCODE`, `MACRO`, `JOB`, `ABORT`, `CANCEL_MANUAL`, `PAUSE`, and `RESUME`
 
 Deneb touchscreen and web/API clients route to this native endpoint through
 `common/print/print_backend_route.*`.

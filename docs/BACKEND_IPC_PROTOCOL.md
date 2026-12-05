@@ -65,6 +65,7 @@ lines that exceed the parser's bounds before dispatch.
 - MACRO<{"macro":"init.gcode"}           - Execute Deneb-owned native macro
 - JOB<{"file":"/mnt/sda1/file.gcode","source":"USB","uuid":"0"} - Start print
 - ABORT<{}                               - Abort current print
+- CANCEL_MANUAL<{"operation":"<id>"}     - Cancel an active manual/macro operation by token
 - PAUSE<{}                               - Pause print
 - RESUME<{}                              - Resume print
 

@@ -21,7 +21,7 @@ Browser/Cura  --->  lighttpd (:80)  --->  deneb-api (Unix socket)
 - **lighttpd** serves static files and reverse-proxies `/api/v1/*` and `/cluster-api/v1/*` to deneb-api
 - **deneb-api** implements the UltiMaker REST API v1, connecting to native `deneb-printsvc` via ZeroMQ by default
 - **deneb-mdns** advertises the printer on `_ultimaker._tcp.local.` for Cura's local discovery browser
-- **Static web UI** is vanilla HTML/CSS/JS (115.7 KiB tracked on 2026-07-22), no frameworks
+- **Static web UI** is vanilla HTML/CSS/JS (117.0 KiB tracked on 2026-12-04), no frameworks
 
 For the Cura-specific discovery, plugin, and upload/start behavior, see
 [Cura integration](CURA_INTEGRATION.md). Operator setup is at
@@ -29,8 +29,8 @@ https://deneb3d.dev/docs/web-ui/
 
 ## Resource Evidence
 
-The current static frontend is framework-free and totals 115.7 KiB in
-`web/www` as of 2026-07-22. Dated target RSS, concurrency, and descriptor
+The current static frontend is framework-free and totals 117.0 KiB in
+`web/www` as of 2026-12-04. Dated target RSS, concurrency, and descriptor
 measurements live in
 [TARGET_AUTOMATION_2026-07-10.md](evidence/TARGET_AUTOMATION_2026-07-10.md).
 They are observations, not fixed per-component budgets. Every Web-stack change

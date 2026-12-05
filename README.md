@@ -14,9 +14,12 @@ Deneb is rewriting the firmware's Python application layer in C so Python can
 be removed from the final image entirely. The completed C replacements have
 reduced the measured idle Python-service footprint by 76.4%, from 113.2 MB to
 26.7 MB VSZ. All seven coordinator-replacement workstreams are covered: three
-are closed and four need final target proof or fixes. The documented remaining
-work is those hardware gates, a Python-free bootstrap/rollback path, and a
-replacement for the Python AVR programming and recovery tooling.
+are closed and four need final target proof or fixes. Remaining work to remove
+Python completely covers those hardware gates, replacing the Python AVR
+programmer/recovery path (a host-tested STK500v2 readback verifier exists, but
+flashing and recovery remain open), retiring the stock-patching bootstrap and
+stock rollback paths, and building a Deneb-owned OpenWrt image without the
+read-only stock Python base.
 
 > Experimental: not yet a stable replacement firmware or independent image.
 
@@ -35,7 +38,7 @@ separate community mod, not official UltiMaker firmware.
 | Touchscreen | **Experimental** | Native LVGL UI adds vertical swipe scrolling and horizontal drag sliders; Pause safety, material, leveling Cancel, update UX, and diagnostics remain open. |
 | Print service | **Experimental** | One native backend executes USB, local-network Cura/Web/API, and Digital Factory jobs; Pause/Resume and long-soak stability are not release-ready. |
 | Web/API/Cura | **MVP** | Adds the stock-missing local-network discovery, upload, monitoring, control, and basic Web UI; connection cleanup, storage UX, security, and failure recovery need work. |
-| Python elimination | **In progress** | 76.4% of measured stock Python-service VSZ is removed from the idle stack. All 7 coordinator workstreams have implementation/decision coverage: 3 are closed and 4 await bounded target proof or fixes for material, leveling Cancel, Pause/Resume, diagnostics, and recovery. Native rollback/bootstrap and AVR recovery also remain. |
+| Python elimination | **In progress** | 76.4% of measured stock Python-service VSZ is removed from the idle stack. All 7 coordinator workstreams have implementation/decision coverage: 3 are closed and 4 await bounded target proof or fixes for material, leveling Cancel, Pause/Resume, diagnostics, and recovery. Native AVR flashing/recovery (beyond the host-only readback verifier), stock-free bootstrap/rollback, and replacing the read-only stock squashfs base image also remain. |
 | Resource optimization | **In progress** | Retain lighttpd as the HTTP front end and move more generic HTTP work into it where that improves reliability without exceeding resource limits. |
 | Independent image and modern Marlin | **Planned** | Current OpenWrt hardware support, safe recovery, and the controller port are not complete. |
 

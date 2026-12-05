@@ -206,7 +206,9 @@ build is needed to create this Cura package.
   progress and timer behavior.
 - Confirm local-storage and USB-removal-safe behavior for uploaded jobs.
 - Add free-space and failure-mode validation around uploads.
-- Decide how much of the current web/touch/API print-control duplication moves
-  into the native `deneb-printsvc` rewrite.
+- Keep client adapters (`ui/`, `web/`) aligned with the shared `common/print/`
+  and `deneb-printsvc` ownership boundaries enforced by
+  `deneb-printsvc-integration-audit`, and retire remaining pending-job file
+  shims once a single native state API replaces them.
 - Keep cluster API compatibility tests in sync with Cura behavior rather than
   only with static endpoint assumptions.
