@@ -1,8 +1,13 @@
 ---
 title: Ethernet setup
+kicker: "03 // Network Setup"
+subtitle: "Ethernet uses DHCP out of the box—use a plain-text eth.txt file on a FAT32 USB drive whenever you want static IP, custom DNS, hostname, or NTP servers."
+badge: "Interactive eth.txt builder"
+badgeType: ok
+audience: "Wired LAN"
+artifact: "eth.txt"
 weight: 100
 ---
-
 
 Deneb supports configuring the wired Ethernet interface via a file-based
 approach: create an `eth.txt` file on a USB drive, insert it into the printer,
@@ -11,12 +16,71 @@ and import via the touchscreen.
 Related: [WiFi setup](/docs/wifi-setup/), [UI README](https://github.com/jatmn/Deneb/blob/main/ui/README.md), and the
 [eth.txt example template](https://github.com/jatmn/Deneb/blob/main/ui/eth.txt.example).
 
+## Interactive `eth.txt` builder
+
+Generate a clean `eth.txt` locally in your browser, copy it to a FAT32 USB root, and import via **Settings > Network > Load Ethernet Settings from USB**.
+
+<div class="deneb-builder" data-net-builder="eth">
+  <div class="deneb-builder-bar">
+    <span class="deneb-builder-title">eth.txt generator</span>
+    <div class="deneb-builder-presets" role="group" aria-label="Ethernet presets">
+      <button type="button" class="deneb-filter-btn is-active" data-preset="static" aria-pressed="true">Simple Static</button>
+      <button type="button" class="deneb-filter-btn" data-preset="full" aria-pressed="false">Full + NTP</button>
+      <button type="button" class="deneb-filter-btn" data-preset="dhcp" aria-pressed="false">Reset to DHCP</button>
+    </div>
+  </div>
+  <div class="deneb-builder-body">
+    <div class="deneb-builder-form">
+      <div class="deneb-field">
+        <label for="eth-ip">Static IP (optional)</label>
+        <input id="eth-ip" type="text" data-field="ip" value="192.168.1.100" maxlength="47" autocomplete="off">
+      </div>
+      <div class="deneb-field">
+        <label for="eth-mask">Netmask (static IP only)</label>
+        <input id="eth-mask" type="text" data-field="netmask" value="255.255.255.0" maxlength="47" autocomplete="off">
+      </div>
+      <div class="deneb-field">
+        <label for="eth-gw">Gateway (static IP only)</label>
+        <input id="eth-gw" type="text" data-field="gateway" value="192.168.1.1" maxlength="47" autocomplete="off">
+      </div>
+      <div class="deneb-field">
+        <label for="eth-host">Hostname (optional)</label>
+        <input id="eth-host" type="text" data-field="hostname" placeholder="Printer-3D-01" maxlength="63" autocomplete="off">
+      </div>
+      <div class="deneb-field is-full">
+        <label for="eth-dns">DNS server(s) (static IP only, space-separated)</label>
+        <input id="eth-dns" type="text" data-field="dns" value="8.8.8.8" maxlength="127" autocomplete="off">
+      </div>
+      <div class="deneb-field is-full">
+        <label for="eth-ntp">NTP server(s) (blank keeps existing)</label>
+        <input id="eth-ntp" type="text" data-field="ntp" placeholder="0.us.pool.ntp.org 1.us.pool.ntp.org" maxlength="127" autocomplete="off">
+      </div>
+    </div>
+    <div class="deneb-builder-preview">
+      <div class="deneb-builder-preview-head">
+        <span>USB_ROOT/eth.txt</span>
+        <div class="deneb-builder-actions">
+          <button type="button" class="deneb-builder-btn" data-builder-copy data-label="Copy">Copy</button>
+          <button type="button" class="deneb-builder-btn is-primary" data-builder-download>Download</button>
+        </div>
+      </div>
+      <pre class="deneb-builder-code" data-builder-output>ip=192.168.1.100
+netmask=255.255.255.0
+gateway=192.168.1.1
+dns=8.8.8.8
+</pre>
+      <p class="deneb-builder-status" data-builder-status role="status" aria-live="polite" hidden></p>
+      <div class="deneb-builder-foot">Runs 100% locally in your browser · UTF-8 (no BOM) · LF line endings</div>
+    </div>
+  </div>
+</div>
+
 ## Quick Start
 
 1. Create a file called `eth.txt` on a USB drive (FAT32 formatted)
 2. Add your desired settings (at minimum, just `ip=` for static):
 
-```
+```ini
 ip=192.168.1.100
 gateway=192.168.1.1
 ```
@@ -25,8 +89,10 @@ gateway=192.168.1.1
 4. On the touchscreen: **Settings > Network > Load Ethernet Settings from USB**
 5. Wait for confirmation.
 
-If no `eth.txt` is present or all fields are omitted, the Ethernet interface
-uses DHCP (the default).
+<div class="deneb-callout">
+  <p class="deneb-callout-title">DHCP by default</p>
+  <p>If no <code>eth.txt</code> is present or all IP fields are omitted, the Ethernet interface uses DHCP automatically. You can return to DHCP anytime from <strong>Settings &gt; Network &gt; Reset Ethernet to DHCP</strong>.</p>
+</div>
 
 ## Supported Fields
 
@@ -83,7 +149,7 @@ Multiple NTP servers can be space-separated: `ntp=0.us.pool.ntp.org 1.us.pool.nt
 
 ### Simple static IP
 
-```
+```ini
 ip=192.168.1.100
 gateway=192.168.1.1
 dns=8.8.8.8
@@ -91,7 +157,7 @@ dns=8.8.8.8
 
 ### Full static config with hostname and NTP
 
-```
+```ini
 hostname=Printer-3D-01
 ip=10.0.0.50
 netmask=255.255.255.0
@@ -102,7 +168,7 @@ ntp=0.us.pool.ntp.org 1.us.pool.ntp.org
 
 ### Reset to DHCP (empty file or no ip field)
 
-```
+```ini
 # This file resets Ethernet to DHCP
 # (omit ip= to use DHCP)
 ```

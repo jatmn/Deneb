@@ -1,5 +1,11 @@
 ---
 title: Cura plugin setup
+kicker: "02 // Using Deneb"
+subtitle: "Drop the prebuilt Deneb plugin into UltiMaker Cura 5.13 to discover your printer over LAN and send prints using the stock UM2+ Connect profile."
+badge: "Tested: Cura 5.13"
+badgeType: ok
+audience: "Desktop slicer users"
+artifact: "DenebUM2CNetworkPrinting.curapackage"
 weight: 60
 ---
 
@@ -11,6 +17,44 @@ anything, and you do not copy this file onto the printer.
 
 Want the build commands, or an explanation of how the connection works? Use
 the [Cura technical guide](/docs/cura-technical/).
+
+<div class="deneb-compare" aria-label="Where the Cura plugin goes vs printer firmware files">
+  <div class="deneb-compare-card is-ok">
+    <span class="deneb-compare-kicker">Goes on your computer</span>
+    <h3>Cura desktop plugin</h3>
+    <code class="deneb-kv-cmd">DenebUM2CNetworkPrinting.curapackage</code>
+    <p>Drag directly into UltiMaker Cura's main window on your desktop computer, then restart Cura.</p>
+  </div>
+  <div class="deneb-compare-card">
+    <span class="deneb-compare-kicker">Stays on the printer</span>
+    <h3>Full Deneb firmware stack</h3>
+    <code class="deneb-kv-cmd">Deneb_Update_&lt;version&gt;.deneb</code>
+    <p>Required on the printer before connecting Cura. The get-started bootstrap image alone is not enough—finish <a href="/docs/getting-started/">Technical installation</a> first.</p>
+  </div>
+</div>
+
+<div class="deneb-arch-flow" aria-label="4-step Cura setup overview">
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">Step 01</span>
+    <span class="deneb-arch-node-title">Download package</span>
+    <span class="deneb-arch-node-desc">Grab <code>.curapackage</code> from the <code>cura-plugin</code> release.</span>
+  </div>
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">Step 02</span>
+    <span class="deneb-arch-node-title">Drag into Cura</span>
+    <span class="deneb-arch-node-desc">Drop onto Cura's build plate area, then restart Cura completely.</span>
+  </div>
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">Step 03</span>
+    <span class="deneb-arch-node-title">Add local printer</span>
+    <span class="deneb-arch-node-desc">Pick <strong>(Deneb UM2C)</strong> from discovered LAN printers.</span>
+  </div>
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">Step 04</span>
+    <span class="deneb-arch-node-title">Check Monitor</span>
+    <span class="deneb-arch-node-desc">Confirm profile is <strong>UltiMaker 2+ Connect</strong> and online.</span>
+  </div>
+</div>
 
 ## Before you start
 
@@ -25,8 +69,10 @@ You need:
 - Your computer and the printer on the **same trusted network**. The printer
   can use [Wi-Fi](/docs/wifi-setup/) or [Ethernet](/docs/ethernet-setup/).
 
-Deneb is experimental. Keep the printer on a network you trust. Do not expose
-it to the public internet.
+<div class="deneb-callout deneb-callout-warn">
+  <p class="deneb-callout-title">Desktop plugin, not printer firmware</p>
+  <p><code>DenebUM2CNetworkPrinting.curapackage</code> is installed on the computer running Cura—do not copy it to the printer's USB drive. Keep the printer on a trusted local network and never expose it to the public internet.</p>
+</div>
 
 ## 1. Get the plugin file
 
@@ -81,19 +127,24 @@ and the printer is connected.
 
 ## If something does not work
 
-- **Cura does not accept the file:** check that its name ends in
-  `.curapackage`, not `.zip`, and that you dropped it onto the main window.
-  If Cura reports an incompatible package, check your Cura version against
-  the tested version above.
-- **The printer is missing:** restart Cura after installing the plugin,
-  check that both devices are on the same network, then try **Refresh**.
-  Guest networks or a VPN can prevent devices from finding each other.
-- **Discovery still fails:** use **Add printer by IP** in the network-printer
-  list and enter the printer's local IP address from its network settings.
-- **Cura shows the printer as offline:** check the printer's network connection
-  and confirm you selected the network entry rather than an older offline one.
-- **Only the get-started image is installed:** install the full Deneb package
-  before trying to connect from Cura.
+<div class="deneb-mini-grid">
+  <div class="deneb-mini-card">
+    <h3>Cura does not accept the file</h3>
+    <p>Check that its name ends in <code>.curapackage</code>, not <code>.zip</code>, and that you dropped it onto the main window. If Cura reports an incompatible package, check your Cura version against Cura 5.13.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3>The printer is missing</h3>
+    <p>Restart Cura after installing the plugin, confirm both devices are on the same network, then click <strong>Refresh</strong>. Guest networks or a VPN can block mDNS discovery.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3>Discovery still fails</h3>
+    <p>Use <strong>Add printer by IP</strong> in Cura's network-printer list and enter the printer's local IP address shown in its network settings.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3>Offline or bootstrap-only printer</h3>
+    <p>Confirm you selected the network printer entry rather than an older offline one, and ensure the full Deneb <code>.deneb</code> package is installed (not just the get-started image).</p>
+  </div>
+</div>
 
 For build commands, discovery details, and known limitations, use the
 [Cura technical guide](/docs/cura-technical/).

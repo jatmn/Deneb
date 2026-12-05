@@ -1,28 +1,68 @@
 ---
 title: Build environment
+kicker: "04 // Building From Source"
+subtitle: "Cross-compile all native Deneb services for MIPS little-endian musl (MT7688 soft-float ABI) on native Debian/Linux or Windows with Debian WSL 2."
+badge: "OpenWrt 25.12.6 · musl"
+badgeType: info
+audience: "Release builders"
+artifact: "dist/Deneb_Update_*.deneb"
 weight: 120
 ---
 
-
 Deneb release builds run on Debian or another Debian-compatible Linux host. The target uses Linux/POSIX APIs and a MIPS little-endian musl cross-compiler; MSVC is not a release-build substitute. Windows users may use the same Debian environment through WSL 2, but WSL is not required.
 
-Native build dependencies are stored under the checkout's ignored `build/deneb-cross/` directory and all setup and package builds run as the checkout user. Only installing missing Debian host packages requires `sudo`. The Windows/WSL wrapper retains its isolated `/root` dependency layout.
+<div class="deneb-compare" aria-label="Native Linux vs Windows WSL 2 build lanes">
+  <div class="deneb-compare-card is-accent">
+    <span class="deneb-compare-kicker">Lane 1 · Native Debian / Linux</span>
+    <h3>Checkout-local dependencies</h3>
+    <p>Runs as your checkout user; only missing apt packages need <code>sudo</code>.</p>
+    <div class="deneb-kv-list">
+      <div class="deneb-kv-row">
+        <span class="deneb-kv-label">Dependency tree</span>
+        <code class="deneb-kv-cmd">build/deneb-cross/</code>
+      </div>
+      <div class="deneb-kv-row">
+        <span class="deneb-kv-label">Setup script</span>
+        <code class="deneb-kv-cmd">tools/setup-linux-build.sh</code>
+      </div>
+      <div class="deneb-kv-row">
+        <span class="deneb-kv-label">Release script</span>
+        <code class="deneb-kv-cmd">tools/build-update-release.sh</code>
+      </div>
+    </div>
+  </div>
+  <div class="deneb-compare-card is-warn">
+    <span class="deneb-compare-kicker">Lane 2 · Windows + Debian WSL 2</span>
+    <h3>Isolated WSL root layout</h3>
+    <p>PowerShell wrapper drives Debian WSL 2 without modifying host Windows toolchains.</p>
+    <div class="deneb-kv-list">
+      <div class="deneb-kv-row">
+        <span class="deneb-kv-label">Dependency tree (inside WSL)</span>
+        <code class="deneb-kv-cmd">/root/deneb-build/</code>
+      </div>
+      <div class="deneb-kv-row">
+        <span class="deneb-kv-label">Setup script</span>
+        <code class="deneb-kv-cmd">tools/setup-wsl-build.sh</code>
+      </div>
+      <div class="deneb-kv-row">
+        <span class="deneb-kv-label">Release script</span>
+        <code class="deneb-kv-cmd">tools/build-update-release.ps1</code>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="deneb-callout deneb-callout-warn">
+  <p class="deneb-callout-title">Keep the two build lanes isolated</p>
+  <p>Do not mix the lanes: native Linux scripts keep dependencies in the checkout's <code>build/deneb-cross/</code> directory, while the Windows/WSL PowerShell wrapper stores its pinned toolchain and libraries under <code>/root</code> inside the WSL Debian distribution.</p>
+</div>
 
 ## Choose a build lane
-
-| Host checkout | Setup command | Release command |
-| --- | --- | --- |
-| Native Debian/Linux | `bash tools/setup-linux-build.sh "$PWD"` | `bash tools/build-update-release.sh` |
-| Windows checkout with Debian WSL 2 | PowerShell invoking `tools/setup-wsl-build.sh` in WSL | `tools/build-update-release.ps1` |
 
 First-time printer installation also needs the stock-firmware bootstrap package
 from `tools/build-get-started.sh` or `tools/build-get-started.ps1`. That package
 does not require the MIPS cross toolchain. See
 [Technical installation](/docs/getting-started/) and [Updating Deneb](/docs/updating/).
-
-Do not mix the lanes: the native scripts keep dependencies in the checkout's
-`build/deneb-cross/` directory, while the PowerShell wrapper uses `/root`
-inside the WSL distribution.
 
 ## Lane 1: native Debian/Linux
 
@@ -30,7 +70,9 @@ Install Git, clone the repository, and initialize its pinned submodules:
 
 ```sh
 sudo apt-get update
-sudo apt-get install --no-install-recommends build-essential bzip2 ca-certificates cmake curl file git make pkg-config python3 tar xz-utils zstd
+sudo apt-get install --no-install-recommends \
+  build-essential bzip2 ca-certificates cmake curl file \
+  git make pkg-config python3 tar xz-utils zstd
 git clone --recurse-submodules https://github.com/jatmn/Deneb.git
 cd Deneb
 ```
@@ -106,12 +148,36 @@ The setup script installs Debian host tools (including Python 3 for host UI
 screenshot conversion), refuses to overwrite incomplete dependency directories,
 and verifies archives before extracting them.
 
-| Input | Version | SHA-256 |
-| --- | --- | --- |
-| OpenWrt ramips/mt76x8 cross-toolchain | 25.12.6 | `628559363d3e41da6cc298ed0a27b81fbc3843a2758228c7697861defd324da3` |
-| Mbed TLS (includes TF-PSA-Crypto 1.3.0) | 4.3.0 | `1c87cba094cb40f097ebe0eba440a74939b71dab4e1d0d566bc90749ff381d18` |
-| ZeroMQ | 4.3.5 | `6653ef5910f17954861fe72332e68b03ca6e4d9c7160eb3a8de5a5a913bfab43` |
-| lighttpd | 1.4.85 | `18de51b393bac4a6827879e1a7ff377c169e414bae92cd245091d80fc2601d13` |
+<div class="deneb-pin-grid" aria-label="Pinned cross-build dependency hashes">
+  <div class="deneb-pin-card">
+    <div class="deneb-pin-top">
+      <span class="deneb-pin-name">OpenWrt ramips/mt76x8 toolchain</span>
+      <span class="deneb-pin-ver">25.12.6</span>
+    </div>
+    <code class="deneb-pin-hash">628559363d3e41da6cc298ed0a27b81fbc3843a2758228c7697861defd324da3</code>
+  </div>
+  <div class="deneb-pin-card">
+    <div class="deneb-pin-top">
+      <span class="deneb-pin-name">Mbed TLS (TF-PSA-Crypto 1.3.0)</span>
+      <span class="deneb-pin-ver">4.3.0</span>
+    </div>
+    <code class="deneb-pin-hash">1c87cba094cb40f097ebe0eba440a74939b71dab4e1d0d566bc90749ff381d18</code>
+  </div>
+  <div class="deneb-pin-card">
+    <div class="deneb-pin-top">
+      <span class="deneb-pin-name">ZeroMQ</span>
+      <span class="deneb-pin-ver">4.3.5</span>
+    </div>
+    <code class="deneb-pin-hash">6653ef5910f17954861fe72332e68b03ca6e4d9c7160eb3a8de5a5a913bfab43</code>
+  </div>
+  <div class="deneb-pin-card">
+    <div class="deneb-pin-top">
+      <span class="deneb-pin-name">lighttpd</span>
+      <span class="deneb-pin-ver">1.4.85</span>
+    </div>
+    <code class="deneb-pin-hash">18de51b393bac4a6827879e1a7ff377c169e414bae92cd245091d80fc2601d13</code>
+  </div>
+</div>
 
 The setup script prepares the toolchain and Mbed TLS. The release wrapper downloads and hash-verifies ZeroMQ and lighttpd when their rebuild switches are used.
 
@@ -165,8 +231,8 @@ and dynamic imports separately before removing retained files or constants.
 
 ## Verify either lane
 
-For native Debian/Linux:
-
+{{< tabs >}}
+{{< tab name="Native Debian / Linux" selected=true >}}
 ```sh
 test -x build/deneb-cross/openwrt-25.12.6/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin/mipsel-openwrt-linux-musl-gcc
 test -f build/deneb-cross/openwrt-25.12.6/mbedtls-4.3.0-mipsel/lib/libmbedtls.a
@@ -175,9 +241,8 @@ test -x build/deneb-cross/openwrt-25.12.6/lighttpd-1.4.85/build-musl-static/buil
 git submodule status --recursive
 git status --short
 ```
-
-For Windows/WSL:
-
+{{< /tab >}}
+{{< tab name="Windows PowerShell" >}}
 ```powershell
 wsl -d Debian -u root -- bash -lc '/root/deneb-build/openwrt-25.12.6/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin/mipsel-openwrt-linux-musl-gcc --version'
 wsl -d Debian -u root -- bash -lc 'test -f /root/deneb-build/openwrt-25.12.6/mbedtls-4.3.0-mipsel/lib/libmbedtls.a'
@@ -186,6 +251,8 @@ wsl -d Debian -u root -- bash -lc 'test -x /root/deneb-build/openwrt-25.12.6/lig
 git submodule status --recursive
 git status --short
 ```
+{{< /tab >}}
+{{< /tabs >}}
 
 ## Windows/WSL backup and recovery
 

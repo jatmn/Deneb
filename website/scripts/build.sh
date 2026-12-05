@@ -24,6 +24,7 @@ if [[ "$got" != "hugo v${hugo_version}"[-+[:space:]]* ]]; then
 fi
 
 bash "${root}/scripts/prepare-assets.sh"
+node --test "${root}/../scripts/website-lightbox.test.mjs"
 (
     cd "$root"
     HUGO_ENVIRONMENT=production "$hugo_bin" --gc --minify

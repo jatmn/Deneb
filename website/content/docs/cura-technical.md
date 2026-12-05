@@ -1,5 +1,11 @@
 ---
 title: Cura technical guide
+kicker: "05 // Technical Reference"
+subtitle: "mDNS advertisement, cluster REST endpoints, streaming .ufp extraction, plugin packaging, and open release blockers for UltiMaker Cura 5.13 integration."
+badge: "REST · mDNS · UFP"
+badgeType: info
+audience: "Developers & integrators"
+artifact: "deneb-mdns + deneb-api"
 weight: 150
 ---
 
@@ -15,27 +21,77 @@ id back to Cura's stock UM2+ Connect profile.
 For controller-command differences and non-Cura profile requirements, see
 [slicer compatibility](/docs/slicer-compatibility/).
 
+<div class="deneb-arch-flow" aria-label="Cura discovery and print upload pipeline">
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">01 · Announce</span>
+    <span class="deneb-arch-node-title">deneb-mdns</span>
+    <span class="deneb-arch-node-desc">Broadcasts <code>_ultimaker._tcp.local.</code> with <code>machine=deneb_um2c</code> and <code>firmware_version=4.0.0</code>.</span>
+  </div>
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">02 · Map Profile</span>
+    <span class="deneb-arch-node-title">Cura Plugin</span>
+    <span class="deneb-arch-node-desc">Maps <code>deneb_um2c</code> back to Cura's stock <code>ultimaker2_plus_connect</code> materials and presets.</span>
+  </div>
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">03 · Stream &amp; Extract</span>
+    <span class="deneb-arch-node-title">deneb-api</span>
+    <span class="deneb-arch-node-desc">Streams multipart <code>.ufp</code> uploads and validates <code>3D/model.gcode</code> headers and bounds.</span>
+  </div>
+  <div class="deneb-arch-node">
+    <span class="deneb-arch-node-step">04 · Print</span>
+    <span class="deneb-arch-node-title">deneb-printsvc</span>
+    <span class="deneb-arch-node-desc">Holds material/nozzle conflicts for confirmation or starts jobs via native <code>JOB</code> command.</span>
+  </div>
+</div>
+
 ## Components
 
-- `deneb-mdns` advertises `_ultimaker._tcp.local.` with Cura-compatible TXT
-  fields.
-- `deneb-api` serves the UltiMaker REST API v1-shaped endpoints and the
-  single-printer `/cluster-api/v1/` endpoints Cura polls.
-- `cura/plugins/DenebUM2CNetworkPrinting` is the Cura plugin package source.
-- `tools/build-cura-plugin.ps1` builds `dist/DenebUM2CNetworkPrinting.curapackage`.
-- The rolling [`cura-plugin` release](https://github.com/jatmn/Deneb/releases/tag/cura-plugin) publishes that built package. It is not attached to the get-started image release.
+<div class="deneb-mini-grid">
+  <div class="deneb-mini-card">
+    <h3><code>deneb-mdns</code></h3>
+    <p>Advertises <code>_ultimaker._tcp.local.</code> with Cura-compatible TXT fields for LAN discovery.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3><code>deneb-api</code></h3>
+    <p>Serves UltiMaker REST API v1 and single-printer <code>/cluster-api/v1/</code> endpoints that Cura polls.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3>Desktop Cura plugin</h3>
+    <p>Source under <code>cura/plugins/DenebUM2CNetworkPrinting</code>, packaged with <code>tools/build-cura-plugin.ps1</code>.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3><code>cura-plugin</code> release</h3>
+    <p>Rolling <a href="https://github.com/jatmn/Deneb/releases/tag/cura-plugin" target="_blank" rel="noopener noreferrer">GitHub release</a> publishing the <code>.curapackage</code> separately from the get-started image.</p>
+  </div>
+</div>
 
 ## Discovery Model
+
+<div class="deneb-cred-strip" aria-label="Advertised mDNS TXT metadata">
+  <div class="deneb-cred-cell">
+    <span class="deneb-cred-label">Service</span>
+    <span class="deneb-cred-val">_ultimaker._tcp.local.</span>
+  </div>
+  <div class="deneb-cred-cell">
+    <span class="deneb-cred-label">Machine ID</span>
+    <span class="deneb-cred-val">deneb_um2c</span>
+  </div>
+  <div class="deneb-cred-cell">
+    <span class="deneb-cred-label">Advertised FW</span>
+    <span class="deneb-cred-val">4.0.0 (Cura floor)</span>
+  </div>
+  <div class="deneb-cred-cell">
+    <span class="deneb-cred-label">Real version API</span>
+    <span class="deneb-cred-val">/api/v1/deneb/version</span>
+  </div>
+</div>
 
 Deneb advertises the printer with `type=printer`, `machine=deneb_um2c`, a
 `name` formatted as `<configured printer name> (Deneb UM2C)`, and a
 Cura-compatible `firmware_version`. Cura rejects local-network devices whose
 advertised firmware version is older than `4.0.0`, so Deneb defaults the mDNS
-firmware TXT value to `4.0.0`.
-
-The real Deneb build version remains available from:
-
-- `GET /api/v1/deneb/version`
+firmware TXT value to `4.0.0`. The real Deneb build version remains available
+from `GET /api/v1/deneb/version`.
 
 Cura maps local-network machines by advertised machine/BOM metadata. The stock
 UM2+ Connect Cura definition is network-capable but does not currently expose a
@@ -48,30 +104,34 @@ profile directly.
 
 ## Printer API Surface
 
-Deneb implements the core cluster endpoints Cura 5.13 polls for monitor,
-upload, and basic print-job actions:
+### Cluster API v1 (polled by Cura 5.13)
 
-- `GET /cluster-api/v1/materials`
-- `POST /cluster-api/v1/materials`
-- `GET /cluster-api/v1/printers`
-- `GET /cluster-api/v1/print_jobs`
-- `POST /cluster-api/v1/print_jobs`
-- `POST /cluster-api/v1/print_jobs/`
-- `PUT /cluster-api/v1/print_jobs/{uuid}/action`
-- `DELETE /cluster-api/v1/print_jobs/{uuid}`
-- `GET /cluster-api/v1/print_jobs/{uuid}/preview`
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/materials` | List available material profiles |
+| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/materials` | Sync material profile data |
+| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/printers` | Single-printer status snapshot for Cura Monitor |
+| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs` | Active and pending cluster print jobs |
+| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs` | Stream `.ufp` upload and register print job |
+| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs/` | Trailing-slash alias for job submission |
+| <span class="deneb-method deneb-method-put">PUT</span> | `/cluster-api/v1/print_jobs/{uuid}/action` | Pause, resume, or abort a job |
+| <span class="deneb-method deneb-method-delete">DELETE</span> | `/cluster-api/v1/print_jobs/{uuid}` | Ignores the supplied UUID; requests an abort whenever the backend reports an active job (including a paused print or error state), and clears the pending job only when no active job is reported |
+| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs/{uuid}/preview` | Placeholder route; currently returns HTTP 404 with an empty body (preview retrieval not yet implemented) |
 
-The UM API v1-shaped web endpoints also include:
+### UM API v1-shaped Web Endpoints
 
-- `POST /api/v1/print_job`
-- `PUT /api/v1/print_job/state`
-- `GET /api/v1/print_job`
-- `GET /api/v1/materials`
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/deneb/version` | Real Deneb firmware build version |
+| <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/print_job` | Current print job metadata |
+| <span class="deneb-method deneb-method-post">POST</span> | `/api/v1/print_job` | Upload and start a local job |
+| <span class="deneb-method deneb-method-put">PUT</span> | `/api/v1/print_job/state` | Pause, resume, or abort via Web UI |
+| <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/materials` | Installed/catalog material metadata |
 
-Cluster upload/control is intentionally unauthenticated for stock Cura
-compatibility because current Cura does not send Deneb web-session credentials
-on these cluster write requests. The Deneb web UI and UM API v1 write endpoints
-remain protected by Open Access or Deneb auth.
+<div class="deneb-callout deneb-callout-warn">
+  <p class="deneb-callout-title">Authentication boundary</p>
+  <p>Cluster upload/control is intentionally unauthenticated for stock Cura compatibility because current Cura does not send Deneb web-session credentials on these cluster write requests. The Deneb web UI and UM API v1 write endpoints remain protected by Open Access or Deneb auth.</p>
+</div>
 
 ## Upload And Start Flow
 

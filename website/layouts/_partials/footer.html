@@ -1,27 +1,76 @@
 <footer class="hextra-footer deneb-footer hx:print:bg-transparent">
-  <div class="deneb-footer-inner">
-    <p class="deneb-footer-legal">
-      Deneb is an independent community project and is not endorsed by UltiMaker.
-      Experimental firmware. Original Deneb materials are licensed under
-      <a href="https://github.com/jatmn/Deneb/blob/main/LICENSE">MPL-2.0</a>.
-    </p>
-    <a
-      class="deneb-bunny"
-      href="https://bunny.net?ref=kmaemjuwiy"
-      rel="sponsored noopener noreferrer"
-    >
-      <img
-        class="deneb-bunny-mark"
-        src="https://bunny.net/favicon.ico"
-        width="24"
-        height="24"
-        alt=""
-      >
-      <span>Hosted by bunny.net</span>
-    </a>
-    <p class="deneb-footer-affiliate">
-      Affiliate link: we may earn a commission if you sign up.
-    </p>
-    <p class="deneb-footer-copy">{{ T "copyright" }}</p>
+  <div class="deneb-footer-shell">
+    <div class="deneb-footer-grid">
+      <div class="deneb-footer-brand">
+        <a class="deneb-footer-mark-link" href="{{ "/" | relURL }}">
+          <img
+            class="deneb-footer-logo"
+            src="{{ "images/branding/deneb-loading-mark-48x48.png" | relURL }}"
+            width="30"
+            height="30"
+            alt=""
+          >
+          <span class="deneb-footer-wordmark">DENEB</span>
+          <span class="deneb-footer-tag">Tail of the Cygnus</span>
+        </a>
+        <p class="deneb-footer-legal">
+          Deneb is an independent community project and is not endorsed by UltiMaker.
+          Experimental firmware for the UltiMaker 2+ Connect. Original Deneb materials are licensed under
+          <a href="https://github.com/jatmn/Deneb/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MPL-2.0</a>.
+        </p>
+      </div>
+
+      <div class="deneb-footer-cols">
+        <div class="deneb-footer-col">
+          <h2 class="deneb-footer-col-title">Guides</h2>
+          <ul>
+            <li><a href="{{ "docs/quick-start/" | relURL }}">Easy install guide</a></li>
+            <li><a href="{{ "docs/getting-started/" | relURL }}">Technical installation</a></li>
+            <li><a href="{{ "docs/updating/" | relURL }}">Updating Deneb</a></li>
+            <li><a href="{{ "docs/touchscreen/" | relURL }}">Touchscreen gallery</a></li>
+          </ul>
+        </div>
+        <div class="deneb-footer-col">
+          <h2 class="deneb-footer-col-title">Connect &amp; Build</h2>
+          <ul>
+            <li><a href="{{ "docs/web-ui/" | relURL }}">Browser Web UI</a></li>
+            <li><a href="{{ "docs/cura/" | relURL }}">Cura plugin setup</a></li>
+            <li><a href="{{ "docs/wifi-setup/" | relURL }}">Wi-Fi &amp; Ethernet</a></li>
+            <li><a href="{{ "docs/build-environment/" | relURL }}">Build environment</a></li>
+          </ul>
+        </div>
+        <div class="deneb-footer-col">
+          <h2 class="deneb-footer-col-title">Repository</h2>
+          <ul>
+            <li><a href="https://github.com/jatmn/Deneb" target="_blank" rel="noopener noreferrer">GitHub source</a></li>
+            <li><a href="https://github.com/jatmn/Deneb/releases" target="_blank" rel="noopener noreferrer">Releases</a></li>
+            <li><a href="https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md" target="_blank" rel="noopener noreferrer">Project status</a></li>
+            <li><a href="https://github.com/jatmn/Deneb/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MPL-2.0 License</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="deneb-footer-bottom">
+      <p class="deneb-footer-copy">{{ T "copyright" }}</p>
+      <div class="deneb-footer-host">
+        <a
+          class="deneb-bunny"
+          href="https://bunny.net?ref=kmaemjuwiy"
+          rel="sponsored noopener noreferrer"
+          target="_blank"
+        >
+          <img
+            class="deneb-bunny-mark"
+            src="https://bunny.net/favicon.ico"
+            width="18"
+            height="18"
+            alt=""
+          >
+          <span>Hosted by bunny.net</span>
+        </a>
+        <span class="deneb-footer-affiliate">Affiliate link: we may earn a commission if you sign up.</span>
+      </div>
+    </div>
   </div>
 </footer>
