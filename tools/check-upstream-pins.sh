@@ -79,6 +79,11 @@ compare_status() {
         | "\(.status) \(.ahead_by) \(.behind_by)"'
 }
 
+# GitHub commit API result as a 40-hex commit SHA; fails on an error body.
+commit_sha() {
+    jq -er '.sha | select(type == "string" and test("^[0-9a-f]{40}$"))'
+}
+
 valid_version() {
     [[ $1 =~ $VERSION_RE ]]
 }
@@ -180,7 +185,7 @@ pullfrog_helper_pins() {
     ' "$1" 2>/dev/null | sort -u || true
 }
 
-# Resolve the Pullfrog pin across workflow and helper: "ok VERSION",
+# Resolve the Pullfrog pin across workflow and helper: "ok VERSION SHA",
 # "missing FILE", "invalid VALUE ...", or "disagree V1 V2 ...".
 # Workflow pins must also agree on the exact 40-hex commit SHA across jobs.
 resolve_pullfrog_pin() {
@@ -211,7 +216,7 @@ resolve_pullfrog_pin() {
     elif [ "$(printf '%s\n' "$wf_shas" | wc -l)" -gt 1 ]; then
         echo "disagree $(printf '%s' "$wf_shas" | tr '\n' ' ')"
     else
-        echo "ok $all"
+        echo "ok $all $wf_shas"
     fi
 }
 
@@ -408,12 +413,28 @@ check_reuse() {
 }
 
 check_pullfrog() {
-    local result
+    local result version sha tag_sha
     result=$(resolve_pullfrog_pin \
         "$REPO_ROOT/.github/workflows/pullfrog.yml" \
         "$REPO_ROOT/scripts/pullfrog-command-check.mjs")
     case "$result" in
-        ok\ *) check_version Pullfrog "${result#ok }" "pullfrog/pullfrog releases; pins: pullfrog.yml, pullfrog-command-check.mjs" gh_latest pullfrog/pullfrog v . ;;
+        ok\ *)
+            read -r _ version sha <<< "$result"
+            if tag_sha=$(fetch_gh "repos/pullfrog/pullfrog/commits/v$version" | commit_sha); then
+                if [ "$tag_sha" != "$sha" ]; then
+                    add_row Pullfrog "$version @ ${sha:0:7}" "v$version @ ${tag_sha:0:7}" \
+                        "pullfrog/pullfrog v$version tag" disagree
+                    return
+                fi
+            else
+                add_row Pullfrog "$version @ ${sha:0:7}" "?" \
+                    "pullfrog/pullfrog v$version tag" "lookup failed"
+                return
+            fi
+            check_version Pullfrog "$version" \
+                "pullfrog/pullfrog releases; pins: pullfrog.yml, pullfrog-command-check.mjs" \
+                gh_latest pullfrog/pullfrog v .
+            ;;
         missing\ *) add_row Pullfrog "?" "-" "${result#missing }" missing ;;
         invalid\ *) add_row Pullfrog "${result#invalid }" "-" "pullfrog.yml, pullfrog-command-check.mjs" invalid ;;
         *) add_row Pullfrog "${result#disagree }" "-" "pullfrog.yml, pullfrog-command-check.mjs" disagree ;;
@@ -540,6 +561,23 @@ toolchain_rows_with_openwrt_down() (
     echo " $behind $failed"
 )
 
+# Row and counters for check_pullfrog with stubbed GitHub tag and release lookups.
+pullfrog_row_with_stubs() (
+    stub_repo=$1
+    stub_tag_sha=$2
+    stub_latest=$3
+    REPO_ROOT=$stub_repo
+    fetch_gh() {
+        [ -n "$stub_tag_sha" ] || return 1
+        printf '{"sha":"%s"}\n' "$stub_tag_sha"
+    }
+    # shellcheck disable=SC2317  # Invoked indirectly via check_version.
+    gh_latest() { printf '%s\n' "$stub_latest"; }
+    ROWS=() behind=0 failed=0
+    check_pullfrog
+    echo "${ROWS[0]} $behind $failed"
+)
+
 run_selftest() {
     local releases='[
         {"tag_name": "mbedtls-4.4.0rc1", "draft": false, "prerelease": true},
@@ -598,6 +636,11 @@ run_selftest() {
         '{"message":"Not Found","status":"404"}' compare_status
     expect_failure "an unknown compare status fails" \
         '{"status":"weird","ahead_by":0,"behind_by":0}' compare_status
+
+    expect "commit SHA extracts 40-hex hash" 6c7f71f5f3883690dbf2d5a88663da12f4cc4712 \
+        '{"sha":"6c7f71f5f3883690dbf2d5a88663da12f4cc4712"}' commit_sha
+    expect_failure "a commit error body fails" '{"message":"Not Found"}' commit_sha
+    expect_failure "a short commit SHA fails" '{"sha":"6c7f71f"}' commit_sha
 
     expect "equal versions are current" current "" version_status 1.4.85 1.4.85
     expect "1.4.10 is newer than 1.4.9" behind "" version_status 1.4.9 1.4.10
@@ -720,7 +763,7 @@ run_selftest() {
     printf "const PULLFROG_VERSION = '0.1.158';\n" > "$dir/helper-newer.mjs"
     printf "const PULLFROG_VERSION = process.env.V;\n" > "$dir/helper-bad.mjs"
     printf 'no version here\n' > "$dir/helper-none.mjs"
-    expect "matching Pullfrog pins resolve" "ok 0.1.149" "" \
+    expect "matching Pullfrog pins resolve" "ok 0.1.149 6c7f71f5f3883690dbf2d5a88663da12f4cc4712" "" \
         resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-ok.mjs"
     expect "workflow and helper Pullfrog drift disagrees" "disagree 0.1.149 0.1.158" "" \
         resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-newer.mjs"
@@ -739,6 +782,20 @@ run_selftest() {
         resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-none.mjs"
     expect "missing Pullfrog workflow reports missing" "missing $dir/absent-pullfrog.yml" "" \
         resolve_pullfrog_pin "$dir/absent-pullfrog.yml" "$dir/helper-ok.mjs"
+
+    # Pullfrog tag-SHA verification against the resolved workflow commit.
+    mkdir -p "$dir/pf-repo/.github/workflows" "$dir/pf-repo/scripts"
+    cp "$dir/pullfrog-ok.yml" "$dir/pf-repo/.github/workflows/pullfrog.yml"
+    cp "$dir/helper-ok.mjs" "$dir/pf-repo/scripts/pullfrog-command-check.mjs"
+    expect "Pullfrog matching tag SHA proceeds to release comparison" \
+        "| Pullfrog | 0.1.149 | 0.1.149 | pullfrog/pullfrog releases; pins: pullfrog.yml, pullfrog-command-check.mjs | current | 0 0" "" \
+        pullfrog_row_with_stubs "$dir/pf-repo" 6c7f71f5f3883690dbf2d5a88663da12f4cc4712 0.1.149
+    expect "Pullfrog stale workflow SHA disagrees with upstream tag" \
+        "| Pullfrog | 0.1.149 @ 6c7f71f | v0.1.149 @ cc7c25c | pullfrog/pullfrog v0.1.149 tag | disagree | 1 0" "" \
+        pullfrog_row_with_stubs "$dir/pf-repo" cc7c25c594a85f6521b0dc6cabe00c29014a06fe 0.1.149
+    expect "Pullfrog failed tag SHA lookup reports lookup failed" \
+        "| Pullfrog | 0.1.149 @ 6c7f71f | ? | pullfrog/pullfrog v0.1.149 tag | lookup failed | 0 1" "" \
+        pullfrog_row_with_stubs "$dir/pf-repo" "" 0.1.149
 
     # npm lockfile, go.mod, and pip pin readers.
     printf '{"packages":{"node_modules/eslint":{"version":"10.16.0"},"node_modules/@eslint/js":{"version":"10.0.1"}}}\n' > "$dir/package-lock.json"
