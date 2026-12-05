@@ -34,11 +34,11 @@ Build and download a clean UTF-8 (no BOM) `wifi.txt` locally in your browser—n
     <div class="deneb-builder-form">
       <div class="deneb-field">
         <label for="wifi-ssid">SSID (required)</label>
-        <input id="wifi-ssid" type="text" data-field="ssid" value="MyHomeWiFi" autocomplete="off">
+        <input id="wifi-ssid" type="text" data-field="ssid" value="MyHomeWiFi" maxlength="63" autocomplete="off">
       </div>
       <div class="deneb-field">
         <label for="wifi-pass">Password</label>
-        <input id="wifi-pass" type="text" data-field="password" value="MySecretPassword" autocomplete="off">
+        <input id="wifi-pass" type="text" data-field="password" value="MySecretPassword" maxlength="127" autocomplete="off">
       </div>
       <div class="deneb-field">
         <label for="wifi-enc">Encryption</label>
@@ -57,27 +57,27 @@ Build and download a clean UTF-8 (no BOM) `wifi.txt` locally in your browser—n
       </div>
       <div class="deneb-field">
         <label for="wifi-host">Hostname (optional)</label>
-        <input id="wifi-host" type="text" data-field="hostname" placeholder="Ultimaker-2C" autocomplete="off">
+        <input id="wifi-host" type="text" data-field="hostname" placeholder="Ultimaker-2C" maxlength="63" autocomplete="off">
       </div>
       <div class="deneb-field">
         <label for="wifi-ip">Static IP (optional)</label>
-        <input id="wifi-ip" type="text" data-field="ip" placeholder="192.168.1.100" autocomplete="off">
+        <input id="wifi-ip" type="text" data-field="ip" placeholder="192.168.1.100" maxlength="47" autocomplete="off">
       </div>
       <div class="deneb-field">
         <label for="wifi-mask">Netmask (static IP only)</label>
-        <input id="wifi-mask" type="text" data-field="netmask" placeholder="255.255.255.0" autocomplete="off">
+        <input id="wifi-mask" type="text" data-field="netmask" placeholder="255.255.255.0" maxlength="47" autocomplete="off">
       </div>
       <div class="deneb-field">
         <label for="wifi-gw">Gateway (static IP only)</label>
-        <input id="wifi-gw" type="text" data-field="gateway" placeholder="192.168.1.1" autocomplete="off">
+        <input id="wifi-gw" type="text" data-field="gateway" placeholder="192.168.1.1" maxlength="47" autocomplete="off">
       </div>
       <div class="deneb-field is-full">
         <label for="wifi-dns">DNS server(s) (static IP only, space-separated)</label>
-        <input id="wifi-dns" type="text" data-field="dns" placeholder="8.8.8.8 8.8.4.4" autocomplete="off">
+        <input id="wifi-dns" type="text" data-field="dns" placeholder="8.8.8.8 8.8.4.4" maxlength="127" autocomplete="off">
       </div>
       <div class="deneb-field is-full">
         <label for="wifi-ntp">NTP server(s) (blank keeps existing)</label>
-        <input id="wifi-ntp" type="text" data-field="ntp" placeholder="0.us.pool.ntp.org 1.us.pool.ntp.org" autocomplete="off">
+        <input id="wifi-ntp" type="text" data-field="ntp" placeholder="0.us.pool.ntp.org 1.us.pool.ntp.org" maxlength="127" autocomplete="off">
       </div>
     </div>
     <div class="deneb-builder-preview">

@@ -12,6 +12,75 @@
     return String(str || "").replace(/[\r\n]+/g, "").replace(/^\s+|\s+$/g, "");
   }
 
+  function utf8ByteLength(str) {
+    var bytes = 0;
+    for (var i = 0; i < str.length; i += 1) {
+      var code = str.charCodeAt(i);
+      if (code <= 0x7f) {
+        bytes += 1;
+      } else if (code <= 0x7ff) {
+        bytes += 2;
+      } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+        var next = str.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i += 1;
+        } else {
+          bytes += 3;
+        }
+      } else {
+        bytes += 3;
+      }
+    }
+    return bytes;
+  }
+
+  function parseIPv4(str) {
+    if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(str)) {
+      return null;
+    }
+    var parts = str.split(".");
+    var val = 0;
+    for (var i = 0; i < 4; i += 1) {
+      if (parts[i].length > 1 && parts[i].charAt(0) === "0") {
+        return null;
+      }
+      var n = parseInt(parts[i], 10);
+      if (isNaN(n) || n < 0 || n > 255) {
+        return null;
+      }
+      val = ((val * 256) + n);
+    }
+    return val;
+  }
+
+  function isValidNetmask(str) {
+    var num = parseIPv4(str);
+    if (num === null || num === 0) {
+      return false;
+    }
+    var mask = num >>> 0;
+    var inv = (~mask) >>> 0;
+    return ((inv & (inv + 1)) >>> 0) === 0;
+  }
+
+  function isValidHostname(str) {
+    if (!str || str.length > 63 || !/^[A-Za-z0-9.-]+$/.test(str)) {
+      return false;
+    }
+    var labels = str.split(".");
+    for (var i = 0; i < labels.length; i += 1) {
+      var label = labels[i];
+      if (!label || label.length > 63) {
+        return false;
+      }
+      if (label.charAt(0) === "-" || label.charAt(label.length - 1) === "-") {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function getVisibleLinks() {
     var all = document.querySelectorAll("a.deneb-zoom");
     var visible = [];
@@ -224,27 +293,6 @@
     return ok;
   }
 
-  function copyText(text, isCurrent, onDone) {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      navigator.clipboard.writeText(text).then(function () {
-        if (!isCurrent()) {
-          return;
-        }
-        onDone(true);
-      }, function () {
-        if (!isCurrent()) {
-          return;
-        }
-        onDone(copyViaTextarea(text));
-      });
-      return;
-    }
-    if (!isCurrent()) {
-      return;
-    }
-    onDone(copyViaTextarea(text));
-  }
-
   function downloadFile(filename, text) {
     var blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     var url = URL.createObjectURL(blob);
@@ -257,6 +305,88 @@
     window.setTimeout(function () {
       URL.revokeObjectURL(url);
     }, 1000);
+  }
+
+  function validateNetFields(kind, map, ipVal) {
+    var errors = [];
+    var ssidVal = map.ssid ? trim(map.ssid.value) : "";
+    var passVal = map.password ? trim(map.password.value) : "";
+    var encVal = map.encryption ? trim(map.encryption.value).toLowerCase() : "";
+    var countryVal = map.country ? trim(map.country.value) : "";
+    var hostVal = map.hostname ? trim(map.hostname.value) : "";
+    var maskVal = map.netmask ? trim(map.netmask.value) : "";
+    var gwVal = map.gateway ? trim(map.gateway.value) : "";
+    var dnsVal = map.dns ? trim(map.dns.value) : "";
+    var ntpVal = map.ntp ? trim(map.ntp.value) : "";
+
+    if (kind === "wifi") {
+      if (!ssidVal) {
+        errors.push("SSID is required; the printer rejects wifi.txt without an ssid= entry.");
+      } else if (utf8ByteLength(ssidVal) > 63) {
+        errors.push("SSID exceeds the 63-byte firmware parser limit.");
+      }
+      if (utf8ByteLength(passVal) > 127) {
+        errors.push("Password exceeds the 127-byte firmware parser limit.");
+      }
+      if ((encVal === "psk2" || encVal === "psk" || encVal === "sae" || encVal === "wep") && !passVal) {
+        errors.push("Password is required when encryption is set to " + encVal + ".");
+      }
+      if (encVal === "none" && passVal) {
+        errors.push("Clear the password when using open (none) encryption.");
+      }
+      if (countryVal && !/^[A-Za-z]{2}$/.test(countryVal)) {
+        errors.push("Country code must be a 2-letter code such as US.");
+      }
+    }
+
+    if (hostVal) {
+      if (utf8ByteLength(hostVal) > 63) {
+        errors.push("Hostname exceeds the 63-byte firmware parser limit.");
+      } else if (!isValidHostname(hostVal)) {
+        errors.push("Hostname may only contain letters, digits, hyphens, and dots.");
+      }
+    }
+
+    if (ipVal) {
+      if (utf8ByteLength(ipVal) > 47 || parseIPv4(ipVal) === null) {
+        errors.push("Static IP must be a valid IPv4 address (for example 192.168.1.100).");
+      }
+      if (maskVal && (utf8ByteLength(maskVal) > 47 || !isValidNetmask(maskVal))) {
+        errors.push("Netmask must be a valid IPv4 subnet mask (for example 255.255.255.0).");
+      }
+      if (gwVal && (utf8ByteLength(gwVal) > 47 || parseIPv4(gwVal) === null)) {
+        errors.push("Gateway must be a valid IPv4 address (for example 192.168.1.1).");
+      }
+      if (dnsVal) {
+        if (utf8ByteLength(dnsVal) > 127) {
+          errors.push("DNS list exceeds the 127-byte firmware parser limit.");
+        } else {
+          var dnsTokens = dnsVal.split(/[\s,;]+/);
+          for (var d = 0; d < dnsTokens.length; d += 1) {
+            if (dnsTokens[d] && parseIPv4(dnsTokens[d]) === null) {
+              errors.push("Each DNS entry must be a valid IPv4 address.");
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (ntpVal) {
+      if (utf8ByteLength(ntpVal) > 127) {
+        errors.push("NTP list exceeds the 127-byte firmware parser limit.");
+      } else {
+        var ntpTokens = ntpVal.split(/[\s,;]+/);
+        for (var n = 0; n < ntpTokens.length; n += 1) {
+          if (ntpTokens[n] && parseIPv4(ntpTokens[n]) === null && !isValidHostname(ntpTokens[n])) {
+            errors.push("Each NTP server must be a valid hostname or IPv4 address.");
+            break;
+          }
+        }
+      }
+    }
+
+    return errors;
   }
 
   function initNetBuilders() {
@@ -277,6 +407,8 @@
     var fields = root.querySelectorAll("[data-field]");
     var copySeq = 0;
     var copyTimer = null;
+    var copyInFlight = false;
+    var pendingCopy = null;
 
     function fieldMap() {
       var map = {};
@@ -294,21 +426,93 @@
       }
     }
 
+    function cancelPendingCopy() {
+      copySeq += 1;
+      pendingCopy = null;
+      if (copyTimer !== null) {
+        window.clearTimeout(copyTimer);
+        copyTimer = null;
+      }
+      if (copyBtn) {
+        copyBtn.textContent = copyBtn.getAttribute("data-label") || "Copy";
+      }
+    }
+
+    function showCopyFeedback(seq, ok) {
+      if (seq !== copySeq || !copyBtn) {
+        return;
+      }
+      var original = copyBtn.getAttribute("data-label") || "Copy";
+      copyBtn.textContent = ok ? "Copied ✓" : "Copy failed";
+      if (copyTimer !== null) {
+        window.clearTimeout(copyTimer);
+      }
+      copyTimer = window.setTimeout(function () {
+        if (seq !== copySeq) {
+          return;
+        }
+        copyBtn.textContent = original;
+        copyTimer = null;
+      }, 1600);
+    }
+
+    function runCopyJob(job) {
+      copyInFlight = true;
+
+      function finish(ok) {
+        copyInFlight = false;
+        if (pendingCopy && pendingCopy.seq === copySeq) {
+          var nextJob = pendingCopy;
+          pendingCopy = null;
+          runCopyJob(nextJob);
+          return;
+        }
+        pendingCopy = null;
+        showCopyFeedback(job.seq, ok);
+      }
+
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(job.text).then(function () {
+          finish(true);
+        }, function () {
+          if (job.seq !== copySeq || (pendingCopy && pendingCopy.seq === copySeq)) {
+            finish(false);
+            return;
+          }
+          finish(copyViaTextarea(job.text));
+        });
+        return;
+      }
+      finish(copyViaTextarea(job.text));
+    }
+
+    function enqueueCopy(text) {
+      copySeq += 1;
+      var job = { seq: copySeq, text: text };
+      if (copyTimer !== null) {
+        window.clearTimeout(copyTimer);
+        copyTimer = null;
+      }
+      if (copyInFlight) {
+        pendingCopy = job;
+        return;
+      }
+      runCopyJob(job);
+    }
+
     function buildState() {
       var map = fieldMap();
       var warnings = [];
       var ipVal = map.ip ? trim(map.ip.value) : "";
+      var errors = validateNetFields(kind, map, ipVal);
 
-      if (kind === "wifi") {
-        var ssidVal = map.ssid ? trim(map.ssid.value) : "";
-        if (!ssidVal) {
-          return {
-            valid: false,
-            text: "# Enter an SSID above before copying or downloading wifi.txt\n",
-            message: "SSID is required; the printer rejects wifi.txt without an ssid= entry.",
-            level: "error"
-          };
-        }
+      if (errors.length) {
+        return {
+          valid: false,
+          text: "# Fix the validation error below before copying or downloading " + filename + "\n",
+          message: errors.join(" "),
+          level: "error"
+        };
       }
 
       var ignoredStatic = [];
@@ -347,10 +551,22 @@
         if (!val) {
           continue;
         }
-        if (key === "encryption" && val === "auto") {
+        if (key === "encryption" && val.toLowerCase() === "auto") {
           continue;
         }
-        lines.push(key + "=" + val);
+        if (key === "country") {
+          val = val.toUpperCase();
+        }
+        var line = key + "=" + val;
+        if (utf8ByteLength(line) > 254) {
+          return {
+            valid: false,
+            text: "# Fix the validation error below before copying or downloading " + filename + "\n",
+            message: "Line for " + key + " exceeds the 255-byte firmware line buffer.",
+            level: "error"
+          };
+        }
+        lines.push(line);
       }
 
       if (!lines.length && kind === "eth") {
@@ -391,6 +607,7 @@
     }
 
     function applyPreset(name) {
+      cancelPendingCopy();
       var map = fieldMap();
       var values = {};
       if (kind === "wifi") {
@@ -426,6 +643,7 @@
     }
 
     function onFieldEdit() {
+      cancelPendingCopy();
       clearPresets();
       update();
     }
@@ -448,25 +666,7 @@
         if (!state.valid) {
           return;
         }
-        copySeq += 1;
-        var seq = copySeq;
-        if (copyTimer !== null) {
-          window.clearTimeout(copyTimer);
-          copyTimer = null;
-        }
-        copyText(state.text, function () {
-          return seq === copySeq;
-        }, function (ok) {
-          var original = copyBtn.getAttribute("data-label") || "Copy";
-          copyBtn.textContent = ok ? "Copied ✓" : "Copy failed";
-          copyTimer = window.setTimeout(function () {
-            if (seq !== copySeq) {
-              return;
-            }
-            copyBtn.textContent = original;
-            copyTimer = null;
-          }, 1600);
-        });
+        enqueueCopy(state.text);
       });
     }
 

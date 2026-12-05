@@ -347,7 +347,7 @@ test('lightbox opens, steps with prev/next and arrow keys, and hides nav for a s
   assert.equal(navEl.hidden, true);
 });
 
-test('gallery filter combines category and search query and shows empty state when nothing matches', () => {
+test('gallery filter combines category and search query and handles both positive matches and empty state', () => {
   const h = createHarness();
   const g = buildGallery(h.body);
   h.boot();
@@ -359,10 +359,175 @@ test('gallery filter combines category and search query and shows empty state wh
   assert.equal(g.btnPrint.classList.contains('is-active'), true);
   assert.equal(g.btnAll.classList.contains('is-active'), false);
 
+  // Positive match: known title/caption inside selected category stays visible.
+  g.search.value = 'Status';
+  g.search.dispatch('input');
+  assert.equal(g.count.textContent, 'Showing 1 of 3');
+  assert.equal(g.cards[0].card.hidden, true);
+  assert.equal(g.cards[1].card.hidden, false);
+  assert.equal(g.cards[2].card.hidden, true);
+  assert.equal(g.empty.hidden, true);
+
+  // Switching category to settings excludes Status even though it matches the query.
+  g.btnSet.click();
+  assert.equal(g.count.textContent, 'Showing 0 of 3');
+  assert.equal(g.empty.hidden, false);
+
+  // Positive match in settings category.
+  g.search.value = 'network';
+  g.search.dispatch('input');
+  assert.equal(g.count.textContent, 'Showing 1 of 3');
+  assert.equal(g.cards[2].card.hidden, false);
+  assert.equal(g.empty.hidden, true);
+
+  // Negative case: nonexistent query reveals empty state.
   g.search.value = 'nonexistent-screen';
   g.search.dispatch('input');
   assert.equal(g.count.textContent, 'Showing 0 of 3');
   assert.equal(g.empty.hidden, false);
+});
+
+test('builders reject malformed network syntax and firmware parser buffer overruns', () => {
+  const h = createHarness();
+  const wifi = buildNetForm(h.body, 'wifi');
+  const eth = buildNetForm(h.body, 'eth');
+  h.boot();
+
+  // Over-limit UTF-8 SSID (> 63 bytes) is rejected even if UTF-16 length <= 63.
+  wifi.fields.ssid.value = 'é'.repeat(32); // 64 UTF-8 bytes
+  wifi.fields.ssid.dispatch('input');
+  assert.equal(wifi.copyBtn.disabled, true);
+  assert.equal(wifi.dlBtn.disabled, true);
+  assert.equal(wifi.status.classList.contains('is-error'), true);
+
+  // Restore valid SSID and verify invalid country code, bad IPv4, bad netmask, bad DNS, bad hostname, bad NTP.
+  wifi.fields.ssid.value = 'ValidNet';
+  wifi.fields.country.value = 'U';
+  wifi.fields.country.dispatch('input');
+  assert.equal(wifi.dlBtn.disabled, true);
+
+  wifi.fields.country.value = 'US';
+  wifi.fields.encryption.value = 'none';
+  wifi.fields.password.value = 'secret';
+  wifi.fields.encryption.dispatch('change');
+  assert.equal(wifi.dlBtn.disabled, true);
+
+  wifi.fields.password.value = '';
+  wifi.fields.encryption.value = 'psk2';
+  wifi.fields.encryption.dispatch('change');
+  assert.equal(wifi.dlBtn.disabled, true);
+
+  wifi.presets.static.click();
+  assert.equal(wifi.dlBtn.disabled, false);
+
+  wifi.fields.ip.value = '999.168.1.1';
+  wifi.fields.ip.dispatch('input');
+  assert.equal(wifi.dlBtn.disabled, true);
+
+  wifi.fields.ip.value = '10.0.0.50';
+  wifi.fields.netmask.value = '255.0.255.0'; // non-contiguous mask
+  wifi.fields.netmask.dispatch('input');
+  assert.equal(wifi.dlBtn.disabled, true);
+
+  wifi.fields.netmask.value = '255.255.255.0';
+  wifi.fields.dns.value = '10.0.0.1 not-an-ip';
+  wifi.fields.dns.dispatch('input');
+  assert.equal(wifi.dlBtn.disabled, true);
+
+  wifi.fields.dns.value = '10.0.0.1';
+  wifi.fields.hostname.value = 'bad host!';
+  wifi.fields.hostname.dispatch('input');
+  assert.equal(wifi.dlBtn.disabled, true);
+
+  wifi.fields.hostname.value = 'Printer-3D-01';
+  wifi.fields.ntp.value = 'bad ntp/host';
+  wifi.fields.ntp.dispatch('input');
+  assert.equal(wifi.dlBtn.disabled, true);
+
+  wifi.fields.ntp.value = '0.us.pool.ntp.org 1.us.pool.ntp.org';
+  wifi.fields.ntp.dispatch('input');
+  assert.equal(wifi.dlBtn.disabled, false);
+
+  // Ethernet malformed gateway blocks export.
+  eth.fields.gateway.value = '192.168.1';
+  eth.fields.gateway.dispatch('input');
+  assert.equal(eth.copyBtn.disabled, true);
+  assert.equal(eth.dlBtn.disabled, true);
+});
+
+test('clipboard writes are serialized so newer configs commit last and edits cancel pending copies', async () => {
+  const written = [];
+  const resolvers = [];
+  const rejectors = [];
+  const clipboard = {
+    writeText(text) {
+      written.push(text);
+      return new Promise((res, rej) => {
+        resolvers.push(res);
+        rejectors.push(rej);
+      });
+    },
+  };
+
+  const h = createHarness({ clipboard, execCommand: () => true });
+  const f = buildNetForm(h.body, 'eth');
+  h.boot();
+
+  // First copy starts immediately with ip=192.168.1.100.
+  f.copyBtn.click();
+  assert.equal(written.length, 1);
+  assert.equal(written[0].includes('ip=192.168.1.100'), true);
+
+  // Edit field while copy #1 is still in flight -> cancels copy #1.
+  f.fields.ip.value = '192.168.1.101';
+  f.fields.ip.dispatch('input');
+
+  // Start copy #2 with ip=192.168.1.101 -> queued until copy #1 settles (never concurrent).
+  f.copyBtn.click();
+  assert.equal(written.length, 1);
+
+  // Settle copy #1 with rejection -> must NOT run execCommand fallback for stale text; dispatches copy #2 instead.
+  rejectors[0](new Error('denied'));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(h.execCalls.length, 0);
+  assert.equal(written.length, 2);
+  assert.equal(written[1].includes('ip=192.168.1.101'), true);
+
+  // Resolve copy #2 -> feedback shows Copied ✓ and resets after timer.
+  resolvers[1]();
+  await Promise.resolve();
+  assert.equal(f.copyBtn.textContent, 'Copied ✓');
+
+  // Editing while feedback is shown resets button immediately; timer no longer clobbers later state.
+  f.fields.ip.value = '192.168.1.102';
+  f.fields.ip.dispatch('input');
+  assert.equal(f.copyBtn.textContent, 'Copy');
+  h.flushTimers();
+  assert.equal(f.copyBtn.textContent, 'Copy');
+
+  // Verify field edit during a pending copy suppresses fallback AND feedback when the stale write rejects.
+  f.copyBtn.click();
+  assert.equal(written.length, 3);
+  f.presets.full.click();
+  rejectors[2](new Error('denied'));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(h.execCalls.length, 0);
+  assert.equal(f.copyBtn.textContent, 'Copy');
+
+  // Verify non-overlapping Clipboard API rejection uses the execCommand fallback.
+  const h2 = createHarness({
+    clipboard: { writeText: () => Promise.reject(new Error('denied')) },
+    execCommand: () => true,
+  });
+  const f2 = buildNetForm(h2.body, 'eth');
+  h2.boot();
+  f2.copyBtn.click();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(h2.execCalls, ['copy']);
+  assert.equal(f2.copyBtn.textContent, 'Copied ✓');
 });
 
 test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and clears stale presets on edit', () => {
@@ -423,54 +588,4 @@ test('ethernet builder omits DNS/netmask/gateway when IP is cleared and supports
   f.presets.dhcp.click();
   assert.equal(f.output.textContent, '# Omit ip= to reset Ethernet to DHCP\n');
   assert.equal(f.status.hidden, true);
-});
-
-test('copy falls back to execCommand when Clipboard API rejects and ignores stale overlapping copy callbacks', async () => {
-  let rejectFirst;
-  let resolveSecond;
-  let calls = 0;
-  const clipboard = {
-    writeText() {
-      calls += 1;
-      if (calls === 1) {
-        return new Promise((_res, rej) => { rejectFirst = rej; });
-      }
-      return new Promise((res) => { resolveSecond = res; });
-    },
-  };
-
-  const h = createHarness({ clipboard, execCommand: () => true });
-  const f = buildNetForm(h.body, 'eth');
-  h.boot();
-
-  // Start first copy, then immediately start a second copy before first settles.
-  f.copyBtn.click();
-  f.copyBtn.click();
-
-  // Resolve the newer second copy first -> button shows Copied ✓.
-  resolveSecond();
-  await Promise.resolve();
-  assert.equal(f.copyBtn.textContent, 'Copied ✓');
-
-  // Now reject the stale first copy -> must not trigger fallback or overwrite button.
-  rejectFirst(new Error('denied'));
-  await Promise.resolve();
-  assert.equal(h.execCalls.length, 0);
-  assert.equal(f.copyBtn.textContent, 'Copied ✓');
-
-  h.flushTimers();
-  assert.equal(f.copyBtn.textContent, 'Copy');
-
-  // Verify non-overlapping Clipboard API rejection uses the execCommand fallback.
-  const h2 = createHarness({
-    clipboard: { writeText: () => Promise.reject(new Error('denied')) },
-    execCommand: () => true,
-  });
-  const f2 = buildNetForm(h2.body, 'eth');
-  h2.boot();
-  f2.copyBtn.click();
-  await Promise.resolve();
-  await Promise.resolve();
-  assert.deepEqual(h2.execCalls, ['copy']);
-  assert.equal(f2.copyBtn.textContent, 'Copied ✓');
 });

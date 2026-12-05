@@ -33,27 +33,27 @@ Generate a clean `eth.txt` locally in your browser, copy it to a FAT32 USB root,
     <div class="deneb-builder-form">
       <div class="deneb-field">
         <label for="eth-ip">Static IP (optional)</label>
-        <input id="eth-ip" type="text" data-field="ip" value="192.168.1.100" autocomplete="off">
+        <input id="eth-ip" type="text" data-field="ip" value="192.168.1.100" maxlength="47" autocomplete="off">
       </div>
       <div class="deneb-field">
         <label for="eth-mask">Netmask (static IP only)</label>
-        <input id="eth-mask" type="text" data-field="netmask" value="255.255.255.0" autocomplete="off">
+        <input id="eth-mask" type="text" data-field="netmask" value="255.255.255.0" maxlength="47" autocomplete="off">
       </div>
       <div class="deneb-field">
         <label for="eth-gw">Gateway (static IP only)</label>
-        <input id="eth-gw" type="text" data-field="gateway" value="192.168.1.1" autocomplete="off">
+        <input id="eth-gw" type="text" data-field="gateway" value="192.168.1.1" maxlength="47" autocomplete="off">
       </div>
       <div class="deneb-field">
         <label for="eth-host">Hostname (optional)</label>
-        <input id="eth-host" type="text" data-field="hostname" placeholder="Printer-3D-01" autocomplete="off">
+        <input id="eth-host" type="text" data-field="hostname" placeholder="Printer-3D-01" maxlength="63" autocomplete="off">
       </div>
       <div class="deneb-field is-full">
         <label for="eth-dns">DNS server(s) (static IP only, space-separated)</label>
-        <input id="eth-dns" type="text" data-field="dns" value="8.8.8.8" autocomplete="off">
+        <input id="eth-dns" type="text" data-field="dns" value="8.8.8.8" maxlength="127" autocomplete="off">
       </div>
       <div class="deneb-field is-full">
         <label for="eth-ntp">NTP server(s) (blank keeps existing)</label>
-        <input id="eth-ntp" type="text" data-field="ntp" placeholder="0.us.pool.ntp.org 1.us.pool.ntp.org" autocomplete="off">
+        <input id="eth-ntp" type="text" data-field="ntp" placeholder="0.us.pool.ntp.org 1.us.pool.ntp.org" maxlength="127" autocomplete="off">
       </div>
     </div>
     <div class="deneb-builder-preview">
