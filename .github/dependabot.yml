@@ -8,6 +8,8 @@ updates:
     groups:
       workflow-actions:
         patterns: ["*"]
+        # Pullfrog bumps need a separate Actions allowlist update.
+        exclude-patterns: ["pullfrog/pullfrog"]
 
   - package-ecosystem: npm
     directory: /tools/eslint

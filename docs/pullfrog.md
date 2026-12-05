@@ -39,12 +39,23 @@ requested PR command; it does not enable automatic reviews or approving reviews.
 
 ## Maintenance and checks
 
-The action bootstrap is pinned to Pullfrog v0.1.122; its npm runtime accepts
-compatible 0.1.x updates. Keep `PULLFROG_VERSION` in
-`scripts/pullfrog-command-check.mjs` aligned with the bootstrap, and verify the upstream
-structured payload and check-reporting contracts when updating it. Large
-commands are read from the original GitHub event snapshot, never a comment
-that may have been edited after authorization.
+Both workflow jobs use the same full commit SHA for the Pullfrog action
+bootstrap. Its npm runtime accepts compatible 0.1.x updates. Dependabot opens
+Pullfrog updates separately so each change can be coordinated with the
+repository's Actions allowlist.
+
+1. Verify that the proposed SHA belongs to the upstream release. Add
+   `pullfrog/pullfrog@<full-sha>` to the exact allowlist in
+   **Settings → Actions → General**.
+2. Update both workflow pins and version comments together with
+   `PULLFROG_VERSION` in `scripts/pullfrog-command-check.mjs`. Check the
+   upstream structured payload and check-reporting contracts.
+3. Immediately before merging, confirm that both workflow pins on the
+   current PR head match the same entry in the live Actions allowlist. If
+   the PR head changes, repeat the check before merging.
+
+Large commands are read from the original GitHub event snapshot, never a
+comment that may have been edited after authorization.
 
 ```sh
 node scripts/pullfrog-command-check.test.mjs
