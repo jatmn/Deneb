@@ -14,6 +14,7 @@
 #include "lvgl.h"
 #include <dirent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static lv_obj_t *print_screen = NULL;
@@ -33,9 +34,20 @@ static int selected_idx = -1;
 
 extern const screen_ops_t screen_material;
 
-static char file_names[MAX_FILES][MAX_FILENAME];
-static char file_paths[MAX_FILES][MAX_FILE_PATH];
+typedef struct {
+    char name[MAX_FILENAME];
+    char path[MAX_FILE_PATH];
+} print_file_entry_t;
+
+static print_file_entry_t *file_entries = NULL;
 static int file_count = 0;
+
+static void set_label_if_changed(lv_obj_t *label, const char *text)
+{
+    const char *current = lv_label_get_text(label);
+    if (!current || strcmp(current, text) != 0)
+        lv_label_set_text(label, text);
+}
 
 static void format_duration(int seconds, char *out, size_t out_sz)
 {
@@ -61,32 +73,38 @@ static void update_print_runtime(void)
 {
     const printer_state_t *s;
     char duration[16];
+    char text[24];
 
     if (!time_left_label)
         return;
 
     s = backend_get_state();
     if (!s || (!backend_has_active_print_context() && !s->is_paused)) {
-        lv_label_set_text(time_left_label, "Left --:--");
+        set_label_if_changed(time_left_label, "Left --:--");
         return;
     }
 
     format_duration(s->time_left, duration, sizeof(duration));
-    lv_label_set_text_fmt(time_left_label, "Left %s", duration);
+    snprintf(text, sizeof(text), "Left %s", duration);
+    set_label_if_changed(time_left_label, text);
 }
 
 static void scan_print_files(const char *path)
 {
     file_count = 0;
+    if (!file_entries) {
+        file_entries = calloc(MAX_FILES, sizeof(*file_entries));
+        if (!file_entries)
+            return;
+    }
     DIR *dir = opendir(path);
     if (!dir) return;
 
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL && file_count < MAX_FILES) {
         if (deneb_print_file_is_candidate(ent->d_name)) {
-            strncpy(file_names[file_count], ent->d_name, MAX_FILENAME - 1);
-            file_names[file_count][MAX_FILENAME - 1] = '\0';
-            snprintf(file_paths[file_count], MAX_FILE_PATH, "%s/%s",
+            snprintf(file_entries[file_count].name, MAX_FILENAME, "%s", ent->d_name);
+            snprintf(file_entries[file_count].path, MAX_FILE_PATH, "%s/%s",
                      path, ent->d_name);
             file_count++;
         }
@@ -108,12 +126,12 @@ static void update_file_selection_styles(void)
 static void file_click_cb(lv_event_t *e)
 {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    if (idx < 0 || idx >= file_count)
+    if (!file_entries || idx < 0 || idx >= file_count)
         return;
 
     selected_idx = idx;
-    const char *filepath = file_paths[idx];
-    const char *filename = file_names[idx];
+    const char *filepath = file_entries[idx].path;
+    const char *filename = file_entries[idx].name;
 
     strncpy(selected_path, filepath, sizeof(selected_path) - 1);
     selected_path[sizeof(selected_path) - 1] = '\0';
@@ -219,7 +237,7 @@ static void populate_file_list(void)
 
     for (int i = 0; i < file_count; i++) {
         lv_obj_t *btn = ui_create_list_row(file_list, 294, 28, LV_SYMBOL_FILE,
-                                           UI_COLOR_CYAN, file_names[i],
+                                           UI_COLOR_CYAN, file_entries[i].name,
                                            &deneb_font_12, false, false,
                                            file_click_cb, (void *)(intptr_t)i);
         lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_CARD_ALT), 0);
@@ -326,6 +344,9 @@ static void print_destroy(void)
     selected_path[0] = '\0';
     selected_name[0] = '\0';
     selected_idx = -1;
+    file_count = 0;
+    free(file_entries);
+    file_entries = NULL;
     memset(file_buttons, 0, sizeof(file_buttons));
 }
 

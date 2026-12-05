@@ -58,6 +58,8 @@ int backend_init(void) {
 }
 
 void backend_poll(void) { /* no-op in stub */ }
+int backend_get_status_fd(void) { return -1; }
+bool backend_status_readable(void) { return false; }
 const printer_state_t *backend_get_state(void) { return &state; }
 deneb_print_context_flags_t backend_get_print_display_context(
     char *display_name, size_t display_name_sz)
@@ -334,6 +336,27 @@ int backend_init(void)
     return 0;
 }
 
+int backend_get_status_fd(void)
+{
+    if (!status_socket)
+        return -1;
+    int fd = -1;
+    size_t fd_size = sizeof(fd);
+    if (zmq_getsockopt(status_socket, ZMQ_FD, &fd, &fd_size) != 0)
+        return -1;
+    return fd;
+}
+
+bool backend_status_readable(void)
+{
+    if (!status_socket)
+        return false;
+    int events = 0;
+    size_t length = sizeof(events);
+    return zmq_getsockopt(status_socket, ZMQ_EVENTS, &events, &length) == 0 &&
+           (events & ZMQ_POLLIN);
+}
+
 void backend_poll(void)
 {
     struct timespec now;
@@ -343,17 +366,17 @@ void backend_poll(void)
         return;
 
     zmq_msg_t msg;
-    int msg_count = 0;
-
-    /* Non-blocking receive on status socket */
-    while (msg_count < MAX_STATUS_MSGS_PER_POLL) {
+    /* ZMQ_FD is edge-triggered: check ZMQ_EVENTS after draining messages so
+     * subsequent status frames re-arm the descriptor cleanly. */
+    for (int msg_count = 0;
+         msg_count < MAX_STATUS_MSGS_PER_POLL && backend_status_readable();
+         msg_count++) {
         zmq_msg_init(&msg);
         int rc = zmq_msg_recv(&msg, status_socket, ZMQ_DONTWAIT);
         if (rc < 0) {
             zmq_msg_close(&msg);
             break;
         }
-        msg_count++;
 
         /* Parse: expect "10001<{json}" */
         const char *data = (const char *)zmq_msg_data(&msg);
@@ -364,6 +387,7 @@ void backend_poll(void)
 
         zmq_msg_close(&msg);
     }
+    (void)backend_status_readable();
 }
 
 const printer_state_t *backend_get_state(void)

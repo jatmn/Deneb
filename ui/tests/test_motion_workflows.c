@@ -45,6 +45,8 @@ const char *locale_get(const char *key) { return key; }
 uint32_t lv_tick_get(void) { return 100; }
 void lv_obj_add_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
 void lv_obj_remove_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
+bool lv_obj_has_state(const lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; return false; }
+char *lv_label_get_text(const lv_obj_t *obj) { (void)obj; return NULL; }
 void lv_label_set_text(lv_obj_t *obj, const char *text)
 {
     (void)obj;

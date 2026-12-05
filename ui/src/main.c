@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 #if !defined(_WIN32)
+#include <poll.h>
 #include <syslog.h>
 #include <sys/stat.h>
 #endif
@@ -87,12 +88,28 @@ static void run_main_loop(void)
 #ifndef BACKEND_COMM_STUB
     uint32_t last_conflict_poll = now - CONFLICT_POLL_MS;
 #endif
+#if !defined(_WIN32)
+    int touch_fd = touch_driver_get_fd();
+    int zmq_fd = backend_get_status_fd();
+    if (zmq_fd >= 0)
+        last_status_poll = now - DENEB_STATUS_STALE_MS;
+#endif
 
     while (running) {
         uint32_t lvgl_wait = lv_timer_handler();
         now = monotonic_ms();
         uint32_t lvgl_checked_at = now;
 
+#if !defined(_WIN32)
+        if (zmq_fd >= 0) {
+            if (backend_status_readable() ||
+                now - last_status_poll >= DENEB_STATUS_STALE_MS) {
+                last_status_poll = now;
+                backend_poll();
+                now = monotonic_ms();
+            }
+        } else
+#endif
         if (now - last_status_poll >= STATUS_POLL_MS) {
             last_status_poll = now;
             backend_poll();
@@ -113,14 +130,58 @@ static void run_main_loop(void)
         }
 #endif
 
-        uint32_t wait_ms = time_remaining_ms(now, last_status_poll, STATUS_POLL_MS);
+        uint32_t status_period = STATUS_POLL_MS;
+#if !defined(_WIN32)
+        if (zmq_fd >= 0) {
+            status_period = DENEB_STATUS_STALE_MS;
+            if (backend_status_readable())
+                continue;
+        }
+#endif
+        uint32_t wait_ms = time_remaining_ms(now, last_status_poll, status_period);
 #ifndef BACKEND_COMM_STUB
         wait_ms = LV_MIN(wait_ms, time_remaining_ms(now, last_conflict_poll, CONFLICT_POLL_MS));
 #endif
         if (lvgl_wait != LV_NO_TIMER_READY)
             wait_ms = LV_MIN(wait_ms, time_remaining_ms(now, lvgl_checked_at, lvgl_wait));
-        if (running && wait_ms > 0)
+        if (running && wait_ms > 0) {
+#if !defined(_WIN32)
+            struct pollfd fds[2];
+            nfds_t nfds = 0;
+            int touch_idx = -1;
+            int zmq_idx = -1;
+            if (touch_fd >= 0) {
+                touch_idx = (int)nfds;
+                fds[nfds++] = (struct pollfd){ .fd = touch_fd, .events = POLLIN };
+            }
+            if (zmq_fd >= 0) {
+                zmq_idx = (int)nfds;
+                fds[nfds++] = (struct pollfd){ .fd = zmq_fd, .events = POLLIN };
+            }
+            if (nfds > 0) {
+                int timeout_ms = wait_ms > (uint32_t)INT32_MAX ? INT32_MAX : (int)wait_ms;
+                int ready = poll(fds, nfds, timeout_ms);
+                if (ready > 0) {
+                    if (touch_idx >= 0) {
+                        if (fds[touch_idx].revents & (POLLERR | POLLHUP | POLLNVAL))
+                            touch_fd = -1;
+                        else if (fds[touch_idx].revents & POLLIN)
+                            touch_driver_service_events();
+                    }
+                    if (zmq_idx >= 0) {
+                        if (fds[zmq_idx].revents & (POLLERR | POLLHUP | POLLNVAL))
+                            zmq_fd = -1;
+                        else if (fds[zmq_idx].revents & POLLIN) {
+                            last_status_poll = monotonic_ms();
+                            backend_poll();
+                        }
+                    }
+                }
+                continue;
+            }
+#endif
             usleep(wait_ms * 1000u);
+        }
     }
 }
 

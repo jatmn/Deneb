@@ -33,10 +33,19 @@ int backend_init(void);
 
 /**
  * Poll for new native print-service status updates.
- * Call this once per main loop iteration (~every 5-20ms).
  * Non-blocking -- returns immediately if no data available.
  */
 void backend_poll(void);
+
+/**
+ * Return the pollable ZMQ status socket descriptor, or -1 if unavailable.
+ */
+int backend_get_status_fd(void);
+
+/**
+ * Return true if the ZMQ status socket has unread frames ready.
+ */
+bool backend_status_readable(void);
 
 /**
  * Get the current cached printer state.

@@ -137,11 +137,11 @@ void api_http_init(void)
 
 int api_http_parse(http_request_t *req, const char *raw, size_t len)
 {
-    /* Avoid zeroing the ~10 KiB headers/body arrays on every HTTP request. */
+    /* Avoid zeroing the ~4.8 KiB body/path arrays on every HTTP request. */
     req->method[0] = '\0';
     req->path[0] = '\0';
     req->query[0] = '\0';
-    req->header_count = 0;
+    req->authorization[0] = '\0';
     req->body[0] = '\0';
     req->body_len = 0;
     req->content_type[0] = '\0';
@@ -178,9 +178,8 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
     if (!line_end) line_end = strstr(p, "\n");
     if (line_end) p = line_end + (line_end[0] == '\r' ? 2 : 1);
 
-    /* Parse headers */
-    req->header_count = 0;
-    while (p < raw + len && req->header_count < HTTP_MAX_HEADERS) {
+    /* Parse only the headers the API consumes directly. */
+    while (p < raw + len) {
         line_end = strstr(p, "\r\n");
         if (!line_end) line_end = strstr(p, "\n");
         if (!line_end || line_end == p) break;
@@ -188,42 +187,48 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
         const char *colon = memchr(p, ':', (size_t)(line_end - p));
         if (colon) {
             size_t name_len = (size_t)(colon - p);
-            if (name_len >= sizeof(req->headers[0].name)) name_len = sizeof(req->headers[0].name) - 1;
-            memcpy(req->headers[req->header_count].name, p, name_len);
-            req->headers[req->header_count].name[name_len] = '\0';
+            const char *val = colon + 1;
+            while (val < line_end && *val == ' ') val++;
+            size_t val_len = (size_t)(line_end - val);
 
-            p = colon + 1;
-            while (p < line_end && *p == ' ') p++;
-            size_t val_len = (size_t)(line_end - p);
-            if (val_len >= sizeof(req->headers[0].value)) val_len = sizeof(req->headers[0].value) - 1;
-            memcpy(req->headers[req->header_count].value, p, val_len);
-            req->headers[req->header_count].value[val_len] = '\0';
-
-            /* Extract specific headers */
-            if (strcasecmp(req->headers[req->header_count].name, "Content-Type") == 0) {
-                snprintf(req->content_type, sizeof(req->content_type), "%s",
-                         req->headers[req->header_count].value);
-                /* Parse multipart boundary */
-                const char *bp = strstr(req->headers[req->header_count].value, "boundary=");
+            if (name_len == 12 && strncasecmp(p, "Content-Type", 12) == 0) {
+                size_t copy_len = val_len < sizeof(req->content_type) - 1 ? val_len : sizeof(req->content_type) - 1;
+                memcpy(req->content_type, val, copy_len);
+                req->content_type[copy_len] = '\0';
+                /* Parse multipart boundary from full header value slice. */
+                char ct_buf[HTTP_HEADER_VALUE_SIZE];
+                size_t ct_len = val_len < sizeof(ct_buf) - 1 ? val_len : sizeof(ct_buf) - 1;
+                memcpy(ct_buf, val, ct_len);
+                ct_buf[ct_len] = '\0';
+                const char *bp = strstr(ct_buf, "boundary=");
                 if (bp) {
                     bp += 9;
                     if (*bp == '"') bp++;
-                    const char *end = strchr(bp, ';');
-                    if (!end) end = bp + strlen(bp);
-                    if (end > bp && end[-1] == '"') end--;
-                    size_t blen = (size_t)(end - bp);
+                    const char *bend = strchr(bp, ';');
+                    if (!bend) bend = bp + strlen(bp);
+                    if (bend > bp && bend[-1] == '"') bend--;
+                    size_t blen = (size_t)(bend - bp);
                     if (blen >= sizeof(req->multipart_boundary)) blen = sizeof(req->multipart_boundary) - 1;
                     memcpy(req->multipart_boundary, bp, blen);
                     req->multipart_boundary[blen] = '\0';
                     req->is_multipart = 1;
                 }
-            } else if (strcasecmp(req->headers[req->header_count].name, "Content-Length") == 0) {
-                long cl = strtol(req->headers[req->header_count].value, NULL, 10);
+            } else if (name_len == 14 && strncasecmp(p, "Content-Length", 14) == 0) {
+                char cl_buf[32];
+                size_t cl_len = val_len < sizeof(cl_buf) - 1 ? val_len : sizeof(cl_buf) - 1;
+                memcpy(cl_buf, val, cl_len);
+                cl_buf[cl_len] = '\0';
+                long cl = strtol(cl_buf, NULL, 10);
                 req->content_length =
                     (cl < 0 || cl > HTTP_MAX_CONTENT_LENGTH) ? 0 : (int)cl;
+            } else if (name_len == 13 && strncasecmp(p, "Authorization", 13) == 0 &&
+                       !req->authorization[0] && val_len >= 7 &&
+                       (strncasecmp(val, "Bearer ", 7) == 0 ||
+                        strncasecmp(val, "Digest ", 7) == 0)) {
+                size_t copy_len = val_len < sizeof(req->authorization) - 1 ? val_len : sizeof(req->authorization) - 1;
+                memcpy(req->authorization, val, copy_len);
+                req->authorization[copy_len] = '\0';
             }
-
-            req->header_count++;
         }
 
         p = line_end + (line_end[0] == '\r' ? 2 : 1);
@@ -384,15 +389,7 @@ void api_http_set_body_str(http_response_t *resp, const char *str)
 
 const char *api_http_authorization(const http_request_t *req)
 {
-    for (int i = 0; i < req->header_count; i++) {
-        if (strcasecmp(req->headers[i].name, "Authorization") != 0)
-            continue;
-        const char *value = req->headers[i].value;
-        if (strncasecmp(value, "Bearer ", 7) == 0 ||
-            strncasecmp(value, "Digest ", 7) == 0)
-            return value;
-    }
-    return NULL;
+    return req->authorization[0] ? req->authorization : NULL;
 }
 
 int api_http_check_auth(const http_request_t *req)

@@ -734,12 +734,28 @@ static int read_file_at(FILE *f, uint32_t offset, void *buf, size_t size)
     return fread(buf, 1, size, f) == size ? 0 : -1;
 }
 
+static int scan_eocd(const unsigned char *buf, size_t size, uint32_t *cd_offset)
+{
+    if (size < 22)
+        return -1;
+    for (size_t i = size - 22;; i--) {
+        if (buf[i] == 0x50 && buf[i + 1] == 0x4b &&
+            buf[i + 2] == 0x05 && buf[i + 3] == 0x06) {
+            *cd_offset = read_le32(buf + i + 16);
+            return 0;
+        }
+        if (i == 0)
+            break;
+    }
+    return -1;
+}
+
 static int find_zip_central_directory(FILE *f, uint32_t *cd_offset)
 {
+    unsigned char small_tail[512];
     long file_size;
     size_t tail_size;
     unsigned char *tail;
-    size_t i;
     int found = -1;
 
     if (!f || !cd_offset || fseek(f, 0, SEEK_END) < 0)
@@ -749,27 +765,23 @@ static int find_zip_central_directory(FILE *f, uint32_t *cd_offset)
     if (file_size < 22)
         return -1;
 
+    /* Most ZIP/UFP archives have no trailing comment; avoid malloc(66000). */
+    tail_size = (size_t)(file_size < (long)sizeof(small_tail) ? file_size : (long)sizeof(small_tail));
+    if (fseek(f, file_size - (long)tail_size, SEEK_SET) == 0 &&
+        fread(small_tail, 1, tail_size, f) == tail_size &&
+        scan_eocd(small_tail, tail_size, cd_offset) == 0)
+        return 0;
+    if (file_size <= (long)sizeof(small_tail))
+        return -1;
+
     tail_size = (size_t)(file_size < 66000 ? file_size : 66000);
     tail = malloc(tail_size);
     if (!tail)
         return -1;
 
-    if (fseek(f, file_size - (long)tail_size, SEEK_SET) < 0 ||
-        fread(tail, 1, tail_size, f) != tail_size) {
-        free(tail);
-        return -1;
-    }
-
-    for (i = tail_size - 22;; i--) {
-        if (tail[i] == 0x50 && tail[i + 1] == 0x4b &&
-            tail[i + 2] == 0x05 && tail[i + 3] == 0x06) {
-            *cd_offset = read_le32(tail + i + 16);
-            found = 0;
-            break;
-        }
-        if (i == 0)
-            break;
-    }
+    if (fseek(f, file_size - (long)tail_size, SEEK_SET) == 0 &&
+        fread(tail, 1, tail_size, f) == tail_size)
+        found = scan_eocd(tail, tail_size, cd_offset);
 
     free(tail);
     return found;
@@ -785,26 +797,19 @@ static bool ufp_thumbnail_sizes_valid(uint16_t method, uint32_t compressed_size,
            (method != 0 || compressed_size == uncompressed_size);
 }
 
-static size_t list_ufp_thumbnail_members(
-    const char *ufp_path,
+static size_t list_ufp_thumbnail_members_file(
+    FILE *f,
     deneb_ufp_thumb_candidate_t candidates[],
     size_t max_candidates)
 {
-    FILE *f;
     uint32_t offset;
     size_t count = 0;
 
-    if (!ufp_path || !candidates || max_candidates == 0)
+    if (!f || !candidates || max_candidates == 0)
         return 0;
 
-    f = fopen(ufp_path, "rbe");
-    if (!f)
+    if (find_zip_central_directory(f, &offset) < 0)
         return 0;
-
-    if (find_zip_central_directory(f, &offset) < 0) {
-        fclose(f);
-        return 0;
-    }
 
     for (size_t scanned = 0;
          scanned < DENEB_UFP_THUMB_MAX_RECORDS && count < max_candidates;
@@ -857,16 +862,14 @@ static size_t list_ufp_thumbnail_members(
         offset = (uint32_t)next_offset;
     }
 
-    fclose(f);
     return count;
 }
 
-static int extract_zip_candidate(const char *ufp_path,
-                                 const deneb_ufp_thumb_candidate_t *candidate,
-                                 unsigned char **out,
-                                 size_t *out_size)
+static int extract_zip_candidate_file(FILE *f,
+                                      const deneb_ufp_thumb_candidate_t *candidate,
+                                      unsigned char **out,
+                                      size_t *out_size)
 {
-    FILE *f;
     unsigned char local[30];
     uint16_t name_len;
     uint16_t extra_len;
@@ -876,15 +879,12 @@ static int extract_zip_candidate(const char *ufp_path,
     size_t inflated_size = 0;
     int rc = -1;
 
-    if (!ufp_path || !candidate || !out || !out_size)
+    if (!f || !candidate || !out || !out_size)
         return -1;
 
     const uint32_t compressed_size = candidate->compressed_size;
     *out = NULL;
     *out_size = 0;
-    f = fopen(ufp_path, "rbe");
-    if (!f)
-        return -1;
 
     if (read_file_at(f, candidate->local_header_offset, local,
                      sizeof(local)) < 0 ||
@@ -927,7 +927,6 @@ static int extract_zip_candidate(const char *ufp_path,
 
 done:
     free(inflated);
-    fclose(f);
     return rc;
 }
 
@@ -1012,6 +1011,8 @@ static int inflate_png_scanlines(const unsigned char *png_data, size_t png_size,
                                  unsigned char **out_raw,
                                  deneb_png_layout_t *layout)
 {
+    const unsigned char *single_idat = NULL;
+    size_t single_idat_size = 0;
     unsigned char *idat = NULL;
     unsigned char *raw = NULL;
     size_t idat_size = 0;
@@ -1036,9 +1037,22 @@ static int inflate_png_scanlines(const unsigned char *png_data, size_t png_size,
                 goto done;
             saw_ihdr = 1;
         } else if (memcmp(type, "IDAT", 4) == 0) {
-            if (append_png_chunk(&idat, &idat_size, &idat_cap, chunk,
-                                 chunk_len) < 0)
-                goto done;
+            if (!idat && !single_idat) {
+                /* Zero-copy fast path for single-IDAT PNGs. */
+                single_idat = chunk;
+                single_idat_size = chunk_len;
+            } else {
+                if (!idat && single_idat) {
+                    if (append_png_chunk(&idat, &idat_size, &idat_cap,
+                                         single_idat, single_idat_size) < 0)
+                        goto done;
+                    single_idat = NULL;
+                    single_idat_size = 0;
+                }
+                if (append_png_chunk(&idat, &idat_size, &idat_cap, chunk,
+                                     chunk_len) < 0)
+                    goto done;
+            }
         } else if (memcmp(type, "IEND", 4) == 0) {
             saw_iend = 1;
             break;
@@ -1047,7 +1061,9 @@ static int inflate_png_scanlines(const unsigned char *png_data, size_t png_size,
         pos += (size_t)chunk_len + 4U;
     }
 
-    if (!saw_ihdr || !saw_iend || idat_size == 0)
+    const unsigned char *zlib_in = idat ? idat : single_idat;
+    size_t zlib_size = idat ? idat_size : single_idat_size;
+    if (!saw_ihdr || !saw_iend || !zlib_in || zlib_size == 0)
         goto done;
 
     {
@@ -1055,7 +1071,7 @@ static int inflate_png_scanlines(const unsigned char *png_data, size_t png_size,
 
         lodepng_decompress_settings_init(&settings);
         settings.max_output_size = layout->scanline_bytes;
-        if (lodepng_zlib_decompress(&raw, &raw_size, idat, idat_size,
+        if (lodepng_zlib_decompress(&raw, &raw_size, zlib_in, zlib_size,
                                     &settings) != 0 ||
             raw_size != layout->scanline_bytes)
             goto done;
@@ -1098,7 +1114,7 @@ static int unfilter_png_scanline(unsigned char *row, const unsigned char *prev,
     return 0;
 }
 
-static int write_png_thumbnail_rgb565(const unsigned char *png_data,
+static int write_png_thumbnail_rgb565(unsigned char **png_data_ptr,
                                       size_t png_size,
                                       const char *target_path)
 {
@@ -1119,11 +1135,16 @@ static int write_png_thumbnail_rgb565(const unsigned char *png_data,
     unsigned short bg_color = rgb_to_rgb565(bg_r, bg_g, bg_b);
     int rc = -1;
 
-    if (!png_data || png_size == 0 || !target_path || !*target_path)
+    if (!png_data_ptr || !*png_data_ptr || png_size == 0 ||
+        !target_path || !*target_path)
         return -1;
 
-    if (inflate_png_scanlines(png_data, png_size, &raw, &layout) < 0)
+    if (inflate_png_scanlines(*png_data_ptr, png_size, &raw, &layout) < 0)
         goto done;
+
+    /* Release the compressed PNG buffer before allocating output pixels. */
+    free(*png_data_ptr);
+    *png_data_ptr = NULL;
 
     unsigned width = layout.width;
     unsigned height = layout.height;
@@ -1231,10 +1252,16 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
         return -1;
     }
 
-    candidate_count = list_ufp_thumbnail_members(
-        ufp_path, candidates, DENEB_UFP_THUMB_MAX_CANDIDATES);
-    if (candidate_count == 0)
+    FILE *f = fopen(ufp_path, "rbe");
+    if (!f)
         return -1;
+
+    candidate_count = list_ufp_thumbnail_members_file(
+        f, candidates, DENEB_UFP_THUMB_MAX_CANDIDATES);
+    if (candidate_count == 0) {
+        fclose(f);
+        return -1;
+    }
 
     for (i = 0; i < candidate_count; i++) {
         unsigned char *data = NULL;
@@ -1242,8 +1269,8 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
         deneb_png_layout_t layout;
         unsigned score;
 
-        if (extract_zip_candidate(ufp_path, &candidates[i], &data,
-                                  &data_size) != 0 ||
+        if (extract_zip_candidate_file(f, &candidates[i], &data,
+                                       &data_size) != 0 ||
             read_png_layout(data, data_size, &layout) != 0) {
             free(data);
             continue;
@@ -1262,13 +1289,14 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
         }
         free(data);
     }
+    fclose(f);
 
     if (!best_ready) {
         free(best_data);
         return -1;
     }
 
-    if (write_png_thumbnail_rgb565(best_data, best_size, target_path) < 0) {
+    if (write_png_thumbnail_rgb565(&best_data, best_size, target_path) < 0) {
         free(best_data);
         return -1;
     }

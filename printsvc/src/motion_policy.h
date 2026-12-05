@@ -6,8 +6,10 @@
 
 #include <stddef.h>
 
+#define DENEB_MOTION_POLICY_CMD_MAX 64
+
 typedef struct {
-    char commands[DENEB_PRINTSVC_MAX_COMMANDS][DENEB_PRINTSVC_MAX_GCODE_LINE];
+    char commands[DENEB_PRINTSVC_MAX_COMMANDS][DENEB_MOTION_POLICY_CMD_MAX];
     size_t count;
 } deneb_motion_policy_t;
 

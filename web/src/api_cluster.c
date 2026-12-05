@@ -457,8 +457,9 @@ static void write_cluster_materials_response(http_response_t *resp)
         api_http_set_body_str(resp, "{\"message\":\"Material catalog response too large\"}");
         return;
     }
-    api_http_set_body(resp, body, pos);
-    free(body);
+    free(resp->body);
+    resp->body = body;
+    resp->body_len = pos;
 }
 
 void api_cluster_printers_get(const http_request_t *req, http_response_t *resp)
@@ -509,7 +510,7 @@ void api_cluster_printers_get(const http_request_t *req, http_response_t *resp)
 void api_cluster_print_jobs_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    char guid[48];
+    char hostname[64];
     char created_at[32];
     char buf[2048];
     deneb_print_job_summary_t summary;
@@ -522,7 +523,8 @@ void api_cluster_print_jobs_get(const http_request_t *req, http_response_t *resp
         return;
     }
 
-    deneb_printer_identity_guid(guid, sizeof(guid));
+    deneb_printer_identity_hostname(hostname, sizeof(hostname));
+    refresh_configuration(hostname);
     if (summary.created_at > 0)
         format_utc_time((time_t)summary.created_at, created_at,
                         sizeof(created_at));
@@ -530,7 +532,7 @@ void api_cluster_print_jobs_get(const http_request_t *req, http_response_t *resp
         format_utc_now(created_at, sizeof(created_at));
 
     if (deneb_print_job_summary_format_cluster_active_response(
-            &summary, guid, created_at, buf, sizeof(buf)) < 0) {
+            &summary, configuration.snapshot.guid, created_at, buf, sizeof(buf)) < 0) {
         resp->status_code = 500;
         api_http_set_body_str(resp, "{\"message\":\"Print job response too large\"}");
         return;

@@ -1,8 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
 #include "system_language.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 
 static const deneb_system_language_choice_t language_choices[] = {
     {"en", "language.en"},
@@ -65,11 +68,64 @@ void deneb_system_language_copy_or_default(const char *value,
 
 void deneb_system_language_read(char *out, size_t out_sz)
 {
+    static const char *const uci_paths[] = {
+        "/etc/config/deneb",
+        "/tmp/.uci/deneb",
+        "/var/run/uci/deneb",
+    };
+    typedef struct {
+        dev_t dev;
+        ino_t ino;
+        off_t size;
+        struct timespec ctim;
+        int present;
+    } lang_stamp_t;
+    static lang_stamp_t cached_stamps[3];
+    static struct timespec cached_at;
+    static char cached_lang[16];
+    static int cache_valid = 0;
+    struct timespec now;
+    int clock_ok;
+    int unchanged = 1;
+    int any_present = 0;
     FILE *f;
     char line[32] = "";
 
     if (!out || out_sz == 0)
         return;
+
+    for (size_t i = 0; i < sizeof(uci_paths) / sizeof(uci_paths[0]); i++) {
+        struct stat st;
+        lang_stamp_t observed = {0};
+        if (stat(uci_paths[i], &st) == 0) {
+            observed.dev = st.st_dev;
+            observed.ino = st.st_ino;
+            observed.size = st.st_size;
+            observed.ctim = st.st_ctim;
+            observed.present = 1;
+            any_present = 1;
+        }
+        if (cached_stamps[i].present != observed.present ||
+            cached_stamps[i].dev != observed.dev ||
+            cached_stamps[i].ino != observed.ino ||
+            cached_stamps[i].size != observed.size ||
+            cached_stamps[i].ctim.tv_sec != observed.ctim.tv_sec ||
+            cached_stamps[i].ctim.tv_nsec != observed.ctim.tv_nsec) {
+            unchanged = 0;
+        }
+        cached_stamps[i] = observed;
+    }
+
+    clock_ok = clock_gettime(CLOCK_MONOTONIC, &now) == 0;
+    if (cache_valid && any_present && unchanged && clock_ok) {
+        time_t elapsed = now.tv_sec - cached_at.tv_sec;
+        if (now.tv_nsec < cached_at.tv_nsec)
+            elapsed--;
+        if (elapsed >= 0 && elapsed < 5) {
+            snprintf(out, out_sz, "%s", cached_lang);
+            return;
+        }
+    }
 
     f = popen(DENEB_SYSTEM_LANGUAGE_READ_COMMAND, "r");
     if (f) {
@@ -77,7 +133,10 @@ void deneb_system_language_read(char *out, size_t out_sz)
         pclose(f);
     }
 
-    deneb_system_language_copy_or_default(line, out, out_sz);
+    deneb_system_language_copy_or_default(line, cached_lang, sizeof(cached_lang));
+    if (clock_gettime(CLOCK_MONOTONIC, &cached_at) == 0)
+        cache_valid = 1;
+    snprintf(out, out_sz, "%s", cached_lang);
 }
 
 int deneb_system_language_format_save_command(const char *code,

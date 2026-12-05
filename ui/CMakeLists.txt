@@ -316,7 +316,7 @@ set(DENEB_UI_INCLUDE_DIRS
 )
 
 add_library(deneb-lvgl OBJECT ${LVGL_SOURCES} "${LODEPNG_DIR}/lodepng.c")
-target_compile_definitions(deneb-lvgl PUBLIC LV_DISABLE_API_MAPPING LODEPNG_NO_COMPILE_ENCODER)
+target_compile_definitions(deneb-lvgl PUBLIC LV_DISABLE_API_MAPPING LODEPNG_NO_COMPILE_ENCODER LODEPNG_NO_COMPILE_ANCILLARY_CHUNKS)
 target_include_directories(deneb-lvgl PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 
 add_executable(deneb-ui ${DENEB_SOURCES})

@@ -28,6 +28,15 @@ int touch_driver_init(void)
     return 0;
 }
 
+int touch_driver_get_fd(void)
+{
+    return -1;
+}
+
+void touch_driver_service_events(void)
+{
+}
+
 void touch_driver_deinit(void)
 {
     if (indev) {

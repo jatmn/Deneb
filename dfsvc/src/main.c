@@ -66,6 +66,12 @@
 #define DF_STATUS_REQUEST_STALE_MS 120000
 #define DF_PAIR_REQUEST_TTL_SECONDS 120
 
+#if defined(__GNUC__)
+#define DF_NOINLINE __attribute__((noinline))
+#else
+#define DF_NOINLINE
+#endif
+
 static volatile sig_atomic_t g_stop = 0;
 
 typedef struct {
@@ -439,7 +445,7 @@ static void normalize_nozzle_id(const char *in, char *out, size_t out_size)
 }
 
 /* Takes ownership of file_fd, including on failure. */
-static int local_api_upload_file(int file_fd, const char *file_name,
+static DF_NOINLINE int local_api_upload_file(int file_fd, const char *file_name,
                                  const char *job_instance_uuid,
                                  const char *cloud_job_id,
                                  char *out, size_t out_size)
@@ -2131,7 +2137,7 @@ static bool build_local_status_response(char *out, size_t out_size)
     return true;
 }
 
-static bool build_status_response(char *out, size_t out_size)
+static DF_NOINLINE bool build_status_response(char *out, size_t out_size)
 {
     if (build_local_status_response(out, out_size))
         return true;
@@ -2256,7 +2262,7 @@ static void handle_print_job_action_request(ws_client_t *ws, const char *msg)
     (void)ws_send_text(ws, api_body);
 }
 
-static void handle_print_request(ws_client_t *ws, const char *msg)
+static DF_NOINLINE void handle_print_request(ws_client_t *ws, const char *msg)
 {
     char job_id[96] = "";
     char job_instance_uuid[96] = "";
@@ -2499,7 +2505,7 @@ static void handle_cluster_account_status(void *pub, ws_client_t *ws,
     }
 }
 
-static void handle_cloud_message(void *pub, ws_client_t *ws, const char *msg,
+static DF_NOINLINE void handle_cloud_message(void *pub, ws_client_t *ws, const char *msg,
                                  int *current_state, char *current_pin,
                                  size_t current_pin_size,
                                  int64_t *last_status_request,
@@ -2689,6 +2695,25 @@ static int ws_wait_readable_or_command(ws_client_t *ws, void *sub, long timeout_
     return (items[1].revents & ZMQ_POLLIN) ? 1 : 0;
 }
 
+static DF_NOINLINE int read_and_handle_ws_message(
+    void *pub, ws_client_t *ws, int *current_state, char *current_pin,
+    size_t current_pin_size, int64_t *last_status_request, int64_t *last_rx,
+    bool *want_connect, bool pairing_requested)
+{
+    char msg[8192];
+    int rc = ws_read_text(ws, msg, sizeof(msg));
+    if (rc < 0)
+        return -1;
+    if (rc == WS_READ_IDLE)
+        return 0;
+    *last_rx = monotonic_ms();
+    if (rc == 0)
+        handle_cloud_message(pub, ws, msg, current_state, current_pin,
+                             current_pin_size, last_status_request,
+                             want_connect, pairing_requested);
+    return 0;
+}
+
 static long next_connected_wait_ms(int64_t now, int64_t next_status_publish,
                                    int64_t next_ping, int64_t last_rx,
                                    int current_state, int64_t last_status_request)
@@ -2868,21 +2893,15 @@ int main(void)
             }
             if (ready == 0)
                 continue;
-            char msg[8192];
-            int rc = ws_read_text(&ws, msg, sizeof(msg));
-            if (rc < 0) {
+            if (read_and_handle_ws_message(pub, &ws, &current_state,
+                                           current_pin, sizeof(current_pin),
+                                           &last_status_request, &last_rx,
+                                           &want_connect,
+                                           pairing_requested) < 0) {
                 logf_line("warn", "Digital Factory websocket read failed state=%d",
                           current_state);
                 break;
             }
-            if (rc == WS_READ_IDLE)
-                continue;
-            last_rx = monotonic_ms();
-            if (rc == 0)
-                handle_cloud_message(pub, &ws, msg, &current_state,
-                                     current_pin, sizeof(current_pin),
-                                     &last_status_request, &want_connect,
-                                     pairing_requested);
         }
         if (!want_connect || g_stop)
             ws_send_close(&ws);

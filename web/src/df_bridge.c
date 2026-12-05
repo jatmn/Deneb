@@ -598,6 +598,9 @@ int deneb_df_bridge_run(const char *action, int timeout_seconds,
         return -1;
     }
     (void)zmq_ctx_set(ctx, ZMQ_IO_THREADS, 1);
+#ifdef ZMQ_MAX_SOCKETS
+    (void)zmq_ctx_set(ctx, ZMQ_MAX_SOCKETS, 16);
+#endif
 #ifdef ZMQ_THREAD_STACK_SIZE
     (void)zmq_ctx_set(ctx, ZMQ_THREAD_STACK_SIZE, 64 * 1024);
 #endif

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
 #include "pending_job_file.h"
 #include "file_write.h"
 #include "command_format.h"
@@ -10,6 +11,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 void deneb_pending_job_file_init(deneb_pending_job_file_t *job)
 {
@@ -169,8 +171,34 @@ int deneb_pending_job_file_has_pending_default(void)
 
 int deneb_pending_job_file_has_conflict_default(void)
 {
+    static int cache_valid = 0;
+    static int cached_conflict = 0;
+    static dev_t cached_dev = 0;
+    static ino_t cached_ino = 0;
+    static off_t cached_size = 0;
+    static struct timespec cached_mtim = {0, 0};
+    struct stat st;
+
+    if (stat(DENEB_PENDING_JOB_PATH, &st) != 0) {
+        cache_valid = 0;
+        return 0;
+    }
+    if (cache_valid &&
+        st.st_dev == cached_dev &&
+        st.st_ino == cached_ino &&
+        st.st_size == cached_size &&
+        st.st_mtim.tv_sec == cached_mtim.tv_sec &&
+        st.st_mtim.tv_nsec == cached_mtim.tv_nsec)
+        return cached_conflict;
+
     deneb_pending_job_file_t job;
-    return deneb_pending_job_file_load_conflict_default(&job) == 0;
+    cached_conflict = deneb_pending_job_file_load_conflict_default(&job) == 0;
+    cached_dev = st.st_dev;
+    cached_ino = st.st_ino;
+    cached_size = st.st_size;
+    cached_mtim = st.st_mtim;
+    cache_valid = 1;
+    return cached_conflict;
 }
 
 int deneb_pending_job_file_plan_action(const deneb_pending_job_file_t *job,
