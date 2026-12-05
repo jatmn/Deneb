@@ -379,6 +379,12 @@ static verify_result_t open_peer(peer_t *peer, const verify_options_t *opts)
         return VERIFY_PEER;
     }
 
+    /* Re-read status flags under both locks so a prior holder's O_NONBLOCK restore cannot race. */
+    flags = fcntl(STDIN_FILENO, F_GETFL);
+    if (flags < 0) {
+        close_peer(peer);
+        return VERIFY_PEER;
+    }
     if (!(flags & O_NONBLOCK)) {
         if (fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0) {
             close_peer(peer);
@@ -464,19 +470,30 @@ static verify_result_t pulse_reset_gpio(const peer_t *peer)
     if (acc != O_WRONLY && acc != O_RDWR)
         return VERIFY_RESET;
 
-    if (!write_reset_level('0'))
-        return VERIFY_RESET;
-    if (!sleep_ms(RESET_HOLD_MS)) {
-        (void)release_reset_gpio();
-        return VERIFY_RESET;
+    bool flags_saved = false;
+    if (!(flags & O_NONBLOCK)) {
+        if (fcntl(RESET_FD, F_SETFL, flags | O_NONBLOCK) < 0)
+            return VERIFY_RESET;
+        flags_saved = true;
     }
-    if (!release_reset_gpio())
-        return VERIFY_RESET;
-    if (!sleep_ms(RESET_SETTLE_MS))
-        return VERIFY_RESET;
-    if (peer->is_tty)
+
+    verify_result_t result = VERIFY_MATCH;
+    if (!write_reset_level('0')) {
+        result = VERIFY_RESET;
+    } else if (!sleep_ms(RESET_HOLD_MS)) {
+        (void)release_reset_gpio();
+        result = VERIFY_RESET;
+    } else if (!release_reset_gpio()) {
+        result = VERIFY_RESET;
+    } else if (!sleep_ms(RESET_SETTLE_MS)) {
+        result = VERIFY_RESET;
+    } else if (peer->is_tty) {
         (void)ioctl(peer->fd, TCFLSH, TCIFLUSH);
-    return VERIFY_MATCH;
+    }
+
+    if (flags_saved)
+        (void)fcntl(RESET_FD, F_SETFL, flags);
+    return result;
 }
 
 static verify_result_t transfer(const peer_t *peer, bool input, uint8_t *bytes,

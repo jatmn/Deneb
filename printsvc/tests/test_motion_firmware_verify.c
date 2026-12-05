@@ -1244,10 +1244,20 @@ int main(int argc, char **argv)
         close(output[1]);
         close(reset_pipe[1]);
 
-        /* Wait past RESET_HOLD_MS: '0' must be buffered (+1) while '1' blocks on EAGAIN. */
-        const struct timespec wait_hold = { .tv_sec = 0, .tv_nsec = 40000000L };
-        assert(nanosleep(&wait_hold, NULL) == 0);
+        /* Synchronize on observed '0' assertion (+1 byte), then wait past RESET_HOLD_MS. */
         int avail_mid = 0;
+        int64_t wait_deadline = monotonic_ms() + 2000;
+        for (;;) {
+            assert(ioctl(reset_pipe[0], FIONREAD, &avail_mid) == 0);
+            if ((size_t)avail_mid >= prefilled + 1)
+                break;
+            assert(monotonic_ms() < wait_deadline);
+            const struct timespec step = { .tv_sec = 0, .tv_nsec = 5000000L };
+            assert(nanosleep(&step, NULL) == 0);
+        }
+        assert((size_t)avail_mid == prefilled + 1);
+        const struct timespec wait_hold = { .tv_sec = 0, .tv_nsec = 30000000L };
+        assert(nanosleep(&wait_hold, NULL) == 0);
         assert(ioctl(reset_pipe[0], FIONREAD, &avail_mid) == 0);
         assert((size_t)avail_mid == prefilled + 1);
 
@@ -1270,6 +1280,76 @@ int main(int argc, char **argv)
         assert(close(peer[0]) == 0);
         collect_child(child, output[0],
                       "ATmega2560 application image bytes verified by readback\n", 0, true);
+    }
+
+    /* Blocking reset fd that stalls on release must hit bounded deadline and restore flags. */
+    {
+        int peer[2];
+        int output[2];
+        int reset_pipe[2];
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0);
+        assert(pipe(output) == 0);
+        assert(pipe(reset_pipe) == 0);
+
+        /* Pre-fill using temporary O_NONBLOCK, then restore blocking mode before exec. */
+        int orig_flags = fcntl(reset_pipe[1], F_GETFL);
+        assert(orig_flags >= 0 && !(orig_flags & O_NONBLOCK));
+        assert(fcntl(reset_pipe[1], F_SETFL, orig_flags | O_NONBLOCK) == 0);
+        uint8_t fill[4096];
+        memset(fill, 'Y', sizeof(fill));
+        size_t prefilled = 0;
+        for (;;) {
+            ssize_t n = write(reset_pipe[1], fill, sizeof(fill));
+            if (n > 0) {
+                prefilled += (size_t)n;
+                continue;
+            }
+            assert(errno == EAGAIN || errno == EWOULDBLOCK);
+            break;
+        }
+        assert(prefilled >= sizeof(fill));
+        read_exact(reset_pipe[0], fill, sizeof(fill));
+        assert(write(reset_pipe[1], fill, sizeof(fill) - 1) == (ssize_t)(sizeof(fill) - 1));
+        assert(fcntl(reset_pipe[1], F_SETFL, orig_flags) == 0);
+
+        pid_t child = fork();
+        assert(child >= 0);
+        if (child == 0) {
+            close(peer[0]);
+            close(output[0]);
+            close(reset_pipe[0]);
+            if (dup2(peer[1], STDIN_FILENO) < 0 ||
+                dup2(output[1], STDOUT_FILENO) < 0 ||
+                dup2(output[1], STDERR_FILENO) < 0 ||
+                dup2(reset_pipe[1], 4) < 0)
+                _exit(126);
+            if (peer[1] != STDIN_FILENO)
+                close(peer[1]);
+            if (reset_pipe[1] != 4)
+                close(reset_pipe[1]);
+            close(output[1]);
+            int image_fd = open(image_path, O_RDONLY);
+            if (image_fd < 0 || dup2(image_fd, 3) < 0)
+                _exit(126);
+            if (image_fd != 3)
+                close(image_fd);
+            execl(binary, binary, "--session", "--reset", (char *)NULL);
+            _exit(127);
+        }
+        close(peer[1]);
+        close(output[1]);
+
+        int64_t t0 = monotonic_ms();
+        collect_child(child, output[0], "Controller reset GPIO unavailable\n", 12, true);
+        assert(monotonic_ms() - t0 < 2000);
+        int after_flags = fcntl(reset_pipe[1], F_GETFL);
+        assert(after_flags >= 0 && !(after_flags & O_NONBLOCK));
+
+        char extra = 0;
+        assert(read(peer[0], &extra, 1) == 0);
+        assert(close(peer[0]) == 0);
+        assert(close(reset_pipe[1]) == 0);
+        assert(close(reset_pipe[0]) == 0);
     }
 
     /* Reset release failure (EPIPE after '0') must fail closed before STK500v2 traffic. */
