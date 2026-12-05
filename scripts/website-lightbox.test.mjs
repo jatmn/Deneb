@@ -176,7 +176,7 @@ class FakeElement {
   click() { this.dispatch('click'); }
 }
 
-function createHarness({ clipboard, execCommand = () => true, hash = '' } = {}) {
+function createHarness({ clipboard, execCommand = () => true, hash = '', readyState = 'complete' } = {}) {
   const docRoot = new FakeElement('html');
   const body = docRoot.appendChild(new FakeElement('body'));
   const timers = [];
@@ -195,9 +195,10 @@ function createHarness({ clipboard, execCommand = () => true, hash = '' } = {}) 
   };
 
   const document = {
-    readyState: 'complete',
+    readyState,
     body,
     addEventListener(type, fn) { docRoot.addEventListener(type, fn); },
+    dispatch(type) { docRoot.dispatch(type); },
     getElementById(id) { return findById(docRoot, id); },
     querySelector(sel) { return docRoot.querySelector(sel); },
     querySelectorAll(sel) { return docRoot.querySelectorAll(sel); },
@@ -658,8 +659,10 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
   assert.equal(eth.output.textContent.includes('\t'), false);
 });
 
-test('OS fragment hash activates the corresponding tab panel and scrolls to target', () => {
-  const h = createHarness({ hash: '#windows-with-debian-wsl-2' });
+test('OS fragment hash waits for DOMContentLoaded after deferred Hextra tabs init and handles hashchange', () => {
+  // Mirror production order: lightbox.js (defer in <head>) runs with readyState='interactive'
+  // BEFORE Hextra's main.js (defer in <body>) restores saved OS preference and attaches click handlers.
+  const h = createHarness({ hash: '#windows-with-debian-wsl-2', readyState: 'interactive' });
   const scrolled = [];
   const clicked = [];
 
@@ -672,17 +675,6 @@ test('OS fragment hash activates the corresponding tab panel and scrolls to targ
     id: 'tabs-tab-1',
     class: 'hextra-tabs-toggle',
   }, 'Windows PowerShell'));
-
-  tabLinux.addEventListener('click', () => {
-    clicked.push('linux');
-    tabLinux.setAttribute('data-state', 'selected');
-    tabWin.setAttribute('data-state', '');
-  });
-  tabWin.addEventListener('click', () => {
-    clicked.push('windows');
-    tabWin.setAttribute('data-state', 'selected');
-    tabLinux.setAttribute('data-state', '');
-  });
 
   const panelLinux = h.body.appendChild(new FakeElement('div', {
     class: 'hextra-tabs-panel',
@@ -698,13 +690,35 @@ test('OS fragment hash activates the corresponding tab panel and scrolls to targ
   const hWin = panelWin.appendChild(new FakeElement('h3', { id: 'windows-with-debian-wsl-2' }, 'Windows with Debian WSL 2'));
   hWin.scrollIntoView = () => { scrolled.push('windows-with-debian-wsl-2'); };
 
+  // 1. lightbox.js executes first (before Hextra installs tab handlers) -> must NOT click yet.
   h.boot();
+  assert.deepEqual(clicked, []);
+  assert.deepEqual(scrolled, []);
+
+  // 2. Hextra's tabs.js runs next: restores saved Linux tab and installs click listeners.
+  tabLinux.setAttribute('data-state', 'selected');
+  tabWin.setAttribute('data-state', '');
+  tabLinux.addEventListener('click', () => {
+    clicked.push('linux');
+    tabLinux.setAttribute('data-state', 'selected');
+    tabWin.setAttribute('data-state', '');
+  });
+  tabWin.addEventListener('click', () => {
+    clicked.push('windows');
+    tabWin.setAttribute('data-state', 'selected');
+    tabLinux.setAttribute('data-state', '');
+  });
+
+  // 3. DOMContentLoaded fires after all deferred scripts -> activates Windows tab and scrolls.
+  h.document.dispatch('DOMContentLoaded');
   assert.deepEqual(clicked, ['windows']);
   assert.deepEqual(scrolled, ['windows-with-debian-wsl-2']);
+  assert.equal(tabWin.getAttribute('data-state'), 'selected');
 
-  // Switching hash later activates Linux tab and scrolls to Linux anchor.
+  // 4. Subsequent hashchange switches back to Linux tab and scrolls to Linux anchor.
   h.window.location.hash = '#native-debianlinux';
   h.window.dispatch('hashchange');
   assert.deepEqual(clicked, ['windows', 'linux']);
   assert.deepEqual(scrolled, ['windows-with-debian-wsl-2', 'native-debianlinux']);
+  assert.equal(tabLinux.getAttribute('data-state'), 'selected');
 });

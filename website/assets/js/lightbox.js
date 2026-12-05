@@ -366,7 +366,11 @@
       }
     }
 
-    activateHashTarget();
+    if (document.readyState === "complete") {
+      activateHashTarget();
+    } else {
+      document.addEventListener("DOMContentLoaded", activateHashTarget);
+    }
     if (typeof window.addEventListener === "function") {
       window.addEventListener("hashchange", activateHashTarget);
     }
