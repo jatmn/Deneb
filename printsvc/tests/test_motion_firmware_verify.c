@@ -591,11 +591,13 @@ static void configure_pty_raw(int fd)
 
 static void run_pty_case(const char *binary, const char *const *extra_args,
                          const char *image_path, bool attach_reset,
+                         const char *cache_path,
                          int slave_open_flags, bool hold_printsvc_lock,
                          sim_mode_t sim_mode, const char *expected, int exit_code)
 {
     const int image_input = 3;
     const int reset_input = 4;
+    const int cache_input = 5;
 
     int master = posix_openpt(O_RDWR | O_NOCTTY);
     assert(master >= 0);
@@ -653,6 +655,15 @@ static void run_pty_case(const char *binary, const char *const *extra_args,
                 close(reset_pipe[1]);
         } else {
             close(reset_input);
+        }
+        if (cache_path) {
+            int cfd = open(cache_path, O_RDWR);
+            if (cfd < 0 || dup2(cfd, cache_input) < 0)
+                _exit(126);
+            if (cfd != cache_input)
+                close(cfd);
+        } else {
+            close(cache_input);
         }
         char *argv[12];
         int argc = 0;
@@ -871,17 +882,22 @@ int main(int argc, char **argv)
 
     /* Real Linux PTY serial transport, reset GPIO pulse, noise/retry, and flock exclusion. */
     const char *pty_read_args[] = { "--baud", "115200", "--reset", NULL };
-    run_pty_case(binary, pty_read_args, image_path, true, O_RDWR, false,
+    run_pty_case(binary, pty_read_args, image_path, true, NULL, O_RDWR, false,
                  SIM_PTY_READ_RETRY_NOISE,
                  "ATmega2560 application image bytes verified by readback\n", 0);
 
-    const char *pty_write_args[] = { "--write-flash", "--baud", "250000", NULL };
-    run_pty_case(binary, pty_write_args, image_path, false, O_RDWR, false,
+    write_image(cache_path, hash, strlen(hash));
+    assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
+           DENEB_MOTION_FW_CACHE_MATCH);
+    const char *pty_write_args[] = { "--write-flash", "--cache-fd", "--baud", "250000", NULL };
+    run_pty_case(binary, pty_write_args, image_path, false, cache_path, O_RDWR, false,
                  SIM_WRITE_OK_COMPACT,
                  "ATmega2560 application image programmed and verified by readback\n", 0);
+    assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
+           DENEB_MOTION_FW_PROGRAM_REQUIRED);
 
     /* Mutual exclusion: when deneb_serial_open holds the PTY, programmer fails closed. */
-    run_pty_case(binary, pty_read_args, image_path, true, O_RDWR, true,
+    run_pty_case(binary, pty_read_args, image_path, true, NULL, O_RDWR, true,
                  SIM_PTY_READ_RETRY_NOISE,
                  "Controller serial device is busy\n", 11);
 
@@ -977,12 +993,12 @@ int main(int argc, char **argv)
     }
 
     /* Read-only TTY descriptor must fail closed. */
-    run_pty_case(binary, NULL, image_path, false, O_RDONLY, false,
+    run_pty_case(binary, NULL, image_path, false, NULL, O_RDONLY, false,
                  SIM_PTY_READ_RETRY_NOISE,
                  "Controller peer I/O unavailable\n", 4);
 
     /* Closing PTY master mid-session reports disconnect (Linux EIO on slave). */
-    run_pty_case(binary, NULL, image_path, false, O_RDWR, false,
+    run_pty_case(binary, NULL, image_path, false, NULL, O_RDWR, false,
                  SIM_PTY_DISCONNECT,
                  "Controller disconnected\n", 7);
 

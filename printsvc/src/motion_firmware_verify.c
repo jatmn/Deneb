@@ -659,6 +659,34 @@ static bool validate_cache_fd(void)
     return fstat(CACHE_FD, &st) == 0 && S_ISREG(st.st_mode);
 }
 
+static bool sync_fd(int fd)
+{
+    int rc;
+    do {
+        rc = fsync(fd);
+    } while (rc < 0 && errno == EINTR);
+    return rc == 0;
+}
+
+static bool sync_parent_dir(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    if (!slash)
+        return false;
+    char dir_path[256];
+    size_t len = (slash == path) ? 1u : (size_t)(slash - path);
+    if (len >= sizeof(dir_path))
+        return false;
+    memcpy(dir_path, path, len);
+    dir_path[len] = '\0';
+    int dir_fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir_fd < 0)
+        return false;
+    bool ok = sync_fd(dir_fd);
+    close(dir_fd);
+    return ok;
+}
+
 static verify_result_t invalidate_firmware_cache(const peer_t *peer,
                                                  const verify_options_t *opts)
 {
@@ -669,19 +697,18 @@ static verify_result_t invalidate_firmware_cache(const peer_t *peer,
         do {
             rc = ftruncate(CACHE_FD, 0);
         } while (rc < 0 && errno == EINTR);
-        if (rc < 0)
-            return VERIFY_CACHE;
-        do {
-            rc = fsync(CACHE_FD);
-        } while (rc < 0 && errno == EINTR);
-        if (rc < 0 && errno != EINVAL)
+        if (rc < 0 || !sync_fd(CACHE_FD))
             return VERIFY_CACHE;
         return VERIFY_MATCH;
     }
 
     if (peer->is_tty) {
-        if (unlink(DENEB_MOTION_FW_CACHE) < 0 && errno != ENOENT)
+        if (unlink(DENEB_MOTION_FW_CACHE) == 0) {
+            if (!sync_parent_dir(DENEB_MOTION_FW_CACHE))
+                return VERIFY_CACHE;
+        } else if (errno != ENOENT) {
             return VERIFY_CACHE;
+        }
     }
     return VERIFY_MATCH;
 }
