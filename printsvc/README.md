@@ -136,12 +136,15 @@ Default invocation (`deneb-motion-firmware-verify 3<IMAGE.hex`) is strictly
 read-only and sends no write or erase commands. Over a connected local stream
 socket without `--session` or `--write-flash`, it runs the read-only signature
 and sparse flash readback checks directly. Over a serial TTY, it acquires an
-exclusive non-blocking `flock` (shared with `deneb_serial_open()` in
-`deneb-printsvc`), configures raw 8N1 serial via `termios2` (`--baud RATE`,
-default `115200`), and flushes stale input before communicating. When `--reset`
-is passed, it pulses reset fd 4 (`'0'` for 20 ms, `'1'` with 150 ms settle, and
-RX flush on TTYs) after image validation and peer setup. Over a serial TTY or
-with `--session`, it runs the full STK500v2 session (`CMD_SIGN_ON`,
+exclusive non-blocking POSIX record lock (`F_SETLK`, excluding concurrent
+verifiers sharing an inherited TTY descriptor) and `flock` (shared with
+`deneb_serial_open()` in `deneb-printsvc`), configures raw 8N1 serial via
+`termios2` (`--baud RATE`, default `115200`), flushes stale input before
+communicating, and restores the original `termios2` settings and file flags
+before unlocking on exit. When `--reset` is passed, it pulses reset fd 4 (`'0'`
+for 20 ms, `'1'` with bounded release retries and 150 ms settle, and RX flush on
+TTYs) after image validation and peer setup. Over a serial TTY or with
+`--session`, it runs the full STK500v2 session (`CMD_SIGN_ON`,
 `CMD_ENTER_PROGMODE_ISP`, `CMD_READ_SIGNATURE_ISP`, flash readback, and
 `CMD_LEAVE_PROGMODE_ISP`).
 
@@ -150,13 +153,15 @@ complete Intel HEX image, locking the serial peer, signing on, entering
 programming mode, and confirming the ATmega2560 signature (`0x1e 0x98 0x01`), it
 invalidates any deployed SHA-256 firmware receipt before the first flash write
 (truncating and syncing fd 5 when `--cache-fd` is passed, or unlinking
-`/etc/deneb/motion-controller-firmware.sha256` on TTY peers when `--cache-fd` is
-omitted), then programs 256-byte pages sequentially from `0x00000` through the
-highest populated page (strictly below the `0x3e000` bootloader boundary,
-padding unpopulated bytes with `0xff`), verifies every programmed page by full
-readback, and leaves programming mode cleanly. If flash programming or
-post-write readback fails, it does not send `CMD_LEAVE_PROGMODE_ISP` so it never
-explicitly starts an unverified application image; writing a fresh SHA-256
+`/etc/deneb/motion-controller-firmware.sha256` and syncing its parent directory
+even when already absent on TTY peers when `--cache-fd` is omitted), then
+programs 256-byte pages sequentially from `0x00000` through the highest
+populated page (strictly below the `0x3e000` bootloader boundary, padding
+unpopulated bytes with `0xff`), verifies every programmed page by full readback,
+and leaves programming mode cleanly. Failures before flash mutation still send
+`CMD_LEAVE_PROGMODE_ISP` while the peer remains connected; if flash programming
+or post-write readback fails, it does not send `CMD_LEAVE_PROGMODE_ISP` so it
+never explicitly starts an unverified application image; writing a fresh SHA-256
 receipt remains the responsibility of the target caller after verification
 succeeds. The CTest suite exercises socket peers, real Linux PTYs, reset-pulse
 timing, cache-receipt invalidation, serial lock exclusion, and negative paths;

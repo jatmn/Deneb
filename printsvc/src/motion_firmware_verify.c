@@ -39,6 +39,9 @@ enum {
     FLASH_IO_TIMEOUT_MS = 5000,
     RESET_HOLD_MS = 20,
     RESET_SETTLE_MS = 150,
+    RESET_WRITE_TIMEOUT_MS = 100,
+    RESET_RELEASE_ATTEMPTS = 3,
+    RESET_RELEASE_RETRY_MS = 5,
     DEFAULT_BAUD = 115200,
     MIN_BAUD = 9600,
     MAX_BAUD = 2000000,
@@ -71,7 +74,10 @@ typedef struct {
 typedef struct {
     int fd;
     bool is_tty;
+    bool posix_locked;
     bool locked;
+    struct termios2 saved_tio;
+    bool tio_saved;
     int saved_flags;
     bool flags_saved;
 } peer_t;
@@ -254,12 +260,14 @@ static bool connected_local_stream(int fd)
            type == SOCK_STREAM;
 }
 
-static bool configure_tty(int fd, unsigned int baud)
+static bool configure_tty(peer_t *peer, unsigned int baud)
 {
+    struct termios2 orig;
     struct termios2 tio;
 
-    if (ioctl(fd, TCGETS2, &tio) != 0)
+    if (ioctl(peer->fd, TCGETS2, &orig) != 0)
         return false;
+    tio = orig;
 
     tio.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP |
                      INLCR | IGNCR | ICRNL | IXON | IXOFF | IXANY);
@@ -272,7 +280,40 @@ static bool configure_tty(int fd, unsigned int baud)
     tio.c_ispeed = baud;
     tio.c_ospeed = baud;
 
-    return ioctl(fd, TCSETS2, &tio) == 0;
+    if (ioctl(peer->fd, TCSETS2, &tio) != 0)
+        return false;
+    peer->saved_tio = orig;
+    peer->tio_saved = true;
+    return true;
+}
+
+static int lock_posix_exclusive(int fd)
+{
+    struct flock fl = {
+        .l_type = F_WRLCK,
+        .l_whence = SEEK_SET,
+        .l_start = 0,
+        .l_len = 0
+    };
+    int rc;
+    do {
+        rc = fcntl(fd, F_SETLK, &fl);
+    } while (rc < 0 && errno == EINTR);
+    return rc;
+}
+
+static void unlock_posix(int fd)
+{
+    struct flock fl = {
+        .l_type = F_UNLCK,
+        .l_whence = SEEK_SET,
+        .l_start = 0,
+        .l_len = 0
+    };
+    int rc;
+    do {
+        rc = fcntl(fd, F_SETLK, &fl);
+    } while (rc < 0 && errno == EINTR);
 }
 
 static void close_peer(peer_t *peer)
@@ -281,9 +322,17 @@ static void close_peer(peer_t *peer)
         (void)fcntl(peer->fd, F_SETFL, peer->saved_flags);
         peer->flags_saved = false;
     }
+    if (peer->tio_saved) {
+        (void)ioctl(peer->fd, TCSETS2, &peer->saved_tio);
+        peer->tio_saved = false;
+    }
     if (peer->locked) {
         (void)flock(peer->fd, LOCK_UN);
         peer->locked = false;
+    }
+    if (peer->posix_locked) {
+        unlock_posix(peer->fd);
+        peer->posix_locked = false;
     }
 }
 
@@ -305,15 +354,27 @@ static verify_result_t open_peer(peer_t *peer, const verify_options_t *opts)
     if (flags < 0 || (flags & O_ACCMODE) != O_RDWR)
         return VERIFY_PEER;
 
+    /*
+     * Acquire a per-process POSIX record lock before flock() so concurrent
+     * verifier processes inheriting the same open TTY file description still
+     * mutually exclude each other without disturbing the holder's flock().
+     */
+    if (lock_posix_exclusive(STDIN_FILENO) < 0)
+        return (errno == EACCES || errno == EAGAIN) ? VERIFY_BUSY : VERIFY_PEER;
+    peer->posix_locked = true;
+
     int lock_rc;
     do {
         lock_rc = flock(STDIN_FILENO, LOCK_EX | LOCK_NB);
     } while (lock_rc < 0 && errno == EINTR);
-    if (lock_rc < 0)
-        return (errno == EWOULDBLOCK || errno == EAGAIN) ? VERIFY_BUSY : VERIFY_PEER;
+    if (lock_rc < 0) {
+        int err = errno;
+        close_peer(peer);
+        return (err == EWOULDBLOCK || err == EAGAIN) ? VERIFY_BUSY : VERIFY_PEER;
+    }
     peer->locked = true;
 
-    if (!configure_tty(STDIN_FILENO, opts->baud)) {
+    if (!configure_tty(peer, opts->baud)) {
         close_peer(peer);
         return VERIFY_PEER;
     }
@@ -330,6 +391,14 @@ static verify_result_t open_peer(peer_t *peer, const verify_options_t *opts)
     (void)ioctl(STDIN_FILENO, TCFLSH, TCIFLUSH);
     peer->is_tty = true;
     return VERIFY_MATCH;
+}
+
+static int64_t monotonic_ms(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0)
+        return -1;
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
 static bool sleep_ms(int ms)
@@ -349,14 +418,41 @@ static bool write_reset_level(char level)
 {
     if (lseek(RESET_FD, 0, SEEK_SET) < 0 && errno != ESPIPE)
         return false;
+    int64_t start = monotonic_ms();
+    if (start < 0)
+        return false;
+    int64_t deadline = start + RESET_WRITE_TIMEOUT_MS;
     for (;;) {
         ssize_t n = write(RESET_FD, &level, 1);
         if (n == 1)
             return true;
         if (n < 0 && errno == EINTR)
             continue;
+        if (n == 0 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))) {
+            int64_t now = monotonic_ms();
+            if (now < 0 || now >= deadline)
+                return false;
+            struct pollfd pfd = { .fd = RESET_FD, .events = POLLOUT };
+            int ready = poll(&pfd, 1, (int)(deadline - now));
+            if (ready < 0 && errno == EINTR)
+                continue;
+            if (ready <= 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)))
+                return false;
+            continue;
+        }
         return false;
     }
+}
+
+static bool release_reset_gpio(void)
+{
+    for (int attempt = 0; attempt < RESET_RELEASE_ATTEMPTS; ++attempt) {
+        if (write_reset_level('1'))
+            return true;
+        if (attempt + 1 < RESET_RELEASE_ATTEMPTS)
+            (void)sleep_ms(RESET_RELEASE_RETRY_MS);
+    }
+    return false;
 }
 
 static verify_result_t pulse_reset_gpio(const peer_t *peer)
@@ -371,24 +467,16 @@ static verify_result_t pulse_reset_gpio(const peer_t *peer)
     if (!write_reset_level('0'))
         return VERIFY_RESET;
     if (!sleep_ms(RESET_HOLD_MS)) {
-        (void)write_reset_level('1');
+        (void)release_reset_gpio();
         return VERIFY_RESET;
     }
-    if (!write_reset_level('1'))
+    if (!release_reset_gpio())
         return VERIFY_RESET;
     if (!sleep_ms(RESET_SETTLE_MS))
         return VERIFY_RESET;
     if (peer->is_tty)
         (void)ioctl(peer->fd, TCFLSH, TCIFLUSH);
     return VERIFY_MATCH;
-}
-
-static int64_t monotonic_ms(void)
-{
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0)
-        return -1;
-    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
 static verify_result_t transfer(const peer_t *peer, bool input, uint8_t *bytes,
@@ -502,10 +590,9 @@ static verify_result_t exchange_frame(const peer_t *peer, uint8_t *sequence,
         reply[0] != request[0])
         return VERIFY_PROTOCOL;
     if (reply[1] != STK_OK) {
-        if (request[0] == STK_PROGRAM_FLASH && claimed_size == 2) {
-            ++*sequence;
+        ++*sequence;
+        if (request[0] == STK_PROGRAM_FLASH && claimed_size == 2)
             return VERIFY_PROGRAM;
-        }
         return VERIFY_PROTOCOL;
     }
     if (expected_reply_size != 0) {
@@ -679,12 +766,27 @@ static bool sync_parent_dir(const char *path)
         return false;
     memcpy(dir_path, path, len);
     dir_path[len] = '\0';
-    int dir_fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (dir_fd < 0)
-        return false;
-    bool ok = sync_fd(dir_fd);
-    close(dir_fd);
-    return ok;
+
+    for (;;) {
+        int dir_fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dir_fd >= 0) {
+            bool ok = sync_fd(dir_fd);
+            close(dir_fd);
+            return ok;
+        }
+        if (errno != ENOENT)
+            return false;
+        if (strcmp(dir_path, "/") == 0 || strcmp(dir_path, ".") == 0)
+            return false;
+        char *parent = strrchr(dir_path, '/');
+        if (!parent) {
+            strcpy(dir_path, ".");
+        } else if (parent == dir_path) {
+            dir_path[1] = '\0';
+        } else {
+            *parent = '\0';
+        }
+    }
 }
 
 static verify_result_t invalidate_firmware_cache(const peer_t *peer,
@@ -703,10 +805,15 @@ static verify_result_t invalidate_firmware_cache(const peer_t *peer,
     }
 
     if (peer->is_tty) {
-        if (unlink(DENEB_MOTION_FW_CACHE) == 0) {
+        /*
+         * Sync the parent directory even on ENOENT so a retry after a prior
+         * unlink() + failed directory fsync() cannot program flash before the
+         * deletion is durable on storage.
+         */
+        if (unlink(DENEB_MOTION_FW_CACHE) == 0 || errno == ENOENT) {
             if (!sync_parent_dir(DENEB_MOTION_FW_CACHE))
                 return VERIFY_CACHE;
-        } else if (errno != ENOENT) {
+        } else {
             return VERIFY_CACHE;
         }
     }
@@ -715,7 +822,8 @@ static verify_result_t invalidate_firmware_cache(const peer_t *peer,
 
 static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *sequence,
                                                 const firmware_image_t *image,
-                                                const verify_options_t *opts)
+                                                const verify_options_t *opts,
+                                                bool *flash_mutated)
 {
     uint32_t max_page = 0;
     bool found = false;
@@ -770,6 +878,7 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
             request[PROGRAM_HEADER_BYTES + i] =
                 image_has_byte(image, a) ? image->bytes[a] : 0xff;
         }
+        *flash_mutated = true;
         result = exchange(peer, sequence, request, sizeof(request), reply, 2);
         if (result != VERIFY_MATCH)
             return result;
@@ -808,6 +917,7 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
     uint8_t sequence = 1;
     bool use_session = opts->session || opts->write_flash || peer->is_tty;
     bool in_progmode = false;
+    bool flash_mutated = false;
     verify_result_t result = VERIFY_MATCH;
 
     if (use_session) {
@@ -823,21 +933,27 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
     result = verify_signature(peer, &sequence);
     if (result == VERIFY_MATCH) {
         result = opts->write_flash
-            ? program_and_verify_flash(peer, &sequence, image, opts)
+            ? program_and_verify_flash(peer, &sequence, image, opts, &flash_mutated)
             : verify_flash_sparse(peer, &sequence, image);
     }
 
     if (in_progmode) {
         if (result == VERIFY_MATCH) {
             result = leave_progmode(peer, &sequence);
-        } else if (result == VERIFY_IDENTITY ||
-                   (!opts->write_flash && result == VERIFY_MISMATCH) ||
-                   (opts->write_flash && result == VERIFY_CACHE)) {
+        } else if (!flash_mutated &&
+                   result != VERIFY_DISCONNECT &&
+                   result != VERIFY_PEER) {
             /*
-             * Only leave programming mode on failure when flash was never
-             * mutated. After a failed write or post-write readback mismatch,
-             * do not explicitly start an unverified application image.
+             * Leave programming mode on failure whenever flash was never
+             * mutated and the peer remains connected. After a flash write has
+             * been attempted and failed or mismatched, do not explicitly start
+             * an unverified application image.
              */
+            if (result == VERIFY_TIMEOUT || result == VERIFY_TRUNCATED) {
+                if (peer->is_tty)
+                    (void)ioctl(peer->fd, TCFLSH, TCIFLUSH);
+                ++sequence;
+            }
             (void)leave_progmode(peer, &sequence);
         }
     }
