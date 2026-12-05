@@ -1,14 +1,21 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#define _GNU_SOURCE
 #include "motion_firmware.h"
+#include "serial_transport.h"
 
 #undef NDEBUG
+#include <asm/ioctls.h>
+#include <asm/termbits.h>
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -28,6 +35,11 @@ static const char valid_image[] =
     ":01000100AA54\n"
     ":00000001FF";           /* EOF with no final newline. */
 
+static const char compact_image[] =
+    ":040000001122334452\n"  /* Page 0 bytes 0..3. */
+    ":0202010055AAFC\n"      /* Page 2 bytes 0x201..0x202 (leaving page 1 as 0xff gap). */
+    ":00000001FF\n";
+
 typedef enum {
     PEER_UNUSED,
     PEER_MATCH,
@@ -39,6 +51,29 @@ typedef enum {
     PEER_MISMATCH
 } peer_case_t;
 
+typedef enum {
+    SIM_SESSION_READ_OK,
+    SIM_SESSION_BAD_SIGNON,
+    SIM_SESSION_BAD_IDENTITY,
+    SIM_SESSION_BAD_LEAVE,
+    SIM_WRITE_OK_FULL,
+    SIM_WRITE_OK_COMPACT,
+    SIM_WRITE_BAD_IDENTITY,
+    SIM_WRITE_PROGRAM_FAIL,
+    SIM_WRITE_READBACK_MISMATCH,
+    SIM_WRITE_DISCONNECT_MIDWRITE,
+    SIM_PTY_READ_RETRY_NOISE,
+    SIM_PTY_WRITE_COMPACT,
+    SIM_PTY_DISCONNECT
+} sim_mode_t;
+
+static int64_t monotonic_ms(void)
+{
+    struct timespec now;
+    assert(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
 static uint8_t checksum(const uint8_t *bytes, size_t len)
 {
     uint8_t result = 0;
@@ -47,20 +82,54 @@ static uint8_t checksum(const uint8_t *bytes, size_t len)
     return result;
 }
 
-static void expect_request(int fd, uint8_t sequence, const uint8_t *payload, size_t len)
+static void read_exact(int fd, uint8_t *buf, size_t len)
 {
-    uint8_t frame[12];
-    size_t frame_size = 6 + len;
-    assert(frame_size <= sizeof(frame));
-    for (size_t pos = 0; pos < frame_size;) {
-        ssize_t n = read(fd, frame + pos, frame_size - pos);
+    size_t pos = 0;
+    while (pos < len) {
+        ssize_t n = read(fd, buf + pos, len - pos);
+        if (n < 0 && errno == EINTR)
+            continue;
         assert(n > 0);
         pos += (size_t)n;
     }
-    assert(frame[0] == 0x1b && frame[1] == sequence &&
-           frame[2] == 0 && frame[3] == len && frame[4] == 0x0e);
-    assert(memcmp(frame + 5, payload, len) == 0);
-    assert(checksum(frame, frame_size) == 0);
+}
+
+static void write_exact(int fd, const uint8_t *buf, size_t len)
+{
+    size_t pos = 0;
+    while (pos < len) {
+        ssize_t n = write(fd, buf + pos, len - pos);
+        if (n < 0 && errno == EINTR)
+            continue;
+        assert(n > 0);
+        pos += (size_t)n;
+    }
+}
+
+static void read_request_frame(int fd, uint8_t *seq_out, uint8_t *body_out, size_t *len_out)
+{
+    uint8_t hdr[5];
+    read_exact(fd, hdr, sizeof(hdr));
+    assert(hdr[0] == 0x1b && hdr[4] == 0x0e);
+    size_t len = ((size_t)hdr[2] << 8) | hdr[3];
+    assert(len >= 1 && len <= 10 + 256);
+    uint8_t tail[10 + 256 + 1];
+    read_exact(fd, tail, len + 1);
+    assert((checksum(hdr, sizeof(hdr)) ^ checksum(tail, len + 1)) == 0);
+    *seq_out = hdr[1];
+    memcpy(body_out, tail, len);
+    *len_out = len;
+}
+
+static void expect_request(int fd, uint8_t sequence, const uint8_t *payload, size_t len)
+{
+    uint8_t got_seq = 0;
+    uint8_t body[10 + 256];
+    size_t got_len = 0;
+    read_request_frame(fd, &got_seq, body, &got_len);
+    assert(got_seq == sequence);
+    assert(got_len == len);
+    assert(memcmp(body, payload, len) == 0);
 }
 
 static void reply(int fd, uint8_t sequence, const uint8_t *data, size_t len,
@@ -75,7 +144,7 @@ static void reply(int fd, uint8_t sequence, const uint8_t *data, size_t len,
     if (scenario == PEER_CHECKSUM)
         frame[5 + len] ^= 1;
     size_t send_size = scenario == PEER_TRUNCATED ? 6 : 6 + len;
-    assert(write(fd, frame, send_size) == (ssize_t)send_size);
+    write_exact(fd, frame, send_size);
 }
 
 static void expect_flash_read(int fd, uint8_t sequence, uint32_t word,
@@ -87,7 +156,7 @@ static void expect_flash_read(int fd, uint8_t sequence, uint32_t word,
     reply(fd, sequence, (uint8_t[]){ 0x06, 0 }, 2, PEER_MATCH);
 
     const uint8_t read_flash[] = { 0x14, (uint8_t)(count >> 8), (uint8_t)count, 0x20 };
-    expect_request(fd, sequence + 1, read_flash, sizeof(read_flash));
+    expect_request(fd, (uint8_t)(sequence + 1), read_flash, sizeof(read_flash));
     if (slow_reply) {
         /* AVR068 allows five seconds for flash, longer than other replies. */
         const struct timespec delay = { .tv_sec = 1, .tv_nsec = 500000000 };
@@ -96,7 +165,7 @@ static void expect_flash_read(int fd, uint8_t sequence, uint32_t word,
     uint8_t response[256 + 3] = { 0x14, 0 };
     assert(count <= 256);
     memcpy(response + 2, payload, count);
-    reply(fd, sequence + 1, response, count + 3, PEER_MATCH);
+    reply(fd, (uint8_t)(sequence + 1), response, count + 3, PEER_MATCH);
 }
 
 static void simulate_controller(int fd, peer_case_t scenario)
@@ -130,14 +199,255 @@ static void simulate_controller(int fd, peer_case_t scenario)
     expect_flash_read(fd, 12, 0x1efff, (uint8_t[]){ 0x0c, last_byte }, 2, false);
 }
 
-static void verify_case(const char *binary, const char *image_path,
-                        peer_case_t scenario, const char *expected, int exit_code)
+static void expect_sign_on(int fd, uint8_t *seq, const char *sig, bool with_noise)
+{
+    expect_request(fd, *seq, (uint8_t[]){ 0x01 }, 1);
+    if (with_noise) {
+        const uint8_t noise[] = { 0x00, 0xfe, '\n' };
+        write_exact(fd, noise, sizeof(noise));
+    }
+    size_t sig_len = strlen(sig);
+    uint8_t resp[3 + 32];
+    resp[0] = 0x01;
+    resp[1] = 0x00;
+    resp[2] = (uint8_t)sig_len;
+    memcpy(resp + 3, sig, sig_len);
+    reply(fd, *seq, resp, 3 + sig_len, PEER_MATCH);
+    ++*seq;
+}
+
+static void expect_enter_progmode(int fd, uint8_t *seq)
+{
+    const uint8_t req[] = { 0x10, 200, 100, 25, 32, 0, 0x53, 3, 0xac, 0x53, 0x00, 0x00 };
+    expect_request(fd, *seq, req, sizeof(req));
+    reply(fd, *seq, (uint8_t[]){ 0x10, 0x00 }, 2, PEER_MATCH);
+    ++*seq;
+}
+
+static void expect_leave_progmode(int fd, uint8_t *seq, uint8_t status)
+{
+    const uint8_t req[] = { 0x11, 1, 1 };
+    expect_request(fd, *seq, req, sizeof(req));
+    reply(fd, *seq, (uint8_t[]){ 0x11, status }, 2, PEER_MATCH);
+    ++*seq;
+}
+
+static void expect_signature_reads(int fd, uint8_t *seq, bool bad_identity)
+{
+    const uint8_t identity[] = { 0x1e, 0x98, 0x01 };
+    for (uint8_t i = 0; i < sizeof(identity); ++i) {
+        expect_request(fd, *seq, (uint8_t[]){ 0x1b, 4, 0x30, 0, i, 0 }, 6);
+        uint8_t val = (bad_identity && i == 1) ? 0x97 : identity[i];
+        reply(fd, *seq, (uint8_t[]){ 0x1b, 0x00, val, 0x00 }, 4, PEER_MATCH);
+        ++*seq;
+        if (bad_identity && i == 1)
+            return;
+    }
+}
+
+static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd)
+{
+    static uint8_t flash[0x3e000];
+    memset(flash, 0xaa, sizeof(flash));
+    uint8_t seq = 1;
+
+    int64_t reset_released_ms = -1;
+    if (reset_read_fd >= 0) {
+        uint8_t lv0 = 0, lv1 = 0;
+        read_exact(reset_read_fd, &lv0, 1);
+        int64_t t0 = monotonic_ms();
+        read_exact(reset_read_fd, &lv1, 1);
+        int64_t t1 = monotonic_ms();
+        assert(lv0 == '0' && lv1 == '1');
+        assert(t1 - t0 >= 10);
+        reset_released_ms = t1;
+    }
+
+    if (mode == SIM_PTY_READ_RETRY_NOISE) {
+        /*
+         * Verify the 150 ms settle wait after reset, then exercise both
+         * timeout retry (attempt 1 dropped) and stale-sequence protocol retry
+         * (attempt 2 answered with wrong seq), before succeeding with leading
+         * UART noise on attempt 3.
+         */
+        expect_request(fd, 1, (uint8_t[]){ 0x01 }, 1);
+        if (reset_released_ms >= 0)
+            assert(monotonic_ms() - reset_released_ms >= 100);
+        struct termios2 tio;
+        assert(ioctl(fd, TCGETS2, &tio) == 0);
+        assert(tio.c_ispeed == 115200 && tio.c_ospeed == 115200);
+        expect_request(fd, 2, (uint8_t[]){ 0x01 }, 1);
+        reply(fd, 99, (uint8_t[]){ 0x01, 0x00, 8, 'S', 'T', 'K', '5', '0', '0', '_', '2' },
+              11, PEER_MATCH);
+        seq = 3;
+        expect_sign_on(fd, &seq, "STK500_2", true);
+        expect_enter_progmode(fd, &seq);
+        expect_signature_reads(fd, &seq, false);
+        uint8_t p0[4] = { 0x11, 0x22, 0x33, 0x44 };
+        expect_flash_read(fd, seq, 0, p0, sizeof(p0), false);
+        seq = (uint8_t)(seq + 2);
+        uint8_t p2[4] = { 0xee, 0x55, 0xaa, 0xdd };
+        expect_flash_read(fd, seq, 0x0100, p2, sizeof(p2), false);
+        seq = (uint8_t)(seq + 2);
+        expect_leave_progmode(fd, &seq, 0x00);
+        return;
+    }
+
+    if (mode == SIM_PTY_DISCONNECT) {
+        expect_request(fd, 1, (uint8_t[]){ 0x01 }, 1);
+        return;
+    }
+
+    if (mode == SIM_SESSION_BAD_SIGNON) {
+        expect_request(fd, 1, (uint8_t[]){ 0x01 }, 1);
+        /* Claim 8-byte signature but only supply 4 bytes in frame. */
+        reply(fd, 1, (uint8_t[]){ 0x01, 0x00, 8, 'B', 'A', 'D', '!' }, 7, PEER_MATCH);
+        return;
+    }
+
+    expect_sign_on(fd, &seq, "AVRISP_2", false);
+    expect_enter_progmode(fd, &seq);
+
+    if (mode == SIM_SESSION_BAD_IDENTITY || mode == SIM_WRITE_BAD_IDENTITY) {
+        expect_signature_reads(fd, &seq, true);
+        expect_leave_progmode(fd, &seq, 0x00);
+        return;
+    }
+
+    expect_signature_reads(fd, &seq, false);
+
+    if (mode == SIM_SESSION_READ_OK || mode == SIM_SESSION_BAD_LEAVE) {
+        uint8_t p0[4] = { 0x11, 0x22, 0x33, 0x44 };
+        expect_flash_read(fd, seq, 0, p0, sizeof(p0), false);
+        seq = (uint8_t)(seq + 2);
+        uint8_t p2[4] = { 0xee, 0x55, 0xaa, 0xdd };
+        expect_flash_read(fd, seq, 0x0100, p2, sizeof(p2), false);
+        seq = (uint8_t)(seq + 2);
+        expect_leave_progmode(fd, &seq, mode == SIM_SESSION_BAD_LEAVE ? 0xc0 : 0x00);
+        return;
+    }
+
+    /* Programming modes: verify sequential page writes from 0 through max_page. */
+    uint32_t expected_pages = (mode == SIM_WRITE_OK_FULL) ? (0x3e000u / 256u) : 3u;
+    uint32_t current_byte_addr = 0;
+
+    for (uint32_t page = 0; page < expected_pages; ++page) {
+        uint32_t byte_addr = page * 256u;
+        uint32_t word = byte_addr / 2u;
+        const uint8_t load_addr[] = {
+            0x06, 0x80, (uint8_t)(word >> 16), (uint8_t)(word >> 8), (uint8_t)word
+        };
+        expect_request(fd, seq, load_addr, sizeof(load_addr));
+        reply(fd, seq, (uint8_t[]){ 0x06, 0x00 }, 2, PEER_MATCH);
+        ++seq;
+        current_byte_addr = byte_addr;
+
+        uint8_t got_seq = 0;
+        uint8_t body[10 + 256];
+        size_t got_len = 0;
+        read_request_frame(fd, &got_seq, body, &got_len);
+        assert(got_seq == seq);
+        assert(got_len == 10 + 256);
+        assert(body[0] == 0x13 && body[1] == 0x01 && body[2] == 0x00);
+        assert(body[3] == 0xc1 && body[5] == 0x40 && body[6] == 0x4c && body[7] == 0x20);
+        assert(current_byte_addr + 256u <= sizeof(flash));
+
+        if (mode == SIM_WRITE_PROGRAM_FAIL && page == 1) {
+            reply(fd, seq, (uint8_t[]){ 0x13, 0xc0 }, 2, PEER_MATCH);
+            ++seq;
+            expect_leave_progmode(fd, &seq, 0x00);
+            return;
+        }
+        if (mode == SIM_WRITE_DISCONNECT_MIDWRITE && page == 1) {
+            assert(shutdown(fd, SHUT_WR) == 0);
+            return;
+        }
+
+        memcpy(flash + current_byte_addr, body + 10, 256);
+        reply(fd, seq, (uint8_t[]){ 0x13, 0x00 }, 2, PEER_MATCH);
+        ++seq;
+    }
+
+    /* Validate the programmed flash image contents before readback. */
+    if (mode == SIM_WRITE_OK_FULL) {
+        assert(flash[0x00000] == 0xff);
+        assert(flash[0x00001] == 0xaa);
+        assert(flash[0x00004] == 0x00);
+        assert(flash[0x00005] == 0xff);
+        assert(flash[0x00100] == 0x42);
+        assert(flash[0x001ff] == 0xf0);
+        assert(flash[0x01020] == 0x55);
+        assert(flash[0x20001] == 0x56);
+        assert(flash[0x3dfff] == 0x79);
+    } else {
+        assert(flash[0] == 0x11 && flash[1] == 0x22 && flash[2] == 0x33 && flash[3] == 0x44);
+        assert(flash[4] == 0xff);
+        for (size_t i = 0x100; i < 0x200; ++i)
+            assert(flash[i] == 0xff);
+        assert(flash[0x200] == 0xff && flash[0x201] == 0x55 && flash[0x202] == 0xaa);
+    }
+
+    if (mode == SIM_WRITE_READBACK_MISMATCH)
+        flash[0x202] ^= 0x01;
+
+    /* Serve mandatory post-write readback verification. */
+    for (uint32_t page = 0; page < expected_pages; ++page) {
+        uint32_t byte_addr = page * 256u;
+        uint32_t word = byte_addr / 2u;
+        expect_flash_read(fd, seq, word, flash + byte_addr, 256, false);
+        seq = (uint8_t)(seq + 2);
+        if (mode == SIM_WRITE_READBACK_MISMATCH && page == 2) {
+            expect_leave_progmode(fd, &seq, 0x00);
+            return;
+        }
+    }
+
+    expect_leave_progmode(fd, &seq, 0x00);
+}
+
+static void collect_child(pid_t child, int output_fd, const char *expected, int exit_code,
+                          bool exact_match)
+{
+    char diagnostic[512];
+    size_t got = 0;
+    while (got < sizeof(diagnostic) - 1) {
+        ssize_t n = read(output_fd, diagnostic + got, sizeof(diagnostic) - 1 - got);
+        if (n < 0 && errno == EINTR)
+            continue;
+        assert(n >= 0);
+        if (n == 0)
+            break;
+        got += (size_t)n;
+    }
+    diagnostic[got] = '\0';
+    assert(close(output_fd) == 0);
+
+    int status = 0;
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status));
+    bool ok = exact_match ? (strcmp(diagnostic, expected) == 0)
+                          : (strstr(diagnostic, expected) != NULL);
+    if (!ok || WEXITSTATUS(status) != exit_code) {
+        fprintf(stderr, "Wanted exit %d and %sGot exit %d and %s",
+                exit_code, expected, WEXITSTATUS(status), diagnostic);
+        abort();
+    }
+}
+
+static void run_socket_case(const char *binary, const char *const *extra_args,
+                            const char *image_path, int reset_mode,
+                            peer_case_t legacy_scenario, bool use_sim, sim_mode_t sim_mode,
+                            const char *expected, int exit_code, bool exact_match)
 {
     const int image_input = 3;
+    const int reset_input = 4;
     int peer[2];
     int output[2];
+    int reset_pipe[2] = { -1, -1 };
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0);
     assert(pipe(output) == 0);
+    if (reset_mode != 0)
+        assert(pipe(reset_pipe) == 0);
 
     pid_t child = fork();
     assert(child >= 0);
@@ -160,35 +470,198 @@ static void verify_case(const char *binary, const char *image_path,
         } else {
             close(image_input);
         }
-        execl(binary, binary, (char *)NULL);
+        if (reset_mode == 1) {
+            /* Writable reset pipe on fd 4. */
+            close(reset_pipe[0]);
+            if (dup2(reset_pipe[1], reset_input) < 0)
+                _exit(126);
+            if (reset_pipe[1] != reset_input)
+                close(reset_pipe[1]);
+        } else if (reset_mode == 2) {
+            /* Read-only fd 4 (invalid for reset output). */
+            close(reset_pipe[1]);
+            if (dup2(reset_pipe[0], reset_input) < 0)
+                _exit(126);
+            if (reset_pipe[0] != reset_input)
+                close(reset_pipe[0]);
+        } else {
+            close(reset_input);
+        }
+        char *argv[12];
+        int argc = 0;
+        argv[argc++] = (char *)binary;
+        if (extra_args) {
+            for (int i = 0; extra_args[i] != NULL; ++i)
+                argv[argc++] = (char *)extra_args[i];
+        }
+        argv[argc] = NULL;
+        execv(binary, argv);
         _exit(127);
     }
     close(peer[1]);
     close(output[1]);
+    if (reset_mode == 1)
+        close(reset_pipe[1]);
+    else if (reset_mode == 2)
+        close(reset_pipe[0]);
 
-    simulate_controller(peer[0], scenario);
-    char diagnostic[256];
+    if (use_sim)
+        simulate_bootloader(peer[0], sim_mode, reset_mode == 1 ? reset_pipe[0] : -1);
+    else
+        simulate_controller(peer[0], legacy_scenario);
+
+    char extra = 0;
     /* A different or unexpected extra command fails, including on bad HEX. */
-    assert(read(peer[0], diagnostic, 1) == 0);
+    assert(read(peer[0], &extra, 1) == 0);
     assert(close(peer[0]) == 0);
-
-    int status;
-    assert(waitpid(child, &status, 0) == child);
-    assert(WIFEXITED(status));
-    size_t got = 0;
-    while (got < sizeof(diagnostic) - 1) {
-        ssize_t n = read(output[0], diagnostic + got, sizeof(diagnostic) - 1 - got);
-        assert(n >= 0);
-        if (n == 0)
-            break;
-        got += (size_t)n;
+    if (reset_mode == 1) {
+        if (!use_sim)
+            assert(read(reset_pipe[0], &extra, 1) == 0);
+        assert(close(reset_pipe[0]) == 0);
+    } else if (reset_mode == 2) {
+        assert(close(reset_pipe[1]) == 0);
     }
-    diagnostic[got] = '\0';
-    assert(close(output[0]) == 0);
-    if (strcmp(diagnostic, expected) != 0 || WEXITSTATUS(status) != exit_code) {
-        fprintf(stderr, "Wanted exit %d and %sGot exit %d and %s",
-                exit_code, expected, WEXITSTATUS(status), diagnostic);
-        abort();
+
+    collect_child(child, output[0], expected, exit_code, exact_match);
+}
+
+static void verify_case(const char *binary, const char *image_path,
+                        peer_case_t scenario, const char *expected, int exit_code)
+{
+    run_socket_case(binary, NULL, image_path, 0, scenario, false, SIM_SESSION_READ_OK,
+                    expected, exit_code, true);
+}
+
+static void configure_pty_raw(int fd)
+{
+    struct termios2 tio;
+    assert(ioctl(fd, TCGETS2, &tio) == 0);
+    tio.c_iflag &= ~(tcflag_t)(IGNBRK | BRKINT | PARMRK | ISTRIP |
+                               INLCR | IGNCR | ICRNL | IXON);
+    tio.c_oflag &= ~(tcflag_t)OPOST;
+    tio.c_lflag &= ~(tcflag_t)(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    /* Preset distinct standard RX/TX speeds so configure_tty() must clear CIBAUD too. */
+    tio.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CBAUD | CIBAUD);
+    tio.c_cflag |= (tcflag_t)(CS8 | B19200 | (B9600 << IBSHIFT));
+    tio.c_ispeed = 9600;
+    tio.c_ospeed = 19200;
+    assert(ioctl(fd, TCSETS2, &tio) == 0);
+}
+
+static void run_pty_case(const char *binary, const char *const *extra_args,
+                         const char *image_path, bool attach_reset,
+                         int slave_open_flags, bool hold_printsvc_lock,
+                         sim_mode_t sim_mode, const char *expected, int exit_code)
+{
+    const int image_input = 3;
+    const int reset_input = 4;
+
+    int master = posix_openpt(O_RDWR | O_NOCTTY);
+    assert(master >= 0);
+    assert(grantpt(master) == 0);
+    assert(unlockpt(master) == 0);
+    const char *slave_name = ptsname(master);
+    assert(slave_name != NULL);
+
+    int slave_setup = open(slave_name, O_RDWR | O_NOCTTY);
+    assert(slave_setup >= 0);
+    configure_pty_raw(slave_setup);
+    assert(close(slave_setup) == 0);
+
+    deneb_serial_transport_t held_serial;
+    if (hold_printsvc_lock) {
+        assert(deneb_serial_open(&held_serial, slave_name, 250000) == 0);
+        /* A second deneb_serial_open on the same TTY must also fail closed. */
+        deneb_serial_transport_t second_serial;
+        assert(deneb_serial_open(&second_serial, slave_name, 250000) != 0);
+    }
+
+    int output[2];
+    int ready_pipe[2];
+    int reset_pipe[2] = { -1, -1 };
+    assert(pipe(output) == 0);
+    assert(pipe2(ready_pipe, O_CLOEXEC) == 0);
+    if (attach_reset)
+        assert(pipe(reset_pipe) == 0);
+
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(master);
+        close(output[0]);
+        close(ready_pipe[0]);
+        int slave = open(slave_name, slave_open_flags | O_NOCTTY);
+        if (slave < 0 ||
+            dup2(slave, STDIN_FILENO) < 0 ||
+            dup2(output[1], STDOUT_FILENO) < 0 ||
+            dup2(output[1], STDERR_FILENO) < 0)
+            _exit(126);
+        if (slave != STDIN_FILENO)
+            close(slave);
+        close(output[1]);
+        int image_fd = open(image_path, O_RDONLY);
+        if (image_fd < 0 || dup2(image_fd, image_input) < 0)
+            _exit(126);
+        if (image_fd != image_input)
+            close(image_fd);
+        if (attach_reset) {
+            close(reset_pipe[0]);
+            if (dup2(reset_pipe[1], reset_input) < 0)
+                _exit(126);
+            if (reset_pipe[1] != reset_input)
+                close(reset_pipe[1]);
+        } else {
+            close(reset_input);
+        }
+        char *argv[12];
+        int argc = 0;
+        argv[argc++] = (char *)binary;
+        if (extra_args) {
+            for (int i = 0; extra_args[i] != NULL; ++i)
+                argv[argc++] = (char *)extra_args[i];
+        }
+        argv[argc] = NULL;
+        execv(binary, argv);
+        _exit(127);
+    }
+
+    close(output[1]);
+    close(ready_pipe[1]);
+    if (attach_reset)
+        close(reset_pipe[1]);
+
+    /* Wait until child opened the PTY slave and reached execv (O_CLOEXEC closes ready_pipe). */
+    char sync_byte = 0;
+    assert(read(ready_pipe[0], &sync_byte, 1) == 0);
+    assert(close(ready_pipe[0]) == 0);
+
+    if (!hold_printsvc_lock && slave_open_flags == O_RDWR) {
+        simulate_bootloader(master, sim_mode, attach_reset ? reset_pipe[0] : -1);
+        if (sim_mode == SIM_PTY_DISCONNECT) {
+            assert(close(master) == 0);
+            master = -1;
+        }
+    }
+
+    collect_child(child, output[0], expected, exit_code, true);
+
+    if (attach_reset) {
+        if (hold_printsvc_lock || slave_open_flags != O_RDWR) {
+            char unexpected = 0;
+            assert(read(reset_pipe[0], &unexpected, 1) == 0);
+        }
+        assert(close(reset_pipe[0]) == 0);
+    }
+    if (hold_printsvc_lock)
+        deneb_serial_close(&held_serial);
+    if (master >= 0) {
+        struct pollfd pfd = { .fd = master, .events = POLLIN };
+        if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+            char leftover = 0;
+            ssize_t n = read(master, &leftover, 1);
+            assert(n <= 0);
+        }
+        assert(close(master) == 0);
     }
 }
 
@@ -203,6 +676,7 @@ static void write_image(const char *path, const char *image, size_t size)
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    const char *binary = argv[1];
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !*tmp)
         tmp = "/tmp";
@@ -212,7 +686,8 @@ int main(int argc, char **argv)
     int fd = mkstemp(image_path);
     assert(fd >= 0 && close(fd) == 0);
 
-    verify_case(argv[1], NULL, PEER_UNUSED,
+    /* Existing read-only socket tests. */
+    verify_case(binary, NULL, PEER_UNUSED,
                 "Cannot open firmware image on file descriptor 3 (use 3<IMAGE.hex)\n", 3);
 
     static const char *const invalid_images[] = {
@@ -229,11 +704,16 @@ int main(int argc, char **argv)
     };
     for (size_t i = 0; i < sizeof(invalid_images) / sizeof(invalid_images[0]); ++i) {
         write_image(image_path, invalid_images[i], strlen(invalid_images[i]));
-        verify_case(argv[1], image_path, PEER_UNUSED, "Invalid Intel HEX application image\n", 3);
+        verify_case(binary, image_path, PEER_UNUSED, "Invalid Intel HEX application image\n", 3);
     }
     const char nul_image[] = ":01000100AA54\n:00000001FF\0";
     write_image(image_path, nul_image, sizeof(nul_image) - 1);
-    verify_case(argv[1], image_path, PEER_UNUSED, "Invalid Intel HEX application image\n", 3);
+    verify_case(binary, image_path, PEER_UNUSED, "Invalid Intel HEX application image\n", 3);
+
+    /* Invalid HEX must reject --write-flash + --reset before touching peer or reset fd. */
+    const char *write_reset_args[] = { "--write-flash", "--reset", NULL };
+    run_socket_case(binary, write_reset_args, image_path, 1, PEER_UNUSED, false,
+                    SIM_SESSION_READ_OK, "Invalid Intel HEX application image\n", 3, true);
 
     write_image(image_path, valid_image, sizeof(valid_image) - 1);
     char cache_path[sizeof(image_path) + sizeof(".sha256")];
@@ -243,15 +723,184 @@ int main(int argc, char **argv)
     write_image(cache_path, hash, strlen(hash));
     assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
            DENEB_MOTION_FW_CACHE_MATCH);
-    verify_case(argv[1], image_path, PEER_DISCONNECT, "Controller disconnected\n", 7);
+    verify_case(binary, image_path, PEER_DISCONNECT, "Controller disconnected\n", 7);
 
-    verify_case(argv[1], image_path, PEER_MATCH,
+    verify_case(binary, image_path, PEER_MATCH,
                 "ATmega2560 application image bytes verified by readback\n", 0);
-    verify_case(argv[1], image_path, PEER_IDENTITY, "Unexpected controller signature\n", 5);
-    verify_case(argv[1], image_path, PEER_TIMEOUT, "Controller reply timed out\n", 6);
-    verify_case(argv[1], image_path, PEER_TRUNCATED, "Truncated controller reply\n", 8);
-    verify_case(argv[1], image_path, PEER_CHECKSUM, "Invalid STK500v2 controller reply\n", 9);
-    verify_case(argv[1], image_path, PEER_MISMATCH, "Flash mismatch at byte 0x3dfff\n", 10);
+    verify_case(binary, image_path, PEER_IDENTITY, "Unexpected controller signature\n", 5);
+    verify_case(binary, image_path, PEER_TIMEOUT, "Controller reply timed out\n", 6);
+    verify_case(binary, image_path, PEER_TRUNCATED, "Truncated controller reply\n", 8);
+    verify_case(binary, image_path, PEER_CHECKSUM, "Invalid STK500v2 controller reply\n", 9);
+    verify_case(binary, image_path, PEER_MISMATCH, "Flash mismatch at byte 0x3dfff\n", 10);
+
+    /* CLI and descriptor validation failures. */
+    const char *bad_pos_arg[] = { "unexpected.hex", NULL };
+    run_socket_case(binary, bad_pos_arg, image_path, 0, PEER_UNUSED, false,
+                    SIM_SESSION_READ_OK, "Usage: ", 2, false);
+    const char *bad_baud_low[] = { "--baud", "1200", NULL };
+    run_socket_case(binary, bad_baud_low, image_path, 0, PEER_UNUSED, false,
+                    SIM_SESSION_READ_OK, "Usage: ", 2, false);
+    const char *bad_baud_txt[] = { "--baud", "115200x", NULL };
+    run_socket_case(binary, bad_baud_txt, image_path, 0, PEER_UNUSED, false,
+                    SIM_SESSION_READ_OK, "Usage: ", 2, false);
+    const char *baud_on_socket[] = { "--baud", "115200", NULL };
+    run_socket_case(binary, baud_on_socket, image_path, 0, PEER_UNUSED, false,
+                    SIM_SESSION_READ_OK, "Option --baud requires a serial TTY on stdin\n", 2, true);
+    const char *reset_only[] = { "--reset", NULL };
+    run_socket_case(binary, reset_only, image_path, 0, PEER_UNUSED, false,
+                    SIM_SESSION_READ_OK, "Controller reset GPIO unavailable\n", 12, true);
+    run_socket_case(binary, reset_only, image_path, 2, PEER_UNUSED, false,
+                    SIM_SESSION_READ_OK, "Controller reset GPIO unavailable\n", 12, true);
+
+    /* Full 992-page extended-address write + readback + sequence wrap-around on valid_image. */
+    const char *write_args[] = { "--write-flash", NULL };
+    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
+                    SIM_WRITE_OK_FULL,
+                    "ATmega2560 application image programmed and verified by readback\n", 0, true);
+
+    /* Compact multi-page image tests for session and write-flash negative paths. */
+    write_image(image_path, compact_image, sizeof(compact_image) - 1);
+
+    const char *session_args[] = { "--session", NULL };
+    run_socket_case(binary, session_args, image_path, 0, PEER_UNUSED, true,
+                    SIM_SESSION_READ_OK,
+                    "ATmega2560 application image bytes verified by readback\n", 0, true);
+    run_socket_case(binary, session_args, image_path, 0, PEER_UNUSED, true,
+                    SIM_SESSION_BAD_SIGNON, "Invalid STK500v2 controller reply\n", 9, true);
+    run_socket_case(binary, session_args, image_path, 0, PEER_UNUSED, true,
+                    SIM_SESSION_BAD_IDENTITY, "Unexpected controller signature\n", 5, true);
+    run_socket_case(binary, session_args, image_path, 0, PEER_UNUSED, true,
+                    SIM_SESSION_BAD_LEAVE, "Invalid STK500v2 controller reply\n", 9, true);
+
+    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
+                    SIM_WRITE_OK_COMPACT,
+                    "ATmega2560 application image programmed and verified by readback\n", 0, true);
+    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
+                    SIM_WRITE_BAD_IDENTITY, "Unexpected controller signature\n", 5, true);
+    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
+                    SIM_WRITE_PROGRAM_FAIL, "Controller flash programming failed\n", 13, true);
+    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
+                    SIM_WRITE_READBACK_MISMATCH, "Flash mismatch at byte 0x00202\n", 10, true);
+    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
+                    SIM_WRITE_DISCONNECT_MIDWRITE, "Controller disconnected\n", 7, true);
+
+    /* Real Linux PTY serial transport, reset GPIO pulse, noise/retry, and flock exclusion. */
+    const char *pty_read_args[] = { "--baud", "115200", "--reset", NULL };
+    run_pty_case(binary, pty_read_args, image_path, true, O_RDWR, false,
+                 SIM_PTY_READ_RETRY_NOISE,
+                 "ATmega2560 application image bytes verified by readback\n", 0);
+
+    const char *pty_write_args[] = { "--write-flash", "--baud", "250000", NULL };
+    run_pty_case(binary, pty_write_args, image_path, false, O_RDWR, false,
+                 SIM_WRITE_OK_COMPACT,
+                 "ATmega2560 application image programmed and verified by readback\n", 0);
+
+    /* Mutual exclusion: when deneb_serial_open holds the PTY, programmer fails closed. */
+    run_pty_case(binary, pty_read_args, image_path, true, O_RDWR, true,
+                 SIM_PTY_READ_RETRY_NOISE,
+                 "Controller serial device is busy\n", 11);
+
+    /* Reverse mutual exclusion: while programmer holds the PTY, deneb_serial_open fails. */
+    {
+        int master = posix_openpt(O_RDWR | O_NOCTTY);
+        assert(master >= 0);
+        assert(grantpt(master) == 0);
+        assert(unlockpt(master) == 0);
+        const char *slave_name = ptsname(master);
+        assert(slave_name != NULL);
+
+        int slave_setup = open(slave_name, O_RDWR | O_NOCTTY);
+        assert(slave_setup >= 0);
+        configure_pty_raw(slave_setup);
+        assert(close(slave_setup) == 0);
+
+        char reset_file[4096];
+        int rlen = snprintf(reset_file, sizeof(reset_file), "%s/deneb-reset-XXXXXX", tmp);
+        assert(rlen > 0 && (size_t)rlen < sizeof(reset_file));
+        int rfd = mkstemp(reset_file);
+        assert(rfd >= 0);
+
+        int output[2];
+        int ready_pipe[2];
+        assert(pipe(output) == 0);
+        assert(pipe2(ready_pipe, O_CLOEXEC) == 0);
+        pid_t child = fork();
+        assert(child >= 0);
+        if (child == 0) {
+            close(master);
+            close(output[0]);
+            close(ready_pipe[0]);
+            int slave = open(slave_name, O_RDWR | O_NOCTTY);
+            if (slave < 0 ||
+                dup2(slave, STDIN_FILENO) < 0 ||
+                dup2(output[1], STDOUT_FILENO) < 0 ||
+                dup2(output[1], STDERR_FILENO) < 0)
+                _exit(126);
+            if (slave != STDIN_FILENO)
+                close(slave);
+            close(output[1]);
+            int image_fd = open(image_path, O_RDONLY);
+            if (image_fd < 0 || dup2(image_fd, 3) < 0)
+                _exit(126);
+            if (image_fd != 3)
+                close(image_fd);
+            if (dup2(rfd, 4) < 0)
+                _exit(126);
+            if (rfd != 4)
+                close(rfd);
+            execl(binary, binary, "--reset", (char *)NULL);
+            _exit(127);
+        }
+        close(output[1]);
+        close(ready_pipe[1]);
+        close(rfd);
+        char sync_byte = 0;
+        assert(read(ready_pipe[0], &sync_byte, 1) == 0);
+        assert(close(ready_pipe[0]) == 0);
+
+        uint8_t seq = 1;
+        /* Once CMD_SIGN_ON arrives, the programmer holds flock on the TTY and finished reset. */
+        expect_sign_on(master, &seq, "AVRISP_2", false);
+        deneb_serial_transport_t blocked;
+        assert(deneb_serial_open(&blocked, slave_name, 250000) != 0);
+        expect_enter_progmode(master, &seq);
+        expect_signature_reads(master, &seq, false);
+        uint8_t p0[4] = { 0x11, 0x22, 0x33, 0x44 };
+        expect_flash_read(master, seq, 0, p0, sizeof(p0), false);
+        seq = (uint8_t)(seq + 2);
+        uint8_t p2[4] = { 0xee, 0x55, 0xaa, 0xdd };
+        expect_flash_read(master, seq, 0x0100, p2, sizeof(p2), false);
+        seq = (uint8_t)(seq + 2);
+        expect_leave_progmode(master, &seq, 0x00);
+
+        collect_child(child, output[0],
+                      "ATmega2560 application image bytes verified by readback\n", 0, true);
+
+        /* Seekable reset file must have been rewritten at offset 0 with released level '1'. */
+        int check_fd = open(reset_file, O_RDONLY);
+        assert(check_fd >= 0);
+        char reset_buf[4] = { 0 };
+        assert(read(check_fd, reset_buf, sizeof(reset_buf)) == 1 && reset_buf[0] == '1');
+        assert(close(check_fd) == 0);
+        assert(unlink(reset_file) == 0);
+
+        /* After programmer exits, deneb_serial_open must succeed again. */
+        deneb_serial_transport_t reopened;
+        assert(deneb_serial_open(&reopened, slave_name, 250000) == 0);
+        deneb_serial_close(&reopened);
+        assert(close(master) == 0);
+    }
+
+    /* Read-only TTY descriptor must fail closed. */
+    run_pty_case(binary, NULL, image_path, false, O_RDONLY, false,
+                 SIM_PTY_READ_RETRY_NOISE,
+                 "Controller peer I/O unavailable\n", 4);
+
+    /* Closing PTY master mid-session reports disconnect (Linux EIO on slave). */
+    run_pty_case(binary, NULL, image_path, false, O_RDWR, false,
+                 SIM_PTY_DISCONNECT,
+                 "Controller disconnected\n", 7);
+
     assert(unlink(cache_path) == 0);
     assert(unlink(image_path) == 0);
     return 0;

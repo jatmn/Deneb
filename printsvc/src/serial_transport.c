@@ -7,8 +7,19 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+
+static int lock_serial_exclusive(int fd)
+{
+    int rc;
+
+    do {
+        rc = flock(fd, LOCK_EX | LOCK_NB);
+    } while (rc < 0 && errno == EINTR);
+    return rc;
+}
 
 static int wait_for_serial_write(int fd)
 {
@@ -57,9 +68,15 @@ int deneb_serial_open(deneb_serial_transport_t *transport, const char *device,
         return -1;
 
     memset(transport, 0, sizeof(*transport));
-    transport->fd = open(device, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    transport->fd = open(device, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (transport->fd < 0)
         return -1;
+
+    if (lock_serial_exclusive(transport->fd) != 0) {
+        close(transport->fd);
+        transport->fd = -1;
+        return -1;
+    }
 
     if (configure_serial(transport->fd, baud) != 0) {
         close(transport->fd);

@@ -119,13 +119,39 @@ changes that touch streaming, parsers, lifecycle state, flow control, or shared
 print-control helpers. Valgrind and sanitizer runs prove the host test surface
 is clean. They do not replace target-side `/proc`, log, and hardware evidence.
 
-### Motion controller readback
+### Motion controller verification and programming
 
-The host-stub build includes `deneb-motion-firmware-verify`. Run it as
-`deneb-motion-firmware-verify 3<IMAGE.hex` with a connected local stream socket
-on standard input, already speaking STK500v2. The caller opens the Intel HEX
-image on file descriptor 3. The CTest peer exercises the verifier over a
-socket pair with synthetic firmware. Run it with
+Both host-stub and target builds compile `deneb-motion-firmware-verify`. The
+caller owns file and device selection through inherited descriptors:
+
+- standard input (fd 0): a connected `AF_UNIX` `SOCK_STREAM` peer or a
+  read-write serial TTY (`0<>/dev/ttyS1`);
+- file descriptor 3: the Intel HEX application image (`3<IMAGE.hex`);
+- file descriptor 4 (optional, with `--reset`): a writable AVR reset GPIO
+  descriptor (`4>/dev/gpio/avr_reset`).
+
+Default invocation (`deneb-motion-firmware-verify 3<IMAGE.hex`) is strictly
+read-only and sends no write or erase commands. Over a connected local stream
+socket without `--session` or `--write-flash`, it runs the read-only signature
+and sparse flash readback checks directly. Over a serial TTY, it acquires an
+exclusive non-blocking `flock` (shared with `deneb_serial_open()` in
+`deneb-printsvc`), configures raw 8N1 serial via `termios2` (`--baud RATE`,
+default `115200`), and flushes stale input before communicating. When `--reset`
+is passed, it pulses reset fd 4 (`'0'` for 20 ms, `'1'` with 150 ms settle, and
+RX flush on TTYs) after image validation and peer setup. Over a serial TTY or
+with `--session`, it runs the full STK500v2 session (`CMD_SIGN_ON`,
+`CMD_ENTER_PROGMODE_ISP`, `CMD_READ_SIGNATURE_ISP`, flash readback, and
+`CMD_LEAVE_PROGMODE_ISP`).
+
+Explicit opt-in flash programming requires `--write-flash`. After validating the
+complete Intel HEX image, locking the serial peer, signing on, entering
+programming mode, and confirming the ATmega2560 signature (`0x1e 0x98 0x01`), it
+programs 256-byte pages sequentially from `0x00000` through the highest
+populated page (strictly below the `0x3e000` bootloader boundary, padding
+unpopulated bytes with `0xff`), verifies every programmed page by full readback,
+and leaves programming mode cleanly. The CTest suite exercises socket peers,
+real Linux PTYs, reset-pulse timing, serial lock exclusion, and negative paths;
+run it with
 `ctest --test-dir /tmp/deneb-printsvc-host -R deneb-motion-firmware-verify-tests`.
 
 The verifier requires a nonempty Intel HEX image ending in one EOF record. It
@@ -133,27 +159,22 @@ accepts data (00), EOF (01), extended segment address (02), and extended linear
 address (04) records. It rejects invalid lengths or checksums, overlapping data,
 and records that wrap around their 16-bit offset window. Allowed application byte
 addresses run from `0x00000` to `0x3dfff`, reserving the maximum 8 KiB boot area.
-Readback uses whole words within populated 256-byte pages. It compares only
-bytes supplied by the image, including explicit `0xff` bytes. A success therefore
-attests to the listed application bytes and the expected ATmega2560 signature.
-
-After validating the complete image, the verifier sends signature reads, flash
-address selections, and flash reads. It reports identity mismatch, incomplete
-or invalid replies, timeout, disconnect, and byte mismatch as failures. It
-opens no serial device or GPIO and sends no programming-mode, write, or erase
-commands. The normal service's local image digest and cached programming receipt
-are separate from fresh readback.
+Read-only readback uses whole words within populated 256-byte pages and compares
+only bytes supplied by the image, including explicit `0xff` bytes. A success
+therefore attests to the listed application bytes and the expected ATmega2560
+signature. The normal service's local image digest and cached programming
+receipt remain separate from fresh readback and programming.
 
 The [Connect Marlin board definition](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/pins.h#L8-L10)
 specifies the ATmega2560. The [Microchip datasheet](https://ww1.microchip.com/downloads/en/devicedoc/atmega640-1280-1281-2560-2561-datasheet-ds40002211a.pdf)
 defines its signature and boot size, and [AVR068](https://ww1.microchip.com/downloads/en/Appnotes/doc2591.pdf)
 defines the STK500v2 framing and commands.
 
-Before replacing the deployed programmer, supervised target acceptance must
-confirm the stock loader's identity and readback, including the high flash
-addresses. It must establish safe serial and reset ownership, validate failure
-and interruption recovery using a known-good restorable image, and prove
-application and bootloader restoration. See the
+Before replacing the deployed `/home/atmel_programmer/prog.sh.stock` fallback,
+supervised target acceptance must confirm the stock loader's sign-on, baud rate,
+identity, readback, and flash programming (including high flash addresses),
+validate failure and interruption recovery using a known-good restorable image,
+and prove application and bootloader restoration. See the
 [platform roadmap](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#phase-1---finish-runtime-de-pythonization-on-the-legacy-base).
 
 ## Release Package Gate

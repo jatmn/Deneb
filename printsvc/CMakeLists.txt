@@ -177,6 +177,8 @@ target_link_libraries(deneb-printsvc-tests PRIVATE
 enable_testing()
 add_test(NAME deneb-printsvc-tests COMMAND deneb-printsvc-tests)
 
+add_executable(deneb-motion-firmware-verify src/motion_firmware_verify.c)
+
 if(BUILD_HOST_STUB)
     add_executable(deneb-diagnostics-rotation-tests
         tests/test_diagnostics_rotation.c
@@ -190,7 +192,6 @@ if(BUILD_HOST_STUB)
         deneb-printsvc-core -Wl,--wrap=clock_gettime -Wl,--wrap=pread -Wl,--wrap=pwrite)
     add_test(NAME deneb-diagnostics-rotation-tests COMMAND deneb-diagnostics-rotation-tests)
 
-    add_executable(deneb-motion-firmware-verify src/motion_firmware_verify.c)
     add_executable(deneb-motion-firmware-verify-tests tests/test_motion_firmware_verify.c)
     target_link_libraries(deneb-motion-firmware-verify-tests PRIVATE deneb-printsvc-core)
     add_dependencies(deneb-motion-firmware-verify-tests deneb-motion-firmware-verify)
