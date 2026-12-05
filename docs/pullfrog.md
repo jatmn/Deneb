@@ -46,10 +46,13 @@ repository's Actions allowlist.
 
 1. Verify that the proposed SHA belongs to the upstream release. Add
    `pullfrog/pullfrog@<full-sha>` to the exact allowlist in
-   **Settings → Actions → General** before merging the bump.
+   **Settings → Actions → General**.
 2. Update both workflow pins and version comments together with
    `PULLFROG_VERSION` in `scripts/pullfrog-command-check.mjs`. Check the
    upstream structured payload and check-reporting contracts.
+3. Immediately before merging, confirm that both workflow pins on the
+   current PR head match the same entry in the live Actions allowlist. If
+   the PR head changes, repeat the check before merging.
 
 Large commands are read from the original GitHub event snapshot, never a
 comment that may have been edited after authorization.
