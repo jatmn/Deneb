@@ -43,11 +43,18 @@ hashes, license text and SPDX identifiers, and GitHub Actions updates, which
 have no notices. Review upstream advisories for native sources alongside the
 release SBOM.
 
-Dependabot covers the website's Hextra Go module and FlexSearch npm lockfile,
-the ESLint tooling used by both web surfaces, the bootstrap Python pin, and
-GitHub Actions. The printer Web UI uses first-party browser scripts.
+Dependabot version updates cover GitHub-owned workflow Actions (`actions/*` and
+`github/*`), which are self-contained and do not carry notices, provenance
+rows, or allowlist entries. Dependabot security alerts remain active for all
+manifests, while automatic security-fix PRs are scoped to self-contained
+updates (GitHub-owned Actions and transitive lockfile dependencies); `allow`
+and `ignore` rules in `.github/dependabot.yml` suppress incomplete automatic
+PRs for excluded Actions and provenance-gated direct packages, whose alerts
+maintainers handle manually alongside their required allowlist, provenance,
+notice, and hash updates. The printer Web UI uses first-party browser scripts.
 
-Dependabot cannot read the remaining pins. The monthly `Upstream pins`
+All remaining pins require coordinated provenance, notice, checksum, helper, or
+Actions allowlist updates that Dependabot cannot make. The monthly `Upstream pins`
 workflow runs `tools/check-upstream-pins.sh` and creates or updates one open
 issue titled "Upstream pin review" when any of them is behind:
 
@@ -60,9 +67,17 @@ issue titled "Upstream pin review" when any of them is behind:
   of its maintenance branch.
 - Hugo from `website/vendor-pins/hugo.version`, Gitleaks in `ci.yml`, and the
   `reuse` linter version in `ci.yml` and `AGENTS.md`.
+- Pullfrog (`pullfrog/pullfrog`) in `.github/workflows/pullfrog.yml` and
+  `scripts/pullfrog-command-check.mjs`, which must stay aligned with each other
+  and with the repository's exact-SHA Actions allowlist.
+- ESLint tooling (`eslint`, `@eslint/js`, and `globals` in
+  `tools/eslint/package-lock.json`), website FlexSearch
+  (`website/package-lock.json`), website Hextra (`website/go.mod`), and the
+  bootstrap Pillow pin (`tools/bootstrap-requirements.txt`).
 
 Only Mbed TLS and LVGL are compared within their documented major lines;
-every other pin is compared with the newest stable release of any version.
+npm packages are compared with the registry's `latest` dist-tag, and every
+other pin is compared with the newest stable release of any version.
 A malformed, missing, or disagreeing pin also needs review. The report always
 reads the default branch, and a later clean run rewrites the open issue to say
 nothing needs review instead of closing it. The report never changes a pin,

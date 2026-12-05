@@ -1,35 +1,67 @@
 # SPDX-License-Identifier: MPL-2.0
 version: 2
 updates:
+  # Dependabot version updates stay limited to GitHub-owned Actions, whose PRs
+  # are self-contained and mergeable as opened. Excluded Actions and the six
+  # provenance-gated direct packages below require coordinated helper,
+  # allowlist, provenance, notice, REUSE, or bundle-hash updates that
+  # Dependabot cannot make; those are tracked monthly by
+  # .github/workflows/upstream-pins.yml instead. Dependabot security alerts
+  # stay enabled for all manifests, while automatic security-fix PRs open only
+  # for self-contained updates (GitHub-owned Actions and transitive lockfile
+  # dependencies such as cross-spawn or minimatch); maintainers handle alerts
+  # for excluded or ignored dependencies manually.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    allow:
+      # Only GitHub-owned Actions are permitted by Settings -> Actions -> General
+      # without per-SHA allowlist entries; third-party actions such as
+      # pullfrog/pullfrog are excluded automatically (version and security PRs).
+      - dependency-name: "actions/*"
+      - dependency-name: "github/*"
     groups:
       workflow-actions:
         patterns: ["*"]
-        # Pullfrog bumps need a separate Actions allowlist update.
-        exclude-patterns: ["pullfrog/pullfrog"]
 
+  # Disable version-update PRs (open-pull-requests-limit: 0) and suppress
+  # incomplete security-update PRs for provenance-gated direct packages while
+  # allowing self-contained transitive security fixes in package-lock.json.
+  # versioning-strategy: lockfile-only prevents a transitive npm security fix
+  # from bumping an exact-pinned direct dependency in package.json (as in #22).
   - package-ecosystem: npm
     directory: /tools/eslint
     schedule:
       interval: monthly
-    groups:
-      eslint-tooling:
-        patterns: ["*"]
+    open-pull-requests-limit: 0
+    versioning-strategy: lockfile-only
+    ignore:
+      - dependency-name: "eslint"
+      - dependency-name: "@eslint/js"
+      - dependency-name: "globals"
 
   - package-ecosystem: gomod
     directory: /website
     schedule:
       interval: monthly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "github.com/imfing/hextra"
 
   - package-ecosystem: npm
     directory: /website
     schedule:
       interval: monthly
+    open-pull-requests-limit: 0
+    versioning-strategy: lockfile-only
+    ignore:
+      - dependency-name: "flexsearch"
 
   - package-ecosystem: pip
     directory: /tools
     schedule:
       interval: monthly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "pillow"
