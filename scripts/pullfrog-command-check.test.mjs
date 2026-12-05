@@ -31,6 +31,12 @@ function run(event, overrides = {}) {
 }
 
 test('owner PR and issue commands preserve identity and instruction without output injection', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/pullfrog.yml', import.meta.url), 'utf8');
+  const pins = [...workflow.matchAll(/^ {8}uses: pullfrog\/pullfrog@([0-9a-f]{40}) +# v(\d+\.\d+\.\d+)$/gm)];
+  assert.equal(pins.length, 2, 'Expected versioned action pins for both Pullfrog jobs');
+  const [, sha, version] = pins[0];
+  assert.deepEqual(pins[1].slice(1), [sha, version], 'Both jobs must use the same Pullfrog pin');
+
   for (const isPr of [true, false]) {
     const event = structuredClone(EVENT);
     if (!isPr) Reflect.deleteProperty(event.issue, 'pull_request');
@@ -42,7 +48,7 @@ test('owner PR and issue commands preserve identity and instruction without outp
     assert.equal(lines[1], 'authorized=true');
     const payload = JSON.parse(lines[0].slice('payload='.length));
     assert.equal(payload['~pullfrog'], true);
-    assert.equal(payload.version, '0.1.122');
+    assert.equal(payload.version, version, 'The owner command payload must match the workflow release');
     assert.equal(payload.triggerer, 'jatmn');
     assert.equal(payload.event.authorPermission, 'admin');
     assert.equal(payload.event.issue_number, 7);
