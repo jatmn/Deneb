@@ -141,6 +141,7 @@ if(LVGL_SELECTED_REAL STREQUAL LVGL_PINNED_REAL)
         src/fs/lv_fs.c
         src/misc/lv_array.c
         src/misc/lv_text.c
+        src/stdlib/clib/lv_string_clib.c
         src/themes/default/lv_theme_default.c
     )
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LVGL_PATCH}")
