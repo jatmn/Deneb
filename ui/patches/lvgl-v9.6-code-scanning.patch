@@ -3,6 +3,7 @@ SPDX-FileCopyrightText: 2025 LVGL Kft
 SPDX-FileCopyrightText: 2026 Deneb contributors
 
 Defensive fixes for LVGL v9.6 at 776f4c4983aeaffa9cca2895845f7b3f59ad42da.
+The C-library string wrappers copy a measured length instead of calling strcpy or strcat.
 
 diff --git a/src/core/lv_refr.c b/src/core/lv_refr.c
 index c718a7b..b3f8168 100644
@@ -441,3 +442,19 @@ index e6c3932..17ff4fb 100644
          }
  #if LV_USE_EXT_DATA
          if(theme->base.ext_data.free_cb) {
+diff --git a/src/stdlib/clib/lv_string_clib.c b/src/stdlib/clib/lv_string_clib.c
+--- a/src/stdlib/clib/lv_string_clib.c
++++ b/src/stdlib/clib/lv_string_clib.c
+@@ -111 +111,4 @@
+-    return strcpy(dst, src);
++    /*Copy the measured length. Callers size the destination for src and its NUL.*/
++    size_t len = strlen(src) + 1;
++    memcpy(dst, src, len);
++    return dst;
+@@ -161 +164,5 @@
+-    return strcat(dst, src);
++    /*Append the measured source, including its NUL, after the existing prefix.*/
++    size_t dst_len = strlen(dst);
++    size_t src_len = strlen(src) + 1;
++    memcpy(dst + dst_len, src, src_len);
++    return dst;

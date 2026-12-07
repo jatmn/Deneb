@@ -5,6 +5,7 @@
 #include "misc/lv_text_private.h"
 
 #include <assert.h>
+#include <string.h>
 
 static void test_memory_paths(void)
 {
@@ -56,6 +57,31 @@ static bool get_test_glyph(const lv_font_t *font, lv_font_glyph_dsc_t *glyph,
     return true;
 }
 
+static void test_measured_string_copy(void)
+{
+    char dest[8];
+
+    memset(dest, 0x5a, sizeof(dest));
+    assert(lv_strcpy(dest, "Deneb") == dest);
+    assert(strcmp(dest, "Deneb") == 0);
+    assert(dest[5] == '\0');
+    assert(dest[6] == 0x5a);
+    assert(dest[7] == 0x5a);
+
+    assert(lv_strcat(dest, "!") == dest);
+    assert(strcmp(dest, "Deneb!") == 0);
+    assert(dest[6] == '\0');
+    assert(dest[7] == 0x5a);
+
+    memset(dest, 0x5a, sizeof(dest));
+    assert(lv_strcpy(dest, "") == dest);
+    assert(dest[0] == '\0');
+    assert(dest[1] == 0x5a);
+    assert(lv_strcat(dest, "") == dest);
+    assert(dest[0] == '\0');
+    assert(dest[1] == 0x5a);
+}
+
 static void test_text_prefix_kerning(void)
 {
     lv_text_attributes_t attributes;
@@ -70,6 +96,7 @@ int main(void)
     lv_init();
     test_memory_paths();
     test_array_copy_and_growth();
+    test_measured_string_copy();
     test_text_prefix_kerning();
     lv_deinit();
     return 0;
