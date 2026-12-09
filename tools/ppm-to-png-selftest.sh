@@ -1,8 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 #
-# Check that tools/ppm-to-png.c is lossless on the PPM form deneb-ui writes,
-# and that it rejects PPM variants deneb-ui does not write.
+# Check that tools/ppm-to-png.c is lossless on the PPM form deneb-ui writes
+# and rejects PPM variants deneb-ui does not write, and that
+# tools/convert-ui-screenshots.sh names its output after each screenshot and
+# never replaces an existing PNG with a failed conversion.
 
 set -eu
 
@@ -85,5 +87,33 @@ for name in greymap deep truncated huge glued empty; do
     fi
     [ ! -s "$work_dir/$name.png" ] || fail "converter wrote output for rejected $name"
 done
+
+# Directory names with a space, as a Windows checkout path may have.
+ppm_dir="$work_dir/ppm dir"
+output_dir="$work_dir/output dir"
+mkdir "$ppm_dir" "$output_dir"
+cp "$work_dir/screen.ppm" "$ppm_dir/home.ppm"
+cp "$work_dir/odd.ppm" "$ppm_dir/print-menu.ppm"
+printf 'stale' > "$output_dir/home.png"
+expected_files='home.png
+print-menu.png'
+sh "$repo_root/tools/convert-ui-screenshots.sh" "$ppm_dir" "$output_dir" > "$work_dir/listing" ||
+    fail "convert-ui-screenshots.sh failed"
+[ "$(cat "$work_dir/listing")" = "$output_dir/home.png
+$output_dir/print-menu.png" ] || fail "convert-ui-screenshots.sh printed unexpected paths"
+[ "$(ls -A "$output_dir")" = "$expected_files" ] || fail "unexpected files after conversion"
+"$work_dir/png-to-ppm" < "$output_dir/home.png" | cmp -s - "$work_dir/screen.ppm" ||
+    fail "home.png does not hold the home screenshot"
+"$work_dir/png-to-ppm" < "$output_dir/print-menu.png" | cmp -s - "$work_dir/odd.ppm" ||
+    fail "print-menu.png does not hold the print-menu screenshot"
+
+cp "$work_dir/truncated.ppm" "$ppm_dir/home.ppm"
+cp "$output_dir/home.png" "$work_dir/home.before.png"
+if sh "$repo_root/tools/convert-ui-screenshots.sh" "$ppm_dir" "$output_dir" >/dev/null 2>&1; then
+    fail "convert-ui-screenshots.sh accepted a damaged screenshot"
+fi
+cmp -s "$output_dir/home.png" "$work_dir/home.before.png" ||
+    fail "a failed conversion replaced an existing PNG"
+[ "$(ls -A "$output_dir")" = "$expected_files" ] || fail "a failed conversion left a partial file"
 
 printf 'ppm-to-png self-test: PASS\n'

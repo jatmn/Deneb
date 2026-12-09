@@ -56,16 +56,8 @@ $command = @"
 cd $(Quote-Bash $repoWsl) &&
 rm -rf $(Quote-Bash $tempWsl) &&
 mkdir -p $(Quote-Bash $tempWsl) $(Quote-Bash $outputWsl) &&
-cc -O2 -DLODEPNG_NO_COMPILE_DECODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP -Icommon/lodepng -o $(Quote-Bash "$tempWsl/ppm-to-png") tools/ppm-to-png.c common/lodepng/lodepng.c &&
 ui/$(Quote-Bash $BuildDirectory)/deneb-ui --lang $(Quote-Bash $Lang) --screenshot-dir $(Quote-Bash $tempWsl)$screenArgs &&
-(
-  for ppm in $(Quote-Bash $tempWsl)/*.ppm; do
-    name=`$(basename "`$ppm" .ppm).png &&
-    $(Quote-Bash "$tempWsl/ppm-to-png") < "`$ppm" > $(Quote-Bash "$tempWsl/screen.png") &&
-    mv $(Quote-Bash "$tempWsl/screen.png") $(Quote-Bash $outputWsl)/"`$name" &&
-    echo $(Quote-Bash $outputWsl)/"`$name" || exit 1
-  done
-)
+sh tools/convert-ui-screenshots.sh $(Quote-Bash $tempWsl) $(Quote-Bash $outputWsl)
 rc=`$?
 rm -rf $(Quote-Bash $tempWsl)
 exit `$rc

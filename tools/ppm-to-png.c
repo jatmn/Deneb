@@ -5,7 +5,7 @@
  *
  *     ppm-to-png < screen.ppm > screen.png
  *
- * tools/capture-ui-screens.ps1 compiles this file and runs it once per
+ * tools/convert-ui-screenshots.sh compiles this file and runs it once per
  * screenshot. tools/ppm-to-png-selftest.sh checks that it is lossless.
  */
 
