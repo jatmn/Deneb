@@ -38,6 +38,22 @@ for ($i = 0; $i -lt $signature.Length; $i++) {
     }
 }
 
+# CRC-32 table for the chunk checksums. 64-bit integers keep the arithmetic
+# the same under Windows PowerShell 5.1 and PowerShell 7.
+$crcTable = New-Object long[] 256
+for ($i = 0; $i -lt 256; $i++) {
+    [long]$entry = $i
+    for ($bit = 0; $bit -lt 8; $bit++) {
+        if ($entry -band 1) {
+            $entry = 3988292384 -bxor ($entry -shr 1)
+        }
+        else {
+            $entry = $entry -shr 1
+        }
+    }
+    $crcTable[$i] = $entry
+}
+
 $bytesPerPixel = 0
 $compressed = New-Object System.IO.MemoryStream
 $offset = $signature.Length
@@ -51,6 +67,17 @@ while ($true) {
     $data = $offset + 8
     if ($length -lt 0 -or $length -gt $png.Length - $offset - 12) {
         throw "Truncated PNG chunk in $PngPath"
+    }
+    # The checksum covers the chunk type and data.
+    [long]$crc = 4294967295
+    for ($i = $offset + 4; $i -lt $data + $length; $i++) {
+        $crc = $crcTable[[int](($crc -bxor $png[$i]) -band 0xFF)] -bxor ($crc -shr 8)
+    }
+    $crc = $crc -bxor 4294967295
+    $storedCrc = ([long]$png[$data + $length] -shl 24) -bor ([long]$png[$data + $length + 1] -shl 16) -bor
+        ([long]$png[$data + $length + 2] -shl 8) -bor [long]$png[$data + $length + 3]
+    if ($crc -ne $storedCrc) {
+        throw "Corrupt PNG chunk $type in $PngPath"
     }
     if ($type -ceq "IHDR") {
         if ($length -ne 13) {

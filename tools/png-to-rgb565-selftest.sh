@@ -115,12 +115,15 @@ int main(int argc, char **argv)
     } else if (strcmp(name, "small") == 0) {
         width = 160;
         height = 120;
-    } else {
+    } else if (strcmp(name, "badcrc") != 0) {
         return 2;
     }
 
     if (lodepng_encode(&png, &png_size, raw, width, height, &state) != 0)
         return 1;
+    /* The 12-byte IEND chunk is last, so this is the image data checksum. */
+    if (strcmp(name, "badcrc") == 0)
+        png[png_size - 13u] ^= 1u;
     return fwrite(png, 1, png_size, stdout) == png_size ? 0 : 1;
 }
 EOF
@@ -132,11 +135,11 @@ cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPI
     "$repo_root/tools/png-to-rgb565.c" "$lodepng_dir/lodepng.c"
 
 accepted='rgb-0 rgb-1 rgb-2 rgb-3 rgb-4 rgb-mixed rgba-0 rgba-1 rgba-2 rgba-3 rgba-4 rgba-mixed'
-rejected='depth16 grey interlaced small truncated empty'
+rejected='depth16 grey interlaced small badcrc truncated empty'
 
 "$work_dir/fixture" expected > "$work_dir/expected.rgb565"
 [ "$(wc -c < "$work_dir/expected.rgb565")" -eq 153600 ] || fail "bad expected image"
-for name in $accepted depth16 grey interlaced small; do
+for name in $accepted depth16 grey interlaced small badcrc; do
     "$work_dir/fixture" "$name" > "$work_dir/$name.png" || fail "cannot generate $name"
 done
 head -c 2000 "$work_dir/rgba-mixed.png" > "$work_dir/truncated.png"
