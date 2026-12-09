@@ -89,10 +89,12 @@ Scope: close the remaining legacy-base workflow and recovery gates recorded in
      fallback on existing targets until native flash and recovery parity is
      proven, and require the Phase 1 Python-free acceptance run to exercise the
      native path without invoking it.
-7. Remove embedded target-side Python from the legacy bootstrap
-   (`packages/ssh-bootstrap/update.sh`) or freeze that installer as a
-   legacy-only migration tool that runs on stock firmware before Phase 3/4
-   replaces the read-only stock squashfs image.
+7. Prove the Python-free legacy bootstrap on hardware.
+   `packages/ssh-bootstrap/update.sh` patches the stock Cygnus files with
+   POSIX `sh` and BusyBox-compatible `awk` instead of embedded Python
+   (**SOURCE + HOST** implemented). Verify first install, an idempotent
+   re-run, and rollback on stock firmware. The installer stays a legacy-only
+   migration tool until Phase 3/4 replaces the read-only stock squashfs image.
 
 Exit gate: the full target workflow matrix and controller update/recovery run
 without Python on the legacy base, and the only Python files remaining in Git
