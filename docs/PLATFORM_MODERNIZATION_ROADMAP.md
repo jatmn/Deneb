@@ -95,12 +95,10 @@ Scope: close the remaining legacy-base workflow and recovery gates recorded in
    replaces the read-only stock squashfs image.
 
 Exit gate: the full target workflow matrix and controller update/recovery run
-without Python on the legacy base, and the only Python files remaining in Git
-are the bounded desktop Cura plugin (`cura/`, external Cura API boundary) and
-the optional host-only UI asset generator (`tools/generate-ui-assets.py`,
-removable independently if zero non-Cura host Python is desired). Complete
-removal of the read-only stock Python 3.6 binary and `/home/cygnus` tree from
-the printer flash requires Phase 3/4.
+without Python on the legacy base, and the only Python file remaining in Git
+is the bounded desktop Cura plugin (`cura/`, external Cura API boundary).
+Complete removal of the read-only stock Python 3.6 binary and `/home/cygnus`
+tree from the printer flash requires Phase 3/4.
 
 ## Phase 2 - Web/API Hardening And Productization
 
