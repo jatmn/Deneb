@@ -486,6 +486,7 @@ jobs:
             "bash tools/deneb-printsvc-integration-audit-selftest.sh"
             "bash tools/deneb-web-ui-xss-selftest.sh"
             "sh tools/deneb-state-transitions-selftest.sh"
+            "sh tools/ppm-to-png-selftest.sh"
           )
           logs=$(mktemp -d)
           trap 'rm -rf "$logs"' EXIT

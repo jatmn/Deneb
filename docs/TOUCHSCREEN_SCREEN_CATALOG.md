@@ -19,8 +19,8 @@ powershell -ExecutionPolicy Bypass -File tools/capture-ui-screens.ps1 `
 ```
 
 The wrapper builds the host UI with stub drivers, writes temporary PPM files,
-converts them to PNG with Python 3, and removes the temporary PPM directory.
-Python 3 is installed by `tools/setup-wsl-build.sh`.
+converts them to PNG with `tools/ppm-to-png.c` (compiled on the fly against
+the vendored LodePNG encoder), and removes the temporary PPM directory.
 
 One screen by slug after a host build:
 

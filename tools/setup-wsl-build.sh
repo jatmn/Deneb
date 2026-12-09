@@ -25,7 +25,7 @@ export STAGING_DIR="$toolchain_root"
 
 if [ "${DENEB_SKIP_SYSTEM_PACKAGES:-0}" != 1 ]; then
     apt-get update
-    apt-get install --no-install-recommends build-essential bzip2 ca-certificates cmake curl file git make pkg-config python3 tar xz-utils zstd
+    apt-get install --no-install-recommends build-essential bzip2 ca-certificates cmake curl file git make pkg-config tar xz-utils zstd
 fi
 
 work=$(mktemp -d)
