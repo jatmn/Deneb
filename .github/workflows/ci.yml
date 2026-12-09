@@ -301,6 +301,10 @@ jobs:
 
           (cd "$output" && sha256sum --check "$(basename "$checksum")")
 
+      # Runner images ship pwsh, so the Windows converter is checked here too.
+      - name: Check both splash converters against generated fixtures
+        run: sh tools/png-to-rgb565-selftest.sh --require-powershell
+
   windows-bootstrap-validation:
     needs: select-validation
     if: needs.select-validation.outputs.bootstrap == 'true'
@@ -365,6 +369,12 @@ jobs:
           if ($actualHash -ne $expectedHash) {
               throw "Bootstrap checksum mismatch"
           }
+
+      # The documented Windows command starts Windows PowerShell 5.1, not the
+      # pwsh used above. The builder checks the splash digest itself.
+      - name: Build Windows bootstrap image under Windows PowerShell
+        shell: powershell
+        run: tools/build-get-started.ps1 -Version "0.2.8-ci" -OutputDirectory "build/ci-bootstrap-powershell"
 
   shell-validation:
     needs:

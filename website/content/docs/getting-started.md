@@ -171,8 +171,8 @@ to convert the splash.
 {{< tab name="Windows PowerShell" >}}
 <h3 id="windows-with-debian-wsl-2-or-native-powershell-tooling" class="deneb-tab-anchor">Windows with Debian WSL 2 or native PowerShell tooling</h3>
 
-The Windows builder converts the splash in PowerShell and needs no extra host
-packages:
+The Windows builder converts the splash with `tools/png-to-rgb565.ps1` and needs
+no extra host packages:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/build-get-started.ps1

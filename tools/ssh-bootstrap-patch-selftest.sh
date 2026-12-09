@@ -547,7 +547,8 @@ if grep -Eq 'apt-get install --no-install-recommends gcc libc6-dev tar' \
     echo "README.md must not duplicate a shortened bootstrap apt recipe" >&2
     exit 1
 fi
-for builder in build-get-started.sh build-get-started.ps1 build-ssh-bootstrap.ps1; do
+for builder in build-get-started.sh build-get-started.ps1 build-ssh-bootstrap.ps1 \
+    png-to-rgb565.ps1; do
     if grep -Eiq 'python|pillow' "$repo_root/tools/$builder"; then
         echo "tools/$builder must not depend on Python or Pillow" >&2
         exit 1

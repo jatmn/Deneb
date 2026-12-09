@@ -95,12 +95,13 @@ cp "$branding_dir/deneb-splash-128x102.jpg" "$staging_dir/deneb-splash-128x102.j
 
 # The converter is a build-host tool: keep it beside, not inside, the payload.
 rgb565_tool=$staging_root/png-to-rgb565
-cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_CPP -I"$lodepng_dir" \
-    -o "$rgb565_tool" "$rgb565_source" "$lodepng_dir/lodepng.c" || \
+cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP \
+    -I"$lodepng_dir" -o "$rgb565_tool" "$rgb565_source" "$lodepng_dir/lodepng.c" || \
     die "Failed to build the splash converter"
 "$rgb565_tool" \
-    "$staging_dir/deneb-boot-320x240.png" \
-    "$staging_dir/deneb-splash.rgb565"
+    < "$staging_dir/deneb-boot-320x240.png" \
+    > "$staging_dir/deneb-splash.rgb565" || \
+    die "Failed to convert the splash PNG to RGB565"
 
 rgb_size=$(wc -c < "$staging_dir/deneb-splash.rgb565")
 [ "$rgb_size" -eq 153600 ] || die "RGB565 output size mismatch: expected 153600 bytes, got $rgb_size"

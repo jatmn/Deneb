@@ -176,6 +176,7 @@ bash tools/eslint-web-selftest.sh
 sh tools/setup-mbedtls-selftest.sh
 sh tools/write-package-checksum-selftest.sh
 sh tools/ssh-bootstrap-patch-selftest.sh
+sh tools/png-to-rgb565-selftest.sh
 bash tools/select-ci-validation-selftest.sh
 bash tools/get-started-source-changed.sh --selftest
 sh tools/ci-apt-install.sh --selftest
