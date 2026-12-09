@@ -214,9 +214,8 @@ Use that Cygnus USB path when you need the bootstrap lane itself:
 
 Rebuild it by completing
 [Technical installation: Step 2](/docs/getting-started/#step-2-build-the-get-started-bootstrap-package)
-for the current checkout and host. That section owns the hash-locked Pillow
-venv and the required `DENEB_BOOTSTRAP_PYTHON` selection; do not substitute a
-bare builder command or a system-wide Pillow installation.
+for the current checkout and host. That section owns the host packages and
+the builder command for each lane.
 
 Then install it from the stock/bootstrap USB firmware update flow exactly as
 in [Technical installation](/docs/getting-started/). The filename `Deneb_get_started.img`

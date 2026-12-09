@@ -62,9 +62,9 @@ esac
 
 package_dir=$repo_root/packages/ssh-bootstrap
 branding_dir=$repo_root/assets/branding
-rgb565_script=$repo_root/tools/png-to-rgb565.py
+rgb565_source=$repo_root/tools/png-to-rgb565.c
+lodepng_dir=$repo_root/common/lodepng
 rgb565_digest_file=$branding_dir/deneb-splash.rgb565.sha256
-requirements_file=$repo_root/tools/bootstrap-requirements.txt
 
 if [ "${output_directory#/}" = "$output_directory" ]; then
     dist_dir=$repo_root/$output_directory
@@ -79,16 +79,10 @@ checksum=$artifact.sha256
 
 [ -d "$package_dir" ] || die "Package directory not found: $package_dir"
 [ -d "$branding_dir" ] || die "Branding directory not found: $branding_dir"
-[ -f "$rgb565_script" ] || die "Missing converter script: $rgb565_script"
+[ -f "$rgb565_source" ] || die "Missing converter source: $rgb565_source"
+[ -f "$lodepng_dir/lodepng.c" ] || die "Missing vendored LodePNG: $lodepng_dir"
 [ -f "$rgb565_digest_file" ] || die "Missing expected RGB565 digest: $rgb565_digest_file"
-[ -f "$requirements_file" ] || die "Missing bootstrap dependency lock: $requirements_file"
-
-locked_pillow_version=$(sed -n 's/^Pillow==\([0-9][0-9.]*\)[[:space:]].*$/\1/p' "$requirements_file")
-[ -n "$locked_pillow_version" ] || die "Could not read the locked Pillow version from $requirements_file"
-bootstrap_python=${DENEB_BOOTSTRAP_PYTHON:-python3}
-if ! "$bootstrap_python" -c 'import PIL, sys; sys.exit(PIL.__version__ != sys.argv[1])' "$locked_pillow_version" >/dev/null 2>&1; then
-    die "Python 3 with Pillow $locked_pillow_version is required. Install tools/bootstrap-requirements.txt with pip --require-hashes."
-fi
+command -v cc >/dev/null 2>&1 || die "A C compiler (cc) is required to build the splash converter."
 
 rm -rf "$staging_root"
 mkdir -p "$staging_dir" "$dist_dir"
@@ -99,7 +93,12 @@ cp "$package_dir/manifest.txt" "$staging_dir/manifest.txt"
 cp "$branding_dir/deneb-boot-320x240.png" "$staging_dir/deneb-boot-320x240.png"
 cp "$branding_dir/deneb-splash-128x102.jpg" "$staging_dir/deneb-splash-128x102.jpg"
 
-"$bootstrap_python" "$rgb565_script" \
+# The converter is a build-host tool: keep it beside, not inside, the payload.
+rgb565_tool=$staging_root/png-to-rgb565
+cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_CPP -I"$lodepng_dir" \
+    -o "$rgb565_tool" "$rgb565_source" "$lodepng_dir/lodepng.c" || \
+    die "Failed to build the splash converter"
+"$rgb565_tool" \
     "$staging_dir/deneb-boot-320x240.png" \
     "$staging_dir/deneb-splash.rgb565"
 

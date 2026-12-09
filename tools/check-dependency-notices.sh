@@ -227,17 +227,6 @@ EOF
         require_row hextra Hextra '| ' "$VDIGIT" "$version"
         require_file hextra THIRD_PARTY_NOTICES.md 'Hextra ' "$VDIGIT" "$version"
     fi
-
-    # Pillow (tools/bootstrap-requirements.txt).
-    version=$(sed -n 's/^Pillow==\([^[:space:]\\]*\).*/\1/p' "$root/tools/bootstrap-requirements.txt" | head -n 1)
-    if [ -z "$version" ]; then
-        fail "Pillow: no Pillow== pin in tools/bootstrap-requirements.txt"
-    else
-        require_row Pillow "Pillow bootstrap host tool" '| ' "$DIGIT" "$version"
-        require_row Pillow "Pillow bootstrap host tool" 'pillow-' "$DIGIT" "$version.tar.gz"
-        require_file Pillow THIRD_PARTY_NOTICES.md 'Pillow ' "$DIGIT" "$version"
-        require_notice Pillow PILLOW "$version"
-    fi
 }
 
 selftest() {
@@ -250,7 +239,6 @@ selftest() {
         fixture="$scratch/$1"
         mkdir -p "$fixture/tools/eslint" "$fixture/website/vendor-pins" "$fixture/docs"
         cp "$root/tools/eslint/package-lock.json" "$fixture/tools/eslint/"
-        cp "$root/tools/bootstrap-requirements.txt" "$fixture/tools/"
         cp "$root/website/package-lock.json" "$root/website/go.mod" "$root/website/go.sum" "$fixture/website/"
         cp "$root/website/vendor-pins/flexsearch.bundle.min.js.sha256" "$fixture/website/vendor-pins/"
         cp "$root/docs/SOURCE_PROVENANCE.md" "$fixture/docs/"
@@ -340,11 +328,6 @@ selftest() {
     grep -F '| FlexSearch |' "$fixture/docs/SOURCE_PROVENANCE.md" | sed 's/| [0-9][0-9.]* in/| 0.0.1 in/' > "$scratch/row"
     cat "$scratch/row" >> "$fixture/docs/SOURCE_PROVENANCE.md"
     expect_failure "duplicate provenance row" "has 2 'FlexSearch' rows; expected exactly one"
-
-    # A pip pin bump without provenance or notice updates.
-    seed pillow
-    sed -i 's/^Pillow==[^ ]*/Pillow==99.0.0/' "$fixture/tools/bootstrap-requirements.txt"
-    expect_failure "requirements-only Pillow bump" "99.0.0' from the lock or pin"
 
     # A go.mod-only Hextra bump: go.sum still has only the old hash.
     seed hextra

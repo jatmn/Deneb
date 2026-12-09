@@ -3,7 +3,7 @@ name: Upstream pins
 
 # Monthly report for pins Dependabot does not update: native sources, the
 # OpenWrt toolchain, the LVGL submodule, Hugo, Gitleaks, reuse, Pullfrog,
-# ESLint tooling, FlexSearch, Hextra, and Pillow. When a pin needs
+# ESLint tooling, FlexSearch, and Hextra. When a pin needs
 # review, one open issue titled "Upstream pin review" is created or updated.
 # A later clean run rewrites that issue to say nothing needs review; it is
 # never closed automatically. The report never edits pins; review each bump

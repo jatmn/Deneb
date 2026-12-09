@@ -99,12 +99,12 @@ New printers still on stock UltiMaker firmware need a two-step USB migration:
 2. Build and install `Deneb_Update_<version>.deneb` for the native UI, print
    service, Web/API runtime, and related services.
 
-Host setup, the locked Pillow venv, and builder invocation are owned by
+Host setup and builder invocation are owned by
 [Getting Started](docs/GETTING_STARTED.md). Use that file's Step 2 commands
-verbatim; this README does not keep a second apt/pip recipe. USB flashing and
+verbatim; this README does not keep a second apt recipe. USB flashing and
 later packages are at https://deneb3d.dev/docs/getting-started/ and
-https://deneb3d.dev/docs/updating/. Windows/WSL hosts follow the same
-bootstrap Python steps, then the PowerShell builders named there.
+https://deneb3d.dev/docs/updating/. Windows/WSL hosts use the PowerShell
+builders named there.
 
 ## Build
 
@@ -115,8 +115,7 @@ musl toolchain. Use one complete lane from the [Debian/Linux build guide](docs/W
 
 ```sh
 # First-install bootstrap package after Getting Started Step 2
-DENEB_BOOTSTRAP_PYTHON="$PWD/build/bootstrap-python/bin/python" \
-  bash tools/build-get-started.sh
+bash tools/build-get-started.sh
 
 # Experimental MIPS update package
 bash tools/build-update-release.sh
@@ -125,7 +124,6 @@ bash tools/build-update-release.sh
 ### Windows with Debian WSL 2
 
 ```powershell
-# Complete the locked Pillow setup in docs/GETTING_STARTED.md first.
 powershell -ExecutionPolicy Bypass -File tools/build-get-started.ps1
 powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1
 ```

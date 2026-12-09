@@ -21,7 +21,7 @@ Public operator guides live at [deneb3d.dev](https://deneb3d.dev/).
    workstation and cross-build setup.
 
 [GETTING_STARTED.md](GETTING_STARTED.md) is the in-repo bootstrap host-package
-and locked-Pillow contract that CI still greps. Keep Step 2 in
+contract that CI still greps. Keep Step 2 in
 `website/content/docs/getting-started.md` aligned with that file;
 `tools/ssh-bootstrap-patch-selftest.sh` checks both, and edits to
 `docs/GETTING_STARTED.md` trigger the Website workflow so deneb3d.dev
@@ -38,7 +38,7 @@ explain how the project works now, not preserve a running diary.
 
 | Area | Document |
 | --- | --- |
-| Bootstrap host Python / Pillow | [GETTING_STARTED.md](GETTING_STARTED.md) |
+| Bootstrap host packages | [GETTING_STARTED.md](GETTING_STARTED.md) |
 | Third-party slicer profiles and command rules | [SLICER_COMPATIBILITY.md](SLICER_COMPATIBILITY.md) |
 | Web/API architecture and first-class product requirements | [WEB_UI.md](WEB_UI.md) |
 | Cura discovery and local printing internals | [CURA_INTEGRATION.md](CURA_INTEGRATION.md) |

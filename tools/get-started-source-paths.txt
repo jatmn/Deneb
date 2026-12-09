@@ -5,8 +5,8 @@
 # path and every file under it.
 assets/branding
 packages/ssh-bootstrap
-tools/bootstrap-requirements.txt
-tools/png-to-rgb565.py
+common/lodepng
+tools/png-to-rgb565.c
 tools/build-get-started.sh
 tools/build-get-started.ps1
 tools/build-ssh-bootstrap.ps1
