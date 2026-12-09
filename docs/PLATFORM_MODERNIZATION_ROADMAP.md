@@ -99,10 +99,10 @@ Scope: close the remaining legacy-base workflow and recovery gates recorded in
 Exit gate: the full target workflow matrix and controller update/recovery run
 without Python on the legacy base, and the only Python files remaining in Git
 are the bounded desktop Cura plugin (`cura/`, external Cura API boundary) and
-optional host-only build/screenshot tools (`tools/png-to-rgb565.py`,
-`tools/generate-ui-assets.py`, removable independently if zero non-Cura host
-Python is desired). Complete removal of the read-only stock Python 3.6 binary
-and `/home/cygnus` tree from the printer flash requires Phase 3/4.
+the host-only bootstrap splash converter (`tools/png-to-rgb565.py`, removable
+independently if zero non-Cura host Python is desired). Complete removal of the
+read-only stock Python 3.6 binary and `/home/cygnus` tree from the printer
+flash requires Phase 3/4.
 
 ## Phase 2 - Web/API Hardening And Productization
 
