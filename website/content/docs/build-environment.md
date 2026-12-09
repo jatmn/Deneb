@@ -72,7 +72,7 @@ Install Git, clone the repository, and initialize its pinned submodules:
 sudo apt-get update
 sudo apt-get install --no-install-recommends \
   build-essential bzip2 ca-certificates cmake curl file \
-  git make pkg-config python3 tar xz-utils zstd
+  git make pkg-config tar xz-utils zstd
 git clone --recurse-submodules https://github.com/jatmn/Deneb.git
 cd Deneb
 ```
@@ -144,9 +144,8 @@ $repo = '/mnt/' + $PWD.Drive.Name.ToLower() + $PWD.Path.Substring(2).Replace('\'
 wsl -d Debian -u root -- sh "$repo/tools/setup-wsl-build.sh" "$repo"
 ```
 
-The setup script installs Debian host tools (including Python 3 for host UI
-screenshot conversion), refuses to overwrite incomplete dependency directories,
-and verifies archives before extracting them.
+The setup script installs Debian host tools, refuses to overwrite incomplete
+dependency directories, and verifies archives before extracting them.
 
 <div class="deneb-pin-grid" aria-label="Pinned cross-build dependency hashes">
   <div class="deneb-pin-card">
