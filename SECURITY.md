@@ -72,8 +72,7 @@ issue titled "Upstream pin review" when any of them is behind:
   and with the repository's exact-SHA Actions allowlist.
 - ESLint tooling (`eslint`, `@eslint/js`, and `globals` in
   `tools/eslint/package-lock.json`), website FlexSearch
-  (`website/package-lock.json`), website Hextra (`website/go.mod`), and the
-  bootstrap Pillow pin (`tools/bootstrap-requirements.txt`).
+  (`website/package-lock.json`), and website Hextra (`website/go.mod`).
 
 Only Mbed TLS and LVGL are compared within their documented major lines;
 npm packages are compared with the registry's `latest` dist-tag, and every

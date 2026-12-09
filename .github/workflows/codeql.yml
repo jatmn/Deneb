@@ -69,6 +69,8 @@ jobs:
           cmake --build build/codeql/printsvc-host --parallel --target deneb-motion-firmware-verify
           cmake -S dfsvc -B build/codeql/dfsvc -DCMAKE_BUILD_TYPE=MinSizeRel -DMBEDTLS_ROOT="$PWD/build/codeql/mbedtls"
           cmake --build build/codeql/dfsvc --parallel --target deneb-dfsvc
+          # The get-started builder compiles the host splash converter.
+          bash tools/build-get-started.sh --output-directory build/codeql/get-started
 
       - name: Analyze
         id: codeql
@@ -86,7 +88,7 @@ jobs:
           if [[ "$LANGUAGE" == c-cpp ]]; then
             db=$(jq -er '.cpp' <<< "$DATABASES")
             sources=(ui/config/lv_conf.h ui/src/main.c web/src/main.c web/src/mdns_advertiser.c printsvc/src/main.c
-              printsvc/src/motion_firmware_verify.c dfsvc/src/main.c)
+              printsvc/src/motion_firmware_verify.c dfsvc/src/main.c tools/png-to-rgb565.c)
           else
             db=$(jq -er '.javascript' <<< "$DATABASES")
             sources=(web/www/index.html)

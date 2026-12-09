@@ -95,15 +95,16 @@ git -C "$repo" add .
 git -C "$repo" commit -qm bootstrap-wrapper
 assert_lanes false false true "$(run_selector pull_request)"
 
-printf '# converter\n' > "$repo/tools/png-to-rgb565.py"
+printf '/* converter */\n' > "$repo/tools/png-to-rgb565.c"
 git -C "$repo" add .
 git -C "$repo" commit -qm bootstrap-converter
 assert_lanes true false true "$(run_selector pull_request)"
 
-printf 'Pillow==12.3.0\n' > "$repo/tools/bootstrap-requirements.txt"
+mkdir -p "$repo/common/lodepng"
+printf '/* decoder */\n' > "$repo/common/lodepng/lodepng.c"
 git -C "$repo" add .
-git -C "$repo" commit -qm bootstrap-dependency-lock
-assert_lanes false false true "$(run_selector pull_request)"
+git -C "$repo" commit -qm bootstrap-converter-decoder
+assert_lanes true false true "$(run_selector pull_request)"
 
 mkdir -p "$repo/assets/branding"
 printf 'branding\n' > "$repo/assets/branding/splash.png"

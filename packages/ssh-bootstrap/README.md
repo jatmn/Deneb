@@ -28,10 +28,8 @@ local network. SSH login does not force a password change. Optionally run
 
 From the repository root, complete
 [Getting Started: Step 2](../../docs/GETTING_STARTED.md#step-2-build-the-get-started-bootstrap-package)
-for your host. That procedure installs the hash-locked Pillow wheels in the
-checkout venv, selects that exact interpreter, and runs the matching builder.
-Do not invoke a bare builder on a fresh host; system Python is not the locked
-bootstrap environment.
+for your host. That procedure lists the host packages and runs the matching
+builder.
 
 GitHub Releases also publish this `Deneb_get_started.img` for hosts that do
 not rebuild it. `.deneb` stack packages are not published from that automation.

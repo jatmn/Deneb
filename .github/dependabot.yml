@@ -2,7 +2,7 @@
 version: 2
 updates:
   # Dependabot version updates stay limited to GitHub-owned Actions, whose PRs
-  # are self-contained and mergeable as opened. Excluded Actions and the six
+  # are self-contained and mergeable as opened. Excluded Actions and the five
   # provenance-gated direct packages below require coordinated helper,
   # allowlist, provenance, notice, REUSE, or bundle-hash updates that
   # Dependabot cannot make; those are tracked monthly by
@@ -57,11 +57,3 @@ updates:
     versioning-strategy: lockfile-only
     ignore:
       - dependency-name: "flexsearch"
-
-  - package-ecosystem: pip
-    directory: /tools
-    schedule:
-      interval: monthly
-    open-pull-requests-limit: 0
-    ignore:
-      - dependency-name: "pillow"

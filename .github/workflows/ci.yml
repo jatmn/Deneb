@@ -268,16 +268,11 @@ jobs:
           fetch-depth: 1
           submodules: false
 
-      - name: Install bootstrap image dependency
+      - name: Confirm C compiler
         run: |
-          if python3 -m venv build/bootstrap-python; then
-            echo "Using the runner's Python virtual environment support"
-          else
-            sh tools/ci-apt-install.sh python3 python3-venv
-            /usr/bin/python3 -m venv --clear build/bootstrap-python
+          if ! command -v cc >/dev/null; then
+            sh tools/ci-apt-install.sh gcc libc6-dev
           fi
-          build/bootstrap-python/bin/python -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r tools/bootstrap-requirements.txt
-          echo "DENEB_BOOTSTRAP_PYTHON=$PWD/build/bootstrap-python/bin/python" >> "$GITHUB_ENV"
 
       - name: Build and inspect Linux bootstrap image
         run: |
@@ -306,6 +301,10 @@ jobs:
 
           (cd "$output" && sha256sum --check "$(basename "$checksum")")
 
+      # Runner images ship pwsh, so the Windows converter is checked here too.
+      - name: Check both splash converters against generated fixtures
+        run: sh tools/png-to-rgb565-selftest.sh --require-powershell
+
   windows-bootstrap-validation:
     needs: select-validation
     if: needs.select-validation.outputs.bootstrap == 'true'
@@ -317,13 +316,6 @@ jobs:
         with:
           fetch-depth: 1
           submodules: false
-
-      - name: Install bootstrap image dependency
-        shell: pwsh
-        run: |
-          py -3 -m venv build/bootstrap-python
-          build/bootstrap-python/Scripts/python.exe -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r tools/bootstrap-requirements.txt
-          "DENEB_BOOTSTRAP_PYTHON=$((Resolve-Path build/bootstrap-python/Scripts/python.exe).Path)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Build and inspect Windows bootstrap image
         shell: pwsh
@@ -377,6 +369,12 @@ jobs:
           if ($actualHash -ne $expectedHash) {
               throw "Bootstrap checksum mismatch"
           }
+
+      # The documented Windows command starts Windows PowerShell 5.1, not the
+      # pwsh used above. The builder checks the splash digest itself.
+      - name: Build Windows bootstrap image under Windows PowerShell
+        shell: powershell
+        run: tools/build-get-started.ps1 -Version "0.2.8-ci" -OutputDirectory "build/ci-bootstrap-powershell"
 
   shell-validation:
     needs:

@@ -3,10 +3,9 @@
 Operator install, USB flashing, and SSH login steps live at
 https://deneb3d.dev/docs/getting-started/
 
-This file keeps the bootstrap **host-package contract** used by CI and the
-locked Pillow interpreter that `tools/build-get-started.sh` /
-`tools/build-get-started.ps1` require. Do not duplicate a shortened apt recipe
-in `README.md`.
+This file keeps the bootstrap **host-package contract** used by CI for
+`tools/build-get-started.sh` / `tools/build-get-started.ps1`. Do not duplicate
+a shortened apt recipe in `README.md`.
 
 Day-2 `.deneb` updates for operators: https://deneb3d.dev/docs/updating/
 
@@ -26,36 +25,30 @@ This produces:
 
 ### Native Debian/Linux
 
-Host packages needed for the bootstrap package (CPython 3.11 or newer):
+Host packages needed for the bootstrap package:
 
 ```sh
 sudo apt-get update
-sudo apt-get install --no-install-recommends ca-certificates python3 python3-venv tar
-python3 -m venv build/bootstrap-python
-build/bootstrap-python/bin/python -m pip install --disable-pip-version-check \
-  --only-binary=:all: --require-hashes -r tools/bootstrap-requirements.txt
+sudo apt-get install --no-install-recommends ca-certificates gcc libc6-dev tar
 ```
 
 Build:
 
 ```sh
-DENEB_BOOTSTRAP_PYTHON="$PWD/build/bootstrap-python/bin/python" \
-  bash tools/build-get-started.sh
+bash tools/build-get-started.sh
 ```
+
+The builder compiles `tools/png-to-rgb565.c` with the vendored LodePNG decoder
+to convert the splash.
 
 ### Windows with Debian WSL 2 or native PowerShell tooling
 
-CPython 3.11 or newer with Pillow is required on the Windows side for the
-splash conversion:
+The Windows builder converts the splash with `tools/png-to-rgb565.ps1` and needs
+no extra host packages:
 
 ```powershell
-py -3 -m venv build/bootstrap-python
-build/bootstrap-python/Scripts/python.exe -m pip install --disable-pip-version-check `
-  --only-binary=:all: --require-hashes -r tools/bootstrap-requirements.txt
-$env:DENEB_BOOTSTRAP_PYTHON = (Resolve-Path build/bootstrap-python/Scripts/python.exe).Path
 powershell -ExecutionPolicy Bypass -File tools/build-get-started.ps1
 ```
 
-Both lanes install the repository-locked Pillow wheels with verified hashes.
-The builder must see that exact interpreter through `DENEB_BOOTSTRAP_PYTHON`.
-System Python is not the locked bootstrap environment.
+Neither lane uses Python. Both builders reject generated RGB565 bytes that do
+not match the audited digest in `assets/branding/deneb-splash.rgb565.sha256`.

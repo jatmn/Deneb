@@ -26,7 +26,7 @@ unsafe motion, heating, flashing, update, and recovery behavior.
 - `UM2C_MODDING_CHECKLIST.md` and the print-service ledgers are
   machine-audited acceptance inventories, not general status summaries.
 - `docs/GETTING_STARTED.md` keeps the CI-guarded bootstrap host-package
-  list and locked Pillow interpreter. Operator install and later `.deneb`
+  list. Operator install and later `.deneb`
   updates live under `website/` and at deneb3d.dev. Site-root `/docs/`
   and `/images/` links in `website/content` are checked by
   `website/scripts/check-site-links.sh` from publication-boundary (source)
@@ -176,6 +176,7 @@ bash tools/eslint-web-selftest.sh
 sh tools/setup-mbedtls-selftest.sh
 sh tools/write-package-checksum-selftest.sh
 sh tools/ssh-bootstrap-patch-selftest.sh
+sh tools/png-to-rgb565-selftest.sh
 bash tools/select-ci-validation-selftest.sh
 bash tools/get-started-source-changed.sh --selftest
 sh tools/ci-apt-install.sh --selftest

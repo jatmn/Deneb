@@ -27,15 +27,6 @@ See docs/SOURCE_PROVENANCE.md for the audited source boundary.
 - Mbed TLS 4.3.0 and its bundled TF-PSA-Crypto 1.3.0 are statically linked into `deneb-dfsvc` under their Apache-2.0 OR GPL-2.0-or-later choice. Their shared license texts are packaged as `MBEDTLS_LICENSE.txt`. The [Mbed TLS release archive](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.3.0) includes the corresponding source for both components.
 - lighttpd 1.4.85 is distributed as the HTTP front end under its BSD license. The upstream COPYING notice is packaged as LIGHTTPD_LICENSE.txt.
 
-### Pillow bootstrap host tool
-
-- Pillow 13.0.0 is used only on the build host to convert the Deneb splash to
-  RGB565. It is installed from repository-locked wheel hashes and is not
-  included in target packages.
-- Upstream: https://github.com/python-pillow/Pillow at commit
-  `293218ad059d994baf1777d882911bed6a49704a`
-- License: MIT-CMU, retained in `notices/PILLOW-13.0.0-LICENSE.txt`
-
 ### ESLint host checker
 
 - ESLint 10.16.0, with `@eslint/js` 10.0.1 and `globals` 17.15.0, checks the
@@ -108,6 +99,8 @@ Deneb uses this snapshot in all four native executables that consume LodePNG.
 The touchscreen build retains LVGL's allocation, filesystem, and draw-buffer
 integration. The print service, web API, and Digital Factory service build the
 same source with only the inflate/zlib decoder enabled.
+`tools/build-get-started.sh` also compiles the PNG decoder into a build-host
+splash converter that is not distributed.
 
 ## Package Inventory Reconciliation
 

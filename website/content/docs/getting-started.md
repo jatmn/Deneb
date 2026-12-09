@@ -152,34 +152,29 @@ This produces `dist/Deneb_get_started.img` and `dist/Deneb_get_started.img.sha25
 {{< tab name="Native Debian / Linux" selected=true >}}
 <h3 id="native-debianlinux" class="deneb-tab-anchor">Native Debian/Linux</h3>
 
-Host packages needed for the bootstrap package (CPython 3.11 or newer):
+Host packages needed for the bootstrap package:
 
 ```sh
 sudo apt-get update
-sudo apt-get install --no-install-recommends ca-certificates python3 python3-venv tar
-python3 -m venv build/bootstrap-python
-build/bootstrap-python/bin/python -m pip install --disable-pip-version-check \
-  --only-binary=:all: --require-hashes -r tools/bootstrap-requirements.txt
+sudo apt-get install --no-install-recommends ca-certificates gcc libc6-dev tar
 ```
 
 Build:
 
 ```sh
-DENEB_BOOTSTRAP_PYTHON="$PWD/build/bootstrap-python/bin/python" \
-  bash tools/build-get-started.sh
+bash tools/build-get-started.sh
 ```
+
+The builder compiles `tools/png-to-rgb565.c` with the vendored LodePNG decoder
+to convert the splash.
 {{< /tab >}}
 {{< tab name="Windows PowerShell" >}}
 <h3 id="windows-with-debian-wsl-2-or-native-powershell-tooling" class="deneb-tab-anchor">Windows with Debian WSL 2 or native PowerShell tooling</h3>
 
-CPython 3.11 or newer with Pillow is required on the Windows side for the
-splash conversion:
+The Windows builder converts the splash with `tools/png-to-rgb565.ps1` and needs
+no extra host packages:
 
 ```powershell
-py -3 -m venv build/bootstrap-python
-build/bootstrap-python/Scripts/python.exe -m pip install --disable-pip-version-check `
-  --only-binary=:all: --require-hashes -r tools/bootstrap-requirements.txt
-$env:DENEB_BOOTSTRAP_PYTHON = (Resolve-Path build/bootstrap-python/Scripts/python.exe).Path
 powershell -ExecutionPolicy Bypass -File tools/build-get-started.ps1
 ```
 
@@ -187,12 +182,8 @@ powershell -ExecutionPolicy Bypass -File tools/build-get-started.ps1
 {{< /tab >}}
 {{< /tabs >}}
 
-Both lanes install the repository-locked Pillow wheels with verified hashes.
-The builder must see that exact interpreter through `DENEB_BOOTSTRAP_PYTHON`.
-System Python is not the locked bootstrap environment.
-
-The builders also reject generated RGB565 bytes that do not match the audited
-digest in `assets/branding/deneb-splash.rgb565.sha256`.
+Neither lane uses Python. Both builders reject generated RGB565 bytes that do
+not match the audited digest in `assets/branding/deneb-splash.rgb565.sha256`.
 Before changing a password, enabling SSH, or writing branding/UI files, the
 target installer dry-runs its exact Cygnus patch transformation and aborts if
 the stock layout is incompatible.

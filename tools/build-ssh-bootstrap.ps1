@@ -19,7 +19,6 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $packageDir = Join-Path $repoRoot "packages/ssh-bootstrap"
 $brandingDir = Join-Path $repoRoot "assets/branding"
 $rgb565DigestFile = Join-Path $brandingDir "deneb-splash.rgb565.sha256"
-$requirementsFile = Join-Path $repoRoot "tools/bootstrap-requirements.txt"
 $distDir = Join-Path $repoRoot $OutputDirectory
 $stagingRoot = Join-Path $repoRoot "build/ssh-bootstrap"
 $stagingDir = Join-Path $stagingRoot "Deneb_get_started_$Version"
@@ -126,49 +125,6 @@ function Set-UstarMemberUnixMode {
     throw "tar member '$MemberName' not found in $ArchivePath"
 }
 
-function Get-PythonWithPillow {
-    if ($env:DENEB_BOOTSTRAP_PYTHON) {
-        if (!(Test-Path -LiteralPath $env:DENEB_BOOTSTRAP_PYTHON -PathType Leaf)) {
-            throw "DENEB_BOOTSTRAP_PYTHON does not exist: $env:DENEB_BOOTSTRAP_PYTHON"
-        }
-        $explicit = @{ Exe = $env:DENEB_BOOTSTRAP_PYTHON; Args = @() }
-        & $explicit.Exe -c "import PIL, sys; sys.exit(PIL.__version__ != sys.argv[1])" $lockedPillowVersion 2>$null
-        if ($LASTEXITCODE -ne 0) {
-            throw "DENEB_BOOTSTRAP_PYTHON must provide locked Pillow $lockedPillowVersion"
-        }
-        return $explicit
-    }
-
-    $candidates = @()
-
-    $pathPython = (Get-Command python -ErrorAction SilentlyContinue).Source
-    if ($pathPython) {
-        $candidates += @{ Exe = $pathPython; Args = @() }
-    }
-
-    $pyLauncher = (Get-Command py -ErrorAction SilentlyContinue).Source
-    if ($pyLauncher) {
-        $candidates += @{ Exe = $pyLauncher; Args = @("-3") }
-    }
-
-    foreach ($version in @("Python314", "Python313", "Python312", "Python311")) {
-        $candidate = Join-Path $env:LOCALAPPDATA "Programs\Python\$version\python.exe"
-        if (Test-Path -LiteralPath $candidate) {
-            $candidates += @{ Exe = $candidate; Args = @() }
-        }
-    }
-
-    foreach ($candidate in $candidates) {
-        $checkArgs = @($candidate.Args) + @("-c", "import PIL, sys; sys.exit(PIL.__version__ != sys.argv[1])", $lockedPillowVersion)
-        & $candidate.Exe @checkArgs 2>$null
-        if ($LASTEXITCODE -eq 0) {
-            return $candidate
-        }
-    }
-
-    throw "Python with locked Pillow $lockedPillowVersion is required. Install tools/bootstrap-requirements.txt with pip --require-hashes."
-}
-
 if (!(Test-Path -LiteralPath $packageDir)) {
     throw "Package directory not found: $packageDir"
 }
@@ -180,18 +136,6 @@ if (!(Test-Path -LiteralPath $brandingDir)) {
 if (!(Test-Path -LiteralPath $rgb565DigestFile)) {
     throw "Missing expected RGB565 digest: $rgb565DigestFile"
 }
-
-if (!(Test-Path -LiteralPath $requirementsFile)) {
-    throw "Missing bootstrap dependency lock: $requirementsFile"
-}
-
-$requirementsLine = Get-Content -LiteralPath $requirementsFile |
-    Where-Object { $_ -match '^Pillow==([0-9]+(?:[.][0-9]+)+)\s' } |
-    Select-Object -First 1
-if (!$requirementsLine -or $requirementsLine -notmatch '^Pillow==([0-9]+(?:[.][0-9]+)+)\s') {
-    throw "Could not read the locked Pillow version from $requirementsFile"
-}
-$lockedPillowVersion = $Matches[1]
 
 Remove-Item -LiteralPath $stagingRoot -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
@@ -205,14 +149,9 @@ Copy-Item -LiteralPath (Join-Path $brandingDir "deneb-splash-128x102.jpg") -Dest
 
 # Convert the 320x240 PNG splash to raw RGB565 for direct /dev/fb0 writes during early boot.
 # The ILI9341 framebuffer is 320x240 RGB565 LE = 153,600 bytes.
-$rgb565Script = Join-Path (Join-Path $repoRoot "tools") "png-to-rgb565.py"
 $rgb565Output = Join-Path $stagingDir "deneb-splash.rgb565"
 $pngSource = Join-Path $stagingDir "deneb-boot-320x240.png"
-$python = Get-PythonWithPillow
-& $python.Exe @($python.Args) $rgb565Script $pngSource $rgb565Output
-if ($LASTEXITCODE -ne 0) {
-    throw "png-to-rgb565 conversion failed with exit code $LASTEXITCODE"
-}
+& (Join-Path $PSScriptRoot "png-to-rgb565.ps1") -PngPath $pngSource -OutputPath $rgb565Output
 if ((Get-Item $rgb565Output).Length -ne 153600) {
     throw "RGB565 output size mismatch: expected 153600 bytes, got $((Get-Item $rgb565Output).Length)"
 }

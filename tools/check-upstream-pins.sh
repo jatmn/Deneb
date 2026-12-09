@@ -3,8 +3,8 @@
 #
 # Report pins that Dependabot does not update: native sources, the OpenWrt
 # toolchain, the LVGL submodule, Hugo, Gitleaks, reuse, Pullfrog, ESLint
-# tooling, FlexSearch, Hextra, and Pillow. Each current version is read from
-# the file that pins it. Prints a Markdown table.
+# tooling, FlexSearch, and Hextra. Each current version is read from the file
+# that pins it. Prints a Markdown table.
 #
 #   bash tools/check-upstream-pins.sh             # live lookups
 #   bash tools/check-upstream-pins.sh --selftest  # offline parser checks
@@ -296,20 +296,6 @@ gomod_version() {
     ' "$1" 2>/dev/null | sed 's/^v//' || true
 }
 
-# Exact == pin for PACKAGE in a requirements file, or empty when missing.
-# Non-exact specifiers (such as >=) stay non-plain so check_version reports invalid.
-pip_pin_version() {
-    [ -f "$1" ] || return 0
-    awk -v pkg="$2" '
-        $0 ~ "^" pkg "[=<>!~]" {
-            v = $0
-            sub(/[[:space:]\\].*/, "", v)
-            sub("^" pkg "==", "", v)
-            print v
-            exit
-        }
-    ' "$1" 2>/dev/null || true
-}
 
 # Source the native pin file when present. A missing file or variable leaves
 # that pin empty, so it reports as missing instead of aborting: nounset is off
@@ -500,8 +486,6 @@ run_live() {
         "npm; lock: website/package-lock.json" npm_latest flexsearch
     check_version Hextra "$(gomod_version "$REPO_ROOT/website/go.mod" github.com/imfing/hextra)" \
         "imfing/hextra releases; pin: website/go.mod" gh_latest imfing/hextra v .
-    check_version Pillow "$(pip_pin_version "$REPO_ROOT/tools/bootstrap-requirements.txt" Pillow)" \
-        "PyPI; pin: tools/bootstrap-requirements.txt" pypi_latest Pillow
 
     {
         echo "| Pin | Current | Latest | Source | Status |"
@@ -797,7 +781,7 @@ run_selftest() {
         "| Pullfrog | 0.1.149 @ 6c7f71f | ? | pullfrog/pullfrog v0.1.149 tag | lookup failed | 0 1" "" \
         pullfrog_row_with_stubs "$dir/pf-repo" "" 0.1.149
 
-    # npm lockfile, go.mod, and pip pin readers.
+    # npm lockfile and go.mod readers.
     printf '{"packages":{"node_modules/eslint":{"version":"10.16.0"},"node_modules/@eslint/js":{"version":"10.0.1"}}}\n' > "$dir/package-lock.json"
     printf 'not json\n' > "$dir/bad-lock.json"
     expect "npm lock reader extracts unscoped package" 10.16.0 "" npm_lock_version "$dir/package-lock.json" eslint
@@ -811,12 +795,6 @@ run_selftest() {
     expect "go.mod single-line require ignores replace block" 0.13.0 "" gomod_version "$dir/go-single.mod" github.com/imfing/hextra
     expect "go.mod block require extracts version" 0.14.1 "" gomod_version "$dir/go-block.mod" github.com/imfing/hextra
     expect "go.mod returns empty for absent file" "" "" gomod_version "$dir/absent.mod" github.com/imfing/hextra
-
-    printf '# comment\nPillow==13.0.0 \\\n    --hash=sha256:abcd\n' > "$dir/req-ok.txt"
-    printf 'Pillow>=13.0.0\n' > "$dir/req-range.txt"
-    expect "pip pin reader extracts == pin with continuation" 13.0.0 "" pip_pin_version "$dir/req-ok.txt" Pillow
-    expect "pip pin reader preserves range as invalid" "Pillow>=13.0.0" "" pip_pin_version "$dir/req-range.txt" Pillow
-    expect "pip pin reader returns empty for absent file" "" "" pip_pin_version "$dir/absent-req.txt" Pillow
 
     echo "Upstream pin self-test: PASS"
 }
