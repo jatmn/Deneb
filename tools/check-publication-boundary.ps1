@@ -82,10 +82,13 @@ foreach ($entry in $publicationAllowlist) {
                 throw "Allowlisted artifact does not match its pinned SHA-256: $allowedPath"
             }
         }
+    }
+    # A copy that was committed stays published in history after it is removed.
+    if ($blobIds.Count -gt 0) {
         foreach ($record in @('REUSE.toml', 'THIRD_PARTY_NOTICES.md')) {
             $recordText = Get-Content -LiteralPath (Join-Path $repoRoot $record) -Raw
             if ($recordText -notmatch [regex]::Escape($allowedPath)) {
-                throw "Tracked allowlisted artifact is missing from ${record}: $allowedPath"
+                throw "Published allowlisted artifact is missing from ${record}: $allowedPath"
             }
         }
     }
