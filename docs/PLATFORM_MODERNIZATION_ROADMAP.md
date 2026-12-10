@@ -337,6 +337,10 @@ exit gate of increment D, in Phase 6.
      any frame-light/fan GPIO;
    - reset button on GPIO 38 owned by Deneb, with no OpenWrt default action;
    - GPIO numbers as exposed by the new kernel;
+   - flash reset: upstream marks this 32 MB flash `broken-flash-reset`, so
+     after a watchdog reset the bootloader may not read flash until a power
+     cycle. Fix it, or prove on hardware that a watchdog reset restarts the
+     printer without a power cycle;
    - SD/MMC and persistent data/log partition mounting;
    - factory MAC/calibration and U-Boot environment preservation.
 4. Build every Deneb component as a package of that source build. Prefer dynamic
@@ -386,8 +390,14 @@ matrix, and resource results no worse than the legacy Deneb base.
    (to be proven under Phase 3 item 8). The
    installer identifies files by content and also accepts UltiMaker stock
    images and raw Omega/OpenWrt images. It does not accept old `.deneb` update
-   packages. An update to a newer Deneb image compares versions and replaces
-   only what is older, including the controller firmware.
+   packages. Before it writes or runs anything, the installer verifies the
+   signature of a Deneb file, and checks that any image is built for this
+   printer's board and flash layout; it refuses a file that fails either
+   check. An image without a Deneb signature (an UltiMaker image or a raw
+   OpenWrt image) is never installed silently: the installer names what it is
+   and asks for confirmation. An update to a newer Deneb image compares
+   versions and replaces only what is older, including the controller
+   firmware.
    Offer firmware installation from USB in the touchscreen advanced settings.
 3. Make factory reset return the printer to a freshly installed Deneb: erase
    mutable Linux state, restore the motion controller's stored settings to

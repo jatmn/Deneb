@@ -107,12 +107,10 @@ ui/
 
 ### Production build (MIPS musl)
 
-Requires the complete Debian/Linux environment (native Debian or Debian under WSL 2) in
-[../docs/WSL_BUILD_ENVIRONMENT.md](../docs/WSL_BUILD_ENVIRONMENT.md), including
+Requires the complete Debian/Linux environment in
+[../docs/BUILD_ENVIRONMENT.md](../docs/BUILD_ENVIRONMENT.md), including
 the scripted static Mbed TLS tree. The abbreviated commands below
 are not sufficient on a fresh machine by themselves.
-
-#### Native Debian/Linux
 
 ```bash
 # First run only: install the pinned toolchain and mbedTLS
@@ -125,23 +123,9 @@ bash tools/build-update-release.sh --rebuild-zmq --rebuild-lighttpd
 bash tools/build-update-release.sh
 ```
 
-#### Windows checkout with Debian WSL 2
-
-From PowerShell at the repository root, use the WSL release wrapper:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1 -RebuildZmq -RebuildLighttpd
-```
-
-Later builds reuse the WSL dependency tree:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1
-```
-
 ### Host build (for code testing, no display)
 
-Host builds are WSL/Linux builds with stub drivers. Visual Studio/MSVC is not a
+Host builds are Linux builds with stub drivers. Visual Studio/MSVC is not a
 supported toolchain for Deneb C targets. Builds with the pinned LVGL sources
 use the host `patch` utility, which Debian's `build-essential` provides.
 

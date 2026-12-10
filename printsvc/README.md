@@ -108,7 +108,7 @@ When `sh` is available, CTest also runs shell selftests for the smoke verifier,
 stability harness, CLI behavior, init handoff, release gate, native package
 audit, and integration audit.
 
-For host memory checks from WSL/Linux:
+For host memory checks on Linux:
 
 ```sh
 tools/deneb-printsvc-valgrind.sh
@@ -197,8 +197,8 @@ restoration. See the
 
 The full release build cross-compiles and packages `deneb-printsvc`:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1
+```sh
+bash tools/build-update-release.sh
 ```
 
 Package and installer gates require:

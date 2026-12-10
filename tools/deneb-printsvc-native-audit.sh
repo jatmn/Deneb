@@ -164,8 +164,7 @@ audit_source() {
     require_file "${repo}/common/print/print_backend_route.h" "native route header exists"
     require_file "${repo}/ui/build-package.sh" "package builder exists"
     require_file "${repo}/ui/installer/update.sh" "installer exists"
-    require_file "${repo}/tools/build-update-release.sh" "native release wrapper exists"
-    require_file "${repo}/tools/build-update-release.ps1" "release wrapper exists"
+    require_file "${repo}/tools/build-update-release.sh" "release wrapper exists"
     require_file "${repo}/printsvc/init/deneb-printsvc.init" "native printsvc init exists"
     require_file "${repo}/web/init/deneb-web.init" "web init exists"
     require_file "${repo}/web/src/df_bridge.c" "deneb-api Digital Factory command source exists"
@@ -246,7 +245,7 @@ audit_source() {
     require_pattern "${repo}/ui/build-package.sh" \
         "deneb-printsvc-native-audit" \
         "package builder runs de-Python audit"
-    reject_pattern "${repo}/tools/build-update-release.ps1" \
+    reject_pattern "${repo}/tools/build-update-release.sh" \
         'zig.*deneb_df_bridge|build-exe.*deneb-df-bridge|ui/src/df-bridge' \
         "release wrapper does not build a standalone Digital Factory bridge"
     require_pattern "${repo}/ui/build-package.sh" \
@@ -312,49 +311,43 @@ audit_source() {
     require_pattern "${repo}/ui/build-package.sh" \
         'deneb-printsvc-smoke-compare" --require-reduction' \
         "package builder requires strict stock/native reduction comparison"
-    require_pattern "${repo}/tools/build-update-release.ps1" \
-        '\[ValidateSet\("experimental", "nightly", "stable"\)\]' \
+    require_pattern "${repo}/tools/build-update-release.sh" \
+        'case "\$release_channel" in experimental\|nightly\|stable\)' \
         "release wrapper limits native printsvc release channels"
-    require_pattern "${repo}/tools/build-update-release.ps1" \
-        'Non-experimental release builds require -PrintsvcStockSummary and -PrintsvcNativeSummary' \
+    require_pattern "${repo}/tools/build-update-release.sh" \
+        'Non-experimental release builds require --printsvc-stock-summary and --printsvc-native-summary' \
         "release wrapper rejects non-experimental builds without live summaries"
-    require_pattern "${repo}/tools/build-update-release.ps1" \
+    require_pattern "${repo}/tools/build-update-release.sh" \
         'DENEB_PRINTSVC_STOCK_SUMMARY=' \
         "release wrapper forwards stock smoke summary"
-    require_pattern "${repo}/tools/build-update-release.ps1" \
+    require_pattern "${repo}/tools/build-update-release.sh" \
         'DENEB_PRINTSVC_NATIVE_SUMMARY=' \
         "release wrapper forwards native smoke summary"
-    require_pattern "${repo}/tools/build-update-release.ps1" \
-        'ui/build-package\.sh .*\$\{buildPackageEvidenceArgs\}' \
+    require_order "${repo}/tools/build-update-release.sh" \
+        'bash ui/build-package[.]sh' \
+        '"\$\{printsvc_native_evidence_summaries\[@\]\}"\)' \
         "release wrapper forwards supplemental native evidence arguments"
-    require_pattern "${repo}/tools/build-update-release.ps1" \
+    require_pattern "${repo}/tools/build-update-release.sh" \
         'deneb-printsvc-release-gate-selftest[.]sh' \
         "release wrapper runs release gate selftest"
-    require_pattern "${repo}/tools/build-update-release.ps1" \
+    require_pattern "${repo}/tools/build-update-release.sh" \
         'deneb-printsvc-integration-audit' \
         "release wrapper preserves integration audit"
-    require_pattern "${repo}/tools/build-update-release.ps1" \
+    require_pattern "${repo}/tools/build-update-release.sh" \
         'deneb-printsvc-integration-audit-selftest[.]sh' \
         "release wrapper runs integration audit selftest"
     require_order "${repo}/tools/build-update-release.sh" \
         'DENEB_INSTALLER=.*deneb-printsvc-init-selftest' \
         'write-package-checksum[.]sh' \
-        "native release wrapper publishes checksum after audits"
-    require_order "${repo}/tools/build-update-release.ps1" \
-        'bash -lc [$]verifyPackage' \
-        '[$]writeChecksum = ' \
-        "Windows release wrapper prepares checksum after package verification"
-    require_order "${repo}/tools/build-update-release.ps1" \
-        '[$]writeChecksum = ' \
-        'bash -lc [$]writeChecksum' \
-        "Windows release wrapper publishes the prepared checksum"
-    require_order "${repo}/tools/build-update-release.ps1" \
-        'bash -lc [$]writeChecksum' \
+        "release wrapper publishes checksum after audits"
+    require_order "${repo}/tools/build-update-release.sh" \
+        'write-native-sbom[.]sh' \
+        'write-package-checksum[.]sh' \
+        "release wrapper writes the SBOM before publishing the checksum"
+    require_order "${repo}/tools/build-update-release.sh" \
+        'write-package-checksum[.]sh' \
         'Verified native-only print service package' \
-        "Windows release wrapper prints verification after checksum publication"
-    reject_pattern "${repo}/tools/build-update-release.ps1" \
-        "printf 'Verified native-only print service package" \
-        "Windows release wrapper does not print verification inside verifyPackage"
+        "release wrapper prints verification after checksum publication"
     require_pattern "${repo}/tools/deneb-printsvc-release-gate-selftest.sh" \
         'DENEB_PACKAGE_VERSION_OVERRIDE="\$PACKAGE_VERSION"' \
         "release gate selftest isolates package staging"

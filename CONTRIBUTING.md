@@ -84,8 +84,8 @@ code can compile.
    captures in `docs/evidence/` and superseded plans in
    `docs/archive/`.
 
-The Debian/Linux release environment (including the optional WSL workflow) is documented in
-[`docs/WSL_BUILD_ENVIRONMENT.md`](docs/WSL_BUILD_ENVIRONMENT.md). A generated
+The Debian/Linux release environment is documented in
+[`docs/BUILD_ENVIRONMENT.md`](docs/BUILD_ENVIRONMENT.md). A generated
 package is not valid unless the release wrapper completes all package audits.
 
 `Deneb_get_started.img` uses a fixed stock-updater version token (currently

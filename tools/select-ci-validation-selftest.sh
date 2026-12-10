@@ -85,16 +85,6 @@ git -C "$repo" add .
 git -C "$repo" commit -qm bootstrap-patch-selftest
 assert_lanes false true false "$(run_selector pull_request)"
 
-printf 'Write-Output bootstrap\n' > "$repo/tools/build-ssh-bootstrap.ps1"
-git -C "$repo" add .
-git -C "$repo" commit -qm bootstrap-packaging
-assert_lanes false false true "$(run_selector pull_request)"
-
-printf 'Write-Output wrapper\n' > "$repo/tools/build-get-started.ps1"
-git -C "$repo" add .
-git -C "$repo" commit -qm bootstrap-wrapper
-assert_lanes false false true "$(run_selector pull_request)"
-
 printf '/* converter */\n' > "$repo/tools/png-to-rgb565.c"
 git -C "$repo" add .
 git -C "$repo" commit -qm bootstrap-converter
@@ -117,10 +107,10 @@ git -C "$repo" add .
 git -C "$repo" commit -qm bootstrap-payload
 assert_lanes false false true "$(run_selector pull_request)"
 
-printf 'Write-Output policy\n' > "$repo/tools/check-publication-boundary.ps1"
+printf '#!/usr/bin/env bash\n' > "$repo/tools/check-publication-boundary.sh"
 git -C "$repo" add .
 git -C "$repo" commit -qm policy-tool
-assert_lanes false false false "$(run_selector pull_request)"
+assert_lanes false true false "$(run_selector pull_request)"
 
 printf '#!/bin/sh\n' > "$repo/tools/select-ci-validation.sh"
 git -C "$repo" add .
@@ -183,10 +173,10 @@ git -C "$repo" add .
 git -C "$repo" commit -qm cura-inspect
 assert_lanes false true false "$(run_selector pull_request)"
 
-printf 'Write-Output ok\n' > "$repo/tools/inspect-cura-plugin-package-selftest.ps1"
+printf '#!/usr/bin/env bash\n' > "$repo/tools/inspect-cura-plugin-package-selftest.sh"
 git -C "$repo" add .
 git -C "$repo" commit -qm cura-inspect-selftest
-assert_lanes false false false "$(run_selector pull_request)"
+assert_lanes false true false "$(run_selector pull_request)"
 
 mkdir -p "$repo/tools/eslint"
 printf '{}\n' > "$repo/tools/eslint/package.json"

@@ -40,9 +40,8 @@ unsafe motion, heating, flashing, update, and recovery behavior.
   `website/scripts/check-site-links.sh` from publication-boundary (source)
   and again after Hugo via `website/scripts/build.sh` in
   `policy-validation` on website-impacting PRs and on every full CI run.
-- `docs/WSL_BUILD_ENVIRONMENT.md` defines the supported native Debian/Linux
-  and Windows/WSL release build lanes. Do not mix their dependency paths or
-  wrappers.
+- `docs/BUILD_ENVIRONMENT.md` defines the supported Debian/Linux release
+  build. There is no Windows or PowerShell build path; do not add one.
 - `COMPLIANCE.md`, `SECURITY.md`, and
   `docs/SOURCE_PROVENANCE.md` define publication, credential, and source
   boundaries. GitHub Releases publish `Deneb_get_started.img` and
@@ -55,7 +54,7 @@ unsafe motion, heating, flashing, update, and recovery behavior.
   bump it for overlay changes. Do not attach `.deneb` packages or the Cura
   plugin package to the get-started workflows. The rolling `cura-plugin`
   release rebuilds on `main` when Cura plugin sources,
-  `tools/build-cura-plugin.ps1`, or `.github/workflows/cura-plugin.yml`
+  `tools/build-cura-plugin.sh`, or `.github/workflows/cura-plugin.yml`
   change. It is not marked Latest, so
   the get-started release keeps that badge. Do not attach `.deneb` packages
   to the Cura plugin workflow.
@@ -157,7 +156,7 @@ change. The CI source of truth is `.github/workflows/ci.yml`. GitHub Actions
 splits host validation across `policy-validation`, conditional shell/bootstrap
 producers aggregated by `shell-validation`, and `native-validation`. Branch
 protection requires those three stable jobs plus `select-validation`; the shell
-aggregate fails when any selected Linux or Windows bootstrap producer fails.
+aggregate fails when a selected shell or bootstrap producer fails.
 CI uses diff selection for PR feedback. Merge groups, main pushes and manual
 CI dispatches run all host lanes and the full site build.
 Title or body edits do not start CI, so they cannot replace a live required
@@ -166,8 +165,8 @@ re-run the checks or push a commit.
 
 Baseline repository checks:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/check-publication-boundary.ps1
+```sh
+bash tools/check-publication-boundary.sh
 pipx run --spec "reuse[charset-normalizer]==6.3.0" reuse lint
 git diff --check
 ```
@@ -177,11 +176,12 @@ Shell and fixture checks run in the documented Debian/Linux environment:
 ```sh
 bash tools/check-shell-scripts.sh --selftest
 bash tools/check-shell-scripts.sh
-shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-wsl-build.sh tools/setup-mbedtls.sh \
+shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-mbedtls.sh \
   tools/setup-mbedtls-selftest.sh tools/build-get-started.sh tools/build-update-release.sh \
   tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh \
   tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/get-started-source-changed.sh \
   tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
+shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
 npm ci --ignore-scripts --prefix tools/eslint
 bash tools/eslint-web-selftest.sh
 sh tools/setup-mbedtls-selftest.sh

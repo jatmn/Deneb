@@ -83,7 +83,7 @@ remain in this repository.
 | Documentation map | [docs/README.md](docs/README.md) |
 | Current work, defects, and priorities | [Project Status](docs/PROJECT_STATUS.md) |
 | De-Python, Web, OpenWrt, image, and Marlin plan | [Modernization Roadmap](docs/PLATFORM_MODERNIZATION_ROADMAP.md) |
-| Debian/Linux and Windows/WSL cross-build setup | [Debian/Linux Build Environment](docs/WSL_BUILD_ENVIRONMENT.md) |
+| Debian/Linux cross-build setup | [Debian/Linux Build Environment](docs/BUILD_ENVIRONMENT.md) |
 | Web/API and Cura internals | [Web UI](docs/WEB_UI.md) / [Cura](docs/CURA_INTEGRATION.md) |
 | Third-party slicer command/profile rules | [Slicer Compatibility](docs/SLICER_COMPATIBILITY.md) |
 | Touchscreen and backend | [UI](ui/README.md) / [IPC](docs/BACKEND_IPC_PROTOCOL.md) |
@@ -105,15 +105,12 @@ Host setup and builder invocation are owned by
 [Getting Started](docs/GETTING_STARTED.md). Use that file's Step 2 commands
 verbatim; this README does not keep a second apt recipe. USB flashing and
 later packages are at https://deneb3d.dev/docs/getting-started/ and
-https://deneb3d.dev/docs/updating/. Windows/WSL hosts use the PowerShell
-builders named there.
+https://deneb3d.dev/docs/updating/.
 
 ## Build
 
-Target binaries require Debian (native or under WSL 2) and the documented MIPS
-musl toolchain. Use one complete lane from the [Debian/Linux build guide](docs/WSL_BUILD_ENVIRONMENT.md): native Debian/Linux or a Windows checkout with Debian WSL 2.
-
-### Native Debian/Linux
+Target binaries require a Debian/Linux host and the documented MIPS
+musl toolchain. Follow the [Debian/Linux build guide](docs/BUILD_ENVIRONMENT.md). There is no Windows build path.
 
 ```sh
 # First-install bootstrap package after Getting Started Step 2
@@ -123,16 +120,10 @@ bash tools/build-get-started.sh
 bash tools/build-update-release.sh
 ```
 
-### Windows with Debian WSL 2
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-get-started.ps1
-powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1
-```
-
-```powershell
+```sh
 # Touchscreen host-stub build
-powershell -ExecutionPolicy Bypass -File tools/build-ui-host.ps1
+cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON
+cmake --build build/ci-ui --parallel
 ```
 
 A package is valid only when the release wrapper's audits finish successfully.
