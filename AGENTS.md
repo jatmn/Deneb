@@ -171,6 +171,7 @@ shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linu
   tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh \
   tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/get-started-source-changed.sh \
   tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
+shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
 npm ci --ignore-scripts --prefix tools/eslint
 bash tools/eslint-web-selftest.sh
 sh tools/setup-mbedtls-selftest.sh

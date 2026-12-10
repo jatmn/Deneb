@@ -46,9 +46,15 @@ failures=$(
     list_links | while IFS=$'\t' read -r file target; do
         target=${target#"${target%%[![:space:]]*}"}
         target=${target%"${target##*[![:space:]]}"}
+        # URL schemes are case-insensitive.
+        shopt -s nocasematch
         case "$target" in
-            http://*|https://*|mailto:*|'#'*|/*) continue ;;
+            http://*|https://*|mailto:*|'#'*|/*)
+                shopt -u nocasematch
+                continue
+                ;;
         esac
+        shopt -u nocasematch
         target=${target%%#*}
         target=${target#"${target%%[![:space:]]*}"}
         target=${target%"${target##*[![:space:]]}"}
@@ -56,6 +62,11 @@ failures=$(
         target=${target#<}
         target=${target%>}
         case "$target" in
+            *%00*)
+                # No file name holds a NUL, and the shell would drop it.
+                printf "%s: missing local link target '%s'\n" "${file#./}" "$target"
+                continue
+                ;;
             *%[0-9A-Fa-f][0-9A-Fa-f]*)
                 target=$(printf '%b' "$(printf '%s' "$target" |
                     sed -e 's/\\/\\\\/g' -e 's/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')")
