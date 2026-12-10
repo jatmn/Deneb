@@ -388,20 +388,20 @@ matrix, and resource results no worse than the legacy Deneb base.
    image with version and signature metadata appended, intended so that the
    same file renamed to `omega2.bin` can be used with bootloader USB recovery
    (to be proven under Phase 3 item 8). The
-   installer identifies files by content and also accepts UltiMaker stock
-   images and raw Omega/OpenWrt images. It does not accept old `.deneb` update
-   packages. Before it writes or runs anything, the installer verifies the
-   signature of a Deneb file, and checks that any image is built for this
-   printer's board and flash layout; it refuses a file that fails either
-   check. How an image without a Deneb signature (an UltiMaker image or a raw
-   OpenWrt image) is handled is the owner's decision and is not made yet. The
-   proposal is that it is never installed silently: the installer names what
-   it is and asks for confirmation. The decision also covers whether a raw
-   OpenWrt image is accepted at all: it is not Deneb, and it brings back
-   upstream defaults that the Deneb image removes, such as router networking
-   with a DHCP server and a reset key that erases settings. An update to a
-   newer Deneb image compares versions and replaces only what is older,
-   including the controller firmware.
+   installer identifies files by content. Besides Deneb images it recognizes
+   UltiMaker stock images and raw Omega/OpenWrt images; it does not accept
+   old `.deneb` update packages. Before it writes or runs anything, the
+   installer verifies the signature of a Deneb file, and checks that any image
+   is built for this printer's board and flash layout; it refuses a file that
+   fails either check. Whether and how it installs an image without a Deneb
+   signature (an UltiMaker image or a raw OpenWrt image) is the owner's
+   decision and is not made yet. The proposal is that such an image is never
+   installed silently: the installer names what it is and asks for
+   confirmation. A raw OpenWrt image needs that decision most: it is not
+   Deneb, and it brings back upstream defaults that the Deneb image removes,
+   such as router networking with a DHCP server and a reset key that erases
+   settings. An update to a newer Deneb image compares versions and replaces
+   only what is older, including the controller firmware.
    Offer firmware installation from USB in the touchscreen advanced settings.
 3. Make factory reset return the printer to a freshly installed Deneb: erase
    mutable Linux state, restore the motion controller's stored settings to
