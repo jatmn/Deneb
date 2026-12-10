@@ -396,9 +396,12 @@ matrix, and resource results no worse than the legacy Deneb base.
    check. How an image without a Deneb signature (an UltiMaker image or a raw
    OpenWrt image) is handled is the owner's decision and is not made yet. The
    proposal is that it is never installed silently: the installer names what
-   it is and asks for confirmation. An update to a newer Deneb image compares
-   versions and replaces only what is older, including the controller
-   firmware.
+   it is and asks for confirmation. The decision also covers whether a raw
+   OpenWrt image is accepted at all: it is not Deneb, and it brings back
+   upstream defaults that the Deneb image removes, such as router networking
+   with a DHCP server and a reset key that erases settings. An update to a
+   newer Deneb image compares versions and replaces only what is older,
+   including the controller firmware.
    Offer firmware installation from USB in the touchscreen advanced settings.
 3. Make factory reset return the printer to a freshly installed Deneb: erase
    mutable Linux state, restore the motion controller's stored settings to

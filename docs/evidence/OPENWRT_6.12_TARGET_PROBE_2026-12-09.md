@@ -5,13 +5,17 @@ Evidence boundary: **TARGET**, one UltiMaker 2+ Connect, serial console plus
 SSH. Every Linux 6.12 result below comes from a kernel loaded into RAM by the
 stock bootloader. No axis moved and no heater was enabled.
 
-No 6.12 boot wrote to flash. Every device tree used for a 6.12 boot marked
-the whole `firmware` partition read-only, and the kernel reported it and its
-sub-partitions without the writeable flag. After the last test the `u-boot`,
-`u-boot-env`, `factory`, and `user` partitions and the first 0x1440000 bytes of
-`firmware` (kernel plus read-only root filesystem) hashed identical to a dump
-taken before testing. The rest of `firmware` is the JFFS2 overlay of the
-installed firmware. That firmware ran before each test and again after it,
+None of the flash content that was compared changed. After the last test the
+`u-boot`, `u-boot-env`, `factory`, and `user` partitions and the first
+0x1440000 bytes of `firmware` (kernel plus read-only root filesystem) hashed
+identical to a dump taken before testing. That comparison covers all three
+boot attempts below. Attempts 2 and 3, the ones in which Linux 6.12 ran, used
+test device trees that marked the whole `firmware` partition read-only, and
+the kernel reported it and its sub-partitions without the writeable flag.
+Attempt 1 used the unmodified upstream image, whose device tree does not set
+that mark; the bootloader returned to its monitor and reset, and whether that
+kernel ran at all is not established. The rest of `firmware` is the JFFS2
+overlay of the installed firmware. That firmware ran before each test and again after it,
 and it rewrites its overlay whenever it runs, so the overlay was not part of
 the comparison and this record makes no claim about it.
 
