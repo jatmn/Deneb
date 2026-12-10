@@ -44,9 +44,7 @@ treating an old component snapshot as a permanent budget.
 ui/
   CMakeLists.txt                        Build system
   cmake/
-    mipsel-musl-toolchain.cmake         Production toolchain (musl)
-    mipsel-linux-gnu-toolchain.cmake    Alternative (glibc)
-    mips-openwrt-toolchain.cmake        OpenWrt SDK toolchain
+    mipsel-musl-toolchain.cmake         Cross toolchain (OpenWrt musl)
   config/
     lv_conf.h                           LVGL v9 config (320x240, 160KB heap)
   init/
