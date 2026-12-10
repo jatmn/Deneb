@@ -270,9 +270,9 @@ a complete replacement image with an independently tested recovery path.
    Not checked yet: whether a module bought today behaves the same at the
    bootloader, and whether the printer needs anything that only the
    original module's flash holds. A second module has its own `factory`
-   partition, with its own network addresses and radio calibration; whether
-   the `user` partition or the firmware's stored settings hold data the
-   printer needs is not known. The module's SD card needs no copy: it holds
+   partition with its own network address; what else that partition holds,
+   and whether the `user` partition or the firmware's stored settings hold
+   data the printer needs, is not known. The module's SD card needs no copy: it holds
    print files and logs only, and UltiMaker firmware sets up a card that
    lacks its two partitions when it starts.
 
@@ -449,11 +449,14 @@ exit gate of increment D, in Phase 6.
      printer without a power cycle;
    - SD/MMC and persistent data/log partition mounting. The image sets up
      a blank or replaced card by itself and never needs a card prepared by
-     hand. UltiMaker firmware does this at startup: when its two ext4
-     partitions, one for print files and one for logs, are missing, it
-     creates them. The owner reports that UltiMaker support treats the card
-     as replaceable. The image does not erase a card that already has its
-     partitions;
+     hand. UltiMaker firmware does this at startup: when either of its two
+     ext4 partitions, one for print files and one for logs, is missing, it
+     writes a new partition table and formats both
+     ([SD card findings](evidence/SD_CARD_STORAGE_FINDINGS.md)). The owner
+     reports that UltiMaker support treats the card as replaceable. Setting
+     up a card erases everything on it, so a replacement card with other
+     files on it loses them; the site says so before an image is offered.
+     The image does not erase a card that already has its partitions;
    - factory MAC/calibration and U-Boot environment preservation.
 4. Build every Deneb component as a package of that source build. Prefer dynamic
    linking for libc and genuinely shared large libraries only after measuring
