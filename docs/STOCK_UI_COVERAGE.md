@@ -101,8 +101,11 @@ navigation or safety-related actions.
    Deneb's runtime update screen is Deneb-only. It scans common USB mount
    points for `.deneb` packages, extracts the selected package to `/tmp/update`,
    and runs its `update.sh`. It intentionally does not scan for or install
-   UltiMaker `.img` stock firmware updates. A future GitHub release check can
-   be added when private release access is ready.
+   UltiMaker `.img` stock firmware updates. No release check is added to this
+   screen: it belongs to the retired update-package lane. Whether the image
+   checks for a newer release is decided with its release channels
+   ([roadmap Phase 4](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product),
+   item 9).
 
 2. Network configuration
 

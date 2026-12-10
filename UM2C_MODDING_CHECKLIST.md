@@ -10,7 +10,8 @@ Reconciled: 2026-12-09
 > for future sequencing.
 
 > **Direction changed on 2026-12-09.** Deneb is becoming one project-built
-> image with no stock files. Items marked *stock lane* exist only for old
+> image with no stock application files. The one UltiMaker-built file it
+> carries is the stock motion-controller firmware. Items marked *stock lane* exist only for old
 > Deneb, the stock image with a `.deneb` update package on top. Old Deneb is
 > retired: those items get no further work. See
 > [the roadmap's direction](docs/PLATFORM_MODERNIZATION_ROADMAP.md#direction).
@@ -74,13 +75,16 @@ Documentation navigation and historical evidence are indexed in
 - [ ] Add Deneb image signing: public verification key in repo, private key
   outside repo, checksums/signatures in artifacts, and target-side verification
   before install.
-- [ ] Build release-channel UX for Stable/Nightly image releases, with no
-  silent updates and no default telemetry.
+- [ ] Build release-channel UX for the image's releases, with no silent
+  updates and no default telemetry. The owner decides the channels (roadmap
+  Phase 4 item 9).
 - [ ] Preserve, document, and prove a deliberate official-firmware restore path.
 - [ ] Build the Deneb image from source in CI and prove install, reboot
   persistence, failed-install recovery, bootloader recovery, and restore on
   hardware before recommending use.
-- [ ] Decide the route from stock firmware to the image and when the
+- [ ] Build and prove the decided route from stock firmware to the image:
+  one install file chosen in the stock firmware-update screen, with
+  bootloader USB recovery as the fallback (roadmap Phase 4 item 1). The
   get-started migration is retired.
 - [ ] Make factory reset return a fresh Deneb with a first-run setup wizard and
   controller settings at defaults.

@@ -142,6 +142,11 @@ Deneb's own Marlin build last.
 | 7. Stock parity and Deneb's features | Phase 6 |
 | 8. Deneb's own Marlin build | Phase 5 |
 
+A phase's exit gate says when that phase is finished. It does not hold back a
+later step: the planned sequence alone decides what starts when. Phase 3, for
+example, is finished only when the full target matrix passes in step 6, and
+the install and update work of Phase 4 starts well before that.
+
 ## Starting Point
 
 The stock image is an OpenWrt 18.06 snapshot. The selected initial replacement
@@ -425,9 +430,21 @@ matrix, and resource results no worse than the legacy Deneb base.
    publication, and release channels. Nothing from the old `get-started`
    release workflow or the `.deneb` package channels is reused. The owner
    decides the channels and what a scheduled build is offered as. Publication
-   follows the rule already set in Direction and Phase 3 item 8: the image is
-   not offered to users before the install route and both recovery routes are
-   proven on hardware.
+   follows the rules already set in Direction and Phase 3 item 8. An image is
+   offered to users only when all of these are true:
+   - the install route and both recovery routes are proven on hardware;
+   - the safety and release blockers in
+     [PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks)
+     are closed on the image (step 6). Until then the release process
+     produces test builds for developers, not releases;
+   - the public site states the network trust model: Deneb's network control
+     is for a trusted local network, and the Cura routes accept uploads and
+     job control without authentication
+     ([WEB_UI.md](WEB_UI.md#api-compatibility)).
+
+   Whether authentication for network control must also be in place for the
+   first release is the owner's decision and is not made yet. Without that
+   decision it is Phase 6, Part B.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
 image without UltiMaker's printer firmware image or an extracted rootfs. The
@@ -575,7 +592,7 @@ yet.
 | Touchscreen: swipe scrolling and drag sliders, the Status, Manual Control, and Temperature screens, language selection, and the Cygnus Observatory theme | Built | The full screen catalog passes on the image in idle, printing, paused, error, material, update, network, recovery, and populated-USB states |
 | Printing from Cura over the local network: discovery, upload, monitor, pause, resume, cancel, and the Cura plugin | Built. Cura 5.13 normal paths proven on old Deneb | Failed-upload cleanup and other failure paths pass, on the Cura versions the site names as supported |
 | Web UI and REST API: status, job, temperatures, upload, pause, resume, cancel, heating, guarded motion | Built as a minimum product | The [first-class requirements](WEB_UI.md#first-class-product-requirements) are met: upload progress and cancel, free-space handling, job history, local and USB file management, diagnostics, update, reboot and degraded-state pages, accessible presentation (Phase 2 increment D) |
-| Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | Planned | A written trusted-LAN security model, implemented and tested |
+| Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | Planned. The Cura routes accept uploads and job control without authentication today. The trust-model statement on the site is a release condition (Phase 4 item 9); whether authentication is one too is an open owner decision | A written trusted-LAN security model, implemented and tested |
 | Extruder jog in the Web UI | Planned; held back on purpose | Added only with safe-temperature gating |
 | Network setup from USB files, Wi-Fi and Ethernet | Built | Proven on the image's client-only network configuration |
 | Material profile import from USB | Built | Proven on the image |
