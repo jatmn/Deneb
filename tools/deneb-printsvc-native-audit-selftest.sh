@@ -247,29 +247,23 @@ find "$STAGING_DIR" \( -name 'deneb-df-bridge.py' \)
 EOF
     cat > "$root/tools/build-update-release.sh" <<'EOF'
 #!/bin/sh
+case "$release_channel" in experimental|nightly|stable) ;; *) die "Invalid release channel: $release_channel" ;; esac
+die "Non-experimental release builds require --printsvc-stock-summary and --printsvc-native-summary."
+package_env+=("DENEB_PRINTSVC_STOCK_SUMMARY=$printsvc_stock_summary")
+package_env+=("DENEB_PRINTSVC_NATIVE_SUMMARY=$printsvc_native_summary")
+(cd "$repo_root" && env "${package_env[@]}" bash ui/build-package.sh \
+    "${printsvc_native_evidence_summaries[@]}")
+DENEB_REPO_ROOT="$repo_root" sh "$repo_root/tools/deneb-printsvc-release-gate-selftest.sh"
+sh /tmp/deneb-release-smoke-selftest/deneb-printsvc-integration-audit --archive "$package"
+sh "$repo_root/tools/deneb-printsvc-integration-audit-selftest.sh"
 DENEB_REPO_ROOT=/tmp/deneb-release-smoke-selftest DENEB_INSTALLER=/tmp/update.sh sh /tmp/deneb-printsvc-init-selftest
+sh "$repo_root/tools/write-native-sbom.sh" "$package"
 bash "$repo_root/tools/write-package-checksum.sh" "$package"
+printf 'Verified native-only print service package: %s\n' "$package"
 EOF
     cat > "$root/tools/deneb-python-runtime-inventory.sh" <<'EOF'
 #!/bin/sh
 # DENEB_COORDINATOR_DISABLED
-EOF
-cat > "$root/tools/build-update-release.ps1" <<'EOF'
-[ValidateSet("experimental", "nightly", "stable")]
-$ReleaseChannel = "experimental"
-if ($ReleaseChannel -ne "experimental") {
-    throw "Non-experimental release builds require -PrintsvcStockSummary and -PrintsvcNativeSummary."
-}
-$buildPackageEnv += " DENEB_PRINTSVC_STOCK_SUMMARY='$printsvcStockSummaryWsl'"
-$buildPackageEnv += " DENEB_PRINTSVC_NATIVE_SUMMARY='$printsvcNativeSummaryWsl'"
-$buildUi = "$buildPackageEnv bash ui/build-package.sh ui/build-musl/deneb-ui${buildPackageEvidenceArgs}"
-deneb-printsvc-release-gate-selftest.sh
-deneb-printsvc-integration-audit
-deneb-printsvc-integration-audit-selftest.sh
-& wsl -d $Distro -u root -- bash -lc $verifyPackage
-$writeChecksum = "bash '$repoWsl/tools/write-package-checksum.sh' '$packageWsl'"
-& wsl -d $Distro -u root -- bash -lc $writeChecksum
-Write-Output "Verified native-only print service package: $package"
 EOF
     cat > "$root/tools/deneb-printsvc-release-gate-selftest.sh" <<'EOF'
 #!/bin/sh
@@ -537,11 +531,11 @@ expect_failure rejects_source_installer_web_enable_gate "$AUDIT" --source "$SOUR
 
 SOURCE_MISSING_WRAPPER_PREFLIGHT="$TMP_DIR/source-missing-wrapper-preflight"
 write_valid_source "$SOURCE_MISSING_WRAPPER_PREFLIGHT"
-grep -v 'Non-experimental release builds require -PrintsvcStockSummary and -PrintsvcNativeSummary' \
-    "$SOURCE_MISSING_WRAPPER_PREFLIGHT/tools/build-update-release.ps1" > \
+grep -v 'Non-experimental release builds require --printsvc-stock-summary and --printsvc-native-summary' \
+    "$SOURCE_MISSING_WRAPPER_PREFLIGHT/tools/build-update-release.sh" > \
     "$SOURCE_MISSING_WRAPPER_PREFLIGHT/tools/build-update-release.tmp"
 mv "$SOURCE_MISSING_WRAPPER_PREFLIGHT/tools/build-update-release.tmp" \
-    "$SOURCE_MISSING_WRAPPER_PREFLIGHT/tools/build-update-release.ps1"
+    "$SOURCE_MISSING_WRAPPER_PREFLIGHT/tools/build-update-release.sh"
 expect_failure rejects_source_missing_wrapper_preflight "$AUDIT" --source "$SOURCE_MISSING_WRAPPER_PREFLIGHT"
 
 SOURCE_MISSING_NATIVE_CHECKSUM="$TMP_DIR/source-missing-native-checksum"
@@ -562,36 +556,43 @@ DENEB_REPO_ROOT=/tmp/deneb-release-smoke-selftest DENEB_INSTALLER=/tmp/update.sh
 EOF
 expect_failure rejects_source_early_native_checksum "$AUDIT" --source "$SOURCE_EARLY_NATIVE_CHECKSUM"
 
-SOURCE_MISSING_WINDOWS_CHECKSUM="$TMP_DIR/source-missing-windows-checksum"
-write_valid_source "$SOURCE_MISSING_WINDOWS_CHECKSUM"
-grep -v 'writeChecksum' \
-    "$SOURCE_MISSING_WINDOWS_CHECKSUM/tools/build-update-release.ps1" > \
-    "$SOURCE_MISSING_WINDOWS_CHECKSUM/tools/build-update-release.tmp"
-mv "$SOURCE_MISSING_WINDOWS_CHECKSUM/tools/build-update-release.tmp" \
-    "$SOURCE_MISSING_WINDOWS_CHECKSUM/tools/build-update-release.ps1"
-expect_failure rejects_source_missing_windows_checksum "$AUDIT" --source "$SOURCE_MISSING_WINDOWS_CHECKSUM"
-
-SOURCE_EARLY_WINDOWS_VERIFIED="$TMP_DIR/source-early-windows-verified"
-write_valid_source "$SOURCE_EARLY_WINDOWS_VERIFIED"
-cat > "$SOURCE_EARLY_WINDOWS_VERIFIED/tools/build-update-release.ps1" <<'EOF'
-[ValidateSet("experimental", "nightly", "stable")]
-$ReleaseChannel = "experimental"
-if ($ReleaseChannel -ne "experimental") {
-    throw "Non-experimental release builds require -PrintsvcStockSummary and -PrintsvcNativeSummary."
-}
-$buildPackageEnv += " DENEB_PRINTSVC_STOCK_SUMMARY='$printsvcStockSummaryWsl'"
-$buildPackageEnv += " DENEB_PRINTSVC_NATIVE_SUMMARY='$printsvcNativeSummaryWsl'"
-$buildUi = "$buildPackageEnv bash ui/build-package.sh ui/build-musl/deneb-ui${buildPackageEvidenceArgs}"
-deneb-printsvc-release-gate-selftest.sh
-deneb-printsvc-integration-audit
-deneb-printsvc-integration-audit-selftest.sh
-$verifyPackage = "printf 'Verified native-only print service package: %s\n' '$packageWsl'"
-& wsl -d $Distro -u root -- bash -lc $verifyPackage
-$writeChecksum = "bash '$repoWsl/tools/write-package-checksum.sh' '$packageWsl'"
-& wsl -d $Distro -u root -- bash -lc $writeChecksum
-Write-Output "Verified native-only print service package: $package"
+SOURCE_EARLY_NATIVE_VERIFIED="$TMP_DIR/source-early-native-verified"
+write_valid_source "$SOURCE_EARLY_NATIVE_VERIFIED"
+cat > "$SOURCE_EARLY_NATIVE_VERIFIED/tools/build-update-release.sh" <<'EOF'
+#!/bin/sh
+case "$release_channel" in experimental|nightly|stable) ;; *) die "Invalid release channel: $release_channel" ;; esac
+die "Non-experimental release builds require --printsvc-stock-summary and --printsvc-native-summary."
+package_env+=("DENEB_PRINTSVC_STOCK_SUMMARY=$printsvc_stock_summary")
+package_env+=("DENEB_PRINTSVC_NATIVE_SUMMARY=$printsvc_native_summary")
+(cd "$repo_root" && env "${package_env[@]}" bash ui/build-package.sh \
+    "${printsvc_native_evidence_summaries[@]}")
+DENEB_REPO_ROOT="$repo_root" sh "$repo_root/tools/deneb-printsvc-release-gate-selftest.sh"
+sh /tmp/deneb-release-smoke-selftest/deneb-printsvc-integration-audit --archive "$package"
+sh "$repo_root/tools/deneb-printsvc-integration-audit-selftest.sh"
+DENEB_REPO_ROOT=/tmp/deneb-release-smoke-selftest DENEB_INSTALLER=/tmp/update.sh sh /tmp/deneb-printsvc-init-selftest
+sh "$repo_root/tools/write-native-sbom.sh" "$package"
+printf 'Verified native-only print service package: %s\n' "$package"
+bash "$repo_root/tools/write-package-checksum.sh" "$package"
 EOF
-expect_failure rejects_source_early_windows_verified "$AUDIT" --source "$SOURCE_EARLY_WINDOWS_VERIFIED"
+expect_failure rejects_source_early_native_verified "$AUDIT" --source "$SOURCE_EARLY_NATIVE_VERIFIED"
+
+SOURCE_MISSING_SBOM="$TMP_DIR/source-missing-sbom"
+write_valid_source "$SOURCE_MISSING_SBOM"
+grep -v 'write-native-sbom' \
+    "$SOURCE_MISSING_SBOM/tools/build-update-release.sh" > \
+    "$SOURCE_MISSING_SBOM/tools/build-update-release.tmp"
+mv "$SOURCE_MISSING_SBOM/tools/build-update-release.tmp" \
+    "$SOURCE_MISSING_SBOM/tools/build-update-release.sh"
+expect_failure rejects_source_missing_sbom "$AUDIT" --source "$SOURCE_MISSING_SBOM"
+
+SOURCE_MISSING_EVIDENCE_FORWARD="$TMP_DIR/source-missing-evidence-forward"
+write_valid_source "$SOURCE_MISSING_EVIDENCE_FORWARD"
+grep -v 'printsvc_native_evidence_summaries' \
+    "$SOURCE_MISSING_EVIDENCE_FORWARD/tools/build-update-release.sh" > \
+    "$SOURCE_MISSING_EVIDENCE_FORWARD/tools/build-update-release.tmp"
+mv "$SOURCE_MISSING_EVIDENCE_FORWARD/tools/build-update-release.tmp" \
+    "$SOURCE_MISSING_EVIDENCE_FORWARD/tools/build-update-release.sh"
+expect_failure rejects_source_missing_evidence_forward "$AUDIT" --source "$SOURCE_MISSING_EVIDENCE_FORWARD"
 
 SOURCE_MISSING_STOCK_SUMMARY_VERIFY="$TMP_DIR/source-missing-stock-summary-verify"
 write_valid_source "$SOURCE_MISSING_STOCK_SUMMARY_VERIFY"

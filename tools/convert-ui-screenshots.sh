@@ -6,8 +6,7 @@
 #
 #     sh tools/convert-ui-screenshots.sh PPM_DIR OUTPUT_DIR
 #
-# tools/capture-ui-screens.ps1 runs this inside WSL. The converter is
-# tools/ppm-to-png.c, compiled into PPM_DIR. A PNG replaces an existing one
+# The converter is tools/ppm-to-png.c, compiled into PPM_DIR. A PNG replaces an existing one
 # only after its conversion succeeds.
 
 set -eu

@@ -17,7 +17,7 @@ Public operator guides live at [deneb3d.dev](https://deneb3d.dev/).
 4. [Platform modernization roadmap](PLATFORM_MODERNIZATION_ROADMAP.md) — the
    ordered plan for de-Pythonization, Web/API productization, a current OpenWrt
    base, an independent image, and modern Marlin work.
-5. [Debian/Linux build environment](WSL_BUILD_ENVIRONMENT.md) — required
+5. [Debian/Linux build environment](BUILD_ENVIRONMENT.md) — required
    workstation and cross-build setup.
 
 [GETTING_STARTED.md](GETTING_STARTED.md) is the in-repo bootstrap host-package
