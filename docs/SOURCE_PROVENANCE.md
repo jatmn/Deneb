@@ -75,8 +75,8 @@ content below, in the working tree and in every reachable commit.
 endings that must not be normalized. The license text is
 `LICENSES/GPL-3.0-or-later.txt`.
 
-Why a copy is carried: today Deneb installs over the stock image and
-reads the copy that image already holds. The independent image planned in
+Why a copy is carried: old Deneb installed over the stock image and
+read the copy that image already holds. The independent image planned in
 [Phase 3 of the roadmap](PLATFORM_MODERNIZATION_ROADMAP.md) replaces the whole
 firmware partition, including that copy, and bootloader USB recovery installs
 it without running any Deneb code that could save the file first. A printer

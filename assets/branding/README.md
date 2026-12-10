@@ -24,4 +24,4 @@ Generated variants:
   - JPEG, 640x430
   - Scaled full-artwork variant for the repository README.
 
-These assets are not wired into the extracted `rootfs` yet. The extracted firmware tree is intentionally ignored by git, so replacement should happen from packaging or source overlays once the boot/loading path is selected.
+The repository README and the public site use these assets, and so does the retired get-started builder. The boot splash of the Deneb image is step 5 of the planned sequence in `docs/PROJECT_STATUS.md`.

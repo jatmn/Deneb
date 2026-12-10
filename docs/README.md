@@ -38,7 +38,6 @@ explain how the project works now, not preserve a running diary.
 
 | Area | Document |
 | --- | --- |
-| Bootstrap host packages (retired install, developer test tool) | [GETTING_STARTED.md](GETTING_STARTED.md) |
 | Third-party slicer profiles and command rules | [SLICER_COMPATIBILITY.md](SLICER_COMPATIBILITY.md) |
 | Web/API architecture and first-class product requirements | [WEB_UI.md](WEB_UI.md) |
 | Cura discovery and local printing internals | [CURA_INTEGRATION.md](CURA_INTEGRATION.md) |
@@ -47,6 +46,7 @@ explain how the project works now, not preserve a running diary.
 | Native UI/backend protocol | [BACKEND_IPC_PROTOCOL.md](BACKEND_IPC_PROTOCOL.md) |
 | Fault handling policy | [FAULT_POLICY.md](FAULT_POLICY.md) |
 | Source, license, and generated-data provenance | [SOURCE_PROVENANCE.md](SOURCE_PROVENANCE.md) |
+| Pullfrog review bot: owner commands and review rules | [pullfrog.md](pullfrog.md) |
 
 Operator Wi-Fi, Ethernet, touchscreen, Web UI, Cura, and slicer guides are on
 the public site, not duplicated here.

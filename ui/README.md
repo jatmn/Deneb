@@ -7,7 +7,7 @@ Replaces the stock Python/Cygnus menu with a lightweight native LVGL C implement
 
 - MT7688 MIPS 24KEc (OpenWrt / Onion Omega2+)
 - ILI9341 320x240 SPI TFT (RGB565, /dev/fb0)
-- FTS resistive touchscreen (evdev /dev/input/event0)
+- FocalTech FT5422 touch controller on I2C (evdev /dev/input/event0)
 - 124 MB RAM
 
 ## Touch Interaction
@@ -21,7 +21,7 @@ drag interaction in both axes:
   temperature, and frame-light brightness.
 
 The target evdev driver samples touch input every 8 ms, begins a scroll after
-6 pixels of movement, and uses a small bounded throw suited to the resistive
+6 pixels of movement, and uses a small bounded throw suited to the small
 panel. Scrollable views show an automatic scrollbar with elastic overscroll and
 momentum disabled.
 
@@ -103,9 +103,11 @@ ui/
 
 ## Build Prerequisites
 
-### Production build (MIPS musl)
+### Test-package build (MIPS musl)
 
-Requires the complete Debian/Linux environment in
+This builds the `.deneb` update package of the retired install, which is kept
+only to load test builds onto a printer. The Deneb image build does not exist
+yet. Requires the complete Debian/Linux environment in
 [../docs/BUILD_ENVIRONMENT.md](../docs/BUILD_ENVIRONMENT.md), including
 the scripted static Mbed TLS tree. The abbreviated commands below
 are not sufficient on a fresh machine by themselves.

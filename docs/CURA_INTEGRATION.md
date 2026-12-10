@@ -108,7 +108,13 @@ bash tools/build-cura-plugin.sh
 Install `dist/DenebUM2CNetworkPrinting.curapackage` through Cura's package
 install flow, then restart Cura before testing discovery.
 
-## Remaining Release Blockers
+## Open Work
+
+These are not the release blockers of the Deneb image; those are listed in
+[PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks). This
+is open work on printing from Cura. The roadmap places it in
+[Phase 6, Part B](PLATFORM_MODERNIZATION_ROADMAP.md#part-b---denebs-own-features),
+after the image rollout.
 
 - Validate broader failure modes against current Cura builds on real hardware.
   Discovery, upload, material-mismatch prompt, Cancel, Continue/start,

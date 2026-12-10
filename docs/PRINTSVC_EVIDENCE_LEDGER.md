@@ -35,9 +35,9 @@ retested under the authorized motion envelope. See
 
 This package boundary is historical target evidence. Later source and host
 changes (including the 2026-11-09 state-machine repairs, `M400`-before-`M114`
-pause drain, runtime log rotation, resource reductions, and the host-only
-`deneb-motion-firmware-verify` readback verifier) are not installed or
-target-proven.
+pause drain, runtime log rotation, resource reductions, and the host-tested
+`deneb-motion-firmware-verify` verifier and flash programmer) are not
+installed or target-proven.
 
 ## Promotion Gates
 

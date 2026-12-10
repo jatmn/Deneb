@@ -22,8 +22,8 @@ reduced the measured idle Python-service footprint by 76.4%, from 113.2 MB to
 26.7 MB VSZ. All seven coordinator-replacement workstreams are covered: three
 are closed and four need final target proof or fixes. Remaining work to remove
 Python completely covers those hardware gates, replacing the Python AVR
-programmer/recovery path (a host-tested STK500v2 readback verifier exists, but
-flashing and recovery remain open), retiring the stock-patching bootstrap and
+programmer/recovery path (a STK500v2 verifier and flash programmer exists and
+is host-tested, but it has never been run against a real controller), retiring the stock-patching bootstrap and
 stock rollback paths, and building a Deneb-owned OpenWrt image without the
 read-only stock Python base.
 
@@ -45,7 +45,7 @@ separate community mod, not official UltiMaker firmware.
 | Touchscreen | **Experimental** | Native LVGL UI adds vertical swipe scrolling and horizontal drag sliders; Pause safety, material, leveling Cancel, update UX, and diagnostics remain open. |
 | Print service | **Experimental** | One native backend executes USB, local-network Cura/Web/API, and Digital Factory jobs; Pause/Resume and long-soak stability are not release-ready. |
 | Web/API/Cura | **MVP** | Adds the stock-missing local-network discovery, upload, monitoring, control, and basic Web UI; connection cleanup, storage UX, security, and failure recovery need work. |
-| Python elimination | **In progress** | 76.4% of measured stock Python-service VSZ is removed from the idle stack. All 7 coordinator workstreams have implementation/decision coverage: 3 are closed and 4 await bounded target proof or fixes for material, leveling Cancel, Pause/Resume, diagnostics, and recovery. Native AVR flashing/recovery (beyond the host-only readback verifier) also remains. Python leaves the printer completely only when the Deneb-built image replaces the read-only stock squashfs base image. |
+| Python elimination | **In progress** | 76.4% of measured stock Python-service VSZ is removed from the idle stack. All 7 coordinator workstreams have implementation/decision coverage: 3 are closed and 4 await bounded target proof or fixes for material, leveling Cancel, Pause/Resume, diagnostics, and recovery. The native controller verifier and flash programmer are host-tested only and have never been run against a real controller. Controller recovery is a separate open item: it is not proven on hardware, and software-ISP recovery is not implemented. Python leaves the printer completely only when the Deneb-built image replaces the read-only stock squashfs base image. |
 | Resource optimization | **In progress** | Retain lighttpd as the HTTP front end and move more generic HTTP work into it where that improves reliability without exceeding resource limits. |
 | Deneb-built image | **Planned; primary direction** | One image built from public upstream sources replaces the stock base. The upstream kernel boots on the printer from RAM; the build recipe, display and touch drivers, installer, and recovery proof do not exist yet. |
 | Stock parity and Deneb features | **Planned; after the image rollout** | Deneb does not yet match everything UltiMaker firmware does, such as print thumbnails, the material browser, and the stock start-up and fault pages, and several of its own features are unfinished. Both are picked up when the image rollout is done: the image installs, updates, and recovers on hardware, and printing is proven on it. |
@@ -71,8 +71,10 @@ Implementation does not imply that every workflow is hardware-proven. The
 76.4% of functional de-Pythonization gates are complete; see the
 [baseline measurements](docs/evidence/BASELINE_MEASUREMENTS.md). Likewise, the
 coordinator count distinguishes implemented replacement coverage from final
-target acceptance. Its per-workstream status is recorded in the
-[coordinator completion ledger](docs/archive/COORDINATOR_PARITY_COMPLETION_PLAN.md).
+target acceptance. Their current state is row 7 of the work table in
+[Project Status](docs/PROJECT_STATUS.md#in-progress). The archived
+[coordinator completion ledger](docs/archive/COORDINATOR_PARITY_COMPLETION_PLAN.md)
+keeps the per-workstream history and is not a status source.
 
 ## Documentation
 
@@ -89,7 +91,7 @@ or must know updates the site in the same pull request.
 | Cura plugin downloads | [cura-plugin release](https://github.com/jatmn/Deneb/releases/tag/cura-plugin) (`DenebUM2CNetworkPrinting.curapackage`) |
 | Documentation map | [docs/README.md](docs/README.md) |
 | Current work, defects, and priorities | [Project Status](docs/PROJECT_STATUS.md) |
-| De-Python, Web, OpenWrt, image, and Marlin plan | [Modernization Roadmap](docs/PLATFORM_MODERNIZATION_ROADMAP.md) |
+| Goals, direction, and the gates of each step | [Modernization Roadmap](docs/PLATFORM_MODERNIZATION_ROADMAP.md) |
 | Debian/Linux cross-build setup | [Debian/Linux Build Environment](docs/BUILD_ENVIRONMENT.md) |
 | Web/API and Cura internals | [Web UI](docs/WEB_UI.md) / [Cura](docs/CURA_INTEGRATION.md) |
 | Third-party slicer command/profile rules | [Slicer Compatibility](docs/SLICER_COMPATIBILITY.md) |
@@ -104,7 +106,8 @@ Dated investigations are under `docs/evidence/`; superseded plans are under
 Deneb cannot be installed yet. The plan is one install file on a USB drive,
 chosen in the firmware-update screen the printer already has. That install is
 a full wipe, and no install file is offered until recovery and the return to
-UltiMaker firmware are proven on a printer.
+UltiMaker firmware are proven on a printer and the known safety and release
+blockers are closed on the image.
 [Installing Deneb](https://deneb3d.dev/docs/quick-start/) has the user-facing
 state and [Project Status](docs/PROJECT_STATUS.md) has the work board.
 
@@ -148,7 +151,9 @@ untrusted networks.
 This repository may contain original Deneb code, documentation, build/install
 scripts, and compatibility layers. It must not contain proprietary firmware or
 extracted filesystems, decompiled source, private keys, device secrets, or
-modified firmware images.
+modified firmware images. One stock file is carried as a recorded exception:
+the unmodified motion-controller firmware under `motion-controller/stock/`
+(see [COMPLIANCE.md](COMPLIANCE.md)).
 
 ## License
 
