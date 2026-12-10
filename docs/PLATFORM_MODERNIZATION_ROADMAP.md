@@ -174,6 +174,7 @@ written at the place the last column names and the row is removed.
 
 | Decision | Needed before | Written at |
 | --- | --- | --- |
+| Whether the SSH switch in the Web UI works when the Web UI has no password (Open Access, or first-visit setup not done). Anyone on the local network could then switch SSH on and log in as `root` with the public default password. Ways named so far, none chosen: the Web UI switch needs a Web UI password; the default password is generated for each printer and shown on the touchscreen; or the exposure is accepted and stated on the site | The Web UI switch is built (step 5) | Phase 4 item 10 |
 | The rule for when an update from one Deneb image to a newer one wipes user data | The updater is built (step 5) | Direction, "Three install paths" |
 | Whether and how the installer installs an image without a Deneb signature, and whether it accepts a raw OpenWrt image at all | The installer is built (step 5) | Phase 4 item 2 |
 | The release channels, and what a scheduled build is offered as | The release process is built (step 5) | Phase 4 item 9 |
@@ -643,12 +644,13 @@ Phase 3 item 6 is step 4.
 10. Give the image SSH as a standard feature (owner decision, 2026-12-10):
     - SSH is off after an install and after a factory reset;
     - the owner of the printer switches it on and off from the touchscreen
-      and from the Web UI, and the setting survives a reboot and an update;
+      and from the Web UI, and the setting survives a reboot;
     - the `root` login has a default password, `deneb`, the one old Deneb
       used. It is never empty;
     - the password can be changed from the Web UI and from inside an SSH
-      session with `passwd`, and the changed password survives a reboot and
-      an update;
+      session with `passwd`, and the changed password survives a reboot;
+    - whether the setting and a changed password survive an update follows
+      the update wipe rule, which is an open owner decision;
     - the touchscreen and the Web UI show whether SSH is on.
 
     The touchscreen switch, the Web UI switch, and the Web UI password
@@ -656,11 +658,14 @@ Phase 3 item 6 is step 4.
     SSH control today. They are built here, before an image is offered to
     users.
 
-    The Web UI has no authentication today. Until it has, anyone on the
-    local network can switch SSH on in the Web UI and log in with the
-    default password. This belongs to the network trust model that the site
-    must state (item 9), and it is one more reason for the open decision on
-    authentication.
+    One part is not decided. The Web UI password is optional: first-visit
+    setup offers a password or Open Access, and before that setup is done
+    every request is accepted (`web/src/api_auth.c`). In both cases anyone
+    on the local network could use the Web UI switch and then log in as
+    `root` with the default password, which is public. Whether the Web UI
+    switch works without a Web UI password is an open owner decision; the
+    touchscreen switch is not affected. Until the owner decides, the Web UI
+    switch is not built.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
 image without UltiMaker's printer firmware image or an extracted rootfs. The

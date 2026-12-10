@@ -26,8 +26,10 @@ The Deneb-built image does not exist yet. The decided rule for it is: SSH is
 a standard feature, it is off until the owner of the printer switches it on
 from the touchscreen or the Web UI, and `root` then has the default password
 `deneb` until it is changed from the Web UI or with `passwd` in an SSH
-session. Change the password when you switch SSH on. The Web UI has no
-authentication, so this is for a trusted local network only.
+session. Change the password when you switch SSH on. The Web UI password is
+optional. Whether the Web UI switch works without one is not decided yet; if
+it does, anyone on the local network can switch SSH on and log in as `root`.
+SSH on the image is for a trusted local network only.
 
 ## Network Controls
 
