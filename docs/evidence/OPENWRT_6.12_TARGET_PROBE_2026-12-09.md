@@ -24,7 +24,7 @@ the tester because they contain unit identifiers and stock firmware content.
 | Input | Identity |
 | --- | --- |
 | Printer firmware before and after | Stock image `UM2C_00100503` (OpenWrt 18.06 snapshot, Linux 4.14.81) with a Deneb `.deneb` overlay |
-| Stock image file | `UM2C_00100503.img`, SHA-256 `774632587fc8b434f78efdde01f040483d1eb4616ddb38bcf3f216e322c939c7` |
+| Stock image file | [`UM2C_00100503.img`](https://software.ultimaker.com/releases/firmware/214588/stable/UM2C_00100503/UM2C_00100503.img) from UltiMaker's download server, SHA-256 `774632587fc8b434f78efdde01f040483d1eb4616ddb38bcf3f216e322c939c7` |
 | Bootloader | Onion Omega2 U-Boot 1.1.3, build 4.3.0.3; flash copy is byte-identical to `uboot.bin` in the stock image; source read from `OnionIoT/omega2-bootloader` |
 | Upstream kernel under test | OpenWrt `v25.12.6`, `ramips/mt76x8`, `onion_omega2p` initramfs image, Linux 6.12.112, SHA-256 `64a1184ffb1b6ad7f9979d9ed91f768c91854ca24ff223ca8d0ce50ad6d4daad` |
 | Upstream sysupgrade image (verify-only check) | SHA-256 `dfd8df0d176b002a0e760e2cf8e4a3d8d9e202f356646b6febeba5eb8bec0b98` |
