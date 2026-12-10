@@ -259,29 +259,12 @@ a complete replacement image with an independently tested recovery path.
    write can still leave the printer unusable until it is repaired; these
    conditions lower that risk and do not remove it.
 
-   Proposal, not decided: use a second Omega2+ module as the test target
-   for the printer's flash. The owner reports that the module is a standard
-   Onion Omega2+ (model OM-O2P) and sits in a socket, and its bootloader is
-   Onion's own build
-   ([target probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md)). With
-   a second module, the original one could stay untouched, with UltiMaker's
-   firmware and its factory data on it, while every flash write goes to the
-   second one; the way back is then to put the original module in again.
-   Not checked yet: whether a module bought today behaves the same at the
-   bootloader, and whether the printer needs anything that only the
-   original module's flash holds. A second module has its own `factory`
-   partition with its own network address; what else that partition holds,
-   and whether the `user` partition or the firmware's stored settings hold
-   data the printer needs, is not known. The module's SD card needs no copy: it holds
-   print files and logs only, and UltiMaker firmware sets up a card that
-   lacks its two partitions when it starts.
-
-   An external SPI flash programmer is not a practical last resort: the
-   flash chip is under the module's soldered shield. For the controller, an
-   AVR ISP programmer is the last resort if its bootloader is ever lost. An
-   Arduino running the ArduinoISP sketch is one. Whether the controller
-   board has an ISP header, and at which voltage the controller runs, is
-   not checked yet.
+   If a write fails and bootloader recovery cannot restore the printer, the
+   failed flash is repaired or the part is replaced; the owner accepts that
+   (2026-12-10). For the controller, an AVR ISP programmer is the last
+   resort if its bootloader is ever lost. Whether the controller board has
+   an ISP header, and at which voltage the controller runs, is not checked
+   yet.
 5. Re-run the latest no-coordinator matrix and close or reopen every dated
    checklist item.
 
