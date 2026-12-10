@@ -268,12 +268,15 @@ a complete replacement image with an independently tested recovery path.
    2026-12-10). The startup script `marlin-gpio` in UltiMaker's firmware
    image names four pins of the Omega2+ module for the controller: GPIO 17
    `avr_reset`, GPIO 2 `avr_sck`, GPIO 1 `avr_mosi`, and GPIO 0 `avr_miso`.
-   Deneb uses only the reset line today (`/dev/gpio/avr_reset`). The owner
-   reports that the ribbon cable in the ISP connector goes straight to the
-   board the Omega2+ module sits in, so the module reaches that connector
-   without any extra hardware. Not checked yet: which module pin is on
-   which pin of the ISP connector, and the controller's supply voltage. No
-   external programmer is connected there before they are.
+   Deneb uses only the reset line today (`/dev/gpio/avr_reset`). The owner's
+   photos show that the ribbon cable in the ISP connector goes straight to
+   the board the Omega2+ module sits in, marked "E1 Connectivity Board
+   V1.0", so the module reaches that connector without any extra hardware.
+   The pinout of the connector and the controller's supply voltage are not
+   known, and the owner does not expect to measure them. The module's route
+   does not need them, because the module addresses the lines by GPIO
+   number. An external programmer would need them, and the plan does not
+   use one.
 5. Re-run the latest no-coordinator matrix and close or reopen every dated
    checklist item.
 
