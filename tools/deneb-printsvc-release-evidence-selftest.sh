@@ -154,6 +154,49 @@ git -C "$fixture" update-index --add --cacheinfo "160000,$lvgl_revision,ui/lib/l
 git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid commit --no-gpg-sign -qm Deneb
 revision=$(git -C "$fixture" rev-parse HEAD)
 package="$fixture/dist/Deneb_Update_fixture.deneb"
+
+# Run the wrapper past a fixture archive and its audits to publication. A
+# failed SBOM write must leave no checksum and no verification line.
+required_members=$(sed -n 's/^for required in \(.*\); do$/\1/p' "$fixture/tools/build-update-release.sh")
+[ -n "$required_members" ]
+export FIXTURE_REQUIRED_MEMBERS="$required_members"
+cat > "$fixture/ui/build-package.sh" <<'EOF'
+set -eu
+stage=$(mktemp -d)
+for member in $FIXTURE_REQUIRED_MEMBERS; do
+    printf '%s\n' '#!/bin/sh' 'exit 0' > "$stage/$member"
+done
+printf '%s\n' "channel: $DENEB_RELEASE_CHANNEL" 'native_printsvc: experimental' \
+    'native_printsvc_release_gate: non-experimental packages require verified stock/native smoke summaries with strict resource reduction' \
+    > "$stage/manifest.txt"
+# shellcheck disable=SC2086
+tar cf "$PWD/dist/Deneb_Update_fixture.deneb" -C "$stage" manifest.txt $FIXTURE_REQUIRED_MEMBERS
+rm -rf "$stage"
+EOF
+for audit in deneb-printsvc-release-gate-selftest.sh deneb-printsvc-integration-audit-selftest.sh; do
+    printf '%s\n' '#!/bin/sh' 'exit 0' > "$fixture/tools/$audit"
+done
+export DENEB_PACKAGE_VERSION_OVERRIDE=fixture
+mkdir "$package.sbom.cdx.json"
+if run_linux > "$scratch/output" 2>&1; then
+    cat "$scratch/output" >&2
+    echo 'Expected SBOM publication to fail at the fixture output directory' >&2
+    exit 1
+fi
+if [ -e "$package.sha256" ] || grep -Fq 'Verified native-only print service package' "$scratch/output"; then
+    cat "$scratch/output" >&2
+    echo 'A failed SBOM write still published the package' >&2
+    exit 1
+fi
+rmdir "$package.sbom.cdx.json"
+run_linux > "$scratch/output" 2>&1 || { cat "$scratch/output" >&2; exit 1; }
+grep -Fxq "Verified native-only print service package: $package" "$scratch/output"
+grep -Fq "\"version\": \"$revision\"" "$package.sbom.cdx.json"
+(cd "$fixture/dist" && sha256sum -c --status Deneb_Update_fixture.deneb.sha256)
+rm -f "$package.sha256" "$package.sbom.cdx.json"
+unset DENEB_PACKAGE_VERSION_OVERRIDE
+echo 'PASS: SBOM failure leaves no checksum and a complete run publishes SBOM, checksum and verification'
+
 printf '%s\n' 'fixture archive' > "$package"
 
 # A receipt is reusable only for the matching pin, output and input header.

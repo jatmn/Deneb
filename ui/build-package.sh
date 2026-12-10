@@ -113,8 +113,7 @@ STRIP_TOOL="${STRIP:-}"
 if [ -z "$STRIP_TOOL" ]; then
     toolchain_suffix="openwrt-$MIPS_TOOLCHAIN_RELEASE/$MIPS_TOOLCHAIN_MEMBER/bin/$MIPS_TOOLCHAIN_TARGET-strip"
     for candidate in "$MIPS_TOOLCHAIN_TARGET-strip" \
-        "$REPO_ROOT/build/deneb-cross/$toolchain_suffix" "/root/deneb-build/$toolchain_suffix" \
-        mipsel-linux-musl-strip /root/mipsel-linux-musl-cross/bin/mipsel-linux-musl-strip; do
+        "$REPO_ROOT/build/deneb-cross/$toolchain_suffix" mipsel-linux-musl-strip; do
         if command -v "$candidate" >/dev/null 2>&1; then
             STRIP_TOOL="$candidate"
             break
