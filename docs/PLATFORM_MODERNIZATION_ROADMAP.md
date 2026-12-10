@@ -71,8 +71,8 @@ checklist item, or plan disagrees, this section wins.
   first.
 - **The Web interface stays.** The local Web UI and its API are an intentional
   Deneb feature, and the image ships them. lighttpd stays the HTTP front end
-  (Phase 2). In the image it comes from the OpenWrt package feed instead of
-  Deneb's own static build.
+  (Phase 2). In the image it is built from the OpenWrt packages feed recipe,
+  as part of the same source build, instead of Deneb's own static build.
 
 ### How to classify work
 
@@ -253,13 +253,14 @@ explicitly approved.
    only the pin, a configuration seed, the printer device tree, a small patch
    set, default configuration files, and the Deneb packages; GitHub Actions
    fetches OpenWrt at the pinned tag and builds one image on Linux, and the
-   same recipe runs on any Linux host. Prebuilt upstream packages are not
-   sufficient because the `ramips/mt76x8` feed ships no display modules. The
+   same recipe runs on any Linux host. Prebuilt upstream package binaries are
+   not sufficient because the `ramips/mt76x8` feed ships no display modules. The
    image contains:
    - Omega2+ ramips/mt76x8 base;
    - Deneb UI, print service, API/web, optional Digital Factory, and tools;
-   - the Deneb Web UI, served by lighttpd from the OpenWrt package feed with
-     only the modules the Deneb configuration uses;
+   - the Deneb Web UI, served by lighttpd built in this source build from the
+     OpenWrt packages feed recipe, with only the modules the Deneb
+     configuration uses;
    - no Python, pip, setuptools, compiler, package feed daemon, LuCI, database,
      or unused server packages;
    - only required USB/MMC/filesystem/network/crypto support;
