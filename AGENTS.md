@@ -7,8 +7,10 @@ rules but must not weaken this file.
 ## Mission
 
 Deneb replaces the stock printer's target-side Python services with compact C
-components, improves the touchscreen and local-network experience, and works
-toward a reproducible Deneb-owned firmware image. The target has very limited
+components, improves the touchscreen and local-network experience, and is
+becoming one reproducible Deneb-built firmware image with no stock files. The
+stock image with a `.deneb` update package on top is the current product: it is
+maintained, not extended. The target has very limited
 CPU, memory, and storage. Treat unnecessary dependencies, processes, memory,
 copies, abstractions, and generated assets as defects.
 
@@ -21,7 +23,8 @@ unsafe motion, heating, flashing, update, and recovery behavior.
 - `docs/PROJECT_STATUS.md` is the only human-maintained current-status
   dashboard.
 - `docs/PLATFORM_MODERNIZATION_ROADMAP.md` owns future sequencing and
-  acceptance gates.
+  acceptance gates. Its Direction section decides whether a piece of work is
+  active, maintenance only, or retired. Check it before starting anything.
 - `docs/README.md` defines documentation placement and status vocabulary.
 - `UM2C_MODDING_CHECKLIST.md` and the print-service ledgers are
   machine-audited acceptance inventories, not general status summaries.
@@ -76,6 +79,9 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 - Avoid dependency additions. Any approved dependency must have a concrete,
   measured benefit and updated provenance, licensing, notices, and package
   inventory.
+- Do not add work that only patches, prunes, or coexists with the stock
+  image, Windows or PowerShell build tooling, or access-point and DHCP-server
+  networking. The roadmap's Direction section retires or freezes them.
 - Marlin changes must remain surgical, GPL-compatible, separated from the Deneb
   application tree, and backed by protocol fixtures and a recovery plan.
 - Do not perform broad refactors, mechanical rewrites, formatting churn, or

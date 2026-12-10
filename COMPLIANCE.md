@@ -38,6 +38,14 @@ redistributes or links into shipped binaries. GitHub Releases may attach
 because it is the Deneb-owned Cura plugin. Do not attach UltiMaker firmware,
 extracted root filesystems, or other vendor images.
 
+That describes current releases. The decided direction is one Deneb-built
+firmware image
+([roadmap](docs/PLATFORM_MODERNIZATION_ROADMAP.md#direction)). It is built
+from public upstream sources and redistributes OpenWrt and other third-party
+components, so each image release needs its SBOM, license texts, and source
+offers before it is published. It still contains no UltiMaker application
+files.
+
 ## Official Firmware Escape Hatch
 
 Deneb should preserve a documented way for a user to intentionally install official UltiMaker firmware. Deneb signatures must never be presented as UltiMaker signatures.

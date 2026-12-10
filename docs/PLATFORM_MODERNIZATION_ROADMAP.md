@@ -1,6 +1,6 @@
 # Deneb Platform Modernization Roadmap
 
-Last updated: 2026-12-04
+Last updated: 2026-12-09
 
 This is the active sequencing and acceptance-gate document. Current completion,
 blockers, and defects belong in [PROJECT_STATUS.md](PROJECT_STATUS.md); dated
@@ -10,6 +10,45 @@ This plan covers four related outcomes: remove Python completely, modernize the
 Linux distribution and dependencies, produce a Deneb-owned firmware image, and
 modernize the AVR Marlin controller firmware. It deliberately avoids in-place
 major-version package upgrades on the production printer.
+
+## Direction
+
+The project owner set this direction on 2026-12-09. Where an older document,
+checklist item, or plan disagrees, this section wins.
+
+- **One Deneb-built image.** Deneb becomes a single firmware image that the
+  project builds from public upstream sources on a current OpenWrt release. It
+  contains no UltiMaker application files and no Python. Python removal is
+  finished by shipping that image, not by modifying the stock image further.
+- **The current product is maintained, not extended.** The stock image with a
+  `.deneb` update package on top stays supported until the image replaces it.
+  Fix defects there. Do not start work whose only purpose is to patch, prune,
+  or coexist with stock files.
+- **Linux builds in CI.** GitHub Actions builds the release image on Linux. The
+  repository carries the OpenWrt pin, configuration, device tree, patches, and
+  Deneb packages, never the OS source. There is no Windows or PowerShell build
+  path.
+- **Client-only networking.** Ethernet and Wi-Fi station as DHCP clients. No
+  access point, no DHCP or DNS server.
+- **Recovery is never traded away.** The stock bootloader is not replaced.
+  Holding the reset button at power-up with a USB stick stays the recovery
+  route, and returning to UltiMaker firmware must be proven. UltiMaker's image
+  is linked, never redistributed.
+- **Stock controller firmware first.** The motion controller keeps UltiMaker's
+  Marlin build, which the image brings unmodified. Deneb's own Marlin build,
+  with published source, comes last (Phase 5).
+
+### How to classify work
+
+| Class | Examples | Rule |
+| --- | --- | --- |
+| Carries over to the image | Pause/Resume safety, material and leveling flows, diagnostics, printer identity, Web/API connection handling, the native AVR programmer, Marlin and slicer contracts | Active. Fix and prove it on the current product; it is re-proven on the image. |
+| Exists only because of the stock image | Stock Cygnus file patching, the stock menu prune, the `prog.sh.stock` wrapper, stock rollback paths, the Python runtime inventory, the two-stage get-started migration, the `.deneb` update-package installer | Maintenance only. Keep it working until the image ships, then retire it. No new features. |
+| Needed for the image | Source-build recipe, device tree and drivers, client-only network configuration, image format and installer, factory reset and setup wizard, splash, recovery proofs | Phases 3 and 4. |
+| Retired | Windows and PowerShell build tooling, a Windows-native build, access-point or DHCP-server features | Do not add or extend. |
+
+Phase numbers are kept for reference from other documents. They are not a
+strict order: Phase 3 work proceeds alongside the Phase 1 and Phase 2 gates.
 
 ## Starting Point
 
@@ -59,10 +98,12 @@ a complete replacement image with an independently tested recovery path.
 Exit gate: a written, exercised recovery runbook and a machine-readable hardware
 inventory committed without vendor binaries or device secrets.
 
-## Phase 1 - Finish Runtime De-Pythonization On The Legacy Base
+## Phase 1 - Application Gates That Carry Over To The Image
 
-Scope: close the remaining legacy-base workflow and recovery gates recorded in
-[PROJECT_STATUS.md](PROJECT_STATUS.md), then remove the target Python runtime.
+Scope: close the workflow and controller-recovery gates recorded in
+[PROJECT_STATUS.md](PROJECT_STATUS.md). Items 1 to 6 are application behavior
+that the image inherits. Item 7 exists only for the stock image and is
+maintenance only.
 
 1. Prove the bounded one-command print stream stops/pauses physical motion in an
    acceptable interval; revise the protocol if the controller planner still
@@ -85,22 +126,23 @@ Scope: close the remaining legacy-base workflow and recovery gates recorded in
      risk review;
    - verify MCU identification, flash, verify, failure interruption, bootloader
      restore, and application restore on hardware;
-   - keep `/home/atmel_programmer/prog.sh.stock` as the legacy cache-miss
-     fallback on existing targets until native flash and recovery parity is
-     proven, and require the Phase 1 Python-free acceptance run to exercise the
-     native path without invoking it.
-7. Prove the Python-free legacy bootstrap on hardware.
+   - keep `/home/atmel_programmer/prog.sh.stock` as the cache-miss fallback
+     on existing stock-based installs until native flash and recovery parity
+     is proven. The image has no Python, so it depends on the native
+     programmer alone.
+7. Maintenance only: the stock-image bootstrap.
    `packages/ssh-bootstrap/update.sh` patches the stock Cygnus files with
    POSIX `sh` and BusyBox-compatible `awk` instead of embedded Python
-   (**SOURCE + HOST** implemented). Verify first install, an idempotent
-   re-run, and rollback on stock firmware. The installer stays a legacy-only
-   migration tool until Phase 3/4 replaces the read-only stock squashfs image.
+   (**SOURCE + HOST** implemented). It stays the migration tool for
+   stock-based installs until the image replaces the read-only stock squashfs.
+   Keep it working; do not add features to it.
 
-Exit gate: the full target workflow matrix and controller update/recovery run
-without Python on the legacy base, and the only Python file remaining in Git
-is the bounded desktop Cura plugin (`cura/`, external Cura API boundary).
-Complete removal of the read-only stock Python 3.6 binary and `/home/cygnus`
-tree from the printer flash requires Phase 3/4.
+Exit gate: the target workflow matrix passes with the stock coordinator
+disabled, and the native programmer has target proof for controller flash,
+verify, and recovery. The only Python file remaining in Git is the bounded
+desktop Cura plugin (`cura/`, external Cura API boundary). A printer with no
+Python on its flash at all is an image gate (Phase 3 and Phase 4), not a goal
+for the stock image.
 
 ## Phase 2 - Web/API Hardening And Productization
 
@@ -170,8 +212,9 @@ explicitly approved.
    `main`.
 2. Add a Deneb source-build recipe and package feed. The repository carries
    only the pin, a configuration seed, the printer device tree, a small patch
-   set, default configuration files, and the Deneb packages; CI fetches OpenWrt
-   at the pinned tag and builds one image. Prebuilt upstream packages are not
+   set, default configuration files, and the Deneb packages; GitHub Actions
+   fetches OpenWrt at the pinned tag and builds one image on Linux, and the
+   same recipe runs on any Linux host. Prebuilt upstream packages are not
    sufficient because the `ramips/mt76x8` feed ships no display modules. The
    image contains:
    - Omega2+ ramips/mt76x8 base;
@@ -196,7 +239,7 @@ explicitly approved.
    - GPIO numbers as exposed by the new kernel;
    - SD/MMC and persistent data/log partition mounting;
    - factory MAC/calibration and U-Boot environment preservation.
-4. Cross-build every Deneb component against the new OpenWrt SDK. Prefer dynamic
+4. Build every Deneb component as a package of that source build. Prefer dynamic
    linking for libc and genuinely shared large libraries only after measuring
    total flash/RSS; keep leaf utilities static when it improves recovery.
    Sharing `libzmq.so.5` (with statically embedded C++ and GCC runtimes) is
@@ -224,7 +267,11 @@ matrix, and resource results no worse than the legacy Deneb base.
 
 ## Phase 4 - Independent Firmware Product
 
-1. Replace stock-patching `.deneb` installation with Deneb-owned signed image
+1. Decide and prove how a printer on stock firmware gets the image: through
+   the stock USB updater with a package in UltiMaker's format, through
+   bootloader USB recovery, or both. That decision also settles when the
+   two-stage get-started migration is retired. This is an open decision.
+2. Replace stock-patching `.deneb` installation with Deneb-owned signed image
    and package/update metadata. A `.deneb` firmware image is the raw sysupgrade
    image with version and signature metadata appended, intended so that the
    same file renamed to `omega2.bin` can be used with bootloader USB recovery
@@ -232,21 +279,23 @@ matrix, and resource results no worse than the legacy Deneb base.
    installer identifies files by content and also accepts transition `.deneb`
    update packages, UltiMaker stock images, and raw Omega/OpenWrt images.
    Offer firmware installation from USB in the touchscreen advanced settings.
-2. Make factory reset return the printer to a freshly installed Deneb: erase
+3. Make factory reset return the printer to a freshly installed Deneb: erase
    mutable Linux state, restore the motion controller's stored settings to
    defaults, and start a first-run setup wizard. Trigger it from the
    touchscreen and from a deliberate reset-button hold while Deneb is running;
    holding the button at power-up keeps its bootloader recovery role.
-3. Implement A/B or recovery-partition strategy if the flash layout permits;
+4. Implement A/B or recovery-partition strategy if the flash layout permits;
    otherwise require a tested U-Boot recovery image and atomic-enough update
    procedure.
-4. Move mutable printer settings, print files, logs, and history to explicit
+5. Move mutable printer settings, print files, logs, and history to explicit
    data volumes with versioned migrations.
-5. Remove all UltiMaker application files, Python runtime, dormant web assets,
-   and proprietary Python packages from the generated rootfs.
-6. Retain only interfaces/protocol compatibility needed for Cura, the controller,
+6. Remove all UltiMaker application files, Python runtime, dormant web assets,
+   and proprietary Python packages from the generated rootfs. The unmodified
+   stock motion-controller firmware is the one UltiMaker-built file the image
+   brings.
+7. Retain only interfaces/protocol compatibility needed for Cura, the controller,
    and optional Digital Factory, with clean-room provenance documented.
-7. Add SBOM, license/source-offer artifacts, deterministic version identity,
+8. Add SBOM, license/source-offer artifacts, deterministic version identity,
    signed releases, rollback metadata, and factory/official restore instructions.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
@@ -313,7 +362,9 @@ and protocol port:
    power-fail, serial corruption, pause, abort, and recovery tests before normal
    use.
 10. Keep Marlin GPLv3 source/build artifacts in a clearly licensed component and
-    publish corresponding source with distributed binaries.
+    publish corresponding source with distributed binaries. Deneb's build then
+    becomes the default controller firmware, and the stock file stays only as
+    the way back to stock.
 
 Exit gate: protocol-compatible modern controller firmware passes the full
 fault/print matrix and can be restored through the native AVR recovery tool.

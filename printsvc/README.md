@@ -191,7 +191,7 @@ timeout behavior on failed writes, identity, readback, and flash programming
 any retained wrapper entry point, validate failure and interruption recovery
 using a known-good restorable image, and prove application and bootloader
 restoration. See the
-[platform roadmap](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#phase-1---finish-runtime-de-pythonization-on-the-legacy-base).
+[platform roadmap](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#phase-1---application-gates-that-carry-over-to-the-image).
 
 ## Release Package Gate
 
