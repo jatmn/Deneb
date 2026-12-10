@@ -75,7 +75,7 @@ layout: hextra-home
     <article class="deneb-pillar">
       <span class="deneb-pillar-num">04 / RECOVERY</span>
       <h3>A way back, by design</h3>
-      <p>The image keeps the printer's own bootloader. Reset-button USB recovery and the return to UltiMaker firmware must be proven before any install is offered.</p>
+      <p>The image is planned to keep the printer's own bootloader. Reset-button USB recovery and the return to UltiMaker firmware must be proven before any install is offered.</p>
     </article>
   </div>
 </section>
@@ -185,7 +185,7 @@ layout: hextra-home
       <span class="deneb-stage-kicker">Required first · Recovery</span>
       <h3>Recover, or go back</h3>
       <span class="deneb-stage-file">Reset button + USB</span>
-      <p>The printer's bootloader is never replaced, so its USB recovery stays available.</p>
+      <p>The plan is to never replace the printer's bootloader, so that its USB recovery stays available. This is not proven on a printer yet.</p>
       <ul>
         <li>Recovery from a failed install must be proven on a printer</li>
         <li>The return to UltiMaker firmware must be proven too</li>

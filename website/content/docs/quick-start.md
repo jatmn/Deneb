@@ -66,10 +66,10 @@ What to expect from that install:
 These two are requirements. Deneb will not offer an install file until both
 are proven on a printer.
 
-- **Recovery from a failed install.** The image does not replace the
-  printer's bootloader. The planned recovery route is the bootloader's own:
-  hold the reset button while switching the printer on, with a USB drive
-  inserted. It has not been tried on a printer yet.
+- **Recovery from a failed install.** The image is planned to leave the
+  printer's bootloader in place. The planned recovery route is the
+  bootloader's own: hold the reset button while switching the printer on,
+  with a USB drive inserted. Neither has been tried on a printer yet.
 - **Return to UltiMaker firmware.** You must be able to put UltiMaker's own
   firmware back.
 
