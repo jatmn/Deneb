@@ -4,13 +4,9 @@
 # Target: MT7688 MIPS 24KEc (OpenWrt / Onion Omega2+)
 # Uses musl libc for smaller static binaries
 #
-# Usage from WSL:
-#   cd /mnt/c/temp/Deneb/ui
-#   mkdir build-musl && cd build-musl
-#   cmake .. -DCMAKE_TOOLCHAIN_FILE=../cmake/mipsel-musl-toolchain.cmake \
-#            -DMUSL_CROSS=/path/to/toolchain-mipsel_24kc_gcc-14.3.0_musl \
-#            -DCMAKE_BUILD_TYPE=MinSizeRel
-#   make -j$(nproc)
+# Used by tools/setup-linux-build.sh and tools/build-update-release.sh, which
+# pass MUSL_CROSS, the root of the pinned OpenWrt toolchain. See
+# docs/BUILD_ENVIRONMENT.md.
 
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR mipsel)
