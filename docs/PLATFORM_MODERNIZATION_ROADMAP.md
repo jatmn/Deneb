@@ -265,10 +265,13 @@ a complete replacement image with an independently tested recovery path.
    resort if its bootloader is ever lost. The main board, marked "E1
    Mainboard V1.2", has a connector labelled ISP with a ribbon cable in it,
    a JTAG header, and a reset button for the controller (owner's photos,
-   2026-12-10). UltiMaker firmware also sets up pins of the Omega2+ module
-   as the controller's programming lines (Phase 3 item 3). The pinout of
-   the ISP connector and the controller's supply voltage are not measured
-   yet; nothing is connected there before they are.
+   2026-12-10). The startup script `marlin-gpio` in UltiMaker's firmware
+   image names four pins of the Omega2+ module for the controller: GPIO 17
+   `avr_reset`, GPIO 2 `avr_sck`, GPIO 1 `avr_mosi`, and GPIO 0 `avr_miso`.
+   Deneb uses only the reset line today (`/dev/gpio/avr_reset`). Not checked
+   yet: whether those four lines reach the ISP connector, the pinout of that
+   connector, and the controller's supply voltage. Nothing is connected
+   there before they are.
 5. Re-run the latest no-coordinator matrix and close or reopen every dated
    checklist item.
 
