@@ -81,7 +81,7 @@ leave out something they can.
 | When this changes | Update |
 | --- | --- |
 | Whether Deneb can be installed | `layouts/_partials/release-notice.html` (shown on every docs page), `content/docs/quick-start.md`, `content/docs/start-here.md`, the hero and section 03 of `content/_index.md`, and the first cards of `content/docs/_index.md` |
-| A work-order step in `docs/PROJECT_STATUS.md` starts or finishes | The Progress table in `content/docs/quick-start.md` |
+| A step of the planned sequence in `docs/PROJECT_STATUS.md` starts or finishes | The Progress table in `content/docs/quick-start.md`. It summarizes that sequence with the same step numbers; `docs/PROJECT_STATUS.md` is right when they differ |
 | The install or update steps, or what an install wipes | `content/docs/quick-start.md` |
 | Recovery, the return to UltiMaker firmware, or the official firmware link | "Recovery and the way back" in `content/docs/quick-start.md` |
 | The retired two-file install, or its builder is deleted | `content/docs/earlier-install.md` |

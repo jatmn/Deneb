@@ -60,8 +60,9 @@ These two are requirements. Deneb will not offer an install file until both
 are proven on a printer.
 
 - **Recovery from a failed install.** The image does not replace the
-  printer's bootloader. Holding the reset button while switching the printer
-  on, with a USB drive inserted, stays the recovery route.
+  printer's bootloader. The planned recovery route is the bootloader's own:
+  hold the reset button while switching the printer on, with a USB drive
+  inserted. It has not been tried on a printer yet.
 - **Return to UltiMaker firmware.** You must be able to put UltiMaker's own
   firmware back.
 
@@ -78,12 +79,15 @@ redistribute it:
 
 ## Progress
 
-The steps are done in this order. This table is updated in the same change
-that finishes a step.
+The steps are done in this order. This table is a summary for users of the
+planned sequence in the
+[project status](https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md),
+with the same step numbers. It is updated in the same change that starts or
+finishes a step.
 
 | Step | What it delivers | State |
 | ---: | --- | --- |
-| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | Not started. A current upstream OpenWrt kernel has been started on the printer from memory, without writing to its storage |
+| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | Not started |
 | 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | Not started |
 | 3 | Deneb's own tool writes the motion-controller firmware | The tool exists and passes tests on a computer. It has never written to a printer |
 | 4 | Install from UltiMaker firmware with one file | Not started |
@@ -91,10 +95,8 @@ that finishes a step.
 | 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Not started. Results from the earlier install do not count for the image |
 | 7 | Deneb's own motion-controller firmware with published source | Not started |
 
-No install file is offered before steps 1 to 4 are done. The engineering
-detail is in the
-[project status](https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md)
-on GitHub.
+No install file is offered before steps 1 to 4 are done. The project status
+holds the engineering detail and the evidence behind each step.
 
 ## What you can do today
 

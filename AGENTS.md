@@ -116,9 +116,11 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
    That covers the install, update, recovery, and return-to-UltiMaker routes,
    downloads, features, limits, and known safety defects. The site must not
    describe something a user cannot get, and must not leave out something
-   they can. A `docs/PROJECT_STATUS.md` row whose result a user can see is not
-   closed until the site states it. `website/README.md` lists which page
-   states what.
+   they can. `docs/PROJECT_STATUS.md` stays the only status dashboard. The
+   site's progress table is a summary of it for users: when they differ,
+   `docs/PROJECT_STATUS.md` is right and the site is corrected. A row whose
+   result a user can see is not closed until the site states it.
+   `website/README.md` lists which page states what.
 
 ## Physical Printer Safety
 
