@@ -63,7 +63,9 @@ jobs:
           if ! command -v pipx >/dev/null; then
             sh tools/ci-apt-install.sh pipx
           fi
-          command -v pwsh
+          if ! command -v zip >/dev/null; then
+            sh tools/ci-apt-install.sh zip
+          fi
           if ! command -v unzip >/dev/null; then
             sh tools/ci-apt-install.sh unzip
           fi
@@ -71,13 +73,12 @@ jobs:
       - name: Build and inspect Cura plugin package
         run: |
           set -euo pipefail
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/build-cura-plugin.ps1
+          bash tools/build-cura-plugin.sh
           bash tools/inspect-cura-plugin-package.sh dist/DenebUM2CNetworkPrinting.curapackage
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/inspect-cura-plugin-package-selftest.ps1
+          bash tools/inspect-cura-plugin-package-selftest.sh
 
       - name: Check documentation and publication boundary
-        shell: pwsh
-        run: tools/check-publication-boundary.ps1
+        run: bash tools/check-publication-boundary.sh
 
       - name: Detect public site changes
         id: site
@@ -92,7 +93,7 @@ jobs:
             case "$1" in
               website/*|assets/branding/*|docs/touchscreen-screens/*) return 0 ;;
               docs/GETTING_STARTED.md|.github/workflows/website.yml) return 0 ;;
-              tools/check-publication-boundary.ps1|tools/check-markdown-links.ps1) return 0 ;;
+              tools/check-publication-boundary.sh|tools/check-markdown-links.sh) return 0 ;;
               website/scripts/check-site-links.sh|website/scripts/check-site-links-selftest.sh) return 0 ;;
             esac
             return 1
@@ -251,6 +252,7 @@ jobs:
           bash tools/check-shell-scripts.sh
           shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-wsl-build.sh tools/setup-mbedtls.sh tools/setup-mbedtls-selftest.sh tools/setup-lvgl.sh tools/setup-lvgl-selftest.sh tools/build-get-started.sh tools/build-update-release.sh tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/get-started-source-changed.sh tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
           sh tools/write-package-checksum-selftest.sh
+          shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
           sh tools/ssh-bootstrap-patch-selftest.sh
           bash tools/select-ci-validation-selftest.sh
           bash tools/get-started-source-changed.sh --selftest

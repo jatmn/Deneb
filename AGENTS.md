@@ -47,7 +47,7 @@ unsafe motion, heating, flashing, update, and recovery behavior.
   bump it for overlay changes. Do not attach `.deneb` packages or the Cura
   plugin package to the get-started workflows. The rolling `cura-plugin`
   release rebuilds on `main` when Cura plugin sources,
-  `tools/build-cura-plugin.ps1`, or `.github/workflows/cura-plugin.yml`
+  `tools/build-cura-plugin.sh`, or `.github/workflows/cura-plugin.yml`
   change. It is not marked Latest, so
   the get-started release keeps that badge. Do not attach `.deneb` packages
   to the Cura plugin workflow.
@@ -155,8 +155,8 @@ re-run the checks or push a commit.
 
 Baseline repository checks:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/check-publication-boundary.ps1
+```sh
+bash tools/check-publication-boundary.sh
 pipx run --spec "reuse[charset-normalizer]==6.3.0" reuse lint
 git diff --check
 ```
@@ -171,6 +171,7 @@ shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linu
   tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh \
   tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/get-started-source-changed.sh \
   tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
+shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
 npm ci --ignore-scripts --prefix tools/eslint
 bash tools/eslint-web-selftest.sh
 sh tools/setup-mbedtls-selftest.sh
