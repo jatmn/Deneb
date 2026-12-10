@@ -560,8 +560,8 @@ on the one before:
    reported at the right positions.
 5. **Backlight and reset button.** Backlight on GPIO 19 as a GPIO. The reset
    button on GPIO 38 belongs to Deneb and has no OpenWrt action. The
-   connectivity board has a buzzer that UltiMaker firmware keeps quiet,
-   apparently through GPIO 18
+   connectivity board has a buzzer on GPIO 18, which a test on the printer
+   sounded. UltiMaker firmware appears to keep it quiet
    ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)).
    Done when the running image switches the backlight on and off through
    GPIO 19 with no sound from the buzzer, reads the reset button on GPIO 38

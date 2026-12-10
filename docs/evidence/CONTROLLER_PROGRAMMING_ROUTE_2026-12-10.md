@@ -2,8 +2,9 @@
 
 Date: 2026-12-10
 Evidence boundary: **SOURCE** read from UltiMaker's stock firmware image, plus
-the owner's photos of one UltiMaker 2+ Connect. Nothing here was run on a
-printer, and nothing was measured.
+the owner's photos of one UltiMaker 2+ Connect. One test ran on the printer
+(**TARGET**): the buzzer test under [The buzzer](#the-buzzer). Nothing else
+here was run on a printer, and nothing was measured.
 
 ## What this records
 
@@ -69,7 +70,31 @@ firmware does not appear to sound it. The one trace is in `backlight.py`:
 before it starts the backlight on PWM channel 1 (GPIO 19), it switches the
 pin of PWM channel 0 (GPIO 18) to its PWM function, under the comment
 "Prevent sound from screen brightness pwm". That suggests the buzzer is on
-GPIO 18 and is kept quiet on purpose. It is not confirmed.
+GPIO 18 and is kept quiet on purpose.
+
+The pin was then tested on the owner's printer (2026-12-10). The printer ran
+the old Deneb install on UltiMaker's firmware base (Linux 4.14.81), was idle,
+and had both heater targets at 0. Commands went over the serial console.
+
+1. GPIO 18 was exported through `/sys/class/gpio`, set as an output, and
+   switched high and low 400 times from a shell loop. That took 0.2 seconds,
+   so the tone was about 2 kHz. This ran three times, one second apart. The
+   owner heard three beeps, with a rough tone.
+2. The pin was switched to its PWM function
+   (`omega2-ctrl gpiomux set pwm0 pwm`), and PWM channel 0 of
+   `/sys/class/pwm/pwmchip0` played tones at 2.0 kHz, 2.1 kHz, 2.6 kHz,
+   2.7 kHz, 3.1 kHz and 4.0 kHz with a 50 % duty cycle, each for well under
+   a second. The owner heard these as clean tones and preferred a single
+   beep at 2.7 kHz of roughly 80 milliseconds.
+
+After each run the pin was set low, made an input and released, and its pin
+group was set back to GPIO, as it was before the test. No other pin was
+driven.
+
+This establishes that the buzzer sounds when GPIO 18 carries a tone in the
+audible range, whether the pin is switched as a GPIO or driven by PWM
+channel 0. The tone from PWM channel 0 is the cleaner one. What the owner
+heard is their report; no sound level or frequency was measured.
 
 ## Hardware: the owner's photos
 
@@ -102,6 +127,8 @@ Not established:
   serial line and power share that cable;
 - the controller's supply voltage, and what sits between the module's
   3.3 V pins and the controller;
-- that the buzzer is on GPIO 18, and whether it makes a sound when the
-  backlight is driven and GPIO 18 is left as it is after reset;
+- whether the buzzer makes a sound when the backlight is driven and GPIO 18
+  is left as it is after reset, which is what the stock comment implies;
+- how the buzzer is driven (the parts next to it were not traced), and
+  whether holding GPIO 18 high for a long time is safe for it;
 - whether any of this differs on other board revisions.
