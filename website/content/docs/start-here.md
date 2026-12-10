@@ -1,52 +1,35 @@
 ---
 title: Getting started
-kicker: "Section 01 // Installation & Updates"
-subtitle: "First-time two-stage migration from stock UltiMaker 2+ Connect firmware and day-2 .deneb stack updates."
-badge: "3 guides"
+kicker: "Section 01 // Installation"
+subtitle: "Whether Deneb can be installed today, how the install is planned to work, and what to do with a printer on the retired two-file install."
+badge: "2 guides"
 badgeType: info
 weight: 5
+releaseNotice: false
 sidebar:
   separator: true
 ---
 
-<div class="deneb-pipeline" aria-label="Two-stage install summary">
-  <div class="deneb-stage deneb-stage-accent">
-    <span class="deneb-stage-kicker">Stage 01 · Bootstrap</span>
-    <h3>Stock firmware → Bootstrap bridge</h3>
-    <span class="deneb-stage-file">Deneb_get_started.img</span>
-    <p>Installed once from the stock USB updater to enable SSH, Deneb splash branding, and <code>.deneb</code> package support.</p>
-  </div>
-  <div class="deneb-stage">
-    <span class="deneb-stage-kicker">Stage 02 · Native stack &amp; updates</span>
-    <h3>Bootstrap → Full Deneb stack</h3>
-    <span class="deneb-stage-file">Deneb_Update_&lt;version&gt;.deneb</span>
-    <p>Built and audited locally; deploys the native LVGL UI, print service, Web UI, mDNS, and every later update.</p>
-  </div>
+<div class="deneb-callout deneb-callout-danger">
+  <p class="deneb-callout-title">There is no Deneb release to install</p>
+  <p>Deneb is being rebuilt as one complete firmware image, and that image does not exist yet. The earlier two-file install on top of UltiMaker's firmware is retired.</p>
 </div>
 
-<div class="deneb-hub-grid deneb-hub-3">
+<div class="deneb-hub-grid">
   <a class="deneb-hub-card" href="/docs/quick-start/">
     <div class="deneb-hub-top">
-      <span class="deneb-hub-tag">01 · Beginner</span>
+      <span class="deneb-hub-tag">01 · Not available yet</span>
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
-    <span class="deneb-hub-title">Getting started (easy guide)</span>
-    <span class="deneb-hub-desc">Download the prebuilt bootstrap image and install it via FAT32 USB.</span>
+    <span class="deneb-hub-title">Installing Deneb</span>
+    <span class="deneb-hub-desc">What is being built, how the one-file USB install is planned to work, recovery, and progress.</span>
   </a>
-  <a class="deneb-hub-card" href="/docs/getting-started/">
+  <a class="deneb-hub-card" href="/docs/earlier-install/">
     <div class="deneb-hub-top">
-      <span class="deneb-hub-tag">02 · Detailed</span>
+      <span class="deneb-hub-tag">02 · Retired</span>
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
-    <span class="deneb-hub-title">Technical installation</span>
-    <span class="deneb-hub-desc">Build packages, verify SHA-256 checksums, test SSH, and plan recovery.</span>
-  </a>
-  <a class="deneb-hub-card" href="/docs/updating/">
-    <div class="deneb-hub-top">
-      <span class="deneb-hub-tag">03 · Day-2</span>
-      <span class="deneb-hub-arrow" aria-hidden="true">→</span>
-    </div>
-    <span class="deneb-hub-title">Updating</span>
-    <span class="deneb-hub-desc">Install newer <code>.deneb</code> packages on an already-bootstrapped printer.</span>
+    <span class="deneb-hub-title">Earlier two-file install</span>
+    <span class="deneb-hub-desc">For printers that already run <code>Deneb_get_started.img</code> and a <code>.deneb</code> package: what still works and the way back to UltiMaker firmware.</span>
   </a>
 </div>

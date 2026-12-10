@@ -39,9 +39,8 @@ those paths too and uploads deploy artifacts on `main`.
 ## Deploy
 
 GitHub Actions workflow `.github/workflows/website.yml` builds on changes to
-this tree, `docs/GETTING_STARTED.md` (bootstrap host-package contract), and
-related assets, then on `main` uploads `website/public/` to a Bunny Storage
-Zone and purges the Pull Zone.
+this tree and related assets, then on `main` uploads `website/public/` to a
+Bunny Storage Zone and purges the Pull Zone.
 
 Repository secrets:
 
@@ -57,20 +56,46 @@ Disable Bunny Pull Zone JavaScript minification/rewriting so FlexSearch
 subresource integrity still matches.
 
 The first production deploy overlays files into Bunny Storage. Removed pages
-are not deleted automatically; purge the zone or delete stale objects if a
-path is retired. If an earlier deploy nested the site under a folder named
+are not deleted automatically. When a page is removed, add its old path to
+the `aliases` front matter of the page that replaces it, so the deploy
+overwrites the stale page with a redirect. Otherwise purge the zone or delete
+the stale objects. If an earlier deploy nested the site under a folder named
 after the storage zone, delete that folder in the Storage file manager after
 the next root upload.
 
-The homepage and docs index lead to the beginner guide at
-`/docs/quick-start/`. The technical installation article retains
-`/docs/getting-started/` and its heading links for existing bookmarks.
 Sidebar categories use Hextra's `sidebar.separator` front matter and page
 weights. Their pages also provide category links for mobile navigation.
 Keep the docs index grouped in the same order.
 
-Operator guides under `website/content/docs/` are the public copies. In-repo
-`docs/GETTING_STARTED.md` keeps the CI-guarded bootstrap host-package list;
-`website/content/docs/getting-started.md` Step 2 must stay aligned with it.
-`tools/ssh-bootstrap-patch-selftest.sh` greps both. Do not recopy operator
-how-to into `docs/`.
+Guides under `website/content/docs/` are the public copies. Do not recopy
+operator how-to into `docs/`.
+
+## Keep the site current
+
+deneb3d.dev is the user's source of truth for what can be installed and done
+with Deneb. It must never be behind the repository. A change that alters what
+a user can install, do, or must know updates the pages below in the same pull
+request. The site must not describe something a user cannot get, and must not
+leave out something they can.
+
+| When this changes | Update |
+| --- | --- |
+| Whether Deneb can be installed | `layouts/_partials/release-notice.html` (shown on every docs page), `content/docs/quick-start.md`, `content/docs/start-here.md`, the hero and section 03 of `content/_index.md`, and the first cards of `content/docs/_index.md` |
+| A work-order step in `docs/PROJECT_STATUS.md` starts or finishes | The Progress table in `content/docs/quick-start.md` |
+| The install or update steps, or what an install wipes | `content/docs/quick-start.md` |
+| Recovery, the return to UltiMaker firmware, or the official firmware link | "Recovery and the way back" in `content/docs/quick-start.md` |
+| The retired two-file install, or its builder is deleted | `content/docs/earlier-install.md` |
+| How the image is built | `content/docs/build-environment.md` and `content/docs/building-from-source.md` |
+| A touchscreen screen | `content/docs/touchscreen.md` and the captures in `docs/touchscreen-screens/` |
+| Web UI, Cura, network setup, or slicer behavior | The matching page under `content/docs/` |
+| A safety defect a user must know about | The page for the affected feature |
+
+`content/docs/quick-start.md` keeps the `/docs/quick-start/` path. It states
+the install status now and becomes the install guide when the first install
+file is offered. `/docs/getting-started/` and `/docs/updating/` are redirects
+from the retired guides.
+
+A docs page shows the release notice unless its front matter sets
+`releaseNotice: false`. Set that only on a page that already states the
+release status itself. Remove the notice from the partial when a release can
+be installed.

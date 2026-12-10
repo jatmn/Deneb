@@ -27,9 +27,8 @@ the [Cura technical guide](/docs/cura-technical/).
   </div>
   <div class="deneb-compare-card">
     <span class="deneb-compare-kicker">Stays on the printer</span>
-    <h3>Full Deneb firmware stack</h3>
-    <code class="deneb-kv-cmd">Deneb_Update_&lt;version&gt;.deneb</code>
-    <p>Required on the printer before connecting Cura. The get-started bootstrap image alone is not enough—finish <a href="/docs/getting-started/">Technical installation</a> first.</p>
+    <h3>Deneb firmware</h3>
+    <p>The printer must run Deneb before Cura can connect to it. Deneb cannot be installed yet: see <a href="/docs/quick-start/">Installing Deneb</a>.</p>
   </div>
 </div>
 
@@ -62,10 +61,9 @@ You need:
 
 - **UltiMaker Cura** on your computer. Deneb's documented tests used
   **Cura 5.13**. Other versions may work, but they have not been fully tested.
-- A printer that already has the **full Deneb software**. The get-started
-  image by itself is not enough. Finish
-  [Technical installation](/docs/getting-started/) first if that is all you
-  have installed.
+- A printer that runs **Deneb**. Deneb cannot be installed yet; see
+  [Installing Deneb](/docs/quick-start/). On the retired two-file install,
+  the `Deneb_get_started.img` file by itself is not enough.
 - Your computer and the printer on the **same trusted network**. The printer
   can use [Wi-Fi](/docs/wifi-setup/) or [Ethernet](/docs/ethernet-setup/).
 
@@ -141,8 +139,8 @@ and the printer is connected.
     <p>Use <strong>Add printer by IP</strong> in Cura's network-printer list and enter the printer's local IP address shown in its network settings.</p>
   </div>
   <div class="deneb-mini-card">
-    <h3>Offline or bootstrap-only printer</h3>
-    <p>Confirm you selected the network printer entry rather than an older offline one, and ensure the full Deneb <code>.deneb</code> package is installed (not just the get-started image).</p>
+    <h3>Printer shows as offline</h3>
+    <p>Confirm you selected the network printer entry rather than an older offline one, and that the printer shows the Deneb touchscreen, not the UltiMaker menu.</p>
   </div>
 </div>
 

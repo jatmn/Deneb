@@ -92,7 +92,7 @@ jobs:
           public_site_path() {
             case "$1" in
               website/*|assets/branding/*|docs/touchscreen-screens/*) return 0 ;;
-              docs/GETTING_STARTED.md|.github/workflows/website.yml) return 0 ;;
+              .github/workflows/website.yml) return 0 ;;
               tools/check-publication-boundary.sh|tools/check-markdown-links.sh) return 0 ;;
               website/scripts/check-site-links.sh|website/scripts/check-site-links-selftest.sh) return 0 ;;
             esac

@@ -6,6 +6,10 @@ publish `Deneb_get_started.img` and `DenebUM2CNetworkPrinting.curapackage`.
 The bootstrap overlay is not a stable firmware release. The Cura package is
 a desktop plugin, not printer firmware.
 
+The two-file install that `Deneb_get_started.img` belongs to is retired. It
+receives no fixes, including security fixes. A printer that runs it keeps the
+exposure described below; see https://deneb3d.dev/docs/earlier-install/.
+
 ## Bootstrap SSH Warning
 
 The implemented bootstrap package intentionally enables root SSH with the known

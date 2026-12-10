@@ -136,9 +136,10 @@ cmake --build build/ci-ui --parallel
 
 ## Installation
 
-Operator USB install is at https://deneb3d.dev/docs/getting-started/ and
-https://deneb3d.dev/docs/updating/. Stock firmware cannot install `.deneb`
-packages until bootstrap is present.
+The `.deneb` update package belongs to the retired two-file install and is
+kept only to load test builds onto a printer; see
+[the build notes](../docs/BUILD_ENVIRONMENT.md). Stock firmware cannot install
+`.deneb` packages until bootstrap is present.
 
 The installer will:
 - Back up the stock menu, printserver, coordinator, digitalfactory, and compile_all init scripts

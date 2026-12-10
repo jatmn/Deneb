@@ -1,20 +1,18 @@
-# Getting Started (in-repo)
+# Get-started bootstrap builder (retired install)
 
-Operator install, USB flashing, and SSH login steps live at
-https://deneb3d.dev/docs/getting-started/
+The install this builder belongs to is retired. Deneb used to be installed as
+`Deneb_get_started.img` followed by a `.deneb` update package on top of
+UltiMaker's firmware. That install gets no releases, fixes, or user
+documentation. The builder stays only so developers can load test code onto a
+printer, and it is deleted when the Deneb image runs the touchscreen UI.
+
+What a user can install is stated at https://deneb3d.dev/docs/quick-start/.
+Printers that already run this install are covered at
+https://deneb3d.dev/docs/earlier-install/.
 
 This file keeps the bootstrap **host-package contract** used by CI for
 `tools/build-get-started.sh`. Do not duplicate
 a shortened apt recipe in `README.md`.
-
-Day-2 `.deneb` updates for operators: https://deneb3d.dev/docs/updating/
-
-Operators can download a built `Deneb_get_started.img` from
-https://github.com/jatmn/Deneb/releases/tag/get-started instead of running this
-host build. This file remains the rebuild contract. GitHub Releases do not
-publish `.deneb` stack packages. The Cura plugin package is a separate
-`cura-plugin` release:
-https://github.com/jatmn/Deneb/releases/tag/cura-plugin.
 
 ## Step 2: Build the get-started bootstrap package
 

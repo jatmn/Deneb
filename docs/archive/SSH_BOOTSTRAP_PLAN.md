@@ -1,9 +1,8 @@
 # Deneb Get Started Installer
 
 > **Archived:** This is retained for historical traceability. It is not the
-> current project status or work queue. For the live operator guide, use
-> https://deneb3d.dev/docs/getting-started/ and
-> https://deneb3d.dev/docs/updating/.
+> current project status or work queue. The install it describes is retired;
+> see https://deneb3d.dev/docs/earlier-install/.
 > See also [../PROJECT_STATUS.md](../PROJECT_STATUS.md).
 
 The first implementation target is `Deneb_get_started.img`, a minimal USB update package that prepares a stock Ultimaker 2+ Connect for Deneb work.

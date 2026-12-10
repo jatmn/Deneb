@@ -515,11 +515,11 @@ credential_line=$(grep -n '^set_shadow_hash root ' "$installer" | cut -d: -f1)
 [ "$preflight_line" -lt "$apply_line" ]
 [ "$apply_line" -lt "$credential_line" ]
 
-# GETTING_STARTED and the public getting-started page share the bootstrap
-# host-package contract. README must not keep a second apt recipe that can
-# omit ca-certificates. The bootstrap builder must stay Python-free.
-bootstrap_docs="$repo_root/docs/GETTING_STARTED.md
-$repo_root/website/content/docs/getting-started.md"
+# GETTING_STARTED owns the bootstrap host-package contract. The public site
+# no longer documents this retired install. README must not keep a second apt
+# recipe that can omit ca-certificates. The bootstrap builder must stay
+# Python-free.
+bootstrap_docs="$repo_root/docs/GETTING_STARTED.md"
 bootstrap_markers='ca-certificates gcc libc6-dev tar
 bash tools/build-get-started.sh
 assets/branding/deneb-splash.rgb565.sha256'

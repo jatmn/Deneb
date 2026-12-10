@@ -34,7 +34,7 @@ sidebar:
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
     <span class="deneb-hub-title">Wi-Fi setup</span>
-    <span class="deneb-hub-desc">Interactive <code>wifi.txt</code> generator, encryption types, field aliases, and SSH NTP guide.</span>
+    <span class="deneb-hub-desc">Interactive <code>wifi.txt</code> generator, encryption types, field aliases, and time servers.</span>
   </a>
   <a class="deneb-hub-card" href="/docs/ethernet-setup/">
     <div class="deneb-hub-top">

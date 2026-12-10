@@ -10,7 +10,7 @@ weight: 50
 ---
 
 Deneb adds a local-network browser UI that stock UltiMaker 2+ Connect firmware
-did not ship. After a full `.deneb` install it is available at
+did not ship. On a printer running Deneb it is available at
 `http://PRINTER_IP/`.
 
 <div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
@@ -38,12 +38,12 @@ did not ship. After a full `.deneb` install it is available at
 
 <div class="deneb-callout deneb-callout-danger">
   <p class="deneb-callout-title">Trusted LAN only</p>
-  <p>Keep the printer on a <strong>trusted LAN</strong>. Bootstrap SSH still uses the known password <code>deneb</code> until you change it. The Cura cluster upload/control path is intentionally unauthenticated so stock Cura can print; do not expose the printer to the public internet.</p>
+  <p>Keep the printer on a <strong>trusted LAN</strong>. The Cura cluster upload/control path is intentionally unauthenticated so stock Cura can print; do not expose the printer to the public internet.</p>
 </div>
 
 ## Open it
 
-1. Finish [Technical installation](/docs/getting-started/) or [Updating](/docs/updating/).
+1. Use a printer that runs Deneb. [Installing Deneb](/docs/quick-start/) says what is available today.
 2. Put the printer on Ethernet or Wi-Fi ([Wi-Fi](/docs/wifi-setup/) /
    [Ethernet](/docs/ethernet-setup/)).
 3. Browse to `http://PRINTER_IP/`.
@@ -92,4 +92,4 @@ did not ship. After a full `.deneb` install it is available at
 
 - [Cura integration](/docs/cura/)
 - [Slicer compatibility](/docs/slicer-compatibility/)
-- [Technical installation](/docs/getting-started/)
+- [Installing Deneb](/docs/quick-start/)

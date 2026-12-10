@@ -7,7 +7,6 @@ on:
     paths:
       - "website/**"
       - "assets/branding/**"
-      - "docs/GETTING_STARTED.md"
       - "docs/touchscreen-screens/**"
       - ".github/workflows/website.yml"
   pull_request:
@@ -15,7 +14,6 @@ on:
     paths:
       - "website/**"
       - "assets/branding/**"
-      - "docs/GETTING_STARTED.md"
       - "docs/touchscreen-screens/**"
       - ".github/workflows/website.yml"
   workflow_dispatch:
