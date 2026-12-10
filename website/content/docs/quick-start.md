@@ -31,6 +31,14 @@ The image is planned to contain:
 - one file built by UltiMaker: the motion-controller firmware, unchanged.
   Deneb's own controller firmware, with published source, comes later.
 
+The first image will not do everything UltiMaker firmware does. Known gaps
+are print thumbnails, the pages shown when the material or nozzle does not
+match a print file, the material browser by brand, type, and color, and
+UltiMaker's welcome, recovered-print, and fault pages. Closing those gaps, and
+finishing the features Deneb adds, is step 7 of the
+[progress table](#progress). It starts when the image installs, updates, and
+recovers on a printer.
+
 ## How the install is planned to work
 
 Nothing in this section is available or proven on a printer yet.
@@ -92,7 +100,8 @@ It is updated in the same change that starts or finishes a step.
 | 4 | Install from UltiMaker firmware with one file | Not started |
 | 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | Not started. The earlier builds and releases are stopped |
 | 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Not started. Results from the earlier install do not count for the image |
-| 7 | Deneb's own motion-controller firmware with published source | Not started |
+| 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Not started. Parts exist and are listed on the feature pages; none is tested on the image |
+| 8 | Deneb's own motion-controller firmware with published source | Not started |
 
 No install file is offered before steps 1 to 4 of this table are done. The
 project status
