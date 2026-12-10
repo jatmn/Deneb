@@ -68,8 +68,21 @@ GPL-3.0-or-later, so this one stock file can be redistributed under that
 license's terms where the rest of the vendor image cannot.
 `tools/check-publication-boundary.ps1` allows it
 at `motion-controller/stock/cygnus-marlin.hex` only, and only with the exact
-content below. `.gitattributes` marks the path `-text` because the file has
-CRLF line endings that must not be normalized.
+content below, in the working tree and in every reachable commit.
+`.gitattributes` marks the path `-text` because the file has CRLF line endings
+that must not be normalized.
+
+Why a copy would be carried: today Deneb installs over the stock image and
+reads the copy that image already holds. The independent image planned in
+[Phase 3 of the roadmap](PLATFORM_MODERNIZATION_ROADMAP.md) replaces the whole
+firmware partition, including that copy, and bootloader USB recovery installs
+it without running any Deneb code that could save the file first. A printer
+installed that way can verify or restore its controller firmware only if the
+image brings the file. Two alternatives avoid carrying it: preserve the
+printer's own copy during an in-place migration, or have the user extract it
+from the official image. Neither covers a printer recovered through the
+bootloader. Whether to carry the file is a project-owner decision that this
+record does not make.
 
 | Property | Value |
 | --- | --- |
@@ -86,9 +99,10 @@ repository contains, including `Detected ADS7828 ADC chip`,
 `LOG:HOTEND Temperature Table not found` and `LOG:I2C RETRY`. A GitHub code
 search on 2026-12-09 returned no match for any of them. GPL-3.0 requires
 whoever conveys the binary to make the corresponding source available.
-Resolve this before a release distributes the file: obtain the matching
-source from UltiMaker, or carry a controller build reproduced from published
-source instead.
+Publishing the file in this repository conveys it just as a release does, so
+the obligation applies from the commit that adds it. It stays open until the
+matching source is obtained from UltiMaker, or a controller build reproduced
+from published source is carried instead.
 
 The separate AVR bootloader image in the stock programmer directory is not
 covered by this entry and stays outside the repository.

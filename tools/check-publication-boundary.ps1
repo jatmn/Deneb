@@ -24,13 +24,15 @@ $historyOutput = @(git -C $repoRoot log --all --name-only --format=)
 if ($LASTEXITCODE -ne 0) { throw "git history path scan failed" }
 $historicalPaths = @($historyOutput | Where-Object { $_ } | Sort-Object -Unique)
 # Each allowlisted path must be documented in docs/SOURCE_PROVENANCE.md together
-# with its marker text. An entry with Sha256 may be tracked, but only with
-# exactly that content.
+# with its marker text. An entry with Sha256 and GitBlob may be tracked, but
+# only with exactly that content, in the working tree, the index, and every
+# reachable commit, and only with its license and notice records.
 $publicationAllowlist = @(
     @{ Path = 'docs/ultimaker-api-v1.json'; Marker = '77,019-byte Swagger' },
     @{ Path = 'motion-controller/stock/cygnus-marlin.hex'
        Marker = '84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5'
-       Sha256 = '84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5' }
+       Sha256 = '84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5'
+       GitBlob = '3dbda2ef40ff8adacbe65188aedd9832485f0865' }
 )
 $historicalAllowlist = @($publicationAllowlist | ForEach-Object { $_.Path })
 $unexpectedHistoricalArtifacts = $historicalPaths | Where-Object {
@@ -55,12 +57,35 @@ foreach ($entry in $publicationAllowlist) {
          $provenance -notmatch [regex]::Escape($entry.Marker))) {
         throw "Historical publication allowlist entry is not documented: $allowedPath"
     }
-    if ($entry.Sha256 -and $isTracked) {
+    if (-not $entry.Sha256) { continue }
+
+    $blobIds = @(git -C $repoRoot rev-list --all --objects -- $allowedPath |
+        ForEach-Object {
+            $parts = $_ -split ' ', 2
+            if ($parts.Count -eq 2 -and $parts[1] -eq $allowedPath) { $parts[0] }
+        })
+    if ($LASTEXITCODE -ne 0) { throw "git history blob scan failed: $allowedPath" }
+    $indexEntry = @(git -C $repoRoot ls-files -s -- $allowedPath)
+    if ($LASTEXITCODE -ne 0) { throw "git index scan failed: $allowedPath" }
+    $blobIds += @($indexEntry | ForEach-Object { ($_ -split '\s+')[1] })
+    foreach ($blobId in ($blobIds | Sort-Object -Unique)) {
+        if ($blobId -ne $entry.GitBlob) {
+            throw "Allowlisted artifact has unpinned content in Git: $allowedPath ($blobId)"
+        }
+    }
+
+    if ($isTracked) {
         $allowedFile = Join-Path $repoRoot $allowedPath
         if (Test-Path -LiteralPath $allowedFile) {
             $actual = (Get-FileHash -LiteralPath $allowedFile -Algorithm SHA256).Hash
             if ($actual -ne $entry.Sha256) {
                 throw "Allowlisted artifact does not match its pinned SHA-256: $allowedPath"
+            }
+        }
+        foreach ($record in @('REUSE.toml', 'THIRD_PARTY_NOTICES.md')) {
+            $recordText = Get-Content -LiteralPath (Join-Path $repoRoot $record) -Raw
+            if ($recordText -notmatch [regex]::Escape($allowedPath)) {
+                throw "Tracked allowlisted artifact is missing from ${record}: $allowedPath"
             }
         }
     }
