@@ -460,6 +460,12 @@ exit gate of increment D, in Phase 6.
        cannot write to the card's filesystem, the touchscreen tells the
        user that this card must be formatted before it can be used, or
        that a different card is needed;
+     - without a usable card the image still starts and runs, with fewer
+       functions, because the system is on the module's internal flash and
+       the card only holds print files, print history, the material
+       catalog, and logs (same findings; `common/print/print_job_file.h`,
+       `print_history.h`, `material_catalog.h`). This is not tested: Deneb
+       has not been run without a card;
      - the image does not erase a card that already has its partitions.
 
      UltiMaker firmware does not ask. When either of its two ext4
@@ -469,8 +475,12 @@ exit gate of increment D, in Phase 6.
 
      Not decided: how the image recognises a changed card, where print
      files and logs go on a card that is used as it is and lacks the
-     image's two partitions, and what the printer can do while it has no
-     usable card. The proposal for the first point is to store the card
+     image's two partitions, and which functions stay available without
+     a usable card. Those folders have fixed paths, so without a mounted
+     card they are on the internal flash, which is 32 MB in total and also
+     holds the system. The proposal is that the image notices the missing
+     card and refuses what needs it, instead of writing there. The proposal
+     for the first point is to store the card
      identity that the kernel reports and to compare it at startup; the
      kernel of the UltiMaker firmware base reports one for the owner's card
      (same findings), and this is not tested on the image's kernel.
