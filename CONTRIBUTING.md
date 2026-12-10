@@ -28,7 +28,10 @@ the requested work.
   framework on the printer or in firmware/host packaging. The `website/`
   public docs site (Hugo + Hextra, GitHub Actions, and Bunny static hosting)
   is the approved exception for deneb3d.dev. It must not add Python, ship a
-  printer runtime, or replace the printer Web UI.
+  printer runtime, or replace the printer Web UI. The Deneb image build is
+  the second approved exception: it uses the OpenWrt build system at the
+  pinned release. The tools that build system needs on the build machine,
+  a Python interpreter among them, are not Deneb Python.
 - New Python source, dependencies, tools, generated Python, or target-side
   Python runtime use are explicitly forbidden.
 - Existing Python files do not make Python an accepted Deneb implementation
