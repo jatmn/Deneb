@@ -233,8 +233,19 @@ a complete replacement image with an independently tested recovery path.
    technically permitted.
 3. Verify recovery through serial/U-Boot without overwriting production state.
 4. There is one printer and no spare printer or controller (owner,
-   2026-12-10). Every step runs on that printer, so a step that writes flash
-   starts only when all of these hold:
+   2026-12-10). This item used to say: "Establish a spare-controller or
+   spare-printer test target. Do not make the first base-image or Marlin
+   experiment on the only recoverable machine." The owner's decision
+   replaces that rule, because no second device exists. Every step runs on
+   the one printer, so a step that writes flash starts only when all of
+   these hold:
+   - item 3 has passed on this printer without writing flash: with the
+     reset button held at power-up, the bootloader's recovery menu appears
+     on the serial console, and the bootloader reads the whole recovery
+     file from the USB stick into RAM, where its checksum matches;
+   - the file that restores the printer is at hand and its hash is checked:
+     UltiMaker's firmware file for the printer's flash, and the carried
+     stock firmware for the controller;
    - the dumps of item 2 are held off the printer, with their hashes;
    - a serial console is connected and reaches the bootloader;
    - the write leaves both bootloaders alone: the printer's stock bootloader
@@ -243,10 +254,11 @@ a complete replacement image with an independently tested recovery path.
    - the owner has authorized that step.
 
    The first write to the printer's flash is the recovery proof of step 2.
-   It uses the stock bootloader's own USB recovery, so the way back is the
-   first thing proven. If that proof fails, no later step writes flash until
-   it passes. A failed write can still leave the printer unusable until it
-   is repaired; these conditions lower that risk and do not remove it.
+   It uses the stock bootloader's own USB recovery to write UltiMaker's
+   firmware file, so the way back is the first thing written and proven. If
+   that proof fails, no later step writes flash until it passes. A failed
+   write can still leave the printer unusable until it is repaired; these
+   conditions lower that risk and do not remove it.
 
    Proposal, not decided: keep an external SPI flash programmer and an AVR
    ISP programmer at hand as the last resort, so the dumps of item 2 can be
@@ -660,7 +672,8 @@ Phase 3 item 6 is step 4.
 
     One part is not decided. The Web UI password is optional: first-visit
     setup offers a password or Open Access, and before that setup is done
-    every request is accepted (`web/src/api_auth.c`). In both cases anyone
+    a request needs no credential (`api_auth_is_disabled()` in
+    `web/src/api_auth.c` is true until setup is complete). In both cases anyone
     on the local network could use the Web UI switch and then log in as
     `root` with the default password, which is public. Whether the Web UI
     switch works without a Web UI password is an open owner decision; the
