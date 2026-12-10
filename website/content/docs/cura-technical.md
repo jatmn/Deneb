@@ -1,7 +1,7 @@
 ---
 title: Cura technical guide
 kicker: "05 // Technical Reference"
-subtitle: "mDNS advertisement, cluster REST endpoints, streaming .ufp extraction, plugin packaging, and open release blockers for UltiMaker Cura 5.13 integration."
+subtitle: "mDNS advertisement, cluster REST endpoints, streaming .ufp extraction, plugin packaging, and open work for UltiMaker Cura 5.13 integration."
 badge: "REST · mDNS · UFP"
 badgeType: info
 audience: "Developers & integrators"
@@ -61,7 +61,7 @@ For controller-command differences and non-Cura profile requirements, see
   </div>
   <div class="deneb-mini-card">
     <h3><code>cura-plugin</code> release</h3>
-    <p>Rolling <a href="https://github.com/jatmn/Deneb/releases/tag/cura-plugin" target="_blank" rel="noopener noreferrer">GitHub release</a> publishing the <code>.curapackage</code>. It is the only file Deneb publishes today.</p>
+    <p>Rolling <a href="https://github.com/jatmn/Deneb/releases/tag/cura-plugin" target="_blank" rel="noopener noreferrer">GitHub release</a> publishing the <code>.curapackage</code>. It is the only current Deneb download. The retired get-started image is kept only as a developer pre-release and is not rebuilt.</p>
   </div>
 </div>
 

@@ -165,7 +165,7 @@ layout: hextra-home
       <h2 id="deneb-install-heading" class="deneb-section-title">How installing is planned to work</h2>
     </div>
     <p class="deneb-section-note">
-      Not available yet. Deneb is being rebuilt as a complete firmware image, and no install file is offered until recovery is proven on a printer and the known safety problems are fixed.
+      Not available yet. Deneb is being rebuilt as a complete firmware image, and no install file is offered until recovery is proven on a printer and the known safety and release-blocking problems are fixed on the image.
     </p>
   </div>
   <div class="deneb-pipeline">
