@@ -478,8 +478,8 @@ exit gate of increment D, in Phase 6.
      that takes all the rest. A card that already has UltiMaker's two
      partitions keeps them and its unused space until the user reformats it
      (Phase 6, Part B). The largest card that works is not established:
-     Onion documents the module's SD interface as SDXC with a maximum of
-     2 TB
+     Onion documents the SD interface behind the microSD slot of the
+     Omega2+ module as SDXC with a maximum of 2 TB
      ([Onion, checked 2026-12-10](https://documentation.onioniot.com/omega2-docs/hardware-interfaces/sdio)),
      and only a 16 GB card has run in this printer;
    - factory MAC/calibration and U-Boot environment preservation.
