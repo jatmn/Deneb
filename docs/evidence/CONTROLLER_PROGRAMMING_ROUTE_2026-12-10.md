@@ -86,10 +86,26 @@ and had both heater targets at 0. Commands went over the serial console.
    2.7 kHz, 3.1 kHz and 4.0 kHz with a 50 % duty cycle, each for well under
    a second. The owner heard these as clean tones and preferred a single
    beep at 2.7 kHz of roughly 80 milliseconds.
+3. Six variants of that single beep followed, again on PWM channel 0. The
+   table lists them. The owner named variants 4, 5 and 6 as the most
+   pleasant and asked to keep them for reference.
 
-After each run the pin was set low, made an input and released, and its pin
-group was set back to GPIO, as it was before the test. No other pin was
-driven.
+| Variant | Frequency | Period written | Duty cycle | Length, roughly |
+| --- | --- | --- | --- | --- |
+| 1 | 2.7 kHz | 370370 ns | 50 % | 80 ms |
+| 2 | 2.7 kHz | 370370 ns | 50 % | 40 ms |
+| 3 | 2.7 kHz | 370370 ns | 50 % | 150 ms |
+| 4, preferred | 2.4 kHz | 416667 ns | 50 % | 80 ms |
+| 5, preferred | 3.0 kHz | 333333 ns | 50 % | 80 ms |
+| 6, preferred | 2.7 kHz | 370370 ns | 10 % | 80 ms |
+
+The lengths are estimates. The printer's shell has no delay shorter than one
+second, so each tone was timed with an empty loop that was calibrated once
+(2000 passes in 0.36 seconds).
+
+After each run PWM channel 0 was released, the pin's group was set back to
+GPIO as it was before the test, and the pin was set low, made an input and
+released. No other pin was driven.
 
 This establishes that the buzzer sounds when GPIO 18 carries a tone in the
 audible range, whether the pin is switched as a GPIO or driven by PWM
