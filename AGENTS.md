@@ -70,9 +70,14 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
   add Python, ship a target runtime, or replace the printer Web UI. The Deneb
   image build under `image/` is the second exception: it uses the OpenWrt
   build system at the pinned release, as the roadmap's Direction requires.
-  The image contains no Python. Whether the machine that builds it may run
-  the Python interpreter the OpenWrt build system needs is an open owner
-  decision in the roadmap; this file does not allow it.
+  The machine that builds the image may run the Python interpreter the
+  OpenWrt build system needs (owner decision, 2026-12-10). That interpreter
+  is a tool of the build machine, like `make`. It adds no Python file to this
+  repository, and no build step that Deneb writes uses it.
+- The image never contains Python: no interpreter, library, module,
+  bytecode, or script, and no package that depends on one. Nothing in Deneb's
+  firmware uses Python. The image build checks the finished root filesystem
+  and fails if it finds any.
 - New Python source, dependencies, tools, generated Python, and target-side
   Python use are forbidden.
 - Existing Python files are bounded legacy/host integration exceptions. Only

@@ -22,7 +22,8 @@ Goal 6 is last.
 1. **Its own image.** One firmware image that the project builds from public
    upstream sources on a current OpenWrt release, with no UltiMaker
    application files.
-2. **No Python.** Nothing on the printer runs or contains Python.
+2. **No Python.** Nothing on the printer runs or contains Python, and every
+   image build checks that.
 3. **A way back.** An owner can recover a failed install and can return the
    printer to UltiMaker firmware, and both are proven on hardware.
 4. **Functional parity with UltiMaker firmware.** An owner can do on Deneb
@@ -166,7 +167,6 @@ written at the place the last column names and the row is removed.
 
 | Decision | Needed before | Written at |
 | --- | --- | --- |
-| Whether the machine that builds the image may run a Python interpreter. The OpenWrt build system needs one on the build machine and does not run without it. `AGENTS.md` forbids new Python tools and does not say whether that covers a prerequisite of the build machine. No Python source is added to the repository and none is in the image either way | The first CI build of the image (step 1, piece 1) | `AGENTS.md` and `CONTRIBUTING.md`, Technical Direction |
 | Which printer runs the steps that write flash, and whether a second printer or controller is used as the test target | Step 2 | Phase 0 item 4 |
 | Remote shell access on the image: whether it has SSH, and how the login is protected. Proposal until then: no image has a network login with a known password, and test images use the serial console | The first image that leaves a developer's bench | Phase 3 item 2 |
 | The rule for when an update from one Deneb image to a newer one wipes user data | The updater is built (step 5) | Direction, "Three install paths" |
@@ -176,8 +176,7 @@ written at the place the last column names and the row is removed.
 | Whether authentication for network control must be in place for the first release | An image is offered to users | Phase 4 item 9 |
 | Wi-Fi setup without a USB stick | That work starts (step 7) | Phase 6, Part A, item 3 |
 
-The first row holds back step 1: its build cannot run in CI until the owner
-answers. None of the others does.
+None of these holds back step 1.
 
 Some choices are engineering choices, not owner decisions. Whoever does the
 work makes them, measures where the item says to measure, and records the
@@ -364,8 +363,12 @@ exit gate of increment D, in Phase 6.
    - the Deneb Web UI, served by lighttpd built in this source build from the
      OpenWrt packages feed recipe, with only the modules the Deneb
      configuration uses;
-   - no Python, pip, setuptools, compiler, package feed daemon, LuCI, database,
-     or unused server packages;
+   - no Python of any kind: no interpreter, library, module, bytecode, or
+     script, and no package that depends on one. Every image build checks
+     the finished root filesystem and fails if it finds any
+     (see [Step 1 in detail](#step-1-in-detail));
+   - no pip, setuptools, compiler, package feed daemon, LuCI, database, or
+     unused server packages;
    - only required USB/MMC/filesystem/network/crypto support;
    - client-only networking: Ethernet and Wi-Fi station as DHCP clients, with
      no DHCP/DNS server, no access-point mode, and no AP-capable Wi-Fi daemon.
@@ -449,11 +452,19 @@ on the one before:
 
 1. **Recipe and CI.** The pin, the configuration seed, the build script, and
    the workflow. The seed already leaves out what Phase 3 item 2 forbids and sets
-   client-only networking. Done when the workflow builds an image from a
-   clean checkout, the build can be repeated from the pin alone, the new
-   paths are known to `tools/select-ci-validation.sh` and to the Validation
-   section of `AGENTS.md`, and what the build fetches is recorded in
-   [SOURCE_PROVENANCE.md](SOURCE_PROVENANCE.md). No printer is needed.
+   client-only networking. The OpenWrt build system needs a Python
+   interpreter on the build machine, and the owner allows that
+   (2026-12-10); the recipe adds no Python file of its own. The build script
+   ends with a check of the finished root filesystem and of the list of
+   installed packages. The check fails the build if it finds a Python
+   interpreter, a Python package, a Python library directory, a `.py`,
+   `.pyc`, or `.pyo` file, or a script whose first line names Python. Done
+   when the workflow builds an image from a clean checkout, the build can be
+   repeated from the pin alone, that check passes on the image and a
+   self-test shows it failing on a root filesystem with a Python file added,
+   the new paths are known to `tools/select-ci-validation.sh` and to the
+   Validation section of `AGENTS.md`, and what the build fetches is recorded
+   in [SOURCE_PROVENANCE.md](SOURCE_PROVENANCE.md). No printer is needed.
 2. **Printer device tree.** Written from the probe's
    ["Device tree used"](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md#device-tree-used)
    and its hardware facts. The test device trees of the probe were not

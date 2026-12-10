@@ -30,8 +30,11 @@ the requested work.
   is the approved exception for deneb3d.dev. It must not add Python, ship a
   printer runtime, or replace the printer Web UI. The Deneb image build is
   the second approved exception: it uses the OpenWrt build system at the
-  pinned release. This does not lift the Python rule below; the roadmap
-  lists the build machine's Python interpreter as an open owner decision.
+  pinned release. The machine that builds the image may run the Python
+  interpreter the OpenWrt build system needs; this adds no Python file to
+  the repository and does not lift the Python rule below.
+- The image never contains Python: no interpreter, library, module,
+  bytecode, or script. The image build checks this and fails otherwise.
 - New Python source, dependencies, tools, generated Python, or target-side
   Python runtime use are explicitly forbidden.
 - Existing Python files do not make Python an accepted Deneb implementation
