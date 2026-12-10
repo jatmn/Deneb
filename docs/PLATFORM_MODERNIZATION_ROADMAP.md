@@ -157,15 +157,13 @@ by [the 2026-12-09 target probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.m
 the dumps stay with the tester. Item 3 and the recovery runbook of its exit
 gate are step 2. Item 5 is step 6.
 
-Item 4 protects the only printer that can be recovered, and it names the
-RAM boot of step 1 as its one exception. The reasons: a RAM boot writes
-nothing to flash, the device tree marks the `firmware` partition read-only,
-and the installed firmware starts again at the next normal boot. The probe
-ran this way on one printer: the installed firmware ran again after each
-test, and the flash content it compared was unchanged. In step 1 the owner
-authorizes each test and names the printer it runs on. The spare target of
-item 4 is needed before step 2, the first step that writes flash; which
-printer that is, is an open owner decision below.
+Item 4 says what protects the one printer; there is no spare. Step 1 does
+not write flash at all: a RAM boot writes nothing, the device tree marks the
+`firmware` partition read-only, and the installed firmware starts again at
+the next normal boot. The probe ran this way: the installed firmware ran
+again after each test, and the flash content it compared was unchanged. The
+owner authorizes each test on the printer. The conditions of item 4 apply
+from step 2, the first step that writes flash.
 
 ## Open Owner Decisions
 
@@ -176,7 +174,6 @@ written at the place the last column names and the row is removed.
 
 | Decision | Needed before | Written at |
 | --- | --- | --- |
-| Which printer runs the steps that write flash, and whether a second printer or controller is used as the test target | Step 2 | Phase 0 item 4 |
 | The rule for when an update from one Deneb image to a newer one wipes user data | The updater is built (step 5) | Direction, "Three install paths" |
 | Whether and how the installer installs an image without a Deneb signature, and whether it accepts a raw OpenWrt image at all | The installer is built (step 5) | Phase 4 item 2 |
 | The release channels, and what a scheduled build is offered as | The release process is built (step 5) | Phase 4 item 9 |
@@ -234,12 +231,25 @@ a complete replacement image with an independently tested recovery path.
    firmware, and controller application/bootloader where legally and
    technically permitted.
 3. Verify recovery through serial/U-Boot without overwriting production state.
-4. Establish a spare-controller or spare-printer test target. Do not make the
-   first base-image or Marlin experiment on the only recoverable machine.
-   The one exception is the RAM boot of step 1, which writes nothing to
-   flash. The paragraph on Phase 0 in
-   [How to classify work](#how-to-classify-work) gives the reasons and the
-   conditions.
+4. There is one printer and no spare printer or controller (owner,
+   2026-12-10). Every step runs on that printer, so a step that writes flash
+   starts only when all of these hold:
+   - the dumps of item 2 are held off the printer, with their hashes;
+   - a serial console is connected and reaches the bootloader;
+   - the write leaves both bootloaders alone: the printer's stock bootloader
+     is never written, and the controller flasher never writes the
+     controller's bootloader region;
+   - the owner has authorized that step.
+
+   The first write to the printer's flash is the recovery proof of step 2.
+   It uses the stock bootloader's own USB recovery, so the way back is the
+   first thing proven. If that proof fails, no later step writes flash until
+   it passes. A failed write can still leave the printer unusable until it
+   is repaired; these conditions lower that risk and do not remove it.
+
+   Proposal, not decided: keep an external SPI flash programmer and an AVR
+   ISP programmer at hand as the last resort, so the dumps of item 2 can be
+   written back if the bootloader recovery itself fails.
 5. Re-run the latest no-coordinator matrix and close or reopen every dated
    checklist item.
 
