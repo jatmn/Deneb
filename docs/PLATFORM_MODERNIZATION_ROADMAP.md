@@ -476,14 +476,19 @@ exit gate of increment D, in Phase 6.
      Not decided: how the image recognises a changed card, where print
      files and logs go on a card that is used as it is and lacks the
      image's two partitions, and which functions stay available without
-     a usable card. Those folders have fixed paths, so without a mounted
-     card they are on the internal flash, which is 32 MB in total and also
-     holds the system. The proposal is that the image notices the missing
-     card and refuses what needs it, instead of writing there. The proposal
-     for the first point is to store the card
-     identity that the kernel reports and to compare it at startup; the
+     a usable card. On the UltiMaker firmware base the two kinds of data
+     fail differently without a mounted card (same findings). Print files,
+     print history, and the material catalog have fixed paths under
+     `/home/3D`, which is then on the internal flash; that flash is 32 MB
+     in total and also holds the system. The log directory is then in
+     `/tmp`, which is memory, so logs are lost at a reboot. The proposal is
+     that the image notices the missing card and refuses what needs
+     storage, instead of writing print files to the internal flash.
+
+     The proposal for recognising a changed card is to store the card
+     identity that the kernel reports and to compare it at startup. The
      kernel of the UltiMaker firmware base reports one for the owner's card
-     (same findings), and this is not tested on the image's kernel.
+     (same findings); this is not tested on the image's kernel.
 
      When the image sets up a card, it uses the whole card, whatever its
      size (owner decision, 2026-12-10). UltiMaker firmware always makes two
