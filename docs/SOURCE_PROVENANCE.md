@@ -68,7 +68,7 @@ file unmodified, exactly as extracted from the firmware image UltiMaker
 provides. UltiMaker built it; Deneb did not build or change it. Marlin is licensed
 GPL-3.0-or-later, so this one stock file can be redistributed under that
 license's terms where the rest of the vendor image cannot.
-`tools/check-publication-boundary.ps1` allows it
+`tools/check-publication-boundary.sh` allows it
 at `motion-controller/stock/cygnus-marlin.hex` only, and only with the exact
 content below, in the working tree and in every reachable commit.
 `.gitattributes` marks the path `binary` because the file has CRLF line

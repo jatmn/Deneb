@@ -17,7 +17,7 @@ For controller-command differences and non-Cura profile requirements, see
 - `deneb-api` serves the UltiMaker REST API v1-shaped endpoints and the
   single-printer `/cluster-api/v1/` endpoints Cura polls.
 - `cura/plugins/DenebUM2CNetworkPrinting` is the Cura plugin package source.
-- `tools/build-cura-plugin.ps1` builds `dist/DenebUM2CNetworkPrinting.curapackage`.
+- `tools/build-cura-plugin.sh` builds `dist/DenebUM2CNetworkPrinting.curapackage`.
 - The rolling [`cura-plugin` release](https://github.com/jatmn/Deneb/releases/tag/cura-plugin) publishes that built package. It is not attached to the get-started image release.
 
 ## Discovery Model
@@ -101,8 +101,8 @@ same file from source:
 
 
 
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-cura-plugin.ps1
+```sh
+bash tools/build-cura-plugin.sh
 ```
 
 Install `dist/DenebUM2CNetworkPrinting.curapackage` through Cura's package

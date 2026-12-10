@@ -47,7 +47,7 @@ unsafe motion, heating, flashing, update, and recovery behavior.
   bump it for overlay changes. Do not attach `.deneb` packages or the Cura
   plugin package to the get-started workflows. The rolling `cura-plugin`
   release rebuilds on `main` when Cura plugin sources,
-  `tools/build-cura-plugin.ps1`, or `.github/workflows/cura-plugin.yml`
+  `tools/build-cura-plugin.sh`, or `.github/workflows/cura-plugin.yml`
   change. It is not marked Latest, so
   the get-started release keeps that badge. Do not attach `.deneb` packages
   to the Cura plugin workflow.
@@ -155,8 +155,8 @@ re-run the checks or push a commit.
 
 Baseline repository checks:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/check-publication-boundary.ps1
+```sh
+bash tools/check-publication-boundary.sh
 pipx run --spec "reuse[charset-normalizer]==6.3.0" reuse lint
 git diff --check
 ```

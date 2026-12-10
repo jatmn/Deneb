@@ -57,7 +57,7 @@ For controller-command differences and non-Cura profile requirements, see
   </div>
   <div class="deneb-mini-card">
     <h3>Desktop Cura plugin</h3>
-    <p>Source under <code>cura/plugins/DenebUM2CNetworkPrinting</code>, packaged with <code>tools/build-cura-plugin.ps1</code>.</p>
+    <p>Source under <code>cura/plugins/DenebUM2CNetworkPrinting</code>, packaged with <code>tools/build-cura-plugin.sh</code>.</p>
   </div>
   <div class="deneb-mini-card">
     <h3><code>cura-plugin</code> release</h3>
@@ -163,26 +163,26 @@ Operators download the built package from the
 [Cura plugin release](https://github.com/jatmn/Deneb/releases/tag/cura-plugin):
 `DenebUM2CNetworkPrinting.curapackage` and
 `DenebUM2CNetworkPrinting.curapackage.sha256`. That release updates on `main`
-when the plugin sources, `tools/build-cura-plugin.ps1`, or
+when the plugin sources, `tools/build-cura-plugin.sh`, or
 `.github/workflows/cura-plugin.yml` change. It is a desktop plugin, not printer firmware,
 and it is not attached to the `get-started` image release.
 
 The steps below rebuild the same package from source. No printer firmware
 build is needed.
 
-On a Windows computer with Git and PowerShell installed, clone the repository
-if you do not already have it:
+On a computer with Git, `bash`, and `zip` installed (Linux, macOS, or WSL on
+Windows), clone the repository if you do not already have it:
 
-```powershell
+```sh
 git clone https://github.com/jatmn/Deneb.git
 cd Deneb
 ```
 
-If you already have a checkout, open PowerShell in that folder instead.
+If you already have a checkout, open a terminal in that folder instead.
 Build the plugin package from the repository root:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-cura-plugin.ps1
+```sh
+bash tools/build-cura-plugin.sh
 ```
 
 The output is `dist/DenebUM2CNetworkPrinting.curapackage`. Copy that file to

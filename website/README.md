@@ -28,7 +28,7 @@ provenance with any FlexSearch version bump.
 `/images/` target in `content/` does not map onto a content page or
 hugo.yaml mount. `scripts/build.sh` runs that check again against
 `public/` so missing built routes and heading fragments fail the build.
-`tools/check-publication-boundary.ps1` runs the source check (and
+`tools/check-publication-boundary.sh` runs the source check (and
 `scripts/check-site-links-selftest.sh`) on every required
 `policy-validation` run. When the revision range touches website-related
 paths (same set as `.github/workflows/website.yml`), `policy-validation`

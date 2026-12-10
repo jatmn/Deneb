@@ -13,15 +13,15 @@ on:
     branches: [main]
     paths:
       - cura/plugins/DenebUM2CNetworkPrinting/**
-      - tools/build-cura-plugin.ps1
+      - tools/build-cura-plugin.sh
       - .github/workflows/cura-plugin.yml
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - cura/plugins/DenebUM2CNetworkPrinting/**
-      - tools/build-cura-plugin.ps1
+      - tools/build-cura-plugin.sh
       - tools/inspect-cura-plugin-package.sh
-      - tools/inspect-cura-plugin-package-selftest.ps1
+      - tools/inspect-cura-plugin-package-selftest.sh
       - .github/workflows/cura-plugin.yml
   workflow_dispatch:
 
@@ -52,20 +52,21 @@ jobs:
 
       - name: Confirm package tools
         run: |
-          command -v pwsh
+          if ! command -v zip >/dev/null; then
+            sh tools/ci-apt-install.sh zip
+          fi
           if ! command -v unzip >/dev/null; then
             sh tools/ci-apt-install.sh unzip
           fi
 
       - name: Build Cura plugin package
-        shell: pwsh
-        run: tools/build-cura-plugin.ps1
+        run: bash tools/build-cura-plugin.sh
 
       - name: Inspect Cura plugin package
         run: |
           set -euo pipefail
           bash tools/inspect-cura-plugin-package.sh dist/DenebUM2CNetworkPrinting.curapackage
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/inspect-cura-plugin-package-selftest.ps1
+          bash tools/inspect-cura-plugin-package-selftest.sh
           hash=$(sha256sum dist/DenebUM2CNetworkPrinting.curapackage | awk '{print $1}')
           printf '%s  %s\n' "$hash" DenebUM2CNetworkPrinting.curapackage > dist/DenebUM2CNetworkPrinting.curapackage.sha256
           (cd dist && sha256sum --check DenebUM2CNetworkPrinting.curapackage.sha256)
