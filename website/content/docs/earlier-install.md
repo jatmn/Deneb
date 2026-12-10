@@ -13,7 +13,7 @@ aliases:
 
 <div class="deneb-callout deneb-callout-danger">
   <p class="deneb-callout-title">This install is retired</p>
-  <p>Deneb used to be installed in two files on top of UltiMaker's firmware: <code>Deneb_get_started.img</code>, then <code>Deneb_Update_&lt;version&gt;.deneb</code>. That install gets no new packages, no fixes, and no support. Do not install it on another printer.</p>
+  <p>Deneb used to be installed in two files on top of UltiMaker's firmware: <code>Deneb_get_started.img</code>, then <code>Deneb_Update_&lt;version&gt;.deneb</code>. That install gets no new builds, no fixes, and no support. Do not install it on another printer.</p>
 </div>
 
 ## What this means for your printer
