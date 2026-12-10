@@ -452,7 +452,19 @@ exit gate of increment D, in Phase 6.
      reports that UltiMaker support treats the card as replaceable. Setting
      up a card erases everything on it, so a replacement card with other
      files on it loses them; the site says so before an image is offered.
-     The image does not erase a card that already has its partitions;
+     The image does not erase a card that already has its partitions.
+     When the image sets up a card, it uses the whole card, whatever its
+     size (owner decision, 2026-12-10). UltiMaker firmware always makes two
+     4 GiB partitions and leaves the rest unused; on the owner's 16 GB card
+     that is about 6.4 GiB. How the space is divided is not decided. The
+     proposal is a log partition of a fixed size and a print-file partition
+     that takes all the rest. A card that already has UltiMaker's two
+     partitions keeps them and its unused space until the user reformats it
+     (Phase 6, Part B). The largest card that works is not established:
+     Onion documents the module's SD interface as SDXC with a maximum of
+     2 TB
+     ([Onion, checked 2026-12-10](https://documentation.onioniot.com/omega2-docs/hardware-interfaces/sdio)),
+     and only a 16 GB card has run in this printer;
    - factory MAC/calibration and U-Boot environment preservation.
 4. Build every Deneb component as a package of that source build. Prefer dynamic
    linking for libc and genuinely shared large libraries only after measuring
@@ -869,6 +881,7 @@ yet.
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
 | Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen, and an optional startup melody. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The melody is not chosen; the owner wants it to feel like space or science fiction, and euphoric. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). Not decided: the melody itself, and how the melody is switched off | Feedback tones on touch input at the recorded pitches, the setting on both screens, off after an install and kept across a reboot, and the startup melody, which the user can switch off |
 | A touchscreen setting that switches the Web UI on and off | Planned (owner, 2026-12-10). No code exists; the Web UI is always on today. Decided by the owner: the Web UI is on after an install and has no password until the user sets one. Not decided: when this is built, and whether "off" also stops the REST API and printing from Cura over the network. All three are served by the same lighttpd and `deneb-api` ([WEB_UI.md](WEB_UI.md)) | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page and cannot control the printer through it, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
+| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | Planned (owner, 2026-12-10). No code exists. The reformat gives the card the image's layout, which uses the whole card (Phase 3 item 3), so it is also how a card with UltiMaker's two 4 GiB partitions gets its unused space. Not decided: when this is built, and whether a card that holds another format is still set up at startup without asking, as Phase 3 item 3 says today, or only by this option | The option on both screens. It says that everything on the card is erased, print files and logs included, and asks the user to confirm. It is refused while a print is active. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.
