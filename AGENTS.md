@@ -37,10 +37,11 @@ unsafe motion, heating, flashing, update, and recovery behavior.
   build. There is no Windows or PowerShell build path; do not add one.
 - `COMPLIANCE.md`, `SECURITY.md`, and
   `docs/SOURCE_PROVENANCE.md` define publication, credential, and source
-  boundaries. GitHub Releases publish only
+  boundaries. The only release a workflow publishes is
   `DenebUM2CNetworkPrinting.curapackage`. No workflow publishes
-  `Deneb_get_started.img` or a `.deneb` package: that install is retired. Do
-  not add a publish job for either. The rolling `cura-plugin` release
+  `Deneb_get_started.img` or a `.deneb` package: that install is retired, and
+  any copy on the Releases page is an earlier build. Do not add a publish
+  job for either. The rolling `cura-plugin` release
   rebuilds on `main` when Cura plugin sources,
   `tools/build-cura-plugin.sh`, or `.github/workflows/cura-plugin.yml`
   change. Do not attach `.deneb` packages to the Cura plugin workflow.

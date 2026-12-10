@@ -1,9 +1,11 @@
 # Security Policy
 
 Deneb is experimental firmware for printers owned or controlled by the user.
-Only the current `main` branch receives security fixes. GitHub Releases
-publish `DenebUM2CNetworkPrinting.curapackage`. The Cura package is a desktop
-plugin, not printer firmware. No printer firmware is published.
+Only the current `main` branch receives security fixes. The only release a
+workflow publishes is `DenebUM2CNetworkPrinting.curapackage`. The Cura package
+is a desktop plugin, not printer firmware. No workflow publishes printer
+firmware; a `Deneb_get_started.img` still on the Releases page is an earlier
+build of the retired install.
 
 The two-file install that `Deneb_get_started.img` belongs to is retired. That
 image is no longer built or published, and the install receives no fixes,
