@@ -37,20 +37,13 @@ unsafe motion, heating, flashing, update, and recovery behavior.
   build. There is no Windows or PowerShell build path; do not add one.
 - `COMPLIANCE.md`, `SECURITY.md`, and
   `docs/SOURCE_PROVENANCE.md` define publication, credential, and source
-  boundaries. GitHub Releases publish `Deneb_get_started.img` and
-  `DenebUM2CNetworkPrinting.curapackage`. The rolling `get-started` release
-  rebuilds on `main` pushes when `tools/get-started-source-paths.txt` inputs
-  changed since that tag's last `source_sha`. The `nightly-get-started`
-  pre-release uses the same skip rule on the daily schedule or a
-  `nightly=true` dispatch, not on ordinary `main` pushes. The image version
-  token is a stock-updater compatibility number, not a Deneb semver; do not
-  bump it for overlay changes. Do not attach `.deneb` packages or the Cura
-  plugin package to the get-started workflows. The rolling `cura-plugin`
-  release rebuilds on `main` when Cura plugin sources,
+  boundaries. GitHub Releases publish only
+  `DenebUM2CNetworkPrinting.curapackage`. No workflow publishes
+  `Deneb_get_started.img` or a `.deneb` package: that install is retired. Do
+  not add a publish job for either. The rolling `cura-plugin` release
+  rebuilds on `main` when Cura plugin sources,
   `tools/build-cura-plugin.sh`, or `.github/workflows/cura-plugin.yml`
-  change. It is not marked Latest, so
-  the get-started release keeps that badge. Do not attach `.deneb` packages
-  to the Cura plugin workflow.
+  change. Do not attach `.deneb` packages to the Cura plugin workflow.
 
 Do not infer completion from a checkbox, implementation, old evidence file, or
 successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
@@ -178,7 +171,7 @@ bash tools/check-shell-scripts.sh
 shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-mbedtls.sh \
   tools/setup-mbedtls-selftest.sh tools/build-get-started.sh tools/build-update-release.sh \
   tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh \
-  tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/get-started-source-changed.sh \
+  tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh \
   tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
 npm ci --ignore-scripts --prefix tools/eslint
 bash tools/eslint-web-selftest.sh
@@ -187,7 +180,6 @@ sh tools/write-package-checksum-selftest.sh
 sh tools/ssh-bootstrap-patch-selftest.sh
 sh tools/png-to-rgb565-selftest.sh
 bash tools/select-ci-validation-selftest.sh
-bash tools/get-started-source-changed.sh --selftest
 sh tools/ci-apt-install.sh --selftest
 bash tools/deneb-compile-all-selftest.sh
 bash tools/deneb-stock-menu-prune-selftest.sh

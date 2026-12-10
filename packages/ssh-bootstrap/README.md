@@ -36,8 +36,7 @@ From the repository root, complete
 for your host. That procedure lists the host packages and runs the matching
 builder.
 
-GitHub Releases also publish this `Deneb_get_started.img` for hosts that do
-not rebuild it. `.deneb` stack packages are not published from that automation.
+No workflow publishes this image or a `.deneb` package.
 
 ## Install
 

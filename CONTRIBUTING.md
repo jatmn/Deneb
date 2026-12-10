@@ -97,10 +97,7 @@ wrapper completes all package audits.
 
 `Deneb_get_started.img` uses a fixed stock-updater version token (currently
 `0.2.8`). Raise it only if a newer UltiMaker firmware would outrank it; do
-not bump it for Deneb overlay changes. The rolling `get-started` release
-rebuilds on `main` pushes only when bootstrap sources change. The
-`nightly-get-started` pre-release applies that same skip on the daily
-schedule or a `nightly=true` dispatch. Do not add `.deneb` publish jobs
-without an explicit maintainer decision. The Cura plugin package is published
-by `.github/workflows/cura-plugin.yml` on its own `cura-plugin` release. Do
-not attach it to the get-started releases.
+not bump it for Deneb overlay changes. No workflow publishes
+`Deneb_get_started.img` or a `.deneb` package: that install is retired. Do not
+add a publish job for either. The Cura plugin package is published by
+`.github/workflows/cura-plugin.yml` on its own `cura-plugin` release.

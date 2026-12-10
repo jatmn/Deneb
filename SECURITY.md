@@ -1,13 +1,13 @@
 # Security Policy
 
 Deneb is experimental firmware for printers owned or controlled by the user.
-Only the current `main` branch receives security fixes. GitHub Releases may
-publish `Deneb_get_started.img` and `DenebUM2CNetworkPrinting.curapackage`.
-The bootstrap overlay is not a stable firmware release. The Cura package is
-a desktop plugin, not printer firmware.
+Only the current `main` branch receives security fixes. GitHub Releases
+publish `DenebUM2CNetworkPrinting.curapackage`. The Cura package is a desktop
+plugin, not printer firmware. No printer firmware is published.
 
-The two-file install that `Deneb_get_started.img` belongs to is retired. It
-receives no fixes, including security fixes. A printer that runs it keeps the
+The two-file install that `Deneb_get_started.img` belongs to is retired. That
+image is no longer built or published, and the install receives no fixes,
+including security fixes. A printer that runs it keeps the
 exposure described below; see https://deneb3d.dev/docs/earlier-install/.
 
 ## Bootstrap SSH Warning

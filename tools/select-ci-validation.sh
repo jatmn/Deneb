@@ -60,7 +60,7 @@ else
                 ;;
             *.sh) shell=true ;;
             .github/workflows/ci.yml) shell=true; bootstrap=true ;;
-            .github/workflows/get-started-img.yml|.github/workflows/cura-plugin.yml)
+            .github/workflows/cura-plugin.yml)
                 shell=true
                 ;;
         esac
@@ -84,7 +84,7 @@ else
             ui/*)
                 native=true
                 ;;
-            tools/eslint/*|tools/eslint-web-selftest.sh|tools/check-shell-scripts.sh|tools/select-ci-validation.sh|tools/select-ci-validation-selftest.sh|tools/check-publication-boundary.sh|tools/check-markdown-links.sh|tools/build-get-started.sh|tools/ssh-bootstrap-patch-selftest.sh|tools/build-cura-plugin.sh|tools/inspect-cura-plugin-package.sh|tools/inspect-cura-plugin-package-selftest.sh|tools/get-started-source-changed.sh|tools/get-started-source-paths.txt)
+            tools/eslint/*|tools/eslint-web-selftest.sh|tools/check-shell-scripts.sh|tools/select-ci-validation.sh|tools/select-ci-validation-selftest.sh|tools/check-publication-boundary.sh|tools/check-markdown-links.sh|tools/build-get-started.sh|tools/ssh-bootstrap-patch-selftest.sh|tools/build-cura-plugin.sh|tools/inspect-cura-plugin-package.sh|tools/inspect-cura-plugin-package-selftest.sh|tools/get-started-source-paths.txt)
                 ;;
             tools/*)
                 native=true
