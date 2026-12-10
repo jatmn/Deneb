@@ -7,6 +7,11 @@ This is not legal advice. It is the working project boundary for Deneb.
 - Do not commit full UltiMaker firmware images.
 - Do not commit extracted full root filesystems.
 - Do not commit `/home/cygnus`, `/home/lib/stardustWebsocketProtocol`, stock web assets, binaries, or modified complete firmware images.
+- One stock binary is allowed: the unmodified motion-controller firmware at
+  `motion-controller/stock/cygnus-marlin.hex`. It is a GPL-3.0-or-later Marlin
+  build, and the publication-boundary check pins its exact content. Its record
+  and open source obligation are in
+  [Source Provenance](docs/SOURCE_PROVENANCE.md#stock-motion-controller-firmware).
 - Do not commit recovered or decompiled vendor source unless a license clearly permits it.
 - Do not commit private keys, signing secrets, device credentials, access tokens, or device-unique identifiers.
 - Do commit original Deneb code, documentation, build scripts, installer scripts, compatibility implementations, and minimal patch/transformation logic where needed.
@@ -23,6 +28,10 @@ This is not legal advice. It is the working project boundary for Deneb.
 - The Cura plugin is LGPL-3.0-or-later; preserve its SPDX notices and Cura-compatible terms.
 - The compact material identifier catalog is derived from the CC0-1.0 Ultimaker/fdm_materials dataset at the pinned revision in docs/SOURCE_PROVENANCE.md.
 - Marlin firmware work: keep in a clearly separate GPL-compatible tree or fork and satisfy Marlin obligations.
+- Stock motion-controller firmware: GPL-3.0-or-later. When the file is added,
+  add `LICENSES/GPL-3.0-or-later.txt`, a `REUSE.toml` override, and a
+  `THIRD_PARTY_NOTICES.md` entry in the same change. A release that
+  distributes it must also offer the corresponding source.
 - Original Deneb documentation and example configuration files: `MPL-2.0`
   under the project default unless a file declares different terms.
 

@@ -23,7 +23,16 @@ if ($forbidden) {
 $historyOutput = @(git -C $repoRoot log --all --name-only --format=)
 if ($LASTEXITCODE -ne 0) { throw "git history path scan failed" }
 $historicalPaths = @($historyOutput | Where-Object { $_ } | Sort-Object -Unique)
-$historicalAllowlist = @('docs/ultimaker-api-v1.json')
+# Each allowlisted path must be documented in docs/SOURCE_PROVENANCE.md together
+# with its marker text. An entry with Sha256 may be tracked, but only with
+# exactly that content.
+$publicationAllowlist = @(
+    @{ Path = 'docs/ultimaker-api-v1.json'; Marker = '77,019-byte Swagger' },
+    @{ Path = 'motion-controller/stock/cygnus-marlin.hex'
+       Marker = '84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5'
+       Sha256 = '84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5' }
+)
+$historicalAllowlist = @($publicationAllowlist | ForEach-Object { $_.Path })
 $unexpectedHistoricalArtifacts = $historicalPaths | Where-Object {
     $_ -notin $historicalAllowlist -and (
         $_ -match '(?i)(^|/)(rootfs|extracted[-_]?firmware)(/|$)' -or
@@ -38,11 +47,22 @@ if ($unexpectedHistoricalArtifacts) {
 }
 
 $provenance = Get-Content -LiteralPath (Join-Path $repoRoot 'docs/SOURCE_PROVENANCE.md') -Raw
-foreach ($allowedPath in $historicalAllowlist) {
-    if ($historicalPaths -contains $allowedPath -and
+foreach ($entry in $publicationAllowlist) {
+    $allowedPath = $entry.Path
+    $isTracked = $tracked -contains $allowedPath
+    if (($isTracked -or $historicalPaths -contains $allowedPath) -and
         ($provenance -notmatch [regex]::Escape($allowedPath) -or
-         $provenance -notmatch '77,019-byte Swagger')) {
+         $provenance -notmatch [regex]::Escape($entry.Marker))) {
         throw "Historical publication allowlist entry is not documented: $allowedPath"
+    }
+    if ($entry.Sha256 -and $isTracked) {
+        $allowedFile = Join-Path $repoRoot $allowedPath
+        if (Test-Path -LiteralPath $allowedFile) {
+            $actual = (Get-FileHash -LiteralPath $allowedFile -Algorithm SHA256).Hash
+            if ($actual -ne $entry.Sha256) {
+                throw "Allowlisted artifact does not match its pinned SHA-256: $allowedPath"
+            }
+        }
     }
 }
 
