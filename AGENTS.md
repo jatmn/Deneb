@@ -79,7 +79,8 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
   firmware uses Python. The image build checks the finished root filesystem
   and fails if it finds any.
 - New Python source, dependencies, tools, generated Python, and target-side
-  Python use are forbidden.
+  Python use are forbidden. The one exception is the build machine's
+  interpreter named above.
 - Existing Python files are bounded legacy/host integration exceptions. Only
   remove them or make narrowly required maintenance to the existing Cura or
   host-tool boundary. Never expand the Python footprint.

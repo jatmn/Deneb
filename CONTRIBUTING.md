@@ -36,7 +36,8 @@ the requested work.
 - The image never contains Python: no interpreter, library, module,
   bytecode, or script. The image build checks this and fails otherwise.
 - New Python source, dependencies, tools, generated Python, or target-side
-  Python runtime use are explicitly forbidden.
+  Python runtime use are explicitly forbidden. The one exception is the
+  build machine's interpreter named above.
 - Existing Python files do not make Python an accepted Deneb implementation
   language. Changes to them must be limited to removing Python or narrowly
   maintaining an existing host-tool or Cura compatibility boundary; do not
