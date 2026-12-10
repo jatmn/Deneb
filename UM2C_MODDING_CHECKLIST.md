@@ -74,8 +74,8 @@ Documentation navigation and historical evidence are indexed in
 - [ ] Add Deneb image signing: public verification key in repo, private key
   outside repo, checksums/signatures in artifacts, and target-side verification
   before install.
-- [ ] Build release-channel UX for Stable/Nightly, with no silent updates and no
-  default telemetry.
+- [ ] Build release-channel UX for Stable/Nightly image releases, with no
+  silent updates and no default telemetry.
 - [ ] Preserve, document, and prove a deliberate official-firmware restore path.
 - [ ] Build the Deneb image from source in CI and prove install, reboot
   persistence, failed-install recovery, bootloader recovery, and restore on

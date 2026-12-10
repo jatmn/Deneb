@@ -183,7 +183,7 @@ Do not start or extend these. See
 | Access-point, captive-portal, or DHCP-server networking | Retired; the image is client only |
 | New features for stock file patching, the stock menu prune, the get-started migration, or the `.deneb` update-package installer | Frozen; defect fixes only until the image replaces them |
 | Signing, rollback metadata, and release channels for the `.deneb` update-package lane | Superseded; delivered by the image format and installer instead |
-| A printer with no Python on the stock base | Superseded; proven on the image |
+| A printer with no Python on the stock base | Superseded; to be proven on the image |
 
 Detailed phase gates are in
 [PLATFORM_MODERNIZATION_ROADMAP.md](PLATFORM_MODERNIZATION_ROADMAP.md).

@@ -18,7 +18,9 @@ checklist item, or plan disagrees, this section wins.
 
 - **One Deneb-built image.** Deneb becomes a single firmware image that the
   project builds from public upstream sources on a current OpenWrt release. It
-  contains no UltiMaker application files and no Python. Python removal is
+  contains no UltiMaker application files and no Python. The one
+  UltiMaker-built file it carries is the stock motion-controller firmware
+  (see the last rule). Python removal is
   finished by shipping that image, not by modifying the stock image further.
 - **The current product is maintained, not extended.** The stock image with a
   `.deneb` update package on top stays supported until the image replaces it.
@@ -32,11 +34,14 @@ checklist item, or plan disagrees, this section wins.
   access point, no DHCP or DNS server.
 - **Recovery is never traded away.** The stock bootloader is not replaced.
   Holding the reset button at power-up with a USB stick stays the recovery
-  route, and returning to UltiMaker firmware must be proven. UltiMaker's image
-  is linked, never redistributed.
+  route, and returning to UltiMaker firmware must be proven. UltiMaker's
+  printer firmware image is linked, never redistributed.
 - **Stock controller firmware first.** The motion controller keeps UltiMaker's
-  Marlin build, which the image brings unmodified. Deneb's own Marlin build,
-  with published source, comes last (Phase 5).
+  Marlin build, which the image brings unmodified. It is the only UltiMaker-built
+  file Deneb redistributes. It is a GPL-3.0-or-later Marlin build, and its
+  origin, license records and where to send source requests are in
+  [Source Provenance](SOURCE_PROVENANCE.md). Deneb's own Marlin build, with
+  published source, comes last (Phase 5).
 
 ### How to classify work
 
@@ -133,7 +138,8 @@ maintenance only.
 7. Maintenance only: the stock-image bootstrap.
    `packages/ssh-bootstrap/update.sh` patches the stock Cygnus files with
    POSIX `sh` and BusyBox-compatible `awk` instead of embedded Python
-   (**SOURCE + HOST** implemented). It stays the migration tool for
+   (**SOURCE + HOST** implemented). Verify first install, an idempotent
+   re-run, and rollback on stock firmware. It stays the migration tool for
    stock-based installs until the image replaces the read-only stock squashfs.
    Keep it working; do not add features to it.
 
@@ -299,7 +305,8 @@ matrix, and resource results no worse than the legacy Deneb base.
    signed releases, rollback metadata, and factory/official restore instructions.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
-image without any UltiMaker firmware image or extracted rootfs.
+image without UltiMaker's printer firmware image or an extracted rootfs. The
+carried stock motion-controller firmware is the only UltiMaker-built input.
 
 ## Phase 5 - Marlin Modernization
 

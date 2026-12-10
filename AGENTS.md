@@ -8,7 +8,9 @@ rules but must not weaken this file.
 
 Deneb replaces the stock printer's target-side Python services with compact C
 components, improves the touchscreen and local-network experience, and is
-becoming one reproducible Deneb-built firmware image with no stock files. The
+becoming one reproducible Deneb-built firmware image. That image carries one
+UltiMaker-built file, the stock motion-controller firmware, and no other stock
+files. The
 stock image with a `.deneb` update package on top is the current product: it is
 maintained, not extended. The target has very limited
 CPU, memory, and storage. Treat unnecessary dependencies, processes, memory,
