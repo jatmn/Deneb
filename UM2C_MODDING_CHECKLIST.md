@@ -291,6 +291,7 @@ long-soak proof.
 | `.deneb` installer | Retired with old Deneb; kept only to load test code onto a printer; deleted in planned sequence step 5, after the one-file install works |
 | Deneb-built image | Planned; upstream kernel boots from RAM on the printer, no build recipe yet |
 | Native print-service replacement | Experimental with strong bounded evidence; client workflows and long soak remain |
+| Stock parity and Deneb's own features | Planned for after the image rollout; roadmap Phase 6 |
 | Stable public release | Not ready |
 
 ## 12. Do Not Do

@@ -15,9 +15,15 @@ UltiMaker application files and no Python. Old Deneb, the stock image with a
 `.deneb` update package on top, is retired: no more releases, fixes, or
 backward compatibility. A printer on UltiMaker firmware or old Deneb moves to
 the image by a full wipe.
-The full statement and the rule for classifying work are in
-[the roadmap](PLATFORM_MODERNIZATION_ROADMAP.md#direction). Read it before
-picking up anything from the tables below.
+The image rollout comes first. When it is done, the remaining gaps against
+UltiMaker firmware are closed and Deneb's own features are finished (step 7
+of the [planned sequence](#planned-sequence)). Deneb's own controller firmware
+is last.
+The six goals are in
+[the roadmap](PLATFORM_MODERNIZATION_ROADMAP.md#goals), and the full statement
+and the rule for classifying work are in
+[its Direction section](PLATFORM_MODERNIZATION_ROADMAP.md#direction). Read
+them before picking up anything from the tables below.
 
 ## Current source and target boundary
 
@@ -79,6 +85,8 @@ picking up anything from the tables below.
 | First-class Web UI | **MVP + HOST + partial TARGET** | Four live status clients, event-driven REST polling, streaming multipart uploads, and completed or canceled Cura uploads now have host `lighttpd` proxy coverage (`deneb-proxy-upload-tests`). The installed starvation defect and full proxy/upload concurrency still require a current-package retest; other UX/security gates remain. |
 | Current distro and dependencies | **PLANNED** | Cross-builds now pin the OpenWrt `25.12.6` (GCC 14.3.0 / musl 1.2.5) MT7688 toolchain, and shared `libzmq.so.5` (`Cand 2M`) is evaluated and scoped to Phase 3. **TARGET** (2026-12-09, one printer): the unmodified upstream `v25.12.6` kernel with a printer device tree boots non-destructively from RAM; flash, SD, USB, UARTs, I2C, open-driver Wi-Fi, the display panel, and the backlight GPIO work, while a display driver, the touch interrupt, and backlight PWM need work in an owned build ([probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md)). No reproducible printer-specific current OpenWrt image, flash install, or rollback lane exists yet. |
 | Fully Deneb-owned firmware image | **EARLY / PLANNED; primary objective** | No build recipe exists yet. Display/touch drivers, MCU control and recovery, storage, factory data, client-only network configuration, the image format and installer, factory reset with a setup wizard, and both recovery routes must be owned and proven on a clean image build. The route from stock firmware is decided (one install file from the stock firmware-update screen, bootloader USB recovery as the fallback) and unproven. |
+| Functional parity with UltiMaker firmware | **SOURCE + partial TARGET; remaining gaps PLANNED after the rollout** | The stock touchscreen menus are mostly covered ([comparison](STOCK_UI_COVERAGE.md)). Known gaps: thumbnail preview and the stock material and nozzle conflict pages, the stock brand/type/color material browser, the stock welcome, update-success, recovered-print, fault, and cloud-state pages, and broader Digital Factory coverage. Wi-Fi setup without a USB stick and a notice of a newer release have no decided replacement. The comparison was made for old Deneb and covers the touchscreen only; it is repeated against the image ([roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware)). |
+| Deneb's own features | **SOURCE + partial TARGET; completion PLANNED after the rollout** | Built: swipe and drag touchscreen with added screens and languages, Cura printing over the local network, the Web UI and REST API, USB network setup, USB material import, and added diagnostics. None is proven on the image. Not built: remote-control authorization and its touchscreen indication, Web UI file management and history, extruder jog in the Web UI, and third-party slicer profiles ([roadmap Phase 6, Part B](PLATFORM_MODERNIZATION_ROADMAP.md#part-b---denebs-own-features)). |
 | Modern Marlin controller firmware | **SOURCE AUDIT; PORT NOT STARTED** | The command/protocol and slicer boundary is inventoried. Modern Marlin has conflicting command meanings and lacks the Connect board, hardware, safety, and serial-protocol port; no recoverable test build exists. |
 
 ## Done and currently supported
@@ -122,7 +130,8 @@ code onto a printer for testing, but a result from it does not close a row.
 | 7 | Finish no-coordinator target acceptance | Replacement coverage exists across all 7 scoped workstreams: 3 complete, 4 partial. Stock coordinator disablement, clean idle, rejected upload, LAN/API completion, and LAN/API abort have no-Python target proof; material, leveling Cancel, safe Pause/Resume, diagnostics, and recovery gaps remain | Full workflow matrix passes on the image, which has no stock coordinator and no Python |
 | 8 | Fix Web/API concurrency and lifecycle ownership | Source/HOST repairs cover event-driven polling, streaming multipart uploads, separated response headers/bodies, SSE slot/descriptor reclamation, single browser retry ownership, dedicated API socket lock, and four-client `lighttpd` proxy tests (`deneb-proxy-upload-tests`); installed four-client starvation remains newest target evidence | Multiple clients, reconnects, service restarts, uploads, and long polling return to baseline on target without starvation or leaked descriptors |
 | 9 | Explain print-service soak memory behavior | Short repeated jobs pass; longer runs on older packages showed a resident/private-memory staircase. Source/HOST changes now enforce live 1 MiB diagnostic log rotation, single-pass status parsing, bounded serial reads, and reduced transient allocations | Multi-hour representative run on the image plateaus or any remaining growth source is fixed |
-| 10 | Freeze Marlin and slicer compatibility contracts | Source audit found 19 Connect-added M-code numbers, modified standard commands, collisions, and custom transport; no build/profile/target proof exists | Versioned command/response fixtures, safe traces, profiles, generated jobs, and preflight validation cover every dependency |
+| 10 | Close stock parity and finish Deneb's features | Not started as its own work. The known gaps and the feature list are in [roadmap Phase 6](PLATFORM_MODERNIZATION_ROADMAP.md#phase-6---stock-parity-and-deneb-features); the comparison with UltiMaker firmware has not been repeated against the image, because there is no image yet. Starts when rows 1 to 9 are closed | The repeated comparison shows every stock function as present, replaced, or dropped by owner decision, and every feature in the roadmap's list has **TARGET** proof on the image |
+| 11 | Freeze Marlin and slicer compatibility contracts | Source audit found 19 Connect-added M-code numbers, modified standard commands, collisions, and custom transport; no build/profile/target proof exists | Versioned command/response fixtures, safe traces, profiles, generated jobs, and preflight validation cover every dependency |
 
 ## Known defects and safety blocks
 
@@ -148,7 +157,9 @@ approved test envelope, and obey heater caps.
 ## Planned sequence
 
 The owner set this order on 2026-12-09. Steps 2, 3, and 4 write flash and each
-needs explicit authorization.
+needs explicit authorization. Step 7 was added the same day on the owner's
+instruction to pick up parity and feature work after the rollout. It is placed
+ahead of the Marlin port, which stays last.
 
 1. Build the image in CI: OpenWrt `v25.12.6` pin, configuration seed, printer
    device tree, patch set, and Deneb packages, built by GitHub Actions on
@@ -172,7 +183,13 @@ needs explicit authorization.
    stays the HTTP front end; evaluate FastCGI/SCGI transport offload only if
    it improves connection cleanup, uploads, SSE, recovery, and total resource
    use.
-7. Port Connect controller support and host protocol behavior onto maintained
+7. Close the remaining gaps against UltiMaker firmware and finish Deneb's own
+   features, on the image: repeat the comparison with UltiMaker firmware,
+   close what is missing, and complete the feature list in
+   [roadmap Phase 6](PLATFORM_MODERNIZATION_ROADMAP.md#phase-6---stock-parity-and-deneb-features).
+   This work is held until steps 1 to 6 are done, except a gap that is a
+   safety or release blocker, which is closed in step 6.
+8. Port Connect controller support and host protocol behavior onto maintained
    Marlin and publish its source. The carried stock controller firmware and
    bootloader recovery stay available as the way back.
 

@@ -12,7 +12,10 @@ becoming one reproducible Deneb-built firmware image. That image carries one
 UltiMaker-built file, the stock motion-controller firmware, and no other stock
 files. Old Deneb, the
 stock image with a `.deneb` update package on top, is retired: it gets no
-releases, fixes, or backward compatibility. The target has very limited
+releases, fixes, or backward compatibility. The image rollout comes first;
+functional parity with UltiMaker firmware and Deneb's own features are
+finished after it, and Deneb's own controller firmware is last (the goals are
+listed in `docs/PLATFORM_MODERNIZATION_ROADMAP.md`). The target has very limited
 CPU, memory, and storage. Treat unnecessary dependencies, processes, memory,
 copies, abstractions, and generated assets as defects.
 

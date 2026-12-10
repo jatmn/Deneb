@@ -171,6 +171,12 @@ proof; broader versions and failure cleanup remain open.
 
 ## First-Class Product Requirements
 
+These requirements are scheduled after the image rollout, in
+[roadmap Phase 6, Part B](PLATFORM_MODERNIZATION_ROADMAP.md#part-b---denebs-own-features).
+The connection and lifecycle defects in
+[PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks) are
+closed before that, on the image.
+
 Before the Web UI is first-class, it must provide:
 
 - bounded concurrent SSE, polling, upload, reconnect, and restart behavior;
