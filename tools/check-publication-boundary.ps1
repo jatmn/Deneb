@@ -26,15 +26,19 @@ $historicalPaths = @($historyOutput | Where-Object { $_ } | Sort-Object -Unique)
 # Each allowlisted path must be documented in docs/SOURCE_PROVENANCE.md together
 # with its marker text. An entry with Sha256 and GitBlob may be tracked, but
 # only with exactly that content, in the working tree, the index, and every
-# reachable commit, and only with its license and notice records. An entry
-# with SourceNotice is a binary Deneb has no source for: each file in
+# reachable commit, and only with its license and notice records: REUSE.toml
+# must annotate the path with the License given here. An entry with
+# SourceNotice is a binary Deneb has no source for: each file in
 # SourceNoticeFiles must say where requests for that source go.
+# Paths are compared with case: a path that differs only by letter case is a
+# different file and is not allowlisted.
 $publicationAllowlist = @(
     @{ Path = 'docs/ultimaker-api-v1.json'; Marker = '77,019-byte Swagger' },
     @{ Path = 'motion-controller/stock/cygnus-marlin.hex'
        Marker = '84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5'
        Sha256 = '84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5'
        GitBlob = '3dbda2ef40ff8adacbe65188aedd9832485f0865'
+       License = 'GPL-3.0-or-later'
        SourceNotice = 'requests for the corresponding source to UltiMaker'
        SourceNoticeFiles = @(
            'motion-controller/stock/README.md',
@@ -43,7 +47,7 @@ $publicationAllowlist = @(
 )
 $historicalAllowlist = @($publicationAllowlist | ForEach-Object { $_.Path })
 $unexpectedHistoricalArtifacts = $historicalPaths | Where-Object {
-    $_ -notin $historicalAllowlist -and (
+    $_ -cnotin $historicalAllowlist -and (
         $_ -match '(?i)(^|/)(rootfs|extracted[-_]?firmware)(/|$)' -or
         $_ -match '(?i)\.(img|iso|qcow2|vdi|vmdk|key|pem|p12|pfx|hex|deneb|tar|tar\.gz|zip)$'
     )
@@ -58,18 +62,19 @@ if ($unexpectedHistoricalArtifacts) {
 $provenance = Get-Content -LiteralPath (Join-Path $repoRoot 'docs/SOURCE_PROVENANCE.md') -Raw
 foreach ($entry in $publicationAllowlist) {
     $allowedPath = $entry.Path
-    $isTracked = $tracked -contains $allowedPath
-    if (($isTracked -or $historicalPaths -contains $allowedPath) -and
+    $isTracked = $tracked -ccontains $allowedPath
+    if (($isTracked -or $historicalPaths -ccontains $allowedPath) -and
         ($provenance -notmatch [regex]::Escape($allowedPath) -or
          $provenance -notmatch [regex]::Escape($entry.Marker))) {
         throw "Historical publication allowlist entry is not documented: $allowedPath"
     }
     if (-not $entry.Sha256) { continue }
 
-    $blobIds = @(git -C $repoRoot rev-list --all --objects -- $allowedPath |
+    # --full-history keeps a side branch whose change a merge discarded.
+    $blobIds = @(git -C $repoRoot rev-list --all --full-history --objects -- $allowedPath |
         ForEach-Object {
             $parts = $_ -split ' ', 2
-            if ($parts.Count -eq 2 -and $parts[1] -eq $allowedPath) { $parts[0] }
+            if ($parts.Count -eq 2 -and $parts[1] -ceq $allowedPath) { $parts[0] }
         })
     if ($LASTEXITCODE -ne 0) { throw "git history blob scan failed: $allowedPath" }
     $indexEntry = @(git -C $repoRoot ls-files -s -- $allowedPath)
@@ -81,13 +86,13 @@ foreach ($entry in $publicationAllowlist) {
         }
     }
 
-    if ($isTracked) {
-        $allowedFile = Join-Path $repoRoot $allowedPath
-        if (Test-Path -LiteralPath $allowedFile) {
-            $actual = (Get-FileHash -LiteralPath $allowedFile -Algorithm SHA256).Hash
-            if ($actual -ne $entry.Sha256) {
-                throw "Allowlisted artifact does not match its pinned SHA-256: $allowedPath"
-            }
+    # Checked whether or not the file is tracked: an untracked file at this
+    # path is one `git add` away from being published.
+    $allowedFile = Join-Path $repoRoot $allowedPath
+    if (Test-Path -LiteralPath $allowedFile) {
+        $actual = (Get-FileHash -LiteralPath $allowedFile -Algorithm SHA256).Hash
+        if ($actual -ne $entry.Sha256) {
+            throw "Allowlisted artifact does not match its pinned SHA-256: $allowedPath"
         }
     }
     # A copy that was committed stays published in history after it is removed.
@@ -97,6 +102,13 @@ foreach ($entry in $publicationAllowlist) {
             if ($recordText -notmatch [regex]::Escape($allowedPath)) {
                 throw "Published allowlisted artifact is missing from ${record}: $allowedPath"
             }
+        }
+        $reuseText = Get-Content -LiteralPath (Join-Path $repoRoot 'REUSE.toml') -Raw
+        $annotation = [regex]::Match($reuseText,
+            '(?ms)^path = "' + [regex]::Escape($allowedPath) + '"\s*$(.*?)(?=^\[\[annotations\]\]|\z)')
+        if (-not $annotation.Success -or $annotation.Groups[1].Value -notmatch
+            ('(?m)^SPDX-License-Identifier = "' + [regex]::Escape($entry.License) + '"\s*$')) {
+            throw "REUSE.toml does not license the allowlisted artifact as $($entry.License): $allowedPath"
         }
         foreach ($noticeFile in @($entry.SourceNoticeFiles)) {
             $noticePath = Join-Path $repoRoot $noticeFile
