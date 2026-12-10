@@ -35,8 +35,9 @@ Build instructions will be published here when the first image builds. See
   separately. See the [Cura technical guide](/docs/cura-technical/#cura-plugin-build).
 - **The retired two-file install.** The tools that build
   `Deneb_get_started.img` and the `.deneb` update package are still in the
-  repository. They are kept only so developers can load test code onto a
-  printer, and they are deleted once the image runs the touchscreen. Their
+  repository. They are kept so developers can load test code onto a printer,
+  and as the starting point for the one-file install of the image. They are
+  deleted once that install works. Their
   output is not a release and is not supported. See
   [Earlier two-file install](/docs/earlier-install/).
 

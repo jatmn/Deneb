@@ -3,8 +3,9 @@
 The install this builder belongs to is retired. Deneb used to be installed as
 `Deneb_get_started.img` followed by a `.deneb` update package on top of
 UltiMaker's firmware. That install gets no releases, fixes, or user
-documentation. The builder stays only so developers can load test code onto a
-printer, and it is deleted when the Deneb image runs the touchscreen UI.
+documentation. The builder stays so developers can load test code onto a
+printer, and as the starting point for the one-file install of the Deneb
+image. It is deleted once that install works.
 
 What a user can install is stated at https://deneb3d.dev/docs/quick-start/.
 Printers that already run this install are covered at

@@ -67,8 +67,9 @@ UltiMaker's firmware back.
 
 ## For developers
 
-The tools that build these two files stay in the repository for now, only so
-developers can load test code onto a printer. They are deleted once the Deneb
-image runs the touchscreen. They are described in the repository's
+The tools that build these two files stay in the repository for now. Developers
+use them to load test code onto a printer, and the one-file install of the
+Deneb image starts from them. They are deleted once that install works. They
+are described in the repository's
 [build notes](https://github.com/jatmn/Deneb/blob/main/docs/BUILD_ENVIRONMENT.md),
 not on this site.
