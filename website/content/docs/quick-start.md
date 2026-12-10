@@ -36,8 +36,7 @@ are print thumbnails, the pages shown when the material or nozzle does not
 match a print file, the material browser by brand, type, and color, and
 UltiMaker's welcome, recovered-print, and fault pages. Closing those gaps, and
 finishing the features Deneb adds, is step 7 of the
-[progress table](#progress). It starts when the image installs, updates, and
-recovers on a printer.
+[progress table](#progress). It starts when steps 1 to 6 are done.
 
 ## How the install is planned to work
 
