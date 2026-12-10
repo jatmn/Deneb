@@ -26,7 +26,7 @@ original Deneb work. It is an engineering inventory, not legal advice.
 | FlexSearch | `nextapps-de/flexsearch` via the npm registry | 0.8.212 in `website/package-lock.json`, bundle SHA-256 `62e33d2d18493ebd341e5692df6e0c7fc74a24bf038f2770f903f6da19525003` | Apache-2.0 | Only the verified browser bundle is copied into the generated static site |
 | Space Grotesk | Bunny Fonts / OFL project | Runtime CSS from `fonts.bunny.net` | OFL-1.1 | Public-site webfont |
 | IBM Plex Sans and IBM Plex Mono | Bunny Fonts / OFL project | Runtime CSS from `fonts.bunny.net` | OFL-1.1 | Public-site webfonts |
-| `motion-controller/stock/cygnus-marlin.hex` | UltiMaker 2+ Connect firmware image `UM2C_00100503.img`, path `/home/atmel_programmer/cygnus-marlin.hex` | Build stamp `Apr  4 2022 13:13:25`; SHA-256 `84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5` | GPL-3.0-or-later (Marlin) | Allowed path for the unmodified stock motion-controller firmware. Not tracked yet; see [Stock motion-controller firmware](#stock-motion-controller-firmware) |
+| `motion-controller/stock/cygnus-marlin.hex` | UltiMaker 2+ Connect firmware image `UM2C_00100503.img`, path `/home/atmel_programmer/cygnus-marlin.hex` | Build stamp `Apr  4 2022 13:13:25`; SHA-256 `84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5` | GPL-3.0-or-later (Marlin) | Unmodified stock motion-controller firmware, extracted from UltiMaker's image. Source requests go to UltiMaker; see [Stock motion-controller firmware](#stock-motion-controller-firmware) |
 
 The previously tracked `docs/ultimaker-api-v1.json` was a 77,019-byte Swagger
 description obtained from the unauthenticated REST documentation surface of a
@@ -63,16 +63,19 @@ When a dependency version or generated dataset changes:
 Recorded 2026-12-09.
 
 The printer's AVR Mega 2560 motion controller runs a Marlin build that the
-stock Linux image carries as an Intel HEX file. Marlin is licensed
+stock Linux image carries as an Intel HEX file. The repository carries that
+file unmodified, exactly as extracted from the firmware image UltiMaker
+provides. UltiMaker built it; Deneb did not build or change it. Marlin is licensed
 GPL-3.0-or-later, so this one stock file can be redistributed under that
 license's terms where the rest of the vendor image cannot.
 `tools/check-publication-boundary.ps1` allows it
 at `motion-controller/stock/cygnus-marlin.hex` only, and only with the exact
 content below, in the working tree and in every reachable commit.
-`.gitattributes` marks the path `-text` because the file has CRLF line endings
-that must not be normalized.
+`.gitattributes` marks the path `binary` because the file has CRLF line
+endings that must not be normalized. The license text is
+`LICENSES/GPL-3.0-or-later.txt`.
 
-Why a copy would be carried: today Deneb installs over the stock image and
+Why a copy is carried: today Deneb installs over the stock image and
 reads the copy that image already holds. The independent image planned in
 [Phase 3 of the roadmap](PLATFORM_MODERNIZATION_ROADMAP.md) replaces the whole
 firmware partition, including that copy, and bootloader USB recovery installs
@@ -81,8 +84,7 @@ installed that way can verify or restore its controller firmware only if the
 image brings the file. Two alternatives avoid carrying it: preserve the
 printer's own copy during an in-place migration, or have the user extract it
 from the official image. Neither covers a printer recovered through the
-bootloader. Whether to carry the file is a project-owner decision that this
-record does not make.
+bootloader. The project owner decided on 2026-12-09 to carry the file.
 
 | Property | Value |
 | --- | --- |
@@ -92,17 +94,26 @@ record does not make.
 | Build stamp in the image | `Apr  4 2022 13:13:25` |
 | Published source | [`Ultimaker/UltimakerMarlin`, branch `Ultimaker2+Connect`, commit `acb22046c69a50b8266d9cb047b0bdde217ec7a2`](https://github.com/Ultimaker/UltimakerMarlin/commit/acb22046c69a50b8266d9cb047b0bdde217ec7a2), dated 2021-02-19 |
 
-Open obligation: the published commit is not the complete corresponding source
+Source requests: Deneb does not have the source of this build. Direct
+requests for the corresponding source to UltiMaker, which built and
+distributes the file. Its public repository names `support@ultimaker.com` as
+the contact.
+
+Known gap: the published commit is not the complete corresponding source
 for this build. The build contains message text that no branch of the public
 repository contains, including `Detected ADS7828 ADC chip`,
 `Fail: Power supply has invalid voltage %dV`,
 `LOG:HOTEND Temperature Table not found` and `LOG:I2C RETRY`. A GitHub code
 search on 2026-12-09 returned no match for any of them. GPL-3.0 requires
 whoever conveys the binary to make the corresponding source available.
-Publishing the file in this repository conveys it just as a release does, so
-the obligation applies from the commit that adds it. It stays open until the
-matching source is obtained from UltiMaker, or a controller build reproduced
-from published source is carried instead.
+Publishing the file in this repository conveys it just as a release does.
+Deneb cannot supply the missing source itself, which is why requests are
+directed to UltiMaker.
+
+Planned end state: Deneb builds its own Marlin controller firmware and
+publishes that source
+([roadmap Phase 5](PLATFORM_MODERNIZATION_ROADMAP.md)). The stock file is
+carried until then, and afterwards only as the way back to stock.
 
 The separate AVR bootloader image in the stock programmer directory is not
 covered by this entry and stays outside the repository.
