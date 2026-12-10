@@ -237,10 +237,11 @@ matrix, and resource results no worse than the legacy Deneb base.
    update packages, UltiMaker stock images, and raw Omega/OpenWrt images.
    Before it writes or runs anything, the installer verifies the signature of
    a Deneb file, and checks that any image is built for this printer's board
-   and flash layout; it refuses a file that fails either check. An image
+   and flash layout; it refuses a file that fails either check. How an image
    without a Deneb signature (an UltiMaker image or a raw OpenWrt image) is
-   never installed silently: the installer names what it is and asks for
-   confirmation.
+   handled is the owner's decision and is not made yet. The proposal is that
+   it is never installed silently: the installer names what it is and asks
+   for confirmation.
    Offer firmware installation from USB in the touchscreen advanced settings.
 2. Make factory reset return the printer to a freshly installed Deneb: erase
    mutable Linux state, restore the motion controller's stored settings to
