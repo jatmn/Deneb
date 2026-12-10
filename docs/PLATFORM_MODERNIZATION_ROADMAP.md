@@ -27,10 +27,11 @@ checklist item, or plan disagrees, this section wins.
   stays in the repository for two uses only: the builder loads code onto a
   printer for testing, and the get-started package is the starting point for
   the one-file install, because it is the one package known to install from
-  the stock firmware-update screen. Once the one-file install works, the
-  builder, the installer, the get-started bootstrap, the stock-file patching,
-  and the stock menu prune are deleted together (step 5 of the
-  [planned sequence](PROJECT_STATUS.md#planned-sequence)).
+  the stock firmware-update screen. The builder, the installer, the
+  get-started bootstrap, the stock-file patching, and the stock menu prune
+  are deleted together in step 5 of the
+  [planned sequence](PROJECT_STATUS.md#planned-sequence), after the one-file
+  install of step 4 works.
 - **Three install paths, no migration.**
   - UltiMaker firmware to Deneb: a full wipe.
   - Old Deneb to Deneb: the same full wipe. Nothing is carried over.
@@ -89,7 +90,7 @@ checklist item, or plan disagrees, this section wins.
 | Class | Examples | Rule |
 | --- | --- | --- |
 | Carries over to the image | Pause/Resume safety, material and leveling flows, diagnostics, printer identity, Web/API connection handling, the native AVR programmer, Marlin and slicer contracts | Active. It is proven on the image. Before the image runs the touchscreen UI, the old update package may be used to load code onto a printer for testing. |
-| Exists only because of the stock image | Stock Cygnus file patching, the stock menu prune, the `prog.sh.stock` wrapper, stock rollback paths, the Python runtime inventory, the two-stage get-started migration, the `.deneb` update-package installer | Retired. No releases, fixes, or compatibility work. It is deleted once the one-file install works. |
+| Exists only because of the stock image | Stock Cygnus file patching, the stock menu prune, the `prog.sh.stock` wrapper, stock rollback paths, the Python runtime inventory, the two-stage get-started migration, the `.deneb` update-package installer | Retired. No releases, fixes, or compatibility work. It is deleted in step 5 of the planned sequence, after the one-file install of step 4 works. |
 | Needed for the image | Source-build recipe, device tree and drivers, client-only network configuration, image format and installer, factory reset and setup wizard, splash, recovery proofs | Phases 3 and 4. |
 | Retired | Windows and PowerShell build tooling, a Windows-native build, access-point or DHCP-server features, a port of the services to another language | Do not add or extend. |
 
@@ -326,9 +327,11 @@ matrix, and resource results no worse than the legacy Deneb base.
    accepts, wipes the printer and writes the Deneb image. The same file
    installs from old Deneb. Prove bootloader USB recovery with the reset
    button first, on hardware, as the fallback for a failed install and as the
-   way back to UltiMaker firmware. The two-stage get-started migration is
-   retired. Every step here writes flash and needs the owner's explicit
-   authorization.
+   way back to UltiMaker firmware. The install file is a new file. It is
+   built from the get-started package, the one package known to install from
+   that screen, and that package stays in the repository until this install
+   works. The two-stage get-started migration itself is retired. Every step
+   here writes flash and needs the owner's explicit authorization.
 2. Replace stock-patching `.deneb` installation with Deneb-owned signed image
    and package/update metadata. A `.deneb` firmware image is the raw sysupgrade
    image with version and signature metadata appended, intended so that the
