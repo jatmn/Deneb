@@ -45,17 +45,13 @@ print-service, Web, or Digital Factory changes.
 - Finish or cancel any active print.
 - Use a FAT32 USB drive and prefer a single update file on the stick.
 - Update only on a trusted local network.
-- Prefer packages produced by the release wrappers in this repository.
+- Prefer packages produced by the release wrapper in this repository.
 - Read [Project status](https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md) before moving between significantly different revisions; experimental builds can still change behavior.
 
 ## Build a newer update package
 
-Use one complete build lane from
+Build on a host set up from the
 [Debian/Linux build environment](/docs/build-environment/).
-
-{{< tabs >}}
-{{< tab name="Native Debian / Linux" selected=true >}}
-<h3 id="native-debianlinux" class="deneb-tab-anchor">Native Debian/Linux</h3>
 
 Routine rebuild:
 
@@ -69,15 +65,6 @@ First-time hosts still need setup and dependency bootstrap:
 bash tools/setup-linux-build.sh "$PWD"
 bash tools/build-update-release.sh --rebuild-zmq --rebuild-lighttpd
 ```
-{{< /tab >}}
-{{< tab name="Windows PowerShell" >}}
-<h3 id="windows-with-debian-wsl-2" class="deneb-tab-anchor">Windows with Debian WSL 2</h3>
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1
-```
-{{< /tab >}}
-{{< /tabs >}}
 
 ### Release channels
 
@@ -89,7 +76,7 @@ The package manifest records a channel:
 | <span class="deneb-badge deneb-badge-info">nightly</span> | Higher-bar packaged builds | Verified stock/native print-service summaries |
 | <span class="deneb-badge deneb-badge-ok">stable</span> | Highest current packaging bar | Verified stock/native print-service summaries |
 
-Example non-experimental native build:
+Example non-experimental build:
 
 ```sh
 bash tools/build-update-release.sh \
@@ -214,8 +201,8 @@ Use that Cygnus USB path when you need the bootstrap lane itself:
 
 Rebuild it by completing
 [Technical installation: Step 2](/docs/getting-started/#step-2-build-the-get-started-bootstrap-package)
-for the current checkout and host. That section owns the host packages and
-the builder command for each lane.
+for the current checkout. That section owns the host packages and
+the builder command.
 
 Then install it from the stock/bootstrap USB firmware update flow exactly as
 in [Technical installation](/docs/getting-started/). The filename `Deneb_get_started.img`

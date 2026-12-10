@@ -250,7 +250,7 @@ jobs:
           # shellcheck warnings. The list below keeps full-severity checks.
           bash tools/check-shell-scripts.sh --selftest
           bash tools/check-shell-scripts.sh
-          shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-wsl-build.sh tools/setup-mbedtls.sh tools/setup-mbedtls-selftest.sh tools/setup-lvgl.sh tools/setup-lvgl-selftest.sh tools/build-get-started.sh tools/build-update-release.sh tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/get-started-source-changed.sh tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
+          shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-mbedtls.sh tools/setup-mbedtls-selftest.sh tools/setup-lvgl.sh tools/setup-lvgl-selftest.sh tools/build-get-started.sh tools/build-update-release.sh tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/get-started-source-changed.sh tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
           sh tools/write-package-checksum-selftest.sh
           sh tools/ssh-bootstrap-patch-selftest.sh
           bash tools/select-ci-validation-selftest.sh
@@ -302,87 +302,14 @@ jobs:
 
           (cd "$output" && sha256sum --check "$(basename "$checksum")")
 
-      # Runner images ship pwsh, so the Windows converter is checked here too.
-      - name: Check both splash converters against generated fixtures
-        run: sh tools/png-to-rgb565-selftest.sh --require-powershell
-
-  windows-bootstrap-validation:
-    needs: select-validation
-    if: needs.select-validation.outputs.bootstrap == 'true'
-    runs-on: windows-2025
-    timeout-minutes: 10
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 1
-          submodules: false
-
-      - name: Build and inspect Windows bootstrap image
-        shell: pwsh
-        run: |
-          $output = "build/ci-bootstrap"
-          tools/build-get-started.ps1 -Version "0.2.8-ci" -OutputDirectory $output
-          $artifact = Join-Path $output "Deneb_get_started.img"
-          $checksum = "$artifact.sha256"
-
-          $expectedMembers = @(
-              "update.sh",
-              "README.md",
-              "manifest.txt",
-              "deneb-boot-320x240.png",
-              "deneb-splash-128x102.jpg",
-              "deneb-splash.rgb565"
-          )
-          $actualMembers = @(& tar -tf $artifact)
-          if ($LASTEXITCODE -ne 0) {
-              throw "Windows-built bootstrap archive is unreadable"
-          }
-          if (Compare-Object -ReferenceObject $expectedMembers -DifferenceObject $actualMembers -SyncWindow 0) {
-              throw "Windows-built bootstrap archive has unexpected members"
-          }
-
-          $mode = (& tar -tvf $artifact | Where-Object { $_ -match ' update[.]sh$' } | Select-Object -First 1).Split()[0]
-          if ($mode -ne '-rwxr-xr-x') {
-              throw "Expected update.sh mode 0755, got '$mode'"
-          }
-
-          $manifestVersion = & tar -xOf $artifact manifest.txt |
-              Where-Object { $_ -like 'version=*' } |
-              Select-Object -First 1
-          if ($manifestVersion -ne 'version=0.2.8-ci') {
-              throw "Unexpected manifest version '$manifestVersion'"
-          }
-
-          $inspection = Join-Path $output "inspection"
-          New-Item -ItemType Directory -Path $inspection -Force | Out-Null
-          & tar -xf $artifact -C $inspection deneb-splash.rgb565
-          if ($LASTEXITCODE -ne 0) {
-              throw "Could not extract RGB565 splash for inspection"
-          }
-          $rgb565Size = (Get-Item -LiteralPath (Join-Path $inspection "deneb-splash.rgb565")).Length
-          if ($rgb565Size -ne 153600) {
-              throw "Expected RGB565 splash size 153600, got '$rgb565Size'"
-          }
-
-          $expectedHash = ((Get-Content -LiteralPath $checksum -Raw).Trim() -split '\s+')[0]
-          $actualHash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actualHash -ne $expectedHash) {
-              throw "Bootstrap checksum mismatch"
-          }
-
-      # The documented Windows command starts Windows PowerShell 5.1, not the
-      # pwsh used above. The builder checks the splash digest itself.
-      - name: Build Windows bootstrap image under Windows PowerShell
-        shell: powershell
-        run: tools/build-get-started.ps1 -Version "0.2.8-ci" -OutputDirectory "build/ci-bootstrap-powershell"
+      - name: Check the splash converter against generated fixtures
+        run: sh tools/png-to-rgb565-selftest.sh
 
   shell-validation:
     needs:
       - select-validation
       - shell-static-validation
       - linux-bootstrap-validation
-      - windows-bootstrap-validation
     if: >-
       always() &&
       (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
@@ -396,7 +323,6 @@ jobs:
           SHELL_RESULT: ${{ needs.shell-static-validation.result }}
           BOOTSTRAP_SELECTED: ${{ needs.select-validation.outputs.bootstrap }}
           LINUX_BOOTSTRAP_RESULT: ${{ needs.linux-bootstrap-validation.result }}
-          WINDOWS_BOOTSTRAP_RESULT: ${{ needs.windows-bootstrap-validation.result }}
         run: |
           require_result() {
             label=$1
@@ -416,10 +342,8 @@ jobs:
           fi
           if [ "$BOOTSTRAP_SELECTED" = true ]; then
             require_result linux-bootstrap "$LINUX_BOOTSTRAP_RESULT" success
-            require_result windows-bootstrap "$WINDOWS_BOOTSTRAP_RESULT" success
           else
             require_result linux-bootstrap "$LINUX_BOOTSTRAP_RESULT" skipped
-            require_result windows-bootstrap "$WINDOWS_BOOTSTRAP_RESULT" skipped
           fi
 
   native-validation:

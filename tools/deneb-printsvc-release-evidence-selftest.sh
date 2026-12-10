@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 #
-# Exercise both release wrappers and stop the package builder at its evidence
+# Exercise the release wrapper and stop the package builder at its evidence
 # comparator. Build tools and evidence checks are fixture doubles.
 
 set -euo pipefail
@@ -18,11 +18,6 @@ cp "$repo_root/web/lighttpd.conf" "$fixture/web/"
 for component in web printsvc dfsvc; do
     cp -r "$repo_root/$component/init" "$fixture/$component/"
 done
-# Adapt only the checkout location on Linux. Supplemental paths are already WSL paths.
-# shellcheck disable=SC2016
-sed 's/^\$repoWsl = ConvertTo-WslPath \$repoRoot$/\$repoWsl = \$repoRoot/' \
-    "$repo_root/tools/build-update-release.ps1" > "$fixture/tools/build-update-release.ps1"
-
 mkdir -p "$build/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin" \
     "$build/zeromq-4.3.5/build-musl/lib" "$build/zeromq-4.3.5/include" \
     "$build/lighttpd-1.4.85/src" "$build/lighttpd-1.4.85/build-musl-static/build" \
@@ -37,29 +32,6 @@ for binary in "$build/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin/mipsel-openwrt-l
     chmod +x "$binary"
 done
 
-cat > "$scratch/bin/wsl" <<'EOF'
-#!/bin/sh
-set -eu
-if [ "$5" = --exec ] && [ "$6" = sh ]; then
-    shift 5
-    FIXTURE_WSL_ROOT=1 exec "$@"
-fi
-[ "$#" -eq 8 ] && [ "$6" = bash ] && [ "$7" = -lc ] || exit 2
-case "$8" in
-    *'deneb-release-package-files.txt'*) [ "$5" = --exec ] && [ "${FIXTURE_PUBLICATION:-0}" = 1 ] ;;
-    *'tools/write-package-checksum.sh'*) [ "$5" = --exec ] && exec bash -c "$8" ;;
-    *'test -x '*'/lighttpd'*) [ "$5" = --exec ] ;;
-    *'bash ui/build-package.sh '*)
-        case "$5" in
-            # Model the default shell parsing a double-quoted Windows argument.
-            --) exec sh -c "bash -c \"$8\"" ;;
-            --exec) exec bash -c "$8" ;;
-            *) exit 2 ;;
-        esac
-        ;;
-    *) [ "$5" = -- ] ;;
-esac
-EOF
 cat > "$fixture/tools/deneb-printsvc-smoke-verify.sh" <<'EOF'
 #!/bin/sh
 set -eu
@@ -94,7 +66,7 @@ Flags: 0x70001005, noreorder, cpic, o32, mips32r2
 FP ABI: Soft float
 HEADERS
 EOF
-chmod +x "$scratch/bin/wsl" "$scratch/bin/readelf"
+chmod +x "$scratch/bin/readelf"
 export PATH="$scratch/bin:$PATH"
 unset DENEB_PRINTSVC_NATIVE_EVIDENCE_SUMMARIES
 export DENEB_BUILD_ROOT="$build"
@@ -116,17 +88,6 @@ run_linux() {
     bash "$fixture/tools/build-update-release.sh" --release-channel nightly \
         --printsvc-stock-summary "$STOCK_SUMMARY" --printsvc-native-summary "$NATIVE_SUMMARY" \
         "${evidence_args[@]}"
-}
-
-run_powershell() {
-    # shellcheck disable=SC2016
-    pwsh -NoProfile -Command '
-        $PSNativeCommandArgumentPassing = "Legacy"
-        & "$env:FIXTURE_REPO/tools/build-update-release.ps1" -ReleaseChannel stable `
-            -ZmqRoot "$env:FIXTURE_BUILD/zeromq-4.3.5" -LighttpdRoot "$env:FIXTURE_BUILD/lighttpd-1.4.85" `
-            -PrintsvcStockSummary $env:STOCK_SUMMARY -PrintsvcNativeSummary $env:NATIVE_SUMMARY `
-            -PrintsvcNativeEvidenceSummary @($env:FIRST_EVIDENCE, $env:SECOND_EVIDENCE)
-    '
 }
 
 check_failure() {
@@ -155,19 +116,16 @@ with_evidence() {
         "$FIRST_EVIDENCE" "$SECOND_EVIDENCE"
 } > "$scratch/expected"
 check_failure 'Stopped at fixture comparator' run_linux "$FIRST_EVIDENCE" "$SECOND_EVIDENCE"
-echo 'PASS: Linux wrapper preserves supplemental verifier and comparator arguments'
-check_failure 'Stopped at fixture comparator' run_powershell
-echo 'PASS: PowerShell wrapper preserves supplemental verifier and comparator arguments'
+echo 'PASS: release wrapper preserves supplemental verifier and comparator arguments'
 
-# Both release wrappers still enforce ABI when no toolchain receipt exists.
+# The release wrapper still enforces ABI when no toolchain receipt exists.
 ui_binary="$fixture/ui/build-musl-openwrt/deneb-ui"
 cp "$ui_binary" "$scratch/valid-ui"
 cp /bin/true "$ui_binary"
 : > "$scratch/expected"
 FIXTURE_REAL_READELF=1 check_failure 'is not a static MT7688 soft-float executable' run_linux
-FIXTURE_REAL_READELF=1 check_failure 'is not a static MT7688 soft-float executable' run_powershell
 mv "$scratch/valid-ui" "$ui_binary"
-echo 'PASS: both release wrappers reject incompatible ELF input without a runtime receipt'
+echo 'PASS: release wrapper rejects incompatible ELF input without a runtime receipt'
 
 with_evidence > "$scratch/expected"
 INVALID_EVIDENCE=$SECOND_EVIDENCE check_failure "Rejected invalid fixture evidence: $SECOND_EVIDENCE" \
@@ -185,19 +143,7 @@ DENEB_PRINTSVC_NATIVE_EVIDENCE_SUMMARIES=$FIRST_EVIDENCE \
 check_failure 'Stopped at fixture comparator' run_linux
 echo 'PASS: missing, invalid, empty, and legacy supplemental evidence handling'
 
-# Exercise the WSL wrapper's real metadata write after a fixture archive audit.
-# Host Git can see the checkout; Git under the WSL stand-in rejects it.
-export FIXTURE_HOST_GIT
-FIXTURE_HOST_GIT=$(command -v git)
-cat > "$scratch/bin/git" <<'EOF'
-#!/bin/sh
-if [ "${FIXTURE_WSL_ROOT:-0}" = 1 ]; then
-    echo 'fixture: Git refuses a checkout owned by another user' >&2
-    exit 125
-fi
-exec "$FIXTURE_HOST_GIT" "$@"
-EOF
-chmod +x "$scratch/bin/git"
+# The SBOM writer reads the checkout revision and the LVGL gitlink from Git.
 mkdir -p "$fixture/ui/lib/lvgl" "$fixture/dist"
 git -C "$fixture/ui/lib/lvgl" init -q
 git -C "$fixture/ui/lib/lvgl" -c user.name=Fixture -c user.email=fixture@example.invalid \
@@ -207,30 +153,8 @@ git -C "$fixture" init -q
 git -C "$fixture" update-index --add --cacheinfo "160000,$lvgl_revision,ui/lib/lvgl"
 git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid commit --no-gpg-sign -qm Deneb
 revision=$(git -C "$fixture" rev-parse HEAD)
-export FIXTURE_PUBLICATION=1
-cat > "$fixture/ui/build-package.sh" <<'EOF'
-package="$PWD/dist/Deneb_Update_fixture.deneb"
-printf '%s\n' 'fixture archive' > "$package"
-printf 'Package path (base64): '
-printf '%s' "$package" | base64 -w0
-printf '\n'
-EOF
 package="$fixture/dist/Deneb_Update_fixture.deneb"
-mkdir "$package.sbom.cdx.json"
-if run_powershell > "$scratch/output" 2>&1 ||
-    ! grep -Fq 'release package SBOM generation failed' "$scratch/output"; then
-    cat "$scratch/output" >&2
-    echo 'Expected SBOM publication to fail at the fixture output directory' >&2
-    exit 1
-fi
-test ! -e "$package.sha256"
-rmdir "$package.sbom.cdx.json"
-run_powershell
-grep -Fq "\"version\": \"$revision\"" "$package.sbom.cdx.json"
-grep -Fq "\"version\": \"$lvgl_revision\"" "$package.sbom.cdx.json"
-test "$(grep -c '"value": "unverified"' "$package.sbom.cdx.json")" -eq 7
-(cd "$fixture/dist" && sha256sum -c "Deneb_Update_fixture.deneb.sha256")
-echo 'PASS: Windows checkout revisions survive WSL ownership and SBOM failure leaves no checksum'
+printf '%s\n' 'fixture archive' > "$package"
 
 # A receipt is reusable only for the matching pin, output and input header.
 # shellcheck source=tools/native-dependency-pins.sh
@@ -266,9 +190,11 @@ native_dependency_verified mips-toolchain "$toolchain_root"
 
 write_fixture_sbom() {
     sh "$fixture/tools/write-native-sbom.sh" "$package" "$zmq_root" "$build/lighttpd-$LIGHTTPD_VERSION" \
-        "$build/mbedtls-$MBEDTLS_VERSION-mipsel" "$toolchain_root" "$revision" "$lvgl_revision"
+        "$build/mbedtls-$MBEDTLS_VERSION-mipsel" "$toolchain_root"
 }
 write_fixture_sbom
+grep -Fq "\"version\": \"$revision\"" "$package.sbom.cdx.json"
+grep -Fq "\"version\": \"$lvgl_revision\"" "$package.sbom.cdx.json"
 if grep -Fq "$MIPS_TOOLCHAIN_URL" "$package.sbom.cdx.json"; then
     echo 'A toolchain receipt without a matching package receipt was accepted' >&2
     exit 1

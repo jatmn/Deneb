@@ -1,28 +1,24 @@
 # Deneb Debian/Linux Build Environment
 
-Deneb release builds run on Debian or another Debian-compatible Linux host. The target uses Linux/POSIX APIs and a MIPS little-endian musl cross-compiler; MSVC is not a release-build substitute. Windows users may use the same Debian environment through WSL 2, but WSL is not required.
+Deneb release builds run on Debian or another Debian-compatible Linux host. The target uses Linux/POSIX APIs and a MIPS little-endian musl cross-compiler. There is no Windows build path: Deneb carries no PowerShell wrappers and MSVC cannot build it.
 
-Native build dependencies are stored under the checkout's ignored `build/deneb-cross/` directory and all setup and package builds run as the checkout user. Only installing missing Debian host packages requires `sudo`. The Windows/WSL wrapper retains its isolated `/root` dependency layout.
+Native build dependencies are stored under the checkout's ignored `build/deneb-cross/` directory and all setup and package builds run as the checkout user. Only installing missing Debian host packages requires `sudo`.
 
-## Choose a build lane
+A WSL 2 distribution is a Linux host for this purpose. Clone the repository inside the distribution and run the commands below there. Deneb does not test WSL separately.
 
-| Host checkout | Setup command | Release command |
-| --- | --- | --- |
-| Native Debian/Linux | `bash tools/setup-linux-build.sh "$PWD"` | `bash tools/build-update-release.sh` |
-| Windows checkout with Debian WSL 2 | PowerShell invoking `tools/setup-wsl-build.sh` in WSL | `tools/build-update-release.ps1` |
+| Step | Command |
+| --- | --- |
+| Setup | `bash tools/setup-linux-build.sh "$PWD"` |
+| Release build | `bash tools/build-update-release.sh` |
 
 First-time printer installation also needs the stock-firmware bootstrap package
-from `tools/build-get-started.sh` or `tools/build-get-started.ps1`. That package
+from `tools/build-get-started.sh`. That package
 does not require the MIPS cross toolchain. Its host packages are in
 [Getting Started](GETTING_STARTED.md). Operator USB install and later `.deneb`
 updates: https://deneb3d.dev/docs/getting-started/ and
 https://deneb3d.dev/docs/updating/
 
-Do not mix the lanes: the native scripts keep dependencies in the checkout's
-`build/deneb-cross/` directory, while the PowerShell wrapper uses `/root`
-inside the WSL distribution.
-
-## Lane 1: native Debian/Linux
+## Set up and build
 
 Install Git, clone the repository, and initialize the pinned LVGL submodule:
 
@@ -73,41 +69,13 @@ bash tools/build-update-release.sh \
   --printsvc-native-evidence-summary /absolute/path/to/evidence-summary
 ```
 
-## Lane 2: Windows checkout with Debian WSL 2
+A package exists before all checks finish, so the file alone is not proof of
+success. Do not bypass the evidence gates.
 
-### Prerequisites
+## Pinned inputs
 
-Use Windows 10 2004 or later or Windows 11 with virtualization enabled, Git, PowerShell, administrator access for WSL installation/repair, and internet access for the initial dependency setup.
-
-```powershell
-wsl --install -d Debian
-wsl --update
-wsl --status
-wsl --list --verbose
-wsl -d Debian -u root -- whoami
-```
-
-Reboot if requested and ensure Debian reports WSL version 2. The final command must print `root`; no `/etc/wsl.conf` default-user change is required.
-
-Initialize the pinned repository submodules from Windows:
-
-```powershell
-git submodule update --init --recursive
-```
-
-Keep the checkout on a drive-letter path such as `C:\temp\Deneb`. The wrapper supports paths exposed to WSL as `/mnt/<drive>/...`; UNC-only paths are not supported.
-
-### Setup
-
-From PowerShell at the repository root, run the WSL setup command inside Debian:
-
-```powershell
-$repo = '/mnt/' + $PWD.Drive.Name.ToLower() + $PWD.Path.Substring(2).Replace('\', '/')
-wsl -d Debian -u root -- sh "$repo/tools/setup-wsl-build.sh" "$repo"
-```
-
-The setup script installs Debian host tools, refuses to overwrite incomplete
-dependency directories, and verifies archives before extracting them.
+The setup script refuses to overwrite incomplete dependency directories and
+verifies archives before extracting them.
 
 | Input | Version | SHA-256 |
 | --- | --- | --- |
@@ -118,51 +86,20 @@ dependency directories, and verifies archives before extracting them.
 
 The setup script prepares the toolchain and Mbed TLS. The release wrapper downloads and hash-verifies ZeroMQ and lighttpd when their rebuild switches are used.
 
-### Build and audit
-
-The first build creates the pinned ZeroMQ and lighttpd dependency trees:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1 `
-  -RebuildZmq -RebuildLighttpd
-```
-
-Later experimental builds reuse those trees:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1
-```
-
-Nightly and stable packages additionally require verified stock/native evidence summaries through `-PrintsvcStockSummary`, `-PrintsvcNativeSummary`, and, when applicable, `-PrintsvcNativeEvidenceSummary`. The native Linux equivalents are `--printsvc-stock-summary`, `--printsvc-native-summary`, and `--printsvc-native-evidence-summary`. Do not bypass those gates.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1 `
-  -ReleaseChannel nightly `
-  -PrintsvcStockSummary C:\evidence\stock-summary `
-  -PrintsvcNativeSummary C:\evidence\native-summary `
-  -PrintsvcNativeEvidenceSummary C:\evidence\native-evidence-summary
-```
-
-The PowerShell wrapper remains available for Windows worktrees. A package
-exists before all checks finish, so the file alone is not proof of success.
-The same zero-exit, verification-message, and matching `.deneb.sha256` sidecar
-contract applies before the
-[verified USB handoff](https://deneb3d.dev/docs/updating/#verify-and-copy-the-update-package).
-
 ## Reproducible update packages
 
-Both build lanes use the same package stage. The byte-for-byte check uses
+The byte-for-byte check uses
 Linux staging with ordinary POSIX mode handling and the same version, channel,
-source files, member modes and compiled binaries. Inherited default ACLs and
-Windows drive permission mapping can change the staged modes. The manifest
+source files, member modes and compiled binaries. Inherited default ACLs
+can change the staged modes. The manifest
 date and all tar member times use the committer timestamp of `HEAD` by
 default, or the Unix epoch if Git history is unavailable.
 Set `SOURCE_DATE_EPOCH` to a nonnegative Unix timestamp in seconds in the Linux
 packaging environment to override both. The archive uses a fixed member order,
 bytewise sorting for directory contents, and numeric owner and group IDs of zero.
 Archive creation pins the GNU tar format and clears inherited `TAR_OPTIONS`.
-The release wrappers run their archive audits, write the `.deneb.sbom.cdx.json`
-CycloneDX file, then publish the checksum. The SBOM records the package SHA-256,
+The release wrapper runs its archive audits, writes the `.deneb.sbom.cdx.json`
+CycloneDX file, then publishes the checksum. The SBOM records the package SHA-256,
 Deneb commit, LVGL revision, and the native dependencies, including the
 statically linked musl, libstdc++, and libgcc runtimes. The build records
 receipts after verifying the source and toolchain archives.
@@ -173,8 +110,8 @@ requires receipts that match the packaged link outputs. For a verified
 toolchain, a missing or stale link receipt triggers a relink of the affected
 binary while keeping compiled objects available for reuse. The selected CMake
 compiler must match the verified toolchain before the build can record a link
-receipt. Both release
-wrappers enforce the MT7688 executable ABI even when provenance is unverified.
+receipt. The release
+wrapper enforces the MT7688 executable ABI even when provenance is unverified.
 Rebuild ZeroMQ and lighttpd with the release wrapper's rebuild flags. To generate a receipt for a previously
 cached Mbed TLS build, run the setup script with a fresh dependency build tree.
 
@@ -199,9 +136,7 @@ evidence. The inventory checks readable source files for single-line imports
 and literal `menu_settings.NAME` references. Check multiline imports, aliases,
 and dynamic imports separately before removing retained files or constants.
 
-## Verify either lane
-
-For native Debian/Linux:
+## Verify the environment
 
 ```sh
 test -x build/deneb-cross/openwrt-25.12.6/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin/mipsel-openwrt-linux-musl-gcc
@@ -211,25 +146,3 @@ test -x build/deneb-cross/openwrt-25.12.6/lighttpd-1.4.85/build-musl-static/buil
 git submodule status --recursive
 git status --short
 ```
-
-For Windows/WSL:
-
-```powershell
-wsl -d Debian -u root -- bash -lc '/root/deneb-build/openwrt-25.12.6/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin/mipsel-openwrt-linux-musl-gcc --version'
-wsl -d Debian -u root -- bash -lc 'test -f /root/deneb-build/openwrt-25.12.6/mbedtls-4.3.0-mipsel/lib/libmbedtls.a'
-wsl -d Debian -u root -- bash -lc 'test -f /root/deneb-build/openwrt-25.12.6/zeromq-4.3.5/build-musl/lib/libzmq.a'
-wsl -d Debian -u root -- bash -lc 'test -x /root/deneb-build/openwrt-25.12.6/lighttpd-1.4.85/build-musl-static/build/lighttpd'
-git submodule status --recursive
-git status --short
-```
-
-## Windows/WSL backup and recovery
-
-After the environment works, export it before major WSL or dependency changes:
-
-```powershell
-wsl --shutdown
-wsl --export Debian C:\Backups\deneb-debian-wsl.tar
-```
-
-Never run `wsl --unregister Debian` without a verified export. If startup fails, try `wsl --shutdown`, `wsl --update`, a Windows reboot, and an elevated WSL service repair before replacing the distribution.

@@ -27,7 +27,7 @@ package, use [Updating Deneb](/docs/updating/) instead.
 | --- | --- |
 | UltiMaker 2+ Connect | Working stock touchscreen firmware update path |
 | FAT32 USB drive | Used for both the bootstrap `.img` and later `.deneb` packages |
-| Build host | Only if you rebuild `Deneb_get_started.img` or a `.deneb` package: native Debian/Linux, or Windows 10/11 with Debian WSL 2 |
+| Build host | Only if you rebuild `Deneb_get_started.img` or a `.deneb` package: Debian/Linux |
 | Network access for a local build | Toolchain, ZeroMQ, lighttpd, and related pinned deps |
 | Trusted local network only | Bootstrap enables SSH with the known password `deneb` and does not force a password change on login |
 
@@ -148,10 +148,6 @@ git submodule update --init --recursive
 
 This produces `dist/Deneb_get_started.img` and `dist/Deneb_get_started.img.sha256`.
 
-{{< tabs >}}
-{{< tab name="Native Debian / Linux" selected=true >}}
-<h3 id="native-debianlinux" class="deneb-tab-anchor">Native Debian/Linux</h3>
-
 Host packages needed for the bootstrap package:
 
 ```sh
@@ -167,22 +163,8 @@ bash tools/build-get-started.sh
 
 The builder compiles `tools/png-to-rgb565.c` with the vendored LodePNG decoder
 to convert the splash.
-{{< /tab >}}
-{{< tab name="Windows PowerShell" >}}
-<h3 id="windows-with-debian-wsl-2-or-native-powershell-tooling" class="deneb-tab-anchor">Windows with Debian WSL 2 or native PowerShell tooling</h3>
 
-The Windows builder converts the splash with `tools/png-to-rgb565.ps1` and needs
-no extra host packages:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-get-started.ps1
-```
-
-`tools/build-get-started.ps1` is a thin wrapper around `tools/build-ssh-bootstrap.ps1`.
-{{< /tab >}}
-{{< /tabs >}}
-
-Neither lane uses Python. Both builders reject generated RGB565 bytes that do
+The build does not use Python. The builder rejects generated RGB565 bytes that do
 not match the audited digest in `assets/branding/deneb-splash.rgb565.sha256`.
 Before changing a password, enabling SSH, or writing branding/UI files, the
 target installer dry-runs its exact Cygnus patch transformation and aborts if
@@ -320,13 +302,9 @@ checkout. You can skip Step 2 when the prebuilt image is already installed.
 The full stack is packaged as `dist/Deneb_Update_<version>.deneb`, with a
 post-audit `.deneb.sha256` sidecar published by the successful release wrapper.
 
-Follow one complete lane from the
-[Debian/Linux build environment](/docs/build-environment/). Do not mix the
-native checkout dependency tree with the Windows/WSL `/root` dependency tree.
-
-{{< tabs >}}
-{{< tab name="Native Debian / Linux" selected=true >}}
-<h3 id="native-debianlinux-1" class="deneb-tab-anchor">Native Debian/Linux</h3>
+Follow the
+[Debian/Linux build environment](/docs/build-environment/). It owns the host
+packages, environment verification and pinned inputs.
 
 First-time dependency setup and experimental package build:
 
@@ -340,19 +318,6 @@ Later experimental rebuilds:
 ```sh
 bash tools/build-update-release.sh
 ```
-{{< /tab >}}
-{{< tab name="Windows PowerShell" >}}
-<h3 id="windows-with-debian-wsl-2" class="deneb-tab-anchor">Windows with Debian WSL 2</h3>
-
-Start with the Windows/WSL lane's
-[Prerequisites](/docs/build-environment/#prerequisites), then complete
-[Setup](/docs/build-environment/#setup) and
-[Build and audit](/docs/build-environment/#build-and-audit). That guide
-owns the first-build dependency switches, later rebuild command, environment
-verification, and recovery sequence; follow it from setup through the verified
-package result without skipping to the later-build command.
-{{< /tab >}}
-{{< /tabs >}}
 
 <div class="deneb-callout deneb-callout-ok">
   <p class="deneb-callout-title">Package trust check</p>
@@ -444,7 +409,7 @@ does not currently ship a complete independent image/rollback product.
 | Stock UI will not show the bootstrap file | Wrong extension, nested folder, or non-FAT32 stick | Put `Deneb_get_started.img` at the USB root on FAT32 |
 | Bootstrap installs but SSH fails | Printer offline, wrong user, or password not yet applied | Confirm network, use `root` / `deneb`, reboot once, reinstall bootstrap if needed |
 | `.deneb` package is not listed on the stock/bootstrap updater | Bootstrap never installed, or file extension/case/path issue | Reinstall `Deneb_get_started.img` from that same stock/bootstrap USB flow, keep one `*.deneb` at USB root |
-| Update package build fails missing toolchain | Build lane not set up | Run the matching setup script in [Build environment](/docs/build-environment/) |
+| Update package build fails missing toolchain | Build host not set up | Run the setup script in [Build environment](/docs/build-environment/) |
 | `.deneb` install fails audit/smoke checks | Incomplete or mixed package | Rebuild with the release wrapper and only flash a verified package |
 | Printer stays on "updating firmware" | Update UI process interrupted | Wait for the reboot watchdog; power-cycle only if it remains stuck well beyond the normal update window |
 

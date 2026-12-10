@@ -85,16 +85,6 @@ git -C "$repo" add .
 git -C "$repo" commit -qm bootstrap-patch-selftest
 assert_lanes false true false "$(run_selector pull_request)"
 
-printf 'Write-Output bootstrap\n' > "$repo/tools/build-ssh-bootstrap.ps1"
-git -C "$repo" add .
-git -C "$repo" commit -qm bootstrap-packaging
-assert_lanes false false true "$(run_selector pull_request)"
-
-printf 'Write-Output wrapper\n' > "$repo/tools/build-get-started.ps1"
-git -C "$repo" add .
-git -C "$repo" commit -qm bootstrap-wrapper
-assert_lanes false false true "$(run_selector pull_request)"
-
 printf '/* converter */\n' > "$repo/tools/png-to-rgb565.c"
 git -C "$repo" add .
 git -C "$repo" commit -qm bootstrap-converter

@@ -7,6 +7,10 @@ set -eu
 # can run and clean release builds without root-owned source artifacts.
 repo_input=${1:?usage: $0 /absolute/path/to/Deneb}
 repo=$(cd "$repo_input" && pwd)
+if [ ! -f "$repo/ui/cmake/mipsel-musl-toolchain.cmake" ]; then
+    echo "usage: $0 /absolute/path/to/Deneb" >&2
+    exit 1
+fi
 # shellcheck source=tools/native-dependency-pins.sh
 # shellcheck disable=SC1091
 . "$(dirname "$0")/native-dependency-pins.sh"
@@ -24,6 +28,30 @@ if [ -n "$missing" ]; then
     exit 1
 fi
 
-DENEB_SKIP_SYSTEM_PACKAGES=1 \
-DENEB_BUILD_ROOT="$build_root" \
-sh "$(dirname "$0")/setup-wsl-build.sh" "$repo"
+toolchain_root=${DENEB_TOOLCHAIN_ROOT:-$build_root/$MIPS_TOOLCHAIN_MEMBER}
+toolchain="$toolchain_root/bin/$MIPS_TOOLCHAIN_TARGET-gcc"
+export STAGING_DIR="$toolchain_root"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+
+if [ ! -x "$toolchain" ]; then
+    if [ -e "$toolchain_root" ]; then
+        echo "Refusing to overwrite incomplete $toolchain_root" >&2
+        exit 1
+    fi
+    curl --fail --location --output "$work/toolchain.tar.zst" "$MIPS_TOOLCHAIN_URL"
+    printf '%s  %s\n' "$MIPS_TOOLCHAIN_SHA256" "$work/toolchain.tar.zst" | sha256sum -c -
+    tar xf "$work/toolchain.tar.zst" -C "$work"
+    extracted="$work/$MIPS_TOOLCHAIN_ARCHIVE/$MIPS_TOOLCHAIN_MEMBER"
+    record_native_dependency mips-toolchain "$extracted"
+    mkdir -p "$(dirname "$toolchain_root")"
+    mv -T "$extracted" "$toolchain_root"
+fi
+
+sh "$(dirname "$0")/setup-mbedtls.sh" "$build_root/mbedtls-$MBEDTLS_VERSION-mipsel" \
+    -DCMAKE_TOOLCHAIN_FILE="$repo/ui/cmake/mipsel-musl-toolchain.cmake" \
+    -DMUSL_CROSS="$toolchain_root"
+
+"$toolchain" --version
+echo "Deneb Debian/Linux build prerequisites are ready."

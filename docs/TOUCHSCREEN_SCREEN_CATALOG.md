@@ -11,22 +11,28 @@ Screenshot set regenerated from commit `846ad5e` (PR #148, Cygnus Observatory th
 
 ## Regenerate
 
-Complete catalog from PowerShell at the repository root:
+Complete catalog on a Debian/Linux host, from the repository root:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/capture-ui-screens.ps1 `
-  -OutputDirectory docs/touchscreen-screens
+```sh
+cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/ci-ui --parallel
+mkdir -p build/ui-shots-ppm
+build/ci-ui/deneb-ui --lang en --screenshot-dir build/ui-shots-ppm
+sh tools/convert-ui-screenshots.sh build/ui-shots-ppm docs/touchscreen-screens
+rm -rf build/ui-shots-ppm
 ```
 
-The wrapper builds the host UI with stub drivers, writes temporary PPM files,
-converts them to PNG with `tools/ppm-to-png.c` (compiled on the fly against
-the vendored LodePNG encoder), and removes the temporary PPM directory.
+The host UI is built with stub drivers and writes temporary PPM files.
+`tools/convert-ui-screenshots.sh` converts them to PNG with
+`tools/ppm-to-png.c`, compiled on the fly against the vendored LodePNG encoder.
 
 One screen by slug after a host build:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/capture-ui-screens.ps1 `
-  -NoBuild -Screen status -OutputDirectory docs/touchscreen-screens
+```sh
+mkdir -p build/ui-shots-ppm
+build/ci-ui/deneb-ui --lang en --screenshot-dir build/ui-shots-ppm --screenshot-screen status
+sh tools/convert-ui-screenshots.sh build/ui-shots-ppm docs/touchscreen-screens
+rm -rf build/ui-shots-ppm
 ```
 
 ## Coverage gaps to capture later

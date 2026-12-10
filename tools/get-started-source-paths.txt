@@ -7,9 +7,6 @@ assets/branding
 packages/ssh-bootstrap
 common/lodepng
 tools/png-to-rgb565.c
-tools/png-to-rgb565.ps1
 tools/png-to-rgb565-selftest.sh
 tools/build-get-started.sh
-tools/build-get-started.ps1
-tools/build-ssh-bootstrap.ps1
 tools/get-started-source-paths.txt
