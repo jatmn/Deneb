@@ -357,8 +357,10 @@ matrix, and resource results no worse than the legacy Deneb base.
 9. Build the image's release process new: scheduled builds, release
    publication, and release channels. Nothing from the old `get-started`
    release workflow or the `.deneb` package channels is reused. The owner
-   decides the channels and what a scheduled build is offered as. No firmware
-   is published before the install route and both recovery routes are proven.
+   decides the channels and what a scheduled build is offered as. Publication
+   follows the rule already set in Direction and Phase 3 item 8: the image is
+   not offered to users before the install route and both recovery routes are
+   proven on hardware.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
 image without UltiMaker's printer firmware image or an extracted rootfs. The
