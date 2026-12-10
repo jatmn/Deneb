@@ -200,7 +200,7 @@ Do not start or extend these. See
 
 | Item | State |
 | --- | --- |
-| Windows/WSL 2 build lane and PowerShell tooling | Retired; being removed |
+| Windows/WSL 2 build lane and PowerShell tooling | Retired; removed |
 | A Windows-native build | Retired; not pursued |
 | A port of the printer services from C to Rust or another language | Not pursued; C stays |
 | Replacing lighttpd or removing the local Web UI | Not pursued; the image keeps both |
