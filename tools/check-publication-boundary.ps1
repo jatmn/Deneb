@@ -26,13 +26,20 @@ $historicalPaths = @($historyOutput | Where-Object { $_ } | Sort-Object -Unique)
 # Each allowlisted path must be documented in docs/SOURCE_PROVENANCE.md together
 # with its marker text. An entry with Sha256 and GitBlob may be tracked, but
 # only with exactly that content, in the working tree, the index, and every
-# reachable commit, and only with its license and notice records.
+# reachable commit, and only with its license and notice records. An entry
+# with SourceNotice is a binary Deneb has no source for: each file in
+# SourceNoticeFiles must say where requests for that source go.
 $publicationAllowlist = @(
     @{ Path = 'docs/ultimaker-api-v1.json'; Marker = '77,019-byte Swagger' },
     @{ Path = 'motion-controller/stock/cygnus-marlin.hex'
        Marker = '84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5'
        Sha256 = '84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5'
-       GitBlob = '3dbda2ef40ff8adacbe65188aedd9832485f0865' }
+       GitBlob = '3dbda2ef40ff8adacbe65188aedd9832485f0865'
+       SourceNotice = 'requests for the corresponding source to UltiMaker'
+       SourceNoticeFiles = @(
+           'motion-controller/stock/README.md',
+           'THIRD_PARTY_NOTICES.md',
+           'docs/SOURCE_PROVENANCE.md') }
 )
 $historicalAllowlist = @($publicationAllowlist | ForEach-Object { $_.Path })
 $unexpectedHistoricalArtifacts = $historicalPaths | Where-Object {
@@ -89,6 +96,16 @@ foreach ($entry in $publicationAllowlist) {
             $recordText = Get-Content -LiteralPath (Join-Path $repoRoot $record) -Raw
             if ($recordText -notmatch [regex]::Escape($allowedPath)) {
                 throw "Published allowlisted artifact is missing from ${record}: $allowedPath"
+            }
+        }
+        foreach ($noticeFile in @($entry.SourceNoticeFiles)) {
+            $noticePath = Join-Path $repoRoot $noticeFile
+            $noticeText = ''
+            if (Test-Path -LiteralPath $noticePath) {
+                $noticeText = (Get-Content -LiteralPath $noticePath -Raw) -replace '\s+', ' '
+            }
+            if (-not $noticeText.Contains($entry.SourceNotice)) {
+                throw "Published allowlisted artifact has no source-request notice in ${noticeFile}: $allowedPath"
             }
         }
     }
