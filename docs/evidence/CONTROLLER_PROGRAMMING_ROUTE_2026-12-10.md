@@ -27,6 +27,7 @@ root filesystem and by SHA-256.
 | `/home/atmel_programmer/ucFirmwareUpgrade/avr/multi/multiStageProgrammer.py` | `a823590bb3e2a79a291ac718cf1870bdb1d8507bba663741f3b483bdd5e72cab` |
 | `/home/atmel_programmer/ucFirmwareUpgrade/avr/avrisp/softwareSpi.py` | `9cd5b9eb71bc912ddce6039936c1ffdc4665876e73d09fada7a0b40546abc4a7` |
 | `/home/atmel_programmer/ucFirmwareUpgrade/bootloader/bootloader-atmega2560-uart250000-2.hex` | `6d55e8f32ac6c193eb4f51f23df1022ab4bc062f8a929c4d99b341a9d1f300b0` |
+| `/home/cygnus/menu/helpers/backlight.py` | `1b1925c8256947d69f6ae59fadc9d6f66d728a1b152c04f9cca4284304dc72b7` |
 
 ### Pins
 
@@ -60,6 +61,16 @@ is used after that. It names a GitHub repository,
 `Ultimaker/python3-uc-firmware-upgrade`, as the origin of the code. That
 repository was not reachable on 2026-12-10 (HTTP 404).
 
+### The buzzer
+
+The connectivity board has a buzzer (see the photos below). A search of the
+stock application for "buzzer" and "beep" finds nothing, so the stock
+firmware does not appear to sound it. The one trace is in `backlight.py`:
+before it starts the backlight on PWM channel 1 (GPIO 19), it switches the
+pin of PWM channel 0 (GPIO 18) to its PWM function, under the comment
+"Prevent sound from screen brightness pwm". That suggests the buzzer is on
+GPIO 18 and is kept quiet on purpose. It is not confirmed.
+
 ## Hardware: the owner's photos
 
 The photos are not in this repository because they show unit labels.
@@ -91,5 +102,6 @@ Not established:
   serial line and power share that cable;
 - the controller's supply voltage, and what sits between the module's
   3.3 V pins and the controller;
-- what drives the buzzer;
+- that the buzzer is on GPIO 18, and whether it makes a sound when the
+  backlight is driven and GPIO 18 is left as it is after reset;
 - whether any of this differs on other board revisions.

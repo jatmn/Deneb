@@ -556,10 +556,14 @@ on the one before:
    GPIO 16 interrupt routing fixed or replaced. Done when touches are
    reported at the right positions.
 5. **Backlight and reset button.** Backlight on GPIO 19 as a GPIO. The reset
-   button on GPIO 38 belongs to Deneb and has no OpenWrt action. Done when
-   the running image switches the backlight on and off through GPIO 19,
-   reads the reset button on GPIO 38 as pressed and as released, and a press
-   of any length causes no reboot and no other action.
+   button on GPIO 38 belongs to Deneb and has no OpenWrt action. The
+   connectivity board has a buzzer that UltiMaker firmware keeps quiet,
+   apparently through GPIO 18
+   ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)).
+   Done when the running image switches the backlight on and off through
+   GPIO 19 with no sound from the buzzer, reads the reset button on GPIO 38
+   as pressed and as released, and a press of any length causes no reboot
+   and no other action.
 6. **Deneb packages.** Every Deneb component is a package of the source
    build, with init scripts that do not depend on stock paths, lighttpd from
    the OpenWrt packages feed, and the carried controller firmware file. Done
