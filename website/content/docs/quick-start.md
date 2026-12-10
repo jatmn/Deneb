@@ -102,9 +102,11 @@ It is updated in the same change that starts or finishes a step.
 | 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Not started. Parts exist and are listed on the feature pages; none is tested on the image |
 | 8 | Deneb's own motion-controller firmware with published source | Not started |
 
-No install file is offered before steps 1 to 4 of this table are done. The
-project status
-holds the engineering detail and the evidence behind each step.
+No install file is offered to users before steps 1 to 6 of this table are
+done. Steps 1 to 4 make the install possible and recoverable. Step 6 closes
+the known safety problems on the image, such as Pause letting motion
+continue. Builds made before then are for developers to test. The project
+status holds the engineering detail and the evidence behind each step.
 
 ## What you can do today
 
