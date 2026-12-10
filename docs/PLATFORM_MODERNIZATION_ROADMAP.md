@@ -262,17 +262,20 @@ a complete replacement image with an independently tested recovery path.
    If a write fails and bootloader recovery cannot restore the printer, the
    failed flash is repaired or the part is replaced; the owner accepts that
    (2026-12-10). For the controller, in-system programming is the last
-   resort if its bootloader is ever lost, and the printer has the hardware
-   for it: UltiMaker's own programmer writes the controller's bootloader
-   over four pins of the Omega2+ module when the bootloader does not answer
+   resort if its bootloader is ever lost. UltiMaker's own programmer writes
+   the controller's bootloader over four pins of the Omega2+ module when
+   the bootloader does not answer, and the owner's photos show a connector
+   labelled ISP and a ribbon cable that this route appears to use
    ([controller programming route](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md)).
    A return to UltiMaker firmware is therefore expected to repair a
-   controller without a bootloader. That is read from the stock image and
-   is not tested. Deneb uses only the reset line today; a route of its own
-   is the software-ISP part of Phase 1 item 6. Which ribbon wire carries
-   which signal, and the controller's supply voltage, are not known, and
-   the owner does not expect to measure them. Only an external programmer
-   would need them, and the plan does not use one.
+   controller without a bootloader. None of this is tested. Not
+   established: which ribbon wire carries which signal, the controller's
+   supply voltage, and what sits between the module's pins and the
+   controller; the owner does not expect to measure them. No step relies on
+   this route before it has run successfully on the printer, and nothing
+   external is connected to the ISP connector before its wiring and voltage
+   are known. Deneb uses only the reset line today; a route of its own is
+   the software-ISP part of Phase 1 item 6.
 5. Re-run the latest no-coordinator matrix and close or reopen every dated
    checklist item.
 
