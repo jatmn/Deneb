@@ -865,6 +865,7 @@ yet.
 | Diagnostics: Air Manager state and fan control, build-volume temperature, redacted log export | Built in source; not installed on a tested printer | Closed in step 6; listed here so the feature list is complete |
 | Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. No profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, and a clear report of any command Deneb does not support |
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
+| Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen, and an optional startup melody. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). Not decided: whether the sounds are on after an install, the melody, and how the melody is switched off | Feedback tones on touch input at the recorded pitches, the setting on both screens, kept across a reboot, and the startup melody, which the user can switch off |
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.
