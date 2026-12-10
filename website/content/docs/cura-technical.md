@@ -61,7 +61,7 @@ For controller-command differences and non-Cura profile requirements, see
   </div>
   <div class="deneb-mini-card">
     <h3><code>cura-plugin</code> release</h3>
-    <p>Rolling <a href="https://github.com/jatmn/Deneb/releases/tag/cura-plugin" target="_blank" rel="noopener noreferrer">GitHub release</a> publishing the <code>.curapackage</code>. It is the only current Deneb download. The retired get-started image is kept only as a developer pre-release and is not rebuilt.</p>
+    <p>Rolling <a href="https://github.com/jatmn/Deneb/releases/tag/cura-plugin" target="_blank" rel="noopener noreferrer">GitHub release</a> publishing the <code>.curapackage</code> and its SHA-256 checksum file. It is the only current Deneb download. The retired get-started image is kept only as a developer pre-release and is not rebuilt.</p>
   </div>
 </div>
 

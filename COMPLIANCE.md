@@ -55,9 +55,9 @@ pre-release keeps an earlier build as a developer test tool, and no workflow
 publishes it; do not add one. Do not attach UltiMaker firmware,
 extracted root filesystems, or other vendor images.
 
-That described old Deneb, which is retired. Today the Cura plugin is the only
-file a workflow publishes, and the `get-started` pre-release still holds the
-earlier build named above. The decided direction is one Deneb-built
+That described old Deneb, which is retired. Today the Cura plugin package and
+its SHA-256 checksum file are all that a workflow publishes, and the
+`get-started` pre-release still holds the earlier build named above. The decided direction is one Deneb-built
 firmware image
 ([roadmap](docs/PLATFORM_MODERNIZATION_ROADMAP.md#direction)). It is built
 from public upstream sources and redistributes OpenWrt and other third-party
