@@ -22,10 +22,22 @@ checklist item, or plan disagrees, this section wins.
   UltiMaker-built file it carries is the stock motion-controller firmware
   (see the last rule). Python removal is
   finished by shipping that image, not by modifying the stock image further.
-- **The current product is maintained, not extended.** The stock image with a
-  `.deneb` update package on top stays supported until the image replaces it.
-  Fix defects there. Do not start work whose only purpose is to patch, prune,
-  or coexist with stock files.
+- **Old Deneb is retired.** The stock image with a `.deneb` update package on
+  top gets no more releases, fixes, or backward compatibility. Its builder
+  stays in the repository only as a way to load code onto a printer for
+  testing, until the image runs the touchscreen UI. Then the builder, the
+  installer, the get-started bootstrap, the stock-file patching, and the stock
+  menu prune are deleted together.
+- **Three install paths, no migration.**
+  - UltiMaker firmware to Deneb: a full wipe.
+  - Old Deneb to Deneb: the same full wipe. Nothing is carried over.
+  - Deneb to a newer Deneb: an update that replaces only what is older than
+    what the new image carries, and wipes data only when the new image needs
+    it.
+- **Install route.** A printer on UltiMaker firmware or old Deneb installs the
+  image from one file on a USB stick, chosen in the firmware-update screen it
+  already has. Bootloader USB recovery with the reset button is the fallback.
+  It is proven on hardware before the install file is offered to anyone.
 - **Linux builds in CI.** GitHub Actions builds the release image on Linux. The
   repository carries the OpenWrt pin, configuration, device tree, patches, and
   Deneb packages, never the OS source. There is no Windows or PowerShell build
@@ -43,6 +55,10 @@ checklist item, or plan disagrees, this section wins.
   source-request routing, recorded in
   [Source Provenance](SOURCE_PROVENANCE.md). Deneb's own Marlin build, with
   published source, comes last (Phase 5).
+- **Deneb flashes the controller itself.** The image has one controller
+  flasher, Deneb's own. Installing the image writes the carried controller
+  firmware to the board. A later update rewrites it only when the image
+  carries a different build.
 - **C stays the implementation language.** The printer services are not ported
   to Rust or any other language. The C touchscreen already uses about a tenth
   of the stock Python menu's memory
@@ -62,13 +78,16 @@ checklist item, or plan disagrees, this section wins.
 
 | Class | Examples | Rule |
 | --- | --- | --- |
-| Carries over to the image | Pause/Resume safety, material and leveling flows, diagnostics, printer identity, Web/API connection handling, the native AVR programmer, Marlin and slicer contracts | Active. Fix and prove it on the current product; it is re-proven on the image. |
-| Exists only because of the stock image | Stock Cygnus file patching, the stock menu prune, the `prog.sh.stock` wrapper, stock rollback paths, the Python runtime inventory, the two-stage get-started migration, the `.deneb` update-package installer | Maintenance only. Keep it working until the image ships, then retire it. No new features. |
+| Carries over to the image | Pause/Resume safety, material and leveling flows, diagnostics, printer identity, Web/API connection handling, the native AVR programmer, Marlin and slicer contracts | Active. It is proven on the image. Before the image runs the touchscreen UI, the old update package may be used to load code onto a printer for testing. |
+| Exists only because of the stock image | Stock Cygnus file patching, the stock menu prune, the `prog.sh.stock` wrapper, stock rollback paths, the Python runtime inventory, the two-stage get-started migration, the `.deneb` update-package installer | Retired. No releases, fixes, or compatibility work. It is deleted when the image runs the touchscreen UI. |
 | Needed for the image | Source-build recipe, device tree and drivers, client-only network configuration, image format and installer, factory reset and setup wizard, splash, recovery proofs | Phases 3 and 4. |
 | Retired | Windows and PowerShell build tooling, a Windows-native build, access-point or DHCP-server features, a port of the services to another language | Do not add or extend. |
 
-Phase numbers are kept for reference from other documents. They are not a
-strict order: Phase 3 work proceeds alongside the Phase 1 and Phase 2 gates.
+Phase numbers are kept for reference from other documents. They are not the
+work order. The order is in
+[PROJECT_STATUS.md](PROJECT_STATUS.md#planned-sequence): the image first, then
+recovery, the controller flasher, the install file, updates and factory reset,
+the application gates on the image, and Deneb's own Marlin build last.
 
 ## Starting Point
 
@@ -122,8 +141,8 @@ inventory committed without vendor binaries or device secrets.
 
 Scope: close the workflow and controller-recovery gates recorded in
 [PROJECT_STATUS.md](PROJECT_STATUS.md). Items 1 to 6 are application behavior
-that the image inherits. Item 7 exists only for the stock image and is
-maintenance only.
+that the image inherits, and they are closed on the image. Item 7 exists only
+for the stock image and is retired.
 
 1. Prove the bounded one-command print stream stops/pauses physical motion in an
    acceptable interval; revise the protocol if the controller planner still
@@ -146,17 +165,16 @@ maintenance only.
      risk review;
    - verify MCU identification, flash, verify, failure interruption, bootloader
      restore, and application restore on hardware;
-   - keep `/home/atmel_programmer/prog.sh.stock` as the cache-miss fallback
-     on existing stock-based installs until native flash and recovery parity
-     is proven. The image has no Python, so it depends on the native
-     programmer alone.
-7. Maintenance only: the stock-image bootstrap.
+   - the image has no Python and no stock programmer, so it depends on the
+     native programmer alone. Old Deneb installs keep the stock
+     `/home/atmel_programmer/prog.sh.stock` wrapper they have; no work is done
+     on it.
+7. Retired: the stock-image bootstrap.
    `packages/ssh-bootstrap/update.sh` patches the stock Cygnus files with
    POSIX `sh` and BusyBox-compatible `awk` instead of embedded Python
-   (**SOURCE + HOST** implemented). Verify first install, an idempotent
-   re-run, and rollback on stock firmware. It stays the migration tool for
-   stock-based installs until the image replaces the read-only stock squashfs.
-   Keep it working; do not add features to it.
+   (**SOURCE + HOST** implemented). Its first-install, re-run, and rollback
+   checks on stock firmware are no longer pursued. It is deleted with the rest
+   of old Deneb.
 
 Exit gate: the target workflow matrix passes with the stock coordinator
 disabled, and the native programmer has target proof for controller flash,
@@ -290,17 +308,23 @@ matrix, and resource results no worse than the legacy Deneb base.
 
 ## Phase 4 - Independent Firmware Product
 
-1. Decide and prove how a printer on stock firmware gets the image: through
-   the stock USB updater with a package in UltiMaker's format, through
-   bootloader USB recovery, or both. That decision also settles when the
-   two-stage get-started migration is retired. This is an open decision.
+1. Build and prove the install route (decided 2026-12-09). One install file on
+   a USB stick, in the package format the stock firmware-update screen
+   accepts, wipes the printer and writes the Deneb image. The same file
+   installs from old Deneb. Prove bootloader USB recovery with the reset
+   button first, on hardware, as the fallback for a failed install and as the
+   way back to UltiMaker firmware. The two-stage get-started migration is
+   retired. Every step here writes flash and needs the owner's explicit
+   authorization.
 2. Replace stock-patching `.deneb` installation with Deneb-owned signed image
    and package/update metadata. A `.deneb` firmware image is the raw sysupgrade
    image with version and signature metadata appended, intended so that the
    same file renamed to `omega2.bin` can be used with bootloader USB recovery
    (to be proven under Phase 3 item 8). The
-   installer identifies files by content and also accepts transition `.deneb`
-   update packages, UltiMaker stock images, and raw Omega/OpenWrt images.
+   installer identifies files by content and also accepts UltiMaker stock
+   images and raw Omega/OpenWrt images. It does not accept old `.deneb` update
+   packages. An update to a newer Deneb image compares versions and replaces
+   only what is older, including the controller firmware.
    Offer firmware installation from USB in the touchscreen advanced settings.
 3. Make factory reset return the printer to a freshly installed Deneb: erase
    mutable Linux state, restore the motion controller's stored settings to

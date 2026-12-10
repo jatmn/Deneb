@@ -10,9 +10,9 @@ Reconciled: 2026-12-09
 > for future sequencing.
 
 > **Direction changed on 2026-12-09.** Deneb is becoming one project-built
-> image with no stock files. Items marked *stock lane* exist only for the stock
-> image with a `.deneb` update package on top: keep them working, do not extend
-> them. See
+> image with no stock files. Items marked *stock lane* exist only for old
+> Deneb, the stock image with a `.deneb` update package on top. Old Deneb is
+> retired: those items get no further work. See
 > [the roadmap's direction](docs/PLATFORM_MODERNIZATION_ROADMAP.md#direction).
 
 A checked item means only that its exact scoped statement is supported by source,
@@ -288,7 +288,7 @@ long-soak proof.
 | Native touchscreen UI | Implemented; broader real-state hardware proof remains |
 | Web/API runtime | Implemented; hands-on and resource validation remain |
 | Cura compatibility | Cura 5.13 local-network happy path and S5-style progress/time proven; failure modes remain |
-| `.deneb` installer | Functional experimental lane on the stock image; maintained until the image replaces it |
+| `.deneb` installer | Retired with old Deneb; kept only to load test code onto a printer until the image runs the touchscreen UI |
 | Deneb-built image | Planned; upstream kernel boots from RAM on the printer, no build recipe yet |
 | Native print-service replacement | Experimental with strong bounded evidence; client workflows and long soak remain |
 | Stable public release | Not ready |
