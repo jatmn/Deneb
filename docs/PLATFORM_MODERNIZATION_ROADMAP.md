@@ -268,7 +268,9 @@ a complete replacement image with an independently tested recovery path.
    firmware and its factory data on it, while every flash write goes to the
    second one; the way back is then to put the original module in again.
    Not checked yet: whether a module bought today behaves the same at the
-   bootloader, and what the printer needs from the module's SD card.
+   bootloader. The module's SD card needs no copy: it holds print files and
+   logs only, and UltiMaker firmware sets up a card that lacks its two
+   partitions when it starts.
 
    An external SPI flash programmer is not a practical last resort: the
    flash chip is under the module's soldered shield. For the controller, an
@@ -441,7 +443,13 @@ exit gate of increment D, in Phase 6.
      after a watchdog reset the bootloader may not read flash until a power
      cycle. Fix it, or prove on hardware that a watchdog reset restarts the
      printer without a power cycle;
-   - SD/MMC and persistent data/log partition mounting;
+   - SD/MMC and persistent data/log partition mounting. The image sets up
+     a blank or replaced card by itself and never needs a card prepared by
+     hand. UltiMaker firmware does this at startup: when its two ext4
+     partitions, one for print files and one for logs, are missing, it
+     creates them. The owner reports that UltiMaker support treats the card
+     as replaceable. The image does not erase a card that already has its
+     partitions;
    - factory MAC/calibration and U-Boot environment preservation.
 4. Build every Deneb component as a package of that source build. Prefer dynamic
    linking for libc and genuinely shared large libraries only after measuring
