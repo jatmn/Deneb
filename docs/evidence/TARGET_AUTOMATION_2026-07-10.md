@@ -80,7 +80,7 @@ idle state, empty queue, zero heater targets, and no Python executable process.
 Current source was not deployed. The registered Debian WSL environment on the
 Windows workstation failed with
 `Wsl/EnumerateDistros/Service/E_ACCESSDENIED`, so a current MIPS package could
-not be built. See [WSL Build Environment](../WSL_BUILD_ENVIRONMENT.md).
+not be built. See [WSL Build Environment](../BUILD_ENVIRONMENT.md).
 
 Until a current package is built and installed, the one-in-flight Pause change
 and other post-`1a4a4afe` fixes remain host/source claims only.

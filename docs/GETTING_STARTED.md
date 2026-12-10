@@ -4,7 +4,7 @@ Operator install, USB flashing, and SSH login steps live at
 https://deneb3d.dev/docs/getting-started/
 
 This file keeps the bootstrap **host-package contract** used by CI for
-`tools/build-get-started.sh` / `tools/build-get-started.ps1`. Do not duplicate
+`tools/build-get-started.sh`. Do not duplicate
 a shortened apt recipe in `README.md`.
 
 Day-2 `.deneb` updates for operators: https://deneb3d.dev/docs/updating/
@@ -23,8 +23,6 @@ This produces:
 - `dist/Deneb_get_started.img`
 - `dist/Deneb_get_started.img.sha256`
 
-### Native Debian/Linux
-
 Host packages needed for the bootstrap package:
 
 ```sh
@@ -41,14 +39,5 @@ bash tools/build-get-started.sh
 The builder compiles `tools/png-to-rgb565.c` with the vendored LodePNG decoder
 to convert the splash.
 
-### Windows with Debian WSL 2 or native PowerShell tooling
-
-The Windows builder converts the splash with `tools/png-to-rgb565.ps1` and needs
-no extra host packages:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-get-started.ps1
-```
-
-Neither lane uses Python. Both builders reject generated RGB565 bytes that do
+The build does not use Python. The builder rejects generated RGB565 bytes that do
 not match the audited digest in `assets/branding/deneb-splash.rgb565.sha256`.

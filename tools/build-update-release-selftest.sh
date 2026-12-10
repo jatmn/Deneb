@@ -191,7 +191,7 @@ expect_result 47 'Reached fixture packager'
 test "$runtime_inode" = "$(stat -c %i "$api_executable")"
 printf '%s\n' 'Backdated runtime replacement relinks warm lighttpd and unchanged verified links are reused.'
 
-# WSL admits the warm directory from MUSL_CROSS. The compiler record must
+# The wrapper admits the warm directory from MUSL_CROSS. The compiler record must
 # still match before any runtime receipt can be reused or written.
 mismatched_build="$wrong_lighttpd/build-musl-static"
 cmake -S "$wrong_lighttpd" -B "$mismatched_build" -DMUSL_CROSS:PATH="$DENEB_TOOLCHAIN_ROOT" >/dev/null

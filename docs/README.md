@@ -17,7 +17,7 @@ Public operator guides live at [deneb3d.dev](https://deneb3d.dev/).
 4. [Platform modernization roadmap](PLATFORM_MODERNIZATION_ROADMAP.md) — the
    ordered plan for de-Pythonization, Web/API productization, a current OpenWrt
    base, an independent image, and modern Marlin work.
-5. [Debian/Linux build environment](WSL_BUILD_ENVIRONMENT.md) — required
+5. [Debian/Linux build environment](BUILD_ENVIRONMENT.md) — required
    workstation and cross-build setup.
 
 [GETTING_STARTED.md](GETTING_STARTED.md) is the in-repo bootstrap host-package
@@ -27,7 +27,7 @@ contract that CI still greps. Keep Step 2 in
 `docs/GETTING_STARTED.md` trigger the Website workflow so deneb3d.dev
 rebuilds. Site-root `/docs/` and `/images/` links under
 `website/content` are checked by `website/scripts/check-site-links.sh`
-from `tools/check-publication-boundary.ps1` (source) and, when the change
+from `tools/check-publication-boundary.sh` (source) and, when the change
 touches website-related paths, by `website/scripts/build.sh` after Hugo
 (built `website/public/`) inside required `policy-validation`.
 

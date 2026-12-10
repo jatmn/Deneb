@@ -3,8 +3,8 @@
 # Write the firmware SBOM for the selected release inputs.
 
 set -eu
-if [ "$#" -ne 5 ] && [ "$#" -ne 7 ]; then
-    echo "usage: $0 PACKAGE ZMQ_ROOT LIGHTTPD_ROOT MBEDTLS_ROOT TOOLCHAIN_ROOT [DENEB_REV LVGL_REV]" >&2
+if [ "$#" -ne 5 ]; then
+    echo "usage: $0 PACKAGE ZMQ_ROOT LIGHTTPD_ROOT MBEDTLS_ROOT TOOLCHAIN_ROOT" >&2
     exit 1
 fi
 package=$1
@@ -17,18 +17,12 @@ repo_root=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck disable=SC1091
 . "$repo_root/tools/native-dependency-pins.sh"
 
-if [ "$#" -eq 7 ]; then
-    # The Windows wrapper verifies these revisions with Git on the checkout host.
-    revision=$6
-    lvgl_revision=$7
-else
-    revision=$(git -C "$repo_root" rev-parse --verify HEAD)
-    lvgl_path=ui/lib/lvgl
-    lvgl_revision=$(git -C "$repo_root" ls-tree HEAD -- "$lvgl_path" | awk '$1 == "160000" {print $3}')
-    if [ -z "$lvgl_revision" ] || [ "$(git -C "$repo_root/$lvgl_path" rev-parse --verify HEAD)" != "$lvgl_revision" ]; then
-        echo "LVGL checkout does not match the gitlink in HEAD. Run sh tools/setup-lvgl.sh." >&2
-        exit 1
-    fi
+revision=$(git -C "$repo_root" rev-parse --verify HEAD)
+lvgl_path=ui/lib/lvgl
+lvgl_revision=$(git -C "$repo_root" ls-tree HEAD -- "$lvgl_path" | awk '$1 == "160000" {print $3}')
+if [ -z "$lvgl_revision" ] || [ "$(git -C "$repo_root/$lvgl_path" rev-parse --verify HEAD)" != "$lvgl_revision" ]; then
+    echo "LVGL checkout does not match the gitlink in HEAD. Run sh tools/setup-lvgl.sh." >&2
+    exit 1
 fi
 
 is_commit_hash() {

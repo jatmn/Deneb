@@ -15,7 +15,7 @@ usage() {
 Usage: deneb-printsvc-valgrind.sh [--build-dir DIR] [--keep-build]
 
 Builds the host-stub native print service tests and runs deneb-printsvc-tests
-under Valgrind Memcheck. This is intended for workstation/WSL leak triage, not
+under Valgrind Memcheck. This is intended for workstation leak triage, not
 for the low-resource MIPS printer target.
 USAGE
 }

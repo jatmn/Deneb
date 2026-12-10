@@ -16,8 +16,7 @@ project(deneb-ui C)
 if(MSVC)
     message(FATAL_ERROR
         "MSVC/Visual Studio builds are not supported for deneb-ui. "
-        "Use the WSL/Linux host build or the MIPS musl release build instead. "
-        "From Windows, run tools/build-ui-host.ps1 for host verification."
+        "Use the WSL/Linux host build or the MIPS musl release build instead."
     )
 endif()
 
