@@ -26,10 +26,12 @@ unsafe motion, heating, flashing, update, and recovery behavior.
 
 - `CONTRIBUTING.md` defines contribution scope and rejection policy.
 - `docs/PROJECT_STATUS.md` is the only human-maintained current-status
-  dashboard.
-- `docs/PLATFORM_MODERNIZATION_ROADMAP.md` owns future sequencing and
-  acceptance gates. Its Direction section decides whether a piece of work is
-  active or retired. Check it before starting anything.
+  dashboard. Its planned sequence is the work order, and its work table says
+  which task is next.
+- `docs/PLATFORM_MODERNIZATION_ROADMAP.md` owns the goals, the direction, and
+  the acceptance gates of each step. Its Direction section decides whether a
+  piece of work is active or retired. Its list of open owner decisions names
+  what must be asked, not chosen. Check it before starting anything.
 - `docs/README.md` defines documentation placement and status vocabulary.
 - `UM2C_MODDING_CHECKLIST.md` and the print-service ledgers are
   machine-audited acceptance inventories, not general status summaries.
@@ -65,9 +67,20 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
   system, or service **on the printer, in firmware services, or in host
   packaging**. The public docs site under `website/` is an explicit exception:
   Hugo + Hextra, GitHub Actions, and Bunny static hosting only. It must not
-  add Python, ship a target runtime, or replace the printer Web UI.
+  add Python, ship a target runtime, or replace the printer Web UI. The Deneb
+  image build under `image/` is the second exception: it uses the OpenWrt
+  build system at the pinned release, as the roadmap's Direction requires.
+  The machine that builds the image may run the Python interpreter the
+  OpenWrt build system needs (owner decision, 2026-12-10). That interpreter
+  is a tool of the build machine, like `make`. It adds no Python file to this
+  repository, and no build step that Deneb writes uses it.
+- The image never contains Python: no interpreter, library, module,
+  bytecode, or script, and no package that depends on one. Nothing in Deneb's
+  firmware uses Python. The image build checks the finished root filesystem
+  and fails if it finds any.
 - New Python source, dependencies, tools, generated Python, and target-side
-  Python use are forbidden.
+  Python use are forbidden. The one exception is the build machine's
+  interpreter named above.
 - Existing Python files are bounded legacy/host integration exceptions. Only
   remove them or make narrowly required maintenance to the existing Cura or
   host-tool boundary. Never expand the Python footprint.
@@ -97,9 +110,21 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 - `dfsvc/`: native C Digital Factory connector.
 - `cura/`: existing Cura compatibility plugin; Python exception, not a
   general implementation pattern.
+- `image/`: the Deneb image recipe (OpenWrt pin, configuration seed, device
+  tree, patches, default files, Deneb packages). Planned; it does not exist
+  until step 1 of the planned sequence adds it.
+- `motion-controller/stock/`: the carried stock controller firmware and its
+  record. Never edited or regenerated.
+- `packages/ssh-bootstrap/`: the retired get-started package. Not the place
+  for image packages.
 - `website/`: public landing page and operator guides for deneb3d.dev (Hugo +
   Hextra). Not a printer runtime.
 - `tools/`: build, audit, fixture, and device scripts.
+- `scripts/`: the Pullfrog command check and a website test, both run by CI.
+- `assets/branding/`: logo and artwork sources.
+- `LICENSES/` and `notices/`: license texts and third-party notices.
+- `docs/touchscreen-screens/`: host captures of the touchscreen for the docs
+  and the site.
 - `docs/evidence/`: dated proof for a named package and workflow.
 - `docs/archive/`: superseded or completed plans, never current truth.
 - `build/`, `dist/`, and generated packages: build output; do not treat as

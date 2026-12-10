@@ -79,7 +79,8 @@ promote an implementation or old test into current completion.
 ## Maintenance rules
 
 1. Keep current work state only in `PROJECT_STATUS.md`.
-2. Keep future sequencing and acceptance gates only in
+2. Keep the work order only in the planned sequence of `PROJECT_STATUS.md`.
+   Keep goals, direction, acceptance gates, and open owner decisions only in
    `PLATFORM_MODERNIZATION_ROADMAP.md`.
 3. Keep component docs focused on current behavior, configuration, and known
    limitations. Remove trial-by-trial narratives once their conclusion is
