@@ -118,6 +118,8 @@ checklist item, or plan disagrees, this section wins.
   Deneb feature, and the image ships them. lighttpd stays the HTTP front end
   (Phase 2). In the image it is built from the OpenWrt packages feed recipe,
   as part of the same source build, instead of Deneb's own static build.
+  The Web UI is on after an install. A touchscreen setting that switches it
+  off is planned (owner decision, 2026-12-10; Phase 6, Part B).
 
 ### How to classify work
 
@@ -865,7 +867,8 @@ yet.
 | Diagnostics: Air Manager state and fan control, build-volume temperature, redacted log export | Built in source; not installed on a tested printer | Closed in step 6; listed here so the feature list is complete |
 | Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. No profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, and a clear report of any command Deneb does not support |
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
-| Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen, and an optional startup melody. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). Not decided: whether the sounds are on after an install, the melody, and how the melody is switched off | Feedback tones on touch input at the recorded pitches, the setting on both screens, kept across a reboot, and the startup melody, which the user can switch off |
+| Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen, and an optional startup melody. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The melody is not chosen; the owner wants it to feel like space or science fiction, and euphoric. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). Not decided: the melody itself, and how the melody is switched off | Feedback tones on touch input at the recorded pitches, the setting on both screens, off after an install and kept across a reboot, and the startup melody, which the user can switch off |
+| A touchscreen setting that switches the Web UI on and off | Planned (owner, 2026-12-10). No code exists; the Web UI is always on today. Decided by the owner: the Web UI is on after an install and has no password until the user sets one. Not decided: when this is built, and whether "off" also stops the REST API and printing from Cura over the network. All three are served by the same lighttpd and `deneb-api` ([WEB_UI.md](WEB_UI.md)) | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page and cannot control the printer through it, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.
