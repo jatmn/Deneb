@@ -59,3 +59,9 @@ path = "notices/GCC-14.3.0-COPYING*.txt"
 precedence = "override"
 SPDX-FileCopyrightText = "Free Software Foundation, Inc."
 SPDX-License-Identifier = "LicenseRef-FSF-Verbatim"
+
+[[annotations]]
+path = "motion-controller/stock/cygnus-marlin.hex"
+precedence = "override"
+SPDX-FileCopyrightText = ["2011 Camiel Gubbels / Erik van der Zalm", "Marlin, Sprinter and grbl contributors", "2014-2022 Ultimaker B.V."]
+SPDX-License-Identifier = "GPL-3.0-or-later"
