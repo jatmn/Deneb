@@ -77,18 +77,22 @@ the old Deneb install on UltiMaker's firmware base (Linux 4.14.81), was idle,
 and had both heater targets at 0. Commands went over the serial console.
 
 1. GPIO 18 was exported through `/sys/class/gpio`, set as an output, and
-   switched high and low 400 times from a shell loop. That took 0.2 seconds,
-   so the tone was about 2 kHz. This ran three times, one second apart. The
-   owner heard three beeps, with a rough tone.
+   driven through 400 full cycles, each one high and then low, from a shell
+   loop. This ran three times, one second apart. The printer's uptime clock
+   showed 0.20 seconds for each run, which gives an estimate of 2 kHz; the
+   loop does not hold a steady pitch. The owner heard three beeps, with a
+   rough tone.
 2. The pin was switched to its PWM function
    (`omega2-ctrl gpiomux set pwm0 pwm`), and PWM channel 0 of
    `/sys/class/pwm/pwmchip0` played tones at 2.0 kHz, 2.1 kHz, 2.6 kHz,
    2.7 kHz, 3.1 kHz and 4.0 kHz with a 50 % duty cycle, each for well under
    a second. The owner heard these as clean tones and preferred a single
    beep at 2.7 kHz of roughly 80 milliseconds.
-3. Six variants of that single beep followed, again on PWM channel 0. The
-   table lists them. The owner named variants 4, 5 and 6 as the most
-   pleasant and asked to keep them for reference.
+3. Six tones followed, again on PWM channel 0: the beep the owner had
+   preferred in run 2, as variant 1, and five variants of it. The table
+   lists them. The owner named variants 4, 5 and 6 as the most pleasant and
+   asked to keep them for reference. This later choice replaces the
+   preference from run 2, so variant 1 is not marked.
 
 | Variant | Frequency | Period written | Duty cycle | Length, roughly |
 | --- | --- | --- | --- | --- |
