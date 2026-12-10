@@ -393,9 +393,10 @@ matrix, and resource results no worse than the legacy Deneb base.
    packages. Before it writes or runs anything, the installer verifies the
    signature of a Deneb file, and checks that any image is built for this
    printer's board and flash layout; it refuses a file that fails either
-   check. An image without a Deneb signature (an UltiMaker image or a raw
-   OpenWrt image) is never installed silently: the installer names what it is
-   and asks for confirmation. An update to a newer Deneb image compares
+   check. How an image without a Deneb signature (an UltiMaker image or a raw
+   OpenWrt image) is handled is the owner's decision and is not made yet. The
+   proposal is that it is never installed silently: the installer names what
+   it is and asks for confirmation. An update to a newer Deneb image compares
    versions and replaces only what is older, including the controller
    firmware.
    Offer firmware installation from USB in the touchscreen advanced settings.
