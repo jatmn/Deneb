@@ -155,8 +155,16 @@ the install and update work of Phase 4 starts well before that.
 Phase 0 is not a step of its own. Its items 1 and 2 were done for one printer
 by [the 2026-12-09 target probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md);
 the dumps stay with the tester. Item 3 and the recovery runbook of its exit
-gate are step 2. Item 4 applies before the first step that writes flash,
-step 2. Item 5 is step 6.
+gate are step 2. Item 5 is step 6.
+
+Item 4 protects the only printer that can be recovered. Step 1 does not need
+the spare target, for these reasons: a RAM boot writes nothing to flash, the
+device tree marks the `firmware` partition read-only, and after a power
+cycle the installed firmware starts again. The probe ran this way on one
+printer with the owner's approval, and the flash content it compared was
+unchanged. In step 1 the owner authorizes each test and names the printer it
+runs on. The spare target of item 4 is needed before step 2, the first step
+that writes flash; which printer that is, is an open owner decision below.
 
 ## Open Owner Decisions
 
@@ -168,7 +176,7 @@ written at the place the last column names and the row is removed.
 | Decision | Needed before | Written at |
 | --- | --- | --- |
 | Which printer runs the steps that write flash, and whether a second printer or controller is used as the test target | Step 2 | Phase 0 item 4 |
-| Remote shell access on the image: whether it has SSH, and how the login is protected. Proposal until then: no image has a network login with a known password, and test images use the serial console | The first image that leaves a developer's bench | Phase 3 item 2 |
+| Remote shell access on the image: whether it has SSH, and how the login is protected. Until the owner decides, the login rule of [Step 1 in detail](#step-1-in-detail) applies to every image | The first image that leaves a developer's bench | Phase 3 item 2 |
 | The rule for when an update from one Deneb image to a newer one wipes user data | The updater is built (step 5) | Direction, "Three install paths" |
 | Whether and how the installer installs an image without a Deneb signature, and whether it accepts a raw OpenWrt image at all | The installer is built (step 5) | Phase 4 item 2 |
 | The release channels, and what a scheduled build is offered as | The release process is built (step 5) | Phase 4 item 9 |
@@ -422,8 +430,9 @@ matrix, and resource results no worse than the legacy Deneb base.
 ### Step 1 in detail
 
 Step 1 of the planned sequence is the first work on this phase. It is done
-when the exit condition of
-[row 1 in PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress) is met: GitHub
+when each of the six pieces below is done. Together they meet the exit
+condition of
+[row 1 in PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress): GitHub
 Actions builds the image from a clean checkout and public upstream inputs,
 and that image boots from RAM on the printer with display, touch, and the
 controller link working. Nothing in step 1 writes the printer's flash.
@@ -456,12 +465,22 @@ on the one before:
    interpreter on the build machine, and the owner allows that
    (2026-12-10); the recipe adds no Python file of its own. The build script
    ends with a check of the finished root filesystem and of the list of
-   installed packages. The check fails the build if it finds a Python
-   interpreter, a Python package, a Python library directory, a `.py`,
-   `.pyc`, or `.pyo` file, or a script whose first line names Python. Done
-   when the workflow builds an image from a clean checkout, the build can be
-   repeated from the pin alone, that check passes on the image and a
-   self-test shows it failing on a root filesystem with a Python file added,
+   installed packages. The check fails the build if it finds any of these:
+   - an installed package whose name or whose dependencies name Python;
+   - an executable named `python*`, or a file that is a Python interpreter
+     under another name;
+   - a `libpython*` library, or a program linked against one;
+   - a Python library directory, such as `/usr/lib/python*`;
+   - a `.py`, `.pyc`, or `.pyo` file;
+   - a script whose first line names Python.
+
+   A Python script with no file extension and no first line that names
+   Python cannot be told apart from other text. It cannot run, because the
+   checks above keep every interpreter out of the image.
+
+   Done when the workflow builds an image from a clean checkout, the build
+   can be repeated from the pin alone, that check passes on the image, a
+   self-test shows the check failing once for each form in the list above,
    the new paths are known to `tools/select-ci-validation.sh` and to the
    Validation section of `AGENTS.md`, and what the build fetches is recorded
    in [SOURCE_PROVENANCE.md](SOURCE_PROVENANCE.md). No printer is needed.
@@ -483,7 +502,10 @@ on the one before:
    GPIO 16 interrupt routing fixed or replaced. Done when touches are
    reported at the right positions.
 5. **Backlight and reset button.** Backlight on GPIO 19 as a GPIO. The reset
-   button on GPIO 38 belongs to Deneb and has no OpenWrt action.
+   button on GPIO 38 belongs to Deneb and has no OpenWrt action. Done when
+   the running image switches the backlight on and off through GPIO 19,
+   reads the reset button on GPIO 38 as pressed and as released, and a press
+   of any length causes no reboot and no other action.
 6. **Deneb packages.** Every Deneb component is a package of the source
    build, with init scripts that do not depend on stock paths, lighttpd from
    the OpenWrt packages feed, and the carried controller firmware file. Done
@@ -497,6 +519,12 @@ Rules for all of step 1:
 - No flash writes. The RAM boot of Phase 3 item 5 is the only way an image is
   run.
   Loading from USB is slow (about 24 kB/s), so keep the RAM-boot file small.
+- No image accepts a network login with an empty or known password. Until
+  the owner decides remote shell access
+  (see [Open Owner Decisions](#open-owner-decisions)), the configuration
+  seed leaves the SSH server out, and tests use the serial console. A stock
+  OpenWrt configuration would accept a root login with no password from the
+  network the printer joins.
 - A test on the printer needs the owner's authorization: it reboots the
   printer and needs the reset button held and a serial console at the
   bootloader, which has the baud-rate quirk the probe describes. Someone

@@ -15,8 +15,9 @@ for what a user can install and do.
 3. [Project status](PROJECT_STATUS.md) — the only human-maintained source for
    what is done, in progress, planned, blocked, or known broken.
 4. [Platform modernization roadmap](PLATFORM_MODERNIZATION_ROADMAP.md) — the
-   ordered plan for de-Pythonization, Web/API productization, a current OpenWrt
-   base, an independent image, and modern Marlin work.
+   goals, the direction, and the acceptance gates of each step. Its phases
+   are not the work order; the order is the planned sequence in Project
+   status.
 5. [Debian/Linux build environment](BUILD_ENVIRONMENT.md) — workstation and
    cross-build setup for the Deneb programs and the retired update package.
    The image build does not exist yet.
