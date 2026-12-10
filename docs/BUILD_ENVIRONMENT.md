@@ -1,5 +1,11 @@
 # Deneb Debian/Linux Build Environment
 
+This file describes how to build the Deneb programs and the `.deneb` update
+package. That package belongs to the retired two-file install. It is kept
+only so developers can load test code onto a printer, and its output is not a
+release. The recipe that builds the Deneb firmware image does not exist yet;
+see [Project Status](PROJECT_STATUS.md).
+
 Deneb release builds run on Debian or another Debian-compatible Linux host. The target uses Linux/POSIX APIs and a MIPS little-endian musl cross-compiler. There is no Windows build path: Deneb carries no PowerShell wrappers and MSVC cannot build it.
 
 Native build dependencies are stored under the checkout's ignored `build/deneb-cross/` directory and all setup and package builds run as the checkout user. Only installing missing Debian host packages requires `sudo`.
@@ -11,12 +17,11 @@ A WSL 2 distribution is a Linux host for this purpose. Clone the repository insi
 | Setup | `bash tools/setup-linux-build.sh "$PWD"` |
 | Release build | `bash tools/build-update-release.sh` |
 
-First-time printer installation also needs the stock-firmware bootstrap package
-from `tools/build-get-started.sh`. That package
+A printer on UltiMaker firmware accepts the update package only after the
+bootstrap package from `tools/build-get-started.sh` is installed. That package
 does not require the MIPS cross toolchain. Its host packages are in
-[Getting Started](GETTING_STARTED.md). Operator USB install and later `.deneb`
-updates: https://deneb3d.dev/docs/getting-started/ and
-https://deneb3d.dev/docs/updating/
+[Getting Started](GETTING_STARTED.md). Neither package is documented for
+users any more.
 
 ## Set up and build
 
@@ -56,8 +61,21 @@ The script cross-builds all native services, packages
 `dist/Deneb_Update_<git-describe>.deneb`, and audits the archive. Trust a
 package only after it prints `Verified native-only print service package`,
 exits zero, and publishes the matching post-audit `.deneb.sha256` sidecar.
-Before installation, follow the source-and-USB verification handoff at
-https://deneb3d.dev/docs/updating/#verify-and-copy-the-update-package.
+Before loading a test package onto a printer, check it against its sidecar,
+copy it to the root of a FAT32 USB drive, and check the copy:
+
+```sh
+package=dist/Deneb_Update_abc1234.deneb
+(cd "$(dirname "$package")" && sha256sum --check "$(basename "$package").sha256")
+usb_package=/media/USERNAME/USB_LABEL/"$(basename "$package")"
+cp "$package" "$usb_package"
+expected=$(awk '{print $1}' "$package.sha256")
+actual=$(sha256sum "$usb_package" | awk '{print $1}')
+[ "$actual" = "$expected" ] || { echo "USB package checksum mismatch" >&2; false; }
+```
+
+Then select it in **Maintenance > Update Firmware** on the printer. Flashing a
+printer needs the owner's authorization; see [AGENTS.md](../AGENTS.md).
 
 Nightly and stable packages require verified stock/native evidence summaries:
 

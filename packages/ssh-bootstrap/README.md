@@ -1,5 +1,10 @@
 # Deneb Get Started Package
 
+> **Retired.** This package is the first file of the retired two-file install.
+> It gets no releases, fixes, or user documentation, and stays only so
+> developers can load test code onto a printer. What a user can install is
+> stated at https://deneb3d.dev/docs/quick-start/.
+
 This package prepares an Ultimaker 2+ Connect for Deneb development and follow-up Deneb packages.
 
 It is intentionally narrow:
@@ -36,6 +41,7 @@ not rebuild it. `.deneb` stack packages are not published from that automation.
 
 ## Install
 
-This package is step one of the stock-firmware migration. The full operator
-sequence is at https://deneb3d.dev/docs/getting-started/. Later Deneb stack
-updates use `.deneb` packages: https://deneb3d.dev/docs/updating/.
+This package is step one of the retired two-file install. On a test printer,
+select it in the stock **Maintenance > Update Firmware** screen from a FAT32
+USB drive. The `.deneb` update package is step two; see
+[the build notes](../../docs/BUILD_ENVIRONMENT.md).

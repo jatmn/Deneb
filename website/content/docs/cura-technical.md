@@ -164,8 +164,7 @@ Operators download the built package from the
 `DenebUM2CNetworkPrinting.curapackage` and
 `DenebUM2CNetworkPrinting.curapackage.sha256`. That release updates on `main`
 when the plugin sources, `tools/build-cura-plugin.sh`, or
-`.github/workflows/cura-plugin.yml` change. It is a desktop plugin, not printer firmware,
-and it is not attached to the `get-started` image release.
+`.github/workflows/cura-plugin.yml` change. It is a desktop plugin, not printer firmware.
 
 The steps below rebuild the same package from source. No printer firmware
 build is needed.

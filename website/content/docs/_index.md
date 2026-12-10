@@ -1,65 +1,57 @@
 ---
 title: Documentation
 kicker: "Deneb // Operator Manual"
-subtitle: "Step-by-step installation, local-network setup, touchscreen references, and cross-build guides for experimental Deneb on the UltiMaker 2+ Connect."
-badge: "11 guides · 21 screens"
+subtitle: "Install status, local-network setup, touchscreen reference, and slicer guides for experimental Deneb on the UltiMaker 2+ Connect."
+badge: "10 guides · 21 screens"
 badgeType: info
 cascade:
   type: docs
 ---
 
-<div class="deneb-compare deneb-compare-3" aria-label="Recommended starting tracks">
+<div class="deneb-compare deneb-compare-3" aria-label="Recommended starting points">
   <div class="deneb-compare-card is-accent">
-    <span class="deneb-compare-kicker">Track 01 · Stock printer</span>
-    <h3>First-time install</h3>
-    <p>Still on official UltiMaker software? Flash the prebuilt bootstrap image via USB first.</p>
-    <a class="deneb-stage-link" href="/docs/quick-start/">Open easy guide →</a>
-  </div>
-  <div class="deneb-compare-card is-ok">
-    <span class="deneb-compare-kicker">Track 02 · Already running Deneb</span>
-    <h3>Build &amp; update stack</h3>
-    <p>Build, SHA-256 verify, and install newer <code>.deneb</code> stack packages over USB.</p>
-    <a class="deneb-stage-link" href="/docs/updating/">Open updating guide →</a>
+    <span class="deneb-compare-kicker">01 · Printer on UltiMaker firmware</span>
+    <h3>Installing Deneb</h3>
+    <p>Not available yet. Read what is being built, how the one-file USB install is planned to work, and how far it is.</p>
+    <a class="deneb-stage-link" href="/docs/quick-start/">Open install status →</a>
   </div>
   <div class="deneb-compare-card is-warn">
-    <span class="deneb-compare-kicker">Track 03 · Desktop printing</span>
-    <h3>Connect LAN &amp; Cura</h3>
-    <p>Import <code>wifi.txt</code> or <code>eth.txt</code>, open the Web UI, and drop the plugin into Cura 5.13.</p>
-    <a class="deneb-stage-link" href="/docs/cura/">Open Cura setup →</a>
+    <span class="deneb-compare-kicker">02 · Printer already running Deneb</span>
+    <h3>Earlier two-file install</h3>
+    <p>That install is retired and gets no fixes. Read what still works and the way back to UltiMaker firmware.</p>
+    <a class="deneb-stage-link" href="/docs/earlier-install/">Open retired-install notes →</a>
+  </div>
+  <div class="deneb-compare-card is-ok">
+    <span class="deneb-compare-kicker">03 · What Deneb does</span>
+    <h3>Touchscreen, Web UI &amp; Cura</h3>
+    <p>See the 21 touchscreen screens, the local Web UI, and Cura local-network printing as they are built today.</p>
+    <a class="deneb-stage-link" href="/docs/touchscreen/">Open touchscreen catalog →</a>
   </div>
 </div>
 
 <div class="deneb-callout">
   <p class="deneb-callout-title">Public docs vs. GitHub repository</p>
-  <p>This site hosts operator-facing installation, usage, network, build, and slicer guides. Project planning, dated evidence ledgers, and agent checklists remain in the <a href="https://github.com/jatmn/Deneb/tree/main/docs" target="_blank" rel="noopener noreferrer">GitHub repository</a>.</p>
+  <p>This site is the source of truth for what you can install and do with Deneb. It hosts the install status and the usage, network, and slicer guides. Project planning, dated evidence ledgers, and agent checklists remain in the <a href="https://github.com/jatmn/Deneb/tree/main/docs" target="_blank" rel="noopener noreferrer">GitHub repository</a>.</p>
 </div>
 
 ## Getting started
 
-<div class="deneb-hub-grid deneb-hub-3">
+<div class="deneb-hub-grid">
   <a class="deneb-hub-card" href="/docs/quick-start/">
     <div class="deneb-hub-top">
-      <span class="deneb-hub-tag">01 · Beginner</span>
+      <span class="deneb-hub-tag">01 · Not available yet</span>
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
-    <span class="deneb-hub-title">Getting started (easy guide)</span>
-    <span class="deneb-hub-desc">Download the ready-made bootstrap image and install it from a FAT32 USB drive.</span>
+    <span class="deneb-hub-title">Installing Deneb</span>
+    <span class="deneb-hub-desc">What is being built, the planned one-file USB install, recovery, and progress.</span>
   </a>
-  <a class="deneb-hub-card" href="/docs/getting-started/">
+  <a class="deneb-hub-card" href="/docs/earlier-install/">
     <div class="deneb-hub-top">
-      <span class="deneb-hub-tag">02 · Full flow</span>
+      <span class="deneb-hub-tag">02 · Retired</span>
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
-    <span class="deneb-hub-title">Technical installation</span>
-    <span class="deneb-hub-desc">Build packages, verify checksums and SSH, flash the full stack, and plan recovery.</span>
-  </a>
-  <a class="deneb-hub-card" href="/docs/updating/">
-    <div class="deneb-hub-top">
-      <span class="deneb-hub-tag">03 · Day-2</span>
-      <span class="deneb-hub-arrow" aria-hidden="true">→</span>
-    </div>
-    <span class="deneb-hub-title">Updating</span>
-    <span class="deneb-hub-desc">Build, verify, and install later <code>.deneb</code> stack packages on an already-bootstrapped printer.</span>
+    <span class="deneb-hub-title">Earlier two-file install</span>
+    <span class="deneb-hub-desc">For printers that already run <code>Deneb_get_started.img</code> and a <code>.deneb</code> package.</span>
   </a>
 </div>
 
@@ -137,11 +129,11 @@ cascade:
 <div class="deneb-hub-grid">
   <a class="deneb-hub-card" href="/docs/build-environment/">
     <div class="deneb-hub-top">
-      <span class="deneb-hub-tag">Cross-build · MIPS musl</span>
+      <span class="deneb-hub-tag">Not available yet</span>
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
-    <span class="deneb-hub-title">Build environment</span>
-    <span class="deneb-hub-desc">Debian/Linux build host, pinned OpenWrt 25.12.6 toolchain, and audit verification.</span>
+    <span class="deneb-hub-title">Building Deneb</span>
+    <span class="deneb-hub-desc">The image build does not exist yet. What it will be and what the repository builds today.</span>
   </a>
 </div>
 

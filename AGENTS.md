@@ -34,8 +34,9 @@ unsafe motion, heating, flashing, update, and recovery behavior.
 - `UM2C_MODDING_CHECKLIST.md` and the print-service ledgers are
   machine-audited acceptance inventories, not general status summaries.
 - `docs/GETTING_STARTED.md` keeps the CI-guarded bootstrap host-package
-  list. Operator install and later `.deneb`
-  updates live under `website/` and at deneb3d.dev. Site-root `/docs/`
+  list for the retired two-file install. The public site under `website/`,
+  published at deneb3d.dev, is the user's source of truth for what can be
+  installed and done; Working Rule 8 keeps it current. Site-root `/docs/`
   and `/images/` links in `website/content` are checked by
   `website/scripts/check-site-links.sh` from publication-boundary (source)
   and again after Hugo via `website/scripts/build.sh` in
@@ -127,6 +128,17 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 7. Do not push directly to `main`, publish releases, change repository visibility,
    deploy, reboot, move, heat, or flash hardware unless the user explicitly
    authorizes that action.
+8. Keep the public site current. `website/` is published at deneb3d.dev and is
+   the user's source of truth. A change that alters what a user can install,
+   do, or must know updates the affected site pages in the same pull request.
+   That covers the install, update, recovery, and return-to-UltiMaker routes,
+   downloads, features, limits, and known safety defects. The site must not
+   describe something a user cannot get, and must not leave out something
+   they can. `docs/PROJECT_STATUS.md` stays the only status dashboard. The
+   site's progress table is a summary of it for users: when they differ,
+   `docs/PROJECT_STATUS.md` is right and the site is corrected. A row whose
+   result a user can see is not closed until the site states it.
+   `website/README.md` lists which page states what.
 
 ## Physical Printer Safety
 

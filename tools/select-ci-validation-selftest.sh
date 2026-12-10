@@ -158,10 +158,10 @@ git -C "$repo" commit -qm website
 assert_lanes false true false "$(run_selector pull_request)"
 
 mkdir -p "$repo/website/content/docs"
-printf '# Getting started\n' > "$repo/website/content/docs/getting-started.md"
+printf '# Installing Deneb\n' > "$repo/website/content/docs/quick-start.md"
 git -C "$repo" add .
-git -C "$repo" commit -qm website-getting-started
-assert_lanes false true false "$(run_selector pull_request)"
+git -C "$repo" commit -qm website-content
+assert_lanes false false false "$(run_selector pull_request)"
 
 printf 'name: cura-plugin\n' > "$repo/.github/workflows/cura-plugin.yml"
 git -C "$repo" add .

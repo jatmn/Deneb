@@ -83,10 +83,17 @@ code can compile.
 7. Update the current dashboard only when evidence changes status. Put dated
    captures in `docs/evidence/` and superseded plans in
    `docs/archive/`.
+8. Keep the public site current. If the change alters what a user can
+   install, do, or must know, update the affected pages under `website/` in
+   the same pull request. deneb3d.dev is the user's source of truth and must
+   never be behind the repository.
+   [`website/README.md`](website/README.md) lists which page states what.
 
-The Debian/Linux release environment is documented in
-[`docs/BUILD_ENVIRONMENT.md`](docs/BUILD_ENVIRONMENT.md). A generated
-package is not valid unless the release wrapper completes all package audits.
+The Debian/Linux build environment is documented in
+[`docs/BUILD_ENVIRONMENT.md`](docs/BUILD_ENVIRONMENT.md). It builds the
+`.deneb` update package of the retired two-file install, which is kept only as
+a developer test tool. A generated package is not valid unless the release
+wrapper completes all package audits.
 
 `Deneb_get_started.img` uses a fixed stock-updater version token (currently
 `0.2.8`). Raise it only if a newer UltiMaker firmware would outrank it; do

@@ -356,8 +356,10 @@ or the modal buttons to step through the filtered gallery.
 
 Stock menus were tap-only. Deneb adds swipe scrolling and drag sliders, puts
 Status, Manual Control, and Temperature on the home menu, and uses USB files
-for network setup instead of a captive portal. Firmware updates on this UI are
-Deneb `.deneb` packages only.
+for network setup instead of a captive portal. The Update Firmware screen
+shown here comes from the retired two-file install and lists its `.deneb`
+packages only. It changes for the Deneb image; see
+[Installing Deneb](/docs/quick-start/).
 
 ## Network from the panel
 

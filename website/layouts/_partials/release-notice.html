@@ -1,0 +1,13 @@
+{{- /*
+  Release notice shown above every docs page.
+  It states whether Deneb can be installed. website/README.md lists the
+  other pages that state it; change them all in the same pull request that
+  changes what a user can install.
+  A page opts out with `releaseNotice: false` when it already says this.
+*/ -}}
+{{- if ne .Params.releaseNotice false -}}
+<aside class="deneb-callout deneb-callout-warn deneb-release-notice" aria-label="Release status">
+  <p class="deneb-callout-title">Deneb cannot be installed yet</p>
+  <p>This page describes the Deneb software as it is built and tested now. It is being rebuilt as one complete firmware image, and everything here is tested again on that image before a release. <a href="{{ "docs/quick-start/" | relURL }}">See what is available today</a>.</p>
+</aside>
+{{- end -}}

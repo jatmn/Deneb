@@ -5,13 +5,13 @@ layout: hextra-home
 
 <section class="deneb-hero">
   <div class="deneb-hero-copy">
-    <p class="deneb-kicker"><span class="deneb-kicker-dot" aria-hidden="true"></span>Experimental community firmware · UM2+ Connect</p>
+    <p class="deneb-kicker"><span class="deneb-kicker-dot" aria-hidden="true"></span>Experimental community firmware · UM2+ Connect · no release yet</p>
     <h1>Deneb <span class="deneb-hero-sub">Tail of the Cygnus.</span></h1>
     <p class="deneb-lede">
-      Local-first firmware for the UltiMaker 2+ Connect. Replaces stock Python services with compact native C components, a responsive 320×240 LVGL touchscreen, a trusted-LAN Web UI, and local Cura printing.
+      Local-first firmware for the UltiMaker 2+ Connect: compact native C services, a responsive 320×240 LVGL touchscreen, a trusted-LAN Web UI, and local Cura printing. It is being rebuilt as one complete firmware image and cannot be installed yet.
     </p>
     <div class="deneb-hero-actions">
-      <a class="deneb-btn deneb-btn-primary" href="/docs/quick-start/">Get started →</a>
+      <a class="deneb-btn deneb-btn-primary" href="/docs/quick-start/">Install status →</a>
       <a class="deneb-btn deneb-btn-ghost" href="/docs/">Browse documentation</a>
       <a class="deneb-btn deneb-btn-subtle" href="/docs/touchscreen/">View all 21 screens</a>
     </div>
@@ -74,8 +74,8 @@ layout: hextra-home
     </article>
     <article class="deneb-pillar">
       <span class="deneb-pillar-num">04 / RECOVERY</span>
-      <h3>Official escape hatch</h3>
-      <p>Experimental two-stage overlay that keeps official UltiMaker firmware documented as the recovery path.</p>
+      <h3>A way back, by design</h3>
+      <p>The image is planned to keep the printer's own bootloader. Reset-button USB recovery and the return to UltiMaker firmware must be proven before any install is offered.</p>
     </article>
   </div>
 </section>
@@ -152,7 +152,7 @@ layout: hextra-home
       <div class="deneb-card-copy">
         <span class="deneb-card-tag">04 // Cloud bridge</span>
         <h3>Digital Factory path <span class="deneb-card-arrow" aria-hidden="true">→</span></h3>
-        <p>A native C cloud connector with on-screen pairing PINs, keeping official UltiMaker firmware documented for recovery.</p>
+        <p>A native C cloud connector with on-screen pairing PINs.</p>
       </div>
     </a>
   </div>
@@ -161,37 +161,37 @@ layout: hextra-home
 <section class="deneb-section" aria-labelledby="deneb-install-heading">
   <div class="deneb-section-head">
     <div>
-      <p class="deneb-eyebrow">03 // Two-stage install model</p>
-      <h2 id="deneb-install-heading" class="deneb-section-title">How migration from stock works</h2>
+      <p class="deneb-eyebrow">03 // One image, one file</p>
+      <h2 id="deneb-install-heading" class="deneb-section-title">How installing is planned to work</h2>
     </div>
     <p class="deneb-section-note">
-      Stock firmware only accepts <code>.img</code> files over USB, so Deneb uses a small bootstrap bridge before the full native stack.
+      Not available yet. Deneb is being rebuilt as a complete firmware image, and no install file is offered until recovery is proven on a printer.
     </p>
   </div>
   <div class="deneb-pipeline">
     <div class="deneb-stage deneb-stage-accent">
-      <span class="deneb-stage-kicker">Stage 01 · One-time bootstrap</span>
-      <h3>Prepare a stock printer</h3>
-      <span class="deneb-stage-file">Deneb_get_started.img</span>
-      <p>Download the prebuilt release image, copy it to a FAT32 USB drive, and install through the stock USB updater.</p>
+      <span class="deneb-stage-kicker">Planned · Install</span>
+      <h3>One file on a USB drive</h3>
+      <span class="deneb-stage-file">Maintenance &gt; Update Firmware</span>
+      <p>Choose the Deneb install file in the firmware-update screen the printer already has.</p>
       <ul>
-        <li>Enables Dropbear SSH and Deneb boot splash</li>
-        <li>Teaches the stock USB updater to accept <code>.deneb</code> packages</li>
-        <li>Keeps the stock menu running until Stage 02</li>
+        <li>A full wipe: no settings or files are kept</li>
+        <li>Writes the motion-controller firmware the image carries</li>
+        <li>Later Deneb versions update from USB</li>
       </ul>
-      <a class="deneb-stage-link" href="/docs/quick-start/">Follow the easy guide →</a>
+      <a class="deneb-stage-link" href="/docs/quick-start/">Read the install status →</a>
     </div>
     <div class="deneb-stage">
-      <span class="deneb-stage-kicker">Stage 02 · Full native stack</span>
-      <h3>Deploy UI &amp; services</h3>
-      <span class="deneb-stage-file">Deneb_Update_&lt;version&gt;.deneb</span>
-      <p>Build and audit a verified <code>.deneb</code> package on Debian/Linux, then flash it via USB.</p>
+      <span class="deneb-stage-kicker">Required first · Recovery</span>
+      <h3>Recover, or go back</h3>
+      <span class="deneb-stage-file">Reset button + USB</span>
+      <p>The plan is to never replace the printer's bootloader, so that its USB recovery stays available. This is not proven on a printer yet.</p>
       <ul>
-        <li>Installs native LVGL touchscreen, print service, Web UI &amp; mDNS</li>
-        <li>Replaces stock captive portal with USB network import</li>
-        <li>Used for every day-2 Deneb update afterward</li>
+        <li>Recovery from a failed install must be proven on a printer</li>
+        <li>The return to UltiMaker firmware must be proven too</li>
+        <li>UltiMaker's firmware is linked, never redistributed</li>
       </ul>
-      <a class="deneb-stage-link" href="/docs/getting-started/">Read technical installation →</a>
+      <a class="deneb-stage-link" href="/docs/quick-start/#recovery-and-the-way-back">Read about recovery →</a>
     </div>
   </div>
 </section>
@@ -199,20 +199,20 @@ layout: hextra-home
 <section class="deneb-section" aria-labelledby="deneb-start-heading">
   <div class="deneb-section-head">
     <div>
-      <p class="deneb-eyebrow">04 // Jump right in</p>
+      <p class="deneb-eyebrow">04 // Where to go</p>
       <h2 id="deneb-start-heading" class="deneb-section-title">Start where you are</h2>
     </div>
   </div>
   <div class="deneb-pathways">
     <a class="deneb-pathway" href="/docs/quick-start/">
-      <span class="deneb-pathway-kicker">First-time install</span>
-      <h3>Stock printer → Bootstrap</h3>
-      <p>Step-by-step USB install for printers still running original UltiMaker software.</p>
+      <span class="deneb-pathway-kicker">Printer on UltiMaker firmware</span>
+      <h3>Install status</h3>
+      <p>Deneb cannot be installed yet. See what is being built and how far it is.</p>
     </a>
-    <a class="deneb-pathway" href="/docs/updating/">
-      <span class="deneb-pathway-kicker">Day-2 updates</span>
-      <h3>Already running Deneb</h3>
-      <p>Build, checksum-verify, and install newer <code>.deneb</code> stack packages safely.</p>
+    <a class="deneb-pathway" href="/docs/earlier-install/">
+      <span class="deneb-pathway-kicker">Printer already running Deneb</span>
+      <h3>Earlier two-file install</h3>
+      <p>That install is retired. Read what still works and the way back to UltiMaker firmware.</p>
     </a>
     <a class="deneb-pathway" href="/docs/cura/">
       <span class="deneb-pathway-kicker">Desktop slicer</span>

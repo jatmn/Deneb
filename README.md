@@ -10,6 +10,12 @@ firmware did not provide, and a basic browser Web UI. Local Cura/Web/API jobs
 and Digital Factory cloud jobs converge on the same native print backend while
 preserving hardware safety and a path back to official firmware.
 
+Deneb is being rebuilt as one complete firmware image. That image does not
+exist yet, so there is nothing to install today. The earlier install,
+`Deneb_get_started.img` followed by a `.deneb` update package on top of
+UltiMaker's firmware, is retired. The public site states what a user can
+install and do right now: [Installing Deneb](https://deneb3d.dev/docs/quick-start/).
+
 Deneb is rewriting the firmware's Python application layer in C so Python can
 be removed from the final image entirely. The completed C replacements have
 reduced the measured idle Python-service footprint by 76.4%, from 113.2 MB to
@@ -21,7 +27,8 @@ flashing and recovery remain open), retiring the stock-patching bootstrap and
 stock rollback paths, and building a Deneb-owned OpenWrt image without the
 read-only stock Python base.
 
-> Experimental: not yet a stable replacement firmware or independent image.
+> Experimental. There is no installable release: the Deneb image is not built
+> yet, and the earlier two-file install is retired.
 
 ## Name
 
@@ -57,7 +64,7 @@ See [Project Status](docs/PROJECT_STATUS.md) for the detailed work board and
 | `deneb-mdns` and Cura plugin | Local-network Cura discovery and UM2+ Connect profile mapping |
 | `deneb-dfsvc` | Native Digital Factory cloud connector and remote-job bridge |
 | USB network setup | Client-only WiFi and Ethernet configuration |
-| `.deneb` update package | Installs and audits the native stack |
+| `.deneb` update package | Retired install. Kept only to load test builds onto a printer until the one-file install of the image works |
 
 Implementation does not imply that every workflow is hardware-proven. The
 76.4% figure is a measured idle runtime footprint reduction, not a claim that
@@ -69,17 +76,17 @@ target acceptance. Its per-workstream status is recorded in the
 
 ## Documentation
 
-Operator install and feature guides are published at
-[deneb3d.dev](https://deneb3d.dev/). Planning, evidence, and agent checklists
-remain in this repository.
+The public site, [deneb3d.dev](https://deneb3d.dev/), is the source of truth
+for what a user can install and do. Planning, evidence, and agent checklists
+remain in this repository. A change that alters what a user can install, do,
+or must know updates the site in the same pull request.
 
 | Need | Document |
 | --- | --- |
 | Public site | [deneb3d.dev](https://deneb3d.dev/) |
-| First install from stock firmware | [Getting started](https://deneb3d.dev/docs/getting-started/) |
-| Get-started image downloads | [get-started release](https://github.com/jatmn/Deneb/releases/tag/get-started) (`Deneb_get_started.img`) |
+| Whether Deneb can be installed, and progress | [Installing Deneb](https://deneb3d.dev/docs/quick-start/) |
+| A printer on the retired two-file install | [Earlier two-file install](https://deneb3d.dev/docs/earlier-install/) |
 | Cura plugin downloads | [cura-plugin release](https://github.com/jatmn/Deneb/releases/tag/cura-plugin) (`DenebUM2CNetworkPrinting.curapackage`) |
-| Updating an existing Deneb install | [Updating](https://deneb3d.dev/docs/updating/) |
 | Documentation map | [docs/README.md](docs/README.md) |
 | Current work, defects, and priorities | [Project Status](docs/PROJECT_STATUS.md) |
 | De-Python, Web, OpenWrt, image, and Marlin plan | [Modernization Roadmap](docs/PLATFORM_MODERNIZATION_ROADMAP.md) |
@@ -94,29 +101,33 @@ Dated investigations are under `docs/evidence/`; superseded plans are under
 
 ## Install
 
-New printers still on stock UltiMaker firmware need a two-step USB migration:
+Deneb cannot be installed yet. The plan is one install file on a USB drive,
+chosen in the firmware-update screen the printer already has. That install is
+a full wipe, and no install file is offered until recovery and the return to
+UltiMaker firmware are proven on a printer.
+[Installing Deneb](https://deneb3d.dev/docs/quick-start/) has the user-facing
+state and [Project Status](docs/PROJECT_STATUS.md) has the work board.
 
-1. Build and install `Deneb_get_started.img` to enable SSH and the Deneb `.deneb`
-   update lane.
-2. Build and install `Deneb_Update_<version>.deneb` for the native UI, print
-   service, Web/API runtime, and related services.
-
-Host setup and builder invocation are owned by
-[Getting Started](docs/GETTING_STARTED.md). Use that file's Step 2 commands
-verbatim; this README does not keep a second apt recipe. USB flashing and
-later packages are at https://deneb3d.dev/docs/getting-started/ and
-https://deneb3d.dev/docs/updating/.
+The earlier two-step install, `Deneb_get_started.img` and then
+`Deneb_Update_<version>.deneb`, is retired: no releases, fixes, or user
+documentation. Its builders stay in the repository only so developers can load
+test code onto a printer. [Getting Started](docs/GETTING_STARTED.md) keeps the
+bootstrap builder's host-package list; this README does not keep a second apt
+recipe.
 
 ## Build
 
 Target binaries require a Debian/Linux host and the documented MIPS
 musl toolchain. Follow the [Debian/Linux build guide](docs/BUILD_ENVIRONMENT.md). There is no Windows build path.
 
+The Deneb image build does not exist yet. These two commands build the retired
+two-file install, which is kept as a developer test tool and is not a release:
+
 ```sh
-# First-install bootstrap package after Getting Started Step 2
+# Bootstrap package, after Getting Started Step 2
 bash tools/build-get-started.sh
 
-# Experimental MIPS update package
+# MIPS update package
 bash tools/build-update-release.sh
 ```
 

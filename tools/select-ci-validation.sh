@@ -52,9 +52,8 @@ if [[ "$full_validation" == true ]]; then
 else
     while IFS= read -r -d '' path; do
         case "$path" in
-            # Bootstrap host-package contract (in-repo + public getting-started).
+            # Bootstrap host-package contract.
             docs/GETTING_STARTED.md|README.md) shell=true ;;
-            website/content/docs/getting-started.md) shell=true ;;
             # Site scripts are shellchecked by tools/check-shell-scripts.sh.
             website/*.sh) shell=true ;;
             website/*)

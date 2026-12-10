@@ -1,156 +1,118 @@
 ---
-title: Getting started (easy guide)
+title: Installing Deneb
 kicker: "01 // Getting Started"
-subtitle: "Start here if your UltiMaker 2+ Connect still runs original UltiMaker firmware—download one ready-made preparation image and install it via USB."
-badge: "Stage 1 of 2 · Beginner"
-badgeType: info
-audience: "Stock UM2+ Connect"
-artifact: "Deneb_get_started.img"
+subtitle: "Deneb cannot be installed yet. This page says what is being built, how the install is planned to work, and how far the work has come."
+badge: "Not available yet"
+badgeType: warn
+audience: "Anyone with a UM2+ Connect"
 weight: 10
+releaseNotice: false
+aliases:
+  - /docs/getting-started/
 ---
 
-Start here if your **UltiMaker 2+ Connect still has its original software**.
-You will download a ready-made file, put it on a USB drive, and let the printer
-install it. You do not need to build the file yourself.
-
-Want to build your own files or follow the detailed commands? Use
-[Technical installation](/docs/getting-started/).
-Already running the full Deneb software? Use [Updating Deneb](/docs/updating/).
-
-<div class="deneb-compare" aria-label="Two files involved in installing Deneb">
-  <div class="deneb-compare-card is-accent">
-    <span class="deneb-compare-kicker">File 1 · Covered by this guide</span>
-    <h3><code>Deneb_get_started.img</code></h3>
-    <p>Ready-made preparation file downloaded from GitHub Releases.</p>
-    <ul class="deneb-compare-list">
-      <li><span class="deneb-check-yes">✓</span> Installs from the stock USB firmware updater</li>
-      <li><span class="deneb-check-yes">✓</span> Enables Deneb splash branding, SSH, and <code>.deneb</code> support</li>
-      <li><span class="deneb-check-no">×</span> Does <strong>not</strong> install the new touchscreen, Web UI, or print stack yet</li>
-    </ul>
-  </div>
-  <div class="deneb-compare-card is-warn">
-    <span class="deneb-compare-kicker">File 2 · Next step after this guide</span>
-    <h3><code>Deneb_Update_&lt;version&gt;.deneb</code></h3>
-    <p>Full experimental Deneb software package (built locally—not yet on GitHub Actions).</p>
-    <ul class="deneb-compare-list">
-      <li><span class="deneb-check-yes">✓</span> Deploys native LVGL touchscreen, Web UI, print service, and Cura LAN integration (the desktop Cura plugin is installed separately on your computer)</li>
-      <li><span class="deneb-check-yes">✓</span> Built on Debian/Linux</li>
-      <li><span class="deneb-check-no">×</span> Cannot install until File 1 is installed first</li>
-    </ul>
-  </div>
+<div class="deneb-callout deneb-callout-danger">
+  <p class="deneb-callout-title">There is no Deneb release to install</p>
+  <p>Deneb is being rebuilt as one complete firmware image. That image does not exist yet. Do not install the earlier <code>Deneb_get_started.img</code> file or a <code>.deneb</code> update package: that install is retired and gets no fixes. If your printer already runs it, read <a href="/docs/earlier-install/">Earlier two-file install</a>.</p>
 </div>
 
-## Before you start
+## What is being built
 
-You need:
+Deneb is becoming a single firmware image for the UltiMaker 2+ Connect. The
+project builds it from public sources on a current OpenWrt release. It
+replaces the printer's software instead of adding files on top of UltiMaker's
+firmware.
 
-- An **UltiMaker 2+ Connect** with a working firmware-update menu.
-- A computer with internet access.
-- A USB drive formatted as **FAT32**. If you need to format it, save your files
-  somewhere else first: formatting erases the drive.
+The image is planned to contain:
 
-<div class="deneb-callout deneb-callout-warn">
-  <p class="deneb-callout-title">Experimental software &amp; network safety</p>
-  <p>Deneb is experimental community software, not an official UltiMaker update. Only start when the printer is idle and no print is running. Keep the power on during installation. Keep the printer on a trusted home or workshop network—do not expose it to the internet or a public network.</p>
-</div>
+- the Deneb [touchscreen](/docs/touchscreen/), print service,
+  [Web UI](/docs/web-ui/), and [Cura](/docs/cura/) local-network printing;
+- no Python and no UltiMaker application files;
+- one file built by UltiMaker: the motion-controller firmware, unchanged.
+  Deneb's own controller firmware, with published source, comes later.
 
-## 1. Download the image
+The first image will not do everything UltiMaker firmware does. Known gaps
+are print thumbnails, the pages shown when the material or nozzle does not
+match a print file, the material browser by brand, type, and color, and
+UltiMaker's welcome, recovered-print, and fault pages. Closing those gaps, and
+finishing the features Deneb adds, is step 7 of the
+[progress table](#progress). It starts when steps 1 to 6 are done.
 
-Open the [Deneb get-started download page](https://github.com/jatmn/Deneb/releases/tag/get-started).
-Under **Assets** (expand it if needed), download **Deneb_get_started.img**.
+## How the install is planned to work
 
-Keep its name exactly as shown. Skip the **Source code** downloads and the
-**nightly** pre-release.
+Nothing in this section is available or proven on a printer yet.
 
-You do **not** need an image-writing app. Do not unpack the file.
-You will copy it just like a photo or document.
+1. Download one Deneb install file.
+2. Copy it to a FAT32 USB drive.
+3. Choose it on the printer in **Maintenance > Update Firmware**, the screen
+   the printer already has.
+4. The printer is wiped and restarts into Deneb.
 
-## 2. Put it on the USB drive
+What to expect from that install:
 
-1. Plug the FAT32 USB drive into your computer.
-2. Open the drive and copy **Deneb_get_started.img** directly onto it.
-   Do not put it inside a folder.
-3. Keep only this one firmware file on the drive. Move other firmware files
-   off it so the printer cannot pick the wrong one.
-4. Wait for the copy to finish. Use your computer's **Eject** or
-   **Safely remove** option, then unplug the drive.
+- **It is a full wipe.** Settings, network configuration, and stored files
+  are not kept. This is the same for a printer on UltiMaker firmware and for
+  a printer on the earlier two-file Deneb install.
+- **It also writes the motion-controller firmware** that the image carries.
+- **The printer joins your network as a client.** It uses Ethernet or Wi-Fi
+  and gets its address from your router. Deneb runs no access point and no
+  setup portal.
+- **Later Deneb versions install from USB too.** The updater compares the new
+  image with what is on the printer, then updates what is older, or wipes, as
+  needed. The rule for when an update wipes your data is not decided yet.
 
-<div class="deneb-usb-grid" aria-label="Correct vs incorrect USB drive layout">
-  <div class="deneb-usb-card is-good">
-    <div class="deneb-usb-head"><span>✓ Correct FAT32 layout</span><span>ROOT ONLY</span></div>
-    <div class="deneb-usb-body">
-      <div class="deneb-usb-root">USB_DRIVE (FAT32)/</div>
-      <div class="deneb-usb-row">
-        <span class="deneb-usb-file">└── Deneb_get_started.img</span>
-        <span class="deneb-usb-note">Exact filename, at the top root level, and the only firmware file on the stick.</span>
-      </div>
-    </div>
-  </div>
-  <div class="deneb-usb-card is-bad">
-    <div class="deneb-usb-head"><span>× Avoid these mistakes</span><span>WILL NOT SHOW</span></div>
-    <div class="deneb-usb-body">
-      <div class="deneb-usb-root">USB_DRIVE (exFAT / NTFS)/</div>
-      <div class="deneb-usb-row">
-        <span class="deneb-usb-file">├── firmware/Deneb_get_started.img</span>
-        <span class="deneb-usb-note">Nested inside a folder—the stock updater will not find it.</span>
-      </div>
-      <div class="deneb-usb-row">
-        <span class="deneb-usb-file">└── old-ultimaker-update.img</span>
-        <span class="deneb-usb-note">Extra firmware image on the same drive causes ambiguous auto-selection.</span>
-      </div>
-    </div>
-  </div>
-</div>
+## Recovery and the way back
 
-## 3. Install it on the printer
+These two are requirements. Deneb will not offer an install file until both
+are proven on a printer.
 
-1. Make sure no print is running, then plug the USB drive into the printer.
-2. Open **Maintenance > Update Firmware** on the touchscreen, then choose
-   the USB install option. The exact words may differ with your stock
-   firmware version.
-   If it only offers an internet update, disconnect the printer from Ethernet
-   and Wi-Fi, then leave and reopen the update screen to show the USB option.
-3. Select **Deneb_get_started.img** and follow the update prompts.
-4. Wait for installation to finish and the printer to restart. Leave the
-   power on and the USB drive in place while it is updating.
+- **Recovery from a failed install.** The image is planned to leave the
+  printer's bootloader in place. The planned recovery route is the
+  bootloader's own: hold the reset button while switching the printer on,
+  with a USB drive inserted. Neither has been tried on a printer yet.
+- **Return to UltiMaker firmware.** You must be able to put UltiMaker's own
+  firmware back.
 
-## 4. Check what changed
+### Official UltiMaker firmware
 
-<div class="deneb-callout deneb-callout-ok">
-  <p class="deneb-callout-title">Expected result after reboot</p>
-  <p>You should see the <strong>Deneb splash screen</strong> as the printer starts, followed by the familiar stock menu. That is expected: you have installed the preparation file, not the full Deneb software.</p>
-</div>
+UltiMaker hosts the official image itself. Deneb links to it and does not
+redistribute it:
 
-## 5. What comes next
+- [`UM2C_00100503.img`](https://software.ultimaker.com/releases/firmware/214588/stable/UM2C_00100503/UM2C_00100503.img),
+  firmware 1.5.3 (21,263,973 bytes, SHA-256
+  `774632587fc8b434f78efdde01f040483d1eb4616ddb38bcf3f216e322c939c7`). 1.5.3
+  is the version number the printer in Deneb's stock firmware audit reported.
+  Check the SHA-256 after downloading.
 
-The new touchscreen, Web UI, and printing software come in a separate
-`Deneb_Update_<version>.deneb` file.
+## Progress
 
-<div class="deneb-callout deneb-callout-warn">
-  <p class="deneb-callout-title">No prebuilt .deneb download yet</p>
-  <p><strong>There is no prebuilt full-stack <code>.deneb</code> download from GitHub Actions yet.</strong> To finish, you or someone helping you must build that file on a Debian/Linux computer. The technical guide explains <a href="/docs/getting-started/#step-4-build-the-full-deneb-update-package">how to build it</a> and <a href="/docs/getting-started/#step-5-install-the-first-full-deneb-package">how to install it</a>.</p>
-</div>
+The steps are done in this order. This table is a summary for users of the
+work recorded in the
+[project status](https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md).
+It is updated in the same change that starts or finishes a step.
 
-If you are not ready for that, stop here. The new Deneb features will not be
-available until you install the second file.
+| Step | What it delivers | State |
+| ---: | --- | --- |
+| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | Not started |
+| 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | Not started |
+| 3 | Deneb's own tool writes the motion-controller firmware | The tool exists and passes tests on a computer. It has never written to a printer |
+| 4 | Install from UltiMaker firmware with one file | Not started |
+| 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | Not started. The earlier builds and releases are stopped |
+| 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Not started. Results from the earlier install do not count for the image |
+| 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Not started. Parts exist and are listed on the feature pages; none is tested on the image |
+| 8 | Deneb's own motion-controller firmware with published source | Not started |
 
-## If something does not look right
+No install file is offered to users before steps 1 to 6 of this table are
+done. Steps 1 to 4 make the install possible and recoverable. Step 6 closes
+the known safety problems on the image, such as Pause letting motion
+continue. Builds made before then are for developers to test. The project
+status holds the engineering detail and the evidence behind each step.
 
-<div class="deneb-mini-grid">
-  <div class="deneb-mini-card">
-    <h3>The printer cannot see the file</h3>
-    <p>Check that the drive is FAT32, the name is exactly <code>Deneb_get_started.img</code>, and the file is not inside a folder.</p>
-  </div>
-  <div class="deneb-mini-card">
-    <h3>You still see the old menu</h3>
-    <p>That is normal after this first file. The full <code>.deneb</code> package comes next.</p>
-  </div>
-  <div class="deneb-mini-card">
-    <h3>You need to go back</h3>
-    <p>While the stock menu is still running, its USB updater can install official UltiMaker firmware. After the full Deneb install, recovery works differently—read <a href="/docs/getting-started/#returning-toward-official-firmware">Returning toward official firmware</a> before proceeding; a factory reset is not a firmware rollback.</p>
-  </div>
-  <div class="deneb-mini-card">
-    <h3>Errors or stuck update</h3>
-    <p>For installation errors or an update that appears stuck, use the <a href="/docs/getting-started/#troubleshooting">technical troubleshooting guide</a>.</p>
-  </div>
-</div>
+## What you can do today
+
+- Keep your printer on UltiMaker firmware.
+- Read what Deneb's [touchscreen](/docs/touchscreen/),
+  [Web UI](/docs/web-ui/), and [Cura printing](/docs/cura/) do. Those pages
+  describe the software as it is built and tested now.
+- Follow the [GitHub repository](https://github.com/jatmn/Deneb) for
+  progress.

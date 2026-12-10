@@ -158,8 +158,7 @@ dots are recommended.
 The examples use the [US NTP pool](https://www.ntppool.org/zone/us).
 Leaving out `ntp` keeps the existing time-server list; it does not reset it.
 This setting is shared by Wi-Fi and Ethernet. Importing an `ntp` line saves
-the new list and restarts the time service so sync uses it (same apply step as
-[change time servers over SSH](#advanced-change-time-servers-over-ssh)).
+the new list and restarts the time service so sync uses it.
 
 | Field        | Description                  | Example                         | Default                |
 |--------------|------------------------------|---------------------------------|------------------------|
@@ -255,11 +254,9 @@ encryption=wep
 ## Behavior Notes
 
 - **Boot behavior**: WiFi station mode is disabled until a successful
-  `wifi.txt` import. The legacy AP/captive-portal setup path is disabled and
-  hidden from the live filesystem view, including AP-side DHCP/DNS and IPv6
-  router-advertisement services and the AP DHCP scope. The stock service
-  binaries remain in the read-only base image, but they are not run by Deneb.
-  Once configured, WiFi auto-connects on subsequent boots as a client.
+  `wifi.txt` import. Deneb is a network client only: it runs no access point,
+  no captive portal, and no DHCP or DNS server. Once configured, WiFi
+  auto-connects on subsequent boots as a client.
 
 - **Changing WiFi**: Create a new wifi.txt and import again. The old config is
   overwritten.
@@ -278,27 +275,3 @@ encryption=wep
 - **NTP**: Importing an `ntp` line replaces the saved time-server list and
   restarts the time service. Leaving that line out keeps the existing list; it
   does not restore defaults. This setting is shared by Wi-Fi and Ethernet.
-
-## Advanced: change time servers over SSH
-
-You can set US time servers directly instead of importing an `ntp` line.
-Connect to the printer as `root` over SSH (see the
-[technical installation guide](/docs/getting-started/#verify-bootstrap-success)).
-Run these commands **on the printer**, one line at a time:
-
-```sh
-uci -q delete system.ntp.server
-uci add_list system.ntp.server='0.us.pool.ntp.org'
-uci add_list system.ntp.server='1.us.pool.ntp.org'
-uci add_list system.ntp.server='2.us.pool.ntp.org'
-uci add_list system.ntp.server='3.us.pool.ntp.org'
-uci commit system
-/etc/init.d/sysntpd restart
-uci get system.ntp.server
-```
-
-The delete command removes the previous list; it can report no change if no
-list was saved. The commit command saves the new list, and restarting the time
-service applies it. The final command should display all four US server names
-above. This confirms the saved configuration; time synchronization also requires
-a working internet connection and may take a little time.

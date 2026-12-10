@@ -5,27 +5,26 @@ current project status.
 
 ## Start here
 
-Public operator guides live at [deneb3d.dev](https://deneb3d.dev/).
+The public site, [deneb3d.dev](https://deneb3d.dev/), is the source of truth
+for what a user can install and do.
 
-1. [Getting started](https://deneb3d.dev/docs/getting-started/) — first install
-   from stock UltiMaker firmware through bootstrap and the initial `.deneb`
-   package.
-2. [Updating Deneb](https://deneb3d.dev/docs/updating/) — day-2 `.deneb`
-   package updates and when to rebuild bootstrap.
+1. [Installing Deneb](https://deneb3d.dev/docs/quick-start/) — whether Deneb
+   can be installed, how the install is planned to work, and progress.
+2. [Earlier two-file install](https://deneb3d.dev/docs/earlier-install/) — the
+   retired install, for printers that already run it.
 3. [Project status](PROJECT_STATUS.md) — the only human-maintained source for
    what is done, in progress, planned, blocked, or known broken.
 4. [Platform modernization roadmap](PLATFORM_MODERNIZATION_ROADMAP.md) — the
    ordered plan for de-Pythonization, Web/API productization, a current OpenWrt
    base, an independent image, and modern Marlin work.
-5. [Debian/Linux build environment](BUILD_ENVIRONMENT.md) — required
-   workstation and cross-build setup.
+5. [Debian/Linux build environment](BUILD_ENVIRONMENT.md) — workstation and
+   cross-build setup for the Deneb programs and the retired update package.
+   The image build does not exist yet.
 
 [GETTING_STARTED.md](GETTING_STARTED.md) is the in-repo bootstrap host-package
-contract that CI still greps. Keep Step 2 in
-`website/content/docs/getting-started.md` aligned with that file;
-`tools/ssh-bootstrap-patch-selftest.sh` checks both, and edits to
-`docs/GETTING_STARTED.md` trigger the Website workflow so deneb3d.dev
-rebuilds. Site-root `/docs/` and `/images/` links under
+contract that `tools/ssh-bootstrap-patch-selftest.sh` still greps. The install
+it belongs to is retired, and the public site no longer documents it.
+Site-root `/docs/` and `/images/` links under
 `website/content` are checked by `website/scripts/check-site-links.sh`
 from `tools/check-publication-boundary.sh` (source) and, when the change
 touches website-related paths, by `website/scripts/build.sh` after Hugo
@@ -38,7 +37,7 @@ explain how the project works now, not preserve a running diary.
 
 | Area | Document |
 | --- | --- |
-| Bootstrap host packages | [GETTING_STARTED.md](GETTING_STARTED.md) |
+| Bootstrap host packages (retired install, developer test tool) | [GETTING_STARTED.md](GETTING_STARTED.md) |
 | Third-party slicer profiles and command rules | [SLICER_COMPATIBILITY.md](SLICER_COMPATIBILITY.md) |
 | Web/API architecture and first-class product requirements | [WEB_UI.md](WEB_UI.md) |
 | Cura discovery and local printing internals | [CURA_INTEGRATION.md](CURA_INTEGRATION.md) |
@@ -94,3 +93,7 @@ promote an implementation or old test into current completion.
    containing feature or release is complete.
 8. Operator how-to lives under `website/` / deneb3d.dev. Do not recopy those
    guides into this directory.
+9. The public site must never be behind. A change that alters what a user can
+   install, do, or must know updates the affected site pages in the same pull
+   request. [website/README.md](../website/README.md) lists which page states
+   what.
