@@ -34,7 +34,7 @@ Already running the full Deneb software? Use [Updating Deneb](/docs/updating/).
     <p>Full experimental Deneb software package (built locally—not yet on GitHub Actions).</p>
     <ul class="deneb-compare-list">
       <li><span class="deneb-check-yes">✓</span> Deploys native LVGL touchscreen, Web UI, print service, and Cura LAN integration (the desktop Cura plugin is installed separately on your computer)</li>
-      <li><span class="deneb-check-yes">✓</span> Built on Debian/Linux or Windows WSL 2</li>
+      <li><span class="deneb-check-yes">✓</span> Built on Debian/Linux</li>
       <li><span class="deneb-check-no">×</span> Cannot install until File 1 is installed first</li>
     </ul>
   </div>
@@ -128,7 +128,7 @@ The new touchscreen, Web UI, and printing software come in a separate
 
 <div class="deneb-callout deneb-callout-warn">
   <p class="deneb-callout-title">No prebuilt .deneb download yet</p>
-  <p><strong>There is no prebuilt full-stack <code>.deneb</code> download from GitHub Actions yet.</strong> To finish, you or someone helping you must build that file on a supported Debian/Linux or Windows/WSL computer. The technical guide explains <a href="/docs/getting-started/#step-4-build-the-full-deneb-update-package">how to build it</a> and <a href="/docs/getting-started/#step-5-install-the-first-full-deneb-package">how to install it</a>.</p>
+  <p><strong>There is no prebuilt full-stack <code>.deneb</code> download from GitHub Actions yet.</strong> To finish, you or someone helping you must build that file on a Debian/Linux computer. The technical guide explains <a href="/docs/getting-started/#step-4-build-the-full-deneb-update-package">how to build it</a> and <a href="/docs/getting-started/#step-5-install-the-first-full-deneb-package">how to install it</a>.</p>
 </div>
 
 If you are not ready for that, stop here. The new Deneb features will not be

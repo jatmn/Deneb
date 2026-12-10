@@ -1,7 +1,7 @@
 ---
 title: Build environment
 kicker: "04 // Building From Source"
-subtitle: "Cross-compile all native Deneb services for MIPS little-endian musl (MT7688 soft-float ABI) on native Debian/Linux or Windows with Debian WSL 2."
+subtitle: "Cross-compile all native Deneb services for MIPS little-endian musl (MT7688 soft-float ABI) on Debian/Linux."
 badge: "OpenWrt 25.12.6 · musl"
 badgeType: info
 audience: "Release builders"
@@ -9,11 +9,11 @@ artifact: "dist/Deneb_Update_*.deneb"
 weight: 120
 ---
 
-Deneb release builds run on Debian or another Debian-compatible Linux host. The target uses Linux/POSIX APIs and a MIPS little-endian musl cross-compiler; MSVC is not a release-build substitute. Windows users may use the same Debian environment through WSL 2, but WSL is not required.
+Deneb release builds run on Debian or another Debian-compatible Linux host. The target uses Linux/POSIX APIs and a MIPS little-endian musl cross-compiler. There is no Windows build path: Deneb carries no PowerShell wrappers and MSVC cannot build it.
 
-<div class="deneb-compare" aria-label="Native Linux vs Windows WSL 2 build lanes">
+<div class="deneb-compare" aria-label="Debian/Linux build environment">
   <div class="deneb-compare-card is-accent">
-    <span class="deneb-compare-kicker">Lane 1 · Native Debian / Linux</span>
+    <span class="deneb-compare-kicker">Debian / Linux</span>
     <h3>Checkout-local dependencies</h3>
     <p>Runs as your checkout user; only missing apt packages need <code>sudo</code>.</p>
     <div class="deneb-kv-list">
@@ -31,40 +31,16 @@ Deneb release builds run on Debian or another Debian-compatible Linux host. The 
       </div>
     </div>
   </div>
-  <div class="deneb-compare-card is-warn">
-    <span class="deneb-compare-kicker">Lane 2 · Windows + Debian WSL 2</span>
-    <h3>Isolated WSL root layout</h3>
-    <p>PowerShell wrapper drives Debian WSL 2 without modifying host Windows toolchains.</p>
-    <div class="deneb-kv-list">
-      <div class="deneb-kv-row">
-        <span class="deneb-kv-label">Dependency tree (inside WSL)</span>
-        <code class="deneb-kv-cmd">/root/deneb-build/</code>
-      </div>
-      <div class="deneb-kv-row">
-        <span class="deneb-kv-label">Setup script</span>
-        <code class="deneb-kv-cmd">tools/setup-wsl-build.sh</code>
-      </div>
-      <div class="deneb-kv-row">
-        <span class="deneb-kv-label">Release script</span>
-        <code class="deneb-kv-cmd">tools/build-update-release.ps1</code>
-      </div>
-    </div>
-  </div>
 </div>
 
-<div class="deneb-callout deneb-callout-warn">
-  <p class="deneb-callout-title">Keep the two build lanes isolated</p>
-  <p>Do not mix the lanes: native Linux scripts keep dependencies in the checkout's <code>build/deneb-cross/</code> directory, while the Windows/WSL PowerShell wrapper stores its pinned toolchain and libraries under <code>/root</code> inside the WSL Debian distribution.</p>
-</div>
-
-## Choose a build lane
+A WSL 2 distribution is a Linux host for this purpose. Clone the repository inside the distribution and run the commands below there. Deneb does not test WSL separately.
 
 First-time printer installation also needs the stock-firmware bootstrap package
-from `tools/build-get-started.sh` or `tools/build-get-started.ps1`. That package
+from `tools/build-get-started.sh`. That package
 does not require the MIPS cross toolchain. See
 [Technical installation](/docs/getting-started/) and [Updating Deneb](/docs/updating/).
 
-## Lane 1: native Debian/Linux
+## Set up and build
 
 Install Git, clone the repository, and initialize its pinned submodules:
 
@@ -111,41 +87,13 @@ bash tools/build-update-release.sh \
   --printsvc-native-evidence-summary /absolute/path/to/evidence-summary
 ```
 
-## Lane 2: Windows checkout with Debian WSL 2
+A package exists before all checks finish, so the file alone is not proof of
+success. Do not bypass the evidence gates.
 
-### Prerequisites
+## Pinned inputs
 
-Use Windows 10 2004 or later or Windows 11 with virtualization enabled, Git, PowerShell, administrator access for WSL installation/repair, and internet access for the initial dependency setup.
-
-```powershell
-wsl --install -d Debian
-wsl --update
-wsl --status
-wsl --list --verbose
-wsl -d Debian -u root -- whoami
-```
-
-Reboot if requested and ensure Debian reports WSL version 2. The final command must print `root`; no `/etc/wsl.conf` default-user change is required.
-
-Initialize the pinned repository submodules from Windows:
-
-```powershell
-git submodule update --init --recursive
-```
-
-Keep the checkout on a drive-letter path such as `C:\temp\Deneb`. The wrapper supports paths exposed to WSL as `/mnt/<drive>/...`; UNC-only paths are not supported.
-
-### Setup
-
-From PowerShell at the repository root, run the WSL setup command inside Debian:
-
-```powershell
-$repo = '/mnt/' + $PWD.Drive.Name.ToLower() + $PWD.Path.Substring(2).Replace('\', '/')
-wsl -d Debian -u root -- sh "$repo/tools/setup-wsl-build.sh" "$repo"
-```
-
-The setup script installs Debian host tools, refuses to overwrite incomplete
-dependency directories, and verifies archives before extracting them.
+The setup script refuses to overwrite incomplete dependency directories and
+verifies archives before extracting them.
 
 <div class="deneb-pin-grid" aria-label="Pinned cross-build dependency hashes">
   <div class="deneb-pin-card">
@@ -180,37 +128,6 @@ dependency directories, and verifies archives before extracting them.
 
 The setup script prepares the toolchain and Mbed TLS. The release wrapper downloads and hash-verifies ZeroMQ and lighttpd when their rebuild switches are used.
 
-### Build and audit
-
-The first build creates the pinned ZeroMQ and lighttpd dependency trees:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1 `
-  -RebuildZmq -RebuildLighttpd
-```
-
-Later experimental builds reuse those trees:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1
-```
-
-Nightly and stable packages additionally require verified stock/native evidence summaries through `-PrintsvcStockSummary`, `-PrintsvcNativeSummary`, and, when applicable, `-PrintsvcNativeEvidenceSummary`. The native Linux equivalents are `--printsvc-stock-summary`, `--printsvc-native-summary`, and `--printsvc-native-evidence-summary`. Do not bypass those gates.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/build-update-release.ps1 `
-  -ReleaseChannel nightly `
-  -PrintsvcStockSummary C:\evidence\stock-summary `
-  -PrintsvcNativeSummary C:\evidence\native-summary `
-  -PrintsvcNativeEvidenceSummary C:\evidence\native-evidence-summary
-```
-
-The PowerShell wrapper remains available for Windows worktrees. A package
-exists before all checks finish, so the file alone is not proof of success.
-The same zero-exit, verification-message, and matching `.deneb.sha256` sidecar
-contract applies before the
-[verified USB handoff](/docs/updating/#verify-and-copy-the-update-package).
-
 ## Stock menu compatibility audit
 
 All `.deneb` build channels run the stock menu prune fixture using synthetic
@@ -228,10 +145,8 @@ evidence. The inventory checks readable source files for single-line imports
 and literal `menu_settings.NAME` references. Check multiline imports, aliases,
 and dynamic imports separately before removing retained files or constants.
 
-## Verify either lane
+## Verify the environment
 
-{{< tabs >}}
-{{< tab name="Native Debian / Linux" selected=true >}}
 ```sh
 test -x build/deneb-cross/openwrt-25.12.6/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin/mipsel-openwrt-linux-musl-gcc
 test -f build/deneb-cross/openwrt-25.12.6/mbedtls-4.3.0-mipsel/lib/libmbedtls.a
@@ -240,26 +155,3 @@ test -x build/deneb-cross/openwrt-25.12.6/lighttpd-1.4.85/build-musl-static/buil
 git submodule status --recursive
 git status --short
 ```
-{{< /tab >}}
-{{< tab name="Windows PowerShell" >}}
-```powershell
-wsl -d Debian -u root -- bash -lc '/root/deneb-build/openwrt-25.12.6/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin/mipsel-openwrt-linux-musl-gcc --version'
-wsl -d Debian -u root -- bash -lc 'test -f /root/deneb-build/openwrt-25.12.6/mbedtls-4.3.0-mipsel/lib/libmbedtls.a'
-wsl -d Debian -u root -- bash -lc 'test -f /root/deneb-build/openwrt-25.12.6/zeromq-4.3.5/build-musl/lib/libzmq.a'
-wsl -d Debian -u root -- bash -lc 'test -x /root/deneb-build/openwrt-25.12.6/lighttpd-1.4.85/build-musl-static/build/lighttpd'
-git submodule status --recursive
-git status --short
-```
-{{< /tab >}}
-{{< /tabs >}}
-
-## Windows/WSL backup and recovery
-
-After the environment works, export it before major WSL or dependency changes:
-
-```powershell
-wsl --shutdown
-wsl --export Debian C:\Backups\deneb-debian-wsl.tar
-```
-
-Never run `wsl --unregister Debian` without a verified export. If startup fails, try `wsl --shutdown`, `wsl --update`, a Windows reboot, and an elevated WSL service repair before replacing the distribution.

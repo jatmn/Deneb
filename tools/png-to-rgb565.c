@@ -11,8 +11,7 @@
  * is accepted: 320x240, 8-bit RGB or RGBA, non-interlaced.
  *
  * tools/build-get-started.sh compiles this file with the vendored LodePNG
- * decoder. tools/png-to-rgb565.ps1 is the equivalent Windows conversion, and
- * tools/png-to-rgb565-selftest.sh holds both to the same fixtures.
+ * decoder, and tools/png-to-rgb565-selftest.sh holds it to generated fixtures.
  */
 
 #include <stdio.h>

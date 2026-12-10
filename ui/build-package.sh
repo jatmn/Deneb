@@ -113,8 +113,7 @@ STRIP_TOOL="${STRIP:-}"
 if [ -z "$STRIP_TOOL" ]; then
     toolchain_suffix="openwrt-$MIPS_TOOLCHAIN_RELEASE/$MIPS_TOOLCHAIN_MEMBER/bin/$MIPS_TOOLCHAIN_TARGET-strip"
     for candidate in "$MIPS_TOOLCHAIN_TARGET-strip" \
-        "$REPO_ROOT/build/deneb-cross/$toolchain_suffix" "/root/deneb-build/$toolchain_suffix" \
-        mipsel-linux-musl-strip /root/mipsel-linux-musl-cross/bin/mipsel-linux-musl-strip; do
+        "$REPO_ROOT/build/deneb-cross/$toolchain_suffix" mipsel-linux-musl-strip; do
         if command -v "$candidate" >/dev/null 2>&1; then
             STRIP_TOOL="$candidate"
             break
@@ -386,11 +385,6 @@ if grep -Ei '(^|/).*\.py$|(^|/).*python.*|(^|/)print_service\.py$' "${STAGING_DI
 fi
 rm -f "${STAGING_DIR}/package-files.txt" "${STAGING_DIR}/package-manifest.txt"
 
-if [ "${DENEB_PACKAGE_PATH_ENCODING:-}" = base64 ]; then
-    encoded_package_path=$(printf '%s' "$OUTPUT_IMG" | base64 -w 0)
-    printf 'Package path (base64): %s\n' "$encoded_package_path"
-else
-    echo "Package: ${OUTPUT_IMG}"
-fi
+echo "Package: ${OUTPUT_IMG}"
 echo "Size: $(wc -c < "$OUTPUT_IMG") bytes"
 echo "Install: Copy to USB, use Deneb Maintenance > Update Firmware"

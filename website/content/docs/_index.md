@@ -141,7 +141,7 @@ cascade:
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
     <span class="deneb-hub-title">Build environment</span>
-    <span class="deneb-hub-desc">Native Debian/Linux and Windows/WSL 2 lanes, pinned OpenWrt 25.12.6 toolchain, and audit verification.</span>
+    <span class="deneb-hub-desc">Debian/Linux build host, pinned OpenWrt 25.12.6 toolchain, and audit verification.</span>
   </a>
 </div>
 

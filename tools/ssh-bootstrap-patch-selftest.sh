@@ -517,12 +517,11 @@ credential_line=$(grep -n '^set_shadow_hash root ' "$installer" | cut -d: -f1)
 
 # GETTING_STARTED and the public getting-started page share the bootstrap
 # host-package contract. README must not keep a second apt recipe that can
-# omit ca-certificates. The bootstrap builders must stay Python-free.
+# omit ca-certificates. The bootstrap builder must stay Python-free.
 bootstrap_docs="$repo_root/docs/GETTING_STARTED.md
 $repo_root/website/content/docs/getting-started.md"
 bootstrap_markers='ca-certificates gcc libc6-dev tar
 bash tools/build-get-started.sh
-powershell -ExecutionPolicy Bypass -File tools/build-get-started.ps1
 assets/branding/deneb-splash.rgb565.sha256'
 while IFS= read -r doc; do
     [ -n "$doc" ] || continue
@@ -547,13 +546,10 @@ if grep -Eq 'apt-get install --no-install-recommends gcc libc6-dev tar' \
     echo "README.md must not duplicate a shortened bootstrap apt recipe" >&2
     exit 1
 fi
-for builder in build-get-started.sh build-get-started.ps1 build-ssh-bootstrap.ps1 \
-    png-to-rgb565.ps1; do
-    if grep -Eiq 'python|pillow' "$repo_root/tools/$builder"; then
-        echo "tools/$builder must not depend on Python or Pillow" >&2
-        exit 1
-    fi
-done
+if grep -Eiq 'python|pillow' "$repo_root/tools/build-get-started.sh"; then
+    echo "tools/build-get-started.sh must not depend on Python or Pillow" >&2
+    exit 1
+fi
 
 # Active package notes must describe framebuffer-only boot, not the retired
 # LVGL welcome timer. The installer must not still write that unused path.

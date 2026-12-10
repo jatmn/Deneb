@@ -1,22 +1,16 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 #
-# Hold both splash converters, tools/png-to-rgb565.c and
-# tools/png-to-rgb565.ps1, to the same generated PNG fixtures: every scanline
-# filter in RGB and RGBA, and every input they must reject. The expected
-# RGB565 bytes come from the fixture pixels, not from either PNG decoder.
-#
-# The PowerShell half needs pwsh. Without it that half is skipped, unless
-# --require-powershell is given.
+# Hold the splash converter, tools/png-to-rgb565.c, to generated PNG fixtures:
+# every scanline filter in RGB and RGBA, and every input it must reject. The
+# expected RGB565 bytes come from the fixture pixels, not from the PNG decoder.
 
 set -eu
 
-require_powershell=0
-case "${1:-}" in
-    '') ;;
-    --require-powershell) require_powershell=1 ;;
-    *) echo "Usage: $0 [--require-powershell]" >&2; exit 2 ;;
-esac
+if [ "$#" -ne 0 ]; then
+    echo "Usage: $0" >&2
+    exit 2
+fi
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 lodepng_dir=$repo_root/common/lodepng
@@ -145,39 +139,17 @@ done
 head -c 2000 "$work_dir/rgba-mixed.png" > "$work_dir/truncated.png"
 : > "$work_dir/empty.png"
 
-convert_c() {
-    "$work_dir/png-to-rgb565" < "$1" > "$2"
-}
-
-convert_powershell() {
-    pwsh -NoProfile -NonInteractive -File "$repo_root/tools/png-to-rgb565.ps1" \
-        -PngPath "$1" -OutputPath "$2"
-}
-
-check_converter() {
-    label=$1
-    convert=$2
-    for name in $accepted; do
-        output=$work_dir/$label-$name.rgb565
-        "$convert" "$work_dir/$name.png" "$output" ||
-            fail "$label converter failed on $name"
-        cmp -s "$output" "$work_dir/expected.rgb565" ||
-            fail "$label converter produced wrong pixels for $name"
-    done
-    for name in $rejected; do
-        output=$work_dir/$label-$name.rgb565
-        if "$convert" "$work_dir/$name.png" "$output" 2>/dev/null; then
-            fail "$label converter accepted $name"
-        fi
-    done
-}
-
-check_converter C convert_c
-if command -v pwsh >/dev/null 2>&1; then
-    check_converter PowerShell convert_powershell
-    printf 'png-to-rgb565 self-test: PASS (C and PowerShell)\n'
-elif [ "$require_powershell" -eq 1 ]; then
-    fail "pwsh is required but was not found"
-else
-    printf 'png-to-rgb565 self-test: PASS (C only; pwsh not found)\n'
-fi
+for name in $accepted; do
+    output=$work_dir/$name.rgb565
+    "$work_dir/png-to-rgb565" < "$work_dir/$name.png" > "$output" ||
+        fail "converter failed on $name"
+    cmp -s "$output" "$work_dir/expected.rgb565" ||
+        fail "converter produced wrong pixels for $name"
+done
+for name in $rejected; do
+    if "$work_dir/png-to-rgb565" < "$work_dir/$name.png" \
+        > "$work_dir/$name.rgb565" 2>/dev/null; then
+        fail "converter accepted $name"
+    fi
+done
+printf 'png-to-rgb565 self-test: PASS\n'

@@ -185,7 +185,7 @@ layout: hextra-home
       <span class="deneb-stage-kicker">Stage 02 · Full native stack</span>
       <h3>Deploy UI &amp; services</h3>
       <span class="deneb-stage-file">Deneb_Update_&lt;version&gt;.deneb</span>
-      <p>Build and audit a verified <code>.deneb</code> package on Debian/Linux or Windows WSL 2, then flash it via USB.</p>
+      <p>Build and audit a verified <code>.deneb</code> package on Debian/Linux, then flash it via USB.</p>
       <ul>
         <li>Installs native LVGL touchscreen, print service, Web UI &amp; mDNS</li>
         <li>Replaces stock captive portal with USB network import</li>

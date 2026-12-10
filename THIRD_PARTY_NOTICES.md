@@ -102,6 +102,24 @@ same source with only the inflate/zlib decoder enabled.
 `tools/build-get-started.sh` also compiles the PNG decoder into a build-host
 splash converter that is not distributed.
 
+### Stock motion-controller firmware
+
+- Component: Marlin-based firmware for the printer's AVR Mega 2560 motion
+  controller, built by UltiMaker (build stamp `Apr  4 2022 13:13:25`)
+- Location: `motion-controller/stock/cygnus-marlin.hex`, unmodified, SHA-256
+  `84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5`
+- Origin: extracted from UltiMaker's firmware image
+  [`UM2C_00100503.img`](https://software.ultimaker.com/releases/firmware/214588/stable/UM2C_00100503/UM2C_00100503.img)
+- License: GPL-3.0-or-later, text in `LICENSES/GPL-3.0-or-later.txt`
+- Source: UltiMaker built this file and Deneb does not have its source. Direct
+  requests for the corresponding source to UltiMaker. Their public repository
+  is https://github.com/Ultimaker/UltimakerMarlin (branch
+  `Ultimaker2+Connect`), which names `support@ultimaker.com` as the contact.
+
+The file is carried in the repository only. No `.deneb` package or release
+includes it yet. See
+[Source Provenance](docs/SOURCE_PROVENANCE.md#stock-motion-controller-firmware).
+
 ## Package Inventory Reconciliation
 
 `.deneb` packages built from this source tree redistribute Deneb's MPL-2.0
