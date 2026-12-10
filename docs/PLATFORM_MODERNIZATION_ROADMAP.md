@@ -39,6 +39,12 @@ checklist item, or plan disagrees, this section wins.
   image from one file on a USB stick, chosen in the firmware-update screen it
   already has. Bootloader USB recovery with the reset button is the fallback.
   It is proven on hardware before the install file is offered to anyone.
+- **The old release process is removed, not adapted.** Nothing builds or
+  publishes old Deneb: the rolling `get-started` release and its nightly
+  pre-release are stopped, and no `.deneb` package is released on any
+  channel. The image gets its own build and release process, built new as
+  part of the image work (Phase 4 item 9). Until that exists, Deneb publishes
+  no printer firmware.
 - **Linux builds in CI.** GitHub Actions builds the release image on Linux. The
   repository carries the OpenWrt pin, configuration, device tree, patches, and
   Deneb packages, never the OS source. There is no Windows or PowerShell build
@@ -348,6 +354,11 @@ matrix, and resource results no worse than the legacy Deneb base.
    and optional Digital Factory, with clean-room provenance documented.
 8. Add SBOM, license/source-offer artifacts, deterministic version identity,
    signed releases, rollback metadata, and factory/official restore instructions.
+9. Build the image's release process new: scheduled builds, release
+   publication, and release channels. Nothing from the old `get-started`
+   release workflow or the `.deneb` package channels is reused. The owner
+   decides the channels and what a scheduled build is offered as. No firmware
+   is published before the install route and both recovery routes are proven.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
 image without UltiMaker's printer firmware image or an extracted rootfs. The
