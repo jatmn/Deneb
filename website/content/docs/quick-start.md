@@ -80,10 +80,9 @@ redistribute it:
 ## Progress
 
 The steps are done in this order. This table is a summary for users of the
-planned sequence in the
-[project status](https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md),
-with the same step numbers. It is updated in the same change that starts or
-finishes a step.
+work recorded in the
+[project status](https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md).
+It is updated in the same change that starts or finishes a step.
 
 | Step | What it delivers | State |
 | ---: | --- | --- |
@@ -95,7 +94,8 @@ finishes a step.
 | 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Not started. Results from the earlier install do not count for the image |
 | 7 | Deneb's own motion-controller firmware with published source | Not started |
 
-No install file is offered before steps 1 to 4 are done. The project status
+No install file is offered before steps 1 to 4 of this table are done. The
+project status
 holds the engineering detail and the evidence behind each step.
 
 ## What you can do today
