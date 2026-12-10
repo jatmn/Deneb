@@ -142,7 +142,7 @@ Deneb's own Marlin build last.
 | 2. Prove recovery and the return to UltiMaker firmware | Phase 3 item 8 |
 | 3. Prove the controller flasher | Phase 1 item 6 |
 | 4. One-file install | Phase 4 item 1, Phase 3 items 6 and 7 |
-| 5. Updates, release process, factory reset, setup wizard, splash | Phase 4 items 2 to 9, Phase 3 item 9 |
+| 5. Updates, release process, factory reset, setup wizard, splash | Phase 4 items 2 to 10, Phase 3 item 9 |
 | 6. Application gates on the image | Phase 1 items 1 to 3 and 5, Phase 2 increments A to C, and the soak row of [PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress) |
 | 7. Stock parity and Deneb's features | Phase 6 |
 | 8. Deneb's own Marlin build | Phase 5 |
@@ -177,7 +177,6 @@ written at the place the last column names and the row is removed.
 | Decision | Needed before | Written at |
 | --- | --- | --- |
 | Which printer runs the steps that write flash, and whether a second printer or controller is used as the test target | Step 2 | Phase 0 item 4 |
-| Remote shell access on the image: whether it has SSH, and how the login is protected. Until the owner decides, the login rule of [Step 1 in detail](#step-1-in-detail) applies to every image | The first image that leaves a developer's bench | Phase 3 item 2 |
 | The rule for when an update from one Deneb image to a newer one wipes user data | The updater is built (step 5) | Direction, "Three install paths" |
 | Whether and how the installer installs an image without a Deneb signature, and whether it accepts a raw OpenWrt image at all | The installer is built (step 5) | Phase 4 item 2 |
 | The release channels, and what a scheduled build is offered as | The release process is built (step 5) | Phase 4 item 9 |
@@ -382,6 +381,10 @@ exit gate of increment D, in Phase 6.
      (see [Step 1 in detail](#step-1-in-detail));
    - no pip, setuptools, compiler, package feed daemon, LuCI, database, or
      unused server packages;
+   - an SSH server, as a standard part of the image (owner decision,
+     2026-12-10). It is the Dropbear server of the OpenWrt base. It is off
+     until someone switches it on, and the `root` login never has an empty
+     password. Phase 4 item 10 holds the whole rule;
    - only required USB/MMC/filesystem/network/crypto support;
    - client-only networking: Ethernet and Wi-Fi station as DHCP clients, with
      no DHCP/DNS server, no access-point mode, and no AP-capable Wi-Fi daemon.
@@ -466,7 +469,9 @@ on the one before:
 
 1. **Recipe and CI.** The pin, the configuration seed, the build script, and
    the workflow. The seed already leaves out what Phase 3 item 2 forbids and sets
-   client-only networking. The OpenWrt build system needs a Python
+   client-only networking. It includes the SSH server, not started at boot,
+   and sets the default `root` password of Phase 4 item 10. The OpenWrt
+   build system needs a Python
    interpreter on the build machine, and the owner allows that
    (2026-12-10); the recipe adds no Python file of its own. The build script
    ends with a check of the finished root filesystem and of the list of
@@ -486,6 +491,8 @@ on the one before:
    Done when the workflow builds an image from a clean checkout, the build
    can be repeated from the pin alone, that check passes on the image, a
    self-test shows the check failing once for each form in the list above,
+   the image does not start the SSH server at boot and its `root` entry has
+   a password that is not empty,
    the new paths are known to `tools/select-ci-validation.sh` and to the
    Validation section of `AGENTS.md`, and what the build fetches is recorded
    in [SOURCE_PROVENANCE.md](SOURCE_PROVENANCE.md). No printer is needed.
@@ -524,12 +531,12 @@ Rules for all of step 1:
 - No flash writes. The RAM boot of Phase 3 item 5 is the only way an image is
   run.
   Loading from USB is slow (about 24 kB/s), so keep the RAM-boot file small.
-- No image accepts a network login with an empty or known password. Until
-  the owner decides remote shell access
-  (see [Open Owner Decisions](#open-owner-decisions)), the configuration
-  seed leaves the SSH server out, and tests use the serial console. A stock
-  OpenWrt configuration would accept a root login with no password from the
-  network the printer joins.
+- No image accepts a network login with an empty password, and no image
+  starts the SSH server at boot. A stock OpenWrt configuration would do
+  both: it accepts a root login with no password from the network the
+  printer joins. The switches of Phase 4 item 10 do not exist in step 1, so
+  a developer who needs SSH for a test starts the server from the serial
+  console.
 - A test on the printer needs the owner's authorization: it reboots the
   printer and needs the reset button held and a serial console at the
   bootloader, which has the baud-rate quirk the probe describes. Someone
@@ -587,7 +594,8 @@ Phase 3 item 6 is step 4.
    Offer firmware installation from USB in the touchscreen advanced settings.
 3. Make factory reset return the printer to a freshly installed Deneb: erase
    mutable Linux state, restore the motion controller's stored settings to
-   defaults, and start a first-run setup wizard. Trigger it from the
+   defaults, switch SSH off and restore its default password (item 10), and
+   start a first-run setup wizard. Trigger it from the
    touchscreen and from a deliberate reset-button hold while Deneb is running;
    holding the button at power-up keeps its bootloader recovery role.
 4. Implement A/B or recovery-partition strategy if the flash layout permits;
@@ -622,6 +630,27 @@ Phase 3 item 6 is step 4.
    Whether authentication for network control must also be in place for the
    first release is the owner's decision and is not made yet. Without that
    decision it is Phase 6, Part B.
+10. Give the image SSH as a standard feature (owner decision, 2026-12-10):
+    - SSH is off after an install and after a factory reset;
+    - the owner of the printer switches it on and off from the touchscreen
+      and from the Web UI, and the setting survives a reboot and an update;
+    - the `root` login has a default password, `deneb`, the one old Deneb
+      used. It is never empty;
+    - the password can be changed from the Web UI and from inside an SSH
+      session with `passwd`, and the changed password survives a reboot and
+      an update;
+    - the touchscreen and the Web UI show whether SSH is on.
+
+    The touchscreen switch, the Web UI switch, and the Web UI password
+    change do not exist yet; neither the touchscreen nor the Web UI has any
+    SSH control today. They are built here, before an image is offered to
+    users.
+
+    The Web UI has no authentication today. Until it has, anyone on the
+    local network can switch SSH on in the Web UI and log in with the
+    default password. This belongs to the network trust model that the site
+    must state (item 9), and it is one more reason for the open decision on
+    authentication.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
 image without UltiMaker's printer firmware image or an extracted rootfs. The

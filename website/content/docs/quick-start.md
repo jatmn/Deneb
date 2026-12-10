@@ -28,6 +28,8 @@ The image is planned to contain:
 - the Deneb [touchscreen](/docs/touchscreen/), print service,
   [Web UI](/docs/web-ui/), and [Cura](/docs/cura/) local-network printing;
 - no Python and no UltiMaker application files;
+- SSH, switched off until you switch it on from the touchscreen or the Web
+  UI, with a password you can change;
 - one file built by UltiMaker: the motion-controller firmware, unchanged.
   Deneb's own controller firmware, with published source, comes later.
 
