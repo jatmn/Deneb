@@ -268,9 +268,13 @@ a complete replacement image with an independently tested recovery path.
    firmware and its factory data on it, while every flash write goes to the
    second one; the way back is then to put the original module in again.
    Not checked yet: whether a module bought today behaves the same at the
-   bootloader. The module's SD card needs no copy: it holds print files and
-   logs only, and UltiMaker firmware sets up a card that lacks its two
-   partitions when it starts.
+   bootloader, and whether the printer needs anything that only the
+   original module's flash holds. A second module has its own `factory`
+   partition, with its own network addresses and radio calibration; whether
+   the `user` partition or the firmware's stored settings hold data the
+   printer needs is not known. The module's SD card needs no copy: it holds
+   print files and logs only, and UltiMaker firmware sets up a card that
+   lacks its two partitions when it starts.
 
    An external SPI flash programmer is not a practical last resort: the
    flash chip is under the module's soldered shield. For the controller, an
