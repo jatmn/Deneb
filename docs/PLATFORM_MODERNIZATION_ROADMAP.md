@@ -157,14 +157,15 @@ by [the 2026-12-09 target probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.m
 the dumps stay with the tester. Item 3 and the recovery runbook of its exit
 gate are step 2. Item 5 is step 6.
 
-Item 4 protects the only printer that can be recovered. Step 1 does not need
-the spare target, for these reasons: a RAM boot writes nothing to flash, the
-device tree marks the `firmware` partition read-only, and after a power
-cycle the installed firmware starts again. The probe ran this way on one
-printer with the owner's approval, and the flash content it compared was
-unchanged. In step 1 the owner authorizes each test and names the printer it
-runs on. The spare target of item 4 is needed before step 2, the first step
-that writes flash; which printer that is, is an open owner decision below.
+Item 4 protects the only printer that can be recovered, and it names the
+RAM boot of step 1 as its one exception. The reasons: a RAM boot writes
+nothing to flash, the device tree marks the `firmware` partition read-only,
+and the installed firmware starts again at the next normal boot. The probe
+ran this way on one printer: the installed firmware ran again after each
+test, and the flash content it compared was unchanged. In step 1 the owner
+authorizes each test and names the printer it runs on. The spare target of
+item 4 is needed before step 2, the first step that writes flash; which
+printer that is, is an open owner decision below.
 
 ## Open Owner Decisions
 
@@ -236,6 +237,10 @@ a complete replacement image with an independently tested recovery path.
 3. Verify recovery through serial/U-Boot without overwriting production state.
 4. Establish a spare-controller or spare-printer test target. Do not make the
    first base-image or Marlin experiment on the only recoverable machine.
+   The one exception is the RAM boot of step 1, which writes nothing to
+   flash. The paragraph on Phase 0 in
+   [How to classify work](#how-to-classify-work) gives the reasons and the
+   conditions.
 5. Re-run the latest no-coordinator matrix and close or reopen every dated
    checklist item.
 
