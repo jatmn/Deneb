@@ -6,6 +6,16 @@ This compares the stock Cygnus touchscreen menus on an UltiMaker 2+ Connect
 against the current native Deneb LVGL UI. The stock reference was checked
 against the extracted recovery image at `rootfs/home/cygnus/menu`.
 
+> **Scope and plan.** This comparison was made for old Deneb, the stock image
+> with a `.deneb` update package on top, and it covers the touchscreen menus
+> only. Functional parity with UltiMaker firmware is a project goal. The gaps
+> below are closed after the image rollout, in
+> [roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware),
+> which starts by repeating this comparison against the image for every stock
+> function an owner can reach. The update screen described here installs
+> `.deneb` packages and is replaced by the image installer
+> ([roadmap Phase 4](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)).
+
 ## Stock Top Level
 
 Stock `MainMenuPage` exposes:
@@ -41,13 +51,21 @@ Deneb now exposes:
 | About | About, printer ID, certifications | Present. Deneb About shows version/project info, stock base version, printer ID, and stock certification text. |
 | Startup/status | Welcome/update success, recovered print, faults, cloud state | Partial. Deneb has status and error display, but stock recovery/update-success/cloud flows are not yet matched. |
 
-## Release-Critical Gaps
+## Open Parity Gaps
 
-1. Stock-style WiFi setup progress animation
+These are scheduled in
+[roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware).
+They do not block the image. A gap that
+[PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks) lists
+as a safety or release blocker does.
+
+1. WiFi setup without a USB stick
 
    Deneb replaces the stock AP/captive-portal wizard with USB `wifi.txt`
-   import. This avoids the stock Tornado wificonnect service, but it does not
-   reproduce the stock animated progress wizard. Operator USB import steps:
+   import. This avoids the stock Tornado wificonnect service. The access
+   point is dropped on purpose and does not come back: Deneb is client only.
+   Whether Deneb gets another way to set up WiFi without a USB stick is an
+   open owner decision. Operator USB import steps:
    https://deneb3d.dev/docs/wifi-setup/ and
    https://deneb3d.dev/docs/ethernet-setup/.
 
@@ -57,6 +75,16 @@ Deneb now exposes:
    material/nozzle conflict pages. Deneb now requires selecting a file before
    starting it and handles mismatch continue/abort state transitions, but it
    still does not reproduce those richer stock flows.
+
+3. Material browser depth
+
+   Stock browses materials by brand, type, and color. Deneb sets Generic
+   materials and imports profiles from USB.
+
+4. Startup and status pages
+
+   The stock welcome, update-success, recovered-print, fault, and cloud-state
+   pages are not matched.
 
 ## Implemented Native Replacements And Improvements
 
@@ -73,8 +101,11 @@ navigation or safety-related actions.
    Deneb's runtime update screen is Deneb-only. It scans common USB mount
    points for `.deneb` packages, extracts the selected package to `/tmp/update`,
    and runs its `update.sh`. It intentionally does not scan for or install
-   UltiMaker `.img` stock firmware updates. A future GitHub release check can
-   be added when private release access is ready.
+   UltiMaker `.img` stock firmware updates. No release check is added to this
+   screen: it belongs to the retired update-package lane. Whether the image
+   checks for a newer release is decided with its release channels
+   ([roadmap Phase 4](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product),
+   item 9).
 
 2. Network configuration
 

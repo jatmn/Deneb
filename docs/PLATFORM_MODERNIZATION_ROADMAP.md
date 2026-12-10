@@ -1,15 +1,151 @@
 # Deneb Platform Modernization Roadmap
 
-Last updated: 2026-12-04
+Last updated: 2026-12-09
 
 This is the active sequencing and acceptance-gate document. Current completion,
 blockers, and defects belong in [PROJECT_STATUS.md](PROJECT_STATUS.md); dated
 execution logs belong in [evidence/](evidence/README.md). Do not append
 trial-by-trial completion history here.
-This plan covers four related outcomes: remove Python completely, modernize the
-Linux distribution and dependencies, produce a Deneb-owned firmware image, and
-modernize the AVR Marlin controller firmware. It deliberately avoids in-place
-major-version package upgrades on the production printer.
+It deliberately avoids in-place major-version package upgrades on the
+production printer.
+
+## Goals
+
+Deneb is finished when all six of these are true. Goals 1 to 3 are the image
+rollout and come first. Goals 4 and 5 are picked up when the rollout is done.
+Goal 6 is last.
+
+1. **Its own image.** One firmware image that the project builds from public
+   upstream sources on a current OpenWrt release, with no UltiMaker
+   application files.
+2. **No Python.** Nothing on the printer runs or contains Python.
+3. **A way back.** An owner can recover a failed install and can return the
+   printer to UltiMaker firmware, and both are proven on hardware.
+4. **Functional parity with UltiMaker firmware.** An owner can do on Deneb
+   everything they could do on UltiMaker firmware, except what the project
+   owner has decided to drop
+   ([Phase 6, Part A](#part-a---parity-with-ultimaker-firmware)).
+5. **Deneb's own features.** The features Deneb adds to the printer, both the
+   ones already built and the ones planned, are finished and proven on the
+   image ([Phase 6, Part B](#part-b---denebs-own-features)).
+6. **Its own controller firmware.** The motion controller runs a Deneb build
+   of maintained Marlin with published source (Phase 5).
+
+## Direction
+
+The project owner set this direction on 2026-12-09. Where an older document,
+checklist item, or plan disagrees, this section wins.
+
+- **One Deneb-built image.** Deneb becomes a single firmware image that the
+  project builds from public upstream sources on a current OpenWrt release. It
+  contains no UltiMaker application files and no Python. The one
+  UltiMaker-built file it carries is the stock motion-controller firmware
+  (see the last rule). Python removal is
+  finished by shipping that image, not by modifying the stock image further.
+- **Old Deneb is retired.** The stock image with a `.deneb` update package on
+  top gets no more releases, fixes, or backward compatibility. Its tooling
+  stays in the repository for two uses only: the builder loads code onto a
+  printer for testing, and the get-started package is the starting point for
+  the one-file install, because it is the one package known to install from
+  the stock firmware-update screen. The builder, the installer, the
+  get-started bootstrap, the stock-file patching, and the stock menu prune
+  are deleted together in step 5 of the
+  [planned sequence](PROJECT_STATUS.md#planned-sequence), after the one-file
+  install of step 4 works.
+- **Three install paths, no migration.**
+  - UltiMaker firmware to Deneb: a full wipe.
+  - Old Deneb to Deneb: the same full wipe. Nothing is carried over.
+  - Deneb to a newer Deneb: the installer checks what is on the printer
+    against what the new image carries, then updates what is older, or wipes,
+    as needed. The rule that decides when an update wipes user data is not
+    written yet; the owner approves it before the updater is built.
+- **Install route.** A printer on UltiMaker firmware or old Deneb installs the
+  image from one file on a USB stick, chosen in the firmware-update screen it
+  already has. Bootloader USB recovery with the reset button is the fallback.
+  It is proven on hardware before the install file is offered to anyone.
+- **The old release process is removed, not adapted.** Nothing builds or
+  publishes old Deneb: the rolling `get-started` release and its nightly
+  pre-release are stopped, and no `.deneb` package is released on any
+  channel. The image gets its own build and release process, built new as
+  part of the image work (Phase 4 item 9). Until that exists, Deneb publishes
+  no printer firmware.
+- **Linux builds in CI.** GitHub Actions builds the release image on Linux. The
+  repository carries the OpenWrt pin, configuration, device tree, patches, and
+  Deneb packages, never the OS source. There is no Windows or PowerShell build
+  path.
+- **Client-only networking.** Ethernet and Wi-Fi station as DHCP clients. No
+  access point, no DHCP or DNS server.
+- **Recovery is never traded away.** The stock bootloader is not replaced.
+  Holding the reset button at power-up with a USB stick stays the recovery
+  route, and returning to UltiMaker firmware must be proven. UltiMaker's
+  printer firmware image is linked, never redistributed.
+- **Stock controller firmware first.** The motion controller keeps UltiMaker's
+  Marlin build, which the image brings unmodified. It is the only UltiMaker-built
+  file Deneb redistributes. It is a GPL-3.0-or-later Marlin build, and it may
+  be carried only together with its origin, license text, notice and
+  source-request routing, recorded in
+  [Source Provenance](SOURCE_PROVENANCE.md). Deneb's own Marlin build, with
+  published source, comes last (Phase 5).
+- **Deneb flashes the controller itself.** The image has one controller
+  flasher, Deneb's own. Installing the image writes the carried controller
+  firmware to the board. A later update rewrites it only when the image
+  carries a different build.
+- **Parity and features follow the rollout.** The rollout ships what the
+  application does today, with the safety and release blockers closed. The
+  remaining gaps against UltiMaker firmware and the rest of Deneb's feature
+  work are [Phase 6](#phase-6---stock-parity-and-deneb-features), step 7 of
+  the planned sequence. They are not dropped, and they do not delay the
+  image. A gap that
+  [PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks)
+  lists as a safety or release blocker is the exception: it is closed before
+  the image is offered to users.
+- **C stays the implementation language.** The printer services are not ported
+  to Rust or any other language. The C touchscreen already uses about a tenth
+  of the stock Python menu's memory
+  ([baseline measurements](evidence/BASELINE_MEASUREMENTS.md)), so a port would
+  not make the printer lighter or faster. It would discard the hardware
+  evidence behind the current services and delay the image. Rust's
+  `mipsel-unknown-linux-musl` target is also Tier 3 (checked 2026-12-09): the
+  Rust project neither builds nor tests it. Reconsider only for a single
+  network-facing service after the image ships, and only by changing this rule
+  first.
+- **The Web interface stays.** The local Web UI and its API are an intentional
+  Deneb feature, and the image ships them. lighttpd stays the HTTP front end
+  (Phase 2). In the image it is built from the OpenWrt packages feed recipe,
+  as part of the same source build, instead of Deneb's own static build.
+
+### How to classify work
+
+| Class | Examples | Rule |
+| --- | --- | --- |
+| Carries over to the image | Pause/Resume safety, material and leveling flows, diagnostics, printer identity, Web/API connection handling, the native AVR programmer, Marlin and slicer contracts | Active. It is proven on the image. Before the image runs the touchscreen UI, the old update package may be used to load code onto a printer for testing. |
+| Exists only because of the stock image | Stock Cygnus file patching, the stock menu prune, the `prog.sh.stock` wrapper, stock rollback paths, the Python runtime inventory, the two-stage get-started migration, the `.deneb` update-package installer | Retired. No releases, fixes, or compatibility work. It is deleted in step 5 of the planned sequence, after the one-file install of step 4 works. |
+| Needed for the image | Source-build recipe, device tree and drivers, client-only network configuration, image format and installer, factory reset and setup wizard, splash, recovery proofs | Phases 3 and 4. |
+| Stock parity and Deneb features | Print thumbnails, stock conflict and error pages, the material browser, Web UI file management, remote-control authorization, third-party slicer profiles | Phase 6. Picked up when the rollout is done. A safety or release blocker is not in this class: it carries over to the image and is closed before release. |
+| Retired | Windows and PowerShell build tooling, a Windows-native build, access-point or DHCP-server features, a port of the services to another language | Do not add or extend. |
+
+Phase numbers are kept for reference from other documents. They are not the
+work order. The order is in
+[PROJECT_STATUS.md](PROJECT_STATUS.md#planned-sequence): the image first, then
+recovery, the controller flasher, the install file, updates and factory reset,
+the application gates on the image, stock parity and Deneb's features, and
+Deneb's own Marlin build last.
+
+| Step of the planned sequence | Where its gates are written |
+| ---: | --- |
+| 1. Build the image in CI | Phase 3 items 1 to 5 |
+| 2. Prove recovery and the return to UltiMaker firmware | Phase 3 item 8 |
+| 3. Prove the controller flasher | Phase 1 item 6 |
+| 4. One-file install | Phase 4 item 1, Phase 3 items 6 and 7 |
+| 5. Updates, release process, factory reset, setup wizard, splash | Phase 4 items 2 to 9, Phase 3 item 9 |
+| 6. Application gates on the image | Phase 1 items 1 to 3 and 5, Phase 2 increments A to C, and the soak row of [PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress) |
+| 7. Stock parity and Deneb's features | Phase 6 |
+| 8. Deneb's own Marlin build | Phase 5 |
+
+A phase's exit gate says when that phase is finished. It does not hold back a
+later step: the planned sequence alone decides what starts when. Phase 3, for
+example, is finished only when the full target matrix passes in step 6, and
+the install and update work of Phase 4 starts well before that.
 
 ## Starting Point
 
@@ -59,18 +195,22 @@ a complete replacement image with an independently tested recovery path.
 Exit gate: a written, exercised recovery runbook and a machine-readable hardware
 inventory committed without vendor binaries or device secrets.
 
-## Phase 1 - Finish Runtime De-Pythonization On The Legacy Base
+## Phase 1 - Application Gates That Carry Over To The Image
 
-Scope: close the remaining legacy-base workflow and recovery gates recorded in
-[PROJECT_STATUS.md](PROJECT_STATUS.md), then remove the target Python runtime.
+Scope: close the workflow and controller-recovery gates recorded in
+[PROJECT_STATUS.md](PROJECT_STATUS.md). Items 1 to 3, 5, and 6 are application
+behavior that the image inherits, and they must be closed on the image. Item 4
+moved to Phase 6. Item 7 exists only for the stock image and is retired.
 
 1. Prove the bounded one-command print stream stops/pauses physical motion in an
    acceptable interval; revise the protocol if the controller planner still
    defeats the bound.
 2. Complete material load/unload/change state and physical motion.
 3. Fix leveling Cancel to return to a known physical and UI state.
-4. Expand material selection to the required stock-compatible brand/type/color
-   depth and complete richer thumbnail, material, and nozzle preparation flows.
+4. Moved to [Phase 6, Part A](#part-a---parity-with-ultimaker-firmware): the
+   stock-compatible brand/type/color depth of material selection, and the
+   richer thumbnail, material, and nozzle preparation flows. They are parity
+   work, not release blockers.
 5. Prove diagnostics, update, reboot-after-complete, reboot-after-abort, USB,
    Cura, Web, and Digital Factory paths with the coordinator disabled.
 6. Replace the Python AVR programmer:
@@ -85,22 +225,23 @@ Scope: close the remaining legacy-base workflow and recovery gates recorded in
      risk review;
    - verify MCU identification, flash, verify, failure interruption, bootloader
      restore, and application restore on hardware;
-   - keep `/home/atmel_programmer/prog.sh.stock` as the legacy cache-miss
-     fallback on existing targets until native flash and recovery parity is
-     proven, and require the Phase 1 Python-free acceptance run to exercise the
-     native path without invoking it.
-7. Prove the Python-free legacy bootstrap on hardware.
+   - the image has no Python and no stock programmer, so it depends on the
+     native programmer alone. Old Deneb installs keep the stock
+     `/home/atmel_programmer/prog.sh.stock` wrapper they have; no work is done
+     on it.
+7. Retired: the stock-image bootstrap.
    `packages/ssh-bootstrap/update.sh` patches the stock Cygnus files with
    POSIX `sh` and BusyBox-compatible `awk` instead of embedded Python
-   (**SOURCE + HOST** implemented). Verify first install, an idempotent
-   re-run, and rollback on stock firmware. The installer stays a legacy-only
-   migration tool until Phase 3/4 replaces the read-only stock squashfs image.
+   (**SOURCE + HOST** implemented). Its first-install, re-run, and rollback
+   checks on stock firmware are no longer pursued. It is deleted with the rest
+   of old Deneb.
 
-Exit gate: the full target workflow matrix and controller update/recovery run
-without Python on the legacy base, and the only Python file remaining in Git
-is the bounded desktop Cura plugin (`cura/`, external Cura API boundary).
-Complete removal of the read-only stock Python 3.6 binary and `/home/cygnus`
-tree from the printer flash requires Phase 3/4.
+Exit gate: the target workflow matrix passes with the stock coordinator
+disabled, and the native programmer has target proof for controller flash,
+verify, and recovery. The only Python file remaining in Git is the bounded
+desktop Cura plugin (`cura/`, external Cura API boundary). A printer with no
+Python on its flash at all is an image gate (Phase 3 and Phase 4), not a goal
+for the stock image.
 
 ## Phase 2 - Web/API Hardening And Productization
 
@@ -149,19 +290,22 @@ Increment C: harden the lighttpd/API boundary.
   RSS, CPU, upload/SSE behavior, disconnect cleanup, and recovery against the
   existing raw-HTTP Unix-socket proxy before choosing a migration.
 
-Increment D: first-class UX.
+Increment D: first-class UX. This increment is done in
+[Phase 6, Part B](#part-b---denebs-own-features), after the rollout.
 
-- Implement the product gaps in `PROJECT_STATUS.md` with browser-level tests and
-  hardware-backed workflow tests.
+- Implement the first-class product requirements in
+  [WEB_UI.md](WEB_UI.md#first-class-product-requirements) with browser-level
+  tests and hardware-backed workflow tests.
 - Keep vanilla Web assets; do not introduce Node, Python, a database, or a
   client framework into the target image.
 
 `deneb-mdns` remains a separate service by default. Merge it only if measurement
 shows a meaningful saving and the reduced failure isolation is acceptable.
 
-Exit gate: documented behavior coverage, no known safety-state lies, stable
-connection cleanup, and a measured resource regression budget of zero unless
-explicitly approved.
+Exit gate for increments A to C: no known safety-state lies, stable connection
+cleanup, and a measured resource regression budget of zero unless explicitly
+approved. Documented behavior coverage of the first-class requirements is the
+exit gate of increment D, in Phase 6.
 
 ## Phase 3 - Reproducible Current OpenWrt Image
 
@@ -170,12 +314,16 @@ explicitly approved.
    `main`.
 2. Add a Deneb source-build recipe and package feed. The repository carries
    only the pin, a configuration seed, the printer device tree, a small patch
-   set, default configuration files, and the Deneb packages; CI fetches OpenWrt
-   at the pinned tag and builds one image. Prebuilt upstream packages are not
-   sufficient because the `ramips/mt76x8` feed ships no display modules. The
+   set, default configuration files, and the Deneb packages; GitHub Actions
+   fetches OpenWrt at the pinned tag and builds one image on Linux, and the
+   same recipe runs on any Linux host. Prebuilt upstream package binaries are
+   not sufficient because the `ramips/mt76x8` feed ships no display modules. The
    image contains:
    - Omega2+ ramips/mt76x8 base;
    - Deneb UI, print service, API/web, optional Digital Factory, and tools;
+   - the Deneb Web UI, served by lighttpd built in this source build from the
+     OpenWrt packages feed recipe, with only the modules the Deneb
+     configuration uses;
    - no Python, pip, setuptools, compiler, package feed daemon, LuCI, database,
      or unused server packages;
    - only required USB/MMC/filesystem/network/crypto support;
@@ -200,7 +348,7 @@ explicitly approved.
      printer without a power cycle;
    - SD/MMC and persistent data/log partition mounting;
    - factory MAC/calibration and U-Boot environment preservation.
-4. Cross-build every Deneb component against the new OpenWrt SDK. Prefer dynamic
+4. Build every Deneb component as a package of that source build. Prefer dynamic
    linking for libc and genuinely shared large libraries only after measuring
    total flash/RSS; keep leaf utilities static when it improves recovery.
    Sharing `libzmq.so.5` (with statically embedded C++ and GCC runtimes) is
@@ -214,8 +362,10 @@ explicitly approved.
    heating or motion, then progress through the functional matrix.
 6. Add a Deneb sysupgrade image and metadata only after the generic OpenWrt
    sysupgrade layout is proven compatible with the actual printer MTD map.
-7. Define explicit data migration. Never preserve the full 18.06 overlay across
-   the major upgrade; import only reviewed settings.
+7. Migrate nothing on the first install. Installing the image over UltiMaker
+   firmware or old Deneb is a full wipe: no settings, jobs, or files from the
+   18.06 overlay are kept or imported. Data handling between Deneb images
+   belongs to Phase 4.
 8. Prove both recovery routes on hardware before the image is offered to
    users: reset button held at power-up into the unmodified stock bootloader
    with a raw image on USB, and return to UltiMaker stock firmware. The stock
@@ -228,7 +378,17 @@ matrix, and resource results no worse than the legacy Deneb base.
 
 ## Phase 4 - Independent Firmware Product
 
-1. Replace stock-patching `.deneb` installation with Deneb-owned signed image
+1. Build and prove the install route (decided 2026-12-09). One install file on
+   a USB stick, in the package format the stock firmware-update screen
+   accepts, wipes the printer and writes the Deneb image. The same file
+   installs from old Deneb. Prove bootloader USB recovery with the reset
+   button first, on hardware, as the fallback for a failed install and as the
+   way back to UltiMaker firmware. The install file is a new file. It is
+   built from the get-started package, the one package known to install from
+   that screen, and that package stays in the repository until this install
+   works. The two-stage get-started migration itself is retired. Every step
+   here writes flash and needs the owner's explicit authorization.
+2. Replace stock-patching `.deneb` installation with Deneb-owned signed image
    and package/update metadata. A `.deneb` firmware image is the raw sysupgrade
    image with version and signature metadata appended, intended so that the
    same file renamed to `omega2.bin` can be used with bootloader USB recovery
@@ -245,27 +405,50 @@ matrix, and resource results no worse than the legacy Deneb base.
    confirmation. A raw OpenWrt image needs that decision most: it is not
    Deneb, and it brings back upstream defaults that the Deneb image removes,
    such as router networking with a DHCP server and a reset key that erases
-   settings.
+   settings. An update to a newer Deneb image compares versions and replaces
+   only what is older, including the controller firmware.
    Offer firmware installation from USB in the touchscreen advanced settings.
-2. Make factory reset return the printer to a freshly installed Deneb: erase
+3. Make factory reset return the printer to a freshly installed Deneb: erase
    mutable Linux state, restore the motion controller's stored settings to
    defaults, and start a first-run setup wizard. Trigger it from the
    touchscreen and from a deliberate reset-button hold while Deneb is running;
    holding the button at power-up keeps its bootloader recovery role.
-3. Implement A/B or recovery-partition strategy if the flash layout permits;
+4. Implement A/B or recovery-partition strategy if the flash layout permits;
    otherwise require a tested U-Boot recovery image and atomic-enough update
    procedure.
-4. Move mutable printer settings, print files, logs, and history to explicit
+5. Move mutable printer settings, print files, logs, and history to explicit
    data volumes with versioned migrations.
-5. Remove all UltiMaker application files, Python runtime, dormant web assets,
-   and proprietary Python packages from the generated rootfs.
-6. Retain only interfaces/protocol compatibility needed for Cura, the controller,
+6. Remove all UltiMaker application files, Python runtime, dormant web assets,
+   and proprietary Python packages from the generated rootfs. The unmodified
+   stock motion-controller firmware is the one UltiMaker-built file the image
+   brings.
+7. Retain only interfaces/protocol compatibility needed for Cura, the controller,
    and optional Digital Factory, with clean-room provenance documented.
-7. Add SBOM, license/source-offer artifacts, deterministic version identity,
+8. Add SBOM, license/source-offer artifacts, deterministic version identity,
    signed releases, rollback metadata, and factory/official restore instructions.
+9. Build the image's release process new: scheduled builds, release
+   publication, and release channels. Nothing from the old `get-started`
+   release workflow or the `.deneb` package channels is reused. The owner
+   decides the channels and what a scheduled build is offered as. Publication
+   follows the rules already set in Direction and Phase 3 item 8. An image is
+   offered to users only when all of these are true:
+   - the install route and both recovery routes are proven on hardware;
+   - the safety and release blockers in
+     [PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks)
+     are closed on the image (step 6). Until then the release process
+     produces test builds for developers, not releases;
+   - the public site states the network trust model: Deneb's network control
+     is for a trusted local network, and the Cura routes accept uploads and
+     job control without authentication
+     ([WEB_UI.md](WEB_UI.md#api-compatibility)).
+
+   Whether authentication for network control must also be in place for the
+   first release is the owner's decision and is not made yet. Without that
+   decision it is Phase 6, Part B.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
-image without any UltiMaker firmware image or extracted rootfs.
+image without UltiMaker's printer firmware image or an extracted rootfs. The
+carried stock motion-controller firmware is the only UltiMaker-built input.
 
 ## Phase 5 - Marlin Modernization
 
@@ -328,7 +511,101 @@ and protocol port:
    power-fail, serial corruption, pause, abort, and recovery tests before normal
    use.
 10. Keep Marlin GPLv3 source/build artifacts in a clearly licensed component and
-    publish corresponding source with distributed binaries.
+    publish corresponding source with distributed binaries. Deneb's build then
+    becomes the default controller firmware, and the stock file stays only as
+    the way back to stock.
 
 Exit gate: protocol-compatible modern controller firmware passes the full
 fault/print matrix and can be restored through the native AVR recovery tool.
+
+## Phase 6 - Stock Parity And Deneb Features
+
+This phase is step 7 of the planned sequence. It starts when steps 1 to 6 are
+done: the image installs, updates, and recovers on hardware, and the
+application gates pass on it. It does not wait for Phase 5. It turns a Deneb that works
+into a Deneb that is complete: nothing an owner had on UltiMaker firmware is
+missing without a decision, and everything Deneb adds is finished.
+
+Three rules hold for the whole phase:
+
+- Nothing here delays the image. The one exception is a gap that
+  [PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks) lists
+  as a safety or release blocker. It is closed in step 6, before the image is
+  offered to users.
+- The current state of every line below is kept in
+  [PROJECT_STATUS.md](PROJECT_STATUS.md), and the screen-by-screen comparison
+  is kept in [STOCK_UI_COVERAGE.md](STOCK_UI_COVERAGE.md). This phase says
+  what must be true at the end.
+- Each item is proven on the image, and the public site is updated in the
+  change that finishes it.
+
+### Part A - Parity with UltiMaker firmware
+
+1. Repeat the comparison with UltiMaker firmware against the image. The
+   comparison in [STOCK_UI_COVERAGE.md](STOCK_UI_COVERAGE.md) was made for old
+   Deneb and covers the touchscreen menus. The new one covers every stock
+   function an owner can reach: touchscreen menus, start-up and status pages,
+   fault and recovery pages, USB printing, Digital Factory, and firmware
+   update. Mark each function present, replaced, missing, or dropped by owner
+   decision. The missing ones are the work list for this part.
+2. Close the gaps known today:
+   - Print preparation: the thumbnail preview, and the stock pages for a
+     material or nozzle that does not match the print file.
+   - Materials: the stock brand, type, and color browser. Deneb sets Generic
+     materials and imports profiles from USB.
+   - Start-up and status: the stock welcome and update-success pages, the
+     recovered-print page, and the stock fault and cloud-state pages.
+   - Digital Factory: client and soak coverage beyond the proven pairing,
+     reconnect, disconnect, rename, and representative remote-print paths.
+   - Every defect in
+     [PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks)
+     that is still open when step 6 is done.
+3. Decide the two stock functions that have no agreed replacement. Each is an
+   owner decision made before its work starts:
+   - Wi-Fi setup without a USB stick. UltiMaker firmware used an access point
+     and a setup page; Deneb is client only and reads a `wifi.txt` file from
+     USB. The access point does not come back.
+   - Telling the owner that a newer firmware exists. UltiMaker firmware
+     checked for updates by itself and showed a notice. Old Deneb does not
+     use that notice and does not install UltiMaker updates, and a Deneb
+     image is installed from USB. Whether the printer checks for a newer
+     Deneb release is decided together with the release channels of Phase 4
+     item 9. It never installs one silently.
+
+Dropped on purpose, and not parity gaps:
+
+| Stock function | Decision |
+| --- | --- |
+| Access-point and captive-portal Wi-Fi setup, with its DHCP and DNS services | Dropped. Deneb is client only (Direction, owner decision of 2026-12-09) |
+
+Add a row to this table only with the owner's decision.
+
+### Part B - Deneb's own features
+
+Features Deneb adds that UltiMaker firmware did not have. "Built" means the
+code exists and has the proof recorded in
+[PROJECT_STATUS.md](PROJECT_STATUS.md); none of them is proven on the image
+yet.
+
+| Feature | Today | What finishes it |
+| --- | --- | --- |
+| Touchscreen: swipe scrolling and drag sliders, the Status, Manual Control, and Temperature screens, language selection, and the Cygnus Observatory theme | Built | The full screen catalog passes on the image in idle, printing, paused, error, material, update, network, recovery, and populated-USB states |
+| Printing from Cura over the local network: discovery, upload, monitor, pause, resume, cancel, and the Cura plugin | Built. Cura 5.13 normal paths proven on old Deneb | Failed-upload cleanup and other failure paths pass, on the Cura versions the site names as supported |
+| Web UI and REST API: status, job, temperatures, upload, pause, resume, cancel, heating, guarded motion | Built as a minimum product | The [first-class requirements](WEB_UI.md#first-class-product-requirements) are met: upload progress and cancel, free-space handling, job history, local and USB file management, diagnostics, update, reboot and degraded-state pages, accessible presentation (Phase 2 increment D) |
+| Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | Planned. The Cura routes accept uploads and job control without authentication today. The trust-model statement on the site is a release condition (Phase 4 item 9); whether authentication is one too is an open owner decision | A written trusted-LAN security model, implemented and tested |
+| Extruder jog in the Web UI | Planned; held back on purpose | Added only with safe-temperature gating |
+| Network setup from USB files, Wi-Fi and Ethernet | Built | Proven on the image's client-only network configuration |
+| Material profile import from USB | Built | Proven on the image |
+| Diagnostics: Air Manager state and fan control, build-volume temperature, redacted log export | Built in source; not installed on a tested printer | Closed in step 6; listed here so the feature list is complete |
+| Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. No profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, and a clear report of any command Deneb does not support |
+| Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
+
+A new feature is added to this table before work on it starts. A feature that
+is not in the table is not planned.
+
+Exit gate: the repeated comparison shows every stock function as present,
+replaced, or dropped by owner decision; every feature in Part B has
+**TARGET** proof on the image or was removed from the table by owner
+decision; every item in sections 5, 6, 8, and 9 of the
+[checklist](../UM2C_MODDING_CHECKLIST.md) is checked or marked retired; and
+the public site describes each feature as it is.

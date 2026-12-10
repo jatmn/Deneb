@@ -53,6 +53,18 @@ redistributes or links into shipped binaries. GitHub Releases may attach
 because it is the Deneb-owned Cura plugin. Do not attach UltiMaker firmware,
 extracted root filesystems, or other vendor images.
 
+That describes current releases. The decided direction is one Deneb-built
+firmware image
+([roadmap](docs/PLATFORM_MODERNIZATION_ROADMAP.md#direction)). It is built
+from public upstream sources and redistributes OpenWrt and other third-party
+components, so each image release needs its SBOM, license texts, and source
+offers before it is published. It still contains no UltiMaker application
+files. The one UltiMaker-built file it carries is the stock motion-controller
+firmware, a GPL-3.0-or-later Marlin build. That file may be carried only
+together with its origin, license text, notice and source-request routing,
+recorded in [Source Provenance](docs/SOURCE_PROVENANCE.md). UltiMaker's
+printer firmware image stays linked, never attached.
+
 ## Official Firmware Escape Hatch
 
 Deneb should preserve a documented way for a user to intentionally install official UltiMaker firmware. Deneb signatures must never be presented as UltiMaker signatures.

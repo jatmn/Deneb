@@ -1,6 +1,6 @@
 # Deneb UM2C Modding Checklist
 
-Reconciled: 2026-12-04
+Reconciled: 2026-12-09
 
 > **Machine-audited acceptance inventory:** release scripts validate portions
 > of this file at its current path. It is not the current project dashboard or
@@ -8,6 +8,13 @@ Reconciled: 2026-12-04
 > in-progress, planned, blocked, and broken work, and use
 > [docs/PLATFORM_MODERNIZATION_ROADMAP.md](docs/PLATFORM_MODERNIZATION_ROADMAP.md)
 > for future sequencing.
+
+> **Direction changed on 2026-12-09.** Deneb is becoming one project-built
+> image with no stock application files. The one UltiMaker-built file it
+> carries is the stock motion-controller firmware. Items marked *stock lane* exist only for old
+> Deneb, the stock image with a `.deneb` update package on top. Old Deneb is
+> retired: those items get no further work. See
+> [the roadmap's direction](docs/PLATFORM_MODERNIZATION_ROADMAP.md#direction).
 
 A checked item means only that its exact scoped statement is supported by source,
 host, package, or dated target evidence. It does not make its section, feature,
@@ -61,17 +68,26 @@ Documentation navigation and historical evidence are indexed in
 - [x] Installer/package gates reject native print-service packages that omit the
   required smoke, audit, release-gate, init, and manifest evidence tooling.
 - [x] Experimental packages are the default native print-service channel.
-- [ ] Add complete installed-file manifest details: hashes, rollback metadata,
-  and operator-readable rollback instructions.
-- [ ] Implement and verify rollback mode.
-- [ ] Add Deneb package signing: public verification key in repo, private key
+- [ ] *Stock lane, superseded:* installed-file manifest details (hashes,
+  rollback metadata, operator-readable rollback instructions) and a rollback
+  mode for the update-package installer. The image replaces this with a
+  whole-image install and bootloader recovery.
+- [ ] Add Deneb image signing: public verification key in repo, private key
   outside repo, checksums/signatures in artifacts, and target-side verification
   before install.
-- [ ] Build release-channel UX for Stable/Nightly, with no silent updates and no
-  default telemetry.
-- [ ] Preserve and document a deliberate official-firmware restore path.
-- [ ] Test install, reboot persistence, failed-install recovery, rollback, and
-  restore on spare hardware before recommending use.
+- [ ] Build release-channel UX for the image's releases, with no silent
+  updates and no default telemetry. The owner decides the channels (roadmap
+  Phase 4 item 9).
+- [ ] Preserve, document, and prove a deliberate official-firmware restore path.
+- [ ] Build the Deneb image from source in CI and prove install, reboot
+  persistence, failed-install recovery, bootloader recovery, and restore on
+  hardware before recommending use.
+- [ ] Build and prove the decided route from stock firmware to the image:
+  one install file chosen in the stock firmware-update screen, with
+  bootloader USB recovery as the fallback (roadmap Phase 4 item 1). The
+  get-started migration is retired.
+- [ ] Make factory reset return a fresh Deneb with a first-run setup wizard and
+  controller settings at defaults.
 
 ## 4. Resource Reduction And Release Gates
 
@@ -227,12 +243,13 @@ long-soak proof.
 - [x] Disable stock `compile_all` for Deneb installs and clear
   `/home/cygnus/__pycache__` after backing up the stock init script.
 - [x] Replace the active Digital Factory connector/init path with native `deneb-dfsvc`. Scoped pairing, reconnect, disconnect, representative cloud print/actions, and rename are target-proven; broader client and soak coverage remains open.
-- [ ] Keep `onion-helper`, remaining stock Python services, and backend service
-  dependencies under review before disabling or replacing more services.
+- [ ] *Stock lane:* keep `onion-helper`, remaining stock Python services, and
+  backend service dependencies under review before disabling or replacing more
+  services.
 - [ ] Measure print-quality regressions and correlate them with CPU, memory,
   streaming cadence, serial flow control, and service load.
-- [ ] Modernize OS/service pieces only when measurement shows a practical win
-  and the rollback path is understood.
+- [ ] Replace the OS with the Deneb-built image (roadmap Phase 3 and Phase 4).
+  Do not modernize pieces of the stock image in place.
 
 ## 10. Motion Controller / Marlin Firmware
 
@@ -275,14 +292,20 @@ long-soak proof.
 | Native touchscreen UI | Implemented; broader real-state hardware proof remains |
 | Web/API runtime | Implemented; hands-on and resource validation remain |
 | Cura compatibility | Cura 5.13 local-network happy path and S5-style progress/time proven; failure modes remain |
-| `.deneb` installer | Functional experimental lane; rollback/signing/stable release hardening remain |
+| `.deneb` installer | Retired with old Deneb; kept only to load test code onto a printer; deleted in planned sequence step 5, after the one-file install works |
+| Deneb-built image | Planned; upstream kernel boots from RAM on the printer, no build recipe yet |
 | Native print-service replacement | Experimental with strong bounded evidence; client workflows and long soak remain |
+| Stock parity and Deneb's own features | Planned for after the image rollout; roadmap Phase 6 |
 | Stable public release | Not ready |
 
 ## 12. Do Not Do
 
-- Do not publish full firmware images, extracted root filesystems, proprietary
-  application source, decompiled vendor code, private keys, or device secrets.
+- Do not publish UltiMaker firmware images, extracted root filesystems,
+  proprietary application source, decompiled vendor code, private keys, or
+  device secrets. The one exception is the stock motion-controller firmware,
+  carried with its license and source-request records.
+- Do not add Windows or PowerShell build tooling, access-point or DHCP-server
+  networking, or new features that only patch the stock image.
 - Do not mark compatibility complete from static code review alone.
 - Do not call native print-service stable while LCD/Web/Cura/Digital Factory
   workflows and active-soak behavior remain unproven.

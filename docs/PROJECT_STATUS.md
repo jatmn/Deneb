@@ -1,11 +1,29 @@
 # Deneb Project Status
 
-Last reconciled: 2026-12-04
+Last reconciled: 2026-12-09
 
 This is the only human-maintained dashboard for current project state. For
 navigation and documentation rules, see [README.md](README.md). Detailed test
 history belongs in [evidence/](evidence/README.md), and future sequencing belongs
 in [PLATFORM_MODERNIZATION_ROADMAP.md](PLATFORM_MODERNIZATION_ROADMAP.md).
+
+## Direction
+
+The project owner set the direction on 2026-12-09: Deneb becomes one firmware
+image that the project builds on Linux from public upstream sources, with no
+UltiMaker application files and no Python. Old Deneb, the stock image with a
+`.deneb` update package on top, is retired: no more releases, fixes, or
+backward compatibility. A printer on UltiMaker firmware or old Deneb moves to
+the image by a full wipe.
+The image rollout comes first. When it is done, the remaining gaps against
+UltiMaker firmware are closed and Deneb's own features are finished (step 7
+of the [planned sequence](#planned-sequence)). Deneb's own controller firmware
+is last.
+The six goals are in
+[the roadmap](PLATFORM_MODERNIZATION_ROADMAP.md#goals), and the full statement
+and the rule for classifying work are in
+[its Direction section](PLATFORM_MODERNIZATION_ROADMAP.md#direction). Read
+them before picking up anything from the tables below.
 
 ## Current source and target boundary
 
@@ -63,10 +81,12 @@ in [PLATFORM_MODERNIZATION_ROADMAP.md](PLATFORM_MODERNIZATION_ROADMAP.md).
 | Native touchscreen | **SOURCE + partial TARGET** | Cygnus Observatory theme overhaul and state-machine/timer fixes are in source/host only. Material workflow, leveling Cancel, update UX, diagnostics, and Pause behavior are not target-proven or release-ready. |
 | Native print service | **SOURCE + HOST + partial TARGET; experimental** | Completion and abort have bounded proof. Latest hands-on Pause failed; source mitigations (one-in-flight streaming, `Pausing` state, `M400` drain before `M114`, repeated-Pause snapshot preservation) are not deployed or target-proven, and `motion_policy.c` still commands `Z205`. Active-soak memory behavior and removed `G10` emissions remain open. |
 | Remove stock coordinator | **SOURCE + partial TARGET; substantially implemented** | All 7 scoped workstreams have native implementation or an explicit retirement decision: 3 are complete and 4 are partial. The installer disables the stock coordinator by default, and clean reboot plus selected workflows ran with no live Python. Remaining gates are material load/unload, leveling Cancel, safe Pause/Resume, diagnostics, and broader recovery proof. |
-| Fully remove Python from the firmware | **NOT COMPLETE** | Four boundaries remain: (1) closing the no-Python target workflow matrix on a current `.deneb` build; (2) replacing stock `/home/atmel_programmer/prog.sh` (Python) with a target-proven AVR programmer and recovery path (`deneb-motion-firmware-verify` now has **SOURCE + HOST** TTY/`flock`/reset-GPIO, STK500v2 session, and opt-in `--write-flash` + readback coverage, while deployed installs still keep `prog.sh.stock` as the cache-miss fallback pending supervised hardware acceptance); (3) target-proving the Python-free legacy bootstrap (`packages/ssh-bootstrap/update.sh` now patches the stock Cygnus files with POSIX `sh` and `awk`, **SOURCE + HOST** only) and retiring stock rollback paths (including retained `/home/cygnus/menu/menu_settings.py`); and (4) replacing the read-only stock OpenWrt 18.06 squashfs base image (which still contains Python 3.6 and `/home/cygnus`) in Phase 3/4. In Git, the only `.py` file that remains is the desktop Cura plugin (`cura/`, external Cura API boundary). |
+| Fully remove Python from the firmware | **NOT COMPLETE** | Finished by the Deneb-built image, which replaces the read-only stock OpenWrt 18.06 squashfs that still contains Python 3.6 and `/home/cygnus`. Two things the image needs are open: (1) the application workflow matrix with the stock coordinator disabled, on a current build; (2) a target-proven native AVR programmer and recovery path (`deneb-motion-firmware-verify` has **SOURCE + HOST** TTY/`flock`/reset-GPIO, STK500v2 session, and opt-in `--write-flash` + readback coverage; stock-based installs still keep the Python `prog.sh.stock` as the cache-miss fallback pending supervised hardware acceptance). Retired with old Deneb, because it exists for the stock image alone: the Python-free bootstrap (`packages/ssh-bootstrap/update.sh` patches the stock Cygnus files with POSIX `sh` and `awk`, **SOURCE + HOST** only) and the stock rollback paths (including retained `/home/cygnus/menu/menu_settings.py`). In Git, the only `.py` file that remains is the desktop Cura plugin (`cura/`, external Cura API boundary). |
 | First-class Web UI | **MVP + HOST + partial TARGET** | Four live status clients, event-driven REST polling, streaming multipart uploads, and completed or canceled Cura uploads now have host `lighttpd` proxy coverage (`deneb-proxy-upload-tests`). The installed starvation defect and full proxy/upload concurrency still require a current-package retest; other UX/security gates remain. |
 | Current distro and dependencies | **PLANNED** | Cross-builds now pin the OpenWrt `25.12.6` (GCC 14.3.0 / musl 1.2.5) MT7688 toolchain, and shared `libzmq.so.5` (`Cand 2M`) is evaluated and scoped to Phase 3. **TARGET** (2026-12-09, one printer): the unmodified upstream `v25.12.6` kernel with a printer device tree boots non-destructively from RAM; flash, SD, USB, UARTs, I2C, open-driver Wi-Fi, the display panel, and the backlight GPIO work, while a display driver, the touch interrupt, and backlight PWM need work in an owned build ([probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md)). No reproducible printer-specific current OpenWrt image, flash install, or rollback lane exists yet. |
-| Fully Deneb-owned firmware image | **EARLY / PLANNED** | Display/touch, MCU control and recovery, storage, factory data, update, and recovery must be owned and proven on a clean image build. |
+| Fully Deneb-owned firmware image | **EARLY / PLANNED; primary objective** | No build recipe exists yet. Display/touch drivers, MCU control and recovery, storage, factory data, client-only network configuration, the image format and installer, factory reset with a setup wizard, and both recovery routes must be owned and proven on a clean image build. The route from stock firmware is decided (one install file from the stock firmware-update screen, bootloader USB recovery as the fallback) and unproven. |
+| Functional parity with UltiMaker firmware | **SOURCE + partial TARGET; remaining gaps PLANNED after the rollout** | The stock touchscreen menus are mostly covered ([comparison](STOCK_UI_COVERAGE.md)). Known gaps: thumbnail preview and the stock material and nozzle conflict pages, the stock brand/type/color material browser, the stock welcome, update-success, recovered-print, fault, and cloud-state pages, and broader Digital Factory coverage. Wi-Fi setup without a USB stick and a notice of a newer release have no decided replacement. The comparison was made for old Deneb and covers the touchscreen only; it is repeated against the image ([roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware)). |
+| Deneb's own features | **SOURCE + partial TARGET; completion PLANNED after the rollout** | Built: swipe and drag touchscreen with added screens and languages, Cura printing over the local network, the Web UI and REST API, USB network setup, USB material import, and added diagnostics. None is proven on the image. Not built: remote-control authorization and its touchscreen indication, Web UI file management and history, extruder jog in the Web UI, and third-party slicer profiles ([roadmap Phase 6, Part B](PLATFORM_MODERNIZATION_ROADMAP.md#part-b---denebs-own-features)). |
 | Modern Marlin controller firmware | **SOURCE AUDIT; PORT NOT STARTED** | The command/protocol and slicer boundary is inventoried. Modern Marlin has conflicting command meanings and lacks the Connect board, hardware, safety, and serial-protocol port; no recoverable test build exists. |
 
 ## Done and currently supported
@@ -94,15 +114,24 @@ These successes do not make the complete firmware, UI, or print service stable.
 
 ## In progress
 
+Rows 2, 3, and 4 write flash. Each needs the owner's explicit authorization
+before it is run on a printer. Rows 6 to 9 must be closed on the image. Before
+the image runs the touchscreen UI, the old update package may be used to load
+code onto a printer for testing, but a result from it does not close a row.
+
 | Priority | Work | Current position | Exit condition |
 | ---: | --- | --- | --- |
-| 1 | Build, verify, and deploy a current package via the reproducible build lanes | Both native Debian/Linux and Windows/WSL 2 lanes pin OpenWrt `25.12.6` and dependency hashes, build without a stock firmware extraction, emit CycloneDX SBOMs/receipts, and pass byte-for-byte archive-stage host checks with identical prebuilt binaries | Fresh environments independently cross-compile matching MIPS binaries, build and audit identical packages, and a current package is deployed for target verification |
-| 2 | Make Pause/Resume safe and bounded | 2026-06-28 Pause allowed motion to continue; current source (`printsvc/src/motion_policy.c`) also still commands `Z205`, outside the authorized 0..190 mm test envelope. Post-July source mitigations (`Pausing` state, one-in-flight streaming, `M400` drain before `M114`, repeated-Pause snapshot preservation, saved heater waits) have **HOST** proof only | Revise/bound Pause park policy as needed and prove a current package passes hands-on Pause/Resume/Stop with bounded motion and zero new alerts |
-| 3 | Finish no-coordinator target acceptance | Replacement coverage exists across all 7 scoped workstreams: 3 complete, 4 partial. Stock coordinator disablement, clean idle, rejected upload, LAN/API completion, and LAN/API abort have no-Python target proof; material, leveling Cancel, safe Pause/Resume, diagnostics, and recovery gaps remain | Full workflow matrix passes on a current package with strict no-Python runtime inventory |
-| 4 | Fix Web/API concurrency and lifecycle ownership | Source/HOST repairs cover event-driven polling, streaming multipart uploads, separated response headers/bodies, SSE slot/descriptor reclamation, single browser retry ownership, dedicated API socket lock, and four-client `lighttpd` proxy tests (`deneb-proxy-upload-tests`); installed four-client starvation remains newest target evidence | Multiple clients, reconnects, service restarts, uploads, and long polling return to baseline on target without starvation or leaked descriptors |
-| 5 | Explain print-service soak memory behavior | Short repeated jobs pass; longer runs on older packages showed a resident/private-memory staircase. Source/HOST changes now enforce live 1 MiB diagnostic log rotation, single-pass status parsing, bounded serial reads, and reduced transient allocations | Multi-hour representative run on a current package plateaus or any remaining growth source is fixed |
-| 6 | Replace the Python AVR programmer and recovery utility | **SOURCE + HOST**-tested STK500v2 verifier and opt-in flash programmer (`deneb-motion-firmware-verify`) now builds for host and target, shares `flock` serial ownership with `deneb-printsvc`, pulses inherited reset GPIO, verifies ATmega2560 signature, programs sequential 256-byte pages (`< 0x3e000`), and verifies by readback over simulated sockets and Linux PTYs; target installs still wrap stock Python `/home/atmel_programmer/prog.sh.stock` behind a SHA-256 skip cache until hardware proof | Supervised target acceptance of serial/GPIO reset ownership, flash write/erase, readback verify, and bootloader/application recovery passes with zero Python dependency |
-| 7 | Freeze Marlin and slicer compatibility contracts | Source audit found 19 Connect-added M-code numbers, modified standard commands, collisions, and custom transport; no build/profile/target proof exists | Versioned command/response fixtures, safe traces, profiles, generated jobs, and preflight validation cover every dependency |
+| 1 | Build the Deneb image from source in CI | Not started. The pinned upstream `v25.12.6` kernel is proven to boot on the printer from RAM ([probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md)); no build recipe, printer device tree in source, display driver, or Deneb package set exists | GitHub Actions builds one image from a clean checkout and public upstream inputs, and it boots from RAM on the printer with display, touch, and the controller link working |
+| 2 | Prove bootloader USB recovery and the return to UltiMaker firmware | Not started. The bootloader's recovery menu and its USB option are known from the bootloader binary; neither has been run on a printer, and choosing the USB option may need a serial console. Writes flash: needs the owner's explicit authorization | With the reset button held at power-up, a known image is restored from USB on hardware, UltiMaker firmware installs and runs again, and the steps are written for owners |
+| 3 | Replace the Python AVR programmer and recovery utility | **SOURCE + HOST**-tested STK500v2 verifier and opt-in flash programmer (`deneb-motion-firmware-verify`) now builds for host and target, shares `flock` serial ownership with `deneb-printsvc`, pulses inherited reset GPIO, verifies ATmega2560 signature, programs sequential 256-byte pages (`< 0x3e000`), and verifies by readback over simulated sockets and Linux PTYs; never run against a real controller. The image has no Python and no stock programmer, so it cannot ship without this. Writes flash: needs the owner's explicit authorization | Supervised target acceptance of serial/GPIO reset ownership, flash write/erase, readback verify, and bootloader/application recovery passes with zero Python dependency |
+| 4 | Install the image from UltiMaker firmware with one file | Not started. The stock firmware-update screen installs a package from USB, and the printer's own `sysupgrade` accepted an upstream-format image in a dry run; no flash write has been tested. Writes flash: needs the owner's explicit authorization | One file chosen in the stock firmware-update screen wipes the printer and boots the Deneb image, the same file works from old Deneb, and a failed install is recovered with the row 2 procedure |
+| 5 | Image updates, release process, factory reset, setup wizard, and splash | Not started. The old `get-started` release workflow is stopped and nothing replaces it yet | A newer image updates a Deneb printer and replaces only what is older, including the controller firmware; a new release process builds the image and can publish it, and offers no image to users before all three release conditions in [roadmap Phase 4 item 9](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product) hold: the install and recovery routes proven on hardware, the safety and release blockers below closed on the image, and the network trust model stated on the public site; factory reset returns a freshly installed Deneb with a setup wizard; boot shows only the Deneb splash |
+| 6 | Make Pause/Resume safe and bounded | 2026-06-28 Pause allowed motion to continue; current source (`printsvc/src/motion_policy.c`) also still commands `Z205`, outside the authorized 0..190 mm test envelope. Post-July source mitigations (`Pausing` state, one-in-flight streaming, `M400` drain before `M114`, repeated-Pause snapshot preservation, saved heater waits) have **HOST** proof only | Revise/bound Pause park policy as needed and prove the image passes hands-on Pause/Resume/Stop with bounded motion and zero new alerts |
+| 7 | Finish no-coordinator target acceptance | Replacement coverage exists across all 7 scoped workstreams: 3 complete, 4 partial. Stock coordinator disablement, clean idle, rejected upload, LAN/API completion, and LAN/API abort have no-Python target proof; material, leveling Cancel, safe Pause/Resume, diagnostics, and recovery gaps remain | Full workflow matrix passes on the image, which has no stock coordinator and no Python |
+| 8 | Fix Web/API concurrency and lifecycle ownership | Source/HOST repairs cover event-driven polling, streaming multipart uploads, separated response headers/bodies, SSE slot/descriptor reclamation, single browser retry ownership, dedicated API socket lock, and four-client `lighttpd` proxy tests (`deneb-proxy-upload-tests`); installed four-client starvation remains newest target evidence | Multiple clients, reconnects, service restarts, uploads, and long polling return to baseline on target without starvation or leaked descriptors |
+| 9 | Explain print-service soak memory behavior | Short repeated jobs pass; longer runs on older packages showed a resident/private-memory staircase. Source/HOST changes now enforce live 1 MiB diagnostic log rotation, single-pass status parsing, bounded serial reads, and reduced transient allocations | Multi-hour representative run on the image plateaus or any remaining growth source is fixed |
+| 10 | Close stock parity and finish Deneb's features | Not started as its own work. The known gaps and the feature list are in [roadmap Phase 6](PLATFORM_MODERNIZATION_ROADMAP.md#phase-6---stock-parity-and-deneb-features); the comparison with UltiMaker firmware has not been repeated against the image, because there is no image yet. Starts when rows 1 to 9 are closed | The repeated comparison shows every stock function as present, replaced, or dropped by owner decision, and every feature in the roadmap's list has **TARGET** proof on the image |
+| 11 | Freeze Marlin and slicer compatibility contracts | Source audit found 19 Connect-added M-code numbers, modified standard commands, collisions, and custom transport; no build/profile/target proof exists | Versioned command/response fixtures, safe traces, profiles, generated jobs, and preflight validation cover every dependency |
 
 ## Known defects and safety blocks
 
@@ -125,23 +154,64 @@ No unattended physical test may exceed the documented safety contract: home
 before motion, stop on any limit/endstop alert, keep commanded X/Y/Z within the
 approved test envelope, and obey heater caps.
 
-## Planned sequence after current blockers
+## Planned sequence
 
-1. Build and deploy current source through the documented Debian/Linux or
-   Windows/WSL environment.
-2. Close Pause/Stop, material, leveling Cancel, diagnostics, and Web connection
-   cleanup on the legacy image.
-3. Replace the Python AVR/mainboard programming and recovery utility with a
-   native, recoverable implementation (building on `deneb-motion-firmware-verify`).
-4. Retain lighttpd as the HTTP front end, expand its generic HTTP protections,
-   and evaluate FastCGI/SCGI transport offload only if it improves connection
-   cleanup, uploads, SSE, recovery, and total resource use.
-5. Build a reproducible current OpenWrt image (`v25.12.6` baseline) and prove
-   non-destructive boot and recovery on spare hardware.
-6. Produce a Deneb-owned image without UltiMaker application files or Python
-   while preserving required factory data and controller recovery.
-7. Port Connect controller support and host protocol behavior onto maintained
-   Marlin, with a known-good hex and bootloader recovery available first.
+The owner set this order on 2026-12-09. Steps 2, 3, and 4 write flash and each
+needs explicit authorization. Step 7 was added the same day on the owner's
+instruction to pick up parity and feature work after the rollout. It is placed
+ahead of the Marlin port, which stays last.
+
+1. Build the image in CI: OpenWrt `v25.12.6` pin, configuration seed, printer
+   device tree, patch set, and Deneb packages, built by GitHub Actions on
+   Linux. Port the hardware the probe found missing (a display driver, the
+   touch interrupt, backlight control, the reset button, client-only network
+   configuration) until the image boots on the printer with display, touch,
+   and the controller link working.
+2. Prove bootloader USB recovery with the reset button, and the return to
+   UltiMaker firmware, on hardware.
+3. Prove Deneb's controller flasher (`deneb-motion-firmware-verify`) on
+   hardware: flash, verify, interruption, and recovery.
+4. Build the one-file install from the stock firmware-update screen. It is a
+   full wipe, and the same file installs from old Deneb.
+5. Ship image updates with version checks, factory reset with a setup wizard,
+   and the Deneb-only splash. Build the image's release process new:
+   scheduled builds, publication, and channels. Until step 6 closes the
+   safety and release blockers, it produces test builds for developers and
+   offers nothing to users. Delete old Deneb's builder, installer,
+   get-started bootstrap, stock-file patching, and stock menu prune.
+6. Re-prove the application on the image: Pause/Stop, material, leveling
+   Cancel, diagnostics, Web connection cleanup, and a long soak. lighttpd
+   stays the HTTP front end; evaluate FastCGI/SCGI transport offload only if
+   it improves connection cleanup, uploads, SSE, recovery, and total resource
+   use.
+7. Close the remaining gaps against UltiMaker firmware and finish Deneb's own
+   features, on the image: repeat the comparison with UltiMaker firmware,
+   close what is missing, and complete the feature list in
+   [roadmap Phase 6](PLATFORM_MODERNIZATION_ROADMAP.md#phase-6---stock-parity-and-deneb-features).
+   This work is held until steps 1 to 6 are done, except a gap that is a
+   safety or release blocker, which is closed in step 6.
+8. Port Connect controller support and host protocol behavior onto maintained
+   Marlin and publish its source. The carried stock controller firmware and
+   bootloader recovery stay available as the way back.
+
+## Retired or frozen
+
+Do not start or extend these. See
+[the roadmap's classification](PLATFORM_MODERNIZATION_ROADMAP.md#how-to-classify-work).
+
+| Item | State |
+| --- | --- |
+| Windows/WSL 2 build lane and PowerShell tooling | Retired; removed |
+| A Windows-native build | Retired; not pursued |
+| A port of the printer services from C to Rust or another language | Not pursued; C stays |
+| Replacing lighttpd or removing the local Web UI | Not pursued; the image keeps both |
+| Access-point, captive-portal, or DHCP-server networking | Retired; the image is client only |
+| Old Deneb: releases, fixes, and backward compatibility for the stock image with a `.deneb` update package on top | Retired; no further work |
+| The rolling `get-started` release, its nightly pre-release, and nightly or stable `.deneb` package releases | Retired; nothing is built for release or published. The image gets a new release process |
+| The `.deneb` update-package builder and installer, the get-started bootstrap, stock file patching, and the stock menu prune | Retired; kept only to load test code onto a printer and as the starting point for the one-file install, and deleted in planned sequence step 5, after the one-file install of step 4 works |
+| Migrating settings or data from UltiMaker firmware or old Deneb | Not pursued; both install as a full wipe |
+| Signing, rollback metadata, and release channels for the `.deneb` update-package lane | Superseded; signing and rollback metadata come with the image format and installer, release channels with the image's new release process |
+| A printer with no Python on the stock base | Superseded; to be proven on the image |
 
 Detailed phase gates are in
 [PLATFORM_MODERNIZATION_ROADMAP.md](PLATFORM_MODERNIZATION_ROADMAP.md).
