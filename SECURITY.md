@@ -27,9 +27,10 @@ a standard feature, it is off until the owner of the printer switches it on
 from the touchscreen or the Web UI, and `root` then has the default password
 `deneb` until it is changed from the Web UI or with `passwd` in an SSH
 session. Change the password when you switch SSH on. The Web UI password is
-optional. Whether the Web UI switch works without one is not decided yet; if
-it does, anyone on the local network can switch SSH on and log in as `root`.
-SSH on the image is for a trusted local network only.
+optional, and the Web UI switch works without one: when the Web UI has no
+password, anyone on the local network can switch SSH on and log in as
+`root` with the default password. The owner accepts this for a trusted local
+network. Do not put the printer on a network you do not trust.
 
 ## Network Controls
 

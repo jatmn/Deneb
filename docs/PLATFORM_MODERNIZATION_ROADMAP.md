@@ -174,7 +174,6 @@ written at the place the last column names and the row is removed.
 
 | Decision | Needed before | Written at |
 | --- | --- | --- |
-| Whether the SSH switch in the Web UI works when the Web UI has no password (Open Access, or first-visit setup not done). Anyone on the local network could then switch SSH on and log in as `root` with the public default password. Ways named so far, none chosen: the Web UI switch needs a Web UI password; the default password is generated for each printer and shown on the touchscreen; or the exposure is accepted and stated on the site | The Web UI switch is built (step 5) | Phase 4 item 10 |
 | The rule for when an update from one Deneb image to a newer one wipes user data | The updater is built (step 5) | Direction, "Three install paths" |
 | Whether and how the installer installs an image without a Deneb signature, and whether it accepts a raw OpenWrt image at all | The installer is built (step 5) | Phase 4 item 2 |
 | The release channels, and what a scheduled build is offered as | The release process is built (step 5) | Phase 4 item 9 |
@@ -646,9 +645,11 @@ Phase 3 item 6 is step 4.
      are closed on the image (step 6). Until then the release process
      produces test builds for developers, not releases;
    - the public site states the network trust model: Deneb's network control
-     is for a trusted local network, and the Cura routes accept uploads and
+     is for a trusted local network, the Cura routes accept uploads and
      job control without authentication
-     ([WEB_UI.md](WEB_UI.md#api-compatibility)).
+     ([WEB_UI.md](WEB_UI.md#api-compatibility)), and when the Web UI has no
+     password anyone on that network can switch SSH on and log in with the
+     default password (item 10).
 
    Whether authentication for network control must also be in place for the
    first release is the owner's decision and is not made yet. Without that
@@ -657,8 +658,8 @@ Phase 3 item 6 is step 4.
     - SSH is off after an install and after a factory reset;
     - the owner of the printer switches it on and off from the touchscreen
       and from the Web UI, and the setting survives a reboot;
-    - the `root` login has a default password, `deneb`, the one old Deneb
-      used. It is never empty;
+    - the `root` login has the default password `deneb` (confirmed by the
+      owner; it is the one old Deneb used). It is never empty;
     - the password can be changed from the Web UI and from inside an SSH
       session with `passwd`, and the changed password survives a reboot;
     - whether the setting and a changed password survive an update follows
@@ -670,15 +671,16 @@ Phase 3 item 6 is step 4.
     SSH control today. They are built here, before an image is offered to
     users.
 
-    One part is not decided. The Web UI password is optional: first-visit
-    setup offers a password or Open Access, and before that setup is done
-    a request needs no credential (`api_auth_is_disabled()` in
-    `web/src/api_auth.c` is true until setup is complete). In both cases anyone
-    on the local network could use the Web UI switch and then log in as
-    `root` with the default password, which is public. Whether the Web UI
-    switch works without a Web UI password is an open owner decision; the
-    touchscreen switch is not affected. Until the owner decides, the Web UI
-    switch is not built.
+    The Web UI switch works whether or not the Web UI has a password (owner
+    decision, 2026-12-10). The Web UI password is optional: first-visit
+    setup offers a password or Open Access, and before that setup is done a
+    request needs no credential (`api_auth_is_disabled()` in
+    `web/src/api_auth.c` is true until setup is complete). In both cases
+    anyone on the local network can use the Web UI switch and then log in as
+    `root` with the default password, which is public. The owner accepts
+    this for a trusted local network. The site states it as part of the
+    network trust model (item 9), and both the Web UI switch and the
+    touchscreen switch tell the user to change the password.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
 image without UltiMaker's printer firmware image or an extracted rootfs. The
