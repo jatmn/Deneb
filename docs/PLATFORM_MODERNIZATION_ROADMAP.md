@@ -38,8 +38,9 @@ checklist item, or plan disagrees, this section wins.
   printer firmware image is linked, never redistributed.
 - **Stock controller firmware first.** The motion controller keeps UltiMaker's
   Marlin build, which the image brings unmodified. It is the only UltiMaker-built
-  file Deneb redistributes. It is a GPL-3.0-or-later Marlin build, and its
-  origin, license records and where to send source requests are in
+  file Deneb redistributes. It is a GPL-3.0-or-later Marlin build, and it may
+  be carried only together with its origin, license text, notice and
+  source-request routing, recorded in
   [Source Provenance](SOURCE_PROVENANCE.md). Deneb's own Marlin build, with
   published source, comes last (Phase 5).
 

@@ -45,9 +45,10 @@ from public upstream sources and redistributes OpenWrt and other third-party
 components, so each image release needs its SBOM, license texts, and source
 offers before it is published. It still contains no UltiMaker application
 files. The one UltiMaker-built file it carries is the stock motion-controller
-firmware, a GPL-3.0-or-later Marlin build; its records are in
-[Source Provenance](docs/SOURCE_PROVENANCE.md). UltiMaker's printer firmware
-image stays linked, never attached.
+firmware, a GPL-3.0-or-later Marlin build. That file may be carried only
+together with its origin, license text, notice and source-request routing,
+recorded in [Source Provenance](docs/SOURCE_PROVENANCE.md). UltiMaker's
+printer firmware image stays linked, never attached.
 
 ## Official Firmware Escape Hatch
 

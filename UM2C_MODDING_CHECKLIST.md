@@ -297,7 +297,8 @@ long-soak proof.
 
 - Do not publish UltiMaker firmware images, extracted root filesystems,
   proprietary application source, decompiled vendor code, private keys, or
-  device secrets.
+  device secrets. The one exception is the stock motion-controller firmware,
+  carried with its license and source-request records.
 - Do not add Windows or PowerShell build tooling, access-point or DHCP-server
   networking, or new features that only patch the stock image.
 - Do not mark compatibility complete from static code review alone.
