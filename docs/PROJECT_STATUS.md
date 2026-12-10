@@ -180,6 +180,8 @@ Do not start or extend these. See
 | --- | --- |
 | Windows/WSL 2 build lane and PowerShell tooling | Retired; being removed |
 | A Windows-native build | Retired; not pursued |
+| A port of the printer services from C to Rust or another language | Not pursued; C stays |
+| Replacing lighttpd or removing the local Web UI | Not pursued; the image keeps both |
 | Access-point, captive-portal, or DHCP-server networking | Retired; the image is client only |
 | New features for stock file patching, the stock menu prune, the get-started migration, or the `.deneb` update-package installer | Frozen; defect fixes only until the image replaces them |
 | Signing, rollback metadata, and release channels for the `.deneb` update-package lane | Superseded; delivered by the image format and installer instead |

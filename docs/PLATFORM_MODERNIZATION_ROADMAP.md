@@ -43,6 +43,20 @@ checklist item, or plan disagrees, this section wins.
   source-request routing, recorded in
   [Source Provenance](SOURCE_PROVENANCE.md). Deneb's own Marlin build, with
   published source, comes last (Phase 5).
+- **C stays the implementation language.** The printer services are not ported
+  to Rust or any other language. The C touchscreen already uses about a tenth
+  of the stock Python menu's memory
+  ([baseline measurements](evidence/BASELINE_MEASUREMENTS.md)), so a port would
+  not make the printer lighter or faster. It would discard the hardware
+  evidence behind the current services and delay the image. Rust's
+  `mipsel-unknown-linux-musl` target is also Tier 3 (checked 2026-12-09): the
+  Rust project neither builds nor tests it. Reconsider only for a single
+  network-facing service after the image ships, and only by changing this rule
+  first.
+- **The Web interface stays.** The local Web UI and its API are an intentional
+  Deneb feature, and the image ships them. lighttpd stays the HTTP front end
+  (Phase 2). In the image it comes from the OpenWrt package feed instead of
+  Deneb's own static build.
 
 ### How to classify work
 
@@ -51,7 +65,7 @@ checklist item, or plan disagrees, this section wins.
 | Carries over to the image | Pause/Resume safety, material and leveling flows, diagnostics, printer identity, Web/API connection handling, the native AVR programmer, Marlin and slicer contracts | Active. Fix and prove it on the current product; it is re-proven on the image. |
 | Exists only because of the stock image | Stock Cygnus file patching, the stock menu prune, the `prog.sh.stock` wrapper, stock rollback paths, the Python runtime inventory, the two-stage get-started migration, the `.deneb` update-package installer | Maintenance only. Keep it working until the image ships, then retire it. No new features. |
 | Needed for the image | Source-build recipe, device tree and drivers, client-only network configuration, image format and installer, factory reset and setup wizard, splash, recovery proofs | Phases 3 and 4. |
-| Retired | Windows and PowerShell build tooling, a Windows-native build, access-point or DHCP-server features | Do not add or extend. |
+| Retired | Windows and PowerShell build tooling, a Windows-native build, access-point or DHCP-server features, a port of the services to another language | Do not add or extend. |
 
 Phase numbers are kept for reference from other documents. They are not a
 strict order: Phase 3 work proceeds alongside the Phase 1 and Phase 2 gates.
@@ -226,6 +240,8 @@ explicitly approved.
    image contains:
    - Omega2+ ramips/mt76x8 base;
    - Deneb UI, print service, API/web, optional Digital Factory, and tools;
+   - the Deneb Web UI, served by lighttpd from the OpenWrt package feed with
+     only the modules the Deneb configuration uses;
    - no Python, pip, setuptools, compiler, package feed daemon, LuCI, database,
      or unused server packages;
    - only required USB/MMC/filesystem/network/crypto support;
