@@ -62,7 +62,7 @@ See [Project Status](docs/PROJECT_STATUS.md) for the detailed work board and
 | `deneb-mdns` and Cura plugin | Local-network Cura discovery and UM2+ Connect profile mapping |
 | `deneb-dfsvc` | Native Digital Factory cloud connector and remote-job bridge |
 | USB network setup | Client-only WiFi and Ethernet configuration |
-| `.deneb` update package | Retired install. Kept only to load test builds onto a printer until the image runs the touchscreen |
+| `.deneb` update package | Retired install. Kept only to load test builds onto a printer until the one-file install of the image works |
 
 Implementation does not imply that every workflow is hardware-proven. The
 76.4% figure is a measured idle runtime footprint reduction, not a claim that
