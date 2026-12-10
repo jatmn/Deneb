@@ -23,11 +23,14 @@ checklist item, or plan disagrees, this section wins.
   (see the last rule). Python removal is
   finished by shipping that image, not by modifying the stock image further.
 - **Old Deneb is retired.** The stock image with a `.deneb` update package on
-  top gets no more releases, fixes, or backward compatibility. Its builder
-  stays in the repository only as a way to load code onto a printer for
-  testing, until the image runs the touchscreen UI. Then the builder, the
-  installer, the get-started bootstrap, the stock-file patching, and the stock
-  menu prune are deleted together.
+  top gets no more releases, fixes, or backward compatibility. Its tooling
+  stays in the repository for two uses only: the builder loads code onto a
+  printer for testing, and the get-started package is the starting point for
+  the one-file install, because it is the one package known to install from
+  the stock firmware-update screen. Once the one-file install works, the
+  builder, the installer, the get-started bootstrap, the stock-file patching,
+  and the stock menu prune are deleted together (step 5 of the
+  [planned sequence](PROJECT_STATUS.md#planned-sequence)).
 - **Three install paths, no migration.**
   - UltiMaker firmware to Deneb: a full wipe.
   - Old Deneb to Deneb: the same full wipe. Nothing is carried over.
@@ -86,7 +89,7 @@ checklist item, or plan disagrees, this section wins.
 | Class | Examples | Rule |
 | --- | --- | --- |
 | Carries over to the image | Pause/Resume safety, material and leveling flows, diagnostics, printer identity, Web/API connection handling, the native AVR programmer, Marlin and slicer contracts | Active. It is proven on the image. Before the image runs the touchscreen UI, the old update package may be used to load code onto a printer for testing. |
-| Exists only because of the stock image | Stock Cygnus file patching, the stock menu prune, the `prog.sh.stock` wrapper, stock rollback paths, the Python runtime inventory, the two-stage get-started migration, the `.deneb` update-package installer | Retired. No releases, fixes, or compatibility work. It is deleted when the image runs the touchscreen UI. |
+| Exists only because of the stock image | Stock Cygnus file patching, the stock menu prune, the `prog.sh.stock` wrapper, stock rollback paths, the Python runtime inventory, the two-stage get-started migration, the `.deneb` update-package installer | Retired. No releases, fixes, or compatibility work. It is deleted once the one-file install works. |
 | Needed for the image | Source-build recipe, device tree and drivers, client-only network configuration, image format and installer, factory reset and setup wizard, splash, recovery proofs | Phases 3 and 4. |
 | Retired | Windows and PowerShell build tooling, a Windows-native build, access-point or DHCP-server features, a port of the services to another language | Do not add or extend. |
 

@@ -190,7 +190,7 @@ Do not start or extend these. See
 | Access-point, captive-portal, or DHCP-server networking | Retired; the image is client only |
 | Old Deneb: releases, fixes, and backward compatibility for the stock image with a `.deneb` update package on top | Retired; no further work |
 | The rolling `get-started` release, its nightly pre-release, and nightly or stable `.deneb` package releases | Retired; nothing is built for release or published. The image gets a new release process |
-| The `.deneb` update-package builder and installer, the get-started bootstrap, stock file patching, and the stock menu prune | Retired; kept only as a way to load test code onto a printer, and deleted when the image runs the touchscreen UI |
+| The `.deneb` update-package builder and installer, the get-started bootstrap, stock file patching, and the stock menu prune | Retired; kept only to load test code onto a printer and as the starting point for the one-file install, and deleted once that install works (planned sequence step 5) |
 | Migrating settings or data from UltiMaker firmware or old Deneb | Not pursued; both install as a full wipe |
 | Signing, rollback metadata, and release channels for the `.deneb` update-package lane | Superseded; signing and rollback metadata come with the image format and installer, release channels with the image's new release process |
 | A printer with no Python on the stock base | Superseded; to be proven on the image |

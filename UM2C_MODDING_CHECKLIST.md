@@ -288,7 +288,7 @@ long-soak proof.
 | Native touchscreen UI | Implemented; broader real-state hardware proof remains |
 | Web/API runtime | Implemented; hands-on and resource validation remain |
 | Cura compatibility | Cura 5.13 local-network happy path and S5-style progress/time proven; failure modes remain |
-| `.deneb` installer | Retired with old Deneb; kept only to load test code onto a printer until the image runs the touchscreen UI |
+| `.deneb` installer | Retired with old Deneb; kept only to load test code onto a printer until the one-file install works |
 | Deneb-built image | Planned; upstream kernel boots from RAM on the printer, no build recipe yet |
 | Native print-service replacement | Experimental with strong bounded evidence; client workflows and long soak remain |
 | Stable public release | Not ready |
