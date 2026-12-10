@@ -132,20 +132,10 @@ git -C "$repo" add .
 git -C "$repo" commit -qm workflow
 assert_lanes true true true "$(run_selector pull_request)"
 
-printf 'name: get-started-img\n' > "$repo/.github/workflows/get-started-img.yml"
-git -C "$repo" add .
-git -C "$repo" commit -qm get-started-img-workflow
-assert_lanes false true false "$(run_selector pull_request)"
-
 printf 'assets/branding\n' > "$repo/tools/get-started-source-paths.txt"
 git -C "$repo" add .
 git -C "$repo" commit -qm get-started-paths
 assert_lanes false false true "$(run_selector pull_request)"
-
-printf '#!/bin/sh\n' > "$repo/tools/get-started-source-changed.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm get-started-changed-helper
-assert_lanes false true false "$(run_selector pull_request)"
 
 git -C "$repo" mv common/original.c docs/original.md
 git -C "$repo" commit -qm rename

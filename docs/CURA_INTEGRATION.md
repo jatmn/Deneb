@@ -18,7 +18,7 @@ For controller-command differences and non-Cura profile requirements, see
   single-printer `/cluster-api/v1/` endpoints Cura polls.
 - `cura/plugins/DenebUM2CNetworkPrinting` is the Cura plugin package source.
 - `tools/build-cura-plugin.sh` builds `dist/DenebUM2CNetworkPrinting.curapackage`.
-- The rolling [`cura-plugin` release](https://github.com/jatmn/Deneb/releases/tag/cura-plugin) publishes that built package. It is not attached to the get-started image release.
+- The rolling [`cura-plugin` release](https://github.com/jatmn/Deneb/releases/tag/cura-plugin) publishes that built package.
 
 ## Discovery Model
 
