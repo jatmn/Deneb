@@ -36,13 +36,16 @@ done)
 # Each allowlisted path must be documented in docs/SOURCE_PROVENANCE.md together
 # with its marker text. An entry with a SHA-256 and a Git blob id may be
 # tracked, but only with exactly that content, in the working tree, the index,
-# and every reachable commit, and only with its license and notice records. An
-# entry with a source-request notice is a binary Deneb has no source for: each
-# listed file must say where requests for that source go.
-# Fields: path | provenance marker | SHA-256 | Git blob id |
+# and every reachable commit, and only with its license and notice records:
+# REUSE.toml must annotate the path with the license given here. An entry with
+# a source-request notice is a binary Deneb has no source for: each listed file
+# must say where requests for that source go.
+# Paths are compared with case: a path that differs only by letter case is a
+# different file and is not allowlisted.
+# Fields: path | provenance marker | SHA-256 | Git blob id | license |
 #         source-request notice | files that must carry it (space separated)
-allowlist='docs/ultimaker-api-v1.json|77,019-byte Swagger||||
-motion-controller/stock/cygnus-marlin.hex|84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5|84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5|3dbda2ef40ff8adacbe65188aedd9832485f0865|requests for the corresponding source to UltiMaker|motion-controller/stock/README.md THIRD_PARTY_NOTICES.md docs/SOURCE_PROVENANCE.md'
+allowlist='docs/ultimaker-api-v1.json|77,019-byte Swagger|||||
+motion-controller/stock/cygnus-marlin.hex|84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5|84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5|3dbda2ef40ff8adacbe65188aedd9832485f0865|GPL-3.0-or-later|requests for the corresponding source to UltiMaker|motion-controller/stock/README.md THIRD_PARTY_NOTICES.md docs/SOURCE_PROVENANCE.md'
 
 history=$(git log --all --name-only --format= | sed '/^$/d' | sort -u) ||
     fail "git history path scan failed"
@@ -54,7 +57,7 @@ bad=$(printf '%s\n' "$history" | grep -Ei -e "$forbidden_dir" -e "$forbidden_his
 [ -z "$bad" ] || fail "$bad"
 
 provenance=docs/SOURCE_PROVENANCE.md
-printf '%s\n' "$allowlist" | while IFS='|' read -r path marker sha256 blob notice notice_files; do
+printf '%s\n' "$allowlist" | while IFS='|' read -r path marker sha256 blob license notice notice_files; do
     is_tracked=0
     in_history=0
     if printf '%s\n' "$tracked" | grep -Fxq -e "$path"; then is_tracked=1; fi
@@ -67,7 +70,8 @@ printf '%s\n' "$allowlist" | while IFS='|' read -r path marker sha256 blob notic
     fi
     [ -n "$sha256" ] || continue
 
-    objects=$(git rev-list --all --objects -- "$path") ||
+    # --full-history keeps a side branch whose change a merge discarded.
+    objects=$(git rev-list --all --full-history --objects -- "$path") ||
         fail "git history blob scan failed: $path"
     index=$(git ls-files -s -- "$path") || fail "git index scan failed: $path"
     blobs=$({
@@ -81,7 +85,9 @@ printf '%s\n' "$allowlist" | while IFS='|' read -r path marker sha256 blob notic
         fi
     done
 
-    if [ "$is_tracked" = 1 ] && [ -e "$path" ]; then
+    # Checked whether or not the file is tracked: an untracked file at this
+    # path is one `git add` away from being published.
+    if [ -e "$path" ]; then
         actual=$(sha256sum "$path" | awk '{ print $1 }')
         if [ "$actual" != "$sha256" ]; then
             fail "Allowlisted artifact does not match its pinned SHA-256: $path"
@@ -94,6 +100,16 @@ printf '%s\n' "$allowlist" | while IFS='|' read -r path marker sha256 blob notic
                 fail "Published allowlisted artifact is missing from $record: $path"
             fi
         done
+        if ! awk -v want_path="path = \"$path\"" \
+            -v want_license="SPDX-License-Identifier = \"$license\"" '
+                { sub(/[ \t\r]+$/, "") }
+                $0 == "[[annotations]]" { in_entry = 0 }
+                $0 == want_path { in_entry = 1 }
+                in_entry && $0 == want_license { found = 1 }
+                END { exit !found }
+            ' REUSE.toml; then
+            fail "REUSE.toml does not license the allowlisted artifact as $license: $path"
+        fi
         for notice_file in $notice_files; do
             if [ ! -f "$notice_file" ] ||
                 ! tr -s '[:space:]' ' ' < "$notice_file" | grep -Fq -e "$notice"; then

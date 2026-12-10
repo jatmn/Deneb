@@ -32,20 +32,23 @@ toolchain_root=${DENEB_TOOLCHAIN_ROOT:-$build_root/$MIPS_TOOLCHAIN_MEMBER}
 toolchain="$toolchain_root/bin/$MIPS_TOOLCHAIN_TARGET-gcc"
 export STAGING_DIR="$toolchain_root"
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
+work=
+trap '[ -z "$work" ] || rm -rf "$work"' EXIT HUP INT TERM
 
 if [ ! -x "$toolchain" ]; then
     if [ -e "$toolchain_root" ]; then
         echo "Refusing to overwrite incomplete $toolchain_root" >&2
         exit 1
     fi
+    # Stage beside the destination: the final mv is then a rename on one
+    # filesystem, so an interrupted run cannot leave a partial toolchain.
+    mkdir -p "$(dirname "$toolchain_root")"
+    work=$(mktemp -d "$(dirname "$toolchain_root")/.toolchain-setup.XXXXXX")
     curl --fail --location --output "$work/toolchain.tar.zst" "$MIPS_TOOLCHAIN_URL"
     printf '%s  %s\n' "$MIPS_TOOLCHAIN_SHA256" "$work/toolchain.tar.zst" | sha256sum -c -
     tar xf "$work/toolchain.tar.zst" -C "$work"
     extracted="$work/$MIPS_TOOLCHAIN_ARCHIVE/$MIPS_TOOLCHAIN_MEMBER"
     record_native_dependency mips-toolchain "$extracted"
-    mkdir -p "$(dirname "$toolchain_root")"
     mv -T "$extracted" "$toolchain_root"
 fi
 

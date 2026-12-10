@@ -168,18 +168,36 @@ explicitly approved.
 1. Pin OpenWrt `v25.12.6` initially (aligned with the current cross-toolchain
    pin in `tools/native-dependency-pins.sh`). Do not develop against moving
    `main`.
-2. Add a Deneb image-builder configuration/package feed with:
+2. Add a Deneb source-build recipe and package feed. The repository carries
+   only the pin, a configuration seed, the printer device tree, a small patch
+   set, default configuration files, and the Deneb packages; CI fetches OpenWrt
+   at the pinned tag and builds one image. Prebuilt upstream packages are not
+   sufficient because the `ramips/mt76x8` feed ships no display modules. The
+   image contains:
    - Omega2+ ramips/mt76x8 base;
    - Deneb UI, print service, API/web, optional Digital Factory, and tools;
    - no Python, pip, setuptools, compiler, package feed daemon, LuCI, database,
      or unused server packages;
-   - only required USB/MMC/filesystem/network/crypto support.
-3. Port the printer hardware description:
-   - ILI9341 framebuffer/display path and SPI pin ownership;
-   - FTS touch input and IRQ;
+   - only required USB/MMC/filesystem/network/crypto support;
+   - client-only networking: Ethernet and Wi-Fi station as DHCP clients, with
+     no DHCP/DNS server, no access-point mode, and no AP-capable Wi-Fi daemon.
+3. Port the printer hardware description, starting from
+   [the 2026-12-09 target probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md):
+   - ILI9341 display driver in SPI mode 0 with display inversion on, and SPI
+     pin ownership;
+   - FT5422 touch input, including a fix or replacement for the mainline GPIO
+     interrupt routing that does not reach GPIO 16;
    - `/dev/ttyS1` controller link at 250000 baud;
    - AVR reset/software-ISP GPIO mapping;
-   - backlight PWM and any frame-light/fan GPIO;
+   - backlight on GPIO 19 (the upstream ramips PWM driver does not probe on
+     Linux 6.12; keep the pin as GPIO until a working PWM driver owns it) and
+     any frame-light/fan GPIO;
+   - reset button on GPIO 38 owned by Deneb, with no OpenWrt default action;
+   - GPIO numbers as exposed by the new kernel;
+   - flash reset: upstream marks this 32 MB flash `broken-flash-reset`, so
+     after a watchdog reset the bootloader may not read flash until a power
+     cycle. Fix it, or prove on hardware that a watchdog reset restarts the
+     printer without a power cycle;
    - SD/MMC and persistent data/log partition mounting;
    - factory MAC/calibration and U-Boot environment preservation.
 4. Cross-build every Deneb component against the new OpenWrt SDK. Prefer dynamic
@@ -190,13 +208,20 @@ explicitly approved.
    [the 2026-12-04 MIPS shared ZeroMQ evaluation](evidence/MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md)
    for the host size/ABI/license record and the remaining target flash, RSS,
    four-client IPC, and rollback gates.
-5. Boot non-destructively first (U-Boot RAM/TFTP if supported, otherwise a
-   dedicated recovery-safe test method). Validate hardware without heating or
-   motion, then progress through the functional matrix.
+5. Boot non-destructively first. The proven method is a raw kernel image with
+   its device tree appended, loaded from USB at the bootloader command line and
+   started with `go`; bootloader TFTP is not usable. Validate hardware without
+   heating or motion, then progress through the functional matrix.
 6. Add a Deneb sysupgrade image and metadata only after the generic OpenWrt
    sysupgrade layout is proven compatible with the actual printer MTD map.
 7. Define explicit data migration. Never preserve the full 18.06 overlay across
    the major upgrade; import only reviewed settings.
+8. Prove both recovery routes on hardware before the image is offered to
+   users: reset button held at power-up into the unmodified stock bootloader
+   with a raw image on USB, and return to UltiMaker stock firmware. The stock
+   bootloader is never replaced.
+9. Show only the Deneb splash with a boot-progress indication from the first
+   frame the display driver can draw.
 
 Exit gate: reproducible Python-free image, safe update/rollback, full target
 matrix, and resource results no worse than the legacy Deneb base.
@@ -204,17 +229,39 @@ matrix, and resource results no worse than the legacy Deneb base.
 ## Phase 4 - Independent Firmware Product
 
 1. Replace stock-patching `.deneb` installation with Deneb-owned signed image
-   and package/update metadata.
-2. Implement A/B or recovery-partition strategy if the flash layout permits;
+   and package/update metadata. A `.deneb` firmware image is the raw sysupgrade
+   image with version and signature metadata appended, intended so that the
+   same file renamed to `omega2.bin` can be used with bootloader USB recovery
+   (to be proven under Phase 3 item 8). The
+   installer identifies files by content. Besides Deneb images it recognizes
+   UltiMaker stock images and raw Omega/OpenWrt images; it does not accept
+   old `.deneb` update packages. Before it writes or runs anything, the
+   installer verifies the signature of a Deneb file, and checks that any image
+   is built for this printer's board and flash layout; it refuses a file that
+   fails either check. Whether and how it installs an image without a Deneb
+   signature (an UltiMaker image or a raw OpenWrt image) is the owner's
+   decision and is not made yet. The proposal is that such an image is never
+   installed silently: the installer names what it is and asks for
+   confirmation. A raw OpenWrt image needs that decision most: it is not
+   Deneb, and it brings back upstream defaults that the Deneb image removes,
+   such as router networking with a DHCP server and a reset key that erases
+   settings.
+   Offer firmware installation from USB in the touchscreen advanced settings.
+2. Make factory reset return the printer to a freshly installed Deneb: erase
+   mutable Linux state, restore the motion controller's stored settings to
+   defaults, and start a first-run setup wizard. Trigger it from the
+   touchscreen and from a deliberate reset-button hold while Deneb is running;
+   holding the button at power-up keeps its bootloader recovery role.
+3. Implement A/B or recovery-partition strategy if the flash layout permits;
    otherwise require a tested U-Boot recovery image and atomic-enough update
    procedure.
-3. Move mutable printer settings, print files, logs, and history to explicit
+4. Move mutable printer settings, print files, logs, and history to explicit
    data volumes with versioned migrations.
-4. Remove all UltiMaker application files, Python runtime, dormant web assets,
+5. Remove all UltiMaker application files, Python runtime, dormant web assets,
    and proprietary Python packages from the generated rootfs.
-5. Retain only interfaces/protocol compatibility needed for Cura, the controller,
+6. Retain only interfaces/protocol compatibility needed for Cura, the controller,
    and optional Digital Factory, with clean-room provenance documented.
-6. Add SBOM, license/source-offer artifacts, deterministic version identity,
+7. Add SBOM, license/source-offer artifacts, deterministic version identity,
    signed releases, rollback metadata, and factory/official restore instructions.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb

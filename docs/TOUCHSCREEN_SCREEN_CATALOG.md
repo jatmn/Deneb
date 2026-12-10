@@ -16,10 +16,10 @@ Complete catalog on a Debian/Linux host, from the repository root:
 ```sh
 cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/ci-ui --parallel
-mkdir -p build/ui-shots-ppm
-build/ci-ui/deneb-ui --lang en --screenshot-dir build/ui-shots-ppm
-sh tools/convert-ui-screenshots.sh build/ui-shots-ppm docs/touchscreen-screens
-rm -rf build/ui-shots-ppm
+shots=$(mktemp -d)
+build/ci-ui/deneb-ui --lang en --screenshot-dir "$shots"
+sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
+rm -rf "$shots"
 ```
 
 The host UI is built with stub drivers and writes temporary PPM files.
@@ -29,10 +29,10 @@ The host UI is built with stub drivers and writes temporary PPM files.
 One screen by slug after a host build:
 
 ```sh
-mkdir -p build/ui-shots-ppm
-build/ci-ui/deneb-ui --lang en --screenshot-dir build/ui-shots-ppm --screenshot-screen status
-sh tools/convert-ui-screenshots.sh build/ui-shots-ppm docs/touchscreen-screens
-rm -rf build/ui-shots-ppm
+shots=$(mktemp -d)
+build/ci-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen status
+sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
+rm -rf "$shots"
 ```
 
 ## Coverage gaps to capture later
