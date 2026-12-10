@@ -456,6 +456,10 @@ exit gate of increment D, in Phase 6.
        card or to use it as it is. Formatting is the reformat option of
        Phase 6, Part B, with its warning and confirmation. Until the alert
        exists, the image leaves such a card as it is;
+     - "use it as it is" means the image tries to use the card. If it
+       cannot write to the card's filesystem, the touchscreen tells the
+       user that this card must be formatted before it can be used, or
+       that a different card is needed;
      - the image does not erase a card that already has its partitions.
 
      UltiMaker firmware does not ask. When either of its two ext4
@@ -463,8 +467,9 @@ exit gate of increment D, in Phase 6.
      writes a new partition table and formats both
      ([SD card findings](evidence/SD_CARD_STORAGE_FINDINGS.md)).
 
-     Not decided: how the image recognises a changed card, which formats
-     "use it as it is" accepts, and what the printer can do while it has no
+     Not decided: how the image recognises a changed card, where print
+     files and logs go on a card that is used as it is and lacks the
+     image's two partitions, and what the printer can do while it has no
      usable card. The proposal for the first point is to store the card
      identity that the kernel reports and to compare it at startup; the
      kernel of the UltiMaker firmware base reports one for the owner's card
