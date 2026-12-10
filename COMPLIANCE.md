@@ -34,7 +34,9 @@ This is not legal advice. It is the working project boundary for Deneb.
   file without the override and the notice, and `reuse lint` rejects the
   override without the license text. UltiMaker built the file and Deneb does
   not have its source, so requests for the corresponding source are directed
-  to UltiMaker. Any release that includes the file must repeat that notice.
+  to UltiMaker. The check also rejects the file unless the README beside it,
+  `THIRD_PARTY_NOTICES.md` and `docs/SOURCE_PROVENANCE.md` each carry that
+  statement. Any release that includes the file must repeat that notice.
   Deneb's own Marlin build, when it exists, ships with its source.
 - Original Deneb documentation and example configuration files: `MPL-2.0`
   under the project default unless a file declares different terms.

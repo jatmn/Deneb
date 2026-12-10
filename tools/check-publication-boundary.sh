@@ -36,10 +36,13 @@ done)
 # Each allowlisted path must be documented in docs/SOURCE_PROVENANCE.md together
 # with its marker text. An entry with a SHA-256 and a Git blob id may be
 # tracked, but only with exactly that content, in the working tree, the index,
-# and every reachable commit, and only with its license and notice records.
-# Fields: path | provenance marker | SHA-256 | Git blob id
-allowlist='docs/ultimaker-api-v1.json|77,019-byte Swagger||
-motion-controller/stock/cygnus-marlin.hex|84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5|84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5|3dbda2ef40ff8adacbe65188aedd9832485f0865'
+# and every reachable commit, and only with its license and notice records. An
+# entry with a source-request notice is a binary Deneb has no source for: each
+# listed file must say where requests for that source go.
+# Fields: path | provenance marker | SHA-256 | Git blob id |
+#         source-request notice | files that must carry it (space separated)
+allowlist='docs/ultimaker-api-v1.json|77,019-byte Swagger||||
+motion-controller/stock/cygnus-marlin.hex|84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5|84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5|3dbda2ef40ff8adacbe65188aedd9832485f0865|requests for the corresponding source to UltiMaker|motion-controller/stock/README.md THIRD_PARTY_NOTICES.md docs/SOURCE_PROVENANCE.md'
 
 history=$(git log --all --name-only --format= | sed '/^$/d' | sort -u) ||
     fail "git history path scan failed"
@@ -51,7 +54,7 @@ bad=$(printf '%s\n' "$history" | grep -Ei -e "$forbidden_dir" -e "$forbidden_his
 [ -z "$bad" ] || fail "$bad"
 
 provenance=docs/SOURCE_PROVENANCE.md
-printf '%s\n' "$allowlist" | while IFS='|' read -r path marker sha256 blob; do
+printf '%s\n' "$allowlist" | while IFS='|' read -r path marker sha256 blob notice notice_files; do
     is_tracked=0
     in_history=0
     if printf '%s\n' "$tracked" | grep -Fxq -e "$path"; then is_tracked=1; fi
@@ -89,6 +92,12 @@ printf '%s\n' "$allowlist" | while IFS='|' read -r path marker sha256 blob; do
         for record in REUSE.toml THIRD_PARTY_NOTICES.md; do
             if ! grep -Fq -e "$path" "$record"; then
                 fail "Published allowlisted artifact is missing from $record: $path"
+            fi
+        done
+        for notice_file in $notice_files; do
+            if [ ! -f "$notice_file" ] ||
+                ! tr -s '[:space:]' ' ' < "$notice_file" | grep -Fq -e "$notice"; then
+                fail "Published allowlisted artifact has no source-request notice in $notice_file: $path"
             fi
         done
     fi
