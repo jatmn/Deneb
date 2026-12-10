@@ -36,7 +36,9 @@ From the repository root, complete
 for your host. That procedure lists the host packages and runs the matching
 builder.
 
-No workflow publishes this image or a `.deneb` package.
+No workflow publishes this image or a `.deneb` package. The `get-started`
+GitHub pre-release keeps an earlier build as a developer test tool; it is not
+rebuilt, so build a current one with the step above.
 
 ## Install
 

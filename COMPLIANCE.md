@@ -50,7 +50,8 @@ changes, and license/notice files for third-party components that Deneb
 redistributes or links into shipped binaries. GitHub Releases may attach
 `DenebUM2CNetworkPrinting.curapackage` because it is the Deneb-owned Cura
 plugin. `Deneb_get_started.img` is a Deneb-owned overlay
-(`contains_vendor_files=false`), but its install is retired and no workflow
+(`contains_vendor_files=false`). Its install is retired: the `get-started`
+pre-release keeps an earlier build as a developer test tool, and no workflow
 publishes it; do not add one. Do not attach UltiMaker firmware,
 extracted root filesystems, or other vendor images.
 

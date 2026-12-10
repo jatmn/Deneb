@@ -39,9 +39,10 @@ unsafe motion, heating, flashing, update, and recovery behavior.
   `docs/SOURCE_PROVENANCE.md` define publication, credential, and source
   boundaries. The only release a workflow publishes is
   `DenebUM2CNetworkPrinting.curapackage`. No workflow publishes
-  `Deneb_get_started.img` or a `.deneb` package: that install is retired, and
-  any copy on the Releases page is an earlier build. Do not add a publish
-  job for either. The rolling `cura-plugin` release
+  `Deneb_get_started.img` or a `.deneb` package: that install is retired. The
+  `get-started` release keeps an earlier build as a developer test tool,
+  marked as a pre-release; it is not rebuilt. Do not add a publish job for
+  either. The rolling `cura-plugin` release
   rebuilds on `main` when Cura plugin sources,
   `tools/build-cura-plugin.sh`, or `.github/workflows/cura-plugin.yml`
   change. Do not attach `.deneb` packages to the Cura plugin workflow.
