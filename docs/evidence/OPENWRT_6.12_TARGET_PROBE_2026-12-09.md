@@ -5,14 +5,15 @@ Evidence boundary: **TARGET**, one UltiMaker 2+ Connect, serial console plus
 SSH. Every Linux 6.12 result below comes from a kernel loaded into RAM by the
 stock bootloader. No axis moved and no heater was enabled.
 
-The test wrote nothing to flash. Every device tree used for a 6.12 boot marked
+No 6.12 boot wrote to flash. Every device tree used for a 6.12 boot marked
 the whole `firmware` partition read-only, and the kernel reported it and its
 sub-partitions without the writeable flag. After the last test the `u-boot`,
 `u-boot-env`, `factory`, and `user` partitions and the first 0x1440000 bytes of
 `firmware` (kernel plus read-only root filesystem) hashed identical to a dump
 taken before testing. The rest of `firmware` is the JFFS2 overlay of the
-installed firmware, which that firmware rewrites whenever it runs, so it was
-not part of the comparison.
+installed firmware. That firmware ran before each test and again after it,
+and it rewrites its overlay whenever it runs, so the overlay was not part of
+the comparison and this record makes no claim about it.
 
 This file is dated evidence for the owned-image work in
 [PLATFORM_MODERNIZATION_ROADMAP.md](../PLATFORM_MODERNIZATION_ROADMAP.md). It is
