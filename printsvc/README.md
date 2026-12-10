@@ -184,18 +184,25 @@ specifies the ATmega2560. The [Microchip datasheet](https://ww1.microchip.com/do
 defines its signature and boot size, and [AVR068](https://ww1.microchip.com/downloads/en/Appnotes/doc2591.pdf)
 defines the STK500v2 framing and commands.
 
-Before replacing the deployed `/home/atmel_programmer/prog.sh.stock` fallback,
-supervised target acceptance must confirm the stock loader's sign-on, baud rate,
-timeout behavior on failed writes, identity, readback, and flash programming
-(including high flash addresses), coordinate serial and reset ownership across
-any retained wrapper entry point, validate failure and interruption recovery
-using a known-good restorable image, and prove application and bootloader
-restoration. See the
+The programmer has never been run against a real controller. Before it is
+relied on, supervised target acceptance must confirm the stock loader's
+sign-on, baud rate, timeout behavior on failed writes, identity, readback, and
+flash programming (including high flash addresses), validate failure and
+interruption recovery using a known-good restorable image, and prove
+application and bootloader restoration. That test writes controller flash and
+needs the owner's authorization. The Deneb image has no stock programmer to
+fall back on; the `/home/atmel_programmer/prog.sh.stock` wrapper of old
+installs gets no further work. See the
 [platform roadmap](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#phase-1---application-gates-that-carry-over-to-the-image).
 
 ## Release Package Gate
 
-The full release build cross-compiles and packages `deneb-printsvc`:
+This section describes the `.deneb` update package of the retired two-file
+install. That package is kept only to load test builds onto a printer, and
+nothing is released from it. Its gates still run in that builder. The
+`nightly` and `stable` channels named below are retired with it.
+
+The package build cross-compiles and packages `deneb-printsvc`:
 
 ```sh
 bash tools/build-update-release.sh

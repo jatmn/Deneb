@@ -6,16 +6,16 @@ only so developers can load test code onto a printer, and its output is not a
 release. The recipe that builds the Deneb firmware image does not exist yet;
 see [Project Status](PROJECT_STATUS.md).
 
-Deneb release builds run on Debian or another Debian-compatible Linux host. The target uses Linux/POSIX APIs and a MIPS little-endian musl cross-compiler. There is no Windows build path: Deneb carries no PowerShell wrappers and MSVC cannot build it.
+Deneb builds run on Debian or another Debian-compatible Linux host. The target uses Linux/POSIX APIs and a MIPS little-endian musl cross-compiler. There is no Windows build path: Deneb carries no PowerShell wrappers and MSVC cannot build it.
 
 Native build dependencies are stored under the checkout's ignored `build/deneb-cross/` directory and all setup and package builds run as the checkout user. Only installing missing Debian host packages requires `sudo`.
 
-A WSL 2 distribution is a Linux host for this purpose. Clone the repository inside the distribution and run the commands below there. Deneb does not test WSL separately.
+Deneb has no build lane for Windows or WSL. A WSL 2 distribution counts only as a Linux host: clone the repository inside the distribution and run the commands below there. Deneb does not test it.
 
 | Step | Command |
 | --- | --- |
 | Setup | `bash tools/setup-linux-build.sh "$PWD"` |
-| Release build | `bash tools/build-update-release.sh` |
+| Test-package build | `bash tools/build-update-release.sh` |
 
 A printer on UltiMaker firmware accepts the update package only after the
 bootstrap package from `tools/build-get-started.sh` is installed. That package
@@ -77,18 +77,13 @@ actual=$(sha256sum "$usb_package" | awk '{print $1}')
 Then select it in **Maintenance > Update Firmware** on the printer. Flashing a
 printer needs the owner's authorization; see [AGENTS.md](../AGENTS.md).
 
-Nightly and stable packages require verified stock/native evidence summaries:
-
-```sh
-bash tools/build-update-release.sh \
-  --release-channel nightly \
-  --printsvc-stock-summary /absolute/path/to/stock-summary \
-  --printsvc-native-summary /absolute/path/to/native-summary \
-  --printsvc-native-evidence-summary /absolute/path/to/evidence-summary
-```
+The builder still has `nightly` and `stable` channel switches from the time
+it produced releases. Both channels are retired with the install: nothing is
+released from this builder, so do not use them. Test packages use the default
+`experimental` channel.
 
 A package exists before all checks finish, so the file alone is not proof of
-success. Do not bypass the evidence gates.
+success. Do not bypass the audits.
 
 ## Pinned inputs
 
@@ -137,6 +132,12 @@ The repeat-package test uses identical prebuilt binaries. End-to-end
 reproducibility across independent cross-compilations remains unverified.
 
 ## Stock menu compatibility audit
+
+This audit belongs to the retired install. No change to which stock menu
+files Deneb keeps is planned or accepted; see
+[the roadmap's Direction](PLATFORM_MODERNIZATION_ROADMAP.md#direction). The
+text below is kept for reference until the builder is deleted in step 5 of
+the planned sequence.
 
 All `.deneb` build channels run the stock menu prune fixture from the repository
 using synthetic inputs. Both stock-menu checks stay on the build host. When

@@ -15,8 +15,9 @@ for what a user can install and do.
 3. [Project status](PROJECT_STATUS.md) — the only human-maintained source for
    what is done, in progress, planned, blocked, or known broken.
 4. [Platform modernization roadmap](PLATFORM_MODERNIZATION_ROADMAP.md) — the
-   ordered plan for de-Pythonization, Web/API productization, a current OpenWrt
-   base, an independent image, and modern Marlin work.
+   goals, the direction, and the acceptance gates of each step. Its phases
+   are not the work order; the order is the planned sequence in Project
+   status.
 5. [Debian/Linux build environment](BUILD_ENVIRONMENT.md) — workstation and
    cross-build setup for the Deneb programs and the retired update package.
    The image build does not exist yet.
@@ -37,7 +38,6 @@ explain how the project works now, not preserve a running diary.
 
 | Area | Document |
 | --- | --- |
-| Bootstrap host packages (retired install, developer test tool) | [GETTING_STARTED.md](GETTING_STARTED.md) |
 | Third-party slicer profiles and command rules | [SLICER_COMPATIBILITY.md](SLICER_COMPATIBILITY.md) |
 | Web/API architecture and first-class product requirements | [WEB_UI.md](WEB_UI.md) |
 | Cura discovery and local printing internals | [CURA_INTEGRATION.md](CURA_INTEGRATION.md) |
@@ -46,6 +46,7 @@ explain how the project works now, not preserve a running diary.
 | Native UI/backend protocol | [BACKEND_IPC_PROTOCOL.md](BACKEND_IPC_PROTOCOL.md) |
 | Fault handling policy | [FAULT_POLICY.md](FAULT_POLICY.md) |
 | Source, license, and generated-data provenance | [SOURCE_PROVENANCE.md](SOURCE_PROVENANCE.md) |
+| Pullfrog review bot: owner commands and review rules | [pullfrog.md](pullfrog.md) |
 
 Operator Wi-Fi, Ethernet, touchscreen, Web UI, Cura, and slicer guides are on
 the public site, not duplicated here.

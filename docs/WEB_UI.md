@@ -204,7 +204,9 @@ the current external behavior and remaining product gaps.
 
 ## Configuration
 
-The web UI is installed, enabled, and restarted by the Deneb update package.
+On a printer that runs the retired update package, that package installs,
+enables, and restarts the web UI. In the Deneb image it is a package of the
+image build.
 Cura/mDNS advertisement remains configurable:
 ```sh
 uci set deneb.mdns.enabled=1 # Enable Cura/mDNS advertisement

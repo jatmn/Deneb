@@ -67,7 +67,9 @@ code can compile.
 ## Before Submitting
 
 1. Keep proprietary firmware, extracted filesystems, credentials, logs with
-   device identifiers, and generated release images out of Git.
+   device identifiers, and generated release images out of Git. The one
+   carried stock file is recorded in [COMPLIANCE.md](COMPLIANCE.md); do not
+   add another.
 2. Add provenance and license data for every approved dependency or derived
    dataset.
 3. Explain what changed, why it belongs in Deneb, the user or engineering

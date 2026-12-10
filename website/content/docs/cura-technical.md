@@ -61,7 +61,7 @@ For controller-command differences and non-Cura profile requirements, see
   </div>
   <div class="deneb-mini-card">
     <h3><code>cura-plugin</code> release</h3>
-    <p>Rolling <a href="https://github.com/jatmn/Deneb/releases/tag/cura-plugin" target="_blank" rel="noopener noreferrer">GitHub release</a> publishing the <code>.curapackage</code> separately from the get-started image.</p>
+    <p>Rolling <a href="https://github.com/jatmn/Deneb/releases/tag/cura-plugin" target="_blank" rel="noopener noreferrer">GitHub release</a> publishing the <code>.curapackage</code>. It is the only file Deneb publishes today.</p>
   </div>
 </div>
 
@@ -189,7 +189,10 @@ the computer running Cura, then follow
 [Install the plugin](/docs/cura/#2-install-the-plugin). No printer firmware
 build is needed to create this Cura package.
 
-## Remaining Release Blockers
+## Open work
+
+Known gaps in printing from Cura. They are finished after the Deneb image
+rollout; see [progress](/docs/quick-start/#progress).
 
 - Validate broader failure modes against current Cura builds on real hardware.
   Discovery, upload, material-mismatch prompt, Cancel, Continue/start,
