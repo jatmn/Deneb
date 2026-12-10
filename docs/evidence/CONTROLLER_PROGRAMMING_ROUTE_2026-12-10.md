@@ -1,0 +1,95 @@
+# Controller Programming Route
+
+Date: 2026-12-10
+Evidence boundary: **SOURCE** read from UltiMaker's stock firmware image, plus
+the owner's photos of one UltiMaker 2+ Connect. Nothing here was run on a
+printer, and nothing was measured.
+
+## What this records
+
+How the motion controller (an ATmega2560) can be programmed from the
+Omega2+ module when its bootloader does not answer, as UltiMaker's firmware
+does it, and what hardware carries that route.
+
+## Source: the stock firmware image
+
+The image is `UM2C_00100503.img`, the same file as in
+[the 2026-12-09 target probe](OPENWRT_6.12_TARGET_PROBE_2026-12-09.md), where
+its download link and SHA-256 are recorded. The files below are UltiMaker's
+and are not in this repository. They are identified by path in the image's
+root filesystem and by SHA-256.
+
+| File in the stock root filesystem | SHA-256 |
+| --- | --- |
+| `/etc/init.d/marlin-gpio` | `1120b1036c5734834ae8312936a6ad183db5d803eb4624bb006451befaf2bd8b` |
+| `/home/atmel_programmer/Readme.md` | `8b18edcca1ee4f3b812badd951d6c861bca90c638d23378021f8ffd7688884a6` |
+| `/home/atmel_programmer/prog.sh` | `3a26cf5157b8c3a901297c7300fce77bf771eb7326628e547ff85da4a32524a3` |
+| `/home/atmel_programmer/ucFirmwareUpgrade/avr/multi/multiStageProgrammer.py` | `a823590bb3e2a79a291ac718cf1870bdb1d8507bba663741f3b483bdd5e72cab` |
+| `/home/atmel_programmer/ucFirmwareUpgrade/avr/avrisp/softwareSpi.py` | `9cd5b9eb71bc912ddce6039936c1ffdc4665876e73d09fada7a0b40546abc4a7` |
+| `/home/atmel_programmer/ucFirmwareUpgrade/bootloader/bootloader-atmega2560-uart250000-2.hex` | `6d55e8f32ac6c193eb4f51f23df1022ab4bc062f8a929c4d99b341a9d1f300b0` |
+
+### Pins
+
+`marlin-gpio` runs at boot and gives four pins of the module to the
+controller, under `/dev/gpio/`:
+
+| Module GPIO | Name | Direction | Note |
+| ---: | --- | --- | --- |
+| 17 | `avr_reset` | output | Set active-low in Linux; the script's comment says the signal itself is active-high and is inverted for the bootloader's sake |
+| 2 | `avr_sck` | output | SPI clock |
+| 1 | `avr_mosi` | output | SPI data to the controller |
+| 0 | `avr_miso` | input | SPI data from the controller |
+
+### What the stock programmer does
+
+`prog.sh` starts the multi-stage programmer with the controller firmware
+file. That programmer:
+
+1. tries the controller's serial bootloader (STK500v2) on `/dev/ttyS1` at
+   250000 baud, with `/dev/gpio/avr_reset` as the reset line;
+2. if the bootloader does not answer, programs a bootloader into the
+   controller over the three SPI lines above, driven one bit at a time
+   from Linux ("software SPI"), using
+   `bootloader-atmega2560-uart250000-2.hex`;
+3. then connects to that bootloader over the serial line and programs the
+   firmware.
+
+The programmer's `Readme.md` describes the same principle: the bootloader is
+written once over the slow software SPI lines, and the fast serial bootloader
+is used after that. It names a GitHub repository,
+`Ultimaker/python3-uc-firmware-upgrade`, as the origin of the code. That
+repository was not reachable on 2026-12-10 (HTTP 404).
+
+## Hardware: the owner's photos
+
+The photos are not in this repository because they show unit labels.
+
+- Main board, marked "E1 Mainboard DvE V1.2": the controller is an
+  ATmega2560-16AU. Next to it are a shrouded 2x5 connector labelled "ISP"
+  with a ten-wire ribbon cable in it, a populated 2x5 header labelled
+  "JTAG", a push button labelled "RESET_ATM", a three-pin header labelled
+  "DEBUG" with TX and RX, and unpopulated pads labelled "UART3/SPI".
+- The ribbon cable runs to a second board, marked "E1_Connectivity_Board
+  V1.0". That board carries the socket for the Onion Omega2+ module (model
+  OM-O2P), the Ethernet jack, the display and touch connectors, a buzzer,
+  and a push button next to the module.
+
+## What follows, and what does not
+
+- The stock firmware can restore the controller's bootloader by itself, from
+  the module, with no external programmer. A printer returned to UltiMaker
+  firmware is therefore expected to repair a controller whose bootloader is
+  missing. This is read from the source and was not tested.
+- Deneb uses only `/dev/gpio/avr_reset` today. Its flasher talks to the
+  serial bootloader and never writes the bootloader region
+  ([printsvc/README.md](../../printsvc/README.md)). Deneb has no software
+  SPI route and does not carry a controller bootloader file.
+
+Not established:
+
+- which wire of the ribbon cable carries which signal, and whether the
+  serial line and power share that cable;
+- the controller's supply voltage, and what sits between the module's
+  3.3 V pins and the controller;
+- what drives the buzzer;
+- whether any of this differs on other board revisions.
