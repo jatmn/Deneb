@@ -107,9 +107,9 @@ These successes do not make the complete firmware, UI, or print service stable.
 ## In progress
 
 Rows 2, 3, and 4 write flash. Each needs the owner's explicit authorization
-before it is run on a printer. Rows 6 to 9 are closed on the image. Before the
-image runs the touchscreen UI, the old update package may be used to load code
-onto a printer for testing, but a result from it does not close a row.
+before it is run on a printer. Rows 6 to 9 must be closed on the image. Before
+the image runs the touchscreen UI, the old update package may be used to load
+code onto a printer for testing, but a result from it does not close a row.
 
 | Priority | Work | Current position | Exit condition |
 | ---: | --- | --- | --- |

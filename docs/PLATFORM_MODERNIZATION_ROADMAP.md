@@ -31,9 +31,10 @@ checklist item, or plan disagrees, this section wins.
 - **Three install paths, no migration.**
   - UltiMaker firmware to Deneb: a full wipe.
   - Old Deneb to Deneb: the same full wipe. Nothing is carried over.
-  - Deneb to a newer Deneb: an update that replaces only what is older than
-    what the new image carries, and wipes data only when the new image needs
-    it.
+  - Deneb to a newer Deneb: the installer checks what is on the printer
+    against what the new image carries, then updates what is older, or wipes,
+    as needed. The rule that decides when an update wipes user data is not
+    written yet; the owner approves it before the updater is built.
 - **Install route.** A printer on UltiMaker firmware or old Deneb installs the
   image from one file on a USB stick, chosen in the firmware-update screen it
   already has. Bootloader USB recovery with the reset button is the fallback.
@@ -141,8 +142,8 @@ inventory committed without vendor binaries or device secrets.
 
 Scope: close the workflow and controller-recovery gates recorded in
 [PROJECT_STATUS.md](PROJECT_STATUS.md). Items 1 to 6 are application behavior
-that the image inherits, and they are closed on the image. Item 7 exists only
-for the stock image and is retired.
+that the image inherits, and they must be closed on the image. Item 7 exists
+only for the stock image and is retired.
 
 1. Prove the bounded one-command print stream stops/pauses physical motion in an
    acceptable interval; revise the protocol if the controller planner still
@@ -295,8 +296,10 @@ explicitly approved.
    heating or motion, then progress through the functional matrix.
 6. Add a Deneb sysupgrade image and metadata only after the generic OpenWrt
    sysupgrade layout is proven compatible with the actual printer MTD map.
-7. Define explicit data migration. Never preserve the full 18.06 overlay across
-   the major upgrade; import only reviewed settings.
+7. Migrate nothing on the first install. Installing the image over UltiMaker
+   firmware or old Deneb is a full wipe: no settings, jobs, or files from the
+   18.06 overlay are kept or imported. Data handling between Deneb images
+   belongs to Phase 4.
 8. Prove both recovery routes on hardware before the image is offered to
    users: reset button held at power-up into the unmodified stock bootloader
    with a raw image on USB, and return to UltiMaker stock firmware. The stock
