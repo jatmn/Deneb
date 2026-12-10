@@ -3,9 +3,16 @@
 Date: 2026-12-09
 Evidence boundary: **TARGET**, one UltiMaker 2+ Connect, serial console plus
 SSH. Every Linux 6.12 result below comes from a kernel loaded into RAM by the
-stock bootloader. Nothing was written to flash, no axis moved, and no heater
-was enabled. Flash contents were compared with a full pre-test dump afterwards
-and were unchanged outside the live overlay.
+stock bootloader. No axis moved and no heater was enabled.
+
+The test wrote nothing to flash. Every device tree used for a 6.12 boot marked
+the whole `firmware` partition read-only, and the kernel reported it and its
+sub-partitions without the writeable flag. After the last test the `u-boot`,
+`u-boot-env`, `factory`, and `user` partitions and the first 0x1440000 bytes of
+`firmware` (kernel plus read-only root filesystem) hashed identical to a dump
+taken before testing. The rest of `firmware` is the JFFS2 overlay of the
+installed firmware, which that firmware rewrites whenever it runs, so it was
+not part of the comparison.
 
 This file is dated evidence for the owned-image work in
 [PLATFORM_MODERNIZATION_ROADMAP.md](../PLATFORM_MODERNIZATION_ROADMAP.md). It is
@@ -22,9 +29,17 @@ the tester because they contain unit identifiers and stock firmware content.
 | Upstream kernel under test | OpenWrt `v25.12.6`, `ramips/mt76x8`, `onion_omega2p` initramfs image, Linux 6.12.112, SHA-256 `64a1184ffb1b6ad7f9979d9ed91f768c91854ca24ff223ca8d0ce50ad6d4daad` |
 | Upstream sysupgrade image (verify-only check) | SHA-256 `dfd8df0d176b002a0e760e2cf8e4a3d8d9e202f356646b6febeba5eb8bec0b98` |
 | Upstream kernel modules | `targets/ramips/mt76x8/kmods/6.12.112-1-a846a534ded0ac8aee22713ce7931f3e/` |
+| Booted file, first tree | 10,937,289 bytes, CRC-32 `a5370764`, SHA-256 `062aa639f24cd65b085983471b3411a7df0565e9a60558521de843a71fa0b04b` |
+| Booted file, second tree | 10,936,752 bytes, CRC-32 `4e673529`, SHA-256 `490fe47cedff2658e01fe131c6b07e4a4c5049ce322dcd02f70eacee9ec3c6f1` |
 
-The kernel binary was not modified. Only its appended device tree was replaced
-(see [Device tree used](#device-tree-used)).
+Each booted file is the LZMA payload of the upstream initramfs uImage
+decompressed (10,936,697 bytes), with its last 9,593 bytes, the appended
+upstream device tree starting at offset 0xa6bc00, replaced by a test device
+tree (see [Device tree used](#device-tree-used)). The kernel code and embedded
+initramfs are unmodified. The first tree was used for every result except the
+display and PWM tests, which used the second. The test device-tree sources are
+not committed, so the two hashes identify what ran but do not by themselves
+reproduce it.
 
 ## Stock platform facts confirmed on the unit
 
@@ -58,6 +73,13 @@ The kernel binary was not modified. Only its appended device tree was replaced
 - Menu option 1 gives a command line; option 2 loads a FAT file named
   `omega2.bin` from USB storage and writes it to flash; option 0 is web
   recovery. Options 0 and 2 were not exercised.
+- Per the bootloader source, option 2 writes the file for its own length at
+  `CFG_KERN_ADDR`: flash offset 0x50000, the start of `firmware` and the same
+  address the bootloader boots from. It does not write the `u-boot`,
+  `u-boot-env`, or `factory` regions. This is a source reading, not a test.
+- The same source contains other menu entries that write the bootloader itself
+  (from serial or TFTP). Which of them this build offers was not determined;
+  they must never be used for recovery.
 - The bootloader UART runs at about 119 kbaud (divisor 21 on a 40 MHz clock),
   not 115200. Output read at 115200 is partly garbled and typed letters are
   not received reliably; digits and punctuation are. Commands were typed by
@@ -86,7 +108,7 @@ firmware normally.
 
 Works with the unmodified upstream kernel and published modules:
 
-- CPU and RAM (about 94 MB free in the stock initramfs).
+- CPU and RAM (about 94 MB free in the upstream initramfs userspace).
 - Flash detection and partition parsing, including the stock image inside
   `firmware`. Marking `firmware` read-only in the device tree made it and its
   sub-partitions non-writeable.
@@ -141,7 +163,8 @@ and `gpio` pin groups to GPIO, enables I2C, and enables SPI chip-select 1.
 ## Not tested
 
 - Installing any image to flash, and booting 6.12 from flash.
-- Restoring stock firmware through the bootloader menu or any other route.
+- Restoring stock firmware through the bootloader menu or any other route,
+  including bootloader menu option 2 with any image.
 - Ethernet under 6.12.
 - The motion-controller link, AVR reset, and programming GPIOs under 6.12.
 - Deneb services or UI on 6.12, and any kernel display or touch driver
