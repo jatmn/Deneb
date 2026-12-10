@@ -5,9 +5,10 @@ Reconciled: 2026-12-09
 > **Machine-audited acceptance inventory:** release scripts validate portions
 > of this file at its current path. It is not the current project dashboard or
 > priority queue. Use [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for done,
-> in-progress, planned, blocked, and broken work, and use
+> in-progress, planned, blocked, and broken work and for the order of work,
+> and use
 > [docs/PLATFORM_MODERNIZATION_ROADMAP.md](docs/PLATFORM_MODERNIZATION_ROADMAP.md)
-> for future sequencing.
+> for direction and acceptance gates.
 
 > **Direction changed on 2026-12-09.** Deneb is becoming one project-built
 > image with no stock application files. The one UltiMaker-built file it

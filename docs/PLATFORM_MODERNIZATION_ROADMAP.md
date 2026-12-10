@@ -1,8 +1,12 @@
 # Deneb Platform Modernization Roadmap
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10
 
-This is the active sequencing and acceptance-gate document. Current completion,
+This document holds the goals, the direction, the acceptance gates of each
+piece of work, and the decisions the owner has not made yet. The order of
+work is the [planned sequence](PROJECT_STATUS.md#planned-sequence) in
+PROJECT_STATUS.md, and the phases below are not in that order (see
+[How to classify work](#how-to-classify-work)). Current completion,
 blockers, and defects belong in [PROJECT_STATUS.md](PROJECT_STATUS.md); dated
 execution logs belong in [evidence/](evidence/README.md). Do not append
 trial-by-trial completion history here.
@@ -18,7 +22,8 @@ Goal 6 is last.
 1. **Its own image.** One firmware image that the project builds from public
    upstream sources on a current OpenWrt release, with no UltiMaker
    application files.
-2. **No Python.** Nothing on the printer runs or contains Python.
+2. **No Python.** Nothing on the printer runs or contains Python, and every
+   image build checks that.
 3. **A way back.** An owner can recover a failed install and can return the
    printer to UltiMaker firmware, and both are proven on hardware.
 4. **Functional parity with UltiMaker firmware.** An owner can do on Deneb
@@ -133,7 +138,7 @@ Deneb's own Marlin build last.
 
 | Step of the planned sequence | Where its gates are written |
 | ---: | --- |
-| 1. Build the image in CI | Phase 3 items 1 to 5 |
+| 1. Build the image in CI | Phase 3 items 1 to 5, as far as [Step 1 in detail](#step-1-in-detail) says |
 | 2. Prove recovery and the return to UltiMaker firmware | Phase 3 item 8 |
 | 3. Prove the controller flasher | Phase 1 item 6 |
 | 4. One-file install | Phase 4 item 1, Phase 3 items 6 and 7 |
@@ -146,6 +151,49 @@ A phase's exit gate says when that phase is finished. It does not hold back a
 later step: the planned sequence alone decides what starts when. Phase 3, for
 example, is finished only when the full target matrix passes in step 6, and
 the install and update work of Phase 4 starts well before that.
+
+Phase 0 is not a step of its own. Its items 1 and 2 were done for one printer
+by [the 2026-12-09 target probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md);
+the dumps stay with the tester. Item 3 and the recovery runbook of its exit
+gate are step 2. Item 5 is step 6.
+
+Item 4 protects the only printer that can be recovered, and it names the
+RAM boot of step 1 as its one exception. The reasons: a RAM boot writes
+nothing to flash, the device tree marks the `firmware` partition read-only,
+and the installed firmware starts again at the next normal boot. The probe
+ran this way on one printer: the installed firmware ran again after each
+test, and the flash content it compared was unchanged. In step 1 the owner
+authorizes each test and names the printer it runs on. The spare target of
+item 4 is needed before step 2, the first step that writes flash; which
+printer that is, is an open owner decision below.
+
+## Open Owner Decisions
+
+These are not decided, and each is the project owner's to make. Work that
+depends on one stops and asks. It does not pick an answer, and a proposal in
+this document is not a decision. When the owner decides, the decision is
+written at the place the last column names and the row is removed.
+
+| Decision | Needed before | Written at |
+| --- | --- | --- |
+| Which printer runs the steps that write flash, and whether a second printer or controller is used as the test target | Step 2 | Phase 0 item 4 |
+| Remote shell access on the image: whether it has SSH, and how the login is protected. Until the owner decides, the login rule of [Step 1 in detail](#step-1-in-detail) applies to every image | The first image that leaves a developer's bench | Phase 3 item 2 |
+| The rule for when an update from one Deneb image to a newer one wipes user data | The updater is built (step 5) | Direction, "Three install paths" |
+| Whether and how the installer installs an image without a Deneb signature, and whether it accepts a raw OpenWrt image at all | The installer is built (step 5) | Phase 4 item 2 |
+| The release channels, and what a scheduled build is offered as | The release process is built (step 5) | Phase 4 item 9 |
+| Whether the printer checks for a newer Deneb release and tells the owner | Together with the release channels | Phase 6, Part A, item 3 |
+| Whether authentication for network control must be in place for the first release | An image is offered to users | Phase 4 item 9 |
+| Wi-Fi setup without a USB stick | That work starts (step 7) | Phase 6, Part A, item 3 |
+
+None of these holds back step 1.
+
+Some choices are engineering choices, not owner decisions. Whoever does the
+work makes them, measures where the item says to measure, and records the
+result in `docs/evidence/`: which kernel display driver is used, how the
+touch interrupt is fixed, static or dynamic linking of each component
+(Phase 3 item 4), an A/B layout or a recovery partition (Phase 4 item 4), and
+how one install file is offered to both firmware-update screens
+(Phase 4 item 1).
 
 ## Starting Point
 
@@ -189,6 +237,10 @@ a complete replacement image with an independently tested recovery path.
 3. Verify recovery through serial/U-Boot without overwriting production state.
 4. Establish a spare-controller or spare-printer test target. Do not make the
    first base-image or Marlin experiment on the only recoverable machine.
+   The one exception is the RAM boot of step 1, which writes nothing to
+   flash. The paragraph on Phase 0 in
+   [How to classify work](#how-to-classify-work) gives the reasons and the
+   conditions.
 5. Re-run the latest no-coordinator matrix and close or reopen every dated
    checklist item.
 
@@ -324,8 +376,12 @@ exit gate of increment D, in Phase 6.
    - the Deneb Web UI, served by lighttpd built in this source build from the
      OpenWrt packages feed recipe, with only the modules the Deneb
      configuration uses;
-   - no Python, pip, setuptools, compiler, package feed daemon, LuCI, database,
-     or unused server packages;
+   - no Python of any kind: no interpreter, library, module, bytecode, or
+     script, and no package that depends on one. Every image build checks
+     the finished root filesystem and fails if it finds any
+     (see [Step 1 in detail](#step-1-in-detail));
+   - no pip, setuptools, compiler, package feed daemon, LuCI, database, or
+     unused server packages;
    - only required USB/MMC/filesystem/network/crypto support;
    - client-only networking: Ethernet and Wi-Fi station as DHCP clients, with
      no DHCP/DNS server, no access-point mode, and no AP-capable Wi-Fi daemon.
@@ -376,6 +432,122 @@ exit gate of increment D, in Phase 6.
 Exit gate: reproducible Python-free image, safe update/rollback, full target
 matrix, and resource results no worse than the legacy Deneb base.
 
+### Step 1 in detail
+
+Step 1 of the planned sequence is the first work on this phase. It is done
+when each of the six pieces below is done. Together they meet the exit
+condition of
+[row 1 in PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress): GitHub
+Actions builds the image from a clean checkout and public upstream inputs,
+and that image boots from RAM on the printer with display, touch, and the
+controller link working. Nothing in step 1 writes the printer's flash.
+
+Where the work goes:
+
+| Path | Holds |
+| --- | --- |
+| `image/` | The whole recipe. A new top-level directory |
+| `image/dts/` | The printer device tree |
+| `image/patches/` | Patches to OpenWrt, kept few |
+| `image/files/` | Default configuration files for the root filesystem |
+| `image/packages/` | The Deneb package feed: one OpenWrt package per Deneb component, building the sources in `ui/`, `printsvc/`, `web/`, `dfsvc/`, and `common/` where they are |
+| `image/` top level | The OpenWrt pin (tag, commit, and feed commits), the configuration seed, and one build script that CI and a developer both run |
+| `.github/workflows/image.yml` | Builds the image and keeps it as a workflow artifact with checksums. It publishes nothing |
+
+File names inside `image/` are chosen by whoever adds them.
+`packages/ssh-bootstrap/` is the retired get-started package and is not the
+place for image packages. The existing cross-build in `tools/` and
+[BUILD_ENVIRONMENT.md](BUILD_ENVIRONMENT.md) belongs to the retired update
+package; the image does not use it, and it is left as it is until step 5
+deletes it.
+
+The pieces, in order. Each is one pull request, and each later piece builds
+on the one before:
+
+1. **Recipe and CI.** The pin, the configuration seed, the build script, and
+   the workflow. The seed already leaves out what Phase 3 item 2 forbids and sets
+   client-only networking. The OpenWrt build system needs a Python
+   interpreter on the build machine, and the owner allows that
+   (2026-12-10); the recipe adds no Python file of its own. The build script
+   ends with a check of the finished root filesystem and of the list of
+   installed packages. The check fails the build if it finds any of these:
+   - an installed package whose name or whose dependencies name Python;
+   - an executable named `python*`, or a file that is a Python interpreter
+     under another name;
+   - a `libpython*` library, or a program linked against one;
+   - a Python library directory, such as `/usr/lib/python*`;
+   - a `.py`, `.pyc`, or `.pyo` file;
+   - a script whose first line names Python.
+
+   A Python script with no file extension and no first line that names
+   Python cannot be told apart from other text. It cannot run, because the
+   checks above keep every interpreter out of the image.
+
+   Done when the workflow builds an image from a clean checkout, the build
+   can be repeated from the pin alone, that check passes on the image, a
+   self-test shows the check failing once for each form in the list above,
+   the new paths are known to `tools/select-ci-validation.sh` and to the
+   Validation section of `AGENTS.md`, and what the build fetches is recorded
+   in [SOURCE_PROVENANCE.md](SOURCE_PROVENANCE.md). No printer is needed.
+2. **Printer device tree.** Written from the probe's
+   ["Device tree used"](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md#device-tree-used)
+   and its hardware facts. The test device trees of the probe were not
+   committed; this piece writes the tree new and commits it. Until step 4,
+   every tree marks the `firmware` partition read-only, as the probe's did,
+   and has no reset key. Done when CI produces the RAM-boot file of Phase 3 item 5
+   (one raw kernel file with the device tree appended) and it boots on the
+   printer to a serial console, with the flash partitions hashing the same
+   before and after.
+3. **Display.** A kernel driver for the ILI9341 panel in SPI mode 0 with
+   inversion on, giving `deneb-ui` the framebuffer it opens (`/dev/fb0`,
+   320x240, RGB565; see `ui/src/drivers/fb_driver.c`). Done when a frame
+   shows on the panel with correct geometry and colours.
+4. **Touch.** Touch events reach the input device `deneb-ui` reads
+   (`/dev/input/event0`; see `ui/src/drivers/touch_driver.c`). This needs the
+   GPIO 16 interrupt routing fixed or replaced. Done when touches are
+   reported at the right positions.
+5. **Backlight and reset button.** Backlight on GPIO 19 as a GPIO. The reset
+   button on GPIO 38 belongs to Deneb and has no OpenWrt action. Done when
+   the running image switches the backlight on and off through GPIO 19,
+   reads the reset button on GPIO 38 as pressed and as released, and a press
+   of any length causes no reboot and no other action.
+6. **Deneb packages.** Every Deneb component is a package of the source
+   build, with init scripts that do not depend on stock paths, lighttpd from
+   the OpenWrt packages feed, and the carried controller firmware file. Done
+   when the RAM-booted image shows the Deneb touchscreen UI and
+   `deneb-printsvc` reads the controller's status over `/dev/ttyS1` at
+   250000 baud. That is what "the controller link working" means here: status
+   is read, and no motion and no heating is commanded.
+
+Rules for all of step 1:
+
+- No flash writes. The RAM boot of Phase 3 item 5 is the only way an image is
+  run.
+  Loading from USB is slow (about 24 kB/s), so keep the RAM-boot file small.
+- No image accepts a network login with an empty or known password. Until
+  the owner decides remote shell access
+  (see [Open Owner Decisions](#open-owner-decisions)), the configuration
+  seed leaves the SSH server out, and tests use the serial console. A stock
+  OpenWrt configuration would accept a root login with no password from the
+  network the printer joins.
+- A test on the printer needs the owner's authorization: it reboots the
+  printer and needs the reset button held and a serial console at the
+  bootloader, which has the baud-rate quirk the probe describes. Someone
+  without access to a printer hands over the workflow artifact and the exact
+  steps. A piece that needs the printer is not done until its result is
+  recorded in `docs/evidence/`.
+- No heating and no motion.
+- Console logs, flash dumps, and anything else with unit identifiers stay out
+  of Git.
+- The public site's progress table changes when the step starts and when it
+  finishes ([website/README.md](../website/README.md)).
+
+Not needed to finish step 1, and finished before step 4 writes the image to
+flash: the flash-reset behaviour, SD/MMC and the persistent data and log
+partitions, and keeping the factory data and the U-Boot environment (all in
+Phase 3 item 3), and the frame-light and fan GPIOs. The sysupgrade image of
+Phase 3 item 6 is step 4.
+
 ## Phase 4 - Independent Firmware Product
 
 1. Build and prove the install route (decided 2026-12-09). One install file on
@@ -388,6 +560,11 @@ matrix, and resource results no worse than the legacy Deneb base.
    that screen, and that package stays in the repository until this install
    works. The two-stage get-started migration itself is retired. Every step
    here writes flash and needs the owner's explicit authorization.
+   The two screens list different files: the stock screen installed the
+   get-started package as an `.img` file, and old Deneb's screen lists only
+   files ending in `.deneb` (`ui/src/screens/screen_update.c`). How the same
+   install file is offered to both, for example the same content under two
+   names, is settled and proven in this item.
 2. Replace stock-patching `.deneb` installation with Deneb-owned signed image
    and package/update metadata. A `.deneb` firmware image is the raw sysupgrade
    image with version and signature metadata appended, intended so that the
@@ -495,7 +672,10 @@ and protocol port:
 5. Publish versioned profiles and start/end templates for each supported slicer.
    Add representative generated-G-code fixtures and a preflight validator that
    classifies commands as pass-through, rewritten, Deneb-only,
-   controller-private, unsupported, or unsafe/conflicting.
+   controller-private, unsupported, or unsafe/conflicting. Profiles and the
+   preflight check for the stock controller firmware are delivered first, in
+   [Phase 6, Part B](#part-b---denebs-own-features); this item extends them
+   to Deneb's own build.
 6. Inventory every E2-specific hardware behavior from the UltiMaker branch:
    pins, ADC/ADS101X, PWM, steppers/current, power FET sequencing, board ID,
    watchdog, thermals, endstops, fan/light behavior, bootloader and flash size.
