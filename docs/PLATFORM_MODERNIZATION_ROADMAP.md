@@ -443,16 +443,33 @@ exit gate of increment D, in Phase 6.
      after a watchdog reset the bootloader may not read flash until a power
      cycle. Fix it, or prove on hardware that a watchdog reset restarts the
      printer without a power cycle;
-   - SD/MMC and persistent data/log partition mounting. The image sets up
-     a blank or replaced card by itself and never needs a card prepared by
-     hand. UltiMaker firmware does this at startup: when either of its two
-     ext4 partitions, one for print files and one for logs, is missing, it
+   - SD/MMC and persistent data/log partition mounting. The owner reports
+     that UltiMaker support treats the card as replaceable, so the image
+     never needs a card that was prepared on another computer. What happens
+     to a card that holds something is the user's choice (owner decision,
+     2026-12-10):
+     - a blank card, with no partition table and no filesystem, is set up
+       by the image itself. Nothing can be lost;
+     - a card that holds anything else is never erased without the user's
+       confirmation. When the image finds a card that is not the one it had
+       before, the touchscreen alerts the user, who chooses to format the
+       card or to use it as it is. Formatting is the reformat option of
+       Phase 6, Part B, with its warning and confirmation. Until the alert
+       exists, the image leaves such a card as it is;
+     - the image does not erase a card that already has its partitions.
+
+     UltiMaker firmware does not ask. When either of its two ext4
+     partitions, one for print files and one for logs, is missing, it
      writes a new partition table and formats both
-     ([SD card findings](evidence/SD_CARD_STORAGE_FINDINGS.md)). The owner
-     reports that UltiMaker support treats the card as replaceable. Setting
-     up a card erases everything on it, so a replacement card with other
-     files on it loses them; the site says so before an image is offered.
-     The image does not erase a card that already has its partitions.
+     ([SD card findings](evidence/SD_CARD_STORAGE_FINDINGS.md)).
+
+     Not decided: how the image recognises a changed card, which formats
+     "use it as it is" accepts, and what the printer can do while it has no
+     usable card. The proposal for the first point is to store the card
+     identity that the kernel reports and to compare it at startup; the
+     kernel of the UltiMaker firmware base reports one for the owner's card
+     (same findings), and this is not tested on the image's kernel.
+
      When the image sets up a card, it uses the whole card, whatever its
      size (owner decision, 2026-12-10). UltiMaker firmware always makes two
      4 GiB partitions and leaves the rest unused; on the owner's 16 GB card
@@ -881,7 +898,7 @@ yet.
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
 | Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen, and an optional startup melody. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The melody is not chosen; the owner wants it to feel like space or science fiction, and euphoric. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). Not decided: the melody itself, and how the melody is switched off | Feedback tones on touch input at the recorded pitches, the setting on both screens, off after an install and kept across a reboot, and the startup melody, which the user can switch off |
 | A touchscreen setting that switches the Web UI on and off | Planned (owner, 2026-12-10). No code exists; the Web UI is always on today. Decided by the owner: the Web UI is on after an install and has no password until the user sets one. Not decided: when this is built, and whether "off" also stops the REST API and printing from Cura over the network. All three are served by the same lighttpd and `deneb-api` ([WEB_UI.md](WEB_UI.md)) | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page and cannot control the printer through it, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
-| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | Planned (owner, 2026-12-10). No code exists. The reformat gives the card the image's layout, which uses the whole card (Phase 3 item 3), so it is also how a card with UltiMaker's two 4 GiB partitions gets its unused space. Decided by the owner: the option warns in red text that the card is erased, the user must confirm before anything is erased, and the option is refused while a print is active. Not decided: when this is built, and whether a card that holds another format is still set up at startup without asking, as Phase 3 item 3 says today, or only by this option | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
+| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | Planned (owner, 2026-12-10). No code exists. The reformat gives the card the image's layout, which uses the whole card (Phase 3 item 3), so it is also how a card with UltiMaker's two 4 GiB partitions gets its unused space. Decided by the owner: the option warns in red text that the card is erased, the user must confirm before anything is erased, and the option is refused while a print is active. The same option is what the alert for a changed card offers (Phase 3 item 3). Not decided: when this is built | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.
