@@ -42,7 +42,7 @@ extracted root filesystems, or other vendor images.
 
 Deneb should preserve a documented way for a user to intentionally install official UltiMaker firmware. Deneb signatures must never be presented as UltiMaker signatures.
 
-Link to UltiMaker's own download for the official image; never mirror or attach it. The tested image and its SHA-256 are in [Returning toward official firmware](website/content/docs/getting-started.md#returning-toward-official-firmware).
+Link to UltiMaker's own download for the official image; never mirror or attach it. The linked image and its SHA-256 are in [Returning toward official firmware](website/content/docs/getting-started.md#returning-toward-official-firmware).
 
 
 The machine-readable license map is REUSE.toml; canonical license texts are under LICENSES/. Run reuse lint before publication or release.

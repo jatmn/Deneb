@@ -439,9 +439,9 @@ redistribute it:
 
 - [`UM2C_00100503.img`](https://software.ultimaker.com/releases/firmware/214588/stable/UM2C_00100503/UM2C_00100503.img),
   firmware 1.5.3 (21,263,973 bytes, SHA-256
-  `774632587fc8b434f78efdde01f040483d1eb4616ddb38bcf3f216e322c939c7`). This is
-  the stock version the Deneb project audited. Check the SHA-256 after
-  downloading.
+  `774632587fc8b434f78efdde01f040483d1eb4616ddb38bcf3f216e322c939c7`). 1.5.3
+  is the version number the printer in Deneb's stock firmware audit reported.
+  Check the SHA-256 after downloading.
 
 Keep any personal full-flash backups you made before experimental work; Deneb
 does not currently ship a complete independent image/rollback product.
