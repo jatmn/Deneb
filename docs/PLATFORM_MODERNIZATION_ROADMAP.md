@@ -261,10 +261,14 @@ a complete replacement image with an independently tested recovery path.
 
    If a write fails and bootloader recovery cannot restore the printer, the
    failed flash is repaired or the part is replaced; the owner accepts that
-   (2026-12-10). For the controller, an AVR ISP programmer is the last
-   resort if its bootloader is ever lost. Whether the controller board has
-   an ISP header, and at which voltage the controller runs, is not checked
-   yet.
+   (2026-12-10). For the controller, in-system programming is the last
+   resort if its bootloader is ever lost. The main board, marked "E1
+   Mainboard V1.2", has a connector labelled ISP with a ribbon cable in it,
+   a JTAG header, and a reset button for the controller (owner's photos,
+   2026-12-10). UltiMaker firmware also sets up pins of the Omega2+ module
+   as the controller's programming lines (Phase 3 item 3). The pinout of
+   the ISP connector and the controller's supply voltage are not measured
+   yet; nothing is connected there before they are.
 5. Re-run the latest no-coordinator matrix and close or reopen every dated
    checklist item.
 
