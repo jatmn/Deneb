@@ -26,8 +26,8 @@ unsafe motion, heating, flashing, update, and recovery behavior.
 
 - `CONTRIBUTING.md` defines contribution scope and rejection policy.
 - `docs/PROJECT_STATUS.md` is the only human-maintained current-status
-  dashboard. Its planned sequence is the work order. The next task is the
-  first step of that sequence that is not done.
+  dashboard. Its planned sequence is the work order, and its work table says
+  which task is next.
 - `docs/PLATFORM_MODERNIZATION_ROADMAP.md` owns the goals, the direction, and
   the acceptance gates of each step. Its Direction section decides whether a
   piece of work is active or retired. Its list of open owner decisions names
@@ -70,10 +70,9 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
   add Python, ship a target runtime, or replace the printer Web UI. The Deneb
   image build under `image/` is the second exception: it uses the OpenWrt
   build system at the pinned release, as the roadmap's Direction requires.
-  That build system needs its own tools on the build machine, a Python
-  interpreter among them. They are prerequisites of the build machine, like
-  the compiler. Deneb still adds no Python source, and the image contains no
-  Python.
+  The image contains no Python. Whether the machine that builds it may run
+  the Python interpreter the OpenWrt build system needs is an open owner
+  decision in the roadmap; this file does not allow it.
 - New Python source, dependencies, tools, generated Python, and target-side
   Python use are forbidden.
 - Existing Python files are bounded legacy/host integration exceptions. Only

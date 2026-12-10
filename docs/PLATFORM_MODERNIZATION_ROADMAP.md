@@ -166,8 +166,9 @@ written at the place the last column names and the row is removed.
 
 | Decision | Needed before | Written at |
 | --- | --- | --- |
+| Whether the machine that builds the image may run a Python interpreter. The OpenWrt build system needs one on the build machine and does not run without it. `AGENTS.md` forbids new Python tools and does not say whether that covers a prerequisite of the build machine. No Python source is added to the repository and none is in the image either way | The first CI build of the image (step 1, piece 1) | `AGENTS.md` and `CONTRIBUTING.md`, Technical Direction |
 | Which printer runs the steps that write flash, and whether a second printer or controller is used as the test target | Step 2 | Phase 0 item 4 |
-| Remote shell access on the image: whether it has SSH, and how the login is protected. Until this is decided no image has a network login with a known password, and test images use the serial console | The first image that leaves a developer's bench | Phase 3 item 2 |
+| Remote shell access on the image: whether it has SSH, and how the login is protected. Proposal until then: no image has a network login with a known password, and test images use the serial console | The first image that leaves a developer's bench | Phase 3 item 2 |
 | The rule for when an update from one Deneb image to a newer one wipes user data | The updater is built (step 5) | Direction, "Three install paths" |
 | Whether and how the installer installs an image without a Deneb signature, and whether it accepts a raw OpenWrt image at all | The installer is built (step 5) | Phase 4 item 2 |
 | The release channels, and what a scheduled build is offered as | The release process is built (step 5) | Phase 4 item 9 |
@@ -175,7 +176,8 @@ written at the place the last column names and the row is removed.
 | Whether authentication for network control must be in place for the first release | An image is offered to users | Phase 4 item 9 |
 | Wi-Fi setup without a USB stick | That work starts (step 7) | Phase 6, Part A, item 3 |
 
-None of these holds back step 1.
+The first row holds back step 1: its build cannot run in CI until the owner
+answers. None of the others does.
 
 Some choices are engineering choices, not owner decisions. Whoever does the
 work makes them, measures where the item says to measure, and records the
@@ -446,7 +448,7 @@ The pieces, in order. Each is one pull request, and each later piece builds
 on the one before:
 
 1. **Recipe and CI.** The pin, the configuration seed, the build script, and
-   the workflow. The seed already leaves out what item 2 forbids and sets
+   the workflow. The seed already leaves out what Phase 3 item 2 forbids and sets
    client-only networking. Done when the workflow builds an image from a
    clean checkout, the build can be repeated from the pin alone, the new
    paths are known to `tools/select-ci-validation.sh` and to the Validation
@@ -457,7 +459,7 @@ on the one before:
    and its hardware facts. The test device trees of the probe were not
    committed; this piece writes the tree new and commits it. Until step 4,
    every tree marks the `firmware` partition read-only, as the probe's did,
-   and has no reset key. Done when CI produces the RAM-boot file of item 5
+   and has no reset key. Done when CI produces the RAM-boot file of Phase 3 item 5
    (one raw kernel file with the device tree appended) and it boots on the
    printer to a serial console, with the flash partitions hashing the same
    before and after.
@@ -481,7 +483,8 @@ on the one before:
 
 Rules for all of step 1:
 
-- No flash writes. The RAM boot of item 5 is the only way an image is run.
+- No flash writes. The RAM boot of Phase 3 item 5 is the only way an image is
+  run.
   Loading from USB is slow (about 24 kB/s), so keep the RAM-boot file small.
 - A test on the printer needs the owner's authorization: it reboots the
   printer and needs the reset button held and a serial console at the
@@ -498,8 +501,8 @@ Rules for all of step 1:
 Not needed to finish step 1, and finished before step 4 writes the image to
 flash: the flash-reset behaviour, SD/MMC and the persistent data and log
 partitions, and keeping the factory data and the U-Boot environment (all in
-item 3), and the frame-light and fan GPIOs. The sysupgrade image of item 6
-is step 4.
+Phase 3 item 3), and the frame-light and fan GPIOs. The sysupgrade image of
+Phase 3 item 6 is step 4.
 
 ## Phase 4 - Independent Firmware Product
 
