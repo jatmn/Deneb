@@ -489,9 +489,9 @@ fault/print matrix and can be restored through the native AVR recovery tool.
 
 ## Phase 6 - Stock Parity And Deneb Features
 
-This phase is step 7 of the planned sequence. It starts when the image
-installs, updates, and recovers on hardware and the application gates of
-Phase 1 pass on it. It does not wait for Phase 5. It turns a Deneb that works
+This phase is step 7 of the planned sequence. It starts when steps 1 to 6 are
+done: the image installs, updates, and recovers on hardware, and the
+application gates pass on it. It does not wait for Phase 5. It turns a Deneb that works
 into a Deneb that is complete: nothing an owner had on UltiMaker firmware is
 missing without a decision, and everything Deneb adds is finished.
 
@@ -534,17 +534,18 @@ Three rules hold for the whole phase:
    - Wi-Fi setup without a USB stick. UltiMaker firmware used an access point
      and a setup page; Deneb is client only and reads a `wifi.txt` file from
      USB. The access point does not come back.
-   - Telling the owner that a newer Deneb exists. UltiMaker firmware checked
-     for updates by itself; a Deneb image is installed from USB. Whether the
-     printer checks for a newer release is decided together with the release
-     channels of Phase 4 item 9, and it never installs one silently.
+   - Telling the owner that a newer firmware exists. UltiMaker firmware
+     checked for updates by itself and showed a notice. Old Deneb does not
+     use that notice and does not install UltiMaker updates, and a Deneb
+     image is installed from USB. Whether the printer checks for a newer
+     Deneb release is decided together with the release channels of Phase 4
+     item 9. It never installs one silently.
 
 Dropped on purpose, and not parity gaps:
 
 | Stock function | Decision |
 | --- | --- |
-| Access-point and captive-portal Wi-Fi setup, with its DHCP and DNS services | Dropped. Deneb is client only (Direction) |
-| UltiMaker's firmware update notifications, and UltiMaker updates installed as updates | Dropped. Deneb installs Deneb images. An UltiMaker image is installed only to return the printer to UltiMaker firmware |
+| Access-point and captive-portal Wi-Fi setup, with its DHCP and DNS services | Dropped. Deneb is client only (Direction, owner decision of 2026-12-09) |
 
 Add a row to this table only with the owner's decision.
 
