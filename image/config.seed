@@ -10,10 +10,10 @@ CONFIG_TARGET_ramips=y
 CONFIG_TARGET_ramips_mt76x8=y
 CONFIG_TARGET_ramips_mt76x8_DEVICE_onion_omega2p=y
 
-# Build both the RAM-bootable initramfs kernel image (used throughout step 1)
-# and the squashfs sysupgrade image.
+# Build only the RAM-bootable initramfs kernel image during step 1.
+# The flashable squashfs sysupgrade image belongs to step 4 (Phase 3 item 6).
 CONFIG_TARGET_ROOTFS_INITRAMFS=y
-CONFIG_TARGET_ROOTFS_SQUASHFS=y
+# CONFIG_TARGET_ROOTFS_SQUASHFS is not set
 
 # Standard SSH server (disabled at boot via DISABLED_SERVICES=dropbear and
 # image/files/etc/config/dropbear; root password set in image/files/etc/shadow).

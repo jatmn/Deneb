@@ -47,22 +47,22 @@ EOF
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --work-dir)
-            [ "$#" -ge 2 ] || usage
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
             work_dir=$2
             shift 2
             ;;
         --output-dir)
-            [ "$#" -ge 2 ] || usage
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
             output_dir=$2
             shift 2
             ;;
         --dl-dir)
-            [ "$#" -ge 2 ] || usage
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
             dl_dir=$2
             shift 2
             ;;
         --jobs)
-            [ "$#" -ge 2 ] || usage
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
             jobs=$2
             shift 2
             ;;
@@ -95,19 +95,58 @@ if [ "$(id -u)" -eq 0 ] && [ "${FORCE_UNSAFE_CONFIGURE:-0}" != "1" ]; then
     exit 1
 fi
 
-for tool in git make patch readelf strings sha256sum rsync find awk grep; do
+for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'FAIL: required host tool is missing: %s\n' "$tool" >&2
         exit 1
     fi
 done
 
+is_same_or_ancestor() {
+    local candidate=$1 target=$2
+    [ "$candidate" = "/" ] || [ "$candidate" = "$target" ] || [ "${target#"$candidate"/}" != "$target" ]
+}
+
+check_managed_dir() {
+    local label=$1 path=$2
+    if is_same_or_ancestor "$path" "$repo_root"; then
+        printf 'FAIL: %s (%s) must not be /, the repository root, or an ancestor of %s\n' \
+            "$label" "$path" "$repo_root" >&2
+        exit 1
+    fi
+    if [ -n "${HOME:-}" ] && [ "$path" = "$HOME" ]; then
+        printf 'FAIL: %s (%s) must not be HOME\n' "$label" "$path" >&2
+        exit 1
+    fi
+}
+
+work_dir=$(realpath -m -- "$work_dir")
+output_dir=$(realpath -m -- "$output_dir")
+check_managed_dir "--work-dir" "$work_dir"
+check_managed_dir "--output-dir" "$output_dir"
+if is_same_or_ancestor "$work_dir" "$output_dir" || is_same_or_ancestor "$output_dir" "$work_dir"; then
+    printf 'FAIL: --work-dir (%s) and --output-dir (%s) must not overlap\n' "$work_dir" "$output_dir" >&2
+    exit 1
+fi
+
 mkdir -p "$(dirname -- "$work_dir")" "$(dirname -- "$output_dir")"
-work_dir=$(cd -- "$(dirname -- "$work_dir")" && pwd)/$(basename -- "$work_dir")
-output_dir=$(cd -- "$(dirname -- "$output_dir")" && pwd)/$(basename -- "$output_dir")
 if [ -n "$dl_dir" ]; then
+    dl_dir=$(realpath -m -- "$dl_dir")
     mkdir -p "$dl_dir"
-    dl_dir=$(cd -- "$dl_dir" && pwd)
+fi
+
+# Serialize concurrent builds targeting the same work or output directory.
+work_lock="${work_dir}.lock"
+output_lock="${output_dir}.lock"
+exec 8>"$work_lock"
+if ! flock -n 8; then
+    printf 'FAIL: another image build is already using --work-dir %s (lock: %s)\n' "$work_dir" "$work_lock" >&2
+    exit 1
+fi
+exec 9>"$output_lock"
+if ! flock -n 9; then
+    printf 'FAIL: another image build is already using --output-dir %s (lock: %s)\n' "$output_dir" "$output_lock" >&2
+    exit 1
 fi
 
 if [ "$clean_work" -eq 1 ] && [ -e "$work_dir" ]; then
@@ -116,7 +155,14 @@ fi
 
 build_start=$(date +%s)
 timings_file=$(mktemp)
-trap 'rm -f "$timings_file"' EXIT
+stage_dir=''
+cleanup() {
+    rm -f "$timings_file"
+    if [ -n "$stage_dir" ] && [ -d "$stage_dir" ]; then
+        rm -rf "$stage_dir"
+    fi
+}
+trap cleanup EXIT
 
 record_stage() {
     local name=$1 start=$2 now elapsed
@@ -172,6 +218,9 @@ fi
 record_stage patches "$t0"
 
 # 3. Configure and update pinned packages feed only.
+# Piece 1 does not install feed packages yet (lighttpd comes in piece 6), but
+# fetching and asserting OPENWRT_PACKAGES_FEED_COMMIT now verifies the feed pin
+# from a clean checkout.
 t0=$(date +%s)
 cat > "$work_dir/feeds.conf" <<EOF
 src-git packages ${OPENWRT_PACKAGES_FEED_REPO}^${OPENWRT_PACKAGES_FEED_COMMIT}
@@ -191,7 +240,7 @@ if [ -n "$dl_dir" ]; then
     if [ -L "$work_dir/dl" ]; then
         rm -f "$work_dir/dl"
     elif [ -d "$work_dir/dl" ]; then
-        cp -an "$work_dir/dl/." "$dl_dir/" 2>/dev/null || true
+        rsync -a --ignore-existing "$work_dir/dl/" "$dl_dir/"
         rm -rf "$work_dir/dl"
     fi
     ln -s "$dl_dir" "$work_dir/dl"
@@ -222,6 +271,7 @@ require_config_y CONFIG_PACKAGE_dropbear
 require_config_y CONFIG_PACKAGE_wpa-supplicant-mbedtls
 
 for forbidden_sym in \
+    CONFIG_TARGET_ROOTFS_SQUASHFS \
     CONFIG_PACKAGE_dnsmasq \
     CONFIG_PACKAGE_dnsmasq-full \
     CONFIG_PACKAGE_odhcpd \
@@ -287,7 +337,7 @@ fi
 
 shopt -s nullglob
 manifests=("$target_bin_dir"/*onion_omega2p*.manifest)
-images=("$target_bin_dir"/*onion_omega2p*.bin)
+images=("$target_bin_dir"/*onion_omega2p*initramfs*.bin)
 shopt -u nullglob
 
 if [ "${#manifests[@]}" -ne 1 ]; then
@@ -295,8 +345,9 @@ if [ "${#manifests[@]}" -ne 1 ]; then
         "$target_bin_dir" "${#manifests[@]}" >&2
     exit 1
 fi
-if [ "${#images[@]}" -eq 0 ]; then
-    printf 'FAIL: no onion_omega2p image binaries found in %s\n' "$target_bin_dir" >&2
+if [ "${#images[@]}" -ne 1 ]; then
+    printf 'FAIL: expected 1 onion_omega2p initramfs image in %s, found %d\n' \
+        "$target_bin_dir" "${#images[@]}" >&2
     exit 1
 fi
 manifest_file=${manifests[0]}
@@ -308,26 +359,34 @@ printf '==> Checking image policy (SSH, root password, client-only networking)\n
 bash "$script_dir/check-image-policy.sh" --rootfs "$rootfs_dir" --manifest "$manifest_file"
 record_stage checks "$t0"
 
-# 8. Collect artifacts and write SHA256SUMS.
-rm -rf "$output_dir"
-mkdir -p "$output_dir"
-cp -- "${images[@]}" "$manifest_file" "$output_dir/"
-cp -- "$work_dir/.config" "$output_dir/openwrt.config"
+# 8. Stage artifacts, verify checksums, and replace output_dir atomically.
+stage_dir=$(mktemp -d "$(dirname -- "$output_dir")/.image-stage.XXXXXX")
+cp -- "${images[@]}" "$manifest_file" "$stage_dir/"
+cp -- "$work_dir/.config" "$stage_dir/openwrt.config"
 
 deneb_commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)
+deneb_worktree_dirty=false
+if [ "$deneb_commit" != "unknown" ]; then
+    if [ -n "$(git -C "$repo_root" status --porcelain -- image/)" ]; then
+        deneb_commit="${deneb_commit}-dirty"
+        deneb_worktree_dirty=true
+    fi
+fi
+
 total_seconds=$(( $(date +%s) - build_start ))
 {
     printf 'deneb_commit=%s\n' "$deneb_commit"
+    printf 'deneb_worktree_dirty=%s\n' "$deneb_worktree_dirty"
     printf 'openwrt_tag=%s\n' "$OPENWRT_TAG"
     printf 'openwrt_commit=%s\n' "$OPENWRT_COMMIT"
     printf 'openwrt_packages_feed_commit=%s\n' "$OPENWRT_PACKAGES_FEED_COMMIT"
     printf 'disabled_services=dropbear\n'
     cat "$timings_file"
     printf 'total_seconds=%d\n' "$total_seconds"
-} > "$output_dir/build-metadata.txt"
+} > "$stage_dir/build-metadata.txt"
 
 (
-    cd "$output_dir"
+    cd "$stage_dir"
     sums_tmp=$(mktemp)
     trap 'rm -f "$sums_tmp"' EXIT
     LC_ALL=C sha256sum -- * > "$sums_tmp"
@@ -335,6 +394,11 @@ total_seconds=$(( $(date +%s) - build_start ))
     mv "$sums_tmp" SHA256SUMS
     sha256sum --check SHA256SUMS
 )
+
+chmod 0755 "$stage_dir"
+rm -rf -- "$output_dir"
+mv -- "$stage_dir" "$output_dir"
+stage_dir=''
 
 printf '==> Build complete in %ds. Artifacts in %s:\n' "$total_seconds" "$output_dir"
 ls -lh "$output_dir"

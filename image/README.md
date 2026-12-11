@@ -85,13 +85,18 @@ bash image/check-no-python-selftest.sh
 
 Dropbear is installed in the image, disabled at boot (no `/etc/rc.d/S*dropbear`
 symlink and `option enable '0'` in `/etc/config/dropbear`), and `root` has the
-default password `deneb` from Phase 4 item 10. A developer who needs SSH on a
-RAM-booted step 1 test image starts it from the serial console:
+public default password `deneb` decided by the owner in Phase 4 item 10. A
+developer who needs SSH on a RAM-booted step 1 test image starts it from the
+serial console:
 
 ```sh
 uci set dropbear.main.enable='1'
 /etc/init.d/dropbear start
 ```
+
+Because `deneb` is a known public default password, only enable SSH on a
+trusted local network, change the password with `passwd` (or install an SSH
+key) if leaving SSH running, and stop `dropbear` when testing is finished.
 
 ## Python check method and limitations
 

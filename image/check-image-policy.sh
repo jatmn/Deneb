@@ -131,14 +131,60 @@ net_cfg="$rootfs/etc/config/network"
 if [ ! -f "$net_cfg" ]; then
     fail "missing /etc/config/network"
 else
-    if ! grep -Eq "^[[:space:]]*option[[:space:]]+proto[[:space:]]+'?dhcp'?" "$net_cfg"; then
-        fail "/etc/config/network does not configure DHCP client interfaces"
-    fi
-    if grep -Fq "192.168.1.1" "$net_cfg"; then
-        fail "/etc/config/network still contains static router LAN IP 192.168.1.1"
-    fi
     if grep -Eq "^[[:space:]]*option[[:space:]]+type[[:space:]]+'?bridge'?" "$net_cfg"; then
         fail "/etc/config/network contains router bridge configuration"
+    fi
+    # Parse each UCI interface section individually: lan (eth0) and wwan must
+    # both be DHCP clients, and no non-loopback interface may use static
+    # addressing or specify an ipaddr.
+    net_issues=$(awk '
+        function strip_q(s) {
+            gsub(/^["'\'']|["'\'']$/, "", s)
+            return s
+        }
+        /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+        /^[[:space:]]*config[[:space:]]+/ {
+            sec_type = $2
+            sec_name = (NF >= 3) ? strip_q($3) : ""
+            if (sec_type == "interface" && sec_name != "") {
+                ifaces[sec_name] = 1
+            }
+            next
+        }
+        sec_type == "interface" && sec_name != "" && /^[[:space:]]*option[[:space:]]+/ {
+            key = $2
+            val = (NF >= 3) ? strip_q($3) : ""
+            if (key == "proto") proto[sec_name] = val
+            else if (key == "device") dev[sec_name] = val
+            else if (key == "ipaddr") has_ip[sec_name] = val
+        }
+        END {
+            if (!("lan" in ifaces)) print "missing interface lan"
+            else {
+                if (dev["lan"] != "eth0") print "interface lan device is not eth0"
+                if (proto["lan"] != "dhcp") print "interface lan proto is not dhcp"
+            }
+            if (!("wwan" in ifaces)) print "missing interface wwan"
+            else if (proto["wwan"] != "dhcp") print "interface wwan proto is not dhcp"
+
+            for (name in ifaces) {
+                if (name == "loopback") continue
+                if (proto[name] == "static") {
+                    print "non-loopback interface " name " uses static proto"
+                }
+                if (name in has_ip) {
+                    print "non-loopback interface " name " sets static ipaddr " has_ip[name]
+                }
+            }
+        }
+    ' "$net_cfg")
+    if [ -n "$net_issues" ]; then
+        while IFS= read -r issue; do
+            [ -n "$issue" ] || continue
+            fail "/etc/config/network: $issue"
+        done <<EOF
+$net_issues
+EOF
     fi
 fi
 

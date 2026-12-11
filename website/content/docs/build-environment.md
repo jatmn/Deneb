@@ -11,7 +11,7 @@ releaseNotice: false
 
 <div class="deneb-callout deneb-callout-danger">
   <p class="deneb-callout-title">There is no installable Deneb image yet</p>
-  <p>Step 1 of the image build has started: the repository now builds a client-only OpenWrt <code>v25.12.6</code> base image on Linux and in GitHub Actions, verified to contain no Python. It does not yet include the printer device tree, display, touch, backlight, reset button, or Deneb packages. Do not flash it to a printer; nothing you can build today is a Deneb release.</p>
+  <p>Step 1 of the image build has started: the repository now builds a client-only OpenWrt <code>v25.12.6</code> RAM-boot base image on Linux and in GitHub Actions, checked by a static audit against the finished root filesystem and package list for Python (with the audit's documented limits in <code>image/README.md</code>). It does not yet include the printer device tree, display, touch, backlight, reset button, or Deneb packages. Do not flash it to a printer; nothing you can build today is a Deneb release.</p>
 </div>
 
 ## What the image build does now

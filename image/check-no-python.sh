@@ -136,14 +136,25 @@ check_packages() {
     fi
 
     if [ -d "$opkg_info" ]; then
-        local ctrl
+        local ctrl_list ctrl
+        ctrl_list=$(mktemp)
+        if ! find "$opkg_info" -maxdepth 1 -type f -name '*.control' -print0 > "$ctrl_list"; then
+            rm -f "$ctrl_list"
+            report_finding form-1-package "failed to traverse opkg control directory: $opkg_info"
+            return 0
+        fi
         while IFS= read -r -d '' ctrl; do
+            if [ ! -s "$ctrl" ]; then
+                report_finding form-1-package "empty opkg control file: ${ctrl#"$rootfs"}"
+                continue
+            fi
             db_found=1
             while IFS= read -r hit; do
                 [ -n "$hit" ] || continue
                 report_finding form-1-package "opkg control ${ctrl#"$rootfs"}: $hit"
             done < <(grep -Ei '^(Package|Depends|Provides):' "$ctrl" | grep -Ei "$PKG_PYTHON_RE" || true)
-        done < <(find "$opkg_info" -maxdepth 1 -type f -name '*.control' -print0)
+        done < "$ctrl_list"
+        rm -f "$ctrl_list"
     fi
 
     if [ "$db_found" -eq 0 ]; then
@@ -210,7 +221,14 @@ check_elf() {
 }
 
 check_filesystem() {
-    local path rel base lower_base target target_base magic first_line
+    local list_file path rel base lower_base target target_base magic first_line
+
+    list_file=$(mktemp)
+    if ! find "$rootfs" -mindepth 1 -print0 > "$list_file"; then
+        rm -f "$list_file"
+        report_finding form-2-interpreter "filesystem traversal failed (unreadable path under $rootfs)"
+        return 0
+    fi
 
     while IFS= read -r -d '' path; do
         rel=${path#"$rootfs"}
@@ -259,6 +277,11 @@ check_filesystem() {
 
         [ -f "$path" ] || continue
 
+        if [ ! -r "$path" ]; then
+            report_finding form-2-interpreter "unreadable file cannot be audited: $rel"
+            continue
+        fi
+
         # Form 3: libpython* library files.
         case "$lower_base" in
             libpython*)
@@ -291,7 +314,8 @@ check_filesystem() {
                 report_finding form-6-shebang "script with Python shebang: $rel ($first_line)"
             fi
         fi
-    done < <(find "$rootfs" -mindepth 1 -print0)
+    done < "$list_file"
+    rm -f "$list_file"
 }
 
 check_packages

@@ -21,7 +21,11 @@ for tool in cc readelf strings; do
 done
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+cleanup() {
+    chmod -R u+rwx "$tmp" 2>/dev/null || true
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
 
 # Seed a clean OpenWrt-like rootfs with apk metadata, shell scripts, and a
 # normal ELF binary so false positives are also tested.
@@ -156,10 +160,20 @@ Depends: libc
 EOF
 expect_pass "clean rootfs with opkg db" "$root" "$clean_manifest"
 
-# Fail-closed when no package database exists.
+# Fail-closed when no package database exists (even with an empty opkg/info dir).
 seed_clean "$root"
 rm -rf "$root/lib/apk"
-expect_fail "rootfs without package database" "form-1-package" "$root"
+mkdir -p "$root/usr/lib/opkg/info"
+expect_fail "rootfs with only an empty opkg/info directory" "form-1-package" "$root"
+
+# Fail-closed when a directory in rootfs cannot be traversed (skip only if root).
+if [ "$(id -u)" -ne 0 ]; then
+    seed_clean "$root"
+    mkdir -p "$root/usr/restricted"
+    chmod 000 "$root/usr/restricted"
+    expect_fail "rootfs with unreadable directory" "form-2-interpreter" "$root" "$clean_manifest"
+    chmod 700 "$root/usr/restricted"
+fi
 
 # Form 1a: installed package whose name names Python (apk db).
 seed_clean "$root"
