@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 #
-# Functions for the archive that image/build.sh keeps between builds
-# (--host-cache). This file is sourced, not run: by image/build.sh, by
-# image/build-archives-selftest.sh, and by .github/workflows/image.yml for
-# its cache key.
+# Functions for the archives that image/build.sh keeps between builds
+# (--host-cache and --build-cache). This file is sourced, not run: by
+# image/build.sh, by image/build-archives-selftest.sh, and by
+# .github/workflows/image.yml for its cache keys.
 #
 # An archive is two files in one directory: NAME.tar, and NAME.id with the
 # identity of the build that wrote it. A build uses an archive only when the
 # identity is its own.
 
 # Raise this number when the commands in image/build.sh that build the host
-# tools or the cross-toolchain change, or when the content or layout of an
-# archive changes. The number is part of every identity and of the cache key
-# in .github/workflows/image.yml, so every existing archive is then ignored
-# and replaced.
+# tools, the cross-toolchain, the kernel or the packages change, or when the
+# content or layout of an archive changes. The number is part of every
+# identity and of the cache keys in .github/workflows/image.yml, so every
+# existing archive is then ignored and replaced.
 BUILD_ARCHIVE_FORMAT=2
 
 # archive_host_description
@@ -78,6 +78,14 @@ archive_identity() {
         "$1" "$patches" "$config" "$4"
 }
 
+# build_tree_identity IDENTITY PACKAGES_FEED_COMMIT
+# Print the identity of a finished build tree: the identity above and the
+# commit of the packages feed. The tools and the toolchain are built without
+# the feed, so their archive does not depend on it. Packages come from it.
+build_tree_identity() {
+    printf '%s\npackages_feed_commit=%s\n' "$1" "$2"
+}
+
 # archive_state DIR NAME IDENTITY
 # Print "missing" when DIR holds no complete archive NAME, "different" when
 # it holds one written by a build with another identity, "usable" otherwise.
@@ -107,15 +115,16 @@ archive_discard_partial() {
     find "$1" -maxdepth 1 -type f -name ".$2.*" -delete
 }
 
-# archive_write WORK_DIR DIR NAME IDENTITY MEMBERS_FILE
+# archive_write WORK_DIR DIR NAME IDENTITY MEMBERS_FILE [TAR_OPTION...]
 # Write archive NAME from the paths listed in MEMBERS_FILE (NUL-separated,
 # relative to WORK_DIR). The identity file is removed first and written last,
 # so a stopped write never leaves an identity next to an archive it does not
 # describe.
 archive_write() {
     local work_dir=$1 dir=$2 name=$3 identity=$4 members=$5 tmp
+    shift 5
     tmp=$(mktemp "$dir/.$name.XXXXXX") || return 1
-    if ! tar -C "$work_dir" --null --files-from="$members" -cf "$tmp" ||
+    if ! tar -C "$work_dir" --null "$@" --files-from="$members" -cf "$tmp" ||
         ! printf '%s\n' "$identity" > "$tmp.id"; then
         rm -f "$tmp" "$tmp.id"
         return 1
@@ -124,9 +133,25 @@ archive_write() {
     mv -f -- "$tmp" "$dir/$name.tar" && mv -f -- "$tmp.id" "$dir/$name.id"
 }
 
+# Name of the file that marks a work directory in which an archive_extract
+# did not finish.
+ARCHIVE_EXTRACT_MARKER=.deneb-archive-extract-unfinished
+
 # archive_extract WORK_DIR DIR NAME
+# Unpack archive NAME into WORK_DIR. A marker file is in WORK_DIR for as long
+# as that takes. A stopped extraction leaves stamp files without the files
+# they stand for, and the marker is how the next build can tell
+# (archive_extract_unfinished).
 archive_extract() {
-    tar -C "$1" -xf "$2/$3.tar"
+    : > "$1/$ARCHIVE_EXTRACT_MARKER" || return 1
+    tar -C "$1" -xf "$2/$3.tar" || return 1
+    rm -f "$1/$ARCHIVE_EXTRACT_MARKER"
+}
+
+# archive_extract_unfinished WORK_DIR
+# Succeed when an archive_extract into WORK_DIR was stopped or failed.
+archive_extract_unfinished() {
+    [ -e "$1/$ARCHIVE_EXTRACT_MARKER" ]
 }
 
 # host_tools_members WORK_DIR
@@ -195,4 +220,106 @@ host_tools_refresh_stamps() {
             --host-staging-dir-stamp "staging_dir/$toolchain_name/stamp" \
             --refresh) || return 1
     done
+}
+
+# build_tree_members WORK_DIR
+# Print, NUL-separated and relative to WORK_DIR, what a finished build leaves
+# behind apart from the sources: the tools and the toolchain as above, the
+# kernel build directory, the stamp files and the installed files of every
+# package, and the built packages and images.
+#
+# The key pair of the build (private-key.pem, public-key.pem) is not listed.
+# OpenWrt signs the package index with it, not the single packages, and it
+# writes and signs that index again in every build. A build that starts from
+# the tree therefore makes a key pair of its own, and nobody who can read
+# the archive gets a private key.
+build_tree_members() {
+    local work_dir=$1
+    host_tools_members "$work_dir" || return 1
+    (
+        cd "$work_dir" || exit 1
+        shopt -s nullglob
+        target_build_dirs=(build_dir/target-*)
+        target_staging_dirs=(staging_dir/target-*)
+        if [ "${#target_build_dirs[@]}" -eq 0 ] || [ "${#target_staging_dirs[@]}" -eq 0 ] ||
+            [ ! -d bin ]; then
+            printf 'FAIL: the kernel and package build is missing in %s\n' "$work_dir" >&2
+            exit 1
+        fi
+        printf '%s\0' "${target_build_dirs[@]}" "${target_staging_dirs[@]}" bin
+        for optional in build_dir/hostpkg staging_dir/hostpkg staging_dir/packages; do
+            if [ -d "$optional" ]; then
+                printf '%s\0' "$optional"
+            fi
+        done
+    )
+}
+
+# build_tree_archive_write WORK_DIR DIR IDENTITY
+# Write the archive "build-tree" from the finished build in WORK_DIR. An
+# archive already in DIR stays as it is when this fails before the new one is
+# complete.
+#
+# .dep_files is OpenWrt's list of the kernel's source files with their file
+# times. It never matches another checkout and would make OpenWrt unpack and
+# build the kernel again; without it OpenWrt compares the times of those
+# files with the kernel's stamp and writes a new list.
+#
+# No file named private-key.pem goes into the archive, wherever it is (see
+# build_tree_members).
+build_tree_archive_write() {
+    local work_dir=$1 dir=$2 identity=$3 members status=0
+    archive_discard_partial "$dir" build-tree
+    members=$(mktemp "$dir/.build-tree.XXXXXX") || return 1
+    if build_tree_members "$work_dir" > "$members"; then
+        archive_write "$work_dir" "$dir" build-tree "$identity" "$members" \
+            --exclude=.dep_files --exclude=private-key.pem || status=1
+    else
+        status=1
+    fi
+    rm -f "$members"
+    return "$status"
+}
+
+# checkout_set_file_times WORK_DIR TIME
+# Give the files of the OpenWrt checkout in WORK_DIR, of the feed checkouts
+# under WORK_DIR/feeds, and of the downloaded source archives the file time
+# TIME (seconds since 1970).
+#
+# OpenWrt rebuilds a package, the kernel or a tool when one of these files is
+# newer than its stamp. A fresh checkout is newer than every stamp in an
+# archive, although an archive is only used with the same commit and patches.
+# With TIME older than the archive, OpenWrt sees the files as the build that
+# wrote the archive saw them. This does not hide a change: with
+# CONFIG_AUTOREMOVE the name of a stamp carries a hash of the content of the
+# files it stands for, so changed content asks for a stamp that does not
+# exist.
+#
+# Files that image/build.sh writes for each build (.config, files/) are not
+# in a checkout and keep their time: OpenWrt puts the root filesystem
+# together again because .config is new.
+checkout_set_file_times() {
+    local work_dir=$1 time=$2 repo
+    for repo in "$work_dir" "$work_dir"/feeds/*/; do
+        if [ -e "$repo/.git" ]; then
+            (
+                cd "$repo" || exit 1
+                git ls-files -z --cached --others --exclude-standard |
+                    xargs -0 -r touch -c -h -d "@$time"
+            ) || return 1
+        fi
+    done
+    if [ -d "$work_dir/dl/" ]; then
+        find -L "$work_dir/dl" -maxdepth 1 -type f -exec touch -c -d "@$time" {} + || return 1
+    fi
+}
+
+# build_tree_restore WORK_DIR DIR TIME
+# Put the archive "build-tree" into the fresh checkout WORK_DIR, whose files
+# get the time TIME first (see checkout_set_file_times). The archive keeps
+# the file times of the build that wrote it, so OpenWrt then rebuilds what
+# changed since that build and nothing else.
+build_tree_restore() {
+    checkout_set_file_times "$1" "$3" || return 1
+    archive_extract "$1" "$2" build-tree
 }
