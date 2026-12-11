@@ -236,13 +236,19 @@ printf 'PASS: stand-in dtc rejects wrong -I/-O mode\n'
 expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$clean_dtb"
 expect_pass "clean RAM-boot image with --kernel provenance check" --image "$clean_img" --kernel "$clean_kernel" --dtb "$clean_dtb"
 
-# Binary / framing rejections (known non-raw formats)
+# Driver markers must stand alone in the kernel, before the appended DTB.
 for marker in fb_ili9341 ilitek,ili9341; do
     LC_ALL=C sed "s/$marker/$(printf '%*s' "${#marker}" '')/" "$clean_kernel" > "$tmp/missing.kernel"
     make_raw_image "$tmp/missing.bin" "$clean_dtb" "$tmp/missing.kernel"
     expect_fail "kernel without $marker" "lacks built-in fb_ili9341" --image "$tmp/missing.bin" --dtb "$clean_dtb"
+
+    # Keep the synthetic kernel four-byte aligned.
+    LC_ALL=C sed "s/$marker/${marker}_bad/" "$clean_kernel" > "$tmp/longer.kernel"
+    make_raw_image "$tmp/longer.bin" "$clean_dtb" "$tmp/longer.kernel"
+    expect_fail "kernel with only ${marker}_bad" "lacks built-in fb_ili9341" --image "$tmp/longer.bin" --dtb "$clean_dtb"
 done
 
+# Binary / framing rejections (known non-raw formats)
 uimage_img="$tmp/uimage.bin"
 { printf '\x27\x05\x19\x56'; cat "$clean_img"; } > "$uimage_img"
 expect_fail "U-Boot uImage header" "U-Boot uImage magic" --image "$uimage_img" --dtb "$clean_dtb"

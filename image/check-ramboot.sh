@@ -204,8 +204,8 @@ else
 
     # Search only the kernel. The DTB itself also names ilitek,ili9341.
     if ! head -c "$kernel_size" -- "$image_file" | LC_ALL=C strings -a | awk '
-        /fb_ili9341/ { driver = 1 }
-        /ilitek,ili9341/ { match_table = 1 }
+        $0 == "fb_ili9341" { driver = 1 }
+        $0 == "ilitek,ili9341" { match_table = 1 }
         END { exit !(driver && match_table) }
     '; then
         fail "raw kernel lacks built-in fb_ili9341 driver name or OF match"

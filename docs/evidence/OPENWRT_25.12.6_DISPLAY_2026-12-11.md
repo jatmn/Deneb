@@ -64,15 +64,22 @@ archive matched the Actions digest and each file matched `SHA256SUMS`.
 The appended DTB matched the locally compiled tree byte for byte.
 
 The printer DTS compiled against the pinned OpenWrt includes and Linux
-headers. The RAM-boot audit checks the driver name and OF compatible in
-the kernel separately from the appended DTB. Negative fixtures include
-a missing driver, a missing panel, wrong SPI mode, pins, rotation and
-disabled inversion. The standalone test pattern passed host checks for
+headers. The RAM-boot audit checks the driver name and OF compatible as
+whole strings in the kernel separately from the appended DTB. Negative
+fixtures include missing or longer names, a missing panel, incorrect SPI
+mode, pins or rotation, and disabled inversion.
+The standalone test pattern passed host checks for
 the five colours, corner placement and outer edges. Its MIPS helper is
 external to the image and uses the same two ioctls, `MAP_SHARED` and
 `msync(MS_ASYNC)` as the UI.
 
 ## TARGET — pending
+
+The theoretical minimum for a full frame is **127.1 ms** at the SPI
+ceiling (153,600 bytes × 8 bits ÷ 9,666,600 Hz), at most 7.87 full frames
+per second. Commands, gaps between transfers and deferred I/O add latency.
+This estimate covers a full redraw. Partial updates can send fewer rows.
+Actual frame time has not been measured on the printer.
 
 Use the [piece 2 procedure](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#boot-method)
 with the manual full build. Compare the same six flash regions before and
