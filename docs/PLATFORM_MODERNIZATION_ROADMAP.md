@@ -456,11 +456,13 @@ exit gate of increment D, in Phase 6.
      - a card that holds anything else is never erased without the user's
        confirmation. The image stores the identity that the kernel reports
        for the card and compares it at startup. It stores the identity each
-       time a card is accepted: when it sets up or formats a card, when the
-       user chooses to use a card as it is, and at the first start after an
-       install, when there is no earlier card to compare with. An accepted
-       card therefore causes no second alert. When the card is not the
-       one it had before, the touchscreen alerts the user, who chooses to
+       time a card is accepted: when it sets up or formats a card, and when
+       the user chooses to use a card as it is. While no identity is stored,
+       for example at the first start after an install or when the first
+       card is inserted later, the card that is found is the first card: it
+       is used as it is without an alert, and its identity is stored. An
+       accepted card therefore causes no second alert. When the card is not
+       the one it had before, the touchscreen alerts the user, who chooses to
        format the card or to use it as it is. Formatting is the reformat
        option of Phase 6, Part B, with its warning and confirmation. Until
        the alert exists, the image leaves such a card as it is;
