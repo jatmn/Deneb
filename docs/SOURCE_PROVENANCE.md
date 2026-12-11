@@ -162,9 +162,12 @@ cache holds the host tools and the cross-toolchain that an earlier run of
 this workflow built. They are binaries built on a runner with its Ubuntu
 compiler and libraries, and they are not verified again when restored.
 `image/build.sh --host-cache` uses them only when they were built from the
-same OpenWrt commit, patches and toolchain options, with the same host
-compiler, linker and C library versions, for the same work directory. Other
-packages of the runner are not part of that check.
+same OpenWrt commit, the same patches that reach the tools or the toolchain,
+and the same toolchain options, with the same host compiler, linker and C
+library versions, for the same work directory. A patch to a package, to the
+kernel of the target or to its image is not part of that check; see
+[image/README.md](../image/README.md#which-patches-rebuild-the-host-tools).
+Other packages of the runner are not part of that check either.
 `build-metadata.txt` in the workflow artifact records whether a run built
 them or restored them (`host_tools_source`).
 
@@ -172,9 +175,14 @@ The build tree cache holds what a full build on `main` built: the tools and
 the toolchain again, the kernel build, and the built packages. It holds no
 private key: `image/build.sh` leaves the key pair that signed the package
 index of that build out of it, and every build makes its own. Pull request
-builds start from the tree, under the same check and for the same commit of
-the packages feed, and rebuild what the pull request changes; the artifact
-of such a build records `target_build_source=build-cache`. A push to `main`
+builds start from the tree, under the same check, for the same patches and
+the same commit of the packages feed, and rebuild what the pull request
+changes; the artifact of such a build records
+`target_build_source=build-cache`. A pull request that changes the pin or a
+patch has no such tree. Its first build after the change builds the kernel
+and every package and saves its own tree, which only the later builds of the
+same pull request can read. The image of such a later build can therefore
+hold what an earlier commit of that pull request built. A push to `main`
 builds the kernel and every package from nothing. Only a manual run of the
 workflow with the caches switched off builds everything from the pin. See
 [image/README.md](../image/README.md#full-and-incremental-builds).

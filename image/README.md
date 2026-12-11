@@ -105,11 +105,13 @@ Options:
 - `--host-cache DIR`: optional directory for one archive of the built host
   tools and cross-toolchain, which are most of a full build. The build
   restores the archive in `DIR` and skips both stages when the archive was
-  made from the same OpenWrt commit and patches, with the same toolchain
-  options in the resolved configuration, on the same host system with the
-  same compiler, linker and C library versions, and for the same
-  `--work-dir`. Otherwise the build ignores it and writes a new one after
-  the toolchain stage. `DIR` must be outside `--work-dir` and `--output-dir`.
+  made from the same OpenWrt commit, with the same patches that reach the
+  tools or the toolchain, with the same toolchain options in the resolved
+  configuration, on the same host system with the same compiler, linker and
+  C library versions, and for the same `--work-dir`. Otherwise the build
+  ignores it and writes a new one after the toolchain stage. See
+  [Which patches rebuild the host tools](#which-patches-rebuild-the-host-tools).
+  `DIR` must be outside `--work-dir` and `--output-dir`.
   `build-metadata.txt` records where the host tools came from
   (`host_tools_source`: `built`, `host-cache`, `build-cache` when they came
   with the build tree of an incremental build, or `work-dir` for a work
@@ -147,10 +149,11 @@ its fresh checkout and lets OpenWrt rebuild what changed since: a package
 whose files or options changed, the parts of the kernel that a changed
 kernel configuration touches, and the root filesystem and the image every
 time. It uses the tree under the same conditions as `--host-cache` uses its
-archive, and only for the same commit of the packages feed. When they do not
-hold, for example after a change to `openwrt-pin.sh` or to `patches/`, it
-builds everything. A build that started from the tree never writes it, so
-every incremental build is one step away from a full build.
+archive, and only for the same patches, all of them, and the same commit of
+the packages feed. When they do not hold, for example after a change to
+`openwrt-pin.sh` or to `patches/`, or when `DIR` holds no tree, it builds
+everything and writes a new tree. A build that started from the tree never
+writes it, so every incremental build is one step away from a full build.
 
 `build-metadata.txt` records which kind a build was (`target_build_source`:
 `built` for a full build, `build-cache` for an incremental one, or
@@ -162,7 +165,31 @@ full build and saves its tree. A manual run is a full build unless it asks
 for an incremental one. With the caches off it builds everything from the
 pin (owner decision, 2026-12-11).
 
-Two things follow from reusing a build tree:
+A pull request that changes `openwrt-pin.sh` or a file in `patches/` cannot
+use the tree of `main`. Its first build after that change builds the kernel
+and every package, and saves the tree it wrote. The later builds of the same
+pull request start from that tree, until the pin or a patch changes again.
+GitHub keeps such a tree for that pull request only: other pull requests and
+`main` cannot read it, and the build on `main` after the merge builds the
+kernel and every package again. A tree that a manual run saves on a branch
+is of no use to the pull request of that branch, for the same reason.
+
+What a change costs in the workflow, with the times of 2026-12-11 on
+GitHub's runners (the same build took 1.6 times as long on some runs as on
+others):
+
+| The change touches | First build of the pull request | Its later builds | Build on `main` |
+| --- | --- | --- | --- |
+| Neither the pin nor a patch | Incremental, 4 to 5 minutes | The same | Kernel and packages, 10 to 15 minutes |
+| A patch that does not reach the host tools | Kernel and packages, 10 to 15 minutes | Incremental | Kernel and packages |
+| The pin, or a patch that reaches the host tools | Everything, 37 to 55 minutes | Incremental | Everything |
+
+Three things follow from reusing a build tree:
+
+- The image of a pull request build can hold what an earlier commit of the
+  same pull request built, because the tree of that earlier build is where
+  it started. Take an image for a test on the printer from a manual full
+  build or from the build on `main`.
 
 - An incremental build can pass where a full build fails, or the reverse:
   for example, the tree still holds the installed files of a package that
@@ -177,6 +204,46 @@ Two things follow from reusing a build tree:
   build is the one inside the `base-files` package of the tree, unless the
   change rebuilds that package. Its private key was on the machine of the
   full build and nowhere else.
+
+## Which patches rebuild the host tools
+
+The tools and toolchain stages are most of a build that starts from nothing.
+`image/build-archives.sh` (`archive_patch_reaches_host_tools`) reads the file
+headers of each patch in `patches/` and leaves a patch out of the identity
+of the host tools archive when every path it changes is one of these:
+
+- `package/`: packages are built after the toolchain.
+- `target/linux/BOARD/image/` and `target/linux/BOARD/dts/`: used when the
+  image is put together.
+- `target/linux/BOARD/base-files/` and
+  `target/linux/BOARD/SUBTARGET/base-files/`: part of the `base-files`
+  package.
+- `target/linux/BOARD/patches-VERSION/`, `target/linux/BOARD/files/`,
+  `target/linux/BOARD/files-VERSION/`, `target/linux/BOARD/config-VERSION`
+  and `target/linux/BOARD/SUBTARGET/config-VERSION`: the kernel of the
+  target.
+
+`BOARD` is never `generic`. The toolchain takes its kernel headers from the
+kernel sources with the files and patches of `target/linux/generic/` and of
+`toolchain/kernel-headers/`, and without the files, the patches or the
+kernel configuration of a target: `toolchain/kernel-headers/Makefile` of the
+pinned OpenWrt sets `FILES_DIR :=` and `PATCH_DIR := ./patches`. Read those
+two lines again when `openwrt-pin.sh` moves to another OpenWrt release.
+
+The rule goes by what the two stages build from, not by what `make` reads.
+`make` reads `package/Makefile`, and the list of packages that OpenWrt makes
+from the other package Makefiles, in every stage. A patch under `package/`
+that sets a variable or a rule there for the tools or the toolchain to use
+is not noticed, and the archive stays in use. No patch here does that, and a
+change that adds one has to raise `BUILD_ARCHIVE_FORMAT` in
+`image/build-archives.sh`, which discards every saved archive.
+
+Every other patch is part of that identity, and changing it builds the tools
+and the toolchain again: a patch to `include/`, `rules.mk`, `scripts/`,
+`tools/`, `toolchain/` or `target/linux/generic/`, to the `Makefile` or a
+`target.mk` of a target, a rename, a copy or a binary patch, and a patch
+whose file headers the function cannot read. The build tree archive is the
+other way round: every patch is part of its identity.
 
 ## SSH during step 1 testing
 

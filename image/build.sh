@@ -435,11 +435,11 @@ record_stage configure "$t0"
 # configuration changed, and the root filesystem and the image always.
 #
 # The identity that guards the host tools archive (see 4b) guards this one
-# too, together with the commit of the packages feed. A build that starts
-# from the archive never writes it, so every incremental build is one step
-# away from a build that built everything.
+# too, together with every patch and the commit of the packages feed. A build
+# that starts from the archive never writes it, so every incremental build is
+# one step away from a build that built everything.
 build_identity=$(archive_identity "$OPENWRT_COMMIT" "$script_dir/patches" "$work_dir/.config" "$work_dir")
-tree_identity=$(build_tree_identity "$build_identity" "$OPENWRT_PACKAGES_FEED_COMMIT")
+tree_identity=$(build_tree_identity "$build_identity" "$script_dir/patches" "$OPENWRT_PACKAGES_FEED_COMMIT")
 if [ "$incremental" -eq 1 ]; then
     t0=$(date +%s)
     if [ "$target_build_source" = work-dir ] || [ "$host_tools_source" = work-dir ]; then
@@ -476,12 +476,15 @@ fi
 # helper for this: it makes the restored stamps newer than the fresh checkout.
 #
 # An archive is used only when it was made from the same inputs. Its identity
-# (archive_identity in image/build-archives.sh) names them: the OpenWrt commit
-# and the patches; the host system, its compiler, its linker and its C
-# library, which build the tools; the options of the resolved configuration
-# that select or configure the toolchain; and the work directory, because the
-# built tools contain absolute paths. Anything else is ignored and replaced
-# after the toolchain stage.
+# (archive_identity in image/build-archives.sh) names them: the OpenWrt
+# commit, and the patches that reach the tools or the toolchain; the host
+# system, its compiler, its linker and its C library, which build the tools;
+# the options of the resolved configuration that select or configure the
+# toolchain; and the work directory, because the built tools contain absolute
+# paths. Anything else is ignored and replaced after the toolchain stage. A
+# patch to a package, to the kernel of the target or to its image is not one
+# of those inputs, so the archive outlives it
+# (archive_patch_reaches_host_tools).
 if [ -n "$host_cache_dir" ]; then
     t0=$(date +%s)
     if [ "$host_tools_source" = build-cache ]; then
