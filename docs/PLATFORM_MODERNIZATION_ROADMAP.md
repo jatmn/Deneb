@@ -64,9 +64,11 @@ checklist item, or plan disagrees, this section wins.
     against what the new image carries, and updates what is older. An
     update from one Deneb image to a newer one keeps the user's data
     (owner decisions, 2026-12-10): settings, passwords, and everything on
-    the SD card. A factory reset erases them, and the SD card reformat
-    option erases the card. The two installs above carry no setting and no
-    password over.
+    the SD card. A factory reset erases settings, passwords, and what Deneb
+    keeps on the card: print files, print history, the material catalog,
+    and logs. Other files on a card that is used as it is stay. The SD card
+    reformat option erases the whole card. The two installs above carry no
+    setting and no password over.
 - **Install route.** A printer on UltiMaker firmware or old Deneb installs the
   image from one file on a USB stick, chosen in the firmware-update screen it
   already has. Bootloader USB recovery with the reset button is the fallback.
@@ -722,8 +724,10 @@ Phase 3 item 6 is step 4.
    including the controller firmware.
    Offer firmware installation from USB in the touchscreen advanced settings.
 3. Make factory reset return the printer to a freshly installed Deneb: erase
-   mutable Linux state and what Deneb keeps on the SD card (owner decision,
-   2026-12-10), restore the motion controller's stored settings to
+   mutable Linux state and what Deneb keeps on the SD card (print files,
+   print history, the material catalog, and logs; other files on the card
+   stay; owner decision, 2026-12-10), restore the motion controller's stored
+   settings to
    defaults, switch SSH off and restore its default password (item 10), and
    start a first-run setup wizard. Trigger it from the
    touchscreen and from a deliberate reset-button hold while Deneb is running;
@@ -760,7 +764,8 @@ Phase 3 item 6 is step 4.
      job control without authentication
      ([WEB_UI.md](WEB_UI.md#api-compatibility)), and when the Web UI has no
      password anyone on that network can switch SSH on and log in with the
-     default password (item 10);
+     default password (item 10), and, once the Wi-Fi page of Phase 6, Part A
+     exists, change the printer's Wi-Fi settings;
    - the Web UI is served over HTTPS (item 12).
 
    Authentication for network control is not a condition for the first
@@ -956,9 +961,16 @@ Three rules hold for the whole phase:
    - Wi-Fi setup without a USB stick. UltiMaker firmware used an access point
      and a setup page; Deneb is client only and reads a `wifi.txt` file from
      USB. The access point does not come back. Deneb adds a Wi-Fi page to
-     the Web UI, reached over Ethernet, and keeps the USB file. Setup on the
-     touchscreen would need an on-screen keyboard, which Deneb does not
-     have; that is on the wishlist of Part B.
+     the Web UI, reached over Ethernet, and keeps the USB file. The page
+     follows the access rule of the Web UI (owner decision, 2026-12-10): it
+     is open while the Web UI has no password, and protected once the user
+     sets one. On a fresh install any host on the local network can
+     therefore change the printer's Wi-Fi settings, which can take the
+     printer off its network or onto another one. The owner accepts this
+     for a trusted local network, and the trust-model statement on the site
+     (Phase 4 item 9) names it. Setup on the touchscreen would need an
+     on-screen keyboard, which Deneb does not have; that is on the wishlist
+     of Part B.
    - Telling the owner that a newer firmware exists. UltiMaker firmware
      checked for updates by itself and showed a notice. Old Deneb does not
      use that notice and does not install UltiMaker updates, and a Deneb
