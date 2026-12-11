@@ -15,6 +15,11 @@
 #   --host-cache DIR   Optional directory holding an archive of the built host
 #                      tools and cross-toolchain; reused when it matches this
 #                      build, created after the toolchain stage otherwise
+#   --build-cache DIR  Optional directory holding an archive of a finished
+#                      build tree; a build that built everything writes it
+#                      once its checks pass
+#   --incremental      Start from the archive in --build-cache when it matches
+#                      this build, and rebuild only what changed
 #   --jobs N           Parallel make jobs (default: nproc)
 #   --clean            Delete any existing --work-dir before fetching
 #   --verbose          Pass V=s to OpenWrt make
@@ -33,6 +38,8 @@ work_dir="$repo_root/build/openwrt"
 output_dir="$repo_root/build/image"
 dl_dir=''
 host_cache_dir=''
+build_cache_dir=''
+incremental=0
 jobs=$(nproc 2>/dev/null || echo 1)
 clean_work=0
 verbose=0
@@ -46,6 +53,11 @@ usage: image/build.sh [OPTIONS]
   --host-cache DIR   Optional directory holding an archive of the built host
                      tools and cross-toolchain; reused when it matches this
                      build, created after the toolchain stage otherwise
+  --build-cache DIR  Optional directory holding an archive of a finished
+                     build tree; a build that built everything writes it
+                     once its checks pass
+  --incremental      Start from the archive in --build-cache when it matches
+                     this build, and rebuild only what changed
   --jobs N           Parallel make jobs (default: nproc)
   --clean            Delete any existing --work-dir before fetching
   --verbose          Pass V=s to OpenWrt make
@@ -75,6 +87,15 @@ while [ "$#" -gt 0 ]; do
             host_cache_dir=$2
             shift 2
             ;;
+        --build-cache)
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
+            build_cache_dir=$2
+            shift 2
+            ;;
+        --incremental)
+            incremental=1
+            shift
+            ;;
         --jobs)
             if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
             jobs=$2
@@ -96,6 +117,11 @@ while [ "$#" -gt 0 ]; do
             ;;
     esac
 done
+
+if [ "$incremental" -eq 1 ] && [ -z "$build_cache_dir" ]; then
+    printf 'FAIL: --incremental needs --build-cache DIR\n' >&2
+    exit 2
+fi
 
 case "$jobs" in
     ''|*[!0-9]*|0)
@@ -162,6 +188,24 @@ if [ -n "$host_cache_dir" ]; then
     fi
     mkdir -p "$host_cache_dir"
 fi
+if [ -n "$build_cache_dir" ]; then
+    build_cache_dir=$(realpath -m -- "$build_cache_dir")
+    check_managed_dir "--build-cache" "$build_cache_dir"
+    if is_same_or_ancestor "$work_dir" "$build_cache_dir" || is_same_or_ancestor "$build_cache_dir" "$work_dir"; then
+        printf 'FAIL: --work-dir (%s) and --build-cache (%s) must not overlap\n' "$work_dir" "$build_cache_dir" >&2
+        exit 1
+    fi
+    if is_same_or_ancestor "$output_dir" "$build_cache_dir" || is_same_or_ancestor "$build_cache_dir" "$output_dir"; then
+        printf 'FAIL: --output-dir (%s) and --build-cache (%s) must not overlap\n' "$output_dir" "$build_cache_dir" >&2
+        exit 1
+    fi
+    # Each directory has its own lock file next to it.
+    if [ -n "$host_cache_dir" ] && [ "$host_cache_dir" = "$build_cache_dir" ]; then
+        printf 'FAIL: --host-cache and --build-cache (%s) must be different directories\n' "$build_cache_dir" >&2
+        exit 1
+    fi
+    mkdir -p "$build_cache_dir"
+fi
 
 # Serialize concurrent builds targeting the same work or output directory.
 work_lock="${work_dir}.lock"
@@ -184,6 +228,14 @@ if [ -n "$host_cache_dir" ]; then
         exit 1
     fi
 fi
+if [ -n "$build_cache_dir" ]; then
+    build_cache_lock="${build_cache_dir}.lock"
+    exec 6>"$build_cache_lock"
+    if ! flock -n 6; then
+        printf 'FAIL: another image build is already using --build-cache %s (lock: %s)\n' "$build_cache_dir" "$build_cache_lock" >&2
+        exit 1
+    fi
+fi
 
 if [ "$clean_work" -eq 1 ] && [ -e "$work_dir" ]; then
     rm -rf -- "$work_dir"
@@ -196,6 +248,9 @@ cleanup() {
     rm -f "$timings_file"
     if [ -n "$host_cache_dir" ] && [ -d "$host_cache_dir" ]; then
         archive_discard_partial "$host_cache_dir" host-tools
+    fi
+    if [ -n "$build_cache_dir" ] && [ -d "$build_cache_dir" ]; then
+        archive_discard_partial "$build_cache_dir" build-tree
     fi
     if [ -n "$stage_dir" ] && [ -d "$stage_dir" ]; then
         rm -rf "$stage_dir"
@@ -261,6 +316,15 @@ record_stage patches "$t0"
 host_tools_source=built
 if [ -d "$work_dir/staging_dir/host/stamp" ]; then
     host_tools_source=work-dir
+fi
+# The same for the kernel and the packages. "built" will mean that this run
+# built all of them from nothing, which is a full build.
+target_build_source=built
+shopt -s nullglob
+existing_target_stamps=("$work_dir"/staging_dir/target-*/stamp)
+shopt -u nullglob
+if [ "${#existing_target_stamps[@]}" -gt 0 ]; then
+    target_build_source=work-dir
 fi
 
 # 3. Configure and update pinned packages feed only.
@@ -349,6 +413,47 @@ cp -a "$script_dir/files" "$work_dir/files"
 chmod 0600 "$work_dir/files/etc/shadow"
 record_stage configure "$t0"
 
+# 4a. Start from a finished build tree (--build-cache with --incremental).
+#
+# A build that built everything writes the archive (see 7b). It holds what
+# that build left behind apart from the sources: the tools and the toolchain,
+# the kernel build directory, the stamp files and installed files of every
+# package, the built packages, and the key pair that signed them. After the
+# restore OpenWrt rebuilds what changed since then and nothing else: a
+# package when its files or its options changed, kernel files when the kernel
+# configuration changed, and the root filesystem and the image always.
+#
+# The identity that guards the host tools archive (see 4b) guards this one
+# too. A build that starts from the archive never writes it, so every
+# incremental build is one step away from a build that built everything.
+build_identity=$(archive_identity "$OPENWRT_COMMIT" "$script_dir/patches" "$work_dir/.config" "$work_dir")
+if [ "$incremental" -eq 1 ]; then
+    t0=$(date +%s)
+    if [ "$target_build_source" = work-dir ] || [ "$host_tools_source" = work-dir ]; then
+        printf '==> Work directory was built in before; not restoring from %s\n' "$build_cache_dir"
+    else
+        case "$(archive_state "$build_cache_dir" build-tree "$build_identity")" in
+            missing)
+                printf '==> No build tree archive in %s; this build builds everything\n' "$build_cache_dir"
+                ;;
+            different)
+                printf '==> Ignoring the build tree archive in %s: it was made for a different build; this build builds everything\n' "$build_cache_dir"
+                archive_print_identities "$build_cache_dir" build-tree "$build_identity"
+                ;;
+            usable)
+                printf '==> Restoring the build tree from %s\n' "$build_cache_dir"
+                # Older than anything a build has written: the time of the
+                # pinned OpenWrt commit.
+                build_tree_restore "$work_dir" "$build_cache_dir" \
+                    "$(git -C "$work_dir" log -1 --format=%ct "$OPENWRT_COMMIT")"
+                host_tools_source=build-cache
+                target_build_source=build-cache
+                ;;
+        esac
+    fi
+    record_stage build_cache_restore "$t0"
+fi
+
 # 4b. Reuse built host tools and cross-toolchain from --host-cache.
 #
 # The archive holds what the tools and toolchain stages leave behind: their
@@ -364,20 +469,20 @@ record_stage configure "$t0"
 # that select or configure the toolchain; and the work directory, because the
 # built tools contain absolute paths. Anything else is ignored and replaced
 # after the toolchain stage.
-host_cache_id=''
 if [ -n "$host_cache_dir" ]; then
     t0=$(date +%s)
-    host_cache_id=$(archive_identity "$OPENWRT_COMMIT" "$script_dir/patches" "$work_dir/.config" "$work_dir")
-    if [ "$host_tools_source" = work-dir ]; then
+    if [ "$host_tools_source" = build-cache ]; then
+        printf '==> Host tools came with the build tree; not restoring from %s\n' "$host_cache_dir"
+    elif [ "$host_tools_source" = work-dir ]; then
         printf '==> Work directory already holds host tools; not restoring from %s\n' "$host_cache_dir"
     else
-        case "$(archive_state "$host_cache_dir" host-tools "$host_cache_id")" in
+        case "$(archive_state "$host_cache_dir" host-tools "$build_identity")" in
             missing)
                 printf '==> No host tools archive in %s; it is created after the toolchain stage\n' "$host_cache_dir"
                 ;;
             different)
                 printf '==> Ignoring the host tools archive in %s: it was made for a different build\n' "$host_cache_dir"
-                archive_print_identities "$host_cache_dir" host-tools "$host_cache_id"
+                archive_print_identities "$host_cache_dir" host-tools "$build_identity"
                 ;;
             usable)
                 printf '==> Restoring host tools and cross-toolchain from %s\n' "$host_cache_dir"
@@ -408,11 +513,11 @@ printf '==> Building OpenWrt MIPS cross-toolchain (-j%s)\n' "$jobs"
 record_stage toolchain "$t0"
 
 # 6b. Write the host tools archive for the next build, unless this build used one.
-if [ -n "$host_cache_dir" ] && [ "$host_tools_source" != host-cache ]; then
+if [ -n "$host_cache_dir" ] && [ "$host_tools_source" != host-cache ] && [ "$host_tools_source" != build-cache ]; then
     t0=$(date +%s)
     printf '==> Writing host tools and cross-toolchain archive to %s\n' "$host_cache_dir"
     # The lock on --host-cache means no other build is writing here now.
-    host_tools_archive_write "$work_dir" "$host_cache_dir" "$host_cache_id"
+    host_tools_archive_write "$work_dir" "$host_cache_dir" "$build_identity"
     record_stage host_cache_save "$t0"
 fi
 
@@ -459,6 +564,18 @@ printf '==> Checking image policy (SSH, root password, client-only networking)\n
 bash "$script_dir/check-image-policy.sh" --rootfs "$rootfs_dir" --manifest "$manifest_file"
 record_stage checks "$t0"
 
+# 7b. Write the build tree archive. Only a build that built the kernel and
+# every package from nothing writes it, and only here, after the build and
+# its checks have passed: a stopped or failed build, or one that started from
+# the archive, leaves the archive as it is.
+if [ -n "$build_cache_dir" ] && [ "$target_build_source" = built ]; then
+    t0=$(date +%s)
+    printf '==> Writing the build tree archive to %s\n' "$build_cache_dir"
+    # The lock on --build-cache means no other build is writing here now.
+    build_tree_archive_write "$work_dir" "$build_cache_dir" "$build_identity"
+    record_stage build_cache_save "$t0"
+fi
+
 # 8. Stage artifacts, verify checksums, then swap staged directory into output_dir.
 stage_dir=$(mktemp -d "$(dirname -- "$output_dir")/.image-stage.XXXXXX")
 cp -- "${images[@]}" "$manifest_file" "$stage_dir/"
@@ -482,6 +599,7 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'openwrt_packages_feed_commit=%s\n' "$OPENWRT_PACKAGES_FEED_COMMIT"
     printf 'disabled_services=dropbear\n'
     printf 'host_tools_source=%s\n' "$host_tools_source"
+    printf 'target_build_source=%s\n' "$target_build_source"
     cat "$timings_file"
     printf 'total_seconds=%d\n' "$total_seconds"
 } > "$stage_dir/build-metadata.txt"

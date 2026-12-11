@@ -4,6 +4,14 @@ name: Deneb image
 # Builds the Deneb OpenWrt image from the pinned upstream sources under image/
 # and retains the built images, package manifest, resolved config, and SHA-256
 # checksums as a workflow artifact. This workflow publishes nothing.
+#
+# A pull request gets an incremental build: it starts from the build tree
+# that the newest full build on main saved and rebuilds what the pull request
+# changes. A push to main gets a full build, which builds the kernel and every
+# package from nothing and saves its build tree for the pull requests after
+# it (owner decision, 2026-12-11). A manual run is a full build unless it
+# asks for an incremental one, and with the caches off it builds everything,
+# the host tools and the cross-toolchain included, from the pin.
 
 on:
   push:
@@ -25,12 +33,18 @@ on:
         description: "Reuse the caches: upstream source tarballs, and the built host tools and cross-toolchain. Off builds everything from the pin"
         type: boolean
         default: true
+      incremental:
+        description: "Start from the newest saved build tree and rebuild only what changed, as pull requests do. Needs the caches on. Off is a full build"
+        type: boolean
+        default: false
 
 # A newer change replaces a running build (owner decision, 2026-12-11): a
 # push to a pull request stops that pull request's build and starts one for
 # the new diff, and a new merge to main stops the build of the merge before
 # it. A stopped build publishes nothing. It still saves a host tools archive
-# that it had finished writing, so the build that replaces it can use it.
+# that it had finished writing, so the build that replaces it can use it. It
+# never saves a build tree: only a build that finished and passed its checks
+# does.
 concurrency:
   group: image-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -68,6 +82,29 @@ jobs:
             zlib1g-dev \
             zstd
 
+      - name: Choose the build mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          USE_CACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.use_cache != false }}
+          ASKED_INCREMENTAL: ${{ github.event_name == 'workflow_dispatch' && inputs.incremental == true }}
+        run: |
+          set -euo pipefail
+          incremental=false
+          save_tree=false
+          if [ "$USE_CACHE" = "true" ]; then
+            if [ "$EVENT_NAME" = "pull_request" ] || [ "$ASKED_INCREMENTAL" = "true" ]; then
+              incremental=true
+            else
+              save_tree=true
+            fi
+          fi
+          {
+            echo "cache=$USE_CACHE"
+            echo "incremental=$incremental"
+            echo "save_tree=$save_tree"
+          } | tee -a "$GITHUB_OUTPUT"
+
       - name: Run image audit self-tests
         run: |
           bash image/check-no-python-selftest.sh
@@ -78,7 +115,7 @@ jobs:
       # the SHA-256 recorded in the pinned Makefiles and fetches from upstream
       # whenever an archive is missing or mismatched.
       - name: Restore OpenWrt download cache
-        if: github.event_name != 'workflow_dispatch' || inputs.use_cache != false
+        if: steps.mode.outputs.cache == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openwrt-dl
@@ -92,8 +129,7 @@ jobs:
       # and C library of the build host. image/build.sh --host-cache keeps
       # them as one archive and uses it only when the archive was made with
       # the same pin, patches, toolchain options, build host and work
-      # directory; image/build-archives.sh owns that check. The kernel, the
-      # packages and the image are built in every run.
+      # directory; image/build-archives.sh owns that check.
       #
       # The key starts with the build host as image/build-archives.sh
       # describes it, which includes BUILD_ARCHIVE_FORMAT. The key ends with
@@ -117,7 +153,7 @@ jobs:
 
       - name: Restore OpenWrt host tools and toolchain cache
         id: host-cache
-        if: github.event_name != 'workflow_dispatch' || inputs.use_cache != false
+        if: steps.mode.outputs.cache == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openwrt-host
@@ -135,21 +171,54 @@ jobs:
             echo "id=$(sha256sum < "$id_file" | cut -c1-64)" >> "$GITHUB_OUTPUT"
           fi
 
+      # The build tree of a full build: everything it built, without the
+      # sources. image/build.sh --build-cache --incremental starts from it and
+      # rebuilds what changed, under the same check as for the host tools
+      # archive; when the check fails it builds everything, with the host
+      # tools archive above if that one still fits.
+      #
+      # Only full builds that are not pull request builds save a tree (the
+      # last step of this job), each under a key that ends with its commit.
+      # The restore takes the newest one this run may read: a pull request
+      # reads the trees of its base branch, never one of another pull request.
+      # The archive carries the key pair that signed its packages, and every
+      # workflow run in this repository can read it. Only a manual run with
+      # the caches off uses a key pair that is thrown away with the runner.
+      - name: Restore the build tree of the newest full build
+        if: steps.mode.outputs.incremental == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openwrt-tree
+          key: openwrt-tree-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-${{ github.sha }}
+          restore-keys: |
+            openwrt-tree-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-
+
       - name: Build Deneb OpenWrt image
         env:
-          USE_CACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.use_cache != false }}
+          USE_CACHE: ${{ steps.mode.outputs.cache }}
+          INCREMENTAL: ${{ steps.mode.outputs.incremental }}
+          SAVE_TREE: ${{ steps.mode.outputs.save_tree }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/openwrt-dl"
-          host_cache_args=()
+          cache_args=()
           if [ "$USE_CACHE" = "true" ]; then
-            host_cache_args=(--host-cache "$RUNNER_TEMP/openwrt-host")
+            cache_args+=(--host-cache "$RUNNER_TEMP/openwrt-host")
+          fi
+          if [ "$INCREMENTAL" = "true" ]; then
+            if [ -f "$RUNNER_TEMP/openwrt-tree/build-tree.tar" ]; then
+              cache_args+=(--build-cache "$RUNNER_TEMP/openwrt-tree" --incremental)
+            else
+              echo "No saved build tree for this pin and these patches; this run builds everything."
+            fi
+          elif [ "$SAVE_TREE" = "true" ]; then
+            cache_args+=(--build-cache "$RUNNER_TEMP/openwrt-tree")
           fi
           bash image/build.sh \
             --work-dir "$RUNNER_TEMP/openwrt-build" \
             --output-dir build/image \
             --dl-dir "$RUNNER_TEMP/openwrt-dl" \
-            "${host_cache_args[@]}"
+            "${cache_args[@]}"
 
       # image/build.sh writes a new archive right after the toolchain stage,
       # when it had none or ignored the restored one. It is saved even when a
@@ -204,3 +273,12 @@ jobs:
           path: build/image/
           if-no-files-found: error
           retention-days: 14
+
+      # After the build and its checks passed and the artifact is uploaded. A
+      # second run for the same commit keeps the tree the first one saved.
+      - name: Save the build tree for incremental builds
+        if: success() && steps.mode.outputs.save_tree == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openwrt-tree
+          key: openwrt-tree-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-${{ github.sha }}

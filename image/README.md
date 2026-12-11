@@ -49,8 +49,8 @@ Nothing in step 1 writes flash or publishes a release.
 - `build.sh`: single build entry point run by both developers and
   `.github/workflows/image.yml`.
 - `build-archives.sh` and `build-archives-selftest.sh`: the functions behind
-  `build.sh --host-cache` (what an archive holds, and which build may use
-  it) and their self-test.
+  `build.sh --host-cache` and `--build-cache` (what an archive holds, and
+  which build may use it) and their self-test.
 - `check-no-python.sh` and `check-no-python-selftest.sh`: post-build rootfs
   and package-list Python audit and its six-form self-test.
 - `check-image-policy.sh` and `check-image-policy-selftest.sh`: post-build
@@ -90,11 +90,16 @@ Options:
   options in the resolved configuration, on the same host system with the
   same compiler, linker and C library versions, and for the same
   `--work-dir`. Otherwise the build ignores it and writes a new one after
-  the toolchain stage. The kernel, the packages and the image are built in
-  every run. `DIR` must be outside `--work-dir` and `--output-dir`.
+  the toolchain stage. `DIR` must be outside `--work-dir` and `--output-dir`.
   `build-metadata.txt` records where the host tools came from
   (`host_tools_source`: `built`, `host-cache`, or `work-dir` for a work
   directory that already had them).
+- `--build-cache DIR`: optional directory for one archive of a finished
+  build tree. A build that built the kernel and every package from nothing
+  writes it after its checks pass. See
+  [Full and incremental builds](#full-and-incremental-builds).
+- `--incremental`: start from the archive in `--build-cache` and rebuild
+  only what changed. Needs `--build-cache`.
 - `--jobs N`: parallel make jobs (default: `nproc`).
 - `--clean`: remove an existing `--work-dir` before fetching.
 - `--verbose`: pass `V=s` to OpenWrt `make`.
@@ -106,6 +111,47 @@ bash image/check-no-python-selftest.sh
 bash image/check-image-policy-selftest.sh
 bash image/build-archives-selftest.sh
 ```
+
+## Full and incremental builds
+
+A full build builds the kernel and every package from nothing. It may still
+take the host tools and the cross-toolchain from `--host-cache`. With
+`--build-cache DIR` it writes its build tree to `DIR` when the build and its
+checks have passed: everything it built, without the sources.
+
+An incremental build (`--build-cache DIR --incremental`) puts that tree into
+its fresh checkout and lets OpenWrt rebuild what changed since: a package
+whose files or options changed, the parts of the kernel that a changed
+kernel configuration touches, and the root filesystem and the image every
+time. It uses the tree under the same conditions as `--host-cache` uses its
+archive. When they do not hold, for example after a change to the OpenWrt
+pin or to `patches/`, it builds everything. A build that started from the
+tree never writes it, so every incremental build is one step away from a
+full build.
+
+`build-metadata.txt` records which kind a build was (`target_build_source`:
+`built` for a full build, `build-cache` for an incremental one, or
+`work-dir` for a work directory that was built in before).
+
+In `.github/workflows/image.yml`, pull requests get incremental builds from
+the tree that the newest full build on `main` saved. A push to `main` gets a
+full build and saves its tree. A manual run is a full build unless it asks
+for an incremental one. With the caches off it builds everything from the
+pin (owner decision, 2026-12-11).
+
+Two things follow from reusing a build tree:
+
+- An incremental build can pass where a full build fails, or the reverse:
+  for example, the tree still holds the installed files of a package that
+  the change removed from the image, and another package may find them
+  while it builds. The full build on `main` after the merge is the check
+  for that.
+- The tree holds the key pair that signed its packages, because OpenWrt
+  checks the packages against it when it puts the root filesystem together.
+  Every image built from one tree therefore trusts the same package key,
+  and every workflow run in the repository can read that key from the saved
+  tree. Only a manual run with the caches off uses a key pair that is thrown
+  away with the runner.
 
 ## SSH during step 1 testing
 

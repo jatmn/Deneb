@@ -155,7 +155,7 @@ sources pinned in `image/openwrt-pin.sh`:
 | Upstream source tarballs (`dl/`) | Upstream project URLs and OpenWrt mirrors (`sources.openwrt.org`) referenced by the pinned OpenWrt Makefiles | Pinned by `PKG_HASH` / `HASH` inside OpenWrt `v25.12.6` and the pinned `packages` feed | OpenWrt's download step verifies every fetched or cached tarball against its Makefile SHA-256 digest before extraction |
 | Ubuntu build-host packages (CI only) | Standard Ubuntu 24.04 archives via `tools/ci-apt-install.sh` | Runner archive versions (`binutils`, `build-essential`, `file`, `gawk`, `gettext`, `git`, `libncurses-dev`, `libssl-dev`, `python3-setuptools`, `rsync`, `unzip`, `wget`, `zlib1g-dev`, `zstd`) | Host build tools only; none are copied into the target image |
 
-The workflow keeps two caches between runs. Neither fetches anything from
+The workflow keeps three caches between runs. None fetches anything from
 outside the table above. The download cache holds the upstream source
 tarballs, and OpenWrt verifies each one again before use. The host tools
 cache holds the host tools and the cross-toolchain that an earlier run of
@@ -166,8 +166,17 @@ same OpenWrt commit, patches and toolchain options, with the same host
 compiler, linker and C library versions, for the same work directory. Other
 packages of the runner are not part of that check.
 `build-metadata.txt` in the workflow artifact records whether a run built
-them or restored them (`host_tools_source`). A manual run of the workflow
-with the cache switched off builds everything from the pin.
+them or restored them (`host_tools_source`).
+
+The build tree cache holds what a full build on `main` built: the tools and
+the toolchain again, the kernel build, the built packages, and the key pair
+that signed those packages. Pull request builds start from it, under the
+same check, and rebuild what the pull request changes; the artifact of such
+a build records `target_build_source=build-cache`. A push to `main` builds
+the kernel and every package from nothing. Only a manual run of the
+workflow with the caches switched off builds everything from the pin, and
+only such a run signs its packages with a key pair that no later run can
+read. See [image/README.md](../image/README.md#full-and-incremental-builds).
 
 No UltiMaker firmware image, proprietary package feed, LuCI feed, or target
 Python package is fetched or installed. The build ends with

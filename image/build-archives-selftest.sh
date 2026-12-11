@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 #
-# Self-test for image/build-archives.sh and for the --host-cache directory
-# checks of image/build.sh.
+# Self-test for image/build-archives.sh and for the --host-cache and
+# --build-cache argument checks of image/build.sh.
 # Proves that the identity changes with the OpenWrt commit, the patches, a
 # toolchain option and the work directory but not with a package option; that
 # an archive written by another build, or an incomplete one, is not usable;
 # that the archive holds the install trees and stamp files but no toolchain
 # sources or objects; that a restore puts them back and refreshes the stamps;
-# that a failed write leaves the previous archive in place; and that
-# image/build.sh refuses a --host-cache inside --work-dir or --output-dir.
+# that a failed write leaves the previous archive in place; that the build
+# tree archive also holds the kernel build, the packages and their key but
+# not the kernel's file list; that its restore makes the checkout older than
+# the restored stamps without touching the files image/build.sh writes for
+# each build; and that image/build.sh refuses a --host-cache or --build-cache
+# inside --work-dir or --output-dir, and --incremental without --build-cache.
 #
 # usage: image/build-archives-selftest.sh
 
@@ -164,8 +168,109 @@ host_tools_archive_write "$work" "$cache" "$other_identity" || fail "replacing t
 [ "$(archive_state "$cache" host-tools "$identity")" = different ] ||
     fail "the replaced archive is still usable by the previous build"
 
-# 5. image/build.sh refuses a --host-cache it would delete. Both checks stop
-# the script before it fetches anything.
+# 5. The build tree archive: a finished build on top of the tools above.
+mkdir -p "$work/build_dir/target-test/linux-test/linux-6.12/include/config" \
+    "$work/build_dir/target-test/dropbear-2025" \
+    "$work/staging_dir/target-test/stamp" "$work/staging_dir/target-test/usr/lib" \
+    "$work/bin/targets/test"
+: > "$work/build_dir/target-test/linux-test/linux-6.12/.prepared_0123"
+: > "$work/build_dir/target-test/linux-test/linux-6.12/include/config/EXAMPLE"
+printf 'file list\n' > "$work/build_dir/target-test/linux-test/linux-6.12/.dep_files"
+printf 'kernel object\n' > "$work/build_dir/target-test/linux-test/linux-6.12/built-in.a"
+: > "$work/build_dir/target-test/dropbear-2025/.built"
+: > "$work/staging_dir/target-test/stamp/.dropbear_installed"
+printf 'library\n' > "$work/staging_dir/target-test/usr/lib/libexample.so"
+printf 'image\n' > "$work/bin/targets/test/image.bin"
+
+tree_cache="$tmp/tree-cache"
+mkdir -p "$tree_cache"
+if build_tree_archive_write "$work" "$tree_cache" "$identity" 2> /dev/null; then
+    fail "a build without its package key produced a build tree archive"
+fi
+[ "$(archive_state "$tree_cache" build-tree "$identity")" = missing ] ||
+    fail "a failed build tree write left an archive"
+[ -z "$(find "$tree_cache" -mindepth 1)" ] || fail "a failed build tree write left files behind"
+
+printf 'private\n' > "$work/private-key.pem"
+printf 'public\n' > "$work/public-key.pem"
+build_tree_archive_write "$work" "$tree_cache" "$identity" || fail "writing the build tree archive failed"
+[ "$(archive_state "$tree_cache" build-tree "$identity")" = usable ] || fail "a fresh build tree archive is not usable"
+[ "$(archive_state "$tree_cache" build-tree "$other_identity")" = different ] ||
+    fail "a build tree archive of another build is not reported different"
+[ -z "$(find "$tree_cache" -mindepth 1 ! -name build-tree.tar ! -name build-tree.id)" ] ||
+    fail "writing the build tree archive left other files behind"
+
+members=$(tar -tf "$tree_cache/build-tree.tar")
+for wanted in \
+    build_dir/host/m4-1.4.19/.built \
+    build_dir/toolchain-test/gcc-14.3.0/.built \
+    staging_dir/toolchain-test/bin/cc \
+    build_dir/target-test/linux-test/linux-6.12/.prepared_0123 \
+    build_dir/target-test/linux-test/linux-6.12/include/config/EXAMPLE \
+    build_dir/target-test/linux-test/linux-6.12/built-in.a \
+    build_dir/target-test/dropbear-2025/.built \
+    staging_dir/target-test/stamp/.dropbear_installed \
+    staging_dir/target-test/usr/lib/libexample.so \
+    bin/targets/test/image.bin \
+    private-key.pem \
+    public-key.pem
+do
+    printf '%s\n' "$members" | grep -Fxq "$wanted" || fail "build tree archive lacks $wanted"
+done
+if printf '%s\n' "$members" | grep -Eq 'large\.o|\.dep_files'; then
+    fail "build tree archive holds toolchain objects or the kernel file list"
+fi
+
+# 6. Restore the build tree into a fresh checkout with a feed and a download
+# directory. Every stamp in the archive is given one time, later than the
+# time the checkout gets and earlier than now.
+find "$work" -exec touch -h -d '2020-06-01 00:00:00 UTC' {} +
+build_tree_archive_write "$work" "$tree_cache" "$identity" || fail "rewriting the build tree archive failed"
+
+checkout="$tmp/checkout"
+mkdir -p "$checkout/package/example" "$checkout/feeds/packages/net/example" "$tmp/downloads"
+git init -q "$checkout"
+git init -q "$checkout/feeds/packages"
+printf '/feeds\n/files\n/.config\n/dl\n/build_dir\n/staging_dir\n/bin\n*.pem\n' > "$checkout/.gitignore"
+printf 'tracked\n' > "$checkout/package/example/Makefile"
+printf 'feed\n' > "$checkout/feeds/packages/net/example/Makefile"
+git -C "$checkout" add .gitignore package
+git -C "$checkout/feeds/packages" add net
+printf 'added by a patch\n' > "$checkout/package/example/new-file"
+mkdir -p "$checkout/files/etc"
+printf 'overlay\n' > "$checkout/files/etc/example"
+printf 'CONFIG_EXAMPLE=y\n' > "$checkout/.config"
+printf 'tarball\n' > "$tmp/downloads/example.tar.xz"
+ln -s "$tmp/downloads" "$checkout/dl"
+
+checkout_time=$(date -u -d '2020-01-01 00:00:00 UTC' +%s)
+build_tree_restore "$checkout" "$tree_cache" "$checkout_time" || fail "restoring the build tree failed"
+
+file_time() {
+    stat -c %Y -- "$1"
+}
+stamp="$checkout/build_dir/target-test/dropbear-2025/.built"
+[ -f "$stamp" ] || fail "the restore did not bring back the package stamps"
+[ "$(cat "$checkout/private-key.pem")" = private ] || fail "the restore did not bring back the package key"
+[ "$(file_time "$stamp")" -eq "$(date -u -d '2020-06-01 00:00:00 UTC' +%s)" ] ||
+    fail "the restore changed the time of a stamp"
+for aged in \
+    "$checkout/package/example/Makefile" \
+    "$checkout/package/example/new-file" \
+    "$checkout/feeds/packages/net/example/Makefile" \
+    "$tmp/downloads/example.tar.xz"
+do
+    [ "$(file_time "$aged")" -eq "$checkout_time" ] || fail "$aged did not get the checkout time"
+    [ "$(file_time "$aged")" -lt "$(file_time "$stamp")" ] || fail "$aged is not older than the restored stamps"
+done
+for kept in "$checkout/.config" "$checkout/files/etc/example"; do
+    [ "$(file_time "$kept")" -gt "$(file_time "$stamp")" ] ||
+        fail "$kept, which image/build.sh writes for each build, lost its time"
+done
+
+# 7. image/build.sh refuses a cache directory it would delete, and
+# --incremental without an archive directory. These checks stop the script
+# before it fetches anything.
 expect_overlap_refusal() {
     local label=$1 output status=0
     shift
@@ -181,5 +286,24 @@ expect_overlap_refusal "a --host-cache inside --output-dir" \
     --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --host-cache "$tmp/b-out/cache"
 expect_overlap_refusal "a --host-cache that is --output-dir" \
     --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --host-cache "$tmp/b-out"
+expect_overlap_refusal "a --build-cache inside --work-dir" \
+    --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --build-cache "$tmp/b-work/tree"
+expect_overlap_refusal "a --build-cache inside --output-dir" \
+    --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --build-cache "$tmp/b-out/tree"
+
+status=0
+output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" \
+    --host-cache "$tmp/b-cache" --build-cache "$tmp/b-cache" 2>&1) || status=$?
+if [ "$status" -ne 1 ] || ! printf '%s\n' "$output" | grep -q 'must be different directories'; then
+    printf '%s\n' "$output" >&2
+    fail "image/build.sh did not refuse one directory for both archives"
+fi
+
+status=0
+output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --incremental 2>&1) || status=$?
+if [ "$status" -ne 2 ] || ! printf '%s\n' "$output" | grep -q 'needs --build-cache'; then
+    printf '%s\n' "$output" >&2
+    fail "image/build.sh did not refuse --incremental without --build-cache"
+fi
 
 printf 'image/build-archives.sh self-test passed\n'
