@@ -3,26 +3,30 @@
 #
 # Verify step 1 piece 2 RAM-boot image and compiled printer device-tree
 # invariants:
-#   - The RAM-boot artifact is a raw decompressed kernel binary (not a uImage,
-#     ELF, or compressed archive) with the exact compiled printer DTB appended
-#     at the end.
+#   - The RAM-boot artifact is a valid raw decompressed MIPS CONFIG_BOOT_RAW
+#     kernel binary (0x400-byte KSEG0 exception-vector nop sled, valid MIPS32
+#     j kernel_entry instruction at 0x400 targeting inside the kernel payload,
+#     delay-slot nop at 0x404, 4-byte aligned kernel payload) with the exact
+#     compiled printer DTB appended at the end (and when --kernel is supplied,
+#     equals kernel + DTB byte-for-byte).
 #   - The compiled DTB identifies the UltiMaker 2+ Connect, removes the
 #     upstream GPIO 38 reset key and 40 MHz spidev@1 node, marks every flash
 #     partition (including 0x1f30000 firmware and 0x80000 user) read-only,
 #     disables ethernet and esw, and describes the FT5422 touch controller at
 #     I2C 0x38 (edt,edt-ft5406, GPIO 16 falling-edge interrupt, 320x240).
 #
-# usage: image/check-ramboot.sh --image FILE --dtb FILE [--dtc BIN]
+# usage: image/check-ramboot.sh --image FILE --dtb FILE [--kernel FILE] [--dtc BIN]
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s --image FILE --dtb FILE [--dtc BIN]\n' "$0" >&2
+    printf 'usage: %s --image FILE --dtb FILE [--kernel FILE] [--dtc BIN]\n' "$0" >&2
     exit 2
 }
 
 image_file=''
 dtb_file=''
+kernel_file=''
 dtc_bin='dtc'
 
 while [ "$#" -gt 0 ]; do
@@ -35,6 +39,11 @@ while [ "$#" -gt 0 ]; do
         --dtb)
             [ "$#" -ge 2 ] || usage
             dtb_file=$2
+            shift 2
+            ;;
+        --kernel)
+            [ "$#" -ge 2 ] || usage
+            kernel_file=$2
             shift 2
             ;;
         --dtc)
@@ -68,6 +77,10 @@ if [ ! -f "$image_file" ] || [ ! -s "$image_file" ]; then
 fi
 if [ ! -f "$dtb_file" ] || [ ! -s "$dtb_file" ]; then
     printf 'FAIL: missing or empty compiled DTB: %s\n' "$dtb_file" >&2
+    exit 1
+fi
+if [ -n "$kernel_file" ] && { [ ! -f "$kernel_file" ] || [ ! -s "$kernel_file" ]; }; then
+    printf 'FAIL: missing or empty raw kernel binary: %s\n' "$kernel_file" >&2
     exit 1
 fi
 
@@ -118,6 +131,7 @@ else
 fi
 
 image_magic=$(read_hex_bytes "$image_file" 4)
+known_bad_magic=1
 case "$image_magic" in
     27051956)
         fail "RAM-boot image starts with U-Boot uImage magic (0x27051956); must be raw kernel + DTB"
@@ -137,12 +151,63 @@ case "$image_magic" in
     5d0000*)
         fail "RAM-boot image starts with LZMA stream magic (0x5d0000); must be decompressed kernel + DTB"
         ;;
+    *)
+        known_bad_magic=0
+        ;;
 esac
 
 if [ "$image_size" -le "$dtb_size" ]; then
     fail "RAM-boot image ($image_size bytes) is not larger than DTB ($dtb_size bytes)"
-elif ! tail -c "$dtb_size" -- "$image_file" | cmp -s - "$dtb_file"; then
-    fail "RAM-boot image trailing $dtb_size bytes do not match compiled DTB $dtb_file"
+else
+    kernel_size=$((image_size - dtb_size))
+    if ! tail -c "$dtb_size" -- "$image_file" | cmp -s - "$dtb_file"; then
+        fail "RAM-boot image trailing $dtb_size bytes do not match compiled DTB $dtb_file"
+    fi
+
+    # Positively validate the raw decompressed MIPS CONFIG_BOOT_RAW kernel
+    # payload (arch/mips/kernel/head.S on RALINK):
+    #   - kernel payload size >= 0x408 and 4-byte aligned;
+    #   - 0x0000..0x03ff: 1024-byte KSEG0 exception-vector nop sled (all 0x00);
+    #   - 0x0400..0x0403: little-endian MIPS32 "j kernel_entry" (opcode 0x02)
+    #     jumping to a 4-byte-aligned offset inside [0x408, kernel_size);
+    #   - 0x0404..0x0407: MIPS32 branch delay-slot nop (0x00000000).
+    if [ "$kernel_size" -lt 1032 ]; then
+        fail "RAM-boot kernel payload ($kernel_size bytes) is smaller than MIPS CONFIG_BOOT_RAW entry header (1032 bytes)"
+    elif [ $((kernel_size % 4)) -ne 0 ]; then
+        fail "RAM-boot kernel payload size ($kernel_size bytes) is not 4-byte aligned"
+    elif [ "$known_bad_magic" -eq 0 ]; then
+        vec_nonzero=$(od -An -v -tx1 -N 1024 -- "$image_file" | tr -d '0 \t\r\n')
+        if [ -n "$vec_nonzero" ]; then
+            fail "RAM-boot kernel payload does not begin with a 0x400-byte MIPS KSEG0 exception-vector nop sled (leading bytes 0x${image_magic})"
+        else
+            entry_hex=$(od -An -v -tx1 -j 1024 -N 8 -- "$image_file" | tr -d ' \t\r\n')
+            b0=${entry_hex:0:2}
+            b1=${entry_hex:2:2}
+            b2=${entry_hex:4:2}
+            b3=${entry_hex:6:2}
+            delay_hex=${entry_hex:8:8}
+            entry_insn=$(( (16#$b3 << 24) | (16#$b2 << 16) | (16#$b1 << 8) | 16#$b0 ))
+            entry_opcode=$(( (entry_insn >> 26) & 0x3f ))
+            jump_target=$(( (entry_insn & 0x03ffffff) << 2 ))
+            if [ "$entry_opcode" -ne 2 ]; then
+                fail "$(printf 'RAM-boot kernel entry at 0x400 is 0x%08x (opcode %d), expected MIPS32 j instruction (opcode 2)' "$entry_insn" "$entry_opcode")"
+            elif [ "$jump_target" -lt 1032 ] || [ "$jump_target" -ge "$kernel_size" ]; then
+                fail "$(printf 'RAM-boot kernel entry j target 0x%x is outside kernel payload [0x408, 0x%x)' "$jump_target" "$kernel_size")"
+            fi
+            if [ "$delay_hex" != "00000000" ]; then
+                fail "RAM-boot kernel entry delay slot at 0x404 is 0x${delay_hex}, expected nop (0x00000000)"
+            fi
+        fi
+    fi
+
+    if [ -n "$kernel_file" ]; then
+        expected_kernel_size=$(stat -c '%s' -- "$kernel_file")
+        if [ "$kernel_size" -ne "$expected_kernel_size" ]; then
+            fail "RAM-boot kernel payload size ($kernel_size bytes) does not match raw kernel $kernel_file ($expected_kernel_size bytes)"
+        elif ! cat -- "$kernel_file" "$dtb_file" | cmp -s - "$image_file"; then
+            fail "RAM-boot image does not match exact concatenation of $kernel_file and $dtb_file"
+        fi
+    fi
 fi
 
 # 2. Decompile DTB and verify printer device-tree invariants.
@@ -227,9 +292,9 @@ else
             if (line == "") return
             if (line ~ /^\/dts-v1\/;?$/) return
 
-            # If a node opens with inline body on the same line, split after "{".
-            if (buf == "" && line ~ /\{/ && line !~ /\{[[:space:]]*$/) {
-                pos = index(line, "{")
+            # If a node opens with more content after the first "{", split there.
+            pos = index(line, "{")
+            if (buf == "" && pos > 0 && trim(substr(line, pos + 1)) != "") {
                 process_line(substr(line, 1, pos))
                 process_line(substr(line, pos + 1))
                 return
@@ -246,6 +311,18 @@ else
                 stack[depth] = node
                 p = cur_path()
                 nodes[p] = 1
+                return
+            }
+
+            # If multiple closing "}" appear on one line (e.g. "}; };"), peel one off.
+            if (buf == "" && line ~ /^\}/ && line !~ /^\};?[[:space:]]*$/) {
+                if (line ~ /^\};/) {
+                    process_line("};")
+                    process_line(substr(line, 3))
+                } else {
+                    process_line("}")
+                    process_line(substr(line, 2))
+                }
                 return
             }
 

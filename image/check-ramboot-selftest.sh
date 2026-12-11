@@ -2,15 +2,18 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # Self-test for image/check-ramboot.sh.
-# Proves that a valid raw kernel + appended printer DTB passes and that a
-# uImage, an ELF binary, a compressed kernel, a corrupted trailing DTB, a bad
-# FDT header, a wrong board compatible, a present /keys node, a writable
-# firmware or user partition, a wrong firmware size, an enabled ethernet or
-# esw node, a present spidev@1 node, and a broken touchscreen@38 node each fail
-# the check.
+# Proves that a valid raw MIPS CONFIG_BOOT_RAW kernel + appended printer DTB
+# passes (with and without --kernel) and that a uImage, an ELF binary, a
+# compressed kernel (listed or unlisted), a malformed kernel prefix, an invalid
+# MIPS entry instruction/target/delay-slot, an unaligned or truncated kernel
+# payload, a --kernel mismatch, a corrupted trailing DTB, a bad FDT header, a
+# wrong board compatible, a present /keys node, a writable firmware or user
+# partition, a wrong firmware size, an enabled ethernet or esw node, a present
+# spidev@1 node, and a broken touchscreen@38 node each fail the check.
 #
-# Uses a stand-in dtc binary so the self-test runs without requiring
-# device-tree-compiler on the host; image/build.sh passes OpenWrt's built dtc.
+# Uses a stand-in dtc binary that strictly validates "-I dtb -O dts -- FILE"
+# so the self-test runs without requiring device-tree-compiler on the host;
+# image/build.sh passes OpenWrt's built dtc.
 #
 # usage: image/check-ramboot-selftest.sh
 
@@ -22,22 +25,19 @@ checker="$script_dir/check-ramboot.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# Stand-in dtc: our synthetic DTB files start with a 40-byte valid FDT header
-# (magic 0xd00dfeed + exact big-endian totalsize + 32 zero bytes) followed by
-# the decompiled DTS text.
+# Stand-in dtc: rejects any invocation other than "-I dtb -O dts -- FILE".
+# Synthetic DTB files start with a 40-byte valid FDT header (magic 0xd00dfeed +
+# exact big-endian totalsize + 32 zero bytes) followed by the decompiled DTS.
 fake_dtc="$tmp/fake-dtc"
 cat > "$fake_dtc" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-dtb=''
-while [ "$#" -gt 0 ]; do
-    case "$1" in
-        -I|-O) shift 2 ;;
-        --) shift; dtb=$1; break ;;
-        *) dtb=$1; shift ;;
-    esac
-done
-tail -c +41 -- "$dtb"
+if [ "$#" -ne 6 ] || [ "$1" != "-I" ] || [ "$2" != "dtb" ] || \
+   [ "$3" != "-O" ] || [ "$4" != "dts" ] || [ "$5" != "--" ] || [ -z "$6" ]; then
+    printf 'fake-dtc: expected: -I dtb -O dts -- FILE (got: %s)\n' "$*" >&2
+    exit 2
+fi
+tail -c +41 -- "$6"
 EOF
 chmod +x "$fake_dtc"
 
@@ -47,6 +47,15 @@ write_be32() {
     b1=$(printf '%03o' $(( (val >> 16) & 255 )))
     b2=$(printf '%03o' $(( (val >> 8) & 255 )))
     b3=$(printf '%03o' $(( val & 255 )))
+    printf '%b' "\\0${b0}\\0${b1}\\0${b2}\\0${b3}"
+}
+
+write_le32() {
+    local val=$1 b0 b1 b2 b3
+    b0=$(printf '%03o' $(( val & 255 )))
+    b1=$(printf '%03o' $(( (val >> 8) & 255 )))
+    b2=$(printf '%03o' $(( (val >> 16) & 255 )))
+    b3=$(printf '%03o' $(( (val >> 24) & 255 )))
     printf '%b' "\\0${b0}\\0${b1}\\0${b2}\\0${b3}"
 }
 
@@ -62,14 +71,24 @@ make_dtb() {
     } > "$out"
 }
 
-make_raw_image() {
-    local out=$1 dtb=$2
+# Build a minimal valid raw MIPS32 little-endian CONFIG_BOOT_RAW kernel binary:
+#   0x0000..0x03ff: 1024-byte KSEG0 exception-vector nop sled (all 0x00)
+#   0x0400..0x0403: j 0x410 (0x08000104, little-endian)
+#   0x0404..0x0407: nop delay slot (0x00000000)
+#   0x0408..0x041f: 24 bytes kernel body (total 1056 bytes, 4-byte aligned)
+make_raw_kernel() {
+    local out=$1 entry_word=${2:-0x08000104} delay_word=${3:-0x00000000}
     {
-        # Raw MIPS-like non-uImage, non-ELF, non-compressed prefix bytes.
-        printf '\x10\x00\x00\x05\x00\x00\x00\x00'
-        dd if=/dev/zero bs=64 count=1 2>/dev/null
-        cat -- "$dtb"
+        dd if=/dev/zero bs=1024 count=1 2>/dev/null
+        write_le32 "$((entry_word))"
+        write_le32 "$((delay_word))"
+        dd if=/dev/zero bs=24 count=1 2>/dev/null
     } > "$out"
+}
+
+make_raw_image() {
+    local out=$1 dtb=$2 kernel=$3
+    cat -- "$kernel" "$dtb" > "$out"
 }
 
 clean_dts="$tmp/clean.dts"
@@ -160,8 +179,9 @@ cat > "$clean_dts" <<'EOF'
 EOF
 
 expect_pass() {
-    local label=$1 img=$2 dtb=$3 out="$tmp/out.log"
-    if ! bash "$checker" --image "$img" --dtb "$dtb" --dtc "$fake_dtc" > "$out" 2>&1; then
+    local label=$1 out="$tmp/out.log"
+    shift
+    if ! bash "$checker" "$@" --dtc "$fake_dtc" > "$out" 2>&1; then
         cat "$out" >&2
         printf 'FAIL: expected PASS for %s\n' "$label" >&2
         exit 1
@@ -170,8 +190,9 @@ expect_pass() {
 }
 
 expect_fail() {
-    local label=$1 pattern=$2 img=$3 dtb=$4 out="$tmp/out.log"
-    if bash "$checker" --image "$img" --dtb "$dtb" --dtc "$fake_dtc" > "$out" 2>&1; then
+    local label=$1 pattern=$2 out="$tmp/out.log"
+    shift 2
+    if bash "$checker" "$@" --dtc "$fake_dtc" > "$out" 2>&1; then
         cat "$out" >&2
         printf 'FAIL: expected failure for %s, but check passed\n' "$label" >&2
         exit 1
@@ -185,50 +206,100 @@ expect_fail() {
 }
 
 clean_dtb="$tmp/clean.dtb"
+clean_kernel="$tmp/clean.kernel"
 clean_img="$tmp/clean.bin"
 make_dtb "$clean_dtb" "$clean_dts"
-make_raw_image "$clean_img" "$clean_dtb"
+make_raw_kernel "$clean_kernel"
+make_raw_image "$clean_img" "$clean_dtb" "$clean_kernel"
 
-expect_pass "clean RAM-boot image and printer DTB" "$clean_img" "$clean_dtb"
+# Confirm stand-in dtc enforces exact -I dtb -O dts -- FILE mode.
+if "$fake_dtc" -I dts -O dtb -- "$clean_dtb" >/dev/null 2>&1; then
+    printf 'FAIL: stand-in dtc accepted swapped -I/-O arguments\n' >&2
+    exit 1
+fi
+printf 'PASS: stand-in dtc rejects wrong -I/-O mode\n'
 
-# Binary / framing rejections
+expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$clean_dtb"
+expect_pass "clean RAM-boot image with --kernel provenance check" --image "$clean_img" --kernel "$clean_kernel" --dtb "$clean_dtb"
+
+# Binary / framing rejections (known non-raw formats)
 uimage_img="$tmp/uimage.bin"
 { printf '\x27\x05\x19\x56'; cat "$clean_img"; } > "$uimage_img"
-expect_fail "U-Boot uImage header" "U-Boot uImage magic" "$uimage_img" "$clean_dtb"
+expect_fail "U-Boot uImage header" "U-Boot uImage magic" --image "$uimage_img" --dtb "$clean_dtb"
 
 elf_img="$tmp/elf.bin"
 { printf '\x7fELF'; cat "$clean_img"; } > "$elf_img"
-expect_fail "ELF kernel binary" "ELF magic" "$elf_img" "$clean_dtb"
+expect_fail "ELF kernel binary" "ELF magic" --image "$elf_img" --dtb "$clean_dtb"
 
 lzma_img="$tmp/lzma.bin"
 { printf '\x5d\x00\x00\x80'; cat "$clean_img"; } > "$lzma_img"
-expect_fail "LZMA-compressed kernel" "LZMA stream magic" "$lzma_img" "$clean_dtb"
+expect_fail "LZMA-compressed kernel" "LZMA stream magic" --image "$lzma_img" --dtb "$clean_dtb"
+
+# Positive MIPS CONFIG_BOOT_RAW rejections (unlisted compressed / malformed payloads)
+zstd_img="$tmp/zstd.bin"
+{ printf '\x28\xb5\x2f\xfd'; dd if=/dev/zero bs=1052 count=1 2>/dev/null; cat "$clean_dtb"; } > "$zstd_img"
+expect_fail "unlisted zstd-compressed kernel" "MIPS KSEG0 exception-vector nop sled" --image "$zstd_img" --dtb "$clean_dtb"
+
+bzip2_img="$tmp/bzip2.bin"
+{ printf 'BZh9'; dd if=/dev/zero bs=1052 count=1 2>/dev/null; cat "$clean_dtb"; } > "$bzip2_img"
+expect_fail "unlisted bzip2-compressed kernel" "MIPS KSEG0 exception-vector nop sled" --image "$bzip2_img" --dtb "$clean_dtb"
+
+short_img="$tmp/short.bin"
+{ dd if=/dev/zero bs=64 count=1 2>/dev/null; cat "$clean_dtb"; } > "$short_img"
+expect_fail "truncated kernel payload (< 1032 bytes)" "smaller than MIPS CONFIG_BOOT_RAW entry header" --image "$short_img" --dtb "$clean_dtb"
+
+unaligned_img="$tmp/unaligned.bin"
+{ cat "$clean_kernel"; printf '\x00'; cat "$clean_dtb"; } > "$unaligned_img"
+expect_fail "unaligned kernel payload size" "not 4-byte aligned" --image "$unaligned_img" --dtb "$clean_dtb"
+
+bad_opcode_kernel="$tmp/bad-opcode.kernel"
+bad_opcode_img="$tmp/bad-opcode.bin"
+make_raw_kernel "$bad_opcode_kernel" 0x24020001
+make_raw_image "$bad_opcode_img" "$clean_dtb" "$bad_opcode_kernel"
+expect_fail "non-j instruction at 0x400" "expected MIPS32 j instruction" --image "$bad_opcode_img" --dtb "$clean_dtb"
+
+bad_target_kernel="$tmp/bad-target.kernel"
+bad_target_img="$tmp/bad-target.bin"
+# j 0x10000 (65536), outside 1056-byte kernel payload
+make_raw_kernel "$bad_target_kernel" 0x08004000
+make_raw_image "$bad_target_img" "$clean_dtb" "$bad_target_kernel"
+expect_fail "out-of-range j target at 0x400" "is outside kernel payload" --image "$bad_target_img" --dtb "$clean_dtb"
+
+bad_delay_kernel="$tmp/bad-delay.kernel"
+bad_delay_img="$tmp/bad-delay.bin"
+make_raw_kernel "$bad_delay_kernel" 0x08000104 0x00000001
+make_raw_image "$bad_delay_img" "$clean_dtb" "$bad_delay_kernel"
+expect_fail "non-nop delay slot at 0x404" "expected nop (0x00000000)" --image "$bad_delay_img" --dtb "$clean_dtb"
+
+other_kernel="$tmp/other.kernel"
+make_raw_kernel "$other_kernel" 0x08000105
+expect_fail "--kernel byte mismatch" "does not match exact concatenation" --image "$clean_img" --kernel "$other_kernel" --dtb "$clean_dtb"
 
 mismatched_img="$tmp/mismatched.bin"
 cp "$clean_img" "$mismatched_img"
 printf 'X' >> "$mismatched_img"
-expect_fail "trailing bytes not matching DTB" "do not match compiled DTB" "$mismatched_img" "$clean_dtb"
+expect_fail "trailing bytes not matching DTB" "do not match compiled DTB" --image "$mismatched_img" --dtb "$clean_dtb"
 
 bad_magic_dtb="$tmp/bad-magic.dtb"
 { printf '\x00\x00\x00\x00'; tail -c +5 "$clean_dtb"; } > "$bad_magic_dtb"
 bad_magic_img="$tmp/bad-magic.bin"
-make_raw_image "$bad_magic_img" "$bad_magic_dtb"
-expect_fail "bad FDT magic" "invalid FDT magic" "$bad_magic_img" "$bad_magic_dtb"
+make_raw_image "$bad_magic_img" "$bad_magic_dtb" "$clean_kernel"
+expect_fail "bad FDT magic" "invalid FDT magic" --image "$bad_magic_img" --dtb "$bad_magic_dtb"
 
 bad_size_dtb="$tmp/bad-size.dtb"
 cp "$clean_dtb" "$bad_size_dtb"
 printf ' ' >> "$bad_size_dtb"
 bad_size_img="$tmp/bad-size.bin"
-make_raw_image "$bad_size_img" "$bad_size_dtb"
-expect_fail "FDT totalsize mismatch" "does not match file size" "$bad_size_img" "$bad_size_dtb"
+make_raw_image "$bad_size_img" "$bad_size_dtb" "$clean_kernel"
+expect_fail "FDT totalsize mismatch" "does not match file size" --image "$bad_size_img" --dtb "$bad_size_dtb"
 
 # DTB semantic rejections
 test_dts_mutation() {
     local label=$1 pattern=$2 dts_mut=$3
     local dtb_mut="$tmp/mut.dtb" img_mut="$tmp/mut.bin"
     make_dtb "$dtb_mut" "$dts_mut"
-    make_raw_image "$img_mut" "$dtb_mut"
-    expect_fail "$label" "$pattern" "$img_mut" "$dtb_mut"
+    make_raw_image "$img_mut" "$dtb_mut" "$clean_kernel"
+    expect_fail "$label" "$pattern" --image "$img_mut" --dtb "$dtb_mut"
 }
 
 mut="$tmp/mut.dts"

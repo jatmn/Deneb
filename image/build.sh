@@ -595,9 +595,14 @@ if [ "${#dtc_candidates[@]}" -ne 1 ] || [ ! -x "${dtc_candidates[0]}" ]; then
 fi
 manifest_file=${manifests[0]}
 ramboot_image=${images[0]}
+kernel_bin="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/vmlinux-initramfs"
 dtb_file="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/image-mt7628an_ultimaker_um2-connect.dtb"
 dtc_bin=${dtc_candidates[0]}
 
+if [ ! -s "$kernel_bin" ]; then
+    printf 'FAIL: raw initramfs kernel binary not found or empty: %s\n' "$kernel_bin" >&2
+    exit 1
+fi
 if [ ! -s "$dtb_file" ]; then
     printf 'FAIL: compiled printer DTB not found or empty: %s\n' "$dtb_file" >&2
     exit 1
@@ -610,7 +615,7 @@ printf '==> Checking image policy (SSH, root password, client-only networking)\n
 bash "$script_dir/check-image-policy.sh" --rootfs "$rootfs_dir" --manifest "$manifest_file"
 
 printf '==> Checking RAM-boot image framing and compiled printer DTB\n'
-bash "$script_dir/check-ramboot.sh" --image "$ramboot_image" --dtb "$dtb_file" --dtc "$dtc_bin"
+bash "$script_dir/check-ramboot.sh" --image "$ramboot_image" --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
 record_stage checks "$t0"
 
 # 7b. Write the build tree archive. Only a build that built the kernel and
