@@ -818,6 +818,11 @@ Phase 3 item 6 is step 4.
     - the Web UI pages and every action a browser takes there go over
       HTTPS. That includes the SSH switch, the SSH password change, the
       Web UI password, and the SD card reformat;
+    - plain HTTP is not a second way in. A browser that asks for a Web UI
+      page over HTTP is sent to HTTPS, and the server accepts no Web UI
+      action and no password over HTTP. Without this, the decision would
+      not protect anything that is typed. The Cura routes are the only
+      exception, as the next point says;
     - the printer makes its own certificate. It is self-signed, so a
       browser warns the first time, and the site says so;
     - Cura reaches the printer through the same server on port 80 today.
