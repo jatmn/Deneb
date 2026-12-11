@@ -81,10 +81,11 @@ Options:
 - `--dl-dir DIR`: optional OpenWrt tarball download cache directory. OpenWrt
   verifies every archive against the SHA-256 recorded in the pinned Makefiles.
 - `--host-cache DIR`: optional directory for one archive of the built host
-  tools and cross-toolchain. They depend only on the OpenWrt pin and the
-  patches, and they are most of a full build. When the archive in `DIR` was
-  made for the same OpenWrt commit, the same patches, the same host system
-  and the same `--work-dir`, the build restores it and skips both stages.
+  tools and cross-toolchain, which are most of a full build. The build
+  restores the archive in `DIR` and skips both stages when the archive was
+  made from the same OpenWrt commit and patches, with the same toolchain
+  options in the resolved configuration, on the same host system with the
+  same compiler and C library versions, and for the same `--work-dir`.
   Otherwise the build ignores it and writes a new one after the toolchain
   stage. The kernel, the packages and the image are built in every run.
   `build-metadata.txt` records where the host tools came from

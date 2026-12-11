@@ -169,6 +169,14 @@ if ! flock -n 9; then
     printf 'FAIL: another image build is already using --output-dir %s (lock: %s)\n' "$output_dir" "$output_lock" >&2
     exit 1
 fi
+if [ -n "$host_cache_dir" ]; then
+    host_cache_lock="${host_cache_dir}.lock"
+    exec 7>"$host_cache_lock"
+    if ! flock -n 7; then
+        printf 'FAIL: another image build is already using --host-cache %s (lock: %s)\n' "$host_cache_dir" "$host_cache_lock" >&2
+        exit 1
+    fi
+fi
 
 if [ "$clean_work" -eq 1 ] && [ -e "$work_dir" ]; then
     rm -rf -- "$work_dir"
@@ -242,69 +250,11 @@ if [ -d "$script_dir/patches" ]; then
 fi
 record_stage patches "$t0"
 
-# 2b. Reuse built host tools and cross-toolchain from --host-cache.
-#
-# The archive holds what the tools and toolchain stages leave behind: their
-# install trees under staging_dir/ and their stamp files under build_dir/.
-# OpenWrt then skips both stages the same way it skips them in a work
-# directory that was built before. scripts/ext-tools.sh is OpenWrt's own
-# helper for this: it makes the restored stamps newer than the fresh checkout.
-#
-# The built tools contain absolute paths, so an archive is only valid for the
-# same work directory, the same OpenWrt commit and patches, and the same host
-# system. Anything else is ignored and replaced after the toolchain stage.
-host_cache_archive=''
-host_cache_id_file=''
-host_cache_id=''
+# Note now, before any OpenWrt make runs, whether this work directory already
+# holds built host tools.
 host_tools_source=built
 if [ -d "$work_dir/staging_dir/host/stamp" ]; then
     host_tools_source=work-dir
-fi
-if [ -n "$host_cache_dir" ]; then
-    t0=$(date +%s)
-    host_cache_archive="$host_cache_dir/host-tools.tar"
-    host_cache_id_file="$host_cache_dir/host-tools.id"
-    shopt -s nullglob
-    patch_names=("$script_dir"/patches/*.patch)
-    shopt -u nullglob
-    if [ "${#patch_names[@]}" -gt 0 ]; then
-        patches_sha256=$(cd "$script_dir/patches" && LC_ALL=C sha256sum -- *.patch | sha256sum | awk '{print $1}')
-    else
-        patches_sha256=none
-    fi
-    # shellcheck source=/dev/null
-    host_os=$( (. /etc/os-release 2>/dev/null && printf '%s-%s' "${ID:-unknown}" "${VERSION_ID:-unknown}") || printf unknown)
-    host_cache_id=$(printf 'format=1\nopenwrt_commit=%s\npatches_sha256=%s\nhost_os=%s\nhost_arch=%s\nwork_dir=%s\n' \
-        "$OPENWRT_COMMIT" "$patches_sha256" "$host_os" "$(uname -m)" "$work_dir")
-
-    if [ "$host_tools_source" = work-dir ]; then
-        printf '==> Work directory already holds host tools; not restoring %s\n' "$host_cache_archive"
-    elif [ ! -f "$host_cache_archive" ] || [ ! -f "$host_cache_id_file" ]; then
-        printf '==> No host tools archive in %s; it is created after the toolchain stage\n' "$host_cache_dir"
-    elif [ "$(cat "$host_cache_id_file")" != "$host_cache_id" ]; then
-        printf '==> Ignoring %s: it was made for a different build\n' "$host_cache_archive"
-        printf '    archive:\n%s\n    this build:\n%s\n' "$(sed 's/^/      /' "$host_cache_id_file")" "$(printf '%s\n' "$host_cache_id" | sed 's/^/      /')"
-    else
-        printf '==> Restoring host tools and cross-toolchain from %s\n' "$host_cache_archive"
-        tar -C "$work_dir" -xf "$host_cache_archive"
-        (cd "$work_dir" && ./scripts/ext-tools.sh --refresh)
-        shopt -s nullglob
-        restored_toolchains=("$work_dir"/staging_dir/toolchain-*)
-        shopt -u nullglob
-        if [ "${#restored_toolchains[@]}" -eq 0 ]; then
-            printf 'FAIL: %s holds no cross-toolchain\n' "$host_cache_archive" >&2
-            exit 1
-        fi
-        for toolchain_staging in "${restored_toolchains[@]}"; do
-            toolchain_name=${toolchain_staging##*/}
-            (cd "$work_dir" && ./scripts/ext-tools.sh \
-                --host-build-dir "build_dir/$toolchain_name" \
-                --host-staging-dir-stamp "staging_dir/$toolchain_name/stamp" \
-                --refresh)
-        done
-        host_tools_source=host-cache
-    fi
-    record_stage host_cache_restore "$t0"
 fi
 
 # 3. Configure and update pinned packages feed only.
@@ -393,6 +343,80 @@ cp -a "$script_dir/files" "$work_dir/files"
 chmod 0600 "$work_dir/files/etc/shadow"
 record_stage configure "$t0"
 
+# 4b. Reuse built host tools and cross-toolchain from --host-cache.
+#
+# The archive holds what the tools and toolchain stages leave behind: their
+# install trees under staging_dir/ and their stamp files under build_dir/.
+# OpenWrt then skips both stages the same way it skips them in a work
+# directory that was built before. scripts/ext-tools.sh is OpenWrt's own
+# helper for this: it makes the restored stamps newer than the fresh checkout.
+#
+# An archive is used only when it was made from the same inputs. The identity
+# below names them: the OpenWrt commit and the patches; the host system, its
+# compiler and its C library, which build the tools; the options of the
+# resolved configuration that select or configure the toolchain; and the work
+# directory, because the built tools contain absolute paths. Anything else is
+# ignored and replaced after the toolchain stage.
+host_cache_archive=''
+host_cache_id_file=''
+host_cache_id=''
+if [ -n "$host_cache_dir" ]; then
+    t0=$(date +%s)
+    host_cache_archive="$host_cache_dir/host-tools.tar"
+    host_cache_id_file="$host_cache_dir/host-tools.id"
+    shopt -s nullglob
+    patch_names=("$script_dir"/patches/*.patch)
+    shopt -u nullglob
+    if [ "${#patch_names[@]}" -gt 0 ]; then
+        patches_sha256=$(cd "$script_dir/patches" && LC_ALL=C sha256sum -- *.patch | sha256sum | awk '{print $1}')
+    else
+        patches_sha256=none
+    fi
+    # shellcheck source=/dev/null
+    host_os=$( (. /etc/os-release 2>/dev/null && printf '%s-%s' "${ID:-unknown}" "${VERSION_ID:-unknown}") || printf unknown)
+    host_cc=$(gcc -dumpfullversion 2>/dev/null || printf unknown)
+    host_libc=$(getconf GNU_LIBC_VERSION 2>/dev/null || printf unknown)
+    # Architecture, C library, compiler, binutils, kernel version (for the
+    # kernel headers), hardening, and the build-tree options the restore
+    # depends on. Package, kernel-configuration, device and image-format
+    # options are left out: they do not reach the tools or the toolchain.
+    toolchain_config_sha256=$(grep -E \
+        '^CONFIG_(ARCH|CPU_TYPE|CPU_SUBTYPE|TARGET_BOARD|TARGET_SUBTARGET|TARGET_ARCH_PACKAGES|TARGET_OPTIMIZATION|TARGET_SUFFIX|EXTRA_OPTIMIZATION|EXTRA_[A-Z0-9_]+_CONFIG_OPTIONS|LINUX_[0-9_]+|GCC_[A-Za-z0-9_]+|BINUTILS_[A-Za-z0-9_]+|LIBC[A-Za-z0-9_]*|USE_[A-Za-z0-9_]+|MUSL_[A-Za-z0-9_]+|GLIBC_[A-Za-z0-9_]+|GDB[A-Za-z0-9_]*|SOFT_FLOAT|SSP_SUPPORT|PKG_[A-Za-z0-9_]+|TOOLCHAIN[A-Za-z0-9_]*|EXTERNAL_TOOLCHAIN[A-Za-z0-9_]*|NATIVE_TOOLCHAIN|BPF_TOOLCHAIN[A-Za-z0-9_]*|DEVEL|AUTOREBUILD|AUTOREMOVE|CCACHE[A-Za-z0-9_]*|BUILD_SUFFIX|HOST_[A-Za-z0-9_]+)=' \
+        "$work_dir/.config" | LC_ALL=C sort | sha256sum | awk '{print $1}')
+    host_cache_id=$(printf 'format=1\nopenwrt_commit=%s\npatches_sha256=%s\ntoolchain_config_sha256=%s\nhost_os=%s\nhost_arch=%s\nhost_cc=%s\nhost_libc=%s\nwork_dir=%s\n' \
+        "$OPENWRT_COMMIT" "$patches_sha256" "$toolchain_config_sha256" "$host_os" "$(uname -m)" \
+        "$host_cc" "$host_libc" "$work_dir")
+
+    if [ "$host_tools_source" = work-dir ]; then
+        printf '==> Work directory already holds host tools; not restoring %s\n' "$host_cache_archive"
+    elif [ ! -f "$host_cache_archive" ] || [ ! -f "$host_cache_id_file" ]; then
+        printf '==> No host tools archive in %s; it is created after the toolchain stage\n' "$host_cache_dir"
+    elif [ "$(cat "$host_cache_id_file")" != "$host_cache_id" ]; then
+        printf '==> Ignoring %s: it was made for a different build\n' "$host_cache_archive"
+        printf '    archive:\n%s\n    this build:\n%s\n' "$(sed 's/^/      /' "$host_cache_id_file")" "$(printf '%s\n' "$host_cache_id" | sed 's/^/      /')"
+    else
+        printf '==> Restoring host tools and cross-toolchain from %s\n' "$host_cache_archive"
+        tar -C "$work_dir" -xf "$host_cache_archive"
+        (cd "$work_dir" && ./scripts/ext-tools.sh --refresh)
+        shopt -s nullglob
+        restored_toolchains=("$work_dir"/staging_dir/toolchain-*)
+        shopt -u nullglob
+        if [ "${#restored_toolchains[@]}" -eq 0 ]; then
+            printf 'FAIL: %s holds no cross-toolchain\n' "$host_cache_archive" >&2
+            exit 1
+        fi
+        for toolchain_staging in "${restored_toolchains[@]}"; do
+            toolchain_name=${toolchain_staging##*/}
+            (cd "$work_dir" && ./scripts/ext-tools.sh \
+                --host-build-dir "build_dir/$toolchain_name" \
+                --host-staging-dir-stamp "staging_dir/$toolchain_name/stamp" \
+                --refresh)
+        done
+        host_tools_source=host-cache
+    fi
+    record_stage host_cache_restore "$t0"
+fi
+
 # 5. Download upstream sources (SHA-256 verified by OpenWrt Makefiles).
 t0=$(date +%s)
 printf '==> Downloading upstream sources (-j%s)\n' "$jobs"
@@ -423,6 +447,10 @@ if [ -n "$host_cache_dir" ] && [ "$host_tools_source" != host-cache ]; then
         exit 1
     fi
     printf '==> Writing host tools and cross-toolchain archive to %s\n' "$host_cache_archive"
+    # A build that was stopped while it wrote the archive leaves its
+    # temporary file behind. The lock on --host-cache means no other build
+    # is writing here now.
+    find "$host_cache_dir" -maxdepth 1 -type f -name '.host-tools.*' -delete
     host_cache_tmp=$(mktemp "$host_cache_dir/.host-tools.XXXXXX")
     # CONFIG_AUTOREMOVE has already reduced build_dir/host to stamp files.
     # OpenWrt switches that option off for most of the toolchain, so its

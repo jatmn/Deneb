@@ -26,9 +26,14 @@ on:
         type: boolean
         default: true
 
+# A newer change replaces a running build (owner decision, 2026-12-11): a
+# push to a pull request stops that pull request's build and starts one for
+# the new diff, and a new merge to main stops the build of the merge before
+# it. A stopped build publishes nothing. It still saves a host tools archive
+# that it had finished writing, so the build that replaces it can use it.
 concurrency:
-  group: image-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: image-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -80,19 +85,56 @@ jobs:
           restore-keys: |
             openwrt-dl-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-
 
-      # The host tools and the cross-toolchain depend only on the OpenWrt pin
-      # and the patches, and they are about three quarters of a full build.
-      # image/build.sh --host-cache keeps them as one archive and checks that
-      # the archive was made for this pin, these patches, this host system and
-      # this work directory before it uses it. The kernel, the packages and the
-      # image are built in every run.
+      # The host tools and the cross-toolchain are about three quarters of a
+      # full build, and they change only with the OpenWrt pin, the patches,
+      # the toolchain options of the configuration, and the compiler and C
+      # library of the build host. image/build.sh --host-cache keeps them as
+      # one archive and uses it only when it was made from the same of each;
+      # that script owns the check. The kernel, the packages and the image
+      # are built in every run.
+      #
+      # The key ends with the seed, and the restore also accepts the newest
+      # archive for the same host, pin and patches. A seed change that leaves
+      # the toolchain options alone therefore reuses that archive. One that
+      # changes them makes image/build.sh ignore the archive and write a new
+      # one, which is saved under the new key.
+      #
+      # To discard every saved archive, raise "v1" in both keys below, or
+      # delete the caches on the repository's Actions "Caches" page.
+      - name: Describe the build host
+        id: host
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          {
+            . /etc/os-release
+            printf '%s-%s\n' "$ID" "$VERSION_ID"
+            uname -m
+            gcc -dumpfullversion
+            getconf GNU_LIBC_VERSION
+          } > "$RUNNER_TEMP/build-host.txt"
+          cat "$RUNNER_TEMP/build-host.txt"
+          echo "id=$(sha256sum < "$RUNNER_TEMP/build-host.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
       - name: Restore OpenWrt host tools and toolchain cache
         id: host-cache
         if: github.event_name != 'workflow_dispatch' || inputs.use_cache != false
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openwrt-host
-          key: openwrt-host-v1-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}
+          key: openwrt-host-v1-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-${{ hashFiles('image/config.seed') }}
+          restore-keys: |
+            openwrt-host-v1-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-
+
+      - name: Note the restored host tools archive
+        id: host-before
+        if: steps.host-cache.outcome == 'success'
+        run: |
+          id_file="$RUNNER_TEMP/openwrt-host/host-tools.id"
+          if [ -f "$id_file" ]; then
+            cat "$id_file"
+            echo "id=$(sha256sum < "$id_file" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build Deneb OpenWrt image
         env:
@@ -110,16 +152,23 @@ jobs:
             --dl-dir "$RUNNER_TEMP/openwrt-dl" \
             "${host_cache_args[@]}"
 
-      # image/build.sh writes the archive right after the toolchain stage, so it
-      # is saved even when a later stage of this run fails.
+      # image/build.sh writes a new archive right after the toolchain stage,
+      # when it had none or ignored the restored one. It is saved even when a
+      # later stage of this run fails: the tools and the toolchain are
+      # complete at that point, and the next run checks the archive again.
       - name: Check for a new host tools archive
         id: host-archive
-        if: always() && steps.host-cache.outcome == 'success' && steps.host-cache.outputs.cache-hit != 'true'
+        if: always() && steps.host-cache.outcome == 'success'
+        env:
+          RESTORED_ID: ${{ steps.host-before.outputs.id }}
         run: |
           set -euo pipefail
-          if [ -f "$RUNNER_TEMP/openwrt-host/host-tools.tar" ] && [ -f "$RUNNER_TEMP/openwrt-host/host-tools.id" ]; then
+          id_file="$RUNNER_TEMP/openwrt-host/host-tools.id"
+          if [ -f "$RUNNER_TEMP/openwrt-host/host-tools.tar" ] && [ -f "$id_file" ]; then
             ls -lh "$RUNNER_TEMP/openwrt-host"
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+            if [ "$(sha256sum < "$id_file" | cut -c1-64)" != "$RESTORED_ID" ]; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - name: Save OpenWrt host tools and toolchain cache
