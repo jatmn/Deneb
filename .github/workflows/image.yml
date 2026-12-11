@@ -158,9 +158,16 @@ jobs:
           . image/build-archives.sh
           archive_host_description | tee "$RUNNER_TEMP/build-host.txt"
           echo "id=$(sha256sum < "$RUNNER_TEMP/build-host.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          # The same hashes as in the identities of the two archives, so a
+          # file that is no patch changes neither a key nor an identity.
           host_patches=$(archive_host_patches_sha256 image/patches)
+          all_patches=$(archive_patches_sha256 image/patches)
           echo "Patches that reach the host tools: $host_patches"
-          echo "patches=$(printf '%s' "$host_patches" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "All patches: $all_patches"
+          {
+            echo "patches=$(printf '%s' "$host_patches" | cut -c1-16)"
+            echo "all_patches=$(printf '%s' "$all_patches" | cut -c1-16)"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Restore OpenWrt host tools and toolchain cache
         id: host-cache
@@ -211,9 +218,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openwrt-tree
-          key: openwrt-tree-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-${{ github.sha }}
+          key: openwrt-tree-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh') }}-${{ steps.host.outputs.all_patches }}-${{ github.sha }}
           restore-keys: |
-            openwrt-tree-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-
+            openwrt-tree-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh') }}-${{ steps.host.outputs.all_patches }}-
 
       - name: Build Deneb OpenWrt image
         env:
@@ -313,4 +320,4 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openwrt-tree
-          key: openwrt-tree-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-${{ github.sha }}
+          key: openwrt-tree-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh') }}-${{ steps.host.outputs.all_patches }}-${{ github.sha }}
