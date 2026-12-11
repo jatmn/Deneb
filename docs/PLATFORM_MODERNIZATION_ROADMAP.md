@@ -219,7 +219,10 @@ a complete replacement image with an independently tested recovery path.
 - No secrets or vendor images in Git; user-supplied stock artifacts stay local.
 - A known-good full flash backup, factory partition backup, U-Boot environment,
   stock controller hex, and documented recovery procedure.
-- Serial console access and a tested recovery route before the first flash.
+- Serial console access, and a tested recovery route before a flash write.
+  The first flash write on the one printer is the exception: it is the test
+  of that route, under the conditions of Phase 0 item 4 (owner decision,
+  2026-12-10).
 - Functional matrix: boot, display/touch, Ethernet/Wi-Fi, USB, SD storage,
   printer UART/reset, idle, heat, home, print, pause/resume/abort, completion,
   update, rollback, diagnostics, Cura, and Digital Factory where enabled.
@@ -810,8 +813,9 @@ Phase 3 item 6 is step 4.
     Phase 6, Part B holds the rule for the first two.
 12. Serve the Web UI over HTTPS before an image is offered to users, with
     a certificate the printer makes itself and with the cost measured
-    (owner decision, 2026-12-10). The point about Cura below is the
-    author's. Today the Web UI is plain HTTP on port 80, and
+    (owner decision, 2026-12-10). The points about plain HTTP and about
+    Cura below are the author's. Today the Web UI is plain HTTP on port 80,
+    and
     the lighttpd build leaves its TLS module out
     ([WEB_UI.md](WEB_UI.md#first-class-experience-and-httpapplication-boundary)), so what a user types
     into the Web UI crosses the network unencrypted. In the image:
@@ -820,9 +824,10 @@ Phase 3 item 6 is step 4.
       Web UI password, and the SD card reformat;
     - plain HTTP is not a second way in. A browser that asks for a Web UI
       page over HTTP is sent to HTTPS, and the server accepts no Web UI
-      action and no password over HTTP. Without this, the decision would
-      not protect anything that is typed. The Cura routes are the only
-      exception, as the next point says;
+      action and no password over HTTP. This point is the author's, like
+      the one about Cura: without it, the decision would not protect
+      anything that is typed. The Cura routes are the only exception, as
+      the next point says;
     - the printer makes its own certificate. It is self-signed, so a
       browser warns the first time, and the site says so;
     - Cura reaches the printer through the same server on port 80 today.
