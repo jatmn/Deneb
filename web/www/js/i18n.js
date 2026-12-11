@@ -26,15 +26,15 @@ Deneb.i18n = {
             });
     },
 
-    t: function(key) {
-        return this.strings[key] || key;
+    t: function(key, fallback) {
+        return this.strings[key] || fallback || key;
     },
 
     apply: function() {
         var els = document.querySelectorAll('[data-i18n]');
         for (var i = 0; i < els.length; i++) {
             var key = els[i].getAttribute('data-i18n');
-            els[i].textContent = this.t(key);
+            if (this.strings[key]) els[i].textContent = this.strings[key];
         }
     }
 };
