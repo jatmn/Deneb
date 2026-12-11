@@ -241,6 +241,15 @@ if [ "$clean_work" -eq 1 ] && [ -e "$work_dir" ]; then
     rm -rf -- "$work_dir"
 fi
 
+# A restore from --host-cache or --build-cache that was stopped leaves stamp
+# files without the files they stand for. OpenWrt would take such a work
+# directory for a built one.
+if archive_extract_unfinished "$work_dir"; then
+    printf 'FAIL: an earlier build stopped while it restored an archive into %s\n' "$work_dir" >&2
+    printf '      Run again with --clean, or delete that directory.\n' >&2
+    exit 1
+fi
+
 build_start=$(date +%s)
 timings_file=$(mktemp)
 stage_dir=''
@@ -418,27 +427,30 @@ record_stage configure "$t0"
 # A build that built everything writes the archive (see 7b). It holds what
 # that build left behind apart from the sources: the tools and the toolchain,
 # the kernel build directory, the stamp files and installed files of every
-# package, the built packages, and the key pair that signed them. After the
-# restore OpenWrt rebuilds what changed since then and nothing else: a
+# package, and the built packages. It does not hold the key pair of that
+# build: this build makes its own and signs the package index with it. After
+# the restore OpenWrt rebuilds what changed since then and nothing else: a
 # package when its files or its options changed, kernel files when the kernel
 # configuration changed, and the root filesystem and the image always.
 #
 # The identity that guards the host tools archive (see 4b) guards this one
-# too. A build that starts from the archive never writes it, so every
-# incremental build is one step away from a build that built everything.
+# too, together with the commit of the packages feed. A build that starts
+# from the archive never writes it, so every incremental build is one step
+# away from a build that built everything.
 build_identity=$(archive_identity "$OPENWRT_COMMIT" "$script_dir/patches" "$work_dir/.config" "$work_dir")
+tree_identity=$(build_tree_identity "$build_identity" "$OPENWRT_PACKAGES_FEED_COMMIT")
 if [ "$incremental" -eq 1 ]; then
     t0=$(date +%s)
     if [ "$target_build_source" = work-dir ] || [ "$host_tools_source" = work-dir ]; then
         printf '==> Work directory was built in before; not restoring from %s\n' "$build_cache_dir"
     else
-        case "$(archive_state "$build_cache_dir" build-tree "$build_identity")" in
+        case "$(archive_state "$build_cache_dir" build-tree "$tree_identity")" in
             missing)
                 printf '==> No build tree archive in %s; this build builds everything\n' "$build_cache_dir"
                 ;;
             different)
                 printf '==> Ignoring the build tree archive in %s: it was made for a different build; this build builds everything\n' "$build_cache_dir"
-                archive_print_identities "$build_cache_dir" build-tree "$build_identity"
+                archive_print_identities "$build_cache_dir" build-tree "$tree_identity"
                 ;;
             usable)
                 printf '==> Restoring the build tree from %s\n' "$build_cache_dir"
@@ -572,7 +584,7 @@ if [ -n "$build_cache_dir" ] && [ "$target_build_source" = built ]; then
     t0=$(date +%s)
     printf '==> Writing the build tree archive to %s\n' "$build_cache_dir"
     # The lock on --build-cache means no other build is writing here now.
-    build_tree_archive_write "$work_dir" "$build_cache_dir" "$build_identity"
+    build_tree_archive_write "$work_dir" "$build_cache_dir" "$tree_identity"
     record_stage build_cache_save "$t0"
 fi
 

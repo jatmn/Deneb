@@ -169,14 +169,15 @@ packages of the runner are not part of that check.
 them or restored them (`host_tools_source`).
 
 The build tree cache holds what a full build on `main` built: the tools and
-the toolchain again, the kernel build, the built packages, and the key pair
-that signed those packages. Pull request builds start from it, under the
-same check, and rebuild what the pull request changes; the artifact of such
-a build records `target_build_source=build-cache`. A push to `main` builds
-the kernel and every package from nothing. Only a manual run of the
-workflow with the caches switched off builds everything from the pin, and
-only such a run signs its packages with a key pair that no later run can
-read. See [image/README.md](../image/README.md#full-and-incremental-builds).
+the toolchain again, the kernel build, and the built packages. It holds no
+private key: `image/build.sh` leaves the key pair that signed the package
+index of that build out of it, and every build makes its own. Pull request
+builds start from the tree, under the same check and for the same commit of
+the packages feed, and rebuild what the pull request changes; the artifact
+of such a build records `target_build_source=build-cache`. A push to `main`
+builds the kernel and every package from nothing. Only a manual run of the
+workflow with the caches switched off builds everything from the pin. See
+[image/README.md](../image/README.md#full-and-incremental-builds).
 
 No UltiMaker firmware image, proprietary package feed, LuCI feed, or target
 Python package is fetched or installed. The build ends with

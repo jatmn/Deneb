@@ -34,7 +34,7 @@ on:
         type: boolean
         default: true
       incremental:
-        description: "Start from the newest saved build tree and rebuild only what changed, as pull requests do. Needs the caches on. Off is a full build"
+        description: "Start from the newest saved build tree and rebuild only what changed, as pull requests do. Needs the caches on; the run fails with them off. Off is a full build"
         type: boolean
         default: false
 
@@ -90,6 +90,10 @@ jobs:
           ASKED_INCREMENTAL: ${{ github.event_name == 'workflow_dispatch' && inputs.incremental == true }}
         run: |
           set -euo pipefail
+          if [ "$ASKED_INCREMENTAL" = "true" ] && [ "$USE_CACHE" != "true" ]; then
+            echo "::error::An incremental build starts from a saved build tree and needs the caches on. Switch \"use_cache\" on, or switch \"incremental\" off."
+            exit 1
+          fi
           incremental=false
           save_tree=false
           if [ "$USE_CACHE" = "true" ]; then
@@ -181,9 +185,14 @@ jobs:
       # last step of this job), each under a key that ends with its commit.
       # The restore takes the newest one this run may read: a pull request
       # reads the trees of its base branch, never one of another pull request.
-      # The archive carries the key pair that signed its packages, and every
-      # workflow run in this repository can read it. Only a manual run with
-      # the caches off uses a key pair that is thrown away with the runner.
+      # A tree of an older commit is as good a start as the newest: OpenWrt
+      # compares the content of the files with what the tree was built from,
+      # so an older tree only means that more is built again.
+      #
+      # Every workflow run in this repository can read a saved tree, a run
+      # for a pull request from a fork included. The tree holds no private
+      # key: image/build.sh leaves the key pair of the build out of it, and
+      # each build makes its own.
       - name: Restore the build tree of the newest full build
         if: steps.mode.outputs.incremental == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

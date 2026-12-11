@@ -92,7 +92,8 @@ Options:
   `--work-dir`. Otherwise the build ignores it and writes a new one after
   the toolchain stage. `DIR` must be outside `--work-dir` and `--output-dir`.
   `build-metadata.txt` records where the host tools came from
-  (`host_tools_source`: `built`, `host-cache`, or `work-dir` for a work
+  (`host_tools_source`: `built`, `host-cache`, `build-cache` when they came
+  with the build tree of an incremental build, or `work-dir` for a work
   directory that already had them).
 - `--build-cache DIR`: optional directory for one archive of a finished
   build tree. A build that built the kernel and every package from nothing
@@ -101,7 +102,9 @@ Options:
 - `--incremental`: start from the archive in `--build-cache` and rebuild
   only what changed. Needs `--build-cache`.
 - `--jobs N`: parallel make jobs (default: `nproc`).
-- `--clean`: remove an existing `--work-dir` before fetching.
+- `--clean`: remove an existing `--work-dir` before fetching. A build
+  refuses a work directory in which an earlier build stopped while it
+  restored an archive, and asks for this option.
 - `--verbose`: pass `V=s` to OpenWrt `make`.
 
 Run the self-tests without building OpenWrt:
@@ -124,10 +127,10 @@ its fresh checkout and lets OpenWrt rebuild what changed since: a package
 whose files or options changed, the parts of the kernel that a changed
 kernel configuration touches, and the root filesystem and the image every
 time. It uses the tree under the same conditions as `--host-cache` uses its
-archive. When they do not hold, for example after a change to the OpenWrt
-pin or to `patches/`, it builds everything. A build that started from the
-tree never writes it, so every incremental build is one step away from a
-full build.
+archive, and only for the same commit of the packages feed. When they do not
+hold, for example after a change to `openwrt-pin.sh` or to `patches/`, it
+builds everything. A build that started from the tree never writes it, so
+every incremental build is one step away from a full build.
 
 `build-metadata.txt` records which kind a build was (`target_build_source`:
 `built` for a full build, `build-cache` for an incremental one, or
@@ -146,12 +149,14 @@ Two things follow from reusing a build tree:
   the change removed from the image, and another package may find them
   while it builds. The full build on `main` after the merge is the check
   for that.
-- The tree holds the key pair that signed its packages, because OpenWrt
-  checks the packages against it when it puts the root filesystem together.
-  Every image built from one tree therefore trusts the same package key,
-  and every workflow run in the repository can read that key from the saved
-  tree. Only a manual run with the caches off uses a key pair that is thrown
-  away with the runner.
+- The tree does not hold the key pair of the build that wrote it. OpenWrt
+  signs the package index with that key pair, not the single packages, and
+  writes and signs the index again in every build. An incremental build
+  therefore makes a key pair of its own, and nobody who can read a saved
+  tree gets a private key. The public key in the image of an incremental
+  build is the one inside the `base-files` package of the tree, unless the
+  change rebuilds that package. Its private key was on the machine of the
+  full build and nowhere else.
 
 ## SSH during step 1 testing
 

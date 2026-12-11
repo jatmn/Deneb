@@ -78,6 +78,14 @@ archive_identity() {
         "$1" "$patches" "$config" "$4"
 }
 
+# build_tree_identity IDENTITY PACKAGES_FEED_COMMIT
+# Print the identity of a finished build tree: the identity above and the
+# commit of the packages feed. The tools and the toolchain are built without
+# the feed, so their archive does not depend on it. Packages come from it.
+build_tree_identity() {
+    printf '%s\npackages_feed_commit=%s\n' "$1" "$2"
+}
+
 # archive_state DIR NAME IDENTITY
 # Print "missing" when DIR holds no complete archive NAME, "different" when
 # it holds one written by a build with another identity, "usable" otherwise.
@@ -125,9 +133,25 @@ archive_write() {
     mv -f -- "$tmp" "$dir/$name.tar" && mv -f -- "$tmp.id" "$dir/$name.id"
 }
 
+# Name of the file that marks a work directory in which an archive_extract
+# did not finish.
+ARCHIVE_EXTRACT_MARKER=.deneb-archive-extract-unfinished
+
 # archive_extract WORK_DIR DIR NAME
+# Unpack archive NAME into WORK_DIR. A marker file is in WORK_DIR for as long
+# as that takes. A stopped extraction leaves stamp files without the files
+# they stand for, and the marker is how the next build can tell
+# (archive_extract_unfinished).
 archive_extract() {
-    tar -C "$1" -xf "$2/$3.tar"
+    : > "$1/$ARCHIVE_EXTRACT_MARKER" || return 1
+    tar -C "$1" -xf "$2/$3.tar" || return 1
+    rm -f "$1/$ARCHIVE_EXTRACT_MARKER"
+}
+
+# archive_extract_unfinished WORK_DIR
+# Succeed when an archive_extract into WORK_DIR was stopped or failed.
+archive_extract_unfinished() {
+    [ -e "$1/$ARCHIVE_EXTRACT_MARKER" ]
 }
 
 # host_tools_members WORK_DIR
@@ -202,9 +226,13 @@ host_tools_refresh_stamps() {
 # Print, NUL-separated and relative to WORK_DIR, what a finished build leaves
 # behind apart from the sources: the tools and the toolchain as above, the
 # kernel build directory, the stamp files and the installed files of every
-# package, the built packages and images, and the key pair that signed the
-# packages. OpenWrt checks the packages against that key when it puts the
-# root filesystem together, so a build that reuses them needs the same key.
+# package, and the built packages and images.
+#
+# The key pair of the build (private-key.pem, public-key.pem) is not listed.
+# OpenWrt signs the package index with it, not the single packages, and it
+# writes and signs that index again in every build. A build that starts from
+# the tree therefore makes a key pair of its own, and nobody who can read
+# the archive gets a private key.
 build_tree_members() {
     local work_dir=$1
     host_tools_members "$work_dir" || return 1
@@ -214,11 +242,11 @@ build_tree_members() {
         target_build_dirs=(build_dir/target-*)
         target_staging_dirs=(staging_dir/target-*)
         if [ "${#target_build_dirs[@]}" -eq 0 ] || [ "${#target_staging_dirs[@]}" -eq 0 ] ||
-            [ ! -d bin ] || [ ! -f private-key.pem ] || [ ! -f public-key.pem ]; then
-            printf 'FAIL: the kernel and package build or its package key is missing in %s\n' "$work_dir" >&2
+            [ ! -d bin ]; then
+            printf 'FAIL: the kernel and package build is missing in %s\n' "$work_dir" >&2
             exit 1
         fi
-        printf '%s\0' "${target_build_dirs[@]}" "${target_staging_dirs[@]}" bin private-key.pem public-key.pem
+        printf '%s\0' "${target_build_dirs[@]}" "${target_staging_dirs[@]}" bin
         for optional in build_dir/hostpkg staging_dir/hostpkg staging_dir/packages; do
             if [ -d "$optional" ]; then
                 printf '%s\0' "$optional"
@@ -236,12 +264,16 @@ build_tree_members() {
 # times. It never matches another checkout and would make OpenWrt unpack and
 # build the kernel again; without it OpenWrt compares the times of those
 # files with the kernel's stamp and writes a new list.
+#
+# No file named private-key.pem goes into the archive, wherever it is (see
+# build_tree_members).
 build_tree_archive_write() {
     local work_dir=$1 dir=$2 identity=$3 members status=0
     archive_discard_partial "$dir" build-tree
     members=$(mktemp "$dir/.build-tree.XXXXXX") || return 1
     if build_tree_members "$work_dir" > "$members"; then
-        archive_write "$work_dir" "$dir" build-tree "$identity" "$members" --exclude=.dep_files || status=1
+        archive_write "$work_dir" "$dir" build-tree "$identity" "$members" \
+            --exclude=.dep_files --exclude=private-key.pem || status=1
     else
         status=1
     fi

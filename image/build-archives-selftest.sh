@@ -8,12 +8,15 @@
 # an archive written by another build, or an incomplete one, is not usable;
 # that the archive holds the install trees and stamp files but no toolchain
 # sources or objects; that a restore puts them back and refreshes the stamps;
-# that a failed write leaves the previous archive in place; that the build
-# tree archive also holds the kernel build, the packages and their key but
-# not the kernel's file list; that its restore makes the checkout older than
-# the restored stamps without touching the files image/build.sh writes for
-# each build; and that image/build.sh refuses a --host-cache or --build-cache
-# inside --work-dir or --output-dir, and --incremental without --build-cache.
+# that a stopped restore is noticed; that a failed write leaves the previous
+# archive in place; that the build tree archive also holds the kernel build
+# and the packages, but neither the key pair of the build nor the kernel's
+# file list, and that its identity carries the packages feed commit; that its
+# restore makes the checkout older than the restored stamps without touching
+# the files image/build.sh writes for each build; and that image/build.sh
+# refuses a --host-cache or --build-cache inside --work-dir or --output-dir,
+# --incremental without --build-cache, and a work directory with a stopped
+# restore.
 #
 # usage: image/build-archives-selftest.sh
 
@@ -57,6 +60,12 @@ printf '%s\n' "$identity" | grep -Fxq "format=$BUILD_ARCHIVE_FORMAT" || fail "id
     fail "identity is not the same for the same inputs"
 [ "$identity" = "$(archive_identity commit-one "$tmp/patches" "$tmp/config-package" /work)" ] ||
     fail "a package option changed the identity"
+
+tree_identity=$(build_tree_identity "$identity" feed-one)
+[ "$tree_identity" = "$(printf '%s\npackages_feed_commit=feed-one' "$identity")" ] ||
+    fail "the build tree identity is not the identity with the packages feed commit"
+[ "$tree_identity" != "$(build_tree_identity "$identity" feed-two)" ] ||
+    fail "another packages feed commit kept the build tree identity"
 
 other_identity=$(archive_identity commit-two "$tmp/patches" "$tmp/config" /work)
 [ "$identity" != "$other_identity" ] || fail "another OpenWrt commit kept the identity"
@@ -136,7 +145,17 @@ printf '%s\n' "$*" >> ext-tools.log
 EOF
 chmod +x "$fresh/scripts/ext-tools.sh"
 
+if archive_extract_unfinished "$fresh"; then
+    fail "a work directory without a restore is reported as a stopped restore"
+fi
+if archive_extract "$fresh" "$tmp/cache-empty" host-tools 2> /dev/null; then
+    fail "extracting a missing archive succeeded"
+fi
+archive_extract_unfinished "$fresh" || fail "a failed restore left no mark in the work directory"
 archive_extract "$fresh" "$cache" host-tools || fail "extracting the archive failed"
+if archive_extract_unfinished "$fresh"; then
+    fail "a finished restore left its mark in the work directory"
+fi
 host_tools_refresh_stamps "$fresh" || fail "refreshing the restored stamps failed"
 [ "$(cat "$fresh/staging_dir/toolchain-test/bin/cc")" = compiler ] || fail "the restore did not bring back the toolchain"
 [ -f "$fresh/build_dir/host/m4-1.4.19/.built" ] || fail "the restore did not bring back the host tool stamps"
@@ -168,11 +187,15 @@ host_tools_archive_write "$work" "$cache" "$other_identity" || fail "replacing t
 [ "$(archive_state "$cache" host-tools "$identity")" = different ] ||
     fail "the replaced archive is still usable by the previous build"
 
-# 5. The build tree archive: a finished build on top of the tools above.
+# 5. The build tree archive: a finished build on top of the tools above,
+# with the key pair OpenWrt makes for it and a copy of the private key where
+# the archive would pick it up.
 mkdir -p "$work/build_dir/target-test/linux-test/linux-6.12/include/config" \
     "$work/build_dir/target-test/dropbear-2025" \
-    "$work/staging_dir/target-test/stamp" "$work/staging_dir/target-test/usr/lib" \
-    "$work/bin/targets/test"
+    "$work/staging_dir/target-test/stamp" "$work/staging_dir/target-test/usr/lib"
+printf 'private\n' > "$work/private-key.pem"
+printf 'public\n' > "$work/public-key.pem"
+printf 'private\n' > "$work/staging_dir/target-test/private-key.pem"
 : > "$work/build_dir/target-test/linux-test/linux-6.12/.prepared_0123"
 : > "$work/build_dir/target-test/linux-test/linux-6.12/include/config/EXAMPLE"
 printf 'file list\n' > "$work/build_dir/target-test/linux-test/linux-6.12/.dep_files"
@@ -180,19 +203,18 @@ printf 'kernel object\n' > "$work/build_dir/target-test/linux-test/linux-6.12/bu
 : > "$work/build_dir/target-test/dropbear-2025/.built"
 : > "$work/staging_dir/target-test/stamp/.dropbear_installed"
 printf 'library\n' > "$work/staging_dir/target-test/usr/lib/libexample.so"
-printf 'image\n' > "$work/bin/targets/test/image.bin"
 
 tree_cache="$tmp/tree-cache"
 mkdir -p "$tree_cache"
 if build_tree_archive_write "$work" "$tree_cache" "$identity" 2> /dev/null; then
-    fail "a build without its package key produced a build tree archive"
+    fail "a build without built packages produced a build tree archive"
 fi
 [ "$(archive_state "$tree_cache" build-tree "$identity")" = missing ] ||
     fail "a failed build tree write left an archive"
 [ -z "$(find "$tree_cache" -mindepth 1)" ] || fail "a failed build tree write left files behind"
 
-printf 'private\n' > "$work/private-key.pem"
-printf 'public\n' > "$work/public-key.pem"
+mkdir -p "$work/bin/targets/test"
+printf 'image\n' > "$work/bin/targets/test/image.bin"
 build_tree_archive_write "$work" "$tree_cache" "$identity" || fail "writing the build tree archive failed"
 [ "$(archive_state "$tree_cache" build-tree "$identity")" = usable ] || fail "a fresh build tree archive is not usable"
 [ "$(archive_state "$tree_cache" build-tree "$other_identity")" = different ] ||
@@ -211,14 +233,15 @@ for wanted in \
     build_dir/target-test/dropbear-2025/.built \
     staging_dir/target-test/stamp/.dropbear_installed \
     staging_dir/target-test/usr/lib/libexample.so \
-    bin/targets/test/image.bin \
-    private-key.pem \
-    public-key.pem
+    bin/targets/test/image.bin
 do
     printf '%s\n' "$members" | grep -Fxq "$wanted" || fail "build tree archive lacks $wanted"
 done
 if printf '%s\n' "$members" | grep -Eq 'large\.o|\.dep_files'; then
     fail "build tree archive holds toolchain objects or the kernel file list"
+fi
+if printf '%s\n' "$members" | grep -Eq '(^|/)private-key\.pem$|^public-key\.pem$'; then
+    fail "build tree archive holds the key pair of the build"
 fi
 
 # 6. Restore the build tree into a fresh checkout with a feed and a download
@@ -251,7 +274,9 @@ file_time() {
 }
 stamp="$checkout/build_dir/target-test/dropbear-2025/.built"
 [ -f "$stamp" ] || fail "the restore did not bring back the package stamps"
-[ "$(cat "$checkout/private-key.pem")" = private ] || fail "the restore did not bring back the package key"
+if [ -e "$checkout/private-key.pem" ] || [ -e "$checkout/public-key.pem" ]; then
+    fail "the restore brought a key pair into the checkout"
+fi
 [ "$(file_time "$stamp")" -eq "$(date -u -d '2020-06-01 00:00:00 UTC' +%s)" ] ||
     fail "the restore changed the time of a stamp"
 for aged in \
@@ -304,6 +329,15 @@ output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-work" --output-dir "$tmp
 if [ "$status" -ne 2 ] || ! printf '%s\n' "$output" | grep -q 'needs --build-cache'; then
     printf '%s\n' "$output" >&2
     fail "image/build.sh did not refuse --incremental without --build-cache"
+fi
+
+mkdir -p "$tmp/b-stopped"
+: > "$tmp/b-stopped/$ARCHIVE_EXTRACT_MARKER"
+status=0
+output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-stopped" --output-dir "$tmp/b-out" 2>&1) || status=$?
+if [ "$status" -ne 1 ] || ! printf '%s\n' "$output" | grep -q 'stopped while it restored an archive'; then
+    printf '%s\n' "$output" >&2
+    fail "image/build.sh did not refuse a work directory with a stopped restore"
 fi
 
 printf 'image/build-archives.sh self-test passed\n'
