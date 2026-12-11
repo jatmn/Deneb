@@ -3,15 +3,20 @@
 #
 # Self-test for image/build-archives.sh and for the --host-cache and
 # --build-cache argument checks of image/build.sh.
-# Proves that the identity changes with the OpenWrt commit, the patches, a
-# toolchain option and the work directory but not with a package option; that
+# Proves that the identity changes with the OpenWrt commit, a patch that
+# reaches the tools or the toolchain, a toolchain option and the work
+# directory, but not with a package option or with a patch to a package, to
+# the kernel of a target or to its image; that a patch whose paths cannot be
+# read counts as reaching the tools; that the build tree identity changes
+# with every patch; that
 # an archive written by another build, or an incomplete one, is not usable;
 # that the archive holds the install trees and stamp files but no toolchain
 # sources or objects; that a restore puts them back and refreshes the stamps;
 # that a stopped restore is noticed; that a failed write leaves the previous
 # archive in place; that the build tree archive also holds the kernel build
 # and the packages, but neither the key pair of the build nor the kernel's
-# file list, and that its identity carries the packages feed commit; that its
+# file list, and that its identity carries every patch and the packages feed
+# commit; that its
 # restore makes the checkout older than the restored stamps without touching
 # the files image/build.sh writes for each build; and that image/build.sh
 # refuses a --host-cache or --build-cache inside --work-dir or --output-dir,
@@ -35,9 +40,19 @@ fail() {
 }
 
 # 1. Identity.
+# write_patch FILE PATH...
+# Write a patch that changes one line in each PATH.
+write_patch() {
+    local file=$1 path
+    shift
+    : > "$file"
+    for path in "$@"; do
+        printf -- '--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-old\n+new\n' "$path" "$path" >> "$file"
+    done
+}
 mkdir -p "$tmp/patches" "$tmp/patches-changed" "$tmp/patches-none"
-printf 'first\n' > "$tmp/patches/001-a.patch"
-printf 'second\n' > "$tmp/patches-changed/001-a.patch"
+write_patch "$tmp/patches/001-a.patch" include/host-build.mk
+write_patch "$tmp/patches-changed/001-a.patch" include/host-build.mk include/kernel.mk
 cat > "$tmp/config" <<'EOF'
 CONFIG_ARCH="mipsel"
 CONFIG_TARGET_BOARD="ramips"
@@ -51,7 +66,7 @@ sed 's/14\.3\.0/15.1.0/' "$tmp/config" > "$tmp/config-compiler"
 printf 'CONFIG_PACKAGE_dropbear=y\n' > "$tmp/config-no-toolchain"
 
 identity=$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
-for key in format host_os host_arch host_cc host_ld host_libc openwrt_commit patches_sha256 toolchain_config_sha256 work_dir; do
+for key in format host_os host_arch host_cc host_ld host_libc openwrt_commit host_patches_sha256 toolchain_config_sha256 work_dir; do
     printf '%s\n' "$identity" | grep -q "^$key=." || fail "identity has no $key"
 done
 printf '%s\n' "$identity" | grep -Fxq "format=$BUILD_ARCHIVE_FORMAT" || fail "identity does not carry BUILD_ARCHIVE_FORMAT"
@@ -61,11 +76,152 @@ printf '%s\n' "$identity" | grep -Fxq "format=$BUILD_ARCHIVE_FORMAT" || fail "id
 [ "$identity" = "$(archive_identity commit-one "$tmp/patches" "$tmp/config-package" /work)" ] ||
     fail "a package option changed the identity"
 
-tree_identity=$(build_tree_identity "$identity" feed-one)
-[ "$tree_identity" = "$(printf '%s\npackages_feed_commit=feed-one' "$identity")" ] ||
-    fail "the build tree identity is not the identity with the packages feed commit"
-[ "$tree_identity" != "$(build_tree_identity "$identity" feed-two)" ] ||
+tree_identity=$(build_tree_identity "$identity" "$tmp/patches" feed-one)
+[ "$tree_identity" = "$(printf '%s\npatches_sha256=%s\npackages_feed_commit=feed-one' \
+    "$identity" "$(archive_patches_sha256 "$tmp/patches")")" ] ||
+    fail "the build tree identity is not the identity with the patches and the packages feed commit"
+[ "$tree_identity" != "$(build_tree_identity "$identity" "$tmp/patches" feed-two)" ] ||
     fail "another packages feed commit kept the build tree identity"
+
+# 1a. Which patches are part of the identity. Paths of the pinned OpenWrt.
+patch_reaches() {
+    write_patch "$tmp/one.patch" "$@"
+    archive_patch_reaches_host_tools "$tmp/one.patch"
+}
+for path in \
+    package/Makefile \
+    package/network/services/hostapd/Makefile \
+    target/linux/ramips/image/mt76x8.mk \
+    target/linux/ramips/dts/mt7628an_onion_omega2p.dts \
+    target/linux/ramips/base-files/etc/board.d/01_leds \
+    target/linux/ramips/mt76x8/base-files/etc/board.d/02_network \
+    target/linux/ramips/patches-6.12/999-new.patch \
+    target/linux/ramips/files/drivers/net/ethernet/ralink/mtk_eth_soc.c \
+    target/linux/ramips/files-6.12/drivers/new.c \
+    target/linux/ramips/config-6.12 \
+    target/linux/ramips/mt76x8/config-6.12
+do
+    if patch_reaches "$path"; then
+        fail "a patch to $path counts as reaching the tools"
+    fi
+done
+for path in \
+    rules.mk \
+    Makefile \
+    include/kernel-6.12 \
+    scripts/ext-tools.sh \
+    tools/Makefile \
+    toolchain/gcc/common.mk \
+    toolchain/kernel-headers/patches/001-new.patch \
+    config/Config-build.in \
+    target/Config.in \
+    target/linux/Makefile \
+    target/linux/ramips/Makefile \
+    target/linux/ramips/modules.mk \
+    target/linux/ramips/mt76x8/target.mk \
+    target/linux/ramips/mt76x8/profiles/00-default.mk \
+    target/linux/generic/kernel-6.12 \
+    target/linux/generic/pending-6.12/999-new.patch \
+    target/linux/generic/files/drivers/net/phy/new.c \
+    target/linux/generic/image/Makefile \
+    target/linux/generic/config-6.12 \
+    target/linux/ramips/config-6.12/extra \
+    target/linux/ramips/image \
+    package \
+    package/../tools/Makefile \
+    target/linux/ramips/image/../Makefile \
+    ../outside
+do
+    if ! patch_reaches "$path"; then
+        fail "a patch to $path does not count as reaching the tools"
+    fi
+done
+# One path that reaches the tools is enough.
+if ! patch_reaches package/Makefile tools/Makefile package/base-files/Makefile; then
+    fail "a patch to a package and to tools/ does not count as reaching the tools"
+fi
+# A new file and a deleted file name /dev/null on one side.
+printf -- '--- /dev/null\n+++ b/package/new/Makefile\n@@ -0,0 +1 @@\n+new\n--- a/package/old/Makefile\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n' > "$tmp/one.patch"
+if archive_patch_reaches_host_tools "$tmp/one.patch"; then
+    fail "a patch that adds and deletes package files counts as reaching the tools"
+fi
+printf -- '--- /dev/null\n+++ b/tools/new/Makefile\n@@ -0,0 +1 @@\n+new\n' > "$tmp/one.patch"
+archive_patch_reaches_host_tools "$tmp/one.patch" ||
+    fail "a patch that adds a file under tools/ does not count as reaching the tools"
+# A patch as "git format-patch" writes it.
+cat > "$tmp/one.patch" <<'PATCH'
+From 0123456789abcdef0123456789abcdef01234567 Mon Sep 17 00:00:00 2001
+From: Someone <someone@example.invalid>
+Subject: [PATCH] hostapd: change one line
+
+---
+ package/network/services/hostapd/Makefile | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/package/network/services/hostapd/Makefile b/package/network/services/hostapd/Makefile
+index 0123456..89abcde 100644
+--- a/package/network/services/hostapd/Makefile
++++ b/package/network/services/hostapd/Makefile
+@@ -1 +1 @@
+-old
++new
+PATCH
+# The signature line of git ends with a space.
+printf -- '-- \n2.43.0\n' >> "$tmp/one.patch"
+if archive_patch_reaches_host_tools "$tmp/one.patch"; then
+    fail "a git format-patch for a package counts as reaching the tools"
+fi
+# File times after the name, as "diff -u" writes them.
+printf -- '--- a/package/Makefile\t2026-01-01 00:00:00\n+++ b/package/Makefile\t2026-01-02 00:00:00\n@@ -1 +1 @@\n-old\n+new\n' > "$tmp/one.patch"
+if archive_patch_reaches_host_tools "$tmp/one.patch"; then
+    fail "file times in the headers made a package patch count as reaching the tools"
+fi
+# A removed line that looks like a file header can only add a path.
+printf -- '--- a/package/Makefile\n+++ b/package/Makefile\n@@ -1,2 +1 @@\n--- a/tools/Makefile\n keep\n' > "$tmp/one.patch"
+archive_patch_reaches_host_tools "$tmp/one.patch" ||
+    fail "a line that reads like a header for tools/ was not counted"
+# Patches whose paths cannot all be read from file headers.
+: > "$tmp/one.patch"
+archive_patch_reaches_host_tools "$tmp/one.patch" || fail "an empty patch does not count as reaching the tools"
+printf 'no file header here\n' > "$tmp/one.patch"
+archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a patch without file headers does not count as reaching the tools"
+printf 'diff --git a/package/a b/package/b\nsimilarity index 100%%\nrename from package/a\nrename to package/b\n' > "$tmp/one.patch"
+archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a rename does not count as reaching the tools"
+printf 'diff --git a/package/a file b/package/a file\n--- a/package/a file\n+++ b/package/a file\n@@ -1 +1 @@\n-old\n+new\n' > "$tmp/one.patch"
+archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a diff --git line with spaces in a name does not count as reaching the tools"
+printf 'diff --git a/package/a.bin b/package/a.bin\nGIT binary patch\nliteral 0\n' > "$tmp/one.patch"
+archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a binary patch does not count as reaching the tools"
+printf 'diff --git a/tools/run.sh b/tools/run.sh\nold mode 100644\nnew mode 100755\n' > "$tmp/one.patch"
+archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a mode change under tools/ does not count as reaching the tools"
+printf 'Index: package/Makefile\n--- a/package/Makefile\n+++ b/package/Makefile\n@@ -1 +1 @@\n-old\n+new\n' > "$tmp/one.patch"
+archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a patch with an Index line does not count as reaching the tools"
+printf -- '*** a/package/Makefile\n--- b/package/Makefile\n***************\n*** 1 ****\n! old\n--- 1 ----\n! new\n' > "$tmp/one.patch"
+archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a context diff does not count as reaching the tools"
+
+# The identity of the tools leaves out the patches that do not reach them;
+# the identity of the build tree leaves out none.
+mkdir -p "$tmp/patches-more"
+cp "$tmp/patches/001-a.patch" "$tmp/patches-more/"
+write_patch "$tmp/patches-more/002-package.patch" package/network/services/hostapd/Makefile
+write_patch "$tmp/patches-more/003-device.patch" target/linux/ramips/image/mt76x8.mk \
+    target/linux/ramips/mt76x8/base-files/etc/board.d/02_network
+write_patch "$tmp/patches-more/004-kernel.patch" target/linux/ramips/patches-6.12/999-new.patch
+[ "$identity" = "$(archive_identity commit-one "$tmp/patches-more" "$tmp/config" /work)" ] ||
+    fail "patches to a package, an image and the kernel of a target changed the identity"
+[ "$tree_identity" != "$(build_tree_identity "$identity" "$tmp/patches-more" feed-one)" ] ||
+    fail "added patches kept the build tree identity"
+write_patch "$tmp/patches-more/004-kernel.patch" target/linux/ramips/patches-6.12/999-new.patch \
+    target/linux/generic/hack-6.12/999-new.patch
+[ "$identity" != "$(archive_identity commit-one "$tmp/patches-more" "$tmp/config" /work)" ] ||
+    fail "a patch that also changes target/linux/generic/ kept the identity"
+mkdir -p "$tmp/patches-package-only"
+write_patch "$tmp/patches-package-only/001-package.patch" package/Makefile
+[ "$(archive_host_patches_sha256 "$tmp/patches-package-only")" = none ] ||
+    fail "a directory with only a package patch has patches that reach the tools"
+[ "$(archive_host_patches_sha256 "$tmp/patches-none")" = none ] ||
+    fail "a directory without patches has patches that reach the tools"
+[ "$(archive_patches_sha256 "$tmp/patches-package-only")" != none ] ||
+    fail "a directory with a package patch has no patches"
 
 other_identity=$(archive_identity commit-two "$tmp/patches" "$tmp/config" /work)
 [ "$identity" != "$other_identity" ] || fail "another OpenWrt commit kept the identity"

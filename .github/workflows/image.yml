@@ -7,11 +7,14 @@ name: Deneb image
 #
 # A pull request gets an incremental build: it starts from the build tree
 # that the newest full build on main saved and rebuilds what the pull request
-# changes. A push to main gets a full build, which builds the kernel and every
-# package from nothing and saves its build tree for the pull requests after
-# it (owner decision, 2026-12-11). A manual run is a full build unless it
-# asks for an incremental one, and with the caches off it builds everything,
-# the host tools and the cross-toolchain included, from the pin.
+# changes. A pull request that changes the OpenWrt pin or a patch cannot use
+# that tree. Its first build builds the kernel and every package and saves
+# the tree for the later builds of the same pull request. A push to main gets
+# a full build, which builds the kernel and every package from nothing and
+# saves its build tree for the pull requests after it (owner decision,
+# 2026-12-11). A manual run is a full build unless it asks for an incremental
+# one, and with the caches off it builds everything, the host tools and the
+# cross-toolchain included, from the pin.
 
 on:
   push:
@@ -95,18 +98,14 @@ jobs:
             exit 1
           fi
           incremental=false
-          save_tree=false
           if [ "$USE_CACHE" = "true" ]; then
             if [ "$EVENT_NAME" = "pull_request" ] || [ "$ASKED_INCREMENTAL" = "true" ]; then
               incremental=true
-            else
-              save_tree=true
             fi
           fi
           {
             echo "cache=$USE_CACHE"
             echo "incremental=$incremental"
-            echo "save_tree=$save_tree"
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: Run image audit self-tests
@@ -129,20 +128,24 @@ jobs:
             openwrt-dl-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-
 
       # The host tools and the cross-toolchain are about three quarters of a
-      # full build, and they change only with the OpenWrt pin, the patches,
-      # the toolchain options of the configuration, and the compiler, linker
-      # and C library of the build host. image/build.sh --host-cache keeps
-      # them as one archive and uses it only when the archive was made with
-      # the same pin, patches, toolchain options, build host and work
-      # directory; image/build-archives.sh owns that check.
+      # full build, and they change only with the OpenWrt pin, the patches
+      # that reach them, the toolchain options of the configuration, and the
+      # compiler, linker and C library of the build host. image/build.sh
+      # --host-cache keeps them as one archive and uses it only when the
+      # archive was made with the same pin, the same such patches, toolchain
+      # options, build host and work directory; image/build-archives.sh owns
+      # that check. A patch to a package, to the kernel of the target or to
+      # its image does not reach them, so the archive stays in use
+      # (archive_patch_reaches_host_tools there).
       #
       # The key starts with the build host as image/build-archives.sh
-      # describes it, which includes BUILD_ARCHIVE_FORMAT. The key ends with
-      # the seed, and the restore also accepts the newest archive for the
-      # same host, pin and patches. A seed change that leaves the toolchain
-      # options alone therefore reuses that archive. One that changes them
-      # makes image/build.sh ignore the archive and write a new one, which is
-      # saved under the new key.
+      # describes it, which includes BUILD_ARCHIVE_FORMAT, then the pin and
+      # the patches that reach the tools. The key ends with the seed, and the
+      # restore also accepts the newest archive for the same host, pin and
+      # such patches. A seed change that leaves the toolchain options alone
+      # therefore reuses that archive. One that changes them makes
+      # image/build.sh ignore the archive and write a new one, which is saved
+      # under the new key.
       #
       # To discard every saved archive, raise BUILD_ARCHIVE_FORMAT in
       # image/build-archives.sh, or delete the caches on the repository's
@@ -155,6 +158,9 @@ jobs:
           . image/build-archives.sh
           archive_host_description | tee "$RUNNER_TEMP/build-host.txt"
           echo "id=$(sha256sum < "$RUNNER_TEMP/build-host.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          host_patches=$(archive_host_patches_sha256 image/patches)
+          echo "Patches that reach the host tools: $host_patches"
+          echo "patches=$(printf '%s' "$host_patches" | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Restore OpenWrt host tools and toolchain cache
         id: host-cache
@@ -162,9 +168,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openwrt-host
-          key: openwrt-host-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-${{ hashFiles('image/config.seed') }}
+          key: openwrt-host-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh') }}-${{ steps.host.outputs.patches }}-${{ hashFiles('image/config.seed') }}
           restore-keys: |
-            openwrt-host-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-
+            openwrt-host-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh') }}-${{ steps.host.outputs.patches }}-
 
       - name: Note the restored host tools archive
         id: host-before
@@ -176,24 +182,30 @@ jobs:
             echo "id=$(sha256sum < "$id_file" | cut -c1-64)" >> "$GITHUB_OUTPUT"
           fi
 
-      # The build tree of a full build: everything it built, without the
-      # sources. image/build.sh --build-cache --incremental starts from it and
-      # rebuilds what changed, under the same check as for the host tools
-      # archive; when the check fails it builds everything, with the host
-      # tools archive above if that one still fits.
+      # The build tree of a build that built the kernel and every package:
+      # everything it built, without the sources. image/build.sh --build-cache
+      # --incremental starts from it and rebuilds what changed, under the same
+      # check as for the host tools archive, and for the same patches and
+      # packages feed. When the check fails, or when there is no tree, it
+      # builds everything, with the host tools archive above if that one
+      # still fits, and writes a new tree.
       #
-      # Only full builds that are not pull request builds save a tree (the
-      # last step of this job), each under a key that ends with its commit.
-      # The restore takes the newest one this run may read: a pull request
-      # reads the trees of its base branch, never one of another pull request.
-      # A tree of an older commit is as good a start as the newest: OpenWrt
-      # compares the content of the files with what the tree was built from,
-      # so an older tree only means that more is built again.
+      # A build that wrote a tree saves it (the last step of this job) under
+      # a key that ends with its commit: every full build, and a pull request
+      # build that found no tree it could use, which is the first build after
+      # a pull request changed the pin or a patch. The restore takes the
+      # newest tree this run may read. A pull request reads the trees that
+      # its own earlier builds saved, and after those the trees of its base
+      # branch. It never reads a tree of another pull request, or one that a
+      # manual run saved on its branch. A tree of an older commit is as good
+      # a start as the newest: OpenWrt compares the content of the files with
+      # what the tree was built from, so an older tree only means that more
+      # is built again.
       #
-      # Every workflow run in this repository can read a saved tree, a run
-      # for a pull request from a fork included. The tree holds no private
-      # key: image/build.sh leaves the key pair of the build out of it, and
-      # each build makes its own.
+      # A tree that a build on main saved can be read by every workflow run
+      # in this repository, a run for a pull request from a fork included.
+      # The tree holds no private key: image/build.sh leaves the key pair of
+      # the build out of it, and each build makes its own.
       - name: Restore the build tree of the newest full build
         if: steps.mode.outputs.incremental == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -207,22 +219,15 @@ jobs:
         env:
           USE_CACHE: ${{ steps.mode.outputs.cache }}
           INCREMENTAL: ${{ steps.mode.outputs.incremental }}
-          SAVE_TREE: ${{ steps.mode.outputs.save_tree }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/openwrt-dl"
           cache_args=()
           if [ "$USE_CACHE" = "true" ]; then
-            cache_args+=(--host-cache "$RUNNER_TEMP/openwrt-host")
+            cache_args+=(--host-cache "$RUNNER_TEMP/openwrt-host" --build-cache "$RUNNER_TEMP/openwrt-tree")
           fi
           if [ "$INCREMENTAL" = "true" ]; then
-            if [ -f "$RUNNER_TEMP/openwrt-tree/build-tree.tar" ]; then
-              cache_args+=(--build-cache "$RUNNER_TEMP/openwrt-tree" --incremental)
-            else
-              echo "No saved build tree for this pin and these patches; this run builds everything."
-            fi
-          elif [ "$SAVE_TREE" = "true" ]; then
-            cache_args+=(--build-cache "$RUNNER_TEMP/openwrt-tree")
+            cache_args+=(--incremental)
           fi
           bash image/build.sh \
             --work-dir "$RUNNER_TEMP/openwrt-build" \
@@ -284,10 +289,27 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # After the build and its checks passed and the artifact is uploaded. A
-      # second run for the same commit keeps the tree the first one saved.
+      # image/build.sh writes a tree only when it built the kernel and every
+      # package, and only after its checks passed. build-metadata.txt then
+      # holds the time that took.
+      - name: Check for a new build tree archive
+        id: tree-archive
+        if: success() && steps.mode.outputs.cache == 'true'
+        run: |
+          set -euo pipefail
+          if grep -q '^stage_build_cache_save_seconds=' build/image/build-metadata.txt &&
+            [ -f "$RUNNER_TEMP/openwrt-tree/build-tree.tar" ] &&
+            [ -f "$RUNNER_TEMP/openwrt-tree/build-tree.id" ]; then
+            ls -lh "$RUNNER_TEMP/openwrt-tree"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "This build started from a saved build tree and wrote none."
+          fi
+
+      # After the artifact is uploaded. A second run for the same commit
+      # keeps the tree the first one saved.
       - name: Save the build tree for incremental builds
-        if: success() && steps.mode.outputs.save_tree == 'true'
+        if: success() && steps.tree-archive.outputs.ready == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openwrt-tree

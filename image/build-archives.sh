@@ -46,6 +46,97 @@ archive_patches_sha256() {
     (cd "$dir" && LC_ALL=C sha256sum -- *.patch) | sha256sum | awk '{print $1}'
 }
 
+# archive_patch_paths PATCH_FILE
+# Print the paths that the file headers of a patch name, as "patch -p1"
+# reads them. Some lines give no path that can be trusted, and are printed
+# as "?": a "diff --git" line that does not split into two names; the lines
+# of a rename, a copy or a binary patch, which change files without naming
+# each one in a header; and the "***" and "Index:" lines of other patch
+# formats.
+archive_patch_paths() {
+    awk '
+        function strip(path) {
+            sub(/\t.*$/, "", path)
+            if (path == "/dev/null") return ""
+            if (path !~ /\//) return "?"
+            sub(/^[^\/]*\//, "", path)
+            return path == "" ? "?" : path
+        }
+        function emit(path) { if (path != "") print path }
+        /^(--- |\+\+\+ )/ { emit(strip(substr($0, 5))); next }
+        /^diff --git / {
+            if (NF == 4) { emit(strip($3)); emit(strip($4)) } else print "?"
+            next
+        }
+        /^(rename|copy) (from|to) |^GIT binary patch|^Binary files |^\*\*\* |^Index: / { print "?" }
+    ' "$1"
+}
+
+# archive_patch_reaches_host_tools PATCH_FILE
+# Succeed when the patch may change what the tools and toolchain stages
+# build from, and fail when every path it names is one that those stages of
+# the pinned OpenWrt do not build from:
+#
+#   package/                              built after the toolchain
+#   target/linux/BOARD/image/             used when the image is put together
+#   target/linux/BOARD/dts/               the same
+#   target/linux/BOARD/base-files/        part of the base-files package
+#   target/linux/BOARD/SUBTARGET/base-files/
+#   target/linux/BOARD/patches-VERSION/   the kernel of the target, see below
+#   target/linux/BOARD/files/, files-VERSION/
+#   target/linux/BOARD/config-VERSION, target/linux/BOARD/SUBTARGET/config-VERSION
+#
+# BOARD is never "generic". The toolchain takes its kernel headers from the
+# kernel sources with the files and patches of target/linux/generic/ and of
+# toolchain/kernel-headers/, and with no kernel configuration of a target:
+# toolchain/kernel-headers/Makefile sets "FILES_DIR :=" and
+# "PATCH_DIR := ./patches". Check those two lines again when the OpenWrt pin
+# moves to another release.
+#
+# Everything else counts as reaching the tools: include/, rules.mk, scripts/,
+# tools/, toolchain/, target/linux/generic/, the Makefile and target.mk of a
+# target, a path with "..", a path that archive_patch_paths printed as "?",
+# and a patch that names no path at all.
+archive_patch_reaches_host_tools() {
+    local path seen=0
+    local board_dirs='^target/linux/[^/]+/(image|dts|base-files|files|files-[^/]+|patches-[^/]+)/.'
+    local subtarget_base_files='^target/linux/[^/]+/[^/]+/base-files/.'
+    local kernel_config='^target/linux/[^/]+(/[^/]+)?/config-[^/]+$'
+    while IFS= read -r path; do
+        seen=1
+        case "$path" in
+            ../* | */../* | */..) return 0 ;;
+            target/linux/generic/*) return 0 ;;
+            package/?*) continue ;;
+        esac
+        if [[ $path =~ $board_dirs || $path =~ $subtarget_base_files || $path =~ $kernel_config ]]; then
+            continue
+        fi
+        return 0
+    done < <(archive_patch_paths "$1")
+    [ "$seen" -eq 0 ]
+}
+
+# archive_host_patches_sha256 PATCHES_DIR
+# Print one hash over the names and contents of the patches in PATCHES_DIR
+# that reach the tools or the toolchain (archive_patch_reaches_host_tools),
+# or "none" when there is no such patch.
+archive_host_patches_sha256() {
+    local dir=$1 file names=()
+    shopt -s nullglob
+    for file in "$dir"/*.patch; do
+        if archive_patch_reaches_host_tools "$file"; then
+            names+=("${file##*/}")
+        fi
+    done
+    shopt -u nullglob
+    if [ "${#names[@]}" -eq 0 ]; then
+        printf 'none\n'
+        return 0
+    fi
+    (cd "$dir" && LC_ALL=C sha256sum -- "${names[@]}") | sha256sum | awk '{print $1}'
+}
+
 # archive_toolchain_config_sha256 CONFIG_FILE
 # Print one hash over the options of a resolved OpenWrt .config that select or
 # configure the host tools and the cross-toolchain: architecture, C library,
@@ -67,23 +158,28 @@ archive_toolchain_config_sha256() {
 
 # archive_identity OPENWRT_COMMIT PATCHES_DIR CONFIG_FILE WORK_DIR
 # Print the identity of a build: what its host tools and cross-toolchain are
-# made from. The work directory is part of it because the built tools contain
-# absolute paths.
+# made from. Of the patches, only those that reach the tools or the toolchain
+# are part of it (archive_host_patches_sha256). The work directory is part of
+# it because the built tools contain absolute paths.
 archive_identity() {
     local patches config
-    patches=$(archive_patches_sha256 "$2") || return 1
+    patches=$(archive_host_patches_sha256 "$2") || return 1
     config=$(archive_toolchain_config_sha256 "$3") || return 1
     archive_host_description
-    printf 'openwrt_commit=%s\npatches_sha256=%s\ntoolchain_config_sha256=%s\nwork_dir=%s\n' \
+    printf 'openwrt_commit=%s\nhost_patches_sha256=%s\ntoolchain_config_sha256=%s\nwork_dir=%s\n' \
         "$1" "$patches" "$config" "$4"
 }
 
-# build_tree_identity IDENTITY PACKAGES_FEED_COMMIT
-# Print the identity of a finished build tree: the identity above and the
-# commit of the packages feed. The tools and the toolchain are built without
-# the feed, so their archive does not depend on it. Packages come from it.
+# build_tree_identity IDENTITY PATCHES_DIR PACKAGES_FEED_COMMIT
+# Print the identity of a finished build tree: the identity above, every
+# patch, and the commit of the packages feed. The kernel and the packages are
+# built from all of the patches and from the feed. The tools and the
+# toolchain are built without the feed, so their archive does not depend on
+# it.
 build_tree_identity() {
-    printf '%s\npackages_feed_commit=%s\n' "$1" "$2"
+    local patches
+    patches=$(archive_patches_sha256 "$2") || return 1
+    printf '%s\npatches_sha256=%s\npackages_feed_commit=%s\n' "$1" "$patches" "$3"
 }
 
 # archive_state DIR NAME IDENTITY
