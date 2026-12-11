@@ -88,7 +88,7 @@ Deneb.loadAbout = function() {
 Deneb.loadSettings = function() {
     Deneb.api.get('/deneb/config').then(function(data) {
         var toggle = document.getElementById('auth-toggle');
-        if (toggle) toggle.classList.toggle('on', data.auth_enabled);
+        if (toggle) toggle.setAttribute('aria-pressed', String(!!data.auth_enabled));
         var langSel = document.getElementById('lang-select');
         if (langSel) langSel.value = data.language || 'en';
     });
@@ -182,7 +182,7 @@ Deneb.bedDown = function() {
 
 Deneb.toggleAuth = function() {
     var toggle = document.getElementById('auth-toggle');
-    var currentlyOn = toggle && toggle.classList.contains('on');
+    var currentlyOn = toggle && toggle.getAttribute('aria-pressed') === 'true';
     var body = {auth_required: !currentlyOn};
     if (currentlyOn) {
         body.password = '';

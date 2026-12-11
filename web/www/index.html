@@ -5,46 +5,31 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Deneb</title>
     <link rel="stylesheet" href="css/style.css">
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🖨</text></svg>">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill='%2309748d' d='M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/></svg>">
 </head>
 <body>
-    <div id="app">
-        <!-- Header -->
-        <header id="header">
-            <span class="title">Deneb</span>
-            <span class="status-dot" id="status-dot"></span>
-            <span class="status-text" id="status-text">--</span>
-        </header>
-
-        <!-- Content area -->
-        <main id="content">
-            <!-- Pages loaded here by router -->
-        </main>
-
-        <!-- Navigation -->
-        <nav id="nav">
-            <a href="#/status" class="nav-btn" data-page="status">
-                <span class="nav-icon">&#9632;</span>
-                <span class="nav-label" data-i18n="web.nav.status">Status</span>
-            </a>
-            <a href="#/jobs" class="nav-btn" data-page="jobs">
-                <span class="nav-icon">&#9636;</span>
-                <span class="nav-label" data-i18n="web.nav.jobs">Jobs</span>
-            </a>
-            <a href="#/control" class="nav-btn" data-page="control">
-                <span class="nav-icon">&#9654;</span>
-                <span class="nav-label" data-i18n="web.nav.control">Control</span>
-            </a>
-            <a href="#/settings" class="nav-btn" data-page="settings">
-                <span class="nav-icon">&#9881;</span>
-                <span class="nav-label" data-i18n="web.nav.settings">Settings</span>
-            </a>
-            <a href="#/about" class="nav-btn" data-page="about">
-                <span class="nav-icon">?</span>
-                <span class="nav-label" data-i18n="web.nav.about">About</span>
-            </a>
+    <header>
+        <div class="brand">
+            <svg width="36" height="36" viewBox="0 0 36 36" fill="currentColor" aria-hidden="true">
+                <path d="M23 1l2 7 7 2-7 2-2 7-2-7-7-2 7-2zM6 12l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
+                <path d="M6 16l10 4 7-10M9 31l7-11 13 5" stroke="currentColor" fill="none"/>
+                <circle cx="16" cy="20" r="2.5"/><circle cx="9" cy="31" r="2"/><circle cx="29" cy="25" r="2"/>
+            </svg>
+            Deneb
+        </div>
+        <nav>
+            <a href="#/status" data-page="status" data-i18n="web.nav.status">Status</a>
+            <a href="#/jobs" data-page="jobs" data-i18n="web.nav.jobs">Jobs</a>
+            <a href="#/control" data-page="control" data-i18n="web.nav.control">Control</a>
+            <a href="#/settings" data-page="settings" data-i18n="web.nav.settings">Settings</a>
+            <a href="#/about" data-page="about" data-i18n="web.nav.about">About</a>
         </nav>
-    </div>
+        <div class="state" role="status">
+            <span class="status-dot" id="status-dot"></span>
+            <span id="status-text">--</span>
+        </div>
+    </header>
+    <main id="content"></main>
 
     <script src="js/i18n.js"></script>
     <script src="js/api.js"></script>
