@@ -29,8 +29,8 @@ https://deneb3d.dev/docs/web-ui/
 
 ## Resource Evidence
 
-The files under `web/www` total 65.1 KiB (66,614 bytes). The HTML, stylesheet,
-scripts and one locale total 51,020 bytes on a cold load, excluding headers
+The files under `web/www` total 65.1 KiB (66,705 bytes). The HTML, stylesheet,
+scripts and one locale total 51,111 bytes on a cold load, excluding headers
 and printer data. These are source file sizes. They do not measure flash
 allocation or runtime memory. Status events update the active page and the
 header. Unchanged status readings keep their text nodes.

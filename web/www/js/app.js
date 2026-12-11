@@ -88,7 +88,10 @@ Deneb.loadAbout = function() {
 Deneb.loadSettings = function() {
     Deneb.api.get('/deneb/config').then(function(data) {
         var toggle = document.getElementById('auth-toggle');
-        if (toggle) toggle.setAttribute('aria-pressed', String(!!data.auth_enabled));
+        if (toggle && typeof data.auth_enabled === 'boolean') {
+            toggle.setAttribute('aria-pressed', String(data.auth_enabled));
+            toggle.disabled = false;
+        }
         var langSel = document.getElementById('lang-select');
         if (langSel) langSel.value = data.language || 'en';
     });

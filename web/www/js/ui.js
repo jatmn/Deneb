@@ -368,7 +368,7 @@ Deneb.ui = {
                 '<div id="progress-text">0%</div>' +
                 '<div id="filename">--</div>' +
                 '<div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>' +
-                '<div id="time-left">Left --:--</div>' +
+                '<div id="time-left">--:-- left</div>' +
                 '<button class="btn btn-warn" id="abort-print-btn" disabled onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel Print</button>' +
                 '</div>' +
                 '<div class="card">' +
@@ -476,7 +476,7 @@ Deneb.ui = {
                 '<div class="card-title" data-i18n="web.settings.auth">Authentication</div>' +
                 '<div class="toggle">' +
                 '<span id="auth-label" data-i18n="web.settings.require_auth">Require password</span>' +
-                '<button id="auth-toggle" aria-labelledby="auth-label" onclick="Deneb.toggleAuth()"></button>' +
+                '<button id="auth-toggle" disabled aria-pressed="false" aria-labelledby="auth-label" onclick="Deneb.toggleAuth()"></button>' +
                 '</div>' +
                 '<label for="new-password" data-i18n="web.settings.new_password">New Password</label>' +
                 '<input type="password" class="input" id="new-password" placeholder="">' +
