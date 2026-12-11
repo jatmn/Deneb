@@ -12,7 +12,10 @@ on:
       - "image/**"
       - ".github/workflows/image.yml"
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    # Unlike ci.yml, this workflow also runs on draft PRs, so omit
+    # ready_for_review and converted_to_draft to avoid cancelling and
+    # restarting an active build for the same commit on a draft/ready toggle.
+    types: [opened, synchronize, reopened]
     paths:
       - "image/**"
       - ".github/workflows/image.yml"

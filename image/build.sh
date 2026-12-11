@@ -359,7 +359,7 @@ printf '==> Checking image policy (SSH, root password, client-only networking)\n
 bash "$script_dir/check-image-policy.sh" --rootfs "$rootfs_dir" --manifest "$manifest_file"
 record_stage checks "$t0"
 
-# 8. Stage artifacts, verify checksums, and replace output_dir atomically.
+# 8. Stage artifacts, verify checksums, then swap staged directory into output_dir.
 stage_dir=$(mktemp -d "$(dirname -- "$output_dir")/.image-stage.XXXXXX")
 cp -- "${images[@]}" "$manifest_file" "$stage_dir/"
 cp -- "$work_dir/.config" "$stage_dir/openwrt.config"
