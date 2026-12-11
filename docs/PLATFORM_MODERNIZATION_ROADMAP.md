@@ -255,26 +255,30 @@ a complete replacement image with an independently tested recovery path.
    - a serial console is connected and reaches the bootloader;
    - the write leaves both bootloaders alone: the printer's stock bootloader
      is never written, and the controller flasher never writes the
-     controller's bootloader region. Phase 1 item 6 names one test that
-     does write the controller's bootloader, the bootloader restore. It
-     belongs to the software-ISP work of that item and is not run under
-     these conditions: it waits for that item's recovery risk review and
-     for a separate authorization by the owner;
+     controller's bootloader region. Phase 1 item 6 lists "bootloader
+     restore" among its hardware checks and does not say how it is done.
+     Read here as a write to the controller's bootloader region, it is not
+     run under these conditions: it waits for the recovery risk review
+     that item asks for before software ISP, and for a separate
+     authorization by the owner;
    - the owner has authorized that step.
 
    The first write to the printer's flash is the recovery proof of step 2.
    It uses the stock bootloader's own USB recovery to write UltiMaker's
-   firmware file, so the way back is the first thing written and proven. If
+   firmware file, so the way back is the first thing that is tried. That
+   route has not run on a printer
+   ([PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress), row 2). It is not
+   known-good before this write; the write is what has to prove it. If
    that proof fails, no later step writes flash until it passes. A failed
    write can still leave the printer unusable until it is repaired; these
    conditions lower that risk and do not remove it.
 
    `AGENTS.md` asks for a known-good recovery path before a flash write.
-   With one printer, that path cannot be proven without a write. The
-   conditions above are what can be checked without one, and the first
-   write is the stock bootloader writing UltiMaker's own file, which is the
-   recovery route itself. The owner decided to go ahead on that basis
-   (2026-12-10) and still authorizes the step itself.
+   With one printer, that path cannot be proven without a write. The owner
+   decided the one exception (2026-12-10), and `AGENTS.md` names it: the
+   first write is the recovery proof and runs only under the conditions
+   above, which are what can be checked without a write. The owner still
+   authorizes the step itself. Every later write needs the proven path.
 
    If a write fails and bootloader recovery cannot restore the printer, the
    failed flash is repaired or the part is replaced; the owner accepts that
@@ -465,9 +469,9 @@ exit gate of increment D, in Phase 6.
      - a blank card is set up by the image itself. Nothing can be lost. A
        card counts as blank only when the image finds no partition table
        and no filesystem on it and the start of the card reads as empty. A
-       card with content the image does not recognise is not blank. The
-       image cannot write to it, so the notice below applies, and nothing
-       on it is erased before the user confirms;
+       card with content the image does not recognise is not blank.
+       Nothing on it is erased before the user confirms, and if the image
+       cannot use it, the notice below applies;
      - a card that holds anything else is never erased without the user's
        confirmation. The image stores the identity that the kernel reports
        for the card and compares it at startup. It stores the identity each
@@ -804,8 +808,10 @@ Phase 3 item 6 is step 4.
       usable card is installed.
 
     Phase 6, Part B holds the rule for the first two.
-12. Serve the Web UI over HTTPS before an image is offered to users (owner
-    decision, 2026-12-10). Today the Web UI is plain HTTP on port 80, and
+12. Serve the Web UI over HTTPS before an image is offered to users, with
+    a certificate the printer makes itself and with the cost measured
+    (owner decision, 2026-12-10). The point about Cura below is the
+    author's. Today the Web UI is plain HTTP on port 80, and
     the lighttpd build leaves its TLS module out
     ([WEB_UI.md](WEB_UI.md#first-class-experience-and-httpapplication-boundary)), so what a user types
     into the Web UI crosses the network unencrypted. In the image:
@@ -981,7 +987,7 @@ yet.
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
 | Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen, and an optional startup melody. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). The startup melody is a wishlist item with no priority (owner decision, 2026-12-10): its tune and its switch are settled when someone picks it up. The owner wants it to feel like space or science fiction, and euphoric | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot. The startup melody is not needed to finish this row |
 | A touchscreen setting that switches the Web UI on and off | Planned (owner, 2026-12-10). No code exists; the Web UI is always on today. Decided by the owner: the Web UI is on after an install and has no password until the user sets one, and switching it off has no effect on the REST API or on printing from Cura over the network. All three are served by the same lighttpd and `deneb-api` ([WEB_UI.md](WEB_UI.md)), so "off" stops only the Web UI pages, and the printer can still be controlled over the network through the API. Built in step 5 (Phase 4 item 11) | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
-| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | Planned (owner, 2026-12-10). No code exists. The reformat gives the card the image's layout, which uses the whole card (Phase 3 item 3), so it is also how a card with UltiMaker's two 4 GiB partitions gets its unused space. Decided by the owner: the option warns in red text that the card is erased, the user must confirm before anything is erased, and the option is refused while a print is active. The Web UI option follows the access rule of the Web UI: while the Web UI has no password, anyone on the local network can reformat the card. The owner accepts this for a trusted local network. The same option is what the alert for a changed card offers (Phase 3 item 3). Built in step 5 (Phase 4 item 11) | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
+| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | Planned (owner, 2026-12-10). No code exists. The reformat gives the card the image's layout, which uses the whole card (Phase 3 item 3), so it is also how a card with UltiMaker's two 4 GiB partitions gets its unused space. Decided by the owner: the option warns in red text that the card is erased, the user must confirm before anything is erased, and the option is refused while a print is active. The Web UI option follows the access rule of the Web UI (owner decision): while the Web UI has no password, anyone on the local network can reformat the card. The owner accepts this for a trusted local network. Added by the author, not an owner decision: the option is also refused during an upload, and no print and no upload starts while the card is being formatted. The same option is what the alert for a changed card offers (Phase 3 item 3). Built in step 5 (Phase 4 item 11) | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.
