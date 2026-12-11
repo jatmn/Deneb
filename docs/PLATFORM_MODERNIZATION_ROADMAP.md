@@ -737,6 +737,13 @@ Phase 3 item 6 is step 4.
    the print files, print history, material catalog, and logs on the SD
    card. This follows the card rule of Phase 3 item 3: nothing on a card is
    erased without the user's confirmation.
+   Added by the author, not an owner decision: factory reset is refused
+   while a print is active or an upload is in progress, and no print and no
+   upload starts between the confirmation and the restart. This is the same
+   guard as the SD card reformat option has (Phase 6 Part B). The factory
+   reset screen of today has no such check: `reset_cb` in
+   `ui/src/screens/screen_factory_reset.c` checks only that no other reset
+   is running.
 4. Implement A/B or recovery-partition strategy if the flash layout permits;
    otherwise require a tested U-Boot recovery image and atomic-enough update
    procedure.
