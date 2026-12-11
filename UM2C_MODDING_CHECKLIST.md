@@ -77,8 +77,8 @@ Documentation navigation and historical evidence are indexed in
   outside repo, checksums/signatures in artifacts, and target-side verification
   before install.
 - [ ] Build release-channel UX for the image's releases, with no silent
-  updates and no default telemetry. The owner decides the channels (roadmap
-  Phase 4 item 9).
+  updates and no default telemetry. The channels are Stable and Test builds
+  (roadmap Phase 4 item 9).
 - [ ] Preserve, document, and prove a deliberate official-firmware restore path.
 - [ ] Build the Deneb image from source in CI and prove install, reboot
   persistence, failed-install recovery, bootloader recovery, and restore on

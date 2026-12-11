@@ -64,8 +64,9 @@ as a safety or release blocker does.
    Deneb replaces the stock AP/captive-portal wizard with USB `wifi.txt`
    import. This avoids the stock Tornado wificonnect service. The access
    point is dropped on purpose and does not come back: Deneb is client only.
-   Whether Deneb gets another way to set up WiFi without a USB stick is an
-   open owner decision. Operator USB import steps:
+   Deneb will add a WiFi page to the Web UI, reached over Ethernet (owner
+   decision, 2026-12-10; roadmap Phase 6, Part A, item 3). It is not built
+   yet. Operator USB import steps:
    https://deneb3d.dev/docs/wifi-setup/ and
    https://deneb3d.dev/docs/ethernet-setup/.
 
@@ -102,10 +103,11 @@ navigation or safety-related actions.
    points for `.deneb` packages, extracts the selected package to `/tmp/update`,
    and runs its `update.sh`. It intentionally does not scan for or install
    UltiMaker `.img` stock firmware updates. No release check is added to this
-   screen: it belongs to the retired update-package lane. Whether the image
-   checks for a newer release is decided with its release channels
-   ([roadmap Phase 4](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product),
-   item 9).
+   screen: it belongs to the retired update-package lane. The image does not
+   check for a newer release by itself; it gets a "Check for update" button
+   that looks only when pressed (owner decision, 2026-12-10;
+   [roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware),
+   item 3). It is not built yet.
 
 2. Network configuration
 
