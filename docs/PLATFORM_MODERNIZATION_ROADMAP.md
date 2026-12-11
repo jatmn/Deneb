@@ -63,10 +63,11 @@ checklist item, or plan disagrees, this section wins.
   - Deneb to a newer Deneb: the installer checks what is on the printer
     against what the new image carries, then updates what is older, or wipes,
     as needed. One part of the rule is decided (owner, 2026-12-10):
-    settings and passwords survive an update, and only a factory reset
-    clears them. The rest of the rule, for other user data such as print
-    files, is not written yet; the owner approves it before the updater is
-    built.
+    settings and passwords survive an update from one Deneb image to a
+    newer one. A factory reset clears them, and the two installs above
+    carry nothing over. The rest of the rule, for other user data such as
+    print files, is not written yet; the owner approves it before the
+    updater is built.
 - **Install route.** A printer on UltiMaker firmware or old Deneb installs the
   image from one file on a USB stick, chosen in the firmware-update screen it
   already has. Bootloader USB recovery with the reset button is the fallback.
@@ -454,7 +455,11 @@ exit gate of increment D, in Phase 6.
        by the image itself. Nothing can be lost;
      - a card that holds anything else is never erased without the user's
        confirmation. The image stores the identity that the kernel reports
-       for the card and compares it at startup. When the card is not the
+       for the card and compares it at startup. It stores the identity each
+       time a card is accepted: when it sets up or formats a card, when the
+       user chooses to use a card as it is, and at the first start after an
+       install, when there is no earlier card to compare with. An accepted
+       card therefore causes no second alert. When the card is not the
        one it had before, the touchscreen alerts the user, who chooses to
        format the card or to use it as it is. Formatting is the reformat
        option of Phase 6, Part B, with its warning and confirmation. Until
@@ -747,8 +752,10 @@ Phase 3 item 6 is step 4.
       owner; it is the one old Deneb used). It is never empty;
     - the password can be changed from the Web UI and from inside an SSH
       session with `passwd`, and the changed password survives a reboot;
-    - the setting and a changed password survive an update. Only a factory
-      reset clears them (owner decision, 2026-12-10);
+    - the setting and a changed password survive an update from one Deneb
+      image to a newer one (owner decision, 2026-12-10). A factory reset
+      clears them, and so does an install from UltiMaker firmware or from
+      old Deneb;
     - the touchscreen and the Web UI show whether SSH is on.
 
     The touchscreen switch, the Web UI switch, and the Web UI password
