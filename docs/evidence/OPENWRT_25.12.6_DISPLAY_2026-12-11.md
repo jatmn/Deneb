@@ -45,6 +45,24 @@ code, page rounding and bookkeeping.
 
 ## HOST — checks
 
+The [manual full workflow](https://github.com/jatmn/Deneb/actions/runs/48873592165)
+passed with `incremental=false`, `host_tools_source=built` and
+`target_build_source=built`. Build time was 2,188 seconds.
+
+| Input or measurement | Result |
+| --- | --- |
+| Deneb commit | `c89dd6ef472db5ee4fdf14d4e18a63aae4ecbb3e`, clean image inputs |
+| OpenWrt | `v25.12.6` at `64900e756efa667774214f9c6b17c113222e01f7` |
+| File | `openwrt-ramips-mt76x8-ultimaker_um2-connect-initramfs-ramboot.bin` |
+| Length | 9,112,913 bytes (`0x8b0d51`), including a 9,969-byte DTB |
+| SHA-256 | `c754ef7707385e537c7922149c9f6e3cb7874b05dc24b45deeca30c14ad31df4` |
+| CRC-32 | `271f6c5f` |
+
+The whole file grew by 57,777 bytes over the 9,055,136-byte piece 2
+artifact, about 2.4 seconds at the measured USB load rate. The downloaded
+archive matched the Actions digest and each file matched `SHA256SUMS`.
+The appended DTB matched the locally compiled tree byte for byte.
+
 The printer DTS compiled against the pinned OpenWrt includes and Linux
 headers. The RAM-boot audit checks the driver name and OF compatible in
 the kernel separately from the appended DTB. Negative fixtures include
