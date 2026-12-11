@@ -48,6 +48,9 @@ Nothing in step 1 writes flash or publishes a release.
     stays while AP and mesh code are excluded (owner decision, 2026-12-10).
 - `build.sh`: single build entry point run by both developers and
   `.github/workflows/image.yml`.
+- `build-archives.sh` and `build-archives-selftest.sh`: the functions behind
+  `build.sh --host-cache` (what an archive holds, and which build may use
+  it) and their self-test.
 - `check-no-python.sh` and `check-no-python-selftest.sh`: post-build rootfs
   and package-list Python audit and its six-form self-test.
 - `check-image-policy.sh` and `check-image-policy-selftest.sh`: post-build
@@ -85,9 +88,10 @@ Options:
   restores the archive in `DIR` and skips both stages when the archive was
   made from the same OpenWrt commit and patches, with the same toolchain
   options in the resolved configuration, on the same host system with the
-  same compiler and C library versions, and for the same `--work-dir`.
-  Otherwise the build ignores it and writes a new one after the toolchain
-  stage. The kernel, the packages and the image are built in every run.
+  same compiler, linker and C library versions, and for the same
+  `--work-dir`. Otherwise the build ignores it and writes a new one after
+  the toolchain stage. The kernel, the packages and the image are built in
+  every run. `DIR` must be outside `--work-dir` and `--output-dir`.
   `build-metadata.txt` records where the host tools came from
   (`host_tools_source`: `built`, `host-cache`, or `work-dir` for a work
   directory that already had them).
@@ -95,10 +99,12 @@ Options:
 - `--clean`: remove an existing `--work-dir` before fetching.
 - `--verbose`: pass `V=s` to OpenWrt `make`.
 
-Run the Python-check self-test without building OpenWrt:
+Run the self-tests without building OpenWrt:
 
 ```sh
 bash image/check-no-python-selftest.sh
+bash image/check-image-policy-selftest.sh
+bash image/build-archives-selftest.sh
 ```
 
 ## SSH during step 1 testing

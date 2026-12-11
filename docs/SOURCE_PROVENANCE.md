@@ -163,7 +163,8 @@ this workflow built. They are binaries built on a runner with its Ubuntu
 compiler and libraries, and they are not verified again when restored.
 `image/build.sh --host-cache` uses them only when they were built from the
 same OpenWrt commit, patches and toolchain options, with the same host
-compiler and C library versions, for the same work directory.
+compiler, linker and C library versions, for the same work directory. Other
+packages of the runner are not part of that check.
 `build-metadata.txt` in the workflow artifact records whether a run built
 them or restored them (`host_tools_source`). A manual run of the workflow
 with the cache switched off builds everything from the pin.

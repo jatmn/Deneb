@@ -219,7 +219,7 @@ shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linu
   tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh \
   tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
 shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
-shellcheck image/openwrt-pin.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh image/check-image-policy-selftest.sh
+shellcheck image/openwrt-pin.sh image/build-archives.sh image/build-archives-selftest.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh image/check-image-policy-selftest.sh
 npm ci --ignore-scripts --prefix tools/eslint
 bash tools/eslint-web-selftest.sh
 sh tools/setup-mbedtls-selftest.sh
@@ -230,6 +230,7 @@ bash tools/select-ci-validation-selftest.sh
 sh tools/ci-apt-install.sh --selftest
 bash image/check-no-python-selftest.sh
 bash image/check-image-policy-selftest.sh
+bash image/build-archives-selftest.sh
 bash tools/deneb-compile-all-selftest.sh
 bash tools/deneb-stock-menu-prune-selftest.sh
 bash tools/deneb-printsvc-smoke-selftest.sh
@@ -262,14 +263,16 @@ Deneb OpenWrt image recipe (`image/`, `.github/workflows/image.yml`):
 
 - Changes under `image/` or `.github/workflows/image.yml` select the `shell`
   lane in `tools/select-ci-validation.sh` (running `check-shell-scripts.sh`,
-  full-severity `shellcheck`, `bash image/check-no-python-selftest.sh`, and
-  `bash image/check-image-policy-selftest.sh`)
+  full-severity `shellcheck`, `bash image/check-no-python-selftest.sh`,
+  `bash image/check-image-policy-selftest.sh`, and
+  `bash image/build-archives-selftest.sh`)
   and trigger `.github/workflows/image.yml`, which runs `bash image/build.sh`
   and uploads checksummed image artifacts without publishing a release.
 
 ```sh
 bash image/check-no-python-selftest.sh
 bash image/check-image-policy-selftest.sh
+bash image/build-archives-selftest.sh
 bash image/build.sh
 ```
 

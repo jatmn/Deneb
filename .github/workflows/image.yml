@@ -72,6 +72,7 @@ jobs:
         run: |
           bash image/check-no-python-selftest.sh
           bash image/check-image-policy-selftest.sh
+          bash image/build-archives-selftest.sh
 
       # Upstream source tarballs (dl/). OpenWrt verifies every archive against
       # the SHA-256 recorded in the pinned Makefiles and fetches from upstream
@@ -87,33 +88,31 @@ jobs:
 
       # The host tools and the cross-toolchain are about three quarters of a
       # full build, and they change only with the OpenWrt pin, the patches,
-      # the toolchain options of the configuration, and the compiler and C
-      # library of the build host. image/build.sh --host-cache keeps them as
-      # one archive and uses it only when it was made from the same of each;
-      # that script owns the check. The kernel, the packages and the image
-      # are built in every run.
+      # the toolchain options of the configuration, and the compiler, linker
+      # and C library of the build host. image/build.sh --host-cache keeps
+      # them as one archive and uses it only when the archive was made with
+      # the same pin, patches, toolchain options, build host and work
+      # directory; image/build-archives.sh owns that check. The kernel, the
+      # packages and the image are built in every run.
       #
-      # The key ends with the seed, and the restore also accepts the newest
-      # archive for the same host, pin and patches. A seed change that leaves
-      # the toolchain options alone therefore reuses that archive. One that
-      # changes them makes image/build.sh ignore the archive and write a new
-      # one, which is saved under the new key.
+      # The key starts with the build host as image/build-archives.sh
+      # describes it, which includes BUILD_ARCHIVE_FORMAT. The key ends with
+      # the seed, and the restore also accepts the newest archive for the
+      # same host, pin and patches. A seed change that leaves the toolchain
+      # options alone therefore reuses that archive. One that changes them
+      # makes image/build.sh ignore the archive and write a new one, which is
+      # saved under the new key.
       #
-      # To discard every saved archive, raise "v1" in both keys below, or
-      # delete the caches on the repository's Actions "Caches" page.
+      # To discard every saved archive, raise BUILD_ARCHIVE_FORMAT in
+      # image/build-archives.sh, or delete the caches on the repository's
+      # Actions "Caches" page.
       - name: Describe the build host
         id: host
         run: |
           set -euo pipefail
           # shellcheck source=/dev/null
-          {
-            . /etc/os-release
-            printf '%s-%s\n' "$ID" "$VERSION_ID"
-            uname -m
-            gcc -dumpfullversion
-            getconf GNU_LIBC_VERSION
-          } > "$RUNNER_TEMP/build-host.txt"
-          cat "$RUNNER_TEMP/build-host.txt"
+          . image/build-archives.sh
+          archive_host_description | tee "$RUNNER_TEMP/build-host.txt"
           echo "id=$(sha256sum < "$RUNNER_TEMP/build-host.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Restore OpenWrt host tools and toolchain cache
@@ -122,9 +121,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openwrt-host
-          key: openwrt-host-v1-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-${{ hashFiles('image/config.seed') }}
+          key: openwrt-host-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-${{ hashFiles('image/config.seed') }}
           restore-keys: |
-            openwrt-host-v1-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-
+            openwrt-host-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}-
 
       - name: Note the restored host tools archive
         id: host-before
