@@ -100,7 +100,7 @@ It is updated in the same change that starts or finishes a step.
 
 | Step | What it delivers | State |
 | ---: | --- | --- |
-| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | In progress. The base OpenWrt build recipe, printer device tree, raw RAM-boot artifact, and automatic CI build exist; display, touch, backlight and reset button, and Deneb packages are not in it yet |
+| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | In progress. The base OpenWrt build recipe, printer device tree, and automatic CI build exist, and the CI-built RAM-boot image starts on the printer to a serial console without writing flash; display, touch, backlight and reset button, and Deneb packages are not in it yet |
 | 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | Not started |
 | 3 | Deneb's own tool writes the motion-controller firmware | The tool exists and passes tests on a computer. It has never written to a printer |
 | 4 | Install from UltiMaker firmware with one file | Not started |
