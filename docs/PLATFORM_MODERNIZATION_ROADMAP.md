@@ -502,9 +502,11 @@ exit gate of increment D, in Phase 6.
      layout has to fit a card sold as 8 GB, the smallest the image asks
      for. UltiMaker's layout needs slightly more than 8 GiB (same
      findings), and a card sold as 8 GB holds less than that. A card that
-     already has UltiMaker's two partitions is not erased for that reason:
-     it keeps them and its unused space until the user reformats it
-     (Phase 6, Part B). The largest card that works is not established:
+     already has UltiMaker's two partitions is not changed to the new
+     layout by itself, because no card that holds something is erased
+     without the user's confirmation. It keeps its partitions and its
+     unused space until the user reformats it (Phase 6, Part B). The
+     largest card that works is not established:
      Onion documents the SD interface behind the microSD slot of the
      Omega2+ module as SDXC with a maximum of 2 TB
      ([Onion, checked 2026-12-10](https://documentation.onioniot.com/omega2-docs/hardware-interfaces/sdio)),
