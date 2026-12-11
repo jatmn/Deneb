@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+#
+# Functions for the archive that image/build.sh keeps between builds
+# (--host-cache). This file is sourced, not run: by image/build.sh, by
+# image/build-archives-selftest.sh, and by .github/workflows/image.yml for
+# its cache key.
+#
+# An archive is two files in one directory: NAME.tar, and NAME.id with the
+# identity of the build that wrote it. A build uses an archive only when the
+# identity is its own.
+
+# Raise this number when the commands in image/build.sh that build the host
+# tools or the cross-toolchain change, or when the content or layout of an
+# archive changes. The number is part of every identity and of the cache key
+# in .github/workflows/image.yml, so every existing archive is then ignored
+# and replaced.
+BUILD_ARCHIVE_FORMAT=2
+
+# archive_host_description
+# Print the identity lines that do not depend on the OpenWrt tree: the format
+# number above, the system, and the compiler, linker and C library that build
+# the host tools.
+archive_host_description() {
+    local host_os host_cc host_ld host_libc
+    # shellcheck source=/dev/null
+    host_os=$( (. /etc/os-release 2>/dev/null && printf '%s-%s' "${ID:-unknown}" "${VERSION_ID:-unknown}") || printf unknown)
+    host_cc=$(gcc -dumpfullversion 2>/dev/null || printf unknown)
+    host_ld=$(ld --version 2>/dev/null | sed -n 1p)
+    host_libc=$(getconf GNU_LIBC_VERSION 2>/dev/null || printf unknown)
+    printf 'format=%s\nhost_os=%s\nhost_arch=%s\nhost_cc=%s\nhost_ld=%s\nhost_libc=%s\n' \
+        "$BUILD_ARCHIVE_FORMAT" "$host_os" "$(uname -m)" "$host_cc" "${host_ld:-unknown}" "$host_libc"
+}
+
+# archive_patches_sha256 PATCHES_DIR
+# Print one hash over the names and contents of PATCHES_DIR/*.patch.
+archive_patches_sha256() {
+    local dir=$1 names
+    shopt -s nullglob
+    names=("$dir"/*.patch)
+    shopt -u nullglob
+    if [ "${#names[@]}" -eq 0 ]; then
+        printf 'none\n'
+        return 0
+    fi
+    (cd "$dir" && LC_ALL=C sha256sum -- *.patch) | sha256sum | awk '{print $1}'
+}
+
+# archive_toolchain_config_sha256 CONFIG_FILE
+# Print one hash over the options of a resolved OpenWrt .config that select or
+# configure the host tools and the cross-toolchain: architecture, C library,
+# compiler, binutils, kernel version (for the kernel headers), hardening, and
+# the build-tree options the restore depends on. Package, kernel
+# configuration, device and image-format options are left out: they do not
+# reach the tools or the toolchain.
+archive_toolchain_config_sha256() {
+    local options
+    options=$(grep -E \
+        '^CONFIG_(ARCH|CPU_TYPE|CPU_SUBTYPE|TARGET_BOARD|TARGET_SUBTARGET|TARGET_ARCH_PACKAGES|TARGET_OPTIMIZATION|TARGET_SUFFIX|EXTRA_OPTIMIZATION|EXTRA_[A-Z0-9_]+_CONFIG_OPTIONS|LINUX_[0-9_]+|GCC_[A-Za-z0-9_]+|BINUTILS_[A-Za-z0-9_]+|LIBC[A-Za-z0-9_]*|USE_[A-Za-z0-9_]+|MUSL_[A-Za-z0-9_]+|GLIBC_[A-Za-z0-9_]+|GDB[A-Za-z0-9_]*|SOFT_FLOAT|SSP_SUPPORT|PKG_[A-Za-z0-9_]+|TOOLCHAIN[A-Za-z0-9_]*|EXTERNAL_TOOLCHAIN[A-Za-z0-9_]*|NATIVE_TOOLCHAIN|BPF_TOOLCHAIN[A-Za-z0-9_]*|DEVEL|AUTOREBUILD|AUTOREMOVE|CCACHE[A-Za-z0-9_]*|BUILD_SUFFIX|HOST_[A-Za-z0-9_]+)=' \
+        "$1" | LC_ALL=C sort) || true
+    if [ -z "$options" ]; then
+        printf 'FAIL: %s holds no toolchain options\n' "$1" >&2
+        return 1
+    fi
+    printf '%s\n' "$options" | sha256sum | awk '{print $1}'
+}
+
+# archive_identity OPENWRT_COMMIT PATCHES_DIR CONFIG_FILE WORK_DIR
+# Print the identity of a build: what its host tools and cross-toolchain are
+# made from. The work directory is part of it because the built tools contain
+# absolute paths.
+archive_identity() {
+    local patches config
+    patches=$(archive_patches_sha256 "$2") || return 1
+    config=$(archive_toolchain_config_sha256 "$3") || return 1
+    archive_host_description
+    printf 'openwrt_commit=%s\npatches_sha256=%s\ntoolchain_config_sha256=%s\nwork_dir=%s\n' \
+        "$1" "$patches" "$config" "$4"
+}
+
+# archive_state DIR NAME IDENTITY
+# Print "missing" when DIR holds no complete archive NAME, "different" when
+# it holds one written by a build with another identity, "usable" otherwise.
+archive_state() {
+    local dir=$1 name=$2 identity=$3
+    if [ ! -f "$dir/$name.tar" ] || [ ! -f "$dir/$name.id" ]; then
+        printf 'missing\n'
+    elif [ "$(cat "$dir/$name.id")" != "$identity" ]; then
+        printf 'different\n'
+    else
+        printf 'usable\n'
+    fi
+}
+
+# archive_print_identities DIR NAME IDENTITY
+# Print the identity of archive NAME next to IDENTITY, for the build log.
+archive_print_identities() {
+    printf '    archive:\n'
+    sed 's/^/      /' "$1/$2.id"
+    printf '    this build:\n'
+    printf '%s\n' "$3" | sed 's/^/      /'
+}
+
+# archive_discard_partial DIR NAME
+# Delete what a stopped archive_write left behind.
+archive_discard_partial() {
+    find "$1" -maxdepth 1 -type f -name ".$2.*" -delete
+}
+
+# archive_write WORK_DIR DIR NAME IDENTITY MEMBERS_FILE
+# Write archive NAME from the paths listed in MEMBERS_FILE (NUL-separated,
+# relative to WORK_DIR). The identity file is removed first and written last,
+# so a stopped write never leaves an identity next to an archive it does not
+# describe.
+archive_write() {
+    local work_dir=$1 dir=$2 name=$3 identity=$4 members=$5 tmp
+    tmp=$(mktemp "$dir/.$name.XXXXXX") || return 1
+    if ! tar -C "$work_dir" --null --files-from="$members" -cf "$tmp" ||
+        ! printf '%s\n' "$identity" > "$tmp.id"; then
+        rm -f "$tmp" "$tmp.id"
+        return 1
+    fi
+    rm -f "$dir/$name.id"
+    mv -f -- "$tmp" "$dir/$name.tar" && mv -f -- "$tmp.id" "$dir/$name.id"
+}
+
+# archive_extract WORK_DIR DIR NAME
+archive_extract() {
+    tar -C "$1" -xf "$2/$3.tar"
+}
+
+# host_tools_members WORK_DIR
+# Print, NUL-separated and relative to WORK_DIR, what the tools and toolchain
+# stages leave behind: their install trees under staging_dir/ and their stamp
+# files under build_dir/. CONFIG_AUTOREMOVE has already reduced build_dir/host
+# to stamp files. OpenWrt switches that option off for most of the toolchain,
+# so its build directories still hold sources and objects. Nothing outside
+# the toolchain stage reads them; only their stamp files and the links next
+# to them are listed.
+host_tools_members() {
+    local work_dir=$1 toolchain_build_dirs toolchain_staging_dirs
+    shopt -s nullglob
+    toolchain_build_dirs=("$work_dir"/build_dir/toolchain-*)
+    toolchain_staging_dirs=("$work_dir"/staging_dir/toolchain-*)
+    shopt -u nullglob
+    if [ ! -d "$work_dir/build_dir/host" ] || [ ! -d "$work_dir/staging_dir/host/stamp" ] ||
+        [ "${#toolchain_build_dirs[@]}" -eq 0 ] || [ "${#toolchain_staging_dirs[@]}" -eq 0 ]; then
+        printf 'FAIL: host tools or cross-toolchain directories are missing in %s\n' "$work_dir" >&2
+        return 1
+    fi
+    (
+        cd "$work_dir" || exit 1
+        printf '%s\0' build_dir/host staging_dir/host "${toolchain_staging_dirs[@]#"$work_dir"/}"
+        find "${toolchain_build_dirs[@]#"$work_dir"/}" -mindepth 1 -maxdepth 2 \
+            \( -type l -o \( -type f -name '.*' -empty \) \) -print0
+    )
+}
+
+# host_tools_archive_write WORK_DIR DIR IDENTITY
+# Write the archive "host-tools" from the built tools and toolchain in
+# WORK_DIR. An archive already in DIR stays as it is when this fails before
+# the new one is complete.
+host_tools_archive_write() {
+    local work_dir=$1 dir=$2 identity=$3 members status=0
+    archive_discard_partial "$dir" host-tools
+    members=$(mktemp "$dir/.host-tools.XXXXXX") || return 1
+    if host_tools_members "$work_dir" > "$members"; then
+        archive_write "$work_dir" "$dir" host-tools "$identity" "$members" || status=1
+    else
+        status=1
+    fi
+    rm -f "$members"
+    return "$status"
+}
+
+# host_tools_refresh_stamps WORK_DIR
+# Make the restored stamp files of the tools and the toolchain newer than the
+# fresh checkout, so OpenWrt skips both stages the same way it skips them in
+# a work directory that was built before. scripts/ext-tools.sh is OpenWrt's
+# own helper for this.
+host_tools_refresh_stamps() {
+    local work_dir=$1 restored_toolchains toolchain_staging toolchain_name
+    shopt -s nullglob
+    restored_toolchains=("$work_dir"/staging_dir/toolchain-*)
+    shopt -u nullglob
+    if [ "${#restored_toolchains[@]}" -eq 0 ]; then
+        printf 'FAIL: %s holds no cross-toolchain\n' "$work_dir/staging_dir" >&2
+        return 1
+    fi
+    (cd "$work_dir" && ./scripts/ext-tools.sh --refresh) || return 1
+    for toolchain_staging in "${restored_toolchains[@]}"; do
+        toolchain_name=${toolchain_staging##*/}
+        (cd "$work_dir" && ./scripts/ext-tools.sh \
+            --host-build-dir "build_dir/$toolchain_name" \
+            --host-staging-dir-stamp "staging_dir/$toolchain_name/stamp" \
+            --refresh) || return 1
+    done
+}

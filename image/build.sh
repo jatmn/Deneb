@@ -12,6 +12,9 @@
 #   --work-dir DIR     OpenWrt checkout/build directory (default: <repo>/build/openwrt)
 #   --output-dir DIR   Output directory for images and checksums (default: <repo>/build/image)
 #   --dl-dir DIR       Optional OpenWrt tarball download cache directory
+#   --host-cache DIR   Optional directory holding an archive of the built host
+#                      tools and cross-toolchain; reused when it matches this
+#                      build, created after the toolchain stage otherwise
 #   --jobs N           Parallel make jobs (default: nproc)
 #   --clean            Delete any existing --work-dir before fetching
 #   --verbose          Pass V=s to OpenWrt make
@@ -23,10 +26,13 @@ repo_root=$(cd -- "$script_dir/.." && pwd)
 
 # shellcheck source=image/openwrt-pin.sh
 . "$script_dir/openwrt-pin.sh"
+# shellcheck source=image/build-archives.sh
+. "$script_dir/build-archives.sh"
 
 work_dir="$repo_root/build/openwrt"
 output_dir="$repo_root/build/image"
 dl_dir=''
+host_cache_dir=''
 jobs=$(nproc 2>/dev/null || echo 1)
 clean_work=0
 verbose=0
@@ -37,6 +43,9 @@ usage: image/build.sh [OPTIONS]
   --work-dir DIR     OpenWrt checkout/build directory (default: <repo>/build/openwrt)
   --output-dir DIR   Output directory for images and checksums (default: <repo>/build/image)
   --dl-dir DIR       Optional OpenWrt tarball download cache directory
+  --host-cache DIR   Optional directory holding an archive of the built host
+                     tools and cross-toolchain; reused when it matches this
+                     build, created after the toolchain stage otherwise
   --jobs N           Parallel make jobs (default: nproc)
   --clean            Delete any existing --work-dir before fetching
   --verbose          Pass V=s to OpenWrt make
@@ -59,6 +68,11 @@ while [ "$#" -gt 0 ]; do
         --dl-dir)
             if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
             dl_dir=$2
+            shift 2
+            ;;
+        --host-cache)
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
+            host_cache_dir=$2
             shift 2
             ;;
         --jobs)
@@ -95,7 +109,7 @@ if [ "$(id -u)" -eq 0 ] && [ "${FORCE_UNSAFE_CONFIGURE:-0}" != "1" ]; then
     exit 1
 fi
 
-for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock; do
+for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock tar; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'FAIL: required host tool is missing: %s\n' "$tool" >&2
         exit 1
@@ -134,6 +148,20 @@ if [ -n "$dl_dir" ]; then
     dl_dir=$(realpath -m -- "$dl_dir")
     mkdir -p "$dl_dir"
 fi
+if [ -n "$host_cache_dir" ]; then
+    host_cache_dir=$(realpath -m -- "$host_cache_dir")
+    check_managed_dir "--host-cache" "$host_cache_dir"
+    if is_same_or_ancestor "$work_dir" "$host_cache_dir" || is_same_or_ancestor "$host_cache_dir" "$work_dir"; then
+        printf 'FAIL: --work-dir (%s) and --host-cache (%s) must not overlap\n' "$work_dir" "$host_cache_dir" >&2
+        exit 1
+    fi
+    # The finished outputs replace --output-dir as a whole.
+    if is_same_or_ancestor "$output_dir" "$host_cache_dir" || is_same_or_ancestor "$host_cache_dir" "$output_dir"; then
+        printf 'FAIL: --output-dir (%s) and --host-cache (%s) must not overlap\n' "$output_dir" "$host_cache_dir" >&2
+        exit 1
+    fi
+    mkdir -p "$host_cache_dir"
+fi
 
 # Serialize concurrent builds targeting the same work or output directory.
 work_lock="${work_dir}.lock"
@@ -148,6 +176,14 @@ if ! flock -n 9; then
     printf 'FAIL: another image build is already using --output-dir %s (lock: %s)\n' "$output_dir" "$output_lock" >&2
     exit 1
 fi
+if [ -n "$host_cache_dir" ]; then
+    host_cache_lock="${host_cache_dir}.lock"
+    exec 7>"$host_cache_lock"
+    if ! flock -n 7; then
+        printf 'FAIL: another image build is already using --host-cache %s (lock: %s)\n' "$host_cache_dir" "$host_cache_lock" >&2
+        exit 1
+    fi
+fi
 
 if [ "$clean_work" -eq 1 ] && [ -e "$work_dir" ]; then
     rm -rf -- "$work_dir"
@@ -158,6 +194,9 @@ timings_file=$(mktemp)
 stage_dir=''
 cleanup() {
     rm -f "$timings_file"
+    if [ -n "$host_cache_dir" ] && [ -d "$host_cache_dir" ]; then
+        archive_discard_partial "$host_cache_dir" host-tools
+    fi
     if [ -n "$stage_dir" ] && [ -d "$stage_dir" ]; then
         rm -rf "$stage_dir"
     fi
@@ -217,6 +256,13 @@ if [ -d "$script_dir/patches" ]; then
 fi
 record_stage patches "$t0"
 
+# Note now, before any OpenWrt make runs, whether this work directory already
+# holds built host tools.
+host_tools_source=built
+if [ -d "$work_dir/staging_dir/host/stamp" ]; then
+    host_tools_source=work-dir
+fi
+
 # 3. Configure and update pinned packages feed only.
 # Piece 1 does not install feed packages yet (lighttpd comes in piece 6), but
 # fetching and asserting OPENWRT_PACKAGES_FEED_COMMIT now verifies the feed pin
@@ -269,6 +315,10 @@ require_config_y CONFIG_TARGET_ramips_mt76x8_DEVICE_onion_omega2p
 require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
 require_config_y CONFIG_PACKAGE_dropbear
 require_config_y CONFIG_PACKAGE_wpa-supplicant-mbedtls
+# The host tools archive depends on CONFIG_AUTOREMOVE: it reduces the tool
+# build directories to their stamp files and names those stamps after the
+# content of the sources, not after file times.
+require_config_y CONFIG_AUTOREMOVE
 
 for forbidden_sym in \
     CONFIG_TARGET_ROOTFS_SQUASHFS \
@@ -299,6 +349,47 @@ cp -a "$script_dir/files" "$work_dir/files"
 chmod 0600 "$work_dir/files/etc/shadow"
 record_stage configure "$t0"
 
+# 4b. Reuse built host tools and cross-toolchain from --host-cache.
+#
+# The archive holds what the tools and toolchain stages leave behind: their
+# install trees under staging_dir/ and their stamp files under build_dir/.
+# OpenWrt then skips both stages the same way it skips them in a work
+# directory that was built before. scripts/ext-tools.sh is OpenWrt's own
+# helper for this: it makes the restored stamps newer than the fresh checkout.
+#
+# An archive is used only when it was made from the same inputs. Its identity
+# (archive_identity in image/build-archives.sh) names them: the OpenWrt commit
+# and the patches; the host system, its compiler, its linker and its C
+# library, which build the tools; the options of the resolved configuration
+# that select or configure the toolchain; and the work directory, because the
+# built tools contain absolute paths. Anything else is ignored and replaced
+# after the toolchain stage.
+host_cache_id=''
+if [ -n "$host_cache_dir" ]; then
+    t0=$(date +%s)
+    host_cache_id=$(archive_identity "$OPENWRT_COMMIT" "$script_dir/patches" "$work_dir/.config" "$work_dir")
+    if [ "$host_tools_source" = work-dir ]; then
+        printf '==> Work directory already holds host tools; not restoring from %s\n' "$host_cache_dir"
+    else
+        case "$(archive_state "$host_cache_dir" host-tools "$host_cache_id")" in
+            missing)
+                printf '==> No host tools archive in %s; it is created after the toolchain stage\n' "$host_cache_dir"
+                ;;
+            different)
+                printf '==> Ignoring the host tools archive in %s: it was made for a different build\n' "$host_cache_dir"
+                archive_print_identities "$host_cache_dir" host-tools "$host_cache_id"
+                ;;
+            usable)
+                printf '==> Restoring host tools and cross-toolchain from %s\n' "$host_cache_dir"
+                archive_extract "$work_dir" "$host_cache_dir" host-tools
+                host_tools_refresh_stamps "$work_dir"
+                host_tools_source=host-cache
+                ;;
+        esac
+    fi
+    record_stage host_cache_restore "$t0"
+fi
+
 # 5. Download upstream sources (SHA-256 verified by OpenWrt Makefiles).
 t0=$(date +%s)
 printf '==> Downloading upstream sources (-j%s)\n' "$jobs"
@@ -315,6 +406,15 @@ t0=$(date +%s)
 printf '==> Building OpenWrt MIPS cross-toolchain (-j%s)\n' "$jobs"
 (cd "$work_dir" && make -j"$jobs" toolchain/install "${make_opts[@]}")
 record_stage toolchain "$t0"
+
+# 6b. Write the host tools archive for the next build, unless this build used one.
+if [ -n "$host_cache_dir" ] && [ "$host_tools_source" != host-cache ]; then
+    t0=$(date +%s)
+    printf '==> Writing host tools and cross-toolchain archive to %s\n' "$host_cache_dir"
+    # The lock on --host-cache means no other build is writing here now.
+    host_tools_archive_write "$work_dir" "$host_cache_dir" "$host_cache_id"
+    record_stage host_cache_save "$t0"
+fi
 
 t0=$(date +%s)
 printf '==> Building kernel, packages, rootfs, and images (-j%s)\n' "$jobs"
@@ -381,6 +481,7 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'openwrt_commit=%s\n' "$OPENWRT_COMMIT"
     printf 'openwrt_packages_feed_commit=%s\n' "$OPENWRT_PACKAGES_FEED_COMMIT"
     printf 'disabled_services=dropbear\n'
+    printf 'host_tools_source=%s\n' "$host_tools_source"
     cat "$timings_file"
     printf 'total_seconds=%d\n' "$total_seconds"
 } > "$stage_dir/build-metadata.txt"

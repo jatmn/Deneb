@@ -155,6 +155,20 @@ sources pinned in `image/openwrt-pin.sh`:
 | Upstream source tarballs (`dl/`) | Upstream project URLs and OpenWrt mirrors (`sources.openwrt.org`) referenced by the pinned OpenWrt Makefiles | Pinned by `PKG_HASH` / `HASH` inside OpenWrt `v25.12.6` and the pinned `packages` feed | OpenWrt's download step verifies every fetched or cached tarball against its Makefile SHA-256 digest before extraction |
 | Ubuntu build-host packages (CI only) | Standard Ubuntu 24.04 archives via `tools/ci-apt-install.sh` | Runner archive versions (`binutils`, `build-essential`, `file`, `gawk`, `gettext`, `git`, `libncurses-dev`, `libssl-dev`, `python3-setuptools`, `rsync`, `unzip`, `wget`, `zlib1g-dev`, `zstd`) | Host build tools only; none are copied into the target image |
 
+The workflow keeps two caches between runs. Neither fetches anything from
+outside the table above. The download cache holds the upstream source
+tarballs, and OpenWrt verifies each one again before use. The host tools
+cache holds the host tools and the cross-toolchain that an earlier run of
+this workflow built. They are binaries built on a runner with its Ubuntu
+compiler and libraries, and they are not verified again when restored.
+`image/build.sh --host-cache` uses them only when they were built from the
+same OpenWrt commit, patches and toolchain options, with the same host
+compiler, linker and C library versions, for the same work directory. Other
+packages of the runner are not part of that check.
+`build-metadata.txt` in the workflow artifact records whether a run built
+them or restored them (`host_tools_source`). A manual run of the workflow
+with the cache switched off builds everything from the pin.
+
 No UltiMaker firmware image, proprietary package feed, LuCI feed, or target
 Python package is fetched or installed. The build ends with
 `image/check-no-python.sh` and `image/check-image-policy.sh` against the
