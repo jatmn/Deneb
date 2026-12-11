@@ -15,6 +15,14 @@ CONFIG_TARGET_ramips_mt76x8_DEVICE_onion_omega2p=y
 CONFIG_TARGET_ROOTFS_INITRAMFS=y
 # CONFIG_TARGET_ROOTFS_SQUASHFS is not set
 
+# Build-system behaviour, not image content. After each host tool, toolchain
+# part, and package is built, OpenWrt removes its build directory and keeps
+# only its stamp files, and it names those stamps after the content of the
+# sources. image/build.sh --host-cache depends on both (CONFIG_DEVEL only
+# makes the option selectable).
+CONFIG_DEVEL=y
+CONFIG_AUTOREMOVE=y
+
 # Standard SSH server (disabled at boot via DISABLED_SERVICES=dropbear and
 # image/files/etc/config/dropbear; root password set in image/files/etc/shadow).
 CONFIG_PACKAGE_dropbear=y

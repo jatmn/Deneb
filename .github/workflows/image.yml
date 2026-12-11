@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       use_cache:
-        description: "Reuse cached upstream source tarballs (verified by OpenWrt SHA-256 checks)"
+        description: "Reuse the caches: upstream source tarballs, and the built host tools and cross-toolchain. Off builds everything from the pin"
         type: boolean
         default: true
 
@@ -44,18 +44,6 @@ jobs:
           fetch-depth: 1
           submodules: false
           persist-credentials: false
-
-      - name: Reclaim runner disk space
-        run: |
-          set -euo pipefail
-          df -h / "$RUNNER_TEMP"
-          sudo rm -rf \
-            /usr/share/dotnet \
-            /usr/local/lib/android \
-            /opt/ghc \
-            /opt/hostedtoolcache/CodeQL \
-            /usr/local/share/boost
-          df -h / "$RUNNER_TEMP"
 
       - name: Install OpenWrt build host prerequisites
         run: |
@@ -80,9 +68,9 @@ jobs:
           bash image/check-no-python-selftest.sh
           bash image/check-image-policy-selftest.sh
 
-      # Only upstream source tarballs (dl/) are cached; OpenWrt verifies every
-      # archive against the SHA-256 recorded in the pinned Makefiles and fetches
-      # from upstream whenever an archive is missing or mismatched.
+      # Upstream source tarballs (dl/). OpenWrt verifies every archive against
+      # the SHA-256 recorded in the pinned Makefiles and fetches from upstream
+      # whenever an archive is missing or mismatched.
       - name: Restore OpenWrt download cache
         if: github.event_name != 'workflow_dispatch' || inputs.use_cache != false
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -92,14 +80,54 @@ jobs:
           restore-keys: |
             openwrt-dl-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-
 
+      # The host tools and the cross-toolchain depend only on the OpenWrt pin
+      # and the patches, and they are about three quarters of a full build.
+      # image/build.sh --host-cache keeps them as one archive and checks that
+      # the archive was made for this pin, these patches, this host system and
+      # this work directory before it uses it. The kernel, the packages and the
+      # image are built in every run.
+      - name: Restore OpenWrt host tools and toolchain cache
+        id: host-cache
+        if: github.event_name != 'workflow_dispatch' || inputs.use_cache != false
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openwrt-host
+          key: openwrt-host-v1-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('image/openwrt-pin.sh', 'image/patches/**') }}
+
       - name: Build Deneb OpenWrt image
+        env:
+          USE_CACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.use_cache != false }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/openwrt-dl"
+          host_cache_args=()
+          if [ "$USE_CACHE" = "true" ]; then
+            host_cache_args=(--host-cache "$RUNNER_TEMP/openwrt-host")
+          fi
           bash image/build.sh \
             --work-dir "$RUNNER_TEMP/openwrt-build" \
             --output-dir build/image \
-            --dl-dir "$RUNNER_TEMP/openwrt-dl"
+            --dl-dir "$RUNNER_TEMP/openwrt-dl" \
+            "${host_cache_args[@]}"
+
+      # image/build.sh writes the archive right after the toolchain stage, so it
+      # is saved even when a later stage of this run fails.
+      - name: Check for a new host tools archive
+        id: host-archive
+        if: always() && steps.host-cache.outcome == 'success' && steps.host-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/openwrt-host/host-tools.tar" ] && [ -f "$RUNNER_TEMP/openwrt-host/host-tools.id" ]; then
+            ls -lh "$RUNNER_TEMP/openwrt-host"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save OpenWrt host tools and toolchain cache
+        if: always() && steps.host-archive.outputs.ready == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openwrt-host
+          key: ${{ steps.host-cache.outputs.cache-primary-key }}
 
       - name: Record build summary
         run: |

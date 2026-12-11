@@ -12,6 +12,9 @@
 #   --work-dir DIR     OpenWrt checkout/build directory (default: <repo>/build/openwrt)
 #   --output-dir DIR   Output directory for images and checksums (default: <repo>/build/image)
 #   --dl-dir DIR       Optional OpenWrt tarball download cache directory
+#   --host-cache DIR   Optional directory holding an archive of the built host
+#                      tools and cross-toolchain; reused when it matches this
+#                      build, created after the toolchain stage otherwise
 #   --jobs N           Parallel make jobs (default: nproc)
 #   --clean            Delete any existing --work-dir before fetching
 #   --verbose          Pass V=s to OpenWrt make
@@ -27,6 +30,7 @@ repo_root=$(cd -- "$script_dir/.." && pwd)
 work_dir="$repo_root/build/openwrt"
 output_dir="$repo_root/build/image"
 dl_dir=''
+host_cache_dir=''
 jobs=$(nproc 2>/dev/null || echo 1)
 clean_work=0
 verbose=0
@@ -37,6 +41,9 @@ usage: image/build.sh [OPTIONS]
   --work-dir DIR     OpenWrt checkout/build directory (default: <repo>/build/openwrt)
   --output-dir DIR   Output directory for images and checksums (default: <repo>/build/image)
   --dl-dir DIR       Optional OpenWrt tarball download cache directory
+  --host-cache DIR   Optional directory holding an archive of the built host
+                     tools and cross-toolchain; reused when it matches this
+                     build, created after the toolchain stage otherwise
   --jobs N           Parallel make jobs (default: nproc)
   --clean            Delete any existing --work-dir before fetching
   --verbose          Pass V=s to OpenWrt make
@@ -59,6 +66,11 @@ while [ "$#" -gt 0 ]; do
         --dl-dir)
             if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
             dl_dir=$2
+            shift 2
+            ;;
+        --host-cache)
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
+            host_cache_dir=$2
             shift 2
             ;;
         --jobs)
@@ -95,7 +107,7 @@ if [ "$(id -u)" -eq 0 ] && [ "${FORCE_UNSAFE_CONFIGURE:-0}" != "1" ]; then
     exit 1
 fi
 
-for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock; do
+for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock tar; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'FAIL: required host tool is missing: %s\n' "$tool" >&2
         exit 1
@@ -134,6 +146,15 @@ if [ -n "$dl_dir" ]; then
     dl_dir=$(realpath -m -- "$dl_dir")
     mkdir -p "$dl_dir"
 fi
+if [ -n "$host_cache_dir" ]; then
+    host_cache_dir=$(realpath -m -- "$host_cache_dir")
+    check_managed_dir "--host-cache" "$host_cache_dir"
+    if is_same_or_ancestor "$work_dir" "$host_cache_dir" || is_same_or_ancestor "$host_cache_dir" "$work_dir"; then
+        printf 'FAIL: --work-dir (%s) and --host-cache (%s) must not overlap\n' "$work_dir" "$host_cache_dir" >&2
+        exit 1
+    fi
+    mkdir -p "$host_cache_dir"
+fi
 
 # Serialize concurrent builds targeting the same work or output directory.
 work_lock="${work_dir}.lock"
@@ -156,8 +177,12 @@ fi
 build_start=$(date +%s)
 timings_file=$(mktemp)
 stage_dir=''
+host_cache_tmp=''
 cleanup() {
     rm -f "$timings_file"
+    if [ -n "$host_cache_tmp" ]; then
+        rm -f "$host_cache_tmp" "$host_cache_tmp.id"
+    fi
     if [ -n "$stage_dir" ] && [ -d "$stage_dir" ]; then
         rm -rf "$stage_dir"
     fi
@@ -217,6 +242,71 @@ if [ -d "$script_dir/patches" ]; then
 fi
 record_stage patches "$t0"
 
+# 2b. Reuse built host tools and cross-toolchain from --host-cache.
+#
+# The archive holds what the tools and toolchain stages leave behind: their
+# install trees under staging_dir/ and their stamp files under build_dir/.
+# OpenWrt then skips both stages the same way it skips them in a work
+# directory that was built before. scripts/ext-tools.sh is OpenWrt's own
+# helper for this: it makes the restored stamps newer than the fresh checkout.
+#
+# The built tools contain absolute paths, so an archive is only valid for the
+# same work directory, the same OpenWrt commit and patches, and the same host
+# system. Anything else is ignored and replaced after the toolchain stage.
+host_cache_archive=''
+host_cache_id_file=''
+host_cache_id=''
+host_tools_source=built
+if [ -d "$work_dir/staging_dir/host/stamp" ]; then
+    host_tools_source=work-dir
+fi
+if [ -n "$host_cache_dir" ]; then
+    t0=$(date +%s)
+    host_cache_archive="$host_cache_dir/host-tools.tar"
+    host_cache_id_file="$host_cache_dir/host-tools.id"
+    shopt -s nullglob
+    patch_names=("$script_dir"/patches/*.patch)
+    shopt -u nullglob
+    if [ "${#patch_names[@]}" -gt 0 ]; then
+        patches_sha256=$(cd "$script_dir/patches" && LC_ALL=C sha256sum -- *.patch | sha256sum | awk '{print $1}')
+    else
+        patches_sha256=none
+    fi
+    # shellcheck source=/dev/null
+    host_os=$( (. /etc/os-release 2>/dev/null && printf '%s-%s' "${ID:-unknown}" "${VERSION_ID:-unknown}") || printf unknown)
+    host_cache_id=$(printf 'format=1\nopenwrt_commit=%s\npatches_sha256=%s\nhost_os=%s\nhost_arch=%s\nwork_dir=%s\n' \
+        "$OPENWRT_COMMIT" "$patches_sha256" "$host_os" "$(uname -m)" "$work_dir")
+
+    if [ "$host_tools_source" = work-dir ]; then
+        printf '==> Work directory already holds host tools; not restoring %s\n' "$host_cache_archive"
+    elif [ ! -f "$host_cache_archive" ] || [ ! -f "$host_cache_id_file" ]; then
+        printf '==> No host tools archive in %s; it is created after the toolchain stage\n' "$host_cache_dir"
+    elif [ "$(cat "$host_cache_id_file")" != "$host_cache_id" ]; then
+        printf '==> Ignoring %s: it was made for a different build\n' "$host_cache_archive"
+        printf '    archive:\n%s\n    this build:\n%s\n' "$(sed 's/^/      /' "$host_cache_id_file")" "$(printf '%s\n' "$host_cache_id" | sed 's/^/      /')"
+    else
+        printf '==> Restoring host tools and cross-toolchain from %s\n' "$host_cache_archive"
+        tar -C "$work_dir" -xf "$host_cache_archive"
+        (cd "$work_dir" && ./scripts/ext-tools.sh --refresh)
+        shopt -s nullglob
+        restored_toolchains=("$work_dir"/staging_dir/toolchain-*)
+        shopt -u nullglob
+        if [ "${#restored_toolchains[@]}" -eq 0 ]; then
+            printf 'FAIL: %s holds no cross-toolchain\n' "$host_cache_archive" >&2
+            exit 1
+        fi
+        for toolchain_staging in "${restored_toolchains[@]}"; do
+            toolchain_name=${toolchain_staging##*/}
+            (cd "$work_dir" && ./scripts/ext-tools.sh \
+                --host-build-dir "build_dir/$toolchain_name" \
+                --host-staging-dir-stamp "staging_dir/$toolchain_name/stamp" \
+                --refresh)
+        done
+        host_tools_source=host-cache
+    fi
+    record_stage host_cache_restore "$t0"
+fi
+
 # 3. Configure and update pinned packages feed only.
 # Piece 1 does not install feed packages yet (lighttpd comes in piece 6), but
 # fetching and asserting OPENWRT_PACKAGES_FEED_COMMIT now verifies the feed pin
@@ -269,6 +359,10 @@ require_config_y CONFIG_TARGET_ramips_mt76x8_DEVICE_onion_omega2p
 require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
 require_config_y CONFIG_PACKAGE_dropbear
 require_config_y CONFIG_PACKAGE_wpa-supplicant-mbedtls
+# The host tools archive depends on CONFIG_AUTOREMOVE: it reduces the tool
+# build directories to their stamp files and names those stamps after the
+# content of the sources, not after file times.
+require_config_y CONFIG_AUTOREMOVE
 
 for forbidden_sym in \
     CONFIG_TARGET_ROOTFS_SQUASHFS \
@@ -315,6 +409,41 @@ t0=$(date +%s)
 printf '==> Building OpenWrt MIPS cross-toolchain (-j%s)\n' "$jobs"
 (cd "$work_dir" && make -j"$jobs" toolchain/install "${make_opts[@]}")
 record_stage toolchain "$t0"
+
+# 6b. Write the host tools archive for the next build, unless this build used one.
+if [ -n "$host_cache_dir" ] && [ "$host_tools_source" != host-cache ]; then
+    t0=$(date +%s)
+    shopt -s nullglob
+    toolchain_build_dirs=("$work_dir"/build_dir/toolchain-*)
+    toolchain_staging_dirs=("$work_dir"/staging_dir/toolchain-*)
+    shopt -u nullglob
+    if [ ! -d "$work_dir/build_dir/host" ] || [ ! -d "$work_dir/staging_dir/host/stamp" ] ||
+        [ "${#toolchain_build_dirs[@]}" -eq 0 ] || [ "${#toolchain_staging_dirs[@]}" -eq 0 ]; then
+        printf 'FAIL: host tools or cross-toolchain directories are missing in %s\n' "$work_dir" >&2
+        exit 1
+    fi
+    printf '==> Writing host tools and cross-toolchain archive to %s\n' "$host_cache_archive"
+    host_cache_tmp=$(mktemp "$host_cache_dir/.host-tools.XXXXXX")
+    # CONFIG_AUTOREMOVE has already reduced build_dir/host to stamp files.
+    # OpenWrt switches that option off for most of the toolchain, so its
+    # build directories still hold sources and objects. Nothing outside the
+    # toolchain stage reads them; the archive takes only their stamp files and
+    # the links next to them.
+    (
+        cd "$work_dir"
+        printf '%s\0' build_dir/host staging_dir/host "${toolchain_staging_dirs[@]#"$work_dir"/}"
+        find "${toolchain_build_dirs[@]#"$work_dir"/}" -mindepth 1 -maxdepth 2 \
+            \( -type l -o \( -type f -name '.*' -empty \) \) -print0
+    ) | tar -C "$work_dir" --null --files-from=- -cf "$host_cache_tmp"
+    printf '%s\n' "$host_cache_id" > "$host_cache_tmp.id"
+    # Remove the old identity first, so an interrupted update never leaves an
+    # identity next to an archive it does not describe.
+    rm -f "$host_cache_id_file"
+    mv -f -- "$host_cache_tmp" "$host_cache_archive"
+    mv -f -- "$host_cache_tmp.id" "$host_cache_id_file"
+    host_cache_tmp=''
+    record_stage host_cache_save "$t0"
+fi
 
 t0=$(date +%s)
 printf '==> Building kernel, packages, rootfs, and images (-j%s)\n' "$jobs"
@@ -381,6 +510,7 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'openwrt_commit=%s\n' "$OPENWRT_COMMIT"
     printf 'openwrt_packages_feed_commit=%s\n' "$OPENWRT_PACKAGES_FEED_COMMIT"
     printf 'disabled_services=dropbear\n'
+    printf 'host_tools_source=%s\n' "$host_tools_source"
     cat "$timings_file"
     printf 'total_seconds=%d\n' "$total_seconds"
 } > "$stage_dir/build-metadata.txt"

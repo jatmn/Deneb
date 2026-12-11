@@ -33,7 +33,10 @@ Nothing in step 1 writes flash or publishes a release.
   `onion_omega2p`, selecting `wpa-supplicant-mbedtls` (patched under
   `image/patches/` to drop `CONFIG_AP` and `CONFIG_MESH` while keeping
   WPA3-SAE) and `dropbear`, and excluding `dnsmasq`, `odhcpd`, `wpad*`,
-  `hostapd*`, `luci`, `uhttpd`, `ppp`, `firewall4`, and Python.
+  `hostapd*`, `luci`, `uhttpd`, `ppp`, `firewall4`, and Python. It also sets
+  `CONFIG_AUTOREMOVE`, which changes how the build tree is kept and not what
+  the image contains: OpenWrt removes each build directory once its package
+  or tool is built and keeps only the stamp files. `--host-cache` needs it.
 - `files/`: default rootfs overlay (`/etc/config/network`,
   `/etc/config/wireless`, `/etc/config/dropbear`, `/etc/config/system`, and
   `/etc/shadow` with the Phase 4 item 10 default `root` password `deneb`).
@@ -77,6 +80,16 @@ Options:
   and `SHA256SUMS` (default: `build/image`).
 - `--dl-dir DIR`: optional OpenWrt tarball download cache directory. OpenWrt
   verifies every archive against the SHA-256 recorded in the pinned Makefiles.
+- `--host-cache DIR`: optional directory for one archive of the built host
+  tools and cross-toolchain. They depend only on the OpenWrt pin and the
+  patches, and they are most of a full build. When the archive in `DIR` was
+  made for the same OpenWrt commit, the same patches, the same host system
+  and the same `--work-dir`, the build restores it and skips both stages.
+  Otherwise the build ignores it and writes a new one after the toolchain
+  stage. The kernel, the packages and the image are built in every run.
+  `build-metadata.txt` records where the host tools came from
+  (`host_tools_source`: `built`, `host-cache`, or `work-dir` for a work
+  directory that already had them).
 - `--jobs N`: parallel make jobs (default: `nproc`).
 - `--clean`: remove an existing `--work-dir` before fetching.
 - `--verbose`: pass `V=s` to OpenWrt `make`.
