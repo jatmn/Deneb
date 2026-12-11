@@ -1,8 +1,8 @@
 ---
 title: Building from source
 kicker: "Section 04 // Source & Build"
-subtitle: "Where the Deneb source is and how the firmware image is planned to be built."
-badge: "Image build not available yet"
+subtitle: "Where the Deneb source is and how the early base firmware image is built on Linux."
+badge: "Early developer build"
 badgeType: warn
 weight: 110
 releaseNotice: false
@@ -17,6 +17,6 @@ sidebar:
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
     <span class="deneb-hub-title">Building Deneb</span>
-    <span class="deneb-hub-desc">The image cannot be built yet. What exists in the repository today and what the image build will be.</span>
+    <span class="deneb-hub-desc">Early base OpenWrt image build for developers, what is in the repository today, and what is still missing.</span>
   </a>
 </div>

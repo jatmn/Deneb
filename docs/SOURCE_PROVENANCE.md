@@ -1,6 +1,6 @@
 # Source Provenance
 
-Last audited: 2026-09-25
+Last audited: 2026-12-10
 
 This document records the source and license boundary for material that is not
 original Deneb work. It is an engineering inventory, not legal advice.
@@ -27,6 +27,8 @@ original Deneb work. It is an engineering inventory, not legal advice.
 | Space Grotesk | Bunny Fonts / OFL project | Runtime CSS from `fonts.bunny.net` | OFL-1.1 | Public-site webfont |
 | IBM Plex Sans and IBM Plex Mono | Bunny Fonts / OFL project | Runtime CSS from `fonts.bunny.net` | OFL-1.1 | Public-site webfonts |
 | `motion-controller/stock/cygnus-marlin.hex` | UltiMaker 2+ Connect firmware image `UM2C_00100503.img`, path `/home/atmel_programmer/cygnus-marlin.hex` | Build stamp `Apr  4 2022 13:13:25`; SHA-256 `84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5` | GPL-3.0-or-later (Marlin) | Unmodified stock motion-controller firmware, extracted from UltiMaker's image. Source requests go to UltiMaker; see [Stock motion-controller firmware](#stock-motion-controller-firmware) |
+| OpenWrt image build source (`image/openwrt-pin.sh`) | [`openwrt/openwrt`](https://github.com/openwrt/openwrt/tree/64900e756efa667774214f9c6b17c113222e01f7) (official mirror of `https://git.openwrt.org/openwrt/openwrt.git`) | Tag `v25.12.6` / commit `64900e756efa667774214f9c6b17c113222e01f7` | GPL-2.0-only (build system) and per-package upstream licenses | Fetched at build time by `image/build.sh`; never vendored in Git. See [OpenWrt image build inputs](#openwrt-image-build-inputs) |
+| OpenWrt `packages` feed (`image/openwrt-pin.sh`) | [`openwrt/packages`](https://github.com/openwrt/packages/tree/093d551675b1119a06ef224d419905e8d6b2af1a) (official mirror of `https://git.openwrt.org/feed/packages.git`) | Commit `093d551675b1119a06ef224d419905e8d6b2af1a` (from OpenWrt `v25.12.6` `feeds.conf.default`) | Per-package upstream licenses | Fetched at build time by `image/build.sh`; only the `packages` feed is enabled (`luci`, `routing`, `telephony`, and `video` feeds are omitted) |
 
 The previously tracked `docs/ultimaker-api-v1.json` was a 77,019-byte Swagger
 description obtained from the unauthenticated REST documentation surface of a
@@ -138,3 +140,22 @@ affected by CVE-2025-26519 through its `900-iconv_size_hack.patch`.
 OpenWrt supplies `libssp_nonshared.a` in the musl sysroot and
 `libgcc_eh.a` from GCC. GCC patches and target settings are pinned by the
 same OpenWrt source revision.
+
+## OpenWrt image build inputs
+
+Recorded 2026-12-10.
+
+`image/build.sh` and `.github/workflows/image.yml` fetch only public upstream
+sources pinned in `image/openwrt-pin.sh`:
+
+| Input | Source URL | Pinned revision | Verification |
+| --- | --- | --- | --- |
+| OpenWrt tree | `https://github.com/openwrt/openwrt.git` | Tag `v25.12.6`, commit `64900e756efa667774214f9c6b17c113222e01f7` | Tag peeled commit and checked-out `HEAD` are both asserted equal to the pinned commit SHA |
+| OpenWrt `packages` feed | `https://github.com/openwrt/packages.git` | Commit `093d551675b1119a06ef224d419905e8d6b2af1a` | Matches `feeds.conf.default` of OpenWrt `v25.12.6`; checked-out feed `HEAD` is asserted equal to the pinned commit SHA |
+| Upstream source tarballs (`dl/`) | Upstream project URLs and OpenWrt mirrors (`sources.openwrt.org`) referenced by the pinned OpenWrt Makefiles | Pinned by `PKG_HASH` / `HASH` inside OpenWrt `v25.12.6` and the pinned `packages` feed | OpenWrt's download step verifies every fetched or cached tarball against its Makefile SHA-256 digest before extraction |
+| Ubuntu build-host packages (CI only) | Standard Ubuntu 24.04 archives via `tools/ci-apt-install.sh` | Runner archive versions (`binutils`, `build-essential`, `file`, `gawk`, `gettext`, `git`, `libncurses-dev`, `libssl-dev`, `python3-setuptools`, `rsync`, `unzip`, `wget`, `zlib1g-dev`, `zstd`) | Host build tools only; none are copied into the target image |
+
+No UltiMaker firmware image, proprietary package feed, LuCI feed, or target
+Python package is fetched or installed. The build ends with
+`image/check-no-python.sh` and `image/check-image-policy.sh` against the
+finished root filesystem and installed-package manifest.

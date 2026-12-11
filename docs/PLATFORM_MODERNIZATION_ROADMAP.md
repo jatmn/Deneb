@@ -441,6 +441,14 @@ exit gate of increment D, in Phase 6.
    - only required USB/MMC/filesystem/network/crypto support;
    - client-only networking: Ethernet and Wi-Fi station as DHCP clients, with
      no DHCP/DNS server, no access-point mode, and no AP-capable Wi-Fi daemon.
+     For Wi-Fi (owner decision, 2026-12-10), keep `wpa-supplicant-mbedtls` and
+     patch its OpenWrt build options under `image/patches/` to remove
+     `CONFIG_AP` and `CONFIG_MESH`, so WPA3 station support stays while AP and
+     mesh daemon code are excluded; `image/check-image-policy.sh` fails the
+     build if the finished `wpa_supplicant` binary contains AP or mesh support.
+     (If a future OpenWrt bump breaks that patch or loses WPA3 station mode,
+     fall back to `wpa-supplicant-basic` and record the loss of WPA3 in the PR
+     and on the public site.)
 3. Port the printer hardware description, starting from
    [the 2026-12-09 target probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md):
    - ILI9341 display driver in SPI mode 0 with display inversion on, and SPI

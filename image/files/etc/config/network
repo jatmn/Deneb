@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+# Client-only networking: Ethernet and Wi-Fi station as DHCP clients.
+# No bridge, no static router LAN, no DHCP server, no DNS server.
+
+config interface 'loopback'
+	option device 'lo'
+	option proto 'static'
+	option ipaddr '127.0.0.1'
+	option netmask '255.0.0.0'
+
+config globals 'globals'
+	option dhcp_default_duid 'auto'
+
+config switch
+	option name 'switch0'
+	option reset '1'
+	option enable_vlan '0'
+
+config interface 'lan'
+	option device 'eth0'
+	option proto 'dhcp'
+
+config interface 'wwan'
+	option proto 'dhcp'

@@ -1,0 +1,25 @@
+Remove CONFIG_AP and CONFIG_MESH from the wpa-supplicant-mbedtls (supplicant-full-mbedtls)
+build options so WPA3-SAE station support stays while AP and mesh daemon code is
+excluded (owner decision, 2026-12-10; roadmap Phase 3 item 2).
+
+Define CRYPTO_MBEDTLS_CRYPTO_RSA for that supplicant build because upstream
+src/crypto/crypto_mbedtls.c guards crypto_rsa_key_read/free behind CONFIG_AP or
+EAP_SIM/EAP_AKA, while wpa_supplicant.c calls them whenever IEEE8021X_EAPOL and
+CRYPTO_RSA_OAEP_SHA256 are enabled.
+
+--- a/package/network/services/hostapd/Makefile
++++ b/package/network/services/hostapd/Makefile
+@@ -146,7 +146,12 @@ ifeq ($(SSL_VARIANT),mbedtls)
+     DRIVER_MAKEOPTS += CONFIG_AP=y CONFIG_MESH=y CONFIG_WPS_NFC=1
+   endif
+   ifeq ($(LOCAL_VARIANT),full)
+-    DRIVER_MAKEOPTS += CONFIG_OWE=y CONFIG_SUITEB192=y CONFIG_AP=y CONFIG_MESH=y CONFIG_WPS_NFC=1 CONFIG_EAP_PWD=y CONFIG_DPP=y CONFIG_DPP2=y
++    ifeq ($(LOCAL_TYPE),supplicant)
++      DRIVER_MAKEOPTS += CONFIG_OWE=y CONFIG_SUITEB192=y CONFIG_WPS_NFC=1 CONFIG_EAP_PWD=y CONFIG_DPP=y CONFIG_DPP2=y
++      TARGET_CFLAGS += -DCRYPTO_MBEDTLS_CRYPTO_RSA
++    else
++      DRIVER_MAKEOPTS += CONFIG_OWE=y CONFIG_SUITEB192=y CONFIG_AP=y CONFIG_MESH=y CONFIG_WPS_NFC=1 CONFIG_EAP_PWD=y CONFIG_DPP=y CONFIG_DPP2=y
++    endif
+   endif
+ endif
+ 

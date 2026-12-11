@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MPL-2.0
+# SSH is installed as a standard image feature but stays disabled until
+# switched on explicitly (roadmap Phase 4 item 10).
+config dropbear 'main'
+	option enable '0'
+	option PasswordAuth 'on'
+	option RootPasswordAuth 'on'
+	option Port '22'
