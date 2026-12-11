@@ -2,17 +2,21 @@
 # OpenWrt v25.12.6 configuration seed for the Deneb base image
 # (UltiMaker 2+ Connect / Onion Omega2+ / MT7688, 32 MB flash).
 #
-# Piece 1 builds the clean client-only base image without display, touch,
-# custom device tree, or Deneb packages (those are added in pieces 2 to 6).
+# Piece 2 builds the clean client-only UltiMaker 2+ Connect base image with
+# the committed printer device tree (image/dts/) and raw RAM-boot artifact.
+# Display driver, touch interrupt fix, backlight/reset-button ownership, and
+# Deneb packages follow in pieces 3 to 6.
 
-# Target: Onion Omega2+ (ramips/mt76x8)
+# Target: UltiMaker 2+ Connect (Onion Omega2+ / ramips/mt76x8)
 CONFIG_TARGET_ramips=y
 CONFIG_TARGET_ramips_mt76x8=y
-CONFIG_TARGET_ramips_mt76x8_DEVICE_onion_omega2p=y
+CONFIG_TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect=y
 
-# Build only the RAM-bootable initramfs kernel image during step 1.
+# Build only the RAM-bootable initramfs kernel image during step 1, with LZMA
+# initramfs compression to keep USB loading (~24 kB/s) as fast as possible.
 # The flashable squashfs sysupgrade image belongs to step 4 (Phase 3 item 6).
 CONFIG_TARGET_ROOTFS_INITRAMFS=y
+CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA=y
 # CONFIG_TARGET_ROOTFS_SQUASHFS is not set
 
 # Build-system behaviour, not image content. After each host tool, toolchain

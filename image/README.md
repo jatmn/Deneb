@@ -7,15 +7,19 @@ firmware image targeting the UltiMaker 2+ Connect (Onion Omega2+ module,
 MT7688, 32 MB flash), as specified in
 [docs/PLATFORM_MODERNIZATION_ROADMAP.md](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
 
-## Current scope (Step 1, piece 1)
+## Current scope (Step 1, piece 2)
 
-Piece 1 delivers the base OpenWrt `v25.12.6` recipe, client-only networking
-defaults, SSH-off-at-boot configuration with a non-empty `root` password, the
-no-Python and image-policy audits, and `.github/workflows/image.yml`.
+Pieces 1 and 2 deliver the base OpenWrt `v25.12.6` recipe, the committed
+UltiMaker 2+ Connect device tree (`image/dts/mt7628an_ultimaker_um2-connect.dts`)
+and `ultimaker_um2-connect` OpenWrt device profile, the raw decompressed
+RAM-boot kernel image with the printer device tree appended
+(`openwrt-ramips-mt76x8-ultimaker_um2-connect-initramfs-ramboot.bin`),
+client-only networking defaults, SSH-off-at-boot configuration with a
+non-empty `root` password, the no-Python, image-policy, and RAM-boot/DTB
+audits, and `.github/workflows/image.yml`.
 
-Not in this recipe yet (planned for pieces 2 to 6 of step 1):
+Not in this recipe yet (planned for pieces 3 to 6 of step 1):
 
-- printer device tree (`image/dts/`),
 - ILI9341 display driver,
 - FT5422 touch interrupt fix,
 - GPIO 19 backlight / GPIO 38 reset button configuration,
@@ -30,13 +34,20 @@ Nothing in step 1 writes flash or publishes a release.
   `packages` feed commit SHA (the `luci`, `routing`, `telephony`, and `video`
   feeds are omitted).
 - `config.seed`: minimal OpenWrt diffconfig for `ramips/mt76x8` /
-  `onion_omega2p`, selecting `wpa-supplicant-mbedtls` (patched under
-  `image/patches/` to drop `CONFIG_AP` and `CONFIG_MESH` while keeping
-  WPA3-SAE) and `dropbear`, and excluding `dnsmasq`, `odhcpd`, `wpad*`,
-  `hostapd*`, `luci`, `uhttpd`, `ppp`, `firewall4`, and Python. It also sets
-  `CONFIG_AUTOREMOVE`, which changes how the build tree is kept and not what
-  the image contains: OpenWrt removes each build directory once its package
-  or tool is built and keeps only the stamp files. `--host-cache` needs it.
+  `ultimaker_um2-connect` (LZMA-compressed initramfs), selecting
+  `wpa-supplicant-mbedtls` (patched under `image/patches/` to drop `CONFIG_AP`
+  and `CONFIG_MESH` while keeping WPA3-SAE) and `dropbear`, and excluding
+  `dnsmasq`, `odhcpd`, `wpad*`, `hostapd*`, `luci`, `uhttpd`, `ppp`,
+  `firewall4`, and Python. It also sets `CONFIG_AUTOREMOVE`, which changes
+  how the build tree is kept and not what the image contains: OpenWrt removes
+  each build directory once its package or tool is built and keeps only the
+  stamp files. `--host-cache` needs it.
+- `dts/mt7628an_ultimaker_um2-connect.dts`: printer device tree derived from
+  upstream `mt7628an_onion_omega2.dtsi` and the 2026-12-09 target probe
+  (removes `/keys` reset button and upstream's 40 MHz `spidev@1` node, marks
+  the `0x1f30000` `firmware` and `0x80000` `user` flash partitions read-only,
+  disables `ethernet` and `esw`, and adds the I2C `0x38` `edt,edt-ft5406`
+  touch controller node).
 - `files/`: default rootfs overlay (`/etc/config/network`,
   `/etc/config/wireless`, `/etc/config/dropbear`, `/etc/config/system`, and
   `/etc/shadow` with the Phase 4 item 10 default `root` password `deneb`).
@@ -45,7 +56,11 @@ Nothing in step 1 writes flash or publishes a release.
     `prepare_rootfs` so `dropbear` has no boot symlink in `/etc/rc.d/`;
   - `002-wpa-supplicant-mbedtls-no-ap-mesh.patch` removes `CONFIG_AP` and
     `CONFIG_MESH` from `wpa-supplicant-mbedtls` so WPA3-SAE station support
-    stays while AP and mesh code are excluded (owner decision, 2026-12-10).
+    stays while AP and mesh code are excluded (owner decision, 2026-12-10);
+  - `003-ultimaker-um2-connect-device.patch` adds the `ultimaker_um2-connect`
+    device profile (`IMAGE_SIZE := 31936k`, `KERNEL_INITRAMFS := kernel-bin |
+    append-dtb`, `-ramboot.bin` suffix) and registers `ultimaker,um2-connect`
+    in `02_network`.
 - `build.sh`: single build entry point run by both developers and
   `.github/workflows/image.yml`.
 - `build-archives.sh` and `build-archives-selftest.sh`: the functions behind
@@ -57,6 +72,10 @@ Nothing in step 1 writes flash or publishes a release.
   audit (and self-test) for SSH-off-at-boot, non-empty `root` password hash,
   client-only networking, WPA3-capable `wpa_supplicant` built without AP or
   mesh support, and forbidden packages.
+- `check-ramboot.sh` and `check-ramboot-selftest.sh`: post-build audit (and
+  self-test) verifying that the RAM-boot artifact is a raw decompressed
+  kernel with the exact compiled printer DTB appended, and that the compiled
+  DTB preserves every piece 2 hardware and read-only flash invariant.
 
 ## Building locally on Linux
 
@@ -112,6 +131,7 @@ Run the self-tests without building OpenWrt:
 ```sh
 bash image/check-no-python-selftest.sh
 bash image/check-image-policy-selftest.sh
+bash image/check-ramboot-selftest.sh
 bash image/build-archives-selftest.sh
 ```
 

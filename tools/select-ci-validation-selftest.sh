@@ -222,10 +222,15 @@ git -C "$repo" add .
 git -C "$repo" commit -qm extensionless-text
 assert_lanes false false false "$(run_selector pull_request)"
 
-mkdir -p "$repo/image/files/etc/config"
+mkdir -p "$repo/image/dts" "$repo/image/files/etc/config"
 printf '#!/usr/bin/env bash\n' > "$repo/image/build.sh"
 git -C "$repo" add .
 git -C "$repo" commit -qm image-script
+assert_lanes false true false "$(run_selector pull_request)"
+
+printf '/ { model = "UltiMaker 2+ Connect"; };\n' > "$repo/image/dts/mt7628an_ultimaker_um2-connect.dts"
+git -C "$repo" add .
+git -C "$repo" commit -qm image-dts
 assert_lanes false true false "$(run_selector pull_request)"
 
 printf 'CONFIG_TARGET_ramips=y\n' > "$repo/image/config.seed"

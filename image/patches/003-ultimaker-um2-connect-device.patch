@@ -1,0 +1,47 @@
+Add the UltiMaker 2+ Connect device profile (ultimaker_um2-connect) on
+ramips/mt76x8 so the Deneb build uses its own committed device tree
+(staged from image/dts/mt7628an_ultimaker_um2-connect.dts), the printer's
+31,936 KiB (0x1f30000) firmware partition size, and a raw decompressed
+initramfs RAM-boot image with the device tree appended (kernel-bin |
+append-dtb) that the stock Omega2 bootloader boots with "go 0x80000000".
+
+Register ultimaker,um2-connect alongside onion,omega2p in 02_network so
+board.json records the factory label MAC and single-port switch layout.
+
+--- a/target/linux/ramips/image/mt76x8.mk
++++ b/target/linux/ramips/image/mt76x8.mk
+@@ -1217,6 +1217,16 @@ define Device/tplink_tl-wr902ac-v4
+ endef
+ TARGET_DEVICES += tplink_tl-wr902ac-v4
+ 
++define Device/ultimaker_um2-connect
++  IMAGE_SIZE := 31936k
++  DEVICE_VENDOR := UltiMaker
++  DEVICE_MODEL := 2+ Connect
++  DEVICE_PACKAGES := kmod-usb2 kmod-usb-ohci uboot-envtools kmod-mmc-mtk
++  KERNEL_INITRAMFS := kernel-bin | append-dtb
++  KERNEL_INITRAMFS_SUFFIX := -ramboot.bin
++endef
++TARGET_DEVICES += ultimaker_um2-connect
++
+ define Device/unielec_u7628-01-16m
+   IMAGE_SIZE := 16064k
+   DEVICE_VENDOR := UniElec
+--- a/target/linux/ramips/mt76x8/base-files/etc/board.d/02_network
++++ b/target/linux/ramips/mt76x8/base-files/etc/board.d/02_network
+@@ -36,6 +36,7 @@ ramips_setup_interfaces()
+ 	tplink,tl-wr802n-v4|\
+ 	tplink,tl-wa801nd-v5|\
+ 	tplink,tl-wr902ac-v4|\
++	ultimaker,um2-connect|\
+ 	widora,neo-16m|\
+ 	widora,neo-32m)
+ 		ucidef_add_switch "switch0"
+@@ -347,6 +348,7 @@ ramips_setup_macs()
+ 		;;
+ 	onion,omega2|\
+ 	onion,omega2p|\
++	ultimaker,um2-connect|\
+ 	vocore,vocore2|\
+ 	vocore,vocore2-lite|\
+ 	wavlink,wl-wn576a2)

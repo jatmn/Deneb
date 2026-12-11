@@ -135,7 +135,7 @@ if [ "$(id -u)" -eq 0 ] && [ "${FORCE_UNSAFE_CONFIGURE:-0}" != "1" ]; then
     exit 1
 fi
 
-for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock tar; do
+for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock tar od cmp tail stat; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'FAIL: required host tool is missing: %s\n' "$tool" >&2
         exit 1
@@ -384,8 +384,9 @@ forbid_config_y() {
 
 require_config_y CONFIG_TARGET_ramips
 require_config_y CONFIG_TARGET_ramips_mt76x8
-require_config_y CONFIG_TARGET_ramips_mt76x8_DEVICE_onion_omega2p
+require_config_y CONFIG_TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect
 require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
+require_config_y CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA
 require_config_y CONFIG_PACKAGE_dropbear
 require_config_y CONFIG_PACKAGE_wpa-supplicant-mbedtls
 # The host tools archive depends on CONFIG_AUTOREMOVE: it reduces the tool
@@ -507,6 +508,25 @@ if [ -n "$host_cache_dir" ]; then
     record_stage host_cache_restore "$t0"
 fi
 
+# 4c. Stage Deneb printer device trees into the OpenWrt target DTS directory.
+# Done after build_tree_restore so checkout_set_file_times never backdates
+# staged DTS files behind a restored build tree.
+if [ ! -d "$script_dir/dts" ]; then
+    printf 'FAIL: device-tree directory not found: %s\n' "$script_dir/dts" >&2
+    exit 1
+fi
+shopt -s nullglob
+dts_files=("$script_dir"/dts/*.dts "$script_dir"/dts/*.dtsi)
+shopt -u nullglob
+if [ "${#dts_files[@]}" -eq 0 ]; then
+    printf 'FAIL: no .dts or .dtsi files found in %s\n' "$script_dir/dts" >&2
+    exit 1
+fi
+for dts_file in "${dts_files[@]}"; do
+    printf '==> Staging device tree %s\n' "${dts_file#"$repo_root"/}"
+    cp -- "$dts_file" "$work_dir/target/linux/ramips/dts/"
+done
+
 # 5. Download upstream sources (SHA-256 verified by OpenWrt Makefiles).
 t0=$(date +%s)
 printf '==> Downloading upstream sources (-j%s)\n' "$jobs"
@@ -553,27 +573,49 @@ if [ ! -d "$target_bin_dir" ]; then
 fi
 
 shopt -s nullglob
-manifests=("$target_bin_dir"/*onion_omega2p*.manifest)
-images=("$target_bin_dir"/*onion_omega2p*initramfs*.bin)
+manifests=("$target_bin_dir"/*ultimaker_um2-connect*.manifest)
+images=("$target_bin_dir"/*ultimaker_um2-connect*initramfs-ramboot.bin)
+dtc_candidates=("$work_dir"/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/linux-*/scripts/dtc/dtc)
 shopt -u nullglob
 
 if [ "${#manifests[@]}" -ne 1 ]; then
-    printf 'FAIL: expected 1 onion_omega2p manifest in %s, found %d\n' \
+    printf 'FAIL: expected 1 ultimaker_um2-connect manifest in %s, found %d\n' \
         "$target_bin_dir" "${#manifests[@]}" >&2
     exit 1
 fi
 if [ "${#images[@]}" -ne 1 ]; then
-    printf 'FAIL: expected 1 onion_omega2p initramfs image in %s, found %d\n' \
+    printf 'FAIL: expected 1 ultimaker_um2-connect initramfs RAM-boot image in %s, found %d\n' \
         "$target_bin_dir" "${#images[@]}" >&2
     exit 1
 fi
+if [ "${#dtc_candidates[@]}" -ne 1 ] || [ ! -x "${dtc_candidates[0]}" ]; then
+    printf 'FAIL: expected 1 built OpenWrt dtc binary under %s, found %d\n' \
+        "$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8" "${#dtc_candidates[@]}" >&2
+    exit 1
+fi
 manifest_file=${manifests[0]}
+ramboot_image=${images[0]}
+kernel_bin="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/vmlinux-initramfs"
+dtb_file="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/image-mt7628an_ultimaker_um2-connect.dtb"
+dtc_bin=${dtc_candidates[0]}
+
+if [ ! -s "$kernel_bin" ]; then
+    printf 'FAIL: raw initramfs kernel binary not found or empty: %s\n' "$kernel_bin" >&2
+    exit 1
+fi
+if [ ! -s "$dtb_file" ]; then
+    printf 'FAIL: compiled printer DTB not found or empty: %s\n' "$dtb_file" >&2
+    exit 1
+fi
 
 printf '==> Checking finished rootfs and manifest for Python\n'
 bash "$script_dir/check-no-python.sh" --rootfs "$rootfs_dir" --manifest "$manifest_file"
 
 printf '==> Checking image policy (SSH, root password, client-only networking)\n'
 bash "$script_dir/check-image-policy.sh" --rootfs "$rootfs_dir" --manifest "$manifest_file"
+
+printf '==> Checking RAM-boot image framing and compiled printer DTB\n'
+bash "$script_dir/check-ramboot.sh" --image "$ramboot_image" --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
 record_stage checks "$t0"
 
 # 7b. Write the build tree archive. Only a build that built the kernel and
@@ -609,6 +651,9 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'openwrt_tag=%s\n' "$OPENWRT_TAG"
     printf 'openwrt_commit=%s\n' "$OPENWRT_COMMIT"
     printf 'openwrt_packages_feed_commit=%s\n' "$OPENWRT_PACKAGES_FEED_COMMIT"
+    printf 'device=ultimaker_um2-connect\n'
+    printf 'ramboot_image=%s\n' "$(basename -- "$ramboot_image")"
+    printf 'ramboot_bytes=%s\n' "$(stat -c '%s' -- "$ramboot_image")"
     printf 'disabled_services=dropbear\n'
     printf 'host_tools_source=%s\n' "$host_tools_source"
     printf 'target_build_source=%s\n' "$target_build_source"

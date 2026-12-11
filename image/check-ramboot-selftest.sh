@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+#
+# Self-test for image/check-ramboot.sh.
+# Proves that a valid raw MIPS CONFIG_BOOT_RAW kernel + appended printer DTB
+# passes (with and without --kernel) and that a uImage, an ELF binary, a
+# compressed kernel (listed or unlisted), a malformed kernel prefix, an invalid
+# MIPS entry instruction/target/delay-slot, an unaligned or truncated kernel
+# payload, a --kernel mismatch, a corrupted trailing DTB, a bad FDT header, a
+# wrong board compatible, a present /keys node, a writable firmware or user
+# partition, a wrong firmware size, an enabled ethernet or esw node, a present
+# spidev@1 node, and a broken touchscreen@38 node each fail the check.
+#
+# Uses a stand-in dtc binary that strictly validates "-I dtb -O dts -- FILE"
+# so the self-test runs without requiring device-tree-compiler on the host;
+# image/build.sh passes OpenWrt's built dtc.
+#
+# usage: image/check-ramboot-selftest.sh
+
+set -euo pipefail
+
+script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+checker="$script_dir/check-ramboot.sh"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Stand-in dtc: rejects any invocation other than "-I dtb -O dts -- FILE".
+# Synthetic DTB files start with a 40-byte valid FDT header (magic 0xd00dfeed +
+# exact big-endian totalsize + 32 zero bytes) followed by the decompiled DTS.
+fake_dtc="$tmp/fake-dtc"
+cat > "$fake_dtc" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$#" -ne 6 ] || [ "$1" != "-I" ] || [ "$2" != "dtb" ] || \
+   [ "$3" != "-O" ] || [ "$4" != "dts" ] || [ "$5" != "--" ] || [ -z "$6" ]; then
+    printf 'fake-dtc: expected: -I dtb -O dts -- FILE (got: %s)\n' "$*" >&2
+    exit 2
+fi
+tail -c +41 -- "$6"
+EOF
+chmod +x "$fake_dtc"
+
+write_be32() {
+    local val=$1 b0 b1 b2 b3
+    b0=$(printf '%03o' $(( (val >> 24) & 255 )))
+    b1=$(printf '%03o' $(( (val >> 16) & 255 )))
+    b2=$(printf '%03o' $(( (val >> 8) & 255 )))
+    b3=$(printf '%03o' $(( val & 255 )))
+    printf '%b' "\\0${b0}\\0${b1}\\0${b2}\\0${b3}"
+}
+
+write_le32() {
+    local val=$1 b0 b1 b2 b3
+    b0=$(printf '%03o' $(( val & 255 )))
+    b1=$(printf '%03o' $(( (val >> 8) & 255 )))
+    b2=$(printf '%03o' $(( (val >> 16) & 255 )))
+    b3=$(printf '%03o' $(( (val >> 24) & 255 )))
+    printf '%b' "\\0${b0}\\0${b1}\\0${b2}\\0${b3}"
+}
+
+make_dtb() {
+    local out=$1 dts_src=$2 body_size total_size
+    body_size=$(stat -c '%s' -- "$dts_src")
+    total_size=$((40 + body_size))
+    {
+        printf '\xd0\x0d\xfe\xed'
+        write_be32 "$total_size"
+        dd if=/dev/zero bs=32 count=1 2>/dev/null
+        cat -- "$dts_src"
+    } > "$out"
+}
+
+# Build a minimal valid raw MIPS32 little-endian CONFIG_BOOT_RAW kernel binary:
+#   0x0000..0x03ff: 1024-byte KSEG0 exception-vector nop sled (all 0x00)
+#   0x0400..0x0403: j 0x410 (0x08000104, little-endian)
+#   0x0404..0x0407: nop delay slot (0x00000000)
+#   0x0408..0x041f: 24 bytes kernel body (total 1056 bytes, 4-byte aligned)
+make_raw_kernel() {
+    local out=$1 entry_word=${2:-0x08000104} delay_word=${3:-0x00000000}
+    {
+        dd if=/dev/zero bs=1024 count=1 2>/dev/null
+        write_le32 "$((entry_word))"
+        write_le32 "$((delay_word))"
+        dd if=/dev/zero bs=24 count=1 2>/dev/null
+    } > "$out"
+}
+
+make_raw_image() {
+    local out=$1 dtb=$2 kernel=$3
+    cat -- "$kernel" "$dtb" > "$out"
+}
+
+clean_dts="$tmp/clean.dts"
+cat > "$clean_dts" <<'EOF'
+/dts-v1/;
+
+/ {
+	#address-cells = <0x01>;
+	#size-cells = <0x01>;
+	compatible = "ultimaker,um2-connect", "onion,omega2p", "onion,omega2", "mediatek,mt7628an-soc";
+	model = "UltiMaker 2+ Connect";
+
+	palmbus@10000000 {
+		gpio@600 {
+			compatible = "mediatek,mt7621-gpio";
+			phandle = <0x07>;
+		};
+
+		i2c@900 {
+			status = "okay";
+
+			touchscreen@38 {
+				compatible = "edt,edt-ft5406";
+				reg = <0x38>;
+				interrupt-parent = <0x07>;
+				interrupts = <0x10 0x02>;
+				touchscreen-size-x = <0x140>;
+				touchscreen-size-y = <0xf0>;
+			};
+		};
+
+		spi@b00 {
+			status = "okay";
+
+			flash@0 {
+				compatible = "jedec,spi-nor";
+				reg = <0x00>;
+				broken-flash-reset;
+
+				partitions {
+					compatible = "fixed-partitions";
+
+					partition@0 {
+						label = "u-boot";
+						reg = <0x00 0x30000>;
+						read-only;
+					};
+
+					partition@30000 {
+						label = "u-boot-env";
+						reg = <0x30000 0x10000>;
+						read-only;
+					};
+
+					partition@40000 {
+						label = "factory";
+						reg = <0x40000 0x10000>;
+						read-only;
+					};
+
+					partition@50000 {
+						compatible = "denx,uimage";
+						label = "firmware";
+						reg = <0x50000 0x1f30000>;
+						read-only;
+					};
+
+					partition@1f80000 {
+						label = "user";
+						reg = <0x1f80000 0x80000>;
+						read-only;
+					};
+				};
+			};
+		};
+	};
+
+	ethernet@10100000 {
+		compatible = "ralink,rt5350-eth";
+		status = "disabled";
+	};
+
+	esw@10110000 {
+		compatible = "ralink,rt3050-esw";
+		status = "disabled";
+	};
+};
+EOF
+
+expect_pass() {
+    local label=$1 out="$tmp/out.log"
+    shift
+    if ! bash "$checker" "$@" --dtc "$fake_dtc" > "$out" 2>&1; then
+        cat "$out" >&2
+        printf 'FAIL: expected PASS for %s\n' "$label" >&2
+        exit 1
+    fi
+    printf 'PASS: %s\n' "$label"
+}
+
+expect_fail() {
+    local label=$1 pattern=$2 out="$tmp/out.log"
+    shift 2
+    if bash "$checker" "$@" --dtc "$fake_dtc" > "$out" 2>&1; then
+        cat "$out" >&2
+        printf 'FAIL: expected failure for %s, but check passed\n' "$label" >&2
+        exit 1
+    fi
+    if ! grep -Fq -- "$pattern" "$out"; then
+        cat "$out" >&2
+        printf 'FAIL: %s failed without expected diagnostic: %s\n' "$label" "$pattern" >&2
+        exit 1
+    fi
+    printf 'PASS: rejects %s\n' "$label"
+}
+
+clean_dtb="$tmp/clean.dtb"
+clean_kernel="$tmp/clean.kernel"
+clean_img="$tmp/clean.bin"
+make_dtb "$clean_dtb" "$clean_dts"
+make_raw_kernel "$clean_kernel"
+make_raw_image "$clean_img" "$clean_dtb" "$clean_kernel"
+
+# Confirm stand-in dtc enforces exact -I dtb -O dts -- FILE mode.
+if "$fake_dtc" -I dts -O dtb -- "$clean_dtb" >/dev/null 2>&1; then
+    printf 'FAIL: stand-in dtc accepted swapped -I/-O arguments\n' >&2
+    exit 1
+fi
+printf 'PASS: stand-in dtc rejects wrong -I/-O mode\n'
+
+expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$clean_dtb"
+expect_pass "clean RAM-boot image with --kernel provenance check" --image "$clean_img" --kernel "$clean_kernel" --dtb "$clean_dtb"
+
+# Binary / framing rejections (known non-raw formats)
+uimage_img="$tmp/uimage.bin"
+{ printf '\x27\x05\x19\x56'; cat "$clean_img"; } > "$uimage_img"
+expect_fail "U-Boot uImage header" "U-Boot uImage magic" --image "$uimage_img" --dtb "$clean_dtb"
+
+elf_img="$tmp/elf.bin"
+{ printf '\x7fELF'; cat "$clean_img"; } > "$elf_img"
+expect_fail "ELF kernel binary" "ELF magic" --image "$elf_img" --dtb "$clean_dtb"
+
+lzma_img="$tmp/lzma.bin"
+{ printf '\x5d\x00\x00\x80'; cat "$clean_img"; } > "$lzma_img"
+expect_fail "LZMA-compressed kernel" "LZMA stream magic" --image "$lzma_img" --dtb "$clean_dtb"
+
+# Positive MIPS CONFIG_BOOT_RAW rejections (unlisted compressed / malformed payloads)
+zstd_img="$tmp/zstd.bin"
+{ printf '\x28\xb5\x2f\xfd'; dd if=/dev/zero bs=1052 count=1 2>/dev/null; cat "$clean_dtb"; } > "$zstd_img"
+expect_fail "unlisted zstd-compressed kernel" "MIPS KSEG0 exception-vector nop sled" --image "$zstd_img" --dtb "$clean_dtb"
+
+bzip2_img="$tmp/bzip2.bin"
+{ printf 'BZh9'; dd if=/dev/zero bs=1052 count=1 2>/dev/null; cat "$clean_dtb"; } > "$bzip2_img"
+expect_fail "unlisted bzip2-compressed kernel" "MIPS KSEG0 exception-vector nop sled" --image "$bzip2_img" --dtb "$clean_dtb"
+
+short_img="$tmp/short.bin"
+{ dd if=/dev/zero bs=64 count=1 2>/dev/null; cat "$clean_dtb"; } > "$short_img"
+expect_fail "truncated kernel payload (< 1032 bytes)" "smaller than MIPS CONFIG_BOOT_RAW entry header" --image "$short_img" --dtb "$clean_dtb"
+
+unaligned_img="$tmp/unaligned.bin"
+{ cat "$clean_kernel"; printf '\x00'; cat "$clean_dtb"; } > "$unaligned_img"
+expect_fail "unaligned kernel payload size" "not 4-byte aligned" --image "$unaligned_img" --dtb "$clean_dtb"
+
+bad_opcode_kernel="$tmp/bad-opcode.kernel"
+bad_opcode_img="$tmp/bad-opcode.bin"
+make_raw_kernel "$bad_opcode_kernel" 0x24020001
+make_raw_image "$bad_opcode_img" "$clean_dtb" "$bad_opcode_kernel"
+expect_fail "non-j instruction at 0x400" "expected MIPS32 j instruction" --image "$bad_opcode_img" --dtb "$clean_dtb"
+
+bad_target_kernel="$tmp/bad-target.kernel"
+bad_target_img="$tmp/bad-target.bin"
+# j 0x10000 (65536), outside 1056-byte kernel payload
+make_raw_kernel "$bad_target_kernel" 0x08004000
+make_raw_image "$bad_target_img" "$clean_dtb" "$bad_target_kernel"
+expect_fail "out-of-range j target at 0x400" "is outside kernel payload" --image "$bad_target_img" --dtb "$clean_dtb"
+
+bad_delay_kernel="$tmp/bad-delay.kernel"
+bad_delay_img="$tmp/bad-delay.bin"
+make_raw_kernel "$bad_delay_kernel" 0x08000104 0x00000001
+make_raw_image "$bad_delay_img" "$clean_dtb" "$bad_delay_kernel"
+expect_fail "non-nop delay slot at 0x404" "expected nop (0x00000000)" --image "$bad_delay_img" --dtb "$clean_dtb"
+
+other_kernel="$tmp/other.kernel"
+make_raw_kernel "$other_kernel" 0x08000105
+expect_fail "--kernel byte mismatch" "does not match exact concatenation" --image "$clean_img" --kernel "$other_kernel" --dtb "$clean_dtb"
+
+mismatched_img="$tmp/mismatched.bin"
+cp "$clean_img" "$mismatched_img"
+printf 'X' >> "$mismatched_img"
+expect_fail "trailing bytes not matching DTB" "do not match compiled DTB" --image "$mismatched_img" --dtb "$clean_dtb"
+
+bad_magic_dtb="$tmp/bad-magic.dtb"
+{ printf '\x00\x00\x00\x00'; tail -c +5 "$clean_dtb"; } > "$bad_magic_dtb"
+bad_magic_img="$tmp/bad-magic.bin"
+make_raw_image "$bad_magic_img" "$bad_magic_dtb" "$clean_kernel"
+expect_fail "bad FDT magic" "invalid FDT magic" --image "$bad_magic_img" --dtb "$bad_magic_dtb"
+
+bad_size_dtb="$tmp/bad-size.dtb"
+cp "$clean_dtb" "$bad_size_dtb"
+printf ' ' >> "$bad_size_dtb"
+bad_size_img="$tmp/bad-size.bin"
+make_raw_image "$bad_size_img" "$bad_size_dtb" "$clean_kernel"
+expect_fail "FDT totalsize mismatch" "does not match file size" --image "$bad_size_img" --dtb "$bad_size_dtb"
+
+# DTB semantic rejections
+test_dts_mutation() {
+    local label=$1 pattern=$2 dts_mut=$3
+    local dtb_mut="$tmp/mut.dtb" img_mut="$tmp/mut.bin"
+    make_dtb "$dtb_mut" "$dts_mut"
+    make_raw_image "$img_mut" "$dtb_mut" "$clean_kernel"
+    expect_fail "$label" "$pattern" --image "$img_mut" --dtb "$dtb_mut"
+}
+
+mut="$tmp/mut.dts"
+
+sed 's/ultimaker,um2-connect/onion,omega2p/' "$clean_dts" > "$mut"
+test_dts_mutation "wrong root compatible" 'does not start with "ultimaker,um2-connect"' "$mut"
+
+sed '/model = /a \	keys {\n\t\tcompatible = "gpio-keys";\n\t};' "$clean_dts" > "$mut"
+test_dts_mutation "present /keys node" "forbidden /keys node is present" "$mut"
+
+awk '/label = "firmware";/ { in_fw=1 } in_fw && /read-only;/ { in_fw=0; next } { print }' "$clean_dts" > "$mut"
+test_dts_mutation "writable firmware partition" "partition@50000 (firmware) is not marked read-only" "$mut"
+
+sed 's/0x1f30000/0x1fb0000/' "$clean_dts" > "$mut"
+test_dts_mutation "upstream 0x1fb0000 firmware size" "partition@50000 reg is" "$mut"
+
+awk '/label = "user";/ { in_u=1 } in_u && /read-only;/ { in_u=0; next } { print }' "$clean_dts" > "$mut"
+test_dts_mutation "writable user partition" "partition@1f80000 (user) is not marked read-only" "$mut"
+
+awk '/ethernet@10100000/ { in_e=1 } in_e && /status = "disabled";/ { sub("disabled", "okay"); in_e=0 } { print }' "$clean_dts" > "$mut"
+test_dts_mutation "enabled ethernet node" "/ethernet@10100000 is not disabled" "$mut"
+
+awk '/esw@10110000/ { in_e=1 } in_e && /status = "disabled";/ { sub("disabled", "okay"); in_e=0 } { print }' "$clean_dts" > "$mut"
+test_dts_mutation "enabled esw node" "/esw@10110000 is not disabled" "$mut"
+
+awk '/spi@b00 \{/ { print; print "\t\t\tspidev@1 { compatible = \"linux,spidev\"; reg = <0x01>; };"; next } { print }' "$clean_dts" > "$mut"
+test_dts_mutation "present spidev@1 node" "spidev@1 node present" "$mut"
+
+sed 's/interrupts = <0x10 0x02>;/interrupts = <0x10 0x01>;/' "$clean_dts" > "$mut"
+test_dts_mutation "wrong touch interrupt trigger" "interrupts is not <16 IRQ_TYPE_EDGE_FALLING>" "$mut"
+
+sed 's/interrupt-parent = <0x07>;/interrupt-parent = <0x99>;/' "$clean_dts" > "$mut"
+test_dts_mutation "wrong touch interrupt-parent phandle" "interrupt-parent does not match" "$mut"
+
+sed 's/touchscreen-size-x = <0x140>;/touchscreen-size-x = <0xf0>;/' "$clean_dts" > "$mut"
+test_dts_mutation "wrong touchscreen-size-x" "touchscreen-size-x is not <320>" "$mut"
+
+printf 'PASS: check-ramboot self-test passed\n'

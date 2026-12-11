@@ -113,6 +113,7 @@ jobs:
         run: |
           bash image/check-no-python-selftest.sh
           bash image/check-image-policy-selftest.sh
+          bash image/check-ramboot-selftest.sh
           bash image/build-archives-selftest.sh
 
       # Upstream source tarballs (dl/). OpenWrt verifies every archive against
