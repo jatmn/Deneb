@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md](CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md) | How UltiMaker's firmware programs the motion controller's bootloader from the Omega2+ module, read from the stock image, and the boards and connectors that carry it, from the owner's photos; also a test on the printer that sounds the buzzer through GPIO 18 |
 | [OPENWRT_6.12_TARGET_PROBE_2026-12-09.md](OPENWRT_6.12_TARGET_PROBE_2026-12-09.md) | Non-destructive RAM boot of the upstream OpenWrt 25.12.6 / Linux 6.12 kernel on one printer: bootloader behaviour, what works, and what an owned image must fix |
 | [MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md](MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md) | Current-toolchain MIPS shared ZeroMQ/C++ runtime size, ABI, compatibility, and license evaluation (scoped to Phase 3 OpenWrt image) |
 | [STATE_MACHINE_REPAIRS_2026-11-09.md](STATE_MACHINE_REPAIRS_2026-11-09.md) | State-transition source repairs, host regression boundaries and dispositions for all 49 audited workflows |

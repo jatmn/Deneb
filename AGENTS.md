@@ -175,7 +175,11 @@ When hardware work is explicitly authorized:
 - Use bounded timeouts and record the exact package, commands, limits, and
   results.
 - Do not flash the mainboard/controller without explicit approval, a known-good
-  recovery path, and a restorable image.
+  recovery path, and a restorable image. One exception (owner decision,
+  2026-12-10): there is one printer and no spare, so the recovery path cannot
+  be proven before the first write. That first write is the recovery proof of
+  roadmap Phase 0 item 4 and runs only under the conditions listed there.
+  Every later write needs the proven path.
 - A reboot does not erase an alert or convert an unsafe result into a pass.
 
 These limits are maximum permissions, not default test targets. Prefer

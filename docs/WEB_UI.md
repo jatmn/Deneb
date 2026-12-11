@@ -65,7 +65,7 @@ backend.
 | HTTP connection handling, keep-alive, headers, limits, timeouts, slow clients | **lighttpd** wherever supported and measured |
 | Security headers and sensitive-path denial | **lighttpd** |
 | Maintenance/degraded page while the API restarts | **lighttpd** |
-| TLS termination and bounded access logging | **Evaluate in lighttpd**; current static build excludes TLS and access-log modules, so flash/RAM/CPU and SD-write cost must be measured |
+| TLS termination and bounded access logging | **lighttpd**. TLS is decided for the Deneb image: the Web UI is served over HTTPS before an image is offered to users (owner decision, 2026-12-10; [roadmap Phase 4 item 12](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)). The current static build excludes the TLS and access-log modules, so flash/RAM/CPU and SD-write cost must be measured. Access logging stays to be evaluated |
 | Static locale/version assets | **Candidate for lighttpd** when responses can be generated at install/build time without becoming stale |
 | Raw HTTP parsing and response framing inside `deneb-api` | **Evaluate FastCGI/SCGI-style offload** so lighttpd owns transport lifecycle; current build includes only the proxy path |
 | SSE transport | **Shared boundary**: lighttpd owns the client/proxy connection; `deneb-api` generates printer events and must close disconnected backend sockets correctly |

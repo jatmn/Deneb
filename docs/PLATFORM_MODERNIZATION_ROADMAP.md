@@ -62,8 +62,12 @@ checklist item, or plan disagrees, this section wins.
   - Old Deneb to Deneb: the same full wipe. Nothing is carried over.
   - Deneb to a newer Deneb: the installer checks what is on the printer
     against what the new image carries, then updates what is older, or wipes,
-    as needed. The rule that decides when an update wipes user data is not
-    written yet; the owner approves it before the updater is built.
+    as needed. One part of the rule is decided (owner, 2026-12-10):
+    settings and passwords survive an update from one Deneb image to a
+    newer one. A factory reset clears them, and the two installs above
+    carry nothing over. The rest of the rule, for other user data such as
+    print files, is not written yet; the owner approves it before the
+    updater is built.
 - **Install route.** A printer on UltiMaker firmware or old Deneb installs the
   image from one file on a USB stick, chosen in the firmware-update screen it
   already has. Bootloader USB recovery with the reset button is the fallback.
@@ -118,6 +122,8 @@ checklist item, or plan disagrees, this section wins.
   Deneb feature, and the image ships them. lighttpd stays the HTTP front end
   (Phase 2). In the image it is built from the OpenWrt packages feed recipe,
   as part of the same source build, instead of Deneb's own static build.
+  The Web UI is on after an install. A touchscreen setting that switches it
+  off is planned (owner decision, 2026-12-10; Phase 6, Part B).
 
 ### How to classify work
 
@@ -142,7 +148,7 @@ Deneb's own Marlin build last.
 | 2. Prove recovery and the return to UltiMaker firmware | Phase 3 item 8 |
 | 3. Prove the controller flasher | Phase 1 item 6 |
 | 4. One-file install | Phase 4 item 1, Phase 3 items 6 and 7 |
-| 5. Updates, release process, factory reset, setup wizard, splash | Phase 4 items 2 to 9, Phase 3 item 9 |
+| 5. Updates, release process, factory reset, setup wizard, splash | Phase 4 items 2 to 12, Phase 3 item 9 |
 | 6. Application gates on the image | Phase 1 items 1 to 3 and 5, Phase 2 increments A to C, and the soak row of [PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress) |
 | 7. Stock parity and Deneb's features | Phase 6 |
 | 8. Deneb's own Marlin build | Phase 5 |
@@ -157,15 +163,13 @@ by [the 2026-12-09 target probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.m
 the dumps stay with the tester. Item 3 and the recovery runbook of its exit
 gate are step 2. Item 5 is step 6.
 
-Item 4 protects the only printer that can be recovered, and it names the
-RAM boot of step 1 as its one exception. The reasons: a RAM boot writes
-nothing to flash, the device tree marks the `firmware` partition read-only,
-and the installed firmware starts again at the next normal boot. The probe
-ran this way on one printer: the installed firmware ran again after each
-test, and the flash content it compared was unchanged. In step 1 the owner
-authorizes each test and names the printer it runs on. The spare target of
-item 4 is needed before step 2, the first step that writes flash; which
-printer that is, is an open owner decision below.
+Item 4 says what protects the one printer; there is no spare. Step 1 does
+not write flash at all: a RAM boot writes nothing, the device tree marks the
+`firmware` partition read-only, and the installed firmware starts again at
+the next normal boot. The probe ran this way: the installed firmware ran
+again after each test, and the flash content it compared was unchanged. The
+owner authorizes each test on the printer. The conditions of item 4 apply
+from step 2, the first step that writes flash.
 
 ## Open Owner Decisions
 
@@ -176,9 +180,7 @@ written at the place the last column names and the row is removed.
 
 | Decision | Needed before | Written at |
 | --- | --- | --- |
-| Which printer runs the steps that write flash, and whether a second printer or controller is used as the test target | Step 2 | Phase 0 item 4 |
-| Remote shell access on the image: whether it has SSH, and how the login is protected. Until the owner decides, the login rule of [Step 1 in detail](#step-1-in-detail) applies to every image | The first image that leaves a developer's bench | Phase 3 item 2 |
-| The rule for when an update from one Deneb image to a newer one wipes user data | The updater is built (step 5) | Direction, "Three install paths" |
+| The rule for when an update from one Deneb image to a newer one wipes user data other than settings and passwords. Those survive an update (decided 2026-12-10) | The updater is built (step 5) | Direction, "Three install paths" |
 | Whether and how the installer installs an image without a Deneb signature, and whether it accepts a raw OpenWrt image at all | The installer is built (step 5) | Phase 4 item 2 |
 | The release channels, and what a scheduled build is offered as | The release process is built (step 5) | Phase 4 item 9 |
 | Whether the printer checks for a newer Deneb release and tells the owner | Together with the release channels | Phase 6, Part A, item 3 |
@@ -217,7 +219,10 @@ a complete replacement image with an independently tested recovery path.
 - No secrets or vendor images in Git; user-supplied stock artifacts stay local.
 - A known-good full flash backup, factory partition backup, U-Boot environment,
   stock controller hex, and documented recovery procedure.
-- Serial console access and a tested recovery route before the first flash.
+- Serial console access, and a tested recovery route before a flash write.
+  The first flash write on the one printer is the exception: it is the test
+  of that route, under the conditions of Phase 0 item 4 (owner decision,
+  2026-12-10).
 - Functional matrix: boot, display/touch, Ethernet/Wi-Fi, USB, SD storage,
   printer UART/reset, idle, heat, home, print, pause/resume/abort, completion,
   update, rollback, diagnostics, Cura, and Digital Factory where enabled.
@@ -235,12 +240,66 @@ a complete replacement image with an independently tested recovery path.
    firmware, and controller application/bootloader where legally and
    technically permitted.
 3. Verify recovery through serial/U-Boot without overwriting production state.
-4. Establish a spare-controller or spare-printer test target. Do not make the
-   first base-image or Marlin experiment on the only recoverable machine.
-   The one exception is the RAM boot of step 1, which writes nothing to
-   flash. The paragraph on Phase 0 in
-   [How to classify work](#how-to-classify-work) gives the reasons and the
-   conditions.
+4. There is one printer and no spare printer or controller (owner,
+   2026-12-10). This item used to say: "Establish a spare-controller or
+   spare-printer test target. Do not make the first base-image or Marlin
+   experiment on the only recoverable machine." The owner's decision
+   replaces that rule, because no second device exists. Every step runs on
+   the one printer, so a step that writes flash starts only when all of
+   these hold:
+   - item 3 has passed on this printer without writing flash: with the
+     reset button held at power-up, the bootloader's recovery menu appears
+     on the serial console, and the bootloader reads the whole recovery
+     file from the USB stick into RAM, where its checksum matches;
+   - the file that restores the printer is at hand and its hash is checked:
+     UltiMaker's firmware file for the printer's flash, and the carried
+     stock firmware for the controller;
+   - the dumps of item 2 are held off the printer, with their hashes;
+   - a serial console is connected and reaches the bootloader;
+   - the write leaves both bootloaders alone: the printer's stock bootloader
+     is never written, and the controller flasher never writes the
+     controller's bootloader region. Phase 1 item 6 lists "bootloader
+     restore" among its hardware checks and does not say how it is done.
+     Read here as a write to the controller's bootloader region, it is not
+     run under these conditions: it waits for the recovery risk review
+     that item asks for before software ISP, and for a separate
+     authorization by the owner;
+   - the owner has authorized that step.
+
+   The first write to the printer's flash is the recovery proof of step 2.
+   It uses the stock bootloader's own USB recovery to write UltiMaker's
+   firmware file, so the way back is the first thing that is tried. That
+   route has not run on a printer
+   ([PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress), row 2). It is not
+   known-good before this write; the write is what has to prove it. If
+   that proof fails, no later step writes flash until it passes. A failed
+   write can still leave the printer unusable until it is repaired; these
+   conditions lower that risk and do not remove it.
+
+   `AGENTS.md` asks for a known-good recovery path before a flash write.
+   With one printer, that path cannot be proven without a write. The owner
+   decided the one exception (2026-12-10), and `AGENTS.md` names it: the
+   first write is the recovery proof and runs only under the conditions
+   above, which are what can be checked without a write. The owner still
+   authorizes the step itself. Every later write needs the proven path.
+
+   If a write fails and bootloader recovery cannot restore the printer, the
+   failed flash is repaired or the part is replaced; the owner accepts that
+   (2026-12-10). For the controller, in-system programming is the last
+   resort if its bootloader is ever lost. UltiMaker's own programmer writes
+   the controller's bootloader over four pins of the Omega2+ module when
+   the bootloader does not answer, and the owner's photos show a connector
+   labelled ISP and a ribbon cable that this route appears to use
+   ([controller programming route](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md)).
+   A return to UltiMaker firmware is therefore expected to repair a
+   controller without a bootloader. None of this is tested. Not
+   established: which ribbon wire carries which signal, the controller's
+   supply voltage, and what sits between the module's pins and the
+   controller; the owner does not expect to measure them. No step relies on
+   this route before it has run successfully on the printer, and nothing
+   external is connected to the ISP connector before its wiring and voltage
+   are known. Deneb uses only the reset line today; a route of its own is
+   the software-ISP part of Phase 1 item 6.
 5. Re-run the latest no-coordinator matrix and close or reopen every dated
    checklist item.
 
@@ -382,6 +441,10 @@ exit gate of increment D, in Phase 6.
      (see [Step 1 in detail](#step-1-in-detail));
    - no pip, setuptools, compiler, package feed daemon, LuCI, database, or
      unused server packages;
+   - an SSH server, as a standard part of the image (owner decision,
+     2026-12-10). It is the Dropbear server of the OpenWrt base. It is off
+     until someone switches it on, and the `root` login never has an empty
+     password. Phase 4 item 10 holds the whole rule;
    - only required USB/MMC/filesystem/network/crypto support;
    - client-only networking: Ethernet and Wi-Fi station as DHCP clients, with
      no DHCP/DNS server, no access-point mode, and no AP-capable Wi-Fi daemon.
@@ -402,7 +465,80 @@ exit gate of increment D, in Phase 6.
      after a watchdog reset the bootloader may not read flash until a power
      cycle. Fix it, or prove on hardware that a watchdog reset restarts the
      printer without a power cycle;
-   - SD/MMC and persistent data/log partition mounting;
+   - SD/MMC and persistent data/log partition mounting. The owner reports
+     that UltiMaker support treats the card as replaceable, so the image
+     never needs a card that was prepared on another computer. The rules
+     below are owner decisions of 2026-12-10:
+     - a blank card is set up by the image itself. Nothing can be lost. A
+       card counts as blank only when the image finds no partition table
+       and no filesystem on it and the start of the card reads as empty. A
+       card with content the image does not recognise is not blank.
+       Nothing on it is erased before the user confirms, and if the image
+       cannot use it, the notice below applies;
+     - a card that holds anything else is never erased without the user's
+       confirmation. The image stores the identity that the kernel reports
+       for the card and compares it at startup. It stores the identity each
+       time a card is accepted: when it sets up or formats a card, and when
+       the user chooses to use a card as it is. While no identity is stored,
+       for example at the first start after an install or when the first
+       card is inserted later, the card that is found is the first card: it
+       is used as it is without an alert, and its identity is stored. An
+       accepted card therefore causes no second alert. The stored identity
+       is kept across an update, like the settings. When the card is not
+       the one it had before, the touchscreen alerts the user, who chooses to
+       format the card or to use it as it is. Formatting is the reformat
+       option of Phase 6, Part B, with its warning and confirmation. Until
+       the alert exists, the image leaves such a card as it is;
+     - "use it as it is" means the image tries to use the card. Print
+       files and logs go into folders on the first partition it can write
+       to. If it cannot write to the card's filesystem, the touchscreen
+       tells the user that this card must be formatted before it can be
+       used, or that a different card is needed;
+     - storage is required. Without a usable card the printer does not
+       print and accepts no upload, and the touchscreen tells the user to
+       switch the printer off and install a microSD card;
+     - the smallest card is 4 GB, and 8 GB or more is recommended. The
+       prompt says both. A smaller card is not usable;
+     - the image does not erase a card that already has its partitions.
+
+     The prompts and the reformat option are built in step 5 (Phase 4
+     item 11). The site states that a card is required, and the card
+     sizes, before an image is offered.
+
+     UltiMaker firmware does not ask. When either of its two ext4
+     partitions, one for print files and one for logs, is missing, it
+     writes a new partition table and formats both
+     ([SD card findings](evidence/SD_CARD_STORAGE_FINDINGS.md)).
+
+     Why storage is required: the system is on the module's internal
+     flash, and the card holds print files, print history, the material
+     catalog, and logs (same findings; `common/print/print_job_file.h`,
+     `print_history.h`, `material_catalog.h`). On the UltiMaker firmware
+     base, without a mounted card, the fixed paths under `/home/3D` are on
+     the internal flash, which is 32 MB in total and also holds the
+     system, and the log directory is in `/tmp`, which is memory. The
+     image therefore checks for the card and never writes print files to
+     the internal flash. Deneb has not been run without a card, and the
+     card identity is not tested on the image's kernel; the kernel of the
+     UltiMaker firmware base reports one for the owner's card (same
+     findings).
+
+     When the image sets up a card, it uses the whole card, whatever its
+     size. UltiMaker firmware always makes two 4 GiB partitions and leaves
+     the rest unused; on the owner's 16 GB card that is about 6.4 GiB. The
+     image does not follow UltiMaker's rules for the card; its layout is
+     Deneb's own: a log partition of 1 GiB and a print-file partition that
+     takes all the rest. That fits the smallest card, since a card sold as
+     4 GB holds at most about 3.7 GiB. UltiMaker's layout needs slightly
+     more than 8 GiB (same findings). A card that already has UltiMaker's
+     two partitions is not changed to the new layout by itself, because no
+     card that holds something is erased without the user's confirmation.
+     It keeps its partitions and its unused space until the user reformats
+     it. The largest card that works is not established: Onion documents
+     the SD interface behind the microSD slot of the Omega2+ module as SDXC
+     with a maximum of 2 TB
+     ([Onion, checked 2026-12-10](https://documentation.onioniot.com/omega2-docs/hardware-interfaces/sdio)),
+     and only a 16 GB card has run in this printer;
    - factory MAC/calibration and U-Boot environment preservation.
 4. Build every Deneb component as a package of that source build. Prefer dynamic
    linking for libc and genuinely shared large libraries only after measuring
@@ -466,7 +602,9 @@ on the one before:
 
 1. **Recipe and CI.** The pin, the configuration seed, the build script, and
    the workflow. The seed already leaves out what Phase 3 item 2 forbids and sets
-   client-only networking. The OpenWrt build system needs a Python
+   client-only networking. It includes the SSH server, not started at boot,
+   and sets the default `root` password of Phase 4 item 10. The OpenWrt
+   build system needs a Python
    interpreter on the build machine, and the owner allows that
    (2026-12-10); the recipe adds no Python file of its own. The build script
    ends with a check of the finished root filesystem and of the list of
@@ -486,6 +624,8 @@ on the one before:
    Done when the workflow builds an image from a clean checkout, the build
    can be repeated from the pin alone, that check passes on the image, a
    self-test shows the check failing once for each form in the list above,
+   the image does not start the SSH server at boot and its `root` entry has
+   a password that is not empty,
    the new paths are known to `tools/select-ci-validation.sh` and to the
    Validation section of `AGENTS.md`, and what the build fetches is recorded
    in [SOURCE_PROVENANCE.md](SOURCE_PROVENANCE.md). No printer is needed.
@@ -507,10 +647,14 @@ on the one before:
    GPIO 16 interrupt routing fixed or replaced. Done when touches are
    reported at the right positions.
 5. **Backlight and reset button.** Backlight on GPIO 19 as a GPIO. The reset
-   button on GPIO 38 belongs to Deneb and has no OpenWrt action. Done when
-   the running image switches the backlight on and off through GPIO 19,
-   reads the reset button on GPIO 38 as pressed and as released, and a press
-   of any length causes no reboot and no other action.
+   button on GPIO 38 belongs to Deneb and has no OpenWrt action. The
+   connectivity board has a buzzer on GPIO 18, which a test on the printer
+   sounded. UltiMaker firmware appears to keep it quiet
+   ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)).
+   Done when the running image switches the backlight on and off through
+   GPIO 19 with no sound from the buzzer, reads the reset button on GPIO 38
+   as pressed and as released, and a press of any length causes no reboot
+   and no other action.
 6. **Deneb packages.** Every Deneb component is a package of the source
    build, with init scripts that do not depend on stock paths, lighttpd from
    the OpenWrt packages feed, and the carried controller firmware file. Done
@@ -524,12 +668,12 @@ Rules for all of step 1:
 - No flash writes. The RAM boot of Phase 3 item 5 is the only way an image is
   run.
   Loading from USB is slow (about 24 kB/s), so keep the RAM-boot file small.
-- No image accepts a network login with an empty or known password. Until
-  the owner decides remote shell access
-  (see [Open Owner Decisions](#open-owner-decisions)), the configuration
-  seed leaves the SSH server out, and tests use the serial console. A stock
-  OpenWrt configuration would accept a root login with no password from the
-  network the printer joins.
+- No image accepts a network login with an empty password, and no image
+  starts the SSH server at boot. A stock OpenWrt configuration would do
+  both: it accepts a root login with no password from the network the
+  printer joins. The switches of Phase 4 item 10 do not exist in step 1, so
+  a developer who needs SSH for a test starts the server from the serial
+  console.
 - A test on the printer needs the owner's authorization: it reboots the
   printer and needs the reset button held and a serial console at the
   bootloader, which has the baud-rate quirk the probe describes. Someone
@@ -587,7 +731,8 @@ Phase 3 item 6 is step 4.
    Offer firmware installation from USB in the touchscreen advanced settings.
 3. Make factory reset return the printer to a freshly installed Deneb: erase
    mutable Linux state, restore the motion controller's stored settings to
-   defaults, and start a first-run setup wizard. Trigger it from the
+   defaults, switch SSH off and restore its default password (item 10), and
+   start a first-run setup wizard. Trigger it from the
    touchscreen and from a deliberate reset-button hold while Deneb is running;
    holding the button at power-up keeps its bootloader recovery role.
 4. Implement A/B or recovery-partition strategy if the flash layout permits;
@@ -615,13 +760,84 @@ Phase 3 item 6 is step 4.
      are closed on the image (step 6). Until then the release process
      produces test builds for developers, not releases;
    - the public site states the network trust model: Deneb's network control
-     is for a trusted local network, and the Cura routes accept uploads and
+     is for a trusted local network, the Cura routes accept uploads and
      job control without authentication
-     ([WEB_UI.md](WEB_UI.md#api-compatibility)).
+     ([WEB_UI.md](WEB_UI.md#api-compatibility)), and when the Web UI has no
+     password anyone on that network can switch SSH on and log in with the
+     default password (item 10);
+   - the Web UI is served over HTTPS (item 12).
 
    Whether authentication for network control must also be in place for the
    first release is the owner's decision and is not made yet. Without that
    decision it is Phase 6, Part B.
+10. Give the image SSH as a standard feature (owner decision, 2026-12-10):
+    - SSH is off after an install and after a factory reset;
+    - the owner of the printer switches it on and off from the touchscreen
+      and from the Web UI, and the setting survives a reboot;
+    - the `root` login has the default password `deneb` (confirmed by the
+      owner; it is the one old Deneb used). It is never empty;
+    - the password can be changed from the Web UI and from inside an SSH
+      session with `passwd`, and the changed password survives a reboot.
+      The Web UI offers the change only over HTTPS (item 12);
+    - the setting and a changed password survive an update from one Deneb
+      image to a newer one (owner decision, 2026-12-10). A factory reset
+      clears them, and so does an install from UltiMaker firmware or from
+      old Deneb;
+    - the touchscreen and the Web UI show whether SSH is on.
+
+    The touchscreen switch, the Web UI switch, and the Web UI password
+    change do not exist yet; neither the touchscreen nor the Web UI has any
+    SSH control today. They are built here, before an image is offered to
+    users.
+
+    The Web UI switch works whether or not the Web UI has a password (owner
+    decision, 2026-12-10). The Web UI password is optional: first-visit
+    setup offers a password or Open Access, and before that setup is done a
+    request needs no credential (`api_auth_is_disabled()` in
+    `web/src/api_auth.c` is true until setup is complete). In both cases
+    anyone on the local network can use the Web UI switch and then log in as
+    `root` with the default password, which is public. The owner accepts
+    this for a trusted local network. The site's quick start names this
+    exposure today, and the trust-model statement of item 9 has to repeat
+    it before an image is offered. Both the Web UI switch and the
+    touchscreen switch tell the user to change the password.
+11. Build the settings and prompts the owner decided on 2026-12-10, before
+    an image is offered to users:
+    - the touchscreen setting that switches the Web UI on and off;
+    - the option to reformat the SD card, on the touchscreen and in the
+      Web UI;
+    - the SD card prompts of Phase 3 item 3: the alert for a changed card,
+      the notice for a card that cannot be written, and the block when no
+      usable card is installed.
+
+    Phase 6, Part B holds the rule for the first two.
+12. Serve the Web UI over HTTPS before an image is offered to users, with
+    a certificate the printer makes itself and with the cost measured
+    (owner decision, 2026-12-10). The points about plain HTTP and about
+    Cura below are the author's. Today the Web UI is plain HTTP on port 80,
+    and
+    the lighttpd build leaves its TLS module out
+    ([WEB_UI.md](WEB_UI.md#first-class-experience-and-httpapplication-boundary)), so what a user types
+    into the Web UI crosses the network unencrypted. In the image:
+    - the Web UI pages and every action a browser takes there go over
+      HTTPS. That includes the SSH switch, the SSH password change, the
+      Web UI password, and the SD card reformat;
+    - plain HTTP is not a second way in. A browser that asks for a Web UI
+      page over HTTP is sent to HTTPS, and the server accepts no Web UI
+      action and no password over HTTP. This point is the author's, like
+      the one about Cura: without it, the decision would not protect
+      anything that is typed. The Cura routes are the only exception, as
+      the next point says;
+    - the printer makes its own certificate. It is self-signed, so a
+      browser warns the first time, and the site says so;
+    - Cura reaches the printer through the same server on port 80 today.
+      Whether its routes can move to HTTPS is checked when this is built;
+      they stay on HTTP if Cura needs that;
+    - the cost in flash, memory, and processor time is measured on the
+      printer and recorded in `docs/evidence/`.
+
+    HTTPS encrypts what is sent. It does not decide who may use the Web UI;
+    that stays the access rule of item 10.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
 image without UltiMaker's printer firmware image or an extracted rootfs. The
@@ -779,6 +995,9 @@ yet.
 | Diagnostics: Air Manager state and fan control, build-volume temperature, redacted log export | Built in source; not installed on a tested printer | Closed in step 6; listed here so the feature list is complete |
 | Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. No profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, and a clear report of any command Deneb does not support |
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
+| Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen, and an optional startup melody. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). The startup melody is a wishlist item with no priority (owner decision, 2026-12-10): its tune and its switch are settled when someone picks it up. The owner wants it to feel like space or science fiction, and euphoric | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot. The startup melody is not needed to finish this row |
+| A touchscreen setting that switches the Web UI on and off | Planned (owner, 2026-12-10). No code exists; the Web UI is always on today. Decided by the owner: the Web UI is on after an install and has no password until the user sets one, and switching it off has no effect on the REST API or on printing from Cura over the network. All three are served by the same lighttpd and `deneb-api` ([WEB_UI.md](WEB_UI.md)), so "off" stops only the Web UI pages, and the printer can still be controlled over the network through the API. Built in step 5 (Phase 4 item 11) | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
+| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | Planned (owner, 2026-12-10). No code exists. The reformat gives the card the image's layout, which uses the whole card (Phase 3 item 3), so it is also how a card with UltiMaker's two 4 GiB partitions gets its unused space. Decided by the owner: the option warns in red text that the card is erased, the user must confirm before anything is erased, and the option is refused while a print is active. The Web UI option follows the access rule of the Web UI (owner decision): while the Web UI has no password, anyone on the local network can reformat the card. The owner accepts this for a trusted local network. Added by the author, not an owner decision: the option is also refused during an upload, and no print and no upload starts while the card is being formatted. The same option is what the alert for a changed card offers (Phase 3 item 3). Built in step 5 (Phase 4 item 11) | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.

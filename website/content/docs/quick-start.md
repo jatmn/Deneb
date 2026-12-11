@@ -28,6 +28,13 @@ The image is planned to contain:
 - the Deneb [touchscreen](/docs/touchscreen/), print service,
   [Web UI](/docs/web-ui/), and [Cura](/docs/cura/) local-network printing;
 - no Python and no UltiMaker application files;
+- SSH, switched off until you switch it on from the touchscreen or the Web
+  UI. It starts with a public default password, `deneb`, which you can
+  change. The Web UI has no password until you set one. Until then, anyone
+  on your network can switch SSH on and log in, so use Deneb only on a
+  network you trust;
+- the Web UI over HTTPS, with a certificate the printer makes itself, so
+  your browser warns the first time you open it;
 - one file built by UltiMaker: the motion-controller firmware, unchanged.
   Deneb's own controller firmware, with published source, comes later.
 
@@ -59,7 +66,8 @@ What to expect from that install:
   setup portal.
 - **Later Deneb versions install from USB too.** The updater compares the new
   image with what is on the printer, then updates what is older, or wipes, as
-  needed. The rule for when an update wipes your data is not decided yet.
+  needed. Your settings and passwords survive an update. The rule for your
+  other data is not decided yet.
 
 ## Recovery and the way back
 
