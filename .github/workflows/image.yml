@@ -72,8 +72,10 @@ jobs:
             zlib1g-dev \
             zstd
 
-      - name: Run Python check self-test
-        run: bash image/check-no-python-selftest.sh
+      - name: Run image audit self-tests
+        run: |
+          bash image/check-no-python-selftest.sh
+          bash image/check-image-policy-selftest.sh
 
       # Only upstream source tarballs (dl/) are cached; OpenWrt verifies every
       # archive against the SHA-256 recorded in the pinned Makefiles and fetches

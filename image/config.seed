@@ -19,7 +19,9 @@ CONFIG_TARGET_ROOTFS_INITRAMFS=y
 # image/files/etc/config/dropbear; root password set in image/files/etc/shadow).
 CONFIG_PACKAGE_dropbear=y
 
-# Client-only Wi-Fi station daemon (replaces the AP-capable wpad-basic-mbedtls).
+# Wi-Fi station daemon: keep wpa-supplicant-mbedtls for WPA3-SAE support and
+# patch out CONFIG_AP and CONFIG_MESH in image/patches/ (owner decision,
+# 2026-12-10; roadmap Phase 3 item 2). Exclude AP-capable wpad/hostapd daemons.
 CONFIG_PACKAGE_wpa-supplicant-mbedtls=y
 # CONFIG_PACKAGE_wpad-basic-mbedtls is not set
 # CONFIG_PACKAGE_wpad-basic is not set

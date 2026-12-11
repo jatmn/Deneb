@@ -30,21 +30,27 @@ Nothing in step 1 writes flash or publishes a release.
   `packages` feed commit SHA (the `luci`, `routing`, `telephony`, and `video`
   feeds are omitted).
 - `config.seed`: minimal OpenWrt diffconfig for `ramips/mt76x8` /
-  `onion_omega2p`, selecting station-only `wpa-supplicant-mbedtls` and
-  `dropbear`, and excluding `dnsmasq`, `odhcpd`, `wpad*`, `hostapd*`, `luci`,
-  `uhttpd`, `ppp`, `firewall4`, and Python.
+  `onion_omega2p`, selecting `wpa-supplicant-mbedtls` (patched under
+  `image/patches/` to drop `CONFIG_AP` and `CONFIG_MESH` while keeping
+  WPA3-SAE) and `dropbear`, and excluding `dnsmasq`, `odhcpd`, `wpad*`,
+  `hostapd*`, `luci`, `uhttpd`, `ppp`, `firewall4`, and Python.
 - `files/`: default rootfs overlay (`/etc/config/network`,
   `/etc/config/wireless`, `/etc/config/dropbear`, `/etc/config/system`, and
   `/etc/shadow` with the Phase 4 item 10 default `root` password `deneb`).
-- `patches/`: minimal OpenWrt patches (`001-support-disabled-services.patch`
-  passes `DISABLED_SERVICES` to `prepare_rootfs` so `dropbear` has no boot
-  symlink in `/etc/rc.d/`).
+- `patches/`: minimal OpenWrt patches:
+  - `001-support-disabled-services.patch` passes `DISABLED_SERVICES` to
+    `prepare_rootfs` so `dropbear` has no boot symlink in `/etc/rc.d/`;
+  - `002-wpa-supplicant-mbedtls-no-ap-mesh.patch` removes `CONFIG_AP` and
+    `CONFIG_MESH` from `wpa-supplicant-mbedtls` so WPA3-SAE station support
+    stays while AP and mesh code are excluded (owner decision, 2026-12-10).
 - `build.sh`: single build entry point run by both developers and
   `.github/workflows/image.yml`.
 - `check-no-python.sh` and `check-no-python-selftest.sh`: post-build rootfs
   and package-list Python audit and its six-form self-test.
-- `check-image-policy.sh`: post-build audit for SSH-off-at-boot, non-empty
-  `root` password hash, client-only networking, and forbidden packages.
+- `check-image-policy.sh` and `check-image-policy-selftest.sh`: post-build
+  audit (and self-test) for SSH-off-at-boot, non-empty `root` password hash,
+  client-only networking, WPA3-capable `wpa_supplicant` built without AP or
+  mesh support, and forbidden packages.
 
 ## Building locally on Linux
 

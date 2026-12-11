@@ -5,8 +5,9 @@
 # filesystem and installed-package manifest:
 #   - SSH server (dropbear) is installed, disabled at boot, and root has a
 #     non-empty password hash in /etc/shadow (0600).
-#   - Networking is client-only (DHCP clients, station-only wpa_supplicant,
-#     no AP mode, no AP-capable Wi-Fi daemon, no DHCP/DNS server).
+#   - Networking is client-only (DHCP clients, wpa-supplicant-mbedtls built
+#     without CONFIG_AP or CONFIG_MESH, no AP mode, no AP-capable Wi-Fi daemon,
+#     no DHCP/DNS server).
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
@@ -113,7 +114,25 @@ else
 fi
 
 # 2. Client-only networking and no AP-capable Wi-Fi daemon or DHCP/DNS server.
-[ -x "$rootfs/usr/sbin/wpa_supplicant" ] || fail "station-only /usr/sbin/wpa_supplicant missing"
+if ! command -v strings >/dev/null 2>&1; then
+    fail "required host tool is missing: strings"
+fi
+supplicant="$rootfs/usr/sbin/wpa_supplicant"
+if [ ! -x "$supplicant" ]; then
+    fail "/usr/sbin/wpa_supplicant missing"
+else
+    # Verify wpa_supplicant was built without CONFIG_AP or CONFIG_MESH
+    # (owner decision, 2026-12-10; roadmap Phase 3 item 2) and retains WPA3-SAE.
+    ap_marker=$(LC_ALL=C strings -a -- "$supplicant" 2>/dev/null |
+        grep -Em 1 'AP-ENABLED|AP-DISABLED|AP-STA-CONNECTED|AP-STA-DISCONNECTED|hostapd_setup_interface|wpa_supplicant_create_ap|MESH-GROUP-STARTED|MESH-PEER-CONNECTED' || true)
+    if [ -n "$ap_marker" ]; then
+        fail "/usr/sbin/wpa_supplicant contains AP/mesh support ($ap_marker)"
+    fi
+    sae_marker=$(LC_ALL=C strings -a -- "$supplicant" 2>/dev/null | grep -Em 1 'sae_password|SAE-EXT-KEY' || true)
+    if [ -z "$sae_marker" ]; then
+        fail "/usr/sbin/wpa_supplicant is missing expected WPA3-SAE support"
+    fi
+fi
 for forbidden_bin in \
     /usr/sbin/hostapd \
     /usr/sbin/wpad \
