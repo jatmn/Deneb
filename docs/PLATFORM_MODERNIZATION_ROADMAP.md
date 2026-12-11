@@ -62,8 +62,11 @@ checklist item, or plan disagrees, this section wins.
   - Old Deneb to Deneb: the same full wipe. Nothing is carried over.
   - Deneb to a newer Deneb: the installer checks what is on the printer
     against what the new image carries, then updates what is older, or wipes,
-    as needed. The rule that decides when an update wipes user data is not
-    written yet; the owner approves it before the updater is built.
+    as needed. One part of the rule is decided (owner, 2026-12-10):
+    settings and passwords survive an update, and only a factory reset
+    clears them. The rest of the rule, for other user data such as print
+    files, is not written yet; the owner approves it before the updater is
+    built.
 - **Install route.** A printer on UltiMaker firmware or old Deneb installs the
   image from one file on a USB stick, chosen in the firmware-update screen it
   already has. Bootloader USB recovery with the reset button is the fallback.
@@ -144,7 +147,7 @@ Deneb's own Marlin build last.
 | 2. Prove recovery and the return to UltiMaker firmware | Phase 3 item 8 |
 | 3. Prove the controller flasher | Phase 1 item 6 |
 | 4. One-file install | Phase 4 item 1, Phase 3 items 6 and 7 |
-| 5. Updates, release process, factory reset, setup wizard, splash | Phase 4 items 2 to 10, Phase 3 item 9 |
+| 5. Updates, release process, factory reset, setup wizard, splash | Phase 4 items 2 to 11, Phase 3 item 9 |
 | 6. Application gates on the image | Phase 1 items 1 to 3 and 5, Phase 2 increments A to C, and the soak row of [PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress) |
 | 7. Stock parity and Deneb's features | Phase 6 |
 | 8. Deneb's own Marlin build | Phase 5 |
@@ -176,7 +179,7 @@ written at the place the last column names and the row is removed.
 
 | Decision | Needed before | Written at |
 | --- | --- | --- |
-| The rule for when an update from one Deneb image to a newer one wipes user data | The updater is built (step 5) | Direction, "Three install paths" |
+| The rule for when an update from one Deneb image to a newer one wipes user data other than settings and passwords. Those survive an update (decided 2026-12-10) | The updater is built (step 5) | Direction, "Three install paths" |
 | Whether and how the installer installs an image without a Deneb signature, and whether it accepts a raw OpenWrt image at all | The installer is built (step 5) | Phase 4 item 2 |
 | The release channels, and what a scheduled build is offered as | The release process is built (step 5) | Phase 4 item 9 |
 | Whether the printer checks for a newer Deneb release and tells the owner | Together with the release channels | Phase 6, Part A, item 3 |
@@ -445,70 +448,65 @@ exit gate of increment D, in Phase 6.
      printer without a power cycle;
    - SD/MMC and persistent data/log partition mounting. The owner reports
      that UltiMaker support treats the card as replaceable, so the image
-     never needs a card that was prepared on another computer. What happens
-     to a card that holds something is the user's choice (owner decision,
-     2026-12-10):
+     never needs a card that was prepared on another computer. The rules
+     below are owner decisions of 2026-12-10:
      - a blank card, with no partition table and no filesystem, is set up
        by the image itself. Nothing can be lost;
      - a card that holds anything else is never erased without the user's
-       confirmation. When the image finds a card that is not the one it had
-       before, the touchscreen alerts the user, who chooses to format the
-       card or to use it as it is. Formatting is the reformat option of
-       Phase 6, Part B, with its warning and confirmation. Until the alert
-       exists, the image leaves such a card as it is;
-     - "use it as it is" means the image tries to use the card. If it
-       cannot write to the card's filesystem, the touchscreen tells the
-       user that this card must be formatted before it can be used, or
-       that a different card is needed;
-     - without a usable card the image still starts and runs, with fewer
-       functions, because the system is on the module's internal flash and
-       the card only holds print files, print history, the material
-       catalog, and logs (same findings; `common/print/print_job_file.h`,
-       `print_history.h`, `material_catalog.h`). This is not tested: Deneb
-       has not been run without a card;
-     - when no card is installed, the touchscreen asks the user to insert a
-       microSD card of 8 GB or more (owner decision, 2026-12-10);
+       confirmation. The image stores the identity that the kernel reports
+       for the card and compares it at startup. When the card is not the
+       one it had before, the touchscreen alerts the user, who chooses to
+       format the card or to use it as it is. Formatting is the reformat
+       option of Phase 6, Part B, with its warning and confirmation. Until
+       the alert exists, the image leaves such a card as it is;
+     - "use it as it is" means the image tries to use the card. Print
+       files and logs go into folders on the first partition it can write
+       to. If it cannot write to the card's filesystem, the touchscreen
+       tells the user that this card must be formatted before it can be
+       used, or that a different card is needed;
+     - storage is required. Without a usable card the printer does not
+       print and accepts no upload, and the touchscreen tells the user to
+       switch the printer off and install a microSD card;
+     - the smallest card is 4 GB, and 8 GB or more is recommended. The
+       prompt says both. A smaller card is not usable;
      - the image does not erase a card that already has its partitions.
+
+     The prompts and the reformat option are built in step 5 (Phase 4
+     item 11). The site states that a card is required, and the card
+     sizes, before an image is offered.
 
      UltiMaker firmware does not ask. When either of its two ext4
      partitions, one for print files and one for logs, is missing, it
      writes a new partition table and formats both
      ([SD card findings](evidence/SD_CARD_STORAGE_FINDINGS.md)).
 
-     Not decided: how the image recognises a changed card, where print
-     files and logs go on a card that is used as it is and lacks the
-     image's two partitions, and which functions stay available without
-     a usable card. On the UltiMaker firmware base the two kinds of data
-     fail differently without a mounted card (same findings). Print files,
-     print history, and the material catalog have fixed paths under
-     `/home/3D`, which is then on the internal flash; that flash is 32 MB
-     in total and also holds the system. The log directory is then in
-     `/tmp`, which is memory, so logs are lost at a reboot. The proposal is
-     that the image notices the missing card and refuses what needs
-     storage, instead of writing print files to the internal flash.
-
-     The proposal for recognising a changed card is to store the card
-     identity that the kernel reports and to compare it at startup. The
-     kernel of the UltiMaker firmware base reports one for the owner's card
-     (same findings); this is not tested on the image's kernel.
+     Why storage is required: the system is on the module's internal
+     flash, and the card holds print files, print history, the material
+     catalog, and logs (same findings; `common/print/print_job_file.h`,
+     `print_history.h`, `material_catalog.h`). On the UltiMaker firmware
+     base, without a mounted card, the fixed paths under `/home/3D` are on
+     the internal flash, which is 32 MB in total and also holds the
+     system, and the log directory is in `/tmp`, which is memory. The
+     image therefore checks for the card and never writes print files to
+     the internal flash. Deneb has not been run without a card, and the
+     card identity is not tested on the image's kernel; the kernel of the
+     UltiMaker firmware base reports one for the owner's card (same
+     findings).
 
      When the image sets up a card, it uses the whole card, whatever its
-     size (owner decision, 2026-12-10). UltiMaker firmware always makes two
-     4 GiB partitions and leaves the rest unused; on the owner's 16 GB card
-     that is about 6.4 GiB. The image does not follow UltiMaker's rules for
-     the card; its layout is Deneb's own (owner decision, 2026-12-10): a
-     log partition of a fixed size and a print-file partition that takes
-     all the rest. The size of the log partition is not decided. The
-     layout has to fit a card sold as 8 GB, the smallest the image asks
-     for. UltiMaker's layout needs slightly more than 8 GiB (same
-     findings), and a card sold as 8 GB holds less than that. A card that
-     already has UltiMaker's two partitions is not changed to the new
-     layout by itself, because no card that holds something is erased
-     without the user's confirmation. It keeps its partitions and its
-     unused space until the user reformats it (Phase 6, Part B). The
-     largest card that works is not established:
-     Onion documents the SD interface behind the microSD slot of the
-     Omega2+ module as SDXC with a maximum of 2 TB
+     size. UltiMaker firmware always makes two 4 GiB partitions and leaves
+     the rest unused; on the owner's 16 GB card that is about 6.4 GiB. The
+     image does not follow UltiMaker's rules for the card; its layout is
+     Deneb's own: a log partition of 1 GiB and a print-file partition that
+     takes all the rest. That fits the smallest card, since a card sold as
+     4 GB holds at most about 3.7 GiB. UltiMaker's layout needs slightly
+     more than 8 GiB (same findings). A card that already has UltiMaker's
+     two partitions is not changed to the new layout by itself, because no
+     card that holds something is erased without the user's confirmation.
+     It keeps its partitions and its unused space until the user reformats
+     it. The largest card that works is not established: Onion documents
+     the SD interface behind the microSD slot of the Omega2+ module as SDXC
+     with a maximum of 2 TB
      ([Onion, checked 2026-12-10](https://documentation.onioniot.com/omega2-docs/hardware-interfaces/sdio)),
      and only a 16 GB card has run in this printer;
    - factory MAC/calibration and U-Boot environment preservation.
@@ -749,8 +747,8 @@ Phase 3 item 6 is step 4.
       owner; it is the one old Deneb used). It is never empty;
     - the password can be changed from the Web UI and from inside an SSH
       session with `passwd`, and the changed password survives a reboot;
-    - whether the setting and a changed password survive an update follows
-      the update wipe rule, which is an open owner decision;
+    - the setting and a changed password survive an update. Only a factory
+      reset clears them (owner decision, 2026-12-10);
     - the touchscreen and the Web UI show whether SSH is on.
 
     The touchscreen switch, the Web UI switch, and the Web UI password
@@ -768,6 +766,16 @@ Phase 3 item 6 is step 4.
     this for a trusted local network. The site states it as part of the
     network trust model (item 9), and both the Web UI switch and the
     touchscreen switch tell the user to change the password.
+11. Build the settings and prompts the owner decided on 2026-12-10, before
+    an image is offered to users:
+    - the touchscreen setting that switches the Web UI on and off;
+    - the option to reformat the SD card, on the touchscreen and in the
+      Web UI;
+    - the SD card prompts of Phase 3 item 3: the alert for a changed card,
+      the notice for a card that cannot be written, and the block when no
+      usable card is installed.
+
+    Phase 6, Part B holds the rule for the first two.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
 image without UltiMaker's printer firmware image or an extracted rootfs. The
@@ -925,9 +933,9 @@ yet.
 | Diagnostics: Air Manager state and fan control, build-volume temperature, redacted log export | Built in source; not installed on a tested printer | Closed in step 6; listed here so the feature list is complete |
 | Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. No profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, and a clear report of any command Deneb does not support |
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
-| Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen, and an optional startup melody. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The melody is not chosen; the owner wants it to feel like space or science fiction, and euphoric. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). Not decided: the melody itself, and how the melody is switched off | Feedback tones on touch input at the recorded pitches, the setting on both screens, off after an install and kept across a reboot, and the startup melody, which the user can switch off |
-| A touchscreen setting that switches the Web UI on and off | Planned (owner, 2026-12-10). No code exists; the Web UI is always on today. Decided by the owner: the Web UI is on after an install and has no password until the user sets one, and switching it off has no effect on the REST API or on printing from Cura over the network. All three are served by the same lighttpd and `deneb-api` ([WEB_UI.md](WEB_UI.md)), so "off" stops only the Web UI pages, and the printer can still be controlled over the network through the API. Not decided: when this is built | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
-| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | Planned (owner, 2026-12-10). No code exists. The reformat gives the card the image's layout, which uses the whole card (Phase 3 item 3), so it is also how a card with UltiMaker's two 4 GiB partitions gets its unused space. Decided by the owner: the option warns in red text that the card is erased, the user must confirm before anything is erased, and the option is refused while a print is active. The same option is what the alert for a changed card offers (Phase 3 item 3). Not decided: when this is built | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
+| Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen, and an optional startup melody. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). The startup melody is a wishlist item with no priority (owner decision, 2026-12-10): its tune and its switch are settled when someone picks it up. The owner wants it to feel like space or science fiction, and euphoric | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot. The startup melody is not needed to finish this row |
+| A touchscreen setting that switches the Web UI on and off | Planned (owner, 2026-12-10). No code exists; the Web UI is always on today. Decided by the owner: the Web UI is on after an install and has no password until the user sets one, and switching it off has no effect on the REST API or on printing from Cura over the network. All three are served by the same lighttpd and `deneb-api` ([WEB_UI.md](WEB_UI.md)), so "off" stops only the Web UI pages, and the printer can still be controlled over the network through the API. Built in step 5 (Phase 4 item 11) | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
+| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | Planned (owner, 2026-12-10). No code exists. The reformat gives the card the image's layout, which uses the whole card (Phase 3 item 3), so it is also how a card with UltiMaker's two 4 GiB partitions gets its unused space. Decided by the owner: the option warns in red text that the card is erased, the user must confirm before anything is erased, and the option is refused while a print is active. The same option is what the alert for a changed card offers (Phase 3 item 3). Built in step 5 (Phase 4 item 11) | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.
