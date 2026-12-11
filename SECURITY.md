@@ -32,6 +32,11 @@ password, anyone on the local network can switch SSH on and log in as
 `root` with the default password. The owner accepts this for a trusted local
 network. Do not put the printer on a network you do not trust.
 
+The Web UI is plain HTTP today. The image has to serve it over HTTPS before
+it is offered to users, and the SSH password change in the Web UI is offered
+only over HTTPS. HTTPS encrypts what is sent; it does not limit who may use
+the Web UI.
+
 ## Network Controls
 
 Do not expose unauthenticated print, heat, motion, file upload, firmware update, or raw G-code controls on untrusted networks.

@@ -148,7 +148,7 @@ Deneb's own Marlin build last.
 | 2. Prove recovery and the return to UltiMaker firmware | Phase 3 item 8 |
 | 3. Prove the controller flasher | Phase 1 item 6 |
 | 4. One-file install | Phase 4 item 1, Phase 3 items 6 and 7 |
-| 5. Updates, release process, factory reset, setup wizard, splash | Phase 4 items 2 to 11, Phase 3 item 9 |
+| 5. Updates, release process, factory reset, setup wizard, splash | Phase 4 items 2 to 12, Phase 3 item 9 |
 | 6. Application gates on the image | Phase 1 items 1 to 3 and 5, Phase 2 increments A to C, and the soak row of [PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress) |
 | 7. Stock parity and Deneb's features | Phase 6 |
 | 8. Deneb's own Marlin build | Phase 5 |
@@ -255,7 +255,11 @@ a complete replacement image with an independently tested recovery path.
    - a serial console is connected and reaches the bootloader;
    - the write leaves both bootloaders alone: the printer's stock bootloader
      is never written, and the controller flasher never writes the
-     controller's bootloader region;
+     controller's bootloader region. Phase 1 item 6 names one test that
+     does write the controller's bootloader, the bootloader restore. It
+     belongs to the software-ISP work of that item and is not run under
+     these conditions: it waits for that item's recovery risk review and
+     for a separate authorization by the owner;
    - the owner has authorized that step.
 
    The first write to the printer's flash is the recovery proof of step 2.
@@ -264,6 +268,13 @@ a complete replacement image with an independently tested recovery path.
    that proof fails, no later step writes flash until it passes. A failed
    write can still leave the printer unusable until it is repaired; these
    conditions lower that risk and do not remove it.
+
+   `AGENTS.md` asks for a known-good recovery path before a flash write.
+   With one printer, that path cannot be proven without a write. The
+   conditions above are what can be checked without one, and the first
+   write is the stock bootloader writing UltiMaker's own file, which is the
+   recovery route itself. The owner decided to go ahead on that basis
+   (2026-12-10) and still authorizes the step itself.
 
    If a write fails and bootloader recovery cannot restore the printer, the
    failed flash is repaired or the part is replaced; the owner accepts that
@@ -451,8 +462,12 @@ exit gate of increment D, in Phase 6.
      that UltiMaker support treats the card as replaceable, so the image
      never needs a card that was prepared on another computer. The rules
      below are owner decisions of 2026-12-10:
-     - a blank card, with no partition table and no filesystem, is set up
-       by the image itself. Nothing can be lost;
+     - a blank card is set up by the image itself. Nothing can be lost. A
+       card counts as blank only when the image finds no partition table
+       and no filesystem on it and the start of the card reads as empty. A
+       card with content the image does not recognise is not blank. The
+       image cannot write to it, so the notice below applies, and nothing
+       on it is erased before the user confirms;
      - a card that holds anything else is never erased without the user's
        confirmation. The image stores the identity that the kernel reports
        for the card and compares it at startup. It stores the identity each
@@ -461,7 +476,8 @@ exit gate of increment D, in Phase 6.
        for example at the first start after an install or when the first
        card is inserted later, the card that is found is the first card: it
        is used as it is without an alert, and its identity is stored. An
-       accepted card therefore causes no second alert. When the card is not
+       accepted card therefore causes no second alert. The stored identity
+       is kept across an update, like the settings. When the card is not
        the one it had before, the touchscreen alerts the user, who chooses to
        format the card or to use it as it is. Formatting is the reformat
        option of Phase 6, Part B, with its warning and confirmation. Until
@@ -741,7 +757,8 @@ Phase 3 item 6 is step 4.
      job control without authentication
      ([WEB_UI.md](WEB_UI.md#api-compatibility)), and when the Web UI has no
      password anyone on that network can switch SSH on and log in with the
-     default password (item 10).
+     default password (item 10);
+   - the Web UI is served over HTTPS (item 12).
 
    Whether authentication for network control must also be in place for the
    first release is the owner's decision and is not made yet. Without that
@@ -753,7 +770,8 @@ Phase 3 item 6 is step 4.
     - the `root` login has the default password `deneb` (confirmed by the
       owner; it is the one old Deneb used). It is never empty;
     - the password can be changed from the Web UI and from inside an SSH
-      session with `passwd`, and the changed password survives a reboot;
+      session with `passwd`, and the changed password survives a reboot.
+      The Web UI offers the change only over HTTPS (item 12);
     - the setting and a changed password survive an update from one Deneb
       image to a newer one (owner decision, 2026-12-10). A factory reset
       clears them, and so does an install from UltiMaker firmware or from
@@ -772,8 +790,9 @@ Phase 3 item 6 is step 4.
     `web/src/api_auth.c` is true until setup is complete). In both cases
     anyone on the local network can use the Web UI switch and then log in as
     `root` with the default password, which is public. The owner accepts
-    this for a trusted local network. The site states it as part of the
-    network trust model (item 9), and both the Web UI switch and the
+    this for a trusted local network. The site's quick start names this
+    exposure today, and the trust-model statement of item 9 has to repeat
+    it before an image is offered. Both the Web UI switch and the
     touchscreen switch tell the user to change the password.
 11. Build the settings and prompts the owner decided on 2026-12-10, before
     an image is offered to users:
@@ -785,6 +804,24 @@ Phase 3 item 6 is step 4.
       usable card is installed.
 
     Phase 6, Part B holds the rule for the first two.
+12. Serve the Web UI over HTTPS before an image is offered to users (owner
+    decision, 2026-12-10). Today the Web UI is plain HTTP on port 80, and
+    the lighttpd build leaves its TLS module out
+    ([WEB_UI.md](WEB_UI.md#first-class-experience-and-httpapplication-boundary)), so what a user types
+    into the Web UI crosses the network unencrypted. In the image:
+    - the Web UI pages and every action a browser takes there go over
+      HTTPS. That includes the SSH switch, the SSH password change, the
+      Web UI password, and the SD card reformat;
+    - the printer makes its own certificate. It is self-signed, so a
+      browser warns the first time, and the site says so;
+    - Cura reaches the printer through the same server on port 80 today.
+      Whether its routes can move to HTTPS is checked when this is built;
+      they stay on HTTP if Cura needs that;
+    - the cost in flash, memory, and processor time is measured on the
+      printer and recorded in `docs/evidence/`.
+
+    HTTPS encrypts what is sent. It does not decide who may use the Web UI;
+    that stays the access rule of item 10.
 
 Exit gate: a clean checkout plus public upstream inputs can build the same Deneb
 image without UltiMaker's printer firmware image or an extracted rootfs. The
@@ -944,7 +981,7 @@ yet.
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
 | Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen, and an optional startup melody. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). The startup melody is a wishlist item with no priority (owner decision, 2026-12-10): its tune and its switch are settled when someone picks it up. The owner wants it to feel like space or science fiction, and euphoric | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot. The startup melody is not needed to finish this row |
 | A touchscreen setting that switches the Web UI on and off | Planned (owner, 2026-12-10). No code exists; the Web UI is always on today. Decided by the owner: the Web UI is on after an install and has no password until the user sets one, and switching it off has no effect on the REST API or on printing from Cura over the network. All three are served by the same lighttpd and `deneb-api` ([WEB_UI.md](WEB_UI.md)), so "off" stops only the Web UI pages, and the printer can still be controlled over the network through the API. Built in step 5 (Phase 4 item 11) | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
-| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | Planned (owner, 2026-12-10). No code exists. The reformat gives the card the image's layout, which uses the whole card (Phase 3 item 3), so it is also how a card with UltiMaker's two 4 GiB partitions gets its unused space. Decided by the owner: the option warns in red text that the card is erased, the user must confirm before anything is erased, and the option is refused while a print is active. The same option is what the alert for a changed card offers (Phase 3 item 3). Built in step 5 (Phase 4 item 11) | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
+| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | Planned (owner, 2026-12-10). No code exists. The reformat gives the card the image's layout, which uses the whole card (Phase 3 item 3), so it is also how a card with UltiMaker's two 4 GiB partitions gets its unused space. Decided by the owner: the option warns in red text that the card is erased, the user must confirm before anything is erased, and the option is refused while a print is active. The Web UI option follows the access rule of the Web UI: while the Web UI has no password, anyone on the local network can reformat the card. The owner accepts this for a trusted local network. The same option is what the alert for a changed card offers (Phase 3 item 3). Built in step 5 (Phase 4 item 11) | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.

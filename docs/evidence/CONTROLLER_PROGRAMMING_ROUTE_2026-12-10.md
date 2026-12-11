@@ -73,8 +73,12 @@ pin of PWM channel 0 (GPIO 18) to its PWM function, under the comment
 GPIO 18 and is kept quiet on purpose.
 
 The pin was then tested on the owner's printer (2026-12-10). The printer ran
-the old Deneb install on UltiMaker's firmware base (Linux 4.14.81), was idle,
-and had both heater targets at 0. Commands went over the serial console.
+the old Deneb install on UltiMaker's firmware base: `/etc/deneb/manifest.txt`
+gives version `1a4a4afe`, which is commit `1a4a4af` of this repository, on
+OpenWrt 18.06-SNAPSHOT r7499-44c7d0a524 with Linux 4.14.81. The printer was
+idle and had both heater targets at 0. Commands went over the serial
+console as `root`; the exact commands are under
+[Commands of the buzzer test](#commands-of-the-buzzer-test).
 
 1. GPIO 18 was exported through `/sys/class/gpio`, set as an output, and
    driven through 400 full cycles, each one high and then low, from a shell
@@ -115,6 +119,67 @@ This establishes that the buzzer sounds when GPIO 18 carries a tone in the
 audible range, whether the pin is switched as a GPIO or driven by PWM
 channel 0. The tone from PWM channel 0 is the cleaner one. What the owner
 heard is their report; no sound level or frequency was measured.
+
+### Commands of the buzzer test
+
+Limits: only GPIO 18 was driven, no tone lasted longer than a second, and
+no heater or motor command was sent. Two things are left out below: a wait
+of a few seconds before the first tone of each run, and, in run 1, the
+lines that read `/proc/uptime` before and after each burst to time it.
+
+Run 1, GPIO as a tone source:
+
+```sh
+G=/sys/class/gpio
+echo 18 > $G/export
+echo low > $G/gpio18/direction
+V=$G/gpio18/value
+n=0
+while [ $n -lt 3 ]; do
+  i=0
+  while [ $i -lt 400 ]; do echo 1 > $V; echo 0 > $V; i=$((i+1)); done
+  sleep 1
+  n=$((n+1))
+done
+echo 0 > $V
+echo in > $G/gpio18/direction
+echo 18 > $G/unexport
+```
+
+Runs 2 and 3, PWM channel 0. `d` is the delay loop and `n` plays one tone
+with a period in nanoseconds, a loop count, and a duty cycle in percent:
+
+```sh
+C=/sys/class/pwm/pwmchip0; P=$C/pwm0
+d(){ i=0; while [ $i -lt $1 ]; do i=$((i+1)); done; }
+n(){ echo 0 > $P/enable; echo 0 > $P/duty_cycle; echo $1 > $P/period
+     echo $(($1*$3/100)) > $P/duty_cycle; echo 1 > $P/enable; d $2
+     echo 0 > $P/enable; }
+on(){ omega2-ctrl gpiomux set pwm0 pwm >/dev/null; }
+off(){ echo 0 > $P/enable; omega2-ctrl gpiomux set pwm0 gpio >/dev/null; }
+echo 0 > $C/export
+# run 2, each line followed by "sleep 2":
+on; n 370370 450 50; off
+on; n 500000 330 50; n 370370 330 50; off
+on; n 370370 330 50; n 250000 330 50; off
+on; n 477783 280 50; n 379219 280 50; n 318878 280 50; off
+# run 3, variants 1 to 6, each line followed by "sleep 2":
+on; n 370370 450 50; off
+on; n 370370 220 50; off
+on; n 370370 830 50; off
+on; n 416667 450 50; off
+on; n 333333 450 50; off
+on; n 370370 450 10; off
+# after each run:
+echo 0 > $C/unexport
+G=/sys/class/gpio; echo 18 > $G/export; echo low > $G/gpio18/direction
+echo in > $G/gpio18/direction; echo 18 > $G/unexport
+```
+
+Results: the owner heard three rough beeps in run 1 and clean tones in runs
+2 and 3. Afterwards `omega2-ctrl gpiomux get` showed the `pwm0` group as
+`gpio`, and `/sys/class/gpio` listed only the exports it had before the
+test (0, 1, 2, and 17).
 
 ## Hardware: the owner's photos
 
