@@ -973,7 +973,9 @@ Three rules hold for the whole phase:
      therefore change the printer's Wi-Fi settings, which can take the
      printer off its network or onto another one. The owner accepts this
      for a trusted local network, and the trust-model statement on the site
-     (Phase 4 item 9) names it. Setup on the touchscreen would need an
+     (Phase 4 item 9) names it. Like the rest of the Web UI, the page is
+     served over HTTPS (Phase 4 item 12), so the Wi-Fi password is not sent
+     unencrypted. Setup on the touchscreen would need an
      on-screen keyboard, which Deneb does not have; that is on the wishlist
      of Part B.
    - Telling the owner that a newer firmware exists. UltiMaker firmware
