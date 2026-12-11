@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MPL-2.0
+/*
+ * UltiMaker 2+ Connect device tree for the Deneb OpenWrt v25.12.6 image.
+ *
+ * Derived from the Onion Omega2+ base module (mt7628an_onion_omega2.dtsi) and
+ * the hardware facts recorded in
+ * docs/evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md:
+ *   - removes the upstream GPIO 38 OpenWrt reset key;
+ *   - marks the 0x1f30000 firmware partition and 0x80000 user partition
+ *     read-only (stays read-only until step 4);
+ *   - disables ethernet and esw so no router/LAN traffic leaves the board
+ *     during early RAM-boot bring-up;
+ *   - removes upstream's 40 MHz linux,spidev node on SPI0 CS1 (piece 3 adds
+ *     the ILI9341 display driver node there);
+ *   - describes the FocalTech FT5422 touch controller at I2C 0x38 (GPIO 16
+ *     interrupt routing is known not to fire yet and is fixed in piece 4).
+ */
+
+#include "mt7628an_onion_omega2.dtsi"
+
+#include <dt-bindings/interrupt-controller/irq.h>
+
+/ {
+	compatible = "ultimaker,um2-connect", "onion,omega2p", "onion,omega2",
+		     "mediatek,mt7628an-soc";
+	model = "UltiMaker 2+ Connect";
+
+	/* Remove the upstream OpenWrt reset key on GPIO 38 (piece 5 owns it). */
+	/delete-node/ keys;
+};
+
+&flash0 {
+	/* Matches upstream onion,omega2p; watchdog flash-reset handling is Phase 3 item 3. */
+	broken-flash-reset;
+
+	partitions {
+		user: partition@1f80000 {
+			label = "user";
+			reg = <0x1f80000 0x80000>;
+			read-only;
+		};
+	};
+};
+
+&firmware {
+	reg = <0x50000 0x1f30000>;
+	read-only;
+};
+
+&spi0 {
+	/*
+	 * Upstream defines a 40 MHz linux,spidev node on CS1, which does not
+	 * auto-bind on Linux 6.12 and does not describe the 9.67 MHz ILI9341
+	 * panel. Piece 3 adds the kernel display driver node on CS1.
+	 */
+	/delete-node/ spidev@1;
+};
+
+&ethernet {
+	status = "disabled";
+};
+
+&esw {
+	status = "disabled";
+};
+
+&i2c {
+	touchscreen@38 {
+		compatible = "edt,edt-ft5406";
+		reg = <0x38>;
+		interrupt-parent = <&gpio>;
+		interrupts = <16 IRQ_TYPE_EDGE_FALLING>;
+		touchscreen-size-x = <320>;
+		touchscreen-size-y = <240>;
+	};
+};

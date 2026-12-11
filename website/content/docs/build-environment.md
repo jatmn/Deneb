@@ -11,7 +11,7 @@ releaseNotice: false
 
 <div class="deneb-callout deneb-callout-danger">
   <p class="deneb-callout-title">There is no installable Deneb image yet</p>
-  <p>Step 1 of the image build has started: the repository now builds a client-only OpenWrt <code>v25.12.6</code> RAM-boot base image on Linux and in GitHub Actions, checked by a static audit against the finished root filesystem and package list for Python (with the audit's documented limits in <code>image/README.md</code>). It does not yet include the printer device tree, display, touch, backlight, reset button, or Deneb packages. Do not flash it to a printer; nothing you can build today is a Deneb release.</p>
+  <p>Step 1 of the image build is underway: the repository now builds a client-only OpenWrt <code>v25.12.6</code> RAM-boot base image with the printer device tree on Linux and in GitHub Actions, checked by static audits against the finished root filesystem, package list, and compiled device tree for Python (with the audit's documented limits in <code>image/README.md</code>) and read-only flash safety. It does not yet include the display driver, touch interrupt fix, backlight, reset button, or Deneb packages. Do not flash it to a printer; nothing you can build today is a Deneb release.</p>
 </div>
 
 ## What the image build does now
@@ -20,18 +20,20 @@ releaseNotice: false
   Linux build script (`bash image/build.sh`) from a clean checkout.
 - Its inputs are public: pinned OpenWrt `v25.12.6` and its `packages` feed
   in `image/openwrt-pin.sh`, the client-only configuration seed
-  (`image/config.seed`), default rootfs configuration (`image/files/`), and
-  minimal patches (`image/patches/`).
+  (`image/config.seed`), the printer device tree (`image/dts/`), default
+  rootfs configuration (`image/files/`), and minimal patches
+  (`image/patches/`).
 - The build finishes by checking the root filesystem and package list to fail
-  if Python is present in any form, and verifies that SSH is disabled at boot
-  with a non-empty default `root` password and client-only networking.
+  if Python is present in any form, verifying that SSH is disabled at boot
+  with a non-empty default `root` password and client-only networking, and
+  verifying the raw RAM-boot image and compiled printer device tree.
 - The repository carries only the recipe, never the operating-system source
   or any UltiMaker application file.
 - There is no Windows build.
 
 Developer instructions for running `image/build.sh` are in
 [image/README.md](https://github.com/jatmn/Deneb/blob/main/image/README.md).
-The printer device tree, display, touch, backlight/reset button, and Deneb
+The display driver, touch interrupt fix, backlight/reset button, and Deneb
 packages are added in the remaining pieces of step 1. See
 [Installing Deneb](/docs/quick-start/#progress) for progress.
 
