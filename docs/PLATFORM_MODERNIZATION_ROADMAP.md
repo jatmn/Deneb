@@ -466,6 +466,8 @@ exit gate of increment D, in Phase 6.
        catalog, and logs (same findings; `common/print/print_job_file.h`,
        `print_history.h`, `material_catalog.h`). This is not tested: Deneb
        has not been run without a card;
+     - when no card is installed, the touchscreen asks the user to insert a
+       microSD card of 8 GB or more (owner decision, 2026-12-10);
      - the image does not erase a card that already has its partitions.
 
      UltiMaker firmware does not ask. When either of its two ext4
@@ -495,7 +497,10 @@ exit gate of increment D, in Phase 6.
      4 GiB partitions and leaves the rest unused; on the owner's 16 GB card
      that is about 6.4 GiB. How the space is divided is not decided. The
      proposal is a log partition of a fixed size and a print-file partition
-     that takes all the rest. A card that already has UltiMaker's two
+     that takes all the rest. The layout has to fit a card sold as 8 GB,
+     the smallest the image asks for. UltiMaker's layout needs slightly
+     more than 8 GiB (same findings), and a card sold as 8 GB holds less
+     than that. A card that already has UltiMaker's two
      partitions keeps them and its unused space until the user reformats it
      (Phase 6, Part B). The largest card that works is not established:
      Onion documents the SD interface behind the microSD slot of the
