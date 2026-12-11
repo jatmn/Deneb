@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 #
-# Verify step 1 piece 2 RAM-boot image and compiled printer device-tree
+# Verify the step 1 RAM-boot image and compiled printer device-tree
 # invariants:
 #   - The RAM-boot artifact is a valid raw decompressed MIPS CONFIG_BOOT_RAW
 #     kernel binary (0x400-byte KSEG0 exception-vector nop sled, valid MIPS32
@@ -9,6 +9,8 @@
 #     delay-slot nop at 0x404, 4-byte aligned kernel payload) with the exact
 #     compiled printer DTB appended at the end (and when --kernel is supplied,
 #     equals kernel + DTB byte-for-byte).
+#   - The raw kernel contains the built-in fb_ili9341 driver name and OF
+#     match string. SPI0 CS1 describes the mode 0, inverted RGB565 panel.
 #   - The compiled DTB identifies the UltiMaker 2+ Connect, removes the
 #     upstream GPIO 38 reset key and 40 MHz spidev@1 node, marks every flash
 #     partition (including 0x1f30000 firmware and 0x80000 user) read-only,
@@ -64,7 +66,7 @@ if [ -z "$image_file" ] || [ -z "$dtb_file" ] || [ -z "$dtc_bin" ]; then
     usage
 fi
 
-for tool in od cmp tail stat awk; do
+for tool in od cmp head tail stat awk strings; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'FAIL: required host tool is missing: %s\n' "$tool" >&2
         exit 1
@@ -198,6 +200,15 @@ else
                 fail "RAM-boot kernel entry delay slot at 0x404 is 0x${delay_hex}, expected nop (0x00000000)"
             fi
         fi
+    fi
+
+    # Search only the kernel. The DTB itself also names ilitek,ili9341.
+    if ! head -c "$kernel_size" -- "$image_file" | LC_ALL=C strings -a | awk '
+        /fb_ili9341/ { driver = 1 }
+        /ilitek,ili9341/ { match_table = 1 }
+        END { exit !(driver && match_table) }
+    '; then
+        fail "raw kernel lacks built-in fb_ili9341 driver name or OF match"
     fi
 
     if [ -n "$kernel_file" ]; then
@@ -376,6 +387,15 @@ else
                 print path " (" exp_label ") is not marked read-only"
             }
         }
+        function check_cells(path, key, expected,    n, cells, want, i) {
+            n = parse_cells(props[path SUBSEP key], cells)
+            if (n == split(expected, want, " ")) {
+                for (i = 1; i <= n; i++)
+                    if (cells[i] != parse_num(want[i])) break
+                if (i > n) return
+            }
+            print path " " key " must be <" expected ">"
+        }
         END {
             # 1. Board identity
             if (first_string(props["/" SUBSEP "compatible"]) != "ultimaker,um2-connect") {
@@ -431,6 +451,8 @@ else
 
             # 6. Touch controller at I2C 0x38
             gpio_node = "/palmbus@10000000/gpio@600"
+            gpio_ph_raw = ((gpio_node SUBSEP "phandle") in props) ? props[gpio_node SUBSEP "phandle"] : props[gpio_node SUBSEP "linux,phandle"]
+            ng = parse_cells(gpio_ph_raw, gc)
             ts_node = "/palmbus@10000000/i2c@900/touchscreen@38"
             if (!(ts_node in nodes)) {
                 print "missing touch controller node " ts_node
@@ -454,12 +476,36 @@ else
                 if (n != 1 || c[1] != 240) {
                     print ts_node " touchscreen-size-y is not <240>"
                 }
-                gpio_ph_raw = ((gpio_node SUBSEP "phandle") in props) ? props[gpio_node SUBSEP "phandle"] : props[gpio_node SUBSEP "linux,phandle"]
-                ng = parse_cells(gpio_ph_raw, gc)
                 nt = parse_cells(props[ts_node SUBSEP "interrupt-parent"], tc)
                 if (ng != 1 || gc[1] <= 0 || nt != 1 || tc[1] != gc[1]) {
                     print ts_node " interrupt-parent does not match " gpio_node " phandle"
                 }
+            }
+
+            # 7. SPI0 CS1, with the panel reset and D/C lines only.
+            spi = "/palmbus@10000000/spi@b00"
+            panel = spi "/display@1"
+            if (first_string(props[spi SUBSEP "status"]) != "okay")
+                print "SPI0 is not enabled"
+            if (first_string(props[panel SUBSEP "compatible"]) != "ilitek,ili9341" ||
+                ((panel SUBSEP "status") in props && first_string(props[panel SUBSEP "status"]) != "okay"))
+                print "missing or disabled ILI9341 at " panel
+            check_cells(panel, "reg", "1")
+            check_cells(panel, "spi-max-frequency", "9666600")
+            check_cells(panel, "dc-gpios", gc[1] " 3 0")
+            check_cells(panel, "reset-gpios", gc[1] " 15 1")
+            check_cells(panel, "buswidth", "8")
+            check_cells(panel, "rotate", "90")
+            check_cells(panel, "txbuflen", "4096")
+            check_cells(panel, "init", "0x1000011 0x2000078 0x100003a 0x55 0x1000021 0x1000029")
+            if (!((panel SUBSEP "bgr") in props))
+                print panel " requires bgr"
+            for (p in props) {
+                if (index(p, panel SUBSEP) != 1) continue
+                key = substr(p, length(panel SUBSEP) + 1)
+                if (key ~ /^(spi-cpol|spi-cpha|spi-cs-high|spi-lsb-first|spi-3wire|width|height|regwidth|startbyte|backlight)$/ ||
+                    (key ~ /-gpios?$/ && key != "dc-gpios" && key != "reset-gpios"))
+                    print panel " unexpected " key
             }
         }
     ' "$dts_file")

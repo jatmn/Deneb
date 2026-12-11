@@ -2,10 +2,8 @@
 # OpenWrt v25.12.6 configuration seed for the Deneb base image
 # (UltiMaker 2+ Connect / Onion Omega2+ / MT7688, 32 MB flash).
 #
-# Piece 2 builds the clean client-only UltiMaker 2+ Connect base image with
-# the committed printer device tree (image/dts/) and raw RAM-boot artifact.
-# Display driver, touch interrupt fix, backlight/reset-button ownership, and
-# Deneb packages follow in pieces 3 to 6.
+# Piece 3 adds the built-in ILI9341 framebuffer (patch 004 and image/dts/).
+# Touch interrupt, backlight/reset-button ownership and Deneb packages follow.
 
 # Target: UltiMaker 2+ Connect (Onion Omega2+ / ramips/mt76x8)
 CONFIG_TARGET_ramips=y

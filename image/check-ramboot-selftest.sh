@@ -9,7 +9,8 @@
 # payload, a --kernel mismatch, a corrupted trailing DTB, a bad FDT header, a
 # wrong board compatible, a present /keys node, a writable firmware or user
 # partition, a wrong firmware size, an enabled ethernet or esw node, a present
-# spidev@1 node, and a broken touchscreen@38 node each fail the check.
+# spidev@1 node, a broken touchscreen@38 or display@1 node, and missing
+# built-in panel driver strings each fail the check.
 #
 # Uses a stand-in dtc binary that strictly validates "-I dtb -O dts -- FILE"
 # so the self-test runs without requiring device-tree-compiler on the host;
@@ -75,14 +76,14 @@ make_dtb() {
 #   0x0000..0x03ff: 1024-byte KSEG0 exception-vector nop sled (all 0x00)
 #   0x0400..0x0403: j 0x410 (0x08000104, little-endian)
 #   0x0404..0x0407: nop delay slot (0x00000000)
-#   0x0408..0x041f: 24 bytes kernel body (total 1056 bytes, 4-byte aligned)
+#   0x0408..0x0423: 28 bytes kernel body (total 1060 bytes, 4-byte aligned)
 make_raw_kernel() {
     local out=$1 entry_word=${2:-0x08000104} delay_word=${3:-0x00000000}
     {
         dd if=/dev/zero bs=1024 count=1 2>/dev/null
         write_le32 "$((entry_word))"
         write_le32 "$((delay_word))"
-        dd if=/dev/zero bs=24 count=1 2>/dev/null
+        printf '\0fb_ili9341\0ilitek,ili9341\0\0'
     } > "$out"
 }
 
@@ -122,6 +123,19 @@ cat > "$clean_dts" <<'EOF'
 
 		spi@b00 {
 			status = "okay";
+
+			display@1 {
+				compatible = "ilitek,ili9341";
+				reg = <0x01>;
+				spi-max-frequency = <0x938028>;
+				dc-gpios = <0x07 0x03 0x00>;
+				reset-gpios = <0x07 0x0f 0x01>;
+				buswidth = <0x08>;
+				rotate = <0x5a>;
+				bgr;
+				txbuflen = <0x1000>;
+				init = <0x1000011 0x2000078 0x100003a 0x55 0x1000021 0x1000029>;
+			};
 
 			flash@0 {
 				compatible = "jedec,spi-nor";
@@ -223,6 +237,12 @@ expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$
 expect_pass "clean RAM-boot image with --kernel provenance check" --image "$clean_img" --kernel "$clean_kernel" --dtb "$clean_dtb"
 
 # Binary / framing rejections (known non-raw formats)
+for marker in fb_ili9341 ilitek,ili9341; do
+    LC_ALL=C sed "s/$marker/$(printf '%*s' "${#marker}" '')/" "$clean_kernel" > "$tmp/missing.kernel"
+    make_raw_image "$tmp/missing.bin" "$clean_dtb" "$tmp/missing.kernel"
+    expect_fail "kernel without $marker" "lacks built-in fb_ili9341" --image "$tmp/missing.bin" --dtb "$clean_dtb"
+done
+
 uimage_img="$tmp/uimage.bin"
 { printf '\x27\x05\x19\x56'; cat "$clean_img"; } > "$uimage_img"
 expect_fail "U-Boot uImage header" "U-Boot uImage magic" --image "$uimage_img" --dtb "$clean_dtb"
@@ -336,5 +356,21 @@ test_dts_mutation "wrong touch interrupt-parent phandle" "interrupt-parent does 
 
 sed 's/touchscreen-size-x = <0x140>;/touchscreen-size-x = <0xf0>;/' "$clean_dts" > "$mut"
 test_dts_mutation "wrong touchscreen-size-x" "touchscreen-size-x is not <320>" "$mut"
+
+sed '/display@1 {/,/};/d' "$clean_dts" > "$mut"
+test_dts_mutation "missing display" "missing or disabled ILI9341" "$mut"
+
+for prop in reg spi-max-frequency dc-gpios reset-gpios buswidth rotate txbuflen init; do
+    sed "/display@1 {/,/};/s/$prop = .*;/$prop = <0>;/" "$clean_dts" > "$mut"
+    test_dts_mutation "wrong panel $prop" "display@1 $prop must be" "$mut"
+done
+sed 's/0x1000021/0x1000020/' "$clean_dts" > "$mut"
+test_dts_mutation "inversion off" "display@1 init must be" "$mut"
+sed '/bgr;/d' "$clean_dts" > "$mut"
+test_dts_mutation "missing BGR setting" "requires bgr" "$mut"
+for prop in spi-cpha spi-cpol led-gpios; do
+    sed "/display@1 {/a $prop;" "$clean_dts" > "$mut"
+    test_dts_mutation "panel $prop" "unexpected $prop" "$mut"
+done
 
 printf 'PASS: check-ramboot self-test passed\n'
