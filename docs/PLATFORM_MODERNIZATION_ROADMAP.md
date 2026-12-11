@@ -61,13 +61,12 @@ checklist item, or plan disagrees, this section wins.
   - UltiMaker firmware to Deneb: a full wipe.
   - Old Deneb to Deneb: the same full wipe. Nothing is carried over.
   - Deneb to a newer Deneb: the installer checks what is on the printer
-    against what the new image carries, then updates what is older, or wipes,
-    as needed. One part of the rule is decided (owner, 2026-12-10):
-    settings and passwords survive an update from one Deneb image to a
-    newer one. A factory reset clears them, and the two installs above
-    carry nothing over. The rest of the rule, for other user data such as
-    print files, is not written yet; the owner approves it before the
-    updater is built.
+    against what the new image carries, and updates what is older. An
+    update from one Deneb image to a newer one keeps the user's data
+    (owner decisions, 2026-12-10): settings, passwords, and everything on
+    the SD card. A factory reset erases them, and the SD card reformat
+    option erases the card. The two installs above carry no setting and no
+    password over.
 - **Install route.** A printer on UltiMaker firmware or old Deneb installs the
   image from one file on a USB stick, chosen in the firmware-update screen it
   already has. Bootloader USB recovery with the reset button is the fallback.
@@ -173,21 +172,13 @@ from step 2, the first step that writes flash.
 
 ## Open Owner Decisions
 
-These are not decided, and each is the project owner's to make. Work that
-depends on one stops and asks. It does not pick an answer, and a proposal in
-this document is not a decision. When the owner decides, the decision is
-written at the place the last column names and the row is removed.
+No owner decision is open (2026-12-10). The six that were listed here were
+decided on that day, and each is written at the place the list named.
 
-| Decision | Needed before | Written at |
-| --- | --- | --- |
-| The rule for when an update from one Deneb image to a newer one wipes user data other than settings and passwords. Those survive an update (decided 2026-12-10) | The updater is built (step 5) | Direction, "Three install paths" |
-| Whether and how the installer installs an image without a Deneb signature, and whether it accepts a raw OpenWrt image at all | The installer is built (step 5) | Phase 4 item 2 |
-| The release channels, and what a scheduled build is offered as | The release process is built (step 5) | Phase 4 item 9 |
-| Whether the printer checks for a newer Deneb release and tells the owner | Together with the release channels | Phase 6, Part A, item 3 |
-| Whether authentication for network control must be in place for the first release | An image is offered to users | Phase 4 item 9 |
-| Wi-Fi setup without a USB stick | That work starts (step 7) | Phase 6, Part A, item 3 |
-
-None of these holds back step 1.
+A decision that is the project owner's to make is listed here until it is
+made. Work that depends on one stops and asks. It does not pick an answer,
+and a proposal in this document is not a decision. When the owner decides,
+the decision is written where it applies and its entry is removed.
 
 Some choices are engineering choices, not owner decisions. Whoever does the
 work makes them, measures where the item says to measure, and records the
@@ -719,18 +710,20 @@ Phase 3 item 6 is step 4.
    old `.deneb` update packages. Before it writes or runs anything, the
    installer verifies the signature of a Deneb file, and checks that any image
    is built for this printer's board and flash layout; it refuses a file that
-   fails either check. Whether and how it installs an image without a Deneb
-   signature (an UltiMaker image or a raw OpenWrt image) is the owner's
-   decision and is not made yet. The proposal is that such an image is never
-   installed silently: the installer names what it is and asks for
-   confirmation. A raw OpenWrt image needs that decision most: it is not
-   Deneb, and it brings back upstream defaults that the Deneb image removes,
-   such as router networking with a DHCP server and a reset key that erases
-   settings. An update to a newer Deneb image compares versions and replaces
-   only what is older, including the controller firmware.
+   fails either check. An image without a Deneb signature is handled as the
+   owner decided (2026-12-10). An UltiMaker firmware image is accepted as a
+   return to UltiMaker firmware: the installer names what it is, warns in
+   red text, and installs it only after the user confirms. A raw OpenWrt
+   image is refused. It is not Deneb, and it brings back upstream defaults
+   that the Deneb image removes, such as router networking with a DHCP
+   server and a reset key that erases settings. Bootloader USB recovery
+   stays the route for someone who wants such an image anyway. An update to
+   a newer Deneb image compares versions and replaces only what is older,
+   including the controller firmware.
    Offer firmware installation from USB in the touchscreen advanced settings.
 3. Make factory reset return the printer to a freshly installed Deneb: erase
-   mutable Linux state, restore the motion controller's stored settings to
+   mutable Linux state and what Deneb keeps on the SD card (owner decision,
+   2026-12-10), restore the motion controller's stored settings to
    defaults, switch SSH off and restore its default password (item 10), and
    start a first-run setup wizard. Trigger it from the
    touchscreen and from a deliberate reset-button hold while Deneb is running;
@@ -750,8 +743,11 @@ Phase 3 item 6 is step 4.
    signed releases, rollback metadata, and factory/official restore instructions.
 9. Build the image's release process new: scheduled builds, release
    publication, and release channels. Nothing from the old `get-started`
-   release workflow or the `.deneb` package channels is reused. The owner
-   decides the channels and what a scheduled build is offered as. Publication
+   release workflow or the `.deneb` package channels is reused. There are
+   two channels (owner decision, 2026-12-10). Stable holds tagged releases
+   and is what the site offers. Test builds holds the scheduled builds; they
+   are labelled for developers, and the install page does not link to them.
+   Until the conditions below hold, only test builds exist. Publication
    follows the rules already set in Direction and Phase 3 item 8. An image is
    offered to users only when all of these are true:
    - the install route and both recovery routes are proven on hardware;
@@ -767,9 +763,9 @@ Phase 3 item 6 is step 4.
      default password (item 10);
    - the Web UI is served over HTTPS (item 12).
 
-   Whether authentication for network control must also be in place for the
-   first release is the owner's decision and is not made yet. Without that
-   decision it is Phase 6, Part B.
+   Authentication for network control is not a condition for the first
+   release (owner decision, 2026-12-10). It stays a feature of Phase 6,
+   Part B.
 10. Give the image SSH as a standard feature (owner decision, 2026-12-10):
     - SSH is off after an install and after a factory reset;
     - the owner of the printer switches it on and off from the touchscreen
@@ -956,17 +952,21 @@ Three rules hold for the whole phase:
    - Every defect in
      [PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks)
      that is still open when step 6 is done.
-3. Decide the two stock functions that have no agreed replacement. Each is an
-   owner decision made before its work starts:
+3. Replace the two stock functions below as the owner decided (2026-12-10):
    - Wi-Fi setup without a USB stick. UltiMaker firmware used an access point
      and a setup page; Deneb is client only and reads a `wifi.txt` file from
-     USB. The access point does not come back.
+     USB. The access point does not come back. Deneb adds a Wi-Fi page to
+     the Web UI, reached over Ethernet, and keeps the USB file. Setup on the
+     touchscreen would need an on-screen keyboard, which Deneb does not
+     have; that is on the wishlist of Part B.
    - Telling the owner that a newer firmware exists. UltiMaker firmware
      checked for updates by itself and showed a notice. Old Deneb does not
      use that notice and does not install UltiMaker updates, and a Deneb
-     image is installed from USB. Whether the printer checks for a newer
-     Deneb release is decided together with the release channels of Phase 4
-     item 9. It never installs one silently.
+     image is installed from USB. The printer does not check by itself. A
+     "Check for update" button on the touchscreen and in the Web UI looks
+     for a newer Deneb release only when it is pressed, shows what it
+     found, and never installs anything. Anything more is on the wishlist
+     of Part B.
 
 Dropped on purpose, and not parity gaps:
 
@@ -988,7 +988,7 @@ yet.
 | Touchscreen: swipe scrolling and drag sliders, the Status, Manual Control, and Temperature screens, language selection, and the Cygnus Observatory theme | Built | The full screen catalog passes on the image in idle, printing, paused, error, material, update, network, recovery, and populated-USB states |
 | Printing from Cura over the local network: discovery, upload, monitor, pause, resume, cancel, and the Cura plugin | Built. Cura 5.13 normal paths proven on old Deneb | Failed-upload cleanup and other failure paths pass, on the Cura versions the site names as supported |
 | Web UI and REST API: status, job, temperatures, upload, pause, resume, cancel, heating, guarded motion | Built as a minimum product | The [first-class requirements](WEB_UI.md#first-class-product-requirements) are met: upload progress and cancel, free-space handling, job history, local and USB file management, diagnostics, update, reboot and degraded-state pages, accessible presentation (Phase 2 increment D) |
-| Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | Planned. The Cura routes accept uploads and job control without authentication today. The trust-model statement on the site is a release condition (Phase 4 item 9); whether authentication is one too is an open owner decision | A written trusted-LAN security model, implemented and tested |
+| Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | Planned. The Cura routes accept uploads and job control without authentication today. The trust-model statement on the site is a release condition (Phase 4 item 9); authentication is not one (owner decision, 2026-12-10) | A written trusted-LAN security model, implemented and tested |
 | Extruder jog in the Web UI | Planned; held back on purpose | Added only with safe-temperature gating |
 | Network setup from USB files, Wi-Fi and Ethernet | Built | Proven on the image's client-only network configuration |
 | Material profile import from USB | Built | Proven on the image |
@@ -1001,6 +1001,17 @@ yet.
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.
+
+Wishlist (owner, 2026-12-10). The owner wants these later. They have no
+priority and no order, their details are settled when someone picks one up,
+and they are not part of the exit gate. An item gets a row in the table
+before work on it starts:
+
+- a startup melody from the buzzer (the sound row above has the intended
+  feel);
+- an on-screen keyboard for the touchscreen, and with it Wi-Fi setup on the
+  touchscreen;
+- more than the "Check for update" button of Part A item 3.
 
 Exit gate: the repeated comparison shows every stock function as present,
 replaced, or dropped by owner decision; every feature in Part B has

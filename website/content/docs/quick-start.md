@@ -65,9 +65,8 @@ What to expect from that install:
   and gets its address from your router. Deneb runs no access point and no
   setup portal.
 - **Later Deneb versions install from USB too.** The updater compares the new
-  image with what is on the printer, then updates what is older, or wipes, as
-  needed. Your settings and passwords survive an update. The rule for your
-  other data is not decided yet.
+  image with what is on the printer and updates what is older. An update
+  keeps your settings, your passwords, and everything on the SD card.
 
 ## Recovery and the way back
 
