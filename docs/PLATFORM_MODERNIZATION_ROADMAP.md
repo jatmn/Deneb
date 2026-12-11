@@ -496,10 +496,10 @@ exit gate of increment D, in Phase 6.
      size (owner decision, 2026-12-10). UltiMaker firmware always makes two
      4 GiB partitions and leaves the rest unused; on the owner's 16 GB card
      that is about 6.4 GiB. The image does not follow UltiMaker's rules for
-     the card; its layout is Deneb's own (owner decision, 2026-12-10). How
-     the space is divided is not decided. The proposal is a log partition
-     of a fixed size and a print-file partition that takes all the rest.
-     The layout has to fit a card sold as 8 GB, the smallest the image asks
+     the card; its layout is Deneb's own (owner decision, 2026-12-10): a
+     log partition of a fixed size and a print-file partition that takes
+     all the rest. The size of the log partition is not decided. The
+     layout has to fit a card sold as 8 GB, the smallest the image asks
      for. UltiMaker's layout needs slightly more than 8 GiB (same
      findings), and a card sold as 8 GB holds less than that. A card that
      already has UltiMaker's two partitions is not erased for that reason:
