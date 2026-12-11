@@ -732,6 +732,11 @@ Phase 3 item 6 is step 4.
    start a first-run setup wizard. Trigger it from the
    touchscreen and from a deliberate reset-button hold while Deneb is running;
    holding the button at power-up keeps its bootloader recovery role.
+   With either trigger, nothing is erased before the user confirms on the
+   touchscreen. The confirmation says in red text what is erased, and names
+   the print files, print history, material catalog, and logs on the SD
+   card. This follows the card rule of Phase 3 item 3: nothing on a card is
+   erased without the user's confirmation.
 4. Implement A/B or recovery-partition strategy if the flash layout permits;
    otherwise require a tested U-Boot recovery image and atomic-enough update
    procedure.
