@@ -1,8 +1,8 @@
 ---
 title: Building Deneb
 kicker: "04 // Building From Source"
-subtitle: "The Deneb firmware image cannot be built yet. This page says what the build will be and what the repository builds today."
-badge: "Not available yet"
+subtitle: "An early base OpenWrt image build exists for developers, without the printer hardware drivers or Deneb packages yet. Nothing you can build today is a Deneb release."
+badge: "Early developer build"
 badgeType: warn
 audience: "Developers"
 weight: 120
@@ -10,20 +10,29 @@ releaseNotice: false
 ---
 
 <div class="deneb-callout deneb-callout-danger">
-  <p class="deneb-callout-title">There is no image build yet</p>
-  <p>The recipe that builds the Deneb firmware image has not been written. Nothing you can build from the repository today is a Deneb release.</p>
+  <p class="deneb-callout-title">There is no installable Deneb image yet</p>
+  <p>Step 1 of the image build has started: the repository now builds a client-only OpenWrt <code>v25.12.6</code> base image on Linux and in GitHub Actions, verified to contain no Python. It does not yet include the printer device tree, display, touch, backlight, reset button, or Deneb packages. Do not flash it to a printer; nothing you can build today is a Deneb release.</p>
 </div>
 
-## What the image build will be
+## What the image build does now
 
-- GitHub Actions builds the release image on Linux from a clean checkout.
-- Its inputs are public: a pinned OpenWrt release, the Deneb configuration,
-  the printer's device tree, patches, and the Deneb packages.
-- The repository carries that recipe. It does not carry the operating-system
-  source or any UltiMaker application file.
+- GitHub Actions (`.github/workflows/image.yml`) and developers run the same
+  Linux build script (`bash image/build.sh`) from a clean checkout.
+- Its inputs are public: pinned OpenWrt `v25.12.6` and its `packages` feed
+  in `image/openwrt-pin.sh`, the client-only configuration seed
+  (`image/config.seed`), default rootfs configuration (`image/files/`), and
+  minimal patches (`image/patches/`).
+- The build finishes by checking the root filesystem and package list to fail
+  if Python is present in any form, and verifies that SSH is disabled at boot
+  with a non-empty default `root` password and client-only networking.
+- The repository carries only the recipe, never the operating-system source
+  or any UltiMaker application file.
 - There is no Windows build.
 
-Build instructions will be published here when the first image builds. See
+Developer instructions for running `image/build.sh` are in
+[image/README.md](https://github.com/jatmn/Deneb/blob/main/image/README.md).
+The printer device tree, display, touch, backlight/reset button, and Deneb
+packages are added in the remaining pieces of step 1. See
 [Installing Deneb](/docs/quick-start/#progress) for progress.
 
 ## What the repository builds today

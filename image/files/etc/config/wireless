@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MPL-2.0
+# Client-only Wi-Fi station configuration (disabled until configured).
+# Pre-defining radio0 with its MT7688 platform path prevents OpenWrt's
+# mac80211 first-boot generator from creating a default access-point section.
+
+config wifi-device 'radio0'
+	option type 'mac80211'
+	option path 'platform/10300000.wmac'
+	option band '2g'
+	option htmode 'HT20'
+	option disabled '1'
+
+config wifi-iface 'default_radio0'
+	option device 'radio0'
+	option network 'wwan'
+	option mode 'sta'
+	option disabled '1'

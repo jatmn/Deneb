@@ -1,0 +1,15 @@
+Pass DISABLED_SERVICES through to prepare_rootfs so the source build can
+leave services such as dropbear disabled in /etc/rc.d without relying on
+first-boot scripts.
+
+--- a/package/Makefile
++++ b/package/Makefile
+@@ -123,7 +123,7 @@ endif
+ 
+ 	$(CP) $(TARGET_DIR) $(TARGET_DIR_ORIG)
+ 
+-	$(call prepare_rootfs,$(TARGET_DIR),$(TOPDIR)/files)
++	$(call prepare_rootfs,$(TARGET_DIR),$(TOPDIR)/files,$(DISABLED_SERVICES))
+ 
+ $(curdir)/index: FORCE
+ 	@echo Generating package index...

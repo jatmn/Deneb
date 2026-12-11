@@ -110,9 +110,10 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 - `dfsvc/`: native C Digital Factory connector.
 - `cura/`: existing Cura compatibility plugin; Python exception, not a
   general implementation pattern.
-- `image/`: the Deneb image recipe (OpenWrt pin, configuration seed, device
-  tree, patches, default files, Deneb packages). Planned; it does not exist
-  until step 1 of the planned sequence adds it.
+- `image/`: the Deneb image recipe (OpenWrt `v25.12.6` pin, configuration seed,
+  default rootfs files, minimal patches, build script, and no-Python/policy
+  checks). Device tree (`image/dts/`) and Deneb packages (`image/packages/`)
+  follow in pieces 2 to 6 of step 1.
 - `motion-controller/stock/`: the carried stock controller firmware and its
   record. Never edited or regenerated.
 - `packages/ssh-bootstrap/`: the retired get-started package. Not the place
@@ -218,6 +219,7 @@ shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linu
   tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh \
   tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
 shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
+shellcheck image/openwrt-pin.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh
 npm ci --ignore-scripts --prefix tools/eslint
 bash tools/eslint-web-selftest.sh
 sh tools/setup-mbedtls-selftest.sh
@@ -226,6 +228,7 @@ sh tools/ssh-bootstrap-patch-selftest.sh
 sh tools/png-to-rgb565-selftest.sh
 bash tools/select-ci-validation-selftest.sh
 sh tools/ci-apt-install.sh --selftest
+bash image/check-no-python-selftest.sh
 bash tools/deneb-compile-all-selftest.sh
 bash tools/deneb-stock-menu-prune-selftest.sh
 bash tools/deneb-printsvc-smoke-selftest.sh
@@ -252,6 +255,19 @@ sh tools/setup-mbedtls.sh "$PWD/build/ci-mbedtls"
 cmake -S dfsvc -B build/ci-dfsvc -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
 cmake --build build/ci-dfsvc --parallel
 ctest --test-dir build/ci-dfsvc --output-on-failure
+```
+
+Deneb OpenWrt image recipe (`image/`, `.github/workflows/image.yml`):
+
+- Changes under `image/` or `.github/workflows/image.yml` select the `shell`
+  lane in `tools/select-ci-validation.sh` (running `check-shell-scripts.sh`,
+  full-severity `shellcheck`, and `bash image/check-no-python-selftest.sh`)
+  and trigger `.github/workflows/image.yml`, which runs `bash image/build.sh`
+  and uploads checksummed image artifacts without publishing a release.
+
+```sh
+bash image/check-no-python-selftest.sh
+bash image/build.sh
 ```
 
 A package build is not valid unless the release wrapper and package audits

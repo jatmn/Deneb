@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Deneb image
+
+# Builds the Deneb OpenWrt image from the pinned upstream sources under image/
+# and retains the built images, package manifest, resolved config, and SHA-256
+# checksums as a workflow artifact. This workflow publishes nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "image/**"
+      - ".github/workflows/image.yml"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - "image/**"
+      - ".github/workflows/image.yml"
+  workflow_dispatch:
+    inputs:
+      use_cache:
+        description: "Reuse cached upstream source tarballs (verified by OpenWrt SHA-256 checks)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: image-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
+
+      - name: Reclaim runner disk space
+        run: |
+          set -euo pipefail
+          df -h / "$RUNNER_TEMP"
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost
+          df -h / "$RUNNER_TEMP"
+
+      - name: Install OpenWrt build host prerequisites
+        run: |
+          sh tools/ci-apt-install.sh \
+            binutils \
+            build-essential \
+            file \
+            gawk \
+            gettext \
+            git \
+            libncurses-dev \
+            libssl-dev \
+            python3-setuptools \
+            rsync \
+            unzip \
+            wget \
+            zlib1g-dev \
+            zstd
+
+      - name: Run Python check self-test
+        run: bash image/check-no-python-selftest.sh
+
+      # Only upstream source tarballs (dl/) are cached; OpenWrt verifies every
+      # archive against the SHA-256 recorded in the pinned Makefiles and fetches
+      # from upstream whenever an archive is missing or mismatched.
+      - name: Restore OpenWrt download cache
+        if: github.event_name != 'workflow_dispatch' || inputs.use_cache != false
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openwrt-dl
+          key: openwrt-dl-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('image/openwrt-pin.sh', 'image/config.seed') }}
+          restore-keys: |
+            openwrt-dl-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-
+
+      - name: Build Deneb OpenWrt image
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/openwrt-dl"
+          bash image/build.sh \
+            --work-dir "$RUNNER_TEMP/openwrt-build" \
+            --output-dir build/image \
+            --dl-dir "$RUNNER_TEMP/openwrt-dl"
+
+      - name: Record build summary
+        run: |
+          set -euo pipefail
+          {
+            echo "### Deneb OpenWrt image build"
+            echo ""
+            echo '```'
+            cat build/image/build-metadata.txt
+            echo '```'
+            echo ""
+            echo "#### Artifacts and SHA-256 checksums"
+            echo ""
+            echo '```'
+            ls -lh build/image
+            echo ""
+            cat build/image/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          df -h / "$RUNNER_TEMP"
+
+      - name: Upload image artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: deneb-openwrt-image
+          path: build/image/
+          if-no-files-found: error
+          retention-days: 14

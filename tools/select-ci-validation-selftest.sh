@@ -222,4 +222,25 @@ git -C "$repo" add .
 git -C "$repo" commit -qm extensionless-text
 assert_lanes false false false "$(run_selector pull_request)"
 
+mkdir -p "$repo/image/files/etc/config"
+printf '#!/usr/bin/env bash\n' > "$repo/image/build.sh"
+git -C "$repo" add .
+git -C "$repo" commit -qm image-script
+assert_lanes false true false "$(run_selector pull_request)"
+
+printf 'CONFIG_TARGET_ramips=y\n' > "$repo/image/config.seed"
+git -C "$repo" add .
+git -C "$repo" commit -qm image-seed
+assert_lanes false true false "$(run_selector pull_request)"
+
+printf "config interface 'lan'\n" > "$repo/image/files/etc/config/network"
+git -C "$repo" add .
+git -C "$repo" commit -qm image-rootfs-file
+assert_lanes false true false "$(run_selector pull_request)"
+
+printf 'name: Deneb image\n' > "$repo/.github/workflows/image.yml"
+git -C "$repo" add .
+git -C "$repo" commit -qm image-workflow
+assert_lanes false true false "$(run_selector pull_request)"
+
 printf 'CI validation selector self-test: PASS\n'

@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+#
+# Verify Piece 1 image policy invariants on the finished OpenWrt root
+# filesystem and installed-package manifest:
+#   - SSH server (dropbear) is installed, disabled at boot, and root has a
+#     non-empty password hash in /etc/shadow (0600).
+#   - Networking is client-only (DHCP clients, station-only wpa_supplicant,
+#     no AP mode, no AP-capable Wi-Fi daemon, no DHCP/DNS server).
+#   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
+#     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
+#
+# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE
+
+set -euo pipefail
+
+usage() {
+    printf 'usage: %s --rootfs DIR --manifest FILE\n' "$0" >&2
+    exit 2
+}
+
+rootfs=''
+manifest=''
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --rootfs)
+            [ "$#" -ge 2 ] || usage
+            rootfs=$2
+            shift 2
+            ;;
+        --manifest)
+            [ "$#" -ge 2 ] || usage
+            manifest=$2
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            ;;
+        *)
+            usage
+            ;;
+    esac
+done
+
+if [ -z "$rootfs" ] || [ -z "$manifest" ]; then
+    usage
+fi
+while [ "$rootfs" != "/" ] && [ "${rootfs%/}" != "$rootfs" ]; do
+    rootfs=${rootfs%/}
+done
+[ -d "$rootfs" ] || { printf 'FAIL: missing rootfs: %s\n' "$rootfs" >&2; exit 1; }
+[ -s "$manifest" ] || { printf 'FAIL: missing or empty manifest: %s\n' "$manifest" >&2; exit 1; }
+
+failures=0
+fail() {
+    printf 'FAIL [image-policy]: %s\n' "$1" >&2
+    failures=$((failures + 1))
+}
+
+# 1. SSH server installed, disabled at boot, and non-empty root password.
+[ -x "$rootfs/usr/sbin/dropbear" ] || fail "dropbear binary missing at /usr/sbin/dropbear"
+
+shopt -s nullglob
+dropbear_rc=("$rootfs"/etc/rc.d/S*dropbear*)
+shopt -u nullglob
+if [ "${#dropbear_rc[@]}" -gt 0 ]; then
+    fail "dropbear boot symlink exists: ${dropbear_rc[*]#"$rootfs"}"
+fi
+
+dropbear_cfg="$rootfs/etc/config/dropbear"
+if [ ! -f "$dropbear_cfg" ]; then
+    fail "missing /etc/config/dropbear"
+else
+    if ! grep -Eq "^[[:space:]]*option[[:space:]]+enable[[:space:]]+'?0'?" "$dropbear_cfg"; then
+        fail "/etc/config/dropbear does not set option enable '0'"
+    fi
+    if grep -Eq "^[[:space:]]*option[[:space:]]+enable[[:space:]]+'?1'?" "$dropbear_cfg"; then
+        fail "/etc/config/dropbear enables dropbear"
+    fi
+fi
+
+shadow="$rootfs/etc/shadow"
+if [ ! -f "$shadow" ]; then
+    fail "missing /etc/shadow"
+else
+    shadow_mode=$(stat -c '%a' "$shadow")
+    if [ "$shadow_mode" != "600" ] && [ "$shadow_mode" != "640" ] && [ "$shadow_mode" != "400" ]; then
+        fail "/etc/shadow has overly permissive mode $shadow_mode (expected 600)"
+    fi
+    root_line=$(awk -F: '$1 == "root" { print; exit }' "$shadow")
+    if [ -z "$root_line" ]; then
+        fail "/etc/shadow has no root entry"
+    else
+        root_hash=$(printf '%s\n' "$root_line" | awk -F: '{ print $2 }')
+        root_lstchg=$(printf '%s\n' "$root_line" | awk -F: '{ print $3 }')
+        # Literal crypt algorithm prefixes ($6$, $5$, $2b$, $1$), not shell variables.
+        # shellcheck disable=SC2016
+        case "$root_hash" in
+            '$6$'*|'$5$'*|'$2b$'*|'$1$'*)
+                if [ "${#root_hash}" -lt 20 ]; then
+                    fail "/etc/shadow root password hash looks truncated"
+                fi
+                ;;
+            *)
+                fail "/etc/shadow root entry does not have a valid non-empty crypt password hash"
+                ;;
+        esac
+        if [ "$root_lstchg" = "0" ]; then
+            fail "/etc/shadow root entry has last-change=0 (forces password expiry)"
+        fi
+    fi
+fi
+
+# 2. Client-only networking and no AP-capable Wi-Fi daemon or DHCP/DNS server.
+[ -x "$rootfs/usr/sbin/wpa_supplicant" ] || fail "station-only /usr/sbin/wpa_supplicant missing"
+for forbidden_bin in \
+    /usr/sbin/hostapd \
+    /usr/sbin/wpad \
+    /usr/sbin/dnsmasq \
+    /usr/sbin/odhcpd \
+    /usr/sbin/uhttpd \
+    /www/cgi-bin/luci
+do
+    if [ -e "$rootfs$forbidden_bin" ] || [ -L "$rootfs$forbidden_bin" ]; then
+        fail "forbidden binary/path exists in rootfs: $forbidden_bin"
+    fi
+done
+
+net_cfg="$rootfs/etc/config/network"
+if [ ! -f "$net_cfg" ]; then
+    fail "missing /etc/config/network"
+else
+    if ! grep -Eq "^[[:space:]]*option[[:space:]]+proto[[:space:]]+'?dhcp'?" "$net_cfg"; then
+        fail "/etc/config/network does not configure DHCP client interfaces"
+    fi
+    if grep -Fq "192.168.1.1" "$net_cfg"; then
+        fail "/etc/config/network still contains static router LAN IP 192.168.1.1"
+    fi
+    if grep -Eq "^[[:space:]]*option[[:space:]]+type[[:space:]]+'?bridge'?" "$net_cfg"; then
+        fail "/etc/config/network contains router bridge configuration"
+    fi
+fi
+
+wifi_cfg="$rootfs/etc/config/wireless"
+if [ ! -f "$wifi_cfg" ]; then
+    fail "missing /etc/config/wireless"
+else
+    if grep -Eq "^[[:space:]]*option[[:space:]]+mode[[:space:]]+'?ap'?" "$wifi_cfg"; then
+        fail "/etc/config/wireless configures access-point mode"
+    fi
+    if ! grep -Eq "^[[:space:]]*option[[:space:]]+mode[[:space:]]+'?sta'?" "$wifi_cfg"; then
+        fail "/etc/config/wireless does not configure station mode"
+    fi
+fi
+
+# 3. Installed package manifest checks.
+pkgs=$(awk '{ print $1 }' "$manifest")
+for required_pkg in dropbear wpa-supplicant-mbedtls; do
+    if ! printf '%s\n' "$pkgs" | grep -Fxq "$required_pkg"; then
+        fail "required package missing from manifest: $required_pkg"
+    fi
+done
+
+# Note: hostapd-common contains OpenWrt's shared netifd/procd scripts for
+# wpa_supplicant and does not ship the hostapd AP daemon binary.
+while IFS= read -r pkg; do
+    [ -n "$pkg" ] || continue
+    case "$pkg" in
+        hostapd-common) continue ;;
+        dnsmasq|dnsmasq-*|odhcpd|odhcpd-*|wpad|wpad-*|hostapd|hostapd-*|luci|luci-*|uhttpd|uhttpd-*|ppp|ppp-*|firewall|firewall4|nftables|nftables-*|gcc|gcc-*|g++|binutils|sqlite*|mariadb*|postgresql*|pip|pip-*|python*|setuptools*)
+            fail "forbidden package installed in manifest: $pkg"
+            ;;
+    esac
+done <<EOF
+$pkgs
+EOF
+
+if [ "$failures" -ne 0 ]; then
+    printf 'FAIL: image policy check failed with %d violation(s)\n' "$failures" >&2
+    exit 1
+fi
+
+printf 'PASS: image policy checks passed for %s\n' "$rootfs"

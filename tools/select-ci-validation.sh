@@ -60,7 +60,7 @@ else
                 ;;
             *.sh) shell=true ;;
             .github/workflows/ci.yml) shell=true; bootstrap=true ;;
-            .github/workflows/cura-plugin.yml)
+            .github/workflows/cura-plugin.yml|.github/workflows/image.yml|image/*)
                 shell=true
                 ;;
         esac

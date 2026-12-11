@@ -237,10 +237,20 @@ jobs:
           fetch-depth: 1
           submodules: false
 
-      - name: Confirm shellcheck
+      - name: Confirm shellcheck and image selftest tools
         run: |
+          packages=()
           if ! command -v shellcheck >/dev/null; then
-            sh tools/ci-apt-install.sh shellcheck
+            packages+=(shellcheck)
+          fi
+          if ! command -v cc >/dev/null; then
+            packages+=(gcc libc6-dev)
+          fi
+          if ! command -v readelf >/dev/null || ! command -v strings >/dev/null; then
+            packages+=(binutils)
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            sh tools/ci-apt-install.sh "${packages[@]}"
           fi
 
       - name: Check shell syntax and style
@@ -253,9 +263,11 @@ jobs:
           shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-mbedtls.sh tools/setup-mbedtls-selftest.sh tools/setup-lvgl.sh tools/setup-lvgl-selftest.sh tools/build-get-started.sh tools/build-update-release.sh tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
           sh tools/write-package-checksum-selftest.sh
           shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
+          shellcheck image/openwrt-pin.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh
           sh tools/ssh-bootstrap-patch-selftest.sh
           bash tools/select-ci-validation-selftest.sh
           sh tools/ci-apt-install.sh --selftest
+          bash image/check-no-python-selftest.sh
 
   linux-bootstrap-validation:
     needs: select-validation
