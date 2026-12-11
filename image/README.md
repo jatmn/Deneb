@@ -230,6 +230,14 @@ kernel configuration of a target: `toolchain/kernel-headers/Makefile` of the
 pinned OpenWrt sets `FILES_DIR :=` and `PATCH_DIR := ./patches`. Read those
 two lines again when `openwrt-pin.sh` moves to another OpenWrt release.
 
+The rule goes by what the two stages build from, not by what `make` reads.
+`make` reads `package/Makefile`, and the list of packages that OpenWrt makes
+from the other package Makefiles, in every stage. A patch under `package/`
+that sets a variable or a rule there for the tools or the toolchain to use
+is not noticed, and the archive stays in use. No patch here does that, and a
+change that adds one has to raise `BUILD_ARCHIVE_FORMAT` in
+`image/build-archives.sh`, which discards every saved archive.
+
 Every other patch is part of that identity, and changing it builds the tools
 and the toolchain again: a patch to `include/`, `rules.mk`, `scripts/`,
 `tools/`, `toolchain/` or `target/linux/generic/`, to the `Makefile` or a

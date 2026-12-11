@@ -93,6 +93,13 @@ archive_patch_paths() {
 # "PATCH_DIR := ./patches". Check those two lines again when the OpenWrt pin
 # moves to another release.
 #
+# The rule goes by what those stages build from, not by what make reads.
+# make reads package/Makefile, and the list of packages that OpenWrt makes
+# from the other package Makefiles, in every stage. A patch under package/
+# that sets a variable or a rule there for the tools or the toolchain to use
+# is not noticed. A change with such a patch has to raise
+# BUILD_ARCHIVE_FORMAT.
+#
 # Everything else counts as reaching the tools: include/, rules.mk, scripts/,
 # tools/, toolchain/, target/linux/generic/, the Makefile and target.mk of a
 # target, a path with "..", a path that archive_patch_paths printed as "?",
