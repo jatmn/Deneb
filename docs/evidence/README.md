@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [OPENWRT_25.12.6_DISPLAY_2026-12-11.md](OPENWRT_25.12.6_DISPLAY_2026-12-11.md) | Step 1 piece 3 ILI9341 driver choice, framebuffer contract and RAM-boot checks |
 | [OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md) | Step 1 piece 2 target proof: CI-built Deneb OpenWrt 25.12.6 / Linux 6.12.112 RAM-boot artifact with committed printer device tree boots on the UltiMaker 2+ Connect to a serial console with identical before/after hashes across all compared flash partitions (all except the installed firmware's writable overlay) |
 | [CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md](CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md) | How UltiMaker's firmware programs the motion controller's bootloader from the Omega2+ module, read from the stock image, and the boards and connectors that carry it, from the owner's photos; also a test on the printer that sounds the buzzer through GPIO 18 |
 | [OPENWRT_6.12_TARGET_PROBE_2026-12-09.md](OPENWRT_6.12_TARGET_PROBE_2026-12-09.md) | Non-destructive RAM boot of the upstream OpenWrt 25.12.6 / Linux 6.12 kernel on one printer: bootloader behaviour, what works, and what an owned image must fix |

@@ -7,7 +7,7 @@ firmware image targeting the UltiMaker 2+ Connect (Onion Omega2+ module,
 MT7688, 32 MB flash), as specified in
 [docs/PLATFORM_MODERNIZATION_ROADMAP.md](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
 
-## Current scope (Step 1, piece 2)
+## Current scope (Step 1, piece 3)
 
 Pieces 1 and 2 deliver the base OpenWrt `v25.12.6` recipe, the committed
 UltiMaker 2+ Connect device tree (`image/dts/mt7628an_ultimaker_um2-connect.dts`)
@@ -18,9 +18,19 @@ client-only networking defaults, SSH-off-at-boot configuration with a
 non-empty `root` password, the no-Python, image-policy, and RAM-boot/DTB
 audits, and `.github/workflows/image.yml`.
 
-Not in this recipe yet (planned for pieces 3 to 6 of step 1):
+Piece 3 builds the Linux `fb_ili9341` driver into the kernel. It provides
+fbdev with deferred I/O for the shared `/dev/fb0` mapping used by
+[`deneb-ui`](../ui/src/drivers/fb_driver.c). The expected format is
+320x240 RGB565, 640 bytes per line. The panel uses SPI0 CS1 in mode 0 at up
+to 9,666,600 Hz, with D/C on GPIO 3 and active-low reset on GPIO 15. The
+device tree supplies the panel initialization including display inversion.
+The bootloader leaves the backlight on. The driver has no backlight GPIO
+and the image omits `kmod-pwm-mediatek-ramips`.
+See the [driver choice and test evidence](../docs/evidence/OPENWRT_25.12.6_DISPLAY_2026-12-11.md)
+for the hardware validation boundary.
 
-- ILI9341 display driver,
+Not in this recipe yet (planned for pieces 4 to 6 of step 1):
+
 - FT5422 touch interrupt fix,
 - GPIO 19 backlight / GPIO 38 reset button configuration,
 - Deneb component packages (`image/packages/`), lighttpd, and the carried
@@ -47,7 +57,7 @@ Nothing in step 1 writes flash or publishes a release.
   (removes `/keys` reset button and upstream's 40 MHz `spidev@1` node, marks
   the `0x1f30000` `firmware` and `0x80000` `user` flash partitions read-only,
   disables `ethernet` and `esw`, and adds the I2C `0x38` `edt,edt-ft5406`
-  touch controller node).
+  touch controller node and the SPI display described above).
 - `files/`: default rootfs overlay (`/etc/config/network`,
   `/etc/config/wireless`, `/etc/config/dropbear`, `/etc/config/system`, and
   `/etc/shadow` with the Phase 4 item 10 default `root` password `deneb`).
@@ -61,6 +71,9 @@ Nothing in step 1 writes flash or publishes a release.
     device profile (`IMAGE_SIZE := 31936k`, `KERNEL_INITRAMFS := kernel-bin |
     append-dtb`, `-ramboot.bin` suffix) and registers `ultimaker,um2-connect`
     in `02_network`.
+  - `004-mt76x8-ili9341.patch` enables fbdev, its device interface, fbtft
+    and the ILI9341 driver in the target kernel configuration. No driver
+    source changes or additional downloads are needed.
 - `build.sh`: single build entry point run by both developers and
   `.github/workflows/image.yml`.
 - `build-archives.sh` and `build-archives-selftest.sh`: the functions behind
@@ -75,7 +88,10 @@ Nothing in step 1 writes flash or publishes a release.
 - `check-ramboot.sh` and `check-ramboot-selftest.sh`: post-build audit (and
   self-test) verifying that the RAM-boot artifact is a raw decompressed
   kernel with the exact compiled printer DTB appended, and that the compiled
-  DTB preserves every piece 2 hardware and read-only flash invariant.
+  DTB preserves the hardware and read-only flash invariants. Checks include
+  the display wiring, mode, rotation, transfer buffer and init sequence.
+  The audit looks for the driver name and compatible string in the raw
+  kernel before the DTB. Only a target test can prove binding and output.
 
 ## Building locally on Linux
 
