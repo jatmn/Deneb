@@ -119,6 +119,13 @@ set(DENEB_API_INCLUDE_DIRS
 add_executable(deneb-api ${DENEB_API_SOURCES})
 target_include_directories(deneb-api PRIVATE ${DENEB_API_INCLUDE_DIRS})
 
+option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
+if(DENEB_IMAGE_STORAGE)
+    target_sources(deneb-api PRIVATE ../common/print/sd_card.c ../common/print/background_action.c)
+    target_compile_definitions(deneb-api PRIVATE DENEB_IMAGE_STORAGE)
+endif()
+
+
 # Host stub build (no ZMQ)
 option(BUILD_HOST_STUB "Build with stub ZMQ for host testing" OFF)
 
@@ -169,6 +176,16 @@ target_compile_options(deneb-sse-tests PRIVATE -ffunction-sections -fdata-sectio
 target_link_options(deneb-sse-tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(deneb-sse-tests PRIVATE pthread)
 add_test(NAME deneb-sse-tests COMMAND deneb-sse-tests)
+add_executable(deneb-storage-upload-tests tests/test_storage_upload.c src/api_http.c
+    ../common/print/background_action.c)
+target_include_directories(deneb-storage-upload-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
+target_compile_definitions(deneb-storage-upload-tests PRIVATE
+    DENEB_IMAGE_STORAGE DENEB_UPLOAD_TEMP_DIR=".")
+target_compile_options(deneb-storage-upload-tests PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(deneb-storage-upload-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route)
+target_link_libraries(deneb-storage-upload-tests PRIVATE pthread)
+add_test(NAME deneb-storage-upload-tests COMMAND deneb-storage-upload-tests)
+set_tests_properties(deneb-storage-upload-tests PROPERTIES TIMEOUT 5)
 add_executable(deneb-ufp-thumbnail-tests tests/test_ufp_thumbnail.c)
 target_include_directories(deneb-ufp-thumbnail-tests PRIVATE ../common/lodepng)
 target_compile_options(deneb-ufp-thumbnail-tests PRIVATE -ffunction-sections -fdata-sections)

@@ -21,6 +21,7 @@ separate from current status and planning.
 | [BASELINE_MEASUREMENTS.md](BASELINE_MEASUREMENTS.md) | Historical stock and Deneb resource measurements |
 | [FIRMWARE_AUDIT.md](FIRMWARE_AUDIT.md) | Stock firmware/platform inventory and dated device snapshots |
 | [DF_LIFECYCLE_CLASSIFICATION.md](DF_LIFECYCLE_CLASSIFICATION.md) | Digital Factory lifecycle measurements and ownership investigation |
+| [OPENWRT_SD_STORAGE_2026-12-11.md](OPENWRT_SD_STORAGE_2026-12-11.md) | Step 5 microSD checks, first-card receipt and job, upload and maintenance exclusion on the host |
 | [SD_CARD_STORAGE_FINDINGS.md](SD_CARD_STORAGE_FINDINGS.md) | Storage layout, filesystem finding, repair, and verification |
 | [PRINTSVC_LEGACY_PARITY_AUDIT.md](PRINTSVC_LEGACY_PARITY_AUDIT.md) | Legacy native-print-service parity investigation |
 | [PRINTSVC_STOCK_PARITY_REVIEW.md](PRINTSVC_STOCK_PARITY_REVIEW.md) | Stock/native behavior comparison |

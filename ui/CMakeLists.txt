@@ -327,6 +327,13 @@ endif()
 target_include_directories(deneb-ui PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 target_link_libraries(deneb-ui PRIVATE deneb-lvgl m pthread)
 
+option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
+if(DENEB_IMAGE_STORAGE)
+    target_sources(deneb-ui PRIVATE ../common/print/sd_card.c)
+    target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_STORAGE)
+endif()
+
+
 if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
     add_executable(deneb-touchscreen-motion-tests
@@ -344,6 +351,14 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_options(deneb-touchscreen-motion-tests PRIVATE -Wl,--gc-sections)
     target_link_libraries(deneb-touchscreen-motion-tests PRIVATE m)
     add_test(NAME deneb-touchscreen-motion-tests COMMAND deneb-touchscreen-motion-tests)
+
+    add_executable(deneb-storage-prompt-tests tests/test_storage_prompt.c src/locale.c)
+    target_include_directories(deneb-storage-prompt-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-storage-prompt-tests PRIVATE
+        DENEB_IMAGE_STORAGE LV_DISABLE_API_MAPPING LOCALE_DIR=".")
+    target_compile_options(deneb-storage-prompt-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(deneb-storage-prompt-tests PRIVATE -Wl,--gc-sections)
+    add_test(NAME deneb-storage-prompt-tests COMMAND deneb-storage-prompt-tests)
 
     add_executable(deneb-ui-loop-tests tests/test_main_loop.c)
     target_include_directories(deneb-ui-loop-tests PRIVATE

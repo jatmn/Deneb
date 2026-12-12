@@ -130,6 +130,16 @@ set_source_files_properties(
 )
 
 add_library(deneb-printsvc-core STATIC ${DENEB_PRINTSVC_LIB_SOURCES})
+
+option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
+if(DENEB_IMAGE_STORAGE)
+    target_sources(deneb-printsvc-core PRIVATE ../common/print/sd_card.c)
+    target_compile_definitions(deneb-printsvc-core PUBLIC DENEB_IMAGE_STORAGE)
+    add_executable(deneb-storage-status src/storage_status.c)
+    target_link_libraries(deneb-storage-status PRIVATE deneb-printsvc-core)
+    install(TARGETS deneb-storage-status DESTINATION /usr/bin)
+endif()
+
 target_include_directories(deneb-printsvc-core PUBLIC
     src
     ../common/print
@@ -214,6 +224,13 @@ if(BUILD_HOST_STUB)
     target_link_libraries(deneb-diagnostics-rotation-tests PRIVATE
         deneb-printsvc-core -Wl,--wrap=clock_gettime -Wl,--wrap=pread -Wl,--wrap=pwrite)
     add_test(NAME deneb-diagnostics-rotation-tests COMMAND deneb-diagnostics-rotation-tests)
+
+    add_executable(deneb-storage-tests tests/test_sd_card.c
+        src/job_control.c src/service.c src/service_context.c)
+    target_compile_definitions(deneb-storage-tests PRIVATE DENEB_IMAGE_STORAGE)
+    target_link_libraries(deneb-storage-tests PRIVATE deneb-printsvc-core
+        -Wl,--wrap=deneb_print_job_file_clear_active_thumbnail)
+    add_test(NAME deneb-storage-tests COMMAND deneb-storage-tests)
 
     add_executable(deneb-motion-firmware-verify-fsync-probe
         src/motion_firmware_verify.c

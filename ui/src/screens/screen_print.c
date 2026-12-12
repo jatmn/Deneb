@@ -10,6 +10,9 @@
 #include "backend_comm.h"
 #include "print_job_file.h"
 #include "print_state_rules.h"
+#ifdef DENEB_IMAGE_STORAGE
+#include "sd_card.h"
+#endif
 #include "ui_theme.h"
 #include "lvgl.h"
 #include <dirent.h>
@@ -148,11 +151,40 @@ static void file_click_cb(lv_event_t *e)
     fprintf(stderr, "touch-ui: file selected for print: %s (%s)\n", selected_name, selected_path);
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+static const char *storage_prompt(deneb_sd_state_t state)
+{
+    switch (state) {
+    case DENEB_SD_READY:
+        return NULL;
+    case DENEB_SD_CHANGED:
+        return locale_get("storage.changed");
+    case DENEB_SD_READ_ONLY:
+    case DENEB_SD_NO_VOLUME:
+    case DENEB_SD_EMPTY:
+        return locale_get("storage.volume");
+    case DENEB_SD_MISSING:
+    case DENEB_SD_TOO_SMALL:
+        return locale_get("storage.install");
+    default:
+        return locale_get("storage.unavailable");
+    }
+}
+
+static void populate_file_list(void);
+#endif
+
 static void start_btn_cb(lv_event_t *e)
 {
     deneb_print_job_start_plan_t plan;
 
     (void)e;
+#ifdef DENEB_IMAGE_STORAGE
+    if (deneb_sd_inspect(NULL, false) != DENEB_SD_READY) {
+        populate_file_list();
+        return;
+    }
+#endif
     if (!selected_path[0]) {
         lv_label_set_text(status_msg, locale_get("print.select_first"));
         return;
@@ -215,14 +247,27 @@ static void populate_file_list(void)
     memset(file_buttons, 0, sizeof(file_buttons));
     selected_idx = -1;
 
-    scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR);
-    if (file_count == 0)
-        scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR);
-
     selected_path[0] = '\0';
     selected_name[0] = '\0';
     lv_label_set_text(preview_label, locale_get("print.select_usb_file"));
     lv_obj_set_style_text_color(preview_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+
+#ifdef DENEB_IMAGE_STORAGE
+    const char *prompt = storage_prompt(deneb_sd_prepare());
+    if (prompt) {
+        file_count = 0;
+        lv_obj_t *warning = lv_label_create(file_list);
+        lv_obj_set_width(warning, 284);
+        lv_label_set_long_mode(warning, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_font(warning, &deneb_font_12, 0);
+        lv_obj_set_style_text_color(warning, lv_color_hex(UI_COLOR_WARN), 0);
+        lv_label_set_text(warning, prompt);
+        return;
+    }
+#endif
+    scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR);
+    if (file_count == 0)
+        scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR);
 
     if (file_count == 0) {
         lv_obj_t *empty = lv_label_create(file_list);

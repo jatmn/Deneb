@@ -8,6 +8,7 @@
 #include "heater_wait.h"
 #include "motion_policy.h"
 #include "serial_transport.h"
+#include "sd_card.h"
 #include "status.h"
 
 #include <time.h>
@@ -79,6 +80,7 @@ typedef struct {
     int firmware_probe_pending;
     unsigned int firmware_probe_ticks;
     unsigned int firmware_probe_attempts;
+    deneb_sd_lease_t storage;
 } deneb_print_service_t;
 
 void deneb_print_service_init(deneb_print_service_t *svc);

@@ -22,6 +22,7 @@ CMAKE_SOURCE_SUBDIR:=web
 CMAKE_BINARY_SUBDIR:=build
 CMAKE_OPTIONS += \
 	-DCMAKE_BUILD_TYPE=MinSizeRel \
+	-DDENEB_IMAGE_STORAGE=ON \
 	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version)
 
 define Build/Prepare

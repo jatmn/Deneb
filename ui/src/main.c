@@ -22,6 +22,9 @@
 #include "drivers/touch_driver.h"
 #include "screen_mgr.h"
 #include "locale.h"
+#if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+#include "sd_card.h"
+#endif
 #include "backend_comm.h"
 
 extern const screen_ops_t screen_home;
@@ -345,6 +348,10 @@ int main(int argc, char *argv[])
         lv_tick_set_cb(monotonic_ms);
     deneb_fonts_init();
     locale_init(lang);
+#if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+    /* The RAM status monitor must not enroll a card. */
+    (void)deneb_sd_prepare();
+#endif
 
     if (fb_driver_init() < 0) {
         fprintf(stderr, "deneb-ui: framebuffer init failed\n");

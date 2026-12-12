@@ -26,12 +26,14 @@ endef
 
 CMAKE_OPTIONS += \
 	-DCMAKE_BUILD_TYPE=MinSizeRel \
+	-DDENEB_IMAGE_STORAGE=ON \
 	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version) \
 	-DDENEB_PRINTSVC_STATUS_ONLY=ON
 
 define Package/deneb-printsvc/install
 	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-printsvc $(1)/usr/bin/
+	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-storage-status $(1)/usr/bin/
 	$(INSTALL_BIN) ./files/deneb-printsvc.init $(1)/etc/init.d/deneb-printsvc
 endef
 
