@@ -4,6 +4,10 @@
 physical card, firmware write or controller connection was used. These
 results cover existing, already mounted storage only.
 
+On the [2026-12-12 RAM boot](OPENWRT_25.12.6_MONITOR_2026-12-12.md),
+the monitor reported two partitions and no writable volume. The check
+below covers inventory only. No card was mounted or enrolled.
+
 ## What runs
 
 The OpenWrt packages enable `DENEB_IMAGE_STORAGE`. Existing builds on the
