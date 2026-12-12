@@ -35,12 +35,12 @@ int deneb_pause_resume_pause(deneb_status_t *status)
     }
 }
 
-int deneb_pause_resume_resume(deneb_status_t *status, int heater_wait_active)
+int deneb_pause_resume_resume(deneb_status_t *status)
 {
     if (!status || status->state != DENEB_PRINT_STATE_PAUSED)
         return -1;
 
-    set_phase(status, heater_wait_active ? DENEB_PRINT_PHASE_PREPARING :
-                                          DENEB_PRINT_PHASE_PRINTING);
+    /* Streaming resumes only after fresh heat confirmation. */
+    set_phase(status, DENEB_PRINT_PHASE_PREPARING);
     return 1;
 }

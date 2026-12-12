@@ -19,8 +19,8 @@ It preserves job modes across Pause and Resume.
   All phases share a 60-second deadline. The bed target stays in effect.
 - Resume requires the original snapshot, matching reported XYZE and a valid
   positive saved nozzle target. With a missing, zero or invalid target the
-  job stays paused. The zero-target socket test verifies that Resume sends
-  no packets. Stop remains available. For a valid target, the host sends
+  job stays paused and the refusal identifies the nozzle target. Stop is
+  the only normal exit. For a valid target, the host enters Preparing, sends
   `M104` and requires fresh `M105` confirmation of target and heat plus all
   outstanding ACKs before streaming. Preparation and in-file waits survive
   Pause. The Resume deadline is ten minutes.
@@ -55,6 +55,12 @@ last two are synthetic readings, never commanded destinations. Tests cover
 a non-finite report, changed position during reheat, stale periodic replies,
 missing ACKs, repeated Pause, Stop during each handshake stage, dropped
 sequence, cancelled resend, timeout, explicit nozzle off and preheat waits.
+A file fixture sets a nozzle target, then turns the nozzle off with `M104 S0`.
+After the pause handshake, Resume fails, the next job line stays unread and
+Stop closes the job. The socket test checks that this refusal sends nothing
+and that a later position change still faults the job. A mismatch detected
+during Resume itself also faults the job, even if coordinates later return
+to the saved values.
 A heated Resume test withholds the new reading, sends cold telemetry, then
 checks readiness and faults on missing, mismatched or invalid heat data.
 The Stop test checks the transmitted commands through the final ACK and
@@ -68,6 +74,10 @@ Resume on a failed status read or a pausing, idle or error response.
 These checks cover the generated fixtures, not arbitrary job preflight.
 
 ## Required target work
+
+Before merge, review the Stop-only limitation with the owner. In particular,
+a file that turns the nozzle off before Pause cannot resume from that point.
+No alternate temperature or cold continuation is authorized by these tests.
 
 Keep the safety gate open. On a separately authorized, supervised image
 test, verify homing and review the entire job, including startup and finish.
