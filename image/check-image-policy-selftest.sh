@@ -132,6 +132,15 @@ root="$tmp/rootfs"
 
 seed_clean "$root"
 expect_pass "clean rootfs passes image policy" "$root" "$manifest"
+mkdir -p "$root/etc/crontabs"
+for file in init.d/test rc.local rc.d/S50test crontabs/root; do
+    echo /usr/sbin/deneb-motion-firmware-verify > "$root/etc/$file"
+    expect_fail "verifier in $file" 'controller verifier in startup file' "$root" "$manifest"
+    rm "$root/etc/$file"
+done
+ln -s /usr/sbin/deneb-motion-firmware-verify "$root/etc/rc.d/S50test"
+expect_fail 'direct verifier link' 'controller verifier in startup link' "$root" "$manifest"
+rm "$root/etc/rc.d/S50test"
 ln -s ../init.d/lighttpd "$root/etc/rc.d/S99lighttpd"
 expect_fail 'unintended web server' 'unexpected startup link for lighttpd' "$root" "$manifest"
 rm "$root/etc/rc.d/S99lighttpd" "$root/etc/rc.d/S94deneb-printsvc"

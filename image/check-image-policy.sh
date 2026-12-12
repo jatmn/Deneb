@@ -238,6 +238,16 @@ for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui dene
         *) [ "${#links[@]}" -eq 0 ] || fail "unexpected startup link for $service" ;;
     esac
 done
+# The verifier is an explicit maintenance tool only. Check literal startup
+# references and direct links without following symlinks outside the rootfs.
+for entry in "$rootfs"/etc/{init.d/*,rc.d/*,rc.local,inittab,crontab,crontabs/*,cron.*/*}; do
+    if [[ -L $entry ]]; then
+        [[ $(readlink -- "$entry") != *deneb-motion-firmware-verify* ]] ||
+            fail "controller verifier in startup link"
+    elif [[ -f $entry ]] && grep -aFq deneb-motion-firmware-verify "$entry"; then
+        fail "controller verifier in startup file"
+    fi
+done
 for bin in /usr/sbin/deneb-motion-firmware-verify /usr/sbin/lighttpd /usr/bin/deneb-{api,mdns,dfsvc,ui,printsvc}; do
     [ -x "$rootfs$bin" ] || fail "missing executable $bin"
 done
