@@ -32,7 +32,23 @@ rrdtool dependency build failed on a missing zlib header. Compiling the Web
 package directly with the staged toolchain and ZeroMQ succeeded. The
 [first full build](https://github.com/jatmn/Deneb/actions/runs/48940244858)
 failed building lighttpd. The SDK reproduced its fallback to libpcre
-with PCRE2 off. Disabling the separate Meson PCRE selector removes it.
+with PCRE2 off. Disabling the separate Meson PCRE selector removes it. The [incremental image](https://github.com/jatmn/Deneb/actions/runs/48941346860)
+and [manual full build](https://github.com/jatmn/Deneb/actions/runs/48941344390)
+both passed on `5aac922fd0fe719382fa46ca2b67eb008ab3b718`.
+[Host CI](https://github.com/jatmn/Deneb/actions/runs/48941342029) passed too.
+
+The full build recorded a clean source tree, reused host tools and rebuilt
+the target in a 639-second build. I checked the downloaded archive against
+the Actions digest, the five expected member names, all four SHA-256 entries
+and the metadata. The manifest contains all five Deneb packages, libzmq-nc,
+lighttpd 1.4.85 and mod_proxy. The image is 1,308,480 bytes larger than
+the piece 5 RAM image.
+
+| Full build output | Value |
+| --- | --- |
+| Actions ZIP SHA-256 | `37d016c7dc6e3611b6a9c853b88b5e89e9ad065e362bc006e5a3e18befbac480` |
+| RAM image bytes | 10,504,065 |
+| RAM image SHA-256 | `6474838651c78cf48dbdc53f1c104b6619125653aeba556493fb774c9e8ac132` |
 
 | SDK executable | Stripped bytes |
 | --- | ---: |
