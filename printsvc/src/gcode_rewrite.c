@@ -102,9 +102,6 @@ static int rewrite_prime_command(const char *line, deneb_gcode_rewrite_t *rewrit
     }
 
     rewrite_add(rewrite, "G0 Z2 F9000");
-    rewrite_addf(rewrite, "G10 S%.3g F1500",
-                 -DENEB_REWRITE_RETRACT_DISTANCE);
-    rewrite_add(rewrite, "G10 S0 F300");
     rewrite_add(rewrite, "G92 E0");
     e = DENEB_REWRITE_PRIME_DISTANCE * 0.9f;
     rewrite_addf(rewrite, "G1 E%.3g F75", e);

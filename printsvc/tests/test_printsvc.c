@@ -932,7 +932,7 @@ static void test_job_control_policy(void)
     assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) == 0);
     assert(strstr(reply, "job accepted") != NULL);
     assert(svc.job_active);
-    assert(svc.job_stream.has_prime_cmd);
+    assert(svc.job_stream.line_number == 0);
     assert(svc.job_prepare_stage == 1);
     assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
 
@@ -1176,7 +1176,7 @@ static void test_job_streamer_policy(void)
     status.head_t_cur = 200.0f;
     assert(deneb_job_streamer_poll(&streamer) == 0);
     assert(deneb_job_streamer_poll(&streamer) == 1);
-    assert(deneb_flow_inflight(&flow) == 3);
+    assert(deneb_flow_inflight(&flow) == 1);
     for (int guard = 0; job_prepare_stage != 0 && guard < 32; guard++) {
         deneb_flow_clear_inflight(&flow);
         assert(deneb_job_streamer_poll(&streamer) >= 0);
@@ -1444,7 +1444,7 @@ static void test_gcode_stream_rewrite_policy(void)
     fclose(f);
     assert(deneb_gcode_stream_open(&stream, path) == 0);
     static const char *const prime[] = {
-        "G0 Z2 F9000", "G10 S-6.5 F1500", "G10 S0 F300", "G92 E0",
+        "G0 Z2 F9000", "G92 E0",
         "G1 E7.65 F75", "G1 E8.5 Z6 F150", "G0 Z6.1 F1.2", "G92 E0",
         "G1 E-6.5 F600", "G0 Z6.2 F2.4", "G91", "G0 Y10 F1.2e+03",
         "G90", "G0 Z2 F1.2e+03", "G0 F9000"
@@ -5748,23 +5748,21 @@ static void test_job_poll_streams_after_preheat(void)
     svc.status.head_t_cur = 200.0f;
     assert(deneb_print_service_poll_job(&svc) == 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(deneb_flow_inflight(&svc.flow) == 3);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 2),
-                  "G10 S-6.5 F1500") == 0);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 3), "G10 S0 F300") == 0);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 4), "G90") == 0);
+    /* No implicit G10 or substitute extrusion before the mode commands. */
+    assert(deneb_flow_inflight(&svc.flow) == 1);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 2), "G90") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 5), "M82") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 3), "M82") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 6), "G92 E0") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 4), "G92 E0") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 7), "G0 F9000") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 5), "G0 F9000") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 0);
@@ -5774,7 +5772,8 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
     assert(deneb_flow_inflight(&svc.flow) == 1);
     assert(svc.status.flow_inflight == 1);
-    assert(svc.status.flow_sent == 9);
+    assert(svc.status.flow_sent == 7);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 6), "G1 X1 Y1") == 0);
     assert(svc.status.job_queue_depth == 1);
     assert(svc.status.job_line_number == 2);
     assert(svc.status.planner_starvation_count == 1);

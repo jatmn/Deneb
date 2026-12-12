@@ -26,6 +26,11 @@ One run on the build host gave the following aggregate readings from
 | 1,000 | 2,256 | 672 |
 | Every 1,000 from 2,000 to 10,000 | 2,256 | 672 |
 
+After removing [generated G10](GENERATED_G10_2026-12-11.md), a second
+process measured 2,328 KiB RSS and 744 KiB private at 100 jobs, then
+2,332 KiB and 748 KiB at every thousand through 10,000. Absolute values
+vary between processes. The comparison of interest is within each run.
+
 The repeated cleanup path alone did not reproduce the historical staircase.
 This test omits USB media, serial timing, network traffic, realistic job
 sizes, elapsed-time effects, physical responses and the target allocator.

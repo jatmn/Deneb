@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [GENERATED_G10_2026-12-11.md](GENERATED_G10_2026-12-11.md) | Step 6 startup and prime sequences without unsupported generated retracts |
 | [JOB_CLEANUP_2026-12-11.md](JOB_CLEANUP_2026-12-11.md) | Step 6 host memory samples over 10,000 synthetic job cycles |
 | [MANUAL_HEAT_2026-12-11.md](MANUAL_HEAT_2026-12-11.md) | Step 6 standalone heat, Stop and job classification |
 | [PAUSE_STOP_2026-12-11.md](PAUSE_STOP_2026-12-11.md) | Step 6 stationary Pause, Resume and Stop, acknowledgement and heater tests |
