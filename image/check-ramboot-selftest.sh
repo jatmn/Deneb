@@ -367,6 +367,12 @@ test_dts_mutation "wrong touch interrupt-parent phandle" "interrupt-parent does 
 sed '/interrupt-controller;/d' "$clean_dts" > "$mut"
 test_dts_mutation "missing GPIO interrupt controller" "GPIO interrupt controller missing" "$mut"
 
+sed 's/mediatek,mt7621-gpio/mediatek,mt7621-gpio-bad/' "$clean_dts" > "$mut"
+test_dts_mutation "wrong GPIO compatible" "missing or disabled MT7621 GPIO controller" "$mut"
+
+sed '/gpio@600 {/a status = "disabled";' "$clean_dts" > "$mut"
+test_dts_mutation "disabled GPIO controller" "missing or disabled MT7621 GPIO controller" "$mut"
+
 sed 's/interrupts = <0x10 /interrupts = <0x50 /' "$clean_dts" > "$mut"
 test_dts_mutation "bank 2 pin 16" "interrupts is not <16 IRQ_TYPE_EDGE_FALLING>" "$mut"
 

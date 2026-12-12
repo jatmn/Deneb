@@ -460,6 +460,9 @@ else
 
             # 6. Touch controller at I2C 0x38
             gpio_node = "/palmbus@10000000/gpio@600"
+            if (first_string(props[gpio_node SUBSEP "compatible"]) != "mediatek,mt7621-gpio" ||
+                ((gpio_node SUBSEP "status") in props && first_string(props[gpio_node SUBSEP "status"]) != "okay"))
+                print "missing or disabled MT7621 GPIO controller"
             gpio_ph_raw = ((gpio_node SUBSEP "phandle") in props) ? props[gpio_node SUBSEP "phandle"] : props[gpio_node SUBSEP "linux,phandle"]
             ng = parse_cells(gpio_ph_raw, gc)
             i2c = "/palmbus@10000000/i2c@900"
