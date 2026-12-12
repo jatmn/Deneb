@@ -132,8 +132,8 @@ root="$tmp/rootfs"
 
 seed_clean "$root"
 expect_pass "clean rootfs passes image policy" "$root" "$manifest"
-mkdir -p "$root/etc/crontabs"
-for file in init.d/test rc.local rc.d/S50test crontabs/root; do
+mkdir -p "$root"/etc/{crontabs,uci-defaults,hotplug.d/button}
+for file in init.d/test rc.local rc.d/S50test crontabs/root uci-defaults/first hotplug.d/button/first; do
     echo /usr/sbin/deneb-motion-firmware-verify > "$root/etc/$file"
     expect_fail "verifier in $file" 'controller verifier in startup file' "$root" "$manifest"
     rm "$root/etc/$file"
