@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "ipc_zmq.h"
 #include "status_monitor.h"
+#include "status_state.h"
 #include "motion_sender.h"
 
 #include <assert.h>
@@ -52,6 +53,18 @@ static void expect_offline(deneb_print_service_t *svc)
     assert(strstr(frame, "\"denebErrorKey\":\"controller_unavailable\""));
     assert(strstr(frame, "Controller unavailable"));
     assert(!svc->status.fault);
+}
+
+static void expect_fault_snapshot(const deneb_status_t *status, bool head_missing, bool bed_missing)
+{
+    char json[1536], retained[256] = "";
+    deneb_backend_status_state_t screen = {0};
+    assert(deneb_status_serialize_payload(status, json, sizeof(json)) > 0);
+    assert(deneb_status_state_apply_json(&screen, NULL, json, retained, sizeof(retained),
+                                         NULL, 0) == 0);
+    assert(screen.has_error && !strcmp(screen.error_key, "thermal_fault"));
+    assert(screen.nozzle_temp_missing == head_missing && screen.bed_temp_missing == bed_missing);
+    assert(screen.nozzle_temp_cur == status->head_t_cur && screen.bed_temp_cur == status->bed_t_cur);
 }
 
 static void test_reconnect(void)
@@ -123,6 +136,7 @@ static void test_reconnect(void)
     report(peer, "Error:Thermal runaway\n");
     assert(deneb_status_monitor_poll(&monitor, &svc, 32500, false));
     assert(!svc.serial_ready && svc.status.fault);
+    expect_fault_snapshot(&svc.status, true, true);
     unsigned before = opens;
     assert(!deneb_status_monitor_poll(&monitor, &svc, 60000, false));
     assert(opens == before && svc.status.error.code == DENEB_ERROR_THERMAL);
@@ -179,6 +193,11 @@ int main(void)
     assert(write(wire[1], fault, sizeof(fault) - 1) == sizeof(fault) - 1);
     assert(deneb_print_service_poll_motion(&svc) < 0);
     assert(svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
+    expect_fault_snapshot(&svc.status, false, false);
+    deneb_status_t partial = svc.status;
+    partial.head_report_count = 0;
+    partial.head_t_cur = partial.bed_t_cur = 0;
+    expect_fault_snapshot(&partial, true, false);
     expect_quiet(wire[1]);
     deneb_print_service_close(&svc);
     close(wire[1]);

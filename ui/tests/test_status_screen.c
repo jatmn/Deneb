@@ -123,11 +123,25 @@ int main(void)
     assert_label(nozzle_temp_label, "-- / --");
     assert_label(bed_temp_label, "-- / --");
     strcpy(observed.error_key, "thermal_fault");
+    observed.bed_temp_cur = 19.2f;
     tick(display);
     assert_label(state_label, "status.error");
+    assert_label(file_label, "Last reported temperatures");
+    assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
+    assert_label(bed_temp_label, "19 / 0 \u00b0C");
+    assert_steady(display);
+    observed.bed_temp_missing = true;
+    tick(display);
+    assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
+    assert_label(bed_temp_label, "-- / --");
+    observed.nozzle_temp_missing = true;
+    tick(display);
+    assert_label(nozzle_temp_label, "-- / --");
+    observed.nozzle_temp_missing = observed.bed_temp_missing = false;
     observed.has_error = false;
     observed.error_key[0] = 0;
     tick(display);
+    assert_label(file_label, "status.no_file");
     assert_label(state_label, "status.idle");
     assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
 #endif

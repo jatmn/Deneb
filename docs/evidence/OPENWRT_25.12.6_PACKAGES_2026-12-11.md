@@ -77,12 +77,17 @@ error, hangup or five seconds without either sensor's report. The screen
 shows **Offline** and hides both readings. The monitor discards pending
 queries and retries after 1, 2, 4 and then 8 seconds, capped at 8 seconds.
 Only fresh nozzle and bed readings restore live status. A controller fault
-remains latched. Automatic reconnection is limited to the status-only build.
+remains latched and stops polling. The error screen labels the available
+readings **Last reported temperatures**. A sensor that never reported on
+the current link shows dashes, even if the other sensor reported normally.
+Automatic reconnection is limited to the status-only build.
 
 All 14 print-service and 12 UI host tests passed. The monitor test uses a
 socket pair, a failing read and a simulated clock to check retry timing,
 partial reports, timeouts, recovery and fault handling. The LVGL test
-checks the badge and both temperature labels. A separate host run used the
+checks the badge, the snapshot notice and both temperature labels. The
+fault fixture passes serialized reports through the UI state decoder to
+distinguish an absent reading from a measured zero. A separate host run used the
 real ZeroMQ loop with private IPC endpoints and a pseudo-terminal. A
 subscriber observed live values, loss on hangup, continued unavailability
 with only a nozzle report on the replacement link, recovery on the bed
