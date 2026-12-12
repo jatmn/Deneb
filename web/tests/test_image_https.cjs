@@ -91,6 +91,7 @@ async function run() {
     const socket = path.join(root, 'api.sock');
     const www = path.join(root, 'www');
     fs.mkdirSync(www);
+    fs.mkdirSync(path.join(root, 'tmp'));
     fs.writeFileSync(path.join(www, 'index.html'), 'Deneb fixture');
     fs.writeFileSync(path.join(www, 'test.conf'), 'private');
     const conf = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8')
@@ -156,6 +157,23 @@ async function run() {
     assert.equal((await request(false, '/api/v1/deneb/events')).status, 403);
     assert.equal((await request(false, cluster, 'GET', '', { Authorization: 'Bearer test' })).status, 403);
     assert.equal((await request(false, cluster)).data, '[]');
+
+    // Lighttpd must reject declared over-limit bodies before reading them
+    // or forwarding a request to the application's Unix socket.
+    const multipart = {'Content-Type': 'multipart/form-data; boundary=test'};
+    const unrouted = '/cluster-api/v1/limits-fixture';
+    for (const secure of [false, true]) {
+        assert.equal((await request(secure, unrouted, 'POST', '', {
+            'Content-Length': 4097
+        })).status, 413);
+        assert.equal((await request(secure, unrouted, 'POST', '', {
+            ...multipart, 'Content-Length': 50 * 1024 * 1024 + 1
+        })).status, 413);
+        // The multipart exception must let larger bodies reach API routing.
+        const allowed = await request(secure, unrouted, 'POST', 'x'.repeat(4097), multipart);
+        assert.equal(allowed.status, 404);
+        assert.equal(JSON.parse(allowed.data).message, 'Not found');
+    }
 
     // Separate the browser's initial trust failure from a pinned, verified connection.
     await assert.rejects(request(true, '/', 'GET', '', {}, false), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });

@@ -196,11 +196,9 @@ long-soak proof.
   completion flow drain, native driver RSS reduction, diagnostics-log
   mitigation, short repeated-job stability, strict stock/native resource
   comparison, and historical bounded pause/resume for the named packages.
-  Historical Pause evidence does not satisfy the current promotion gate: the
-  newest hands-on Pause matrix failed, current source mitigations (`Pausing`
-  state, one-in-flight streaming, `M400` drain before `M114`, repeated-Pause
-  snapshot preservation) have **HOST** proof only, and `motion_policy.c` still
-  commands `Z205`.
+  The newest hands-on Pause matrix failed. [Stationary Pause, Resume
+  and Stop](docs/evidence/PAUSE_STOP_2026-12-11.md) remove the Z205
+  destination and have **HOST** proof only. The promotion gate remains open.
 - [ ] Prove LCD hands-on workflow against native service. Some start/abort and
   completion slices pass, but the newest physical Pause test failed and
   material/leveling flows remain incomplete.

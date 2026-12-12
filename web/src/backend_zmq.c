@@ -114,15 +114,13 @@ int backend_zmq_has_active_job(void)
 }
 int backend_zmq_print_start_allowed(void)
 {
-    return state.manual_state != DENEB_MANUAL_RUNNING &&
-        state.manual_state != DENEB_MANUAL_CANCELLING &&
+    return !deneb_status_state_manual_busy(&state) &&
         deneb_print_start_allowed(state.connected, state.has_error,
                                      state.is_paused, state.is_printing);
 }
 int backend_zmq_manual_action_allowed(void)
 {
-    return state.manual_state != DENEB_MANUAL_RUNNING &&
-        state.manual_state != DENEB_MANUAL_CANCELLING &&
+    return !deneb_status_state_manual_busy(&state) &&
         deneb_print_manual_action_allowed(state.connected, state.has_error,
                                              state.is_paused,
                                              state.is_printing);
@@ -636,16 +634,14 @@ int backend_zmq_has_active_job(void)
 
 int backend_zmq_print_start_allowed(void)
 {
-    return state.manual_state != DENEB_MANUAL_RUNNING &&
-        state.manual_state != DENEB_MANUAL_CANCELLING &&
+    return !deneb_status_state_manual_busy(&state) &&
         deneb_print_start_allowed(state.connected, state.has_error,
                                      state.is_paused, state.is_printing);
 }
 
 int backend_zmq_manual_action_allowed(void)
 {
-    return state.manual_state != DENEB_MANUAL_RUNNING &&
-        state.manual_state != DENEB_MANUAL_CANCELLING &&
+    return !deneb_status_state_manual_busy(&state) &&
         deneb_print_manual_action_allowed(state.connected, state.has_error,
                                              state.is_paused,
                                              state.is_printing);

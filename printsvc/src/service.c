@@ -39,10 +39,9 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
     svc->gcode_queue_count = 0;
     svc->gcode_queue_index = 0;
     svc->pause_position_probe_pending = 0;
-    svc->pause_policy_pending = 0;
     svc->resume_policy_pending = 0;
     svc->abort_cleanup_pending = 0;
-    svc->abort_pause_drain_deadline_ms = 0;
+    svc->abort_cleanup_deadline_ms = 0;
     svc->finish_cleanup_pending = 0;
     svc->heater_wait.active = 0;
     svc->paused_position_valid = 0;
@@ -66,7 +65,7 @@ int deneb_print_service_has_active_work(const deneb_print_service_t *svc)
     return svc &&
            (svc->job_active || svc->gcode_queue_active ||
             svc->abort_cleanup_pending || svc->finish_cleanup_pending ||
-            svc->pause_policy_pending || svc->pause_position_probe_pending ||
+            svc->pause_position_probe_pending ||
             svc->resume_policy_pending || svc->heater_wait.active);
 }
 
@@ -124,12 +123,16 @@ static int send_status_probe(deneb_print_service_t *svc, int include_version)
 
     if (!deneb_flow_can_send(&svc->flow))
         return 0;
+    uint8_t sequence = svc->flow.next_sequence;
     rc = deneb_motion_sender_send_gcode(&svc->flow, &svc->serial,
                                         svc->serial_ready, "M105");
     if (rc == DENEB_MOTION_SEND_FLOW_FULL)
         return 0;
     if (rc != 0)
         return rc;
+
+    if (svc->resume_policy_pending && svc->resume_policy_index == svc->resume_policy.count)
+        deneb_pause_resume_arm_probe(svc, sequence);
 
     /* Pause exclusively owns the position report until its probe completes. */
     if (svc->pause_position_probe_pending || !deneb_flow_can_send(&svc->flow))
@@ -178,6 +181,8 @@ int deneb_print_service_poll_motion(deneb_print_service_t *svc)
         return -1;
     deneb_pause_resume_control_poll(svc);
     deneb_job_control_poll_abort_cleanup(svc);
+    if (deneb_print_service_stop_faulted_work(svc))
+        return -1;
     deneb_job_control_poll_finish_cleanup(svc);
     deneb_gcode_control_refresh_manual_status(svc);
     if (status_has_firmware(svc))

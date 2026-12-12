@@ -5,6 +5,6 @@
 #include "status.h"
 
 int deneb_pause_resume_pause(deneb_status_t *status);
-int deneb_pause_resume_resume(deneb_status_t *status, int heater_wait_active);
+int deneb_pause_resume_resume(deneb_status_t *status);
 
 #endif

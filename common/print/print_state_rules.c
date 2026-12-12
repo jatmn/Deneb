@@ -6,6 +6,16 @@
 
 #include <string.h>
 
+int deneb_print_req_is_manual_heating(const char *req)
+{
+    return deneb_str_eq_ci(req, DENEB_PRINT_REQ_MANUAL_HEATING);
+}
+
+int deneb_print_req_is_manual_stopping(const char *req)
+{
+    return deneb_str_eq_ci(req, DENEB_PRINT_REQ_MANUAL_STOPPING);
+}
+
 int deneb_print_req_is_print(const char *req)
 {
     static const char *const print_reqs[] = {
@@ -47,7 +57,7 @@ int deneb_print_req_is_abort(const char *req)
 {
     static const char *const abort_reqs[] = {
         DENEB_COMMAND_VERB_ABORT, "Abort", DENEB_PRINT_REQ_ABORTING, "ABORTING",
-        "BUSY_ABORTING",
+        "BUSY_ABORTING", DENEB_PRINT_REQ_MANUAL_STOPPING,
         NULL
     };
 
@@ -304,10 +314,13 @@ const char *deneb_print_status_label_with_req(int connected, int has_error,
         return "paused";
     if (!connected)
         return "offline";
+    if (deneb_print_req_is_manual_heating(req))
+        return DENEB_PRINT_PHASE_NAME_HEATING;
     if (deneb_str_eq_ci(req, DENEB_PRINT_REQ_PAUSING) &&
         (native_active || is_active))
         return "pausing";
-    if (deneb_print_req_is_abort(req) && (native_active || is_active))
+    if (deneb_print_req_is_manual_stopping(req) ||
+        (deneb_print_req_is_abort(req) && (native_active || is_active)))
         return "aborting";
     if (is_active)
         return "printing";
@@ -473,6 +486,8 @@ deneb_print_display_state_t deneb_print_display_state_with_req(
         return DENEB_PRINT_DISPLAY_STATE_COOLING;
     if (is_paused)
         return DENEB_PRINT_DISPLAY_STATE_PAUSED;
+    if (deneb_print_req_is_manual_heating(req))
+        return DENEB_PRINT_DISPLAY_STATE_HEATING;
     if (deneb_str_eq_ci(req, DENEB_PRINT_REQ_PAUSING))
         return DENEB_PRINT_DISPLAY_STATE_PAUSING;
     if (has_preparing_context && time_total <= 0)

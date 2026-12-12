@@ -7,6 +7,7 @@
 #include "gcode_stream.h"
 #include "heater_wait.h"
 #include "motion_policy.h"
+#include "motion_runtime.h"
 #include "serial_transport.h"
 #include "sd_card.h"
 #include "status.h"
@@ -42,7 +43,7 @@ typedef struct {
     int abort_cleanup_pending;
     deneb_motion_policy_t abort_cleanup_policy;
     size_t abort_cleanup_index;
-    long long abort_pause_drain_deadline_ms;
+    long long abort_cleanup_deadline_ms;
     int finish_cleanup_pending;
     deneb_motion_policy_t finish_cleanup_policy;
     size_t finish_cleanup_index;
@@ -52,15 +53,13 @@ typedef struct {
     float finish_last_x;
     float finish_last_y;
     float finish_last_z;
-    int pause_policy_pending;
     deneb_motion_policy_t pause_policy;
     size_t pause_policy_index;
     int pause_position_probe_pending;
-    int pause_position_drain_sent;
     int pause_position_probe_sent;
     long long pause_probe_deadline_ms;
-    long long pause_policy_deadline_ms;
     long long resume_deadline_ms;
+    deneb_resume_probe_t resume_probe;
     unsigned int pause_position_report_start;
     int resume_policy_pending;
     deneb_motion_policy_t resume_policy;
@@ -72,7 +71,6 @@ typedef struct {
     float paused_e;
     float paused_r0;
     float paused_nozzle_setpoint;
-    float job_nozzle_resume_setpoint;
     unsigned int planner_starvation_count;
     long long last_status_probe_ms;
     int periodic_status_probe_inflight;

@@ -126,7 +126,8 @@ Deneb.ui = {
 
         var status = this.statusFromData(data);
         dot.className = 'status-dot ' + status;
-        text.textContent = Deneb.i18n.t('web.status.' + status) || status;
+        var key = status === 'heating' ? 'status.heating' : 'web.status.' + status;
+        text.textContent = Deneb.i18n.t(key) || status;
 
         /* Update status page if visible */
         this.updateStatusPage(data);
@@ -180,7 +181,8 @@ Deneb.ui = {
         }
         el = document.getElementById('abort-print-btn');
         if (el) {
-            el.disabled = !(data && (data.is_printing || data.is_paused));
+            el.disabled = !(data && (data.is_printing || data.is_paused ||
+                (data.status === 'heating' && data.native_stop_allowed)));
         }
     },
 
@@ -298,7 +300,8 @@ Deneb.ui = {
         if (!data) return false;
 
         var status = this.statusFromData(data);
-        if (status === 'offline' || status === 'printing' || status === 'paused' || status === 'error') {
+        if (status === 'offline' || status === 'printing' || status === 'paused' ||
+                status === 'heating' || status === 'error') {
             return false;
         }
         /* The backend owns manual admission, including queued manual work. */

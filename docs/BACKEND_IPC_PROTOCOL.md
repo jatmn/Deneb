@@ -214,21 +214,42 @@ Manual execution is bounded to ten minutes from admission. The touchscreen
 follows operation results for leveling and material movement instead of an RPC
 return or estimated movement duration.
 
+Standalone heater activity publishes `req=MANUAL_HEATING`,
+`denebState=heating`, `denebActive=false` and `denebStopAllowed=true`.
+Temperature targets remain visible. Job start and manual motion controls
+stay unavailable in the Web and LCD clients, and Stop remains available.
+While Stop drains, `MANUAL_STOPPING` reports `aborting` with both active
+and stop flags false so no print is recorded.
+The normal job preparation state and active job flags are unchanged.
+
 Manual motion and macros are rejected while a print or its lifecycle cleanup
 owns execution. Single heater, fan and light adjustments remain available
 outside manual queues and pause/resume/cleanup transitions. A heater held by a
 print heat wait, including a wait saved across Pause, rejects target changes
-until that wait is satisfied. Pause and Resume
-require an active print. Position probing and pause parking have 60-second
-deadlines; resume has a ten-minute deadline. Preparation and in-file heater
-prerequisites survive Pause.
+until that wait is satisfied. Pause also holds the nozzle off while paused.
+Pause and Resume require an active print. Pause has one 60-second deadline
+for pending work, `M400`, `M104 S0` and the fresh `M114` report and ACK.
+Resume requires a matching position and a valid positive saved nozzle target.
+A missing, zero or invalid target returns `no valid saved nozzle target. Use Stop.`
+and leaves the job paused with position monitoring active. Only Stop can end
+that pause. A changed position faults the job, including when detected by
+Resume itself. An accepted Resume enters Preparing. Reheating must be
+confirmed within ten minutes before the job continues.
+Preparation and in-file heater prerequisites survive Pause. Neither
+operation adds any travel or extrusion.
+
+Print ABORT stops host submission, retires outstanding packets without
+replay, then queues Connect's `M401`, heater/fan shutdown, drain, default
+modes and motor release. Each command waits for the previous ACK. The
+60-second deadline respects an earlier pending Pause deadline. Timeout
+or loss of sequence during cleanup leaves the service in error. Physical
+stop and cooling require separate observation.
 
 Leveling and material send `CANCEL_MANUAL<{"operation":"<id>"}` to cancel
 the operation they admitted. The print service checks the token against the
 active operation before stopping work. General print controls still use ABORT.
 Manual cancellation stops further submission and queues Connect's `M401`, restores
-coordinate/extruder modes, turns heaters off and drains. It does not run the
-print parking/homing policy. A new leveling run starts with its homing step.
+coordinate/extruder modes, turns heaters off and drains. It keeps the motors enabled. A new leveling run starts with its homing step.
 Manual cancellation reaches CANCELLED only after the cleanup drains within the
 operation deadline. If serial is unavailable, recovery discards outstanding work,
 the controller requests a resend of commands submitted before the cancel, or the
