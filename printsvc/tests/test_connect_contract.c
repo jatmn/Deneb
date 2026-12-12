@@ -1,0 +1,232 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Host only. No controller, firmware image or serial port is used. */
+#include "flow_control.h"
+#include "gcode_command.h"
+#include "gcode_rewrite.h"
+#include "marlin_packet.h"
+#include "motion_observer.h"
+#include "status_parser.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *fixture;
+static unsigned row;
+
+#define CHECK(expr) do { \
+    if (!(expr)) { \
+        fprintf(stderr, "%s:%u: %s failed at test line %d\n", fixture, row, #expr, __LINE__); \
+        exit(EXIT_FAILURE); \
+    } \
+} while (0)
+
+static void read_table(const char *name, const char *header, unsigned rows,
+                       void (*check)(char **))
+{
+    char line[512];
+    fixture = name;
+    row = 1;
+    FILE *f = fopen(name, "r");
+    CHECK(f && fgets(line, sizeof(line), f) && !strcmp(line, header));
+    while (fgets(line, sizeof(line), f)) {
+        char *field[4];
+        ++row;
+        CHECK(row <= rows + 1);
+        char *p = line;
+        for (size_t i = 0; i < 4; i++) {
+            field[i] = p;
+            p = strpbrk(p, "\t\r\n");
+            CHECK(p && p != field[i] && *p == (i == 3 ? '\n' : '\t'));
+            *p++ = '\0';
+        }
+        check(field);
+    }
+    CHECK(!ferror(f) && row == rows + 1);
+    CHECK(fclose(f) == 0);
+}
+
+static void check_packet(char **field)
+{
+    char *end;
+    long expected = strtol(field[0], &end, 10);
+    CHECK(!*end && expected >= 0 && expected < 255);
+    const char *command = field[1];
+    /* Stay inside the published Connect receiver envelope. These tests
+     * measure the codec, not admission of arbitrary slicer input. */
+    CHECK(DENEB_GCODE_CONNECT_MAX_COMMAND_BYTES == 96);
+    CHECK(strlen(command) >= 1 && strlen(command) <= DENEB_GCODE_CONNECT_MAX_COMMAND_BYTES);
+    for (const char *p = command; *p; ++p)
+        CHECK(*p >= ' ' && *p <= '~');
+    char formatted[32];
+    if (!strncmp(command, "M142 ", 5)) {
+        CHECK(deneb_gcode_format_frame_light(100, formatted, sizeof(formatted)) == 0);
+        CHECK(!strcmp(command, formatted));
+    }
+    if (!strncmp(command, "M12030 ", 7)) {
+        CHECK(deneb_gcode_format_air_manager_fan(1, formatted, sizeof(formatted)) == 0);
+        CHECK(!strcmp(command, formatted));
+    }
+    if (!strcmp(command, "M401"))
+        CHECK(!strcmp(command, DENEB_GCODE_STOP_MATERIAL));
+
+    deneb_flow_control_t flow;
+    deneb_flow_init(&flow);
+    flow.next_sequence = (uint8_t)expected;
+    uint8_t wire[128], seq;
+    size_t n;
+    CHECK(deneb_flow_prepare_packet(&flow, command, wire, sizeof(wire), &n, &seq) == 0);
+    CHECK(seq == expected && flow.next_sequence == (expected + 1) % 255);
+    CHECK(n == strlen(command) + 6 && strlen(field[2]) == 2 * n);
+    for (size_t i = 0; i < n; i++) {
+        char hex[3];
+        snprintf(hex, sizeof(hex), "%02X", (unsigned)wire[i]);
+        CHECK(!memcmp(hex, field[2] + 2 * i, 2));
+    }
+    CHECK(deneb_marlin_packet_encode(seq, command, wire, n - 1, &n) < 0);
+
+    char *ack = field[3];
+    CHECK(strlen(ack) == 7 && ack[0] == 'o');
+    char saved = ack[6];
+    ack[6] = saved == '0' ? '1' : '0';
+    CHECK(deneb_flow_handle_response(&flow, ack, NULL) < 0);
+    CHECK(deneb_flow_inflight(&flow) == 1 && !flow.controller_free_space_known);
+    ack[6] = saved;
+    CHECK(deneb_flow_handle_response(&flow, ack, NULL) == 1);
+    CHECK(flow.controller_free_space == 15 && deneb_flow_inflight(&flow) == 0);
+    CHECK(deneb_flow_handle_response(&flow, ack, NULL) >= 0 && flow.ack_count == 1);
+}
+
+static void check_response(char **field)
+{
+    const char *sample = field[3], *kind = field[2];
+    deneb_status_t s;
+    deneb_status_init(&s);
+    deneb_status_parse_result_t parsed = deneb_status_parse_marlin_line(&s, sample);
+    if (!strcmp(kind, "sensors")) {
+        CHECK(parsed == DENEB_PARSE_TEMPERATURE && s.head_t_cur == 23.5f && !s.head_t_set);
+        CHECK(s.bed_t_cur == 24.5f && !s.bed_t_set);
+        CHECK(s.topcap_present && s.topcap_t_cur == 31);
+    } else if (!strcmp(kind, "absent")) {
+        CHECK(parsed == DENEB_PARSE_TEMPERATURE && s.head_t_cur == 185 && s.head_t_set == 190);
+        CHECK(s.bed_t_cur == 44.5f && s.bed_t_set == 45 && !s.topcap_present);
+    } else if (!strcmp(kind, "logical")) {
+        CHECK(parsed == DENEB_PARSE_POSITION && s.position_report_count == 1);
+        CHECK(s.x == 1.25f && s.y == 2.5f && s.z == 3.75f && s.e == -1.5f);
+    } else if (!strcmp(kind, "build")) {
+        CHECK(parsed == DENEB_PARSE_VERSION && !strcmp(s.machine_type, "E2"));
+        CHECK(s.pcb_id_valid && s.pcb_id == 4 && !strcmp(s.firmware, "Jan 01 2000 00:00:00"));
+    } else if (!strcmp(kind, "axes")) {
+        CHECK(parsed == DENEB_PARSE_HOME_DISTANCE && s.home_distance_valid);
+        CHECK(s.home_x == 1.5f && s.home_y == 2.5f && s.home_z == 3.5f);
+    } else if (!strcmp(kind, "fault")) {
+        CHECK(parsed == DENEB_PARSE_FAULT && s.fault && s.state == DENEB_PRINT_STATE_ERROR);
+    } else {
+        /* A raw unlabelled value or M401 report cannot satisfy the M114
+         * position probe. Keep gaps visible until explicitly supported. */
+        CHECK(!strcmp(kind, "unparsed") && parsed == DENEB_PARSE_NO_MATCH);
+        CHECK(!s.position_report_count && !s.home_distance_valid);
+    }
+}
+
+static void check_stop(char **field)
+{
+    static const char *const reasons[] = {
+        "1:MAXTEMP_0", "2:MINTEMP_0", "3:MAXTEMP_BED", "4:HEATER_ERROR_0",
+        "5:Z_ENDSTOP_BROKEN_ERROR", "6:Z_ENDSTOP_STUCK_ERROR",
+        "7:XY_ENDSTOP_BROKEN_ERROR", "8:XY_ENDSTOP_STUCK_ERROR", "10:I2C_COMM_ERROR",
+        "12:GCODE", "13:SERIAL_INPUT_TIMEOUT", "14:POSITION_ERROR",
+        "15:PCB_INIT_POWERFAIL_N", "17:HP_SW_VOLTAGE_LOW", "18:I2C_BED_COMM_ERROR",
+        "19:UNSUPPORTED_BOARD_ID", "20:24HP_CHECK_FAILED", "51:MAXTEMP_1",
+        "52:MINTEMP_1", "54:HEATER_ERROR_1"
+    };
+    char key[64];
+    snprintf(key, sizeof(key), "%s:%s", field[0], field[1]);
+    CHECK(row - 2 < sizeof(reasons) / sizeof(reasons[0]));
+    CHECK(!strcmp(key, reasons[row - 2]));
+    if (!strcmp(key, "12:GCODE")) {
+        CHECK(!strcmp(field[2], "silent") && !strcmp(field[3], "-"));
+        return;
+    }
+    deneb_status_t status;
+    deneb_status_init(&status);
+    CHECK(deneb_status_parse_marlin_line(&status, field[3]) == DENEB_PARSE_FAULT);
+    CHECK(status.fault && status.state == DENEB_PRINT_STATE_ERROR);
+    CHECK(!strcmp(status.error.category, field[2]));
+}
+
+static void check_flow(void)
+{
+    fixture = "flow";
+    row = 0;
+    deneb_flow_control_t flow;
+    deneb_status_t status;
+    deneb_heater_wait_t wait;
+    deneb_status_init(&status);
+    deneb_heater_wait_init(&wait);
+    deneb_flow_init(&flow);
+    uint8_t a[64], b[64], seq;
+    size_t n, m;
+    CHECK(deneb_flow_prepare_packet(&flow, "M115", a, sizeof(a), &n, &seq) == 0 && seq == 0);
+    CHECK(deneb_flow_handle_response(&flow, "o0000BD", NULL) == 1);
+    CHECK(!deneb_flow_can_send(&flow));
+    CHECK(deneb_flow_handle_response(&flow, "q0003D5", NULL) < 0);
+    CHECK(!deneb_flow_can_send(&flow));
+    CHECK(deneb_flow_handle_response(&flow, "q0003D4", NULL) == 0);
+    CHECK(flow.controller_free_space == 3 && deneb_flow_can_send(&flow));
+    CHECK(deneb_flow_prepare_packet(&flow, "M105", a, sizeof(a), &n, &seq) == 0 && seq == 1);
+    CHECK(deneb_flow_handle_response(&flow, "r01050C", &seq) < 0);
+    CHECK(flow.resend_count == 0 && deneb_flow_inflight(&flow) == 1);
+    CHECK(deneb_flow_handle_response(&flow, "r01050B", &seq) == 2 && seq == 1);
+    CHECK(flow.controller_free_space == 5 && flow.resend_count == 1);
+    CHECK(deneb_flow_get_resend_packet(&flow, seq, b, sizeof(b), &m) == 0);
+    CHECK(n == m && !memcmp(a, b, n));
+    CHECK(deneb_motion_observer_handle_line(&status, &wait, &flow,
+                                            "Error:24V power check failed", NULL) < 0);
+    CHECK(status.fault && deneb_flow_inflight(&flow) == 1);
+    CHECK(deneb_motion_observer_handle_line(&status, &wait, &flow, "o010F93", NULL) == 1);
+    CHECK(status.fault && status.state == DENEB_PRINT_STATE_ERROR && !deneb_flow_inflight(&flow));
+
+    deneb_flow_init(&flow);
+    CHECK(deneb_flow_handle_response(&flow,
+        "ProtoError:Sequence number is unexpected (received, expected): 4,254", NULL) == 3);
+    deneb_flow_resync_to_expected(&flow);
+    CHECK(deneb_flow_prepare_packet(&flow, "M105", a, sizeof(a), &n, &seq) == 0 && seq == 254);
+    CHECK(deneb_flow_prepare_packet(&flow, "M114", a, sizeof(a), &n, &seq) == 0 && seq == 0);
+    CHECK(deneb_flow_handle_response(&flow, "o000FF8", NULL) == 1);
+    CHECK(flow.ack_count == 2 && !deneb_flow_inflight(&flow));
+}
+
+static void check_host_commands(void)
+{
+    fixture = "rewrites";
+    row = 0;
+    deneb_gcode_rewrite_t r;
+    CHECK(deneb_gcode_rewrite_special("M109 S190", &r) == 1);
+    CHECK(r.count == 1 && !strcmp(r.commands[0], "M104 S190"));
+    CHECK(r.wait_for_nozzle && !r.wait_for_bed && r.wait_target == 190);
+    CHECK(deneb_gcode_rewrite_special("M190 S45", &r) == 1);
+    CHECK(r.count == 1 && !strcmp(r.commands[0], "M140 S45"));
+    CHECK(r.wait_for_bed && !r.wait_for_nozzle && r.wait_target == 45);
+    CHECK(deneb_gcode_rewrite_special("M117 Example", &r) == 1 && r.count == 0);
+    CHECK(deneb_gcode_rewrite_special("G280 S1", &r) == 1);
+    CHECK(r.count == 1 && !strncmp(r.commands[0], "G92 E", 5));
+    CHECK(deneb_gcode_rewrite_special("G280", &r) == 1 && r.count > 0);
+    for (size_t i = 0; i < r.count; i++) {
+        char letter;
+        int number;
+        CHECK(sscanf(r.commands[i], " %c%d", &letter, &number) == 2);
+        CHECK(letter != 'G' || (number != 10 && number != 11));
+    }
+}
+
+int main(void)
+{
+    read_table("packets.tsv", "sequence\tcommand\tframe_hex\tack\n", 11, check_packet);
+    read_table("responses.tsv", "code\tresponse\thost_result\tsample\n", 16, check_response);
+    read_table("stops.tsv", "number\treason\thost_category\tsample\n", 20, check_stop);
+    check_flow();
+    check_host_commands();
+    puts("Connect v1 host contract passed");
+    return EXIT_SUCCESS;
+}
