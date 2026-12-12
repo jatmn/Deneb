@@ -378,7 +378,7 @@ jobs:
             require_result linux-bootstrap "$LINUX_BOOTSTRAP_RESULT" skipped
           fi
 
-  native-validation:
+  native-selftests:
     needs: select-validation
     if: needs.select-validation.outputs.native == 'true'
     runs-on: ubuntu-24.04
@@ -391,33 +391,9 @@ jobs:
           filter: blob:none
           submodules: false
 
+      # The reproducibility fixture packages the pinned LVGL license files.
       - name: Check out pinned LVGL build inputs
         run: sh tools/setup-lvgl.sh
-
-      - name: Install native host libraries
-        run: |
-          packages=(bzip2 libzmq3-dev lighttpd lighttpd-mod-openssl openssl unzip)
-          if ! command -v cmake >/dev/null; then
-            packages+=(cmake)
-          fi
-          if ! command -v g++ >/dev/null; then
-            packages+=(build-essential)
-          fi
-          if ! command -v file >/dev/null; then
-            packages+=(file)
-          fi
-          sh tools/ci-apt-install.sh "${packages[@]}"
-
-      # Only the installed prefix is cached. setup-mbedtls.sh still checks its
-      # source receipt and rebuilds from the pinned archive when it is absent.
-      - name: Restore pinned Mbed TLS build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: build/ci-mbedtls
-          key: ci-mbedtls-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('tools/native-dependency-pins.sh', 'tools/setup-mbedtls.sh') }}
-
-      - name: Build pinned Mbed TLS
-        run: sh tools/setup-mbedtls.sh "$PWD/build/ci-mbedtls"
 
       - name: Run repository fixture and audit self-tests
         timeout-minutes: 10
@@ -474,6 +450,47 @@ jobs:
           done
           exit "$failed"
 
+  native-builds:
+    needs: select-validation
+    if: needs.select-validation.outputs.native == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          submodules: false
+
+      - name: Check out pinned LVGL build inputs
+        run: sh tools/setup-lvgl.sh
+
+      - name: Install native host libraries
+        run: |
+          packages=(bzip2 libzmq3-dev lighttpd lighttpd-mod-openssl openssl unzip)
+          if ! command -v cmake >/dev/null; then
+            packages+=(cmake)
+          fi
+          if ! command -v g++ >/dev/null; then
+            packages+=(build-essential)
+          fi
+          if ! command -v file >/dev/null; then
+            packages+=(file)
+          fi
+          sh tools/ci-apt-install.sh "${packages[@]}"
+
+      # Only the installed prefix is cached. setup-mbedtls.sh still checks its
+      # source receipt and rebuilds from the pinned archive when it is absent.
+      - name: Restore pinned Mbed TLS build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/ci-mbedtls
+          key: ci-mbedtls-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('tools/native-dependency-pins.sh', 'tools/setup-mbedtls.sh') }}
+
+      - name: Build pinned Mbed TLS
+        run: sh tools/setup-mbedtls.sh "$PWD/build/ci-mbedtls"
+
       - name: Build and test native print service
         run: |
           cmake -S printsvc -B build/ci-printsvc -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
@@ -497,3 +514,22 @@ jobs:
           cmake -S dfsvc -B build/ci-dfsvc -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
           cmake --build build/ci-dfsvc --parallel
           ctest --test-dir build/ci-dfsvc --output-on-failure
+
+  # Keep the required check even if a selected job fails or is skipped.
+  native-validation:
+    needs: [select-validation, native-selftests, native-builds]
+    if: >-
+      always() &&
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
+      needs.select-validation.outputs.native != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Enforce native results
+        env:
+          SELFTESTS: ${{ needs.native-selftests.result }}
+          BUILDS: ${{ needs.native-builds.result }}
+        run: |
+          printf 'native-selftests=%s native-builds=%s\n' "$SELFTESTS" "$BUILDS"
+          test "$SELFTESTS" = success
+          test "$BUILDS" = success
