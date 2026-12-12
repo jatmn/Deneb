@@ -38,6 +38,11 @@ Not in this recipe yet (planned for pieces 4 to 6 of step 1):
 
 Nothing in step 1 writes flash or publishes a release.
 
+**Keep USB storage disconnected until the bootloader
+command prompt is confirmed.** On the test printer the reset-button menu
+[defaults to USB firmware recovery on timeout](../docs/evidence/OPENWRT_25.12.6_DISPLAY_2026-12-11.md#host--why-the-recovery-menu-timed-out).
+A read-only USB stick does not protect the printer's internal flash.
+
 ## Files
 
 - `openwrt-pin.sh`: pinned OpenWrt tag (`v25.12.6`), exact commit SHA, and

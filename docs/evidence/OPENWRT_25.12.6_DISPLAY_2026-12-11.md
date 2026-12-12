@@ -74,6 +74,30 @@ the five colours, corner placement and outer edges. Its MIPS helper is
 external to the image and uses the same two ioctls, `MAP_SHARED` and
 `msync(MS_ASYNC)` as the UI.
 
+## HOST — why the recovery menu timed out
+
+**Keep USB storage disconnected until the bootloader command prompt is
+confirmed.** On this printer, letting the reset-button menu time out
+starts USB firmware recovery. A read-only stick would still allow the
+bootloader to read a recovery image and write it to internal flash.
+
+The [public Onion menu code](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/lib_mips/board.c#L2026-L2067)
+defaults to normal boot. Offline disassembly of the saved bootloader
+matching the `u-boot` SHA-256 below showed a different default. File
+offset `0x2d24` initializes the selection to USB recovery. Input replaces
+it at `0x2d70`. The branch at `0x2dd4` dispatches to the USB path, while
+`0x2df4` handles the command line. With the built-in delay of 5, the loop
+at `0x2d28`–`0x2dcc` polls 16 times per count with two 30 ms delays per
+miss. That gives **4.8 s of nominal delay** after the menu, excluding
+overhead. This is a calculation, not a measured interval from reboot.
+
+On the first attempt the host created the sender's output file 5.76 s
+after the last write to the menu capture, already longer than the nominal
+delay. On replay, the second attempt's reader recognized the first capture
+but missed the second. The revised reader recognized the first two but
+missed the third. Matching a recorded banner alone does not establish
+when the bootloader accepts input or confirm a command prompt.
+
 ## TARGET — bootloader observations
 
 On 2026-12-11 the installed Linux 4.14.81 system read back the expected
@@ -87,10 +111,9 @@ to the installed system before the display kernel could run.
 - With the stick removed, two attempts to detect the command-line menu
   text at 115200 baud failed because the text was garbled. No menu input
   was sent on either attempt. The console again indicated USB lookups
-  while reset was held. The cause is unknown.
+  while reset was held, consistent with the timeout default above.
 
-For further tests keep USB storage disconnected until the command prompt
-is confirmed. No flash write was requested. The six regions below matched
+No flash write was requested. The six regions below matched
 the pre-test hashes after each return to the installed system. As in
 [piece 2](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#flash-partition-hash-comparison-before-vs-after),
 the comparison excludes the installed system's writable JFFS2 overlay.
