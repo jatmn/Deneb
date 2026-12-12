@@ -57,6 +57,14 @@ cc -O2 -s -o "$tmp/wpa_no_sae" "$tmp/wpa_no_sae.c"
 manifest="$tmp/clean.manifest"
 cat > "$manifest" <<'EOF'
 base-files - 1
+lighttpd - 1
+lighttpd-mod-proxy - 1
+libzmq-nc - 1
+deneb-ui - 1
+deneb-dfsvc - 1
+deneb-printsvc - 1
+deneb-web - 1
+deneb-controller-firmware - 1
 dropbear - 2025.89-r3
 hostapd-common - 2025.08.26-r6
 wpa-supplicant-mbedtls - 2025.08.26-r6
@@ -73,6 +81,23 @@ seed_clean() {
     cp "$script_dir/files/etc/config/wireless" "$dir/etc/config/wireless"
     cp "$script_dir/files/etc/shadow" "$dir/etc/shadow"
     chmod 0600 "$dir/etc/shadow"
+    mkdir -p "$dir"/{etc/init.d,etc/deneb/locales,www/deneb,usr/bin,usr/lib/lighttpd,usr/share/deneb}
+    for svc in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui deneb-printsvc; do
+        cp "$tmp/wpa_clean" "$dir/etc/init.d/$svc"
+    done
+    ln -s ../init.d/deneb-ui "$dir/etc/rc.d/S96deneb-ui"
+    ln -s ../init.d/deneb-printsvc "$dir/etc/rc.d/S94deneb-printsvc"
+    cp "$script_dir/packages/deneb-printsvc/files/deneb-printsvc.init" "$dir/etc/init.d/deneb-printsvc"
+    chmod +x "$dir/etc/init.d/deneb-printsvc"
+    for exe in usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
+        cp "$tmp/wpa_clean" "$dir/$exe"
+    done
+    echo 'Deneb RAM test - status only' >> "$dir/usr/bin/deneb-ui"
+    echo '--status-only controller status only' >> "$dir/usr/bin/deneb-printsvc"
+    for data in etc/deneb/locales/en.json etc/deneb/lighttpd.conf www/deneb/index.html usr/lib/lighttpd/mod_proxy.so; do
+        echo test > "$dir/$data"
+    done
+    (cd "$script_dir/.." && cp --parents motion-controller/stock/{cygnus-marlin.hex,README.md} LICENSES/GPL-3.0-or-later.txt "$dir/usr/share/deneb/")
 }
 
 expect_pass() {
@@ -106,6 +131,20 @@ root="$tmp/rootfs"
 
 seed_clean "$root"
 expect_pass "clean rootfs passes image policy" "$root" "$manifest"
+ln -s ../init.d/lighttpd "$root/etc/rc.d/S99lighttpd"
+expect_fail 'unintended web server' 'unexpected startup link for lighttpd' "$root" "$manifest"
+rm "$root/etc/rc.d/S99lighttpd" "$root/etc/rc.d/S94deneb-printsvc"
+expect_fail 'missing status reader' 'expected a single startup link for deneb-printsvc' "$root" "$manifest"
+seed_clean "$root"
+cp "$tmp/wpa_clean" "$root/usr/bin/deneb-printsvc"
+expect_fail 'unrestricted print service' 'missing status-only RAM monitor' "$root" "$manifest"
+seed_clean "$root"
+echo bad > "$root/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"
+expect_fail 'modified controller image' 'missing or changed motion-controller/stock/cygnus-marlin.hex' "$root" "$manifest"
+seed_clean "$root"
+sed '/^deneb-ui /d' "$manifest" > "$tmp/incomplete"
+expect_fail 'missing package' 'required package missing from manifest: deneb-ui' "$root" "$tmp/incomplete"
+
 
 mkdir -p "$root/etc/rc.button"
 for action in reset reboot failsafe; do

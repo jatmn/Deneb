@@ -95,8 +95,13 @@ int main(void)
     assert_label(state_label, "status.preparing");
     assert_label(file_label, "status.no_file");
     assert_label(progress_label, "0%");
+#ifdef DENEB_STATUS_ONLY
+    assert(!pause_resume_btn && !stop_btn);
+    assert_label(lv_obj_get_child(status_screen, -1), "Deneb RAM test - status only");
+#else
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+#endif
     tick(display);
     assert_label(state_label, "status.preparing");
     assert_label(nozzle_temp_label, "-- / --");
@@ -124,8 +129,13 @@ int main(void)
     assert_label(time_left_label, "Left 1:01:06");
     assert_label(progress_label, "42%");
     assert(lv_bar_get_value(progress_bar) == 42);
+#ifdef DENEB_STATUS_ONLY
+    assert(!pause_resume_btn && !stop_btn);
+    assert(pauses == 0 && resumes == 0 && stops == 0);
+#else
     assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+#endif
     observed.progress = 42.9f;
     observed.nozzle_temp_cur = 197.4f;
     assert_steady(display);
@@ -156,6 +166,7 @@ int main(void)
     assert(strstr(lv_label_get_text(file_label), "..."));
     assert_steady(display);
 
+#ifndef DENEB_STATUS_ONLY
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
     assert(pauses == 1);
     assert_label(state_label, "print.pausing");
@@ -173,6 +184,10 @@ int main(void)
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
     assert(stops == 1 && lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     assert_label(state_label, "print.stopping");
+#else
+    /* Simulate a backend abort without sending a UI command. */
+    stops = 1;
+#endif
     tick(display);
     assert_label(state_label, "status.cooling");
     observed.has_error = true;

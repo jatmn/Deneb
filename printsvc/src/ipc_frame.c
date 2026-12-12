@@ -8,15 +8,19 @@ int deneb_printsvc_ipc_handle_frame(deneb_print_service_t *svc,
                                     const char *frame,
                                     char *reply, size_t reply_sz)
 {
-    deneb_command_t cmd;
-
     if (!svc || !frame || !reply || reply_sz == 0)
         return -1;
 
+#ifdef DENEB_PRINTSVC_STATUS_ONLY
+    deneb_command_reply_error(reply, reply_sz, "controller status only");
+    return -1;
+#else
+    deneb_command_t cmd;
     if (deneb_command_parse(frame, &cmd) != 0) {
         deneb_command_reply_error(reply, reply_sz, "bad command");
         return -1;
     }
 
     return deneb_print_service_handle_command(svc, &cmd, reply, reply_sz);
+#endif
 }

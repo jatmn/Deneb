@@ -21,6 +21,14 @@ on:
     branches: [main]
     paths:
       - "image/**"
+      - "ui/**"
+      - "common/**"
+      - "printsvc/**"
+      - "web/**"
+      - "dfsvc/**"
+      - "motion-controller/stock/**"
+      - "LICENSES/GPL-3.0-or-later.txt"
+      - ".gitmodules"
       - ".github/workflows/image.yml"
   pull_request:
     # Unlike ci.yml, this workflow also runs on draft PRs, so omit
@@ -29,6 +37,14 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - "image/**"
+      - "ui/**"
+      - "common/**"
+      - "printsvc/**"
+      - "web/**"
+      - "dfsvc/**"
+      - "motion-controller/stock/**"
+      - "LICENSES/GPL-3.0-or-later.txt"
+      - ".gitmodules"
       - ".github/workflows/image.yml"
   workflow_dispatch:
     inputs:
@@ -64,7 +80,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 1
-          submodules: false
+          submodules: true
           persist-credentials: false
 
       - name: Install OpenWrt build host prerequisites

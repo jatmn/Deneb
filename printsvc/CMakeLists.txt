@@ -49,6 +49,7 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
 endif()
 
 option(BUILD_HOST_STUB "Build without libzmq or serial device dependencies" OFF)
+option(DENEB_PRINTSVC_STATUS_ONLY "Build the RAM image's controller monitor" OFF)
 
 set(DENEB_PRINTSVC_LIB_SOURCES
     ../common/print/background_action.c
@@ -137,10 +138,15 @@ target_include_directories(deneb-printsvc-core PUBLIC
 target_compile_definitions(deneb-printsvc-core PUBLIC
     DENEB_VERSION="${GIT_VERSION}")
 
-add_executable(deneb-printsvc
-    src/main.c
-    src/ipc_zmq.c
-)
+if(DENEB_PRINTSVC_STATUS_ONLY)
+    # Do not link the programmer entry point or accept control commands.
+    target_compile_definitions(deneb-printsvc-core PUBLIC
+        DENEB_PRINTSVC_STATUS_ONLY
+        DENEB_PRINTSVC_DIAGNOSTIC_LOG="/var/log/deneb-printsvc.log")
+    add_executable(deneb-printsvc src/status_only_main.c src/ipc_zmq.c)
+else()
+    add_executable(deneb-printsvc src/main.c src/ipc_zmq.c)
+endif()
 target_link_libraries(deneb-printsvc PRIVATE deneb-printsvc-core)
 
 if(BUILD_HOST_STUB)
@@ -165,6 +171,11 @@ endif()
 
 target_link_libraries(deneb-printsvc PRIVATE m pthread)
 
+install(TARGETS deneb-printsvc DESTINATION /usr/bin)
+if(DENEB_PRINTSVC_STATUS_ONLY)
+    return()
+endif()
+
 add_executable(deneb-printsvc-tests
     tests/test_printsvc.c
 )
@@ -180,6 +191,16 @@ add_test(NAME deneb-printsvc-tests COMMAND deneb-printsvc-tests)
 add_executable(deneb-motion-firmware-verify src/motion_firmware_verify.c)
 
 if(BUILD_HOST_STUB)
+    # Compile the same IPC and sender restrictions as the RAM image against
+    # the normal core, so the host suite exercises both service variants.
+    add_executable(deneb-status-only-tests
+        tests/test_status_only.c src/ipc_frame.c src/marlin_packet.c)
+    target_compile_definitions(deneb-status-only-tests PRIVATE DENEB_PRINTSVC_STATUS_ONLY)
+    target_compile_options(deneb-status-only-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-status-only-tests PRIVATE deneb-printsvc-core)
+    add_test(NAME deneb-status-only-tests COMMAND deneb-status-only-tests)
+    set_tests_properties(deneb-status-only-tests PROPERTIES TIMEOUT 5)
+
     add_executable(deneb-diagnostics-rotation-tests
         tests/test_diagnostics_rotation.c
         src/diagnostics_log.c
@@ -285,5 +306,3 @@ if(SH_EXECUTABLE)
 else()
     message(WARNING "sh not found; deneb-printsvc shell selftests will not be registered with CTest.")
 endif()
-
-install(TARGETS deneb-printsvc DESTINATION /usr/bin)

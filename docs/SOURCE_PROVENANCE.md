@@ -146,14 +146,21 @@ same OpenWrt source revision.
 Recorded 2026-12-10.
 
 `image/build.sh` and `.github/workflows/image.yml` fetch only public upstream
-sources pinned in `image/openwrt-pin.sh`:
+sources from the following pins.
 
 | Input | Source URL | Pinned revision | Verification |
 | --- | --- | --- | --- |
 | OpenWrt tree | `https://github.com/openwrt/openwrt.git` | Tag `v25.12.6`, commit `64900e756efa667774214f9c6b17c113222e01f7` | Tag peeled commit and checked-out `HEAD` are both asserted equal to the pinned commit SHA |
 | OpenWrt `packages` feed | `https://github.com/openwrt/packages.git` | Commit `093d551675b1119a06ef224d419905e8d6b2af1a` | Matches `feeds.conf.default` of OpenWrt `v25.12.6`; checked-out feed `HEAD` is asserted equal to the pinned commit SHA |
 | Upstream source tarballs (`dl/`) | Upstream project URLs and OpenWrt mirrors (`sources.openwrt.org`) referenced by the pinned OpenWrt Makefiles | Pinned by `PKG_HASH` / `HASH` inside OpenWrt `v25.12.6` and the pinned `packages` feed | OpenWrt's download step verifies every fetched or cached tarball against its Makefile SHA-256 digest before extraction |
+| LVGL | `https://github.com/lvgl/lvgl.git` | Gitlink `ui/lib/lvgl` | The builder checks HEAD and archives the pinned commit |
+| Private Mbed TLS for Digital Factory | Mbed TLS upstream release tarball | 4.3.0 | SHA-256 in [the connector recipe](../image/packages/deneb-dfsvc/Makefile) |
 | Ubuntu build-host packages (CI only) | Standard Ubuntu 24.04 archives via `tools/ci-apt-install.sh` | Runner archive versions (`binutils`, `build-essential`, `file`, `gawk`, `gettext`, `git`, `libncurses-dev`, `libssl-dev`, `python3-setuptools`, `rsync`, `unzip`, `wget`, `zlib1g-dev`, `zstd`) | Host build tools only; none are copied into the target image |
+
+The packages feed supplies lighttpd 1.4.85 with mod_proxy and shared
+ZeroMQ 4.3.5 (`libzmq-nc`). The application and carried firmware inputs
+are tracked in this repository. The [stock firmware notice](../motion-controller/stock/README.md)
+and GPL text accompany the exact controller file.
 
 The workflow keeps three caches between runs. None fetches anything from
 outside the table above. The download cache holds the upstream source
