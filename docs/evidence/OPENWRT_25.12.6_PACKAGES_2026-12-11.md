@@ -1,0 +1,68 @@
+# Step 1 piece 6 — Deneb components on the RAM image
+
+2026-12-11 · **SOURCE + HOST**. Printer acceptance is **BLOCKED** until
+a supervised RAM boot. The printer was powered off for this work.
+
+## What starts
+
+OpenWrt starts the status-only build of `deneb-printsvc` at S94 and
+`deneb-ui` at S96. The UI subscribes to native status on loopback.
+It draws the real status screen, labels the RAM test, keeps touch feedback
+and omits the menu, RPC socket and automatic frame light command.
+The service opens `/dev/ttyS1` at 250000 baud and takes the existing
+serial lock. Its packet encoder accepts only the exact firmware, temperature
+and position queries (`M115`, `M105`, `M114`). It rejects control frames.
+There is no programming entry point in this service.
+
+The Web API, discovery, lighttpd, Digital Factory and SSH stay off at
+boot. The image carries the [unaltered controller file](../../motion-controller/stock/README.md)
+and notices as data. Nothing applies it. The [package audit](../../image/check-image-policy.sh)
+checks installed files, startup links, monitor strings and controller file
+identity. These are static checks. They cannot establish runtime safety.
+
+## Host evidence
+
+The OpenWrt 25.12.6 ramips/mt76x8 SDK archive matched the release sums
+(`739cc7cdf28661e3e3a9c65a36ef40de2e66e2900e593c71888074ef6bf40eef`).
+The five recipes produced MIPS packages. The standalone SDK's optional
+rrdtool dependency build failed on a missing zlib header. Compiling the Web
+package directly with the staged toolchain and ZeroMQ succeeded. The
+[manual full workflow](https://github.com/jatmn/Deneb/actions/runs/48940244858)
+builds the actual distribution from source.
+
+| SDK executable | Stripped bytes |
+| --- | ---: |
+| deneb-ui | 495,704 |
+| deneb-printsvc | 49,176 |
+| deneb-api | 176,248 |
+| deneb-mdns | 12,312 |
+| deneb-dfsvc | 479,432 |
+
+The four IPC clients or servers share the feed's `libzmq.so.5`. This avoids
+four embedded copies. The feed builds its C++ runtime as a separate
+dependency, differing from the [earlier size experiment](MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md).
+The connector alone needs Mbed TLS 4, linked privately to avoid replacing
+OpenWrt's 3.6 libraries. Target flash and RSS comparisons remain open.
+
+The print service socket test checked the three packets, parsed simulated
+temperatures and refused job, movement, heating and malformed commands.
+The host suites passed for print service, connector, UI and Web. The
+UI smoke build used the real Linux drivers. The four-client proxy test
+ran with lighttpd 1.4.85 without PCRE2.
+
+## Required before acceptance
+
+Use a checksummed **manual full** build with an owner present. Follow the
+[RAM-only procedure](OPENWRT_25.12.6_CONTROLS_2026-12-11.md#target--ram-boot),
+including the six-region comparison and USB timing precautions. Never
+stage a recovery file on that stick. No motion, heat or GPIO experiments.
+
+1. Confirm read-only flash, no mounted MTD, both expected startup processes
+   and no running network services listed above.
+2. Verify the on-panel status screen and touch feedback. Confirm the
+   service owns the motion UART, receives actual controller reports and
+   publishes values reflected on screen. A screen of defaults fails.
+3. Record image size, available RAM and per-process memory. Stop on any
+   alert or unexpected command. With USB removed and reset released,
+   return to installed firmware under separate owner approval and compare
+   the same six regions. Record sanitized observations only.

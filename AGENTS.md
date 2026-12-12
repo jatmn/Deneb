@@ -114,7 +114,8 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
   printer device tree in `image/dts/`, built-in ILI9341 framebuffer and FT5422
   input, fixed GPIOs for backlight and reset button, default rootfs files,
   minimal patches, build script, and no-Python/policy/RAM-boot checks).
-  Deneb packages (`image/packages/`) follow in piece 6 of step 1.
+  The five component packages under `image/packages/` include a status-only
+  RAM test build of the UI and print service.
 - `motion-controller/stock/`: the carried stock controller firmware and its
   record. Never edited or regenerated.
 - `packages/ssh-bootstrap/`: the retired get-started package. Not the place
