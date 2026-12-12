@@ -238,20 +238,14 @@ if [[ ! -x $rootfs/usr/libexec/deneb-web-certificate ]] ||
     fail 'missing or changed HTTPS service configuration'
 fi
 
-# 3. Only the status monitor and touchscreen (including early progress) start.
-ui_files=$(cd -- "$(dirname -- "$0")/packages/deneb-ui/files" && pwd)
-if [[ ! -x "$rootfs/usr/libexec/deneb-boot-progress" ]] ||
-    ! cmp -s "$ui_files/05_deneb_splash" "$rootfs/lib/preinit/05_deneb_splash" ||
-    ! cmp -s "$ui_files/deneb-splash.init" "$rootfs/etc/init.d/deneb-splash"; then
-    fail "missing or changed splash progress hooks"
-fi
-for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui deneb-printsvc deneb-splash; do
+# 3. The RAM test owns only the status service and touchscreen at startup.
+for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui deneb-printsvc; do
     [ -x "$rootfs/etc/init.d/$service" ] || fail "missing init script for $service"
     shopt -s nullglob
     links=("$rootfs"/etc/rc.d/S*"$service")
     shopt -u nullglob
     case "$service" in
-        deneb-ui|deneb-printsvc|deneb-splash)
+        deneb-ui|deneb-printsvc)
             if [ "${#links[@]}" -ne 1 ] || [ "$(readlink -- "${links[0]}")" != "../init.d/$service" ]; then
                 fail "expected a single startup link for $service"
             fi
@@ -259,8 +253,6 @@ for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui dene
         *) [ "${#links[@]}" -eq 0 ] || fail "unexpected startup link for $service" ;;
     esac
 done
-[[ -L "$rootfs/etc/rc.d/S12deneb-splash" && -L "$rootfs/etc/rc.d/S96deneb-ui" ]] ||
-    fail "unexpected splash or UI startup order"
 # The verifier is an explicit maintenance tool only. Check literal startup
 # references and direct links without following symlinks outside the rootfs.
 # Scan interpreter inputs outside the hook directories too. APK records

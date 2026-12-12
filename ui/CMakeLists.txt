@@ -340,11 +340,6 @@ endif()
 
 
 if(DENEB_IMAGE_BOOT)
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        add_executable(deneb-boot-progress src/boot_progress.c)
-        install(TARGETS deneb-boot-progress DESTINATION /usr/libexec)
-    endif()
-    target_sources(deneb-ui PRIVATE src/boot_splash.c)
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_BOOT)
     if(NOT DENEB_STATUS_ONLY)
         if(NOT DENEB_IMAGE_STORAGE)
@@ -433,6 +428,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(deneb-lvgl-border-tests PROPERTIES TIMEOUT 5)
 
     add_executable(deneb-framebuffer-tests tests/test_framebuffer.c src/drivers/fb_driver.c)
+    target_compile_definitions(deneb-framebuffer-tests PRIVATE DENEB_IMAGE_BOOT)
     target_include_directories(deneb-framebuffer-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_link_libraries(deneb-framebuffer-tests PRIVATE deneb-lvgl m pthread)
     target_link_options(deneb-framebuffer-tests PRIVATE
@@ -447,7 +443,6 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/app_fonts.c
         src/screen_mgr.c
         src/locale.c
-        src/assets/deneb_logo_116.c
         src/fonts/deneb_font_i18n_12.c
         src/fonts/deneb_font_i18n_14.c
         src/fonts/deneb_font_i18n_16.c

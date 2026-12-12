@@ -1,42 +1,61 @@
-Seed the first ILI9341 transfer on the UM2+ Connect with the Deneb
-logo and the first progress step. The image stages both headers from
-the same UI sources used by the later boot stages.
+Decode the native panel artwork before the first transfer. Animate only
+the activity strip until the first framebuffer open or device removal.
 
 --- /dev/null
 +++ b/target/linux/ramips/patches-6.12/951-ili9341-deneb-splash.patch
-@@ -0,0 +1,35 @@
-+--- a/drivers/staging/fbtft/fb_ili9341.c
-++++ b/drivers/staging/fbtft/fb_ili9341.c
-+@@ -16,7 +16,11 @@
-+ #include <linux/init.h>
-+ #include <linux/delay.h>
-++#include <linux/of.h>
-+ #include <video/mipi_display.h>
-+
+@@ -0,0 +1,55 @@
++--- a/drivers/staging/fbtft/fbtft.h
+++++ b/drivers/staging/fbtft/fbtft.h
++@@ -187,4 +187,5 @@
++  * @update_time: Used to calculate 'fps' in debug output
++  * @bgr: BGR mode/\n
+++ * @splash: Optional Deneb panel activity before the first framebuffer open
++  * @extra: Extra info needed by driver
++  */
++@@ -230,4 +231,5 @@
++ 	ktime_t update_time;
++ 	bool bgr;
+++	struct deneb_splash *splash;
++ 	void *extra;
++ 	bool polarity;
++--- a/drivers/staging/fbtft/fbtft-core.c
+++++ b/drivers/staging/fbtft/fbtft-core.c
++@@ -30,4 +30,5 @@
 + #include "fbtft.h"
-++#include "boot_frame.h"
-++#define DENEB_LOGO_PIXELS_ONLY
-++#include "deneb_logo_116.h"
++ #include "internal.h"
+++#include "deneb-splash.h"
 +
-+ #define DRVNAME		"fb_ili9341"
-+@@ -104,4 +108,20 @@
++ static unsigned long debug;
++@@ -435,4 +436,5 @@
++
++ static const struct fb_ops fbtft_ops = {
+++	.fb_open      = deneb_open,
++ 	.owner        = THIS_MODULE,
++ 	FB_DEFAULT_DEFERRED_OPS(fbtft_ops),
++@@ -771,4 +773,5 @@
 + 	}
 +
-++	/* fbtft calls set_var once, immediately before the first full flush.
-++	 * Seed the existing buffer without another SPI transfer or worker.
-++	 */
-++	if (of_machine_is_compatible("ultimaker,um2-connect") &&
-++	    par->info->var.rotate == 90 &&
-++	    par->info->var.xres == DENEB_FB_WIDTH &&
-++	    par->info->var.yres == DENEB_FB_HEIGHT &&
-++	    par->info->var.bits_per_pixel == 16 &&
-++	    par->info->fix.line_length == DENEB_FB_WIDTH * 2 &&
-++	    par->info->fix.smem_len == DENEB_FB_WIDTH * DENEB_FB_HEIGHT * 2) {
-++		static_assert(sizeof(deneb_logo_116_map) ==
-++			      DENEB_LOGO_SIDE * DENEB_LOGO_SIDE * 2);
-++		deneb_boot_frame((u16 *)par->info->screen_buffer, deneb_logo_116_map);
-++		dev_info(par->info->device, "deneb-splash-v1\n");
-++	}
+++	deneb_first_frame(par);
++ 	/* update the entire display */
++ 	par->fbtftops.update_display(par, 0, par->info->var.yres - 1);
++@@ -783,4 +786,8 @@
++ 		par->fbtftops.register_backlight(par);
++
+++	/* Start after the initial SPI transfer and before an open can race it. */
+++	if (par->splash)
+++		schedule_delayed_work(&par->splash->work, msecs_to_jiffies(DENEB_TICK_MS));
 ++
-+ 	return 0;
-+ }
++ 	ret = register_framebuffer(fb_info);
++ 	if (ret < 0)
++@@ -809,4 +816,5 @@
++
++ reg_fail:
+++	deneb_stop(par);
++ 	if (par->fbtftops.unregister_backlight)
++ 		par->fbtftops.unregister_backlight(par);
++@@ -828,4 +836,5 @@
++ {
++ 	struct fbtft_par *par = fb_info->par;
+++	deneb_stop(par);
++
++ 	if (par->fbtftops.unregister_backlight)

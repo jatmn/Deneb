@@ -23,12 +23,8 @@ git -C ui/lib/lvgl archive "$lvgl" src '*.h' LICENCE.txt | tar -x -C "$src/ui/li
 git rev-parse --short=12 HEAD > "$src/version"
 cp -a image/packages "$work/package/deneb"
 
-# OpenWrt overlays these headers before applying the ILI9341 patch.
-# Keep the inputs in archive_patches_sha256 in sync with this list.
-panel="$work/target/linux/ramips/files/drivers/staging/fbtft"
-mkdir -p "$panel"
-cp "$src/ui/src/boot_frame.h" "$panel/"
-cp "$src/ui/src/assets/deneb_logo_116.c" "$panel/deneb_logo_116.h"
+# Build the lossless panel overlay before OpenWrt applies the fbtft patch.
+bash image/splash/prepare.sh "$work/target/linux/ramips/files/drivers/staging/fbtft"
 
 # OpenWrt hashes each package directory for its .prepared stamp. Include
 # external source changes even after a build-tree cache restore.

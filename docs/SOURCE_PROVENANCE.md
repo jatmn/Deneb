@@ -184,8 +184,12 @@ the toolchain again, the kernel build, and the built packages. It holds no
 private key: `image/build.sh` leaves the key pair that signed the package
 index of that build out of it, and every build makes its own. Pull request
 builds start from the tree under the same check with matching patches,
-panel inputs and packages feed commit. The panel inputs are Deneb's own
-[RGB565 renderer](../ui/src/boot_frame.h) and [logo](../ui/src/assets/deneb_logo_116.c).
+panel inputs and packages feed commit. The [panel preparation script](../image/splash/prepare.sh) converts Deneb’s
+[320 × 240 artwork](../assets/branding/deneb-boot-320x240.png) with the
+[existing converter](../tools/png-to-rgb565.c) and vendored LodePNG. It
+checks the pinned RGB565 digest and compresses the result with host XZ.
+The target uses the kernel’s built-in XZ decoder. The target cache key
+covers the artwork, digest, converter, decoder sources, script and panel headers.
 The artifact of such a build records `target_build_source=build-cache`.
 A change to the pin, a patch or a panel input invalidates the tree.
 The first build after the change builds the kernel

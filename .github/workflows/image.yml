@@ -21,6 +21,9 @@ on:
     branches: [main]
     paths:
       - "image/**"
+      - "assets/branding/deneb-boot-320x240.png"
+      - "assets/branding/deneb-splash.rgb565.sha256"
+      - "tools/png-to-rgb565.c"
       - "ui/**"
       - "common/**"
       - "printsvc/**"
@@ -37,6 +40,9 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - "image/**"
+      - "assets/branding/deneb-boot-320x240.png"
+      - "assets/branding/deneb-splash.rgb565.sha256"
+      - "tools/png-to-rgb565.c"
       - "ui/**"
       - "common/**"
       - "printsvc/**"
@@ -98,6 +104,7 @@ jobs:
             rsync \
             unzip \
             wget \
+            xz-utils \
             zlib1g-dev \
             zstd
 
@@ -130,6 +137,7 @@ jobs:
           bash image/check-image-policy-selftest.sh
           bash image/check-ramboot-selftest.sh
           bash image/build-archives-selftest.sh
+          bash image/splash/selftest.sh
 
       # Upstream source tarballs (dl/). OpenWrt verifies every archive against
       # the SHA-256 recorded in the pinned Makefiles and fetches from upstream
@@ -174,7 +182,7 @@ jobs:
           . image/build-archives.sh
           archive_host_description | tee "$RUNNER_TEMP/build-host.txt"
           echo "id=$(sha256sum < "$RUNNER_TEMP/build-host.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          # Only the target key includes the two UI inputs to the panel driver.
+          # Only the target key includes the panel artwork and renderer.
           host_patches=$(archive_host_patches_sha256 image/patches)
           all_patches=$(archive_patches_sha256 image/patches)
           echo "Patches that reach the host tools: $host_patches"
