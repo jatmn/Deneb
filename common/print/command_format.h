@@ -12,8 +12,10 @@
 #define DENEB_COMMAND_VERB_PAUSE "PAUSE"
 #define DENEB_COMMAND_VERB_RESUME "RESUME"
 
-/* Data need not be NUL terminated. Receipt alone is not backend acceptance. */
-int deneb_command_reply_accepted(const void *data, size_t size);
+/* After a successful send, only an explicit error makes it safe to retry.
+ * Return 0 for ok, -1 for error and this value for an unknown outcome. */
+#define DENEB_COMMAND_UNCONFIRMED (-4)
+int deneb_command_reply_result(const void *data, size_t size);
 
 typedef struct {
     int len;

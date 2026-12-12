@@ -42,6 +42,7 @@ static lv_obj_t *pause_resume_label = NULL;
 static lv_obj_t *stop_btn = NULL;
 static int last_badge_state = -1;
 static int stop_inflight = 0;
+static bool queue_uncleared;
 static int thumb_is_job = 0;
 static ino_t thumb_inode = 0;
 static time_t thumb_mtime = 0;
@@ -156,9 +157,13 @@ static void stop_btn_cb(lv_event_t *e)
         return;
     stop_inflight = 1;
     set_btn_enabled(stop_btn, 0);
-    if (backend_stop_print() == 0)
+    int result = backend_stop_print();
+    queue_uncleared = result == BACKEND_STOP_QUEUE_UNCLEARED;
+    if (result >= 0) {
         set_label_text(state_label, locale_get("print.stopping"));
-    else {
+        if (queue_uncleared)
+            set_file_label_text(locale_get("print.queue_uncleared"));
+    } else {
         stop_inflight = 0;
         set_btn_enabled(stop_btn, 1);
     }
@@ -363,7 +368,9 @@ static void update_status(void)
     set_progress(pct);
 
     /* File */
-    set_file_label_text(display_name);
+    if (job_active && !aborting && !stop_inflight)
+        queue_uncleared = false;
+    set_file_label_text(queue_uncleared ? locale_get("print.queue_uncleared") : display_name);
 
     if (!backend_is_stop_print_inflight())
         stop_inflight = 0;
@@ -560,6 +567,7 @@ static void status_destroy(void)
     stop_btn = NULL;
     last_badge_state = -1;
     stop_inflight = 0;
+    queue_uncleared = false;
     thumb_is_job = 0;
     thumb_inode = 0;
     thumb_mtime = 0;

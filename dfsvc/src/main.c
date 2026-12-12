@@ -2253,8 +2253,13 @@ static void handle_print_job_action_request(ws_client_t *ws, const char *msg)
         snprintf(body, sizeof(body), "%s", local_print_job_action(action));
         int code = local_api_request("PUT", "/cluster-api/v1/print_jobs/0/action",
                                      body, api_body, sizeof(api_body));
-        if (code >= 200 && code < 300)
+        /* The cluster API also returns 200 for accepted actions whose
+         * cleanup failed. Only its explicit confirmation means success.
+         * The bridge has a binary result and must never resend a warning. */
+        if (code == 200 && strcmp(api_body, "{\"message\":\"OK\"}") == 0)
             status = "success";
+        else if (code >= 200 && code < 300)
+            fprintf(stderr, "deneb-dfsvc: unconfirmed job action, check status and do not retry\n");
     }
 
     if (action_id[0]) {

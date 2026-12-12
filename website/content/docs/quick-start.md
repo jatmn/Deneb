@@ -53,7 +53,7 @@ build checks an already mounted volume. In interactive tests you can choose
 The RAM monitor cannot accept a replacement or prepare a blank card.
 
 The first image will not do everything UltiMaker firmware does. Known gaps
-are print thumbnails, the pages shown when the material or nozzle does not
+are print thumbnails, local print warnings when the material or nozzle does not
 match a print file, the material browser by brand, type, and color, and
 UltiMaker's welcome, recovered-print, and fault pages. Closing those gaps, and
 finishing the features Deneb adds, is step 7 of the
@@ -124,7 +124,7 @@ It is updated in the same change that starts or finishes a step.
 | 4 | Install from UltiMaker firmware with one file | Private offline checks passed under both filenames. No installer is available. Both screens still need testing |
 | 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | Offline checks cover update signatures, card detection, a startup screen, first-run setup and HTTPS. There is no release or working reset yet |
 | 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Computer tests cover pausing in place, resuming, stopping and reconnecting Web clients. Physical stopping and safe printing remain unproven |
-| 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Not started. Parts exist and are listed on the feature pages; none is tested on the image |
+| 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Computer tests cover queued material and nozzle changes and an offline slicer checker. The full comparison on the printer is pending |
 | 8 | Deneb's own motion-controller firmware with published source | Not started |
 
 No install file is offered to users before steps 1 to 6 of this table are

@@ -24,9 +24,57 @@
 #include "print_state_rules.h"
 #include "status_state.h"
 
+static int pending_dispatch_start_allowed(void *ctx)
+{
+    (void)ctx;
+    return backend_zmq_print_start_allowed();
+}
+
+static int pending_dispatch_abort(void *ctx)
+{
+    (void)ctx;
+    return backend_zmq_abort();
+}
+
+static int pending_dispatch_job(void *ctx,
+                                const deneb_print_job_start_plan_t *plan)
+{
+    (void)ctx;
+    if (!plan)
+        return -1;
+    return backend_zmq_send_job(plan->path, plan->source, plan->uuid,
+                                plan->cloud_job_id, plan->bed_target,
+                                plan->nozzle_target);
+}
+
+int backend_zmq_send_pending_instruction(const char *instruction)
+{
+    deneb_pending_job_dispatch_ops_t ops = {
+        NULL,
+        pending_dispatch_start_allowed,
+        pending_dispatch_abort,
+        pending_dispatch_job
+    };
+
+    fprintf(stderr, "deneb-api: sending pending job instruction=%s\n",
+            instruction ? instruction : "(none)");
+    return deneb_pending_job_dispatch_default(instruction, &ops);
+}
+
 #ifdef BACKEND_ZMQ_STUB
 
 /* ========== STUB IMPLEMENTATION ========== */
+
+#ifdef DENEB_TEST_TRACE_PENDING
+#include <unistd.h>
+static int trace_command(const char *command)
+{
+    FILE *trace = fopen("accepted-commands", "a");
+    if (!trace || fprintf(trace, "%s\n", command) < 0 || fclose(trace) != 0)
+        abort();
+    return unlink("lose-pending-reply") == 0 ? DENEB_COMMAND_UNCONFIRMED : 0;
+}
+#endif
 
 static printer_state_t state = {
     .nozzle_temp_cur = 0, .nozzle_temp_set = 0,
@@ -64,9 +112,13 @@ const char *backend_zmq_get_status_label(void)
 }
 void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary)
 {
+    bool paused = state.is_paused;
+#ifdef DENEB_TEST_TRACE_PENDING
+    paused = paused || access("paused-job", F_OK) == 0;
+#endif
     deneb_print_job_summary_init(summary, state.filename, state.uuid,
                                  state.source, state.has_error,
-                                 state.is_paused, state.is_printing,
+                                 paused, state.is_printing,
                                  state.time_total, state.time_left,
                                  state.progress);
 }
@@ -140,16 +192,31 @@ int backend_zmq_send_job(const char *path, const char *source,
 {
     (void)path; (void)source; (void)uuid; (void)cloud_job_id;
     (void)bed_target; (void)head_target;
+#ifdef DENEB_TEST_TRACE_PENDING
+    return trace_command("JOB");
+#else
     return 0;
-}
-int backend_zmq_send_pending_instruction(const char *instruction)
-{
-    (void)instruction;
-    return 0;
+#endif
 }
 int backend_zmq_pause(void) { return 0; }
-int backend_zmq_resume(void) { return 0; }
-int backend_zmq_abort(void) { return 0; }
+int backend_zmq_resume(void)
+{
+#ifdef DENEB_TEST_TRACE_PENDING
+    return access("paused-job", F_OK) == 0 ? trace_command("RESUME") : -1;
+#else
+    return 0;
+#endif
+}
+int backend_zmq_abort(void)
+{
+#ifdef DENEB_TEST_TRACE_PENDING
+    if (unlink("refuse-idle-abort") == 0)
+        return -1;
+    return trace_command("ABORT");
+#else
+    return 0;
+#endif
+}
 int backend_zmq_stop_print(void) { return 0; }
 void backend_zmq_deinit(void) {}
 
@@ -680,14 +747,12 @@ static int backend_zmq_send_frame(const char *buf, size_t len)
     zmq_msg_t reply;
     zmq_msg_init(&reply);
     rc = zmq_msg_recv(&reply, rpc_sock, 0);
-    int accepted = rc >= 0 && deneb_command_reply_accepted(
-        zmq_msg_data(&reply), zmq_msg_size(&reply));
+    int result = rc < 0 ? DENEB_COMMAND_UNCONFIRMED :
+        deneb_command_reply_result(zmq_msg_data(&reply), zmq_msg_size(&reply));
     zmq_msg_close(&reply);
-    if (rc < 0) {
+    if (rc < 0)
         reset_rpc_socket();
-        return -1;
-    }
-    return accepted ? 0 : -1;
+    return result;
 }
 
 int backend_zmq_send_command(const char *cmd, const char *args)
@@ -756,43 +821,6 @@ int backend_zmq_send_job(const char *path, const char *source,
     if (rc == 0)
         retain_backend_filename(path);
     return rc;
-}
-
-static int pending_dispatch_start_allowed(void *ctx)
-{
-    (void)ctx;
-    return backend_zmq_print_start_allowed();
-}
-
-static int pending_dispatch_abort(void *ctx)
-{
-    (void)ctx;
-    return backend_zmq_abort();
-}
-
-static int pending_dispatch_job(void *ctx,
-                                const deneb_print_job_start_plan_t *plan)
-{
-    (void)ctx;
-    if (!plan)
-        return -1;
-    return backend_zmq_send_job(plan->path, plan->source, plan->uuid,
-                                plan->cloud_job_id, plan->bed_target,
-                                plan->nozzle_target);
-}
-
-int backend_zmq_send_pending_instruction(const char *instruction)
-{
-    deneb_pending_job_dispatch_ops_t ops = {
-        NULL,
-        pending_dispatch_start_allowed,
-        pending_dispatch_abort,
-        pending_dispatch_job
-    };
-
-    fprintf(stderr, "deneb-api: sending pending job instruction=%s\n",
-            instruction ? instruction : "(none)");
-    return deneb_pending_job_dispatch_default(instruction, &ops);
 }
 
 int backend_zmq_pause(void)

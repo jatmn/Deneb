@@ -12,6 +12,7 @@
 #include "command_format.h"
 #include "json_writer.h"
 #include "material_catalog.h"
+#include "pending_job_dispatch.h"
 #include "pending_job_file.h"
 #include "printer_identity.h"
 #include "print_job_summary.h"
@@ -562,11 +563,15 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
     char action[16];
     deneb_print_action_plan_t action_plan;
     deneb_print_action_route_t action_route;
-    int pending_job = deneb_pending_job_file_has_pending_default();
     if (!strstr(req->path, "/action")) {
         api_cluster_print_job_put(req, resp);
         return;
     }
+
+    /* Only a missing queue allows a start verb to mean active Resume.
+     * A read or parse failure must not select that route. */
+    deneb_pending_job_file_state_t queue = deneb_pending_job_file_state_default();
+    int pending_job = queue == DENEB_PENDING_JOB_TRACKED;
 
     if (deneb_print_action_parse_or_pending_default(
             req->body, pending_job, action, sizeof(action)) < 0) {
@@ -576,6 +581,14 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
         return;
     }
 
+    /* An untracked record cannot make a queue choice into an active-job
+     * command. Keep active Stop available independently of queue metadata. */
+    if (queue == DENEB_PENDING_JOB_UNTRACKED &&
+        (deneb_print_action_is_resume_or_start(action) ||
+         (deneb_print_action_is_abort(action) && !backend_zmq_has_active_job()))) {
+        set_json_message(resp, 503, "Missing queue tracker");
+        return;
+    }
     log_cluster_action(action, pending_job, req->path);
 
     if (deneb_print_cluster_action_plan(action, pending_job, &action_plan,
@@ -586,7 +599,16 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
     }
 
     if (action_route == DENEB_PRINT_ACTION_ROUTE_PENDING) {
-        if (backend_zmq_send_pending_instruction(action_plan.command) != 0) {
+        int result = backend_zmq_send_pending_instruction(action_plan.command);
+        if (result == DENEB_COMMAND_UNCONFIRMED) {
+            set_json_message(resp, 200, "Command unconfirmed. Check job status. Do not retry.");
+            return;
+        }
+        if (result == DENEB_PENDING_CONFLICT_CLEANUP_FAILED) {
+            set_json_message(resp, 200, "Command accepted. Check job status. Do not retry.");
+            return;
+        }
+        if (result != 0) {
             set_json_message(resp, 503, action_plan.failure_message);
             return;
         }
@@ -621,6 +643,10 @@ void api_cluster_print_job_delete(const http_request_t *req, http_response_t *re
         api_print_job_dispatch_plan(&plan, resp) != 0)
         return;
 
+    /* Dispatch also serves PUT and supplies its JSON success body. */
+    free(resp->body);
+    resp->body = NULL;
+    resp->body_len = 0;
     resp->status_code = 204;
 }
 

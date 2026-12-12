@@ -6,13 +6,22 @@
 #include "../../ui/src/backend_comm.c"
 #endif
 #include <assert.h>
+#include <errno.h>
 #include <pthread.h>
+#include <stdlib.h>
+#include <unistd.h>
 
-static const char *replies[] = {
-    "{\"status\":\"error\",\"message\":\"busy\"}",
-    "{\"status\":\"ok\",\"message\":\"accepted\"}",
-    "{\"status\":\"ok\"", "", "garbage",
-    "{\"status\":\"ok\",\"operation\":\"18446744073709551615\"}"
+static const struct {
+    const char *reply;
+    int expected;
+} cases[] = {
+    {"{\"status\":\"error\",\"message\":\"busy\"}", -1},
+    {"{\"status\":\"ok\",\"message\":\"accepted\"}", 0},
+    {"{\"status\":\"ok\"", DENEB_COMMAND_UNCONFIRMED},
+    {"{\"status\":\"error\"", DENEB_COMMAND_UNCONFIRMED},
+    {"", DENEB_COMMAND_UNCONFIRMED},
+    {"garbage", DENEB_COMMAND_UNCONFIRMED},
+    {"{\"status\":\"ok\",\"operation\":\"18446744073709551615\"}", 0}
 };
 #ifdef TEST_WEB_BACKEND
 static void test_status_continues_after_batch(void)
@@ -159,16 +168,67 @@ static void test_status_projects_manual_ownership(void)
 
 static void *serve(void *socket)
 {
-    for (size_t i = 0; i < sizeof(replies) / sizeof(replies[0]); ++i) {
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         char request[512];
         assert(zmq_recv(socket, request, sizeof(request), 0) > 0);
-        assert(zmq_send(socket, replies[i], strlen(replies[i]), 0) >= 0);
+        assert(zmq_send(socket, cases[i].reply, strlen(cases[i].reply), 0) >= 0);
     }
     zmq_close(socket);
     return NULL;
 }
+
+static void test_lost_continue_reply(void)
+{
+    FILE *job = fopen(DENEB_PENDING_JOB_PATH, "wx");
+    assert(job);
+    fputs("[{\"deneb_tracker\":123,\"status\":\"wait_user_action\","
+          "\"path\":\"spool/sample.gcode\",\"configuration_changes_required\":["
+          "{\"type_of_change\":\"material_change\",\"origin_name\":\"PLA\","
+          "\"target_name\":\"PETG\"}]}]", job);
+    assert(fclose(job) == 0);
+    memset(&state, 0, sizeof(state));
+    state.connected = true;
+    backend_route.command_url = "inproc://deneb-lost-continue";
+    void *peer = zmq_socket(zmq_ctx, ZMQ_REP);
+    assert(peer && zmq_bind(peer, backend_route.command_url) == 0);
+#ifdef TEST_WEB_BACKEND
+    assert(create_rpc_socket() == 0);
+#endif
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        deneb_pending_job_file_t shown;
+        assert(deneb_pending_job_file_load_conflict_default(&shown) == 0);
+#ifdef TEST_WEB_BACKEND
+        int rc = backend_zmq_send_pending_instruction(DENEB_PRINT_REQ_PREPARE);
+#else
+        int rc = backend_send_pending_instruction(&shown, DENEB_PRINT_REQ_PREPARE);
+#endif
+        assert(rc == DENEB_COMMAND_UNCONFIRMED);
+        char request[1024];
+        int len = zmq_recv(peer, request, sizeof(request), ZMQ_DONTWAIT);
+        if (attempt == 0) {
+            assert(len > 4 && memcmp(request, "JOB<", 4) == 0);
+            /* Reply only after the client timed out. REP can now receive again. */
+            const char ok[] = "{\"status\":\"ok\"}";
+            assert(zmq_send(peer, ok, sizeof(ok) - 1, 0) == sizeof(ok) - 1);
+        } else {
+            assert(len == -1 && errno == EAGAIN);
+        }
+    }
+#ifdef TEST_WEB_BACKEND
+    assert(rpc_sock && zmq_close(rpc_sock) == 0);
+    rpc_sock = NULL;
+#else
+    assert(rpc_socket == NULL);
+#endif
+    assert(zmq_close(peer) == 0);
+    assert(unlink(DENEB_PENDING_JOB_PATH) == 0);
+    assert(unlink(DENEB_PENDING_JOB_PATH ".lock") == 0);
+}
+
 int main(void)
 {
+    char dir[] = "/tmp/deneb-rpc-XXXXXX";
+    assert(mkdtemp(dir) && chdir(dir) == 0);
     zmq_ctx = zmq_ctx_new();
     assert(zmq_ctx);
     backend_route.command_url = "inproc://deneb-rpc-regression";
@@ -182,11 +242,10 @@ int main(void)
     reset_rpc_socket();
     assert(rpc_sock);
 #endif
-    const int expected[] = {-1, 0, -1, -1, -1, 0};
 #ifndef TEST_WEB_BACKEND
     void *first_rpc_socket = NULL;
 #endif
-    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) {
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
 #ifdef TEST_WEB_BACKEND
         int rc = backend_zmq_send_frame("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"));
 #else
@@ -195,33 +254,43 @@ int main(void)
             first_rpc_socket = rpc_socket;
         assert(rpc_socket != NULL && rpc_socket == first_rpc_socket);
 #endif
-        assert(rc == expected[i]);
+        assert(rc == cases[i].expected);
     }
 #ifndef TEST_WEB_BACKEND
     assert(backend_get_last_operation() == UINT64_MAX);
 #else
     zmq_close(rpc_sock);
+    rpc_sock = NULL;
 #endif
     assert(pthread_join(thread, NULL) == 0);
 #ifdef TEST_WEB_BACKEND
     test_status_projects_manual_ownership();
     test_status_continues_after_batch();
 #endif
-#ifndef TEST_WEB_BACKEND
-    /* Use a bound, silent peer to exercise the real macro admission timeout. */
+    /* The peer receives the request but never confirms its outcome. */
     backend_route.command_url = "inproc://deneb-rpc-silent";
     server = zmq_socket(zmq_ctx, ZMQ_REP);
     assert(server && zmq_bind(server, backend_route.command_url) == 0);
     struct timespec start, end;
     assert(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
-    assert(backend_send_macro("home") == -1);
+#ifdef TEST_WEB_BACKEND
+    assert(create_rpc_socket() == 0);
+    assert(backend_zmq_send_macro("home") == DENEB_COMMAND_UNCONFIRMED);
+    assert(rpc_sock && zmq_close(rpc_sock) == 0);
+    rpc_sock = NULL;
+#else
+    assert(backend_send_macro("home") == DENEB_COMMAND_UNCONFIRMED);
     assert(rpc_socket == NULL);
+#endif
     assert(clock_gettime(CLOCK_MONOTONIC, &end) == 0);
     long elapsed_ms = (end.tv_sec - start.tv_sec) * 1000 +
                       (end.tv_nsec - start.tv_nsec) / 1000000;
     assert(elapsed_ms < 3000);
+    char request[512];
+    assert(zmq_recv(server, request, sizeof(request), ZMQ_DONTWAIT) > 0);
     zmq_close(server);
-#endif
+    test_lost_continue_reply();
     zmq_ctx_term(zmq_ctx);
+    assert(chdir("/") == 0 && rmdir(dir) == 0);
     return 0;
 }

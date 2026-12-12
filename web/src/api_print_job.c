@@ -75,10 +75,12 @@ static int dispatch_stop(void *ctx)
     return backend_zmq_stop_print();
 }
 
-static void dispatch_clear_pending(void *ctx)
+static int dispatch_clear_pending(void *ctx)
 {
-    (void)ctx;
-    deneb_pending_job_file_clear_default();
+    const deneb_print_action_plan_t *plan = ctx;
+    if (plan->kind == DENEB_PRINT_ACTION_PLAN_CLEAR_PENDING)
+        return deneb_pending_job_file_clear_default();
+    return deneb_pending_job_file_clear_after_stop();
 }
 
 static int registration_start_allowed(void *ctx)
@@ -309,7 +311,7 @@ int api_print_job_dispatch_plan(const deneb_print_action_plan_t *plan,
                                 http_response_t *resp)
 {
     deneb_print_action_dispatch_ops_t ops = {
-        NULL,
+        (void *)plan,
         dispatch_pause,
         dispatch_resume,
         dispatch_abort,
@@ -323,7 +325,14 @@ int api_print_job_dispatch_plan(const deneb_print_action_plan_t *plan,
         return -1;
     }
 
-    if (deneb_print_action_dispatch(plan, &ops) < 0) {
+    int result = deneb_print_action_dispatch(plan, &ops);
+    if (result == DENEB_PRINT_ACTION_CLEANUP_FAILED) {
+        set_message_response(resp, 200, plan->kind == DENEB_PRINT_ACTION_PLAN_ABORT ?
+            "Cancel accepted. Queue not cleared. Check job status. Do not retry." :
+            "Stop accepted. Queue not cleared. Check job status. Do not retry.");
+        return result;
+    }
+    if (result < 0) {
         set_message_response(resp, 503, plan->failure_message);
         return -1;
     }

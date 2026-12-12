@@ -9,18 +9,28 @@
 #endif
 
 typedef struct {
+    char loaded[96];
+    char target[96];
+    int required;
+} deneb_pending_change_t;
+
+typedef struct {
     char path[1024];
     char name[128];
     char uuid[64];
     char source[32];
     char cloud_job_id[96];
-    char origin_name[96];
-    char target_name[96];
     int tracker;
-    int has_configuration_changes;
-    int has_material_change;
-    int has_print_core_change;
+    deneb_pending_change_t material;
+    deneb_pending_change_t nozzle;
+    int invalid_changes;
 } deneb_pending_job_file_t;
+
+typedef enum {
+    DENEB_PENDING_JOB_ABSENT,
+    DENEB_PENDING_JOB_TRACKED,
+    DENEB_PENDING_JOB_UNTRACKED
+} deneb_pending_job_file_state_t;
 
 typedef enum {
     DENEB_PENDING_JOB_ACTION_NONE = 0,
@@ -54,11 +64,12 @@ typedef struct {
 } deneb_pending_job_upload_check_t;
 
 typedef struct {
-    char job_name[96];
-    char loaded_name[96];
-    char target_name[96];
+    char job_name[128];
+    deneb_pending_change_t material;
+    deneb_pending_change_t nozzle;
     int is_pending;
     int has_conflict;
+    int invalid_changes;
 } deneb_pending_job_conflict_prompt_t;
 
 void deneb_pending_job_file_init(deneb_pending_job_file_t *job);
@@ -72,12 +83,27 @@ int deneb_pending_job_file_load_default(deneb_pending_job_file_t *job);
 int deneb_pending_job_file_load_pending_default(deneb_pending_job_file_t *job);
 int deneb_pending_job_file_load_conflict_default(deneb_pending_job_file_t *job);
 int deneb_pending_job_file_has_pending_default(void);
+/* Only a confirmed missing file is absent. Read errors are untracked. */
+deneb_pending_job_file_state_t deneb_pending_job_file_state_default(void);
 int deneb_pending_job_file_has_conflict_default(void);
 int deneb_pending_job_file_plan_action(const deneb_pending_job_file_t *job,
                                        const char *instruction,
                                        deneb_pending_job_action_plan_t *plan);
+/* Serialize metadata updates across replacement of the job inode.
+ * Close the returned descriptor after the mutation. Never unlink the lock. */
+int deneb_pending_job_file_lock(const char *path);
+int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,
+                                   const deneb_pending_job_file_t *b);
+/* The caller owns the metadata lock through claim, RPC and completion.
+ * Claim returns one for an existing guard, negative on error. A guard
+ * alone cannot tell us whether the previous action was accepted. */
+int deneb_pending_job_file_claim(int fd, const deneb_pending_job_action_plan_t *plan);
+void deneb_pending_job_file_release_claim(int fd, const deneb_pending_job_action_plan_t *plan);
+int deneb_pending_job_file_finish_locked(
+    const char *path, const deneb_pending_job_file_t *expected,
+    const deneb_pending_job_action_plan_t *plan);
 int deneb_pending_job_file_finish_action(
-    const char *path,
+    const char *path, const deneb_pending_job_file_t *expected,
     const deneb_pending_job_action_plan_t *plan);
 int deneb_pending_job_file_check_upload(const deneb_pending_job_file_t *job,
                                         const char *candidate_path,
@@ -104,7 +130,7 @@ int deneb_pending_job_file_same_path(const char *pending_path,
                                      const char *candidate_path);
 int deneb_pending_job_file_clear(const char *path);
 int deneb_pending_job_file_clear_default(void);
-int deneb_pending_job_file_mark_handled(const char *path);
+int deneb_pending_job_file_clear_after_stop(void);
 int deneb_pending_job_file_read_raw_array(const char *path,
                                           char *out,
                                           size_t out_sz,

@@ -14,17 +14,23 @@ const defaultGuid = '00000000-0000-0000-0000-000000000000';
 const pla = '506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9';
 const petg = '1cbfaeb3-1906-4b26-b2e7-6f777a8c197a';
 
-function getJson(socketPath, reqPath, timeout = 2000) {
+function requestJson(socketPath, reqPath, timeout, body, expectedStatus, method = body ? 'PUT' : 'GET') {
     return new Promise((resolve, reject) => {
-        const req = http.get({socketPath, path: reqPath, agent: false}, (res) => {
-            let body = '';
+        const options = {socketPath, path: reqPath, agent: false, method};
+        if (body) {
+            options.headers = {'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body)};
+        }
+        const req = http.request(options, (res) => {
+            let response = '';
             res.setEncoding('utf8');
-            res.on('data', (chunk) => { body += chunk; });
+            res.on('data', (chunk) => { response += chunk; });
             res.once('error', reject);
             res.on('end', () => {
                 try {
-                    assert.equal(res.statusCode, 200, body);
-                    resolve(JSON.parse(body));
+                    assert.equal(res.statusCode, expectedStatus, response);
+                    if (expectedStatus === 204)
+                        assert.equal(res.headers['content-length'], undefined);
+                    resolve(expectedStatus === 204 ? response : JSON.parse(response));
                 } catch (error) {
                     reject(error);
                 }
@@ -32,7 +38,133 @@ function getJson(socketPath, reqPath, timeout = 2000) {
         });
         req.once('error', reject);
         req.setTimeout(timeout, () => req.destroy(new Error(`Request timeout: ${reqPath}`)));
+        req.end(body);
     });
+}
+
+function getJson(socketPath, reqPath, timeout = 2000) {
+    return requestJson(socketPath, reqPath, timeout, null, 200);
+}
+
+async function checkPendingActions(socketPath, tmp) {
+    const action = (name, status = 200) => requestJson(socketPath,
+        '/cluster-api/v1/print_jobs/' + guid + '/action', 2000, JSON.stringify({action: name}), status);
+    const accepted = () => fs.readFileSync(path.join(tmp, 'accepted-commands'), 'utf8').trim().split('\n');
+    const marker = path.join(tmp, 'block-pending-cleanup');
+    const file = path.join(tmp, 'tmp', 'deneb-cluster-print-job.json');
+    fs.mkdirSync(path.dirname(file));
+    const queue = (tracker, changes) => fs.writeFileSync(file, JSON.stringify([{
+        deneb_tracker: tracker, uuid: guid, path: 'spool/test.gcode', status: 'wait_user_action',
+        configuration_changes_required: changes
+    }]));
+    const material = [{type_of_change: 'material_change', origin_name: 'PLA', target_name: 'PETG'}];
+    queue(undefined, material);
+    assert.equal((await action('continue', 503)).message, 'Missing queue tracker');
+    assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
+    fs.writeFileSync(file, '[{"deneb_tracker":');
+    assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
+    assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
+    queue(1, []);
+    assert.equal((await action('continue', 503)).message, 'Failed to continue print');
+
+    queue(1, material);
+    fs.writeFileSync(marker, '');
+    const warning = {message: 'Command accepted. Check job status. Do not retry.'};
+    const unknown = {message: 'Command unconfirmed. Check job status. Do not retry.'};
+    assert.deepEqual(await action('continue'), warning);
+    assert.ok(!fs.existsSync(marker));
+    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+    // Status in the stub remains idle. Repeating Continue must not send another start.
+    assert.deepEqual(await action('continue'), unknown);
+    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+
+    assert.deepEqual(accepted(), ['JOB']);
+    queue(2, material);
+    assert.deepEqual(await action('continue'), {message: 'OK'});
+    assert.ok(JSON.parse(fs.readFileSync(file))[0].configuration_changes_handled);
+    // Cancel an independent job that has never received Continue.
+    queue(3, material);
+    fs.writeFileSync(marker, '');
+    assert.deepEqual(await action('cancel'), warning);
+    assert.ok(fs.existsSync(file) && !fs.existsSync(marker));
+    assert.deepEqual(await action('continue'), unknown);
+    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+    assert.deepEqual(await action('cancel'), unknown);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT']);
+    queue(4, material);
+    assert.deepEqual(await action('continue'), {message: 'OK'});
+    assert.deepEqual(await action('continue'), unknown);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB']);
+
+    queue(5, material);
+    fs.writeFileSync(path.join(tmp, 'block-stop-cleanup'), '');
+    const cancel = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"abort"', 200);
+    assert.match(cancel.message, /Cancel accepted. Queue not cleared/);
+    assert.deepEqual(await action('continue'), unknown);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT']);
+
+    queue(6, material);
+    fs.writeFileSync(path.join(tmp, 'block-stop-cleanup'), '');
+    const stop = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"stop"', 200);
+    assert.match(stop.message, /Stop accepted. Queue not cleared/);
+    assert.deepEqual(await action('continue'), unknown);
+
+    queue(7, material);
+    const lost = path.join(tmp, 'lose-pending-reply');
+    fs.writeFileSync(lost, '');
+    assert.deepEqual(await action('continue'), unknown);
+    assert.deepEqual(await action('continue'), unknown);
+    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+    fs.writeFileSync(lost, '');
+    assert.deepEqual(await action('cancel'), unknown);
+    assert.deepEqual(await action('cancel'), unknown);
+    assert.deepEqual(await action('continue'), unknown);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT', 'JOB', 'ABORT']);
+
+    // Lost Continue, then Cancel refused because there is no active print.
+    queue(8, material);
+    fs.writeFileSync(lost, '');
+    assert.deepEqual(await action('continue'), unknown);
+    const refused = path.join(tmp, 'refuse-idle-abort');
+    fs.writeFileSync(refused, '');
+    assert.equal((await action('cancel', 503)).message, 'Failed to cancel print');
+    assert.ok(!fs.existsSync(refused));
+    assert.deepEqual(await action('continue'), unknown);
+    const beforeClear = accepted();
+    assert.equal(beforeClear.length, 8);
+    assert.equal(beforeClear.at(-1), 'JOB');
+    assert.equal(await requestJson(socketPath, '/cluster-api/v1/print_jobs/' + guid,
+        2000, null, 204, 'DELETE'), '');
+    assert.ok(!fs.existsSync(file));
+    assert.equal(fs.statSync(file + '.lock').size, 0);
+    assert.deepEqual(accepted(), beforeClear);
+
+    // A damaged queue must not turn a queue choice into an active Resume.
+    const paused = path.join(tmp, 'paused-job');
+    fs.writeFileSync(paused, '');
+    try {
+        assert.equal(await getJson(socketPath, '/api/v1/print_job/state'), 'paused');
+        queue(undefined, material);
+        const untracked = fs.readFileSync(file, 'utf8');
+        for (const contents of ['', '[{"deneb_tracker":', untracked]) {
+            fs.writeFileSync(file, contents);
+            for (const verb of ['continue', 'resume', 'print', 'force', 'start'])
+                assert.equal((await action(verb, 503)).message, 'Missing queue tracker');
+            assert.equal(fs.readFileSync(file, 'utf8'), contents);
+        }
+        assert.deepEqual(accepted(), beforeClear);
+        const resume = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"resume"', 200);
+        assert.deepEqual(resume, {message: 'OK'});
+        assert.deepEqual(accepted(), [...beforeClear, 'RESUME']);
+        assert.equal(fs.readFileSync(file, 'utf8'), untracked);
+
+        // With no queue, cluster Resume still targets the paused job.
+        fs.unlinkSync(file);
+        assert.deepEqual(await action('resume'), {message: 'OK'});
+        assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME']);
+    } finally {
+        fs.unlinkSync(paused);
+    }
 }
 
 function getPrinter(socketPath, timeout = 2000) {
@@ -253,6 +385,7 @@ exit 1
         for (let i = 0; i < 3; i++)
             assert.equal((await getJson(socketPath, '/api/v1/deneb/config')).language, 'en');
         assert.equal(calls().length, afterMissingLang, 'confirmed missing language reran UCI');
+        await checkPendingActions(socketPath, tmp);
     } finally {
         if (api.exitCode === null && api.signalCode === null) api.kill('SIGTERM');
         const force = setTimeout(() => api.kill('SIGKILL'), 1000);

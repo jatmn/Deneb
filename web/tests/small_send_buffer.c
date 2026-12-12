@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "backend_zmq.h"
+#include "pending_job_file.h"
 
 int __real_accept4(int fd, struct sockaddr *addr, socklen_t *addrlen, int flags);
 
@@ -57,4 +58,29 @@ const char *__wrap_backend_zmq_get_status_event(size_t *len, uint64_t *revision)
     *len = event_len;
     *revision = cached_revision;
     return event;
+}
+
+/* Force a post-acceptance storage failure without changing the queue. */
+int __real_deneb_pending_job_file_finish_locked(const char *path,
+    const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan);
+
+int __wrap_deneb_pending_job_file_finish_locked(const char *path,
+    const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan)
+{
+    if (unlink("block-pending-cleanup") == 0)
+        return -1;
+    return __real_deneb_pending_job_file_finish_locked(path, job, plan);
+}
+
+int __real_deneb_pending_job_file_clear_after_stop(void);
+int __wrap_deneb_pending_job_file_clear_after_stop(void)
+{
+    if (unlink("block-stop-cleanup") != 0)
+        return __real_deneb_pending_job_file_clear_after_stop();
+    int fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    if (fd < 0)
+        _exit(1);
+    int rc = __real_deneb_pending_job_file_clear_after_stop();
+    close(fd);
+    return rc;
 }
