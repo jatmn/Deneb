@@ -2759,13 +2759,14 @@ static void test_print_state_rules(void)
     deneb_print_stop_guard_init(&stop_guard, 3000);
     assert(deneb_print_stop_guard_begin(&stop_guard, 1000));
     assert(!deneb_print_stop_guard_begin(&stop_guard, 1500));
-    assert(deneb_print_stop_guard_inflight(&stop_guard, 2000, 0));
-    assert(deneb_print_stop_guard_inflight(&stop_guard, 5000, 1));
-    assert(!deneb_print_stop_guard_begin(&stop_guard, 5001));
-    assert(!deneb_print_stop_guard_inflight(&stop_guard, 5001, 0));
-    assert(deneb_print_stop_guard_begin(&stop_guard, 5002));
+    assert(deneb_print_stop_guard_inflight(&stop_guard, 3999));
+    assert(!deneb_print_stop_guard_begin(&stop_guard, 3999));
+    assert(deneb_print_stop_guard_begin(&stop_guard, 4000));
+    assert(deneb_print_stop_guard_inflight(&stop_guard, 6999));
+    assert(!deneb_print_stop_guard_inflight(&stop_guard, 7000));
+    assert(deneb_print_stop_guard_begin(&stop_guard, 7001));
     deneb_print_stop_guard_clear(&stop_guard);
-    assert(!deneb_print_stop_guard_inflight(&stop_guard, 5003, 1));
+    assert(!deneb_print_stop_guard_inflight(&stop_guard, 7002));
 }
 
 static void test_print_job_summary(void)

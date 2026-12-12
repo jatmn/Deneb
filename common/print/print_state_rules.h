@@ -211,9 +211,9 @@ void deneb_print_stop_guard_init(deneb_print_stop_guard_t *guard,
                                  int cooldown_ms);
 int deneb_print_stop_guard_begin(deneb_print_stop_guard_t *guard,
                                  long long now_ms);
+/* Bound duplicate suppression even if an active status persists. */
 int deneb_print_stop_guard_inflight(deneb_print_stop_guard_t *guard,
-                                    long long now_ms,
-                                    int has_active_context);
+                                    long long now_ms);
 void deneb_print_stop_guard_clear(deneb_print_stop_guard_t *guard);
 void deneb_print_preheat_tracker_init(deneb_print_preheat_tracker_t *tracker);
 int deneb_print_preheat_tracker_update(deneb_print_preheat_tracker_t *tracker,

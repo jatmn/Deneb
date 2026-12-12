@@ -539,8 +539,7 @@ int backend_is_stop_print_inflight(void)
 
     return deneb_print_stop_guard_inflight(
         &stop_guard,
-        (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL,
-        deneb_status_state_has_print_context(&state));
+        (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL);
 }
 
 static int send_rpc(const char *msg, size_t len)

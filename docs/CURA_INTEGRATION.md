@@ -119,8 +119,13 @@ Never send it as an automatic fallback or while the outcome is uncertain.
 Before clearing a queued job, the API holds the queue lock and asks the
 print service to confirm it is idle. A busy reply returns HTTP 409 and
 a missing confirmation returns HTTP 503. Both leave the entry and its
-claims intact. Web and cluster Stop requests share the same guard against
-repeated aborts for one job. A different job UUID gets its own Stop.
+claims intact.
+
+The Web API and cluster PUT share a three-second window for suppressing
+duplicate Stop requests for the same job. A different UUID gets its own
+Stop immediately. After the window ends, an explicit Stop reaches the
+service even if the job still appears active. DELETE for a matching
+active job sends a separate UUID-checked abort.
 
 Use the job UUID from the upload reply or the cluster job list for both PUT
 and DELETE. The API keeps a valid nonzero job instance UUID or assigns a

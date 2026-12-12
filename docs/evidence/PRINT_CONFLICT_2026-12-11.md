@@ -188,10 +188,17 @@ or lost reply (503) leaves the record and claims byte-for-byte unchanged.
 An idle confirmation allowed the deletion. The service fixture refused
 idle confirmation during preparation, cleanup and a fault.
 
-After a refused Stop, a retry was sent. Repeated Stop requests for the
-same job sent one abort. A replacement UUID received a separate abort
-even without an intervening idle update. The Web RPC fixture checked the
-UUID in the Stop frame. These are host results only.
+After a refused Stop, a retry was sent. Immediate repeats for the same
+job sent one abort. A replacement UUID received a separate abort even
+without an intervening idle update. Active DELETE sent its own scoped
+abort during the Stop window. The API logged refusal and lost-reply
+outcomes separately.
+
+The Web RPC fixture kept a print active and checked the UUID in each
+Stop frame. Before the fix, the second scoped Stop after expiry never
+reached the service. After the fix it received the fixture's stale-job
+reply. The shared guard test rejected a repeat at 2,999 ms and allowed
+one at 3,000 ms. These are host results only.
 
 ## Remaining target checks
 

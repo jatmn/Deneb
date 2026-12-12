@@ -181,6 +181,16 @@ static void *serve(void *socket)
 #endif
         assert(zmq_send(socket, cases[i].reply, strlen(cases[i].reply), 0) >= 0);
     }
+#ifdef TEST_WEB_BACKEND
+    const char *replies[] = {"{\"status\":\"ok\"}", "{\"status\":\"stale\"}"};
+    for (size_t i = 0; i < 2; ++i) {
+        char request[128];
+        const char frame[] = "ABORT<{\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
+        int size = zmq_recv(socket, request, sizeof(request), 0);
+        assert(size == (int)sizeof(frame) - 1 && !memcmp(request, frame, size));
+        assert(zmq_send(socket, replies[i], strlen(replies[i]), 0) >= 0);
+    }
+#endif
     zmq_close(socket);
     return NULL;
 }
@@ -270,6 +280,18 @@ int main(void)
 #ifndef TEST_WEB_BACKEND
     assert(backend_get_last_operation() == UINT64_MAX);
 #else
+    /* Keep reporting an active print throughout the cooldown. The immediate
+     * repeat must not consume the second reply, but the later Stop must. */
+    deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
+    state.is_printing = true;
+    snprintf(state.uuid, sizeof(state.uuid), "11111111-2222-4333-8aaa-bbbbbbbbbbbb");
+    assert(deneb_status_state_has_print_context(&state));
+    assert(backend_zmq_stop_print(state.uuid) == 0);
+    assert(backend_zmq_stop_print(NULL) == 0);
+    stop_guard.last_stop_ms -= STOP_INFLIGHT_MS;
+    assert(backend_zmq_stop_print(state.uuid) == DENEB_COMMAND_STALE);
+    assert(!stop_guard.in_flight);
+    memset(&state, 0, sizeof(state));
     zmq_close(rpc_sock);
     rpc_sock = NULL;
 #endif

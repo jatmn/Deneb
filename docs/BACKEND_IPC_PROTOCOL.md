@@ -245,6 +245,12 @@ confirmed within ten minutes before the job continues.
 Preparation and in-file heater prerequisites survive Pause. Neither
 operation adds any travel or extrusion.
 
+The touchscreen and API each suppress duplicate Stop requests for up to
+three seconds. Web Stop and cluster PUT Stop share the API window. Expiry
+allows another explicit request even if the print still appears active.
+It sends nothing automatically. If abort cleanup is already pending,
+printsvc acknowledges the repeat without restarting cleanup or its deadline.
+
 Print ABORT stops host submission, retires outstanding packets without
 replay, then queues Connect's `M401`, heater/fan shutdown, drain, default
 modes and motor release. Each command waits for the previous ACK. The

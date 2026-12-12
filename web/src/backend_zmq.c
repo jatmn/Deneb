@@ -886,8 +886,10 @@ void backend_zmq_deinit(void)
 int backend_zmq_stop_print(const char *uuid)
 {
     struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        fprintf(stderr, "deneb-api: stop print command failed: clock unavailable\n");
         return -1;
+    }
 
     long long now_ms = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
     /* Share the guard across callers without suppressing a Stop for a
@@ -897,16 +899,20 @@ int backend_zmq_stop_print(const char *uuid)
     const char *key = uuid ? uuid : job.uuid;
     if (strcmp(stop_uuid, key))
         deneb_print_stop_guard_clear(&stop_guard);
-    if (deneb_print_stop_guard_inflight(&stop_guard, now_ms,
-                                        deneb_status_state_has_print_context(&state)))
-        return 0;
     if (!deneb_print_stop_guard_begin(&stop_guard, now_ms))
         return 0;
 
     snprintf(stop_uuid, sizeof(stop_uuid), "%s", key);
+    fprintf(stderr, "deneb-api: stop print command requested\n");
     int rc = uuid ? backend_zmq_send_job_action(uuid, DENEB_COMMAND_VERB_ABORT) :
                     backend_zmq_abort();
-    if (rc != 0)
+    if (rc == 0) {
+        fprintf(stderr, "deneb-api: stop print command accepted\n");
+    } else {
         deneb_print_stop_guard_clear(&stop_guard);
+        const char *result = rc == DENEB_COMMAND_UNCONFIRMED ? "unconfirmed" :
+                             rc == DENEB_COMMAND_STALE ? "refused for stale job" : "failed";
+        fprintf(stderr, "deneb-api: stop print command %s\n", result);
+    }
     return rc;
 }

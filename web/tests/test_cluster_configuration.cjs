@@ -198,7 +198,7 @@ async function checkPendingActions(socketPath, tmp) {
         assert.equal(await remove(guid, 204), '');
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME', 'ABORT', 'ABORT']);
 
-        // An explicit refusal permits a retry. Two successful Stops for
+        // An explicit refusal permits a retry. Immediate repeats for
         // this job must send just one scoped ABORT, even across callers.
         const beforeStop = accepted();
         fs.writeFileSync(refused, '');
@@ -207,12 +207,22 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(await action('stop'), {message: 'OK'});
         assert.deepEqual(await action('stop'), {message: 'OK'});
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT']);
+        // Active DELETE is a separate scoped abort, even during Stop cooldown.
+        assert.equal(await remove(guid, 204), '');
+        assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT']);
         assert.equal(JSON.parse(fs.readFileSync(file))[0].uuid, fallbackGuid);
         fs.writeFileSync(path.join(tmp, 'replacement-job'), '');
         assert.deepEqual(await action('stop', 200, fallbackGuid), {message: 'OK'});
         assert.ok(!fs.existsSync(file));
         await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"stop"', 200);
-        assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT']);
+        assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT', 'ABORT']);
+
+        fs.unlinkSync(path.join(tmp, 'replacement-job'));
+        queue(11, material);
+        fs.writeFileSync(lost, '');
+        assert.deepEqual(await action('stop'), unknown);
+        assert.ok(fs.existsSync(file));
+        assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT', 'ABORT', 'ABORT']);
     } finally {
         fs.unlinkSync(paused);
     }
@@ -444,6 +454,8 @@ exit 1
         clearTimeout(force);
         fs.rmSync(tmp, {recursive: true, force: true});
     }
+    assert.match(stderr, /deneb-api: stop print command failed/);
+    assert.match(stderr, /deneb-api: stop print command unconfirmed/);
 }
 
 main().catch((error) => {

@@ -206,6 +206,12 @@ touchscreen and Web UI warn that the job is still queued. Check the
 printer and queue before taking further action. Do not retry the command
 just because the queue entry remains visible.
 
+Web and cluster **Stop** share a three-second window in which Deneb
+suppresses duplicate requests for the same job. After that, another
+**Stop** can reach the print service even if the job still appears active.
+Deneb does not retry automatically. An accepted request does not confirm
+that shutdown has finished. Do not use DELETE to retry **Stop**.
+
 Digital Factory receives a failed action response for an unconfirmed
 result. The bridge reports success only for an explicit local OK and
 does not automatically repeat an action. Check the printer even when the

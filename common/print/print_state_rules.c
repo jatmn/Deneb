@@ -530,13 +530,7 @@ void deneb_print_stop_guard_init(deneb_print_stop_guard_t *guard,
 int deneb_print_stop_guard_begin(deneb_print_stop_guard_t *guard,
                                  long long now_ms)
 {
-    if (!guard)
-        return 0;
-
-    if (guard->in_flight && guard->last_stop_ms >= 0 &&
-        now_ms - guard->last_stop_ms < guard->cooldown_ms)
-        return 0;
-    if (guard->in_flight)
+    if (!guard || deneb_print_stop_guard_inflight(guard, now_ms))
         return 0;
 
     guard->in_flight = 1;
@@ -545,15 +539,12 @@ int deneb_print_stop_guard_begin(deneb_print_stop_guard_t *guard,
 }
 
 int deneb_print_stop_guard_inflight(deneb_print_stop_guard_t *guard,
-                                    long long now_ms,
-                                    int has_active_context)
+                                    long long now_ms)
 {
     if (!guard || !guard->in_flight || guard->last_stop_ms < 0)
         return 0;
 
     if (now_ms - guard->last_stop_ms < guard->cooldown_ms)
-        return 1;
-    if (has_active_context)
         return 1;
 
     deneb_print_stop_guard_clear(guard);
