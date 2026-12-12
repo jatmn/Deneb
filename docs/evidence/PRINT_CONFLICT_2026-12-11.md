@@ -125,8 +125,13 @@ blocked Continue even though the stub reported idle. A simulated missing
 reply after sending either action prevented a duplicate command. The LVGL
 fixture also reopened a prompt after a lost reply.
 
-With the host ZeroMQ headers and library available, CMake registered three
-more Web tests. All 13 passed on the branch and on the combined stack.
+With `BUILD_HOST_STUB=ON` and Node.js, the Web suite starts at eight tests.
+The host ZeroMQ headers and library add the UI RPC, Web RPC and Digital
+Factory bridge tests, bringing the count to 11. Reproducing the full 13
+also requires lighttpd with TLS support, OpenSSL for the HTTPS fixture
+and unzip for the proxy upload fixture. All 13 passed on the branch and
+on the combined stack.
+
 Both RPC tests passed three consecutive runs. They distinguish a complete
 error reply from a truncated, empty or malformed reply and confirm that a
 silent peer received the request despite the client reporting an unconfirmed
