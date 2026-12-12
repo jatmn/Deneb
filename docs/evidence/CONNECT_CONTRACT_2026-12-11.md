@@ -1,8 +1,8 @@
 # Connect v1 controller contract, 2026-12-11
 
-**SOURCE + HOST.** This step 8 prerequisite adds host tests only. It makes
-no change to controller code, the shipped firmware, serial dispatch or job
-admission. No controller was connected, built, flashed, heated or moved.
+**SOURCE + HOST.** This step 8 prerequisite tests the Linux host and corrects
+its handling of duplicate Connect acknowledgements. Controller code, the
+carried firmware and job admission are unchanged. No controller was connected, built, flashed, heated or moved.
 Merge after the [step 6 position parser fix](PAUSE_STOP_2026-12-11.md)
 and [generated prime cleanup](GENERATED_G10_2026-12-11.md). The compact
 `M114` and bare `G280` fixtures depend on those changes.
@@ -87,7 +87,14 @@ without separate status fields. These fixtures apply to host-generated
 commands. Input preflight, including the receiver length limit and
 unsupported commands in job files, is a separate check.
 
-No merge-time hardware run is needed for these test-only changes. Native
+The stricter duplicate ACK assertion failed on the original host handler.
+It reported a fresh event even though the acknowledged packet had retired.
+The corrected handler ignores an ACK without a pending slot before updating
+planner capacity or resend state. The host test also checks the exact
+`G92 E-16.5` origin and excludes lowercase and line-numbered retracts.
+Verify the host change with the contract and print-service suites before
+merge. Exercise delayed ACKs and planner capacity under supervision before
+relying on this behavior on a printer. Native
 AVR recovery and stable Linux-side workflows remain prerequisites to the
 controller port. Reproducible reference builds, safe traces, modern command
 translation, slicer preflight, serial corruption and recovery tests, and

@@ -347,15 +347,15 @@ int deneb_flow_handle_response(deneb_flow_control_t *flow, const char *line,
         return -1;
     }
     if (sync_rc > 0) {
+        /* A duplicate or stale ACK carries an old capacity snapshot too. */
+        if (code == 'o' && !pending_slot_for_sequence(flow, seq))
+            return 0;
         flow->controller_free_space = free_space;
         flow->controller_free_space_known = 1;
         if (code == 'q')
             return 0;
         if (code == 'o') {
             flow->handling_resend = 0;
-            slot = slot_for_sequence(flow, seq);
-            if (!slot)
-                return 0;
             acknowledge_through(flow, seq, 1);
             return 1;
         }

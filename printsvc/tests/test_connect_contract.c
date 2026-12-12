@@ -7,6 +7,7 @@
 #include "motion_observer.h"
 #include "status_parser.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,7 +95,9 @@ static void check_packet(char **field)
     ack[6] = saved;
     CHECK(deneb_flow_handle_response(&flow, ack, NULL) == 1);
     CHECK(flow.controller_free_space == 15 && deneb_flow_inflight(&flow) == 0);
-    CHECK(deneb_flow_handle_response(&flow, ack, NULL) >= 0 && flow.ack_count == 1);
+    CHECK(flow.ack_count == 1);
+    CHECK(deneb_flow_handle_response(&flow, ack, NULL) == 0);
+    CHECK(flow.ack_count == 1 && deneb_flow_inflight(&flow) == 0);
 }
 
 static void check_response(char **field)
@@ -175,6 +178,9 @@ static void check_flow(void)
     CHECK(deneb_flow_handle_response(&flow, "q0003D4", NULL) == 0);
     CHECK(flow.controller_free_space == 3 && deneb_flow_can_send(&flow));
     CHECK(deneb_flow_prepare_packet(&flow, "M105", a, sizeof(a), &n, &seq) == 0 && seq == 1);
+    /* A delayed duplicate must not overwrite newer capacity information. */
+    CHECK(deneb_flow_handle_response(&flow, "o0000BD", NULL) == 0);
+    CHECK(flow.controller_free_space == 2 && deneb_flow_inflight(&flow) == 1);
     CHECK(deneb_flow_handle_response(&flow, "r01050C", &seq) < 0);
     CHECK(flow.resend_count == 0 && deneb_flow_inflight(&flow) == 1);
     CHECK(deneb_flow_handle_response(&flow, "r01050B", &seq) == 2 && seq == 1);
@@ -197,6 +203,28 @@ static void check_flow(void)
     CHECK(flow.ack_count == 2 && !deneb_flow_inflight(&flow));
 }
 
+static int valid_prime_command(const char *line)
+{
+    const char *p = line + strspn(line, " \t");
+    if (*p == 'N' || *p == 'n') {
+        p++;
+        p += strspn(p, " \t");
+        size_t digits = strspn(p, "0123456789");
+        if (!digits)
+            return 0;
+        p += digits;
+        p += strspn(p, " \t");
+    }
+    if (toupper((unsigned char)*p) != 'G')
+        return 0;
+    p++;
+    p += strspn(p, " \t");
+    if (!isdigit((unsigned char)*p))
+        return 0;
+    unsigned long code = strtoul(p, NULL, 10);
+    return code == 0 || code == 1 || code == 90 || code == 91 || code == 92;
+}
+
 static void check_host_commands(void)
 {
     fixture = "rewrites";
@@ -210,14 +238,15 @@ static void check_host_commands(void)
     CHECK(r.wait_for_bed && !r.wait_for_nozzle && r.wait_target == 45);
     CHECK(deneb_gcode_rewrite_special("M117 Example", &r) == 1 && r.count == 0);
     CHECK(deneb_gcode_rewrite_special("G280 S1", &r) == 1);
-    CHECK(r.count == 1 && !strncmp(r.commands[0], "G92 E", 5));
+    CHECK(r.count == 1 && !strcmp(r.commands[0], "G92 E-16.5"));
     CHECK(deneb_gcode_rewrite_special("G280", &r) == 1 && r.count > 0);
-    for (size_t i = 0; i < r.count; i++) {
-        char letter;
-        int number;
-        CHECK(sscanf(r.commands[i], " %c%d", &letter, &number) == 2);
-        CHECK(letter != 'G' || (number != 10 && number != 11));
-    }
+    for (size_t i = 0; i < r.count; i++)
+        CHECK(valid_prime_command(r.commands[i]));
+    CHECK(valid_prime_command("n3 g01 X1"));
+    CHECK(!valid_prime_command("g10"));
+    CHECK(!valid_prime_command("g11"));
+    CHECK(!valid_prime_command("N1 G10"));
+    CHECK(!valid_prime_command("n2g011"));
 }
 
 int main(void)
