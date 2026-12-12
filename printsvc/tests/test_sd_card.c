@@ -283,6 +283,19 @@ static void check_job(void)
     deneb_command_t cmd = {.type = DENEB_COMMAND_JOB, .file = "test.gcode"};
     assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(!deneb_background_action_running(SD_LOCK)); /* open failure */
+
+    /* Linux opens a directory read-only, then fails the metadata read. */
+    assert(!mkdir(cmd.file, 0700));
+    assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
+    assert(strstr(reply, "failed to read print job file"));
+    assert(svc.status.error.code == DENEB_ERROR_STORAGE);
+    assert(!svc.job_active && !svc.job_prepare_stage && !svc.heater_wait.active);
+    assert(svc.status.state == DENEB_PRINT_STATE_IDLE && svc.job_stream.fd == -1);
+    assert(svc.storage.lock == -1 && svc.storage.volume == -1);
+    assert(!deneb_background_action_running(SD_LOCK));
+    assert(!rmdir(cmd.file));
+
+    /* An ordinary readable job without optional metadata is still valid. */
     put(cmd.file, "; fixture\n");
     identity(CID, 'b');
     assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);

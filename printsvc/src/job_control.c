@@ -34,7 +34,6 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
                              char *reply, size_t reply_sz)
 {
     deneb_print_job_file_metadata_t meta;
-    int metadata_loaded;
 
     if (!svc || !cmd || !reply || reply_sz == 0)
         return -1;
@@ -74,19 +73,19 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     }
 
     deneb_print_job_file_metadata_init(&meta);
-    metadata_loaded = deneb_print_job_file_metadata_load(cmd->file, &meta) == 0;
-    {
-        char bv_error[256];
-        bv_error[0] = '\0';
-        if (deneb_print_job_file_check_build_volume(&meta, bv_error,
-                                                     sizeof(bv_error)) < 0) {
-            deneb_gcode_stream_close(&svc->job_stream);
+    int metadata_result = deneb_print_job_file_metadata_load(cmd->file, &meta);
+    char bv_error[256] = "";
+    if (metadata_result < 0 ||
+        deneb_print_job_file_check_build_volume(&meta, bv_error, sizeof(bv_error)) < 0) {
+        deneb_gcode_stream_close(&svc->job_stream);
 #ifdef DENEB_IMAGE_STORAGE
-            deneb_sd_release(&svc->storage);
+        deneb_sd_release(&svc->storage);
 #endif
-            deneb_command_reply_error(reply, reply_sz, bv_error);
-            return -1;
-        }
+        const char *reason = metadata_result < 0 ? "failed to read print job file" : bv_error;
+        if (metadata_result < 0)
+            svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE, reason);
+        deneb_command_reply_error(reply, reply_sz, reason);
+        return -1;
     }
 
     svc->abort_requested = 0;
@@ -123,7 +122,7 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     if (deneb_print_job_file_has_extension(cmd->file, ".ufp"))
         deneb_print_job_file_extract_ufp_thumbnail(cmd->file,
                                                    DENEB_ACTIVE_THUMB_PATH);
-    if (metadata_loaded && meta.print_time_seconds > 0) {
+    if (metadata_result == 0 && meta.print_time_seconds > 0) {
         svc->status.time_total = meta.print_time_seconds;
         svc->status.time_left = meta.print_time_seconds;
         svc->job_original_time_total = meta.print_time_seconds;
