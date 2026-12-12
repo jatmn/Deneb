@@ -10,6 +10,22 @@ the existing musl runtime and requires neither the stock programmer nor
 a working network. The installed program has a write mode. No service
 invokes it at boot.
 
+## Image policy
+
+The [image build on ea45696](https://github.com/jatmn/Deneb/actions/runs/48943524714)
+failed after compilation. The verifier scan also rejected the SDK package
+on its own. OpenWrt records the installed executable in both the APK database
+and `/lib/apk/packages/deneb-avr.list`. The SDK and a [successful stacked
+image](https://github.com/jatmn/Deneb/actions/runs/48943455714) contained
+the same 39-byte inventory, the absolute path followed by one newline.
+
+The revised scan accepted the SDK package. The inventory exception checks
+the exact file name, non-executable mode and byte content. The policy
+self-test rejects extra content, an executable list and the same path in
+another package list. It still rejects literal references in startup hooks,
+helpers and direct links. This static check cannot detect all dynamically
+constructed commands.
+
 ## Reproduce without hardware
 
 ```sh

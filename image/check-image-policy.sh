@@ -240,8 +240,8 @@ for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui dene
 done
 # The verifier is an explicit maintenance tool only. Check literal startup
 # references and direct links without following symlinks outside the rootfs.
-# Include interpreter inputs outside the hook directories. Skip only
-# the tool itself and the APK database, which records its installed path.
+# Scan interpreter inputs outside the hook directories too. APK records
+# the installed path in its database and in a one-line package inventory.
 verifier="$rootfs/usr/sbin/deneb-motion-firmware-verify"
 [[ -f $verifier && ! -L $verifier ]] || fail "expected regular controller verifier"
 scan_complete=0
@@ -250,10 +250,14 @@ while IFS= read -r -d '' entry; do
         scan_complete=1
         break
     fi
-    entry="$rootfs/$entry"
-    if [[ -L $entry ]]; then
+    file="$rootfs/$entry"
+    if [[ -L $file ]]; then
         fail "controller verifier in startup link"
-    elif grep -aFq deneb-motion-firmware-verify "$entry"; then
+    elif [[ $entry == ./lib/apk/packages/deneb-avr.list ]]; then
+        if [[ -x $file ]] || ! cmp -s -- "$file" - <<< /usr/sbin/deneb-motion-firmware-verify; then
+            fail "invalid AVR package inventory"
+        fi
+    elif grep -aFq deneb-motion-firmware-verify "$file"; then
         fail "controller verifier in startup file"
     elif [[ $? != 1 ]]; then
         fail "could not inspect startup file"

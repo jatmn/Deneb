@@ -90,6 +90,8 @@ seed_clean() {
     ln -s ../init.d/deneb-printsvc "$dir/etc/rc.d/S94deneb-printsvc"
     cp "$script_dir/packages/deneb-printsvc/files/deneb-printsvc.init" "$dir/etc/init.d/deneb-printsvc"
     chmod +x "$dir/etc/init.d/deneb-printsvc"
+    mkdir -p "$dir/lib/apk/packages"
+    printf '%s\n' /usr/sbin/deneb-motion-firmware-verify > "$dir/lib/apk/packages/deneb-avr.list"
     for exe in usr/sbin/deneb-motion-firmware-verify usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
         cp "$tmp/wpa_clean" "$dir/$exe"
     done
@@ -131,7 +133,17 @@ expect_fail() {
 root="$tmp/rootfs"
 
 seed_clean "$root"
-expect_pass "clean rootfs passes image policy" "$root" "$manifest"
+expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
+inventory="$root/lib/apk/packages/deneb-avr.list"
+chmod +x "$inventory"
+expect_fail "executable AVR inventory" 'invalid AVR package inventory' "$root" "$manifest"
+chmod -x "$inventory"
+echo 'exit 0' >> "$inventory"
+expect_fail "extra AVR inventory content" 'invalid AVR package inventory' "$root" "$manifest"
+seed_clean "$root"
+cp "$inventory" "$root/lib/apk/packages/other.list"
+expect_fail "verifier in another package list" 'controller verifier in startup file' "$root" "$manifest"
+rm "$root/lib/apk/packages/other.list"
 mkdir -p "$root"/etc/{crontabs,uci-defaults,hotplug.d/button,hotplug-preinit.d} "$root/lib/preinit"
 for file in init.d/test rc.local rc.d/S50test crontabs/root uci-defaults/first hotplug.d/button/first hotplug-preinit.d/boot; do
     echo /usr/sbin/deneb-motion-firmware-verify > "$root/etc/$file"
