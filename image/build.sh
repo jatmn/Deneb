@@ -336,10 +336,7 @@ if [ "${#existing_target_stamps[@]}" -gt 0 ]; then
     target_build_source=work-dir
 fi
 
-# 3. Configure and update pinned packages feed only.
-# Piece 1 does not install feed packages yet (lighttpd comes in piece 6), but
-# fetching and asserting OPENWRT_PACKAGES_FEED_COMMIT now verifies the feed pin
-# from a clean checkout.
+# 3. Verify the pinned feed before installing the upstream recipes.
 t0=$(date +%s)
 cat > "$work_dir/feeds.conf" <<EOF
 src-git packages ${OPENWRT_PACKAGES_FEED_REPO}^${OPENWRT_PACKAGES_FEED_COMMIT}
@@ -351,6 +348,8 @@ if [ "$actual_packages_commit" != "$OPENWRT_PACKAGES_FEED_COMMIT" ]; then
         "$actual_packages_commit" "$OPENWRT_PACKAGES_FEED_COMMIT" >&2
     exit 1
 fi
+(cd "$work_dir" && ./scripts/feeds install -p packages libzmq-nc lighttpd)
+bash "$script_dir/stage-packages.sh" "$work_dir"
 record_stage feeds "$t0"
 
 # 4. Link optional download cache and apply configuration seed.
@@ -389,6 +388,9 @@ require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
 require_config_y CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA
 require_config_y CONFIG_PACKAGE_dropbear
 require_config_y CONFIG_PACKAGE_wpa-supplicant-mbedtls
+for package in deneb-{ui,printsvc,web,dfsvc,controller-firmware} libzmq-nc lighttpd lighttpd-mod-proxy; do
+    require_config_y "CONFIG_PACKAGE_$package"
+done
 # The host tools archive depends on CONFIG_AUTOREMOVE: it reduces the tool
 # build directories to their stamp files and names those stamps after the
 # content of the sources, not after file times.
@@ -558,7 +560,8 @@ fi
 
 t0=$(date +%s)
 printf '==> Building kernel, packages, rootfs, and images (-j%s)\n' "$jobs"
-(cd "$work_dir" && make -j"$jobs" DISABLED_SERVICES="dropbear" "${make_opts[@]}")
+disabled_services="dropbear lighttpd deneb-web deneb-api deneb-mdns deneb-dfsvc"
+(cd "$work_dir" && make -j"$jobs" DISABLED_SERVICES="$disabled_services" "${make_opts[@]}")
 record_stage world "$t0"
 
 # 7. Run mandatory post-build audits on the finished rootfs and manifest.
@@ -641,7 +644,7 @@ cp -- "$work_dir/.config" "$stage_dir/openwrt.config"
 deneb_commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)
 deneb_worktree_dirty=false
 if [ "$deneb_commit" != "unknown" ]; then
-    if [ -n "$(git -C "$repo_root" status --porcelain -- image/)" ]; then
+    if [ -n "$(git -C "$repo_root" status --porcelain -- image/ common/ ui/ printsvc/ web/ dfsvc/ motion-controller/stock/ LICENSES/)" ]; then
         deneb_commit="${deneb_commit}-dirty"
         deneb_worktree_dirty=true
     fi
@@ -657,7 +660,8 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'device=ultimaker_um2-connect\n'
     printf 'ramboot_image=%s\n' "$(basename -- "$ramboot_image")"
     printf 'ramboot_bytes=%s\n' "$(stat -c '%s' -- "$ramboot_image")"
-    printf 'disabled_services=dropbear\n'
+    printf 'disabled_services=%s\n' "$disabled_services"
+    printf 'lvgl_commit=%s\n' "$(git -C "$repo_root" rev-parse HEAD:ui/lib/lvgl)"
     printf 'host_tools_source=%s\n' "$host_tools_source"
     printf 'target_build_source=%s\n' "$target_build_source"
     cat "$timings_file"

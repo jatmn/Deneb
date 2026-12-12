@@ -95,8 +95,13 @@ int main(void)
     assert_label(state_label, "status.preparing");
     assert_label(file_label, "status.no_file");
     assert_label(progress_label, "0%");
+#ifdef DENEB_STATUS_ONLY
+    assert(!pause_resume_btn && !stop_btn);
+    assert_label(lv_obj_get_child(status_screen, -1), "Deneb RAM test - status only");
+#else
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+#endif
     tick(display);
     assert_label(state_label, "status.preparing");
     assert_label(nozzle_temp_label, "-- / --");
@@ -124,6 +129,14 @@ int main(void)
     assert_label(time_left_label, "Left 1:01:06");
     assert_label(progress_label, "42%");
     assert(lv_bar_get_value(progress_bar) == 42);
+#ifdef DENEB_STATUS_ONLY
+    assert(!pause_resume_btn && !stop_btn);
+    assert(pauses == 0 && resumes == 0 && stops == 0);
+    screen_status.destroy();
+    lv_display_delete(display);
+    lv_deinit();
+    return 0;
+#else
     assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     observed.progress = 42.9f;
@@ -197,4 +210,5 @@ int main(void)
     lv_display_delete(display);
     lv_deinit();
     return 0;
+#endif
 }

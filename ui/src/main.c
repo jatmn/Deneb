@@ -85,7 +85,7 @@ static void run_main_loop(void)
     enum { STATUS_POLL_MS = 50, CONFLICT_POLL_MS = 1000 };
     uint32_t now = monotonic_ms();
     uint32_t last_status_poll = now - STATUS_POLL_MS;
-#ifndef BACKEND_COMM_STUB
+#if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
     uint32_t last_conflict_poll = now - CONFLICT_POLL_MS;
 #endif
 #if !defined(_WIN32)
@@ -115,7 +115,7 @@ static void run_main_loop(void)
             now = monotonic_ms();
         }
 
-#ifndef BACKEND_COMM_STUB
+#if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
         if (now - last_conflict_poll >= CONFLICT_POLL_MS) {
             last_conflict_poll = now;
             const char *current = screen_mgr_current_name();
@@ -138,7 +138,7 @@ static void run_main_loop(void)
         } else
 #endif
         wait_ms = time_remaining_ms(now, last_status_poll, STATUS_POLL_MS);
-#ifndef BACKEND_COMM_STUB
+#if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
         wait_ms = LV_MIN(wait_ms, time_remaining_ms(now, last_conflict_poll, CONFLICT_POLL_MS));
 #endif
         if (lvgl_wait != LV_NO_TIMER_READY)
@@ -370,11 +370,13 @@ int main(int argc, char *argv[])
     }
 
     screen_mgr_init();
+#ifndef DENEB_STATUS_ONLY
     screen_mgr_push(&screen_home);
+#endif
     if (!screenshot_dir)
         screen_mgr_push(&screen_status);
 
-#ifndef BACKEND_COMM_STUB
+#if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
     frame_lighting_schedule_saved_apply();
 #endif
 

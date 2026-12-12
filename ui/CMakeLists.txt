@@ -221,6 +221,7 @@ list(LENGTH LVGL_SOURCES LVGL_SOURCE_COUNT)
 
 # Option: use stub backend (no ZMQ dependency) for host/testing builds
 option(BACKEND_COMM_STUB "Use stub backend (no ZMQ)" OFF)
+option(DENEB_STATUS_ONLY "RAM bring-up: show live status without printer controls or command IPC" OFF)
 
 # Platform-specific driver selection
 if(WIN32 OR MINGW OR MSYS OR BACKEND_COMM_STUB)
@@ -320,6 +321,9 @@ target_compile_definitions(deneb-lvgl PUBLIC LV_DISABLE_API_MAPPING LODEPNG_NO_C
 target_include_directories(deneb-lvgl PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 
 add_executable(deneb-ui ${DENEB_SOURCES})
+if(DENEB_STATUS_ONLY)
+    target_compile_definitions(deneb-ui PRIVATE DENEB_STATUS_ONLY)
+endif()
 target_include_directories(deneb-ui PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 target_link_libraries(deneb-ui PRIVATE deneb-lvgl m pthread)
 
@@ -418,6 +422,14 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_ACTIVE_THUMB_PATH="${CMAKE_CURRENT_BINARY_DIR}/status-test-thumbnail.rgb565")
     target_link_libraries(deneb-status-screen-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-status-screen-tests COMMAND deneb-status-screen-tests)
+
+    add_executable(deneb-status-only-tests $<TARGET_PROPERTY:deneb-status-screen-tests,SOURCES>)
+    target_include_directories(deneb-status-only-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-status-only-tests PRIVATE DENEB_STATUS_ONLY
+        DENEB_ACTIVE_THUMB_PATH="${CMAKE_CURRENT_BINARY_DIR}/status-only-thumbnail.rgb565")
+    target_compile_options(deneb-status-only-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-status-only-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-status-only-tests COMMAND deneb-status-only-tests)
 
     add_executable(deneb-screen-presentation-tests
         tests/test_screen_presentation.c

@@ -305,6 +305,10 @@ int backend_init(void)
     deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
     deneb_print_preheat_tracker_init(&preheat_tracker);
     backend_route = deneb_print_backend_route_detect();
+#ifdef DENEB_STATUS_ONLY
+    /* Also block lazy RPC setup in send_rpc(). */
+    backend_route.command_url = NULL;
+#endif
 
     zmq_ctx = zmq_ctx_new();
     if (!zmq_ctx) {
@@ -327,16 +331,18 @@ int backend_init(void)
     }
     zmq_setsockopt(status_socket, ZMQ_SUBSCRIBE, STATUS_TOPIC, strlen(STATUS_TOPIC));
 
+#ifndef DENEB_STATUS_ONLY
     /* REQ socket for commands */
     if (open_rpc_socket() != 0)
         return -1;
+#endif
 
     /* Set linger to 0 so we don't block on shutdown */
     configure_socket_linger(status_socket);
 
-    fprintf(stderr, "backend: selected %s print backend, connected to %s (status) and %s (rpc)\n",
+    fprintf(stderr, "backend: selected %s print backend, status %s, rpc %s\n",
             deneb_print_backend_name(backend_route.backend),
-            backend_route.status_url, backend_route.command_url);
+            backend_route.status_url, backend_route.command_url ? backend_route.command_url : "disabled");
 
     return 0;
 }
