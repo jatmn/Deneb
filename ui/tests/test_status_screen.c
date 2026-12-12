@@ -97,7 +97,12 @@ int main(void)
     assert_label(progress_label, "0%");
 #ifdef DENEB_STATUS_ONLY
     assert(!pause_resume_btn && !stop_btn);
-    assert_label(lv_obj_get_child(status_screen, -1), "Deneb RAM test - status only");
+    lv_obj_t *checks = lv_obj_get_child(status_screen, -1);
+    assert_label(lv_obj_get_child(checks, 0), "Deneb RAM test - status only");
+    assert_label(lv_obj_get_child(lv_obj_get_child(checks, 1), 0), "Run checks");
+    lv_obj_update_layout(status_screen);
+    assert(lv_obj_get_width(lv_obj_get_child(checks, 0)) <= lv_obj_get_x(lv_obj_get_child(checks, 1)));
+    assert(lv_obj_get_y(checks) + lv_obj_get_height(checks) <= lv_obj_get_content_height(status_screen));
 #else
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(lv_obj_has_state(stop_btn, LV_STATE_DISABLED));

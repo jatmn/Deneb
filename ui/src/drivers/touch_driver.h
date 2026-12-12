@@ -5,6 +5,13 @@
 #ifndef TOUCH_DRIVER_H
 #define TOUCH_DRIVER_H
 
+/* The RAM first-contact check uses the same swapped axes and calibration. */
+#define TOUCH_DEVICE "/dev/input/event0"
+#define TOUCH_MIN_X 0
+#define TOUCH_MAX_X 319
+#define TOUCH_MIN_Y (-5)
+#define TOUCH_MAX_Y 234
+
 /**
  * Initialize touchscreen input device.
  * Returns 0 on success, -1 on failure.

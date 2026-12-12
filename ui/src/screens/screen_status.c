@@ -5,6 +5,9 @@
  */
 
 #include "screen_mgr.h"
+#ifdef DENEB_STATUS_ONLY
+#include "screen_ram_checks.h"
+#endif
 #include "locale.h"
 #include "backend_comm.h"
 #include "print_job_file.h"
@@ -525,9 +528,15 @@ static lv_obj_t *status_create(void)
     lv_obj_set_style_radius(progress_bar, 4, LV_PART_INDICATOR);
 
 #ifdef DENEB_STATUS_ONLY
-    lv_obj_t *notice = lv_label_create(status_screen);
+    lv_obj_t *checks = ui_create_transparent_box(status_screen, 308, 34);
+    lv_obj_t *notice = lv_label_create(checks);
+    lv_obj_set_style_text_font(notice, &deneb_font_12, 0);
+    lv_obj_align(notice, LV_ALIGN_LEFT_MID, 0, 0);
     lv_label_set_text(notice, "Deneb RAM test - status only");
     lv_obj_set_style_text_color(notice, lv_color_hex(UI_COLOR_WARN), 0);
+    lv_obj_t *run = ui_create_btn(checks, 115, 34, "Run checks", &deneb_font_14,
+                                  UI_BTN_PRIMARY, ram_checks_open, NULL, NULL);
+    lv_obj_align(run, LV_ALIGN_RIGHT_MID, 0, 0);
 #else
     /* Controls */
     lv_obj_t *ctrl_row = ui_create_transparent_box(status_screen, 308, 36);
@@ -552,6 +561,9 @@ static lv_obj_t *status_create(void)
 
 static void status_destroy(void)
 {
+#ifdef DENEB_STATUS_ONLY
+    ram_checks_close();
+#endif
     status_screen = NULL;
     state_badge = NULL;
     state_label = NULL;

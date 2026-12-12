@@ -56,6 +56,14 @@ are data only. See the [host tests](../docs/evidence/OPENWRT_25.12.6_PACKAGES_20
 and [supervised RAM boot](../docs/evidence/OPENWRT_25.12.6_MONITOR_2026-12-12.md).
 The status screen showed live controller temperatures and touch feedback.
 
+The status-only UI now offers [**Run checks**](../docs/evidence/OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md)
+for one supervised session. Wait for live readings, tap the five gold dots
+in sequence and follow the reset prompts. The monitor reads both GPIOs
+without switching the light. The result includes the first-contact score,
+press durations and available memory at entry. Keep the output of
+`logread -e ram-check` outside the checkout. **Back to status** exits
+the checks at any time.
+
 Step 5 adds a [startup screen](../docs/evidence/OPENWRT_STARTUP_2026-12-11.md)
 and [storage checks](../docs/evidence/OPENWRT_SD_STORAGE_2026-12-11.md).
 The first ILI9341 transfer carries the full 320 × 240 Deneb artwork.
