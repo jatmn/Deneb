@@ -126,6 +126,7 @@ static void apply_badge_state(deneb_print_display_state_t state)
             bg = UI_COLOR_CYAN_SOFT;
             fg = UI_COLOR_CYAN;
             break;
+        case DENEB_PRINT_DISPLAY_STATE_HEATING:
         case DENEB_PRINT_DISPLAY_STATE_PREPARING:
             bg = UI_COLOR_SELECT_BG;
             fg = UI_COLOR_PRIMARY_BDR;
@@ -219,6 +220,8 @@ static const char *display_state_locale_key(deneb_print_display_state_t state)
             return "status.paused";
         case DENEB_PRINT_DISPLAY_STATE_PAUSING:
             return "status.pausing";
+        case DENEB_PRINT_DISPLAY_STATE_HEATING:
+            return "status.heating";
         case DENEB_PRINT_DISPLAY_STATE_PREPARING:
             return "status.preparing";
         case DENEB_PRINT_DISPLAY_STATE_PRINTING:

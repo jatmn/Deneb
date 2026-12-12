@@ -101,17 +101,20 @@ void deneb_gcode_control_refresh_manual_status(deneb_print_service_t *svc)
     if (!svc || service_has_lifecycle_work(svc) ||
         svc->gcode_queue_active ||
         svc->heater_wait.active ||
-        svc->status.state == DENEB_PRINT_STATE_ERROR ||
-        svc->status.state == DENEB_PRINT_STATE_COMPLETE)
+        svc->status.state == DENEB_PRINT_STATE_ERROR || svc->status.fault)
         return;
 
     if (heater_targets_active(svc)) {
-        svc->status.state = DENEB_PRINT_STATE_PREPARING;
+        svc->status.time_total = 0;
+        svc->status.time_left = 0;
+        svc->status.state = DENEB_PRINT_STATE_MANUAL_HEATING;
         snprintf(svc->status.req, sizeof(svc->status.req), "%s",
-                 DENEB_PRINT_REQ_PREHEATING);
+                 DENEB_PRINT_REQ_MANUAL_HEATING);
         return;
     }
 
+    if (svc->status.state == DENEB_PRINT_STATE_COMPLETE)
+        return;
     svc->status.state = DENEB_PRINT_STATE_IDLE;
     snprintf(svc->status.req, sizeof(svc->status.req), "%s",
              DENEB_PRINT_REQ_IDLE);

@@ -214,6 +214,14 @@ Manual execution is bounded to ten minutes from admission. The touchscreen
 follows operation results for leveling and material movement instead of an RPC
 return or estimated movement duration.
 
+Standalone heater activity publishes `req=MANUAL_HEATING`,
+`denebState=heating`, `denebActive=false` and `denebStopAllowed=true`.
+Temperature targets remain visible. Job start and manual motion controls
+stay unavailable in the Web and LCD clients, and Stop remains available.
+While Stop drains, `MANUAL_STOPPING` reports `aborting` with both active
+and stop flags false so no print is recorded.
+The normal job preparation state and active job flags are unchanged.
+
 Manual motion and macros are rejected while a print or its lifecycle cleanup
 owns execution. Single heater, fan and light adjustments remain available
 outside manual queues and pause/resume/cleanup transitions. A heater held by a

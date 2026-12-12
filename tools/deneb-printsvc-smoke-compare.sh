@@ -516,7 +516,8 @@ for phase in initial native-enabled cooldown motion macro service-restarted \
     job-completed; do
     require_status_phase "$phase" idle
 done
-for phase in heating job-running job-resumed cura-job-running \
+require_status_phase heating heating
+for phase in job-running job-resumed cura-job-running \
     preheat-abort-active active-abort-printing; do
     require_status_phase "$phase" printing
 done
@@ -551,7 +552,8 @@ require_pattern "$STOCK" \
 reject_pattern "$STOCK" \
     'sample=[^ ]+ .*command="?.*/usr/bin/deneb-printsvc' \
     "stock summary contains native deneb-printsvc process sample"
-for phase in heating job-running job-paused job-resumed cura-job-running \
+require_printer_stop_phase heating false true
+for phase in job-running job-paused job-resumed cura-job-running \
     preheat-abort-active active-abort-printing; do
     require_printer_stop_phase "$phase" true true
 done
