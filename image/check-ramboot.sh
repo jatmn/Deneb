@@ -505,7 +505,7 @@ else
                 for (p in props) {
                     if (index(p, ts_node SUBSEP) != 1) continue
                     key = substr(p, length(ts_node SUBSEP) + 1)
-                    if (key ~ /^(interrupts-extended|touchscreen-swapped-x-y|touchscreen-inverted-[xy])$/ ||
+                    if (key ~ /^(touchscreen-swapped-x-y|touchscreen-inverted-[xy])$/ ||
                         key ~ /-gpios?$/)
                         print ts_node " unexpected " key
                 }
@@ -572,11 +572,16 @@ else
                     print mux " must select gpio"
             }
 
-            # Only these five GPIO consumers are wired in this tree. This
-            # also catches a second claim on GPIO 19/38 or a buzzer output.
+            # Five GPIO descriptors and one direct GPIO interrupt (touch).
+            # The pinned tree uses simple interrupt specifiers throughout.
             check_cells("/leds/system", "gpios", gc[1] " 44 1")
             for (p in props) {
                 split(p, pair, SUBSEP)
+                if (pair[2] == "interrupt-parent" && pair[1] != ts_node &&
+                    parse_cells(props[p], irq_parent) && irq_parent[1] == gc[1])
+                    print pair[1] " unexpected GPIO interrupt parent"
+                if (pair[2] == "interrupts-extended" || pair[2] == "interrupt-map")
+                    print pair[1] " unexpected " pair[2]
                 if (pair[2] !~ /(^|-)gpios?$/) continue
                 if (pair[1] == panel && pair[2] ~ /^(dc|reset)-gpios$/) continue
                 if (pair[2] == "gpios" && (pair[1] == light || pair[1] == button || pair[1] == "/leds/system")) continue

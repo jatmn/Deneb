@@ -465,6 +465,9 @@ test_dts_mutation "backlight on buzzer" "backlight gpios must be" "$mut"
 sed 's/0x07 38 0/0x07 38 1/' "$clean_dts" > "$mut"
 test_dts_mutation "button active low" "reset-button gpios must be" "$mut"
 
+sed '/gpio-export,output/d' "$clean_dts" > "$mut"
+test_dts_mutation "missing initial backlight" "gpio-export,output must be" "$mut"
+
 for value in ' = <0>' ''; do
     sed "s/output = <1>;/output$value;/" "$clean_dts" > "$mut"
     test_dts_mutation "invalid initial backlight" "gpio-export,output must be" "$mut"
@@ -478,6 +481,15 @@ for node in backlight reset-button; do
 done
 sed '/leds {/a buzzer-gpios = <0x07 18 0>;' "$clean_dts" > "$mut"
 test_dts_mutation "extra buzzer consumer" "unexpected GPIO consumer" "$mut"
+
+sed '/leds {/a interrupt-parent = <0x07>; interrupts = <19 2>;' "$clean_dts" > "$mut"
+test_dts_mutation "backlight claimed as IRQ" "unexpected GPIO interrupt parent" "$mut"
+
+sed '/leds {/a interrupts-extended = <0x07 18 2>;' "$clean_dts" > "$mut"
+test_dts_mutation "buzzer claimed as extended IRQ" "unexpected interrupts-extended" "$mut"
+
+sed '/leds {/a interrupt-map = <0 0x07 19 2>;' "$clean_dts" > "$mut"
+test_dts_mutation "remapped backlight IRQ" "unexpected interrupt-map" "$mut"
 
 sed '/pwm@5000 {/,/};/s/disabled/okay/' "$clean_dts" > "$mut"
 test_dts_mutation "enabled PWM" "PWM controller must stay disabled" "$mut"
