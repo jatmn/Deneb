@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MPL-2.0
+
+include $(TOPDIR)/rules.mk
+
+PKG_NAME:=deneb-ui
+PKG_VERSION:=1
+PKG_RELEASE:=1
+PKG_LICENSE:=MPL-2.0 MIT Zlib
+PKG_BUILD_FLAGS:=no-mips16
+
+include $(INCLUDE_DIR)/package.mk
+include $(INCLUDE_DIR)/cmake.mk
+
+define Package/deneb-ui
+  SECTION:=utils
+  CATEGORY:=Utilities
+  TITLE:=Deneb touchscreen
+  DEPENDS:=+libzmq-nc +libpthread
+endef
+
+CMAKE_SOURCE_SUBDIR:=ui
+CMAKE_BINARY_SUBDIR:=build
+CMAKE_OPTIONS += \
+	-DCMAKE_BUILD_TYPE=MinSizeRel \
+	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version) \
+	-DDENEB_STATUS_ONLY=ON
+
+define Build/Prepare
+	$(CP) $(TOPDIR)/deneb-src/ui $(TOPDIR)/deneb-src/common $(PKG_BUILD_DIR)/
+endef
+
+define Package/deneb-ui/install
+	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/etc/deneb/locales
+	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-ui $(1)/usr/bin/
+	$(INSTALL_BIN) ./files/deneb-ui.init $(1)/etc/init.d/deneb-ui
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/ui/locales/*.json $(1)/etc/deneb/locales/
+endef
+
+$(eval $(call BuildPackage,deneb-ui))

@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [OPENWRT_25.12.6_PACKAGES_2026-12-11.md](OPENWRT_25.12.6_PACKAGES_2026-12-11.md) | Step 1 piece 6 status-only RAM packages and supervised checks |
 | [OPENWRT_25.12.6_CONTROLS_2026-12-11.md](OPENWRT_25.12.6_CONTROLS_2026-12-11.md) | Step 1 piece 5 backlight control, buzzer isolation and passive reset button |
 | [OPENWRT_25.12.6_TOUCH_2026-12-11.md](OPENWRT_25.12.6_TOUCH_2026-12-11.md) | Step 1 piece 4 FT5422 interrupt routing, raw axes and measured tap positions |
 | [OPENWRT_25.12.6_DISPLAY_2026-12-11.md](OPENWRT_25.12.6_DISPLAY_2026-12-11.md) | Step 1 piece 3 ILI9341 driver choice, framebuffer contract, RAM-boot checks and panel test |

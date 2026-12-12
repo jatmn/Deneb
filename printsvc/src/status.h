@@ -32,6 +32,8 @@ typedef struct {
     bool pcb_id_valid;
     float head_t_set;
     float head_t_cur;
+    float head_report_target;
+    unsigned int head_report_count;
     float bed_t_set;
     float bed_t_cur;
     float topcap_t_cur;
@@ -55,6 +57,7 @@ typedef struct {
     unsigned int job_line_number;
     unsigned int command_latency_ms;
     unsigned int planner_starvation_count;
+    unsigned int bed_report_count;
     unsigned int position_report_count;
     unsigned int finish_drain_ticks;
     unsigned int finish_stable_reports;

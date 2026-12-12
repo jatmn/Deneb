@@ -9,6 +9,15 @@ artifact: "deneb-ui (LVGL)"
 weight: 40
 ---
 
+The current RAM test image opens only the status screen. If the controller
+link drops or either temperature stops updating for five seconds, the screen
+shows **Offline** and hides both temperatures until fresh readings arrive.
+If the controller reports a fault, the screen shows **Error** and labels
+the temperatures **Last reported temperatures**. Polling stops, so those
+numbers no longer update. A sensor that never reported on this connection
+shows dashes. This behavior has been tested on a computer. Printer testing
+is pending.
+
 Deneb replaces the stock tap-only menus with a native LVGL UI at 320×240.
 Unlike stock firmware, Deneb supports **vertical swipe scrolling** and
 **horizontal drag sliders** on Temperature, material workflows, and Frame

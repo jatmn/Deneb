@@ -223,9 +223,41 @@ else
     fi
 fi
 
-# 3. Installed package manifest checks.
+# 3. The RAM test owns only the status service and touchscreen at startup.
+for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui deneb-printsvc; do
+    [ -x "$rootfs/etc/init.d/$service" ] || fail "missing init script for $service"
+    shopt -s nullglob
+    links=("$rootfs"/etc/rc.d/S*"$service")
+    shopt -u nullglob
+    case "$service" in
+        deneb-ui|deneb-printsvc)
+            if [ "${#links[@]}" -ne 1 ] || [ "$(readlink -- "${links[0]}")" != "../init.d/$service" ]; then
+                fail "expected a single startup link for $service"
+            fi
+            ;;
+        *) [ "${#links[@]}" -eq 0 ] || fail "unexpected startup link for $service" ;;
+    esac
+done
+for bin in /usr/sbin/lighttpd /usr/bin/deneb-{api,mdns,dfsvc,ui,printsvc}; do
+    [ -x "$rootfs$bin" ] || fail "missing executable $bin"
+done
+for data in /etc/deneb/locales/en.json /etc/deneb/lighttpd.conf /www/deneb/index.html /usr/lib/lighttpd/mod_proxy.so; do
+    [ -s "$rootfs$data" ] || fail "missing application file $data"
+done
+if ! grep -aFq -- '--status-only' "$rootfs/usr/bin/deneb-printsvc" ||
+   ! grep -aFq 'controller status only' "$rootfs/usr/bin/deneb-printsvc" ||
+   ! grep -Fq '/usr/bin/deneb-printsvc --status-only' "$rootfs/etc/init.d/deneb-printsvc" ||
+   ! grep -aFq 'Deneb RAM test - status only' "$rootfs/usr/bin/deneb-ui"; then
+    fail "missing status-only RAM monitor or UI"
+fi
+repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
+for data in motion-controller/stock/{cygnus-marlin.hex,README.md} LICENSES/GPL-3.0-or-later.txt; do
+    cmp -s "$repo/$data" "$rootfs/usr/share/deneb/$data" || fail "missing or changed $data"
+done
+
+# 4. Installed package manifest checks.
 pkgs=$(awk '{ print $1 }' "$manifest")
-for required_pkg in dropbear wpa-supplicant-mbedtls; do
+for required_pkg in dropbear wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware}; do
     if ! printf '%s\n' "$pkgs" | grep -Fxq "$required_pkg"; then
         fail "required package missing from manifest: $required_pkg"
     fi

@@ -7,7 +7,7 @@ firmware image targeting the UltiMaker 2+ Connect (Onion Omega2+ module,
 MT7688, 32 MB flash), as specified in
 [docs/PLATFORM_MODERNIZATION_ROADMAP.md](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
 
-## Current scope (Step 1, piece 5)
+## Current scope (Step 1, piece 6)
 
 Pieces 1 and 2 deliver the base OpenWrt `v25.12.6` recipe, the committed
 UltiMaker 2+ Connect device tree (`image/dts/mt7628an_ultimaker_um2-connect.dts`)
@@ -47,8 +47,11 @@ press length. The bootloader's reset-button behaviour is unchanged.
 | `/sys/class/gpio/deneb-reset/value` | GPIO 38 input, 1 pressed and 0 released |
 
 See the [backlight and button checks](../docs/evidence/OPENWRT_25.12.6_CONTROLS_2026-12-11.md).
-Piece 6 will add Deneb component packages, lighttpd and the carried
-motion-controller firmware.
+Piece 6 builds five packages in [the Deneb feed](packages/). Only
+`deneb-printsvc --status-only` and the touchscreen status screen start.
+The monitor rejects control commands. The Web API, mDNS, lighttpd and
+Digital Factory are installed and disabled. Controller firmware and notices
+are data only. See the [host tests and printer checklist](../docs/evidence/OPENWRT_25.12.6_PACKAGES_2026-12-11.md).
 
 Nothing in step 1 writes flash or publishes a release.
 
@@ -97,6 +100,9 @@ A read-only USB stick does not protect the printer's internal flash.
     patch to prefer bank 0 for direct GPIO interrupts on this printer.
     The three banks share a device-tree node. Only bank 0 has a direct
     interrupt consumer on this board.
+- `stage-packages.sh` stages tracked application files, the Git-pinned
+  LVGL sources and package recipes. A digest in each staged recipe includes
+  the external sources in OpenWrt's package rebuild decision.
 - `build.sh`: single build entry point run by both developers and
   `.github/workflows/image.yml`.
 - `build-archives.sh` and `build-archives-selftest.sh`: the functions behind
@@ -119,6 +125,10 @@ A read-only USB stick does not protect the printer's internal flash.
   Only a target test can prove binding, output and input behaviour.
 
 ## Building locally on Linux
+
+Run `git submodule update --init ui/lib/lvgl` first. Add new application
+source files to the Git index before building. The image builder stages
+tracked working files only, and takes LVGL from the pinned commit.
 
 Host prerequisites on Debian/Ubuntu (the build machine runs the host Python
 interpreter required by the OpenWrt build system; no Python is written by

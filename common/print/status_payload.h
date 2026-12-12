@@ -12,6 +12,8 @@ typedef struct {
     float nozzle_temp_set;
     float bed_temp_cur;
     float bed_temp_set;
+    int nozzle_temp_missing;
+    int bed_temp_missing;
     float topcap_temp_cur;
     int topcap_present;
     float pos_x;

@@ -34,6 +34,7 @@ if(CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
 endif()
 
 set(MBEDTLS_ROOT "" CACHE PATH "Path to static Mbed TLS 4.3 install")
+set(MBEDTLS_SOURCE_DIR "" CACHE PATH "Build a private Mbed TLS source tree for the image")
 set(ZMQ_STATIC_PATH "" CACHE PATH "Path to static libzmq.a")
 set(ZMQ_INCLUDE_DIR "" CACHE PATH "Path to directory containing zmq.h")
 
@@ -71,7 +72,10 @@ else()
     endif()
 endif()
 
-if(MBEDTLS_ROOT)
+if(MBEDTLS_SOURCE_DIR)
+    add_subdirectory("${MBEDTLS_SOURCE_DIR}" mbedtls EXCLUDE_FROM_ALL)
+    target_link_libraries(deneb-dfsvc PRIVATE MbedTLS::mbedtls)
+elseif(MBEDTLS_ROOT)
     target_include_directories(deneb-dfsvc PRIVATE "${MBEDTLS_ROOT}/include")
     target_link_libraries(deneb-dfsvc PRIVATE
         "${MBEDTLS_ROOT}/lib/libmbedtls.a"

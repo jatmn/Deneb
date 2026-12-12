@@ -1,7 +1,7 @@
 ---
 title: Building Deneb
 kicker: "04 // Building From Source"
-subtitle: "The developer RAM image includes the printer device tree and drivers for display and touch. It has no Deneb applications yet."
+subtitle: "The developer RAM image includes the printer device tree and drivers for display and touch. The first Deneb application packages are for a read-only status test."
 badge: "Early developer build"
 badgeType: warn
 audience: "Developers"
@@ -11,7 +11,7 @@ releaseNotice: false
 
 <div class="deneb-callout deneb-callout-danger">
   <p class="deneb-callout-title">There is no installable Deneb image yet</p>
-  <p>Step 1 produces a client-only OpenWrt <code>v25.12.6</code> image for RAM testing. The kernel includes the ILI9341 display driver and FT5422 touch input. The Deneb touchscreen UI is still to come. Do not flash this image to a printer.</p>
+  <p>Step 1 produces a client-only OpenWrt <code>v25.12.6</code> image for RAM testing. The kernel includes the ILI9341 display driver and FT5422 touch input. The touchscreen status screen and controller monitor start automatically. Printing is unavailable. Do not flash this image to a printer.</p>
 </div>
 
 ## What the image build does now
@@ -38,8 +38,7 @@ releaseNotice: false
 
 Developer instructions for running `image/build.sh` are in
 [image/README.md](https://github.com/jatmn/Deneb/blob/main/image/README.md).
-Deneb application packages are planned for
-the last piece of step 1. See
+The Web API, discovery, lighttpd and Digital Factory are installed but stay off at boot. See
 [Installing Deneb](/docs/quick-start/#progress) for progress.
 
 ## What the repository builds today
