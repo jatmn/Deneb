@@ -362,6 +362,16 @@ int deneb_pending_job_file_has_pending_default(void)
     return deneb_pending_job_file_load_pending_default(&job) == 0;
 }
 
+deneb_pending_job_file_state_t deneb_pending_job_file_state_default(void)
+{
+    struct stat st;
+    if (lstat(DENEB_PENDING_JOB_PATH, &st) < 0)
+        return errno == ENOENT ? DENEB_PENDING_JOB_ABSENT : DENEB_PENDING_JOB_UNTRACKED;
+    if (!S_ISREG(st.st_mode) || !deneb_pending_job_file_has_pending_default())
+        return DENEB_PENDING_JOB_UNTRACKED;
+    return DENEB_PENDING_JOB_TRACKED;
+}
+
 int deneb_pending_job_file_has_conflict_default(void)
 {
     struct stat st;

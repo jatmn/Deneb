@@ -4446,6 +4446,7 @@ static void pending_dispatch_block_cleanup(pending_dispatch_fake_t *fake)
     /* A writer ignoring the lock destroys the pending file during the RPC. */
     FILE *file = fopen(DENEB_PENDING_JOB_PATH, "w");
     assert(file && fputs("not a queued record", file) >= 0 && fclose(file) == 0);
+    assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_UNTRACKED);
 }
 
 static int pending_dispatch_fake_abort(void *ctx)
@@ -4625,6 +4626,7 @@ static void test_pending_job_upload_default_check(void)
     deneb_pending_job_upload_check_t check;
 
     deneb_pending_job_file_clear_default();
+    assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
     assert(!deneb_pending_job_file_has_pending_default());
     assert(!deneb_pending_job_file_has_conflict_default());
     assert(deneb_pending_job_file_check_upload_default(
@@ -4635,6 +4637,7 @@ static void test_pending_job_upload_default_check(void)
     deneb_pending_job_init(&job, "/home/3D/deneb-uploads/cube.gcode");
     job.tracker = 88;
     assert(deneb_pending_job_write_default(&job) == 0);
+    assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_TRACKED);
     assert(deneb_pending_job_file_has_pending_default());
     assert(!deneb_pending_job_file_has_conflict_default());
 

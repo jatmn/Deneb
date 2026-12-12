@@ -570,11 +570,8 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
 
     /* Only a missing queue allows a start verb to mean active Resume.
      * A read or parse failure must not select that route. */
-    struct stat st;
-    int stat_result = lstat(DENEB_PENDING_JOB_PATH, &st);
-    int queue_absent = stat_result < 0 && errno == ENOENT;
-    int pending_job = stat_result == 0 && S_ISREG(st.st_mode) &&
-                      deneb_pending_job_file_has_pending_default();
+    deneb_pending_job_file_state_t queue = deneb_pending_job_file_state_default();
+    int pending_job = queue == DENEB_PENDING_JOB_TRACKED;
 
     if (deneb_print_action_parse_or_pending_default(
             req->body, pending_job, action, sizeof(action)) < 0) {
@@ -586,7 +583,7 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
 
     /* An untracked record cannot make a queue choice into an active-job
      * command. Keep active Stop available independently of queue metadata. */
-    if (!queue_absent && !pending_job &&
+    if (queue == DENEB_PENDING_JOB_UNTRACKED &&
         (deneb_print_action_is_resume_or_start(action) ||
          (deneb_print_action_is_abort(action) && !backend_zmq_has_active_job()))) {
         set_json_message(resp, 503, "Missing queue tracker");

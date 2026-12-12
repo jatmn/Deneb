@@ -27,6 +27,12 @@ typedef struct {
 } deneb_pending_job_file_t;
 
 typedef enum {
+    DENEB_PENDING_JOB_ABSENT,
+    DENEB_PENDING_JOB_TRACKED,
+    DENEB_PENDING_JOB_UNTRACKED
+} deneb_pending_job_file_state_t;
+
+typedef enum {
     DENEB_PENDING_JOB_ACTION_NONE = 0,
     DENEB_PENDING_JOB_ACTION_START,
     DENEB_PENDING_JOB_ACTION_ABORT
@@ -77,6 +83,8 @@ int deneb_pending_job_file_load_default(deneb_pending_job_file_t *job);
 int deneb_pending_job_file_load_pending_default(deneb_pending_job_file_t *job);
 int deneb_pending_job_file_load_conflict_default(deneb_pending_job_file_t *job);
 int deneb_pending_job_file_has_pending_default(void);
+/* Only a confirmed missing file is absent. Read errors are untracked. */
+deneb_pending_job_file_state_t deneb_pending_job_file_state_default(void);
 int deneb_pending_job_file_has_conflict_default(void);
 int deneb_pending_job_file_plan_action(const deneb_pending_job_file_t *job,
                                        const char *instruction,
