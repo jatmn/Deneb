@@ -117,12 +117,14 @@ Success returns an empty HTTP 204. The route acts on the current job
 without matching the UUID. **It aborts an active print.** Never send it
 as an automatic fallback or while the outcome is uncertain.
 
-When a loaded queue entry lacks a tracker, the cluster action endpoint
-returns HTTP 503 `Missing queue tracker` for Resume, Continue, Print,
-Force and Start, even with a paused print. These actions share a route,
+If the API cannot read a tracker from an existing queue file, including
+an empty or truncated file, the cluster action endpoint returns HTTP 503
+`Missing queue tracker` for Resume, Continue, Print, Force and Start,
+even with a paused print. These actions share a route,
 so the API cannot safely infer which job the caller meant. After verifying
 the active job, use Resume in the Web UI. It uses the separate
 `PUT /api/v1/print_job/state` endpoint and leaves the queue intact.
+With no queue file, cluster Resume still targets the active job.
 
 Digital Factory receives a failed action response for an unconfirmed
 result. The bridge reports success only for an explicit local OK and

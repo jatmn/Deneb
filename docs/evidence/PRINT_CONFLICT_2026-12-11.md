@@ -141,9 +141,15 @@ The HTTP fixture simulated a lost Continue and a refused idle Cancel.
 Continue stayed blocked. Idle DELETE cleared the entry and claims without
 another backend command. Before the fix, the client rejected the extra JSON
 body after HTTP 204. The test now checks for an empty response with no
-Content-Length. With a simulated paused print and an untracked queue entry,
-the five cluster start and resume verbs returned 503. Web Resume sent one
-RESUME and left the entry in place.
+Content-Length.
+
+With a simulated paused print, Continue previously sent RESUME if the
+queue file ended before the tracker value. The fixture now checks an
+empty file, a truncated tracker and a complete entry without a tracker.
+All five cluster start and resume verbs returned 503 for each file with
+no backend command. Web Resume sent one RESUME and left the untracked
+entry in place. After the fixture removed the queue, cluster Resume
+sent one RESUME.
 
 Both [RPC tests](../../web/tests/test_backend_rpc.c) exercise the production
 queue dispatchers with private in-process ZeroMQ peers. Each peer sends its

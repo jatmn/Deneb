@@ -185,10 +185,11 @@ local client clear the queue with `DELETE /cluster-api/v1/print_jobs/{uuid}`.
 **This request aborts an active print, even if the UUID differs.** Never
 automate this step or use it while the job status is uncertain.
 
-If Cura reports `Missing queue tracker`, the cluster API blocks **Resume**
-along with **Continue**, **Print**, **Force** and **Start**. For a paused
-print, verify the active job and use **Resume** in the Web UI. This leaves
-the damaged queue entry in place.
+If Cura reports `Missing queue tracker`, Deneb could not read the job
+tracker from the queue file. This can happen with an empty or truncated
+file. The cluster API blocks **Resume** along with **Continue**, **Print**,
+**Force** and **Start**. For a paused print, verify the active job and
+use **Resume** in the Web UI. This leaves the damaged queue entry in place.
 
 If an active **Cancel** or **Stop** is accepted but the queue cannot be cleared, the
 touchscreen and Web UI warn that the job is still queued. Check the

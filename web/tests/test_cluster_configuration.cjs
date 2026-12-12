@@ -61,6 +61,8 @@ async function checkPendingActions(socketPath, tmp) {
     queue(undefined, material);
     assert.equal((await action('continue', 503)).message, 'Missing queue tracker');
     assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
+    fs.writeFileSync(file, '[{"deneb_tracker":');
+    assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
     assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
     queue(1, []);
     assert.equal((await action('continue', 503)).message, 'Failed to continue print');
@@ -138,18 +140,28 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(accepted(), beforeClear);
 
     // A damaged queue must not turn a queue choice into an active Resume.
-    queue(undefined, material);
     const paused = path.join(tmp, 'paused-job');
     fs.writeFileSync(paused, '');
     try {
         assert.equal(await getJson(socketPath, '/api/v1/print_job/state'), 'paused');
-        for (const verb of ['resume', 'continue', 'print', 'force', 'start'])
-            assert.equal((await action(verb, 503)).message, 'Missing queue tracker');
+        queue(undefined, material);
+        const untracked = fs.readFileSync(file, 'utf8');
+        for (const contents of ['', '[{"deneb_tracker":', untracked]) {
+            fs.writeFileSync(file, contents);
+            for (const verb of ['continue', 'resume', 'print', 'force', 'start'])
+                assert.equal((await action(verb, 503)).message, 'Missing queue tracker');
+            assert.equal(fs.readFileSync(file, 'utf8'), contents);
+        }
         assert.deepEqual(accepted(), beforeClear);
         const resume = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"resume"', 200);
         assert.deepEqual(resume, {message: 'OK'});
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME']);
-        assert.ok(fs.existsSync(file));
+        assert.equal(fs.readFileSync(file, 'utf8'), untracked);
+
+        // With no queue, cluster Resume still targets the paused job.
+        fs.unlinkSync(file);
+        assert.deepEqual(await action('resume'), {message: 'OK'});
+        assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME']);
     } finally {
         fs.unlinkSync(paused);
     }
