@@ -240,17 +240,28 @@ for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui dene
 done
 # The verifier is an explicit maintenance tool only. Check literal startup
 # references and direct links without following symlinks outside the rootfs.
-# Include early preinit and all nested hotplug, UCI and cron hooks.
+# Scan the hook trees recursively, including extensionless preinit and
+# netifd scripts. Also cover executable helpers elsewhere. Skip the APK
+# database, whose file inventory necessarily names the installed tool.
+scan_complete=0
 while IFS= read -r -d '' entry; do
-    if [[ -L $entry ]]; then
-        [[ $(readlink -- "$entry") != *deneb-motion-firmware-verify* ]] ||
-            fail "controller verifier in startup link"
-    elif [[ -f $entry ]] && grep -aFq deneb-motion-firmware-verify "$entry"; then
-        fail "controller verifier in startup file"
+    if [[ -z $entry ]]; then
+        scan_complete=1
+        break
     fi
-done < <(find "$rootfs" \( -type f -o -type l \) \
-    \( -path "$rootfs/etc/*" -o -path "$rootfs/lib/preinit/*" -o \
-       -path "$rootfs/lib/functions/*" -o -path "$rootfs/lib/*.sh" \) -print0)
+    entry="$rootfs/$entry"
+    if [[ -L $entry ]]; then
+        fail "controller verifier in startup link"
+    elif grep -aFq deneb-motion-firmware-verify "$entry"; then
+        fail "controller verifier in startup file"
+    elif [[ $? != 1 ]]; then
+        fail "could not inspect startup file"
+    fi
+done < <(cd "$rootfs" && find . \
+    \( -path ./lib/apk/db -o -path ./usr/sbin/deneb-motion-firmware-verify \) -prune -o \
+    \( -type l -lname '*deneb-motion-firmware-verify*' -o \
+       -type f \( -path './etc/*' -o -path './lib/*' -o -name '*.sh' -o -perm /111 \) \) -print0 && printf '\0')
+[[ $scan_complete == 1 ]] || fail "incomplete startup scan"
 for bin in /usr/sbin/deneb-motion-firmware-verify /usr/sbin/lighttpd /usr/bin/deneb-{api,mdns,dfsvc,ui,printsvc}; do
     [ -x "$rootfs$bin" ] || fail "missing executable $bin"
 done
