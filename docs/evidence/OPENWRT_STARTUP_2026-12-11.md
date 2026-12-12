@@ -1,8 +1,8 @@
 # Deneb startup display and first-run setup
 
-2026-12-11 · Step 5 · Updated 2026-12-12. Two supervised RAM boots
-cover earlier versions. The full-screen artwork and animated light have
-**SOURCE + HOST** evidence only.
+2026-12-11 · Step 5 · Updated 2026-12-12. The full-screen artwork and
+moving light passed a [supervised visual check](#panel-check) on one
+printer. Interactive setup has **SOURCE + HOST** coverage only.
 
 ## Full-screen splash
 
@@ -153,12 +153,47 @@ CRC32 XZ stream on the host produced 153,600 bytes matching the
 
 ### Panel check
 
-**TARGET · UNPROVEN.** On the next supervised RAM boot from a verified
-manual full build, check the [first-frame goal](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-3---reproducible-current-openwrt-image).
-Look for the complete artwork from the first frame, movement below the
-tagline and a direct transition to the destination without a blank flash,
-second logo or console text. Time from cold power-on with an installed
-image remains unknown.
+**TARGET · Attempt 10, `990bce4`, 2026-12-12 · Visual check passed.**
+On one supervised RAM boot of [build #141](#kernel-xz-linkage) the owner
+reported that the artwork appeared to stay visible throughout startup
+and looked substantially sharper. The light swept back and forth smoothly.
+It occasionally slowed or paused, but still conveyed activity. The
+cause of the pauses was not measured.
+
+The read-only USB readback matched the image SHA-256
+`20f4917ddb85911d3930de374e0cd50bb2912d0ed11b1716c4c1afa1831dcaf2`.
+The USB load took 439 seconds including output settling, before Linux
+could draw (`a10-live.status`, line 27). The expected RAM CRC32 over
+`0xa0d341` bytes was `efac18cf`. Of five replies, two were unreadable and
+three preserved digits in order (`ac18f`, `efa1c`, `ea1cf`). No reply
+contradicted the expected value or returned all eight digits (lines 31–44).
+
+| Private capture `a10-live.raw`, line | Seconds from Linux start | Event |
+| ---: | ---: | --- |
+| 359 | 4.208505 | Driver decoded the artwork before the first transfer |
+| 360 | 4.361052 | Framebuffer reported as `fb0` |
+| 370 | 10.299509 | Linux launched `/init` |
+| 415 | 18.897372 | `procd` entered its init phase |
+
+The [driver](../../image/splash/deneb-splash.h) and [transfer order](../../image/patches/006-ili9341-deneb-splash.patch)
+establish where drawing starts for the [first-frame goal](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-3---reproducible-current-openwrt-image).
+The timestamps alone cannot establish
+when pixels became visible, the exact handoff time or startup duration
+from cold power-on with an installed image.
+
+The status service and UI were running with a 320 × 240, 16-bit display.
+The first idle snapshot showed 72,232 KiB available of 123,396 KiB
+(`a10-first.status`, lines 14–20 and 28–30). As in attempt 9, this
+single sample cannot isolate the cost of the splash. The test covered
+the RAM monitor only. It did not repeat controller or touch tests.
+
+After the owner removed the stick and released reset, the authorized
+reboot returned to installed Linux 4.14.81. All six compared flash
+hashes matched the [baseline](OPENWRT_25.12.6_DISPLAY_2026-12-11.md#target--bootloader-observations)
+before and after the RAM boot (`a10-before.status`, line 9 and
+`a10-back.status`, line 12). The comparison excludes the writable
+overlay. No heating, motion, internal flash writes, manual GPIO changes
+or network configuration changes were requested.
 
 ## Remaining setup checks
 
