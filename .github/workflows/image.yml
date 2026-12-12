@@ -21,6 +21,17 @@ on:
     branches: [main]
     paths:
       - "image/**"
+      - "assets/branding/deneb-boot-320x240.png"
+      - "assets/branding/deneb-splash.rgb565.sha256"
+      - "tools/png-to-rgb565.c"
+      - "ui/**"
+      - "common/**"
+      - "printsvc/**"
+      - "web/**"
+      - "dfsvc/**"
+      - "motion-controller/stock/**"
+      - "LICENSES/GPL-3.0-or-later.txt"
+      - ".gitmodules"
       - ".github/workflows/image.yml"
   pull_request:
     # Unlike ci.yml, this workflow also runs on draft PRs, so omit
@@ -29,6 +40,17 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - "image/**"
+      - "assets/branding/deneb-boot-320x240.png"
+      - "assets/branding/deneb-splash.rgb565.sha256"
+      - "tools/png-to-rgb565.c"
+      - "ui/**"
+      - "common/**"
+      - "printsvc/**"
+      - "web/**"
+      - "dfsvc/**"
+      - "motion-controller/stock/**"
+      - "LICENSES/GPL-3.0-or-later.txt"
+      - ".gitmodules"
       - ".github/workflows/image.yml"
   workflow_dispatch:
     inputs:
@@ -64,7 +86,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 1
-          submodules: false
+          submodules: true
           persist-credentials: false
 
       - name: Install OpenWrt build host prerequisites
@@ -82,6 +104,7 @@ jobs:
             rsync \
             unzip \
             wget \
+            xz-utils \
             zlib1g-dev \
             zstd
 
@@ -114,6 +137,7 @@ jobs:
           bash image/check-image-policy-selftest.sh
           bash image/check-ramboot-selftest.sh
           bash image/build-archives-selftest.sh
+          bash image/splash/selftest.sh
 
       # Upstream source tarballs (dl/). OpenWrt verifies every archive against
       # the SHA-256 recorded in the pinned Makefiles and fetches from upstream
@@ -158,8 +182,7 @@ jobs:
           . image/build-archives.sh
           archive_host_description | tee "$RUNNER_TEMP/build-host.txt"
           echo "id=$(sha256sum < "$RUNNER_TEMP/build-host.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          # The same hashes as in the identities of the two archives, so a
-          # file that is no patch changes neither a key nor an identity.
+          # Only the target key includes the panel artwork and renderer.
           host_patches=$(archive_host_patches_sha256 image/patches)
           all_patches=$(archive_patches_sha256 image/patches)
           echo "Patches that reach the host tools: $host_patches"

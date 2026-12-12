@@ -16,6 +16,13 @@ int deneb_marlin_packet_encode(uint8_t sequence, const char *command,
     if (!command || !out || !written)
         return -1;
 
+#ifdef DENEB_PRINTSVC_STATUS_ONLY
+    /* Both initial sends and retransmissions pass this gate. Even automatic
+     * fault handling must not send control commands from the RAM monitor. */
+    if (strcmp(command, "M115") && strcmp(command, "M105") && strcmp(command, "M114"))
+        return -1;
+#endif
+
     command_len = strlen(command);
     if (command_len > DENEB_PRINTSVC_MAX_GCODE_LINE || command_len > 255)
         return -1;

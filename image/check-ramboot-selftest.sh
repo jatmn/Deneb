@@ -76,7 +76,7 @@ make_dtb() {
 #   0x0000..0x03ff: 1024-byte KSEG0 exception-vector nop sled (all 0x00)
 #   0x0400..0x0403: j 0x410 (0x08000104, little-endian)
 #   0x0404..0x0407: nop delay slot (0x00000000)
-#   0x0408..0x045b: 84 bytes kernel body (total 1116 bytes, 4-byte aligned)
+#   0x0408 onward: synthetic driver strings, four-byte aligned
 make_raw_kernel() {
     local out=$1 entry_word=${2:-0x08000104} delay_word=${3:-0x00000000}
     {
@@ -84,6 +84,7 @@ make_raw_kernel() {
         write_le32 "$((entry_word))"
         write_le32 "$((delay_word))"
         printf '\0fb_ili9341\0ilitek,ili9341\0\0'
+        printf 'deneb-splash-v2\0'
         printf '\0i2c-mt7621\0edt,edt-ft5406\0edt_ft5x06\0evdev\0gpio-export\0'
     } > "$out"
 }
@@ -287,7 +288,7 @@ expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$
 expect_pass "clean RAM-boot image with --kernel provenance check" --image "$clean_img" --kernel "$clean_kernel" --dtb "$clean_dtb"
 
 # Driver markers must stand alone in the kernel, before the appended DTB.
-for marker in fb_ili9341 ilitek,ili9341 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export; do
+for marker in fb_ili9341 ilitek,ili9341 deneb-splash-v2 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export; do
     LC_ALL=C sed "s/$marker/$(printf '%*s' "${#marker}" '')/" "$clean_kernel" > "$tmp/missing.kernel"
     make_raw_image "$tmp/missing.bin" "$clean_dtb" "$tmp/missing.kernel"
     expect_fail "kernel without $marker" "lacks built-in driver marker $marker" --image "$tmp/missing.bin" --dtb "$clean_dtb"
@@ -336,7 +337,7 @@ expect_fail "non-j instruction at 0x400" "expected MIPS32 j instruction" --image
 
 bad_target_kernel="$tmp/bad-target.kernel"
 bad_target_img="$tmp/bad-target.bin"
-# j 0x10000 (65536), outside 1116-byte kernel payload
+# j 0x10000 (65536), outside kernel payload
 make_raw_kernel "$bad_target_kernel" 0x08004000
 make_raw_image "$bad_target_img" "$clean_dtb" "$bad_target_kernel"
 expect_fail "out-of-range j target at 0x400" "is outside kernel payload" --image "$bad_target_img" --dtb "$clean_dtb"

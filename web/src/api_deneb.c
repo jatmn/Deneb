@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "api_auth.h"
+#include "web_pairing.h"
 
 #ifndef DENEB_API_LOCALE_DIR
 #define DENEB_API_LOCALE_DIR "/www/deneb/locales"
@@ -96,6 +97,9 @@ void api_deneb_version_get(const http_request_t *req, http_response_t *resp)
     json_str(&w, "api_version", "1.0.0");
     json_str(&w, "printer_type", "Ultimaker 2+ Connect");
     json_bool(&w, "setup_complete", api_auth_is_setup_complete());
+#ifdef DENEB_WEB_PAIR_PATH
+    json_bool(&w, "pairing_required", api_auth_is_disabled());
+#endif
     json_obj_close(&w);
     json_len(&w);
     api_http_set_body_str(resp, buf);
@@ -154,6 +158,19 @@ void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
         api_http_set_body_str(resp, "{\"message\":\"Missing password field\"}");
         return;
     }
+
+#ifdef DENEB_WEB_PAIR_PATH
+    /* Open Access does not confer permission to choose new credentials. */
+    if (api_auth_is_disabled()) {
+        char code[32];
+        if (deneb_json_get_value(body, "pairing_code", code, sizeof(code)) ||
+            !web_pair_consume(code)) {
+            resp->status_code = 403;
+            api_http_set_body_str(resp, "{\"message\":\"Use a fresh console pairing code\"}");
+            return;
+        }
+    }
+#endif
 
     /* Store password when supplied; auth-only updates can reuse the current hash. */
     if (auth_required && has_password && password[0] != '\0') {
@@ -283,6 +300,9 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
     json_obj_open(&w);
     json_str(&w, "language", lang);
     json_bool(&w, "auth_enabled", !api_auth_is_disabled());
+#ifdef DENEB_WEB_PAIR_PATH
+    json_bool(&w, "pairing_required", api_auth_is_disabled());
+#endif
     json_int(&w, "max_sse_clients", 4);
     json_obj_close(&w);
     json_len(&w);

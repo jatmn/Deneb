@@ -6,9 +6,12 @@
 #include <stdatomic.h>
 
 #define DENEB_PRINT_JOB_USB_SCAN_DIR "/mnt/sda1"
+#ifndef DENEB_PRINT_JOB_LOCAL_SCAN_DIR
 #define DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/home/3D"
+#endif
+#define DENEB_PRINT_JOB_SPOOL_NAME "deneb-uploads"
 #ifndef DENEB_PRINT_JOB_SPOOL_DIR
-#define DENEB_PRINT_JOB_SPOOL_DIR "/home/3D/deneb-uploads"
+#define DENEB_PRINT_JOB_SPOOL_DIR DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_SPOOL_NAME
 #endif
 #ifndef DENEB_ACTIVE_THUMB_PATH
 #define DENEB_ACTIVE_THUMB_PATH "/tmp/deneb-active-thumb.rgb565"
@@ -72,6 +75,8 @@ int deneb_print_job_file_metadata_extract_value(const char *buf,
                                                 const char *key,
                                                 char *out,
                                                 size_t out_sz);
+/* Zero for recognized metadata, one for a readable file without it,
+ * negative on an argument or I/O error. Initialize meta before loading. */
 int deneb_print_job_file_metadata_load(const char *path,
                                        deneb_print_job_file_metadata_t *meta);
 int deneb_print_job_file_has_extension(const char *name, const char *extension);

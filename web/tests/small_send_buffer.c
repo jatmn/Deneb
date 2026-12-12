@@ -3,10 +3,30 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include "backend_zmq.h"
+#include "print_job_file.h"
+
+int __real_deneb_print_job_file_metadata_load(const char *path,
+                                             deneb_print_job_file_metadata_t *meta);
+
+/* Upload registration must not reopen the public name after publication. */
+int __wrap_deneb_print_job_file_metadata_load(const char *path,
+                                             deneb_print_job_file_metadata_t *meta)
+{
+    const char prefix[] = DENEB_PRINT_JOB_SPOOL_DIR "/.upload-";
+    if (strncmp(path, prefix, sizeof(prefix) - 1) != 0)
+        _exit(1);
+    const char *leaf = strchr(path + sizeof(prefix) - 1, '/');
+    if (!leaf || strcmp(leaf, "/job") != 0)
+        _exit(1);
+    if (unlink("fail-metadata-read") == 0)
+        return -1;
+    return __real_deneb_print_job_file_metadata_load(path, meta);
+}
 
 int __real_accept4(int fd, struct sockaddr *addr, socklen_t *addrlen, int flags);
 

@@ -1,0 +1,149 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#undef NDEBUG
+#define main deneb_api_main
+#include "../src/main.c"
+#undef main
+#include "background_action.h"
+#include <assert.h>
+
+static deneb_sd_state_t storage = DENEB_SD_MISSING;
+
+int deneb_sd_acquire(deneb_sd_lease_t *lease)
+{
+    if (storage != DENEB_SD_READY)
+        return -1;
+    lease->lock = deneb_background_action_share("lock");
+    return lease->lock < 0 ? -1 : 0;
+}
+
+void deneb_sd_release(deneb_sd_lease_t *lease)
+{
+    assert(!close(lease->lock));
+}
+
+deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
+{
+    assert(!out && !deep);
+    return storage;
+}
+
+bool backend_zmq_poll(void) { return false; }
+void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
+{
+    (void)req;
+    (void)resp;
+    assert(0);
+}
+
+void api_print_job_commit_upload(const api_print_upload_t *upload, http_response_t *resp)
+{
+    (void)upload;
+    (void)resp;
+    assert(0);
+}
+
+void api_print_job_release_upload(const api_print_upload_t *upload)
+{
+    (void)upload;
+    assert(deneb_background_action_running("lock"));
+}
+
+static void expect_unavailable(int fd)
+{
+    char buf[1024] = {0};
+    assert(read(fd, buf, sizeof(buf) - 1) > 0 && strstr(buf, "503 Service Unavailable"));
+    assert(!close(fd));
+    assert(!deneb_background_action_running("lock"));
+}
+
+static void start(int pair[2])
+{
+    const char request[] = "POST /api/v1/print_job HTTP/1.1\r\n"
+        "Content-Type: multipart/form-data; boundary=fixture\r\n"
+        "Content-Length: 32\r\n\r\npartial";
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    assert(write(pair[1], request, sizeof(request) - 1) == sizeof(request) - 1);
+    handle_client(pair[0]);
+}
+
+#define JOB DENEB_PRINT_JOB_SPOOL_DIR "/job.gcode"
+static int swap_during_rename;
+
+static void swap_volume(void)
+{
+    /* Simulate the mount disappearing. A new tree at the same path must
+     * neither receive the job nor lose its own file during rollback. */
+    assert(!rename("card", "detached"));
+    assert(!mkdir("card", 0700));
+    assert(!mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
+    int fd = open(JOB, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0 && write(fd, "safe", 4) == 4 && !close(fd));
+}
+
+int __real_renameat(int from, const char *src, int to, const char *dest);
+int __wrap_renameat(int from, const char *src, int to, const char *dest)
+{
+    if (swap_during_rename)
+        swap_volume();
+    return __real_renameat(from, src, to, dest);
+}
+
+static void check_spool(int swap)
+{
+    assert(!mkdir("card", 0700));
+    api_print_upload_t upload = {
+        .volume_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC),
+        .spool_fd = -1,
+        .storage = { .filename = "job.gcode", .dest_path = JOB }
+    };
+    assert(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload));
+    int fd = open(upload.staged_gcode, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0 && write(fd, "data", 4) == 4 && !close(fd));
+    if (swap == 1)
+        swap_volume();
+    swap_during_rename = swap == 2;
+    assert((api_upload_spool_publish(&upload) == 0) == !swap);
+    assert(!strcmp(upload.storage.dest_path, JOB));
+    api_upload_spool_release(&upload);
+    assert(fcntl(upload.spool_fd, F_GETFD) == -1 && errno == EBADF);
+    assert(!close(upload.volume_fd));
+
+    fd = open(JOB, O_RDONLY);
+    char data[4];
+    assert(fd >= 0 && read(fd, data, 4) == 4 && !close(fd));
+    assert(!memcmp(data, swap ? "safe" : "data", 4));
+    assert(!unlink(JOB) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
+    if (swap) {
+        assert(!rmdir("detached/" DENEB_PRINT_JOB_SPOOL_NAME));
+        assert(!rmdir("detached"));
+    }
+}
+
+int main(void)
+{
+    char tmp[] = "./upload-XXXXXX";
+    int pair[2];
+    assert(mkdtemp(tmp) && !chdir(tmp));
+    start(pair);
+    assert(!find_upload(pair[0]));
+    expect_unavailable(pair[1]);
+
+    storage = DENEB_SD_READY;
+    start(pair);
+    assert(find_upload(pair[0]) && deneb_background_action_running("lock"));
+    close_client(pair[0]);
+    assert(!close(pair[1]) && !deneb_background_action_running("lock"));
+
+    start(pair);
+    preparation.upload = find_upload(pair[0]);
+    assert(preparation.upload && deneb_background_action_running("lock"));
+    preparation.prepared = 1;
+    storage = DENEB_SD_CHANGED;
+    assert(!collect_print_upload(false));
+    expect_unavailable(pair[1]);
+    storage = DENEB_SD_READY;
+    for (int swap = 0; swap < 3; swap++)
+        check_spool(swap);
+    assert(!unlink("lock") && !chdir("..") && !rmdir(tmp));
+    return 0;
+}

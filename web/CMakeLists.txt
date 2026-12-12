@@ -66,6 +66,7 @@ set(DENEB_API_SOURCES
     src/api_cluster.c
     src/api_auth.c
     src/api_deneb.c
+    src/web_pairing.c
     src/backend_zmq.c
     src/df_bridge.c
     src/json_writer.c
@@ -119,6 +120,14 @@ set(DENEB_API_INCLUDE_DIRS
 add_executable(deneb-api ${DENEB_API_SOURCES})
 target_include_directories(deneb-api PRIVATE ${DENEB_API_INCLUDE_DIRS})
 
+option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
+if(DENEB_IMAGE_STORAGE)
+    target_sources(deneb-api PRIVATE src/upload_spool.c ../common/print/sd_card.c ../common/print/background_action.c)
+    target_compile_definitions(deneb-api PRIVATE DENEB_IMAGE_STORAGE
+        DENEB_WEB_PAIR_PATH="/var/run/deneb-web-pair")
+endif()
+
+
 # Host stub build (no ZMQ)
 option(BUILD_HOST_STUB "Build with stub ZMQ for host testing" OFF)
 
@@ -169,6 +178,16 @@ target_compile_options(deneb-sse-tests PRIVATE -ffunction-sections -fdata-sectio
 target_link_options(deneb-sse-tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(deneb-sse-tests PRIVATE pthread)
 add_test(NAME deneb-sse-tests COMMAND deneb-sse-tests)
+add_executable(deneb-storage-upload-tests tests/test_storage_upload.c src/api_http.c src/upload_spool.c
+    ../common/print/background_action.c)
+target_include_directories(deneb-storage-upload-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
+target_compile_definitions(deneb-storage-upload-tests PRIVATE
+    DENEB_IMAGE_STORAGE DENEB_UPLOAD_TEMP_DIR="." DENEB_PRINT_JOB_LOCAL_SCAN_DIR="card")
+target_compile_options(deneb-storage-upload-tests PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(deneb-storage-upload-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route -Wl,--wrap=renameat)
+target_link_libraries(deneb-storage-upload-tests PRIVATE pthread)
+add_test(NAME deneb-storage-upload-tests COMMAND deneb-storage-upload-tests)
+set_tests_properties(deneb-storage-upload-tests PROPERTIES TIMEOUT 5)
 add_executable(deneb-ufp-thumbnail-tests tests/test_ufp_thumbnail.c)
 target_include_directories(deneb-ufp-thumbnail-tests PRIVATE ../common/lodepng)
 target_compile_options(deneb-ufp-thumbnail-tests PRIVATE -ffunction-sections -fdata-sections)
@@ -184,12 +203,14 @@ if(NODE_EXECUTABLE)
         # Use the normal API code with an isolated, per-test working directory.
         add_executable(deneb-api-upload-fixture ${DENEB_API_SOURCES} tests/small_send_buffer.c)
         target_link_options(deneb-api-upload-fixture PRIVATE
+            -Wl,--wrap=deneb_print_job_file_metadata_load
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event)
         target_include_directories(deneb-api-upload-fixture PRIVATE ${DENEB_API_INCLUDE_DIRS})
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
             BACKEND_ZMQ_STUB
             DENEB_API_SOCKET_PATH="api.sock"
             DENEB_API_AUTH_CONFIG_PATH="web-auth.conf"
+            DENEB_WEB_PAIR_PATH="web-pair"
             DENEB_API_LOCALE_DIR="locales"
             DENEB_CLUSTER_UCI_CONFIG_DIR="config"
             DENEB_CLUSTER_UCI_DELTA_DIR="delta"
@@ -206,6 +227,13 @@ if(NODE_EXECUTABLE)
         set_tests_properties(deneb-cluster-configuration-tests PROPERTIES TIMEOUT 20)
 
         find_program(LIGHTTPD_EXECUTABLE lighttpd)
+        find_program(OPENSSL_EXECUTABLE openssl)
+        if(LIGHTTPD_EXECUTABLE AND OPENSSL_EXECUTABLE)
+            add_test(NAME deneb-image-https-tests COMMAND "${NODE_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/tests/test_image_https.cjs"
+                "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}")
+            set_tests_properties(deneb-image-https-tests PROPERTIES TIMEOUT 20)
+        endif()
         find_program(UNZIP_EXECUTABLE unzip)
         if(LIGHTTPD_EXECUTABLE AND UNZIP_EXECUTABLE)
             add_executable(deneb-upload-digest-fixture tests/upload_digest_fixture.c src/md5.c)

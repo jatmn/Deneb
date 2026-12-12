@@ -49,6 +49,7 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
 endif()
 
 option(BUILD_HOST_STUB "Build without libzmq or serial device dependencies" OFF)
+option(DENEB_PRINTSVC_STATUS_ONLY "Build the RAM image's controller monitor" OFF)
 
 set(DENEB_PRINTSVC_LIB_SOURCES
     ../common/print/background_action.c
@@ -129,6 +130,16 @@ set_source_files_properties(
 )
 
 add_library(deneb-printsvc-core STATIC ${DENEB_PRINTSVC_LIB_SOURCES})
+
+option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
+if(DENEB_IMAGE_STORAGE)
+    target_sources(deneb-printsvc-core PRIVATE ../common/print/sd_card.c)
+    target_compile_definitions(deneb-printsvc-core PUBLIC DENEB_IMAGE_STORAGE)
+    add_executable(deneb-storage-status src/storage_status.c)
+    target_link_libraries(deneb-storage-status PRIVATE deneb-printsvc-core)
+    install(TARGETS deneb-storage-status DESTINATION /usr/bin)
+endif()
+
 target_include_directories(deneb-printsvc-core PUBLIC
     src
     ../common/print
@@ -137,10 +148,15 @@ target_include_directories(deneb-printsvc-core PUBLIC
 target_compile_definitions(deneb-printsvc-core PUBLIC
     DENEB_VERSION="${GIT_VERSION}")
 
-add_executable(deneb-printsvc
-    src/main.c
-    src/ipc_zmq.c
-)
+if(DENEB_PRINTSVC_STATUS_ONLY)
+    # Do not link the programmer entry point or accept control commands.
+    target_compile_definitions(deneb-printsvc-core PUBLIC
+        DENEB_PRINTSVC_STATUS_ONLY
+        DENEB_PRINTSVC_DIAGNOSTIC_LOG="/var/log/deneb-printsvc.log")
+    add_executable(deneb-printsvc src/status_only_main.c src/status_monitor.c src/ipc_zmq.c)
+else()
+    add_executable(deneb-printsvc src/main.c src/ipc_zmq.c)
+endif()
 target_link_libraries(deneb-printsvc PRIVATE deneb-printsvc-core)
 
 if(BUILD_HOST_STUB)
@@ -165,9 +181,16 @@ endif()
 
 target_link_libraries(deneb-printsvc PRIVATE m pthread)
 
+install(TARGETS deneb-printsvc DESTINATION /usr/bin)
+if(DENEB_PRINTSVC_STATUS_ONLY)
+    return()
+endif()
+
 add_executable(deneb-printsvc-tests
     tests/test_printsvc.c
 )
+# Test setup as well as checks use assert(), even in a Release host build.
+target_compile_options(deneb-printsvc-tests PRIVATE -UNDEBUG)
 target_link_libraries(deneb-printsvc-tests PRIVATE
     deneb-printsvc-core
     "-Wl,--wrap=deneb_gcode_stream_close"
@@ -180,6 +203,17 @@ add_test(NAME deneb-printsvc-tests COMMAND deneb-printsvc-tests)
 add_executable(deneb-motion-firmware-verify src/motion_firmware_verify.c)
 
 if(BUILD_HOST_STUB)
+    # Compile the same IPC and sender restrictions as the RAM image against
+    # the normal core, so the host suite exercises both service variants.
+    add_executable(deneb-status-only-tests
+        tests/test_status_only.c src/status_monitor.c src/ipc_frame.c src/marlin_packet.c)
+    target_compile_definitions(deneb-status-only-tests PRIVATE DENEB_PRINTSVC_STATUS_ONLY)
+    target_compile_options(deneb-status-only-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-status-only-tests PRIVATE deneb-printsvc-core
+        "-Wl,--wrap=deneb_serial_open")
+    add_test(NAME deneb-status-only-tests COMMAND deneb-status-only-tests)
+    set_tests_properties(deneb-status-only-tests PROPERTIES TIMEOUT 5)
+
     add_executable(deneb-diagnostics-rotation-tests
         tests/test_diagnostics_rotation.c
         src/diagnostics_log.c
@@ -191,6 +225,13 @@ if(BUILD_HOST_STUB)
     target_link_libraries(deneb-diagnostics-rotation-tests PRIVATE
         deneb-printsvc-core -Wl,--wrap=clock_gettime -Wl,--wrap=pread -Wl,--wrap=pwrite)
     add_test(NAME deneb-diagnostics-rotation-tests COMMAND deneb-diagnostics-rotation-tests)
+
+    add_executable(deneb-storage-tests tests/test_sd_card.c
+        src/job_control.c src/service.c src/service_context.c)
+    target_compile_definitions(deneb-storage-tests PRIVATE DENEB_IMAGE_STORAGE)
+    target_link_libraries(deneb-storage-tests PRIVATE deneb-printsvc-core
+        -Wl,--wrap=deneb_print_job_file_clear_active_thumbnail)
+    add_test(NAME deneb-storage-tests COMMAND deneb-storage-tests)
 
     add_executable(deneb-motion-firmware-verify-fsync-probe
         src/motion_firmware_verify.c
@@ -209,7 +250,8 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-motion-firmware-verify-tests
         COMMAND deneb-motion-firmware-verify-tests
                 "$<TARGET_FILE:deneb-motion-firmware-verify>"
-                "$<TARGET_FILE:deneb-motion-firmware-verify-fsync-probe>")
+                "$<TARGET_FILE:deneb-motion-firmware-verify-fsync-probe>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex")
     set_tests_properties(deneb-motion-firmware-verify-tests PROPERTIES TIMEOUT 15)
 endif()
 
@@ -285,5 +327,3 @@ if(SH_EXECUTABLE)
 else()
     message(WARNING "sh not found; deneb-printsvc shell selftests will not be registered with CTest.")
 endif()
-
-install(TARGETS deneb-printsvc DESTINATION /usr/bin)

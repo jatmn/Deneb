@@ -49,6 +49,13 @@ int fb_driver_init(void)
     return 0;
 }
 
+#ifdef DENEB_IMAGE_BOOT
+void fb_driver_present(void)
+{
+    lv_refr_now(disp);
+}
+#endif
+
 void fb_driver_deinit(void)
 {
     if (disp) {

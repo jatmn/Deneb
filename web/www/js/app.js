@@ -72,6 +72,7 @@ Deneb.route = function() {
     if (Deneb.ui.pages[page]) {
         Deneb.ui.showPage(page);
         /* Load page-specific data */
+        if (page === 'setup') Deneb.api.get('/deneb/version').then(Deneb.showPairing);
         if (page === 'about') Deneb.loadAbout();
         if (page === 'settings') Deneb.loadSettings();
         if (page === 'jobs') Deneb.loadJobs();
@@ -85,8 +86,14 @@ Deneb.loadAbout = function() {
     });
 };
 
+Deneb.showPairing = function(data) {
+    var label = document.getElementById('pair-label');
+    if (label) label.hidden = !data.pairing_required;
+};
+
 Deneb.loadSettings = function() {
     Deneb.api.get('/deneb/config').then(function(data) {
+        Deneb.showPairing(data);
         var toggle = document.getElementById('auth-toggle');
         if (toggle) toggle.classList.toggle('on', data.auth_enabled);
         var langSel = document.getElementById('lang-select');
@@ -180,6 +187,16 @@ Deneb.bedDown = function() {
     });
 };
 
+Deneb.saveAccess = function(body, done) {
+    var code = document.getElementById('pair-code');
+    if (code && code.value) body.pairing_code = code.value.trim();
+    Deneb.api.post('/deneb/setup', body).then(function(data) {
+        if (code) code.value = '';
+        if (data.token) Deneb.api.setToken(data.token, data.expires);
+        done();
+    }).catch(function(error) { Deneb.ui.showError(error.message); });
+};
+
 Deneb.toggleAuth = function() {
     var toggle = document.getElementById('auth-toggle');
     var currentlyOn = toggle && toggle.classList.contains('on');
@@ -194,15 +211,14 @@ Deneb.toggleAuth = function() {
         }
         body.password = pw;
     }
-    Deneb.api.post('/deneb/setup', body).then(function() {
-        Deneb.loadSettings();
-    });
+    Deneb.saveAccess(body, Deneb.loadSettings);
 };
 
 Deneb.changePassword = function() {
     var pw = document.getElementById('new-password').value;
     if (!pw) return;
-    Deneb.api.post('/deneb/setup', {password: pw, auth_required: true}).then(function() {
+    Deneb.saveAccess({password: pw, auth_required: true}, function() {
+        Deneb.loadSettings();
         Deneb.ui.showError('Password changed');
     });
 };
@@ -214,11 +230,10 @@ Deneb.setup = function(withAuth) {
         Deneb.ui.showError('Passwords do not match');
         return;
     }
-    Deneb.api.post('/deneb/setup', {
+    Deneb.saveAccess({
         password: withAuth ? pw : '',
         auth_required: withAuth
-    }).then(function(data) {
-        if (data.token) Deneb.api.setToken(data.token, data.expires);
+    }, function() {
         window.location.hash = '#/status';
     });
 };

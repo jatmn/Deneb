@@ -1,0 +1,61 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#ifndef DENEB_SD_CARD_H
+#define DENEB_SD_CARD_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef enum {
+    DENEB_SD_UNKNOWN,
+    DENEB_SD_MISSING,
+    DENEB_SD_TOO_SMALL,
+    DENEB_SD_CHANGED,
+    DENEB_SD_READ_ONLY,
+    DENEB_SD_NO_VOLUME,
+    DENEB_SD_EMPTY,
+    DENEB_SD_FIRST_USE,
+    DENEB_SD_READY
+} deneb_sd_state_t;
+
+typedef struct {
+    uint64_t sectors;
+    unsigned partitions;
+    unsigned data_partition;
+} deneb_sd_info_t;
+
+/* No mount, format or settings writes. Only an explicit offline check may
+ * read the entire card. No card identifier leaves this interface. */
+deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty);
+
+/* Read-only preview in 512-byte sectors. No partition or mount operations. */
+typedef struct {
+    uint64_t log_start, log_sectors;
+    uint64_t data_start, data_sectors;
+} deneb_sd_layout_t;
+
+bool deneb_sd_preview(deneb_sd_state_t state, const deneb_sd_info_t *info,
+                      deneb_sd_layout_t *layout);
+
+/* Accept only the first already-mounted writable card. Writes a private
+ * receipt in settings, never on the card. Never replaces an identity. */
+deneb_sd_state_t deneb_sd_prepare(void);
+
+/* Only the interactive UI may confirm use of an existing, mounted writable
+ * replacement. A nonzero offer is process-local and single-use. Capture it
+ * when showing the choice, then pass it back only on explicit confirmation.
+ * Each offer supersedes the previous one. Never formats or writes the card. */
+uint64_t deneb_sd_offer_replacement(void);
+deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token);
+
+/* Keep the volume open against ordinary unmount and exclude maintenance.
+ * Release after all work, including cleanup, has finished. */
+typedef struct {
+    int lock;
+    int volume;
+} deneb_sd_lease_t;
+
+#define DENEB_SD_LEASE_INIT { -1, -1 }
+int deneb_sd_acquire(deneb_sd_lease_t *lease);
+void deneb_sd_release(deneb_sd_lease_t *lease);
+
+#endif

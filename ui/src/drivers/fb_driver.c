@@ -97,6 +97,23 @@ static void fb_flush_cb(lv_display_t *disp, const lv_area_t *area,
     lv_display_flush_ready(disp);
 }
 
+#ifdef DENEB_IMAGE_BOOT
+/* Building the navigation stack can refresh intermediate screens. */
+static void hold_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
+{
+    (void)area;
+    (void)pixels;
+    lv_display_flush_ready(display);
+}
+
+void fb_driver_present(void)
+{
+    lv_display_set_flush_cb(disp, fb_flush_cb);
+    lv_obj_invalidate(lv_display_get_screen_active(disp));
+    lv_refr_now(disp);
+}
+#endif
+
 int fb_driver_init(void)
 {
     fb_fd = open(FB_DEVICE, O_RDWR);
@@ -145,8 +162,9 @@ int fb_driver_init(void)
         return -1;
     }
 
-    /* Clear framebuffer to black */
+#ifndef DENEB_IMAGE_BOOT
     memset(fb_mem, 0, fb_size);
+#endif
 
     /* Create LVGL v9 display */
     disp = lv_display_create(FB_WIDTH, FB_HEIGHT);
@@ -159,7 +177,11 @@ int fb_driver_init(void)
     }
 
     lv_display_set_color_format(disp, FB_COLOR_FORMAT);
+#ifdef DENEB_IMAGE_BOOT
+    lv_display_set_flush_cb(disp, hold_frame);
+#else
     lv_display_set_flush_cb(disp, fb_flush_cb);
+#endif
     lv_display_set_buffers(disp, buf1, NULL, sizeof(buf1),
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
 

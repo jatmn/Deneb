@@ -221,6 +221,8 @@ list(LENGTH LVGL_SOURCES LVGL_SOURCE_COUNT)
 
 # Option: use stub backend (no ZMQ dependency) for host/testing builds
 option(BACKEND_COMM_STUB "Use stub backend (no ZMQ)" OFF)
+option(DENEB_STATUS_ONLY "RAM bring-up: show live status without printer controls or command IPC" OFF)
+option(DENEB_IMAGE_BOOT "Show the Deneb splash and interactive first-run setup" OFF)
 
 # Platform-specific driver selection
 if(WIN32 OR MINGW OR MSYS OR BACKEND_COMM_STUB)
@@ -260,13 +262,11 @@ set(DENEB_SOURCES
     src/screens/screen_set_material.c
     src/screens/screen_settings.c
     src/screens/screen_language.c
-    src/screens/screen_update.c
     src/screens/screen_network.c
     src/screens/screen_diagnostics.c
     src/screens/screen_level.c
     src/screens/screen_frame_lighting.c
     src/screens/screen_nozzle_size.c
-    src/screens/screen_factory_reset.c
     src/screens/screen_digital_factory.c
     src/screens/screen_about.c
     src/screens/screen_jog.c
@@ -319,9 +319,35 @@ add_library(deneb-lvgl OBJECT ${LVGL_SOURCES} "${LODEPNG_DIR}/lodepng.c")
 target_compile_definitions(deneb-lvgl PUBLIC LV_DISABLE_API_MAPPING LODEPNG_NO_COMPILE_ENCODER LODEPNG_NO_COMPILE_ANCILLARY_CHUNKS)
 target_include_directories(deneb-lvgl PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 
+option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
+if(DENEB_IMAGE_STORAGE)
+    list(APPEND DENEB_SOURCES src/screens/screen_image_maintenance.c)
+else()
+    list(APPEND DENEB_SOURCES src/screens/screen_update.c src/screens/screen_factory_reset.c)
+endif()
+
 add_executable(deneb-ui ${DENEB_SOURCES})
+if(DENEB_STATUS_ONLY)
+    target_compile_definitions(deneb-ui PRIVATE DENEB_STATUS_ONLY)
+endif()
 target_include_directories(deneb-ui PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 target_link_libraries(deneb-ui PRIVATE deneb-lvgl m pthread)
+
+if(DENEB_IMAGE_STORAGE)
+    target_sources(deneb-ui PRIVATE ../common/print/sd_card.c)
+    target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_STORAGE)
+endif()
+
+
+if(DENEB_IMAGE_BOOT)
+    target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_BOOT)
+    if(NOT DENEB_STATUS_ONLY)
+        if(NOT DENEB_IMAGE_STORAGE)
+            message(FATAL_ERROR "Interactive setup requires DENEB_IMAGE_STORAGE")
+        endif()
+        target_sources(deneb-ui PRIVATE src/screens/screen_setup.c)
+    endif()
+endif()
 
 if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
@@ -340,6 +366,14 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_options(deneb-touchscreen-motion-tests PRIVATE -Wl,--gc-sections)
     target_link_libraries(deneb-touchscreen-motion-tests PRIVATE m)
     add_test(NAME deneb-touchscreen-motion-tests COMMAND deneb-touchscreen-motion-tests)
+
+    add_executable(deneb-storage-prompt-tests tests/test_storage_prompt.c src/locale.c)
+    target_include_directories(deneb-storage-prompt-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-storage-prompt-tests PRIVATE
+        DENEB_IMAGE_STORAGE LV_DISABLE_API_MAPPING LOCALE_DIR=".")
+    target_compile_options(deneb-storage-prompt-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(deneb-storage-prompt-tests PRIVATE -Wl,--gc-sections)
+    add_test(NAME deneb-storage-prompt-tests COMMAND deneb-storage-prompt-tests)
 
     add_executable(deneb-ui-loop-tests tests/test_main_loop.c)
     target_include_directories(deneb-ui-loop-tests PRIVATE
@@ -394,12 +428,30 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(deneb-lvgl-border-tests PROPERTIES TIMEOUT 5)
 
     add_executable(deneb-framebuffer-tests tests/test_framebuffer.c src/drivers/fb_driver.c)
+    target_compile_definitions(deneb-framebuffer-tests PRIVATE DENEB_IMAGE_BOOT)
     target_include_directories(deneb-framebuffer-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_link_libraries(deneb-framebuffer-tests PRIVATE deneb-lvgl m pthread)
     target_link_options(deneb-framebuffer-tests PRIVATE
         -Wl,--wrap=open -Wl,--wrap=open64 -Wl,--wrap=ioctl
         -Wl,--wrap=mmap -Wl,--wrap=mmap64 -Wl,--wrap=msync -Wl,--wrap=munmap -Wl,--wrap=close)
     add_test(NAME deneb-framebuffer-tests COMMAND deneb-framebuffer-tests)
+
+    add_executable(deneb-setup-tests
+        tests/test_setup.c
+        src/screens/screen_language.c
+        ../common/print/system_language.c
+        src/app_fonts.c
+        src/screen_mgr.c
+        src/locale.c
+        src/fonts/deneb_font_i18n_12.c
+        src/fonts/deneb_font_i18n_14.c
+        src/fonts/deneb_font_i18n_16.c
+        ../common/print/background_action.c)
+    target_include_directories(deneb-setup-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-setup-tests PRIVATE
+        DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
+    target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread -Wl,--wrap=system)
+    add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 
     add_executable(deneb-status-screen-tests
         tests/test_status_screen.c
@@ -419,6 +471,14 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-status-screen-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-status-screen-tests COMMAND deneb-status-screen-tests)
 
+    add_executable(deneb-status-only-tests $<TARGET_PROPERTY:deneb-status-screen-tests,SOURCES>)
+    target_include_directories(deneb-status-only-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-status-only-tests PRIVATE DENEB_STATUS_ONLY
+        DENEB_ACTIVE_THUMB_PATH="${CMAKE_CURRENT_BINARY_DIR}/status-only-thumbnail.rgb565")
+    target_compile_options(deneb-status-only-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-status-only-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-status-only-tests COMMAND deneb-status-only-tests)
+
     add_executable(deneb-screen-presentation-tests
         tests/test_screen_presentation.c
         src/locale.c
@@ -433,6 +493,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/print_string.c
         ../common/print/status_state.c
         ../common/print/system_language.c)
+    target_compile_definitions(deneb-screen-presentation-tests PRIVATE DENEB_IMAGE_STORAGE)
     target_include_directories(deneb-screen-presentation-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-screen-presentation-tests PRIVATE LOCALE_DIR=".")
     target_compile_options(deneb-screen-presentation-tests PRIVATE -ffunction-sections -fdata-sections)

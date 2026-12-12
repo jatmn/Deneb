@@ -4,6 +4,7 @@
 #include "print_control.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -28,7 +29,7 @@ static int parse_temperature_pair(const char *line, const char *key,
         *current = cur;
         if (consumed > 0)
             *target = set;
-        return 1;
+        return consumed > 0 ? 2 : 1;
     }
 
     return 0;
@@ -37,29 +38,33 @@ static int parse_temperature_pair(const char *line, const char *key,
 static int parse_head_temperature(const char *line, float *current,
                                   float *target)
 {
-    if (parse_temperature_pair(line, "T:", current, target))
-        return 1;
+    int fields = parse_temperature_pair(line, "T:", current, target);
+    if (fields)
+        return fields;
 
     for (unsigned int i = 0; i < 10; i++) {
         char key[4];
         snprintf(key, sizeof(key), "T%u:", i);
-        if (parse_temperature_pair(line, key, current, target))
-            return 1;
+        fields = parse_temperature_pair(line, key, current, target);
+        if (fields)
+            return fields;
     }
 
     return 0;
 }
 
 static int parse_bed_temperature(const char *line, float *current,
-                                 float *target)
+                                 float *target, unsigned int *reports)
 {
     const char *p = line;
     float cur = 0.0f;
     float set = 0.0f;
     int consumed = 0;
 
-    if (parse_temperature_pair(line, "B:", current, target))
+    if (parse_temperature_pair(line, "B:", current, target)) {
+        (*reports)++;
         return 1;
+    }
 
     while ((p = strchr(p, 'B')) != NULL) {
         const char *v = p + 1;
@@ -68,6 +73,7 @@ static int parse_bed_temperature(const char *line, float *current,
                 consumed > 0 && v[consumed] == '@') {
                 *current = cur;
                 *target = set;
+                (*reports)++;
                 return 1;
             }
         }
@@ -261,8 +267,14 @@ deneb_status_parse_result_t deneb_status_parse_marlin_line(deneb_status_t *statu
 
     int parsed_temp = parse_head_temperature(line, &status->head_t_cur,
                                              &status->head_t_set);
+    if (parsed_temp) {
+        /* Heater waits can overwrite the displayed setpoint. Keep the
+         * actual reported target for a fresh Resume confirmation. */
+        status->head_report_target = parsed_temp == 2 ? status->head_t_set : NAN;
+        status->head_report_count++;
+    }
     parsed_temp |= parse_bed_temperature(line, &status->bed_t_cur,
-                                         &status->bed_t_set);
+                                         &status->bed_t_set, &status->bed_report_count);
     parsed_temp |= parse_topcap_temperature(line, &status->topcap_t_cur,
                                             &status->topcap_present);
     if (parsed_temp) {

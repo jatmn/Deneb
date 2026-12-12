@@ -28,14 +28,30 @@ void api_print_job_post(const http_request_t *req, http_response_t *resp);
 
 typedef struct {
     deneb_print_job_upload_storage_plan_t storage;
+    deneb_print_job_file_metadata_t metadata;
+#ifdef DENEB_IMAGE_STORAGE
+    int volume_fd; /* Borrowed from the request until after release_upload. */
+    int spool_fd;
+    char staged_directory[sizeof("/proc/self/fd/2147483647/.upload-XXXXXX")];
+    char staged_gcode[sizeof("/proc/self/fd/2147483647/.upload-XXXXXX/job")];
+#else
     char staged_directory[sizeof(DENEB_PRINT_JOB_SPOOL_DIR "/.upload-XXXXXX")];
     char staged_gcode[sizeof(DENEB_PRINT_JOB_SPOOL_DIR "/.upload-XXXXXX/job")];
+#endif
     char staged_thumbnail[128];
     char job_instance_uuid[96];
     char cloud_job_id[96];
     char owner[32];
     int ufp_normalized;
 } api_print_upload_t;
+
+#ifdef DENEB_IMAGE_STORAGE
+#include <stdbool.h>
+bool api_upload_spool_current(const api_print_upload_t *upload);
+int api_upload_spool_stage(api_print_upload_t *upload);
+int api_upload_spool_publish(const api_print_upload_t *upload);
+void api_upload_spool_release(const api_print_upload_t *upload);
+#endif
 
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload,

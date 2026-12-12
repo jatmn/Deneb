@@ -7,7 +7,7 @@ firmware image targeting the UltiMaker 2+ Connect (Onion Omega2+ module,
 MT7688, 32 MB flash), as specified in
 [docs/PLATFORM_MODERNIZATION_ROADMAP.md](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
 
-## Current scope (Step 1, piece 5)
+## Current scope (Step 1, piece 6)
 
 Pieces 1 and 2 deliver the base OpenWrt `v25.12.6` recipe, the committed
 UltiMaker 2+ Connect device tree (`image/dts/mt7628an_ultimaker_um2-connect.dts`)
@@ -47,8 +47,25 @@ press length. The bootloader's reset-button behaviour is unchanged.
 | `/sys/class/gpio/deneb-reset/value` | GPIO 38 input, 1 pressed and 0 released |
 
 See the [backlight and button checks](../docs/evidence/OPENWRT_25.12.6_CONTROLS_2026-12-11.md).
-Piece 6 will add Deneb component packages, lighttpd and the carried
-motion-controller firmware.
+Piece 6 builds the status monitor and UI in [the Deneb feed](packages/).
+The only long-running Deneb processes at boot are
+`deneb-printsvc --status-only` and the touchscreen UI.
+The monitor rejects control commands. The Web API, mDNS, lighttpd and
+Digital Factory are installed and disabled. Controller firmware and notices
+are data only. See the [host tests](../docs/evidence/OPENWRT_25.12.6_PACKAGES_2026-12-11.md)
+and [supervised RAM boot](../docs/evidence/OPENWRT_25.12.6_MONITOR_2026-12-12.md).
+The status screen showed live controller temperatures and touch feedback.
+
+Step 5 adds a [startup screen](../docs/evidence/OPENWRT_STARTUP_2026-12-11.md)
+and [storage checks](../docs/evidence/OPENWRT_SD_STORAGE_2026-12-11.md).
+The first ILI9341 transfer carries the full 320 × 240 Deneb artwork.
+A light sweeps under the tagline until the first framebuffer open, with
+a limit of 1,200 updates. The UI keeps the last frame until its destination
+is ready. USB loading happens before Linux can draw anything.
+The monitor does not run setup, enroll a card or start a print.
+The interactive build omits the legacy installer and factory reset.
+The [signed update rehearsal](../docs/evidence/IMAGE_UPDATE_FORMAT_2026-12-11.md)
+runs on the host only.
 
 Nothing in step 1 writes flash or publishes a release.
 
@@ -56,6 +73,16 @@ Nothing in step 1 writes flash or publishes a release.
 command prompt is confirmed.** On the test printer the reset-button menu
 [defaults to USB firmware recovery on timeout](../docs/evidence/OPENWRT_25.12.6_DISPLAY_2026-12-11.md#host--why-the-recovery-menu-timed-out).
 A read-only USB stick does not protect the printer's internal flash.
+
+Step 3 adds `deneb-avr`, a separate native verifier in `/usr/sbin`.
+The RAM build accepts only `--inspect` and has no startup action or
+controller access. Its [offline test](../docs/evidence/AVR_APPLICATION_REHEARSAL_2026-12-11.md)
+needs only the carried file. Physical programming remains unproven.
+
+The [storage inventory](../docs/evidence/OPENWRT_SD_STORAGE_2026-12-11.md)
+can confirm partition enumeration. Expect `no-writable-volume` for an
+otherwise eligible partitioned card because this RAM image does not
+mount it. Writable storage remains unproven.
 
 ## Files
 
@@ -91,12 +118,18 @@ A read-only USB stick does not protect the printer's internal flash.
     append-dtb`, `-ramboot.bin` suffix) and registers `ultimaker,um2-connect`
     in `02_network`. The profile excludes `kmod-gpio-button-hotplug`.
   - `004-mt76x8-ili9341.patch` enables fbdev, its device interface, fbtft
-    and the ILI9341 driver in the target kernel configuration. No driver
-    source changes or additional downloads are needed.
+    and the ILI9341 driver in the target kernel configuration.
   - `005-mt76x8-touch.patch` enables the input stack and adds a Linux
     patch to prefer bank 0 for direct GPIO interrupts on this printer.
     The three banks share a device-tree node. Only bank 0 has a direct
     interrupt consumer on this board.
+  - `006-ili9341-deneb-splash.patch` hooks the first transfer, open and
+    teardown in fbtft. `splash/prepare.sh` stages the verified, compressed
+    artwork and drawing code. `splash/selftest.sh` checks the artwork
+    round trip and the moving light over a full cycle.
+- `stage-packages.sh` stages tracked application files, the Git-pinned
+  LVGL sources and package recipes. A digest in each staged recipe includes
+  the external sources in OpenWrt's package rebuild decision.
 - `build.sh`: single build entry point run by both developers and
   `.github/workflows/image.yml`.
 - `build-archives.sh` and `build-archives-selftest.sh`: the functions behind
@@ -120,6 +153,10 @@ A read-only USB stick does not protect the printer's internal flash.
 
 ## Building locally on Linux
 
+Run `git submodule update --init ui/lib/lvgl` first. Add new application
+source files to the Git index before building. The image builder stages
+tracked working files only, and takes LVGL from the pinned commit.
+
 Host prerequisites on Debian/Ubuntu (the build machine runs the host Python
 interpreter required by the OpenWrt build system; no Python is written by
 Deneb or installed into the target image):
@@ -127,7 +164,7 @@ Deneb or installed into the target image):
 ```sh
 sudo apt-get install --no-install-recommends \
   binutils build-essential file gawk gettext git libncurses-dev libssl-dev \
-  python3-setuptools rsync unzip wget zlib1g-dev zstd
+  python3-setuptools rsync unzip wget xz-utils zlib1g-dev zstd
 ```
 
 Run the build from the repository root:
@@ -190,7 +227,7 @@ its fresh checkout and lets OpenWrt rebuild what changed since: a package
 whose files or options changed, the parts of the kernel that a changed
 kernel configuration touches, and the root filesystem and the image every
 time. It uses the tree under the same conditions as `--host-cache` uses its
-archive, and only for the same patches, all of them, and the same commit of
+archive, and only for the same patches, panel renderer, artwork and commit of
 the packages feed. When they do not hold, for example after a change to
 `openwrt-pin.sh` or to `patches/`, or when `DIR` holds no tree, it builds
 everything and writes a new tree. A build that started from the tree never
@@ -206,10 +243,10 @@ full build and saves its tree. A manual run is a full build unless it asks
 for an incremental one. With the caches off it builds everything from the
 pin (owner decision, 2026-12-11).
 
-A pull request that changes `openwrt-pin.sh` or a file in `patches/` cannot
-use the tree of `main`. Its first build after that change builds the kernel
+A pull request that changes `openwrt-pin.sh`, a patch or any input
+to the panel driver cannot use the tree of `main`. Its first build builds the kernel
 and every package, and saves the tree it wrote. The later builds of the same
-pull request start from that tree, until the pin or a patch changes again.
+pull request start from that tree until one of those inputs changes again.
 GitHub keeps such a tree for that pull request only: other pull requests and
 `main` cannot read it, and the build on `main` after the merge builds the
 kernel and every package again. A tree that a manual run saves on a branch
@@ -221,8 +258,8 @@ others):
 
 | The change touches | First build of the pull request | Its later builds | Build on `main` |
 | --- | --- | --- | --- |
-| Neither the pin nor a patch | Incremental, 4 to 5 minutes | The same | Kernel and packages, 10 to 15 minutes |
-| A patch that does not reach the host tools | Kernel and packages, 10 to 15 minutes | Incremental | Kernel and packages |
+| No change to the pin, patches or panel inputs | Incremental, 4 to 5 minutes | The same | Kernel and packages, 10 to 15 minutes |
+| A target-only patch or panel input | Kernel and packages, 10 to 15 minutes | Incremental | Kernel and packages |
 | The pin, or a patch that reaches the host tools | Everything, 37 to 55 minutes | Incremental | Everything |
 
 Three things follow from reusing a build tree:

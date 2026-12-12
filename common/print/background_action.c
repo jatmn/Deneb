@@ -21,6 +21,18 @@ static int open_action_file(const char *path, int access_mode)
     return fd;
 }
 
+int deneb_background_action_share(const char *lock_path)
+{
+    int fd = open_action_file(lock_path, O_RDWR | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    if (flock(fd, LOCK_SH | LOCK_NB) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 int deneb_background_action_running(const char *lock_path)
 {
     int fd = open_action_file(lock_path, O_RDWR);

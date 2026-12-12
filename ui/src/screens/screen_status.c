@@ -143,6 +143,7 @@ static void apply_badge_state(deneb_print_display_state_t state)
     ui_style_badge(state_badge, state_label, bg, fg);
 }
 
+#ifndef DENEB_STATUS_ONLY
 static void stop_btn_cb(lv_event_t *e)
 {
     (void)e;
@@ -182,6 +183,7 @@ static void pause_resume_btn_cb(lv_event_t *e)
     if (backend_pause_print() == 0)
         set_label_text(state_label, locale_get("print.pausing"));
 }
+#endif
 
 static void set_temp_label(lv_obj_t *label, float cur, float target)
 {
@@ -292,6 +294,25 @@ static void update_status(void)
     if (!status_screen) return;
 
     const printer_state_t *s = backend_get_state();
+#ifdef DENEB_STATUS_ONLY
+    if (s->connected && s->has_error) {
+        bool offline = strcmp(s->error_key, "controller_unavailable") == 0;
+        apply_badge_state(DENEB_PRINT_DISPLAY_STATE_ERROR);
+        set_label_text(state_label, offline ? "Offline" : locale_get("status.error"));
+        /* The monitor stops polling on a latched fault. The values are a
+         * snapshot, and either sensor may never have reported on this link. */
+        set_file_label_text(offline ? locale_get("status.no_file") : "Last reported temperatures");
+        if (offline || s->nozzle_temp_missing)
+            set_label_text(nozzle_temp_label, "-- / --");
+        else
+            set_temp_label(nozzle_temp_label, s->nozzle_temp_cur, s->nozzle_temp_set);
+        if (offline || s->bed_temp_missing)
+            set_label_text(bed_temp_label, "-- / --");
+        else
+            set_temp_label(bed_temp_label, s->bed_temp_cur, s->bed_temp_set);
+        return;
+    }
+#endif
     if (!s->connected) {
         apply_badge_state(DENEB_PRINT_DISPLAY_STATE_PREPARING);
         set_label_text(state_label, locale_get("status.preparing"));
@@ -493,6 +514,11 @@ static lv_obj_t *status_create(void)
     lv_obj_set_style_bg_opa(progress_bar, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(progress_bar, 4, LV_PART_INDICATOR);
 
+#ifdef DENEB_STATUS_ONLY
+    lv_obj_t *notice = lv_label_create(status_screen);
+    lv_label_set_text(notice, "Deneb RAM test - status only");
+    lv_obj_set_style_text_color(notice, lv_color_hex(UI_COLOR_WARN), 0);
+#else
     /* Controls */
     lv_obj_t *ctrl_row = ui_create_transparent_box(status_screen, 308, 36);
     lv_obj_set_flex_flow(ctrl_row, LV_FLEX_FLOW_ROW);
@@ -509,6 +535,7 @@ static lv_obj_t *status_create(void)
                              locale_get("print.stop"), &deneb_font_12,
                              UI_BTN_DANGER, stop_btn_cb, NULL, NULL);
     set_btn_enabled(stop_btn, 0);
+#endif
 
     return status_screen;
 }

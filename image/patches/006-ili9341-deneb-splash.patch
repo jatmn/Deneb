@@ -1,0 +1,61 @@
+Decode the native panel artwork before the first transfer. Animate only
+the activity strip until the first framebuffer open or device removal.
+
+--- /dev/null
++++ b/target/linux/ramips/patches-6.12/951-ili9341-deneb-splash.patch
+@@ -0,0 +1,55 @@
++--- a/drivers/staging/fbtft/fbtft.h
+++++ b/drivers/staging/fbtft/fbtft.h
++@@ -187,4 +187,5 @@
++  * @update_time: Used to calculate 'fps' in debug output
++  * @bgr: BGR mode/\n
+++ * @splash: Optional Deneb panel activity before the first framebuffer open
++  * @extra: Extra info needed by driver
++  */
++@@ -230,4 +231,5 @@
++ 	ktime_t update_time;
++ 	bool bgr;
+++	struct deneb_splash *splash;
++ 	void *extra;
++ 	bool polarity;
++--- a/drivers/staging/fbtft/fbtft-core.c
+++++ b/drivers/staging/fbtft/fbtft-core.c
++@@ -30,4 +30,5 @@
++ #include "fbtft.h"
++ #include "internal.h"
+++#include "deneb-splash.h"
++
++ static unsigned long debug;
++@@ -435,4 +436,5 @@
++
++ static const struct fb_ops fbtft_ops = {
+++	.fb_open      = deneb_open,
++ 	.owner        = THIS_MODULE,
++ 	FB_DEFAULT_DEFERRED_OPS(fbtft_ops),
++@@ -771,4 +773,5 @@
++ 	}
++
+++	deneb_first_frame(par);
++ 	/* update the entire display */
++ 	par->fbtftops.update_display(par, 0, par->info->var.yres - 1);
++@@ -783,4 +786,8 @@
++ 		par->fbtftops.register_backlight(par);
++
+++	/* Start after the initial SPI transfer and before an open can race it. */
+++	if (par->splash)
+++		schedule_delayed_work(&par->splash->work, msecs_to_jiffies(DENEB_TICK_MS));
+++
++ 	ret = register_framebuffer(fb_info);
++ 	if (ret < 0)
++@@ -809,4 +816,5 @@
++
++ reg_fail:
+++	deneb_stop(par);
++ 	if (par->fbtftops.unregister_backlight)
++ 		par->fbtftops.unregister_backlight(par);
++@@ -828,4 +836,5 @@
++ {
++ 	struct fbtft_par *par = fb_info->par;
+++	deneb_stop(par);
++
++ 	if (par->fbtftops.unregister_backlight)

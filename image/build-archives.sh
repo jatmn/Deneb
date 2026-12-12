@@ -33,7 +33,8 @@ archive_host_description() {
 }
 
 # archive_patches_sha256 PATCHES_DIR
-# Print one hash over the names and contents of PATCHES_DIR/*.patch.
+# Include the renderer and artwork staged into the panel driver in the target key
+# only. The host toolchain never sees them.
 archive_patches_sha256() {
     local dir=$1 names
     shopt -s nullglob
@@ -43,7 +44,16 @@ archive_patches_sha256() {
         printf 'none\n'
         return 0
     fi
-    (cd "$dir" && LC_ALL=C sha256sum -- *.patch) | sha256sum | awk '{print $1}'
+    (
+        cd "$dir" || exit 1
+        set -- *.patch
+        if [ -f 006-ili9341-deneb-splash.patch ]; then
+            set -- "$@" ../splash/deneb-activity.h ../splash/deneb-splash.h ../splash/prepare.sh \
+                ../../assets/branding/deneb-boot-320x240.png ../../assets/branding/deneb-splash.rgb565.sha256 \
+                ../../tools/png-to-rgb565.c ../../common/lodepng/lodepng.{c,h}
+        fi
+        LC_ALL=C sha256sum -- "$@"
+    ) | sha256sum | awk '{print $1}'
 }
 
 # archive_patch_paths PATCH_FILE

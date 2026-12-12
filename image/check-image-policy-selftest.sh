@@ -54,9 +54,39 @@ int main(void) { puts("WPA-PSK"); return 0; }
 EOF
 cc -O2 -s -o "$tmp/wpa_no_sae" "$tmp/wpa_no_sae.c"
 
+# Exercise the same inspect-only build as the RAM package, using only files.
+src="$script_dir/../printsvc/src/motion_firmware_verify.c"
+cc -O2 -s -DDENEB_AVR_INSPECT_ONLY -o "$tmp/inspect" "$src"
+cc -O2 -s -o "$tmp/full" "$src"
+hex="$script_dir/../motion-controller/stock/cygnus-marlin.hex"
+"$tmp/inspect" --inspect 3<"$hex" | grep -q '^Offline HEX:'
+expect_usage() {
+    local status=0
+    "$tmp/inspect" "$@" 3<"$hex" </dev/null 2>/dev/null || status=$?
+    [[ $status == 2 ]] || { echo "FAIL: expected usage error for '$*'" >&2; exit 1; }
+}
+expect_usage
+expect_usage --session
+expect_usage --reset
+expect_usage --write-flash
+expect_usage --inspect --write-flash
+expect_usage --write-flash --cache-fd
+expect_usage --baud 115200
+
 manifest="$tmp/clean.manifest"
 cat > "$manifest" <<'EOF'
 base-files - 1
+lighttpd - 1
+lighttpd-mod-proxy - 1
+lighttpd-mod-mbedtls - 1
+px5g-mbedtls - 1
+libzmq-nc - 1
+deneb-ui - 1
+deneb-dfsvc - 1
+deneb-printsvc - 1
+deneb-web - 1
+deneb-controller-firmware - 1
+deneb-avr - 1
 dropbear - 2025.89-r3
 hostapd-common - 2025.08.26-r6
 wpa-supplicant-mbedtls - 2025.08.26-r6
@@ -73,6 +103,33 @@ seed_clean() {
     cp "$script_dir/files/etc/config/wireless" "$dir/etc/config/wireless"
     cp "$script_dir/files/etc/shadow" "$dir/etc/shadow"
     chmod 0600 "$dir/etc/shadow"
+    mkdir -p "$dir"/{etc/init.d,etc/deneb/locales,www/deneb,usr/bin,usr/lib/lighttpd,usr/share/deneb}
+    for svc in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui deneb-printsvc; do
+        cp "$tmp/wpa_clean" "$dir/etc/init.d/$svc"
+    done
+    ln -s ../init.d/deneb-ui "$dir/etc/rc.d/S96deneb-ui"
+    ln -s ../init.d/deneb-printsvc "$dir/etc/rc.d/S94deneb-printsvc"
+    cp "$script_dir/packages/deneb-printsvc/files/deneb-printsvc.init" "$dir/etc/init.d/deneb-printsvc"
+    chmod +x "$dir/etc/init.d/deneb-printsvc"
+    mkdir -p "$dir/lib/apk/packages"
+    printf '%s\n' /usr/sbin/deneb-motion-firmware-verify > "$dir/lib/apk/packages/deneb-avr.list"
+    cp "$tmp/inspect" "$dir/usr/sbin/deneb-motion-firmware-verify"
+    for exe in usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
+        cp "$tmp/wpa_clean" "$dir/$exe"
+    done
+    echo mod_redirect >> "$dir/usr/sbin/lighttpd"
+    echo 'Deneb RAM test - status only' >> "$dir/usr/bin/deneb-ui"
+    echo '--status-only controller status only' >> "$dir/usr/bin/deneb-printsvc"
+    for data in etc/deneb/locales/en.json www/deneb/index.html usr/lib/lighttpd/mod_{proxy,mbedtls}.so; do
+        echo test > "$dir/$data"
+    done
+    local web="$script_dir/packages/deneb-web/files"
+    mkdir -p "$dir/usr/libexec"
+    cp "$tmp/wpa_clean" "$dir/usr/sbin/px5g"
+    cp "$web/lighttpd.conf" "$dir/etc/deneb/"
+    cp "$web/deneb-web-certificate" "$dir/usr/libexec/"
+    cp "$web/deneb-web.init" "$dir/etc/init.d/deneb-web"
+    (cd "$script_dir/.." && cp --parents motion-controller/stock/{cygnus-marlin.hex,README.md} LICENSES/GPL-3.0-or-later.txt "$dir/usr/share/deneb/")
 }
 
 expect_pass() {
@@ -105,7 +162,65 @@ expect_fail() {
 root="$tmp/rootfs"
 
 seed_clean "$root"
-expect_pass "clean rootfs passes image policy" "$root" "$manifest"
+expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
+verifier="$root/usr/sbin/deneb-motion-firmware-verify"
+echo '--write-flash' >> "$verifier"
+expect_fail "programmer option in RAM verifier" 'controller access in RAM verifier' "$root" "$manifest"
+cp "$tmp/full" "$verifier"
+expect_fail "full controller programmer" 'missing inspection-only controller verifier' "$root" "$manifest"
+cp "$tmp/inspect" "$verifier"
+inventory="$root/lib/apk/packages/deneb-avr.list"
+chmod +x "$inventory"
+expect_fail "executable AVR inventory" 'invalid AVR package inventory' "$root" "$manifest"
+chmod -x "$inventory"
+echo 'exit 0' >> "$inventory"
+expect_fail "extra AVR inventory content" 'invalid AVR package inventory' "$root" "$manifest"
+seed_clean "$root"
+cp "$inventory" "$root/lib/apk/packages/other.list"
+expect_fail "verifier in another package list" 'controller verifier in startup file' "$root" "$manifest"
+rm "$root/lib/apk/packages/other.list"
+mkdir -p "$root"/etc/{crontabs,uci-defaults,hotplug.d/button,hotplug-preinit.d} "$root/lib/preinit"
+for file in init.d/test rc.local rc.d/S50test crontabs/root uci-defaults/first hotplug.d/button/first hotplug-preinit.d/boot; do
+    echo /usr/sbin/deneb-motion-firmware-verify > "$root/etc/$file"
+    expect_fail "verifier in $file" 'controller verifier in startup file' "$root" "$manifest"
+    rm "$root/etc/$file"
+done
+mkdir -p "$root"/lib/{functions,netifd/proto} "$root/usr/libexec"
+for file in lib/preinit/10_bad lib/functions/test lib/helper.sh lib/netifd/proto/test usr/libexec/helper usr/share/hook.lua; do
+    echo /usr/sbin/deneb-motion-firmware-verify > "$root/$file"
+    if [[ $file == usr/libexec/* ]]; then chmod +x "$root/$file"; fi
+    expect_fail "verifier in $file" 'controller verifier in startup file' "$root" "$manifest"
+    rm "$root/$file"
+done
+ln -s /usr/sbin/deneb-motion-firmware-verify "$root/etc/rc.d/S50test"
+expect_fail 'direct verifier link' 'controller verifier in startup link' "$root" "$manifest"
+rm "$root/etc/rc.d/S50test"
+ln -s ../init.d/lighttpd "$root/etc/rc.d/S99lighttpd"
+expect_fail 'unintended web server' 'unexpected startup link for lighttpd' "$root" "$manifest"
+rm "$root/etc/rc.d/S99lighttpd" "$root/etc/rc.d/S94deneb-printsvc"
+expect_fail 'missing status reader' 'expected a single startup link for deneb-printsvc' "$root" "$manifest"
+seed_clean "$root"
+cp "$tmp/wpa_clean" "$root/usr/bin/deneb-printsvc"
+expect_fail 'unrestricted print service' 'missing status-only RAM monitor' "$root" "$manifest"
+seed_clean "$root"
+echo bad > "$root/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"
+expect_fail 'modified controller image' 'missing or changed motion-controller/stock/cygnus-marlin.hex' "$root" "$manifest"
+seed_clean "$root"
+sed '/^deneb-ui /d' "$manifest" > "$tmp/incomplete"
+expect_fail 'missing package' 'required package missing from manifest: deneb-ui' "$root" "$tmp/incomplete"
+mkdir "$root/etc/deneb/tls"
+expect_fail 'baked-in TLS identity' 'preinstalled Web TLS' "$root" "$manifest"
+rmdir "$root/etc/deneb/tls"
+echo test > "$root/etc/deneb/lighttpd.conf"
+expect_fail 'replaced HTTPS config' 'changed HTTPS service' "$root" "$manifest"
+seed_clean "$root"
+cp "$tmp/wpa_clean" "$root/usr/sbin/lighttpd"
+expect_fail "missing redirect" "missing built-in Web redirect" "$root" "$manifest"
+seed_clean "$root"
+rm "$root/usr/lib/lighttpd/mod_mbedtls.so"
+expect_fail 'absent TLS module' 'missing Web TLS runtime' "$root" "$manifest"
+seed_clean "$root"
+
 
 mkdir -p "$root/etc/rc.button"
 for action in reset reboot failsafe; do

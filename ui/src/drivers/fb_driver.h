@@ -11,6 +11,11 @@
  */
 int fb_driver_init(void);
 
+#ifdef DENEB_IMAGE_BOOT
+/** Replace the boot artwork once the initial navigation stack is ready. */
+void fb_driver_present(void);
+#endif
+
 /**
  * Cleanup: unmap framebuffer and close device.
  */

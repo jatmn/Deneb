@@ -63,6 +63,7 @@ typedef struct {
 } firmware_image_t;
 
 typedef struct {
+    bool inspect;
     bool session;
     bool write_flash;
     bool reset;
@@ -99,13 +100,15 @@ typedef enum {
     VERIFY_CACHE
 } verify_result_t;
 
+#ifndef DENEB_AVR_INSPECT_ONLY
 static void print_usage(const char *program)
 {
     fprintf(stderr,
-            "Usage: %s [--session] [--write-flash] [--reset] [--cache-fd] [--baud RATE] "
+            "Usage: %s --inspect 3<IMAGE.hex (offline)\n"
+            "       %s [--session] [--write-flash] [--reset] [--cache-fd] [--baud RATE] "
             "3<IMAGE.hex (connected local stream socket or RW TTY on stdin; "
             "optional writable reset GPIO on fd 4; optional writable cache receipt on fd 5)\n",
-            program);
+            program, program);
 }
 
 static bool parse_baud(const char *arg, unsigned int *out_baud)
@@ -123,6 +126,9 @@ static bool parse_baud(const char *arg, unsigned int *out_baud)
 
 static bool parse_options(int argc, char **argv, verify_options_t *opts)
 {
+    opts->inspect = argc == 2 && strcmp(argv[1], "--inspect") == 0;
+    if (opts->inspect)
+        return true;
     opts->session = false;
     opts->write_flash = false;
     opts->reset = false;
@@ -152,6 +158,7 @@ static bool parse_options(int argc, char **argv, verify_options_t *opts)
         return false;
     return true;
 }
+#endif
 
 static int nibble(int ch)
 {
@@ -247,6 +254,17 @@ static bool read_image(FILE *file, firmware_image_t *image)
     }
 }
 
+/* read_image requires at least one byte, all below APPLICATION_BYTES. */
+static uint32_t last_page(const firmware_image_t *image)
+{
+    for (uint32_t end = APPLICATION_BYTES; end > 0; --end)
+        if (image_has_byte(image, end - 1))
+            return (end - 1) / FLASH_PAGE_BYTES * FLASH_PAGE_BYTES;
+    return 0;
+}
+
+/* Exclude the entire controller transport and programmer from the RAM image. */
+#ifndef DENEB_AVR_INSPECT_ONLY
 static bool connected_local_stream(int fd)
 {
     struct sockaddr_storage address;
@@ -842,19 +860,7 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
                                                 const verify_options_t *opts,
                                                 bool *flash_mutated)
 {
-    uint32_t max_page = 0;
-    bool found = false;
-    for (uint32_t page = 0; page < APPLICATION_BYTES; page += FLASH_PAGE_BYTES) {
-        for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
-            if (image_has_byte(image, page + i)) {
-                max_page = page;
-                found = true;
-                break;
-            }
-        }
-    }
-    if (!found)
-        return VERIFY_IMAGE;
+    const uint32_t max_page = last_page(image);
 
     /*
      * Invalidate any deployed firmware SHA-256 receipt before the first flash
@@ -977,15 +983,23 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
     return result;
 }
 
+#endif
+
 int main(int argc, char **argv)
 {
-    verify_options_t opts;
-
     (void)signal(SIGPIPE, SIG_IGN);
+#ifdef DENEB_AVR_INSPECT_ONLY
+    if (argc != 2 || strcmp(argv[1], "--inspect") != 0) {
+        fprintf(stderr, "Usage: %s --inspect 3<IMAGE.hex (inspection only)\n", argv[0]);
+        return VERIFY_USAGE;
+    }
+#else
+    verify_options_t opts;
     if (!parse_options(argc, argv, &opts)) {
         print_usage(argv[0]);
         return VERIFY_USAGE;
     }
+#endif
 
     firmware_image_t *image = calloc(1, sizeof(*image));
     if (!image) {
@@ -1002,12 +1016,29 @@ int main(int argc, char **argv)
     bool valid = read_image(hex, image);
     fclose(hex);
 
-    peer_t peer;
-    memset(&peer, 0, sizeof(peer));
-    verify_result_t result;
     if (!valid) {
-        result = VERIFY_IMAGE;
-    } else if (opts.cache_fd && !validate_cache_fd()) {
+        free(image);
+        fputs("Invalid Intel HEX application image\n", stderr);
+        return VERIFY_IMAGE;
+    }
+#ifndef DENEB_AVR_INSPECT_ONLY
+    if (opts.inspect)
+#endif
+    {
+        uint32_t bytes = 0;
+        const uint32_t end = last_page(image) + FLASH_PAGE_BYTES;
+        for (uint32_t address = 0; address < end; ++address)
+            bytes += image_has_byte(image, address);
+        free(image);
+        printf("Offline HEX: %lu data bytes, %lu pages, exclusive end 0x%05lx\n",
+               (unsigned long)bytes, (unsigned long)(end / FLASH_PAGE_BYTES),
+               (unsigned long)end);
+        return 0;
+    }
+#ifndef DENEB_AVR_INSPECT_ONLY
+    peer_t peer = {0};
+    verify_result_t result;
+    if (opts.cache_fd && !validate_cache_fd()) {
         result = VERIFY_CACHE;
     } else {
         result = open_peer(&peer, &opts);
@@ -1023,7 +1054,6 @@ int main(int argc, char **argv)
     free(image);
 
     static const char *const errors[] = {
-        [VERIFY_IMAGE] = "Invalid Intel HEX application image",
         [VERIFY_PEER] = "Controller peer I/O unavailable",
         [VERIFY_IDENTITY] = "Unexpected controller signature",
         [VERIFY_TIMEOUT] = "Controller reply timed out",
@@ -1043,4 +1073,5 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s\n", errors[result]);
     }
     return result;
+#endif
 }

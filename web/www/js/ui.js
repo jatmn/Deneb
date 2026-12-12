@@ -495,6 +495,8 @@ Deneb.ui = {
                 '<span data-i18n="web.settings.require_auth">Require password</span>' +
                 '<div class="toggle-switch" id="auth-toggle" onclick="Deneb.toggleAuth()"></div>' +
                 '</div>' +
+                '<label id="pair-label" hidden><span data-i18n="web.setup.pair">Pairing code from deneb-api --pair</span>' +
+                '<input type="password" class="input" id="pair-code" autocomplete="off" maxlength="16"></label>' +
                 '<label data-i18n="web.settings.new_password">New Password</label>' +
                 '<input type="password" class="input" id="new-password" placeholder="">' +
                 '<button class="btn btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
@@ -526,6 +528,8 @@ Deneb.ui = {
             return '<div class="setup-page">' +
                 '<h1>Deneb</h1>' +
                 '<p data-i18n="web.setup.subtitle">Set up access to your printer\'s web interface</p>' +
+                '<label id="pair-label" hidden><span data-i18n="web.setup.pair">Pairing code from deneb-api --pair</span>' +
+                '<input type="password" class="input" id="pair-code" autocomplete="off" maxlength="16"></label>' +
                 '<label data-i18n="web.setup.password">Choose a password</label>' +
                 '<input type="password" class="input" id="setup-password" placeholder="">' +
                 '<label data-i18n="web.setup.confirm">Confirm password</label>' +

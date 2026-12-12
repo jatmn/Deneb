@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MPL-2.0
+
+include $(TOPDIR)/rules.mk
+
+PKG_NAME:=deneb-web
+PKG_VERSION:=1
+PKG_RELEASE:=1
+PKG_LICENSE:=MPL-2.0 Zlib
+PKG_BUILD_FLAGS:=no-mips16
+
+include $(INCLUDE_DIR)/package.mk
+include $(INCLUDE_DIR)/cmake.mk
+
+define Package/deneb-web
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=Deneb web UI, API and discovery
+  DEPENDS:=+libzmq-nc +libpthread +lighttpd +lighttpd-mod-proxy +lighttpd-mod-mbedtls +px5g-mbedtls
+endef
+
+CMAKE_SOURCE_SUBDIR:=web
+CMAKE_BINARY_SUBDIR:=build
+CMAKE_OPTIONS += \
+	-DCMAKE_BUILD_TYPE=MinSizeRel \
+	-DDENEB_IMAGE_STORAGE=ON \
+	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version)
+
+define Build/Prepare
+	$(CP) $(TOPDIR)/deneb-src/web $(TOPDIR)/deneb-src/common $(PKG_BUILD_DIR)/
+	$(INSTALL_DIR) $(PKG_BUILD_DIR)/printsvc
+	$(CP) $(TOPDIR)/deneb-src/printsvc/src $(PKG_BUILD_DIR)/printsvc/
+endef
+
+define Package/deneb-web/install
+	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/etc/deneb $(1)/www/deneb
+	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-api $(1)/usr/bin/
+	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-mdns $(1)/usr/bin/
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/web/init/deneb-api.init $(1)/etc/init.d/deneb-api
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/web/init/deneb-mdns.init $(1)/etc/init.d/deneb-mdns
+	$(INSTALL_DIR) $(1)/usr/libexec
+	$(INSTALL_BIN) ./files/deneb-web-certificate $(1)/usr/libexec/
+	$(INSTALL_BIN) ./files/deneb-web.init $(1)/etc/init.d/deneb-web
+	$(INSTALL_DATA) ./files/lighttpd.conf $(1)/etc/deneb/
+	$(CP) $(PKG_BUILD_DIR)/web/www/* $(1)/www/deneb/
+endef
+
+$(eval $(call BuildPackage,deneb-web))

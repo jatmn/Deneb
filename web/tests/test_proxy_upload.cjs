@@ -287,9 +287,10 @@ function halfClosedUpload(apiSocket, archive, filename) {
     return startSocketUpload(apiSocket, archive, filename).finish();
 }
 
-function enableAuth(port, password) {
+function enableAuth(port, password, root) {
+    const pairing_code = execFileSync(apiBinary, ['--pair'], { cwd: root, encoding: 'utf8' }).trim();
     return new Promise((resolve, reject) => {
-        const body = JSON.stringify({ password, auth_required: true });
+        const body = JSON.stringify({ password, auth_required: true, pairing_code });
         const req = request(port, '/api/v1/deneb/setup', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Content-Length': body.length }
@@ -567,7 +568,7 @@ async function main() {
         assert.match(halfClosed, /Print job already queued/);
 
         const password = randomBytes(16).toString('hex');
-        const setup = await enableAuth(port, password);
+        const setup = await enableAuth(port, password, root);
         assert.equal(setup.code, 200, setup.data);
         const credentials = JSON.parse(setup.data);
         assert.equal(credentials.auth_enabled, true);
@@ -801,7 +802,7 @@ async function testMultipartFileRange() {
             '\r\nContent-Disposition: form-data; name="' + name + '"\r\n\r\n' + value + '\r\n';
         const headers = Buffer.from(field('cloud_job_id', 'cloud-fixture', ' \t') + '--' + boundary +
             '\r\nContent-Disposition: form-data; name="file"; filename="range.gcode"\r\n\r\n');
-        const text = Buffer.from(';TIME:12\n; file bytes\0\r\n--' + boundary + '-text\r\n;');
+        const text = Buffer.from(';TIME:12\n; nozzle_size=0.8\n; file bytes\0\r\n--' + boundary + '-text\r\n;');
         // The real delimiter starts at the end of the first parser buffer.
         const gcode = Buffer.concat([text, Buffer.alloc(8190 - headers.length - text.length, 0x61)]);
         const uuid = '12345678-1234-4567-89ab-1234567890ab';
@@ -813,6 +814,13 @@ async function testMultipartFileRange() {
         assert.match(truncated, /^HTTP\/1\.1 400 Bad Request\r\n/);
         assert.deepEqual(fs.readdirSync(temp), []);
 
+        fs.writeFileSync(path.join(root, 'fail-metadata-read'), '');
+        const unreadable = await startSocketPost(apiSocket, UPLOAD_PATH, contentType,
+            Buffer.concat([headers, gcode]), suffix).finish();
+        assert.match(unreadable, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+        assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
+        assert.deepEqual(fs.readdirSync(temp), []);
+
         const uploaded = await startSocketPost(apiSocket, UPLOAD_PATH, contentType,
             Buffer.concat([headers, gcode]), suffix).finish();
         assert.match(uploaded, /^HTTP\/1\.1 201 Created\r\n/);
@@ -821,6 +829,10 @@ async function testMultipartFileRange() {
         assert.equal(pending[0].uuid, uuid);
         assert.equal(pending[0].cloud_job_id, 'cloud-fixture');
         assert.equal(pending[0].owner, 'Cura');
+        assert.equal(pending[0].name, 'range.gcode');
+        assert.equal(pending[0].path, 'spool/range.gcode');
+        assert.equal(pending[0].configuration[0].print_core_id, '0.8 mm');
+        assert.equal(pending[0].status, 'wait_user_action');
     } catch (error) {
         if (api) process.stderr.write(api.log);
         throw error;

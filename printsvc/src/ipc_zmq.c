@@ -2,6 +2,9 @@
 #include "config.h"
 #include "diagnostics_log.h"
 #include "ipc_zmq.h"
+#ifdef DENEB_PRINTSVC_STATUS_ONLY
+#include "status_monitor.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -80,6 +83,7 @@ static void configure_zmq_context(void *ctx)
 #endif
 }
 
+#ifndef DENEB_PRINTSVC_STATUS_ONLY
 static void poll_job_burst(deneb_print_service_t *svc)
 {
     for (int i = 0; i < DENEB_PRINTSVC_JOB_POLL_BURST; i++) {
@@ -88,6 +92,7 @@ static void poll_job_burst(deneb_print_service_t *svc)
             return;
     }
 }
+#endif
 
 int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
 {
@@ -124,6 +129,9 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
     }
 
     int serial_poll_error = 0;
+#ifdef DENEB_PRINTSVC_STATUS_ONLY
+    deneb_status_monitor_t monitor = {0};
+#endif
 
     for (;;) {
         zmq_pollitem_t items[2];
@@ -187,12 +195,18 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
             }
         }
 
+#ifdef DENEB_PRINTSVC_STATUS_ONLY
+        if (deneb_status_monitor_poll(&monitor, svc, monotonic_ms(), serial_poll_error))
+            last_status_publish_ms = 0;
+        serial_poll_error = 0;
+#else
         /* Only clear serial_poll_error once the transport closes or delivers
          * real data; a hung-up fd returning 0-byte EOF must stay backed off. */
         int motion_rc = deneb_print_service_poll_motion(svc);
         if (!svc->serial_ready || motion_rc > 0)
             serial_poll_error = 0;
         poll_job_burst(svc);
+#endif
         {
             long long now_ms = monotonic_ms();
             int status_publish_ms = deneb_print_service_has_active_work(svc) ?
