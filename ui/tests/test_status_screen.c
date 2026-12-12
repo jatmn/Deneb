@@ -132,13 +132,10 @@ int main(void)
 #ifdef DENEB_STATUS_ONLY
     assert(!pause_resume_btn && !stop_btn);
     assert(pauses == 0 && resumes == 0 && stops == 0);
-    screen_status.destroy();
-    lv_display_delete(display);
-    lv_deinit();
-    return 0;
 #else
     assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+#endif
     observed.progress = 42.9f;
     observed.nozzle_temp_cur = 197.4f;
     assert_steady(display);
@@ -169,6 +166,7 @@ int main(void)
     assert(strstr(lv_label_get_text(file_label), "..."));
     assert_steady(display);
 
+#ifndef DENEB_STATUS_ONLY
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
     assert(pauses == 1);
     assert_label(state_label, "print.pausing");
@@ -186,6 +184,10 @@ int main(void)
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
     assert(stops == 1 && lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     assert_label(state_label, "print.stopping");
+#else
+    /* Simulate a backend abort without sending a UI command. */
+    stops = 1;
+#endif
     tick(display);
     assert_label(state_label, "status.cooling");
     observed.has_error = true;
@@ -210,5 +212,4 @@ int main(void)
     lv_display_delete(display);
     lv_deinit();
     return 0;
-#endif
 }

@@ -43,7 +43,9 @@ bash tools/check-stock-recovery.sh "$archive" "$staged_payload" "$observed_lengt
 ```
 
 All three paths passed offline with the verified file and **simulated**
-RAM arguments. The self-test rejects wrong lengths and hashes, symlinks,
+RAM arguments. The CRC comes from the gzip trailer so the checker also
+works on hosts lacking the newer GNU crc32b algorithm. The self-test
+checks a generated archive and its staged copy, then rejects wrong lengths and hashes, symlinks,
 an incorrect archive of the right size, partial checksums and extra
 digits. A matching supplied CRC cannot attest to how it was obtained.
 

@@ -52,9 +52,11 @@ int main(void)
     assert(svc.status.head_t_cur == 23.5f && svc.status.bed_t_cur == 21.0f);
 
     deneb_flow_clear_inflight(&svc.flow);
+    unsigned next = svc.flow.next_sequence;
     const char *unsafe[] = {"G28", "M104 S210", "M140 S0", "M105\nG1 X1", "M114 S1"};
     for (size_t i = 0; i < sizeof(unsafe) / sizeof(unsafe[0]); i++)
         assert(deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, unsafe[i]) < 0);
+    assert(svc.flow.next_sequence == next);
     assert(deneb_flow_inflight(&svc.flow) == 0);
     expect_quiet(wire[1]);
 
