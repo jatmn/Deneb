@@ -8,11 +8,17 @@
 #include <assert.h>
 #include <pthread.h>
 
-static const char *replies[] = {
-    "{\"status\":\"error\",\"message\":\"busy\"}",
-    "{\"status\":\"ok\",\"message\":\"accepted\"}",
-    "{\"status\":\"ok\"", "", "garbage",
-    "{\"status\":\"ok\",\"operation\":\"18446744073709551615\"}"
+static const struct {
+    const char *reply;
+    int expected;
+} cases[] = {
+    {"{\"status\":\"error\",\"message\":\"busy\"}", -1},
+    {"{\"status\":\"ok\",\"message\":\"accepted\"}", 0},
+    {"{\"status\":\"ok\"", DENEB_COMMAND_UNCONFIRMED},
+    {"{\"status\":\"error\"", DENEB_COMMAND_UNCONFIRMED},
+    {"", DENEB_COMMAND_UNCONFIRMED},
+    {"garbage", DENEB_COMMAND_UNCONFIRMED},
+    {"{\"status\":\"ok\",\"operation\":\"18446744073709551615\"}", 0}
 };
 #ifdef TEST_WEB_BACKEND
 static void test_status_continues_after_batch(void)
@@ -159,10 +165,10 @@ static void test_status_projects_manual_ownership(void)
 
 static void *serve(void *socket)
 {
-    for (size_t i = 0; i < sizeof(replies) / sizeof(replies[0]); ++i) {
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         char request[512];
         assert(zmq_recv(socket, request, sizeof(request), 0) > 0);
-        assert(zmq_send(socket, replies[i], strlen(replies[i]), 0) >= 0);
+        assert(zmq_send(socket, cases[i].reply, strlen(cases[i].reply), 0) >= 0);
     }
     zmq_close(socket);
     return NULL;
@@ -182,11 +188,10 @@ int main(void)
     reset_rpc_socket();
     assert(rpc_sock);
 #endif
-    const int expected[] = {-1, 0, -1, -1, -1, 0};
 #ifndef TEST_WEB_BACKEND
     void *first_rpc_socket = NULL;
 #endif
-    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) {
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
 #ifdef TEST_WEB_BACKEND
         int rc = backend_zmq_send_frame("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"));
 #else
@@ -195,33 +200,41 @@ int main(void)
             first_rpc_socket = rpc_socket;
         assert(rpc_socket != NULL && rpc_socket == first_rpc_socket);
 #endif
-        assert(rc == expected[i]);
+        assert(rc == cases[i].expected);
     }
 #ifndef TEST_WEB_BACKEND
     assert(backend_get_last_operation() == UINT64_MAX);
 #else
     zmq_close(rpc_sock);
+    rpc_sock = NULL;
 #endif
     assert(pthread_join(thread, NULL) == 0);
 #ifdef TEST_WEB_BACKEND
     test_status_projects_manual_ownership();
     test_status_continues_after_batch();
 #endif
-#ifndef TEST_WEB_BACKEND
-    /* Use a bound, silent peer to exercise the real macro admission timeout. */
+    /* The peer receives the request but never confirms its outcome. */
     backend_route.command_url = "inproc://deneb-rpc-silent";
     server = zmq_socket(zmq_ctx, ZMQ_REP);
     assert(server && zmq_bind(server, backend_route.command_url) == 0);
     struct timespec start, end;
     assert(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
-    assert(backend_send_macro("home") == -1);
+#ifdef TEST_WEB_BACKEND
+    assert(create_rpc_socket() == 0);
+    assert(backend_zmq_send_macro("home") == DENEB_COMMAND_UNCONFIRMED);
+    assert(rpc_sock && zmq_close(rpc_sock) == 0);
+    rpc_sock = NULL;
+#else
+    assert(backend_send_macro("home") == DENEB_COMMAND_UNCONFIRMED);
     assert(rpc_socket == NULL);
+#endif
     assert(clock_gettime(CLOCK_MONOTONIC, &end) == 0);
     long elapsed_ms = (end.tv_sec - start.tv_sec) * 1000 +
                       (end.tv_nsec - start.tv_nsec) / 1000000;
     assert(elapsed_ms < 3000);
+    char request[512];
+    assert(zmq_recv(server, request, sizeof(request), ZMQ_DONTWAIT) > 0);
     zmq_close(server);
-#endif
     zmq_ctx_term(zmq_ctx);
     return 0;
 }

@@ -125,6 +125,13 @@ blocked Continue even though the stub reported idle. A simulated missing
 reply after sending either action prevented a duplicate command. The LVGL
 fixture also reopened a prompt after a lost reply.
 
+With the host ZeroMQ headers and library available, CMake registered three
+more Web tests. All 13 passed on the branch and on the combined stack.
+Both RPC tests passed three consecutive runs. They distinguish a complete
+error reply from a truncated, empty or malformed reply and confirm that a
+silent peer received the request despite the client reporting an unconfirmed
+outcome.
+
 A separate host check exercised the production Web and UI ZeroMQ request
 paths with private in-process peers. For each client, a peer withheld the
 first reply until the one-second client timeout. A second Continue against
