@@ -47,11 +47,13 @@ press length. The bootloader's reset-button behaviour is unchanged.
 | `/sys/class/gpio/deneb-reset/value` | GPIO 38 input, 1 pressed and 0 released |
 
 See the [backlight and button checks](../docs/evidence/OPENWRT_25.12.6_CONTROLS_2026-12-11.md).
-Piece 6 builds five packages in [the Deneb feed](packages/). Only
+Piece 6 builds the status monitor and UI in [the Deneb feed](packages/). Only
 `deneb-printsvc --status-only` and the touchscreen status screen start.
 The monitor rejects control commands. The Web API, mDNS, lighttpd and
 Digital Factory are installed and disabled. Controller firmware and notices
-are data only. See the [host tests and printer checklist](../docs/evidence/OPENWRT_25.12.6_PACKAGES_2026-12-11.md).
+are data only. See the [host tests](../docs/evidence/OPENWRT_25.12.6_PACKAGES_2026-12-11.md)
+and [supervised RAM boot](../docs/evidence/OPENWRT_25.12.6_MONITOR_2026-12-12.md).
+The status screen showed live controller temperatures and touch feedback.
 
 Step 5 adds a [startup screen](../docs/evidence/OPENWRT_STARTUP_2026-12-11.md)
 and [storage checks](../docs/evidence/OPENWRT_SD_STORAGE_2026-12-11.md).

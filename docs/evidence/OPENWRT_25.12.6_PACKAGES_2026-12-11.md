@@ -1,7 +1,8 @@
 # Step 1 piece 6 — Deneb components on the RAM image
 
-2026-12-11 · **SOURCE + HOST**. Printer acceptance is **BLOCKED** until
-a supervised RAM boot. The printer was powered off for this work.
+2026-12-11 · **SOURCE + HOST**. The printer was powered off for this work.
+See the [supervised RAM boot on 2026-12-12](OPENWRT_25.12.6_MONITOR_2026-12-12.md)
+for the combined image and **TARGET** results.
 
 ## What starts
 
@@ -97,7 +98,7 @@ Both changed packages cross-built with the SDK. The earlier full image and
 size measurements above predate this change. A fresh manual full build is
 required for the printer test.
 
-## Required before acceptance
+## Printer acceptance procedure
 
 Use a checksummed **manual full** build with an owner present. Follow the
 [RAM-only procedure](OPENWRT_25.12.6_CONTROLS_2026-12-11.md#target--ram-boot),

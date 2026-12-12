@@ -52,11 +52,14 @@ the user has finished or continued.
   and 12 additional BSS bytes relative to the build with storage alone.
   These figures do not measure compressed image size or runtime RSS.
 
-## Remaining checks
+## Target observation and remaining checks
 
-Observe the full panel sequence from cold power-on, including the time
-before the current UI service starts. Verify that real deferred display I/O
-shows the progress states. An earlier display hook may still be needed.
+During the [2026-12-12 RAM boot](OPENWRT_25.12.6_MONITOR_2026-12-12.md),
+the owner saw a long black interval and about one second of splash
+before the status screen. USB loading alone took over seven minutes.
+Time from cold power-on with an installed image remains unknown.
+Verify that the panel shows the individual progress states. An earlier
+display hook may still be needed.
 Exercise language persistence and touch targets, verify that the real
 settings update preserves the marker and that a confirmed reset clears it.
 The host simulation supplies no evidence of a physical reset, controller
