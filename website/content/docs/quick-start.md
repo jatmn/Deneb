@@ -108,7 +108,7 @@ It is updated in the same change that starts or finishes a step.
 | 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | The recovery file was checked on a computer. Recovery on the printer is untested |
 | 3 | Deneb's own tool writes the motion-controller firmware | The native tool checked the supplied firmware and passed a complete simulated write and readback. It has never written to a printer |
 | 4 | Install from UltiMaker firmware with one file | Private offline checks passed under both filenames. No installer is available. Both screens still need testing |
-| 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | Not started. The earlier builds and releases are stopped |
+| 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | Offline checks cover update signatures, card detection, a startup screen and first-run setup. There is no release or working reset yet |
 | 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Not started. Results from the earlier install do not count for the image |
 | 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Not started. Parts exist and are listed on the feature pages; none is tested on the image |
 | 8 | Deneb's own motion-controller firmware with published source | Not started |

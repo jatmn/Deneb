@@ -240,6 +240,9 @@ jobs:
       - name: Confirm shellcheck and image selftest tools
         run: |
           packages=()
+          if ! command -v openssl >/dev/null; then
+            packages+=(openssl)
+          fi
           if ! command -v jq >/dev/null; then
             packages+=(jq)
           fi
