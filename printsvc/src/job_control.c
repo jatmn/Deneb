@@ -9,6 +9,7 @@
 #include "motion_send_error.h"
 #include "motion_sender.h"
 #include "print_job_file.h"
+#include "print_state_rules.h"
 #include "service_context.h"
 
 #include <ctype.h>
@@ -219,7 +220,11 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
     svc->abort_cleanup_pending = 1;
     svc->heater_wait.active = 0;
     /* Preserve observed heater targets until cleanup has drained. */
+    int stopping_heat = svc->status.state == DENEB_PRINT_STATE_MANUAL_HEATING;
     deneb_job_lifecycle_aborting(&svc->status);
+    if (stopping_heat)
+        snprintf(svc->status.req, sizeof(svc->status.req), "%s",
+                 DENEB_PRINT_REQ_MANUAL_STOPPING);
     if (!svc->serial_ready) {
         deneb_flow_clear_inflight(&svc->flow);
         svc->abort_cleanup_pending = 0;

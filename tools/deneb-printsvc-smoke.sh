@@ -738,7 +738,7 @@ extract_status_value() {
     fi
     if [ -z "$value" ]; then
         value="$(printf '%s' "$raw" | tr -d '\r\n" ' |
-            sed -n '/^\(idle\|printing\|paused\|aborting\|error\|offline\|finished\)$/p' |
+            sed -n '/^\(idle\|heating\|printing\|paused\|aborting\|error\|offline\|finished\)$/p' |
             head -n 1)"
     fi
     sanitize_summary_value "$value"
@@ -1583,6 +1583,7 @@ parser_selftest() {
     parser_selftest_case json '{"status":"idle","native_only_route":true}' idle || rc=1
     parser_selftest_case flat '{status:printing,native_only_route:true}' printing || rc=1
     parser_selftest_case scalar '"paused"' paused || rc=1
+    parser_selftest_case heating '"heating"' heating || rc=1
     parser_selftest_case spaced '{ "status" : "finished", "native_only_route" : true }' finished || rc=1
     if [ "$rc" = "0" ]; then
         say "summary parser selftest passed"

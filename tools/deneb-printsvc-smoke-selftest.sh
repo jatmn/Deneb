@@ -107,8 +107,8 @@ cat > "$NATIVE_SUMMARY" <<'EOF'
 2026-06-08T00:00:03Z phase=bed-low-heat kind=api rc=0
 2026-06-08T00:00:03Z phase=nozzle-low-heat kind=api rc=0
 2026-06-08T00:00:03Z snapshot=heating
-2026-06-08T00:00:03Z phase=status-heating kind=api method=GET path=/printer/status rc=0 status=printing body=printing
-2026-06-08T00:00:03Z phase=printer-heating kind=api method=GET path=/printer rc=0 body={status:printing,native_active:true,native_stop_allowed:true}
+2026-06-08T00:00:03Z phase=status-heating kind=api method=GET path=/printer/status rc=0 status=heating body=heating
+2026-06-08T00:00:03Z phase=printer-heating kind=api method=GET path=/printer rc=0 body={status:heating,native_active:false,native_stop_allowed:true}
 2026-06-08T00:00:04Z phase=bed-cooldown kind=api rc=0
 2026-06-08T00:00:04Z phase=nozzle-cooldown kind=api rc=0
 2026-06-08T00:00:04Z snapshot=cooldown
@@ -275,6 +275,15 @@ expect_failure verify_rejects_missing_initial_idle \
 expect_failure compare_rejects_missing_initial_idle \
     sh "$COMPARE" "$STOCK_SUMMARY" \
     "$TMP_DIR/native-missing-idle.summary"
+
+sed '/phase=status-heating /s/status=heating/status=printing/' \
+    "$NATIVE_SUMMARY" > "$TMP_DIR/manual-heat-printing.summary"
+expect_failure verify_rejects_manual_heat_printing \
+    sh "$VERIFY" --native --heat "$TMP_DIR/manual-heat-printing.summary"
+sed '/phase=printer-heating /s/native_active:false/native_active:true/' \
+    "$NATIVE_SUMMARY" > "$TMP_DIR/manual-heat-active.summary"
+expect_failure compare_rejects_manual_heat_active \
+    sh "$COMPARE" "$STOCK_SUMMARY" "$TMP_DIR/manual-heat-active.summary"
 
 sed '/phase=printer-cura-job-running /s/native_stop_allowed:true/native_stop_allowed:false/' \
     "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-one-active-stop.summary"

@@ -25,6 +25,7 @@ int deneb_pause_resume_pause(deneb_status_t *status)
         case DENEB_PRINT_STATE_PAUSED:
             set_phase(status, DENEB_PRINT_PHASE_PAUSED);
             return 0;
+        case DENEB_PRINT_STATE_MANUAL_HEATING:
         case DENEB_PRINT_STATE_IDLE:
         case DENEB_PRINT_STATE_ABORTING:
         case DENEB_PRINT_STATE_COMPLETE:

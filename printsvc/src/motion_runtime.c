@@ -5,6 +5,7 @@
 #include "error_map.h"
 #include "motion_observer.h"
 #include "motion_sender.h"
+#include "print_state_rules.h"
 
 static int runtime_valid(const deneb_motion_runtime_t *runtime)
 {
@@ -40,7 +41,11 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
 
     const deneb_status_t *status = runtime->status;
     const float x = status->x, y = status->y, z = status->z, e = status->e;
-    int manual_pending = runtime->status->manual_state == DENEB_MANUAL_RUNNING ||
+    /* Standalone heat still requires serial fault handling after a manual
+     * operation has drained and is no longer running. */
+    int manual_pending = runtime->status->state == DENEB_PRINT_STATE_MANUAL_HEATING ||
+                         deneb_print_req_is_manual_stopping(runtime->status->req) ||
+                         runtime->status->manual_state == DENEB_MANUAL_RUNNING ||
                          runtime->status->manual_state == DENEB_MANUAL_CANCELLING;
     for (;;) {
         int n = deneb_serial_read_line(runtime->serial, line, sizeof(line));
