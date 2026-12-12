@@ -1,0 +1,69 @@
+code	origin	parameters	response	modern	meaning
+G0	existing	XYZEF	ack	review	linear move
+G1	existing	XYZEF	ack	review	linear move
+G2	existing	XYZEFIJ	ack	review	clockwise arc
+G3	existing	XYZEFIJ	ack	review	counterclockwise arc
+G4	removed	-	none	block	dwell
+G10	removed	-	none	block	retract
+G11	removed	-	none	block	unretract
+G28	existing	XYZ	distance	review	home with endstop checks
+G90	existing	-	ack	review	absolute coordinates
+G91	existing	-	ack	review	relative coordinates
+G92	existing	XYZE	ack	review	coordinate and flow position
+G280	host	S	prime	block	prime marker
+M17	existing	-	ack	review	enable steppers
+M18	existing	XYZE	ack	review	disable steppers
+M42	existing	SP	ack	review	pin control
+M80	existing	-	ack	review	power up
+M81	existing	-	ack	review	power down after drain
+M82	existing	-	ack	review	absolute extruder mode
+M83	existing	-	ack	review	relative extruder mode
+M84	existing	XYZE	ack	review	disable steppers
+M92	existing	XYZE	ack	review	steps per unit
+M104	existing	TS	ack	review	hotend target
+M105	existing	-	temperature	review	hotend bed output flow and topcap
+M106	existing	S	ack	review	fan speed
+M107	existing	-	ack	review	fan off
+M109	host	S	head-wait	translate	host wait after M104
+M114	existing	-	position	review	logical position and stepper coordinates
+M115	existing	-	identity	review	machine board and build
+M117	host	-	suppress	block	display text
+M119	existing	-	endstops	review	endstop states
+M140	existing	S	ack	review	bed target
+M142	added	w	ack	absent	frame light PWM 0..255
+M190	host	S	bed-wait	translate	host wait after M140
+M201	existing	XYZE	ack	review	maximum acceleration
+M202	disabled	XYZE	none	block	inactive travel acceleration branch
+M203	existing	XYZE	ack	review	maximum feed rate
+M204	existing	ST	ack	review	move and retract acceleration
+M205	existing	STBXZE	ack	review	feed minimums segment time and jerk
+M206	existing	XYZ	ack	review	home offset
+M218	disabled	TXYZ	none	block	offsets for multiple extruders
+M220	existing	S	ack	review	speed percentage
+M221	existing	S	ack	review	extrusion percentage
+M290	added	PI	ack	collision-babystep	total and idle power
+M291	added	RAV	ack	absent	bed resistance slope and voltage
+M292	added	TRVP	ack	absent	hotend resistance voltage and power
+M301	existing	TFPIDiRCQ	ack	review	hotend PID with lowercase integral limit
+M302	existing	S	ack	review	minimum extrusion temperature
+M304	existing	FPIDiRCQ	ack	review	bed PID with lowercase integral limit
+M400	existing	-	ack	review	planner drain
+M401	existing	-	stopped-position	collision-probe	queued quick-stop
+M405	added	SA	ack	collision-width-enable	flow enable and output rate
+M406	added	-	ack	collision-width-disable	flow reinitialization
+M407	added	S	angle	collision-width-report	raw flow angle
+M907	stub	-	ack	block	empty motor current handler
+M998	added	-	silent-stop	absent	enter stopped state
+M999	existing	-	ack	review	clear stop reason
+M12000	added	XYZ	ack	absent	volume maximum
+M12001	added	XYZ	ack	absent	volume minimum
+M12003	added	-	board	absent	board identifier
+M12004	added	XYZET	ack	absent	axis and extruder direction
+M12005	added	TFO	hotend-compensation	absent	hotend factor and offset
+M12006	added	FO	bed-compensation	absent	bed factor and offset
+M12010	added	SRV	register	absent	TMC2130 driver register
+M12020	added	-	power-test	absent	24 V switch self-test
+M12030	added	S	ack	absent	topcap fan PWM 0..255 or automatic when omitted
+M12031	added	-	presence	absent	topcap presence
+M12032	added	-	topcap	absent	topcap temperature
+T0	existing	F	ack	review	single configured tool

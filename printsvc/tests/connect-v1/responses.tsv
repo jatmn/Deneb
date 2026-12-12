@@ -1,0 +1,17 @@
+code	response	host_result	sample
+G28	distance	unparsed	home_distance = 17.50000
+G28	distance	axes	home_distance X:1.5 Y:2.5 Z:3.5
+M105	temperature	sensors	T0:23.5/0.0@0f65535/0 B24.5/0.0@0t1/31
+M105	temperature	absent	T0:185.0/190.0@53f42/17 B44.5/45.0@60t0/0
+M114	position	logical	X:1.25Y:2.50Z:3.75E:-1.50 count X:9Y:8Z:7
+M115	identity	build	 MACHINE_TYPE:E2 PCB_ID:4 BUILD:"Jan 01 2000 00:00:00"
+M119	endstops	unparsed	x_min: open y_min: TRIGGERED z_max: open
+M401	stopped-position	unparsed	X1.250 Y2.500 Z3.750 E-1.500
+M407	angle	unparsed	547
+M12003	board	unparsed	4
+M12005	hotend-compensation	unparsed	echo:# Set hotend compensation index=0 factor=1 offset=0 #
+M12006	bed-compensation	unparsed	echo:# Set buildplate compensation factor=1 offset=0 #
+M12010	register	unparsed	000000AB
+M12020	power-test	fault	Error:24V power check failed
+M12031	presence	unparsed	1
+M12032	topcap	unparsed	31.5

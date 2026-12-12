@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [CONNECT_CONTRACT_2026-12-11.md](CONNECT_CONTRACT_2026-12-11.md) | Step 8 Connect v1 command inventory, wire examples and response tests |
 | [PRINT_CONFLICT_2026-12-11.md](PRINT_CONFLICT_2026-12-11.md) | Step 7 queued-job material and nozzle comparison and stale choice tests |
 | [PAUSE_STOP_2026-12-11.md](PAUSE_STOP_2026-12-11.md) | Step 6 stationary Pause, Resume and Stop, acknowledgement and heater tests |
 | [WEB_API_LIFECYCLE_2026-12-11.md](WEB_API_LIFECYCLE_2026-12-11.md) | Step 6 split requests, stalled peers and four-client restart |
