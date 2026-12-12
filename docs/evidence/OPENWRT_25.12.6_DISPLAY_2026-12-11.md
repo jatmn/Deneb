@@ -160,10 +160,13 @@ serial port and closed it again.
 **HOST.** The 575 s load capture held 17,223,339 identical copies of one
 27-byte block. That is 465,030,153 bytes, about 70 times what a 115200
 baud line carries in 575 s. After reopening the serial port, a 1.25 s
-passive read returned 37,535 more copies. The copies came from the
-host's PL2303-type USB serial adapter, not from the printer. With the
-installed system at its shell prompt, printing at 115200 baud, the host
-reproduced this the same day:
+passive read returned 37,535 more copies. The wire cannot carry that
+many bytes, so the copies were made on the host side of it. The most
+likely source is the host's PL2303-type USB serial adapter. The load
+step kept the port open for the 575 s, and the repeats were already
+running at its first read. With the installed system at its shell
+prompt, printing at 115200 baud, the host tested four adapter states the
+same day. Only the last one repeated:
 
 | Adapter state while the printer printed | Bytes read |
 | --- | --- |
@@ -182,10 +185,12 @@ not tested separately.
 
 A new packet replaces the repeated one, so 575 s of unchanged copies
 mean the printer sent nothing during the load. A working `fatload`
-prints `*` progress marks. The December 9 probe's capture of a 10.9 MB
-load shows about one per second. The repeated block is the last packet
-the adapter received before the load step. It is not load output, and a
-search of the public bootloader's message strings did not identify it.
+prints `*` progress marks. Two host captures from the December 9 probe,
+not published, hold 436 and 499 marks for 10.9 MB loads that took 452 s
+and 453 s. The adapter made the copies, but the block itself is one
+packet that the printer sent before the load step. It is not load
+output, and a search of the public bootloader's message strings did not
+identify it.
 
 **SOURCE.** The public Onion bootloader
 [runs the previous command again](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/common/main.c#L476-L504)
@@ -204,14 +209,15 @@ The loaded length and CRC were unverified, so the host never sent `go`.
 The owner saw a blank display before the display kernel could run.
 
 Not established: why the printer stopped answering. After the reply to
-the carriage returns, the only new bytes from the printer are the
-repeated block. The repeated `usb start` is the last identified event
-before the silence. It is not shown to be the cause.
+the carriage returns, the one packet that the adapter then repeated is
+the last thing the printer sent. The repeated `usb start` is the last
+identified event before the silence. It is not shown to be the cause.
 
-The repeated block resembles a garbled Linux 4.14.81 trace header
-(`Comm: ksoftirqd/0 Not tainted 4.14.81 #0`). One reading, not verified:
-the bootloader faulted, and the MIPS exception vector at `0x80000180`
-ran what the installed kernel had left in RAM before the reboot.
+That packet resembles a garbled Linux 4.14.81 trace header
+(`Comm: ksoftirqd/0 Not tainted 4.14.81 #0`). One reading of what the
+printer sent, not verified: the bootloader faulted, and the MIPS
+exception vector at `0x80000180` ran what the installed kernel had left
+in RAM before the reboot.
 
 With the stick out and reset released, the owner power-cycled the
 printer normally. The serial console confirmed installed Linux
@@ -238,8 +244,9 @@ The next attempt changes the host side in four ways:
 - The host sends no empty line at the bootloader prompt after `usb start`.
 - The host stops before `go` if `fatload` prints nothing within 15 s or
   the CRC reply does not match.
-- Received data faster than 11,520 bytes per second is adapter
-  repetition and does not count as printer output.
+- Received data faster than 23,040 bytes per second, twice what the
+  line carries, is adapter repetition and does not count as printer
+  output.
 
 Record boot messages, RAM and both ioctls. The expected frame has a white
 outline and edge midpoints, red and green upper corners, blue and white
