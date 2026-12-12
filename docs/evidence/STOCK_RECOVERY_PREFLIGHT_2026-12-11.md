@@ -44,10 +44,25 @@ bash tools/check-stock-recovery.sh "$archive" "$staged_payload" "$observed_lengt
 
 All three paths passed offline with the verified file and **simulated**
 RAM arguments. The CRC comes from the gzip trailer so the checker also
-works on hosts lacking the newer GNU crc32b algorithm. The self-test
+works without relying on a specific coreutils release. GNU coreutils
+9.7 on this host returned `891568578 3` for `printf abc | cksum -a crc32b`.
+The reviewer reported 9.4 rejected that algorithm. The self-test
 checks a generated archive and its staged copy, then rejects wrong lengths and hashes, symlinks,
 an incorrect archive of the right size, partial checksums and extra
 digits. A matching supplied CRC cannot attest to how it was obtained.
+
+The four-argument run on the verified archive printed the following
+with a local copy of the embedded payload and the simulated values.
+
+```text
+PASS: archive and embedded omega2.bin (21233843 bytes, length 0x14400b3, CRC-32 458213e4)
+PASS: staged file matches embedded recovery payload
+PASS: supplied RAM length and CRC match
+File checks only. No hardware action is authorized.
+```
+
+The symlink fixture uses a three-byte link to a three-byte file. Removing
+the symlink rejection in a private test copy made the self-test fail.
 
 ## Remaining supervised gates
 
