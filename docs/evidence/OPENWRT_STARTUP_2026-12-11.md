@@ -57,16 +57,9 @@ the user has finished or continued.
 **TARGET · First-frame splash requirement unmet.** During the
 [2026-12-12 RAM boot of `00b4aa1`](OPENWRT_25.12.6_MONITOR_2026-12-12.md),
 the owner saw a long black interval and about one second of splash
-before the status screen. USB loading took over seven minutes before
-Linux started. The kernel timestamps show a separate delay after that.
-
-| Seconds from kernel start | Observed event |
-| ---: | --- |
-| 4.327 | Linux registered the ILI9341 framebuffer as `fb0` |
-| 10.238 | Linux started `/init` |
-| 18.657 | `procd` entered its init phase |
-
-The framebuffer was registered 14.33 seconds before that init phase.
+before the status screen. The [USB load](OPENWRT_25.12.6_MONITOR_2026-12-12.md#build-and-boot)
+took 437 seconds before Linux started. The [kernel timestamps](OPENWRT_25.12.6_MONITOR_2026-12-12.md#linux-startup-timing)
+place the framebuffer report 14.33 seconds before the `procd` init phase.
 The [UI service](../../image/packages/deneb-ui/files/deneb-ui.init)
 starts later at priority 96. Only then can [the UI](../../ui/src/main.c)
 draw the splash, which it removes as soon as it loads the next screen.
