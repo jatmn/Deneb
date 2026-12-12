@@ -65,6 +65,7 @@ deneb-dfsvc - 1
 deneb-printsvc - 1
 deneb-web - 1
 deneb-controller-firmware - 1
+deneb-avr - 1
 dropbear - 2025.89-r3
 hostapd-common - 2025.08.26-r6
 wpa-supplicant-mbedtls - 2025.08.26-r6
@@ -89,7 +90,7 @@ seed_clean() {
     ln -s ../init.d/deneb-printsvc "$dir/etc/rc.d/S94deneb-printsvc"
     cp "$script_dir/packages/deneb-printsvc/files/deneb-printsvc.init" "$dir/etc/init.d/deneb-printsvc"
     chmod +x "$dir/etc/init.d/deneb-printsvc"
-    for exe in usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
+    for exe in usr/sbin/deneb-motion-firmware-verify usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
         cp "$tmp/wpa_clean" "$dir/$exe"
     done
     echo 'Deneb RAM test - status only' >> "$dir/usr/bin/deneb-ui"

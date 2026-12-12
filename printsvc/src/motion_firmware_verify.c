@@ -63,6 +63,7 @@ typedef struct {
 } firmware_image_t;
 
 typedef struct {
+    bool inspect;
     bool session;
     bool write_flash;
     bool reset;
@@ -102,10 +103,11 @@ typedef enum {
 static void print_usage(const char *program)
 {
     fprintf(stderr,
-            "Usage: %s [--session] [--write-flash] [--reset] [--cache-fd] [--baud RATE] "
+            "Usage: %s --inspect 3<IMAGE.hex (offline)\n"
+            "       %s [--session] [--write-flash] [--reset] [--cache-fd] [--baud RATE] "
             "3<IMAGE.hex (connected local stream socket or RW TTY on stdin; "
             "optional writable reset GPIO on fd 4; optional writable cache receipt on fd 5)\n",
-            program);
+            program, program);
 }
 
 static bool parse_baud(const char *arg, unsigned int *out_baud)
@@ -123,6 +125,9 @@ static bool parse_baud(const char *arg, unsigned int *out_baud)
 
 static bool parse_options(int argc, char **argv, verify_options_t *opts)
 {
+    opts->inspect = argc == 2 && strcmp(argv[1], "--inspect") == 0;
+    if (opts->inspect)
+        return true;
     opts->session = false;
     opts->write_flash = false;
     opts->reset = false;
@@ -837,24 +842,21 @@ static verify_result_t invalidate_firmware_cache(const peer_t *peer,
     return VERIFY_MATCH;
 }
 
+/* read_image requires at least one byte, all below APPLICATION_BYTES. */
+static uint32_t last_page(const firmware_image_t *image)
+{
+    for (uint32_t end = APPLICATION_BYTES; end > 0; --end)
+        if (image_has_byte(image, end - 1))
+            return (end - 1) / FLASH_PAGE_BYTES * FLASH_PAGE_BYTES;
+    return 0;
+}
+
 static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *sequence,
                                                 const firmware_image_t *image,
                                                 const verify_options_t *opts,
                                                 bool *flash_mutated)
 {
-    uint32_t max_page = 0;
-    bool found = false;
-    for (uint32_t page = 0; page < APPLICATION_BYTES; page += FLASH_PAGE_BYTES) {
-        for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
-            if (image_has_byte(image, page + i)) {
-                max_page = page;
-                found = true;
-                break;
-            }
-        }
-    }
-    if (!found)
-        return VERIFY_IMAGE;
+    const uint32_t max_page = last_page(image);
 
     /*
      * Invalidate any deployed firmware SHA-256 receipt before the first flash
@@ -1007,6 +1009,16 @@ int main(int argc, char **argv)
     verify_result_t result;
     if (!valid) {
         result = VERIFY_IMAGE;
+    } else if (opts.inspect) {
+        uint32_t bytes = 0;
+        const uint32_t end = last_page(image) + FLASH_PAGE_BYTES;
+        for (uint32_t address = 0; address < end; ++address)
+            bytes += image_has_byte(image, address);
+        free(image);
+        printf("Offline HEX: %lu data bytes, %lu pages, exclusive end 0x%05lx\n",
+               (unsigned long)bytes, (unsigned long)(end / FLASH_PAGE_BYTES),
+               (unsigned long)end);
+        return 0;
     } else if (opts.cache_fd && !validate_cache_fd()) {
         result = VERIFY_CACHE;
     } else {

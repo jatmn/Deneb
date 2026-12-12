@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "motion_firmware.h"
+#include "sha256.h"
 #include "serial_transport.h"
 
 #undef NDEBUG
@@ -59,6 +60,7 @@ typedef enum {
     SIM_SESSION_BAD_LEAVE,
     SIM_SESSION_READ_PROTOCOL_FAIL,
     SIM_WRITE_OK_FULL,
+    SIM_WRITE_CARRIED,
     SIM_WRITE_OK_COMPACT,
     SIM_WRITE_BAD_IDENTITY,
     SIM_WRITE_PREWRITE_ADDR_FAIL,
@@ -363,6 +365,8 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
 
     /* Programming modes: verify sequential page writes from 0 through max_page. */
     uint32_t expected_pages = (mode == SIM_WRITE_OK_FULL) ? (0x3e000u / 256u) : 3u;
+    if (mode == SIM_WRITE_CARRIED)
+        expected_pages = 281;
     uint32_t current_byte_addr = 0;
 
     for (uint32_t page = 0; page < expected_pages; ++page) {
@@ -406,7 +410,20 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     }
 
     /* Validate the programmed flash image contents before readback. */
-    if (mode == SIM_WRITE_OK_FULL) {
+    if (mode == SIM_WRITE_CARRIED) {
+        /* Independent reference from GNU objcopy -I ihex -O binary. */
+        deneb_sha256_t sha;
+        uint8_t digest[32];
+        char hex[65];
+        deneb_sha256_init(&sha);
+        deneb_sha256_update(&sha, flash, 71816);
+        deneb_sha256_final(&sha, digest);
+        deneb_sha256_hex(digest, hex);
+        assert(!strcmp(hex, "76f7ae033620434e99989a02cf73962fa08104a31404522115e60c1131aa6e82"));
+        for (size_t i = 71816; i < expected_pages * 256; ++i)
+            assert(flash[i] == 0xff);
+        assert(flash[expected_pages * 256] == 0xaa);
+    } else if (mode == SIM_WRITE_OK_FULL) {
         assert(flash[0x00000] == 0xff);
         assert(flash[0x00001] == 0xaa);
         assert(flash[0x00004] == 0x00);
@@ -795,9 +812,9 @@ static void write_image(const char *path, const char *image, size_t size)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 2 || argc == 3);
+    assert(argc >= 2 && argc <= 4);
     const char *binary = argv[1];
-    const char *fsync_probe = (argc == 3) ? argv[2] : NULL;
+    const char *fsync_probe = (argc >= 3) ? argv[2] : NULL;
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !*tmp)
         tmp = "/tmp";
@@ -878,6 +895,20 @@ int main(int argc, char **argv)
     run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
                     SIM_WRITE_OK_FULL,
                     "ATmega2560 application image programmed and verified by readback\n", 0, true);
+
+    const char *inspect[] = { "--inspect", NULL };
+    const char *mixed[] = { "--write-flash", "--inspect", NULL };
+    run_socket_case(binary, mixed, image_path, 1, PEER_UNUSED, false,
+                    SIM_SESSION_READ_OK, "Usage: ", 2, false);
+    run_socket_case(binary, inspect, image_path, 1, PEER_UNUSED, false,
+                    SIM_SESSION_READ_OK, "992 pages, exclusive end 0x3e000", 0, false);
+    if (argc == 4) {
+        run_socket_case(binary, inspect, argv[3], 1, PEER_UNUSED, false,
+                        SIM_SESSION_READ_OK, "Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900\n", 0, true);
+        run_socket_case(binary, write_args, argv[3], 0, PEER_UNUSED, true,
+                        SIM_WRITE_CARRIED,
+                        "ATmega2560 application image programmed and verified by readback\n", 0, true);
+    }
 
     /* Compact multi-page image tests for session and write-flash negative paths. */
     write_image(image_path, compact_image, sizeof(compact_image) - 1);

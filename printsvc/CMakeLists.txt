@@ -179,6 +179,8 @@ endif()
 add_executable(deneb-printsvc-tests
     tests/test_printsvc.c
 )
+# Test setup as well as checks use assert(), even in a Release host build.
+target_compile_options(deneb-printsvc-tests PRIVATE -UNDEBUG)
 target_link_libraries(deneb-printsvc-tests PRIVATE
     deneb-printsvc-core
     "-Wl,--wrap=deneb_gcode_stream_close"
@@ -230,7 +232,8 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-motion-firmware-verify-tests
         COMMAND deneb-motion-firmware-verify-tests
                 "$<TARGET_FILE:deneb-motion-firmware-verify>"
-                "$<TARGET_FILE:deneb-motion-firmware-verify-fsync-probe>")
+                "$<TARGET_FILE:deneb-motion-firmware-verify-fsync-probe>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex")
     set_tests_properties(deneb-motion-firmware-verify-tests PROPERTIES TIMEOUT 15)
 endif()
 

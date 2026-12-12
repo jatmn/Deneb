@@ -238,7 +238,7 @@ for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui dene
         *) [ "${#links[@]}" -eq 0 ] || fail "unexpected startup link for $service" ;;
     esac
 done
-for bin in /usr/sbin/lighttpd /usr/bin/deneb-{api,mdns,dfsvc,ui,printsvc}; do
+for bin in /usr/sbin/deneb-motion-firmware-verify /usr/sbin/lighttpd /usr/bin/deneb-{api,mdns,dfsvc,ui,printsvc}; do
     [ -x "$rootfs$bin" ] || fail "missing executable $bin"
 done
 for data in /etc/deneb/locales/en.json /etc/deneb/lighttpd.conf /www/deneb/index.html /usr/lib/lighttpd/mod_proxy.so; do
@@ -257,7 +257,7 @@ done
 
 # 4. Installed package manifest checks.
 pkgs=$(awk '{ print $1 }' "$manifest")
-for required_pkg in dropbear wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware}; do
+for required_pkg in dropbear wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
     if ! printf '%s\n' "$pkgs" | grep -Fxq "$required_pkg"; then
         fail "required package missing from manifest: $required_pkg"
     fi

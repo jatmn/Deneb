@@ -132,6 +132,10 @@ caller owns file and device selection through inherited descriptors:
 - file descriptor 5 (optional, with `--write-flash --cache-fd`): a writable
   regular firmware receipt file (`5<>/etc/deneb/motion-controller-firmware.sha256`).
 
+`--inspect` alone validates the Intel HEX on descriptor 3 and reports the
+application span without opening a peer or touching the reset line. See
+[the application rehearsal](../docs/evidence/AVR_APPLICATION_REHEARSAL_2026-12-11.md).
+
 Default invocation (`deneb-motion-firmware-verify 3<IMAGE.hex`) is strictly
 read-only and sends no write or erase commands. Over a connected local stream
 socket without `--session` or `--write-flash`, it runs the read-only signature
