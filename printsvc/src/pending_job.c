@@ -7,11 +7,8 @@
 #include "printer_identity.h"
 #include "print_state_rules.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -221,55 +218,20 @@ int deneb_pending_job_serialize(const deneb_pending_job_t *job,
     return (int)strlen(out);
 }
 
-int deneb_pending_job_write_file(const deneb_pending_job_t *job,
-                                 const char *path)
+int deneb_pending_job_write_file(const deneb_pending_job_t *job, const char *path)
 {
-    char json[4096];
-    char tmp_path[320];
-    FILE *f;
-    int len;
-    int n;
-
-    if (!job || !path || !path[0])
+    if (!job)
         return -1;
-
-    len = deneb_pending_job_serialize(job, json, sizeof(json));
-    if (len < 0)
-        return -1;
-
-    n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
-    if (n < 0 || (size_t)n >= sizeof(tmp_path))
-        return -1;
-
-    struct stat previous;
-    int preserve_mode = 0;
-    if (lstat(path, &previous) == 0)
-        preserve_mode = S_ISREG(previous.st_mode);
-    else if (errno != ENOENT)
-        return -1;
-
-    /* The API event loop is the only writer of this staging file. */
-    if (unlink(tmp_path) != 0 && errno != ENOENT)
-        return -1;
-    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
-                  preserve_mode ? 0600 : 0664);
+    int fd = deneb_pending_job_file_lock(path);
     if (fd < 0)
         return -1;
-    f = fdopen(fd, "wb");
-    if (!f) {
-        close(fd);
-        unlink(tmp_path);
-        return -1;
-    }
-
-    /* Keep replacement data private while writing and exclude other-write. */
-    int written = fwrite(json, 1, (size_t)len, f) == (size_t)len &&
-                  (!preserve_mode ||
-                   (fflush(f) == 0 && fchmod(fd, previous.st_mode & 0775) == 0));
-    if (fclose(f) == 0 && written && rename(tmp_path, path) == 0)
-        return 0;
-    unlink(tmp_path);
-    return -1;
+    char json[4096];
+    int len = deneb_pending_job_serialize(job, json, sizeof(json));
+    int result = len < 0 ? -1 : deneb_pending_job_file_write_locked(path, json, (size_t)len);
+    if (result == 0)
+        result = ftruncate(fd, 0);
+    close(fd);
+    return result;
 }
 
 int deneb_pending_job_write_default(const deneb_pending_job_t *job)

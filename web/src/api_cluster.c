@@ -12,6 +12,7 @@
 #include "command_format.h"
 #include "json_writer.h"
 #include "material_catalog.h"
+#include "pending_job_dispatch.h"
 #include "pending_job_file.h"
 #include "printer_identity.h"
 #include "print_job_summary.h"
@@ -557,16 +558,70 @@ static void log_cluster_action(const char *action, int has_pending_job, const ch
             deneb_print_action_is_force(action) ? "true" : "false");
 }
 
+/* The router matches a prefix. Require exactly one job identity and
+ * the expected suffix before considering any command. */
+static int cluster_job_uuid(const char *path, const char *suffix, char uuid[37])
+{
+    static const char prefix[] = "/cluster-api/v1/print_jobs/";
+    if (strncmp(path, prefix, sizeof(prefix) - 1))
+        return 0;
+    path += sizeof(prefix) - 1;
+    if (strlen(path) != 36 + strlen(suffix) || strcmp(path + 36, suffix))
+        return 0;
+    memcpy(uuid, path, 36);
+    uuid[36] = '\0';
+    return deneb_print_is_job_uuid(uuid);
+}
+
+static int cluster_active_command(const deneb_print_job_summary_t *job,
+                                  const char *uuid, const deneb_print_action_plan_t *plan)
+{
+    if (!job->active || strcmp(job->uuid, uuid))
+        return DENEB_COMMAND_STALE;
+    int rc = plan->kind == DENEB_PRINT_ACTION_PLAN_STOP ?
+        backend_zmq_stop_print(uuid) : backend_zmq_send_job_action(uuid, plan->command);
+    if (rc == 0 && plan->clear_pending_after_success &&
+        deneb_pending_job_file_clear_after_stop_uuid(uuid) != 0)
+        return DENEB_PENDING_CONFLICT_CLEANUP_FAILED;
+    return rc;
+}
+
+static int cluster_command_failed(int result, const char *failure, http_response_t *resp)
+{
+    if (result == 0)
+        return 0;
+    if (result == DENEB_COMMAND_STALE)
+        set_json_message(resp, 409, "Print job changed");
+    else if (result == DENEB_COMMAND_UNCONFIRMED)
+        set_json_message(resp, 200, "Command unconfirmed. Check job status. Do not retry.");
+    else if (result == DENEB_PENDING_CONFLICT_CLEANUP_FAILED)
+        set_json_message(resp, 200, "Command accepted. Check job status. Do not retry.");
+    else
+        set_json_message(resp, 503, failure);
+    return 1;
+}
+
 void api_cluster_print_job_action_put(const http_request_t *req, http_response_t *resp)
 {
+    char uuid[37];
     char action[16];
     deneb_print_action_plan_t action_plan;
     deneb_print_action_route_t action_route;
-    int pending_job = deneb_pending_job_file_has_pending_default();
     if (!strstr(req->path, "/action")) {
         api_cluster_print_job_put(req, resp);
         return;
     }
+    if (!cluster_job_uuid(req->path, "/action", uuid)) {
+        set_json_message(resp, 409, "Invalid print job UUID");
+        return;
+    }
+
+    /* GET reports the active job first. Its old queue entry may still
+     * exist, but Resume must not dispatch a second JOB. */
+    deneb_print_job_summary_t current;
+    backend_zmq_get_job_summary(&current);
+    deneb_pending_job_file_state_t queue = deneb_pending_job_file_state_default();
+    int pending_job = !current.active && queue == DENEB_PENDING_JOB_TRACKED;
 
     if (deneb_print_action_parse_or_pending_default(
             req->body, pending_job, action, sizeof(action)) < 0) {
@@ -576,6 +631,14 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
         return;
     }
 
+    /* An untracked record cannot make a queue choice into an active-job
+     * command. Keep active Stop available independently of queue metadata. */
+    if (queue == DENEB_PENDING_JOB_UNTRACKED &&
+        (deneb_print_action_is_resume_or_start(action) ||
+         (deneb_print_action_is_abort(action) && !current.active))) {
+        set_json_message(resp, 503, "Missing queue tracker");
+        return;
+    }
     log_cluster_action(action, pending_job, req->path);
 
     if (deneb_print_cluster_action_plan(action, pending_job, &action_plan,
@@ -585,15 +648,11 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
         return;
     }
 
-    if (action_route == DENEB_PRINT_ACTION_ROUTE_PENDING) {
-        if (backend_zmq_send_pending_instruction(action_plan.command) != 0) {
-            set_json_message(resp, 503, action_plan.failure_message);
-            return;
-        }
-    } else {
-        api_print_job_dispatch_plan(&action_plan, resp);
+    int result = action_route == DENEB_PRINT_ACTION_ROUTE_PENDING ?
+        backend_zmq_send_pending_instruction(uuid, action_plan.command) :
+        cluster_active_command(&current, uuid, &action_plan);
+    if (cluster_command_failed(result, action_plan.failure_message, resp))
         return;
-    }
 
     api_http_set_body_str(resp, "{\"message\":\"OK\"}");
 }
@@ -610,15 +669,29 @@ void api_cluster_print_job_put(const http_request_t *req, http_response_t *resp)
     api_http_set_body_str(resp, "{\"message\":\"OK\"}");
 }
 
+static int confirm_idle(void)
+{
+    /* The status subscription can lag a completed start. Ask the service
+     * directly while the queue lock excludes another pending dispatch.
+     * A missing reply to this read-only query leaves the queue unchanged. */
+    int rc = backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}");
+    return rc == DENEB_COMMAND_UNCONFIRMED ? -1 : rc;
+}
+
 void api_cluster_print_job_delete(const http_request_t *req, http_response_t *resp)
 {
     deneb_print_action_plan_t plan;
-
-    (void)req;
-
-    if (deneb_print_delete_action_plan(backend_zmq_has_active_job(),
-                                       &plan) != 0 ||
-        api_print_job_dispatch_plan(&plan, resp) != 0)
+    deneb_print_job_summary_t current;
+    char uuid[37];
+    if (!cluster_job_uuid(req->path, "", uuid)) {
+        set_json_message(resp, 409, "Invalid print job UUID");
+        return;
+    }
+    backend_zmq_get_job_summary(&current);
+    deneb_print_delete_action_plan(current.active, &plan);
+    int result = current.active ? cluster_active_command(&current, uuid, &plan) :
+        deneb_pending_job_file_clear_if_idle(uuid, confirm_idle);
+    if (cluster_command_failed(result, plan.failure_message, resp))
         return;
 
     resp->status_code = 204;

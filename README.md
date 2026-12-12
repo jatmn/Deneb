@@ -51,6 +51,12 @@ separate community mod, not official UltiMaker firmware.
 | Stock parity and Deneb features | **Planned; after the image rollout** | Deneb does not yet match everything UltiMaker firmware does, such as print thumbnails, the material browser, and the stock start-up and fault pages, and several of its own features are unfinished. Both are picked up when the image rollout is done: the image installs, updates, and recovers on hardware, and printing is proven on it. |
 | Modern Marlin | **Planned; last** | The controller keeps UltiMaker's stock Marlin build until the image ships. Deneb's own build with published source follows. |
 
+**Pause limitation in the host-tested print service.** If a job has already
+turned the nozzle off when you pause, Resume is unavailable. Stop ends the
+job. Deneb will not guess a temperature or continue printing cold.
+[Pause and Stop evidence](docs/evidence/PAUSE_STOP_2026-12-11.md) covers
+the host tests and remaining printer checks.
+
 See [Project Status](docs/PROJECT_STATUS.md) for the detailed work board and
 [Modernization Roadmap](docs/PLATFORM_MODERNIZATION_ROADMAP.md) for phase gates.
 

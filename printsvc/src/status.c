@@ -20,6 +20,7 @@ void deneb_status_init(deneb_status_t *status)
 const char *deneb_status_state_name(deneb_print_state_t state)
 {
     switch (state) {
+        case DENEB_PRINT_STATE_MANUAL_HEATING: return DENEB_PRINT_REQ_MANUAL_HEATING;
         case DENEB_PRINT_STATE_PREPARING: return DENEB_PRINT_REQ_PREPARE;
         case DENEB_PRINT_STATE_PRINTING: return DENEB_PRINT_REQ_PRINTING;
         case DENEB_PRINT_STATE_PAUSING: return DENEB_PRINT_REQ_PAUSING;
@@ -34,7 +35,7 @@ const char *deneb_status_state_name(deneb_print_state_t state)
 
 int deneb_status_has_active_print(const deneb_status_t *status)
 {
-    if (!status)
+    if (!status || deneb_print_req_is_manual_stopping(status->req))
         return 0;
 
     return deneb_print_control_phase_active(

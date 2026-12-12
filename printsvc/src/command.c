@@ -3,6 +3,7 @@
 #include "command.h"
 #include "command_format.h"
 #include "json_field.h"
+#include "print_state_rules.h"
 
 #include <string.h>
 
@@ -15,6 +16,7 @@ static deneb_command_type_t command_type_from_verb(const char *verb)
     if (strcmp(verb, DENEB_COMMAND_VERB_CANCEL_MANUAL) == 0) return DENEB_COMMAND_CANCEL_MANUAL;
     if (strcmp(verb, DENEB_COMMAND_VERB_PAUSE) == 0) return DENEB_COMMAND_PAUSE;
     if (strcmp(verb, DENEB_COMMAND_VERB_RESUME) == 0) return DENEB_COMMAND_RESUME;
+    if (strcmp(verb, DENEB_COMMAND_VERB_CHECK_IDLE) == 0) return DENEB_COMMAND_CHECK_IDLE;
     return DENEB_COMMAND_UNKNOWN;
 }
 
@@ -28,6 +30,7 @@ const char *deneb_command_type_name(deneb_command_type_t type)
         case DENEB_COMMAND_CANCEL_MANUAL: return DENEB_COMMAND_VERB_CANCEL_MANUAL;
         case DENEB_COMMAND_PAUSE: return DENEB_COMMAND_VERB_PAUSE;
         case DENEB_COMMAND_RESUME: return DENEB_COMMAND_VERB_RESUME;
+        case DENEB_COMMAND_CHECK_IDLE: return DENEB_COMMAND_VERB_CHECK_IDLE;
         default: return "UNKNOWN";
     }
 }
@@ -100,6 +103,8 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
     memcpy(out->payload, sep + 1, payload_len);
     out->payload[payload_len] = '\0';
 
+    if (out->type == DENEB_COMMAND_CHECK_IDLE)
+        return strcmp(out->payload, "{}") == 0 ? 0 : -1;
     if (out->type == DENEB_COMMAND_JOB) {
         if (deneb_command_extract_json_string(out->payload, "file", out->file,
                                              sizeof(out->file)) != 0) {
@@ -124,6 +129,18 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
                                          sizeof(out->macro));
     } else if (out->type == DENEB_COMMAND_GCODE) {
         return parse_gcode_array(out->payload, out);
+    } else if ((out->type == DENEB_COMMAND_PAUSE || out->type == DENEB_COMMAND_RESUME ||
+                out->type == DENEB_COMMAND_ABORT) && strcmp(out->payload, "{}")) {
+        /* Only the existing empty frame is unscoped. Never downgrade a
+         * malformed job-specific request to a command for the current job. */
+        static const char prefix[] = "{\"uuid\":\"";
+        if (payload_len != sizeof(prefix) - 1 + 36 + 2 ||
+            memcmp(out->payload, prefix, sizeof(prefix) - 1) ||
+            strcmp(out->payload + payload_len - 2, "\"}"))
+            return -1;
+        memcpy(out->uuid, out->payload + sizeof(prefix) - 1, 36);
+        if (!deneb_print_is_job_uuid(out->uuid))
+            return -1;
     }
 
     return 0;

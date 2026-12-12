@@ -10,9 +10,11 @@ typedef struct {
     int (*send_resume)(void *ctx);
     int (*send_abort)(void *ctx);
     int (*send_stop)(void *ctx);
-    void (*clear_pending)(void *ctx);
+    int (*clear_pending)(void *ctx);
 } deneb_print_action_dispatch_ops_t;
 
+/* An accepted abort must not be resent because cleanup failed. */
+#define DENEB_PRINT_ACTION_CLEANUP_FAILED 1
 int deneb_print_action_dispatch(
     const deneb_print_action_plan_t *plan,
     const deneb_print_action_dispatch_ops_t *ops);

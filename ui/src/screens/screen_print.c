@@ -229,7 +229,10 @@ static void stop_btn_cb(lv_event_t *e)
         return;
 
     fprintf(stderr, "touch-ui: stop requested\n");
-    if (backend_stop_print() == 0)
+    int result = backend_stop_print();
+    if (result == BACKEND_STOP_QUEUE_UNCLEARED)
+        lv_label_set_text(status_msg, locale_get("print.queue_uncleared"));
+    else if (result == 0)
         lv_label_set_text(status_msg, locale_get("print.stopping"));
     else
         lv_label_set_text(status_msg, locale_get("print.cancelled"));

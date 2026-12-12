@@ -49,13 +49,15 @@ int backend_zmq_send_job(const char *path, const char *source,
                          const char *uuid, const char *cloud_job_id,
                          float bed_target,
                          float head_target);
-int backend_zmq_send_pending_instruction(const char *instruction);
+int backend_zmq_send_pending_instruction(const char *uuid, const char *instruction);
+int backend_zmq_send_job_action(const char *uuid, const char *verb);
 
 /* Convenience: pause/resume/abort print. */
 int backend_zmq_pause(void);
 int backend_zmq_resume(void);
 int backend_zmq_abort(void);
-int backend_zmq_stop_print(void);
+/* Cluster Stop supplies a UUID. The local Web control uses NULL. */
+int backend_zmq_stop_print(const char *uuid);
 
 /* Borrow the current complete SSE event until the next call or deinit.
  * On success, len and revision are filled and revision is nonzero. */

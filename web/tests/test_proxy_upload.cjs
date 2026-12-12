@@ -22,8 +22,8 @@ const boundary = 'deneb-host-upload';
 const sockets = new Set();
 const children = [];
 
-async function withinDeadline(description, predicate) {
-    const end = performance.now() + DEADLINE_MS;
+async function withinDeadline(description, predicate, timeout = DEADLINE_MS) {
+    const end = performance.now() + timeout;
     do {
         if (predicate()) return;
         await delay(25);
@@ -107,12 +107,12 @@ function localeBody(length) {
     return prefix + 'x'.repeat(length - Buffer.byteLength(prefix + suffix)) + suffix;
 }
 
-function pausedLocale(apiSocket) {
+function pausedLocale(apiSocket, timeout = DEADLINE_MS) {
     const flag = path.join(path.dirname(apiSocket), 'small-send-buffer');
     fs.writeFileSync(flag, '', { flag: 'wx' });
     const socket = net.createConnection({ path: apiSocket, allowHalfOpen: true, highWaterMark: 1024 });
     trackSocket(socket);
-    socket.setTimeout(DEADLINE_MS, () => socket.destroy(new Error('Paused locale response timed out')));
+    socket.setTimeout(timeout, () => socket.destroy(new Error('Paused locale response timed out')));
     const received = [];
     const reply = new Promise((resolve, reject) => {
         socket.once('error', reject);
@@ -134,6 +134,29 @@ function pausedLocale(apiSocket) {
             return reply;
         },
         disconnect: () => socket.destroy()
+    };
+}
+
+// A local Unix socket lets us split the proxy's upstream writes precisely.
+function stagedRequest(apiSocket, first) {
+    const socket = net.createConnection({ path: apiSocket });
+    trackSocket(socket);
+    let data = '';
+    const result = new Promise((resolve, reject) => {
+        socket.setEncoding('utf8').on('data', chunk => { data += chunk; });
+        socket.once('error', reject);
+        socket.once('end', () => resolve(data));
+    });
+    result.catch(() => {});
+    if (first) socket.write(first);
+    return {
+        finish(last) {
+            assert.equal(data, '', 'API responded to an incomplete request');
+            socket.setTimeout(DEADLINE_MS, () => socket.destroy(new Error('API reply timed out')));
+            socket.end(last);
+            return result;
+        },
+        result
     };
 }
 
@@ -317,6 +340,9 @@ function digestAuthorization(challenge, password) {
         '", qop=auth, nc=' + nc + ', cnonce="' + cnonce + '"';
 }
 
+// A single persistent sibling lock serializes metadata replacement and cleanup.
+const pendingFiles = ['deneb-cluster-print-job.json', 'deneb-cluster-print-job.json.lock'];
+
 function countDescriptors(pid) {
     return fs.readdirSync('/proc/' + pid + '/fd').length;
 }
@@ -450,6 +476,24 @@ async function main() {
         const active = [api.pid, proxy.pid].map(countDescriptors);
         assert.ok(active[0] >= baseline[1] + SSE_CLIENTS, 'API accepted four SSE clients');
 
+        const owner = fs.statSync(apiSocket).ino;
+        const secondOwner = startService(apiBinary, [], root);
+        await withinDeadline('A second API owner remained alive', () => secondOwner.stopped);
+        assert.equal(secondOwner.process.exitCode, 1);
+        assert.match(secondOwner.log, /failed to create listen socket/);
+        assert.equal(fs.statSync(apiSocket).ino, owner);
+
+        const partial = stagedRequest(apiSocket, 'GET ' + STATUS_PATH + ' HTTP/1.1\r\nHo');
+        await assertResponsive(port, clients, advanceStatus, 'with a split upstream header');
+        assert.match(await partial.finish('st: localhost\r\n\r\n'), /^HTTP\/1\.1 200 OK\r\n/);
+        for (const header of ['Bad header', 'Content-Length : 0', 'Content-Length: 12x',
+            'Content-Length: 0\r\nContent-Length: 0',
+            'Transfer-Encoding: chunked', 'Content-Length: 4096', 'Content-Length: 52428801']) {
+            const malformed = stagedRequest(apiSocket);
+            assert.match(await malformed.finish('GET ' + STATUS_PATH + ' HTTP/1.1\r\n' +
+                header + '\r\n\r\n'), /^HTTP\/1\.1 400 Bad Request\r\n/);
+        }
+
         const interrupted = startUpload(port, archive, 'interrupted.ufp');
         await withinDeadline('Partial multipart data did not reach the API', uploadedBodyExists);
         await assertResponsive(port, clients, advanceStatus, 'during incomplete upload');
@@ -530,6 +574,7 @@ async function main() {
         assert.equal(result.code, 201, result.data);
         const response = JSON.parse(result.data);
         assert.equal(response.message, 'Print job accepted');
+        assert.match(response.uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
         assert.equal(response.name, 'completed.gcode');
         assert.equal(fs.readFileSync(path.join(spool, 'completed.gcode'), 'utf8'), gcode);
         assert.deepEqual(fs.readFileSync(path.join(root, 'deneb-active-thumb.rgb565')),
@@ -537,7 +582,7 @@ async function main() {
         const pending = JSON.parse(fs.readFileSync(pendingJob, 'utf8'));
         assert.equal(pending.length, 1);
         assert.equal(pending[0].path, 'spool/completed.gcode');
-        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
 
         // The proxy still translates chunked requests for the Content-Length API.
         const chunkedRetry = startUpload(port, archive, 'completed.ufp', { chunked: true });
@@ -545,6 +590,7 @@ async function main() {
         const duplicate = await chunkedRetry.finish();
         assert.equal(duplicate.code, 200, duplicate.data);
         assert.equal(JSON.parse(duplicate.data).message, 'Print job already queued');
+        assert.equal(JSON.parse(duplicate.data).uuid, response.uuid);
 
         // Keep the pending job while making the spool path unusable for staging.
         const savedSpool = path.join(root, 'saved-spool');
@@ -556,7 +602,7 @@ async function main() {
             assert.equal(failedStage.code, 500, failedStage.data);
             assert.equal(JSON.parse(failedStage.data).message, 'Failed to save file');
             assert.deepEqual(JSON.parse(fs.readFileSync(pendingJob, 'utf8')), pending);
-            assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+            assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         } finally {
             fs.rmSync(spool, { force: true });
             fs.renameSync(savedSpool, spool);
@@ -573,10 +619,17 @@ async function main() {
         const credentials = JSON.parse(setup.data);
         assert.equal(credentials.auth_enabled, true);
 
-        // A boundary parameter selects spooling. Login still needs the JSON body prefix.
+        const loginBody = JSON.stringify({ password });
+        const split = stagedRequest(apiSocket, 'POST /api/v1/deneb/auth HTTP/1.1\r\n' +
+            'Content-Type: application/json\r\nContent-Length: ' + Buffer.byteLength(loginBody) +
+            '\r\n\r\n' + loginBody.slice(0, 5));
+        await assertResponsive(port, clients, advanceStatus, 'with a split login body');
+        assert.match(await split.finish(loginBody.slice(5)), /^HTTP\/1\.1 200 OK\r\n/);
+
+        // A boundary parameter selects spooling. Login still needs the complete JSON body.
         const login = startSocketPost(apiSocket, '/api/v1/deneb/auth',
             'application/json; boundary=' + boundary,
-            Buffer.from(JSON.stringify({ password })), Buffer.from('\r\n'));
+            Buffer.from(loginBody.slice(0, 5)), Buffer.from(loginBody.slice(5)));
         await withinDeadline('JSON login did not enter the spooled POST path', uploadedBodyExists);
         await assertResponsive(port, clients, advanceStatus, 'during the spooled JSON login');
         const loginReply = await login.finish();
@@ -604,7 +657,7 @@ async function main() {
         for (const upload of uploads.slice(2)) upload.cancel();
         await withinDeadline('Eight-slot test retained upload files or descriptors', () =>
             countDescriptors(api.pid) === active[0] &&
-            fs.readdirSync(temp).join() === 'deneb-cluster-print-job.json');
+            fs.readdirSync(temp).sort().join() === pendingFiles.join());
 
         const digest = digestAuthorization(rejected, password);
         const digestAccepted = await authorizedUpload([digest]).finish();
@@ -655,6 +708,20 @@ async function main() {
         await withinDeadline('Paused responses did not release their sockets', () =>
             countDescriptors(api.pid) === active[0] && sockets.size === SSE_CLIENTS);
 
+        // No client-side timers. Only the server can release these three descriptors.
+        const stalled = pausedLocale(apiSocket, 0);
+        await stalled.started;
+        const idle = stagedRequest(apiSocket);
+        const unfinished = stagedRequest(apiSocket, 'GET ' + STATUS_PATH + ' HTTP/1.1\r\n');
+        await withinDeadline('Stalled reader and two waiting requests did not connect', () =>
+            countDescriptors(api.pid) === active[0] + 3);
+        await assertResponsive(port, clients, advanceStatus, 'with blocked API peers');
+        await withinDeadline('HTTP wait deadlines did not release all three API sockets', () =>
+            countDescriptors(api.pid) === active[0], 5000);
+        assert.deepEqual(await Promise.all([idle.result, unfinished.result]), ['', '']);
+        stalled.disconnect();
+        await assertResponsive(port, clients, advanceStatus, 'after expiring blocked API peers');
+
         const latestStatus = clients[0].lastEvent;
         for (const client of clients) client.close();
         await withinDeadline('Client, API, or lighttpd descriptors did not return to idle', () =>
@@ -671,6 +738,8 @@ async function main() {
             sockets.size === 0 &&
             [process.pid, api.pid, proxy.pid].every((pid, index) => countDescriptors(pid) === baseline[index]));
 
+        const beforeRestart = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, token));
+        await assertResponsive(port, beforeRestart, advanceStatus, 'before API restart');
         armExtraction();
         const terminating = startUpload(port, archive, 'shutdown-finalization.ufp');
         void terminating.finish();
@@ -679,16 +748,28 @@ async function main() {
         await withinDeadline('API shutdown left an active extractor', () =>
             children[0].stopped && !fs.existsSync('/proc/' + terminatingPid));
         assert.equal(api.exitCode, 0);
-        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+        await withinDeadline('Shutdown left proxy or client sockets open', () =>
+            sockets.size === 0 && countDescriptors(proxy.pid) === baseline[2]);
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         assert.deepEqual(fs.readdirSync(spool), ['completed.gcode']);
 
-        fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=0\n');
-        startService(apiBinary, [], root);
+        const restarted = startService(apiBinary, [], root).process;
         await withinDeadline('Authenticated deneb-api socket did not start', () => fs.existsSync(apiSocket));
         const unauthorized = await get(port, '/api/v1/auth/verify');
         assert.equal(unauthorized.code, 401);
         assert.match(unauthorized.headers['www-authenticate'], /^Digest realm="[^"]+", nonce="[a-f0-9]+", qop="auth"$/);
         assert.deepEqual(JSON.parse(unauthorized.data), { message: 'Unauthorized' });
+        const session = await startSocketPost(apiSocket, '/api/v1/deneb/auth', 'application/json',
+            Buffer.from(loginBody), Buffer.alloc(0)).finish();
+        assert.match(session, /^HTTP\/1\.1 200 OK\r\n/);
+        const restored = JSON.parse(session.slice(session.indexOf('\r\n\r\n') + 4));
+        assert.ok(restored.token);
+        const afterRestart = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, restored.token));
+        await assertResponsive(port, afterRestart, advanceStatus, 'after API restart');
+        for (const client of afterRestart) client.close();
+        await withinDeadline('Restarted stack did not return to idle', () =>
+            sockets.size === 0 && [process.pid, restarted.pid, proxy.pid].every(
+                (pid, index) => countDescriptors(pid) === baseline[index]));
     } catch (error) {
         for (const child of children) process.stderr.write(child.log);
         throw error;
@@ -740,7 +821,7 @@ async function testThumbnailUploads() {
         const skipped = await halfClosedUpload(apiSocket, makeArchive([overBudget]), 'large-preview.ufp');
         assert.match(skipped, /^HTTP\/1\.1 201 Created\r\n/);
         assert.equal(fs.existsSync(thumbnailPath), false);
-        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         assert.equal(fs.readFileSync(path.join(root, 'spool/large-preview.gcode'), 'utf8'), gcode);
         fs.rmSync(pendingJob);
 
@@ -766,7 +847,7 @@ async function testThumbnailUploads() {
             expectedPreview.writeUInt16LE(color, pixel * 2);
         }
         assert.deepEqual(fs.readFileSync(thumbnailPath), expectedPreview);
-        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         fs.rmSync(pendingJob);
         fs.rmSync(thumbnailPath);
 
@@ -775,7 +856,7 @@ async function testThumbnailUploads() {
         assert.match(late, /^HTTP\/1\.1 201 Created\r\n/);
         assert.equal(fs.existsSync(thumbnailPath), false);
         assert.equal(fs.readFileSync(path.join(root, 'spool/late-preview.gcode'), 'utf8'), gcode);
-        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
     } catch (error) {
         if (api) process.stderr.write(api.log);
         throw error;

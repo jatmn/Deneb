@@ -7,6 +7,8 @@
 #include "macro_control.h"
 #include "pause_resume_control.h"
 
+#include <string.h>
+
 int deneb_command_dispatch_handle(deneb_print_service_t *svc,
                                   const deneb_command_t *cmd,
                                   char *reply, size_t reply_sz)
@@ -14,7 +16,24 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
     if (!svc || !cmd || !reply || reply_sz == 0)
         return -1;
 
+    /* The status seen by the caller can predate a job change. Recheck
+     * here in the same service iteration that applies the action. */
+    if ((cmd->type == DENEB_COMMAND_PAUSE || cmd->type == DENEB_COMMAND_RESUME ||
+         cmd->type == DENEB_COMMAND_ABORT) && cmd->uuid[0] &&
+        strcmp(cmd->uuid, svc->status.uuid)) {
+        deneb_command_reply_json(reply, reply_sz, "stale", "Print job changed");
+        return -1;
+    }
     switch (cmd->type) {
+        case DENEB_COMMAND_CHECK_IDLE:
+            if (svc->status.fault || deneb_print_service_has_active_work(svc) ||
+                (svc->status.state != DENEB_PRINT_STATE_IDLE &&
+                 svc->status.state != DENEB_PRINT_STATE_COMPLETE)) {
+                deneb_command_reply_json(reply, reply_sz, "stale", "Printer is busy");
+                return -1;
+            }
+            return deneb_command_reply_ok(reply, reply_sz, "idle");
+
         case DENEB_COMMAND_GCODE:
             return deneb_gcode_control_run(svc, cmd, reply, reply_sz);
 

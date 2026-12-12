@@ -6,11 +6,27 @@
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-static int has_prefix(const char *line, const char *prefix)
+/* Connect sends adjacent fields, e.g. Z:3.75E:-1.50. scanf may consume
+ * the E as an incomplete exponent. strtof stops before that field label. */
+static int parse_position_field(const char **cursor, char axis, float *value)
 {
-    return line && prefix && strncmp(line, prefix, strlen(prefix)) == 0;
+    const char *p = *cursor;
+    char *end;
+    if (p[0] != axis || p[1] != ':')
+        return 0;
+    p += 2;
+    *value = strtof(p, &end);
+    if (end == p || !isfinite(*value) ||
+        (axis == 'E' && *end && !isspace((unsigned char)*end) &&
+         strncmp(end, "R0:", 3) != 0))
+        return 0;
+    while (isspace((unsigned char)*end))
+        end++;
+    *cursor = end;
+    return 1;
 }
 
 static int parse_temperature_pair(const char *line, const char *key,
@@ -284,8 +300,11 @@ deneb_status_parse_result_t deneb_status_parse_marlin_line(deneb_status_t *statu
     if (parse_home_distance(line, status))
         return DENEB_PARSE_HOME_DISTANCE;
 
-    if (has_prefix(line, "X:") &&
-        sscanf(line, "X:%f Y:%f Z:%f E:%f", &x, &y, &z, &e) == 4) {
+    const char *cursor = line;
+    if (parse_position_field(&cursor, 'X', &x) &&
+        parse_position_field(&cursor, 'Y', &y) &&
+        parse_position_field(&cursor, 'Z', &z) &&
+        parse_position_field(&cursor, 'E', &e)) {
         status->x = x;
         status->y = y;
         status->z = z;

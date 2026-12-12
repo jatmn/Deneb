@@ -43,6 +43,7 @@ void deneb_print_job_summary_init_queued(deneb_print_job_summary_t *summary,
                                          const char *name);
 int deneb_print_job_summary_format_queued_response(const char *message,
                                                    const char *name,
+                                                   const char *job_uuid,
                                                    char *out,
                                                    size_t out_sz);
 int deneb_print_job_summary_format_um_response(

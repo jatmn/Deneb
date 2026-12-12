@@ -214,6 +214,20 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-status-only-tests COMMAND deneb-status-only-tests)
     set_tests_properties(deneb-status-only-tests PROPERTIES TIMEOUT 5)
 
+    add_executable(deneb-connect-contract-tests tests/test_connect_contract.c)
+    target_link_libraries(deneb-connect-contract-tests PRIVATE deneb-printsvc-core)
+    add_test(NAME deneb-connect-contract-tests COMMAND deneb-connect-contract-tests)
+    add_test(NAME deneb-connect-inventory
+        COMMAND awk -f check-inventory.awk
+            "${CMAKE_SOURCE_DIR}/../docs/evidence/MARLIN_COMMAND_PROTOCOL_AUDIT.md"
+            commands.tsv responses.tsv packets.tsv)
+    add_test(NAME deneb-connect-mutations
+        COMMAND sh check-mutations.sh "$<TARGET_FILE:deneb-connect-contract-tests>"
+            "${CMAKE_SOURCE_DIR}/../docs/evidence/MARLIN_COMMAND_PROTOCOL_AUDIT.md")
+    set_tests_properties(deneb-connect-contract-tests deneb-connect-inventory
+        deneb-connect-mutations
+        PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/connect-v1")
+
     add_executable(deneb-diagnostics-rotation-tests
         tests/test_diagnostics_rotation.c
         src/diagnostics_log.c
@@ -256,6 +270,17 @@ if(BUILD_HOST_STUB)
 endif()
 
 find_program(SH_EXECUTABLE sh)
+if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
+    # Keep this offline diagnostic out of the image and controller service.
+    add_executable(deneb-slicer-preflight tools/slicer_preflight.c src/gcode_rewrite.c)
+    target_include_directories(deneb-slicer-preflight PRIVATE src ../common/print)
+    if(SH_EXECUTABLE)
+        add_test(NAME deneb-slicer-preflight-tests COMMAND "${SH_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_slicer_preflight.sh"
+            "$<TARGET_FILE:deneb-slicer-preflight>")
+        set_tests_properties(deneb-slicer-preflight-tests PROPERTIES TIMEOUT 10)
+    endif()
+endif()
 if(SH_EXECUTABLE)
     add_test(
         NAME deneb-printsvc-smoke-selftest

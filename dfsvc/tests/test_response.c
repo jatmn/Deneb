@@ -18,7 +18,8 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 #define PRINTERS "/cluster-api/v1/printers"
 #define JOBS "/cluster-api/v1/print_jobs"
 #define STATUS "/api/v1/printer/status"
-#define ACTION "/cluster-api/v1/print_jobs/0/action"
+#define JOB_UUID "11111111-2222-4333-8aaa-bbbbbbbbbbbb"
+#define ACTION "/cluster-api/v1/print_jobs/" JOB_UUID "/action"
 
 typedef struct {
     const char *method;
@@ -66,7 +67,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
                 assert(n > 0);
                 got += (size_t)n;
             }
-            assert(memcmp(body, "cancel", 6) == 0);
+            assert(memcmp(body, "resume", 6) == 0);
         }
 
         char header[1024];
@@ -110,7 +111,7 @@ static void test_local_http(void)
     char out[64];
     assert(local_api_request("GET", STATUS, NULL, out, sizeof(out)) == 200);
     assert(strcmp(out, "\"idle\"") == 0);
-    assert(local_api_request("PUT", ACTION, "cancel", out, sizeof(out)) == 409);
+    assert(local_api_request("PUT", ACTION, "resume", out, sizeof(out)) == 409);
     assert(strcmp(out, "conflict") == 0);
     assert(local_api_request("GET", STATUS, NULL, out, 1) == 204 && !out[0]);
     assert(local_api_request("GET", STATUS, NULL, out, 8) == 200);
@@ -258,6 +259,38 @@ static void test_masked_frames(void)
     assert(ws_send_text(&ws, text) == -1 && capture_size == fail_after && masks == 6);
 }
 
+static void test_action_confirmation(void)
+{
+    const local_reply_t replies[] = {
+        {"PUT", ACTION, 200, "{\"message\":\"OK\"}", 0, false},
+        {"PUT", ACTION, 200, "{\"message\":\"Command accepted. Check job status. Do not retry.\"}", 0, false},
+        {"PUT", ACTION, 200, "{\"message\":\"Command unconfirmed. Check job status. Do not retry.\"}", 0, false},
+        {"PUT", ACTION, 204, "", 0, false}
+    };
+    ws_client_t ws = {0};
+    size_t count = sizeof(replies) / sizeof(replies[0]);
+    pid_t pid = serve_replies(replies, count);
+    fail_after = sizeof(captured);
+    for (size_t i = 0; i < count; ++i) {
+        capture_size = 0;
+        handle_print_job_action_request(&ws, "{\"cluster_job_id\":\"" JOB_UUID "\",\"action\":\"resume\"}");
+        assert(capture_size > 6 && captured[0] == 0x81 && (captured[1] & 0x80));
+        size_t len = captured[1] & 0x7f;
+        size_t mask = 2;
+        if (len == 126) {
+            len = (size_t)captured[2] * 256 + captured[3];
+            mask = 4;
+        }
+        char response[256];
+        assert(len < sizeof(response) && capture_size == len + mask + 4);
+        for (size_t j = 0; j < len; ++j)
+            response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]);
+        response[len] = 0;
+        assert(strstr(response, i ? "\"status\":\"failed\"" : "\"status\":\"success\""));
+    }
+    finish_replies(pid);
+}
+
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
@@ -271,6 +304,7 @@ int main(void)
     test_coalesced_reply(true);
     test_status_json();
     test_masked_frames();
+    test_action_confirmation();
     assert(chdir("/") == 0 && rmdir(dir) == 0);
     return 0;
 }

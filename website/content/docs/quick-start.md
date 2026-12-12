@@ -53,7 +53,7 @@ build checks an already mounted volume. In interactive tests you can choose
 The RAM monitor cannot accept a replacement or prepare a blank card.
 
 The first image will not do everything UltiMaker firmware does. Known gaps
-are print thumbnails, the pages shown when the material or nozzle does not
+are print thumbnails, local print warnings when the material or nozzle does not
 match a print file, the material browser by brand, type, and color, and
 UltiMaker's welcome, recovered-print, and fault pages. Closing those gaps, and
 finishing the features Deneb adds, is step 7 of the
@@ -123,15 +123,23 @@ It is updated in the same change that starts or finishes a step.
 | 3 | Deneb's own tool writes the motion-controller firmware | The native tool checked the supplied firmware and passed a complete simulated write and readback. The RAM image can only inspect the file. No printer has been programmed with this tool |
 | 4 | Install from UltiMaker firmware with one file | Private offline checks passed under both filenames. No installer is available. Both screens still need testing |
 | 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | On one printer, build `990bce4` showed the full-screen artwork through startup. A light moved back and forth with occasional pauses. The screen stays black while the bootloader loads the test image from USB. The USB file matched its checksum. The RAM check used three partial CRC32 readings because no complete reply came through. An earlier RAM test detected two card partitions without mounting them. Update signatures, setup and HTTPS have only been tested on a computer. There is no release or working reset yet |
-| 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Not started. Results from the earlier install do not count for the image |
-| 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Not started. Parts exist and are listed on the feature pages; none is tested on the image |
-| 8 | Deneb's own motion-controller firmware with published source | Not started |
+| 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Computer tests cover pausing in place, resuming, stopping and reconnecting Web clients. Physical stopping and safe printing remain unproven |
+| 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Computer tests cover queued material and nozzle changes and an offline slicer checker. The full comparison on the printer is pending |
+| 8 | Deneb's own motion-controller firmware with published source | The existing controller protocol has computer tests. Replacement firmware has not been built |
 
 No install file is offered to users before steps 1 to 6 of this table are
 done. Steps 1 to 4 make the install possible and recoverable. Step 6 closes
 the known safety problems on the image, such as Pause letting motion
 continue. Builds made before then are for developers to test. The project
 status holds the engineering detail and the evidence behind each step.
+
+The print service has a known Pause limitation in computer tests. If the job
+has already turned off the nozzle when you pause, you cannot resume it.
+Stop ends the job. Deneb keeps checking the reported position while paused.
+A missing or invalid position report can stop the job. Resume waits for
+two matching temperature reports and any bed heating interrupted by Pause.
+Stop manual heating before starting a new job. These behaviors still need
+testing on the printer.
 
 ## What you can do today
 

@@ -92,6 +92,63 @@ conflicts waiting for user confirmation, and starts no-conflict jobs with a
 native `JOB` command. The native `deneb-printsvc` milestone still owns the final
 driver-side replacement and live validation of this flow.
 
+When the backend accepts a pending Continue or Cancel but the queue file
+cannot be updated, the action endpoint returns HTTP 200 with the message
+`Command accepted. Check job status. Do not retry.` This acknowledges
+receipt only. The API and touchscreen share a nonblocking claim on a
+pending record. A previously accepted Continue blocks another start but
+still permits Cancel. An accepted Cancel blocks both actions. Clearing the
+queue or registering a new job resets the guard. It survives a client
+restart while the queue and its lock file remain. An accepted active Stop
+with a queue cleanup failure also returns HTTP 200 with a warning. Check
+the actual printer state before taking further action.
+
+A missing or invalid reply after a queued action, or an existing claim,
+returns HTTP 200 with `Command unconfirmed. Check job status. Do not retry.`
+The service may already have acted. The same guard prevents duplicate
+actions. A pre-send failure or explicit rejection releases the claim.
+
+If Continue is unconfirmed and no print starts, the service may refuse
+Cancel because there is no active print to abort. The touchscreen cannot
+clear that claim. First verify the printer is idle, the original request
+has settled and the same entry is still queued. Only then can a local
+client clear the queue with `DELETE /cluster-api/v1/print_jobs/{uuid}`.
+Success returns an empty HTTP 204. **DELETE aborts a matching active print.**
+Never send it as an automatic fallback or while the outcome is uncertain.
+
+Before clearing a queued job, the API holds the queue lock and asks the
+print service to confirm it is idle. A busy reply returns HTTP 409 and
+a missing confirmation returns HTTP 503. Both leave the entry and its
+claims intact.
+
+The Web API and cluster PUT share a three-second window for suppressing
+duplicate Stop requests for the same job. A different UUID gets its own
+Stop immediately. After the window ends, an explicit Stop reaches the
+service even if the job still appears active. DELETE for a matching
+active job sends a separate UUID-checked abort.
+
+Use the job UUID from the upload reply or the cluster job list for both PUT
+and DELETE. The API keeps a valid nonzero job instance UUID or assigns a
+fresh UUID when one is missing or invalid. Clients must never reuse a job
+instance UUID for a different job. A placeholder or mismatched UUID returns
+HTTP 409. The API checks queue identity under the metadata lock. For active
+commands, the print service rechecks the UUID before acting. Digital Factory
+forwards its cluster job ID and reports failure if it cannot identify the job.
+
+If the API cannot read a tracker from an existing queue file, including
+an empty or truncated file, the cluster action endpoint returns HTTP 503
+`Missing queue tracker` for Resume, Continue, Print, Force and Start,
+even with a paused print. These actions share a route,
+so the API cannot safely infer which job the caller meant. After verifying
+the active job, use Resume in the Web UI. It uses the separate
+`PUT /api/v1/print_job/state` endpoint and leaves the queue intact.
+With no queue file, cluster Resume still targets the active job.
+
+Digital Factory receives a failed action response for an unconfirmed
+result. The bridge reports success only for an explicit local OK and
+does not automatically repeat an action. Check the printer even when the
+remote client reports failure, since the command may have been accepted.
+
 ## Cura Plugin Build
 
 The published package is

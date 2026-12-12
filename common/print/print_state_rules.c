@@ -6,6 +6,16 @@
 
 #include <string.h>
 
+int deneb_print_req_is_manual_heating(const char *req)
+{
+    return deneb_str_eq_ci(req, DENEB_PRINT_REQ_MANUAL_HEATING);
+}
+
+int deneb_print_req_is_manual_stopping(const char *req)
+{
+    return deneb_str_eq_ci(req, DENEB_PRINT_REQ_MANUAL_STOPPING);
+}
+
 int deneb_print_req_is_print(const char *req)
 {
     static const char *const print_reqs[] = {
@@ -47,7 +57,7 @@ int deneb_print_req_is_abort(const char *req)
 {
     static const char *const abort_reqs[] = {
         DENEB_COMMAND_VERB_ABORT, "Abort", DENEB_PRINT_REQ_ABORTING, "ABORTING",
-        "BUSY_ABORTING",
+        "BUSY_ABORTING", DENEB_PRINT_REQ_MANUAL_STOPPING,
         NULL
     };
 
@@ -304,10 +314,13 @@ const char *deneb_print_status_label_with_req(int connected, int has_error,
         return "paused";
     if (!connected)
         return "offline";
+    if (deneb_print_req_is_manual_heating(req))
+        return DENEB_PRINT_PHASE_NAME_HEATING;
     if (deneb_str_eq_ci(req, DENEB_PRINT_REQ_PAUSING) &&
         (native_active || is_active))
         return "pausing";
-    if (deneb_print_req_is_abort(req) && (native_active || is_active))
+    if (deneb_print_req_is_manual_stopping(req) ||
+        (deneb_print_req_is_abort(req) && (native_active || is_active)))
         return "aborting";
     if (is_active)
         return "printing";
@@ -401,6 +414,12 @@ int deneb_print_is_cluster_guid(const char *uuid)
     return 1;
 }
 
+int deneb_print_is_job_uuid(const char *uuid)
+{
+    return deneb_print_is_cluster_guid(uuid) &&
+           strcmp(uuid, DENEB_PRINT_DEFAULT_CLUSTER_JOB_UUID) != 0;
+}
+
 const char *deneb_print_cluster_job_uuid_or_default(const char *uuid)
 {
     if (!deneb_print_is_cluster_guid(uuid))
@@ -473,6 +492,8 @@ deneb_print_display_state_t deneb_print_display_state_with_req(
         return DENEB_PRINT_DISPLAY_STATE_COOLING;
     if (is_paused)
         return DENEB_PRINT_DISPLAY_STATE_PAUSED;
+    if (deneb_print_req_is_manual_heating(req))
+        return DENEB_PRINT_DISPLAY_STATE_HEATING;
     if (deneb_str_eq_ci(req, DENEB_PRINT_REQ_PAUSING))
         return DENEB_PRINT_DISPLAY_STATE_PAUSING;
     if (has_preparing_context && time_total <= 0)
@@ -509,13 +530,7 @@ void deneb_print_stop_guard_init(deneb_print_stop_guard_t *guard,
 int deneb_print_stop_guard_begin(deneb_print_stop_guard_t *guard,
                                  long long now_ms)
 {
-    if (!guard)
-        return 0;
-
-    if (guard->in_flight && guard->last_stop_ms >= 0 &&
-        now_ms - guard->last_stop_ms < guard->cooldown_ms)
-        return 0;
-    if (guard->in_flight)
+    if (!guard || deneb_print_stop_guard_inflight(guard, now_ms))
         return 0;
 
     guard->in_flight = 1;
@@ -524,15 +539,12 @@ int deneb_print_stop_guard_begin(deneb_print_stop_guard_t *guard,
 }
 
 int deneb_print_stop_guard_inflight(deneb_print_stop_guard_t *guard,
-                                    long long now_ms,
-                                    int has_active_context)
+                                    long long now_ms)
 {
     if (!guard || !guard->in_flight || guard->last_stop_ms < 0)
         return 0;
 
     if (now_ms - guard->last_stop_ms < guard->cooldown_ms)
-        return 1;
-    if (has_active_context)
         return 1;
 
     deneb_print_stop_guard_clear(guard);

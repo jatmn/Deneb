@@ -2,15 +2,31 @@
 #ifndef DENEB_COMMON_PENDING_JOB_DISPATCH_H
 #define DENEB_COMMON_PENDING_JOB_DISPATCH_H
 
+#include "command_format.h"
 #include "print_job_file.h"
+#include "pending_job_file.h"
 
 typedef struct {
     void *ctx;
     int (*start_allowed)(void *ctx);
+    /* Both send callbacks propagate DENEB_COMMAND_UNCONFIRMED if the
+     * request left the client but there was no definitive reply. */
     int (*send_abort)(void *ctx);
     int (*send_job)(void *ctx, const deneb_print_job_start_plan_t *plan);
 } deneb_pending_job_dispatch_ops_t;
 
+/* A stale prompt must be dismissed without issuing an instruction. */
+#define DENEB_PENDING_CONFLICT_STALE DENEB_COMMAND_STALE
+/* Accepted by the backend. Do not repeat the command on a cleanup error. */
+#define DENEB_PENDING_CONFLICT_CLEANUP_FAILED (-3)
+int deneb_pending_job_dispatch_conflict(
+    const deneb_pending_job_file_t *shown,
+    const char *instruction,
+    const deneb_pending_job_dispatch_ops_t *ops);
+
+int deneb_pending_job_dispatch_uuid(
+    const char *uuid, const char *instruction,
+    const deneb_pending_job_dispatch_ops_t *ops);
 int deneb_pending_job_dispatch_default(
     const char *instruction,
     const deneb_pending_job_dispatch_ops_t *ops);

@@ -82,15 +82,13 @@ const char *backend_get_print_backend_command_url(void) { return backend_route.c
 int backend_is_ready(void) { return state.connected && !state.has_error; }
 int backend_print_start_allowed(void)
 {
-    return state.manual_state != DENEB_MANUAL_RUNNING &&
-        state.manual_state != DENEB_MANUAL_CANCELLING &&
+    return !deneb_status_state_manual_busy(&state) &&
         deneb_print_start_allowed(state.connected, state.has_error,
                                      state.is_paused, state.is_printing);
 }
 int backend_manual_action_allowed(void)
 {
-    return state.manual_state != DENEB_MANUAL_RUNNING &&
-        state.manual_state != DENEB_MANUAL_CANCELLING &&
+    return !deneb_status_state_manual_busy(&state) &&
         deneb_print_manual_action_allowed(state.connected, state.has_error,
                                              state.is_paused,
                                              state.is_printing);
@@ -105,7 +103,13 @@ int backend_send_job(const char *path, const char *source, const char *uuid,
     (void)path; (void)source; (void)uuid; (void)bed_target; (void)head_target;
     return 0;
 }
-int backend_send_pending_instruction(const char *instruction) { (void)instruction; return 0; }
+int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
+                                     const char *instruction)
+{
+    (void)shown;
+    (void)instruction;
+    return 0;
+}
 int backend_send_command(const char *cmd, const char *args) { (void)cmd; (void)args; return 0; }
 int backend_abort_print(void) { return 0; }
 int backend_cancel_manual(uint64_t operation)
@@ -514,16 +518,14 @@ int backend_is_ready(void)
 
 int backend_print_start_allowed(void)
 {
-    return state.manual_state != DENEB_MANUAL_RUNNING &&
-        state.manual_state != DENEB_MANUAL_CANCELLING &&
+    return !deneb_status_state_manual_busy(&state) &&
         deneb_print_start_allowed(state.connected, state.has_error,
                                      state.is_paused, state.is_printing);
 }
 
 int backend_manual_action_allowed(void)
 {
-    return state.manual_state != DENEB_MANUAL_RUNNING &&
-        state.manual_state != DENEB_MANUAL_CANCELLING &&
+    return !deneb_status_state_manual_busy(&state) &&
         deneb_print_manual_action_allowed(state.connected, state.has_error,
                                              state.is_paused,
                                              state.is_printing);
@@ -537,8 +539,7 @@ int backend_is_stop_print_inflight(void)
 
     return deneb_print_stop_guard_inflight(
         &stop_guard,
-        (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL,
-        deneb_status_state_has_print_context(&state));
+        (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL);
 }
 
 static int send_rpc(const char *msg, size_t len)
@@ -571,12 +572,12 @@ static int send_rpc(const char *msg, size_t len)
         if (rc < 0) {
             zmq_msg_close(&reply);
             close_rpc_socket();
-            return -1;
+            return DENEB_COMMAND_UNCONFIRMED;
         }
-        int accepted = deneb_command_reply_accepted(
+        int result = deneb_command_reply_result(
             zmq_msg_data(&reply), zmq_msg_size(&reply));
         last_operation_id = 0;
-        if (accepted) {
+        if (result == 0) {
             char json[1025];
             size_t size = zmq_msg_size(&reply);
             if (size >= sizeof(json))
@@ -588,7 +589,7 @@ static int send_rpc(const char *msg, size_t len)
                 last_operation_id = deneb_manual_id_parse(id);
         }
         zmq_msg_close(&reply);
-        return accepted ? 0 : -1;
+        return result;
     }
 
     if (rc == 0)
@@ -598,7 +599,7 @@ static int send_rpc(const char *msg, size_t len)
         fprintf(stderr, "backend: rpc poll failed: %s\n",
                 zmq_strerror(errno));
     close_rpc_socket();
-    return -1;
+    return DENEB_COMMAND_UNCONFIRMED;
 }
 
 static int send_formatted_rpc(const char *msg, int len, size_t msg_size)
@@ -672,7 +673,8 @@ static int pending_dispatch_job(void *ctx,
                             plan->bed_target, plan->nozzle_target);
 }
 
-int backend_send_pending_instruction(const char *instruction)
+int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
+                                     const char *instruction)
 {
     deneb_pending_job_dispatch_ops_t ops = {
         NULL,
@@ -683,7 +685,7 @@ int backend_send_pending_instruction(const char *instruction)
 
     fprintf(stderr, "backend: send pending instruction=%s\n",
             instruction ? instruction : "(none)");
-    return deneb_pending_job_dispatch_default(instruction, &ops);
+    return deneb_pending_job_dispatch_conflict(shown, instruction, &ops);
 }
 
 int backend_send_command(const char *cmd, const char *args_json)
@@ -746,8 +748,7 @@ int backend_stop_print(void)
         deneb_print_stop_guard_clear(&stop_guard);
         return -1;
     }
-    deneb_pending_job_file_clear_default();
-    return 0;
+    return deneb_pending_job_file_clear_after_stop() == 0 ? 0 : BACKEND_STOP_QUEUE_UNCLEARED;
 }
 
 void backend_deinit(void)

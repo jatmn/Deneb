@@ -8,12 +8,23 @@
 #include "status.h"
 
 typedef struct {
+    uint8_t sequence;
+    bool pending;
+    bool has_head;
+    bool has_bed;
+    bool confirmed;
+    bool previous_hot;
+} deneb_resume_probe_t;
+
+typedef struct {
     deneb_status_t *status;
+    deneb_resume_probe_t *resume_probe;
     deneb_heater_wait_t *heater_wait;
     deneb_flow_control_t *flow;
     deneb_serial_transport_t *serial;
     int *serial_ready;
     int allow_sequence_resync;
+    int hold_position;
 } deneb_motion_runtime_t;
 
 int deneb_motion_runtime_open(deneb_motion_runtime_t *runtime);

@@ -8,6 +8,8 @@
 #include <unistd.h>
 
 #include "backend_zmq.h"
+#include "command_format.h"
+#include "pending_job_file.h"
 #include "print_job_file.h"
 
 int __real_deneb_print_job_file_metadata_load(const char *path,
@@ -26,6 +28,21 @@ int __wrap_deneb_print_job_file_metadata_load(const char *path,
     if (unlink("fail-metadata-read") == 0)
         return -1;
     return __real_deneb_print_job_file_metadata_load(path, meta);
+}
+
+int __real_backend_zmq_send_command(const char *cmd, const char *args);
+int __wrap_backend_zmq_send_command(const char *cmd, const char *args)
+{
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE)) {
+        /* A second descriptor must not be able to claim the queue here. */
+        if (deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)
+            _exit(1);
+        if (unlink("service-busy") == 0)
+            return DENEB_COMMAND_STALE;
+        if (unlink("idle-reply-lost") == 0)
+            return DENEB_COMMAND_UNCONFIRMED;
+    }
+    return __real_backend_zmq_send_command(cmd, args);
 }
 
 int __real_accept4(int fd, struct sockaddr *addr, socklen_t *addrlen, int flags);
@@ -77,4 +94,29 @@ const char *__wrap_backend_zmq_get_status_event(size_t *len, uint64_t *revision)
     *len = event_len;
     *revision = cached_revision;
     return event;
+}
+
+/* Force a post-acceptance storage failure without changing the queue. */
+int __real_deneb_pending_job_file_finish_locked(const char *path,
+    const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan);
+
+int __wrap_deneb_pending_job_file_finish_locked(const char *path,
+    const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan)
+{
+    if (unlink("block-pending-cleanup") == 0)
+        return -1;
+    return __real_deneb_pending_job_file_finish_locked(path, job, plan);
+}
+
+int __real_deneb_pending_job_file_clear_after_stop(void);
+int __wrap_deneb_pending_job_file_clear_after_stop(void)
+{
+    if (unlink("block-stop-cleanup") != 0)
+        return __real_deneb_pending_job_file_clear_after_stop();
+    int fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    if (fd < 0)
+        _exit(1);
+    int rc = __real_deneb_pending_job_file_clear_after_stop();
+    close(fd);
+    return rc;
 }

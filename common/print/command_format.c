@@ -272,45 +272,50 @@ static int reply_string(const char **p, const char *end,
     return -1;
 }
 
-int deneb_command_reply_accepted(const void *data, size_t size)
+int deneb_command_reply_result(const void *data, size_t size)
 {
     const char *p = data;
     const char *end;
-    int accepted = 0;
+    int result = DENEB_COMMAND_UNCONFIRMED;
     int seen_status = 0;
 
     if (!data || !size || size > 1024)
-        return 0;
+        return DENEB_COMMAND_UNCONFIRMED;
     end = p + size;
     reply_space(&p, end);
     if (p == end || *p++ != '{')
-        return 0;
+        return DENEB_COMMAND_UNCONFIRMED;
     for (;;) {
         const char *key, *value;
         size_t key_len, value_len;
         reply_space(&p, end);
         if (reply_string(&p, end, &key, &key_len) != 0)
-            return 0;
+            return DENEB_COMMAND_UNCONFIRMED;
         reply_space(&p, end);
         if (p == end || *p++ != ':')
-            return 0;
+            return DENEB_COMMAND_UNCONFIRMED;
         reply_space(&p, end);
         if (reply_string(&p, end, &value, &value_len) != 0)
-            return 0;
+            return DENEB_COMMAND_UNCONFIRMED;
         if (key_len == 6 && memcmp(key, "status", 6) == 0) {
             if (seen_status++)
-                return 0;
-            accepted = value_len == 2 && memcmp(value, "ok", 2) == 0;
+                return DENEB_COMMAND_UNCONFIRMED;
+            if (value_len == 2 && memcmp(value, "ok", 2) == 0)
+                result = 0;
+            else if (value_len == 5 && memcmp(value, "error", 5) == 0)
+                result = -1;
+            else if (value_len == 5 && memcmp(value, "stale", 5) == 0)
+                result = DENEB_COMMAND_STALE;
         }
         reply_space(&p, end);
         if (p == end)
-            return 0;
+            return DENEB_COMMAND_UNCONFIRMED;
         if (*p == '}') {
             ++p;
             reply_space(&p, end);
-            return p == end && accepted;
+            return p == end ? result : DENEB_COMMAND_UNCONFIRMED;
         }
         if (*p++ != ',')
-            return 0;
+            return DENEB_COMMAND_UNCONFIRMED;
     }
 }

@@ -142,6 +142,14 @@ static int parse_sync_packet(const char *line, char *code, uint8_t *sequence,
     return 1;
 }
 
+int deneb_flow_matches_ack(const char *line, uint8_t sequence)
+{
+    uint8_t seq, free_space;
+    char code;
+    return parse_sync_packet(line, &code, &seq, &free_space) == 1 &&
+           code == 'o' && seq == sequence;
+}
+
 static int sequence_is_not_newer(uint8_t sequence, uint8_t acknowledged)
 {
     unsigned int seq = sequence;
@@ -347,25 +355,27 @@ int deneb_flow_handle_response(deneb_flow_control_t *flow, const char *line,
         return -1;
     }
     if (sync_rc > 0) {
+        /* Only a new ACK or resend for an outstanding command can update
+         * capacity. A standalone queue report has no associated slot. */
+        if (code != 'q') {
+            slot = pending_slot_for_sequence(flow, seq);
+            if (!slot) {
+                if (code == 'r')
+                    flow->reject_count++;
+                return 0;
+            }
+            if (code == 'r' && flow->handling_resend)
+                return 0;
+        }
         flow->controller_free_space = free_space;
         flow->controller_free_space_known = 1;
         if (code == 'q')
             return 0;
         if (code == 'o') {
             flow->handling_resend = 0;
-            slot = slot_for_sequence(flow, seq);
-            if (!slot)
-                return 0;
             acknowledge_through(flow, seq, 1);
             return 1;
         }
-        slot = pending_slot_for_sequence(flow, seq);
-        if (!slot) {
-            flow->reject_count++;
-            return 0;
-        }
-        if (flow->handling_resend)
-            return 0;
         acknowledge_through(flow, seq, 0);
         return request_resend(flow, slot, seq, resend_sequence);
     }

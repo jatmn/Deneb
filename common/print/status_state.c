@@ -18,6 +18,14 @@ void deneb_status_state_init(deneb_backend_status_state_t *state)
         memset(state, 0, sizeof(*state));
 }
 
+int deneb_status_state_manual_busy(const deneb_backend_status_state_t *state)
+{
+    return !state || state->manual_state == DENEB_MANUAL_RUNNING ||
+           state->manual_state == DENEB_MANUAL_CANCELLING ||
+           deneb_print_req_is_manual_heating(state->current_req) ||
+           deneb_print_req_is_manual_stopping(state->current_req);
+}
+
 void deneb_status_transition_init(deneb_status_transition_t *transition)
 {
     if (!transition)
