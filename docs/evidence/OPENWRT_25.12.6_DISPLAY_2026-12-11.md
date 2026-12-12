@@ -1,6 +1,7 @@
 # ILI9341 framebuffer for the Deneb RAM image
 
-2026-12-11 · Step 1, piece 3 · **SOURCE + HOST**. The panel test is pending.
+2026-12-11 · Step 1, piece 3 · **SOURCE + HOST**. **TARGET** covers bootloader
+attempts only. The panel test is pending.
 
 ## SOURCE — driver and panel
 
@@ -73,7 +74,37 @@ the five colours, corner placement and outer edges. Its MIPS helper is
 external to the image and uses the same two ioctls, `MAP_SHARED` and
 `msync(MS_ASYNC)` as the UI.
 
-## TARGET — pending
+## TARGET — bootloader observations
+
+On 2026-12-11 the installed Linux 4.14.81 system read back the expected
+SHA-256 for `p3.bin` from the FAT USB stick after a read-only remount and
+cache drop. The first three attempts to enter the command line returned
+to the installed system before the display kernel could run.
+
+- With reset held, the bootloader displayed the recovery menu. The serial
+  sender transmitted only `1` for the command line. The console instead
+  showed a failed USB firmware lookup. The USB stick had no `omega2.bin`.
+- With the stick removed, two attempts to detect the command-line menu
+  text at 115200 baud failed because the text was garbled. No menu input
+  was sent on either attempt. The console again indicated USB lookups
+  while reset was held. The cause is unknown.
+
+For further tests keep USB storage disconnected until the command prompt
+is confirmed. No flash write was requested. The six regions below matched
+the pre-test hashes after each return to the installed system. As in
+[piece 2](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#flash-partition-hash-comparison-before-vs-after),
+the comparison excludes the installed system's writable JFFS2 overlay.
+
+| Region | SHA-256 before | SHA-256 after each attempt |
+| --- | --- | --- |
+| u-boot | `3bad2f7da78de0258e8ad0ecab3992ab64f9c9b278eae2968a0153ef71a61110` | `3bad2f7da78de0258e8ad0ecab3992ab64f9c9b278eae2968a0153ef71a61110` |
+| u-boot-env | `6f5091adda43640a089583cb54821a8a3b452273dcc7faebeccf3792333918f3` | `6f5091adda43640a089583cb54821a8a3b452273dcc7faebeccf3792333918f3` |
+| factory | `a2f39ccd8bfd758deaba8d0b0c54dc0e8c8e747ee998f10447064ba84d7125b1` | `a2f39ccd8bfd758deaba8d0b0c54dc0e8c8e747ee998f10447064ba84d7125b1` |
+| kernel | `91ef6ee4ca09c67f3559f37045252d088830bf2fbd69c58122eab34cce884d07` | `91ef6ee4ca09c67f3559f37045252d088830bf2fbd69c58122eab34cce884d07` |
+| user | `acfece397f9b5df4244541186aa6741734b2156db299f5be3104d532f8547ec4` | `acfece397f9b5df4244541186aa6741734b2156db299f5be3104d532f8547ec4` |
+| firmware through 0x1440000 (exclusive) | `ffe3caeef35bdf6fb65cd1363d57f7bca804baff52cac6af2dc060d498102c1c` | `ffe3caeef35bdf6fb65cd1363d57f7bca804baff52cac6af2dc060d498102c1c` |
+
+## Panel test — pending
 
 The theoretical minimum for a full frame is **127.1 ms** at the SPI
 ceiling (153,600 bytes × 8 bits ÷ 9,666,600 Hz), at most 7.87 full frames
@@ -81,8 +112,9 @@ per second. Commands, gaps between transfers and deferred I/O add latency.
 This estimate covers a full redraw. Partial updates can send fewer rows.
 Actual frame time has not been measured on the printer.
 
-Use the [piece 2 procedure](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#boot-method)
-with the manual full build. Compare the same six flash regions before and
+With the stick reconnected at the command prompt, use the
+[piece 2 RAM load commands](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#boot-method)
+with `p3.bin` and its length and CRC above. Compare the same six regions before and
 after returning to the installed firmware, excluding its writable overlay.
 Record boot messages, RAM and both ioctls. The expected frame has a white
 outline and edge midpoints, red and green upper corners, blue and white
