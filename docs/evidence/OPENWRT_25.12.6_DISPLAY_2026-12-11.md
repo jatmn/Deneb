@@ -151,16 +151,62 @@ the entry code from the December 9 probe's local script.
   or 8N2 for bit 4 set, then switched to 115200 8N1 for the terminating
   carriage return and reception.
 
-**HOST.** The 575 s load capture contained 17,223,339 identical copies
-of one 27-byte block. After reopening the serial port, a separate
-1.25 s passive read returned 37,535 copies of that same block. These
-are counts from the host reader. They cannot establish the wire rate,
-the source of duplication or how many image bytes reached RAM.
+After `usb start` reported one storage device and the prompt, the host
+sent three carriage returns as a prompt check. The 31-byte reply held
+garbled restart and bus-scan text, not a bare prompt. The host typed
+`fatload` 9 s later. Each step after command-line entry opened the
+serial port and closed it again.
 
-**TARGET.** The owner removed the stick with reset released. The console
-did not respond after the adapter was reinitialized and reconnected.
+**HOST.** The 575 s load capture held 17,223,339 identical copies of one
+27-byte block. That is 465,030,153 bytes, about 70 times what a 115200
+baud line carries in 575 s. After reopening the serial port, a 1.25 s
+passive read returned 37,535 more copies. The copies came from the
+host's PL2303-type USB serial adapter, not from the printer. With the
+installed system at its shell prompt, printing at 115200 baud, the host
+reproduced this the same day:
+
+| Adapter state while the printer printed | Bytes read |
+| --- | --- |
+| Port open, 115200 8N1 | 68, then none |
+| Port closed, 115200 8N1 | Buffered bytes once, no repeats |
+| Port open, 230400 8N1, 230400 8N2 or 57600 8N1 | 2,365, 2,365 and 416 garbled bytes, no repeats |
+| Port closed, 230400 | 1,338,952 in 1.5 s: one packet repeated |
+
+In the last state the adapter returned its most recent packet again
+on every read, at about 890,000 bytes per second, across a close and
+reopen. A new packet from the printer replaced the repeated one, and the
+repeats ended after fresh output arrived. Bootloader output at about
+119 kbaud is also garbled at a 115200 baud host, so output that arrived
+between two steps of attempt 4 is the likely trigger. That rate pair was
+not tested separately.
+
+A new packet replaces the repeated one, so 575 s of unchanged copies
+mean the printer sent nothing during the load. A working `fatload`
+prints `*` progress marks. The December 9 probe's capture of a 10.9 MB
+load shows about one per second. The repeated block is the last packet
+the adapter received before the load step. It is not load output, and a
+search of the public bootloader's message strings did not identify it.
+
+**SOURCE.** The public Onion bootloader
+[runs the previous command again](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/common/main.c#L476-L504)
+on an empty line when that command is marked repeatable.
+[`usb` is repeatable](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/common/cmd_usb.c#L633-L634),
+and [`usb start`](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/common/cmd_usb.c#L467-L476)
+stops and restarts the USB controller.
+[`fatload` is not](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/common/cmd_fat.c#L141-L142).
+The reply to the carriage returns matches this: the bootloader ran
+`usb start` again at least once.
+
+**TARGET.** The owner removed the stick with reset released, then
+unplugged and reconnected the adapter. Four reads after that returned no
+bytes, so the repeats had stopped, and the console still did not answer.
 The loaded length and CRC were unverified, so the host never sent `go`.
 The owner saw a blank display before the display kernel could run.
+
+Not established: why the printer stopped answering. After the reply to
+the carriage returns, the only new bytes from the printer are the
+repeated block. The repeated `usb start` is the last identified event
+before the silence. It is not shown to be the cause.
 
 With the stick out and reset released, the owner power-cycled the
 printer normally. The serial console confirmed installed Linux
@@ -180,6 +226,16 @@ With the stick reconnected at the command prompt, use the
 [piece 2 RAM load commands](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#boot-method)
 with `p3.bin` and its length and CRC above. Compare the same six regions before and
 after returning to the installed firmware, excluding its writable overlay.
+The next attempt changes the host side in four ways:
+
+- One process keeps the serial port open from the reboot until the
+  display kernel's console answers.
+- The host sends no empty line at the bootloader prompt after `usb start`.
+- The host stops before `go` if `fatload` prints nothing within 15 s or
+  the CRC reply does not match.
+- Received data faster than 11,520 bytes per second is adapter
+  repetition and does not count as printer output.
+
 Record boot messages, RAM and both ioctls. The expected frame has a white
 outline and edge midpoints, red and green upper corners, blue and white
 lower corners and vertical red, green, blue, white and black bars from left
