@@ -13,6 +13,9 @@
 #define DENEB_PRINT_WEB_API_JOB_SOURCE "WEB_API"
 #define DENEB_PRINT_STOCK_API_JOB_UUID "0"
 #define DENEB_PRINT_PHASE_NAME_PRE_PRINT "pre_print"
+#define DENEB_PRINT_PHASE_NAME_HEATING "heating"
+#define DENEB_PRINT_REQ_MANUAL_HEATING "MANUAL_HEATING"
+#define DENEB_PRINT_REQ_MANUAL_STOPPING "MANUAL_STOPPING"
 #define DENEB_PRINT_REQ_IDLE "Idle"
 #define DENEB_PRINT_REQ_PREPARE "PREPARE"
 #define DENEB_PRINT_REQ_PREHEAT "PREHEAT"
@@ -89,7 +92,8 @@ typedef enum {
     DENEB_PRINT_DISPLAY_STATE_PAUSING,
     DENEB_PRINT_DISPLAY_STATE_PREPARING,
     DENEB_PRINT_DISPLAY_STATE_COOLING,
-    DENEB_PRINT_DISPLAY_STATE_ERROR
+    DENEB_PRINT_DISPLAY_STATE_ERROR,
+    DENEB_PRINT_DISPLAY_STATE_HEATING
 } deneb_print_display_state_t;
 
 typedef struct {
@@ -99,6 +103,8 @@ typedef struct {
     int clear_pending_after_success;
 } deneb_print_action_plan_t;
 
+int deneb_print_req_is_manual_heating(const char *req);
+int deneb_print_req_is_manual_stopping(const char *req);
 int deneb_print_req_is_print(const char *req);
 int deneb_print_req_is_paused(const char *req);
 int deneb_print_req_is_lifecycle(const char *req);

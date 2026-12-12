@@ -5,6 +5,7 @@
 #include "error_map.h"
 #include "motion_observer.h"
 #include "motion_sender.h"
+#include "print_state_rules.h"
 
 static int runtime_valid(const deneb_motion_runtime_t *runtime)
 {
@@ -38,16 +39,23 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
     if (!*runtime->serial_ready)
         return 0;
 
-    int manual_pending = runtime->status->manual_state == DENEB_MANUAL_RUNNING ||
+    const deneb_status_t *status = runtime->status;
+    const float x = status->x, y = status->y, z = status->z, e = status->e;
+    /* Standalone heat still requires serial fault handling after a manual
+     * operation has drained and is no longer running. */
+    int manual_pending = runtime->status->state == DENEB_PRINT_STATE_MANUAL_HEATING ||
+                         deneb_print_req_is_manual_stopping(runtime->status->req) ||
+                         runtime->status->manual_state == DENEB_MANUAL_RUNNING ||
                          runtime->status->manual_state == DENEB_MANUAL_CANCELLING;
     for (;;) {
         int n = deneb_serial_read_line(runtime->serial, line, sizeof(line));
         if (n < 0) {
-            if (manual_pending && !runtime->status->fault &&
+            if ((manual_pending || deneb_status_has_active_print(runtime->status)) &&
+                !runtime->status->fault &&
                 runtime->status->state != DENEB_PRINT_STATE_ERROR) {
                 runtime->status->state = DENEB_PRINT_STATE_ERROR;
                 runtime->status->error = deneb_error_make(DENEB_ERROR_SERIAL,
-                                                          "manual serial read failed");
+                                                          "active serial read failed");
             }
             return -1;
         }
@@ -62,10 +70,19 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
          * in this same read batch. ACKs/temperatures may still be observed. */
         if (runtime->status->fault || runtime->status->state == DENEB_PRINT_STATE_ERROR)
             continue;
+        /* A second position report in this same read batch must not hide
+         * a change seen while paused or waiting for a reheat. */
+        if (runtime->hold_position &&
+            (x != status->x || y != status->y || z != status->z || e != status->e)) {
+            runtime->status->state = DENEB_PRINT_STATE_ERROR;
+            runtime->status->error = deneb_error_make(
+                DENEB_ERROR_SERIAL, "position changed while paused");
+            return -1;
+        }
         int fatal = manual_pending || deneb_status_has_active_print(runtime->status);
         if (flow_rc == 2) {
             (void)resend_sequence;
-            /* A resend rewrites every unacknowledged packet. Cancelled manual
+            /* A resend rewrites every unacknowledged packet. Cancelled print or manual
              * motion cannot be replayed, so the cancellation is unconfirmed. */
             if (deneb_flow_has_pending_cancelled(runtime->flow)) {
                 runtime->status->state = DENEB_PRINT_STATE_ERROR;

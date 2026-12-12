@@ -4,12 +4,27 @@
 #include "print_control.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-static int has_prefix(const char *line, const char *prefix)
+/* Connect sends adjacent fields, e.g. Z:3.75E:-1.50. scanf may consume
+ * the E as an incomplete exponent. strtof stops before that field label. */
+static int parse_position_field(const char **cursor, char axis, float *value)
 {
-    return line && prefix && strncmp(line, prefix, strlen(prefix)) == 0;
+    const char *p = *cursor;
+    char *end;
+    if (p[0] != axis || p[1] != ':')
+        return 0;
+    p += 2;
+    *value = strtof(p, &end);
+    if (end == p)
+        return 0;
+    while (isspace((unsigned char)*end))
+        end++;
+    *cursor = end;
+    return 1;
 }
 
 static int parse_temperature_pair(const char *line, const char *key,
@@ -28,7 +43,7 @@ static int parse_temperature_pair(const char *line, const char *key,
         *current = cur;
         if (consumed > 0)
             *target = set;
-        return 1;
+        return consumed > 0 ? 2 : 1;
     }
 
     return 0;
@@ -37,14 +52,16 @@ static int parse_temperature_pair(const char *line, const char *key,
 static int parse_head_temperature(const char *line, float *current,
                                   float *target)
 {
-    if (parse_temperature_pair(line, "T:", current, target))
-        return 1;
+    int fields = parse_temperature_pair(line, "T:", current, target);
+    if (fields)
+        return fields;
 
     for (unsigned int i = 0; i < 10; i++) {
         char key[4];
         snprintf(key, sizeof(key), "T%u:", i);
-        if (parse_temperature_pair(line, key, current, target))
-            return 1;
+        fields = parse_temperature_pair(line, key, current, target);
+        if (fields)
+            return fields;
     }
 
     return 0;
@@ -261,6 +278,12 @@ deneb_status_parse_result_t deneb_status_parse_marlin_line(deneb_status_t *statu
 
     int parsed_temp = parse_head_temperature(line, &status->head_t_cur,
                                              &status->head_t_set);
+    if (parsed_temp) {
+        /* Heater waits can overwrite the displayed setpoint. Keep the
+         * actual reported target for a fresh Resume confirmation. */
+        status->head_report_target = parsed_temp == 2 ? status->head_t_set : NAN;
+        status->head_report_count++;
+    }
     parsed_temp |= parse_bed_temperature(line, &status->bed_t_cur,
                                          &status->bed_t_set);
     parsed_temp |= parse_topcap_temperature(line, &status->topcap_t_cur,
@@ -272,8 +295,11 @@ deneb_status_parse_result_t deneb_status_parse_marlin_line(deneb_status_t *statu
     if (parse_home_distance(line, status))
         return DENEB_PARSE_HOME_DISTANCE;
 
-    if (has_prefix(line, "X:") &&
-        sscanf(line, "X:%f Y:%f Z:%f E:%f", &x, &y, &z, &e) == 4) {
+    const char *cursor = line;
+    if (parse_position_field(&cursor, 'X', &x) &&
+        parse_position_field(&cursor, 'Y', &y) &&
+        parse_position_field(&cursor, 'Z', &z) &&
+        parse_position_field(&cursor, 'E', &e)) {
         status->x = x;
         status->y = y;
         status->z = z;

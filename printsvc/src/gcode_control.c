@@ -54,19 +54,18 @@ static int parse_heater_target(const char *line, int *is_bed, float *target)
     return 1;
 }
 
-static void apply_accepted_heater_target(deneb_print_service_t *svc,
-                                         const char *line)
+void deneb_gcode_apply_heater_target(deneb_status_t *status, const char *line)
 {
     int is_bed = 0;
     float target = 0.0f;
 
-    if (!svc || !parse_heater_target(line, &is_bed, &target))
+    if (!status || !parse_heater_target(line, &is_bed, &target))
         return;
 
     if (is_bed)
-        svc->status.bed_t_set = target;
+        status->bed_t_set = target;
     else
-        svc->status.head_t_set = target;
+        status->head_t_set = target;
 }
 
 /* A heat wait keeps testing its own target, and Resume restores a paused one,
@@ -102,17 +101,20 @@ void deneb_gcode_control_refresh_manual_status(deneb_print_service_t *svc)
     if (!svc || service_has_lifecycle_work(svc) ||
         svc->gcode_queue_active ||
         svc->heater_wait.active ||
-        svc->status.state == DENEB_PRINT_STATE_ERROR ||
-        svc->status.state == DENEB_PRINT_STATE_COMPLETE)
+        svc->status.state == DENEB_PRINT_STATE_ERROR || svc->status.fault)
         return;
 
     if (heater_targets_active(svc)) {
-        svc->status.state = DENEB_PRINT_STATE_PREPARING;
+        svc->status.time_total = 0;
+        svc->status.time_left = 0;
+        svc->status.state = DENEB_PRINT_STATE_MANUAL_HEATING;
         snprintf(svc->status.req, sizeof(svc->status.req), "%s",
-                 DENEB_PRINT_REQ_PREHEATING);
+                 DENEB_PRINT_REQ_MANUAL_HEATING);
         return;
     }
 
+    if (svc->status.state == DENEB_PRINT_STATE_COMPLETE)
+        return;
     svc->status.state = DENEB_PRINT_STATE_IDLE;
     snprintf(svc->status.req, sizeof(svc->status.req), "%s",
              DENEB_PRINT_REQ_IDLE);
@@ -124,7 +126,7 @@ static void apply_queued_heater_targets(deneb_print_service_t *svc)
         return;
 
     for (size_t i = 0; i < svc->gcode_queue_count; i++)
-        apply_accepted_heater_target(svc, svc->gcode_queue[i]);
+        deneb_gcode_apply_heater_target(&svc->status, svc->gcode_queue[i]);
     deneb_gcode_control_refresh_manual_status(svc);
 }
 
@@ -204,7 +206,7 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
                 deneb_error_make(deneb_motion_send_error_code(rc), "gcode failed"));
             return -1;
         }
-        apply_accepted_heater_target(svc, svc->gcode_queue[index]);
+        deneb_gcode_apply_heater_target(&svc->status, svc->gcode_queue[index]);
         svc->gcode_queue_index++;
 
         if (svc->gcode_queue_wait_bed[index]) {
@@ -235,7 +237,7 @@ static int manual_admit(deneb_print_service_t *svc, char *reply, size_t reply_sz
 {
     if (svc->status.fault || svc->status.state == DENEB_PRINT_STATE_ERROR ||
         service_has_lifecycle_work(svc) || svc->gcode_queue_active ||
-        svc->pause_position_probe_pending || svc->pause_policy_pending ||
+        svc->pause_position_probe_pending ||
         svc->resume_policy_pending) {
         deneb_command_reply_error(reply, reply_sz, "printer busy or faulted");
         return -1;
@@ -291,7 +293,7 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
         svc->status.state != DENEB_PRINT_STATE_ERROR &&
         !svc->gcode_queue_active &&
         !svc->abort_cleanup_pending && !svc->finish_cleanup_pending &&
-        !svc->pause_position_probe_pending && !svc->pause_policy_pending &&
+        !svc->pause_position_probe_pending &&
         !svc->resume_policy_pending) {
         char letter;
         int code;
@@ -300,6 +302,10 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
             (code == 104 || code == 140 || code == 106 || code == 107 || code == 142)) {
             int is_bed;
             float target;
+            if (code == 104 && svc->status.state == DENEB_PRINT_STATE_PAUSED) {
+                deneb_command_reply_error(reply, reply_sz, "nozzle held off during pause");
+                return -1;
+            }
             if (parse_heater_target(cmd->gcode[0], &is_bed, &target) &&
                 heater_held_by_wait(svc, is_bed)) {
                 deneb_command_reply_error(reply, reply_sz, "heater held by print heat wait");
@@ -311,7 +317,7 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
                 deneb_command_reply_error(reply, reply_sz, "adjustment not accepted");
                 return -1;
             }
-            apply_accepted_heater_target(svc, cmd->gcode[0]);
+            deneb_gcode_apply_heater_target(&svc->status, cmd->gcode[0]);
             deneb_gcode_control_refresh_manual_status(svc);
             deneb_command_reply_ok(reply, reply_sz, "gcode accepted");
             return 0;

@@ -42,12 +42,14 @@ int deneb_service_context_motion_runtime(deneb_print_service_t *svc,
     runtime->flow = &svc->flow;
     runtime->serial = &svc->serial;
     runtime->serial_ready = &svc->serial_ready;
-    /* A resync can retire unacknowledged slots. Pause needs the controller
-     * to have completed its motion drain and position probe. */
-    runtime->allow_sequence_resync = !svc->pause_position_probe_pending &&
-        !svc->abort_pause_drain_deadline_ms &&
-        (svc->job_active || svc->gcode_queue_active ||
-         svc->abort_cleanup_pending || svc->finish_cleanup_pending);
+    /* Discarding pending packets is not a substitute for the ACKs that
+     * gate cooling, reheating, or the final stop barrier. */
+    runtime->hold_position = svc->paused_position_valid;
+    runtime->allow_sequence_resync = !runtime->hold_position &&
+        !svc->pause_position_probe_pending &&
+        !svc->resume_policy_pending &&
+        !svc->abort_cleanup_pending &&
+        (svc->job_active || svc->gcode_queue_active || svc->finish_cleanup_pending);
     return 0;
 }
 
@@ -76,7 +78,6 @@ int deneb_service_context_job_streamer(deneb_print_service_t *svc,
     streamer->finish_cleanup_policy = &svc->finish_cleanup_policy;
     streamer->finish_cleanup_index = &svc->finish_cleanup_index;
     streamer->planner_starvation_count = &svc->planner_starvation_count;
-    streamer->job_nozzle_resume_setpoint = &svc->job_nozzle_resume_setpoint;
     return 0;
 }
 
@@ -116,7 +117,7 @@ void deneb_service_context_close(deneb_print_service_t *svc)
     svc->abort_requested = 0;
     svc->abort_cleanup_pending = 0;
     svc->abort_cleanup_index = 0;
-    svc->abort_pause_drain_deadline_ms = 0;
+    svc->abort_cleanup_deadline_ms = 0;
     svc->finish_cleanup_pending = 0;
     svc->finish_cleanup_index = 0;
     svc->periodic_status_probe_inflight = 0;
@@ -124,7 +125,6 @@ void deneb_service_context_close(deneb_print_service_t *svc)
     svc->firmware_probe_pending = 0;
     svc->firmware_probe_ticks = 0;
     svc->firmware_probe_attempts = 0;
-    svc->pause_policy_pending = 0;
     svc->pause_policy_index = 0;
     svc->pause_position_probe_pending = 0;
     svc->pause_position_probe_sent = 0;
@@ -133,7 +133,6 @@ void deneb_service_context_close(deneb_print_service_t *svc)
     svc->resume_policy_index = 0;
     svc->paused_position_valid = 0;
     svc->paused_nozzle_setpoint = 0.0f;
-    svc->job_nozzle_resume_setpoint = 0.0f;
     svc->gcode_queue_count = 0;
     svc->gcode_queue_index = 0;
     svc->gcode_queue_active = 0;

@@ -283,6 +283,65 @@ static void drain_manual_queue(deneb_print_service_t *svc)
     assert(!svc->gcode_queue_active);
 }
 
+static void assert_standalone_heat(const deneb_status_t *status)
+{
+    deneb_backend_status_state_t state;
+    char retained[128] = "", payload[1536];
+    assert(status->state == DENEB_PRINT_STATE_MANUAL_HEATING);
+    assert(!deneb_status_has_active_print(status));
+    assert(deneb_status_serialize_payload(status, payload, sizeof(payload)) > 0);
+    assert(strstr(payload, "\"denebState\":\"heating\""));
+    deneb_status_state_init(&state);
+    assert(deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                          sizeof(retained), NULL, 42) == 0);
+    assert(state.connected && !state.is_printing && !state.is_paused);
+    assert(state.has_native_active && !state.native_active);
+    assert(state.has_native_stop_allowed && state.native_stop_allowed);
+    assert(deneb_status_state_manual_busy(&state));
+    assert(!deneb_status_state_has_print_context(&state));
+    assert(!strcmp(deneb_print_status_label_with_req(
+        state.connected, state.has_error, state.is_paused, state.is_printing,
+        state.current_req, state.native_active), "heating"));
+    assert(deneb_print_display_state_with_req(
+        state.connected, state.has_error, state.is_paused, state.is_printing,
+        0, 0, state.time_total, state.current_req) == DENEB_PRINT_DISPLAY_STATE_HEATING);
+}
+
+static void test_standalone_heat(void)
+{
+    deneb_print_service_t svc;
+    char reply[256];
+    deneb_print_service_init(&svc);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M104 S50\"]", reply, sizeof(reply)) == 0);
+    assert_standalone_heat(&svc.status);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "PAUSE<{}", reply, sizeof(reply)) < 0);
+    deneb_flow_clear_inflight(&svc.flow);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M104 S0\"]", reply, sizeof(reply)) == 0);
+    assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
+    deneb_flow_clear_inflight(&svc.flow);
+    assert(deneb_status_parse_marlin_line(&svc.status, "T0:25/0 B25/40@0") == DENEB_PARSE_TEMPERATURE);
+    deneb_gcode_control_refresh_manual_status(&svc);
+    assert_standalone_heat(&svc.status);
+
+    /* A completed job can leave timing metadata behind. */
+    deneb_job_lifecycle_complete(&svc.status);
+    svc.status.time_total = 120;
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M140 S40\"]", reply, sizeof(reply)) == 0);
+    assert_standalone_heat(&svc.status);
+    assert(svc.status.time_total == 0 && svc.status.time_left == 0);
+
+    /* An active print retains its preheat and streaming states. */
+    deneb_print_service_init(&svc);
+    svc.job_active = 1;
+    deneb_job_lifecycle_start(&svc.status, "sample.gcode", NULL, NULL, NULL, 40, 50);
+    deneb_gcode_control_refresh_manual_status(&svc);
+    assert(svc.status.state == DENEB_PRINT_STATE_PREPARING && deneb_status_has_active_print(&svc.status));
+    deneb_job_lifecycle_streaming(&svc.status);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M140 S35\"]", reply, sizeof(reply)) == 0);
+    assert(svc.status.state == DENEB_PRINT_STATE_PRINTING && deneb_status_has_active_print(&svc.status));
+    assert(!deneb_print_req_is_manual_heating(svc.status.req));
+}
+
 static void test_gcode_control_policy(void)
 {
     deneb_print_service_t svc;
@@ -304,14 +363,14 @@ static void test_gcode_control_policy(void)
     assert(strstr(reply, "\"status\":\"ok\"") != NULL);
     assert(svc.status.bed_t_set == 40.0f);
     assert(svc.status.head_t_set == 50.0f);
-    assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
-    assert(strcmp(svc.status.req, DENEB_PRINT_REQ_PREHEATING) == 0);
+    assert_standalone_heat(&svc.status);
     assert(deneb_status_serialize_payload(&svc.status, payload,
                                           sizeof(payload)) > 0);
-    assert(strstr(payload, "\"denebActive\":true") != NULL);
+    assert(strstr(payload, "\"denebActive\":false") != NULL);
     assert(strstr(payload, "\"denebStopAllowed\":true") != NULL);
 
     drain_manual_queue(&svc);
+    assert_standalone_heat(&svc.status);
     assert(deneb_command_parse("GCODE<[\"M140 S0\",\"M104 S0\"]", &cmd) == 0);
     assert(deneb_gcode_control_run(&svc, &cmd, reply, sizeof(reply)) == 0);
     assert(deneb_gcode_control_poll(&svc) >= 0);
@@ -368,7 +427,7 @@ static void test_gcode_control_policy(void)
     assert(deneb_gcode_control_run(&svc, &cmd, reply, sizeof(reply)) == 0);
     assert(deneb_gcode_control_poll(&svc) >= 0);
     assert(svc.gcode_queue_active);
-    assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
+    assert_standalone_heat(&svc.status);
     assert(svc.status.bed_t_set == 55.0f);
     assert(deneb_command_parse("GCODE<[\"M140 S0\"]", &cmd) == 0);
     assert(deneb_print_service_handle_command(&svc, &cmd, reply, sizeof(reply)) < 0);
@@ -403,8 +462,10 @@ static void test_gcode_control_policy(void)
     assert(svc.heater_wait.active);
     assert(!svc.heater_wait.wait_bed);
     assert(svc.heater_wait.wait_head);
+    assert_standalone_heat(&svc.status);
     svc.status.head_t_cur = 205.0f;
     drain_manual_queue(&svc);
+    assert_standalone_heat(&svc.status);
     assert(!svc.gcode_queue_active);
 
     deneb_print_service_init(&svc);
@@ -436,6 +497,10 @@ static void acknowledge_pause_drain(deneb_print_service_t *svc)
     assert(!svc->pause_position_probe_sent);
     assert(deneb_flow_has_pending_barrier(&svc->flow));
     assert(deneb_flow_handle_response(&svc->flow, "ok", NULL) == 1);
+    assert(deneb_pause_resume_control_poll(svc) == 0);
+    assert(!svc->pause_position_probe_sent);
+    assert(deneb_flow_inflight(&svc->flow) == 1);
+    assert(deneb_flow_handle_response(&svc->flow, "ok", NULL) == 1);
 }
 
 static void test_pause_resume_control_policy(void)
@@ -453,9 +518,9 @@ static void test_pause_resume_control_policy(void)
     svc.status.state = DENEB_PRINT_STATE_PAUSED;
     assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) < 0);
     svc.job_active = 1;
-    assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) == 0);
-    assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
     assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) < 0);
+    assert(strstr(reply, "invalid pause snapshot") != NULL);
+    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
 
     deneb_print_service_init(&svc);
     svc.job_active = 1;
@@ -464,7 +529,6 @@ static void test_pause_resume_control_policy(void)
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSING);
     assert(svc.pause_position_probe_pending);
     assert(!svc.pause_position_probe_sent);
-    assert(!svc.pause_policy_pending);
     assert(!svc.paused_position_valid);
 
     deneb_print_service_init(&svc);
@@ -481,7 +545,6 @@ static void test_pause_resume_control_policy(void)
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSING);
     assert(svc.pause_position_probe_pending);
     assert(!svc.pause_position_probe_sent);
-    assert(!svc.pause_policy_pending);
     assert(!svc.paused_position_valid);
     acknowledge_pause_drain(&svc);
     assert(deneb_pause_resume_control_poll(&svc) == 0);
@@ -491,32 +554,26 @@ static void test_pause_resume_control_policy(void)
     assert(deneb_pause_resume_control_poll(&svc) == 0);
     assert(svc.pause_position_probe_pending);
     assert(svc.pause_position_probe_sent);
-    assert(!svc.pause_policy_pending);
     assert(!svc.paused_position_valid);
+    assert(svc.status.state == DENEB_PRINT_STATE_PAUSING);
+    assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) < 0);
+    assert(strstr(reply, "pause/resume already pending") != NULL);
     svc.status.head_t_set = 0.0f;
     svc.status.position_report_count = 2;
     svc.status.x = 121.0f;
     svc.status.y = 81.0f;
-    assert(deneb_pause_resume_control_poll(&svc) == 0);
+    assert(deneb_pause_resume_control_poll(&svc) == 1);
     assert(!svc.pause_position_probe_pending);
-    assert(svc.pause_policy_pending);
     assert(svc.paused_position_valid);
     assert(svc.paused_x == 121.0f);
     assert(svc.paused_y == 81.0f);
     assert(svc.paused_nozzle_setpoint == 210.0f);
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSING);
-    assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) < 0);
-    assert(strstr(reply, "pause/resume already pending") != NULL);
-    for (int i = 0; i < 40 && deneb_pause_resume_control_busy(&svc); i++) {
-        deneb_flow_clear_inflight(&svc.flow);
-        assert(deneb_pause_resume_control_poll(&svc) >= 0);
-    }
     assert(!deneb_pause_resume_control_busy(&svc));
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
     assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) == 0);
     assert(svc.resume_policy_pending);
     assert(strcmp(svc.resume_policy.commands[0], "M104 S210") == 0);
-    assert(strcmp(svc.resume_policy.commands[1], "M109 S210") == 0);
+    assert(strcmp(svc.resume_policy.commands[1], "M105") == 0);
     assert(svc.status.head_t_set == 210.0f);
     assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
     deneb_flow_clear_inflight(&svc.flow);
@@ -531,25 +588,22 @@ static void test_pause_resume_control_policy(void)
     svc.job_active = 1;
     svc.status.state = DENEB_PRINT_STATE_PAUSED;
     svc.paused_position_valid = 1;
-    svc.paused_x = 120.0f;
-    svc.paused_y = 80.0f;
-    svc.paused_z = 12.0f;
-    assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) == 0);
-    assert(strstr(reply, "resume accepted") != NULL);
-    assert(svc.resume_policy_pending);
-    assert(!svc.heater_wait.active);
-    assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
-    assert(strcmp(svc.resume_policy.commands[0], "G0 F9000") == 0);
-    assert(strcmp(svc.resume_policy.commands[1], "G0 X120 Y80") == 0);
-    assert(strcmp(svc.resume_policy.commands[2], "G0 Z12") == 0);
-    assert(strcmp(svc.resume_policy.commands[3], "M105") == 0);
-    assert(svc.resume_policy.count == 4);
-    for (int i = 0; i < 10 && deneb_pause_resume_control_busy(&svc); i++) {
-        deneb_flow_clear_inflight(&svc.flow);
-        assert(deneb_pause_resume_control_poll(&svc) >= 0);
+    svc.status.position_report_count = 1;
+    svc.status.x = svc.paused_x = 120.0f;
+    svc.status.y = svc.paused_y = 80.0f;
+    svc.status.z = svc.paused_z = 12.0f;
+    const float rejected[] = {0.0f, NAN, -1.0f, DENEB_GCODE_MAX_NOZZLE_TEMP_C + 1};
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(rejected[0]); ++i) {
+        svc.paused_nozzle_setpoint = rejected[i];
+        assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) < 0);
+        assert(strstr(reply, "no valid saved nozzle target"));
+        assert(!svc.resume_policy_pending && !svc.heater_wait.active);
+        assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+        assert(svc.flow.sent_count == 0 && svc.paused_position_valid);
     }
-    assert(!deneb_pause_resume_control_busy(&svc));
-    assert(!svc.paused_position_valid);
+    svc.status.x += 1;
+    assert(deneb_pause_resume_control_poll(&svc) < 0);
+    assert(svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
 }
 
 static int command_audit_fake_handler(void *ctx, const deneb_command_t *cmd,
@@ -701,7 +755,7 @@ static void test_pause_resume_policy(void)
 
     deneb_status_init(&status);
     assert(deneb_pause_resume_pause(&status) < 0);
-    assert(deneb_pause_resume_resume(&status, 0) < 0);
+    assert(deneb_pause_resume_resume(&status) < 0);
 
     status.state = DENEB_PRINT_STATE_PREPARING;
     snprintf(status.req, sizeof(status.req), "%s",
@@ -710,7 +764,7 @@ static void test_pause_resume_policy(void)
     assert(status.state == DENEB_PRINT_STATE_PAUSED);
     assert(strcmp(status.req, DENEB_PRINT_REQ_PAUSED) == 0);
     assert(deneb_pause_resume_pause(&status) == 0);
-    assert(deneb_pause_resume_resume(&status, 1) == 1);
+    assert(deneb_pause_resume_resume(&status) == 1);
     assert(status.state == DENEB_PRINT_STATE_PREPARING);
     assert(strcmp(status.req, DENEB_PRINT_REQ_PREPARE) == 0);
 
@@ -719,9 +773,9 @@ static void test_pause_resume_policy(void)
              deneb_print_control_req_for_phase(DENEB_PRINT_PHASE_PRINTING));
     assert(deneb_pause_resume_pause(&status) == 1);
     assert(status.state == DENEB_PRINT_STATE_PAUSED);
-    assert(deneb_pause_resume_resume(&status, 0) == 1);
-    assert(status.state == DENEB_PRINT_STATE_PRINTING);
-    assert(strcmp(status.req, DENEB_COMMAND_VERB_JOB) == 0);
+    assert(deneb_pause_resume_resume(&status) == 1);
+    assert(status.state == DENEB_PRINT_STATE_PREPARING);
+    assert(strcmp(status.req, DENEB_PRINT_REQ_PREPARE) == 0);
 
     status.state = DENEB_PRINT_STATE_COMPLETE;
     assert(deneb_pause_resume_pause(&status) < 0);
@@ -877,7 +931,7 @@ static void test_job_control_policy(void)
     assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) == 0);
     assert(strstr(reply, "job accepted") != NULL);
     assert(svc.job_active);
-    assert(svc.job_stream.has_prime_cmd);
+    assert(svc.job_stream.line_number == 0);
     assert(svc.job_prepare_stage == 1);
     assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
 
@@ -1121,7 +1175,7 @@ static void test_job_streamer_policy(void)
     status.head_t_cur = 200.0f;
     assert(deneb_job_streamer_poll(&streamer) == 0);
     assert(deneb_job_streamer_poll(&streamer) == 1);
-    assert(deneb_flow_inflight(&flow) == 3);
+    assert(deneb_flow_inflight(&flow) == 1);
     for (int guard = 0; job_prepare_stage != 0 && guard < 32; guard++) {
         deneb_flow_clear_inflight(&flow);
         assert(deneb_job_streamer_poll(&streamer) >= 0);
@@ -1389,7 +1443,7 @@ static void test_gcode_stream_rewrite_policy(void)
     fclose(f);
     assert(deneb_gcode_stream_open(&stream, path) == 0);
     static const char *const prime[] = {
-        "G0 Z2 F9000", "G10 S-6.5 F1500", "G10 S0 F300", "G92 E0",
+        "G0 Z2 F9000", "G92 E0",
         "G1 E7.65 F75", "G1 E8.5 Z6 F150", "G0 Z6.1 F1.2", "G92 E0",
         "G1 E-6.5 F600", "G0 Z6.2 F2.4", "G91", "G0 Y10 F1.2e+03",
         "G90", "G0 Z2 F1.2e+03", "G0 F9000"
@@ -1799,6 +1853,7 @@ static void test_motion_runtime_policy(void)
     runtime.serial = &serial;
     runtime.serial_ready = &serial_ready;
     runtime.allow_sequence_resync = 0;
+    runtime.hold_position = 0;
 
     assert(deneb_motion_runtime_poll(NULL) < 0);
     assert(deneb_motion_runtime_poll(&runtime) == 0);
@@ -5557,7 +5612,7 @@ static void test_service_context_policy(void)
 
     svc.abort_cleanup_pending = 1;
     assert(deneb_service_context_motion_runtime(&svc, &runtime) == 0);
-    assert(runtime.allow_sequence_resync);
+    assert(!runtime.allow_sequence_resync);
     svc.abort_cleanup_pending = 0;
 
     assert(deneb_service_context_job_streamer(NULL, &streamer) < 0);
@@ -5692,23 +5747,21 @@ static void test_job_poll_streams_after_preheat(void)
     svc.status.head_t_cur = 200.0f;
     assert(deneb_print_service_poll_job(&svc) == 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(deneb_flow_inflight(&svc.flow) == 3);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 2),
-                  "G10 S-6.5 F1500") == 0);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 3), "G10 S0 F300") == 0);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 4), "G90") == 0);
+    /* No implicit G10 or substitute extrusion before the mode commands. */
+    assert(deneb_flow_inflight(&svc.flow) == 1);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 2), "G90") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 5), "M82") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 3), "M82") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 6), "G92 E0") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 4), "G92 E0") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 7), "G0 F9000") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 5), "G0 F9000") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 0);
@@ -5718,7 +5771,8 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
     assert(deneb_flow_inflight(&svc.flow) == 1);
     assert(svc.status.flow_inflight == 1);
-    assert(svc.status.flow_sent == 9);
+    assert(svc.status.flow_sent == 7);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 6), "G1 X1 Y1") == 0);
     assert(svc.status.job_queue_depth == 1);
     assert(svc.status.job_line_number == 2);
     assert(svc.status.planner_starvation_count == 1);
@@ -5812,10 +5866,31 @@ static void test_job_completion_waits_for_finish_cleanup(void)
     remove(job_path);
 }
 
-static void test_repeated_jobs_release_terminal_state(void)
+/* Optional Linux host measurement. Read only aggregate counters. */
+static void sample_cleanup_memory(int jobs)
 {
-    const char *job_path = "/tmp/deneb-printsvc-repeated-job-cleanup.gcode";
-    FILE *f = fopen(job_path, "wb");
+    FILE *stats = fopen("/proc/self/smaps_rollup", "r");
+    char line[256];
+    long rss = -1, clean = -1, dirty = -1;
+    assert(stats);
+    while (fgets(line, sizeof(line), stats)) {
+        if (sscanf(line, "Rss: %ld", &rss) == 1)
+            continue;
+        if (sscanf(line, "Private_Clean: %ld", &clean) == 1)
+            continue;
+        (void)sscanf(line, "Private_Dirty: %ld", &dirty);
+    }
+    assert(!ferror(stats) && rss >= 0 && clean >= 0 && dirty >= 0);
+    fclose(stats);
+    printf("jobs=%d rss_kib=%ld private_kib=%ld\n", jobs, rss, clean + dirty);
+}
+
+static void test_repeated_jobs_release_terminal_state(int sample)
+{
+    char job_path[] = "/tmp/deneb-cleanup-XXXXXX.gcode";
+    int fd = mkstemps(job_path, 6);
+    assert(fd >= 0);
+    FILE *f = fdopen(fd, "wb");
     deneb_print_service_t svc;
     deneb_command_t cmd;
     char frame[512];
@@ -5835,7 +5910,7 @@ static void test_repeated_jobs_release_terminal_state(void)
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", job_path);
     assert(deneb_command_parse(frame, &cmd) == 0);
 
-    for (int cycle = 0; cycle < 64; cycle++) {
+    for (int cycle = 0; cycle < (sample ? 10000 : 64); cycle++) {
         int guard = 0;
 
         assert(deneb_print_service_handle_command(&svc, &cmd, reply,
@@ -5871,6 +5946,8 @@ static void test_repeated_jobs_release_terminal_state(void)
         assert(strcmp(svc.status.file, DENEB_PRINT_NONE_VALUE) == 0);
         assert(svc.status.source[0] == '\0');
         assert(svc.status.uuid[0] == '\0');
+        if (sample && (cycle == 99 || (cycle + 1) % 1000 == 0))
+            sample_cleanup_memory(cycle + 1);
     }
 
     svc.serial_ready = 0;
@@ -5932,6 +6009,326 @@ static void expect_controller_quiet(int fd)
     assert(read(fd, &byte, 1) < 0 && errno == EAGAIN);
 }
 
+static void test_standalone_heat_stop_and_fault(void)
+{
+    for (int fault = 0; fault <= 1; ++fault) {
+        deneb_print_service_t svc;
+        char reply[256];
+        int wire[2];
+        start_active_controller_fixture(&svc, wire);
+        svc.job_active = 0;
+        svc.status.state = DENEB_PRINT_STATE_IDLE;
+        assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M140 S40\"]", reply, sizeof(reply)) == 0);
+        uint8_t seq = expect_controller_command(wire[1], "M140 S40");
+        controller_acknowledge(wire[1], seq, NULL);
+        assert(deneb_print_service_poll_motion(&svc) > 0);
+        assert_standalone_heat(&svc.status);
+        if (fault) {
+            const char *bad = "o000FF9\n"; /* bad CRC */
+            controller_send(wire[1], bad, strlen(bad));
+            assert(deneb_print_service_poll_motion(&svc) < 0);
+            assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
+            expect_controller_command(wire[1], "M401");
+            expect_controller_command(wire[1], "M104 S0");
+            expect_controller_command(wire[1], "M140 S0");
+        } else {
+            assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)) == 0);
+            deneb_backend_status_state_t state;
+            char payload[1536], retained[128] = "";
+            deneb_status_state_init(&state);
+            assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+            assert(deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                                  sizeof(retained), NULL, 42) == 0);
+            assert(!state.is_printing && !state.native_active && !state.native_stop_allowed);
+            assert(deneb_status_state_manual_busy(&state));
+            assert(!strcmp(deneb_print_status_label_with_req(1, 0, 0, 0, state.current_req, 0),
+                           "aborting"));
+            static const char *const stop[] = {
+                "M401", "G90", "M82", "G92 E0", "M104 S0", "M140 S0", "M400"
+            };
+            assert(deneb_print_service_poll_motion(&svc) == 0);
+            for (size_t i = 0; i < sizeof(stop) / sizeof(stop[0]); i++) {
+                seq = expect_controller_command(wire[1], stop[i]);
+                controller_acknowledge(wire[1], seq, NULL);
+                assert(deneb_print_service_poll_motion(&svc) > 0);
+            }
+            assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
+            assert(!svc.status.head_t_set && !svc.status.bed_t_set);
+        }
+        expect_controller_quiet(wire[1]);
+        close(wire[1]);
+        deneb_print_service_close(&svc);
+    }
+}
+
+static void test_stationary_pause_wire_protocol(void)
+{
+    static const char *const reports[] = {
+        "X:0 Y:0 Z:0 E:0\n",
+        "X:190Y:190Z:190E:-0.5 count X:190Y:190Z:190\n",
+        "X:220 Y:200 Z:205 E:1000\n",
+        "X:105 Y:0 Z:207 E:0\n", /* reported after homing during preparation */
+        "X:nan Y:0 Z:5 E:1\n"
+    };
+    test_monotonic_ms = 1000;
+    for (size_t i = 0; i < sizeof(reports) / sizeof(reports[0]); ++i) {
+        deneb_print_service_t svc;
+        int wire[2];
+        char reply[256];
+        start_active_controller_fixture(&svc, wire);
+        svc.status.head_t_set = i == 0 ? 0.0f : 190.0f;
+        /* A relative-mode job must remain in that mode, with no travel,
+         * retract or feed-rate changes introduced by Pause or Resume. */
+        assert(deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, "G91") == 0);
+        uint8_t seq = expect_controller_command(wire[1], "G91");
+        assert(deneb_printsvc_ipc_handle_frame(&svc, "PAUSE<{}", reply, sizeof(reply)) == 0);
+        controller_acknowledge(wire[1], seq, NULL);
+        assert(deneb_print_service_poll_motion(&svc) > 0);
+        seq = expect_controller_command(wire[1], "M400");
+        controller_acknowledge(wire[1], seq, NULL);
+        assert(deneb_print_service_poll_motion(&svc) > 0);
+        seq = expect_controller_command(wire[1], "M104 S0");
+        assert(svc.status.state == DENEB_PRINT_STATE_PAUSING);
+        controller_acknowledge(wire[1], seq, NULL);
+        assert(deneb_print_service_poll_motion(&svc) > 0);
+        seq = expect_controller_command(wire[1], "M114");
+        controller_acknowledge(wire[1], seq, reports[i]);
+        if (strstr(reports[i], "nan")) {
+            assert(deneb_print_service_poll_motion(&svc) < 0);
+            assert(svc.status.fault && !svc.job_active && !svc.paused_position_valid);
+            expect_controller_command(wire[1], "M401");
+            expect_controller_command(wire[1], "M104 S0");
+            expect_controller_command(wire[1], "M140 S0");
+        } else {
+            assert(deneb_print_service_poll_motion(&svc) > 0);
+            assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+            assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M104 S190\"]",
+                                                    reply, sizeof(reply)) < 0);
+            if (i == 0) {
+                /* A zero target cannot resume cold or restore stale heat. */
+                assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) < 0);
+                assert(svc.job_active && svc.status.state == DENEB_PRINT_STATE_PAUSED);
+                assert(!svc.resume_policy_pending && !svc.heater_wait.active);
+                assert(strstr(reply, "no valid saved nozzle target"));
+                assert(deneb_print_service_poll_job(&svc) == 0);
+                expect_controller_quiet(wire[1]);
+                /* Refusing heat must not disable the position guard. */
+                const char *moved = "X:0 Y:0 Z:1 E:0\n";
+                controller_send(wire[1], moved, strlen(moved));
+                assert(deneb_print_service_poll_motion(&svc) < 0);
+                assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
+                expect_controller_command(wire[1], "M401");
+                expect_controller_command(wire[1], "M104 S0");
+                expect_controller_command(wire[1], "M140 S0");
+            } else if (i == 1) {
+                /* Detect a position change even before the next poll. */
+                svc.status.z -= 1;
+                assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) < 0);
+                assert(strstr(reply, "position changed while paused"));
+                assert(svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
+                assert(!svc.paused_position_valid);
+                svc.status.z += 1;
+                assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) < 0);
+            } else {
+                assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) == 0);
+                assert(deneb_print_service_poll_motion(&svc) == 0);
+                seq = expect_controller_command(wire[1], "M104 S190");
+                controller_acknowledge(wire[1], seq, NULL);
+                assert(deneb_print_service_poll_motion(&svc) > 0);
+                seq = expect_controller_command(wire[1], "M105");
+                controller_acknowledge(wire[1], seq, "T0:190.0/190.0\n");
+                assert(deneb_print_service_poll_motion(&svc) > 0);
+                assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
+                assert(!svc.paused_position_valid && !svc.resume_policy_pending);
+            }
+        }
+        expect_controller_quiet(wire[1]);
+        close(wire[1]);
+        deneb_print_service_close(&svc);
+    }
+    test_monotonic_ms = -1;
+}
+
+static void test_resume_requires_fresh_heat_confirmation(void)
+{
+    static const char *const replies[] = {
+        "T0:190.0/190.0\n", "T0:190.0/0.0\n", "T0:nan/190.0\n", "T0:190.0\n",
+        "T0:500.0/190.0\n"
+    };
+    for (size_t i = 0; i < sizeof(replies) / sizeof(replies[0]); ++i) {
+        deneb_print_service_t svc;
+        int wire[2];
+        char reply[256];
+        start_active_controller_fixture(&svc, wire);
+        svc.status.state = DENEB_PRINT_STATE_PAUSED;
+        svc.status.position_report_count = 1;
+        svc.paused_position_valid = 1;
+        svc.paused_nozzle_setpoint = 190;
+        assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) == 0);
+        assert(deneb_print_service_poll_motion(&svc) == 0);
+        uint8_t heat = expect_controller_command(wire[1], "M104 S190");
+        controller_acknowledge(wire[1], heat, "T0:190.0/190.0\n");
+        assert(deneb_print_service_poll_motion(&svc) > 0);
+        uint8_t probe = expect_controller_command(wire[1], "M105");
+        controller_acknowledge(wire[1], probe, NULL);
+        assert(deneb_print_service_poll_motion(&svc) > 0);
+        assert(svc.resume_policy_pending && svc.paused_position_valid);
+        const char *cold = "T0:20.0/190.0\n";
+        controller_send(wire[1], cold, strlen(cold));
+        assert(deneb_print_service_poll_motion(&svc) > 0);
+        assert(svc.resume_policy_pending && svc.paused_position_valid);
+        controller_send(wire[1], replies[i], strlen(replies[i]));
+        if (i == 0) {
+            assert(deneb_print_service_poll_motion(&svc) > 0);
+            assert(svc.status.state == DENEB_PRINT_STATE_PRINTING && svc.job_active);
+        } else {
+            assert(deneb_print_service_poll_motion(&svc) < 0);
+            assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
+            expect_controller_command(wire[1], "M401");
+            expect_controller_command(wire[1], "M104 S0");
+            expect_controller_command(wire[1], "M140 S0");
+        }
+        assert(!svc.resume_policy_pending && !svc.paused_position_valid);
+        expect_controller_quiet(wire[1]);
+        close(wire[1]);
+        deneb_print_service_close(&svc);
+    }
+}
+
+static void test_resume_latches_position_change(void)
+{
+    deneb_print_service_t svc;
+    int wire[2];
+    char reply[256];
+    start_active_controller_fixture(&svc, wire);
+    svc.status.state = DENEB_PRINT_STATE_PAUSED;
+    svc.status.position_report_count = 1;
+    svc.paused_position_valid = 1;
+    svc.paused_nozzle_setpoint = 190;
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) == 0);
+    assert(deneb_print_service_poll_motion(&svc) == 0);
+    uint8_t heat = expect_controller_command(wire[1], "M104 S190");
+    controller_acknowledge(wire[1], heat, "X:0 Y:0 Z:1 E:0\nX:0 Y:0 Z:0 E:0\n");
+    assert(deneb_print_service_poll_motion(&svc) < 0);
+    assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
+    assert(!svc.resume_policy_pending && !svc.paused_position_valid && !svc.heater_wait.active);
+    expect_controller_command(wire[1], "M401");
+    expect_controller_command(wire[1], "M104 S0");
+    expect_controller_command(wire[1], "M140 S0");
+    assert(deneb_print_service_poll_motion(&svc) < 0);
+    assert(deneb_print_service_poll_job(&svc) < 0);
+    expect_controller_quiet(wire[1]);
+    close(wire[1]);
+    deneb_print_service_close(&svc);
+}
+
+static void test_pause_after_nozzle_off(void)
+{
+    char path[] = "/tmp/deneb-pause-XXXXXX";
+    const char job[] = "M104 S195\nM104 S0\nG1 X20\n";
+    int fd = mkstemp(path);
+    deneb_print_service_t svc;
+    char reply[256];
+    assert(fd >= 0);
+    assert(write(fd, job, sizeof(job) - 1) == (ssize_t)sizeof(job) - 1);
+    close(fd);
+    deneb_print_service_init(&svc);
+    assert(deneb_gcode_stream_open(&svc.job_stream, path) == 0);
+    unlink(path);
+    svc.job_active = 1;
+    svc.status.state = DENEB_PRINT_STATE_PRINTING;
+    assert(deneb_print_service_poll_job(&svc) == 1);
+    assert(svc.status.head_t_set == 195.0f);
+    deneb_flow_clear_inflight(&svc.flow);
+    assert(deneb_print_service_poll_job(&svc) == 1);
+    assert(svc.status.head_t_set == 0.0f);
+    assert(deneb_pause_resume_control_pause(&svc, reply, sizeof(reply)) == 0);
+    assert(svc.paused_nozzle_setpoint == 0.0f);
+    assert(deneb_print_service_poll_job(&svc) == 0 && svc.job_stream.line_number == 2);
+    deneb_flow_clear_inflight(&svc.flow);
+    acknowledge_pause_drain(&svc);
+    assert(deneb_pause_resume_control_poll(&svc) == 0 && svc.pause_position_probe_sent);
+    deneb_flow_clear_inflight(&svc.flow);
+    svc.status.position_report_count++;
+    assert(deneb_pause_resume_control_poll(&svc) == 1);
+    assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) < 0);
+    assert(strstr(reply, "no valid saved nozzle target"));
+    assert(svc.paused_position_valid && svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    assert(deneb_print_service_poll_job(&svc) == 0 && svc.job_stream.line_number == 2);
+    assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
+    assert(!svc.job_active && !svc.paused_position_valid && svc.job_stream.fd < 0);
+    assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
+    deneb_print_service_close(&svc);
+}
+
+static void test_cancelled_print_never_replays(void)
+{
+    enum { DRAIN, RESEND, TIMEOUT, DESYNC };
+    for (int mode = DRAIN; mode <= DESYNC; ++mode) {
+        deneb_print_service_t svc;
+        int wire[2];
+        char reply[256];
+        start_active_controller_fixture(&svc, wire);
+        test_monotonic_ms = 1000;
+        assert(deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, "G1 X189") == 0);
+        uint8_t seq = expect_controller_command(wire[1], "G1 X189");
+        assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)) == 0);
+        assert(deneb_print_service_poll_motion(&svc) == 0);
+        assert(deneb_flow_has_pending_cancelled(&svc.flow));
+        expect_controller_quiet(wire[1]);
+        if (mode == RESEND) {
+            char resend[32];
+            int n = snprintf(resend, sizeof(resend), "Resend: %u\n", seq);
+            controller_send(wire[1], resend, (size_t)n);
+        } else {
+            controller_acknowledge(wire[1], seq, NULL);
+            assert(deneb_print_service_poll_motion(&svc) > 0);
+            seq = expect_controller_command(wire[1], "M401");
+            assert(deneb_flow_inflight(&svc.flow) == 1);
+            expect_controller_quiet(wire[1]);
+        }
+        if (mode == DRAIN) {
+            static const char *const commands[] = {
+                "M104 S0", "M140 S0", DENEB_GCODE_FAN_OFF, "M400", "G90", "M82", "M84"
+            };
+            for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
+                controller_acknowledge(wire[1], seq, NULL);
+                assert(deneb_print_service_poll_motion(&svc) > 0);
+                seq = expect_controller_command(wire[1], commands[i]);
+                expect_controller_quiet(wire[1]);
+                assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);
+            }
+            controller_acknowledge(wire[1], seq, NULL);
+            assert(deneb_print_service_poll_motion(&svc) > 0);
+            assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
+            assert(deneb_flow_inflight(&svc.flow) == 0);
+        } else {
+            if (mode == TIMEOUT) {
+                test_monotonic_ms = 60999;
+                assert(deneb_print_service_poll_motion(&svc) == 0);
+                assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)) == 0);
+                test_monotonic_ms++;
+            } else if (mode == DESYNC) {
+                const char *error =
+                    "Error:ProtoError:Sequence number is unexpected (received, expected): 1,7\n";
+                controller_send(wire[1], error, strlen(error));
+            }
+            assert(deneb_print_service_poll_motion(&svc) < 0);
+            assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.abort_cleanup_pending);
+            expect_controller_command(wire[1], "M401");
+            expect_controller_command(wire[1], "M104 S0");
+            expect_controller_command(wire[1], "M140 S0");
+            assert(deneb_print_service_poll_motion(&svc) < 0);
+        }
+        assert(!svc.job_active && !svc.paused_position_valid);
+        assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) < 0);
+        expect_controller_quiet(wire[1]);
+        close(wire[1]);
+        deneb_print_service_close(&svc);
+    }
+    test_monotonic_ms = -1;
+}
+
 static void test_pause_rejects_periodic_position_report(void)
 {
     deneb_print_service_t svc;
@@ -5954,10 +6351,13 @@ static void test_pause_rejects_periodic_position_report(void)
     uint8_t drain = expect_controller_command(wire[1], "M400");
     controller_acknowledge(wire[1], drain, NULL);
     assert(deneb_print_service_poll_motion(&svc) > 0);
+    uint8_t cool = expect_controller_command(wire[1], "M104 S0");
+    controller_acknowledge(wire[1], cool, NULL);
+    assert(deneb_print_service_poll_motion(&svc) > 0);
     uint8_t probe = expect_controller_command(wire[1], "M114");
     controller_acknowledge(wire[1], probe, NULL);
     assert(deneb_print_service_poll_motion(&svc) > 0);
-    assert(svc.pause_position_probe_pending && !svc.pause_policy_pending);
+    assert(svc.pause_position_probe_pending);
     assert(!svc.paused_position_valid);
     expect_controller_quiet(wire[1]);
 
@@ -5968,12 +6368,15 @@ static void test_pause_rejects_periodic_position_report(void)
     expect_controller_quiet(wire[1]);
     controller_acknowledge(wire[1], temperature, NULL);
     assert(deneb_print_service_poll_motion(&svc) > 0);
-    assert(svc.pause_position_probe_pending && !svc.pause_policy_pending);
+    assert(svc.pause_position_probe_pending);
 
     svc.pause_probe_deadline_ms = 1;
     deneb_print_service_poll_motion(&svc);
     assert(svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
-    assert(!svc.pause_policy_pending && !svc.paused_position_valid);
+    assert(!svc.pause_position_probe_pending && !svc.paused_position_valid);
+    expect_controller_command(wire[1], "M401");
+    expect_controller_command(wire[1], "M104 S0");
+    expect_controller_command(wire[1], "M140 S0");
     expect_controller_quiet(wire[1]);
     close(wire[1]);
     deneb_print_service_close(&svc);
@@ -5999,20 +6402,23 @@ static void test_pause_drains_before_capturing_position(void)
     uint8_t drain = expect_controller_command(wire[1], "M400");
     assert(deneb_print_service_poll_motion(&svc) == 0);
     expect_controller_quiet(wire[1]);
-    assert(!svc.paused_position_valid && !svc.pause_policy_pending);
+    assert(!svc.paused_position_valid);
     controller_acknowledge(wire[1], drain, NULL);
     assert(deneb_print_service_poll_motion(&svc) > 0);
+    uint8_t cool = expect_controller_command(wire[1], "M104 S0");
+    controller_acknowledge(wire[1], cool, NULL);
+    assert(deneb_print_service_poll_motion(&svc) > 0);
     uint8_t probe = expect_controller_command(wire[1], "M114");
-    assert(!svc.paused_position_valid && !svc.pause_policy_pending);
+    assert(!svc.paused_position_valid);
 
     const char *position = "X:32.00 Y:24.00 Z:16.00 E:8.00\n";
     controller_send(wire[1], position, strlen(position));
     assert(deneb_print_service_poll_motion(&svc) > 0);
     expect_controller_quiet(wire[1]);
-    assert(!svc.paused_position_valid && !svc.pause_policy_pending);
+    assert(!svc.paused_position_valid);
     controller_acknowledge(wire[1], probe, NULL);
     assert(deneb_print_service_poll_motion(&svc) > 0);
-    assert(!svc.pause_position_probe_pending && svc.pause_policy_pending);
+    assert(!svc.pause_position_probe_pending && svc.status.state == DENEB_PRINT_STATE_PAUSED);
     assert(svc.paused_position_valid && svc.paused_x == 32.0f &&
            svc.paused_y == 24.0f && svc.paused_z == 16.0f && svc.paused_e == 8.0f);
     expect_controller_quiet(wire[1]);
@@ -6063,7 +6469,7 @@ static void test_abort_during_unacknowledged_pause_drain(void)
 static void test_pause_handshake_yields_to_abort_and_fault(void)
 {
     enum { ABORT, FAULT, DESYNC };
-    for (int wait_position = 0; wait_position <= 1; ++wait_position) {
+    for (int wait_position = 0; wait_position <= 2; ++wait_position) {
         for (int interrupt = ABORT; interrupt <= DESYNC; ++interrupt) {
             deneb_print_service_t svc;
             int wire[2];
@@ -6076,6 +6482,11 @@ static void test_pause_handshake_yields_to_abort_and_fault(void)
             if (wait_position) {
                 controller_acknowledge(wire[1], pending, NULL);
                 assert(deneb_print_service_poll_motion(&svc) > 0);
+                pending = expect_controller_command(wire[1], "M104 S0");
+            }
+            if (wait_position == 2) {
+                controller_acknowledge(wire[1], pending, NULL);
+                assert(deneb_print_service_poll_motion(&svc) > 0);
                 pending = expect_controller_command(wire[1], "M114");
             }
 
@@ -6083,11 +6494,11 @@ static void test_pause_handshake_yields_to_abort_and_fault(void)
                 assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}",
                                                        reply, sizeof(reply)) == 0);
                 controller_acknowledge(wire[1], pending,
-                    wait_position ? "X:32.00 Y:24.00 Z:16.00 E:8.00\n" : NULL);
+                    wait_position == 2 ? "X:32.00 Y:24.00 Z:16.00 E:8.00\n" : NULL);
                 assert(deneb_print_service_poll_motion(&svc) > 0);
                 assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);
                 assert(svc.abort_cleanup_pending && svc.abort_cleanup_index == 1);
-                expect_controller_command(wire[1], "G91");
+                expect_controller_command(wire[1], "M401");
             } else {
                 const char *error = interrupt == FAULT ? "Error:Thermal runaway\n" :
                     "Error:ProtoError:Sequence number is unexpected (received, expected): 1,7\n";
@@ -6098,7 +6509,7 @@ static void test_pause_handshake_yields_to_abort_and_fault(void)
                 expect_controller_command(wire[1], "M104 S0");
                 expect_controller_command(wire[1], "M140 S0");
             }
-            assert(!svc.pause_position_probe_pending && !svc.pause_policy_pending);
+            assert(!svc.pause_position_probe_pending);
             assert(!svc.paused_position_valid);
             expect_controller_quiet(wire[1]);
             close(wire[1]);
@@ -6139,7 +6550,6 @@ static void test_pause_gates_active_job_streaming(void)
     assert(deneb_print_service_handle_command(&svc, &cmd, reply, sizeof(reply)) == 0);
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSING);
     assert(svc.pause_position_probe_pending);
-    assert(!svc.pause_policy_pending);
     assert(deneb_print_service_poll_job(&svc) == 0);
     assert(deneb_flow_inflight(&svc.flow) == 1);
     assert(svc.job_stream.line_number == 1);
@@ -6153,25 +6563,18 @@ static void test_pause_gates_active_job_streaming(void)
     assert(deneb_pause_resume_control_poll(&svc) == 0);
     assert(svc.pause_position_probe_pending);
     assert(svc.pause_position_probe_sent);
-    assert(!svc.pause_policy_pending);
-    svc.status.head_t_set = 0.0f;
-    svc.status.position_report_count = 2;
-    svc.status.x = 121.0f;
-    assert(deneb_pause_resume_control_poll(&svc) == 0);
-    assert(!svc.pause_position_probe_pending);
-    assert(svc.pause_policy_pending);
-    assert(svc.paused_x == 121.0f);
-    assert(svc.paused_nozzle_setpoint == 210.0f);
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSING);
     assert(deneb_command_parse("RESUME<{}", &cmd) == 0);
     assert(deneb_print_service_handle_command(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(strstr(reply, "pause/resume already pending") != NULL);
     assert(deneb_print_service_poll_job(&svc) == 0);
     assert(svc.job_stream.line_number == 1);
-    for (int i = 0; i < 40 && deneb_pause_resume_control_busy(&svc); i++) {
-        deneb_flow_clear_inflight(&svc.flow);
-        assert(deneb_pause_resume_control_poll(&svc) >= 0);
-    }
+    svc.status.position_report_count = 2;
+    svc.status.x = 121.0f;
+    assert(deneb_pause_resume_control_poll(&svc) == 1);
+    assert(!svc.pause_position_probe_pending);
+    assert(svc.paused_x == 121.0f);
+    assert(svc.paused_nozzle_setpoint == 210.0f);
     assert(!deneb_pause_resume_control_busy(&svc));
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
 
@@ -6180,7 +6583,7 @@ static void test_pause_gates_active_job_streaming(void)
     assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
     assert(svc.resume_policy_pending);
     assert(strcmp(svc.resume_policy.commands[0], "M104 S210") == 0);
-    assert(strcmp(svc.resume_policy.commands[1], "M109 S210") == 0);
+    assert(strcmp(svc.resume_policy.commands[1], "M105") == 0);
     assert(svc.status.head_t_set == 210.0f);
     assert(deneb_print_service_poll_job(&svc) == 0);
     assert(svc.job_stream.line_number == 1);
@@ -6191,8 +6594,8 @@ static void test_pause_gates_active_job_streaming(void)
     assert(deneb_flow_inflight(&svc.flow) == 1);
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_pause_resume_control_poll(&svc) == 0);
-    assert(svc.resume_policy_index == 1);
-    svc.status.head_t_cur = 210.0f;
+    assert(svc.resume_policy_index == 2);
+    assert(deneb_status_parse_marlin_line(&svc.status, "T0:210.0/210.0") == DENEB_PARSE_TEMPERATURE);
     for (int i = 0; i < 40 && deneb_pause_resume_control_busy(&svc); i++) {
         deneb_flow_clear_inflight(&svc.flow);
         assert(deneb_pause_resume_control_poll(&svc) >= 0);
@@ -6255,16 +6658,11 @@ static void test_pause_during_preheat_resumes_to_preparing(void)
     svc.status.z = 207.0f;
     svc.status.e = 4.2f;
     svc.status.r0 = -3.0f;
-    assert(deneb_pause_resume_control_poll(&svc) == 0);
-    for (int i = 0; i < 40 && deneb_pause_resume_control_busy(&svc); i++) {
-        deneb_flow_clear_inflight(&svc.flow);
-        assert(deneb_pause_resume_control_poll(&svc) >= 0);
-    }
+    assert(deneb_pause_resume_control_poll(&svc) == 1);
     assert(!deneb_pause_resume_control_busy(&svc));
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
 
-    /* Simulate a position report at the parked location. */
-    svc.status.x = 0.0f;
+    /* A repeated report at the same position must not replace the snapshot. */
     svc.status.position_report_count++;
     const unsigned long sent_before_retry = svc.flow.sent_count;
     assert(deneb_print_service_handle_command(&svc, &cmd, reply, sizeof(reply)) == 0);
@@ -6277,15 +6675,15 @@ static void test_pause_during_preheat_resumes_to_preparing(void)
     assert(svc.paused_heater_wait.active && svc.paused_heater_wait.wait_bed);
     assert(svc.paused_heater_wait.bed_target == 60.0f);
     assert(svc.paused_heater_wait.wait_head && svc.paused_heater_wait.head_target == 200.0f);
-    assert(!svc.pause_position_probe_pending && !svc.pause_policy_pending);
+    assert(!svc.pause_position_probe_pending);
     assert(deneb_pause_resume_control_poll(&svc) == 0);
     assert(svc.flow.sent_count == sent_before_retry);
 
     assert(deneb_command_parse("RESUME<{}", &cmd) == 0);
     assert(deneb_print_service_handle_command(&svc, &cmd, reply, sizeof(reply)) == 0);
     assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
-    svc.status.head_t_cur = 200.0f;
     for (int i = 0; i < 40 && svc.resume_policy_pending; ++i) {
+        assert(deneb_status_parse_marlin_line(&svc.status, "T0:200.0/200.0") == DENEB_PARSE_TEMPERATURE);
         deneb_flow_clear_inflight(&svc.flow);
         assert(deneb_pause_resume_control_poll(&svc) >= 0);
     }
@@ -6337,6 +6735,11 @@ static void test_status_parser(void)
     assert(status.x == 1.0f && status.y == 2.0f && status.z == 3.0f && status.e == 4.0f);
     assert(status.r0 == -3.5f);
     assert(status.position_report_count == 1);
+    assert(deneb_status_parse_marlin_line(&status, "X:1.25Y:2.50Z:3.75E:-1.50 count X:9Y:8Z:7")
+           == DENEB_PARSE_POSITION);
+    assert(status.x == 1.25f && status.y == 2.5f && status.z == 3.75f && status.e == -1.5f);
+    assert(deneb_status_parse_marlin_line(&status, "X:2Y:3Z:4E:") == DENEB_PARSE_NO_MATCH);
+    assert(status.position_report_count == 2 && status.x == 1.25f);
 
     assert(deneb_status_parse_marlin_line(&status, "FIRMWARE_NAME:Marlin 1.1.0 SOURCE_CODE_URL:https://example.invalid") == DENEB_PARSE_VERSION);
     assert(strcmp(status.firmware, "Marlin 1.1.0") == 0);
@@ -6909,20 +7312,16 @@ static void test_motion_policy(void)
     deneb_motion_policy_t policy;
 
     deneb_motion_policy_abort(&policy);
-    assert(policy.count == 12);
-    assert(strcmp(policy.commands[0], DENEB_GCODE_RELATIVE_MODE) == 0);
-    assert(strcmp(policy.commands[1], "G1 X20 Y20 E-6.5 F9000") == 0);
-    assert(strcmp(policy.commands[2], "G1 Z3") == 0);
-    assert(strcmp(policy.commands[3], DENEB_GCODE_ABSOLUTE_MODE) == 0);
-    assert(strcmp(policy.commands[4], "G10 S-16.5") == 0);
-    assert(strcmp(policy.commands[5], "G28 X Y") == 0);
-    assert(strcmp(policy.commands[6], DENEB_GCODE_HOME_Z) == 0);
-    assert(strcmp(policy.commands[7], "M104 S0") == 0);
-    assert(strcmp(policy.commands[8], "M140 S0") == 0);
-    assert(strcmp(policy.commands[9], DENEB_GCODE_FAN_OFF) == 0);
-    assert(strcmp(policy.commands[10], DENEB_GCODE_WAIT_FOR_MOVES) == 0);
-    assert(strcmp(policy.commands[11], DENEB_GCODE_DISABLE_ALL_STEPPERS) == 0);
-    assert(deneb_motion_policy_contains_xy_home(&policy));
+    assert(policy.count == 8);
+    assert(strcmp(policy.commands[0], "M401") == 0);
+    assert(strcmp(policy.commands[1], "M104 S0") == 0);
+    assert(strcmp(policy.commands[2], "M140 S0") == 0);
+    assert(strcmp(policy.commands[3], DENEB_GCODE_FAN_OFF) == 0);
+    assert(strcmp(policy.commands[4], DENEB_GCODE_WAIT_FOR_MOVES) == 0);
+    assert(strcmp(policy.commands[5], DENEB_GCODE_ABSOLUTE_MODE) == 0);
+    assert(strcmp(policy.commands[6], "M82") == 0);
+    assert(strcmp(policy.commands[7], DENEB_GCODE_DISABLE_ALL_STEPPERS) == 0);
+    assert(!deneb_motion_policy_contains_xy_home(&policy));
 
     deneb_motion_policy_finish(&policy);
     assert(policy.count == 11);
@@ -6939,31 +7338,24 @@ static void test_motion_policy(void)
     assert(strcmp(policy.commands[10], DENEB_GCODE_DISABLE_ALL_STEPPERS) == 0);
     assert(deneb_motion_policy_contains_xy_home(&policy));
 
-    deneb_motion_policy_pause(&policy, 120.0f, 80.0f, 12.0f);
-    assert(policy.count == 10);
-    assert(strcmp(policy.commands[0], "M83") == 0);
-    assert(strcmp(policy.commands[2], "G1 E-6.5 X70") == 0);
-    assert(strcmp(policy.commands[4], "G0 X5 Y10") == 0);
-    assert(strcmp(policy.commands[7], "G0 Z205 F9000") == 0);
-    assert(strcmp(policy.commands[9], "M104 S0") == 0);
+    deneb_motion_policy_pause(&policy);
+    assert(policy.count == 2);
+    assert(strcmp(policy.commands[0], "M400") == 0);
+    assert(strcmp(policy.commands[1], "M104 S0") == 0);
 
-    deneb_motion_policy_resume(&policy, 120.0f, 80.0f, 12.0f, 4.2f,
-                               -3.0f, 210.0f);
-    assert(policy.count == 12);
+    assert(deneb_motion_policy_resume(&policy, 210.0f) == 0);
+    assert(policy.count == 2);
     assert(strcmp(policy.commands[0], "M104 S210") == 0);
-    assert(strcmp(policy.commands[1], "M109 S210") == 0);
-    assert(strcmp(policy.commands[5], "G0 X120 Y80") == 0);
-    assert(strcmp(policy.commands[6], "G0 Z12") == 0);
-    assert(strcmp(policy.commands[9], "G10 S-3") == 0);
-    assert(strcmp(policy.commands[10], "G92 E4.2") == 0);
+    assert(strcmp(policy.commands[1], "M105") == 0);
 
-    deneb_motion_policy_resume(&policy, 120.0f, 80.0f, 12.0f, 4.2f,
-                               -3.0f, 0.0f);
-    assert(policy.count == 4);
-    assert(strcmp(policy.commands[0], "G0 F9000") == 0);
-    assert(strcmp(policy.commands[1], "G0 X120 Y80") == 0);
-    assert(strcmp(policy.commands[2], "G0 Z12") == 0);
-    assert(strcmp(policy.commands[3], "M105") == 0);
+    assert(deneb_motion_policy_resume(&policy, 189.25f) == 0);
+    assert(strcmp(policy.commands[0], "M104 S189.25") == 0);
+
+    const float invalid[] = {NAN, INFINITY, -1, 0, 0.01f, DENEB_GCODE_MAX_NOZZLE_TEMP_C + 1};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        assert(deneb_motion_policy_resume(&policy, invalid[i]) < 0);
+        assert(policy.count == 0);
+    }
 }
 
 static void test_motion_firmware_cache(void)
@@ -7549,7 +7941,7 @@ static void test_fault_auto_abort_policy(void)
         char reply[128];
         deneb_print_service_init(&svc);
         svc.job_active = 1;
-        svc.pause_policy_pending = 1;
+        svc.pause_position_probe_pending = 1;
         svc.finish_cleanup_pending = 1;
         svc.gcode_queue_active = 1;
         svc.status.manual_state = DENEB_MANUAL_RUNNING;
@@ -7558,7 +7950,7 @@ static void test_fault_auto_abort_policy(void)
         svc.status.error = deneb_error_make(errors[i], "latched fault");
         assert(deneb_print_service_poll_motion(&svc) < 0);
         assert(!svc.job_active && !svc.gcode_queue_active);
-        assert(!svc.pause_policy_pending && !svc.finish_cleanup_pending);
+        assert(!svc.pause_position_probe_pending && !svc.finish_cleanup_pending);
         assert(!svc.abort_cleanup_pending);
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR && svc.status.fault);
         assert(svc.status.manual_state == DENEB_MANUAL_ERROR);
@@ -7996,12 +8388,14 @@ static void test_pause_preparation_and_timeout(void)
     svc.status.state = DENEB_PRINT_STATE_PAUSED;
     svc.job_prepare_stage = 3; /* HEAT: resume must preserve the cold-bed gate. */
     svc.paused_position_valid = 1;
+    svc.status.position_report_count = 1;
     svc.paused_nozzle_setpoint = 180;
     svc.status.head_t_cur = 180;
     svc.status.bed_t_cur = 20;
     deneb_heater_wait_start(&svc.paused_heater_wait, 50, 180, 1);
     assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) == 0);
     for (int i = 0; i < 64 && svc.resume_policy_pending; ++i) {
+        assert(deneb_status_parse_marlin_line(&svc.status, "T0:180.0/180.0") == DENEB_PARSE_TEMPERATURE);
         deneb_flow_clear_inflight(&svc.flow);
         assert(deneb_pause_resume_control_poll(&svc) >= 0);
     }
@@ -8024,6 +8418,7 @@ static void test_pause_preparation_and_timeout(void)
     svc.status.bed_t_cur = 20;
     assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) == 0);
     for (int i = 0; i < 64 && svc.resume_policy_pending; ++i) {
+        assert(deneb_status_parse_marlin_line(&svc.status, "T0:180.0/180.0") == DENEB_PARSE_TEMPERATURE);
         deneb_flow_clear_inflight(&svc.flow);
         assert(deneb_pause_resume_control_poll(&svc) >= 0);
     }
@@ -8077,6 +8472,10 @@ static void test_background_action_ownership(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--sample-cleanup") == 0) {
+        test_repeated_jobs_release_terminal_state(1);
+        return 0;
+    }
     if (argc == 3 && strcmp(argv[1], "--manual-operation-id") == 0) {
         deneb_print_service_t svc;
         char reply[256];
@@ -8100,6 +8499,7 @@ int main(int argc, char **argv)
     test_command_format_round_trip();
     test_command_reply_helpers();
     test_command_dispatch_policy();
+    test_standalone_heat();
     test_gcode_control_policy();
     test_pause_resume_control_policy();
     test_command_audit_policy();
@@ -8162,7 +8562,13 @@ int main(int argc, char **argv)
     test_ipc_frame_policy();
     test_job_poll_streams_after_preheat();
     test_job_completion_waits_for_finish_cleanup();
-    test_repeated_jobs_release_terminal_state();
+    test_repeated_jobs_release_terminal_state(0);
+    test_standalone_heat_stop_and_fault();
+    test_stationary_pause_wire_protocol();
+    test_resume_requires_fresh_heat_confirmation();
+    test_resume_latches_position_change();
+    test_pause_after_nozzle_off();
+    test_cancelled_print_never_replays();
     test_pause_rejects_periodic_position_report();
     test_pause_drains_before_capturing_position();
     test_abort_during_unacknowledged_pause_drain();

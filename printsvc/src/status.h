@@ -16,7 +16,8 @@ typedef enum {
     DENEB_PRINT_STATE_PAUSED,
     DENEB_PRINT_STATE_ABORTING,
     DENEB_PRINT_STATE_COMPLETE,
-    DENEB_PRINT_STATE_ERROR
+    DENEB_PRINT_STATE_ERROR,
+    DENEB_PRINT_STATE_MANUAL_HEATING
 } deneb_print_state_t;
 
 typedef struct {
@@ -32,6 +33,8 @@ typedef struct {
     bool pcb_id_valid;
     float head_t_set;
     float head_t_cur;
+    float head_report_target;
+    unsigned int head_report_count;
     float bed_t_set;
     float bed_t_cur;
     float topcap_t_cur;

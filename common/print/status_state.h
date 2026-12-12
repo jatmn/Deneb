@@ -75,6 +75,7 @@ int deneb_status_state_expire(deneb_backend_status_state_t *state, uint32_t now_
 deneb_manual_state_t deneb_status_state_manual_result(
     const deneb_backend_status_state_t *state, uint64_t operation_id, uint32_t elapsed_ms);
 void deneb_status_state_init(deneb_backend_status_state_t *state);
+int deneb_status_state_manual_busy(const deneb_backend_status_state_t *state);
 void deneb_status_transition_init(deneb_status_transition_t *transition);
 deneb_status_filename_context_t deneb_status_state_filename_context(
     const deneb_backend_status_state_t *state);

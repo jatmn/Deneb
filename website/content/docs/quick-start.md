@@ -117,7 +117,7 @@ It is updated in the same change that starts or finishes a step.
 | 3 | Deneb's own tool writes the motion-controller firmware | The native tool checked the supplied firmware and passed a complete simulated write and readback. It has never written to a printer |
 | 4 | Install from UltiMaker firmware with one file | Private offline checks passed under both filenames. No installer is available. Both screens still need testing |
 | 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | Offline checks cover update signatures, card detection, a startup screen, first-run setup and HTTPS. There is no release or working reset yet |
-| 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Not started. Results from the earlier install do not count for the image |
+| 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Computer tests cover pausing in place, resuming, stopping and reconnecting Web clients. Physical stopping and safe printing remain unproven |
 | 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Not started. Parts exist and are listed on the feature pages; none is tested on the image |
 | 8 | Deneb's own motion-controller firmware with published source | Not started |
 
@@ -126,6 +126,11 @@ done. Steps 1 to 4 make the install possible and recoverable. Step 6 closes
 the known safety problems on the image, such as Pause letting motion
 continue. Builds made before then are for developers to test. The project
 status holds the engineering detail and the evidence behind each step.
+
+The print service has a known Pause limitation in computer tests. If the job
+has already turned off the nozzle when you pause, you cannot resume it.
+Stop ends the job. Deneb keeps checking the reported position while paused.
+This behavior still needs testing on the printer.
 
 ## What you can do today
 

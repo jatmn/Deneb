@@ -3,6 +3,7 @@
 
 #include "config.h"
 #include "error_map.h"
+#include "gcode_control.h"
 #include "job_lifecycle.h"
 #include "motion_policy.h"
 #include "motion_send_error.h"
@@ -25,11 +26,6 @@ enum {
 static const char *const DENEB_JOB_PREPARE_HOME_COMMANDS[] = {
     "G28",
     "G0 X105 Y0 F9000",
-};
-
-static const char *const DENEB_JOB_PRIME_FILAMENT_COMMANDS[] = {
-    "G10 S-6.5 F1500",
-    "G10 S0 F300",
 };
 
 static const char *const DENEB_JOB_STARTUP_COMMANDS[] = {
@@ -230,33 +226,11 @@ static int send_command_list(deneb_job_streamer_t *streamer,
 
 static int send_job_startup(deneb_job_streamer_t *streamer)
 {
-    size_t prime_count = sizeof(DENEB_JOB_PRIME_FILAMENT_COMMANDS) /
-                         sizeof(DENEB_JOB_PRIME_FILAMENT_COMMANDS[0]);
-    size_t startup_count = sizeof(DENEB_JOB_STARTUP_COMMANDS) /
-                           sizeof(DENEB_JOB_STARTUP_COMMANDS[0]);
+    size_t count = sizeof(DENEB_JOB_STARTUP_COMMANDS) /
+                   sizeof(DENEB_JOB_STARTUP_COMMANDS[0]);
 
-    if (!streamer->stream->has_prime_cmd &&
-        *streamer->job_startup_index < prime_count) {
-        int rc = send_command_list(streamer, DENEB_JOB_PRIME_FILAMENT_COMMANDS,
-                                   prime_count,
-                                   streamer->job_startup_index);
-        if (rc <= 0)
-            return rc;
-        if (rc == 1)
-            return 1;
-    }
-
-    if (!streamer->stream->has_prime_cmd)
-        *streamer->job_startup_index -= prime_count;
-
-    {
-        int rc = send_command_list(streamer, DENEB_JOB_STARTUP_COMMANDS,
-                                   startup_count,
-                                   streamer->job_startup_index);
-        if (!streamer->stream->has_prime_cmd)
-            *streamer->job_startup_index += prime_count;
-        return rc;
-    }
+    return send_command_list(streamer, DENEB_JOB_STARTUP_COMMANDS, count,
+                             streamer->job_startup_index);
 }
 
 static int poll_job_prepare(deneb_job_streamer_t *streamer)
@@ -446,6 +420,10 @@ int deneb_job_streamer_poll(deneb_job_streamer_t *streamer)
                                       detail));
         return -1;
     }
+    /* Capture non-blocking M104/M140 too, including an explicit off before
+     * Pause, without waiting for a later temperature poll. */
+    if (*line == 'M' || *line == 'm')
+        deneb_gcode_apply_heater_target(streamer->status, line);
     {
         int wait_bed = 0;
         int wait_nozzle = 0;
@@ -458,9 +436,6 @@ int deneb_job_streamer_poll(deneb_job_streamer_t *streamer)
                                             1.0f);
             } else if (wait_nozzle) {
                 streamer->status->head_t_set = wait_target;
-                if (streamer->job_nozzle_resume_setpoint &&
-                    wait_target > 0.0f)
-                    *streamer->job_nozzle_resume_setpoint = wait_target;
                 deneb_heater_wait_start_head(streamer->heater_wait, wait_target,
                                              1.0f);
             }

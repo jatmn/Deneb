@@ -5,6 +5,7 @@
 #include "command.h"
 #include "service.h"
 
+void deneb_gcode_apply_heater_target(deneb_status_t *status, const char *line);
 int deneb_gcode_control_manual_expired(const deneb_print_service_t *svc);
 
 int deneb_gcode_control_run(deneb_print_service_t *svc,
