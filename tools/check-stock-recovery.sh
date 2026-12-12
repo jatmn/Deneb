@@ -20,34 +20,37 @@ check_file() {
 
 check_ram() {
     local length=${1,,} crc=${2,,}
-    [[ ${length#0x} == 14400b3 && ${crc#0x} == 458213e4 ]] ||
+    [[ ${length#0x} == "$3" && ${crc#0x} == "$4" ]] ||
         fail 'expected an exact full-length RAM CRC, partial replies are insufficient'
 }
 
-main() {
-    local scratch=$1
-    shift
+# gzip's trailer stores the IEEE CRC in little-endian byte order.
+crc32() {
+    gzip -1n < "$1" | tail -c 8 | od -An -tx1 -N4 |
+        awk '{print $4 $3 $2 $1}'
+}
+
+verify_archive() {
+    local scratch=$1 outer_length=$2 outer_sha=$3 bytes=$4 raw_sha=$5 crc=$6
+    shift 6
     [[ $# == 1 || $# == 2 || $# == 4 ]] || usage
     local archive=$1 payload="$scratch/payload"
-    local raw_sha=064f8343140225303648b448c7c69475af84079a28fafc712a305a9717e7a2bc
     # Copy a bounded snapshot first. The bytes that passed the digest
     # must be exactly the bytes the tar reader sees.
     [[ -f $archive && ! -L $archive ]] || fail 'expected a regular archive'
-    head -c 21263974 -- "$archive" > "$scratch/archive"
-    check_file "$scratch/archive" 21263973 774632587fc8b434f78efdde01f040483d1eb4616ddb38bcf3f216e322c939c7
+    head -c "$((outer_length + 1))" -- "$archive" > "$scratch/archive"
+    check_file "$scratch/archive" "$outer_length" "$outer_sha"
     tar --extract --gzip --to-stdout --file="$scratch/archive" -- ./omega2.bin > "$payload"
-    check_file "$payload" 21233843 "$raw_sha"
-    local sum bytes
-    read -r sum bytes < <(cksum -a crc32b < "$payload")
-    [[ $bytes == 21233843 && $bytes -le $((0x1f30000)) && $(printf '%08x' "$sum") == 458213e4 ]] ||
+    check_file "$payload" "$bytes" "$raw_sha"
+    [[ $bytes -le $((0x1f30000)) && $(crc32 "$payload") == "$crc" ]] ||
         fail 'payload length or CRC-32 differs'
-    echo "PASS: stock archive and embedded omega2.bin ($bytes bytes, length 0x14400b3, CRC-32 458213e4)"
+    printf 'PASS: archive and embedded omega2.bin (%d bytes, length 0x%x, CRC-32 %s)\n' "$bytes" "$bytes" "$crc"
     if (( $# >= 2 )); then
         check_file "$2" "$bytes" "$raw_sha"
         echo 'PASS: staged file matches embedded recovery payload'
     fi
     if (( $# == 4 )); then
-        check_ram "$3" "$4"
+        check_ram "$3" "$4" "$(printf '%x' "$bytes")" "$crc"
         echo 'PASS: supplied RAM length and CRC match'
     fi
     echo 'File checks only. No hardware action is authorized.'
@@ -57,5 +60,8 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     umask 077
     scratch=$(mktemp -d)
     trap 'rm -rf -- "$scratch"' EXIT
-    main "$scratch" "$@"
+    verify_archive "$scratch" 21263973 \
+        774632587fc8b434f78efdde01f040483d1eb4616ddb38bcf3f216e322c939c7 \
+        21233843 064f8343140225303648b448c7c69475af84079a28fafc712a305a9717e7a2bc \
+        458213e4 "$@"
 fi

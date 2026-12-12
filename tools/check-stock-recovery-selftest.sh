@@ -15,14 +15,22 @@ check_file "$tmp/data" 3 "$sha"
 reject check_file "$tmp/data" 4 "$sha"
 printf abd > "$tmp/data"
 reject check_file "$tmp/data" 3 "$sha"
+printf abc > "$tmp/data"
+cp "$tmp/data" "$tmp/omega2.bin"
+tar -C "$tmp" -czf "$tmp/test.img" ./omega2.bin
+outer=$(sha256sum < "$tmp/test.img")
+fixture=("$tmp" "$(stat -c %s "$tmp/test.img")" "${outer%% *}" 3 "$sha")
+verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/data" 3 352441c2
+reject verify_archive "${fixture[@]}" 352441c3 "$tmp/test.img"
+reject verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/test.img"
 ln -s data "$tmp/link"
 reject check_file "$tmp/link" 3 "$sha"
 reject bash "$here/check-stock-recovery.sh" "$tmp/data"
 truncate -s 21263973 "$tmp/data"
 reject bash "$here/check-stock-recovery.sh" "$tmp/data"
-check_ram 0x14400B3 458213e4
-reject check_ram 14400b2 458213e4
-reject check_ram 14400b3 458213e
-reject check_ram 14400b3 458213e5
-reject check_ram 14400b3 '458213e4extra'
+check_ram 0x14400B3 458213e4 14400b3 458213e4
+reject check_ram 14400b2 458213e4 14400b3 458213e4
+reject check_ram 14400b3 458213e 14400b3 458213e4
+reject check_ram 14400b3 458213e5 14400b3 458213e4
+reject check_ram 14400b3 '458213e4extra' 14400b3 458213e4
 echo 'PASS: recovery file and exact CRC checks'
