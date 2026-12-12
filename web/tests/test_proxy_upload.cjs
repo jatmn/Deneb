@@ -287,9 +287,10 @@ function halfClosedUpload(apiSocket, archive, filename) {
     return startSocketUpload(apiSocket, archive, filename).finish();
 }
 
-function enableAuth(port, password) {
+function enableAuth(port, password, root) {
+    const pairing_code = execFileSync(apiBinary, ['--pair'], { cwd: root, encoding: 'utf8' }).trim();
     return new Promise((resolve, reject) => {
-        const body = JSON.stringify({ password, auth_required: true });
+        const body = JSON.stringify({ password, auth_required: true, pairing_code });
         const req = request(port, '/api/v1/deneb/setup', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Content-Length': body.length }
@@ -567,7 +568,7 @@ async function main() {
         assert.match(halfClosed, /Print job already queued/);
 
         const password = randomBytes(16).toString('hex');
-        const setup = await enableAuth(port, password);
+        const setup = await enableAuth(port, password, root);
         assert.equal(setup.code, 200, setup.data);
         const credentials = JSON.parse(setup.data);
         assert.equal(credentials.auth_enabled, true);

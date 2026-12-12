@@ -12,6 +12,17 @@ static unsigned flush_count;
 static deneb_sd_state_t media = DENEB_SD_MISSING;
 
 deneb_sd_state_t deneb_sd_prepare(void) { return media; }
+static uint64_t inserted;
+static unsigned confirmations;
+uint64_t deneb_sd_offer_replacement(void) { return inserted; }
+deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
+{
+    ++confirmations;
+    if (!token || token != inserted)
+        return DENEB_SD_UNKNOWN;
+    media = DENEB_SD_READY;
+    return media;
+}
 
 static unsigned commands;
 int __wrap_system(const char *command)
@@ -41,7 +52,13 @@ static lv_obj_t *setup_page(void)
     assert(!strcmp(screen_mgr_current_name(), "setup.title"));
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_update_layout(root);
-    lv_obj_t *body = lv_obj_get_child(root, -3);
+    bool offered = lv_obj_get_child_count(root) == 6;
+    lv_obj_t *body = lv_obj_get_child(root, offered ? -4 : -3);
+    if (offered) {
+        lv_obj_t *use = lv_obj_get_child(root, -3);
+        assert(lv_obj_get_y2(body) < lv_obj_get_y(use));
+        assert(lv_obj_get_y2(use) < lv_obj_get_y(lv_obj_get_child(root, -2)));
+    }
     lv_obj_t *left = lv_obj_get_child(root, -2);
     lv_obj_t *right = lv_obj_get_child(root, -1);
     assert(lv_obj_get_y2(body) < lv_obj_get_y(left));
@@ -60,7 +77,9 @@ static void click(int index, const char *text)
 
 static void check_message(const char *text)
 {
-    assert(strstr(lv_label_get_text(lv_obj_get_child(setup_page(), -3)), text));
+    lv_obj_t *root = setup_page();
+    int body = lv_obj_get_child_count(root) == 6 ? -4 : -3;
+    assert(strstr(lv_label_get_text(lv_obj_get_child(root, body)), text));
 }
 
 static void test_boot(void)
@@ -101,8 +120,25 @@ static void test_setup(void)
     click(-1, "Next");
     check_message("Card changed");
     click(-2, "Back");
-    media = DENEB_SD_READY;
+    media = DENEB_SD_EMPTY;
     click(-1, "Next");
+    check_message("cannot prepare");
+    click(-2, "Back");
+    media = DENEB_SD_CHANGED;
+    inserted = 100;
+    click(-1, "Next");
+    check_message("keep its files");
+    click(-2, "Back");
+    assert(!confirmations);
+    click(-1, "Next");
+    inserted++;
+    click(-3, "Use as is");
+    check_message("Card not accepted");
+    assert(confirmations == 1 && !setup_complete());
+    click(-2, "Back");
+    click(-1, "Next");
+    click(-3, "Use as is");
+    assert(confirmations == 2 && !setup_complete());
     check_message("ready");
     click(-1, "Next");
     check_message("local network");
@@ -144,9 +180,34 @@ static void test_invalid_marker(void)
     assert(!unlink(path));
     int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
     assert(fd >= 0 && write(fd, "?", 1) == 1 && !close(fd));
-    assert(!setup_complete() && !save_setup());
     struct stat st;
     assert(!stat(path, &st) && st.st_size == 1);
+    struct stat foreign = st;
+    foreign.st_uid ^= 1;
+    assert(classify_marker(&foreign) == MARKER_UNSAFE);
+    assert(!link(path, "second-name"));
+    assert(!setup_complete() && !save_setup());
+    assert(!stat(path, &st) && st.st_size == 1 && st.st_nlink == 2);
+    assert(!unlink("second-name"));
+    assert(!chmod(path, 0666));
+    assert(!setup_complete() && !save_setup());
+    assert(!stat(path, &st) && st.st_size == 1);
+    assert(!chmod(path, 0600));
+
+    /* A malformed marker triggers setup. Finish must repair it so the next
+     * startup can skip the wizard. Reading alone must leave it untouched. */
+    assert(deneb_setup_begin());
+    assert(!stat(path, &st) && st.st_size == 1);
+    click(-1, "Next");
+    click(-1, "Next");
+    click(-1, "Finish");
+    assert(setup_complete() && !deneb_setup_active() && !deneb_setup_begin());
+    assert(!stat(path, &st) && !st.st_size && !(st.st_mode & 077));
+    assert(!chmod(path, 0644));
+    assert(!setup_complete() && save_setup() && setup_complete());
+    assert(!unlink(path));
+    assert(!mkfifo(path, 0600));
+    assert(!setup_complete() && !save_setup());
     assert(!unlink(path));
     assert(!chmod(DENEB_SETUP_DIR, 0777));
     assert(!save_setup());

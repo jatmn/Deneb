@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "sd_card.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -25,5 +26,10 @@ int main(int argc, char **argv)
     deneb_sd_state_t state = deneb_sd_inspect(&info, argc == 2);
     printf("storage=%s partitions=%u data_partition=%u\n",
            states[state], info.partitions, info.data_partition);
+    deneb_sd_layout_t layout;
+    if (deneb_sd_preview(state, &info, &layout))
+        printf("preview_only=1 sector_bytes=512 log_start=%" PRIu64 " log_sectors=%" PRIu64
+               " data_start=%" PRIu64 " data_sectors=%" PRIu64 "\n",
+               layout.log_start, layout.log_sectors, layout.data_start, layout.data_sectors);
     return state == DENEB_SD_READY ? 0 : 1;
 }

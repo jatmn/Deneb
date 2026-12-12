@@ -32,12 +32,22 @@ static int open_settings(void)
     return dir;
 }
 
-static bool marker_present(int dir)
+enum marker_state { MARKER_MISSING, MARKER_VALID, MARKER_CORRUPT, MARKER_UNSAFE };
+
+static enum marker_state classify_marker(const struct stat *st)
+{
+    if (!S_ISREG(st->st_mode) || st->st_nlink != 1 ||
+        st->st_uid != geteuid() || (st->st_mode & 022))
+        return MARKER_UNSAFE;
+    return st->st_size || (st->st_mode & 077) ? MARKER_CORRUPT : MARKER_VALID;
+}
+
+static enum marker_state marker_status(int dir)
 {
     struct stat st;
-    return !fstatat(dir, SETUP_MARKER, &st, AT_SYMLINK_NOFOLLOW) &&
-           S_ISREG(st.st_mode) && !st.st_size && st.st_nlink == 1 &&
-           st.st_uid == geteuid() && !(st.st_mode & 077);
+    if (fstatat(dir, SETUP_MARKER, &st, AT_SYMLINK_NOFOLLOW))
+        return errno == ENOENT ? MARKER_MISSING : MARKER_UNSAFE;
+    return classify_marker(&st);
 }
 
 static bool setup_complete(void)
@@ -45,9 +55,28 @@ static bool setup_complete(void)
     int dir = open_settings();
     if (dir < 0)
         return false;
-    bool complete = marker_present(dir);
+    bool complete = marker_status(dir) == MARKER_VALID;
     close(dir);
     return complete;
+}
+
+static bool publish_marker(int dir)
+{
+    enum marker_state state = marker_status(dir);
+    if (state == MARKER_VALID)
+        return true;
+    if (state == MARKER_UNSAFE)
+        return false;
+    /* Remove only a corrupt marker in the trusted directory. Interruption
+     * here leaves setup incomplete. Never truncate or follow a replacement. */
+    if (state == MARKER_CORRUPT && unlinkat(dir, SETUP_MARKER, 0))
+        return false;
+    int fd = openat(dir, SETUP_MARKER,
+                    O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return false;
+    int synced = fsync(fd);
+    return !close(fd) && !synced && !fsync(dir) && marker_status(dir) == MARKER_VALID;
 }
 
 static bool save_setup(void)
@@ -58,14 +87,7 @@ static bool save_setup(void)
     bool saved = false;
     int dir = open_settings();
     if (dir >= 0) {
-        int fd = openat(dir, SETUP_MARKER,
-                        O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (fd >= 0) {
-            int synced = fsync(fd);
-            saved = !close(fd) && !synced && !fsync(dir) && marker_present(dir);
-        } else if (errno == EEXIST) {
-            saved = marker_present(dir);
-        }
+        saved = publish_marker(dir);
         close(dir);
     }
     close(lock);
@@ -80,6 +102,16 @@ typedef enum { WELCOME, CARD, TRUST, UNSAVED } setup_page_t;
 static setup_page_t page;
 static bool active;
 static const screen_ops_t setup_screen;
+static uint64_t card_offer;
+
+static void use_card(lv_event_t *event)
+{
+    lv_obj_t *body = lv_event_get_user_data(event);
+    bool ready = storage_use_offer(&card_offer);
+    lv_obj_set_hidden(lv_event_get_current_target_obj(event), true);
+    lv_label_set_text(body, locale_get(ready ? "setup.card_ready" : "storage.failed"));
+    lv_obj_set_style_text_color(body, lv_color_hex(ready ? UI_COLOR_TEXT : UI_COLOR_WARN), 0);
+}
 
 static void enter_status(void)
 {
@@ -126,9 +158,10 @@ static lv_obj_t *setup_create(void)
     const char *right_key = "setup.next";
     bool warn = false;
 
+    card_offer = 0;
     if (page == CARD) {
         title_key = "setup.card";
-        message = storage_prompt(deneb_sd_prepare());
+        message = storage_offer_prompt(&card_offer);
         if (message)
             warn = true;
         else
@@ -167,6 +200,12 @@ static lv_obj_t *setup_create(void)
     lv_obj_set_style_text_font(body, &deneb_font_14, 0);
     lv_obj_set_style_text_color(body, lv_color_hex(warn ? UI_COLOR_WARN : UI_COLOR_TEXT), 0);
     lv_obj_align(body, LV_ALIGN_TOP_LEFT, 2, 42);
+
+    if (card_offer) {
+        lv_obj_t *use = ui_create_btn(root, 288, 36, locale_get("storage.use"),
+                                      &deneb_font_14, UI_BTN_DEFAULT, use_card, body, NULL);
+        lv_obj_align(use, LV_ALIGN_BOTTOM_MID, 0, -48);
+    }
 
     lv_obj_t *left = ui_create_btn(root, 142, 40, locale_get(left_key),
                                    &deneb_font_14, UI_BTN_DEFAULT, left_click, NULL, NULL);

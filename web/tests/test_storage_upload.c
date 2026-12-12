@@ -66,6 +66,59 @@ static void start(int pair[2])
     handle_client(pair[0]);
 }
 
+#define JOB DENEB_PRINT_JOB_SPOOL_DIR "/job.gcode"
+static int swap_during_rename;
+
+static void swap_volume(void)
+{
+    /* Simulate the mount disappearing. A new tree at the same path must
+     * neither receive the job nor lose its own file during rollback. */
+    assert(!rename("card", "detached"));
+    assert(!mkdir("card", 0700));
+    assert(!mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
+    int fd = open(JOB, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0 && write(fd, "safe", 4) == 4 && !close(fd));
+}
+
+int __real_renameat(int from, const char *src, int to, const char *dest);
+int __wrap_renameat(int from, const char *src, int to, const char *dest)
+{
+    if (swap_during_rename)
+        swap_volume();
+    return __real_renameat(from, src, to, dest);
+}
+
+static void check_spool(int swap)
+{
+    assert(!mkdir("card", 0700));
+    api_print_upload_t upload = {
+        .volume_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC),
+        .spool_fd = -1,
+        .storage = { .filename = "job.gcode", .dest_path = JOB }
+    };
+    assert(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload));
+    int fd = open(upload.staged_gcode, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0 && write(fd, "data", 4) == 4 && !close(fd));
+    if (swap == 1)
+        swap_volume();
+    swap_during_rename = swap == 2;
+    assert((api_upload_spool_publish(&upload) == 0) == !swap);
+    assert(!strcmp(upload.storage.dest_path, JOB));
+    api_upload_spool_release(&upload);
+    assert(fcntl(upload.spool_fd, F_GETFD) == -1 && errno == EBADF);
+    assert(!close(upload.volume_fd));
+
+    fd = open(JOB, O_RDONLY);
+    char data[4];
+    assert(fd >= 0 && read(fd, data, 4) == 4 && !close(fd));
+    assert(!memcmp(data, swap ? "safe" : "data", 4));
+    assert(!unlink(JOB) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
+    if (swap) {
+        assert(!rmdir("detached/" DENEB_PRINT_JOB_SPOOL_NAME));
+        assert(!rmdir("detached"));
+    }
+}
+
 int main(void)
 {
     char tmp[] = "./upload-XXXXXX";
@@ -88,6 +141,9 @@ int main(void)
     storage = DENEB_SD_CHANGED;
     assert(!collect_print_upload(false));
     expect_unavailable(pair[1]);
+    storage = DENEB_SD_READY;
+    for (int swap = 0; swap < 3; swap++)
+        check_spool(swap);
     assert(!unlink("lock") && !chdir("..") && !rmdir(tmp));
     return 0;
 }

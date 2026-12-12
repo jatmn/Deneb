@@ -10,6 +10,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <time.h>
 #include <unistd.h>
 #include "job_control.h"
 
@@ -19,12 +20,16 @@ static int fixture_stat(int fd, struct stat *st);
 static int fixture_sync(int fd);
 static int fixture_current(int fd, const char *name, struct stat *st, int flags);
 static int fixture_link(int from, const char *name, int to, const char *target, int flags);
+static ssize_t fixture_read(int fd, void *buf, size_t size);
+#define DENEB_SD_SCAN_TIMEOUT_MS 150
 #define DENEB_SD_ROOT "."
+#define read fixture_read
 #define fstat fixture_stat
 #define fstatat fixture_current
 #define fsync fixture_sync
 #define linkat fixture_link
 #include "../../common/print/sd_card.c"
+#undef read
 #undef linkat
 #undef fsync
 #undef fstat
@@ -37,6 +42,16 @@ static int fixture_link(int from, const char *name, int to, const char *target, 
 static int swap_during_write;
 static int competing_writer;
 static dev_t mounted;
+static int fake_disk;
+static int stalled_read = -1;
+static int disk_fd = -1;
+
+static ssize_t fixture_read(int fd, void *buf, size_t size)
+{
+    if (fd == disk_fd && stalled_read >= 0)
+        return read(stalled_read, buf, size);
+    return read(fd, buf, size);
+}
 
 static void put(const char *path, const char *text)
 {
@@ -57,6 +72,12 @@ static int fixture_stat(int fd, struct stat *st)
 {
     int result = fstat(fd, st);
     struct stat data;
+    if (!result && fake_disk && S_ISREG(st->st_mode) &&
+        !stat(SD_DEVICE, &data) && st->st_ino == data.st_ino) {
+        st->st_mode = S_IFBLK | 0600;
+        st->st_rdev = makedev(179, 0);
+        disk_fd = fd;
+    }
     if (!result && mounted && S_ISDIR(st->st_mode) &&
         !stat(SD_DATA, &data) && st->st_ino == data.st_ino)
         st->st_dev = mounted;
@@ -99,14 +120,60 @@ static void check_scan(void)
     assert(pwrite(fd, "x", 1, 32768) == 1);
     assert(!lseek(fd, 0, SEEK_SET));
     assert(inspect_bytes(fd, 32769) == DENEB_SD_NO_VOLUME);
-    assert(!close(fd));
+    /* Use a single synthetic sector. No actual block device is opened. */
+    assert(!ftruncate(fd, 512) && !close(fd));
+    assert(!mkdir("./scan", 0700));
+    put("./scan/dev", "179:0");
+    int dir = open("./scan", O_DIRECTORY | O_RDONLY);
+    assert(dir >= 0);
+    fake_disk = 1;
+    deneb_sd_state_t state = check_blank(dir, 1);
+    assert(state == DENEB_SD_EMPTY);
+    deneb_sd_layout_t layout;
+    deneb_sd_info_t info = {.sectors = 7812500};
+    assert(deneb_sd_preview(state, &info, &layout));
+    assert(layout.log_start == 2048 && layout.log_sectors * 512 == 1073741824);
+    assert(layout.data_start == layout.log_start + layout.log_sectors);
+    assert(layout.data_start + layout.data_sectors == info.sectors);
+    info.sectors = 31250001;
+    assert(deneb_sd_preview(state, &info, &layout));
+    assert(layout.data_start + layout.data_sectors == info.sectors);
+    assert(!deneb_sd_preview(DENEB_SD_UNKNOWN, &info, &layout));
+    assert(!layout.log_start && !layout.data_sectors);
+    assert(!deneb_sd_preview(DENEB_SD_NO_VOLUME, &info, &layout));
+    assert(!deneb_sd_preview(DENEB_SD_CHANGED, &info, &layout));
+    info.partitions = 1;
+    assert(!deneb_sd_preview(state, &info, &layout));
+    info.partitions = 0;
+    info.sectors = 7812499;
+    assert(!deneb_sd_preview(state, &info, &layout));
+    info.sectors = UINT64_C(1) << 32;
+    assert(!deneb_sd_preview(state, &info, &layout));
+    int stall[2];
+    assert(!pipe(stall));
+    stalled_read = stall[0];
+    struct timespec start, end;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+    alarm(5);
+    assert(check_blank(dir, 1) == DENEB_SD_UNKNOWN);
+    alarm(0);
+    assert(!clock_gettime(CLOCK_MONOTONIC, &end));
+    long elapsed = (end.tv_sec - start.tv_sec) * 1000L +
+                   (end.tv_nsec - start.tv_nsec) / 1000000L;
+    assert(elapsed >= DENEB_SD_SCAN_TIMEOUT_MS - 1 && elapsed < 3000);
+    assert(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+    assert(!close(stall[0]) && !close(stall[1]) && !close(dir));
+    stalled_read = -1;
+    fake_disk = 0;
 }
 
 static void check_inventory(void)
 {
     assert(deneb_sd_inspect(NULL, false) == DENEB_SD_MISSING);
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
-    assert(!mkdir(SD_SYS, 0700));
+    assert(!mkdir("./sys/devices", 0700));
+    assert(!mkdir("./sys/devices/mmcblk0", 0700));
+    assert(!symlink("../../devices/mmcblk0", SD_SYS));
     assert(!mkdir(SD_SYS "/device", 0700));
     put(SD_SYS "/device/type", "MMC\n");
     put(SD_SYS "/dev", "179:0\n");
@@ -134,11 +201,13 @@ static void check_inventory(void)
     put(SD_SYS "/ro", "0");
 
     assert(!mkdir(P1, 0700));
+    assert(!symlink("../../devices/mmcblk0/mmcblk0p1", SD_SYS "p1"));
     put(P1 "/partition", "1\n");
     put(P1 "/dev", "179:1\n");
     put(P1 "/ro", "0\n");
     assert(deneb_sd_prepare() == DENEB_SD_NO_VOLUME);
     assert(!mkdir(P2, 0700));
+    assert(!symlink("../../devices/mmcblk0/mmcblk0p2", SD_SYS "p2"));
     put(P2 "/partition", "2\n");
     put(P2 "/dev", "179:2\n");
     put(P2 "/ro", "0\n");
@@ -155,6 +224,11 @@ static void check_inventory(void)
     put(P2 "/partition", "3");
     assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
     put(P2 "/partition", "2");
+    assert(!unlink(SD_SYS "p2"));
+    assert(!symlink("../../devices/mmcblk0/mmcblk0p1", SD_SYS "p2"));
+    assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
+    assert(!unlink(SD_SYS "p2"));
+    assert(!symlink("../../devices/mmcblk0/mmcblk0p2", SD_SYS "p2"));
     deneb_sd_info_t info;
     assert(deneb_sd_inspect(&info, true) == DENEB_SD_FIRST_USE);
     assert(info.partitions == 2 && info.data_partition == 2 && info.sectors == 7812500);
@@ -181,8 +255,14 @@ static void check_acceptance(void)
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     identity(CID, 'a');
     assert(deneb_sd_prepare() == DENEB_SD_READY);
-    assert(!chmod(SD_RECEIPT, 0666));
-    assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
+    const mode_t insecure[] = {0644, 0640, 0604, 0610, 0601, 0666};
+    for (size_t i = 0; i < sizeof(insecure) / sizeof(insecure[0]); ++i) {
+        assert(!chmod(SD_RECEIPT, insecure[i]));
+        assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
+        assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
+    }
+    assert(!chmod(SD_RECEIPT, 0600));
+    assert(deneb_sd_prepare() == DENEB_SD_READY);
     assert(!unlink(SD_RECEIPT));
     assert(!symlink("../../sys/class/block/mmcblk0/device/cid", SD_RECEIPT));
     assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
@@ -217,6 +297,73 @@ static void check_job(void)
     deneb_print_service_init(&svc);
     assert(!deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)));
     deneb_print_service_close(&svc);
+    assert(!deneb_background_action_running(SD_LOCK));
+}
+
+static void check_replacement(void)
+{
+    deneb_sd_lease_t lease;
+    assert(deneb_sd_prepare() == DENEB_SD_READY);
+    assert(!deneb_sd_offer_replacement());
+    assert(deneb_sd_accept_replacement(0) == DENEB_SD_UNKNOWN);
+
+    /* An existing job or upload retains the shared lock through cleanup. */
+    assert(!deneb_sd_acquire(&lease));
+    identity(CID, 'c');
+    assert(deneb_sd_prepare() == DENEB_SD_CHANGED);
+    uint64_t token = deneb_sd_offer_replacement();
+    assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
+    deneb_sd_release(&lease);
+    assert(deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
+
+    token = deneb_sd_offer_replacement();
+    int maintenance = open(SD_LOCK, O_RDWR);
+    assert(maintenance >= 0 && !flock(maintenance, LOCK_EX | LOCK_NB));
+    assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
+    assert(!close(maintenance));
+    assert(!deneb_background_action_running(SD_LOCK));
+
+    token = deneb_sd_offer_replacement();
+    mounted = 0;
+    assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
+    assert(!deneb_sd_offer_replacement());
+    mounted = makedev(179, 2);
+    put(P2 "/ro", "1");
+    assert(!deneb_sd_offer_replacement());
+    put(P2 "/ro", "0");
+
+    /* A swap on either side of the prompt invalidates the confirmation. */
+    token = deneb_sd_offer_replacement();
+    identity(CID, 'b');
+    assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
+    identity(CID, 'c');
+    token = deneb_sd_offer_replacement();
+    identity(SD_RECEIPT, 'd');
+    assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
+    field_t saved;
+    assert(!receipt_field(saved) && saved[0] == 'd');
+    identity(SD_RECEIPT, 'a');
+    token = deneb_sd_offer_replacement();
+    swap_during_write = 1;
+    assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
+    assert(!receipt_field(saved) && saved[0] == 'a');
+
+    /* Automatic paths never accept a replacement, even with an offer. */
+    uint64_t stale = deneb_sd_offer_replacement();
+    token = deneb_sd_offer_replacement();
+    assert(stale && token && stale != token);
+    assert(deneb_sd_accept_replacement(stale) == DENEB_SD_UNKNOWN);
+    assert(deneb_sd_prepare() == DENEB_SD_CHANGED);
+    assert(deneb_sd_acquire(&lease) < 0);
+    put(SD_DATA "/kept.gcode", "keep");
+    assert(deneb_sd_accept_replacement(token) == DENEB_SD_READY);
+    assert(deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
+    assert(!deneb_sd_offer_replacement());
+    assert(!receipt_field(saved) && saved[0] == 'b' && valid_cid(saved));
+    assert(deneb_sd_prepare() == DENEB_SD_READY);
+    assert(!deneb_sd_acquire(&lease));
+    assert(!field(lease.volume, "kept.gcode", saved) && !strcmp(saved, "keep"));
+    deneb_sd_release(&lease);
     assert(!deneb_background_action_running(SD_LOCK));
 }
 
@@ -263,6 +410,7 @@ int main(void)
     check_inventory();
     check_acceptance();
     check_job();
+    check_replacement();
     check_maintenance();
     assert(!chdir("..") && !nftw(tmp, clean, 8, FTW_DEPTH | FTW_PHYS));
     return 0;

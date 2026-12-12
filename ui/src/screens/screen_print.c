@@ -153,6 +153,19 @@ static void file_click_cb(lv_event_t *e)
 
 #ifdef DENEB_IMAGE_STORAGE
 static void populate_file_list(void);
+#ifndef DENEB_STATUS_ONLY
+static uint64_t card_offer;
+
+static void use_card(lv_event_t *event)
+{
+    if (storage_use_offer(&card_offer)) {
+        populate_file_list();
+        return;
+    }
+    lv_obj_set_hidden(lv_event_get_current_target_obj(event), true);
+    lv_label_set_text(lv_event_get_user_data(event), locale_get("storage.failed"));
+}
+#endif
 #endif
 
 static void start_btn_cb(lv_event_t *e)
@@ -234,7 +247,11 @@ static void populate_file_list(void)
     lv_obj_set_style_text_color(preview_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
 
 #ifdef DENEB_IMAGE_STORAGE
-    const char *prompt = storage_prompt(deneb_sd_prepare());
+#ifdef DENEB_STATUS_ONLY
+    const char *prompt = storage_prompt(deneb_sd_inspect(NULL, false));
+#else
+    const char *prompt = storage_offer_prompt(&card_offer);
+#endif
     if (prompt) {
         file_count = 0;
         lv_obj_t *warning = lv_label_create(file_list);
@@ -243,6 +260,11 @@ static void populate_file_list(void)
         lv_obj_set_style_text_font(warning, &deneb_font_12, 0);
         lv_obj_set_style_text_color(warning, lv_color_hex(UI_COLOR_WARN), 0);
         lv_label_set_text(warning, prompt);
+#ifndef DENEB_STATUS_ONLY
+        if (card_offer)
+            ui_create_btn(file_list, 284, 30, locale_get("storage.use"), &deneb_font_12,
+                          UI_BTN_DEFAULT, use_card, warning, NULL);
+#endif
         return;
     }
 #endif

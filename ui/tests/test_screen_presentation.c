@@ -4,6 +4,7 @@
 #include "locale.h"
 #include "manual_operation.h"
 #include "screen_mgr.h"
+#include "sd_card.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -21,6 +22,25 @@ lv_font_t deneb_font_14;
 static printer_state_t observed;
 static unsigned state_reads, saved_languages, cancel_requests;
 static unsigned root_refreshes;
+static deneb_sd_state_t card = DENEB_SD_READY;
+static uint64_t card_token;
+static unsigned card_accepts;
+
+deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
+{
+    assert(!info && !check_empty);
+    return card;
+}
+deneb_sd_state_t deneb_sd_prepare(void) { return card; }
+uint64_t deneb_sd_offer_replacement(void) { return card_token; }
+deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
+{
+    ++card_accepts;
+    if (token != card_token)
+        return DENEB_SD_UNKNOWN;
+    card = DENEB_SD_READY;
+    return card;
+}
 
 const printer_state_t *backend_get_state(void) { state_reads++; return &observed; }
 int backend_has_active_print_context(void) { return observed.is_printing; }
@@ -197,6 +217,23 @@ int main(int argc, char **argv)
            visible, covered, rebuilt_covered, rebuild, immediate, rebuilt_immediate);
 
     observed.is_printing = false;
+    card = DENEB_SD_CHANGED;
+    card_token = 123;
+    click(LV_SYMBOL_REFRESH);
+    assert(!card_accepts);
+    lv_obj_t *use = visible_button(locale_get("storage.use"));
+    lv_obj_update_layout(use);
+    assert(lv_obj_get_y2(use) < lv_obj_get_content_height(lv_obj_get_parent(use)));
+    card_token++;
+    click(locale_get("storage.use"));
+    assert(card_accepts == 1 && card == DENEB_SD_CHANGED);
+    assert(find_label(lv_screen_active(), locale_get("storage.failed")));
+    assert(!find_label(lv_screen_active(), locale_get("storage.use")));
+    click(LV_SYMBOL_REFRESH);
+    click(locale_get("storage.use"));
+    assert(card_accepts == 2 && card == DENEB_SD_READY);
+    assert(!find_label(lv_screen_active(), locale_get("storage.use")));
+
     observed.nozzle_temp_cur = 239.0f;
     click(locale_get("menu.material"));
     click(locale_get("material.load_change"));

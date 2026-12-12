@@ -15,6 +15,12 @@ int main(void)
             assert(strstr(message, "4 GB minimum"));
             assert(strstr(message, "8 GB recommended"));
         }
+        if (state == DENEB_SD_EMPTY) {
+            assert(strstr(message, "Blank card verified"));
+            assert(strstr(message, "cannot prepare"));
+            assert(strstr(message, "4 GB minimum"));
+            assert(strstr(message, "8 GB recommended"));
+        }
         if (state == DENEB_SD_CHANGED)
             assert(strstr(message, "No data erased"));
         if (state == DENEB_SD_READ_ONLY || state == DENEB_SD_NO_VOLUME)

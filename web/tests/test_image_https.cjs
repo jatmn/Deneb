@@ -161,9 +161,52 @@ async function run() {
     await assert.rejects(request(true, '/', 'GET', '', {}, false), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
     assert.equal((await request(true, '/')).data, 'Deneb fixture');
     assert.equal((await request(true, '/test.conf')).status, 403);
-    assert.equal((await request(true, setup, 'POST', body)).status, 200);
+    const web = { 'X-Deneb-Request': '1', Origin: 'https://deneb.local', 'Sec-Fetch-Site': 'same-origin' };
+    const foreign = { Origin: 'https://other.invalid' };
+    for (const tls of [false, true]) {
+        for (const method of ['OPTIONS', 'POST', 'PUT', 'DELETE']) {
+            assert.equal((await request(tls, cluster, method, '', foreign)).status, 403);
+        }
+        assert.equal((await request(tls, cluster, 'POST', '', { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+        assert.equal((await request(tls, cluster)).headers['access-control-allow-origin'], undefined);
+    }
+    assert.equal((await request(true, setup, 'OPTIONS', '', foreign)).status, 403);
+    assert.equal((await request(true, setup, 'POST', body, foreign)).status, 403);
+    assert.equal((await request(true, setup, 'POST', body, { ...web, Origin: 'null' })).status, 403);
+    assert.equal((await request(true, setup, 'POST', body, { ...web, 'Sec-Fetch-Site': 'same-site' })).status, 403);
+
+    const pairFile = path.join(root, 'web-pair');
+    function issue() {
+        const result = spawnSync(api, ['--pair'], { cwd: root, encoding: 'utf8' });
+        assert.equal(result.status, 0);
+        assert.equal(fs.statSync(pairFile).mode & 0o777, 0o600);
+        assert.match(result.stdout.trim(), /^[a-f0-9]{16}$/);
+        return result.stdout.trim();
+    }
+    async function pair(fields, code) {
+        return (await request(true, setup, 'POST', JSON.stringify({ ...fields, pairing_code: code }), web)).status;
+    }
+    const open = { auth_required: false };
+    assert.equal(await pair(open), 403);
+    assert.equal(await pair(JSON.parse(body)), 403);
+    const stale = issue();
+    const future = Buffer.alloc(24);
+    future.writeBigInt64LE(0x7fffffffffffffffn);
+    future.write(stale, 8);
+    fs.writeFileSync(pairFile, future);
+    assert.equal(await pair(open, stale), 403);
+    const code = issue();
+    assert.equal(await pair(open, stale), 403);
+    fs.chmodSync(pairFile, 0o644);
+    assert.equal(await pair(open, code), 403);
+    fs.chmodSync(pairFile, 0o600);
+    assert.equal(await pair(open, code), 200);
+    assert.equal(fs.existsSync(pairFile), false);
+    assert.equal(await pair(JSON.parse(body), code), 403);
+    assert.equal(await pair(JSON.parse(body), issue()), 200);
+    assert.equal(await pair(open, issue()), 401);
     assert.equal((await request(false, auth, 'POST', body)).status, 403);
-    const login = await request(true, auth, 'POST', body);
+    const login = await request(true, auth, 'POST', body, web);
     assert.equal(login.status, 200);
     const { token } = JSON.parse(login.data);
     assert.ok(token);

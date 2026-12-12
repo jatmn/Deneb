@@ -126,7 +126,6 @@ static const api_route_t routes[] = {
     {"PUT",  "/api/v1/printer/led/brightness",                     api_printer_led_brightness_put, 1},
     {"POST", "/api/v1/printer/validate_header",                    api_printer_validate_post, 1},
 
-    /* CORS preflight (OPTIONS) - handled generically below */
     {NULL, NULL, NULL, 0}
 };
 
@@ -284,7 +283,6 @@ void api_http_route(const http_request_t *req, http_response_t *resp)
         }
     }
 
-    /* Handle OPTIONS for CORS preflight */
     if (strcmp(req->method, "OPTIONS") == 0) {
         resp->status_code = 204;
         return;
@@ -331,9 +329,6 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
             "Connection: keep-alive\r\n"
             "Cache-Control: no-store\r\n"
             "X-Content-Type-Options: nosniff\r\n"
-            "Access-Control-Allow-Origin: *\r\n"
-            "Access-Control-Allow-Methods: GET, PUT, POST, DELETE, OPTIONS\r\n"
-            "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
             "%s%s%s"
             "\r\n",
             resp->status_code, status_text,
@@ -347,9 +342,6 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
         "Connection: %s\r\n"
         "Cache-Control: no-store\r\n"
         "X-Content-Type-Options: nosniff\r\n"
-        "Access-Control-Allow-Origin: *\r\n"
-        "Access-Control-Allow-Methods: GET, PUT, POST, DELETE, OPTIONS\r\n"
-        "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
         "%s%s%s"
         "\r\n",
         resp->status_code, status_text,

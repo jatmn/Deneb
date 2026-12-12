@@ -36,7 +36,10 @@ The image is planned to contain:
 - the Web UI over HTTPS, with a certificate the printer makes itself, so
   your browser warns the first time you open it. Verify the printer’s
   identity locally before entering any password. The test image keeps the
-  Web UI off. Cura compatibility routes still use plain HTTP and allow
+  Web UI off. In developer tests, choosing a password or Open Access for
+  the first time requires a one-use code from the printer console. Changing
+  credentials from Open Access also requires a fresh code. Cura compatibility
+  routes still use plain HTTP and allow
   uploads and job control without a password on your local network;
 - one file built by UltiMaker: the motion-controller firmware, unchanged.
   Deneb's own controller firmware, with published source, comes later.
@@ -44,7 +47,9 @@ The image is planned to contain:
 Printing, including from USB, and uploads require an accepted microSD card
 of at least 4 GB. We recommend 8 GB or larger. Replacing the card blocks
 printing and uploads until an accepted card is available. The development
-build checks an already mounted volume. It cannot prepare a new card yet.
+build checks an already mounted volume. In interactive tests you can choose
+**Use as is** in setup or the print browser for a compatible replacement.
+The RAM monitor cannot accept a replacement or prepare a blank card.
 
 The first image will not do everything UltiMaker firmware does. Known gaps
 are print thumbnails, the pages shown when the material or nozzle does not

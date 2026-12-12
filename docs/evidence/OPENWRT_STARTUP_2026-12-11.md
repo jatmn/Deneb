@@ -27,7 +27,10 @@ read status. The job and upload guards remain independent of setup.
 Only **Finish** publishes the versioned, empty, owner-only marker
 `/etc/deneb/setup-v1.complete`. Its creation uses exclusive create under
 the shared maintenance lock. A symlink, unsafe settings directory or
-invalid marker cannot bypass setup. If saving fails, the user can retry
+invalid marker cannot bypass setup. Finish can recreate a malformed or
+overly readable owner file with a single link. It rejects a foreign owner,
+group or other write permission, links and special files. Interruption
+before recreation leaves setup incomplete. If saving fails, the user can retry
 or continue for this session. The wizard defers pending job prompts until
 the user has finished or continued.
 

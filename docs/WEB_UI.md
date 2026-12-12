@@ -17,6 +17,16 @@ explicit service start creates a self-signed certificate. Browsers warn
 because they do not already trust that identity. Verify the fingerprint
 locally before entering a password. This is **SOURCE + HOST** evidence.
 
+The image proxy requires `X-Deneb-Request: 1` for writes to `/api/`.
+The bundled client supplies it. Cross-origin browser API access is disabled.
+Native Cura clients retain their unauthenticated cluster interface.
+
+In this development build, run `deneb-api --pair` from a private printer
+terminal and enter its one-use code within five minutes when choosing
+a password or Open Access for the first time, or changing credentials
+from Open Access. A new code invalidates the last one. Keep the terminal
+and code private. The existing password still protects later changes.
+
 The following diagram describes the stock-based update.
 
 ```

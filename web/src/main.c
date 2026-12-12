@@ -33,6 +33,7 @@
 #include "api_print_job.h"
 #include "backend_zmq.h"
 #include "df_bridge.h"
+#include "web_pairing.h"
 #include "print_string.h"
 #ifdef DENEB_IMAGE_STORAGE
 #include "sd_card.h"
@@ -563,6 +564,10 @@ static void start_print_preparation(void)
         }
         preparation.upload = next;
         memset(&preparation.files, 0, sizeof(preparation.files));
+#ifdef DENEB_IMAGE_STORAGE
+        preparation.files.volume_fd = next->request->storage.volume;
+        preparation.files.spool_fd = -1;
+#endif
         atomic_store(&preparation.cancelled, 0);
         api_http_response_init(&preparation.response);
         if (pthread_create(&preparation.thread, NULL, prepare_print_upload, NULL) == 0)
@@ -758,6 +763,9 @@ static void handle_client(int fd)
 
 int main(int argc, char *argv[])
 {
+#ifdef DENEB_WEB_PAIR_PATH
+    if (argc == 2 && strcmp(argv[1], "--pair") == 0) return web_pair_issue();
+#endif
     if (argc >= 2 && strcmp(argv[1], "digital-factory") == 0) {
         if (argc < 3) {
             fprintf(stderr,
