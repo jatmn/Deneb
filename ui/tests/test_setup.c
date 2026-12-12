@@ -142,6 +142,7 @@ static void test_setup(void)
     check_message("ready");
     click(-1, "Next");
     check_message("local network");
+    check_message("change the default root password (deneb)");
     assert(!setup_complete());
 
     int lock = open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600);

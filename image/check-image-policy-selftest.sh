@@ -54,6 +54,25 @@ int main(void) { puts("WPA-PSK"); return 0; }
 EOF
 cc -O2 -s -o "$tmp/wpa_no_sae" "$tmp/wpa_no_sae.c"
 
+# Exercise the same inspect-only build as the RAM package, using only files.
+src="$script_dir/../printsvc/src/motion_firmware_verify.c"
+cc -O2 -s -DDENEB_AVR_INSPECT_ONLY -o "$tmp/inspect" "$src"
+cc -O2 -s -o "$tmp/full" "$src"
+hex="$script_dir/../motion-controller/stock/cygnus-marlin.hex"
+"$tmp/inspect" --inspect 3<"$hex" | grep -q '^Offline HEX:'
+expect_usage() {
+    local status=0
+    "$tmp/inspect" "$@" 3<"$hex" </dev/null 2>/dev/null || status=$?
+    [[ $status == 2 ]] || { echo "FAIL: expected usage error for '$*'" >&2; exit 1; }
+}
+expect_usage
+expect_usage --session
+expect_usage --reset
+expect_usage --write-flash
+expect_usage --inspect --write-flash
+expect_usage --write-flash --cache-fd
+expect_usage --baud 115200
+
 manifest="$tmp/clean.manifest"
 cat > "$manifest" <<'EOF'
 base-files - 1
@@ -94,7 +113,8 @@ seed_clean() {
     chmod +x "$dir/etc/init.d/deneb-printsvc"
     mkdir -p "$dir/lib/apk/packages"
     printf '%s\n' /usr/sbin/deneb-motion-firmware-verify > "$dir/lib/apk/packages/deneb-avr.list"
-    for exe in usr/sbin/deneb-motion-firmware-verify usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
+    cp "$tmp/inspect" "$dir/usr/sbin/deneb-motion-firmware-verify"
+    for exe in usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
         cp "$tmp/wpa_clean" "$dir/$exe"
     done
     echo mod_redirect >> "$dir/usr/sbin/lighttpd"
@@ -143,6 +163,12 @@ root="$tmp/rootfs"
 
 seed_clean "$root"
 expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
+verifier="$root/usr/sbin/deneb-motion-firmware-verify"
+echo '--write-flash' >> "$verifier"
+expect_fail "programmer option in RAM verifier" 'controller access in RAM verifier' "$root" "$manifest"
+cp "$tmp/full" "$verifier"
+expect_fail "full controller programmer" 'missing inspection-only controller verifier' "$root" "$manifest"
+cp "$tmp/inspect" "$verifier"
 inventory="$root/lib/apk/packages/deneb-avr.list"
 chmod +x "$inventory"
 expect_fail "executable AVR inventory" 'invalid AVR package inventory' "$root" "$manifest"

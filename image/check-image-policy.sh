@@ -259,6 +259,14 @@ done
 # the installed path in its database and in a one-line package inventory.
 verifier="$rootfs/usr/sbin/deneb-motion-firmware-verify"
 [[ -f $verifier && ! -L $verifier ]] || fail "expected regular controller verifier"
+if ! grep -aFq -- '--inspect 3<IMAGE.hex (inspection only)' "$verifier"; then
+    fail "missing inspection-only controller verifier"
+fi
+if grep -aFq -e '--write-flash' -e '--reset' -e '--session' -e '--cache-fd' -e '--baud' "$verifier"; then
+    fail "controller access in RAM verifier"
+elif [[ $? != 1 ]]; then
+    fail "could not inspect controller verifier"
+fi
 scan_complete=0
 while IFS= read -r -d '' entry; do
     if [[ -z $entry ]]; then

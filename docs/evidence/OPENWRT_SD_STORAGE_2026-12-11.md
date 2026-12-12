@@ -11,6 +11,13 @@ installed firmware keep their prior behavior. The RAM image remains a
 status monitor, with the interactive print screen and job commands
 disabled. It does not enroll a card on startup.
 
+On the RAM boot, run `deneb-storage-status` without options. For an
+otherwise eligible, partitioned card, expect `storage=no-writable-volume`,
+a positive partition count, `data_partition=0` and exit status 1. The
+image does not mount a data partition at `/home/3D`. This result can
+confirm enumeration only. Writable storage and card acceptance remain
+**BLOCKED**. Record any different result separately.
+
 - `deneb-storage-status` reads the Linux `mmcblk0` inventory and reports
   a state, partition count and data partition number by default. Its exit status
   is zero only for an accepted, writable card. It never writes a receipt.
@@ -35,7 +42,10 @@ disabled. It does not enroll a card on startup.
   on the same partition of that card with free blocks. A directory left on
   the internal overlay cannot qualify.
 - An interactive startup, opening the print browser, a job or an upload can
-  accept the first usable card. A private settings file at
+  accept the first usable card without a prompt, as required by
+  [Phase 3 item 3](../PLATFORM_MODERNIZATION_ROADMAP.md). Completing
+  setup without storage allows status viewing. Jobs and uploads still
+  require accepted storage. A private settings file at
   `/etc/deneb/card.cid` records the normalized kernel ID. Publication
   rechecks the card and uses a flushed temporary file and a hard link
   that cannot replace another receipt. The operation checks the published
