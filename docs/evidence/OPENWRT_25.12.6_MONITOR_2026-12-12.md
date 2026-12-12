@@ -23,8 +23,9 @@ matched the image.
 
 The owner removed the stick and held reset for the authorized reboot,
 then released reset and inserted the stick at the confirmed command
-prompt. One process held serial through the RAM boot. The USB load
-took 437 seconds including the wait for output to settle.
+prompt. One process held serial through the RAM boot. The host's monotonic
+timer recorded 437 seconds for the USB load including the wait for output
+to settle (private attempt 8 record `a8-live.status`, line 26).
 
 The expected CRC32 over `0xa08f81` bytes was `7d04d6ba`. There was
 **no exact serial reply**. The automatic check deferred to manual review.
@@ -35,6 +36,22 @@ lowercase and flagged a contradiction. The operator discarded that
 mixed-case reply and accepted the three partial readings. This gives
 weaker evidence for the RAM copy than an exact match. After USB stopped,
 the RAM kernel answered on serial 33 seconds after the jump.
+
+## Linux startup timing
+
+These are kernel timestamps from the private attempt 8 serial capture
+(`a8-live.raw`, lines counted from 1 by LF). The events are paraphrased.
+The capture stays outside the repository.
+
+| Capture line | Seconds from kernel start | Event |
+| ---: | ---: | --- |
+| 383 | 4.327134 | Linux reported the ILI9341 framebuffer as `fb0` |
+| 393 | 10.238262 | Linux launched `/init` |
+| 438 | 18.656796 | `procd` entered its init phase |
+
+The interval between the framebuffer report and the init phase was
+18.656796 − 4.327134 = 14.329662 seconds. This excludes USB loading.
+Neither timestamp measures the first visible pixel.
 
 ## Display and controller
 
