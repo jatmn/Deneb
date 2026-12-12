@@ -219,8 +219,8 @@ void deneb_print_profile_normalize_nozzle_id(const char *value,
 
     if (!out || out_sz == 0)
         return;
-    out[0] = '\0';
 
+    /* Pending-job registration normalizes the installed size in place. */
     snprintf(tmp, sizeof(tmp), "%s",
              value && *value ? value : DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE);
     len = strlen(tmp);

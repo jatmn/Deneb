@@ -4160,6 +4160,9 @@ static void test_print_profile_helpers(void)
 
     deneb_print_profile_normalize_nozzle_id("0.6", value, sizeof(value));
     assert(strcmp(value, "0.6 mm") == 0);
+    snprintf(value, sizeof(value), "0.6");
+    deneb_print_profile_normalize_nozzle_id(value, value, sizeof(value));
+    assert(strcmp(value, "0.6 mm") == 0);
     deneb_print_profile_normalize_nozzle_id("0.8 mm", value, sizeof(value));
     assert(strcmp(value, "0.8 mm") == 0);
     deneb_print_profile_normalize_nozzle_id("", value, sizeof(value));
@@ -4312,29 +4315,59 @@ static void test_pending_job_metadata_write_file(void)
     assert(!deneb_pending_job_file_has_conflict(&loaded));
     deneb_pending_job_conflict_prompt_init(&prompt);
     assert(strcmp(prompt.job_name, "network print") == 0);
-    assert(strcmp(prompt.loaded_name, "loaded material") == 0);
-    assert(strcmp(prompt.target_name, "sliced material") == 0);
+    assert(!prompt.material.required && !prompt.nozzle.required);
     assert(!prompt.is_pending);
     assert(!prompt.has_conflict);
     assert(deneb_pending_job_file_conflict_prompt(&loaded, &prompt) != 0);
     assert(strcmp(prompt.job_name, "write-test.gcode") == 0);
     assert(prompt.is_pending);
     assert(!prompt.has_conflict);
-    loaded.has_configuration_changes = 1;
-    loaded.has_material_change = 1;
-    snprintf(loaded.origin_name, sizeof(loaded.origin_name), "%s",
-             "Loaded PLA");
-    snprintf(loaded.target_name, sizeof(loaded.target_name), "%s",
+    job.material_change_required = 1;
+    job.print_core_change_required = 1;
+    snprintf(job.origin_material_name, sizeof(job.origin_material_name), "%s",
+             "PLA \"White\" } ]");
+    snprintf(job.target_material_name, sizeof(job.target_material_name), "%s",
              "Target PETG");
+    snprintf(job.origin_nozzle_id, sizeof(job.origin_nozzle_id), "0.4 mm");
+    snprintf(job.nozzle_id, sizeof(job.nozzle_id), "0.6 mm");
+    assert(deneb_pending_job_write_file(&job, path) == 0);
+    assert(deneb_pending_job_file_load(path, &loaded) == 0);
     assert(deneb_pending_job_file_conflict_prompt(&loaded, &prompt) == 0);
     assert(strcmp(prompt.job_name, "write-test.gcode") == 0);
-    assert(strcmp(prompt.loaded_name, "Loaded PLA") == 0);
-    assert(strcmp(prompt.target_name, "Target PETG") == 0);
+    assert(prompt.material.required && prompt.nozzle.required);
+    assert(strcmp(prompt.material.loaded, "PLA \"White\" } ]") == 0);
+    assert(strcmp(prompt.material.target, "Target PETG") == 0);
+    assert(strcmp(prompt.nozzle.loaded, "0.4 mm") == 0);
+    assert(strcmp(prompt.nozzle.target, "0.6 mm") == 0);
     assert(prompt.is_pending);
     assert(prompt.has_conflict);
     assert(deneb_pending_job_file_conflict_prompt(NULL, &prompt) != 0);
     assert(deneb_pending_job_file_conflict_prompt(&loaded, NULL) != 0);
+
+    deneb_pending_job_action_plan_t start, cancel;
+    assert(deneb_pending_job_file_plan_action(&loaded, DENEB_PRINT_REQ_PREPARE, &start) == 0);
+    assert(deneb_pending_job_file_plan_action(&loaded, DENEB_COMMAND_VERB_ABORT, &cancel) == 0);
+    int lock = deneb_pending_job_file_lock(path);
+    assert(lock >= 0);
+    snprintf(job.target_material_name, sizeof(job.target_material_name), "New PETG");
+    assert(deneb_pending_job_write_file(&job, path) < 0);
+    assert(deneb_pending_job_file_clear(path) < 0);
+    assert(deneb_pending_job_file_finish_action(path, &loaded, &start) < 0);
+    assert(deneb_pending_job_file_finish_action(path, &loaded, &cancel) < 0);
+    close(lock);
+    deneb_pending_job_file_t current;
+    assert(deneb_pending_job_file_load(path, &current) == 0);
+    assert(deneb_pending_job_file_matches(&loaded, &current));
+    /* Same tracker and path, but the operator saw different values. */
+    assert(deneb_pending_job_write_file(&job, path) == 0);
+    assert(deneb_pending_job_file_finish_action(path, &loaded, &start) == 0);
+    assert(deneb_pending_job_file_finish_action(path, &loaded, &cancel) == 0);
+    assert(deneb_pending_job_file_load(path, &current) == 0);
+    assert(strcmp(current.material.target, "New PETG") == 0);
     assert(deneb_pending_job_file_clear(path) == 0);
+    char lock_path[sizeof(path) + sizeof(".lock")];
+    snprintf(lock_path, sizeof(lock_path), "%s.lock", path);
+    assert(unlink(lock_path) == 0);
     assert(rmdir(dir) == 0);
 
     assert(deneb_pending_job_file_clear_default() == 0);
@@ -4356,6 +4389,8 @@ typedef struct {
     int start_allowed;
     int fail_abort;
     int fail_job;
+    int block_cleanup;
+    int lock_fd;
     int start_checks;
     int abort_calls;
     int job_calls;
@@ -4375,12 +4410,21 @@ static int pending_dispatch_fake_start_allowed(void *ctx)
     return fake && fake->start_allowed;
 }
 
+static void pending_dispatch_block_cleanup(pending_dispatch_fake_t *fake)
+{
+    if (fake->block_cleanup) {
+        fake->lock_fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+        assert(fake->lock_fd >= 0);
+    }
+}
+
 static int pending_dispatch_fake_abort(void *ctx)
 {
     pending_dispatch_fake_t *fake = (pending_dispatch_fake_t *)ctx;
     if (!fake || fake->fail_abort)
         return -1;
     fake->abort_calls++;
+    pending_dispatch_block_cleanup(fake);
     return 0;
 }
 
@@ -4391,6 +4435,7 @@ static int pending_dispatch_fake_job(void *ctx,
     if (!fake || !plan)
         return -1;
     fake->job_calls++;
+    pending_dispatch_block_cleanup(fake);
     if (fake->fail_job)
         return -1;
     snprintf(fake->job_path, sizeof(fake->job_path), "%s", plan->path);
@@ -4487,6 +4532,27 @@ static void test_pending_job_dispatch_helpers(void)
     assert(deneb_pending_job_dispatch_from_path(path, DENEB_PRINT_REQ_PREPARE,
                                                 NULL) != 0);
     deneb_pending_job_file_clear(path);
+
+    /* A failed metadata update after either accepted command must not
+     * let Continue start the same job, even while status still says idle. */
+    const char *const first[] = { DENEB_PRINT_REQ_PREPARE, DENEB_COMMAND_VERB_ABORT };
+    for (size_t i = 0; i < sizeof(first) / sizeof(first[0]); ++i) {
+        deneb_pending_job_file_t uncleared;
+        deneb_pending_job_file_init(&uncleared);
+        fake = (pending_dispatch_fake_t){ .start_allowed = 1, .block_cleanup = 1 };
+        write_pending_dispatch_fixture(DENEB_PENDING_JOB_PATH, "wait_user_action");
+        assert(deneb_pending_job_dispatch_default(first[i], &ops, &uncleared)
+               == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
+        close(fake.lock_fd);
+        fake.block_cleanup = 0;
+        int retry = deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops, &uncleared);
+        /* Clear the shared fixture before checking whether Continue was blocked. */
+        assert(deneb_pending_job_dispatch_default(DENEB_COMMAND_VERB_ABORT, &ops, &uncleared) == 0);
+        assert(!deneb_pending_job_file_has_pending_default());
+        assert(retry == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
+        assert(fake.job_calls == (i == 0) && fake.start_checks == (i == 0));
+        assert(fake.abort_calls == (i == 0 ? 1 : 2));
+    }
 }
 
 static void test_pending_job_upload_default_check(void)
@@ -4532,9 +4598,11 @@ static void test_pending_job_upload_default_check(void)
         FILE *fp;
         /* Pad no_conflict by 1 space so both payloads have identical byte length. */
         const char *no_conflict =
-            "[{\"deneb_tracker\":88,\"status\":\"configuration_changes_handled\", \"material_change\":0}]";
+            "[{\"deneb_tracker\":88, \"configuration_changes_handled\":["
+            "{\"type_of_change\":\"material_change\",\"origin_name\":\"PLA\",\"target_name\":\"PETG\"}]}]";
         const char *with_conflict =
-            "[{\"deneb_tracker\":88,\"status\":\"configuration_changes_required\",\"material_change\":1}]";
+            "[{\"deneb_tracker\":88,\"configuration_changes_required\":["
+            "{\"type_of_change\":\"material_change\",\"origin_name\":\"PLA\",\"target_name\":\"PETG\"}]}]";
         assert(strlen(no_conflict) == strlen(with_conflict));
 
         fp = fopen(DENEB_PENDING_JOB_PATH, "wb");
@@ -4555,6 +4623,47 @@ static void test_pending_job_upload_default_check(void)
     }
 
     deneb_pending_job_file_clear_default();
+}
+
+static void test_nondefault_nozzle_registration(void)
+{
+    char dir[] = "/tmp/deneb-registration-nozzle-XXXXXX";
+    char uci[sizeof(dir) + sizeof("/uci")];
+    char path[sizeof(dir) + sizeof("/test.gcode")];
+    deneb_pending_job_registration_t registration;
+    assert(getenv("PATH"));
+    char *old_path = strdup(getenv("PATH"));
+
+    assert(old_path && mkdtemp(dir));
+    snprintf(uci, sizeof(uci), "%s/uci", dir);
+    snprintf(path, sizeof(path), "%s/test.gcode", dir);
+    FILE *f = fopen(uci, "w");
+    assert(f);
+    fputs("#!/bin/sh\n[ \"$3\" = ultimaker.option.nozzle_size ] && echo 0.6\n", f);
+    assert(fclose(f) == 0 && chmod(uci, 0700) == 0);
+    assert(setenv("PATH", dir, 1) == 0);
+
+    f = fopen(path, "w");
+    assert(f);
+    fputs("; nozzle_size=0.4\n", f);
+    assert(fclose(f) == 0);
+    assert(deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 123,
+                                                  &registration) == 0);
+    assert(registration.change_count == 1 && !registration.should_start_immediately);
+    assert(registration.job.print_core_change_required);
+    assert(!strcmp(registration.job.origin_nozzle_id, "0.6 mm"));
+    assert(!strcmp(registration.job.nozzle_id, "0.4 mm"));
+
+    f = fopen(path, "w");
+    assert(f);
+    fputs("; nozzle_size=0.6\n", f);
+    assert(fclose(f) == 0);
+    assert(deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 124,
+                                                  &registration) == 0);
+    assert(!registration.change_count && registration.should_start_immediately);
+    assert(setenv("PATH", old_path, 1) == 0);
+    free(old_path);
+    assert(unlink(path) == 0 && unlink(uci) == 0 && rmdir(dir) == 0);
 }
 
 static void test_pending_job_registration_policy(void)
@@ -7425,8 +7534,8 @@ static void test_pending_job_file_contract(void)
     assert(job.tracker == 42);
     assert(strcmp(job.name, "Cube") == 0);
     assert(strcmp(job.path, "/home/3D/cube.gcode") == 0);
-    assert(strcmp(job.origin_name, "PLA") == 0);
-    assert(strcmp(job.target_name, "PETG") == 0);
+    assert(strcmp(job.material.loaded, "PLA") == 0);
+    assert(strcmp(job.material.target, "PETG") == 0);
     assert(deneb_pending_job_file_is_pending(&job));
     assert(deneb_pending_job_file_has_path(&job));
     assert(deneb_pending_job_file_has_conflict(&job));
@@ -7440,7 +7549,7 @@ static void test_pending_job_file_contract(void)
     assert(plan.tracker == 42);
     assert(plan.mark_handled_after_success);
     assert(!plan.clear_after_success);
-    assert(deneb_pending_job_file_finish_action(path, &plan) == 0);
+    assert(deneb_pending_job_file_finish_action(path, &job, &plan) == 0);
     assert(deneb_pending_job_file_load(path, &job) == 0);
     assert(deneb_pending_job_file_is_pending(&job));
     assert(deneb_pending_job_file_has_path(&job));
@@ -7453,7 +7562,7 @@ static void test_pending_job_file_contract(void)
     assert(plan.tracker == 42);
     assert(!plan.mark_handled_after_success);
     assert(plan.clear_after_success);
-    assert(deneb_pending_job_file_finish_action(path, &plan) == 0);
+    assert(deneb_pending_job_file_finish_action(path, &job, &plan) == 0);
     assert(deneb_pending_job_file_load(path, &job) != 0);
 
     f = fopen(path, "wb");
@@ -8543,6 +8652,7 @@ int main(int argc, char **argv)
     test_pending_job_metadata_write_file();
     test_pending_job_dispatch_helpers();
     test_pending_job_upload_default_check();
+    test_nondefault_nozzle_registration();
     test_pending_job_registration_policy();
     test_print_job_file_metadata();
     test_material_catalog_helpers();

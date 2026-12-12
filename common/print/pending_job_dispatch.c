@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "pending_job_dispatch.h"
 
-#include "pending_job_file.h"
+#include <unistd.h>
 
 static int dispatch_start(const deneb_pending_job_action_plan_t *pending_plan,
                           const deneb_pending_job_dispatch_ops_t *ops)
@@ -20,8 +20,10 @@ static int dispatch_start(const deneb_pending_job_action_plan_t *pending_plan,
     return ops->send_job(ops->ctx, &start_plan);
 }
 
-int deneb_pending_job_dispatch_from_path(
+static int dispatch(
     const char *pending_path,
+    deneb_pending_job_file_t *uncleared_job,
+    const deneb_pending_job_file_t *shown,
     const char *instruction,
     const deneb_pending_job_dispatch_ops_t *ops)
 {
@@ -33,28 +35,64 @@ int deneb_pending_job_dispatch_from_path(
     if (!ops || !ops->send_abort || !ops->send_job)
         return -1;
 
-    if (deneb_pending_job_file_load(path, &job) != 0 ||
-        deneb_pending_job_file_plan_action(&job, instruction,
-                                           &pending_plan) != 0)
+    int fd = deneb_pending_job_file_lock(path);
+    if (fd < 0)
+        return -1;
+    int loaded = deneb_pending_job_file_load(path, &job);
+    close(fd);
+    if (shown && (loaded != 0 || !deneb_pending_job_file_has_conflict(&job) ||
+                  !deneb_pending_job_file_matches(&job, shown)))
+        return DENEB_PENDING_CONFLICT_STALE;
+    if (loaded != 0 ||
+        deneb_pending_job_file_plan_action(&job, instruction, &pending_plan) != 0)
         return -1;
 
     if (pending_plan.kind == DENEB_PENDING_JOB_ACTION_ABORT) {
         if (ops->send_abort(ops->ctx) != 0)
             return -1;
     } else if (pending_plan.kind == DENEB_PENDING_JOB_ACTION_START) {
+        /* A stale queue entry may already have been started or cancelled. */
+        if (deneb_pending_job_file_matches(uncleared_job, &job))
+            return DENEB_PENDING_CONFLICT_CLEANUP_FAILED;
         if (dispatch_start(&pending_plan, ops) != 0)
             return -1;
     } else {
         return -1;
     }
 
-    return deneb_pending_job_file_finish_action(path, &pending_plan);
+    /* Never hold the metadata lock across a backend call. */
+    int result = deneb_pending_job_file_finish_action(path, &job, &pending_plan);
+    /* Either accepted action makes this record unsafe to start again. */
+    if (result < 0) {
+        if (uncleared_job)
+            *uncleared_job = job;
+        return DENEB_PENDING_CONFLICT_CLEANUP_FAILED;
+    }
+    return 0;
+}
+
+int deneb_pending_job_dispatch_conflict(
+    const deneb_pending_job_file_t *shown,
+    const char *instruction,
+    const deneb_pending_job_dispatch_ops_t *ops)
+{
+    if (!shown)
+        return DENEB_PENDING_CONFLICT_STALE;
+    return dispatch(DENEB_PENDING_JOB_PATH, NULL, shown, instruction, ops);
+}
+
+int deneb_pending_job_dispatch_from_path(
+    const char *pending_path,
+    const char *instruction,
+    const deneb_pending_job_dispatch_ops_t *ops)
+{
+    return dispatch(pending_path, NULL, NULL, instruction, ops);
 }
 
 int deneb_pending_job_dispatch_default(
     const char *instruction,
-    const deneb_pending_job_dispatch_ops_t *ops)
+    const deneb_pending_job_dispatch_ops_t *ops,
+    deneb_pending_job_file_t *uncleared_job)
 {
-    return deneb_pending_job_dispatch_from_path(DENEB_PENDING_JOB_PATH,
-                                               instruction, ops);
+    return dispatch(DENEB_PENDING_JOB_PATH, uncleared_job, NULL, instruction, ops);
 }

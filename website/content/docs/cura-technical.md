@@ -114,7 +114,7 @@ profile directly.
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs` | Active and pending cluster print jobs |
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs` | Stream `.ufp` upload and register print job |
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs/` | Trailing-slash alias for job submission |
-| <span class="deneb-method deneb-method-put">PUT</span> | `/cluster-api/v1/print_jobs/{uuid}/action` | Pause, resume, or abort a job |
+| <span class="deneb-method deneb-method-put">PUT</span> | `/cluster-api/v1/print_jobs/{uuid}/action` | Continue or cancel a pending job, or pause, resume, or abort an active job |
 | <span class="deneb-method deneb-method-delete">DELETE</span> | `/cluster-api/v1/print_jobs/{uuid}` | Ignores the supplied UUID; requests an abort whenever the backend reports an active job (including a paused print or error state), and clears the pending job only when no active job is reported |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs/{uuid}/preview` | Placeholder route; currently returns HTTP 404 with an empty body (preview retrieval not yet implemented) |
 
@@ -156,6 +156,18 @@ writes Cura-visible pending metadata from UCI/file hints, leaves material/nozzle
 conflicts waiting for user confirmation, and starts no-conflict jobs with a
 native `JOB` command. The native `deneb-printsvc` milestone still owns the final
 driver-side replacement and live validation of this flow.
+
+### When a job still appears pending after Continue or Cancel
+
+If the print service accepts **Continue** or **Cancel** but the cluster API
+cannot update the queue file, the action endpoint returns HTTP 200 with
+`Command accepted. Check job status. Do not retry.` Check the printer’s
+actual state before taking further action. Acceptance alone does not confirm
+that printing has started or stopped.
+
+The API blocks **Continue** for that same stale job, even if the printer
+appears idle. **Cancel** remains available. The API keeps this safeguard in
+memory until it registers a new job or restarts.
 
 ## Cura Plugin Build
 

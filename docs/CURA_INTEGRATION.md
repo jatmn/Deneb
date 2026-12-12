@@ -92,6 +92,14 @@ conflicts waiting for user confirmation, and starts no-conflict jobs with a
 native `JOB` command. The native `deneb-printsvc` milestone still owns the final
 driver-side replacement and live validation of this flow.
 
+When the backend accepts a pending Continue or Cancel but the queue file
+cannot be updated, the action endpoint returns HTTP 200 with the message
+`Command accepted. Check job status. Do not retry.` This acknowledges
+receipt only. After either action, the API blocks Continue for the same
+stale record, even if printer status still says idle. Cancel remains
+available. The API forgets the record on new registration or restart.
+Check the actual printer state before taking further action.
+
 ## Cura Plugin Build
 
 The published package is

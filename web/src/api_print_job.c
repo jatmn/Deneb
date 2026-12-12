@@ -139,6 +139,8 @@ static int register_native_print(const char *path,
         return -1;
     }
 
+    backend_zmq_pending_job_registered();
+
     if (!registration.should_start_immediately) {
         fprintf(stderr, "deneb-api: pending print waits for user action changes=%d\n",
                 registration.change_count);

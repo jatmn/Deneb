@@ -487,15 +487,20 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/screens/screen_language.c
         src/screens/screen_material.c
         src/screens/screen_print.c
+        src/screens/screen_print_conflict.c
         ../common/print/gcode_command.c
+        ../common/print/json_field.c
         ../common/print/material_workflow.c
+        ../common/print/pending_job_dispatch.c
+        ../common/print/pending_job_file.c
         ../common/print/print_job_file.c
         ../common/print/print_state_rules.c
         ../common/print/print_string.c
         ../common/print/status_state.c
         ../common/print/system_language.c)
     target_include_directories(deneb-screen-presentation-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
-    target_compile_definitions(deneb-screen-presentation-tests PRIVATE LOCALE_DIR=".")
+    target_compile_definitions(deneb-screen-presentation-tests PRIVATE LOCALE_DIR="."
+        DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-pending.json")
     target_compile_options(deneb-screen-presentation-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-screen-presentation-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system)
     target_link_libraries(deneb-screen-presentation-tests PRIVATE deneb-lvgl m pthread)

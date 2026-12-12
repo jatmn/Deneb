@@ -97,7 +97,7 @@ or the modal buttons to step through the filtered gallery.
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/print-conflict.png" data-title="Print conflict" data-caption="A pending job needs a choice before it can continue. Continue the job or cancel it.">
+  <a class="deneb-zoom" href="/images/screens/print-conflict.png" data-title="Print conflict" data-caption="Compare the installed material and nozzle with what the file requires. Continue anyway or cancel the queued job.">
     <div class="deneb-bezel">
       <img src="/images/screens/print-conflict.png" width="320" height="240" alt="Print conflict screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -107,7 +107,7 @@ or the modal buttons to step through the filtered gallery.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Print conflict</h3>
-    <p>A pending job needs a choice before it can continue. Continue the job or cancel it.</p>
+    <p>Compare the installed material and nozzle with what the file requires. Continue anyway or cancel the queued job.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">

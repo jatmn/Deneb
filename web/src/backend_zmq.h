@@ -49,6 +49,7 @@ int backend_zmq_send_job(const char *path, const char *source,
                          const char *uuid, const char *cloud_job_id,
                          float bed_target,
                          float head_target);
+void backend_zmq_pending_job_registered(void);
 int backend_zmq_send_pending_instruction(const char *instruction);
 
 /* Convenience: pause/resume/abort print. */

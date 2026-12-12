@@ -19,6 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "print_backend_route.h"
+#include "pending_job_file.h"
 #include "status_state.h"
 
 /* Printer state, updated from ZMQ SUB status stream */
@@ -82,7 +83,8 @@ uint64_t backend_get_last_operation(void);
 int backend_send_macro(const char *macro);
 int backend_send_job(const char *path, const char *source, const char *uuid,
                      float bed_target, float head_target);
-int backend_send_pending_instruction(const char *instruction);
+int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
+                                     const char *instruction);
 
 /**
  * Send a command to the native print service.

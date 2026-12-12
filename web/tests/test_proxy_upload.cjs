@@ -339,6 +339,9 @@ function digestAuthorization(challenge, password) {
         '", qop=auth, nc=' + nc + ', cnonce="' + cnonce + '"';
 }
 
+// A single persistent sibling lock serializes metadata replacement and cleanup.
+const pendingFiles = ['deneb-cluster-print-job.json', 'deneb-cluster-print-job.json.lock'];
+
 function countDescriptors(pid) {
     return fs.readdirSync('/proc/' + pid + '/fd').length;
 }
@@ -577,7 +580,7 @@ async function main() {
         const pending = JSON.parse(fs.readFileSync(pendingJob, 'utf8'));
         assert.equal(pending.length, 1);
         assert.equal(pending[0].path, 'spool/completed.gcode');
-        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
 
         // The proxy still translates chunked requests for the Content-Length API.
         const chunkedRetry = startUpload(port, archive, 'completed.ufp', { chunked: true });
@@ -596,7 +599,7 @@ async function main() {
             assert.equal(failedStage.code, 500, failedStage.data);
             assert.equal(JSON.parse(failedStage.data).message, 'Failed to save file');
             assert.deepEqual(JSON.parse(fs.readFileSync(pendingJob, 'utf8')), pending);
-            assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+            assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         } finally {
             fs.rmSync(spool, { force: true });
             fs.renameSync(savedSpool, spool);
@@ -651,7 +654,7 @@ async function main() {
         for (const upload of uploads.slice(2)) upload.cancel();
         await withinDeadline('Eight-slot test retained upload files or descriptors', () =>
             countDescriptors(api.pid) === active[0] &&
-            fs.readdirSync(temp).join() === 'deneb-cluster-print-job.json');
+            fs.readdirSync(temp).sort().join() === pendingFiles.join());
 
         const digest = digestAuthorization(rejected, password);
         const digestAccepted = await authorizedUpload([digest]).finish();
@@ -744,7 +747,7 @@ async function main() {
         assert.equal(api.exitCode, 0);
         await withinDeadline('Shutdown left proxy or client sockets open', () =>
             sockets.size === 0 && countDescriptors(proxy.pid) === baseline[2]);
-        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         assert.deepEqual(fs.readdirSync(spool), ['completed.gcode']);
 
         const restarted = startService(apiBinary, [], root).process;
@@ -815,7 +818,7 @@ async function testThumbnailUploads() {
         const skipped = await halfClosedUpload(apiSocket, makeArchive([overBudget]), 'large-preview.ufp');
         assert.match(skipped, /^HTTP\/1\.1 201 Created\r\n/);
         assert.equal(fs.existsSync(thumbnailPath), false);
-        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         assert.equal(fs.readFileSync(path.join(root, 'spool/large-preview.gcode'), 'utf8'), gcode);
         fs.rmSync(pendingJob);
 
@@ -841,7 +844,7 @@ async function testThumbnailUploads() {
             expectedPreview.writeUInt16LE(color, pixel * 2);
         }
         assert.deepEqual(fs.readFileSync(thumbnailPath), expectedPreview);
-        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         fs.rmSync(pendingJob);
         fs.rmSync(thumbnailPath);
 
@@ -850,7 +853,7 @@ async function testThumbnailUploads() {
         assert.match(late, /^HTTP\/1\.1 201 Created\r\n/);
         assert.equal(fs.existsSync(thumbnailPath), false);
         assert.equal(fs.readFileSync(path.join(root, 'spool/late-preview.gcode'), 'utf8'), gcode);
-        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json']);
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
     } catch (error) {
         if (api) process.stderr.write(api.log);
         throw error;
