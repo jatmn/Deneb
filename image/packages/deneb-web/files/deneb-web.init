@@ -22,3 +22,9 @@ start_service() {
     procd_set_param stderr 1
     procd_close_instance
 }
+
+# This service controls the entire proxy stack, including Cura routes.
+# A future browser-only switch must keep both services running.
+stop_service() {
+    /etc/init.d/deneb-api stop
+}

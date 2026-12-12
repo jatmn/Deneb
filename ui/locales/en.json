@@ -113,7 +113,7 @@
   "setup.card": "Print storage",
   "setup.card_ready": "Your microSD card is ready. Keep it installed for print jobs and uploads.",
   "setup.network": "Use a trusted network",
-  "setup.trust": "Anyone on the local network can send print jobs. SSH is off by default. Change its password before use.",
+  "setup.trust": "Anyone on the local network can send print jobs. SSH is off. Its default password is public.",
   "setup.unsaved": "Setup could not be saved",
   "setup.session": "Try again or continue for now. Setup may appear again when you restart.",
   "setup.next": "Next",
