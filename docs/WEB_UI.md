@@ -21,7 +21,7 @@ Browser/Cura  --->  lighttpd (:80)  --->  deneb-api (Unix socket)
 - **lighttpd** serves static files and reverse-proxies `/api/v1/*` and `/cluster-api/v1/*` to deneb-api
 - **deneb-api** implements the UltiMaker REST API v1, connecting to native `deneb-printsvc` via ZeroMQ by default
 - **deneb-mdns** advertises the printer on `_ultimaker._tcp.local.` for Cura's local discovery browser
-- **Static web UI** is vanilla HTML/CSS/JS (117.0 KiB tracked on 2026-12-04), no frameworks
+- **Static web UI** uses plain HTML, CSS and JavaScript. It follows the browser’s color scheme and uses system fonts.
 
 For the Cura-specific discovery, plugin, and upload/start behavior, see
 [Cura integration](CURA_INTEGRATION.md). Operator setup is at
@@ -29,8 +29,13 @@ https://deneb3d.dev/docs/web-ui/
 
 ## Resource Evidence
 
-The current static frontend is framework-free and totals 117.0 KiB in
-`web/www` as of 2026-12-04. Dated target RSS, concurrency, and descriptor
+The files under `web/www` total 65.1 KiB (66,634 bytes). The HTML, stylesheet,
+scripts and one locale total 51,040 bytes on a cold load, excluding headers
+and printer data. These are source file sizes. They do not measure flash
+allocation or runtime memory. Status events update the active page and the
+header. Unchanged status readings keep their text nodes.
+
+Dated target RSS, concurrency, and descriptor
 measurements live in
 [TARGET_AUTOMATION_2026-07-10.md](evidence/TARGET_AUTOMATION_2026-07-10.md).
 They are observations, not fixed per-component budgets. Every Web-stack change
@@ -198,6 +203,7 @@ the current external behavior and remaining product gaps.
 ## Deneb Extensions
 
 - `GET /api/v1/deneb/events` — SSE stream (1 Hz status updates)
+- `GET /api/v1/deneb/locale/{lang}` — browser labels (`web.*` keys only). The touchscreen uses its own files under `ui/locales`.
 - `GET /api/v1/deneb/version` — Deneb version info
 - `POST /api/v1/deneb/setup` — First-connect setup
 - `POST /api/v1/deneb/auth` — Session authentication
