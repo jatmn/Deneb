@@ -379,7 +379,7 @@ int main(int argc, char *argv[])
     }
 
 #ifdef DENEB_IMAGE_BOOT
-    deneb_boot_show(DENEB_BOOT_SERVICE);
+    deneb_boot_show(DENEB_BOOT_BACKEND);
 #endif
     if (backend_init() < 0) {
         fprintf(stderr, "deneb-ui: backend init failed (continuing without IPC)\n");

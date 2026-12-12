@@ -13,7 +13,7 @@ void deneb_boot_show(deneb_boot_stage_t stage)
 {
     static const char *const messages[] = {
         [DENEB_BOOT_TOUCH] = "boot.touch",
-        [DENEB_BOOT_SERVICE] = "boot.service",
+        [DENEB_BOOT_BACKEND] = "boot.service",
         [DENEB_BOOT_SETTINGS] = "boot.settings"
     };
     if (stage < DENEB_BOOT_TOUCH || stage > DENEB_BOOT_SETTINGS)
