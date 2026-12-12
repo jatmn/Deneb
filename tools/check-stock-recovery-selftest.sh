@@ -21,6 +21,13 @@ tar -C "$tmp" -czf "$tmp/test.img" ./omega2.bin
 outer=$(sha256sum < "$tmp/test.img")
 fixture=("$tmp" "$(stat -c %s "$tmp/test.img")" "${outer%% *}" 3 "$sha")
 verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/data" 3 352441c2
+# Change only the expected archive digest. The member and its CRC still match.
+bad_digest=("${fixture[@]}")
+bad_digest[2]=$(printf '%064d' 0)
+reject verify_archive "${bad_digest[@]}" 352441c2 "$tmp/test.img"
+# Exercise the optional RAM comparison through the full verifier.
+reject verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/data" 4 352441c2
+reject verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/data" 3 352441c3
 reject verify_archive "${fixture[@]}" 352441c3 "$tmp/test.img"
 reject verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/test.img"
 cp "$tmp/data" "$tmp/abc"
