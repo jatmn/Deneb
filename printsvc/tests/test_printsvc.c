@@ -7510,6 +7510,63 @@ static void test_motion_firmware_cache(void)
     assert(rmdir(dir) == 0);
 }
 
+static void test_pending_job_structure(void)
+{
+    char path[] = "/tmp/deneb-queue-shape-XXXXXX";
+    int fd = mkstemp(path);
+    assert(fd >= 0 && close(fd) == 0);
+    deneb_pending_job_file_t job;
+    deneb_pending_job_action_plan_t plan;
+    const char *prefix = "[{\"deneb_tracker\":42,\"path\":\"first.gcode\",";
+    const char *changes = "\"configuration_changes_required\":["
+        "{\"type_of_change\":\"material_change\",\"origin_name\":\"PLA\",\"target_name\":\"PETG\"}]";
+    FILE *f = fopen(path, "wb");
+    assert(f);
+    fprintf(f, "%s\"name\":\"configuration_changes_required\","
+            "\"metadata\":{\"deneb_tracker\":99,\"path\":\"other\",\"configuration_changes_required\":[]},"
+            "%s, \"status\" : \"wait_user_action\"}]", prefix, changes);
+    assert(fclose(f) == 0);
+    assert(deneb_pending_job_file_load(path, &job) == 0);
+    assert(job.tracker == 42 && !strcmp(job.path, "first.gcode"));
+    assert(job.material.required && !strcmp(job.material.target, "PETG"));
+    assert(deneb_pending_job_file_plan_action(&job, DENEB_PRINT_REQ_PREPARE, &plan) == 0);
+    assert(deneb_pending_job_file_finish_action(path, &job, &plan) == 0);
+    assert(deneb_pending_job_file_load(path, &job) == 0);
+    assert(!deneb_pending_job_file_has_conflict(&job));
+    assert(!strcmp(job.name, "configuration_changes_required"));
+
+    const char *bad[] = {
+        "\"name\":\"unterminated",
+        "\"name\":\"trailing\\",
+        "\"configuration_changes_required\":[{\"origin_name\":\"unterminated",
+        "\"metadata\":{}},{\"deneb_tracker\":7,\"configuration_changes_required\":["
+            "{\"type_of_change\":\"material_change\",\"origin_name\":\"A\",\"target_name\":\"B\"}]}]",
+        "\"deneb_tracker\":43}]",
+        "\"path\":\"second.gcode\"}]",
+        "\"metadata\":[[[[[[[[[[]]]]]]]]]]}]",
+        "\"status\":\"wait_user_action\",\"metadata\":{\"configuration_changes_required\":[]}}]"
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]) + 2; ++i) {
+        f = fopen(path, "wb");
+        assert(f);
+        if (i < 2)
+            fprintf(f, "%s%s,%s}]", prefix, changes,
+                    i ? changes : "\"configuration_changes_required\":false");
+        else
+            fprintf(f, "%s%s", prefix, bad[i - 2]);
+        assert(fclose(f) == 0);
+        assert(deneb_pending_job_file_load(path, &job) == 0 && job.invalid_changes);
+        assert(job.tracker == 42 && !strcmp(job.path, "first.gcode"));
+        assert(!job.material.required && !job.nozzle.required);
+        assert(deneb_pending_job_file_plan_action(&job, DENEB_PRINT_REQ_PREPARE, &plan) < 0);
+        assert(deneb_pending_job_file_plan_action(&job, DENEB_COMMAND_VERB_ABORT, &plan) == 0);
+    }
+    assert(unlink(path) == 0);
+    char lock[128];
+    snprintf(lock, sizeof(lock), "%s.lock", path);
+    assert(unlink(lock) == 0);
+}
+
 static void test_pending_job_file_contract(void)
 {
     const char *path = "/tmp/deneb-pending-job-file-test.json";
@@ -8701,6 +8758,7 @@ int main(int argc, char **argv)
     test_sha256();
     test_motion_policy();
     test_motion_firmware_cache();
+    test_pending_job_structure();
     test_pending_job_file_contract();
     test_print_history_array_reader();
     test_build_volume_validation();
