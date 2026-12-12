@@ -44,9 +44,19 @@ uses sequence zero and cannot acknowledge a command.
 
 ## Verification
 
-The host CMake build registers `deneb-connect-inventory` and
-`deneb-connect-contract-tests`. Run both with `ctest --test-dir
-build/ci-printsvc --output-on-failure -R '^deneb-connect-'` after building
-with `BUILD_HOST_STUB=ON`. The tests read only local data. See the
-[host record](../../../docs/evidence/CONNECT_CONTRACT_2026-12-11.md) for
-scope and open requirements.
+After building with `BUILD_HOST_STUB=ON`, run all three offline checks.
+
+```sh
+ctest --test-dir build/ci-printsvc --output-on-failure -R '^deneb-connect-'
+```
+
+- `deneb-connect-inventory` compares additions, conflicts and the six
+  parameter lists spelled out in the dated audit. Other letters (including
+  PID `I` and `i`) and response labels use hand-entered expectations.
+- `deneb-connect-contract-tests` runs the host encoder, parser and rewrites
+  against synthetic data.
+- `deneb-connect-mutations` verifies that both tests accept the original
+  files and reject targeted changes to temporary copies.
+
+The [host record](../../../docs/evidence/CONNECT_CONTRACT_2026-12-11.md)
+separates these tests from the manual source comparison.

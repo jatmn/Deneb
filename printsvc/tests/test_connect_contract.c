@@ -54,7 +54,8 @@ static void check_packet(char **field)
     const char *command = field[1];
     /* Stay inside the published Connect receiver envelope. These tests
      * measure the codec, not admission of arbitrary slicer input. */
-    CHECK(strlen(command) >= 1 && strlen(command) <= 96);
+    CHECK(DENEB_GCODE_CONNECT_MAX_COMMAND_BYTES == 96);
+    CHECK(strlen(command) >= 1 && strlen(command) <= DENEB_GCODE_CONNECT_MAX_COMMAND_BYTES);
     for (const char *p = command; *p; ++p)
         CHECK(*p >= ' ' && *p <= '~');
     char formatted[32];

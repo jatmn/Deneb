@@ -220,7 +220,11 @@ if(BUILD_HOST_STUB)
         COMMAND awk -f check-inventory.awk
             "${CMAKE_SOURCE_DIR}/../docs/evidence/MARLIN_COMMAND_PROTOCOL_AUDIT.md"
             commands.tsv responses.tsv packets.tsv)
+    add_test(NAME deneb-connect-mutations
+        COMMAND sh check-mutations.sh "$<TARGET_FILE:deneb-connect-contract-tests>"
+            "${CMAKE_SOURCE_DIR}/../docs/evidence/MARLIN_COMMAND_PROTOCOL_AUDIT.md")
     set_tests_properties(deneb-connect-contract-tests deneb-connect-inventory
+        deneb-connect-mutations
         PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/connect-v1")
 
     add_executable(deneb-diagnostics-rotation-tests

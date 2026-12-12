@@ -17,14 +17,11 @@ published source and the carried binary still needs independent proof.
 
 - [Command dispatch](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/Marlin_main.cpp)
   and [configuration](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/Configuration.h)
-  give 68 inventory rows. A local comparison matched all 60 numbered G/M
-  cases, including the 19 additions, two disabled cases and a stub. The
-  remaining rows cover three removed handlers, the single tool and four
-  host operations. The inventory checks
-  case-sensitive parameters including `M142 w` and the distinction between
-  `I` and `i` for PID. The five number collisions with Marlin 2.1.2.8 stay
-  blocked from direct reuse. They are `M290`, `M401`, `M405`, `M406` and
-  `M407`. The test compares the additions and collisions with the audit.
+  give 68 inventory rows. The 60 numbered G/M cases include 19 additions,
+  two disabled cases and a stub. The remaining rows cover three removed
+  handlers, the single tool and four host operations. Five numbers collide
+  with Marlin 2.1.2.8 and stay blocked from direct reuse. These are `M290`,
+  `M401`, `M405`, `M406` and `M407`.
 - The [stop definitions](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/Stop.h)
   and [message handling](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/Stop.cpp)
   give 20 reason IDs including the silent intentional stop. Nineteen
@@ -40,10 +37,28 @@ published source and the carried binary still needs independent proof.
   `M117` and `G280 S1` are also tested. The bare `G280` rewrite must
   omit removed `G10` and `G11` commands.
 
+## What the checks establish
+
+The source comparison was a separate offline check outside the repository.
+An AWK scan of the pinned `Marlin_main.cpp` extracted integer case labels
+from the G switch at lines 609–781 and the M switch at lines 782–1448,
+including conditional branches. The sorted identifiers matched all 60 G/M
+rows marked `existing`, `added`, `disabled` or `stub`. This compared numbers
+only. CTest neither downloads nor parses controller source.
+
+The inventory test reads the July audit to check all 19 additions and five
+conflicts. It also compares the exact letters printed in the six explicit
+parameter signatures, `M142 w`, `M290 PI`, `M291 RAV`, `M292 TRVP`,
+`M405 SA` and `M407 S`. Other parameter lists, including the `I` and `i`
+distinction in `M301` and `M304`, are hand-transcribed regression data.
+The response categories, stop names and sample text are also hand-entered.
+Matching those expectations tests consistency and host handling of synthetic
+inputs. It does not independently verify the controller's responses.
+
 ## Host result
 
-In a clean Debug build of the step 6 changes and these tests, all 15 CTest
-cases passed. The two new cases also passed in Release.
+In the isolated build, the Debug print-service suite passed all 16 CTest
+cases. The three Connect cases also passed in Release.
 
 ```sh
 cmake -S printsvc -B build/ci-printsvc -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
@@ -51,13 +66,16 @@ cmake --build build/ci-printsvc --parallel 4
 ctest --test-dir build/ci-printsvc --output-on-failure
 ```
 
-Nine local fixture mutations each failed as expected. They removed an added
-command, changed the light parameter case, hid the probe collision, changed
-the PID parameter case, dropped a removed command, duplicated a flow command,
-renamed a stop reason, damaged a packet and changed a coordinate.
+The new `deneb-connect-mutations` test repeats the nine original edits
+on temporary copies of the fixtures. It removes an added command, changes
+light parameter case, hides the probe collision, changes PID parameter case,
+drops a removed command, duplicates a flow command, renames a stop reason,
+damages a packet and changes a coordinate. It also changes one letter in
+each of the six audit rows while leaving the fixtures intact. All 15 edits
+were rejected with the expected diagnostics.
 
 The integrated host build, including storage, the status monitor and
-slicer preflight, passed all 18 CTests. Neither the contract fixtures
+slicer preflight, passed all 19 CTests. Neither the contract fixtures
 nor the offline checker run on the printer.
 
 ## Open gates

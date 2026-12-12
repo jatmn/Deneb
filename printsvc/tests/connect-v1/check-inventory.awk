@@ -12,6 +12,21 @@ function require_commands(origin, list,    n,i,pair,items) {
         signature[pair[1]] = origin FS pair[2]
     }
 }
+# Only these six cells spell out parameter letters. Parse the audit itself
+# so a change to either the fixture or the published comparison is visible.
+function audit_parameters(code, cell,    fields,n,i,letters) {
+    if (code !~ /^M(142|290|291|292|405|407)$/) return
+    gsub(/^[[:space:]]+|[[:space:]]+$/, "", cell)
+    n = split(cell, fields, " ")
+    if (fields[1] != code || n < 2) fail("missing audit parameters for " code)
+    if (code in parameters) fail("duplicate audit signature for " code)
+    for (i = 2; i <= n; ++i) {
+        if (fields[i] !~ /^[A-Za-z]([.][.][.]|0[.][.]255)$/)
+            fail("unrecognized audit parameter for " code)
+        letters = letters substr(fields[i], 1, 1)
+    }
+    parameters[code] = letters
+}
 BEGIN {
     FS = "\t"
     require_commands("existing", "G0:XYZEF G1:XYZEF G2:XYZEFIJ G3:XYZEFIJ G28:XYZ G90:- G91:- G92:XYZE T0:F")
@@ -49,7 +64,10 @@ FILENAME == ARGV[1] {
         split($0, row, /[|]/)
         while (match(row[2], /M[0-9]+/)) {
             code = substr(row[2], RSTART, RLENGTH)
-            if (additions) audited[code] = 1
+            if (additions) {
+                audited[code] = 1
+                audit_parameters(code, row[2])
+            }
             if (/[*][*]Conflict:/) conflicts[code] = 1
             row[2] = substr(row[2], RSTART + RLENGTH)
         }
@@ -62,10 +80,13 @@ FNR == 1 {
     next
 }
 FILENAME == "commands.tsv" {
-    if (NF != 6 || seen[$1]++ || signature[$1] != ($2 FS $3) || !$6)
+    if (seen[$1]++) fail("duplicate command " $1)
+    if (NF != 6 || signature[$1] != ($2 FS $3) || !$6)
         fail("unexpected command, parameter case or origin for " $1)
     if (($2 == "added") != ($1 in audited))
         fail("Connect additions differ from the audit for " $1)
+    if (($1 in parameters) && $3 != parameters[$1])
+        fail("parameter letters differ from the audit for " $1)
     expected = ($1 in collision) ? collision[$1] : ($2 == "added" ? "absent" : \
                ($2 == "existing" ? "review" : ($1 ~ /^M(109|190)$/ ? "translate" : "block")))
     if ($5 != expected || (($1 in collision) != ($1 in conflicts)))
