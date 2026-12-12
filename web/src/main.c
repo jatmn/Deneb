@@ -364,6 +364,16 @@ static void release_http(pending_http_t *slot)
     *slot = waiting[--waiting_count];
 }
 
+/* No free slot to queue a response. Try one nonblocking write and
+ * release the descriptor even if the peer is already stalled. */
+static void reject_http_overload(int fd)
+{
+    static const char unavailable[] =
+        "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+    (void)send(fd, unavailable, sizeof(unavailable) - 1, MSG_DONTWAIT | MSG_NOSIGNAL);
+    close(fd);
+}
+
 static void handle_accept(void)
 {
     int client_fd = accept4(listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -372,11 +382,16 @@ static void handle_accept(void)
             perror("accept");
         return;
     }
+    if (waiting_count == MAX_PENDING_HTTP) {
+        reject_http_overload(client_fd);
+        return;
+    }
     if (watch_fd(client_fd) < 0) {
         perror("epoll_ctl add client");
         close(client_fd);
-    } else if (!wait_for_http(client_fd))
-        close(client_fd);
+    } else {
+        wait_for_http(client_fd);
+    }
 }
 
 static upload_t *find_upload(int fd)
