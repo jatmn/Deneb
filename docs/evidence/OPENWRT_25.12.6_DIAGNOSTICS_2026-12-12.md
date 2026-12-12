@@ -24,15 +24,22 @@ contacts stop the check.
 Reset sampling starts after the fifth release. The timer requests a
 sample every 20 ms. Each press needs an observed low before the rising
 edge and a return to low. A gap over 100 ms discards the partial press.
-The short interval must be at least 50 ms and under 3 seconds. For the
-hold, high samples must span at least 6.5 seconds. The displayed durations
+The guide asks for a retry when a gap interrupts a press and records
+the largest gap while armed. It keeps checking for release through the
+final controller acknowledgement. The short interval must be at least
+50 ms and under 3 seconds. For the hold, high samples must span at least
+6.5 seconds. The displayed durations
 are from the first high sample to the first low sample, subject to sampling
 and scheduling error.
 
-The UI requires idle status, zero heater targets, both readings above
+The UI requires idle status, no running or cancelling manual operation,
+no manual heating or stopping request, zero heater targets, both readings above
 0 and below 50 °C, and no fault. It waits for the controller acknowledgement
 count to advance before showing the first target and again after both
-presses. A counter regression, five seconds without an update to either
+presses. The [service](../../printsvc/src/service.c) issues M105 and M114
+probes every second at idle. The [previous monitor run](OPENWRT_25.12.6_MONITOR_2026-12-12.md)
+saw the counter rise from 188 to 200 across seven idle reports.
+A counter regression, five seconds without an update to either
 status or acknowledgements, or three minutes overall stops the check.
 These are diagnostic limits for a cold printer.
 
@@ -43,11 +50,16 @@ stub display, reads synthetic Linux input events from a pipe and samples
 temporary files in place of GPIO. It checks all five dot centres, a
 15-pixel pass and a 16-pixel miss followed by movement to centre. The
 initially held button is ignored. A 400 ms tap and a 6,520 ms hold count
-only after release. The test also covers interrupted sampling, stale
+only after release. A simulated 140 ms gap prompts a retry. A new press
+on the final acknowledgement stops the check. The test also covers manual work, stale
 status, a stalled counter, faults, invalid axes, a low backlight reading,
 exit and retry. All 15 UI tests passed in both host configurations.
 Both status-only and interactive builds cross-linked for MIPS. The
 image-policy self-test rejected a monitor without the result marker.
+
+A separate host replay fed the 20 earlier raw points to the scorer in
+their original order. It reproduced 1, 1, 1 and 2 misses across the four
+passes, with maximum absolute errors of 20 pixels in X and 18 in Y.
 
 ## Pending printer test
 

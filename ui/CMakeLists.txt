@@ -492,6 +492,14 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         -Wl,--wrap=open -Wl,--wrap=open64 -Wl,--wrap=ioctl)
     add_test(NAME deneb-ram-check-tests COMMAND deneb-ram-check-tests)
 
+    target_sources(deneb-ram-check-tests PRIVATE
+        ../common/print/print_state_rules.c ../common/print/print_string.c)
+    foreach(test IN ITEMS deneb-status-only-tests deneb-ram-check-tests)
+        target_sources(${test} PRIVATE ../common/print/status_state.c)
+        target_compile_options(${test} PRIVATE -ffunction-sections -fdata-sections)
+        target_link_options(${test} PRIVATE -Wl,--gc-sections)
+    endforeach()
+
     add_executable(deneb-screen-presentation-tests
         tests/test_screen_presentation.c
         src/locale.c

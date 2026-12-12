@@ -63,7 +63,8 @@ static const char *open_touch(void)
     view.touch_fd = fd;
     struct input_absinfo x, y;
     if (fd < 0 || ioctl(fd, EVIOCGABS(ABS_X), &x) || ioctl(fd, EVIOCGABS(ABS_Y), &y) ||
-        x.minimum != 0 || x.maximum != 239 || y.minimum != 0 || y.maximum != 319)
+        x.minimum != 0 || x.maximum != TOUCH_RAW_MAX_X ||
+        y.minimum != 0 || y.maximum != TOUCH_RAW_MAX_Y)
         return "Check touch input";
     view.check.x = x.value;
     view.check.y = y.value;
@@ -136,9 +137,10 @@ static void finish(const char *error)
         lv_label_set_text_fmt(view.detail, "Link OK    |    %u MiB available", view.available_kib / 1024);
     }
     fprintf(stderr, "ram-check result=%s released=%d misses=%d max_dx=%d max_dy=%d "
-            "short_ms=%u long_ms=%u ack=%d updates=%d\n",
+            "short_ms=%u long_ms=%u ack=%d updates=%d max_gap_ms=%u\n",
             error ? error : pass ? "pass" : "touch-miss", c->point, c->misses,
-            c->max_dx, c->max_dy, (unsigned)c->short_ms, (unsigned)c->long_ms, c->ack, c->updates);
+            c->max_dx, c->max_dy, (unsigned)c->short_ms, (unsigned)c->long_ms,
+            c->ack, c->updates, (unsigned)c->max_gap_ms);
 }
 
 static void refresh(lv_timer_t *timer)
@@ -146,6 +148,14 @@ static void refresh(lv_timer_t *timer)
     (void)timer;
     ram_checks_t *c = &view.check;
     uint32_t now = lv_tick_get();
+    /* Include the sample on the tick that receives the final acknowledgement. */
+    if (c->step == RAM_VERIFY) {
+        int high = read_pin(view.button_fd);
+        if (high != 0) {
+            finish(high < 0 ? "Reset read failed" : "Reset pressed again");
+            return;
+        }
+    }
     const char *error = ram_check_status(c, backend_get_state(), now);
     if (error || c->step == RAM_DONE) {
         finish(error);
@@ -201,7 +211,9 @@ static void refresh(lv_timer_t *timer)
         text(view.prompt, brief ? "Tap reset briefly" : "Hold reset until prompted");
     }
     char reading[40] = "";
-    if (c->high)
+    if (c->interrupted)
+        snprintf(reading, sizeof(reading), "Sampling gap - try again");
+    else if (c->high)
         snprintf(reading, sizeof(reading), "Held   %u.%u s", (unsigned)(held / 1000),
                  (unsigned)(held / 100 % 10));
     else if (!brief)

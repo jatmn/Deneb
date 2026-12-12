@@ -19,7 +19,7 @@ const char *ram_check_status(ram_checks_t *c, const printer_state_t *s, uint32_t
         return "Check controller status";
     if (!s->connected || now - s->last_update_ms >= DENEB_STATUS_STALE_MS)
         return "Status unavailable";
-    if (s->is_printing || s->is_paused || s->native_active ||
+    if (deneb_status_state_manual_busy(s) || s->is_printing || s->is_paused || s->native_active ||
         s->nozzle_temp_set != 0 || s->bed_temp_set != 0)
         return "Printer is not idle";
     if (s->nozzle_temp_missing || s->bed_temp_missing ||
@@ -36,13 +36,6 @@ const char *ram_check_status(ram_checks_t *c, const printer_state_t *s, uint32_t
         else if (c->step == RAM_VERIFY) c->step = RAM_DONE;
     }
     return NULL;
-}
-
-static int map_axis(int value, int min, int max, int last)
-{
-    if (value <= min) return 0;
-    if (value >= max) return last;
-    return (value - min) * last / (max - min);
 }
 
 /* Observe the kernel reports independently of LVGL, which can coalesce a
@@ -63,12 +56,13 @@ const char *ram_check_touch(ram_checks_t *c, const struct input_event *e)
     } else if (e->type == EV_SYN && e->code == SYN_REPORT && c->down != c->pressed) {
         if (c->step != RAM_TOUCH || c->point >= RAM_POINTS)
             return "Unexpected touch";
-        if (c->contacts != (int)c->pressed || c->x < 0 || c->x > 239 || c->y < 0 || c->y > 319)
+        if (c->contacts != (int)c->pressed || c->x < 0 || c->x > TOUCH_RAW_MAX_X ||
+            c->y < 0 || c->y > TOUCH_RAW_MAX_Y)
             return "Check touch report";
         c->down = c->pressed;
         if (c->down) {
-            int x = map_axis(c->y, TOUCH_MIN_X, TOUCH_MAX_X, 319);
-            int y = map_axis(c->x, TOUCH_MIN_Y, TOUCH_MAX_Y, 239);
+            int x, y;
+            touch_map_point(c->x, c->y, &x, &y);
             int dx = x - ram_targets[c->point][0], dy = y - ram_targets[c->point][1];
             if (abs(dx) > 15 || abs(dy) > 15) c->misses++;
             if (abs(dx) > c->max_dx) c->max_dx = abs(dx);
@@ -88,7 +82,10 @@ void ram_check_reset(ram_checks_t *c, bool high, uint32_t now)
 {
     if (c->step != RAM_SHORT && c->step != RAM_LONG) return;
     uint32_t observed_high = c->last_sample - c->edge;
-    if (now - c->last_sample > 100) {
+    uint32_t gap = now - c->last_sample;
+    if (c->armed && gap > c->max_gap_ms) c->max_gap_ms = gap;
+    if (c->armed && gap > 100) {
+        if (high || c->high) c->interrupted = true;
         c->armed = false;
         c->high = false;
     }
@@ -100,6 +97,7 @@ void ram_check_reset(ram_checks_t *c, bool high, uint32_t now)
     if (high == c->high) return;
     c->high = high;
     if (high) {
+        c->interrupted = false;
         c->edge = now;
         return;
     }

@@ -12,7 +12,8 @@ typedef struct {
     uint32_t started, last_ack_at, last_sample, edge, short_ms, long_ms;
     int ack, updates;
     int x, y, contacts, point, misses, max_dx, max_dy;
-    bool pressed, down, armed, high;
+    uint32_t max_gap_ms;
+    bool pressed, down, armed, high, interrupted;
 } ram_checks_t;
 
 extern const int ram_targets[RAM_POINTS][2];

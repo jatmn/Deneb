@@ -87,7 +87,7 @@ int touch_driver_init(void)
     }
     touch_fd = fd;
 
-    lv_evdev_set_swap_axes(indev, true);
+    lv_evdev_set_swap_axes(indev, TOUCH_SWAP_AXES);
     lv_evdev_set_calibration(indev, TOUCH_MIN_X, TOUCH_MIN_Y,
                              TOUCH_MAX_X, TOUCH_MAX_Y);
     lv_timer_set_period(lv_indev_get_read_timer(indev), TOUCH_READ_PERIOD_MS);
