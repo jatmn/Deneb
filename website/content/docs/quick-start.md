@@ -41,6 +41,11 @@ The image is planned to contain:
 - one file built by UltiMaker: the motion-controller firmware, unchanged.
   Deneb's own controller firmware, with published source, comes later.
 
+Printing, including from USB, and uploads require an accepted microSD card
+of at least 4 GB. We recommend 8 GB or larger. Replacing the card blocks
+printing and uploads until an accepted card is available. The development
+build checks an already mounted volume. It cannot prepare a new card yet.
+
 The first image will not do everything UltiMaker firmware does. Known gaps
 are print thumbnails, the pages shown when the material or nozzle does not
 match a print file, the material browser by brand, type, and color, and

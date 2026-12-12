@@ -95,6 +95,7 @@ seed_clean() {
     for exe in usr/sbin/deneb-motion-firmware-verify usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
         cp "$tmp/wpa_clean" "$dir/$exe"
     done
+    echo mod_redirect >> "$dir/usr/sbin/lighttpd"
     echo 'Deneb RAM test - status only' >> "$dir/usr/bin/deneb-ui"
     echo '--status-only controller status only' >> "$dir/usr/bin/deneb-printsvc"
     for data in etc/deneb/locales/en.json www/deneb/index.html usr/lib/lighttpd/mod_{proxy,mbedtls}.so; do
@@ -167,6 +168,9 @@ expect_fail 'baked-in TLS identity' 'preinstalled Web TLS' "$root" "$manifest"
 rmdir "$root/etc/deneb/tls"
 echo test > "$root/etc/deneb/lighttpd.conf"
 expect_fail 'replaced HTTPS config' 'changed HTTPS service' "$root" "$manifest"
+seed_clean "$root"
+cp "$tmp/wpa_clean" "$root/usr/sbin/lighttpd"
+expect_fail "missing redirect" "missing built-in Web redirect" "$root" "$manifest"
 seed_clean "$root"
 rm "$root/usr/lib/lighttpd/mod_mbedtls.so"
 expect_fail 'absent TLS module' 'missing Web TLS runtime' "$root" "$manifest"
