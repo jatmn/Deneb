@@ -20,6 +20,7 @@
   "print.start": "St4rt Pr1nt",
   "print.pause": "P4u53",
   "print.resume": "R35um3",
+  "print.queue_uncleared": "570p 53n7. Qu3u3 n07 cl34r3d.",
   "print.cancel": "C4nc3l",
   "material.load": "L04d M4t3r1al",
   "material.unload": "Unl04d M4t3r1al",
@@ -150,5 +151,5 @@
   "factory_reset.started": "F4c70ry r3537 574r73d",
   "digital_factory.title": "D1g174l F4c70ry",
   "digital_factory.cluster": "Clu573r",
-  "digital_factory.service": "53rv1c3",
+  "digital_factory.service": "53rv1c3"
 }

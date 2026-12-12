@@ -202,10 +202,11 @@ if(NODE_EXECUTABLE)
         add_executable(deneb-api-upload-fixture ${DENEB_API_SOURCES} tests/small_send_buffer.c)
         target_link_options(deneb-api-upload-fixture PRIVATE
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
-            -Wl,--wrap=deneb_pending_job_file_finish_action)
+            -Wl,--wrap=deneb_pending_job_file_finish_locked
+            -Wl,--wrap=deneb_pending_job_file_clear_after_stop)
         target_include_directories(deneb-api-upload-fixture PRIVATE ${DENEB_API_INCLUDE_DIRS})
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
-            BACKEND_ZMQ_STUB
+            BACKEND_ZMQ_STUB DENEB_TEST_TRACE_PENDING
             HTTP_WAIT_TIMEOUT_MS=3000
             DENEB_API_SOCKET_PATH="api.sock"
             DENEB_API_AUTH_CONFIG_PATH="web-auth.conf"

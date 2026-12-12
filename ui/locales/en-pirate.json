@@ -21,6 +21,7 @@
   "print.start": "Set Sail!",
   "print.pause": "Drop Anchor",
   "print.resume": "Hoist the Colors",
+  "print.queue_uncleared": "Stop sent. Queue still aboard.",
   "print.cancel": "Abandon Ship!",
   "material.load": "Load the Cannon",
   "material.unload": "Unload the Cannon",

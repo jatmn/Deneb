@@ -13,8 +13,10 @@ no reported changes.
 
 The full touchscreen displays one row per required change, with separate
 columns for the installed and requested values. The shared reader accepts
-the native writer's single-job format, where the final field is a list of
-flat change objects for extruder zero. It keeps each pair of values with its
+the native writer's single-job format. It reads identity and change fields
+only from that object, in any order. A nested field or a name that matches
+a field cannot supply requirements. It rejects duplicate change lists,
+additional jobs, unterminated strings and incomplete escape sequences. It keeps each pair of values with its
 type and refuses to present a partial list if a second change is malformed.
 An empty name in a complete pair displays as Unknown. For a tracked job with
 a malformed change list, or a job awaiting user action with no list, the
@@ -23,26 +25,29 @@ warns that the details are invalid and offers Cancel only. The shared
 action planner also rejects a start. Destroying the page clears its job
 snapshot and LVGL object pointers.
 
-The touchscreen rechecks the queued job identity, path and displayed changes
-before sending Continue Anyway or Cancel. If the job has changed, Close
-dismisses the expired prompt. Registration, clear and action completion
-use the same persistent sibling lock. Both touchscreen and Web dispatch
-release the lock before calling the backend. After a successful reply,
-the dispatcher takes the lock again, compares the current job with the
-original snapshot and only marks or clears a match. A replacement can
-arrive during the call and the call itself cannot be recalled.
+Before sending Continue Anyway or Cancel, the touchscreen rechecks the
+queued job identity, path and displayed changes. Close dismisses an expired
+prompt. Both clients hold the same nonblocking advisory lock from validation
+through the backend call and cleanup. Competing Deneb registration, clear
+and dispatch attempts fail immediately. Only a matching record is updated.
+An external writer can bypass the lock. A valid replacement or absent queue
+needs no cleanup. Unreadable or malformed metadata produces a warning.
 
-The lock is advisory and nonblocking. It covers Deneb writers that share
-the lock file. External edits bypass it. Contention leaves the file alone.
-If cleanup fails after the backend accepted a command, the touchscreen
-asks the operator to check job status and offers Close instead of retry.
-The [cluster endpoint](../CURA_INTEGRATION.md) acknowledges the accepted
-command with HTTP 200 and a warning. When cleanup fails after either
-Continue or Cancel, the API keeps one snapshot in memory. A matching
-Continue returns the warning without sending a start. Registration resets the
-snapshot. This protection is local to the running API process and does
-not survive restart or coordinate retries from another client process
-that dispatches directly to the print service.
+The existing lock file holds three tracker slots for Continue, Cancel and
+active Stop. Dispatch records a claim before sending, and releases that
+claim on rejection. A successful start blocks another start while allowing
+cancellation. An accepted cancellation blocks both commands. After failed
+cleanup the guard survives reopening a prompt and restarting either client
+while the lock file remains. Successful registration or clearing the queue
+resets it. It provides no guarantee across loss of the temporary filesystem.
+
+The [cluster endpoint](../CURA_INTEGRATION.md) returns HTTP 200 with a
+warning on accepted but unconfirmed actions. An active Stop bypasses
+queue arbitration so a busy metadata lock cannot delay the abort. If the
+queue cannot be cleared, the touchscreen and Web client report the failure.
+A separate tracker slot guards that job against Continue during lock
+contention. As with other metadata on the temporary filesystem, this
+protection depends on the lock file remaining writable.
 
 ## HOST
 
@@ -94,18 +99,28 @@ or unzip. Run `ctest --test-dir /tmp/deneb-conflict-web -N` to check coverage.
 The metadata test held the lock while attempting registration, direct clear,
 mark and cancel. All four refused the update. After release, a replacement
 with the same path and tracker but a different material survived both stale
-actions. The LVGL test also held the lock during the reply and verified that
-Close sent no second command. Proxy tests check for the job and its lock
-after registration and for no leaked upload files or descriptors.
+actions. Proxy tests check for the job and its lock after registration
+and for no leaked upload files or descriptors.
 
-The cluster HTTP test held the lock after a simulated backend acceptance.
-Before the fix, Continue returned 503. With the fix, Continue and Cancel
-both returned 200 with a warning. Invalid job details still returned 503
-before dispatch. Continue after an accepted Cancel originally returned
-OK for the stale job. It now returns the warning even with idle status.
-A different tracker could proceed normally. Callback tests counted one
-start for two Continue requests and zero starts for Cancel followed by
-Continue. Both cases left Cancel available.
+The 2026-12-12 host tests started a second process during each backend
+callback. Registration, clearing and both concurrent actions failed with
+no second backend invocation. A malformed external edit produced a cleanup
+warning. After restoring the old record, the opposite client could not
+restart it. A new registration with the same tracker proceeded normally.
+The LVGL test forced a cleanup failure, reopened the prompt and verified
+that neither Continue nor Cancel sent a second command. The status screen
+kept the Stop cleanup warning visible after a refresh.
+
+The cluster HTTP fixture counted accepted jobs and aborts directly.
+Continuing twice sent one start. Repeating Cancel or continuing after
+Cancel sent no further command. A lock held during active Stop cleanup
+produced a warning and blocked Continue even though the stub reported
+idle. No printer was connected.
+
+The connector fixture passed all four host tests. With a local socket
+and captured WebSocket frames, the action test verified success for the
+confirmed OK response and failure for both the accepted-command warning
+and an empty response. No request was automatically repeated.
 
 ## Remaining target checks
 

@@ -160,16 +160,20 @@ static int record_start(void *ctx, const deneb_print_job_start_plan_t *plan)
     return 0;
 }
 
-static int hold_cleanup_lock = -1;
+static bool fail_cleanup;
+
+int __real_deneb_pending_job_file_finish_locked(const char *path,
+    const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan);
+int __wrap_deneb_pending_job_file_finish_locked(const char *path,
+    const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan)
+{
+    return fail_cleanup ? -1 : __real_deneb_pending_job_file_finish_locked(path, job, plan);
+}
 
 static int record_abort(void *ctx)
 {
     (void)ctx;
     aborts++;
-    if (hold_cleanup_lock == -2) {
-        hold_cleanup_lock = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
-        assert(hold_cleanup_lock >= 0);
-    }
     if (replace_during_abort)
         queue_fixture(3, nozzle, NULL);
     return 0;
@@ -230,6 +234,7 @@ static void check_invalid_conflict(void)
 
 static void test_print_conflict(void)
 {
+    assert(deneb_pending_job_file_clear_default() == 0);
     assert(screen_print_conflict.destroy);
     queue_fixture(1, nozzle, NULL);
     screen_mgr_push(&screen_print_conflict);
@@ -275,14 +280,21 @@ static void test_print_conflict(void)
 
     queue_fixture(4, material, NULL);
     screen_mgr_push(&screen_print_conflict);
-    hold_cleanup_lock = -2;
+    fail_cleanup = true;
     click("Cancel");
     assert(aborts == 3 && find_label(lv_screen_active(), "Sent. Check job status."));
     assert(deneb_pending_job_file_has_conflict_default());
-    close(hold_cleanup_lock);
-    hold_cleanup_lock = -1;
+    fail_cleanup = false;
     click("Close");
-    assert(aborts == 3);
+    screen_mgr_push(&screen_print_conflict);
+    click("Continue Anyway");
+    assert(starts == 1 && find_label(lv_screen_active(), "Sent. Check job status."));
+    click("Close");
+    screen_mgr_push(&screen_print_conflict);
+    click("Cancel");
+    assert(aborts == 3 && find_label(lv_screen_active(), "Sent. Check job status."));
+    click("Close");
+    assert(deneb_pending_job_file_clear_default() == 0);
 
     queue_fixture(1, nozzle, nozzle);
     check_invalid_conflict();

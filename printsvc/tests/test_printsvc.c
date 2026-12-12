@@ -2183,10 +2183,11 @@ static int fake_dispatch_stop(void *ctx)
     return fake->fail_kind == DENEB_PRINT_ACTION_PLAN_STOP ? -1 : 0;
 }
 
-static void fake_dispatch_clear_pending(void *ctx)
+static int fake_dispatch_clear_pending(void *ctx)
 {
     fake_print_action_dispatch_t *fake = ctx;
     fake->clear_count++;
+    return fake->fail_kind == DENEB_PRINT_ACTION_PLAN_CLEAR_PENDING ? -1 : 0;
 }
 
 static void test_print_state_rules(void)
@@ -2574,9 +2575,12 @@ static void test_print_state_rules(void)
             assert(deneb_print_action_dispatch(&action_plan, &ops) == 0);
             assert(fake.stop_count == 1);
             assert(fake.clear_count == 1);
+            fake.fail_kind = DENEB_PRINT_ACTION_PLAN_CLEAR_PENDING;
+            assert(deneb_print_action_dispatch(&action_plan, &ops) == DENEB_PRINT_ACTION_CLEANUP_FAILED);
+            assert(fake.stop_count == 2 && fake.clear_count == 2);
             fake.fail_kind = DENEB_PRINT_ACTION_PLAN_STOP;
             assert(deneb_print_action_dispatch(&action_plan, &ops) != 0);
-            assert(fake.clear_count == 1);
+            assert(fake.clear_count == 2);
         }
         assert(deneb_print_action_plan("bogus", &action_plan) != 0);
         assert(deneb_print_action_dispatch(NULL, NULL) != 0);
@@ -4389,8 +4393,7 @@ typedef struct {
     int start_allowed;
     int fail_abort;
     int fail_job;
-    int block_cleanup;
-    int lock_fd;
+    int race_cleanup;
     int start_checks;
     int abort_calls;
     int job_calls;
@@ -4410,12 +4413,37 @@ static int pending_dispatch_fake_start_allowed(void *ctx)
     return fake && fake->start_allowed;
 }
 
+static int pending_dispatch_fake_abort(void *ctx);
+static int pending_dispatch_fake_job(void *ctx, const deneb_print_job_start_plan_t *plan);
+
 static void pending_dispatch_block_cleanup(pending_dispatch_fake_t *fake)
 {
-    if (fake->block_cleanup) {
-        fake->lock_fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
-        assert(fake->lock_fd >= 0);
+    if (!fake->race_cleanup)
+        return;
+    /* Hold the first request inside its RPC while another process tries
+     * registration, cancellation and Continue with the same record. */
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        pending_dispatch_fake_t other = { .start_allowed = 1 };
+        deneb_pending_job_dispatch_ops_t ops = { &other, pending_dispatch_fake_start_allowed,
+            pending_dispatch_fake_abort, pending_dispatch_fake_job };
+        deneb_pending_job_t replacement;
+        deneb_pending_job_init(&replacement, "/home/3D/new.gcode");
+        replacement.tracker = 77;
+        assert(deneb_pending_job_write_default(&replacement) < 0);
+        assert(deneb_pending_job_file_clear_default() < 0);
+        assert(deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops) < 0);
+        assert(deneb_pending_job_dispatch_default(DENEB_COMMAND_VERB_ABORT, &ops) < 0);
+        assert(!other.abort_calls && !other.job_calls);
+        _exit(0);
     }
+    int status;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+    /* A writer ignoring the lock destroys the pending file during the RPC. */
+    FILE *file = fopen(DENEB_PENDING_JOB_PATH, "w");
+    assert(file && fputs("not a queued record", file) >= 0 && fclose(file) == 0);
 }
 
 static int pending_dispatch_fake_abort(void *ctx)
@@ -4489,6 +4517,7 @@ static void test_pending_job_dispatch_helpers(void)
     ops.send_abort = pending_dispatch_fake_abort;
     ops.send_job = pending_dispatch_fake_job;
 
+    assert(deneb_pending_job_file_clear(path) == 0);
     write_pending_dispatch_fixture(path, "wait_user_action");
     assert(deneb_pending_job_dispatch_from_path(path, DENEB_PRINT_REQ_PREPARE,
                                                 &ops) == 0);
@@ -4537,21 +4566,32 @@ static void test_pending_job_dispatch_helpers(void)
      * let Continue start the same job, even while status still says idle. */
     const char *const first[] = { DENEB_PRINT_REQ_PREPARE, DENEB_COMMAND_VERB_ABORT };
     for (size_t i = 0; i < sizeof(first) / sizeof(first[0]); ++i) {
-        deneb_pending_job_file_t uncleared;
-        deneb_pending_job_file_init(&uncleared);
-        fake = (pending_dispatch_fake_t){ .start_allowed = 1, .block_cleanup = 1 };
+        assert(deneb_pending_job_file_clear_default() == 0);
+        fake = (pending_dispatch_fake_t){ .start_allowed = 1, .race_cleanup = 1 };
         write_pending_dispatch_fixture(DENEB_PENDING_JOB_PATH, "wait_user_action");
-        assert(deneb_pending_job_dispatch_default(first[i], &ops, &uncleared)
+        assert(deneb_pending_job_dispatch_default(first[i], &ops)
                == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
-        close(fake.lock_fd);
-        fake.block_cleanup = 0;
-        int retry = deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops, &uncleared);
-        /* Clear the shared fixture before checking whether Continue was blocked. */
-        assert(deneb_pending_job_dispatch_default(DENEB_COMMAND_VERB_ABORT, &ops, &uncleared) == 0);
-        assert(!deneb_pending_job_file_has_pending_default());
-        assert(retry == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
+        fake.race_cleanup = 0;
+        write_pending_dispatch_fixture(DENEB_PENDING_JOB_PATH, "wait_user_action");
+        assert(deneb_pending_job_file_load_default(&loaded) == 0);
+        assert(deneb_pending_job_dispatch_conflict(&loaded, DENEB_PRINT_REQ_PREPARE, &ops)
+               == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
+        assert(deneb_pending_job_dispatch_default(first[i], &ops)
+               == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
         assert(fake.job_calls == (i == 0) && fake.start_checks == (i == 0));
-        assert(fake.abort_calls == (i == 0 ? 1 : 2));
+        assert(fake.abort_calls == (i == 1));
+
+        deneb_pending_job_t replacement;
+        deneb_pending_job_init(&replacement, "/home/3D/new.gcode");
+        replacement.tracker = loaded.tracker;
+        replacement.material_change_required = 1;
+        assert(deneb_pending_job_write_default(&replacement) == 0);
+        assert(deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops) == 0);
+        assert(!strcmp(fake.job_path, "/home/3D/new.gcode"));
+        assert(deneb_pending_job_file_clear_default() == 0);
+        deneb_pending_job_action_plan_t plan;
+        assert(deneb_pending_job_file_plan_action(&loaded, first[i], &plan) == 0);
+        assert(deneb_pending_job_file_finish_action(NULL, &loaded, &plan) == 0);
     }
 }
 

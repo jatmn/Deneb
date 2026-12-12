@@ -29,7 +29,7 @@ int backend_has_abort_print_context(void) { return stops != 0; }
 int backend_is_stop_print_inflight(void) { return stops != 0; }
 int backend_pause_print(void) { pauses++; return 0; }
 int backend_resume_print(void) { resumes++; return 0; }
-int backend_stop_print(void) { stops++; return 0; }
+int backend_stop_print(void) { stops++; return BACKEND_STOP_QUEUE_UNCLEARED; }
 
 const char *locale_get(const char *key)
 {
@@ -184,12 +184,16 @@ int main(void)
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
     assert(stops == 1 && lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     assert_label(state_label, "print.stopping");
+    assert_label(file_label, "print.queue_uncleared");
 #else
     /* Simulate a backend abort without sending a UI command. */
     stops = 1;
 #endif
     tick(display);
     assert_label(state_label, "status.cooling");
+#ifndef DENEB_STATUS_ONLY
+    assert_label(file_label, "print.queue_uncleared");
+#endif
     observed.has_error = true;
     tick(display);
     assert_label(state_label, "status.error");

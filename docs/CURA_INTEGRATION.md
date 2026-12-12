@@ -95,10 +95,18 @@ driver-side replacement and live validation of this flow.
 When the backend accepts a pending Continue or Cancel but the queue file
 cannot be updated, the action endpoint returns HTTP 200 with the message
 `Command accepted. Check job status. Do not retry.` This acknowledges
-receipt only. After either action, the API blocks Continue for the same
-stale record, even if printer status still says idle. Cancel remains
-available. The API forgets the record on new registration or restart.
-Check the actual printer state before taking further action.
+receipt only. The API and touchscreen share a nonblocking claim on a
+pending record. A previously accepted Continue blocks another start but
+still permits Cancel. An accepted Cancel blocks both actions. Clearing the
+queue or registering a new job resets the guard. It survives a client
+restart while the queue and its lock file remain. An accepted active Stop
+with a queue cleanup failure also returns HTTP 200 with a warning. Check
+the actual printer state before taking further action.
+
+Digital Factory receives a failed action response for an unconfirmed
+result. The bridge reports success only for an explicit local OK and
+does not automatically repeat an action. Check the printer even when the
+remote client reports failure, since the command may have been accepted.
 
 ## Cura Plugin Build
 

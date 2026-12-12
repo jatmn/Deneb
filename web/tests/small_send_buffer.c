@@ -60,22 +60,27 @@ const char *__wrap_backend_zmq_get_status_event(size_t *len, uint64_t *revision)
     return event;
 }
 
-/* Take the real metadata lock after the stub accepts a pending command.
- * Only the next completion consumes the test's marker. */
-int __real_deneb_pending_job_file_finish_action(const char *path,
+/* Force a post-acceptance storage failure without changing the queue. */
+int __real_deneb_pending_job_file_finish_locked(const char *path,
     const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan);
 
-int __wrap_deneb_pending_job_file_finish_action(const char *path,
+int __wrap_deneb_pending_job_file_finish_locked(const char *path,
     const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan)
 {
-    int lock = -1;
-    if (unlink("block-pending-cleanup") == 0) {
-        lock = deneb_pending_job_file_lock(path);
-        if (lock < 0)
-            _exit(1);
-    }
-    int rc = __real_deneb_pending_job_file_finish_action(path, job, plan);
-    if (lock >= 0)
-        close(lock);
+    if (unlink("block-pending-cleanup") == 0)
+        return -1;
+    return __real_deneb_pending_job_file_finish_locked(path, job, plan);
+}
+
+int __real_deneb_pending_job_file_clear_after_stop(void);
+int __wrap_deneb_pending_job_file_clear_after_stop(void)
+{
+    if (unlink("block-stop-cleanup") != 0)
+        return __real_deneb_pending_job_file_clear_after_stop();
+    int fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    if (fd < 0)
+        _exit(1);
+    int rc = __real_deneb_pending_job_file_clear_after_stop();
+    close(fd);
     return rc;
 }

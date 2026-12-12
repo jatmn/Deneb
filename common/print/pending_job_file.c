@@ -429,7 +429,7 @@ int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,
            same_change(&a->material, &b->material) && same_change(&a->nozzle, &b->nozzle);
 }
 
-int deneb_pending_job_file_lock(const char *path)
+static int open_lock(const char *path)
 {
     char name[1024];
     struct stat st;
@@ -445,11 +445,56 @@ int deneb_pending_job_file_lock(const char *path)
     if (fd < 0)
         return -1;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
-        st.st_uid != geteuid() || flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        st.st_uid != geteuid()) {
         close(fd);
         return -1;
     }
     return fd;
+}
+
+int deneb_pending_job_file_lock(const char *path)
+{
+    int fd = open_lock(path);
+    if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* The existing lock file lives beside exactly one queue. Store the tracker
+ * plus one (zero means unset), never the printer job contents. A distinct
+ * Stop slot lets an accepted emergency abort invalidate the queued start
+ * even when another process owns the metadata lock. Registration resets
+ * all three slots only after replacing the record. */
+enum { START_SLOT, CANCEL_SLOT, STOP_SLOT, SLOT_COUNT };
+
+static int set_slot(int fd, size_t slot, unsigned value)
+{
+    return pwrite(fd, &value, sizeof(value), slot * sizeof(value)) == sizeof(value)
+        ? 0 : -1;
+}
+
+int deneb_pending_job_file_claim(int fd, const deneb_pending_job_action_plan_t *plan)
+{
+    unsigned claims[SLOT_COUNT] = {0};
+    ssize_t n = pread(fd, claims, sizeof(claims), 0);
+    if (n < 0 || n % sizeof(unsigned) != 0)
+        return -1;
+
+    unsigned tracker = (unsigned)plan->tracker + 1;
+    int start = plan->kind == DENEB_PENDING_JOB_ACTION_START;
+    if (claims[CANCEL_SLOT] == tracker || claims[STOP_SLOT] == tracker ||
+        (start && claims[START_SLOT] == tracker))
+        return 1;
+
+    return set_slot(fd, start ? START_SLOT : CANCEL_SLOT, tracker);
+}
+
+void deneb_pending_job_file_release_claim(int fd, const deneb_pending_job_action_plan_t *plan)
+{
+    /* A failed rollback deliberately leaves a conservative block. */
+    (void)set_slot(fd, plan->kind == DENEB_PENDING_JOB_ACTION_START ? START_SLOT : CANCEL_SLOT, 0);
 }
 
 int deneb_pending_job_file_check_upload(const deneb_pending_job_file_t *job,
@@ -638,6 +683,8 @@ int deneb_pending_job_file_clear(const char *path)
     if (fd < 0)
         return -1;
     int result = clear_locked(path);
+    if (result == 0)
+        result = ftruncate(fd, 0);
     close(fd);
     return result;
 }
@@ -645,6 +692,24 @@ int deneb_pending_job_file_clear(const char *path)
 int deneb_pending_job_file_clear_default(void)
 {
     return deneb_pending_job_file_clear(DENEB_PENDING_JOB_PATH);
+}
+
+int deneb_pending_job_file_clear_after_stop(void)
+{
+    if (deneb_pending_job_file_clear_default() == 0)
+        return 0;
+
+    /* Do not delay an active Stop for a queue lock. If removal failed,
+     * block both clients from continuing this record after the lock drops. */
+    deneb_pending_job_file_t job;
+    if (deneb_pending_job_file_load_pending_default(&job) == 0) {
+        int fd = open_lock(DENEB_PENDING_JOB_PATH);
+        if (fd >= 0) {
+            (void)set_slot(fd, STOP_SLOT, (unsigned)job.tracker + 1);
+            close(fd);
+        }
+    }
+    return -1;
 }
 
 static int mark_handled_locked(const char *path)
@@ -682,28 +747,36 @@ static int mark_handled_locked(const char *path)
     return fclose(f) == 0 ? 0 : -1;
 }
 
+int deneb_pending_job_file_finish_locked(
+    const char *target, const deneb_pending_job_file_t *expected,
+    const deneb_pending_job_action_plan_t *plan)
+{
+    deneb_pending_job_file_t current;
+    struct stat st;
+    if (!expected || !plan || expected->tracker != plan->tracker)
+        return -1;
+
+    /* An external edit can bypass the advisory lock. Only disappearance or
+     * an identifiable replacement permits us to skip a successful cleanup. */
+    if (deneb_pending_job_file_load(target, &current) != 0)
+        return lstat(target, &st) < 0 && errno == ENOENT ? 0 : -1;
+    if (!deneb_pending_job_file_matches(&current, expected))
+        return !deneb_pending_job_file_is_pending(&current) || current.invalid_changes ? -1 : 0;
+    if (plan->clear_after_success ||
+        (plan->mark_handled_after_success && mark_handled_locked(target) < 0))
+        return clear_locked(target);
+    return 0;
+}
+
 int deneb_pending_job_file_finish_action(
     const char *path, const deneb_pending_job_file_t *expected,
     const deneb_pending_job_action_plan_t *plan)
 {
     const char *target = path && path[0] ? path : DENEB_PENDING_JOB_PATH;
-    deneb_pending_job_file_t current;
-
-    if (!expected || !plan || expected->tracker != plan->tracker)
-        return -1;
     int fd = deneb_pending_job_file_lock(target);
     if (fd < 0)
         return -1;
-
-    /* The RPC succeeded. If another job arrived, leave its metadata alone.
-     * Registration, direct clear and both finish paths use this same lock. */
-    int result = 0;
-    if (deneb_pending_job_file_load(target, &current) == 0 &&
-        deneb_pending_job_file_matches(&current, expected)) {
-        if (plan->clear_after_success ||
-            (plan->mark_handled_after_success && mark_handled_locked(target) < 0))
-            result = clear_locked(target);
-    }
+    int result = deneb_pending_job_file_finish_locked(target, expected, plan);
     close(fd);
     return result;
 }

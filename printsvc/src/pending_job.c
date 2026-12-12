@@ -276,6 +276,8 @@ int deneb_pending_job_write_file(const deneb_pending_job_t *job, const char *pat
     if (fd < 0)
         return -1;
     int result = write_locked(job, path);
+    if (result == 0)
+        result = ftruncate(fd, 0);
     close(fd);
     return result;
 }

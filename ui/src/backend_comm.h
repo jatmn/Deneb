@@ -102,6 +102,8 @@ int backend_cancel_manual(uint64_t operation);
 /**
  * Force-stop the current print, cool down nozzle/bed, and home axes.
  */
+/* Positive means Stop was accepted but the queue could not be cleared. */
+#define BACKEND_STOP_QUEUE_UNCLEARED 1
 int backend_stop_print(void);
 
 /**

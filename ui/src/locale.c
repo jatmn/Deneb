@@ -82,6 +82,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"print.resuming", "Resuming..."},
     {"print.resumed", "Resumed"},
     {"print.stopping", "Stopping and cooling"},
+    {"print.queue_uncleared", "Stop sent. Queue not cleared."},
     {"print.cancelled", "Cancelled"},
     {"print.select_usb_file", "Select a USB print file"},
     {"print_conflict.title", "Print mismatch"},

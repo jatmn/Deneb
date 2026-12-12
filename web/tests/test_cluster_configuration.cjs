@@ -48,6 +48,7 @@ function getJson(socketPath, reqPath, timeout = 2000) {
 async function checkPendingActions(socketPath, tmp) {
     const action = (name, status = 200) => requestJson(socketPath,
         '/cluster-api/v1/print_jobs/' + guid + '/action', 2000, JSON.stringify({action: name}), status);
+    const accepted = () => fs.readFileSync(path.join(tmp, 'accepted-commands'), 'utf8').trim().split('\n');
     const marker = path.join(tmp, 'block-pending-cleanup');
     const file = path.join(tmp, 'tmp', 'deneb-cluster-print-job.json');
     fs.mkdirSync(path.dirname(file));
@@ -69,6 +70,7 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(await action('continue'), warning);
     assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
 
+    assert.deepEqual(accepted(), ['JOB']);
     queue(2, material);
     assert.deepEqual(await action('continue'), {message: 'OK'});
     assert.ok(JSON.parse(fs.readFileSync(file))[0].configuration_changes_handled);
@@ -79,8 +81,19 @@ async function checkPendingActions(socketPath, tmp) {
     assert.ok(fs.existsSync(file) && !fs.existsSync(marker));
     assert.deepEqual(await action('continue'), warning);
     assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+    assert.deepEqual(await action('cancel'), warning);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT']);
     queue(4, material);
     assert.deepEqual(await action('continue'), {message: 'OK'});
+    assert.deepEqual(await action('continue'), warning);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB']);
+
+    queue(5, material);
+    fs.writeFileSync(path.join(tmp, 'block-stop-cleanup'), '');
+    const stop = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"abort"', 200);
+    assert.match(stop.message, /Stop accepted. Queue not cleared/);
+    assert.deepEqual(await action('continue'), warning);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT']);
 }
 
 function getPrinter(socketPath, timeout = 2000) {

@@ -111,7 +111,9 @@ Deneb.cmd = function(action) {
 
 Deneb.cmdAbort = function() {
     if (confirm(Deneb.i18n.t('web.control.confirm_abort') || 'Cancel the print?')) {
-        Deneb.api.request('PUT', '/print_job/state', 'abort').then(function() {
+        Deneb.api.request('PUT', '/print_job/state', 'abort').then(function(reply) {
+            if (reply && reply.message && reply.message !== 'OK')
+                Deneb.ui.showError(reply.message);
             Deneb.api.pollStatus();
         }).catch(function(err) {
             Deneb.ui.showError(err.message || 'Failed to abort print');

@@ -35,8 +35,9 @@ int deneb_print_action_dispatch(
     }
 
     if (rc == 0 && plan->clear_pending_after_success &&
-        ops->clear_pending)
-        ops->clear_pending(ops->ctx);
+        ops->clear_pending && ops->clear_pending(ops->ctx) != 0)
+        return plan->kind == DENEB_PRINT_ACTION_PLAN_CLEAR_PENDING ?
+            -1 : DENEB_PRINT_ACTION_CLEANUP_FAILED;
 
     return rc;
 }

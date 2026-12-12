@@ -86,6 +86,13 @@ int deneb_pending_job_file_plan_action(const deneb_pending_job_file_t *job,
 int deneb_pending_job_file_lock(const char *path);
 int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,
                                    const deneb_pending_job_file_t *b);
+/* The caller owns the metadata lock through claim, RPC and completion.
+ * Claim returns one for a previously dispatched action, negative on error. */
+int deneb_pending_job_file_claim(int fd, const deneb_pending_job_action_plan_t *plan);
+void deneb_pending_job_file_release_claim(int fd, const deneb_pending_job_action_plan_t *plan);
+int deneb_pending_job_file_finish_locked(
+    const char *path, const deneb_pending_job_file_t *expected,
+    const deneb_pending_job_action_plan_t *plan);
 int deneb_pending_job_file_finish_action(
     const char *path, const deneb_pending_job_file_t *expected,
     const deneb_pending_job_action_plan_t *plan);
@@ -114,6 +121,7 @@ int deneb_pending_job_file_same_path(const char *pending_path,
                                      const char *candidate_path);
 int deneb_pending_job_file_clear(const char *path);
 int deneb_pending_job_file_clear_default(void);
+int deneb_pending_job_file_clear_after_stop(void);
 int deneb_pending_job_file_read_raw_array(const char *path,
                                           char *out,
                                           size_t out_sz,

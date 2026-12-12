@@ -165,9 +165,21 @@ cannot update the queue file, the action endpoint returns HTTP 200 with
 actual state before taking further action. Acceptance alone does not confirm
 that printing has started or stopped.
 
-The API blocks **Continue** for that same stale job, even if the printer
-appears idle. **Cancel** remains available. The API keeps this safeguard in
-memory until it registers a new job or restarts.
+The touchscreen and API block a second **Continue** for the same job,
+even when the printer appears idle. You can still cancel a started job.
+After an accepted **Cancel**, neither command is repeated. The safeguard
+survives a client restart while the queue and lock file remain. Clearing
+the queue or registering a new job resets it.
+
+If an active **Stop** is accepted but the queue cannot be cleared, the
+touchscreen and Web UI warn that the job is still queued. Check the
+printer and queue before taking further action. Do not retry the command
+just because the queue entry remains visible.
+
+Digital Factory receives a failed action response for an unconfirmed
+result. The bridge reports success only for an explicit local OK and
+does not automatically repeat an action. Check the printer even when the
+remote client reports failure, since the command may have been accepted.
 
 ## Cura Plugin Build
 

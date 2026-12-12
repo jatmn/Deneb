@@ -749,8 +749,7 @@ int backend_stop_print(void)
         deneb_print_stop_guard_clear(&stop_guard);
         return -1;
     }
-    deneb_pending_job_file_clear_default();
-    return 0;
+    return deneb_pending_job_file_clear_after_stop() == 0 ? 0 : BACKEND_STOP_QUEUE_UNCLEARED;
 }
 
 void backend_deinit(void)

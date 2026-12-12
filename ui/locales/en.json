@@ -25,6 +25,7 @@
   "print.start": "Start Print",
   "print.pause": "Pause",
   "print.resume": "Resume",
+  "print.queue_uncleared": "Stop sent. Queue not cleared.",
   "print.cancel": "Cancel",
   "material.load": "Load Material",
   "material.load_short": "Load",

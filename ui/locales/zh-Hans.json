@@ -20,6 +20,7 @@
   "print.start": "开始打印",
   "print.pause": "暂停",
   "print.resume": "继续",
+  "print.queue_uncleared": "已发送停止命令，队列未清空。",
   "print.cancel": "取消",
   "material.load": "加载材料",
   "material.unload": "卸载材料",
@@ -150,5 +151,5 @@
   "factory_reset.started": "恢复出厂设置已开始",
   "digital_factory.title": "Digital Factory",
   "digital_factory.cluster": "集群",
-  "digital_factory.service": "服务",
+  "digital_factory.service": "服务"
 }

@@ -24,15 +24,6 @@
 #include "print_state_rules.h"
 #include "status_state.h"
 
-/* The single API event loop owns one queued job. Remember the record if
- * cleanup fails after an accepted start or cancellation. */
-static deneb_pending_job_file_t uncleared_job = { .tracker = -1 };
-
-void backend_zmq_pending_job_registered(void)
-{
-    deneb_pending_job_file_init(&uncleared_job);
-}
-
 static int pending_dispatch_start_allowed(void *ctx)
 {
     (void)ctx;
@@ -67,12 +58,21 @@ int backend_zmq_send_pending_instruction(const char *instruction)
 
     fprintf(stderr, "deneb-api: sending pending job instruction=%s\n",
             instruction ? instruction : "(none)");
-    return deneb_pending_job_dispatch_default(instruction, &ops, &uncleared_job);
+    return deneb_pending_job_dispatch_default(instruction, &ops);
 }
 
 #ifdef BACKEND_ZMQ_STUB
 
 /* ========== STUB IMPLEMENTATION ========== */
+
+#ifdef DENEB_TEST_TRACE_PENDING
+static void trace_command(const char *command)
+{
+    FILE *trace = fopen("accepted-commands", "a");
+    if (!trace || fprintf(trace, "%s\n", command) < 0 || fclose(trace) != 0)
+        abort();
+}
+#endif
 
 static printer_state_t state = {
     .nozzle_temp_cur = 0, .nozzle_temp_set = 0,
@@ -186,11 +186,20 @@ int backend_zmq_send_job(const char *path, const char *source,
 {
     (void)path; (void)source; (void)uuid; (void)cloud_job_id;
     (void)bed_target; (void)head_target;
+#ifdef DENEB_TEST_TRACE_PENDING
+    trace_command("JOB");
+#endif
     return 0;
 }
 int backend_zmq_pause(void) { return 0; }
 int backend_zmq_resume(void) { return 0; }
-int backend_zmq_abort(void) { return 0; }
+int backend_zmq_abort(void)
+{
+#ifdef DENEB_TEST_TRACE_PENDING
+    trace_command("ABORT");
+#endif
+    return 0;
+}
 int backend_zmq_stop_print(void) { return 0; }
 void backend_zmq_deinit(void) {}
 
