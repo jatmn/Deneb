@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../src/screens/screen_ram_checks.c"
+#include "../src/drivers/touch_driver.c"
 #include "drivers/fb_driver.h"
 
 #include <assert.h>
@@ -8,6 +9,7 @@
 static printer_state_t observed = {.connected = true, .flow_ack = 10,
                                    .nozzle_temp_cur = 24, .bed_temp_cur = 23};
 static int events[2];
+static int event_reader;
 static FILE *light, *button;
 static bool bad_axis;
 
@@ -17,7 +19,8 @@ int __wrap_open(const char *path, int flags, ...)
 {
     if (!strcmp(path, "/dev/input/event0")) {
         assert(flags == (O_RDONLY | O_CLOEXEC | O_NONBLOCK));
-        return dup(events[0]);
+        event_reader = dup(events[0]);
+        return event_reader;
     }
     assert(flags == (O_RDONLY | O_CLOEXEC));
     if (!strcmp(path, "/sys/class/gpio/deneb-reset/value")) return dup(fileno(button));
@@ -29,7 +32,7 @@ int __wrap_open64(const char *path, int flags, ...) { return __wrap_open(path, f
 
 int __wrap_ioctl(int fd, unsigned long request, ...)
 {
-    assert(fd == view.touch_fd);
+    assert(fd == event_reader);
     assert(request == EVIOCGABS(ABS_X) || request == EVIOCGABS(ABS_Y));
     va_list args;
     va_start(args, request);
@@ -57,6 +60,32 @@ static void report(int type, int code, int value)
 {
     struct input_event e = {.type = type, .code = code, .value = value};
     assert(write(events[1], &e, sizeof(e)) == sizeof(e));
+}
+
+/* Compare against LVGL's own evdev processing with the production driver
+ * configuration, including every raw value on each axis and edge clipping. */
+static void check_mapping(void)
+{
+    assert(touch_driver_init() == 0);
+    lv_indev_t *pointer = lv_indev_get_next(NULL);
+    assert(pointer && lv_indev_get_type(pointer) == LV_INDEV_TYPE_POINTER);
+    for (int i = 0; i < 320; i++) {
+        int raw_x = i % 240, raw_y = 319 - i;
+        report(EV_ABS, ABS_X, raw_x);
+        report(EV_ABS, ABS_Y, raw_y);
+        report(EV_KEY, BTN_TOUCH, 1);
+        report(EV_SYN, SYN_REPORT, 0);
+        touch_driver_service_events();
+        lv_point_t actual;
+        lv_indev_get_point(pointer, &actual);
+        int x, y;
+        touch_map_point(raw_x, raw_y, &x, &y);
+        assert(x == actual.x && y == actual.y);
+    }
+    report(EV_KEY, BTN_TOUCH, 0);
+    report(EV_SYN, SYN_REPORT, 0);
+    touch_driver_service_events();
+    touch_driver_deinit();
 }
 
 static void tap(int i, int shift)
@@ -230,6 +259,7 @@ int main(void)
     pass(15);
     pass(16);
     failures();
+    check_mapping();
     fb_driver_deinit();
     lv_deinit();
     fclose(light);
