@@ -268,9 +268,9 @@ int deneb_flow_prepare_packet(deneb_flow_control_t *flow, const char *command,
         return -2;
 
     seq = flow->next_sequence;
-    flow->next_sequence = next_sequence(flow->next_sequence);
     if (deneb_marlin_packet_encode(seq, command, out, out_sz, written) != 0)
         return -1;
+    flow->next_sequence = next_sequence(seq);
 
     memset(slot, 0, sizeof(*slot));
     slot->occupied = 1;

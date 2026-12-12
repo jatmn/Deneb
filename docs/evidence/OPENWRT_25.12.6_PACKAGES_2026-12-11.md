@@ -12,6 +12,9 @@ and omits the menu, RPC socket and automatic frame light command.
 The service opens `/dev/ttyS1` at 250000 baud and takes the existing
 serial lock. Its packet encoder accepts only the exact firmware, temperature
 and position queries (`M115`, `M105`, `M114`). It rejects control frames.
+Even on a fault the monitor cannot send a stop or heater-off command.
+It must only be used on a cold, idle printer under supervision. It cannot
+manage an active print or protect against an independently heating controller.
 There is no programming entry point in this service.
 
 The Web API, discovery, lighttpd, Digital Factory and SSH stay off at
@@ -27,8 +30,9 @@ The OpenWrt 25.12.6 ramips/mt76x8 SDK archive matched the release sums
 The five recipes produced MIPS packages. The standalone SDK's optional
 rrdtool dependency build failed on a missing zlib header. Compiling the Web
 package directly with the staged toolchain and ZeroMQ succeeded. The
-[manual full workflow](https://github.com/jatmn/Deneb/actions/runs/48940244858)
-builds the actual distribution from source.
+[first full build](https://github.com/jatmn/Deneb/actions/runs/48940244858)
+failed building lighttpd. The SDK reproduced its fallback to libpcre
+with PCRE2 off. Disabling the separate Meson PCRE selector removes it.
 
 | SDK executable | Stripped bytes |
 | --- | ---: |

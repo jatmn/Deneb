@@ -349,6 +349,12 @@ if [ "$actual_packages_commit" != "$OPENWRT_PACKAGES_FEED_COMMIT" ]; then
     exit 1
 fi
 (cd "$work_dir" && ./scripts/feeds install -p packages libzmq-nc lighttpd)
+# lighttpd 1.4.85 still probes both PCRE libraries with with_pcre2=false.
+# Disable the separate Meson selector and omit the two unused base modules.
+lighttpd_recipe="$work_dir/feeds/packages/net/lighttpd/Makefile"
+sed -i -e 's/-Dwith_pcre2=[$](if .*false)/-Dwith_pcre2=false -Dwith_pcre=disabled/' \
+       -e 's/^BASE_MODULES:=dirlisting h2$/BASE_MODULES:=/' "$lighttpd_recipe"
+grep -qF -- '-Dwith_pcre=disabled' "$lighttpd_recipe"
 bash "$script_dir/stage-packages.sh" "$work_dir"
 record_stage feeds "$t0"
 
