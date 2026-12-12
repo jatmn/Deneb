@@ -238,7 +238,35 @@ for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui dene
         *) [ "${#links[@]}" -eq 0 ] || fail "unexpected startup link for $service" ;;
     esac
 done
-for bin in /usr/sbin/lighttpd /usr/bin/deneb-{api,mdns,dfsvc,ui,printsvc}; do
+# The verifier is an explicit maintenance tool only. Check literal startup
+# references and direct links without following symlinks outside the rootfs.
+# Scan interpreter inputs outside the hook directories too. APK records
+# the installed path in its database and in a one-line package inventory.
+verifier="$rootfs/usr/sbin/deneb-motion-firmware-verify"
+[[ -f $verifier && ! -L $verifier ]] || fail "expected regular controller verifier"
+scan_complete=0
+while IFS= read -r -d '' entry; do
+    if [[ -z $entry ]]; then
+        scan_complete=1
+        break
+    fi
+    file="$rootfs/$entry"
+    if [[ -L $file ]]; then
+        fail "controller verifier in startup link"
+    elif [[ $entry == ./lib/apk/packages/deneb-avr.list ]]; then
+        if [[ -x $file ]] || ! cmp -s -- "$file" - <<< /usr/sbin/deneb-motion-firmware-verify; then
+            fail "invalid AVR package inventory"
+        fi
+    elif grep -aFq deneb-motion-firmware-verify "$file"; then
+        fail "controller verifier in startup file"
+    elif [[ $? != 1 ]]; then
+        fail "could not inspect startup file"
+    fi
+done < <(cd "$rootfs" && find . \
+    \( -path ./lib/apk/db -o -path ./usr/sbin/deneb-motion-firmware-verify \) -prune -o \
+    \( -type l -lname '*deneb-motion-firmware-verify*' -o -type f \) -print0 && printf '\0')
+[[ $scan_complete == 1 ]] || fail "incomplete startup scan"
+for bin in /usr/sbin/deneb-motion-firmware-verify /usr/sbin/lighttpd /usr/bin/deneb-{api,mdns,dfsvc,ui,printsvc}; do
     [ -x "$rootfs$bin" ] || fail "missing executable $bin"
 done
 for data in /etc/deneb/locales/en.json /etc/deneb/lighttpd.conf /www/deneb/index.html /usr/lib/lighttpd/mod_proxy.so; do
@@ -257,7 +285,7 @@ done
 
 # 4. Installed package manifest checks.
 pkgs=$(awk '{ print $1 }' "$manifest")
-for required_pkg in dropbear wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware}; do
+for required_pkg in dropbear wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
     if ! printf '%s\n' "$pkgs" | grep -Fxq "$required_pkg"; then
         fail "required package missing from manifest: $required_pkg"
     fi

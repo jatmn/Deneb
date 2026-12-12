@@ -70,6 +70,7 @@ CONFIG_PACKAGE_wpa-supplicant-mbedtls=y
 # Deneb components and the pinned packages feed. Only the status reader
 # and touchscreen start automatically in the RAM test image.
 CONFIG_PACKAGE_deneb-controller-firmware=y
+CONFIG_PACKAGE_deneb-avr=y
 CONFIG_PACKAGE_deneb-printsvc=y
 CONFIG_PACKAGE_deneb-ui=y
 CONFIG_PACKAGE_deneb-web=y

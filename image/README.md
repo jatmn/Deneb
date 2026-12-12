@@ -60,6 +60,10 @@ command prompt is confirmed.** On the test printer the reset-button menu
 [defaults to USB firmware recovery on timeout](../docs/evidence/OPENWRT_25.12.6_DISPLAY_2026-12-11.md#host--why-the-recovery-menu-timed-out).
 A read-only USB stick does not protect the printer's internal flash.
 
+Step 3 adds `deneb-avr`, a separate native verifier in `/usr/sbin`.
+It has no startup action. Its [offline test](../docs/evidence/AVR_APPLICATION_REHEARSAL_2026-12-11.md)
+needs only the carried file. Physical programming remains unproven.
+
 ## Files
 
 - `openwrt-pin.sh`: pinned OpenWrt tag (`v25.12.6`), exact commit SHA, and
