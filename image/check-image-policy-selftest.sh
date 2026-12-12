@@ -139,7 +139,7 @@ for file in init.d/test rc.local rc.d/S50test crontabs/root uci-defaults/first h
     rm "$root/etc/$file"
 done
 mkdir -p "$root"/lib/{functions,netifd/proto} "$root/usr/libexec"
-for file in lib/preinit/10_bad lib/functions/test lib/helper.sh lib/netifd/proto/test usr/libexec/helper; do
+for file in lib/preinit/10_bad lib/functions/test lib/helper.sh lib/netifd/proto/test usr/libexec/helper usr/share/hook.lua; do
     echo /usr/sbin/deneb-motion-firmware-verify > "$root/$file"
     if [[ $file == usr/libexec/* ]]; then chmod +x "$root/$file"; fi
     expect_fail "verifier in $file" 'controller verifier in startup file' "$root" "$manifest"

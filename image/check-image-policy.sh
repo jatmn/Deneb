@@ -240,9 +240,10 @@ for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui dene
 done
 # The verifier is an explicit maintenance tool only. Check literal startup
 # references and direct links without following symlinks outside the rootfs.
-# Scan the hook trees recursively, including extensionless preinit and
-# netifd scripts. Also cover executable helpers elsewhere. Skip the APK
-# database, whose file inventory necessarily names the installed tool.
+# Include interpreter inputs outside the hook directories. Skip only
+# the tool itself and the APK database, which records its installed path.
+verifier="$rootfs/usr/sbin/deneb-motion-firmware-verify"
+[[ -f $verifier && ! -L $verifier ]] || fail "expected regular controller verifier"
 scan_complete=0
 while IFS= read -r -d '' entry; do
     if [[ -z $entry ]]; then
@@ -259,8 +260,7 @@ while IFS= read -r -d '' entry; do
     fi
 done < <(cd "$rootfs" && find . \
     \( -path ./lib/apk/db -o -path ./usr/sbin/deneb-motion-firmware-verify \) -prune -o \
-    \( -type l -lname '*deneb-motion-firmware-verify*' -o \
-       -type f \( -path './etc/*' -o -path './lib/*' -o -name '*.sh' -o -perm /111 \) \) -print0 && printf '\0')
+    \( -type l -lname '*deneb-motion-firmware-verify*' -o -type f \) -print0 && printf '\0')
 [[ $scan_complete == 1 ]] || fail "incomplete startup scan"
 for bin in /usr/sbin/deneb-motion-firmware-verify /usr/sbin/lighttpd /usr/bin/deneb-{api,mdns,dfsvc,ui,printsvc}; do
     [ -x "$rootfs$bin" ] || fail "missing executable $bin"
