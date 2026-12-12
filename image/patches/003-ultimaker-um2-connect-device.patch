@@ -18,7 +18,7 @@ board.json records the factory label MAC and single-port switch layout.
 +  IMAGE_SIZE := 31936k
 +  DEVICE_VENDOR := UltiMaker
 +  DEVICE_MODEL := 2+ Connect
-+  DEVICE_PACKAGES := kmod-usb2 kmod-usb-ohci uboot-envtools kmod-mmc-mtk
++  DEVICE_PACKAGES := kmod-usb2 kmod-usb-ohci uboot-envtools kmod-mmc-mtk -kmod-gpio-button-hotplug
 +  KERNEL_INITRAMFS := kernel-bin | append-dtb
 +  KERNEL_INITRAMFS_SUFFIX := -ramboot.bin
 +endef

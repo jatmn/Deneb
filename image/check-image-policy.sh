@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 #
-# Verify Piece 1 image policy invariants on the finished OpenWrt root
+# Verify image policy invariants on the finished OpenWrt root
 # filesystem and installed-package manifest:
 #   - SSH server (dropbear) is installed, disabled at boot, and root has a
 #     non-empty password hash in /etc/shadow (0600).
 #   - Networking is client-only (DHCP clients, wpa-supplicant-mbedtls built
 #     without CONFIG_AP or CONFIG_MESH, no AP mode, no AP-capable Wi-Fi daemon,
 #     no DHCP/DNS server).
+#   - No button hotplug driver, reset-related handlers or MT7628 PWM driver.
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
@@ -134,6 +135,9 @@ else
     fi
 fi
 for forbidden_bin in \
+    /etc/rc.button/reset \
+    /etc/rc.button/reboot \
+    /etc/rc.button/failsafe \
     /usr/sbin/hostapd \
     /usr/sbin/wpad \
     /usr/sbin/dnsmasq \
@@ -233,6 +237,9 @@ while IFS= read -r pkg; do
     [ -n "$pkg" ] || continue
     case "$pkg" in
         hostapd-common) continue ;;
+        kmod-gpio-button-hotplug|kmod-button-hotplug|kmod-pwm-mediatek-ramips)
+            fail "forbidden package installed in manifest: $pkg"
+            ;;
         dnsmasq|dnsmasq-*|odhcpd|odhcpd-*|wpad|wpad-*|hostapd|hostapd-*|luci|luci-*|uhttpd|uhttpd-*|ppp|ppp-*|firewall|firewall4|nftables|nftables-*|gcc|gcc-*|g++|binutils|sqlite*|mariadb*|postgresql*|pip|pip-*|python*|setuptools*)
             fail "forbidden package installed in manifest: $pkg"
             ;;
