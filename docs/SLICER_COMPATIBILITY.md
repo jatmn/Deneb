@@ -1,6 +1,6 @@
 # Third-Party Slicer Compatibility
 
-Last reconciled: 2026-12-04
+Last reconciled: 2026-12-11
 
 Operator summary: https://deneb3d.dev/docs/slicer-compatibility/
 
@@ -39,6 +39,40 @@ sequence/CRC serial transport and private command meanings. In particular:
 These differences matter both before and after the modern Marlin port. Profiles
 must be versioned against the Deneb host and controller protocol versions.
 
+## Offline check for a generated file
+
+Run the host-only checker against one completed, plain-text G-code file.
+It opens the file read-only. It cannot upload a job or contact a printer.
+
+```sh
+cmake -S printsvc -B build/ci-printsvc -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/ci-printsvc --target deneb-slicer-preflight
+build/ci-printsvc/deneb-slicer-preflight job.gcode
+```
+
+The checker reports physical line numbers, including comments and blank
+lines in the count. It gives command categories and fixed explanations.
+It never echoes the file name, input lines, parameters or message text.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | All commands fit the narrow Connect file rules below |
+| 1 | A line was rejected or the file contained no executable command |
+| 2 | Usage error, unreadable or changing input, or a non-regular file |
+
+Use uppercase commands and fields, plain decimal values, semicolon comments
+and one command per line. The checker covers the commands in item 4 below
+and the host-suppressed M117 message. It rejects raw G10/G11, G280,
+homing, private machine commands, collisions such as M401, and anything
+outside this subset. It checks that M109/M190 waits use an S target the
+host can rewrite without rounding it. See the
+[host evidence and limits](evidence/SLICER_PREFLIGHT_2026-12-11.md).
+
+A clean result does not establish safe temperatures, tool paths,
+retractions, print sequencing or a supported slicer profile. The printer
+does not run this tool at job admission. Host-generated startup and prime
+sequences remain outside the file check.
+
 ## Draft configuration for unsupported slicers
 
 This is a compatibility-development starting point, not a release-ready profile:
@@ -70,9 +104,8 @@ fixtures prove the combined behavior.
 - Export and version the actual profile and reviewed start/end templates.
 - Generate representative jobs covering layers, arcs, retracts, travel, support,
   cooling, heating, pauses, completion, and abort.
-- Add a preflight validator that classifies every command as pass-through,
-  rewritten, Deneb-only, controller-private, unsupported, or
-  unsafe/conflicting.
+- Expand the offline command check against the reviewed profiles and
+  verify host-generated sequences as well as file contents.
 - Reject unknown or unsafe commands before any heat or motion.
 - Run host conformance first, then target testing under the physical-machine
   safety contract.

@@ -73,7 +73,12 @@ void deneb_heater_wait_apply_status(const deneb_heater_wait_t *wait,
         status->state == DENEB_PRINT_STATE_ERROR)
         return;
 
-    status->state = DENEB_PRINT_STATE_PREPARING;
+    if (status->manual_state == DENEB_MANUAL_RUNNING) {
+        status->state = DENEB_PRINT_STATE_MANUAL_HEATING;
+        snprintf(status->req, sizeof(status->req), "%s", DENEB_PRINT_REQ_MANUAL_HEATING);
+    } else {
+        status->state = DENEB_PRINT_STATE_PREPARING;
+    }
     if (wait->wait_bed)
         status->bed_t_set = wait->bed_target;
     if (wait->wait_head)

@@ -6,6 +6,8 @@
 deneb_print_phase_t deneb_print_control_phase_from_state(deneb_print_state_t state)
 {
     switch (state) {
+        case DENEB_PRINT_STATE_MANUAL_HEATING:
+            return DENEB_PRINT_PHASE_MANUAL_HEATING;
         case DENEB_PRINT_STATE_PREPARING:
             return DENEB_PRINT_PHASE_PREPARING;
         case DENEB_PRINT_STATE_PRINTING:
@@ -29,6 +31,8 @@ deneb_print_phase_t deneb_print_control_phase_from_state(deneb_print_state_t sta
 deneb_print_state_t deneb_print_control_state_for_phase(deneb_print_phase_t phase)
 {
     switch (phase) {
+        case DENEB_PRINT_PHASE_MANUAL_HEATING:
+            return DENEB_PRINT_STATE_MANUAL_HEATING;
         case DENEB_PRINT_PHASE_PREPARING:
             return DENEB_PRINT_STATE_PREPARING;
         case DENEB_PRINT_PHASE_PRINTING:
@@ -52,6 +56,8 @@ deneb_print_state_t deneb_print_control_state_for_phase(deneb_print_phase_t phas
 const char *deneb_print_control_phase_name(deneb_print_phase_t phase)
 {
     switch (phase) {
+        case DENEB_PRINT_PHASE_MANUAL_HEATING:
+            return DENEB_PRINT_PHASE_NAME_HEATING;
         case DENEB_PRINT_PHASE_PREPARING:
             return DENEB_PRINT_PHASE_NAME_PRE_PRINT;
         case DENEB_PRINT_PHASE_PRINTING:
@@ -75,6 +81,8 @@ const char *deneb_print_control_phase_name(deneb_print_phase_t phase)
 const char *deneb_print_control_req_for_phase(deneb_print_phase_t phase)
 {
     switch (phase) {
+        case DENEB_PRINT_PHASE_MANUAL_HEATING:
+            return DENEB_PRINT_REQ_MANUAL_HEATING;
         case DENEB_PRINT_PHASE_PREPARING:
             return DENEB_PRINT_REQ_PREPARE;
         case DENEB_PRINT_PHASE_PRINTING:
@@ -106,7 +114,8 @@ int deneb_print_control_phase_active(deneb_print_phase_t phase)
 
 int deneb_print_control_phase_stop_allowed(deneb_print_phase_t phase)
 {
-    return phase == DENEB_PRINT_PHASE_PREPARING ||
+    return phase == DENEB_PRINT_PHASE_MANUAL_HEATING ||
+           phase == DENEB_PRINT_PHASE_PREPARING ||
            phase == DENEB_PRINT_PHASE_PRINTING ||
            phase == DENEB_PRINT_PHASE_PAUSING ||
            phase == DENEB_PRINT_PHASE_PAUSED;

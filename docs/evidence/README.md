@@ -7,6 +7,8 @@ separate from current status and planning.
 | --- | --- |
 | [CONNECT_CONTRACT_2026-12-11.md](CONNECT_CONTRACT_2026-12-11.md) | Step 8 Connect v1 command inventory, wire examples and response tests |
 | [PRINT_CONFLICT_2026-12-11.md](PRINT_CONFLICT_2026-12-11.md) | Step 7 queued-job material and nozzle comparison and stale choice tests |
+| [JOB_CLEANUP_2026-12-11.md](JOB_CLEANUP_2026-12-11.md) | Step 6 host memory samples over 10,000 synthetic job cycles |
+| [MANUAL_HEAT_2026-12-11.md](MANUAL_HEAT_2026-12-11.md) | Step 6 standalone heat, Stop and job classification |
 | [PAUSE_STOP_2026-12-11.md](PAUSE_STOP_2026-12-11.md) | Step 6 stationary Pause, Resume and Stop, acknowledgement and heater tests |
 | [WEB_API_LIFECYCLE_2026-12-11.md](WEB_API_LIFECYCLE_2026-12-11.md) | Step 6 split requests, stalled peers and four-client restart |
 | [WEB_HTTPS_2026-12-11.md](WEB_HTTPS_2026-12-11.md) | Step 5 per-printer HTTPS, host proxy tests and remaining device checks |
@@ -32,6 +34,7 @@ separate from current status and planning.
 | [SD_CARD_STORAGE_FINDINGS.md](SD_CARD_STORAGE_FINDINGS.md) | Storage layout, filesystem finding, repair, and verification |
 | [PRINTSVC_LEGACY_PARITY_AUDIT.md](PRINTSVC_LEGACY_PARITY_AUDIT.md) | Legacy native-print-service parity investigation |
 | [PRINTSVC_STOCK_PARITY_REVIEW.md](PRINTSVC_STOCK_PARITY_REVIEW.md) | Stock/native behavior comparison |
+| [SLICER_PREFLIGHT_2026-12-11.md](SLICER_PREFLIGHT_2026-12-11.md) | Step 7 offline command checks for plain slicer output and remaining profile gates |
 | [MARLIN_COMMAND_PROTOCOL_AUDIT.md](MARLIN_COMMAND_PROTOCOL_AUDIT.md) | Connect command, response, serial-protocol, modern-Marlin conflict, and slicer-profile audit |
 | [UPSTREAM_PLATFORM_RESEARCH_2026-07-22.md](UPSTREAM_PLATFORM_RESEARCH_2026-07-22.md) | Dated OpenWrt and Marlin version, hardware-support, and community research used by the modernization roadmap |
 | [PRINTSVC_TARGET_EVIDENCE_HISTORY.md](PRINTSVC_TARGET_EVIDENCE_HISTORY.md) | Package-specific native print-service results, superseded successes, and active-soak investigation history |
