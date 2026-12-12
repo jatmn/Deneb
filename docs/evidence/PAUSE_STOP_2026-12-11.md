@@ -77,6 +77,10 @@ state. Observe actual motion ending before Paused, physical stop latency,
 no restart after Stop and zero new alerts. Connect's queued `M401` can wait
 behind prior commands. An ACK cannot prove physical rest.
 
+The published Connect implementation can update lifetime statistics in
+controller EEPROM when a hot nozzle target is turned off. Obtain explicit
+approval for that side effect as well as for any heated test.
+
 A stationary hot nozzle can mark the part or ooze while cooling and reheating.
 Reported coordinates cannot detect lost steps or motor release during a long
 pause. Check these effects and actual heater shutdown before accepting heated

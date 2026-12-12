@@ -68,6 +68,11 @@ ctest --test-dir /tmp/deneb-web-gate --output-on-failure
   received fresh status on all four streams and REST remained responsive.
   The API, proxy and client descriptor counts returned to their idle values.
 
+In the integrated build, the storage fixture also splits an upload across
+two reads and checks that the HTTP slot releases before storage admission,
+including the refusal and mid-upload card-change paths. All ten Web tests
+passed including the HTTPS proxy check.
+
 ## Remaining target checks
 
 Keep the release blocker open. Repeat on the actual image with its process

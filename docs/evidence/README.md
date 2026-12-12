@@ -5,6 +5,8 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [PAUSE_STOP_2026-12-11.md](PAUSE_STOP_2026-12-11.md) | Step 6 stationary Pause, Resume and Stop, acknowledgement and heater tests |
+| [WEB_API_LIFECYCLE_2026-12-11.md](WEB_API_LIFECYCLE_2026-12-11.md) | Step 6 split requests, stalled peers and four-client restart |
 | [WEB_HTTPS_2026-12-11.md](WEB_HTTPS_2026-12-11.md) | Step 5 per-printer HTTPS, host proxy tests and remaining device checks |
 | [IMAGE_UPDATE_FORMAT_2026-12-11.md](IMAGE_UPDATE_FORMAT_2026-12-11.md) | Step 5 offline signed update framing and component version checks |
 | [INSTALL_REHEARSAL_2026-12-11.md](INSTALL_REHEARSAL_2026-12-11.md) | Step 4 image framing, generic profile rejection and one-file transport |
