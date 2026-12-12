@@ -123,12 +123,16 @@ static int send_status_probe(deneb_print_service_t *svc, int include_version)
 
     if (!deneb_flow_can_send(&svc->flow))
         return 0;
+    uint8_t sequence = svc->flow.next_sequence;
     rc = deneb_motion_sender_send_gcode(&svc->flow, &svc->serial,
                                         svc->serial_ready, "M105");
     if (rc == DENEB_MOTION_SEND_FLOW_FULL)
         return 0;
     if (rc != 0)
         return rc;
+
+    if (svc->resume_policy_pending && svc->resume_policy_index == svc->resume_policy.count)
+        deneb_pause_resume_arm_probe(svc, sequence);
 
     /* Pause exclusively owns the position report until its probe completes. */
     if (svc->pause_position_probe_pending || !deneb_flow_can_send(&svc->flow))

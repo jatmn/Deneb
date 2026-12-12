@@ -58,6 +58,7 @@ typedef struct {
     unsigned int job_line_number;
     unsigned int command_latency_ms;
     unsigned int planner_starvation_count;
+    unsigned int bed_report_count;
     unsigned int position_report_count;
     unsigned int finish_drain_ticks;
     unsigned int finish_stable_reports;

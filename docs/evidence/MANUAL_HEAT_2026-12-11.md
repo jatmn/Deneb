@@ -9,6 +9,10 @@ The revised service identifies standalone bed or nozzle targets as
 Stop available while the job-active flag stays false. Both clients keep
 the previous restrictions on new jobs and manual movement. Job preparation
 and live temperature adjustments during a print keep their print states.
+The service rejects direct job requests during standalone heating or while
+either target is positive, even if the manual command queue has drained.
+The host test checks both targets independently. The Web test renders the
+heating label with each of the seven installed language catalogs.
 
 ## Host validation
 

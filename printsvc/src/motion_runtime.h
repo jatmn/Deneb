@@ -8,7 +8,17 @@
 #include "status.h"
 
 typedef struct {
+    uint8_t sequence;
+    bool pending;
+    bool has_head;
+    bool has_bed;
+    bool confirmed;
+    bool previous_hot;
+} deneb_resume_probe_t;
+
+typedef struct {
     deneb_status_t *status;
+    deneb_resume_probe_t *resume_probe;
     deneb_heater_wait_t *heater_wait;
     deneb_flow_control_t *flow;
     deneb_serial_transport_t *serial;

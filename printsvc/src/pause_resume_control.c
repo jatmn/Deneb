@@ -125,6 +125,15 @@ static int poll_pause_position_probe(deneb_print_service_t *svc)
     return deneb_pause_resume_pause(&svc->status);
 }
 
+void deneb_pause_resume_arm_probe(deneb_print_service_t *svc, uint8_t sequence)
+{
+    svc->resume_probe = (deneb_resume_probe_t){
+        .sequence = sequence,
+        .pending = true,
+        .previous_hot = svc->resume_probe.previous_hot,
+    };
+}
+
 static int poll_resume(deneb_print_service_t *svc)
 {
     if (!svc->resume_policy_pending || deneb_flow_inflight(&svc->flow) != 0)
@@ -134,6 +143,7 @@ static int poll_resume(deneb_print_service_t *svc)
         if (!deneb_flow_can_send(&svc->flow))
             return 0;
         const char *command = svc->resume_policy.commands[svc->resume_policy_index];
+        uint8_t sequence = svc->flow.next_sequence;
         int rc = deneb_motion_sender_send_gcode(&svc->flow, &svc->serial,
                                                 svc->serial_ready, command);
         if (rc == DENEB_MOTION_SEND_FLOW_FULL)
@@ -147,20 +157,28 @@ static int poll_resume(deneb_print_service_t *svc)
         }
         svc->resume_policy_index++;
         if (svc->resume_policy_index < svc->resume_policy.count) {
-            deneb_heater_wait_start_head(&svc->heater_wait,
-                                         svc->paused_nozzle_setpoint, 1.0f);
+            const deneb_heater_wait_t *saved = &svc->paused_heater_wait;
+            deneb_heater_wait_start(&svc->heater_wait,
+                                    saved->active && saved->wait_bed ? saved->bed_target : 0,
+                                    svc->paused_nozzle_setpoint, 1.0f);
             deneb_heater_wait_apply_status(&svc->heater_wait, &svc->status);
         } else {
-            svc->resume_head_report_start = svc->status.head_report_count;
+            deneb_pause_resume_arm_probe(svc, sequence);
         }
         return 0;
     }
 
-    /* Connect has no M109. After M104 ACK, require a new M105 reading
-     * with both current and target. Periodic polls continue during reheat. */
-    if (svc->status.head_report_count == svc->resume_head_report_start)
+    /* Connect has no M109. Consume each matched M105 once, only after
+     * all replies drain. The regular status poll supplies later probes. */
+    deneb_resume_probe_t *probe = &svc->resume_probe;
+    if (!probe->confirmed)
         return 0;
-    if (!isfinite(svc->status.head_t_cur) ||
+    probe->confirmed = false;
+    const deneb_heater_wait_t *saved = &svc->paused_heater_wait;
+    bool need_bed = saved->active && saved->wait_bed;
+    if ((need_bed && probe->has_bed &&
+         (!isfinite(svc->status.bed_t_cur) || svc->status.bed_t_cur > DENEB_GCODE_MAX_BED_TEMP_C)) ||
+        !isfinite(svc->status.head_t_cur) ||
         svc->status.head_t_cur > DENEB_GCODE_MAX_NOZZLE_TEMP_C ||
         !isfinite(svc->status.head_report_target) ||
         fabsf(svc->status.head_report_target - svc->paused_nozzle_setpoint) > 0.5f) {
@@ -168,14 +186,25 @@ static int poll_resume(deneb_print_service_t *svc)
             deneb_error_make(DENEB_ERROR_SERIAL, "resume heat not confirmed"));
         return -1;
     }
-    if (svc->status.head_t_cur < svc->paused_nozzle_setpoint - 1.0f)
+    if (svc->status.head_t_cur < svc->paused_nozzle_setpoint - 1.0f ||
+        (need_bed && !probe->has_bed) ||
+        !deneb_heater_wait_ready(saved, &svc->status)) {
+        probe->previous_hot = false;
         return 0;
+    }
+    /* A single delayed, untagged report just before an ACK cannot prove
+     * readiness. Require the next independently numbered poll to agree. */
+    if (!probe->previous_hot) {
+        probe->previous_hot = true;
+        return 0;
+    }
 
     svc->resume_policy_pending = 0;
     svc->resume_policy_index = 0;
     svc->paused_position_valid = 0;
-    svc->heater_wait = svc->paused_heater_wait;
-    deneb_job_lifecycle_streaming(&svc->status);
+    svc->heater_wait.active = 0;
+    if (!svc->job_prepare_stage)
+        deneb_job_lifecycle_streaming(&svc->status);
     return 1;
 }
 
@@ -261,6 +290,7 @@ int deneb_pause_resume_control_resume(deneb_print_service_t *svc,
     }
     svc->resume_policy_index = 0;
     svc->resume_policy_pending = 1;
+    svc->resume_probe = (deneb_resume_probe_t){0};
     svc->resume_deadline_ms = deadline_after_ms(600000);
     svc->status.head_t_set = svc->paused_nozzle_setpoint;
     if (deneb_pause_resume_resume(&svc->status) < 0) {

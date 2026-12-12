@@ -19,7 +19,9 @@ static int parse_position_field(const char **cursor, char axis, float *value)
         return 0;
     p += 2;
     *value = strtof(p, &end);
-    if (end == p)
+    if (end == p || !isfinite(*value) ||
+        (axis == 'E' && *end && !isspace((unsigned char)*end) &&
+         strncmp(end, "R0:", 3) != 0))
         return 0;
     while (isspace((unsigned char)*end))
         end++;
@@ -68,15 +70,17 @@ static int parse_head_temperature(const char *line, float *current,
 }
 
 static int parse_bed_temperature(const char *line, float *current,
-                                 float *target)
+                                 float *target, unsigned int *reports)
 {
     const char *p = line;
     float cur = 0.0f;
     float set = 0.0f;
     int consumed = 0;
 
-    if (parse_temperature_pair(line, "B:", current, target))
+    if (parse_temperature_pair(line, "B:", current, target)) {
+        (*reports)++;
         return 1;
+    }
 
     while ((p = strchr(p, 'B')) != NULL) {
         const char *v = p + 1;
@@ -85,6 +89,7 @@ static int parse_bed_temperature(const char *line, float *current,
                 consumed > 0 && v[consumed] == '@') {
                 *current = cur;
                 *target = set;
+                (*reports)++;
                 return 1;
             }
         }
@@ -285,7 +290,7 @@ deneb_status_parse_result_t deneb_status_parse_marlin_line(deneb_status_t *statu
         status->head_report_count++;
     }
     parsed_temp |= parse_bed_temperature(line, &status->bed_t_cur,
-                                         &status->bed_t_set);
+                                         &status->bed_t_set, &status->bed_report_count);
     parsed_temp |= parse_topcap_temperature(line, &status->topcap_t_cur,
                                             &status->topcap_present);
     if (parsed_temp) {

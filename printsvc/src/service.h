@@ -7,6 +7,7 @@
 #include "gcode_stream.h"
 #include "heater_wait.h"
 #include "motion_policy.h"
+#include "motion_runtime.h"
 #include "serial_transport.h"
 #include "sd_card.h"
 #include "status.h"
@@ -58,7 +59,7 @@ typedef struct {
     int pause_position_probe_sent;
     long long pause_probe_deadline_ms;
     long long resume_deadline_ms;
-    unsigned int resume_head_report_start;
+    deneb_resume_probe_t resume_probe;
     unsigned int pause_position_report_start;
     int resume_policy_pending;
     deneb_motion_policy_t resume_policy;

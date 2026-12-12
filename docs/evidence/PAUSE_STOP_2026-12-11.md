@@ -23,13 +23,32 @@ It preserves job modes across Pause and Resume.
   the only normal exit. For a valid target, the host enters Preparing, sends
   `M104` and requires fresh `M105` confirmation of target and heat plus all
   outstanding ACKs before streaming. Preparation and in-file waits survive
-  Pause. The Resume deadline is ten minutes.
+  Pause. The Resume deadline is ten minutes. Invalid or non-finite position
+  reports while holding position fault the job even if the next report
+  in the same read is valid.
 - Stop closes the job stream and invalidates the snapshot. Outstanding
   replies must drain. A request to resend cancelled work faults the service.
   Cleanup sends `M401`, `M104 S0`, `M140 S0`, fan off, `M400`, `G90`, `M82`
   and `M84`, one command per ACK. The earlier of 60 seconds and any pending
   Pause deadline applies. Failure leaves host work stopped and attempts
   quick-stop and heater shutdown once. Delivery on a faulted link is uncertain.
+
+## Resume confirmation and its limits
+
+The [published temperature handler](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/Marlin_main.cpp#L855-L911)
+prints an unnumbered temperature line before the
+[numbered reply](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/Marlin_main.cpp#L1497-L1501).
+Resume requires two consecutive ready samples. Each must be a single
+`T0:` report followed by the ACK for that specific probe. One hot reading,
+a later position ACK that retires both packets, or a missing required bed
+reading cannot release the position check. If Pause interrupted preparation,
+the service stays in Preparing until the remaining preparation steps finish.
+
+This ordering check cannot identify the source of unnumbered temperatures.
+Two delayed reports replacing both real responses in precisely the expected
+order would be indistinguishable. Confirm reply format, ordering and heater
+behavior with supervised hardware evidence before relying on Resume.
+Human review of these conditions and the Stop sequence remains required.
 
 ## Host results
 

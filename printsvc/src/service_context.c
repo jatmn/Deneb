@@ -45,6 +45,7 @@ int deneb_service_context_motion_runtime(deneb_print_service_t *svc,
     /* Discarding pending packets is not a substitute for the ACKs that
      * gate cooling, reheating, or the final stop barrier. */
     runtime->hold_position = svc->paused_position_valid;
+    runtime->resume_probe = svc->resume_policy_pending ? &svc->resume_probe : NULL;
     runtime->allow_sequence_resync = !runtime->hold_position &&
         !svc->pause_position_probe_pending &&
         !svc->resume_policy_pending &&

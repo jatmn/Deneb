@@ -23,8 +23,7 @@ static int job_control_abortable(const deneb_print_service_t *svc)
         return 0;
     return svc->job_active ||
            svc->gcode_queue_active ||
-           svc->status.bed_t_set > 0.0f ||
-           svc->status.head_t_set > 0.0f ||
+           deneb_gcode_control_heater_targets_active(svc) ||
            svc->status.state == DENEB_PRINT_STATE_PREPARING ||
            svc->status.state == DENEB_PRINT_STATE_PRINTING ||
            svc->status.state == DENEB_PRINT_STATE_PAUSED ||
@@ -56,6 +55,12 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
         svc->pause_position_probe_pending ||
         svc->resume_policy_pending) {
         deneb_command_reply_error(reply, reply_sz, "job already active");
+        return -1;
+    }
+
+    if (svc->status.state == DENEB_PRINT_STATE_MANUAL_HEATING ||
+        deneb_gcode_control_heater_targets_active(svc)) {
+        deneb_command_reply_error(reply, reply_sz, "stop manual heating before starting a job");
         return -1;
     }
 

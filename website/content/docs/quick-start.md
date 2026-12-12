@@ -130,7 +130,10 @@ status holds the engineering detail and the evidence behind each step.
 The print service has a known Pause limitation in computer tests. If the job
 has already turned off the nozzle when you pause, you cannot resume it.
 Stop ends the job. Deneb keeps checking the reported position while paused.
-This behavior still needs testing on the printer.
+A missing or invalid position report can stop the job. Resume waits for
+two matching temperature reports and any bed heating interrupted by Pause.
+Stop manual heating before starting a new job. These behaviors still need
+testing on the printer.
 
 ## What you can do today
 

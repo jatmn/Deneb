@@ -40,6 +40,7 @@ void deneb_flow_clear_inflight(deneb_flow_control_t *flow);
 int deneb_flow_prepare_packet(deneb_flow_control_t *flow, const char *command,
                               uint8_t *out, size_t out_sz, size_t *written,
                               uint8_t *sequence);
+int deneb_flow_matches_ack(const char *line, uint8_t sequence);
 int deneb_flow_handle_response(deneb_flow_control_t *flow, const char *line,
                                uint8_t *resend_sequence);
 void deneb_flow_resync_to_expected(deneb_flow_control_t *flow);

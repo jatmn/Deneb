@@ -90,7 +90,7 @@ static int service_has_lifecycle_work(const deneb_print_service_t *svc)
                    svc->finish_cleanup_pending);
 }
 
-static int heater_targets_active(const deneb_print_service_t *svc)
+int deneb_gcode_control_heater_targets_active(const deneb_print_service_t *svc)
 {
     return svc && (svc->status.bed_t_set > 0.0f ||
                    svc->status.head_t_set > 0.0f);
@@ -104,7 +104,7 @@ void deneb_gcode_control_refresh_manual_status(deneb_print_service_t *svc)
         svc->status.state == DENEB_PRINT_STATE_ERROR || svc->status.fault)
         return;
 
-    if (heater_targets_active(svc)) {
+    if (deneb_gcode_control_heater_targets_active(svc)) {
         svc->status.time_total = 0;
         svc->status.time_left = 0;
         svc->status.state = DENEB_PRINT_STATE_MANUAL_HEATING;

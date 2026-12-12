@@ -142,6 +142,14 @@ static int parse_sync_packet(const char *line, char *code, uint8_t *sequence,
     return 1;
 }
 
+int deneb_flow_matches_ack(const char *line, uint8_t sequence)
+{
+    uint8_t seq, free_space;
+    char code;
+    return parse_sync_packet(line, &code, &seq, &free_space) == 1 &&
+           code == 'o' && seq == sequence;
+}
+
 static int sequence_is_not_newer(uint8_t sequence, uint8_t acknowledged)
 {
     unsigned int seq = sequence;

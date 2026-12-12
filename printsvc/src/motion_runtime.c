@@ -3,9 +3,13 @@
 
 #include "config.h"
 #include "error_map.h"
+#include "job_lifecycle.h"
 #include "motion_observer.h"
 #include "motion_sender.h"
 #include "print_state_rules.h"
+
+#include <ctype.h>
+#include <string.h>
 
 static int runtime_valid(const deneb_motion_runtime_t *runtime)
 {
@@ -26,6 +30,37 @@ int deneb_motion_runtime_open(deneb_motion_runtime_t *runtime)
 
     *runtime->serial_ready = 0;
     return -1;
+}
+
+/* Connect prints one unnumbered temperature line immediately before the
+ * numbered ACK. Accept only that order, with no second or late reading.
+ * ACK-through, legacy "ok" and resend cannot substitute for this ACK. */
+static void observe_resume_probe(deneb_resume_probe_t *probe, const char *line,
+                                 bool head, bool bed, bool acknowledged)
+{
+    if (!probe)
+        return;
+    if (probe->pending && !probe->has_head && head && !acknowledged &&
+        strncmp(line, "T0:", 3) == 0) {
+        probe->has_head = true;
+        probe->has_bed = bed;
+        return;
+    }
+    if (probe->pending && probe->has_head && acknowledged &&
+        deneb_flow_matches_ack(line, probe->sequence)) {
+        probe->pending = false;
+        probe->confirmed = true;
+    } else if (probe->pending || head || bed) {
+        probe->pending = probe->confirmed = probe->previous_hot = false;
+    }
+}
+
+static int looks_like_position(const char *line)
+{
+    while (isspace((unsigned char)*line))
+        line++;
+    return *line && strchr("XYZE", *line) &&
+           (line[1] == ':' || line[1] == '=' || isspace((unsigned char)line[1]));
 }
 
 int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
@@ -63,6 +98,9 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
             break;
 
         handled++;
+        unsigned int positions = status->position_report_count;
+        unsigned int heads = status->head_report_count, beds = status->bed_report_count;
+        unsigned int acks = runtime->flow->ack_count;
         int flow_rc = deneb_motion_observer_handle_line(
             runtime->status, runtime->heater_wait, runtime->flow, line,
             &resend_sequence);
@@ -70,6 +108,16 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
          * in this same read batch. ACKs/temperatures may still be observed. */
         if (runtime->status->fault || runtime->status->state == DENEB_PRINT_STATE_ERROR)
             continue;
+        if ((runtime->hold_position || status->state == DENEB_PRINT_STATE_PAUSING) &&
+            looks_like_position(line) && status->position_report_count == positions) {
+            deneb_job_lifecycle_error(runtime->status,
+                deneb_error_make(DENEB_ERROR_SERIAL, "invalid pause position"));
+            return -1;
+        }
+        observe_resume_probe(runtime->resume_probe, line,
+                             status->head_report_count != heads,
+                             status->bed_report_count != beds,
+                             runtime->flow->ack_count != acks);
         /* A second position report in this same read batch must not hide
          * a change seen while paused or waiting for a reheat. */
         if (runtime->hold_position &&
