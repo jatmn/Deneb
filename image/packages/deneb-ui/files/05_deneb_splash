@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MPL-2.0
+# Sourced by OpenWrt preinit. A missing panel must never block boot.
+deneb_splash_preinit() {
+	/usr/libexec/deneb-boot-progress preinit || :
+}
+
+boot_hook_add preinit_main deneb_splash_preinit

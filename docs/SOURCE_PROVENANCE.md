@@ -183,11 +183,12 @@ The build tree cache holds what a full build on `main` built: the tools and
 the toolchain again, the kernel build, and the built packages. It holds no
 private key: `image/build.sh` leaves the key pair that signed the package
 index of that build out of it, and every build makes its own. Pull request
-builds start from the tree, under the same check, for the same patches and
-the same commit of the packages feed, and rebuild what the pull request
-changes; the artifact of such a build records
-`target_build_source=build-cache`. A pull request that changes the pin or a
-patch has no such tree. Its first build after the change builds the kernel
+builds start from the tree under the same check with matching patches,
+panel inputs and packages feed commit. The panel inputs are Deneb's own
+[RGB565 renderer](../ui/src/boot_frame.h) and [logo](../ui/src/assets/deneb_logo_116.c).
+The artifact of such a build records `target_build_source=build-cache`.
+A change to the pin, a patch or a panel input invalidates the tree.
+The first build after the change builds the kernel
 and every package and saves its own tree, which only the later builds of the
 same pull request can read. The image of such a later build can therefore
 hold what an earlier commit of that pull request built. A push to `main`

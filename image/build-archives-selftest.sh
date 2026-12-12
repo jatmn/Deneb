@@ -84,6 +84,18 @@ tree_identity=$(build_tree_identity "$identity" "$tmp/patches" feed-one)
     fail "another packages feed commit kept the build tree identity"
 
 # 1a. Which patches are part of the identity. Paths of the pinned OpenWrt.
+mkdir -p "$tmp/splash/image/patches" "$tmp/splash/ui/src/assets"
+splash_dir="$tmp/splash/image/patches"
+cp "$script_dir/patches/006-ili9341-deneb-splash.patch" "$splash_dir/"
+touch "$tmp/splash/ui/src/boot_frame.h" "$tmp/splash/ui/src/assets/deneb_logo_116.c"
+splash_host=$(archive_host_patches_sha256 "$splash_dir")
+for input in boot_frame.h assets/deneb_logo_116.c; do
+    before=$(archive_patches_sha256 "$splash_dir")
+    echo changed >> "$tmp/splash/ui/src/$input"
+    [ "$before" != "$(archive_patches_sha256 "$splash_dir")" ] || fail "stale splash after changing $input"
+    [ "$splash_host" = "$(archive_host_patches_sha256 "$splash_dir")" ] || fail "$input invalidated host tools"
+done
+
 patch_reaches() {
     write_patch "$tmp/one.patch" "$@"
     archive_patch_reaches_host_tools "$tmp/one.patch"

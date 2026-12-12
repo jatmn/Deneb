@@ -207,7 +207,7 @@ else
     # Search only the kernel. The DTB itself contains OF match strings.
     if ! head -c "$kernel_size" -- "$image_file" | LC_ALL=C strings -a | awk '
         BEGIN {
-            n = split("fb_ili9341 ilitek,ili9341 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export", names)
+            n = split("fb_ili9341 ilitek,ili9341 deneb-splash-v1 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export", names)
             for (i = 1; i <= n; i++) missing[names[i]] = 1
         }
         $0 in missing { delete missing[$0] }

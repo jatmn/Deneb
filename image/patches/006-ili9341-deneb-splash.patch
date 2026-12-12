@@ -1,0 +1,42 @@
+Seed the first ILI9341 transfer on the UM2+ Connect with the Deneb
+logo and the first progress step. The image stages both headers from
+the same UI sources used by the later boot stages.
+
+--- /dev/null
++++ b/target/linux/ramips/patches-6.12/951-ili9341-deneb-splash.patch
+@@ -0,0 +1,35 @@
++--- a/drivers/staging/fbtft/fb_ili9341.c
+++++ b/drivers/staging/fbtft/fb_ili9341.c
++@@ -16,7 +16,11 @@
++ #include <linux/init.h>
++ #include <linux/delay.h>
+++#include <linux/of.h>
++ #include <video/mipi_display.h>
++
++ #include "fbtft.h"
+++#include "boot_frame.h"
+++#define DENEB_LOGO_PIXELS_ONLY
+++#include "deneb_logo_116.h"
++
++ #define DRVNAME		"fb_ili9341"
++@@ -104,4 +108,20 @@
++ 	}
++
+++	/* fbtft calls set_var once, immediately before the first full flush.
+++	 * Seed the existing buffer without another SPI transfer or worker.
+++	 */
+++	if (of_machine_is_compatible("ultimaker,um2-connect") &&
+++	    par->info->var.rotate == 90 &&
+++	    par->info->var.xres == DENEB_FB_WIDTH &&
+++	    par->info->var.yres == DENEB_FB_HEIGHT &&
+++	    par->info->var.bits_per_pixel == 16 &&
+++	    par->info->fix.line_length == DENEB_FB_WIDTH * 2 &&
+++	    par->info->fix.smem_len == DENEB_FB_WIDTH * DENEB_FB_HEIGHT * 2) {
+++		static_assert(sizeof(deneb_logo_116_map) ==
+++			      DENEB_LOGO_SIDE * DENEB_LOGO_SIDE * 2);
+++		deneb_boot_frame((u16 *)par->info->screen_buffer, deneb_logo_116_map);
+++		dev_info(par->info->device, "deneb-splash-v1\n");
+++	}
+++
++ 	return 0;
++ }

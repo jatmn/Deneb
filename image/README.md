@@ -47,8 +47,9 @@ press length. The bootloader's reset-button behaviour is unchanged.
 | `/sys/class/gpio/deneb-reset/value` | GPIO 38 input, 1 pressed and 0 released |
 
 See the [backlight and button checks](../docs/evidence/OPENWRT_25.12.6_CONTROLS_2026-12-11.md).
-Piece 6 builds the status monitor and UI in [the Deneb feed](packages/). Only
-`deneb-printsvc --status-only` and the touchscreen status screen start.
+Piece 6 builds the status monitor and UI in [the Deneb feed](packages/).
+The only long-running Deneb processes at boot are
+`deneb-printsvc --status-only` and the touchscreen UI.
 The monitor rejects control commands. The Web API, mDNS, lighttpd and
 Digital Factory are installed and disabled. Controller firmware and notices
 are data only. See the [host tests](../docs/evidence/OPENWRT_25.12.6_PACKAGES_2026-12-11.md)
@@ -57,6 +58,10 @@ The status screen showed live controller temperatures and touch feedback.
 
 Step 5 adds a [startup screen](../docs/evidence/OPENWRT_STARTUP_2026-12-11.md)
 and [storage checks](../docs/evidence/OPENWRT_SD_STORAGE_2026-12-11.md).
+The ILI9341 driver puts the Deneb logo and progress bar in the first
+Linux frame. Preinit and the priority 12 boot hook each run
+`deneb-boot-progress` once to advance the bar. The UI takes over at
+priority 96. USB loading happens before Linux can draw anything.
 The monitor does not run setup, enroll a card or start a print.
 The interactive build omits the legacy installer and factory reset.
 The [signed update rehearsal](../docs/evidence/IMAGE_UPDATE_FORMAT_2026-12-11.md)
@@ -113,12 +118,14 @@ mount it. Writable storage remains unproven.
     append-dtb`, `-ramboot.bin` suffix) and registers `ultimaker,um2-connect`
     in `02_network`. The profile excludes `kmod-gpio-button-hotplug`.
   - `004-mt76x8-ili9341.patch` enables fbdev, its device interface, fbtft
-    and the ILI9341 driver in the target kernel configuration. No driver
-    source changes or additional downloads are needed.
+    and the ILI9341 driver in the target kernel configuration.
   - `005-mt76x8-touch.patch` enables the input stack and adds a Linux
     patch to prefer bank 0 for direct GPIO interrupts on this printer.
     The three banks share a device-tree node. Only bank 0 has a direct
     interrupt consumer on this board.
+  - `006-ili9341-deneb-splash.patch` fills the existing framebuffer
+    before the first SPI transfer on this printer. It uses the UI's
+    `boot_frame.h` and `assets/deneb_logo_116.c` staged by `stage-packages.sh`.
 - `stage-packages.sh` stages tracked application files, the Git-pinned
   LVGL sources and package recipes. A digest in each staged recipe includes
   the external sources in OpenWrt's package rebuild decision.
@@ -219,7 +226,7 @@ its fresh checkout and lets OpenWrt rebuild what changed since: a package
 whose files or options changed, the parts of the kernel that a changed
 kernel configuration touches, and the root filesystem and the image every
 time. It uses the tree under the same conditions as `--host-cache` uses its
-archive, and only for the same patches, all of them, and the same commit of
+archive, and only for the same patches, panel renderer, logo and commit of
 the packages feed. When they do not hold, for example after a change to
 `openwrt-pin.sh` or to `patches/`, or when `DIR` holds no tree, it builds
 everything and writes a new tree. A build that started from the tree never
@@ -235,10 +242,10 @@ full build and saves its tree. A manual run is a full build unless it asks
 for an incremental one. With the caches off it builds everything from the
 pin (owner decision, 2026-12-11).
 
-A pull request that changes `openwrt-pin.sh` or a file in `patches/` cannot
-use the tree of `main`. Its first build after that change builds the kernel
+A pull request that changes `openwrt-pin.sh`, a patch or either UI input
+to the panel driver cannot use the tree of `main`. Its first build builds the kernel
 and every package, and saves the tree it wrote. The later builds of the same
-pull request start from that tree, until the pin or a patch changes again.
+pull request start from that tree until one of those inputs changes again.
 GitHub keeps such a tree for that pull request only: other pull requests and
 `main` cannot read it, and the build on `main` after the merge builds the
 kernel and every package again. A tree that a manual run saves on a branch
@@ -250,8 +257,8 @@ others):
 
 | The change touches | First build of the pull request | Its later builds | Build on `main` |
 | --- | --- | --- | --- |
-| Neither the pin nor a patch | Incremental, 4 to 5 minutes | The same | Kernel and packages, 10 to 15 minutes |
-| A patch that does not reach the host tools | Kernel and packages, 10 to 15 minutes | Incremental | Kernel and packages |
+| No change to the pin, patches or panel inputs | Incremental, 4 to 5 minutes | The same | Kernel and packages, 10 to 15 minutes |
+| A target-only patch or panel input | Kernel and packages, 10 to 15 minutes | Incremental | Kernel and packages |
 | The pin, or a patch that reaches the host tools | Everything, 37 to 55 minutes | Incremental | Everything |
 
 Three things follow from reusing a build tree:

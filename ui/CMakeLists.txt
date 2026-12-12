@@ -340,6 +340,10 @@ endif()
 
 
 if(DENEB_IMAGE_BOOT)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(deneb-boot-progress src/boot_progress.c)
+        install(TARGETS deneb-boot-progress DESTINATION /usr/libexec)
+    endif()
     target_sources(deneb-ui PRIVATE src/boot_splash.c)
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_BOOT)
     if(NOT DENEB_STATUS_ONLY)

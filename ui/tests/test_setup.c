@@ -9,6 +9,7 @@
 #include <sys/file.h>
 
 static unsigned flush_count;
+static uint16_t panel[320 * 240];
 static deneb_sd_state_t media = DENEB_SD_MISSING;
 
 deneb_sd_state_t deneb_sd_prepare(void) { return media; }
@@ -43,6 +44,12 @@ const screen_ops_t screen_status = {.name = "status", .create = blank, .show_bac
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     assert(area && pixels);
+    unsigned width = lv_area_get_width(area);
+    unsigned stride = lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB565);
+    for (int y = area->y1; y <= area->y2; ++y) {
+        memcpy(panel + y * 320 + area->x1, pixels, width * 2);
+        pixels += stride;
+    }
     ++flush_count;
     lv_display_flush_ready(display);
 }
@@ -82,14 +89,48 @@ static void check_message(const char *text)
     assert(strstr(lv_label_get_text(lv_obj_get_child(root, body)), text));
 }
 
+static void check_frame(int stage)
+{
+    /* Check the driver and LVGL against the same RGB565 artwork and layout. */
+    for (unsigned y = 0; y < 116; ++y)
+        assert(!memcmp(panel + (20 + y) * 320 + 102, deneb_logo_116.data + y * 232, 232));
+    assert(panel[0] == lv_color_to_u16(lv_color_hex(UI_COLOR_BG)));
+    unsigned filled = 196 * stage / 6;
+    for (unsigned x = 0; x < 196; ++x) {
+        uint32_t color = x < filled ? UI_COLOR_CYAN : UI_COLOR_TRACK;
+        for (unsigned y = 177; y < 182; ++y)
+            assert(panel[y * 320 + 62 + x] == lv_color_to_u16(lv_color_hex(color)));
+    }
+}
+
 static void test_boot(void)
 {
+    memset(panel, 0, sizeof(panel));
+    deneb_boot_advance(panel, DENEB_BOOT_PREINIT);
+    assert(panel[179 * 320 + 62] == 0);
+    deneb_boot_frame(panel, deneb_logo_116.data);
+    panel[181 * 320 + 120] = 0;
+    deneb_boot_advance(panel, DENEB_BOOT_SERVICES);
+    assert(panel[181 * 320 + 120] == 0);
+    assert(panel[179 * 320 + 120] == DENEB_BAR_TRACK);
+    deneb_boot_frame(panel, deneb_logo_116.data);
+    deneb_boot_advance(panel, DENEB_BOOT_SERVICES);
+    check_frame(3);
+
+    deneb_boot_frame(panel, deneb_logo_116.data);
+    check_frame(1);
+    deneb_boot_advance(panel, DENEB_BOOT_PREINIT);
+    check_frame(2);
+    deneb_boot_advance(panel, DENEB_BOOT_SERVICES);
+    deneb_boot_advance(panel, DENEB_BOOT_PREINIT);
+    check_frame(3);
     for (int stage = DENEB_BOOT_TOUCH; stage <= DENEB_BOOT_SETTINGS; ++stage) {
         unsigned before = flush_count;
         deneb_boot_show(stage);
         assert(flush_count > before);
         assert(lv_obj_get_width(splash) == 320 && lv_obj_get_height(splash) == 240);
-        assert(lv_bar_get_value(progress) == stage + 1);
+        assert(lv_bar_get_value(progress) == stage);
+        check_frame(stage);
         assert(!strstr(lv_label_get_text(boot_message), "boot."));
     }
     assert(!setup_complete());
@@ -97,6 +138,7 @@ static void test_boot(void)
     assert(deneb_setup_begin() && deneb_setup_active());
     deneb_boot_finish();
     assert(!splash && !progress && !boot_message);
+    assert(memcmp(panel + 70 * 320 + 102, deneb_logo_116.data + 50 * 232, 232));
     assert(screen_mgr_depth() == 1);
 }
 

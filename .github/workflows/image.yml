@@ -174,8 +174,7 @@ jobs:
           . image/build-archives.sh
           archive_host_description | tee "$RUNNER_TEMP/build-host.txt"
           echo "id=$(sha256sum < "$RUNNER_TEMP/build-host.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          # The same hashes as in the identities of the two archives, so a
-          # file that is no patch changes neither a key nor an identity.
+          # Only the target key includes the two UI inputs to the panel driver.
           host_patches=$(archive_host_patches_sha256 image/patches)
           all_patches=$(archive_patches_sha256 image/patches)
           echo "Patches that reach the host tools: $host_patches"
