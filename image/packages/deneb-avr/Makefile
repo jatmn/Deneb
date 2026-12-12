@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=deneb-avr
 PKG_VERSION:=1
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=MPL-2.0
 PKG_BUILD_FLAGS:=no-mips16
 
@@ -22,7 +22,7 @@ define Build/Prepare
 endef
 
 define Build/Compile
-	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
+	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) -DDENEB_AVR_INSPECT_ONLY $(TARGET_LDFLAGS) \
 		-o $(PKG_BUILD_DIR)/deneb-motion-firmware-verify $(PKG_BUILD_DIR)/motion_firmware_verify.c
 endef
 

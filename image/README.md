@@ -68,8 +68,14 @@ command prompt is confirmed.** On the test printer the reset-button menu
 A read-only USB stick does not protect the printer's internal flash.
 
 Step 3 adds `deneb-avr`, a separate native verifier in `/usr/sbin`.
-It has no startup action. Its [offline test](../docs/evidence/AVR_APPLICATION_REHEARSAL_2026-12-11.md)
+The RAM build accepts only `--inspect` and has no startup action or
+controller access. Its [offline test](../docs/evidence/AVR_APPLICATION_REHEARSAL_2026-12-11.md)
 needs only the carried file. Physical programming remains unproven.
+
+The [storage inventory](../docs/evidence/OPENWRT_SD_STORAGE_2026-12-11.md)
+can confirm partition enumeration. Expect `no-writable-volume` for an
+otherwise eligible partitioned card because this RAM image does not
+mount it. Writable storage remains unproven.
 
 ## Files
 

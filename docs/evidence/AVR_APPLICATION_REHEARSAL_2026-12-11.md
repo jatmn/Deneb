@@ -5,10 +5,15 @@
 
 The [OpenWrt package](../../image/packages/deneb-avr/Makefile) installs
 the native verifier separately from the status monitor. It has no init
-script. The SDK built a 16,408-byte stripped MIPS executable. It uses
-the existing musl runtime and requires neither the stock programmer nor
-a working network. The installed program has a write mode. No service
-invokes it at boot.
+script. The original SDK build produced a 16,408-byte stripped MIPS
+executable that included a write mode.
+
+On 2026-12-12 the RAM package switched to `DENEB_AVR_INSPECT_ONLY`.
+It accepts only `--inspect` and compiles out the controller transport,
+GPIO reset, receipt handling and programmer. A local OpenWrt MIPS musl
+cross-build with `-Os -s` produced a 5,704-byte executable. The full
+programmer remains in the host rehearsal. A future hardware rehearsal
+requires a separately reviewed build and the supervised checks below.
 
 ## Image policy
 
@@ -25,6 +30,12 @@ self-test rejects extra content, an executable list and the same path in
 another package list. It still rejects literal references in startup hooks,
 helpers and direct links. This static check cannot detect all dynamically
 constructed commands.
+
+The RAM policy also requires the inspection-only usage text and rejects
+controller options in the binary. The host self-test builds both variants,
+inspects the carried HEX, checks the restricted command line, and rejects
+both the full programmer and an inspection binary with a write option
+appended. These are host checks only.
 
 ## Reproduce without hardware
 
