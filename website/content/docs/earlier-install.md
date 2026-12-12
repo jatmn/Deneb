@@ -58,9 +58,12 @@ Which route you have depends on what the touchscreen shows.
 The official image and its checksum are linked in
 [Official UltiMaker firmware](/docs/quick-start/#official-ultimaker-firmware).
 
-Proving a route back with the reset button and a USB drive is step 2 of the
-[image work](/docs/quick-start/#progress). This page is updated when that
-route is proven.
+**Do not start the printer with reset held and USB storage connected.**
+On the test printer, the menu can time out and start USB recovery
+automatically, risking a firmware overwrite. The
+[reset-button recovery route](/docs/quick-start/#recovery-and-the-way-back)
+is still unproven. Verifying it is step 2 of the
+[image work](/docs/quick-start/#progress).
 
 Factory reset on the Deneb touchscreen resets local settings. It does not put
 UltiMaker's firmware back.

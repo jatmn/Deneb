@@ -1,0 +1,17 @@
+Build Linux's fbdev and staging ILI9341 driver into the Deneb kernel.
+FB_TFT selects deferred I/O and the backlight class. Leave VT, fbcon,
+PWM and the GPIO backlight driver off.
+
+--- a/target/linux/ramips/mt76x8/config-6.12
++++ b/target/linux/ramips/mt76x8/config-6.12
+@@ -48,6 +48,10 @@
+ CONFIG_DTC=y
+ CONFIG_EARLY_PRINTK=y
+ CONFIG_EXCLUSIVE_SYSTEM_RAM=y
++CONFIG_FB=y
++CONFIG_FB_DEVICE=y
++CONFIG_FB_TFT=y
++CONFIG_FB_TFT_ILI9341=y
+ CONFIG_FIXED_PHY=y
+ CONFIG_FORCE_NR_CPUS=y
+ CONFIG_FS_IOMAP=y

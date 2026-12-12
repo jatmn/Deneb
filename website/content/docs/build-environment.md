@@ -1,7 +1,7 @@
 ---
 title: Building Deneb
 kicker: "04 // Building From Source"
-subtitle: "An early base OpenWrt image build exists for developers, without the printer hardware drivers or Deneb packages yet. Nothing you can build today is a Deneb release."
+subtitle: "The developer RAM image includes the printer device tree and display driver. It has no Deneb applications yet."
 badge: "Early developer build"
 badgeType: warn
 audience: "Developers"
@@ -11,7 +11,7 @@ releaseNotice: false
 
 <div class="deneb-callout deneb-callout-danger">
   <p class="deneb-callout-title">There is no installable Deneb image yet</p>
-  <p>Step 1 of the image build is underway: the repository now builds a client-only OpenWrt <code>v25.12.6</code> RAM-boot base image with the printer device tree on Linux and in GitHub Actions, checked by static audits against the finished root filesystem and package list for Python (with the audit's documented limits in <code>image/README.md</code>) and against the RAM-boot image and compiled device tree for read-only flash safety and printer hardware invariants. It does not yet include the display driver, touch interrupt fix, backlight, reset button, or Deneb packages. Do not flash it to a printer; nothing you can build today is a Deneb release.</p>
+  <p>Step 1 produces a client-only OpenWrt <code>v25.12.6</code> image for RAM testing. The kernel includes the ILI9341 display driver. The touchscreen UI and touch input are still unavailable. Do not flash this image to a printer.</p>
 </div>
 
 ## What the image build does now
@@ -26,14 +26,17 @@ releaseNotice: false
 - The build finishes by checking the root filesystem and package list to fail
   if Python is present in any form, verifying that SSH is disabled at boot
   with a non-empty default `root` password and client-only networking, and
-  verifying the raw RAM-boot image and compiled printer device tree.
+  verifying the raw RAM-boot image and compiled printer device tree. It
+  checks for the display driver in the kernel, the panel wiring and
+  initialization, and read-only flash partitions. The image README lists
+  the limits of the static checks.
 - The repository carries only the recipe, never the operating-system source
   or any UltiMaker application file.
 - There is no Windows build.
 
 Developer instructions for running `image/build.sh` are in
 [image/README.md](https://github.com/jatmn/Deneb/blob/main/image/README.md).
-The display driver, touch interrupt fix, backlight/reset button, and Deneb
+The touch interrupt fix, backlight/reset button handling, and Deneb
 packages are added in the remaining pieces of step 1. See
 [Installing Deneb](/docs/quick-start/#progress) for progress.
 

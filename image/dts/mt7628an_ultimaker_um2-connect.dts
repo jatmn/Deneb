@@ -10,8 +10,8 @@
  *     read-only (stays read-only until step 4);
  *   - disables ethernet and esw so no router/LAN traffic leaves the board
  *     during early RAM-boot bring-up;
- *   - removes upstream's 40 MHz linux,spidev node on SPI0 CS1 (piece 3 adds
- *     the ILI9341 display driver node there);
+ *   - replaces upstream's 40 MHz linux,spidev node on SPI0 CS1 with
+ *     the ILI9341 panel;
  *   - describes the FocalTech FT5422 touch controller at I2C 0x38 (GPIO 16
  *     interrupt routing is known not to fire yet and is fixed in piece 4).
  */
@@ -48,12 +48,30 @@
 };
 
 &spi0 {
-	/*
-	 * Upstream defines a 40 MHz linux,spidev node on CS1, which does not
-	 * auto-bind on Linux 6.12 and does not describe the 9.67 MHz ILI9341
-	 * panel. Piece 3 adds the kernel display driver node on CS1.
-	 */
 	/delete-node/ spidev@1;
+
+	display@1 {
+		compatible = "ilitek,ili9341";
+		reg = <1>;
+		spi-max-frequency = <9666600>; /* Mode 0, no CPOL or CPHA */
+		dc-gpios = <&gpio 3 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio 15 GPIO_ACTIVE_LOW>;
+		buswidth = <8>;
+		rotate = <90>;
+		bgr;
+		txbuflen = <4096>;
+
+		/*
+		 * fbtft resets the panel first. Bit 24 starts a command,
+		 * bit 25 delays in ms. Select RGB565 and enable inversion
+		 * before display-on. fb_ili9341 sets MADCTL to 0xe8 from
+		 * rotate and bgr before sending the first frame.
+		 */
+		init = <0x1000011 0x2000078 /* SLPOUT, wait 120 ms */
+			0x100003a 0x55      /* COLMOD */
+			0x1000021           /* INVON */
+			0x1000029>;         /* DISPON */
+	};
 };
 
 &ethernet {

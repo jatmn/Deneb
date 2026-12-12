@@ -70,13 +70,17 @@ What to expect from that install:
 
 ## Recovery and the way back
 
-These two are requirements. Deneb will not offer an install file until both
-are proven on a printer.
+<div class="deneb-callout deneb-callout-danger">
+  <p class="deneb-callout-title">Disconnect USB storage before starting the printer with reset held</p>
+  <p>On the test printer, the reset-button menu starts USB recovery automatically if it times out. If the drive contains a recovery image, the bootloader can overwrite the printer's firmware even if the drive is read-only.</p>
+  <p>Do not try this recovery route. For developer RAM tests, keep USB storage disconnected until you confirm the bootloader command prompt on the serial console. The menu itself is not the prompt.</p>
+</div>
 
-- **Recovery from a failed install.** The image is planned to leave the
-  printer's bootloader in place. The planned recovery route is the
-  bootloader's own: hold the reset button while switching the printer on,
-  with a USB drive inserted. Neither has been tried on a printer yet.
+Deneb will not offer an install file until both routes are proven on a
+printer.
+
+- **Recovery from a failed install.** Deneb plans to keep the printer's
+  bootloader and verify its reset-button USB recovery feature.
 - **Return to UltiMaker firmware.** You must be able to put UltiMaker's own
   firmware back.
 
@@ -100,7 +104,7 @@ It is updated in the same change that starts or finishes a step.
 
 | Step | What it delivers | State |
 | ---: | --- | --- |
-| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | In progress. The base OpenWrt build recipe, printer device tree, and automatic CI build exist, and the CI-built RAM-boot image starts on the printer to a serial console without writing flash; display, touch, backlight and reset button, and Deneb packages are not in it yet |
+| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | In progress. The base image booted from RAM to a serial console, and its display driver drew a test picture on the printer screen with the right layout and colours. Touch input, backlight and reset button handling, and Deneb applications are still to come |
 | 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | Not started |
 | 3 | Deneb's own tool writes the motion-controller firmware | The tool exists and passes tests on a computer. It has never written to a printer |
 | 4 | Install from UltiMaker firmware with one file | Not started |
