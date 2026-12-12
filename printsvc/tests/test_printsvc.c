@@ -1652,21 +1652,22 @@ static void test_native_reply_acceptance(void)
 {
     char reply[256];
     assert(deneb_command_reply_ok(reply, sizeof(reply), "accepted") == 0);
-    assert(deneb_command_reply_accepted(reply, strlen(reply)));
-    assert(!deneb_command_reply_accepted(reply, strlen(reply) - 1));
+    assert(deneb_command_reply_result(reply, strlen(reply)) == 0);
+    assert(deneb_command_reply_result(reply, strlen(reply) - 1) == DENEB_COMMAND_UNCONFIRMED);
     assert(deneb_command_reply_error(reply, sizeof(reply), "job already active") == 0);
-    assert(!deneb_command_reply_accepted(reply, strlen(reply)));
+    assert(deneb_command_reply_result(reply, strlen(reply)) == -1);
+    assert(deneb_command_reply_result(reply, strlen(reply) - 1) == DENEB_COMMAND_UNCONFIRMED);
     const char *valid = " { \"message\": \"escaped \\\"ok\\\"\", \"status\": \"ok\" }\n";
-    assert(deneb_command_reply_accepted(valid, strlen(valid)));
+    assert(deneb_command_reply_result(valid, strlen(valid)) == 0);
     const char *bad[] = {
         "", "ok", "{}", "{\"status\":ok}", "{\"status\" \"ok\"}",
         "{\"message\":\"ok\"}", "{\"status\":\"ok\",}",
         "{\"status\":\"ok\"}garbage", "{\"status\":\"ok\",\"status\":\"error\"}",
         "{\"nested\":{\"status\":\"ok\"}}", "{\"status\":\"ok\",\"message\":\"bad\\q\"}"
     };
+    assert(deneb_command_reply_result(NULL, 0) == DENEB_COMMAND_UNCONFIRMED);
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
-        assert(!deneb_command_reply_accepted(bad[i], strlen(bad[i])));
-    assert(!deneb_command_reply_accepted(NULL, 0));
+        assert(deneb_command_reply_result(bad[i], strlen(bad[i])) == DENEB_COMMAND_UNCONFIRMED);
 }
 
 static void test_motion_observer_policy(void)
@@ -4393,6 +4394,7 @@ typedef struct {
     int start_allowed;
     int fail_abort;
     int fail_job;
+    int lost_reply;
     int race_cleanup;
     int start_checks;
     int abort_calls;
@@ -4453,7 +4455,7 @@ static int pending_dispatch_fake_abort(void *ctx)
         return -1;
     fake->abort_calls++;
     pending_dispatch_block_cleanup(fake);
-    return 0;
+    return fake->lost_reply ? DENEB_COMMAND_UNCONFIRMED : 0;
 }
 
 static int pending_dispatch_fake_job(void *ctx,
@@ -4466,6 +4468,8 @@ static int pending_dispatch_fake_job(void *ctx,
     pending_dispatch_block_cleanup(fake);
     if (fake->fail_job)
         return -1;
+    if (fake->lost_reply)
+        return DENEB_COMMAND_UNCONFIRMED;
     snprintf(fake->job_path, sizeof(fake->job_path), "%s", plan->path);
     snprintf(fake->job_source, sizeof(fake->job_source), "%s", plan->source);
     snprintf(fake->job_uuid, sizeof(fake->job_uuid), "%s", plan->uuid);
@@ -4518,6 +4522,13 @@ static void test_pending_job_dispatch_helpers(void)
     ops.send_job = pending_dispatch_fake_job;
 
     assert(deneb_pending_job_file_clear(path) == 0);
+    int lock = deneb_pending_job_file_lock(path);
+    assert(lock >= 0);
+    deneb_pending_job_action_plan_t untracked;
+    deneb_pending_job_action_plan_init(&untracked);
+    untracked.kind = DENEB_PENDING_JOB_ACTION_START;
+    assert(deneb_pending_job_file_claim(lock, &untracked) == -1);
+    close(lock);
     write_pending_dispatch_fixture(path, "wait_user_action");
     assert(deneb_pending_job_dispatch_from_path(path, DENEB_PRINT_REQ_PREPARE,
                                                 &ops) == 0);
@@ -4567,6 +4578,19 @@ static void test_pending_job_dispatch_helpers(void)
     const char *const first[] = { DENEB_PRINT_REQ_PREPARE, DENEB_COMMAND_VERB_ABORT };
     for (size_t i = 0; i < sizeof(first) / sizeof(first[0]); ++i) {
         assert(deneb_pending_job_file_clear_default() == 0);
+        fake = (pending_dispatch_fake_t){ .start_allowed = 1, .lost_reply = 1 };
+        write_pending_dispatch_fixture(DENEB_PENDING_JOB_PATH, "wait_user_action");
+        assert(deneb_pending_job_dispatch_default(first[i], &ops) == DENEB_COMMAND_UNCONFIRMED);
+        assert(deneb_pending_job_file_load_conflict_default(&loaded) == 0);
+        fake.lost_reply = 0;
+        assert(deneb_pending_job_dispatch_conflict(&loaded, first[i], &ops)
+               == DENEB_COMMAND_UNCONFIRMED);
+        assert(deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops)
+               == DENEB_COMMAND_UNCONFIRMED);
+        assert(fake.job_calls == (i == 0) && fake.abort_calls == (i == 1));
+        if (!i)
+            assert(deneb_pending_job_dispatch_default(DENEB_COMMAND_VERB_ABORT, &ops) == 0);
+        assert(deneb_pending_job_file_clear_default() == 0);
         fake = (pending_dispatch_fake_t){ .start_allowed = 1, .race_cleanup = 1 };
         write_pending_dispatch_fixture(DENEB_PENDING_JOB_PATH, "wait_user_action");
         assert(deneb_pending_job_dispatch_default(first[i], &ops)
@@ -4575,9 +4599,9 @@ static void test_pending_job_dispatch_helpers(void)
         write_pending_dispatch_fixture(DENEB_PENDING_JOB_PATH, "wait_user_action");
         assert(deneb_pending_job_file_load_default(&loaded) == 0);
         assert(deneb_pending_job_dispatch_conflict(&loaded, DENEB_PRINT_REQ_PREPARE, &ops)
-               == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
+               == DENEB_COMMAND_UNCONFIRMED);
         assert(deneb_pending_job_dispatch_default(first[i], &ops)
-               == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
+               == DENEB_COMMAND_UNCONFIRMED);
         assert(fake.job_calls == (i == 0) && fake.start_checks == (i == 0));
         assert(fake.abort_calls == (i == 1));
 

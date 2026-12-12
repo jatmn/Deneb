@@ -152,12 +152,14 @@ static void queue_fixture(int tracker, const char *first, const char *second)
 
 static int permit_start(void *ctx) { (void)ctx; return allow_start; }
 
+static bool lose_start_reply;
+
 static int record_start(void *ctx, const deneb_print_job_start_plan_t *plan)
 {
     (void)ctx;
     assert(!strcmp(plan->path, "/fixture/Test.gcode"));
     starts++;
-    return 0;
+    return lose_start_reply ? DENEB_COMMAND_UNCONFIRMED : 0;
 }
 
 static bool fail_cleanup;
@@ -288,11 +290,11 @@ static void test_print_conflict(void)
     click("Close");
     screen_mgr_push(&screen_print_conflict);
     click("Continue Anyway");
-    assert(starts == 1 && find_label(lv_screen_active(), "Sent. Check job status."));
+    assert(starts == 1 && find_label(lv_screen_active(), "Unconfirmed. Check job status."));
     click("Close");
     screen_mgr_push(&screen_print_conflict);
     click("Cancel");
-    assert(aborts == 3 && find_label(lv_screen_active(), "Sent. Check job status."));
+    assert(aborts == 3 && find_label(lv_screen_active(), "Unconfirmed. Check job status."));
     click("Close");
     assert(deneb_pending_job_file_clear_default() == 0);
 
@@ -332,6 +334,18 @@ static void test_print_conflict(void)
     click("Continue Anyway");
     assert(starts == 1 && aborts == cancelled);
     click("Close");
+
+    queue_fixture(9, material, NULL);
+    lose_start_reply = true;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        screen_mgr_push(&screen_print_conflict);
+        click("Continue Anyway");
+        assert(starts == 2 && find_label(lv_screen_active(), "Unconfirmed. Check job status."));
+        assert(lv_obj_has_state(visible_button("Continue Anyway"), LV_STATE_DISABLED));
+        click("Close");
+        lose_start_reply = false;
+    }
+    assert(deneb_pending_job_file_clear_default() == 0);
     assert(screen_mgr_depth() == 1);
 }
 

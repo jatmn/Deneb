@@ -103,6 +103,12 @@ restart while the queue and its lock file remain. An accepted active Stop
 with a queue cleanup failure also returns HTTP 200 with a warning. Check
 the actual printer state before taking further action.
 
+A missing or invalid reply after a queued action, or an existing claim,
+returns HTTP 200 with `Command unconfirmed. Check job status. Do not retry.`
+The service may already have acted. The same guard prevents duplicate
+actions. A pre-send failure or explicit rejection releases the claim.
+A queue entry without a tracker cannot authorize a pending action.
+
 Digital Factory receives a failed action response for an unconfirmed
 result. The bridge reports success only for an explicit local OK and
 does not automatically repeat an action. Check the printer even when the

@@ -35,14 +35,20 @@ needs no cleanup. Unreadable or malformed metadata produces a warning.
 
 The existing lock file holds three tracker slots for Continue, Cancel and
 active Stop. Dispatch records a claim before sending, and releases that
-claim on rejection. A successful start blocks another start while allowing
-cancellation. An accepted cancellation blocks both commands. After failed
+claim on a failure before sending or an explicit service refusal. A timeout,
+receive error or malformed reply after sending leaves the claim in place.
+A start blocks another start while allowing cancellation. A cancellation
+blocks both commands. These rules also apply to an unconfirmed action.
+A record without a tracker cannot claim a slot. After failed
 cleanup the guard survives reopening a prompt and restarting either client
 while the lock file remains. Successful registration or clearing the queue
 resets it. It provides no guarantee across loss of the temporary filesystem.
 
 The [cluster endpoint](../CURA_INTEGRATION.md) returns HTTP 200 with a
-warning on accepted but unconfirmed actions. An active Stop bypasses
+warning on accepted actions with failed cleanup. A lost reply or an existing
+claim produces a separate unconfirmed warning. A claim alone cannot establish
+acceptance. The Web cleanup warning distinguishes Cancel from Stop.
+An active Stop bypasses
 queue arbitration so a busy metadata lock cannot delay the abort. If the
 queue cannot be cleared, the touchscreen and Web client report the failure.
 A separate tracker slot guards that job against Continue during lock
@@ -113,14 +119,22 @@ kept the Stop cleanup warning visible after a refresh.
 
 The cluster HTTP fixture counted accepted jobs and aborts directly.
 Continuing twice sent one start. Repeating Cancel or continuing after
-Cancel sent no further command. A lock held during active Stop cleanup
-produced a warning and blocked Continue even though the stub reported
-idle. No printer was connected.
+Cancel sent no further command. Missing trackers were refused. A lock held
+during active Cancel or Stop cleanup produced the corresponding warning and
+blocked Continue even though the stub reported idle. A simulated missing
+reply after sending either action prevented a duplicate command. The LVGL
+fixture also reopened a prompt after a lost reply.
+
+A separate host check exercised the production Web and UI ZeroMQ request
+paths with private in-process peers. For each client, a peer withheld the
+first reply until the one-second client timeout. A second Continue against
+the same record returned unconfirmed. Each peer received exactly one JOB.
+No printer was connected.
 
 The connector fixture passed all four host tests. With a local socket
 and captured WebSocket frames, the action test verified success for the
-confirmed OK response and failure for both the accepted-command warning
-and an empty response. No request was automatically repeated.
+confirmed OK response and failure for both queue warnings
+and for an empty response. No request was automatically repeated.
 
 ## Remaining target checks
 

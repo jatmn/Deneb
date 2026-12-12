@@ -87,7 +87,8 @@ int deneb_pending_job_file_lock(const char *path);
 int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,
                                    const deneb_pending_job_file_t *b);
 /* The caller owns the metadata lock through claim, RPC and completion.
- * Claim returns one for a previously dispatched action, negative on error. */
+ * Claim returns one for an existing guard, negative on error. A guard
+ * alone cannot tell us whether the previous action was accepted. */
 int deneb_pending_job_file_claim(int fd, const deneb_pending_job_action_plan_t *plan);
 void deneb_pending_job_file_release_claim(int fd, const deneb_pending_job_action_plan_t *plan);
 int deneb_pending_job_file_finish_locked(

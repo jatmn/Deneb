@@ -2,12 +2,15 @@
 #ifndef DENEB_COMMON_PENDING_JOB_DISPATCH_H
 #define DENEB_COMMON_PENDING_JOB_DISPATCH_H
 
+#include "command_format.h"
 #include "print_job_file.h"
 #include "pending_job_file.h"
 
 typedef struct {
     void *ctx;
     int (*start_allowed)(void *ctx);
+    /* Both send callbacks propagate DENEB_COMMAND_UNCONFIRMED if the
+     * request left the client but there was no definitive reply. */
     int (*send_abort)(void *ctx);
     int (*send_job)(void *ctx, const deneb_print_job_start_plan_t *plan);
 } deneb_pending_job_dispatch_ops_t;

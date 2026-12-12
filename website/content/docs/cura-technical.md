@@ -165,13 +165,19 @@ cannot update the queue file, the action endpoint returns HTTP 200 with
 actual state before taking further action. Acceptance alone does not confirm
 that printing has started or stopped.
 
+If the print service reply is lost or the action was already claimed, the
+API returns HTTP 200 with `Command unconfirmed. Check job status. Do not retry.`
+The touchscreen shows **Unconfirmed. Check job status.** The printer may
+already have acted. Check its actual state before making another choice.
+
 The touchscreen and API block a second **Continue** for the same job,
 even when the printer appears idle. You can still cancel a started job.
-After an accepted **Cancel**, neither command is repeated. The safeguard
+A sent **Cancel** blocks both commands even if its reply is lost. An
+explicit refusal allows a new attempt. The safeguard
 survives a client restart while the queue and lock file remain. Clearing
 the queue or registering a new job resets it.
 
-If an active **Stop** is accepted but the queue cannot be cleared, the
+If an active **Cancel** or **Stop** is accepted but the queue cannot be cleared, the
 touchscreen and Web UI warn that the job is still queued. Check the
 printer and queue before taking further action. Do not retry the command
 just because the queue entry remains visible.

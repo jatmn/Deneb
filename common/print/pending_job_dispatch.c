@@ -38,10 +38,14 @@ static int dispatch_locked(
 
     int claim = deneb_pending_job_file_claim(fd, &plan);
     if (claim != 0)
-        return claim > 0 ? DENEB_PENDING_CONFLICT_CLEANUP_FAILED : -1;
+        return claim > 0 ? DENEB_COMMAND_UNCONFIRMED : -1;
 
     int rc = plan.kind == DENEB_PENDING_JOB_ACTION_ABORT ?
         ops->send_abort(ops->ctx) : dispatch_start(&plan, ops);
+    /* A lost reply may follow a committed command. Keep both the record
+     * and its claim so neither client can automatically repeat it. */
+    if (rc == DENEB_COMMAND_UNCONFIRMED)
+        return rc;
     if (rc != 0) {
         deneb_pending_job_file_release_claim(fd, &plan);
         return -1;

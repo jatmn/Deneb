@@ -477,6 +477,8 @@ static int set_slot(int fd, size_t slot, unsigned value)
 
 int deneb_pending_job_file_claim(int fd, const deneb_pending_job_action_plan_t *plan)
 {
+    if (!plan || plan->tracker < 0)
+        return -1;
     unsigned claims[SLOT_COUNT] = {0};
     ssize_t n = pread(fd, claims, sizeof(claims), 0);
     if (n < 0 || n % sizeof(unsigned) != 0)

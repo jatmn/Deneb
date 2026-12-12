@@ -563,7 +563,9 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
     char action[16];
     deneb_print_action_plan_t action_plan;
     deneb_print_action_route_t action_route;
-    int pending_job = deneb_pending_job_file_has_pending_default();
+    deneb_pending_job_file_t record;
+    int loaded = deneb_pending_job_file_load_default(&record) == 0;
+    int pending_job = loaded && deneb_pending_job_file_is_pending(&record);
     if (!strstr(req->path, "/action")) {
         api_cluster_print_job_put(req, resp);
         return;
@@ -577,6 +579,13 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
         return;
     }
 
+    /* An untracked record cannot make a queue choice into an active-job
+     * command. Keep active Stop available independently of queue metadata. */
+    if (loaded && !pending_job && (deneb_print_action_is_resume_or_start(action) ||
+        (deneb_print_action_is_abort(action) && !backend_zmq_has_active_job()))) {
+        set_json_message(resp, 503, "Missing queue tracker");
+        return;
+    }
     log_cluster_action(action, pending_job, req->path);
 
     if (deneb_print_cluster_action_plan(action, pending_job, &action_plan,
@@ -588,6 +597,10 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
 
     if (action_route == DENEB_PRINT_ACTION_ROUTE_PENDING) {
         int result = backend_zmq_send_pending_instruction(action_plan.command);
+        if (result == DENEB_COMMAND_UNCONFIRMED) {
+            set_json_message(resp, 200, "Command unconfirmed. Check job status. Do not retry.");
+            return;
+        }
         if (result == DENEB_PENDING_CONFLICT_CLEANUP_FAILED) {
             set_json_message(resp, 200, "Command accepted. Check job status. Do not retry.");
             return;

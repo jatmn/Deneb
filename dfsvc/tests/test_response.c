@@ -263,6 +263,7 @@ static void test_action_confirmation(void)
     const local_reply_t replies[] = {
         {"PUT", ACTION, 200, "{\"message\":\"OK\"}", 0, false},
         {"PUT", ACTION, 200, "{\"message\":\"Command accepted. Check job status. Do not retry.\"}", 0, false},
+        {"PUT", ACTION, 200, "{\"message\":\"Command unconfirmed. Check job status. Do not retry.\"}", 0, false},
         {"PUT", ACTION, 204, "", 0, false}
     };
     ws_client_t ws = {0};

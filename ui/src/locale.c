@@ -92,6 +92,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"print_conflict.cancel", "Cancel"},
     {"print_conflict.close", "Close"},
     {"print_conflict.expired", "Job changed. Close to refresh."},
+    {"print_conflict.unconfirmed", "Unconfirmed. Check job status."},
     {"print_conflict.cleanup_failed", "Sent. Check job status."},
     {"print_conflict.invalid", "Invalid job details. Cancel only."},
     {"print_conflict.action_failed", "Unable to update print. Try again."},

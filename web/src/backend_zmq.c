@@ -66,11 +66,13 @@ int backend_zmq_send_pending_instruction(const char *instruction)
 /* ========== STUB IMPLEMENTATION ========== */
 
 #ifdef DENEB_TEST_TRACE_PENDING
-static void trace_command(const char *command)
+#include <unistd.h>
+static int trace_command(const char *command)
 {
     FILE *trace = fopen("accepted-commands", "a");
     if (!trace || fprintf(trace, "%s\n", command) < 0 || fclose(trace) != 0)
         abort();
+    return unlink("lose-pending-reply") == 0 ? DENEB_COMMAND_UNCONFIRMED : 0;
 }
 #endif
 
@@ -187,18 +189,20 @@ int backend_zmq_send_job(const char *path, const char *source,
     (void)path; (void)source; (void)uuid; (void)cloud_job_id;
     (void)bed_target; (void)head_target;
 #ifdef DENEB_TEST_TRACE_PENDING
-    trace_command("JOB");
-#endif
+    return trace_command("JOB");
+#else
     return 0;
+#endif
 }
 int backend_zmq_pause(void) { return 0; }
 int backend_zmq_resume(void) { return 0; }
 int backend_zmq_abort(void)
 {
 #ifdef DENEB_TEST_TRACE_PENDING
-    trace_command("ABORT");
-#endif
+    return trace_command("ABORT");
+#else
     return 0;
+#endif
 }
 int backend_zmq_stop_print(void) { return 0; }
 void backend_zmq_deinit(void) {}
@@ -730,14 +734,12 @@ static int backend_zmq_send_frame(const char *buf, size_t len)
     zmq_msg_t reply;
     zmq_msg_init(&reply);
     rc = zmq_msg_recv(&reply, rpc_sock, 0);
-    int accepted = rc >= 0 && deneb_command_reply_accepted(
-        zmq_msg_data(&reply), zmq_msg_size(&reply));
+    int result = rc < 0 ? DENEB_COMMAND_UNCONFIRMED :
+        deneb_command_reply_result(zmq_msg_data(&reply), zmq_msg_size(&reply));
     zmq_msg_close(&reply);
-    if (rc < 0) {
+    if (rc < 0)
         reset_rpc_socket();
-        return -1;
-    }
-    return accepted ? 0 : -1;
+    return result;
 }
 
 int backend_zmq_send_command(const char *cmd, const char *args)

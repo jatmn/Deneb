@@ -573,12 +573,12 @@ static int send_rpc(const char *msg, size_t len)
         if (rc < 0) {
             zmq_msg_close(&reply);
             close_rpc_socket();
-            return -1;
+            return DENEB_COMMAND_UNCONFIRMED;
         }
-        int accepted = deneb_command_reply_accepted(
+        int result = deneb_command_reply_result(
             zmq_msg_data(&reply), zmq_msg_size(&reply));
         last_operation_id = 0;
-        if (accepted) {
+        if (result == 0) {
             char json[1025];
             size_t size = zmq_msg_size(&reply);
             if (size >= sizeof(json))
@@ -590,7 +590,7 @@ static int send_rpc(const char *msg, size_t len)
                 last_operation_id = deneb_manual_id_parse(id);
         }
         zmq_msg_close(&reply);
-        return accepted ? 0 : -1;
+        return result;
     }
 
     if (rc == 0)
@@ -600,7 +600,7 @@ static int send_rpc(const char *msg, size_t len)
         fprintf(stderr, "backend: rpc poll failed: %s\n",
                 zmq_strerror(errno));
     close_rpc_socket();
-    return -1;
+    return DENEB_COMMAND_UNCONFIRMED;
 }
 
 static int send_formatted_rpc(const char *msg, int len, size_t msg_size)

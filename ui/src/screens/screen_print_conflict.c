@@ -47,9 +47,10 @@ static void decision_cb(lv_event_t *e)
     int rc = backend_send_pending_instruction(&shown, instruction);
     if (rc == 0)
         screen_mgr_pop();
-    else if (rc == DENEB_PENDING_CONFLICT_CLEANUP_FAILED) {
+    else if (rc == DENEB_PENDING_CONFLICT_CLEANUP_FAILED || rc == DENEB_COMMAND_UNCONFIRMED) {
         expire_prompt();
-        lv_label_set_text(status_label, locale_get("print_conflict.cleanup_failed"));
+        lv_label_set_text(status_label, locale_get(rc == DENEB_COMMAND_UNCONFIRMED ?
+            "print_conflict.unconfirmed" : "print_conflict.cleanup_failed"));
     } else if (rc == DENEB_PENDING_CONFLICT_STALE)
         expire_prompt();
     else

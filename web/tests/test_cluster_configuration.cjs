@@ -57,17 +57,22 @@ async function checkPendingActions(socketPath, tmp) {
         configuration_changes_required: changes
     }]));
     const material = [{type_of_change: 'material_change', origin_name: 'PLA', target_name: 'PETG'}];
+    queue(undefined, material);
+    assert.equal((await action('continue', 503)).message, 'Missing queue tracker');
+    assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
+    assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
     queue(1, []);
     assert.equal((await action('continue', 503)).message, 'Failed to continue print');
 
     queue(1, material);
     fs.writeFileSync(marker, '');
     const warning = {message: 'Command accepted. Check job status. Do not retry.'};
+    const unknown = {message: 'Command unconfirmed. Check job status. Do not retry.'};
     assert.deepEqual(await action('continue'), warning);
     assert.ok(!fs.existsSync(marker));
     assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
     // Status in the stub remains idle. Repeating Continue must not send another start.
-    assert.deepEqual(await action('continue'), warning);
+    assert.deepEqual(await action('continue'), unknown);
     assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
 
     assert.deepEqual(accepted(), ['JOB']);
@@ -79,21 +84,39 @@ async function checkPendingActions(socketPath, tmp) {
     fs.writeFileSync(marker, '');
     assert.deepEqual(await action('cancel'), warning);
     assert.ok(fs.existsSync(file) && !fs.existsSync(marker));
-    assert.deepEqual(await action('continue'), warning);
+    assert.deepEqual(await action('continue'), unknown);
     assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
-    assert.deepEqual(await action('cancel'), warning);
+    assert.deepEqual(await action('cancel'), unknown);
     assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT']);
     queue(4, material);
     assert.deepEqual(await action('continue'), {message: 'OK'});
-    assert.deepEqual(await action('continue'), warning);
+    assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB']);
 
     queue(5, material);
     fs.writeFileSync(path.join(tmp, 'block-stop-cleanup'), '');
-    const stop = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"abort"', 200);
-    assert.match(stop.message, /Stop accepted. Queue not cleared/);
-    assert.deepEqual(await action('continue'), warning);
+    const cancel = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"abort"', 200);
+    assert.match(cancel.message, /Cancel accepted. Queue not cleared/);
+    assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT']);
+
+    queue(6, material);
+    fs.writeFileSync(path.join(tmp, 'block-stop-cleanup'), '');
+    const stop = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"stop"', 200);
+    assert.match(stop.message, /Stop accepted. Queue not cleared/);
+    assert.deepEqual(await action('continue'), unknown);
+
+    queue(7, material);
+    const lost = path.join(tmp, 'lose-pending-reply');
+    fs.writeFileSync(lost, '');
+    assert.deepEqual(await action('continue'), unknown);
+    assert.deepEqual(await action('continue'), unknown);
+    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+    fs.writeFileSync(lost, '');
+    assert.deepEqual(await action('cancel'), unknown);
+    assert.deepEqual(await action('cancel'), unknown);
+    assert.deepEqual(await action('continue'), unknown);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT', 'JOB', 'ABORT']);
 }
 
 function getPrinter(socketPath, timeout = 2000) {
