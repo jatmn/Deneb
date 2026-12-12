@@ -15,7 +15,7 @@
 #     upstream GPIO 38 reset key and 40 MHz spidev@1 node, marks every flash
 #     partition (including 0x1f30000 firmware and 0x80000 user) read-only,
 #     disables ethernet and esw, and describes the FT5422 touch controller at
-#     I2C 0x38 (edt,edt-ft5406, GPIO 16 falling-edge interrupt, 320x240).
+#     I2C 0x38 (edt,edt-ft5406, GPIO 16 falling edge, raw 240x320).
 #
 # usage: image/check-ramboot.sh --image FILE --dtb FILE [--kernel FILE] [--dtc BIN]
 
@@ -202,13 +202,22 @@ else
         fi
     fi
 
-    # Search only the kernel. The DTB itself also names ilitek,ili9341.
+    # Search only the kernel. The DTB itself contains OF match strings.
     if ! head -c "$kernel_size" -- "$image_file" | LC_ALL=C strings -a | awk '
-        $0 == "fb_ili9341" { driver = 1 }
-        $0 == "ilitek,ili9341" { match_table = 1 }
-        END { exit !(driver && match_table) }
+        BEGIN {
+            n = split("fb_ili9341 ilitek,ili9341 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev", names)
+            for (i = 1; i <= n; i++) missing[names[i]] = 1
+        }
+        $0 in missing { delete missing[$0] }
+        END {
+            for (name in missing) {
+                print "raw kernel lacks built-in driver marker " name > "/dev/stderr"
+                failed = 1
+            }
+            exit failed
+        }
     '; then
-        fail "raw kernel lacks built-in fb_ili9341 driver name or OF match"
+        fail "cannot verify built-in display and touch drivers"
     fi
 
     if [ -n "$kernel_file" ]; then
@@ -451,9 +460,19 @@ else
 
             # 6. Touch controller at I2C 0x38
             gpio_node = "/palmbus@10000000/gpio@600"
+            if (first_string(props[gpio_node SUBSEP "compatible"]) != "mediatek,mt7621-gpio" ||
+                ((gpio_node SUBSEP "status") in props && first_string(props[gpio_node SUBSEP "status"]) != "okay"))
+                print "missing or disabled MT7621 GPIO controller"
             gpio_ph_raw = ((gpio_node SUBSEP "phandle") in props) ? props[gpio_node SUBSEP "phandle"] : props[gpio_node SUBSEP "linux,phandle"]
             ng = parse_cells(gpio_ph_raw, gc)
-            ts_node = "/palmbus@10000000/i2c@900/touchscreen@38"
+            i2c = "/palmbus@10000000/i2c@900"
+            if (first_string(props[i2c SUBSEP "status"]) != "okay" ||
+                first_string(props[i2c SUBSEP "compatible"]) != "mediatek,mt7621-i2c")
+                print "missing or disabled MT7621 I2C controller"
+            if (!((gpio_node SUBSEP "interrupt-controller") in props))
+                print "GPIO interrupt controller missing"
+            check_cells(gpio_node, "#interrupt-cells", "2")
+            ts_node = i2c "/touchscreen@38"
             if (!(ts_node in nodes)) {
                 print "missing touch controller node " ts_node
             } else {
@@ -468,13 +487,16 @@ else
                 if (n != 2 || c[1] != 16 || c[2] != 2) {
                     print ts_node " interrupts is not <16 IRQ_TYPE_EDGE_FALLING>"
                 }
-                n = parse_cells(props[ts_node SUBSEP "touchscreen-size-x"], c)
-                if (n != 1 || c[1] != 320) {
-                    print ts_node " touchscreen-size-x is not <320>"
-                }
-                n = parse_cells(props[ts_node SUBSEP "touchscreen-size-y"], c)
-                if (n != 1 || c[1] != 240) {
-                    print ts_node " touchscreen-size-y is not <240>"
+                if ((ts_node SUBSEP "status") in props && first_string(props[ts_node SUBSEP "status"]) != "okay")
+                    print "disabled touch controller"
+                check_cells(ts_node, "touchscreen-size-x", "240")
+                check_cells(ts_node, "touchscreen-size-y", "320")
+                for (p in props) {
+                    if (index(p, ts_node SUBSEP) != 1) continue
+                    key = substr(p, length(ts_node SUBSEP) + 1)
+                    if (key ~ /^(interrupts-extended|touchscreen-swapped-x-y|touchscreen-inverted-[xy])$/ ||
+                        key ~ /-gpios?$/)
+                        print ts_node " unexpected " key
                 }
                 nt = parse_cells(props[ts_node SUBSEP "interrupt-parent"], tc)
                 if (ng != 1 || gc[1] <= 0 || nt != 1 || tc[1] != gc[1]) {

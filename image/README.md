@@ -7,7 +7,7 @@ firmware image targeting the UltiMaker 2+ Connect (Onion Omega2+ module,
 MT7688, 32 MB flash), as specified in
 [docs/PLATFORM_MODERNIZATION_ROADMAP.md](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
 
-## Current scope (Step 1, piece 3)
+## Current scope (Step 1, piece 4)
 
 Pieces 1 and 2 deliver the base OpenWrt `v25.12.6` recipe, the committed
 UltiMaker 2+ Connect device tree (`image/dts/mt7628an_ultimaker_um2-connect.dts`)
@@ -29,9 +29,15 @@ and the image omits `kmod-pwm-mediatek-ramips`.
 See the [driver choice and test evidence](../docs/evidence/OPENWRT_25.12.6_DISPLAY_2026-12-11.md)
 for the hardware validation boundary.
 
-Not in this recipe yet (planned for pieces 4 to 6 of step 1):
+Piece 4 builds in the MT7628 I2C adapter, EDT FT5x06 driver and evdev.
+The FT5422 at 0x38 uses GPIO 16 on bank 0. The raw axes are 240x320.
+[`deneb-ui`](../ui/src/drivers/touch_driver.c) reads `/dev/input/event0`
+and swaps the axes before calibration. On the printer all five locations
+registered, with individual first-contact errors up to 20 pixels per axis.
+See the [routing and position checks](../docs/evidence/OPENWRT_25.12.6_TOUCH_2026-12-11.md).
 
-- FT5422 touch interrupt fix,
+Planned for pieces 5 and 6 of step 1:
+
 - GPIO 19 backlight / GPIO 38 reset button configuration,
 - Deneb component packages (`image/packages/`), lighttpd, and the carried
   stock motion-controller firmware.
@@ -79,6 +85,10 @@ A read-only USB stick does not protect the printer's internal flash.
   - `004-mt76x8-ili9341.patch` enables fbdev, its device interface, fbtft
     and the ILI9341 driver in the target kernel configuration. No driver
     source changes or additional downloads are needed.
+  - `005-mt76x8-touch.patch` enables the input stack and adds a Linux
+    patch to prefer bank 0 for direct GPIO interrupts on this printer.
+    The three banks share a device-tree node. Only bank 0 has a direct
+    interrupt consumer on this board.
 - `build.sh`: single build entry point run by both developers and
   `.github/workflows/image.yml`.
 - `build-archives.sh` and `build-archives-selftest.sh`: the functions behind
@@ -95,8 +105,9 @@ A read-only USB stick does not protect the printer's internal flash.
   kernel with the exact compiled printer DTB appended, and that the compiled
   DTB preserves the hardware and read-only flash invariants. Checks include
   the display wiring, mode, rotation, transfer buffer and init sequence.
-  The audit looks for the driver name and compatible string in the raw
-  kernel before the DTB. Only a target test can prove binding and output.
+  The audit checks the I2C bus, GPIO interrupt and untransformed touch axes,
+  and looks for display and touch driver strings in the kernel before the
+  DTB. Only a target test can prove binding, output and touch positions.
 
 ## Building locally on Linux
 

@@ -1,0 +1,52 @@
+Build the MT7628 I2C adapter, EDT touchscreen and evdev into the kernel.
+Prefer bank 0 for the printer's one direct GPIO interrupt. Linux 6.12
+looks up a wired domain before falling back to the last registered bank.
+
+--- a/target/linux/ramips/mt76x8/config-6.12
++++ b/target/linux/ramips/mt76x8/config-6.12
+@@ -93,8 +93,13 @@
+ CONFIG_HAS_IOPORT=y
+ CONFIG_HAS_IOPORT_MAP=y
+ CONFIG_HZ_PERIODIC=y
++CONFIG_I2C=y
++CONFIG_I2C_MT7621=y
+ CONFIG_ICPLUS_PHY=y
+ CONFIG_INITRAMFS_SOURCE=""
++CONFIG_INPUT=y
++CONFIG_INPUT_EVDEV=y
++CONFIG_INPUT_TOUCHSCREEN=y
+ CONFIG_IRQCHIP=y
+ CONFIG_IRQ_DOMAIN=y
+ CONFIG_IRQ_FORCED_THREADING=y
+@@ -220,6 +225,7 @@
+ CONFIG_TARGET_ISA_REV=2
+ CONFIG_TICK_CPU_ACCOUNTING=y
+ CONFIG_TINY_SRCU=y
++CONFIG_TOUCHSCREEN_EDT_FT5X06=y
+ CONFIG_USB_SUPPORT=y
+ CONFIG_USE_OF=y
+ CONFIG_WATCHDOG_CORE=y
+--- /dev/null
++++ b/target/linux/ramips/patches-6.12/950-gpio-mt7621-um2-connect-touch.patch
+@@ -0,0 +1,21 @@
++--- a/drivers/gpio/gpio-mt7621.c
+++++ b/drivers/gpio/gpio-mt7621.c
++@@ -10,4 +10,5 @@
++ #include <linux/io.h>
++ #include <linux/module.h>
+++#include <linux/of.h>
++ #include <linux/platform_device.h>
++ #include <linux/spinlock.h>
++@@ -289,4 +290,12 @@
++ 	}
++
+++	/* All three banks share one DT node. The only direct GPIO IRQ
+++	 * on the UM2+ Connect is GPIO 16. Prefer bank 0 for wired DT
+++	 * lookups and keep the other banks available via gpiod_to_irq().
+++	 */
+++	if (!bank && rg->chip.irq.domain &&
+++	    of_machine_is_compatible("ultimaker,um2-connect"))
+++		irq_domain_update_bus_token(rg->chip.irq.domain, DOMAIN_BUS_WIRED);
+++
++ 	/* set polarity to low for all gpios */
++ 	mtk_gpio_w32(rg, GPIO_REG_POL, 0);

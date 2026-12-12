@@ -12,8 +12,7 @@
  *     during early RAM-boot bring-up;
  *   - replaces upstream's 40 MHz linux,spidev node on SPI0 CS1 with
  *     the ILI9341 panel;
- *   - describes the FocalTech FT5422 touch controller at I2C 0x38 (GPIO 16
- *     interrupt routing is known not to fire yet and is fixed in piece 4).
+ *   - describes the FocalTech FT5422 at I2C 0x38, GPIO bank 0 pin 16.
  */
 
 #include "mt7628an_onion_omega2.dtsi"
@@ -88,7 +87,8 @@
 		reg = <0x38>;
 		interrupt-parent = <&gpio>;
 		interrupts = <16 IRQ_TYPE_EDGE_FALLING>;
-		touchscreen-size-x = <320>;
-		touchscreen-size-y = <240>;
+		/* Raw axes. deneb-ui swaps them before calibration. */
+		touchscreen-size-x = <240>;
+		touchscreen-size-y = <320>;
 	};
 };
