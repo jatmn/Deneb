@@ -135,6 +135,24 @@ replaces it for both channel orders. The [setup test](../../ui/tests/test_setup.
 covers navigation, language selection, card messages, text bounds,
 completion, retry and invalid markers with temporary settings.
 
+### Kernel XZ linkage
+
+**HOST · [Manual full build #141](https://github.com/jatmn/Deneb/actions/runs/49032468792/job/150819468178)
+at [`990bce4`](https://github.com/jatmn/Deneb/commit/990bce49f78e950be71ef9822070602ab472afed).**
+The build reused the host toolchain and rebuilt the target
+(`target_build_source=built` in the artifact metadata). The kernel linked
+with the [built-in panel driver](../../image/splash/deneb-splash.h)
+calling `xz_dec_init`, `xz_dec_run` and `xz_dec_end`. The RAM audit passed
+on the 10,539,841-byte image including its 10,209-byte device tree.
+This confirms the decoder was available for this OpenWrt build.
+
+The downloaded archive and all four file hashes passed verification.
+The kernel contained the `deneb-splash-v2` marker. Decoding the embedded
+CRC32 XZ stream on the host produced 153,600 bytes matching the
+[pinned RGB565 digest](../../assets/branding/deneb-splash.rgb565.sha256).
+
+### Panel check
+
 **TARGET · UNPROVEN.** On the next supervised RAM boot from a verified
 manual full build, check the [first-frame goal](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-3---reproducible-current-openwrt-image).
 Look for the complete artwork from the first frame, movement below the
