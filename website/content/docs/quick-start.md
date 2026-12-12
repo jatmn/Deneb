@@ -104,7 +104,7 @@ It is updated in the same change that starts or finishes a step.
 
 | Step | What it delivers | State |
 | ---: | --- | --- |
-| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | In progress. The base image booted from RAM to a serial console, and its display driver drew a test picture on the printer screen with the right layout and colours. Touch input, backlight and reset button handling, and Deneb applications are still to come |
+| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | In progress. The base image booted from RAM to a serial console, and its display driver drew a test picture on the printer screen with the right layout and colours. Touch support is in the build recipe and awaits a printer test. Backlight and reset button handling and Deneb applications are still to come |
 | 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | Not started |
 | 3 | Deneb's own tool writes the motion-controller firmware | The tool exists and passes tests on a computer. It has never written to a printer |
 | 4 | Install from UltiMaker firmware with one file | Not started |
