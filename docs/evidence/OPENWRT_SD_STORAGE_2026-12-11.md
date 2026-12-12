@@ -43,7 +43,7 @@ disabled. It does not enroll a card on startup.
 
 ## Host checks
 
-The host print-service suite passed 14 tests on the step 5 source copy.
+The integrated host print-service suite passed 15 tests.
 Its storage fixture builds the guarded job path even in the normal host
 configuration. With storage enabled, the UI suite passed 12 tests and
 the web suite passed 9. The OpenWrt 25.12.6 MIPS musl toolchain linked

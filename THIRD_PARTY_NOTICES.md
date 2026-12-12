@@ -26,6 +26,7 @@ See docs/SOURCE_PROVENANCE.md for the audited source boundary.
 
 - Mbed TLS 4.3.0 and its bundled TF-PSA-Crypto 1.3.0 are statically linked into `deneb-dfsvc` under their Apache-2.0 OR GPL-2.0-or-later choice. Their shared license texts are packaged as `MBEDTLS_LICENSE.txt`. The [Mbed TLS release archive](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.3.0) includes the corresponding source for both components.
 - lighttpd 1.4.85 is distributed as the HTTP front end under its BSD license. The upstream COPYING notice is packaged as LIGHTTPD_LICENSE.txt.
+- The OpenWrt image uses the same lighttpd release for mod_mbedtls, OpenWrt’s shared Mbed TLS 3.6.7 and [px5g](notices/px5g-mbedtls-NOTICE.txt) ([LGPL 2.1](LICENSES/LGPL-2.1-only.txt)). See the [image source pins](docs/SOURCE_PROVENANCE.md#openwrt-image-build-inputs).
 
 ### ESLint host checker
 
