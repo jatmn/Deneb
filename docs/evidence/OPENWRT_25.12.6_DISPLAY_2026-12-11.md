@@ -118,7 +118,7 @@ the pre-test hashes after each return to the installed system. As in
 [piece 2](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#flash-partition-hash-comparison-before-vs-after),
 the comparison excludes the installed system's writable JFFS2 overlay.
 
-| Region | SHA-256 before | SHA-256 after each attempt |
+| Region | SHA-256 before | SHA-256 after each of attempts 1–3 |
 | --- | --- | --- |
 | u-boot | `3bad2f7da78de0258e8ad0ecab3992ab64f9c9b278eae2968a0153ef71a61110` | `3bad2f7da78de0258e8ad0ecab3992ab64f9c9b278eae2968a0153ef71a61110` |
 | u-boot-env | `6f5091adda43640a089583cb54821a8a3b452273dcc7faebeccf3792333918f3` | `6f5091adda43640a089583cb54821a8a3b452273dcc7faebeccf3792333918f3` |
@@ -126,6 +126,31 @@ the comparison excludes the installed system's writable JFFS2 overlay.
 | kernel | `91ef6ee4ca09c67f3559f37045252d088830bf2fbd69c58122eab34cce884d07` | `91ef6ee4ca09c67f3559f37045252d088830bf2fbd69c58122eab34cce884d07` |
 | user | `acfece397f9b5df4244541186aa6741734b2156db299f5be3104d532f8547ec4` | `acfece397f9b5df4244541186aa6741734b2156db299f5be3104d532f8547ec4` |
 | firmware through 0x1440000 (exclusive) | `ffe3caeef35bdf6fb65cd1363d57f7bca804baff52cac6af2dc060d498102c1c` | `ffe3caeef35bdf6fb65cd1363d57f7bca804baff52cac6af2dc060d498102c1c` |
+
+### Command-line entry on one reset
+
+On the fourth attempt the USB stick stayed out through menu selection.
+A single host process kept the serial port open at 115200 8N1 across
+reboot. It used the December 9 probe's entry sequence. After detecting
+the early board banner, it sent `1` after 3 s, a second `1` 1.5 s later
+and two carriage returns 1.5 s apart. The reader masked bit 7 and did
+not depend on the menu wording. One board banner and repeated short
+command prompts confirmed entry. The owner released reset and reinserted
+the same stick only after the prompt was confirmed.
+
+The host used the [piece 2 command encoding](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#boot-method)
+to issue `usb start` and `fatload usb 0:1 0x80000000 p3.bin`. The host
+serial adapter delivered the same 27 bytes repeatedly at a rate above
+the line capacity. That capture cannot establish how many bytes loaded
+or when the transfer ended.
+
+The owner removed the stick with reset released. Reinitializing the
+host's serial adapter stopped the repeated data but did not restore
+a responsive console. No CRC could be verified and no `go` command was
+sent. The owner observed a blank display. The test did not reach the
+display kernel. The six pre-boot hashes matched the baseline above.
+The return to installed firmware and the six after-test hashes for this
+attempt are unconfirmed.
 
 ## Panel test — pending
 
