@@ -83,6 +83,11 @@ backend.
 | Authentication | **Application-owned by default** because setup, bearer sessions, Digest compatibility, Open Access, and intentionally unauthenticated Cura routes are policy-sensitive; optional edge authentication can only be defense in depth |
 | Printer/Cura JSON, safety rules, print actions, ZMQ, pending jobs | **Keep in `deneb-api` or shared native print libraries** |
 
+The image uses built-in `mod_redirect`, `mod_access` and `mod_setenv`
+with `mod_proxy` and `mod_mbedtls` as loadable modules. The maintenance
+service controls the whole proxy and its API. Stopping both is distinct
+from the planned browser-only switch, which must leave Cura available.
+
 The stock-based lighttpd 1.4.85 build includes only `mod_access`,
 `mod_alias`, `mod_indexfile`, `mod_staticfile`, `mod_setenv`, and `mod_proxy`.
 Adding authentication, access logging, TLS, FastCGI/SCGI, compression, or other
