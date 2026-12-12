@@ -56,11 +56,19 @@ disabled. It does not enroll a card on startup.
   volume open against ordinary unmount and holds a shared lock until
   cleanup. Uploads create the spool relative to the leased volume and
   pin its directory. Staging, publication and cleanup use the open spool,
-  with volume and spool identity checks before and after rename. Exclusive
+  with volume and spool identity checks before and after rename. The upload
+  worker reads metadata from the private staged file and passes it to
+  registration. The queue records the published name and path. Exclusive
   maintenance checks use the same
   lock. The image omits the legacy reset and archive executors.
 
 ## Host checks
+
+The 2026-12-12 upload fixture rejects metadata reads outside the private
+staging directory. A simulated read failure returned HTTP 503 and left no
+job or temporary file. A subsequent upload retained its published name,
+path and 0.8 mm nozzle requirement and waited for confirmation. A readable
+job without metadata remains valid. These checks ran on the host only.
 
 The integrated host print-service suite passed 15 tests.
 Its storage fixture builds the guarded job path even in the normal host

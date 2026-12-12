@@ -75,6 +75,8 @@ int deneb_print_job_file_metadata_extract_value(const char *buf,
                                                 const char *key,
                                                 char *out,
                                                 size_t out_sz);
+/* Zero for recognized metadata, one for a readable file without it,
+ * negative on an argument or I/O error. Initialize meta before loading. */
 int deneb_print_job_file_metadata_load(const char *path,
                                        deneb_print_job_file_metadata_t *meta);
 int deneb_print_job_file_has_extension(const char *name, const char *extension);

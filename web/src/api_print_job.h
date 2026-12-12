@@ -28,6 +28,7 @@ void api_print_job_post(const http_request_t *req, http_response_t *resp);
 
 typedef struct {
     deneb_print_job_upload_storage_plan_t storage;
+    deneb_print_job_file_metadata_t metadata;
 #ifdef DENEB_IMAGE_STORAGE
     int volume_fd; /* Borrowed from the request until after release_upload. */
     int spool_fd;

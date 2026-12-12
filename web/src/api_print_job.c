@@ -107,15 +107,6 @@ static int register_native_print(const api_print_upload_t *upload,
                                  int *failure_status_code)
 {
     const char *path = upload->storage.dest_path;
-    const char *metadata_path = path;
-#ifdef DENEB_IMAGE_STORAGE
-    char pinned[sizeof(upload->storage.dest_path)];
-    int n = snprintf(pinned, sizeof(pinned), "/proc/self/fd/%d/%s",
-                     upload->spool_fd, upload->storage.filename);
-    if (n < 0 || (size_t)n >= sizeof(pinned))
-        return -1;
-    metadata_path = pinned;
-#endif
     deneb_pending_job_registration_t registration;
     deneb_pending_job_registration_dispatch_ops_t ops = {
         NULL,
@@ -125,9 +116,9 @@ static int register_native_print(const api_print_upload_t *upload,
 
     fprintf(stderr, "deneb-api: registering print path natively: %s\n", path);
 
-    if (deneb_pending_job_registration_prepare(
-            metadata_path, source, uuid, cloud_job_id, (long long)time(NULL),
-            &registration) < 0) {
+    if (deneb_pending_job_registration_from_metadata(
+            path, &upload->metadata, source, uuid, cloud_job_id,
+            (long long)time(NULL), &registration) < 0) {
         if (failure_message && failure_message_sz > 0) {
             snprintf(failure_message, failure_message_sz, "%s",
                      registration.failure_message[0] ?
@@ -145,9 +136,6 @@ static int register_native_print(const api_print_upload_t *upload,
     }
 
 #ifdef DENEB_IMAGE_STORAGE
-    /* Only the local metadata reader uses the descriptor path. Queue readers
-     * and the print service run in separate processes with their own leases. */
-    snprintf(registration.job.path, sizeof(registration.job.path), "%s", path);
     if (!api_upload_spool_current(upload))
         return -1;
 #endif
@@ -503,8 +491,15 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 
     if (atomic_load(cancelled))
         goto done;
-    if (deneb_print_job_file_validate_build_volume_path(
-            upload->staged_gcode, validation_message, sizeof(validation_message)) < 0) {
+    /* Read only the worker's private staging file. Registration consumes this
+     * snapshot, so it never has to reopen the published upload by name. */
+    deneb_print_job_file_metadata_init(&upload->metadata);
+    if (deneb_print_job_file_metadata_load(upload->staged_gcode, &upload->metadata) < 0) {
+        set_message_response(resp, 503, "Failed to read staged print job");
+        goto done;
+    }
+    if (deneb_print_job_file_check_build_volume(
+            &upload->metadata, validation_message, sizeof(validation_message)) < 0) {
         fprintf(stderr,
                 "deneb-api: print upload build-volume validation failed for %s: %s\n",
                 job_name, validation_message[0] ? validation_message : "Invalid print job metadata");
