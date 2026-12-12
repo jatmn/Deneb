@@ -81,7 +81,9 @@ each run the [progress helper](../../ui/src/boot_progress.c) once. It
 advances an intact early bar to two and three sixths respectively.
 Boot continues if the framebuffer is unavailable. LVGL keeps the same
 logo and advances the bar for touch, printer connection and settings
-before revealing the destination. No timer delays the handoff.
+before revealing the destination. Stage 3 (`DENEB_BOOT_SERVICES`) runs
+at priority 12. Stage 5 (`DENEB_BOOT_BACKEND`) precedes `backend_init`
+in the UI. No timer delays the handoff.
 
 **HOST.** The nested patch applied without fuzz. The patched ILI9341
 object and both UI configurations cross-compiled for MIPS with the
@@ -91,6 +93,33 @@ background and bar against RGB565 pixels through all six stages, including
 LVGL refreshes. It also exercised skipped and repeated hooks, a damaged bar
 and the transition to setup. All 14 UI tests passed. The RAM image audit
 rejected the previous image because it lacked the new driver marker.
+
+### Kernel image and memory cost
+
+**HOST.** To isolate the first-frame change, I built Linux 6.12.112
+`fb_ili9341.o` twice in the same directory with the OpenWrt 25.12.6
+MIPS SDK, GCC 14.3.0, `-Os` and Kbuild `obj-y`. The second build added
+patch 006 and its two headers. Cross-toolchain `size -A` reported these
+section sizes in bytes.
+
+| Driver section | Before | After | Increase |
+| --- | ---: | ---: | ---: |
+| Logo in read-only data | 0 | 26,912 | 26,912 |
+| `set_var` code | 172 | 508 | 336 |
+| New read-only strings | 0 | 44 | 44 |
+| Writable data and BSS combined (`size`) | 220 | 220 | 0 |
+
+The built-in driver adds **27,292 bytes** of code and read-only data
+before final linking. The kernel keeps the logo in ordinary read-only
+memory alongside the existing UI copy. The extracted logo matched all
+116 × 116 × 2 bytes of the UI artwork. The renderer reuses the driver's
+153,600-byte framebuffer and allocates no second frame.
+
+The [pre-change RAM image](OPENWRT_25.12.6_MONITOR_2026-12-12.md#build-and-boot)
+contained a 10,512,288-byte raw kernel including initramfs and a
+10,209-byte appended device tree. Link alignment, string merging and the
+compressed userspace files can affect the final image delta. The object
+measurement does not establish the change in free RAM on the printer.
 
 **TARGET · UNPROVEN.** On the next supervised RAM boot from a verified
 manual full build, check the [first-frame goal](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-3---reproducible-current-openwrt-image).

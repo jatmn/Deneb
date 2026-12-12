@@ -124,6 +124,8 @@ static void test_boot(void)
     deneb_boot_advance(panel, DENEB_BOOT_SERVICES);
     deneb_boot_advance(panel, DENEB_BOOT_PREINIT);
     check_frame(3);
+    deneb_boot_show(DENEB_BOOT_SERVICES);
+    assert(!splash);
     for (int stage = DENEB_BOOT_TOUCH; stage <= DENEB_BOOT_SETTINGS; ++stage) {
         unsigned before = flush_count;
         deneb_boot_show(stage);
@@ -132,6 +134,8 @@ static void test_boot(void)
         assert(lv_bar_get_value(progress) == stage);
         check_frame(stage);
         assert(!strstr(lv_label_get_text(boot_message), "boot."));
+        if (stage == DENEB_BOOT_BACKEND)
+            assert(!strcmp(lv_label_get_text(boot_message), locale_get("boot.service")));
     }
     assert(!setup_complete());
     screen_mgr_init();
