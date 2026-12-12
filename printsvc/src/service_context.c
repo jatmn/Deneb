@@ -25,6 +25,9 @@ void deneb_service_context_init(deneb_print_service_t *svc)
     deneb_heater_wait_init(&svc->heater_wait);
     svc->serial.fd = -1;
     svc->job_stream.fd = -1;
+#ifdef DENEB_IMAGE_STORAGE
+    svc->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
+#endif
     svc->last_status_probe_ms = -1;
 }
 
@@ -98,6 +101,9 @@ void deneb_service_context_close(deneb_print_service_t *svc)
         return;
 
     deneb_gcode_stream_close(&svc->job_stream);
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_release(&svc->storage);
+#endif
     svc->job_stream.line_number = 0;
     svc->job_active = 0;
     svc->job_started_at = 0;

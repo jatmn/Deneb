@@ -53,6 +53,13 @@ The monitor rejects control commands. The Web API, mDNS, lighttpd and
 Digital Factory are installed and disabled. Controller firmware and notices
 are data only. See the [host tests and printer checklist](../docs/evidence/OPENWRT_25.12.6_PACKAGES_2026-12-11.md).
 
+Step 5 adds a [startup screen](../docs/evidence/OPENWRT_STARTUP_2026-12-11.md)
+and [storage checks](../docs/evidence/OPENWRT_SD_STORAGE_2026-12-11.md).
+The monitor does not run setup, enroll a card or start a print.
+The interactive build omits the legacy installer and factory reset.
+The [signed update rehearsal](../docs/evidence/IMAGE_UPDATE_FORMAT_2026-12-11.md)
+runs on the host only.
+
 Nothing in step 1 writes flash or publishes a release.
 
 **Keep USB storage disconnected until the bootloader

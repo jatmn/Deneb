@@ -1,0 +1,30 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MPL-2.0
+
+# /etc/rc.common reads these after sourcing the script.
+# shellcheck disable=SC2034
+START=98
+# shellcheck disable=SC2034
+STOP=8
+# shellcheck disable=SC2034
+USE_PROCD=1
+CONF=/etc/deneb/lighttpd.conf
+
+start_service() {
+    /usr/libexec/deneb-web-certificate || return 1
+    /usr/sbin/lighttpd -tt -f "$CONF" || return 1
+    /etc/init.d/deneb-api start || return 1
+
+    procd_open_instance web
+    procd_set_param command /usr/sbin/lighttpd -f "$CONF" -D
+    procd_set_param respawn 3600 5 5
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+
+# This service controls the entire proxy stack, including Cura routes.
+# A future browser-only switch must keep both services running.
+stop_service() {
+    /etc/init.d/deneb-api stop
+}

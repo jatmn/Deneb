@@ -22,7 +22,16 @@
 #include "drivers/touch_driver.h"
 #include "screen_mgr.h"
 #include "locale.h"
+#if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+#include "sd_card.h"
+#endif
 #include "backend_comm.h"
+#ifdef DENEB_IMAGE_BOOT
+#include "boot_splash.h"
+#ifndef DENEB_STATUS_ONLY
+#include "screens/screen_setup.h"
+#endif
+#endif
 
 extern const screen_ops_t screen_home;
 extern const screen_ops_t screen_status;
@@ -120,6 +129,9 @@ static void run_main_loop(void)
             last_conflict_poll = now;
             const char *current = screen_mgr_current_name();
             if (strcmp(current, "print_conflict.title") != 0 &&
+#ifdef DENEB_IMAGE_BOOT
+                !deneb_setup_active() &&
+#endif
                 print_conflict_has_pending()) {
                 screen_mgr_push(&screen_print_conflict);
                 /* The new screen can schedule timers earlier than lvgl_wait. */
@@ -355,6 +367,9 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+#ifdef DENEB_IMAGE_BOOT
+    deneb_boot_show(DENEB_BOOT_TOUCH);
+#endif
     if (touch_driver_init() < 0) {
         fprintf(stderr, "deneb-ui: touchscreen init failed (continuing)\n");
 #if !defined(_WIN32)
@@ -362,6 +377,9 @@ int main(int argc, char *argv[])
 #endif
     }
 
+#ifdef DENEB_IMAGE_BOOT
+    deneb_boot_show(DENEB_BOOT_SERVICE);
+#endif
     if (backend_init() < 0) {
         fprintf(stderr, "deneb-ui: backend init failed (continuing without IPC)\n");
 #if !defined(_WIN32)
@@ -369,12 +387,27 @@ int main(int argc, char *argv[])
 #endif
     }
 
-    screen_mgr_init();
-#ifndef DENEB_STATUS_ONLY
-    screen_mgr_push(&screen_home);
+#ifdef DENEB_IMAGE_BOOT
+    deneb_boot_show(DENEB_BOOT_SETTINGS);
 #endif
+#if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
     if (!screenshot_dir)
-        screen_mgr_push(&screen_status);
+        (void)deneb_sd_prepare();
+#endif
+    screen_mgr_init();
+#if defined(DENEB_IMAGE_BOOT) && !defined(DENEB_STATUS_ONLY)
+    if (screenshot_dir || !deneb_setup_begin())
+#endif
+    {
+#ifndef DENEB_STATUS_ONLY
+        screen_mgr_push(&screen_home);
+#endif
+        if (!screenshot_dir)
+            screen_mgr_push(&screen_status);
+    }
+#ifdef DENEB_IMAGE_BOOT
+    deneb_boot_finish();
+#endif
 
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
     frame_lighting_schedule_saved_apply();

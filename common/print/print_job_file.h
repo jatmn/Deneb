@@ -6,9 +6,12 @@
 #include <stdatomic.h>
 
 #define DENEB_PRINT_JOB_USB_SCAN_DIR "/mnt/sda1"
+#ifndef DENEB_PRINT_JOB_LOCAL_SCAN_DIR
 #define DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/home/3D"
+#endif
+#define DENEB_PRINT_JOB_SPOOL_NAME "deneb-uploads"
 #ifndef DENEB_PRINT_JOB_SPOOL_DIR
-#define DENEB_PRINT_JOB_SPOOL_DIR "/home/3D/deneb-uploads"
+#define DENEB_PRINT_JOB_SPOOL_DIR DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_SPOOL_NAME
 #endif
 #ifndef DENEB_ACTIVE_THUMB_PATH
 #define DENEB_ACTIVE_THUMB_PATH "/tmp/deneb-active-thumb.rgb565"

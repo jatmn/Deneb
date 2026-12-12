@@ -145,8 +145,10 @@ int fb_driver_init(void)
         return -1;
     }
 
-    /* Clear framebuffer to black */
+#ifndef DENEB_IMAGE_BOOT
+    /* The image draws an opaque splash as its first frame. */
     memset(fb_mem, 0, fb_size);
+#endif
 
     /* Create LVGL v9 display */
     disp = lv_display_create(FB_WIDTH, FB_HEIGHT);

@@ -193,6 +193,7 @@
   "web.settings.new_password": "New Password",
   "web.settings.change_password": "Change Password",
   "web.settings.language": "Language",
+  "web.setup.pair": "Kopplungscode von deneb-api --pair",
   "web.setup.subtitle": "Set up access to your printer web interface",
   "web.setup.password": "Choose a password",
   "web.setup.confirm": "Confirm password",

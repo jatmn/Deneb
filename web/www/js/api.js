@@ -19,7 +19,7 @@ Deneb.api = {
     request: function(method, path, body) {
         var opts = {
             method: method,
-            headers: {}
+            headers: { 'X-Deneb-Request': '1' }
         };
         if (this.token) {
             opts.headers['Authorization'] = 'Bearer ' + this.token;
