@@ -57,7 +57,16 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
         return -1;
     }
 
+#ifdef DENEB_IMAGE_STORAGE
+    if (svc->storage.lock >= 0 || deneb_sd_acquire(&svc->storage) < 0) {
+        deneb_command_reply_error(reply, reply_sz, "storage unavailable or maintenance active");
+        return -1;
+    }
+#endif
     if (deneb_gcode_stream_open(&svc->job_stream, cmd->file) != 0) {
+#ifdef DENEB_IMAGE_STORAGE
+        deneb_sd_release(&svc->storage);
+#endif
         svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE,
                                              "failed to open job file");
         deneb_command_reply_error(reply, reply_sz, "failed to open job file");
@@ -72,6 +81,9 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
         if (deneb_print_job_file_check_build_volume(&meta, bv_error,
                                                      sizeof(bv_error)) < 0) {
             deneb_gcode_stream_close(&svc->job_stream);
+#ifdef DENEB_IMAGE_STORAGE
+            deneb_sd_release(&svc->storage);
+#endif
             deneb_command_reply_error(reply, reply_sz, bv_error);
             return -1;
         }

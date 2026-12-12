@@ -34,6 +34,9 @@
 #include "backend_zmq.h"
 #include "df_bridge.h"
 #include "print_string.h"
+#ifdef DENEB_IMAGE_STORAGE
+#include "sd_card.h"
+#endif
 
 #ifndef DENEB_API_SOCKET_PATH
 #define DENEB_API_SOCKET_PATH "/var/run/deneb-api.sock"
@@ -67,6 +70,9 @@ static int sse_client_count = 0;
 static uint64_t sse_last_push_ms = 0;
 
 typedef struct {
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t storage;
+#endif
     char path[HTTP_MAX_PATH];
     char authorization[HTTP_HEADER_VALUE_SIZE];
     char upload_path[sizeof(UPLOAD_FILE_TEMPLATE)];
@@ -343,6 +349,9 @@ static void release_upload(upload_t *upload)
     if (upload->temp_fd >= 0)
         close(upload->temp_fd);
     unlink(upload->request->upload_path);
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_release(&upload->request->storage);
+#endif
     free(upload->request);
     upload->request = NULL;
 }
@@ -473,6 +482,14 @@ static void set_upload_failed(http_response_t *resp)
     api_http_set_body_str(resp, "{\"message\":\"Upload failed\"}");
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+static void set_storage_unavailable(http_response_t *resp)
+{
+    resp->status_code = 503;
+    api_http_set_body_str(resp, "{\"message\":\"Storage unavailable or maintenance active\"}");
+}
+#endif
+
 static int upload_peer_gone(int fd)
 {
     /* A write-side half-close still allows the upstream to read our reply. */
@@ -484,6 +501,14 @@ static void *prepare_print_upload(void *unused)
 {
     (void)unused;
     const upload_request_t *request = preparation.upload->request;
+#ifdef DENEB_IMAGE_STORAGE
+    if (deneb_sd_inspect(NULL, false) != DENEB_SD_READY) {
+        preparation.prepared = 0;
+        set_storage_unavailable(&preparation.response);
+        wake_event_loop();
+        return NULL;
+    }
+#endif
     preparation.prepared = api_print_job_prepare_upload(
         request->multipart_boundary, request->upload_path,
         &preparation.files, &preparation.response,
@@ -497,6 +522,12 @@ static bool collect_print_upload(bool status_pending)
     upload_t *upload = preparation.upload;
     int fd = upload->client_fd;
     int respond = running && fd >= 0 && !upload_peer_gone(fd);
+#ifdef DENEB_IMAGE_STORAGE
+    if (respond && preparation.prepared && deneb_sd_inspect(NULL, false) != DENEB_SD_READY) {
+        set_storage_unavailable(&preparation.response);
+        preparation.prepared = 0;
+    }
+#endif
     if (respond && preparation.prepared) {
         status_pending = backend_zmq_poll();
         api_print_job_commit_upload(&preparation.files, &preparation.response);
@@ -652,9 +683,18 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     saved->upload_size = 0;
     saved->body_prefix_len = req->body_len < req->content_length ?
         req->body_len : req->content_length;
+#ifdef DENEB_IMAGE_STORAGE
+    if (deneb_sd_acquire(&saved->storage) < 0) {
+        free(saved);
+        return -2;
+    }
+#endif
     int temp_fd = mkostemp(saved->upload_path, O_CLOEXEC);
     if (temp_fd < 0) {
         perror("mkostemp");
+#ifdef DENEB_IMAGE_STORAGE
+        deneb_sd_release(&saved->storage);
+#endif
         free(saved);
         return -1;
     }
@@ -700,9 +740,15 @@ static void handle_client(int fd)
     } else if (req.is_multipart && strcmp(req.method, "POST") == 0) {
         const char *body_start = strstr(buf, "\r\n\r\n");
         const char *body = body_start ? body_start + 4 : buf + n;
-        if (start_upload(fd, &req, body, (size_t)(buf + n - body)) == 0)
+        int result = start_upload(fd, &req, body, (size_t)(buf + n - body));
+        if (result == 0)
             return;
-        set_upload_failed(&resp);
+#ifdef DENEB_IMAGE_STORAGE
+        if (result == -2)
+            set_storage_unavailable(&resp);
+        else
+#endif
+            set_upload_failed(&resp);
     } else {
         backend_zmq_poll();
         api_http_route(&req, &resp);

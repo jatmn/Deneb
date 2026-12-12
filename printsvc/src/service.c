@@ -248,7 +248,7 @@ int deneb_print_service_handle_command(deneb_print_service_t *svc,
     return deneb_service_command_handle(svc, cmd, reply, reply_sz);
 }
 
-int deneb_print_service_poll_job(deneb_print_service_t *svc)
+static int poll_job(deneb_print_service_t *svc)
 {
     deneb_job_streamer_t streamer;
     char abort_reply[128];
@@ -265,6 +265,16 @@ int deneb_print_service_poll_job(deneb_print_service_t *svc)
         return deneb_gcode_control_poll(svc);
 
     return deneb_job_streamer_poll(&streamer);
+}
+
+int deneb_print_service_poll_job(deneb_print_service_t *svc)
+{
+    int result = poll_job(svc);
+#ifdef DENEB_IMAGE_STORAGE
+    if (svc && svc->storage.lock >= 0 && !deneb_print_service_has_active_work(svc))
+        deneb_sd_release(&svc->storage);
+#endif
+    return result;
 }
 
 void deneb_print_service_close(deneb_print_service_t *svc)

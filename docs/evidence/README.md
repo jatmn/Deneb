@@ -5,6 +5,8 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [WEB_HTTPS_2026-12-11.md](WEB_HTTPS_2026-12-11.md) | Step 5 per-printer HTTPS, host proxy tests and remaining device checks |
+| [IMAGE_UPDATE_FORMAT_2026-12-11.md](IMAGE_UPDATE_FORMAT_2026-12-11.md) | Step 5 offline signed update framing and component version checks |
 | [INSTALL_REHEARSAL_2026-12-11.md](INSTALL_REHEARSAL_2026-12-11.md) | Step 4 image framing, generic profile rejection and one-file transport |
 | [AVR_APPLICATION_REHEARSAL_2026-12-11.md](AVR_APPLICATION_REHEARSAL_2026-12-11.md) | Step 3 native inspection and STK500v2 simulation using the carried firmware |
 | [STOCK_RECOVERY_PREFLIGHT_2026-12-11.md](STOCK_RECOVERY_PREFLIGHT_2026-12-11.md) | Step 2 stock download, raw payload checks and supervised recovery gates |
@@ -18,9 +20,11 @@ separate from current status and planning.
 | [MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md](MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md) | Current-toolchain MIPS shared ZeroMQ/C++ runtime size, ABI, compatibility, and license evaluation (scoped to Phase 3 OpenWrt image) |
 | [STATE_MACHINE_REPAIRS_2026-11-09.md](STATE_MACHINE_REPAIRS_2026-11-09.md) | State-transition source repairs, host regression boundaries and dispositions for all 49 audited workflows |
 | [TARGET_AUTOMATION_2026-07-10.md](TARGET_AUTOMATION_2026-07-10.md) | Latest bounded target automation, safety limits, passes, blocked tests, and discovered defects |
+| [OPENWRT_STARTUP_2026-12-11.md](OPENWRT_STARTUP_2026-12-11.md) | Step 5 Deneb splash and first-run setup on a simulated touchscreen |
 | [BASELINE_MEASUREMENTS.md](BASELINE_MEASUREMENTS.md) | Historical stock and Deneb resource measurements |
 | [FIRMWARE_AUDIT.md](FIRMWARE_AUDIT.md) | Stock firmware/platform inventory and dated device snapshots |
 | [DF_LIFECYCLE_CLASSIFICATION.md](DF_LIFECYCLE_CLASSIFICATION.md) | Digital Factory lifecycle measurements and ownership investigation |
+| [OPENWRT_SD_STORAGE_2026-12-11.md](OPENWRT_SD_STORAGE_2026-12-11.md) | Step 5 microSD checks, first-card receipt and job, upload and maintenance exclusion on the host |
 | [SD_CARD_STORAGE_FINDINGS.md](SD_CARD_STORAGE_FINDINGS.md) | Storage layout, filesystem finding, repair, and verification |
 | [PRINTSVC_LEGACY_PARITY_AUDIT.md](PRINTSVC_LEGACY_PARITY_AUDIT.md) | Legacy native-print-service parity investigation |
 | [PRINTSVC_STOCK_PARITY_REVIEW.md](PRINTSVC_STOCK_PARITY_REVIEW.md) | Stock/native behavior comparison |

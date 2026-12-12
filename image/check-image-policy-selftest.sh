@@ -59,6 +59,8 @@ cat > "$manifest" <<'EOF'
 base-files - 1
 lighttpd - 1
 lighttpd-mod-proxy - 1
+lighttpd-mod-mbedtls - 1
+px5g-mbedtls - 1
 libzmq-nc - 1
 deneb-ui - 1
 deneb-dfsvc - 1
@@ -93,11 +95,18 @@ seed_clean() {
     for exe in usr/sbin/deneb-motion-firmware-verify usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
         cp "$tmp/wpa_clean" "$dir/$exe"
     done
+    echo mod_redirect >> "$dir/usr/sbin/lighttpd"
     echo 'Deneb RAM test - status only' >> "$dir/usr/bin/deneb-ui"
     echo '--status-only controller status only' >> "$dir/usr/bin/deneb-printsvc"
-    for data in etc/deneb/locales/en.json etc/deneb/lighttpd.conf www/deneb/index.html usr/lib/lighttpd/mod_proxy.so; do
+    for data in etc/deneb/locales/en.json www/deneb/index.html usr/lib/lighttpd/mod_{proxy,mbedtls}.so; do
         echo test > "$dir/$data"
     done
+    local web="$script_dir/packages/deneb-web/files"
+    mkdir -p "$dir/usr/libexec"
+    cp "$tmp/wpa_clean" "$dir/usr/sbin/px5g"
+    cp "$web/lighttpd.conf" "$dir/etc/deneb/"
+    cp "$web/deneb-web-certificate" "$dir/usr/libexec/"
+    cp "$web/deneb-web.init" "$dir/etc/init.d/deneb-web"
     (cd "$script_dir/.." && cp --parents motion-controller/stock/{cygnus-marlin.hex,README.md} LICENSES/GPL-3.0-or-later.txt "$dir/usr/share/deneb/")
 }
 
@@ -154,6 +163,18 @@ expect_fail 'modified controller image' 'missing or changed motion-controller/st
 seed_clean "$root"
 sed '/^deneb-ui /d' "$manifest" > "$tmp/incomplete"
 expect_fail 'missing package' 'required package missing from manifest: deneb-ui' "$root" "$tmp/incomplete"
+mkdir "$root/etc/deneb/tls"
+expect_fail 'baked-in TLS identity' 'preinstalled Web TLS' "$root" "$manifest"
+rmdir "$root/etc/deneb/tls"
+echo test > "$root/etc/deneb/lighttpd.conf"
+expect_fail 'replaced HTTPS config' 'changed HTTPS service' "$root" "$manifest"
+seed_clean "$root"
+cp "$tmp/wpa_clean" "$root/usr/sbin/lighttpd"
+expect_fail "missing redirect" "missing built-in Web redirect" "$root" "$manifest"
+seed_clean "$root"
+rm "$root/usr/lib/lighttpd/mod_mbedtls.so"
+expect_fail 'absent TLS module' 'missing Web TLS runtime' "$root" "$manifest"
+seed_clean "$root"
 
 
 mkdir -p "$root/etc/rc.button"

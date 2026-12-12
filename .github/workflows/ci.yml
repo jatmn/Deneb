@@ -240,6 +240,9 @@ jobs:
       - name: Confirm shellcheck and image selftest tools
         run: |
           packages=()
+          if ! command -v openssl >/dev/null; then
+            packages+=(openssl)
+          fi
           if ! command -v jq >/dev/null; then
             packages+=(jq)
           fi
@@ -267,6 +270,7 @@ jobs:
           sh tools/write-package-checksum-selftest.sh
           bash tools/check-stock-recovery-selftest.sh
           bash tools/rehearse-install-selftest.sh
+          bash tools/check-image-update-selftest.sh
           shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
           shellcheck image/stage-packages.sh image/openwrt-pin.sh image/build-archives.sh image/build-archives-selftest.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh image/check-image-policy-selftest.sh image/check-ramboot.sh image/check-ramboot-selftest.sh
           sh tools/ssh-bootstrap-patch-selftest.sh
@@ -384,7 +388,7 @@ jobs:
 
       - name: Install native host libraries
         run: |
-          packages=(bzip2 libzmq3-dev lighttpd openssl unzip)
+          packages=(bzip2 libzmq3-dev lighttpd lighttpd-mod-openssl openssl unzip)
           if ! command -v cmake >/dev/null; then
             packages+=(cmake)
           fi

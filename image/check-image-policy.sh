@@ -223,6 +223,21 @@ else
     fi
 fi
 
+# The first explicit Web service start must create its own key.
+web_files=$(cd -- "$(dirname -- "$0")/packages/deneb-web/files" && pwd)
+grep -aFq mod_redirect "$rootfs/usr/sbin/lighttpd" || fail "missing built-in Web redirect module"
+if [[ -e $rootfs/etc/deneb/tls || -L $rootfs/etc/deneb/tls ]]; then
+    fail 'unexpected preinstalled Web TLS identity directory'
+fi
+[[ -x $rootfs/usr/sbin/px5g && -s $rootfs/usr/lib/lighttpd/mod_mbedtls.so ]] ||
+    fail 'missing Web TLS runtime'
+if [[ ! -x $rootfs/usr/libexec/deneb-web-certificate ]] ||
+    ! cmp -s "$web_files/deneb-web-certificate" "$rootfs/usr/libexec/deneb-web-certificate" ||
+    ! cmp -s "$web_files/deneb-web.init" "$rootfs/etc/init.d/deneb-web" ||
+    ! cmp -s "$web_files/lighttpd.conf" "$rootfs/etc/deneb/lighttpd.conf"; then
+    fail 'missing or changed HTTPS service configuration'
+fi
+
 # 3. The RAM test owns only the status service and touchscreen at startup.
 for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui deneb-printsvc; do
     [ -x "$rootfs/etc/init.d/$service" ] || fail "missing init script for $service"
@@ -267,7 +282,7 @@ done
 
 # 4. Installed package manifest checks.
 pkgs=$(awk '{ print $1 }' "$manifest")
-for required_pkg in dropbear wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
+for required_pkg in dropbear wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy lighttpd-mod-mbedtls px5g-mbedtls libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
     if ! printf '%s\n' "$pkgs" | grep -Fxq "$required_pkg"; then
         fail "required package missing from manifest: $required_pkg"
     fi

@@ -1,0 +1,9 @@
+SPDX-FileCopyrightText: 2009 Steven Barth
+SPDX-FileCopyrightText: 2014 Felix Fietkau
+SPDX-License-Identifier: LGPL-2.1-only
+
+px5g, embedded X.509 key and certificate generator, OpenWrt 25.12.6
+https://github.com/openwrt/openwrt/tree/64900e756efa667774214f9c6b17c113222e01f7/package/utils/px5g-mbedtls
+
+The unmodified generator is distributed under the GNU Lesser General
+Public License version 2.1, without warranty. See LICENSES/LGPL-2.1-only.txt.

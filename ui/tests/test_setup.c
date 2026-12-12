@@ -1,0 +1,178 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#undef NDEBUG
+#include "../src/boot_splash.c"
+#include "../src/screens/screen_setup.c"
+
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+
+static unsigned flush_count;
+static deneb_sd_state_t media = DENEB_SD_MISSING;
+
+deneb_sd_state_t deneb_sd_prepare(void) { return media; }
+
+static unsigned commands;
+int __wrap_system(const char *command)
+{
+    assert(strstr(command, "deneb.system.language='nl'"));
+    ++commands;
+    return 0;
+}
+
+static lv_obj_t *blank(void)
+{
+    return ui_create_screen(0, 0, false);
+}
+
+const screen_ops_t screen_home = {.name = "home", .create = blank};
+const screen_ops_t screen_status = {.name = "status", .create = blank, .show_back = true};
+
+static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
+{
+    assert(area && pixels);
+    ++flush_count;
+    lv_display_flush_ready(display);
+}
+
+static lv_obj_t *setup_page(void)
+{
+    assert(!strcmp(screen_mgr_current_name(), "setup.title"));
+    lv_obj_t *root = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_update_layout(root);
+    lv_obj_t *body = lv_obj_get_child(root, -3);
+    lv_obj_t *left = lv_obj_get_child(root, -2);
+    lv_obj_t *right = lv_obj_get_child(root, -1);
+    assert(lv_obj_get_y2(body) < lv_obj_get_y(left));
+    assert(lv_obj_get_x2(left) < lv_obj_get_x(right));
+    assert(lv_obj_get_width(lv_obj_get_child(left, 0)) <= lv_obj_get_width(left));
+    assert(lv_obj_get_width(lv_obj_get_child(right, 0)) <= lv_obj_get_width(right));
+    return root;
+}
+
+static void click(int index, const char *text)
+{
+    lv_obj_t *button = lv_obj_get_child(setup_page(), index);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(button, 0)), text));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+}
+
+static void check_message(const char *text)
+{
+    assert(strstr(lv_label_get_text(lv_obj_get_child(setup_page(), -3)), text));
+}
+
+static void test_boot(void)
+{
+    for (int stage = DENEB_BOOT_TOUCH; stage <= DENEB_BOOT_SETTINGS; ++stage) {
+        unsigned before = flush_count;
+        deneb_boot_show(stage);
+        assert(flush_count > before);
+        assert(lv_obj_get_width(splash) == 320 && lv_obj_get_height(splash) == 240);
+        assert(lv_bar_get_value(progress) == stage + 1);
+        assert(!strstr(lv_label_get_text(boot_message), "boot."));
+    }
+    assert(!setup_complete());
+    screen_mgr_init();
+    assert(deneb_setup_begin() && deneb_setup_active());
+    deneb_boot_finish();
+    assert(!splash && !progress && !boot_message);
+    assert(screen_mgr_depth() == 1);
+}
+
+static void test_setup(void)
+{
+    check_message("microSD");
+    click(-2, "Language");
+    assert(deneb_setup_active() && !strcmp(screen_mgr_current_name(), "settings.language"));
+    lv_obj_t *languages = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
+    assert(commands == 1 && !strcmp(locale_current(), "nl"));
+    screen_mgr_pop();
+    click(-1, "Next");
+    check_message("4 GB minimum");
+    click(-2, "Back");
+    media = DENEB_SD_READ_ONLY;
+    click(-1, "Next");
+    check_message("another microSD card");
+    click(-2, "Back");
+    media = DENEB_SD_CHANGED;
+    click(-1, "Next");
+    check_message("Card changed");
+    click(-2, "Back");
+    media = DENEB_SD_READY;
+    click(-1, "Next");
+    check_message("ready");
+    click(-1, "Next");
+    check_message("local network");
+    assert(!setup_complete());
+
+    int lock = open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600);
+    assert(lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB));
+    click(-1, "Finish");
+    assert(!setup_complete() && deneb_setup_active());
+    check_message("Try again");
+    assert(!close(lock));
+    click(-1, "Try again");
+    assert(setup_complete() && !deneb_setup_active());
+    assert(screen_mgr_depth() == 2 && !strcmp(screen_mgr_current_name(), "status"));
+    assert(!deneb_setup_begin()); /* next startup */
+    assert(save_setup()); /* idempotent */
+    assert(!unlink(DENEB_SETUP_DIR "/" SETUP_MARKER)); /* simulate reset */
+    assert(!setup_complete());
+}
+
+static void test_continue_once(void)
+{
+    assert(deneb_setup_begin());
+    click(-1, "Next");
+    click(-1, "Next");
+    assert(!chmod(DENEB_SETUP_DIR, 0777));
+    click(-1, "Finish");
+    click(-2, "Continue once");
+    assert(!chmod(DENEB_SETUP_DIR, 0700));
+    assert(!deneb_setup_active() && !setup_complete());
+    assert(!strcmp(screen_mgr_current_name(), "status"));
+}
+
+static void test_invalid_marker(void)
+{
+    const char *path = DENEB_SETUP_DIR "/" SETUP_MARKER;
+    assert(!symlink("../maintenance.lock", path));
+    assert(!setup_complete() && !save_setup());
+    assert(!unlink(path));
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    assert(fd >= 0 && write(fd, "?", 1) == 1 && !close(fd));
+    assert(!setup_complete() && !save_setup());
+    struct stat st;
+    assert(!stat(path, &st) && st.st_size == 1);
+    assert(!unlink(path));
+    assert(!chmod(DENEB_SETUP_DIR, 0777));
+    assert(!save_setup());
+    assert(!chmod(DENEB_SETUP_DIR, 0700));
+}
+
+int main(void)
+{
+    char tmp[] = "./setup-XXXXXX";
+    assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
+    lv_init();
+    deneb_fonts_init();
+    assert(!locale_init("en"));
+    static uint16_t buffer[320 * 40];
+    lv_display_t *display = lv_display_create(320, 240);
+    assert(display);
+    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_buffers(display, buffer, NULL, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(display, flush);
+    test_boot();
+    test_setup();
+    test_invalid_marker();
+    test_continue_once();
+    locale_deinit();
+    lv_deinit();
+    assert(!unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
+    assert(!chdir("..") && !rmdir(tmp));
+    return 0;
+}

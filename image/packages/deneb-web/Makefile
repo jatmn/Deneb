@@ -15,13 +15,14 @@ define Package/deneb-web
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Deneb web UI, API and discovery
-  DEPENDS:=+libzmq-nc +libpthread +lighttpd +lighttpd-mod-proxy
+  DEPENDS:=+libzmq-nc +libpthread +lighttpd +lighttpd-mod-proxy +lighttpd-mod-mbedtls +px5g-mbedtls
 endef
 
 CMAKE_SOURCE_SUBDIR:=web
 CMAKE_BINARY_SUBDIR:=build
 CMAKE_OPTIONS += \
 	-DCMAKE_BUILD_TYPE=MinSizeRel \
+	-DDENEB_IMAGE_STORAGE=ON \
 	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version)
 
 define Build/Prepare
@@ -36,8 +37,10 @@ define Package/deneb-web/install
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-mdns $(1)/usr/bin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/web/init/deneb-api.init $(1)/etc/init.d/deneb-api
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/web/init/deneb-mdns.init $(1)/etc/init.d/deneb-mdns
-	$(INSTALL_BIN) $(PKG_BUILD_DIR)/web/init/deneb-web.init $(1)/etc/init.d/deneb-web
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/web/lighttpd.conf $(1)/etc/deneb/
+	$(INSTALL_DIR) $(1)/usr/libexec
+	$(INSTALL_BIN) ./files/deneb-web-certificate $(1)/usr/libexec/
+	$(INSTALL_BIN) ./files/deneb-web.init $(1)/etc/init.d/deneb-web
+	$(INSTALL_DATA) ./files/lighttpd.conf $(1)/etc/deneb/
 	$(CP) $(PKG_BUILD_DIR)/web/www/* $(1)/www/deneb/
 endef
 

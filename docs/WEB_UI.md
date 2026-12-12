@@ -9,6 +9,16 @@ required for a first-class Web experience.
 
 ## Architecture
 
+The RAM image keeps Web services off at boot. Its [HTTPS service](evidence/WEB_HTTPS_2026-12-11.md)
+uses port 443 for pages and Web actions. Plain HTTP page requests redirect
+to HTTPS, and the server denies plain Web API requests. Only the Cura
+`/cluster-api/v1/` interface remains available over plain HTTP. The first
+explicit service start creates a self-signed certificate. Browsers warn
+because they do not already trust that identity. Verify the fingerprint
+locally before entering a password. This is **SOURCE + HOST** evidence.
+
+The following diagram describes the stock-based update.
+
 ```
 Browser/Cura  --->  lighttpd (:80)  --->  deneb-api (Unix socket)
      |                 |                         |
@@ -65,7 +75,7 @@ backend.
 | HTTP connection handling, keep-alive, headers, limits, timeouts, slow clients | **lighttpd** wherever supported and measured |
 | Security headers and sensitive-path denial | **lighttpd** |
 | Maintenance/degraded page while the API restarts | **lighttpd** |
-| TLS termination and bounded access logging | **lighttpd**. TLS is decided for the Deneb image: the Web UI is served over HTTPS before an image is offered to users (owner decision, 2026-12-10; [roadmap Phase 4 item 12](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)). The current static build excludes the TLS and access-log modules, so flash/RAM/CPU and SD-write cost must be measured. Access logging stays to be evaluated |
+| TLS termination and bounded access logging | **lighttpd**. The image selects `mod_mbedtls`. Measure flash, RAM and CPU on the printer before release ([roadmap Phase 4 item 12](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)). Access logging stays to be evaluated. |
 | Static locale/version assets | **Candidate for lighttpd** when responses can be generated at install/build time without becoming stale |
 | Raw HTTP parsing and response framing inside `deneb-api` | **Evaluate FastCGI/SCGI-style offload** so lighttpd owns transport lifecycle; current build includes only the proxy path |
 | SSE transport | **Shared boundary**: lighttpd owns the client/proxy connection; `deneb-api` generates printer events and must close disconnected backend sockets correctly |
@@ -73,7 +83,12 @@ backend.
 | Authentication | **Application-owned by default** because setup, bearer sessions, Digest compatibility, Open Access, and intentionally unauthenticated Cura routes are policy-sensitive; optional edge authentication can only be defense in depth |
 | Printer/Cura JSON, safety rules, print actions, ZMQ, pending jobs | **Keep in `deneb-api` or shared native print libraries** |
 
-The packaged lighttpd 1.4.85 build currently includes only `mod_access`,
+The image uses built-in `mod_redirect`, `mod_access` and `mod_setenv`
+with `mod_proxy` and `mod_mbedtls` as loadable modules. The maintenance
+service controls the whole proxy and its API. Stopping both is distinct
+from the planned browser-only switch, which must leave Cura available.
+
+The stock-based lighttpd 1.4.85 build includes only `mod_access`,
 `mod_alias`, `mod_indexfile`, `mod_staticfile`, `mod_setenv`, and `mod_proxy`.
 Adding authentication, access logging, TLS, FastCGI/SCGI, compression, or other
 modules is an explicit resource and security decision, not a free capability.
