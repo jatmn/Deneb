@@ -30,8 +30,16 @@ function certificate(dir, shouldSucceed = true) {
     assert.deepEqual(fs.readdirSync(dir), ['server.pem']);
     const file = path.join(dir, 'server.pem');
     assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-    const pem = fs.readFileSync(file);
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    let pem;
+    try {
+        const stat = fs.fstatSync(fd);
+        assert.ok(stat.isFile());
+        assert.equal(stat.mode & 0o777, 0o600);
+        pem = fs.readFileSync(fd);
+    } finally {
+        fs.closeSync(fd);
+    }
     const cert = new X509Certificate(pem);
     assert.ok(cert.verify(cert.publicKey));
     assert.ok(cert.checkPrivateKey(createPrivateKey(pem)));
