@@ -105,7 +105,7 @@ It is updated in the same change that starts or finishes a step.
 | Step | What it delivers | State |
 | ---: | --- | --- |
 | 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | In progress. The base image booted from RAM to a serial console, and its display driver drew a test picture on the printer screen with the right layout and colours. The printer reported taps at the centre and all four corners. Five of 20 taps landed more than 15 pixels from the target on one axis. The backlight switched off and on without sounding the buzzer. The printer read the reset button as pressed and released without rebooting or taking another action. The test did not capture both a full short press and a full long press. The build now includes the touchscreen status screen and a controller monitor. Testing those together on the printer is still pending |
-| 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | Not started |
+| 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | The recovery file was checked on a computer. Recovery on the printer is untested |
 | 3 | Deneb's own tool writes the motion-controller firmware | The tool exists and passes tests on a computer. It has never written to a printer |
 | 4 | Install from UltiMaker firmware with one file | Not started |
 | 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | Not started. The earlier builds and releases are stopped |
