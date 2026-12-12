@@ -68,6 +68,13 @@ lines that exceed the parser's bounds before dispatch.
 - CANCEL_MANUAL<{"operation":"<id>"}     - Cancel an active manual/macro operation by token
 - PAUSE<{}                               - Pause print
 - RESUME<{}                              - Resume print
+- CHECK_IDLE<{}                          - Check for idle before clearing a queued job
+
+Cluster PAUSE, RESUME and ABORT requests carry `{"uuid":"<job UUID>"}`
+in place of the empty object. The service returns `"status":"stale"` if
+the active UUID differs. CHECK_IDLE is a read-only service query. It
+returns OK only in Idle or Complete with no fault or active work. A busy
+reply uses the same stale status. Neither refusal changes the job.
 
 ### Available Macro Files
 

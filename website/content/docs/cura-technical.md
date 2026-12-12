@@ -185,6 +185,11 @@ local client clear the queue with `DELETE /cluster-api/v1/print_jobs/{uuid}`.
 **This request aborts a matching active print.** Never
 automate this step or use it while the job status is uncertain.
 
+Before clearing a queue entry, Deneb checks with the print service. If
+the printer became busy, the request returns HTTP 409. If the service
+cannot confirm its state, it returns HTTP 503. In both cases the entry
+stays queued. Check the printer before deciding what to do next.
+
 Use the UUID from the upload reply or the cluster job list. Deneb assigns
 one if the upload has no usable job ID. Give each new job a distinct ID.
 Both routes return HTTP 409 for a placeholder or a different job's UUID.

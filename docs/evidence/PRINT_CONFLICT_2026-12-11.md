@@ -181,6 +181,18 @@ Registration and completion now replace the record by rename under the
 same queue lock. A host reader holding the old descriptor retained the
 complete original record while a new reader saw the completed one.
 
+The HTTP fixture held the Web status at idle and simulated a busy print
+service. Before the fix DELETE returned 204. The fixture now checks that
+the queue is locked during the service query and that a busy reply (409)
+or lost reply (503) leaves the record and claims byte-for-byte unchanged.
+An idle confirmation allowed the deletion. The service fixture refused
+idle confirmation during preparation, cleanup and a fault.
+
+After a refused Stop, a retry was sent. Repeated Stop requests for the
+same job sent one abort. A replacement UUID received a separate abort
+even without an intervening idle update. The Web RPC fixture checked the
+UUID in the Stop frame. These are host results only.
+
 ## Remaining target checks
 
 On an image with the full UI, verify the installed values against the

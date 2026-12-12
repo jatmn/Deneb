@@ -16,6 +16,7 @@ static deneb_command_type_t command_type_from_verb(const char *verb)
     if (strcmp(verb, DENEB_COMMAND_VERB_CANCEL_MANUAL) == 0) return DENEB_COMMAND_CANCEL_MANUAL;
     if (strcmp(verb, DENEB_COMMAND_VERB_PAUSE) == 0) return DENEB_COMMAND_PAUSE;
     if (strcmp(verb, DENEB_COMMAND_VERB_RESUME) == 0) return DENEB_COMMAND_RESUME;
+    if (strcmp(verb, DENEB_COMMAND_VERB_CHECK_IDLE) == 0) return DENEB_COMMAND_CHECK_IDLE;
     return DENEB_COMMAND_UNKNOWN;
 }
 
@@ -29,6 +30,7 @@ const char *deneb_command_type_name(deneb_command_type_t type)
         case DENEB_COMMAND_CANCEL_MANUAL: return DENEB_COMMAND_VERB_CANCEL_MANUAL;
         case DENEB_COMMAND_PAUSE: return DENEB_COMMAND_VERB_PAUSE;
         case DENEB_COMMAND_RESUME: return DENEB_COMMAND_VERB_RESUME;
+        case DENEB_COMMAND_CHECK_IDLE: return DENEB_COMMAND_VERB_CHECK_IDLE;
         default: return "UNKNOWN";
     }
 }
@@ -101,6 +103,8 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
     memcpy(out->payload, sep + 1, payload_len);
     out->payload[payload_len] = '\0';
 
+    if (out->type == DENEB_COMMAND_CHECK_IDLE)
+        return strcmp(out->payload, "{}") == 0 ? 0 : -1;
     if (out->type == DENEB_COMMAND_JOB) {
         if (deneb_command_extract_json_string(out->payload, "file", out->file,
                                              sizeof(out->file)) != 0) {

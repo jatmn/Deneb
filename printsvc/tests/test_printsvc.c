@@ -258,6 +258,17 @@ static void test_command_dispatch_policy(void)
 
     deneb_print_service_init(&svc);
     assert(deneb_command_dispatch_handle(NULL, &cmd, reply, sizeof(reply)) < 0);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) == 0);
+    assert(deneb_command_reply_result(reply, strlen(reply)) == 0);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<", reply, sizeof(reply)) < 0);
+    svc.status.fault = 1;
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) < 0);
+    assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE);
+    svc.status.fault = 0;
+    svc.finish_cleanup_pending = 1;
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) < 0);
+    assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE);
+    svc.finish_cleanup_pending = 0;
 
     /* The request was correct at the Web snapshot but another job is now
      * running. Exercise the final identity check through the real parser. */
@@ -266,6 +277,8 @@ static void test_command_dispatch_policy(void)
     deneb_job_lifecycle_start(&svc.status, "next.gcode", "Cura",
         "22222222-2222-4333-8aaa-bbbbbbbbbbbb", NULL, 0, 0);
     svc.job_active = 1;
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) < 0);
+    assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE);
     for (size_t i = 0; i < sizeof(verbs) / sizeof(verbs[0]); ++i) {
         char frame[96];
         snprintf(frame, sizeof(frame), "%s<{\"uuid\":\"%s\"}", verbs[i], id);

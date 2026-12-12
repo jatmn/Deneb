@@ -204,6 +204,7 @@ if(NODE_EXECUTABLE)
         add_executable(deneb-api-upload-fixture ${DENEB_API_SOURCES} tests/small_send_buffer.c)
         target_link_options(deneb-api-upload-fixture PRIVATE
             -Wl,--wrap=deneb_print_job_file_metadata_load
+            -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
             -Wl,--wrap=deneb_pending_job_file_finish_locked
             -Wl,--wrap=deneb_pending_job_file_clear_after_stop)
@@ -288,6 +289,7 @@ if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
             target_sources(deneb-${client}-rpc-tests PRIVATE
                 ../common/print/print_backend_route.c
                 ../common/print/print_history.c
+                ../common/print/print_job_summary.c
                 ../common/print/print_timing_rules.c
                 ../common/print/printer_status_response.c
                 ../common/print/status_payload.c)

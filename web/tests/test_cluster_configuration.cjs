@@ -129,7 +129,7 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(await action('cancel'), unknown);
     assert.deepEqual(await action('cancel'), unknown);
     assert.deepEqual(await action('continue'), unknown);
-    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT', 'JOB', 'ABORT']);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT', 'ABORT', 'JOB', 'ABORT']);
 
     // Lost Continue, then Cancel refused because there is no active print.
     queue(8, material);
@@ -141,8 +141,21 @@ async function checkPendingActions(socketPath, tmp) {
     assert.ok(!fs.existsSync(refused));
     assert.deepEqual(await action('continue'), unknown);
     const beforeClear = accepted();
-    assert.equal(beforeClear.length, 8);
+    assert.equal(beforeClear.length, 9);
     assert.equal(beforeClear.at(-1), 'JOB');
+    // The Web snapshot is idle, but the service may already be preparing
+    // the job. A busy service or lost confirmation must preserve the claim.
+    const queued = fs.readFileSync(file);
+    const claims = fs.readFileSync(file + '.lock');
+    for (const [flag, status] of [['service-busy', 409], ['idle-reply-lost', 503]]) {
+        const check = path.join(tmp, flag);
+        fs.writeFileSync(check, '');
+        await remove(guid, status);
+        assert.ok(!fs.existsSync(check));
+        assert.deepEqual(fs.readFileSync(file), queued);
+        assert.deepEqual(fs.readFileSync(file + '.lock'), claims);
+        assert.deepEqual(accepted(), beforeClear);
+    }
     assert.equal(await requestJson(socketPath, '/cluster-api/v1/print_jobs/' + guid,
         2000, null, 204, 'DELETE'), '');
     assert.ok(!fs.existsSync(file));
@@ -184,6 +197,22 @@ async function checkPendingActions(socketPath, tmp) {
         assert.equal(JSON.parse(fs.readFileSync(file))[0].uuid, fallbackGuid);
         assert.equal(await remove(guid, 204), '');
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME', 'ABORT', 'ABORT']);
+
+        // An explicit refusal permits a retry. Two successful Stops for
+        // this job must send just one scoped ABORT, even across callers.
+        const beforeStop = accepted();
+        fs.writeFileSync(refused, '');
+        await action('stop', 503);
+        assert.ok(!fs.existsSync(refused));
+        assert.deepEqual(await action('stop'), {message: 'OK'});
+        assert.deepEqual(await action('stop'), {message: 'OK'});
+        assert.deepEqual(accepted(), [...beforeStop, 'ABORT']);
+        assert.equal(JSON.parse(fs.readFileSync(file))[0].uuid, fallbackGuid);
+        fs.writeFileSync(path.join(tmp, 'replacement-job'), '');
+        assert.deepEqual(await action('stop', 200, fallbackGuid), {message: 'OK'});
+        assert.ok(!fs.existsSync(file));
+        await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"stop"', 200);
+        assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT']);
     } finally {
         fs.unlinkSync(paused);
     }

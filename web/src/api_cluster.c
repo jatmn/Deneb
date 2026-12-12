@@ -578,7 +578,8 @@ static int cluster_active_command(const deneb_print_job_summary_t *job,
 {
     if (!job->active || strcmp(job->uuid, uuid))
         return DENEB_COMMAND_STALE;
-    int rc = backend_zmq_send_job_action(uuid, plan->command);
+    int rc = plan->kind == DENEB_PRINT_ACTION_PLAN_STOP ?
+        backend_zmq_stop_print(uuid) : backend_zmq_send_job_action(uuid, plan->command);
     if (rc == 0 && plan->clear_pending_after_success &&
         deneb_pending_job_file_clear_after_stop_uuid(uuid) != 0)
         return DENEB_PENDING_CONFLICT_CLEANUP_FAILED;
@@ -668,6 +669,15 @@ void api_cluster_print_job_put(const http_request_t *req, http_response_t *resp)
     api_http_set_body_str(resp, "{\"message\":\"OK\"}");
 }
 
+static int confirm_idle(void)
+{
+    /* The status subscription can lag a completed start. Ask the service
+     * directly while the queue lock excludes another pending dispatch.
+     * A missing reply to this read-only query leaves the queue unchanged. */
+    int rc = backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}");
+    return rc == DENEB_COMMAND_UNCONFIRMED ? -1 : rc;
+}
+
 void api_cluster_print_job_delete(const http_request_t *req, http_response_t *resp)
 {
     deneb_print_action_plan_t plan;
@@ -680,7 +690,7 @@ void api_cluster_print_job_delete(const http_request_t *req, http_response_t *re
     backend_zmq_get_job_summary(&current);
     deneb_print_delete_action_plan(current.active, &plan);
     int result = current.active ? cluster_active_command(&current, uuid, &plan) :
-        deneb_pending_job_file_clear_uuid(uuid);
+        deneb_pending_job_file_clear_if_idle(uuid, confirm_idle);
     if (cluster_command_failed(result, plan.failure_message, resp))
         return;
 

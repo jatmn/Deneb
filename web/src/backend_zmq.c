@@ -24,6 +24,10 @@
 #include "print_state_rules.h"
 #include "status_state.h"
 
+#define STOP_INFLIGHT_MS 3000
+static deneb_print_stop_guard_t stop_guard;
+static char stop_uuid[64];
+
 static int pending_dispatch_start_allowed(void *ctx)
 {
     (void)ctx;
@@ -101,7 +105,13 @@ static deneb_print_backend_route_t backend_route = {
     DENEB_PRINTSVC_COMMAND_URL
 };
 
-int backend_zmq_init(void) { fprintf(stderr, "backend_zmq: stub mode\n"); state.connected = true; return 0; }
+int backend_zmq_init(void)
+{
+    fprintf(stderr, "backend_zmq: stub mode\n");
+    deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
+    state.connected = true;
+    return 0;
+}
 int backend_zmq_get_fd(void) { return -1; }
 bool backend_zmq_poll(void) { return false; }
 const printer_state_t *backend_zmq_get_state(void) { return &state; }
@@ -125,7 +135,9 @@ void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary)
 #ifdef DENEB_TEST_TRACE_PENDING
     paused = paused || access("paused-job", F_OK) == 0;
     if (paused)
-        uuid = "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
+        uuid = access("replacement-job", F_OK) == 0 ?
+            "22222222-2222-4333-8aaa-bbbbbbbbbbbb" :
+            "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
 #endif
     deneb_print_job_summary_init(summary, state.filename, uuid,
                                  state.source, state.has_error,
@@ -241,7 +253,6 @@ int backend_zmq_abort(void)
     return 0;
 #endif
 }
-int backend_zmq_stop_print(void) { return 0; }
 void backend_zmq_deinit(void) {}
 
 #else /* ========== REAL ZMQ IMPLEMENTATION ========== */
@@ -252,7 +263,6 @@ void backend_zmq_deinit(void) {}
 #define STATUS_TOPIC "10001"
 #define MAX_STATUS_MSGS 64
 #define MAX_STATUS_FRAME_SIZE 2048
-#define STOP_INFLIGHT_MS 3000
 #define STATUS_QUEUE_HWM 4
 /* Preserve the full JSON capacity when adding the SSE framing. */
 #define STATUS_EVENT_CAP (1536 + sizeof("data: \n\n") - 1)
@@ -272,7 +282,6 @@ static printer_state_t previous_state;
 static deneb_print_preheat_tracker_t preheat_tracker;
 static time_t current_print_start_time = 0;
 static char retained_print_filename[128];
-static deneb_print_stop_guard_t stop_guard;
 
 static void append_print_history(const printer_state_t *prev,
                                  const char *completion_label);
@@ -862,35 +871,6 @@ int backend_zmq_abort(void)
     return backend_zmq_send_command(DENEB_COMMAND_VERB_ABORT, "{}");
 }
 
-int backend_zmq_stop_print(void)
-{
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
-        return -1;
-
-    long long now_ms = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
-    if (deneb_print_stop_guard_inflight(&stop_guard, now_ms,
-                                        deneb_status_state_has_print_context(&state)))
-        return 0;
-    if (!deneb_print_stop_guard_begin(&stop_guard, now_ms))
-        return 0;
-
-    fprintf(stderr, "deneb-api: stop print command requested\n");
-    int rc = 0;
-
-    if (backend_zmq_abort() < 0)
-        rc = -1;
-
-    if (rc == 0) {
-        fprintf(stderr, "deneb-api: stop print command sent successfully\n");
-    } else {
-        deneb_print_stop_guard_clear(&stop_guard);
-        fprintf(stderr, "deneb-api: stop print command completed with one or more failures\n");
-    }
-
-    return rc;
-}
-
 void backend_zmq_deinit(void)
 {
     if (status_sock) { zmq_close(status_sock); status_sock = NULL; }
@@ -902,3 +882,31 @@ void backend_zmq_deinit(void)
 }
 
 #endif /* BACKEND_ZMQ_STUB */
+
+int backend_zmq_stop_print(const char *uuid)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return -1;
+
+    long long now_ms = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+    /* Share the guard across callers without suppressing a Stop for a
+     * replacement job, even if the intervening idle update was missed. */
+    deneb_print_job_summary_t job;
+    backend_zmq_get_job_summary(&job);
+    const char *key = uuid ? uuid : job.uuid;
+    if (strcmp(stop_uuid, key))
+        deneb_print_stop_guard_clear(&stop_guard);
+    if (deneb_print_stop_guard_inflight(&stop_guard, now_ms,
+                                        deneb_status_state_has_print_context(&state)))
+        return 0;
+    if (!deneb_print_stop_guard_begin(&stop_guard, now_ms))
+        return 0;
+
+    snprintf(stop_uuid, sizeof(stop_uuid), "%s", key);
+    int rc = uuid ? backend_zmq_send_job_action(uuid, DENEB_COMMAND_VERB_ABORT) :
+                    backend_zmq_abort();
+    if (rc != 0)
+        deneb_print_stop_guard_clear(&stop_guard);
+    return rc;
+}

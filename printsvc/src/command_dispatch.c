@@ -25,6 +25,15 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
         return -1;
     }
     switch (cmd->type) {
+        case DENEB_COMMAND_CHECK_IDLE:
+            if (svc->status.fault || deneb_print_service_has_active_work(svc) ||
+                (svc->status.state != DENEB_PRINT_STATE_IDLE &&
+                 svc->status.state != DENEB_PRINT_STATE_COMPLETE)) {
+                deneb_command_reply_json(reply, reply_sz, "stale", "Printer is busy");
+                return -1;
+            }
+            return deneb_command_reply_ok(reply, reply_sz, "idle");
+
         case DENEB_COMMAND_GCODE:
             return deneb_gcode_control_run(svc, cmd, reply, reply_sz);
 

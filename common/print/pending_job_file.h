@@ -133,7 +133,9 @@ int deneb_pending_job_file_same_path(const char *pending_path,
                                      const char *candidate_path);
 int deneb_pending_job_file_clear(const char *path);
 int deneb_pending_job_file_clear_default(void);
-int deneb_pending_job_file_clear_uuid(const char *uuid);
+/* Run the service check after validating the UUID, under the queue lock.
+ * Only an explicit idle confirmation permits removal. */
+int deneb_pending_job_file_clear_if_idle(const char *uuid, int (*confirm_idle)(void));
 int deneb_pending_job_file_clear_after_stop_uuid(const char *uuid);
 int deneb_pending_job_file_clear_after_stop(void);
 int deneb_pending_job_file_read_raw_array(const char *path,

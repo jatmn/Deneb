@@ -73,7 +73,7 @@ static int dispatch_abort(void *ctx)
 static int dispatch_stop(void *ctx)
 {
     (void)ctx;
-    return backend_zmq_stop_print();
+    return backend_zmq_stop_print(NULL);
 }
 
 static int dispatch_clear_pending(void *ctx)

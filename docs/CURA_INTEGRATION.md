@@ -116,6 +116,12 @@ client clear the queue with `DELETE /cluster-api/v1/print_jobs/{uuid}`.
 Success returns an empty HTTP 204. **DELETE aborts a matching active print.**
 Never send it as an automatic fallback or while the outcome is uncertain.
 
+Before clearing a queued job, the API holds the queue lock and asks the
+print service to confirm it is idle. A busy reply returns HTTP 409 and
+a missing confirmation returns HTTP 503. Both leave the entry and its
+claims intact. Web and cluster Stop requests share the same guard against
+repeated aborts for one job. A different job UUID gets its own Stop.
+
 Use the job UUID from the upload reply or the cluster job list for both PUT
 and DELETE. The API keeps a valid nonzero job instance UUID or assigns a
 fresh UUID when one is missing or invalid. Clients must never reuse a job

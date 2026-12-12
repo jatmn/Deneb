@@ -257,7 +257,7 @@ int main(void)
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
 #ifdef TEST_WEB_BACKEND
         int rc = cases[i].expected == DENEB_COMMAND_STALE ?
-            backend_zmq_send_job_action("11111111-2222-4333-8aaa-bbbbbbbbbbbb", "ABORT") :
+            backend_zmq_stop_print("11111111-2222-4333-8aaa-bbbbbbbbbbbb") :
             backend_zmq_send_frame("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"));
 #else
         int rc = send_rpc("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"));

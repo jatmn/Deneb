@@ -691,7 +691,7 @@ static int clear_locked(const char *path)
     return errno == ENOENT ? 0 : -1;
 }
 
-static int clear_matching(const char *path, const char *uuid)
+static int clear_matching(const char *path, const char *uuid, int (*confirm_idle)(void))
 {
     int fd = deneb_pending_job_file_lock(path);
     if (fd < 0)
@@ -710,7 +710,9 @@ static int clear_matching(const char *path, const char *uuid)
             return DENEB_COMMAND_STALE;
         }
     }
-    int result = clear_locked(path);
+    int result = confirm_idle ? confirm_idle() : 0;
+    if (result == 0)
+        result = clear_locked(path);
     if (result == 0)
         result = ftruncate(fd, 0);
     close(fd);
@@ -719,14 +721,14 @@ static int clear_matching(const char *path, const char *uuid)
 
 int deneb_pending_job_file_clear(const char *path)
 {
-    return clear_matching(path, NULL);
+    return clear_matching(path, NULL, NULL);
 }
 
-int deneb_pending_job_file_clear_uuid(const char *uuid)
+int deneb_pending_job_file_clear_if_idle(const char *uuid, int (*confirm_idle)(void))
 {
-    if (!deneb_print_is_job_uuid(uuid))
+    if (!confirm_idle || !deneb_print_is_job_uuid(uuid))
         return DENEB_COMMAND_STALE;
-    return clear_matching(DENEB_PENDING_JOB_PATH, uuid);
+    return clear_matching(DENEB_PENDING_JOB_PATH, uuid, confirm_idle);
 }
 
 int deneb_pending_job_file_clear_default(void)
@@ -736,7 +738,7 @@ int deneb_pending_job_file_clear_default(void)
 
 int deneb_pending_job_file_clear_after_stop_uuid(const char *uuid)
 {
-    int rc = clear_matching(DENEB_PENDING_JOB_PATH, uuid);
+    int rc = clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL);
     if (rc == 0 || rc == DENEB_COMMAND_STALE)
         return 0;
 
