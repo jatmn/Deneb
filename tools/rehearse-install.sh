@@ -29,6 +29,7 @@ for name in test.img test.deneb; do
     mkdir stage
     tar -xf "$name" -C stage
     cmp firmware.bin stage/firmware.bin
+    # Run only the fixed stub we just generated and compared, never downloaded code.
     cmp update.sh stage/update.sh
     result=0
     stage/update.sh || result=$?
