@@ -1,8 +1,8 @@
 # Deneb startup display and first-run setup
 
-2026-12-11 · Step 5 · **SOURCE + HOST**. The first frame drawn by
-`deneb-ui` is covered. The interval between the kernel enabling the panel
-and starting userspace is **UNPROVEN**. No physical printer was used.
+2026-12-11 · Step 5 · Updated 2026-12-12. The printer observation covers
+the original UI-only splash. The new first-frame path has **SOURCE + HOST**
+evidence only.
 
 ## Behavior
 
@@ -52,7 +52,7 @@ the user has finished or continued.
   and 12 additional BSS bytes relative to the build with storage alone.
   These figures do not measure compressed image size or runtime RSS.
 
-## Target observation and remaining checks
+## Target observation before the driver change
 
 **TARGET · First-frame splash requirement unmet.** During the
 [2026-12-12 RAM boot of `00b4aa1`](OPENWRT_25.12.6_MONITOR_2026-12-12.md),
@@ -71,9 +71,41 @@ The [UI service](../../image/packages/deneb-ui/files/deneb-ui.init)
 starts later at priority 96. Only then can [the UI](../../ui/src/main.c)
 draw the splash, which it removes as soon as it loads the next screen.
 The timestamps do not measure the first visible pixel or individual
-progress frames. An earlier drawing path is needed to meet the
-[first-frame goal](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-3---reproducible-current-openwrt-image).
-Time from cold power-on with an installed image remains unknown.
+progress frames. Time from cold power-on with an installed image remains unknown.
+
+## First Linux frame and handoff, 2026-12-12
+
+**SOURCE.** In Linux 6.12.112, `fbtft_register_framebuffer` calls the
+driver's `set_var` just before transferring the entire framebuffer to
+the panel. The [ILI9341 patch](../../image/patches/006-ili9341-deneb-splash.patch)
+fills that buffer with the UI's 116 by 116 logo and a one-sixth progress
+bar on this board at 320 by 240 RGB565. This uses the existing transfer.
+The bootloader and the black interval during USB loading are unchanged.
+
+The [preinit hook](../../image/packages/deneb-ui/files/05_deneb_splash)
+and [priority 12 hook](../../image/packages/deneb-ui/files/deneb-splash.init)
+each run the [progress helper](../../ui/src/boot_progress.c) once. It
+advances an intact early bar to two and three sixths respectively.
+Boot continues if the framebuffer is unavailable. LVGL keeps the same
+logo and advances the bar for touch, printer connection and settings
+before revealing the destination. No timer delays the handoff.
+
+**HOST.** The nested patch applied without fuzz. The patched ILI9341
+object and both UI configurations cross-compiled for MIPS with the
+OpenWrt 25.12.6 SDK. The stripped progress executable measured 3,984
+bytes. The [display test](../../ui/tests/test_setup.c) compared the logo,
+background and bar against RGB565 pixels through all six stages, including
+LVGL refreshes. It also exercised skipped and repeated hooks, a damaged bar
+and the transition to setup. All 14 UI tests passed. The RAM image audit
+rejected the previous image because it lacked the new driver marker.
+
+**TARGET · UNPROVEN.** On the next supervised RAM boot from a verified
+manual full build, check the [first-frame goal](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-3---reproducible-current-openwrt-image).
+Look for the logo and partly filled bar when Linux initializes the panel,
+forward progress and a direct transition to the destination without a
+blank flash or console text. The host checks cannot establish visible timing.
+
+## Remaining setup checks
 
 Exercise language persistence and touch targets, verify that the real
 settings update preserves the marker and that a confirmed reset clears it.

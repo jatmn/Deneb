@@ -33,7 +33,8 @@ archive_host_description() {
 }
 
 # archive_patches_sha256 PATCHES_DIR
-# Print one hash over the names and contents of PATCHES_DIR/*.patch.
+# Include the UI sources staged into the ILI9341 driver in the target key
+# only. The host toolchain never sees them.
 archive_patches_sha256() {
     local dir=$1 names
     shopt -s nullglob
@@ -43,7 +44,14 @@ archive_patches_sha256() {
         printf 'none\n'
         return 0
     fi
-    (cd "$dir" && LC_ALL=C sha256sum -- *.patch) | sha256sum | awk '{print $1}'
+    (
+        cd "$dir" || exit 1
+        set -- *.patch
+        if [ -f 006-ili9341-deneb-splash.patch ]; then
+            set -- "$@" ../../ui/src/boot_frame.h ../../ui/src/assets/deneb_logo_116.c
+        fi
+        LC_ALL=C sha256sum -- "$@"
+    ) | sha256sum | awk '{print $1}'
 }
 
 # archive_patch_paths PATCH_FILE
