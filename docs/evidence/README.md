@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [IMAGE_UPDATE_FORMAT_2026-12-11.md](IMAGE_UPDATE_FORMAT_2026-12-11.md) | Step 5 offline signed update framing and component version checks |
 | [INSTALL_REHEARSAL_2026-12-11.md](INSTALL_REHEARSAL_2026-12-11.md) | Step 4 image framing, generic profile rejection and one-file transport |
 | [AVR_APPLICATION_REHEARSAL_2026-12-11.md](AVR_APPLICATION_REHEARSAL_2026-12-11.md) | Step 3 native inspection and STK500v2 simulation using the carried firmware |
 | [STOCK_RECOVERY_PREFLIGHT_2026-12-11.md](STOCK_RECOVERY_PREFLIGHT_2026-12-11.md) | Step 2 stock download, raw payload checks and supervised recovery gates |

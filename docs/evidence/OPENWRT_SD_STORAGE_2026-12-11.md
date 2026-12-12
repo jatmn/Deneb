@@ -38,8 +38,8 @@ disabled. It does not enroll a card on startup.
   receiving a multipart upload without storage and checks again before
   preparation and publication. Each admitted job and upload keeps the
   volume open against ordinary unmount and holds a shared lock until
-  cleanup. The existing touchscreen reset and update paths take the same
-  lock exclusively.
+  cleanup. Exclusive maintenance checks use the same
+  lock. The image omits the legacy reset and archive executors.
 
 ## Host checks
 

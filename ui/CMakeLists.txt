@@ -261,13 +261,11 @@ set(DENEB_SOURCES
     src/screens/screen_set_material.c
     src/screens/screen_settings.c
     src/screens/screen_language.c
-    src/screens/screen_update.c
     src/screens/screen_network.c
     src/screens/screen_diagnostics.c
     src/screens/screen_level.c
     src/screens/screen_frame_lighting.c
     src/screens/screen_nozzle_size.c
-    src/screens/screen_factory_reset.c
     src/screens/screen_digital_factory.c
     src/screens/screen_about.c
     src/screens/screen_jog.c
@@ -320,6 +318,13 @@ add_library(deneb-lvgl OBJECT ${LVGL_SOURCES} "${LODEPNG_DIR}/lodepng.c")
 target_compile_definitions(deneb-lvgl PUBLIC LV_DISABLE_API_MAPPING LODEPNG_NO_COMPILE_ENCODER LODEPNG_NO_COMPILE_ANCILLARY_CHUNKS)
 target_include_directories(deneb-lvgl PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 
+option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
+if(DENEB_IMAGE_STORAGE)
+    list(APPEND DENEB_SOURCES src/screens/screen_image_maintenance.c)
+else()
+    list(APPEND DENEB_SOURCES src/screens/screen_update.c src/screens/screen_factory_reset.c)
+endif()
+
 add_executable(deneb-ui ${DENEB_SOURCES})
 if(DENEB_STATUS_ONLY)
     target_compile_definitions(deneb-ui PRIVATE DENEB_STATUS_ONLY)
@@ -327,7 +332,6 @@ endif()
 target_include_directories(deneb-ui PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 target_link_libraries(deneb-ui PRIVATE deneb-lvgl m pthread)
 
-option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 if(DENEB_IMAGE_STORAGE)
     target_sources(deneb-ui PRIVATE ../common/print/sd_card.c)
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_STORAGE)
