@@ -118,7 +118,7 @@ the pre-test hashes after each return to the installed system. As in
 [piece 2](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#flash-partition-hash-comparison-before-vs-after),
 the comparison excludes the installed system's writable JFFS2 overlay.
 
-| Region | SHA-256 before | SHA-256 after each of attempts 1–3 |
+| Region | SHA-256 before | SHA-256 after each of attempts 1–4 |
 | --- | --- | --- |
 | u-boot | `3bad2f7da78de0258e8ad0ecab3992ab64f9c9b278eae2968a0153ef71a61110` | `3bad2f7da78de0258e8ad0ecab3992ab64f9c9b278eae2968a0153ef71a61110` |
 | u-boot-env | `6f5091adda43640a089583cb54821a8a3b452273dcc7faebeccf3792333918f3` | `6f5091adda43640a089583cb54821a8a3b452273dcc7faebeccf3792333918f3` |
@@ -129,28 +129,44 @@ the comparison excludes the installed system's writable JFFS2 overlay.
 
 ### Command-line entry on one reset
 
-On the fourth attempt the USB stick stayed out through menu selection.
-A single host process kept the serial port open at 115200 8N1 across
-reboot. It used the December 9 probe's entry sequence. After detecting
-the early board banner, it sent `1` after 3 s, a second `1` 1.5 s later
-and two carriage returns 1.5 s apart. The reader masked bit 7 and did
-not depend on the menu wording. One board banner and repeated short
-command prompts confirmed entry. The owner released reset and reinserted
-the same stick only after the prompt was confirmed.
+On attempt 4 the USB stick stayed out through menu selection. The
+following timings describe this run on one printer. The host reused
+the entry code from the December 9 probe's local script.
 
-The host used the [piece 2 command encoding](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#boot-method)
-to issue `usb start` and `fatload usb 0:1 0x80000000 p3.bin`. The host
-serial adapter delivered the same 27 bytes repeatedly at a rate above
-the line capacity. That capture cannot establish how many bytes loaded
-or when the transfer ended.
+- **Menu input and reception.** One process kept the port open across
+  reboot at 115200 8N1. It masked bit 7 of received bytes and detected
+  the early board banner without waiting for the garbled menu text.
+  At that same rate it sent the ASCII digit `1` at 3 s and 4.5 s after
+  detection, then carriage returns at 6 s and 7.5 s (nominal offsets).
+- **Prompt confirmation.** After one banner, the last return produced a
+  short line ending in `#` and a space. A separate blank-line check
+  produced the same ending. Neither response contained a Linux shell
+  prompt. The owner released reset and reconnected the stick after
+  command-line entry was confirmed.
+- **Command transmission.** For `usb start` and
+  `fatload usb 0:1 0x80000000 p3.bin`, the host used the
+  [piece 2 encoding](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#boot-method)
+  to emulate the bootloader's approximately 119 kbaud timing. It sent
+  each character as a pair of bytes at 230400 baud, 8N1 for bit 4 clear
+  or 8N2 for bit 4 set, then switched to 115200 8N1 for the terminating
+  carriage return and reception.
 
-The owner removed the stick with reset released. Reinitializing the
-host's serial adapter stopped the repeated data but did not restore
-a responsive console. No CRC could be verified and no `go` command was
-sent. The owner observed a blank display. The test did not reach the
-display kernel. The six pre-boot hashes matched the baseline above.
-The return to installed firmware and the six after-test hashes for this
-attempt are unconfirmed.
+**HOST.** The 575 s load capture contained 17,223,339 identical copies
+of one 27-byte block. After reopening the serial port, a separate
+1.25 s passive read returned 37,535 copies of that same block. These
+are counts from the host reader. They cannot establish the wire rate,
+the source of duplication or how many image bytes reached RAM.
+
+**TARGET.** The owner removed the stick with reset released. The console
+did not respond after the adapter was reinitialized and reconnected.
+The loaded length and CRC were unverified, so the host never sent `go`.
+The owner saw a blank display before the display kernel could run.
+
+With the stick out and reset released, the owner power-cycled the
+printer normally. The serial console confirmed installed Linux
+`4.14.81`, the board name and the factory hash. All six hashes taken
+over serial before and after this attempt matched the table above,
+including all 324 blocks of 65,536 bytes in the firmware comparison.
 
 ## Panel test — pending
 
