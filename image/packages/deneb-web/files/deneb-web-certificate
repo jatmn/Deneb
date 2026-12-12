@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# Generate only on explicit Web service startup. Keep a single, private
+# PEM so the published certificate and key always belong to the same pair.
+
+set -eu
+umask 077
+dir=${1:-/etc/deneb/tls}
+pem=$dir/server.pem
+[ ! -L "$dir" ] && [ ! -L "$pem" ] || exit 1
+mkdir -p "$dir"
+chmod 0700 "$dir"
+
+if [ -e "$pem" ]; then
+    [ -f "$pem" ] && [ -s "$pem" ] || exit 1
+    chmod 0600 "$pem"
+    exit 0
+fi
+
+tmp=$(mktemp -d "$dir/.new-XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+
+px5g selfsigned -days 3650 -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
+    -keyout "$tmp/key" -out "$tmp/cert" -subj /CN=deneb.local \
+    -addext extendedKeyUsage=serverAuth -addext subjectAltName=DNS:deneb.local
+[ -s "$tmp/key" ] && [ -s "$tmp/cert" ] || exit 1
+cat "$tmp/cert" "$tmp/key" > "$tmp/server.pem"
+# Atomic creation. Never replace the identity from another service start.
+ln "$tmp/server.pem" "$pem"

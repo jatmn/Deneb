@@ -223,6 +223,20 @@ else
     fi
 fi
 
+# The first explicit Web service start must create its own key.
+web_files=$(cd -- "$(dirname -- "$0")/packages/deneb-web/files" && pwd)
+if [[ -e $rootfs/etc/deneb/tls || -L $rootfs/etc/deneb/tls ]]; then
+    fail 'unexpected preinstalled Web TLS identity directory'
+fi
+[[ -x $rootfs/usr/sbin/px5g && -s $rootfs/usr/lib/lighttpd/mod_mbedtls.so ]] ||
+    fail 'missing Web TLS runtime'
+if [[ ! -x $rootfs/usr/libexec/deneb-web-certificate ]] ||
+    ! cmp -s "$web_files/deneb-web-certificate" "$rootfs/usr/libexec/deneb-web-certificate" ||
+    ! cmp -s "$web_files/deneb-web.init" "$rootfs/etc/init.d/deneb-web" ||
+    ! cmp -s "$web_files/lighttpd.conf" "$rootfs/etc/deneb/lighttpd.conf"; then
+    fail 'missing or changed HTTPS service configuration'
+fi
+
 # 3. The RAM test owns only the status service and touchscreen at startup.
 for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui deneb-printsvc; do
     [ -x "$rootfs/etc/init.d/$service" ] || fail "missing init script for $service"

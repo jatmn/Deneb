@@ -388,7 +388,7 @@ jobs:
 
       - name: Install native host libraries
         run: |
-          packages=(bzip2 libzmq3-dev lighttpd openssl unzip)
+          packages=(bzip2 libzmq3-dev lighttpd lighttpd-mod-openssl openssl unzip)
           if ! command -v cmake >/dev/null; then
             packages+=(cmake)
           fi
