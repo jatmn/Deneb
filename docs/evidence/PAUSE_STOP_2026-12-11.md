@@ -17,12 +17,13 @@ It preserves job modes across Pause and Resume.
   with `M400`. It requests nozzle off with `M104 S0` before waiting for
   `M114`. A new finite XYZE report and ACK are required before Paused.
   All phases share a 60-second deadline. The bed target stays in effect.
-- Resume requires the original snapshot and matching reported XYZE. A saved
-  positive nozzle target uses `M104` and a host heat wait. Connect has no
-  `M109`. A fresh nozzle reading must confirm the requested target and heat.
-  A zero target stays off. Both paths require `M105` and outstanding ACKs
-  before streaming. Preparation and in-file waits are retained. The Resume
-  deadline is ten minutes.
+- Resume requires the original snapshot, matching reported XYZE and a valid
+  positive saved nozzle target. With a missing, zero or invalid target the
+  job stays paused. The zero-target socket test verifies that Resume sends
+  no packets. Stop remains available. For a valid target, the host sends
+  `M104` and requires fresh `M105` confirmation of target and heat plus all
+  outstanding ACKs before streaming. Preparation and in-file waits survive
+  Pause. The Resume deadline is ten minutes.
 - Stop closes the job stream and invalidates the snapshot. Outstanding
   replies must drain. A request to resend cancelled work faults the service.
   Cleanup sends `M401`, `M104 S0`, `M140 S0`, fan off, `M400`, `G90`, `M82`
@@ -32,8 +33,8 @@ It preserves job modes across Pause and Resume.
 
 ## Host results
 
-The Debug host build passed all 13 CTest cases. The core test binary also
-passed with `-fsanitize=undefined -fno-sanitize-recover=undefined`.
+The integrated Debug host build passed all 15 print-service CTest cases.
+The earlier isolated core test also passed with `-fsanitize=undefined -fno-sanitize-recover=undefined`.
 
 ```sh
 cmake -S printsvc -B build/ci-printsvc -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug

@@ -16,19 +16,30 @@ columns for the installed and requested values. The shared reader accepts
 the native writer's single-job format, where the final field is a list of
 flat change objects for extruder zero. It keeps each pair of values with its
 type and refuses to present a partial list if a second change is malformed.
-Empty names display as Unknown. An unreadable list can leave a pending job
-without a touchscreen prompt and requires investigation.
+An empty name in a complete pair displays as Unknown. For a tracked job with
+a malformed change list, or a job awaiting user action with no list, the
+reader discards both pairs. The page shows Unknown in all four cells,
+warns that the details are invalid and offers Cancel only. The shared
+action planner also rejects a start. Destroying the page clears its job
+snapshot and LVGL object pointers.
 
 The touchscreen rechecks the queued job identity, path and displayed changes
 before sending Continue Anyway or Cancel. If the job has changed, Close
-dismisses the expired prompt. A second check after a successful reply keeps
-a replacement already present at that check from being marked handled or
-deleted. The checks do not lock out concurrent writes during dispatch or
-cleanup. The Web API keeps its existing instruction path.
+dismisses the expired prompt. Registration, clear and action completion
+use the same persistent sibling lock. Both touchscreen and Web dispatch
+release the lock before calling the backend. After a successful reply,
+the dispatcher takes the lock again, compares the current job with the
+original snapshot and only marks or clears a match. A replacement can
+arrive during the call and the call itself cannot be recalled.
+
+The lock is advisory and nonblocking. It covers Deneb writers that share
+the lock file. External edits bypass it. Contention leaves the file alone.
+If cleanup fails after the backend accepted a command, the touchscreen
+asks the operator to check job status and offers Close instead of retry.
 
 ## HOST
 
-Tested on Linux against the sources based on `e035522`, with the pinned
+The original isolated test used Linux sources based on `e035522`, with the pinned
 LVGL submodule. The UI, print-service and Web suites passed 11, 13 and 8
 tests respectively. The UI also linked against host libzmq and passed
 `--smoke-test`.
@@ -51,13 +62,34 @@ done
 - The 320 × 240 LVGL test exercised material only, nozzle only and both in
   reverse order. It checked column placement, button bounds, blocked start,
   retry, cancellation, stale choices, replacement during a simulated reply,
-  duplicate and incomplete changes, truncated input and a missing file.
-  Dispatch used test callbacks.
+  and a missing file. Dispatch used test callbacks.
+- For duplicate or incomplete changes, an empty list, truncation, an embedded
+  NUL, a wrong field type, a missing colon and a missing list while awaiting
+  user action, the test reopened the page and checked all four placeholders.
+  It verified that Continue stayed disabled, a synthetic click sent no
+  command, direct start planning failed and Cancel cleared the fixture.
+  A valid prompt opened again after the invalid ones.
 - The [catalog capture](../touchscreen-screens/print-conflict.png) uses
   synthetic values from the stub build. Regenerate it with
   `deneb-ui --screenshot-dir DIR --screenshot-screen print-conflict` and
   `sh tools/convert-ui-screenshots.sh DIR docs/touchscreen-screens` using a
   fresh output directory.
+
+The combined source including storage, setup, Pause, HTTPS, manual heat
+and the [offline slicer checker](SLICER_PREFLIGHT_2026-12-11.md) passed
+14 UI, 16 print-service and 10 Web tests on the host. The Web run used
+Node.js 24.22.2, lighttpd 1.4.79 with mod_openssl, OpenSSL 3.5.7 and
+UnZip 6.00. With the same configuration and `-DLIGHTTPD_EXECUTABLE=OFF`,
+all eight registered Web tests passed. CMake skips `deneb-image-https-tests`
+without lighttpd or OpenSSL and `deneb-proxy-upload-tests` without lighttpd
+or unzip. Run `ctest --test-dir /tmp/deneb-conflict-web -N` to check coverage.
+
+The metadata test held the lock while attempting registration, direct clear,
+mark and cancel. All four refused the update. After release, a replacement
+with the same path and tracker but a different material survived both stale
+actions. The LVGL test also held the lock during the reply and verified that
+Close sent no second command. Proxy tests check for the job and its lock
+after registration and for no leaked upload files or descriptors.
 
 ## Remaining target checks
 
@@ -68,7 +100,3 @@ job replacement using an isolated backend before any live print workflow.
 The status-only RAM test has no decision controls. USB print preparation,
 thumbnail preview, error pages and the broader stock comparison remain
 separate work.
-
-The combined source including storage, setup, Pause, HTTPS, manual heat
-and the [offline slicer checker](SLICER_PREFLIGHT_2026-12-11.md) passed
-14 UI, 16 print-service and 10 Web tests on the host.

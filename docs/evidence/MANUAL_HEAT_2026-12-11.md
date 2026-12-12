@@ -12,16 +12,17 @@ and live temperature adjustments during a print keep their print states.
 
 ## Host validation
 
-- The Debug print-service build passed all 13 CTest cases. The core tests
-  also passed with undefined-behavior sanitization. Checks include a single
+- The integrated Debug print-service build passed all 15 CTest cases.
+  The earlier isolated core tests also passed with undefined-behavior
+  sanitization. Checks include a single
   target, a queued pair of targets, a manual heater wait, heat after a
   completed job, updates from controller telemetry, cooldown and an active
   job. Socket tests cover abort cleanup and a corrupted ACK during manual
   heating.
 - The smoke summary tests reject a manual heat sample that reports
   `printing` or an active job. Job preheat keeps the existing expectations.
-- The Debug Web host stub passed 8 CTest cases and the UI host stub passed
-  11. The JavaScript test checks that standalone heating blocks motion and
+- The integrated Debug Web host stub passed 10 CTest cases with both proxy
+  tests enabled. The UI host stub passed 14. The JavaScript test checks that standalone heating blocks motion and
   retains the Abort button until cooldown.
 
 ## Open target check

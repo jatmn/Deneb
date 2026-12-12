@@ -229,9 +229,10 @@ print heat wait, including a wait saved across Pause, rejects target changes
 until that wait is satisfied. Pause also holds the nozzle off while paused.
 Pause and Resume require an active print. Pause has one 60-second deadline
 for pending work, `M400`, `M104 S0` and the fresh `M114` report and ACK.
-Resume requires a matching position and has a ten-minute deadline. A positive
-saved nozzle target is reheated before the job continues. Zero leaves heat
-off. Preparation and in-file heater prerequisites survive Pause. Neither
+Resume requires a matching position and a valid positive saved nozzle target.
+A missing, zero or invalid target leaves the job paused with Stop available.
+Reheating must be confirmed within ten minutes before the job continues.
+Preparation and in-file heater prerequisites survive Pause. Neither
 operation adds any travel or extrusion.
 
 Print ABORT stops host submission, retires outstanding packets without

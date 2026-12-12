@@ -14,6 +14,7 @@ typedef struct {
 
 /* A stale prompt must be dismissed without issuing an instruction. */
 #define DENEB_PENDING_CONFLICT_STALE (-2)
+#define DENEB_PENDING_CONFLICT_CLEANUP_FAILED (-3)
 int deneb_pending_job_dispatch_conflict(
     const deneb_pending_job_file_t *shown,
     const char *instruction,

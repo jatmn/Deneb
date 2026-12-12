@@ -23,6 +23,7 @@ typedef struct {
     int tracker;
     deneb_pending_change_t material;
     deneb_pending_change_t nozzle;
+    int invalid_changes;
 } deneb_pending_job_file_t;
 
 typedef enum {
@@ -62,6 +63,7 @@ typedef struct {
     deneb_pending_change_t nozzle;
     int is_pending;
     int has_conflict;
+    int invalid_changes;
 } deneb_pending_job_conflict_prompt_t;
 
 void deneb_pending_job_file_init(deneb_pending_job_file_t *job);
@@ -79,8 +81,13 @@ int deneb_pending_job_file_has_conflict_default(void);
 int deneb_pending_job_file_plan_action(const deneb_pending_job_file_t *job,
                                        const char *instruction,
                                        deneb_pending_job_action_plan_t *plan);
+/* Serialize metadata updates across replacement of the job inode.
+ * Close the returned descriptor after the mutation. Never unlink the lock. */
+int deneb_pending_job_file_lock(const char *path);
+int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,
+                                   const deneb_pending_job_file_t *b);
 int deneb_pending_job_file_finish_action(
-    const char *path,
+    const char *path, const deneb_pending_job_file_t *expected,
     const deneb_pending_job_action_plan_t *plan);
 int deneb_pending_job_file_check_upload(const deneb_pending_job_file_t *job,
                                         const char *candidate_path,
@@ -107,7 +114,6 @@ int deneb_pending_job_file_same_path(const char *pending_path,
                                      const char *candidate_path);
 int deneb_pending_job_file_clear(const char *path);
 int deneb_pending_job_file_clear_default(void);
-int deneb_pending_job_file_mark_handled(const char *path);
 int deneb_pending_job_file_read_raw_array(const char *path,
                                           char *out,
                                           size_t out_sz,

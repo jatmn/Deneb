@@ -62,22 +62,18 @@ void deneb_motion_policy_pause(deneb_motion_policy_t *policy)
 int deneb_motion_policy_resume(deneb_motion_policy_t *policy, float nozzle_setpoint)
 {
     policy_clear(policy);
-    if (!isfinite(nozzle_setpoint) || nozzle_setpoint < 0.0f ||
+    if (!isfinite(nozzle_setpoint) || nozzle_setpoint < 1.0f ||
         nozzle_setpoint > DENEB_GCODE_MAX_NOZZLE_TEMP_C)
         return -1;
 
-    if (nozzle_setpoint > 0.0f) {
-        if (nozzle_setpoint < 1.0f)
-            return -1;
-        char command[32];
-        snprintf(command, sizeof(command), "M104 S%.3f", nozzle_setpoint);
-        size_t n = strlen(command);
-        while (command[n - 1] == '0')
-            command[--n] = '\0';
-        if (command[n - 1] == '.')
-            command[n - 1] = '\0';
-        policy_add(policy, command);
-    }
+    char command[32];
+    snprintf(command, sizeof(command), "M104 S%.3f", nozzle_setpoint);
+    size_t n = strlen(command);
+    while (command[n - 1] == '0')
+        command[--n] = '\0';
+    if (command[n - 1] == '.')
+        command[n - 1] = '\0';
+    policy_add(policy, command);
     policy_add(policy, "M105");
     return 0;
 }

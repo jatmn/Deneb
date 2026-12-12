@@ -150,20 +150,18 @@ static int poll_resume(deneb_print_service_t *svc)
 
     /* Connect has no M109. After M104 ACK, require a new M105 reading
      * with both current and target. Periodic polls continue during reheat. */
-    if (svc->paused_nozzle_setpoint > 0.0f) {
-        if (svc->status.head_report_count == svc->resume_head_report_start)
-            return 0;
-        if (!isfinite(svc->status.head_t_cur) ||
-            svc->status.head_t_cur > DENEB_GCODE_MAX_NOZZLE_TEMP_C ||
-            !isfinite(svc->status.head_report_target) ||
-            fabsf(svc->status.head_report_target - svc->paused_nozzle_setpoint) > 0.5f) {
-            deneb_job_lifecycle_error(&svc->status,
-                deneb_error_make(DENEB_ERROR_SERIAL, "resume heat not confirmed"));
-            return -1;
-        }
-        if (svc->status.head_t_cur < svc->paused_nozzle_setpoint - 1.0f)
-            return 0;
+    if (svc->status.head_report_count == svc->resume_head_report_start)
+        return 0;
+    if (!isfinite(svc->status.head_t_cur) ||
+        svc->status.head_t_cur > DENEB_GCODE_MAX_NOZZLE_TEMP_C ||
+        !isfinite(svc->status.head_report_target) ||
+        fabsf(svc->status.head_report_target - svc->paused_nozzle_setpoint) > 0.5f) {
+        deneb_job_lifecycle_error(&svc->status,
+            deneb_error_make(DENEB_ERROR_SERIAL, "resume heat not confirmed"));
+        return -1;
     }
+    if (svc->status.head_t_cur < svc->paused_nozzle_setpoint - 1.0f)
+        return 0;
 
     svc->resume_policy_pending = 0;
     svc->resume_policy_index = 0;
@@ -251,8 +249,7 @@ int deneb_pause_resume_control_resume(deneb_print_service_t *svc,
     svc->resume_policy_pending = 1;
     svc->resume_deadline_ms = deadline_after_ms(600000);
     svc->status.head_t_set = svc->paused_nozzle_setpoint;
-    if (deneb_pause_resume_resume(&svc->status,
-                                  svc->paused_nozzle_setpoint > 0.0f) < 0) {
+    if (deneb_pause_resume_resume(&svc->status, 1) < 0) {
         svc->resume_policy_pending = 0;
         svc->heater_wait.active = 0;
         deneb_command_reply_error(reply, reply_sz, "print is not paused");
