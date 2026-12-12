@@ -12,7 +12,12 @@ The [manual full build](https://github.com/jatmn/Deneb/actions/runs/49018351795)
 used commit `00b4aa194ac00751f0e743cf1445a1ec5a590141` and OpenWrt
 25.12.6. It reused the host toolchain and rebuilt the target. The artifact
 digest, all four checksums and the RAM image and device tree audit passed.
-The image was 10,522,497 bytes. Its SHA-256 was
+In [build job 150773752928, step 11](https://github.com/jatmn/Deneb/actions/runs/49018351795/job/150773752928),
+the [RAM-boot audit at the tested commit](https://github.com/jatmn/Deneb/blob/00b4aa194ac00751f0e743cf1445a1ec5a590141/image/check-ramboot.sh#L164-L169)
+reported a 10,522,497-byte image and verified that its final 10,209
+bytes matched the compiled device tree. Subtracting that suffix gives
+10,522,497 − 10,209 = **10,512,288 bytes** for the raw kernel including
+initramfs. The SHA-256 of the complete image was
 `c4dd4131eb2e47807045977cf6769ba4674be2d128ae7604809bdbf588a52e3d`.
 
 After a change of network address, staging stopped before writing to
