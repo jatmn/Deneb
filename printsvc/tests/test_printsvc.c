@@ -4990,7 +4990,9 @@ static void test_print_job_file_metadata(void)
     fputs(";TIME_ELAPSED:99.0\n", f);
     fclose(f);
     deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) != 0);
+    assert(deneb_print_job_file_metadata_load(path, &meta) == 1);
+    /* A directory opens on Linux but cannot supply a G-code stream. */
+    assert(deneb_print_job_file_metadata_load(".", &meta) < 0);
 
     /* Exercise streaming chunk boundaries, cross-chunk precedence, and 128 KiB limit. */
     f = fopen(path, "wb");
@@ -5205,6 +5207,8 @@ static void test_print_job_file_metadata(void)
     assert(strstr(bv_error, "incomplete") != NULL);
 
     remove(path);
+    deneb_print_job_file_metadata_init(&meta);
+    assert(deneb_print_job_file_metadata_load(path, &meta) < 0);
     assert(deneb_print_job_file_validate_build_volume_path(
                path, bv_error, sizeof(bv_error)) != 0);
     assert(strstr(bv_error, "read print job file") != NULL);

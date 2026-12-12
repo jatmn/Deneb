@@ -448,7 +448,9 @@ int deneb_print_job_file_metadata_load(const char *path,
         memmove(buf, buf + len - carry, carry);
     }
 
-    fclose(f);
+    int read_error = ferror(f);
+    if (fclose(f) != 0 || read_error)
+        return -1;
 
     if (bounds_field_mask != 0 || bounds_invalid) {
         meta->has_bounds = 1;
@@ -463,7 +465,7 @@ int deneb_print_job_file_metadata_load(const char *path,
         found = 1;
     }
 
-    return found ? 0 : -1;
+    return found ? 0 : 1;
 }
 
 int deneb_print_job_file_has_extension(const char *name, const char *extension)
@@ -1477,15 +1479,12 @@ int deneb_print_job_file_validate_build_volume_path(
         return -1;
     }
 
-    if (access(path, R_OK) != 0) {
+    deneb_print_job_file_metadata_init(&meta);
+    if (deneb_print_job_file_metadata_load(path, &meta) < 0) {
         if (out_error && out_error_sz > 0)
             snprintf(out_error, out_error_sz, "failed to read print job file");
         return -1;
     }
-
-    deneb_print_job_file_metadata_init(&meta);
-    if (deneb_print_job_file_metadata_load(path, &meta) != 0)
-        return 0;
 
     return deneb_print_job_file_check_build_volume(&meta, out_error,
                                                    out_error_sz);

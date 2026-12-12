@@ -21,6 +21,15 @@ typedef struct {
 
 void deneb_pending_job_registration_init(
     deneb_pending_job_registration_t *registration);
+/* The path identifies the published job. Only meta supplies file contents. */
+int deneb_pending_job_registration_from_metadata(
+    const char *path,
+    const deneb_print_job_file_metadata_t *meta,
+    const char *source,
+    const char *uuid,
+    const char *cloud_job_id,
+    long long tracker_seed,
+    deneb_pending_job_registration_t *registration);
 int deneb_pending_job_registration_prepare(
     const char *path,
     const char *source,

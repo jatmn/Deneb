@@ -24,6 +24,27 @@ int deneb_pending_job_registration_prepare(
     long long tracker_seed,
     deneb_pending_job_registration_t *registration)
 {
+    deneb_print_job_file_metadata_t meta;
+    if (!path || !*path || !registration)
+        return -1;
+    deneb_print_job_file_metadata_init(&meta);
+    if (deneb_print_job_file_metadata_load(path, &meta) < 0) {
+        deneb_pending_job_registration_init(registration);
+        return -1;
+    }
+    return deneb_pending_job_registration_from_metadata(
+        path, &meta, source, uuid, cloud_job_id, tracker_seed, registration);
+}
+
+int deneb_pending_job_registration_from_metadata(
+    const char *path,
+    const deneb_print_job_file_metadata_t *meta,
+    const char *source,
+    const char *uuid,
+    const char *cloud_job_id,
+    long long tracker_seed,
+    deneb_pending_job_registration_t *registration)
+{
     char loaded_guid[64];
     char loaded_nozzle[24];
     char target_guid[64];
@@ -32,9 +53,8 @@ int deneb_pending_job_registration_prepare(
     char loaded_name[64];
     char target_name[64];
     char bv_error[256];
-    deneb_print_job_file_metadata_t meta;
 
-    if (!path || !*path || !registration)
+    if (!path || !*path || !meta || !registration)
         return -1;
 
     deneb_pending_job_registration_init(registration);
@@ -44,28 +64,19 @@ int deneb_pending_job_registration_prepare(
     deneb_print_profile_read_loaded_nozzle_size(loaded_nozzle,
                                                 sizeof(loaded_nozzle));
 
-    snprintf(target_guid, sizeof(target_guid), "%s", loaded_guid);
+    snprintf(target_guid, sizeof(target_guid), "%s",
+             meta->material_guid[0] ? meta->material_guid : loaded_guid);
     snprintf(target_nozzle_raw, sizeof(target_nozzle_raw), "%s",
-             loaded_nozzle);
-    deneb_print_job_file_metadata_init(&meta);
-    if (deneb_print_job_file_metadata_load(path, &meta) == 0) {
-        if (meta.material_guid[0])
-            snprintf(target_guid, sizeof(target_guid), "%s",
-                     meta.material_guid);
-        if (meta.nozzle_size[0])
-            snprintf(target_nozzle_raw, sizeof(target_nozzle_raw), "%s",
-                     meta.nozzle_size);
-        bv_error[0] = '\0';
-        if (deneb_print_job_file_check_build_volume(&meta, bv_error,
-                                                     sizeof(bv_error)) < 0) {
-            fprintf(stderr, "deneb-printsvc: build volume validation failed: %s\n",
-                    bv_error);
-            registration->failure_status_code = 422;
-            snprintf(registration->failure_message,
-                     sizeof(registration->failure_message), "%s",
-                     bv_error[0] ? bv_error : "Invalid print job metadata");
-            return -1;
-        }
+             meta->nozzle_size[0] ? meta->nozzle_size : loaded_nozzle);
+    bv_error[0] = '\0';
+    if (deneb_print_job_file_check_build_volume(meta, bv_error, sizeof(bv_error)) < 0) {
+        fprintf(stderr, "deneb-printsvc: build volume validation failed: %s\n",
+                bv_error);
+        registration->failure_status_code = 422;
+        snprintf(registration->failure_message,
+                 sizeof(registration->failure_message), "%s",
+                 bv_error[0] ? bv_error : "Invalid print job metadata");
+        return -1;
     }
 
     deneb_print_profile_normalize_nozzle_id(loaded_nozzle, loaded_nozzle,
