@@ -28,11 +28,6 @@ static const char *const DENEB_JOB_PREPARE_HOME_COMMANDS[] = {
     "G0 X105 Y0 F9000",
 };
 
-static const char *const DENEB_JOB_PRIME_FILAMENT_COMMANDS[] = {
-    "G10 S-6.5 F1500",
-    "G10 S0 F300",
-};
-
 static const char *const DENEB_JOB_STARTUP_COMMANDS[] = {
     "G90",
     "M82",
@@ -231,33 +226,11 @@ static int send_command_list(deneb_job_streamer_t *streamer,
 
 static int send_job_startup(deneb_job_streamer_t *streamer)
 {
-    size_t prime_count = sizeof(DENEB_JOB_PRIME_FILAMENT_COMMANDS) /
-                         sizeof(DENEB_JOB_PRIME_FILAMENT_COMMANDS[0]);
-    size_t startup_count = sizeof(DENEB_JOB_STARTUP_COMMANDS) /
-                           sizeof(DENEB_JOB_STARTUP_COMMANDS[0]);
+    size_t count = sizeof(DENEB_JOB_STARTUP_COMMANDS) /
+                   sizeof(DENEB_JOB_STARTUP_COMMANDS[0]);
 
-    if (!streamer->stream->has_prime_cmd &&
-        *streamer->job_startup_index < prime_count) {
-        int rc = send_command_list(streamer, DENEB_JOB_PRIME_FILAMENT_COMMANDS,
-                                   prime_count,
-                                   streamer->job_startup_index);
-        if (rc <= 0)
-            return rc;
-        if (rc == 1)
-            return 1;
-    }
-
-    if (!streamer->stream->has_prime_cmd)
-        *streamer->job_startup_index -= prime_count;
-
-    {
-        int rc = send_command_list(streamer, DENEB_JOB_STARTUP_COMMANDS,
-                                   startup_count,
-                                   streamer->job_startup_index);
-        if (!streamer->stream->has_prime_cmd)
-            *streamer->job_startup_index += prime_count;
-        return rc;
-    }
+    return send_command_list(streamer, DENEB_JOB_STARTUP_COMMANDS, count,
+                             streamer->job_startup_index);
 }
 
 static int poll_job_prepare(deneb_job_streamer_t *streamer)

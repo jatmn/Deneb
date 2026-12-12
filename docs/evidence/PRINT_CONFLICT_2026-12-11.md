@@ -68,3 +68,7 @@ job replacement using an isolated backend before any live print workflow.
 The status-only RAM test has no decision controls. USB print preparation,
 thumbnail preview, error pages and the broader stock comparison remain
 separate work.
+
+The combined source including storage, setup, Pause, HTTPS, manual heat
+and the [offline slicer checker](SLICER_PREFLIGHT_2026-12-11.md) passed
+14 UI, 16 print-service and 10 Web tests on the host.
