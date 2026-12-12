@@ -3,8 +3,9 @@
 **SOURCE + HOST.** This step 8 prerequisite adds host tests only. It makes
 no change to controller code, the shipped firmware, serial dispatch or job
 admission. No controller was connected, built, flashed, heated or moved.
-Merge after the [step 6 position parser fix](PAUSE_STOP_2026-12-11.md).
-The compact `M114` fixture depends on that fix.
+Merge after the [step 6 position parser fix](PAUSE_STOP_2026-12-11.md)
+and [generated prime cleanup](GENERATED_G10_2026-12-11.md). The compact
+`M114` and bare `G280` fixtures depend on those changes.
 
 ## Sources and coverage
 
@@ -36,7 +37,8 @@ published source and the carried binary still needs independent proof.
   encoder. Checks cover bad CRCs, duplicate ACKs, planner backpressure,
   capacity updates, resend bytes, sequence wrap, resynchronization and a
   power fault preceding an ACK. The actual host rewrites for `M109`, `M190`,
-  `M117` and `G280 S1` are also tested.
+  `M117` and `G280 S1` are also tested. The bare `G280` rewrite must
+  omit removed `G10` and `G11` commands.
 
 ## Host result
 
@@ -54,13 +56,18 @@ command, changed the light parameter case, hid the probe collision, changed
 the PID parameter case, dropped a removed command, duplicated a flow command,
 renamed a stop reason, damaged a packet and changed a coordinate.
 
+The integrated host build, including storage, the status monitor and
+slicer preflight, passed all 18 CTests. Neither the contract fixtures
+nor the offline checker run on the printer.
+
 ## Open gates
 
 The current host does not normalize the unlabelled scalar home distance,
 `M119` states, compact `M401` stop position or all private replies. `M105`
 parsing uses temperature and presence data and leaves heater output and flow
-without separate status fields. The fixtures do not enforce the receiver
-length limit at job admission or fix legacy `G10` in prime paths.
+without separate status fields. These fixtures apply to host-generated
+commands. Input preflight, including the receiver length limit and
+unsupported commands in job files, is a separate check.
 
 No merge-time hardware run is needed for these test-only changes. Native
 AVR recovery and stable Linux-side workflows remain prerequisites to the

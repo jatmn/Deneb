@@ -210,6 +210,13 @@ static void check_host_commands(void)
     CHECK(deneb_gcode_rewrite_special("M117 Example", &r) == 1 && r.count == 0);
     CHECK(deneb_gcode_rewrite_special("G280 S1", &r) == 1);
     CHECK(r.count == 1 && !strncmp(r.commands[0], "G92 E", 5));
+    CHECK(deneb_gcode_rewrite_special("G280", &r) == 1 && r.count > 0);
+    for (size_t i = 0; i < r.count; i++) {
+        char letter;
+        int number;
+        CHECK(sscanf(r.commands[i], " %c%d", &letter, &number) == 2);
+        CHECK(letter != 'G' || (number != 10 && number != 11));
+    }
 }
 
 int main(void)
