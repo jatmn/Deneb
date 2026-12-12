@@ -87,6 +87,10 @@ int __wrap_close(int fd)
 static void check_display(bool swap_red_blue)
 {
     bgr = swap_red_blue;
+    memset(framebuffer, 0, sizeof(framebuffer));
+    for (unsigned y = 0; y < HEIGHT; y++)
+        for (unsigned x = 0; x < WIDTH; x++)
+            framebuffer[y][x] = 0x1234;
     assert(fb_driver_init() == 0);
     lv_display_t *display = lv_display_get_default();
     assert(lv_display_get_color_format(display) == LV_COLOR_FORMAT_RGB565);
@@ -108,6 +112,11 @@ static void check_display(bool swap_red_blue)
     lv_obj_set_style_bg_color(box, lv_color_hex(0xff0000), 0);
     flushes = 0;
     lv_refr_now(display);
+    assert(flushes == 0);
+    for (unsigned y = 0; y < HEIGHT; y++)
+        for (unsigned x = 0; x < WIDTH; x++)
+            assert(framebuffer[y][x] == 0x1234);
+    fb_driver_present();
     assert(flushes == 3);
 
     flushes = 0;

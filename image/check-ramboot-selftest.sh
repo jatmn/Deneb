@@ -84,7 +84,7 @@ make_raw_kernel() {
         write_le32 "$((entry_word))"
         write_le32 "$((delay_word))"
         printf '\0fb_ili9341\0ilitek,ili9341\0\0'
-        printf 'deneb-splash-v1\0'
+        printf 'deneb-splash-v2\0'
         printf '\0i2c-mt7621\0edt,edt-ft5406\0edt_ft5x06\0evdev\0gpio-export\0'
     } > "$out"
 }
@@ -288,7 +288,7 @@ expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$
 expect_pass "clean RAM-boot image with --kernel provenance check" --image "$clean_img" --kernel "$clean_kernel" --dtb "$clean_dtb"
 
 # Driver markers must stand alone in the kernel, before the appended DTB.
-for marker in fb_ili9341 ilitek,ili9341 deneb-splash-v1 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export; do
+for marker in fb_ili9341 ilitek,ili9341 deneb-splash-v2 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export; do
     LC_ALL=C sed "s/$marker/$(printf '%*s' "${#marker}" '')/" "$clean_kernel" > "$tmp/missing.kernel"
     make_raw_image "$tmp/missing.bin" "$clean_dtb" "$tmp/missing.kernel"
     expect_fail "kernel without $marker" "lacks built-in driver marker $marker" --image "$tmp/missing.bin" --dtb "$clean_dtb"

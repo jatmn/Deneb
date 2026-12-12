@@ -58,10 +58,10 @@ The status screen showed live controller temperatures and touch feedback.
 
 Step 5 adds a [startup screen](../docs/evidence/OPENWRT_STARTUP_2026-12-11.md)
 and [storage checks](../docs/evidence/OPENWRT_SD_STORAGE_2026-12-11.md).
-The ILI9341 driver puts the Deneb logo and progress bar in the first
-Linux frame. Preinit and the priority 12 boot hook each run
-`deneb-boot-progress` once to advance the bar. The UI takes over at
-priority 96. USB loading happens before Linux can draw anything.
+The first ILI9341 transfer carries the full 320 × 240 Deneb artwork.
+A light sweeps under the tagline until the first framebuffer open, with
+a limit of 1,200 updates. The UI keeps the last frame until its destination
+is ready. USB loading happens before Linux can draw anything.
 The monitor does not run setup, enroll a card or start a print.
 The interactive build omits the legacy installer and factory reset.
 The [signed update rehearsal](../docs/evidence/IMAGE_UPDATE_FORMAT_2026-12-11.md)
@@ -123,9 +123,10 @@ mount it. Writable storage remains unproven.
     patch to prefer bank 0 for direct GPIO interrupts on this printer.
     The three banks share a device-tree node. Only bank 0 has a direct
     interrupt consumer on this board.
-  - `006-ili9341-deneb-splash.patch` fills the existing framebuffer
-    before the first SPI transfer on this printer. It uses the UI's
-    `boot_frame.h` and `assets/deneb_logo_116.c` staged by `stage-packages.sh`.
+  - `006-ili9341-deneb-splash.patch` hooks the first transfer, open and
+    teardown in fbtft. `splash/prepare.sh` stages the verified, compressed
+    artwork and drawing code. `splash/selftest.sh` checks the artwork
+    round trip and the moving light over a full cycle.
 - `stage-packages.sh` stages tracked application files, the Git-pinned
   LVGL sources and package recipes. A digest in each staged recipe includes
   the external sources in OpenWrt's package rebuild decision.
@@ -163,7 +164,7 @@ Deneb or installed into the target image):
 ```sh
 sudo apt-get install --no-install-recommends \
   binutils build-essential file gawk gettext git libncurses-dev libssl-dev \
-  python3-setuptools rsync unzip wget zlib1g-dev zstd
+  python3-setuptools rsync unzip wget xz-utils zlib1g-dev zstd
 ```
 
 Run the build from the repository root:
@@ -226,7 +227,7 @@ its fresh checkout and lets OpenWrt rebuild what changed since: a package
 whose files or options changed, the parts of the kernel that a changed
 kernel configuration touches, and the root filesystem and the image every
 time. It uses the tree under the same conditions as `--host-cache` uses its
-archive, and only for the same patches, panel renderer, logo and commit of
+archive, and only for the same patches, panel renderer, artwork and commit of
 the packages feed. When they do not hold, for example after a change to
 `openwrt-pin.sh` or to `patches/`, or when `DIR` holds no tree, it builds
 everything and writes a new tree. A build that started from the tree never
@@ -242,7 +243,7 @@ full build and saves its tree. A manual run is a full build unless it asks
 for an incremental one. With the caches off it builds everything from the
 pin (owner decision, 2026-12-11).
 
-A pull request that changes `openwrt-pin.sh`, a patch or either UI input
+A pull request that changes `openwrt-pin.sh`, a patch or any input
 to the panel driver cannot use the tree of `main`. Its first build builds the kernel
 and every package, and saves the tree it wrote. The later builds of the same
 pull request start from that tree until one of those inputs changes again.

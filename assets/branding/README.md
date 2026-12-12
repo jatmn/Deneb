@@ -24,4 +24,4 @@ Generated variants:
   - JPEG, 640x430
   - Scaled full-artwork variant for the repository README.
 
-The repository README and the public site use these assets, and so does the retired get-started builder. The boot splash of the Deneb image is step 5 of the planned sequence in `docs/PROJECT_STATUS.md`.
+The repository README and the public site use these assets, and so does the retired get-started builder. The Deneb image uses `deneb-boot-320x240.png` at native size from the first Linux frame. The [build script](../../image/splash/prepare.sh) checks the RGB565 conversion against `deneb-splash.rgb565.sha256` before compression.

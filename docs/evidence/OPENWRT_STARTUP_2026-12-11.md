@@ -1,19 +1,35 @@
 # Deneb startup display and first-run setup
 
-2026-12-11 · Step 5 · Updated 2026-12-12. The printer observation covers
-the original UI-only splash. The new first-frame path has **SOURCE + HOST**
-evidence only.
+2026-12-11 · Step 5 · Updated 2026-12-12. Two supervised RAM boots
+cover earlier versions. The full-screen artwork and animated light have
+**SOURCE + HOST** evidence only.
 
-## Behavior
+## Full-screen splash
+
+The [panel driver patch](../../image/patches/006-ili9341-deneb-splash.patch)
+uses the existing [320 × 240 Deneb artwork](../../assets/branding/deneb-boot-320x240.png)
+at its native resolution. The [build script](../../image/splash/prepare.sh)
+converts it to RGB565, checks its pinned SHA-256 and creates a CRC32 XZ
+stream. On this board with the expected ILI9341 layout, the
+[driver](../../image/splash/deneb-splash.h) decodes it directly into the
+existing 153,600-byte framebuffer before the first full SPI transfer.
+
+The [moving light](../../image/splash/deneb-activity.h) below the tagline
+indicates activity. It makes no estimate of time remaining. The driver
+requests the next update 50 ms after each five-row transfer. A cycle
+takes 64 frames. The first framebuffer open cancels pending work and
+waits for any transfer in progress. Registration failure and device
+removal also cancel the work. If nothing opens the display, updates stop
+after 1,200 ticks. The last frame stays visible.
 
 The [image UI package](../../image/packages/deneb-ui/Makefile) enables
-`DENEB_IMAGE_BOOT`. The framebuffer driver leaves the existing pixels
-alone until LVGL draws the opaque [Deneb splash](../../ui/src/boot_splash.c).
-It uses the Deneb logo already linked for the status screen. Three progress
-steps correspond to touchscreen initialization, starting the printer
-connection and loading settings. Each requests a refresh. There is no
-timed delay and the indicator does not claim a connected controller.
-The splash stays over the navigation stack until the destination is drawn.
+`DENEB_IMAGE_BOOT`. The [framebuffer driver](../../ui/src/drivers/fb_driver.c)
+discards intermediate LVGL refreshes until [the UI](../../ui/src/main.c)
+has built the destination screen. It then refreshes the whole display.
+There is no second splash, timer delay or userspace progress process.
+The bootloader still loads the USB image before Linux can draw.
+
+## Interactive setup
 
 The RAM monitor goes straight to its read-only status screen. The
 [setup wizard](../../ui/src/screens/screen_setup.c) is linked only for
@@ -34,98 +50,97 @@ before recreation leaves setup incomplete. If saving fails, the user can retry
 or continue for this session. The wizard defers pending job prompts until
 the user has finished or continued.
 
-## Host evidence
+## Printer results before the redesign
 
-- All 14 UI CTests passed with the host backend in the legacy build,
-  the image monitor and the interactive image configuration.
-- The [LVGL test](../../ui/tests/test_setup.c) used a 320 by 240 display
-  and a temporary settings directory. It checked splash refreshes, progress,
-  navigation, language selection with an intercepted UCI command, card
-  messages, label and button bounds, delayed completion, maintenance
-  contention, retry, repeated startup, malformed or linked markers,
-  continuing without saving and a simulated reset by removing the marker
-  in the fixture. No network configuration or reset command ran.
-- OpenWrt 25.12.6 MIPS musl cross-links succeeded for both image variants.
-  Symbol inspection found the splash in both and the setup and card
-  enrollment functions only in the interactive binary. In the local
-  MinSizeRel monitor build, `size` reported 1,708 additional text bytes
-  and 12 additional BSS bytes relative to the build with storage alone.
-  These figures do not measure compressed image size or runtime RSS.
+**TARGET · Attempt 8, `00b4aa1`.** During the
+[original monitor boot](OPENWRT_25.12.6_MONITOR_2026-12-12.md),
+the owner saw a long black interval and about one second of splash.
+USB loading took 437 seconds. The [kernel timestamps](OPENWRT_25.12.6_MONITOR_2026-12-12.md#linux-startup-timing)
+place the framebuffer report 14.33 seconds before the `procd` init
+phase. Only the UI, started at priority 96, drew that version.
 
-## Target observation before the driver change
+**TARGET · Attempt 9, `4ec40b8`, 2026-12-12 · Visual check FAILED.**
+The owner saw the logo earlier, saw no movement in the bar and rejected
+the small status icon as boot artwork. The [tested driver](https://github.com/jatmn/Deneb/blob/4ec40b8ea3a5e5184d6e41187562b84d295687af/image/patches/006-ili9341-deneb-splash.patch)
+used a 116 × 116 icon. Two one-shot hooks preceded the UI. Both were
+present, but their individual writes and visibility were not measured.
 
-**TARGET · First-frame splash requirement unmet.** During the
-[2026-12-12 RAM boot of `00b4aa1`](OPENWRT_25.12.6_MONITOR_2026-12-12.md),
-the owner saw a long black interval and about one second of splash
-before the status screen. The [USB load](OPENWRT_25.12.6_MONITOR_2026-12-12.md#build-and-boot)
-took 437 seconds before Linux started. The [kernel timestamps](OPENWRT_25.12.6_MONITOR_2026-12-12.md#linux-startup-timing)
-place the framebuffer report 14.33 seconds before the `procd` init phase.
-The [UI service](../../image/packages/deneb-ui/files/deneb-ui.init)
-starts later at priority 96. Only then can [the UI](../../ui/src/main.c)
-draw the splash, which it removes as soon as it loads the next screen.
-The timestamps do not measure the first visible pixel or individual
-progress frames. Time from cold power-on with an installed image remains unknown.
+The [manual full build](https://github.com/jatmn/Deneb/actions/runs/49027773459/job/150804280719)
+rebuilt the target using the cached host toolchain. Its audit reported
+10,548,609 bytes including a 10,209-byte device tree. The image was
+26,112 bytes larger than [attempt 8](OPENWRT_25.12.6_MONITOR_2026-12-12.md#build-and-boot).
+The archive digest, all four file hashes and the RAM-boot audit passed.
+After a host USB serial adapter reset, the read-only USB readback matched
+the image SHA-256
+`16b91775a21aa740b5d98b2d4f26c14157f0ed7370742cfb5bc9124ee028eb39`.
 
-## First Linux frame and handoff, 2026-12-12
+The private attempt 9 records remain outside the repository. The host
+timer recorded 440 seconds for the USB load including output settling
+(`a9-live.status`, line 26). The RAM CRC32 expected over `0xa0f581` bytes
+was `5f069463`. The loader accepted three partial readings in order
+(`5f643`, `5f69463`, `509463`) with no conflicting reading of at least
+five digits (lines 30–45). There was no exact reply.
 
-**SOURCE.** In Linux 6.12.112, `fbtft_register_framebuffer` calls the
-driver's `set_var` just before transferring the entire framebuffer to
-the panel. The [ILI9341 patch](../../image/patches/006-ili9341-deneb-splash.patch)
-fills that buffer with the UI's 116 by 116 logo and a one-sixth progress
-bar on this board at 320 by 240 RGB565. This uses the existing transfer.
-The bootloader and the black interval during USB loading are unchanged.
+| Private capture `a9-live.raw`, line | Seconds from Linux start | Event |
+| ---: | ---: | --- |
+| 355 | 4.186328 | Driver seeded the first frame |
+| 356 | 4.338723 | Framebuffer reported as `fb0` |
+| 366 | 10.256036 | Linux launched `/init` |
+| 411 | 18.904901 | `procd` entered its init phase |
 
-The [preinit hook](../../image/packages/deneb-ui/files/05_deneb_splash)
-and [priority 12 hook](../../image/packages/deneb-ui/files/deneb-splash.init)
-each run the [progress helper](../../ui/src/boot_progress.c) once. It
-advances an intact early bar to two and three sixths respectively.
-Boot continues if the framebuffer is unavailable. LVGL keeps the same
-logo and advances the bar for touch, printer connection and settings
-before revealing the destination. Stage 3 (`DENEB_BOOT_SERVICES`) runs
-at priority 12. Stage 5 (`DENEB_BOOT_BACKEND`) precedes `backend_init`
-in the UI. No timer delays the handoff.
+The first idle snapshot reported 73,160 KiB available of 123,388 KiB
+(`a9-first.status`, lines 28–30), 340 KiB less available than in
+[attempt 8](OPENWRT_25.12.6_MONITOR_2026-12-12.md#resource-and-storage-checks).
+These are individual readings at different times. They cannot isolate
+driver cost. The UI and status service were running. No new controller
+or touch accuracy claim is made. After USB removal and the authorized
+return to installed Linux 4.14.81, all six compared flash hashes again
+matched the [baseline](OPENWRT_25.12.6_DISPLAY_2026-12-11.md#target--bootloader-observations)
+(`a9-before.status`, line 9 and `a9-back.status`, line 12). The writable
+overlay is excluded. No internal flash writes, heating, motion, manual
+GPIO changes or network configuration changes were requested.
 
-**HOST.** The nested patch applied without fuzz. The patched ILI9341
-object and both UI configurations cross-compiled for MIPS with the
-OpenWrt 25.12.6 SDK. The stripped progress executable measured 3,984
-bytes. The [display test](../../ui/tests/test_setup.c) compared the logo,
-background and bar against RGB565 pixels through all six stages, including
-LVGL refreshes. It also exercised skipped and repeated hooks, a damaged bar
-and the transition to setup. All 14 UI tests passed. The RAM image audit
-rejected the previous image because it lacked the new driver marker.
+## Full-screen version checks
 
-### Kernel image and memory cost
+**HOST.** The [artwork test](../../image/splash/selftest.sh) round-tripped
+the embedded bytes to the pinned RGB565 digest. The [cycle test](../../image/splash/test.c)
+checked the light's travel, bounds and seamless wrap. A local harness
+using Linux 6.12.112's XZ decoder recovered all 153,600 bytes in one call
+and rejected a corrupted stream. With simulated framebuffer and work
+callbacks, the driver also passed wrong-board, wrong-panel, wrong-stride,
+allocation failure, cancellation at tick 99 and the 1,200-tick limit.
+The simulation does not exercise concurrent kernel scheduling or SPI.
 
-**HOST.** To isolate the first-frame change, I built Linux 6.12.112
-`fb_ili9341.o` twice in the same directory with the OpenWrt 25.12.6
-MIPS SDK, GCC 14.3.0, `-Os` and Kbuild `obj-y`. The second build added
-patch 006 and its two headers. Cross-toolchain `size -A` reported these
-section sizes in bytes.
+The nested patch applied without fuzz. With the OpenWrt 25.12.6 MIPS
+SDK, GCC 14.3.0, `-Os`, Kbuild `obj-y` and the image's framebuffer,
+deferred I/O and backlight class defines, cross-toolchain `size` showed
+the following object sizes in bytes in the same build directory.
 
-| Driver section | Before | After | Increase |
+| Linux 6.12.112 `fbtft-core.o` | Text including read-only data | Data | BSS |
 | --- | ---: | ---: | ---: |
-| Logo in read-only data | 0 | 26,912 | 26,912 |
-| `set_var` code | 172 | 508 | 336 |
-| New read-only strings | 0 | 44 | 44 |
-| Writable data and BSS combined (`size`) | 220 | 220 | 0 |
+| Unpatched | 11,780 | 44 | 516 |
+| Full-screen splash | 30,656 | 44 | 516 |
 
-The built-in driver adds **27,292 bytes** of code and read-only data
-before final linking. The kernel keeps the logo in ordinary read-only
-memory alongside the existing UI copy. The extracted logo matched all
-116 × 116 × 2 bytes of the UI artwork. The renderer reuses the driver's
-153,600-byte framebuffer and allocates no second frame.
+The difference before linking is 18,876 bytes, including 17,688 bytes
+of compressed artwork (`size -A`, `.rodata.deneb_art`). The previous
+[icon implementation](https://github.com/jatmn/Deneb/blob/4ec40b8ea3a5e5184d6e41187562b84d295687af/docs/evidence/OPENWRT_STARTUP_2026-12-11.md#kernel-image-and-memory-cost)
+added 27,292 bytes to `fb_ili9341.o`. The new version leaves that object
+unchanged. These figures exclude the temporary decoder, per-panel work
+state, final link alignment and packaged image size.
 
-The [pre-change RAM image](OPENWRT_25.12.6_MONITOR_2026-12-12.md#build-and-boot)
-contained a 10,512,288-byte raw kernel including initramfs and a
-10,209-byte appended device tree. Link alignment, string merging and the
-compressed userspace files can affect the final image delta. The object
-measurement does not establish the change in free RAM on the printer.
+Both MIPS UI variants cross-linked. All 14 host UI tests passed. The
+[framebuffer test](../../ui/tests/test_framebuffer.c) checks that the
+previous frame survives intermediate refreshes and the first presentation
+replaces it for both channel orders. The [setup test](../../ui/tests/test_setup.c)
+covers navigation, language selection, card messages, text bounds,
+completion, retry and invalid markers with temporary settings.
 
 **TARGET · UNPROVEN.** On the next supervised RAM boot from a verified
 manual full build, check the [first-frame goal](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-3---reproducible-current-openwrt-image).
-Look for the logo and partly filled bar when Linux initializes the panel,
-forward progress and a direct transition to the destination without a
-blank flash or console text. The host checks cannot establish visible timing.
+Look for the complete artwork from the first frame, movement below the
+tagline and a direct transition to the destination without a blank flash,
+second logo or console text. Time from cold power-on with an installed
+image remains unknown.
 
 ## Remaining setup checks
 

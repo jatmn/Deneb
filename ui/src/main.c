@@ -26,11 +26,8 @@
 #include "sd_card.h"
 #endif
 #include "backend_comm.h"
-#ifdef DENEB_IMAGE_BOOT
-#include "boot_splash.h"
-#ifndef DENEB_STATUS_ONLY
+#if defined(DENEB_IMAGE_BOOT) && !defined(DENEB_STATUS_ONLY)
 #include "screens/screen_setup.h"
-#endif
 #endif
 
 extern const screen_ops_t screen_home;
@@ -368,9 +365,6 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-#ifdef DENEB_IMAGE_BOOT
-    deneb_boot_show(DENEB_BOOT_TOUCH);
-#endif
     if (touch_driver_init() < 0) {
         fprintf(stderr, "deneb-ui: touchscreen init failed (continuing)\n");
 #if !defined(_WIN32)
@@ -378,9 +372,6 @@ int main(int argc, char *argv[])
 #endif
     }
 
-#ifdef DENEB_IMAGE_BOOT
-    deneb_boot_show(DENEB_BOOT_BACKEND);
-#endif
     if (backend_init() < 0) {
         fprintf(stderr, "deneb-ui: backend init failed (continuing without IPC)\n");
 #if !defined(_WIN32)
@@ -388,9 +379,6 @@ int main(int argc, char *argv[])
 #endif
     }
 
-#ifdef DENEB_IMAGE_BOOT
-    deneb_boot_show(DENEB_BOOT_SETTINGS);
-#endif
 #if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
     if (!screenshot_dir)
         (void)deneb_sd_prepare();
@@ -407,7 +395,7 @@ int main(int argc, char *argv[])
             screen_mgr_push(&screen_status);
     }
 #ifdef DENEB_IMAGE_BOOT
-    deneb_boot_finish();
+    fb_driver_present();
 #endif
 
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)

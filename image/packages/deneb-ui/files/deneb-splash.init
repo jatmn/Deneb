@@ -1,9 +1,0 @@
-#!/bin/sh /etc/rc.common
-# SPDX-License-Identifier: MPL-2.0
-# shellcheck disable=SC2034
-START=12
-
-# Boot only. Restarting services must leave the running UI alone.
-boot() {
-	/usr/libexec/deneb-boot-progress services || :
-}
