@@ -394,7 +394,7 @@ require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
 require_config_y CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA
 require_config_y CONFIG_PACKAGE_dropbear
 require_config_y CONFIG_PACKAGE_wpa-supplicant-mbedtls
-for package in deneb-{ui,printsvc,web,dfsvc,controller-firmware} libzmq-nc lighttpd lighttpd-mod-proxy; do
+for package in deneb-{ui,printsvc,web,dfsvc,controller-firmware,avr} libzmq-nc lighttpd lighttpd-mod-proxy; do
     require_config_y "CONFIG_PACKAGE_$package"
 done
 # The host tools archive depends on CONFIG_AUTOREMOVE: it reduces the tool

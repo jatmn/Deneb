@@ -65,6 +65,7 @@ deneb-dfsvc - 1
 deneb-printsvc - 1
 deneb-web - 1
 deneb-controller-firmware - 1
+deneb-avr - 1
 dropbear - 2025.89-r3
 hostapd-common - 2025.08.26-r6
 wpa-supplicant-mbedtls - 2025.08.26-r6
@@ -89,7 +90,9 @@ seed_clean() {
     ln -s ../init.d/deneb-printsvc "$dir/etc/rc.d/S94deneb-printsvc"
     cp "$script_dir/packages/deneb-printsvc/files/deneb-printsvc.init" "$dir/etc/init.d/deneb-printsvc"
     chmod +x "$dir/etc/init.d/deneb-printsvc"
-    for exe in usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
+    mkdir -p "$dir/lib/apk/packages"
+    printf '%s\n' /usr/sbin/deneb-motion-firmware-verify > "$dir/lib/apk/packages/deneb-avr.list"
+    for exe in usr/sbin/deneb-motion-firmware-verify usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
         cp "$tmp/wpa_clean" "$dir/$exe"
     done
     echo 'Deneb RAM test - status only' >> "$dir/usr/bin/deneb-ui"
@@ -130,7 +133,33 @@ expect_fail() {
 root="$tmp/rootfs"
 
 seed_clean "$root"
-expect_pass "clean rootfs passes image policy" "$root" "$manifest"
+expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
+inventory="$root/lib/apk/packages/deneb-avr.list"
+chmod +x "$inventory"
+expect_fail "executable AVR inventory" 'invalid AVR package inventory' "$root" "$manifest"
+chmod -x "$inventory"
+echo 'exit 0' >> "$inventory"
+expect_fail "extra AVR inventory content" 'invalid AVR package inventory' "$root" "$manifest"
+seed_clean "$root"
+cp "$inventory" "$root/lib/apk/packages/other.list"
+expect_fail "verifier in another package list" 'controller verifier in startup file' "$root" "$manifest"
+rm "$root/lib/apk/packages/other.list"
+mkdir -p "$root"/etc/{crontabs,uci-defaults,hotplug.d/button,hotplug-preinit.d} "$root/lib/preinit"
+for file in init.d/test rc.local rc.d/S50test crontabs/root uci-defaults/first hotplug.d/button/first hotplug-preinit.d/boot; do
+    echo /usr/sbin/deneb-motion-firmware-verify > "$root/etc/$file"
+    expect_fail "verifier in $file" 'controller verifier in startup file' "$root" "$manifest"
+    rm "$root/etc/$file"
+done
+mkdir -p "$root"/lib/{functions,netifd/proto} "$root/usr/libexec"
+for file in lib/preinit/10_bad lib/functions/test lib/helper.sh lib/netifd/proto/test usr/libexec/helper usr/share/hook.lua; do
+    echo /usr/sbin/deneb-motion-firmware-verify > "$root/$file"
+    if [[ $file == usr/libexec/* ]]; then chmod +x "$root/$file"; fi
+    expect_fail "verifier in $file" 'controller verifier in startup file' "$root" "$manifest"
+    rm "$root/$file"
+done
+ln -s /usr/sbin/deneb-motion-firmware-verify "$root/etc/rc.d/S50test"
+expect_fail 'direct verifier link' 'controller verifier in startup link' "$root" "$manifest"
+rm "$root/etc/rc.d/S50test"
 ln -s ../init.d/lighttpd "$root/etc/rc.d/S99lighttpd"
 expect_fail 'unintended web server' 'unexpected startup link for lighttpd' "$root" "$manifest"
 rm "$root/etc/rc.d/S99lighttpd" "$root/etc/rc.d/S94deneb-printsvc"
