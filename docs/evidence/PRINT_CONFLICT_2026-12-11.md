@@ -36,6 +36,13 @@ The lock is advisory and nonblocking. It covers Deneb writers that share
 the lock file. External edits bypass it. Contention leaves the file alone.
 If cleanup fails after the backend accepted a command, the touchscreen
 asks the operator to check job status and offers Close instead of retry.
+The [cluster endpoint](../CURA_INTEGRATION.md) acknowledges the accepted
+command with HTTP 200 and a warning. When a start cannot be recorded,
+the API keeps one snapshot in memory. A matching Continue returns the
+same warning without sending another start. Registration resets the
+snapshot. This protection is local to the running API process and does
+not survive restart or coordinate retries from another client process
+that dispatches directly to the print service.
 
 ## HOST
 
@@ -90,6 +97,13 @@ with the same path and tracker but a different material survived both stale
 actions. The LVGL test also held the lock during the reply and verified that
 Close sent no second command. Proxy tests check for the job and its lock
 after registration and for no leaked upload files or descriptors.
+
+The cluster HTTP test held the lock after a simulated backend acceptance.
+Before the fix, Continue returned 503. With the fix, Continue and Cancel
+both returned 200 with a warning. Invalid job details still returned 503
+before dispatch. Repeating Continue with the same job and idle status
+kept the warning. A new tracker could proceed normally. A separate callback
+test counted one start for two requests and confirmed Cancel still worked.
 
 ## Remaining target checks
 

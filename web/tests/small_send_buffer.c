@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "backend_zmq.h"
+#include "pending_job_file.h"
 
 int __real_accept4(int fd, struct sockaddr *addr, socklen_t *addrlen, int flags);
 
@@ -57,4 +58,24 @@ const char *__wrap_backend_zmq_get_status_event(size_t *len, uint64_t *revision)
     *len = event_len;
     *revision = cached_revision;
     return event;
+}
+
+/* Take the real metadata lock after the stub accepts a pending command.
+ * Only the next completion consumes the test's marker. */
+int __real_deneb_pending_job_file_finish_action(const char *path,
+    const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan);
+
+int __wrap_deneb_pending_job_file_finish_action(const char *path,
+    const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan)
+{
+    int lock = -1;
+    if (unlink("block-pending-cleanup") == 0) {
+        lock = deneb_pending_job_file_lock(path);
+        if (lock < 0)
+            _exit(1);
+    }
+    int rc = __real_deneb_pending_job_file_finish_action(path, job, plan);
+    if (lock >= 0)
+        close(lock);
+    return rc;
 }

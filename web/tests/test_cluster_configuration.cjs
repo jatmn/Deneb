@@ -14,17 +14,22 @@ const defaultGuid = '00000000-0000-0000-0000-000000000000';
 const pla = '506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9';
 const petg = '1cbfaeb3-1906-4b26-b2e7-6f777a8c197a';
 
-function getJson(socketPath, reqPath, timeout = 2000) {
+function requestJson(socketPath, reqPath, timeout, body, expectedStatus) {
     return new Promise((resolve, reject) => {
-        const req = http.get({socketPath, path: reqPath, agent: false}, (res) => {
-            let body = '';
+        const options = {socketPath, path: reqPath, agent: false};
+        if (body) {
+            options.method = 'PUT';
+            options.headers = {'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body)};
+        }
+        const req = http.request(options, (res) => {
+            let response = '';
             res.setEncoding('utf8');
-            res.on('data', (chunk) => { body += chunk; });
+            res.on('data', (chunk) => { response += chunk; });
             res.once('error', reject);
             res.on('end', () => {
                 try {
-                    assert.equal(res.statusCode, 200, body);
-                    resolve(JSON.parse(body));
+                    assert.equal(res.statusCode, expectedStatus, response);
+                    resolve(JSON.parse(response));
                 } catch (error) {
                     reject(error);
                 }
@@ -32,7 +37,44 @@ function getJson(socketPath, reqPath, timeout = 2000) {
         });
         req.once('error', reject);
         req.setTimeout(timeout, () => req.destroy(new Error(`Request timeout: ${reqPath}`)));
+        req.end(body);
     });
+}
+
+function getJson(socketPath, reqPath, timeout = 2000) {
+    return requestJson(socketPath, reqPath, timeout, null, 200);
+}
+
+async function checkPendingActions(socketPath, tmp) {
+    const action = (name, status = 200) => requestJson(socketPath,
+        '/cluster-api/v1/print_jobs/' + guid + '/action', 2000, JSON.stringify({action: name}), status);
+    const marker = path.join(tmp, 'block-pending-cleanup');
+    const file = path.join(tmp, 'tmp', 'deneb-cluster-print-job.json');
+    fs.mkdirSync(path.dirname(file));
+    const queue = (tracker, changes) => fs.writeFileSync(file, JSON.stringify([{
+        deneb_tracker: tracker, uuid: guid, path: 'spool/test.gcode', status: 'wait_user_action',
+        configuration_changes_required: changes
+    }]));
+    const material = [{type_of_change: 'material_change', origin_name: 'PLA', target_name: 'PETG'}];
+    queue(1, []);
+    assert.equal((await action('continue', 503)).message, 'Failed to continue print');
+
+    queue(1, material);
+    fs.writeFileSync(marker, '');
+    const warning = {message: 'Command accepted. Check job status. Do not retry.'};
+    assert.deepEqual(await action('continue'), warning);
+    assert.ok(!fs.existsSync(marker));
+    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+    // Status in the stub remains idle. Repeating Continue must not send another start.
+    assert.deepEqual(await action('continue'), warning);
+    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+
+    queue(2, material);
+    assert.deepEqual(await action('continue'), {message: 'OK'});
+    assert.ok(JSON.parse(fs.readFileSync(file))[0].configuration_changes_handled);
+    fs.writeFileSync(marker, '');
+    assert.deepEqual(await action('cancel'), warning);
+    assert.ok(fs.existsSync(file) && !fs.existsSync(marker));
 }
 
 function getPrinter(socketPath, timeout = 2000) {
@@ -253,6 +295,7 @@ exit 1
         for (let i = 0; i < 3; i++)
             assert.equal((await getJson(socketPath, '/api/v1/deneb/config')).language, 'en');
         assert.equal(calls().length, afterMissingLang, 'confirmed missing language reran UCI');
+        await checkPendingActions(socketPath, tmp);
     } finally {
         if (api.exitCode === null && api.signalCode === null) api.kill('SIGTERM');
         const force = setTimeout(() => api.kill('SIGKILL'), 1000);

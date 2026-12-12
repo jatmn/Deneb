@@ -4382,6 +4382,8 @@ typedef struct {
     int start_allowed;
     int fail_abort;
     int fail_job;
+    int block_cleanup;
+    int lock_fd;
     int start_checks;
     int abort_calls;
     int job_calls;
@@ -4417,6 +4419,10 @@ static int pending_dispatch_fake_job(void *ctx,
     if (!fake || !plan)
         return -1;
     fake->job_calls++;
+    if (fake->block_cleanup) {
+        fake->lock_fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+        assert(fake->lock_fd >= 0);
+    }
     if (fake->fail_job)
         return -1;
     snprintf(fake->job_path, sizeof(fake->job_path), "%s", plan->path);
@@ -4513,6 +4519,23 @@ static void test_pending_job_dispatch_helpers(void)
     assert(deneb_pending_job_dispatch_from_path(path, DENEB_PRINT_REQ_PREPARE,
                                                 NULL) != 0);
     deneb_pending_job_file_clear(path);
+
+    /* The Web caller can see stale idle status after the first accepted JOB.
+     * Force cleanup contention only on that first request. */
+    deneb_pending_job_file_t uncleared;
+    deneb_pending_job_file_init(&uncleared);
+    fake = (pending_dispatch_fake_t){ .start_allowed = 1, .block_cleanup = 1 };
+    write_pending_dispatch_fixture(DENEB_PENDING_JOB_PATH, "wait_user_action");
+    assert(deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops, &uncleared)
+           == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
+    assert(fake.job_calls == 1 && fake.start_checks == 1);
+    close(fake.lock_fd);
+    fake.block_cleanup = 0;
+    assert(deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops, &uncleared)
+           == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
+    assert(fake.job_calls == 1 && fake.start_checks == 1);
+    assert(deneb_pending_job_dispatch_default(DENEB_COMMAND_VERB_ABORT, &ops, &uncleared) == 0);
+    assert(fake.abort_calls == 1 && !deneb_pending_job_file_has_pending_default());
 }
 
 static void test_pending_job_upload_default_check(void)

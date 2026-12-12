@@ -12,6 +12,7 @@
 #include "command_format.h"
 #include "json_writer.h"
 #include "material_catalog.h"
+#include "pending_job_dispatch.h"
 #include "pending_job_file.h"
 #include "printer_identity.h"
 #include "print_job_summary.h"
@@ -586,7 +587,12 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
     }
 
     if (action_route == DENEB_PRINT_ACTION_ROUTE_PENDING) {
-        if (backend_zmq_send_pending_instruction(action_plan.command) != 0) {
+        int result = backend_zmq_send_pending_instruction(action_plan.command);
+        if (result == DENEB_PENDING_CONFLICT_CLEANUP_FAILED) {
+            set_json_message(resp, 200, "Command accepted. Check job status. Do not retry.");
+            return;
+        }
+        if (result != 0) {
             set_json_message(resp, 503, action_plan.failure_message);
             return;
         }

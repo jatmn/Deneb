@@ -24,6 +24,52 @@
 #include "print_state_rules.h"
 #include "status_state.h"
 
+/* The single API event loop owns one queued job. Remember a start whose
+ * acceptance could not be recorded on disk until a new job is registered. */
+static deneb_pending_job_file_t uncleared_start = { .tracker = -1 };
+
+void backend_zmq_pending_job_registered(void)
+{
+    deneb_pending_job_file_init(&uncleared_start);
+}
+
+static int pending_dispatch_start_allowed(void *ctx)
+{
+    (void)ctx;
+    return backend_zmq_print_start_allowed();
+}
+
+static int pending_dispatch_abort(void *ctx)
+{
+    (void)ctx;
+    return backend_zmq_abort();
+}
+
+static int pending_dispatch_job(void *ctx,
+                                const deneb_print_job_start_plan_t *plan)
+{
+    (void)ctx;
+    if (!plan)
+        return -1;
+    return backend_zmq_send_job(plan->path, plan->source, plan->uuid,
+                                plan->cloud_job_id, plan->bed_target,
+                                plan->nozzle_target);
+}
+
+int backend_zmq_send_pending_instruction(const char *instruction)
+{
+    deneb_pending_job_dispatch_ops_t ops = {
+        NULL,
+        pending_dispatch_start_allowed,
+        pending_dispatch_abort,
+        pending_dispatch_job
+    };
+
+    fprintf(stderr, "deneb-api: sending pending job instruction=%s\n",
+            instruction ? instruction : "(none)");
+    return deneb_pending_job_dispatch_default(instruction, &ops, &uncleared_start);
+}
+
 #ifdef BACKEND_ZMQ_STUB
 
 /* ========== STUB IMPLEMENTATION ========== */
@@ -140,11 +186,6 @@ int backend_zmq_send_job(const char *path, const char *source,
 {
     (void)path; (void)source; (void)uuid; (void)cloud_job_id;
     (void)bed_target; (void)head_target;
-    return 0;
-}
-int backend_zmq_send_pending_instruction(const char *instruction)
-{
-    (void)instruction;
     return 0;
 }
 int backend_zmq_pause(void) { return 0; }
@@ -756,43 +797,6 @@ int backend_zmq_send_job(const char *path, const char *source,
     if (rc == 0)
         retain_backend_filename(path);
     return rc;
-}
-
-static int pending_dispatch_start_allowed(void *ctx)
-{
-    (void)ctx;
-    return backend_zmq_print_start_allowed();
-}
-
-static int pending_dispatch_abort(void *ctx)
-{
-    (void)ctx;
-    return backend_zmq_abort();
-}
-
-static int pending_dispatch_job(void *ctx,
-                                const deneb_print_job_start_plan_t *plan)
-{
-    (void)ctx;
-    if (!plan)
-        return -1;
-    return backend_zmq_send_job(plan->path, plan->source, plan->uuid,
-                                plan->cloud_job_id, plan->bed_target,
-                                plan->nozzle_target);
-}
-
-int backend_zmq_send_pending_instruction(const char *instruction)
-{
-    deneb_pending_job_dispatch_ops_t ops = {
-        NULL,
-        pending_dispatch_start_allowed,
-        pending_dispatch_abort,
-        pending_dispatch_job
-    };
-
-    fprintf(stderr, "deneb-api: sending pending job instruction=%s\n",
-            instruction ? instruction : "(none)");
-    return deneb_pending_job_dispatch_default(instruction, &ops);
 }
 
 int backend_zmq_pause(void)
