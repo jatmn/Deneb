@@ -132,11 +132,15 @@ static void test_http_wait(void)
     assert(!wait_for_http(-1));
     /* A ninth real connection gets a bounded response without a new slot. */
     struct sockaddr_un addr = { .sun_family = AF_UNIX };
+    /* On Linux this length requests autobind. Use the generated abstract
+     * address and its exact length for the connecting peer. */
     socklen_t len = sizeof(sa_family_t);
     listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
     assert(listen_fd >= 0 && bind(listen_fd, (struct sockaddr *)&addr, len) == 0);
     len = sizeof(addr);
     assert(getsockname(listen_fd, (struct sockaddr *)&addr, &len) == 0);
+    assert(len > sizeof(sa_family_t) + 1 && len <= sizeof(addr));
+    assert(addr.sun_path[0] == '\0');
     assert(listen(listen_fd, 1) == 0);
     int extra = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
     assert(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0);

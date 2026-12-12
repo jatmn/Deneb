@@ -104,12 +104,19 @@ streaming uploads, SSE, Cura compatibility, and recovery behavior.
 
 | Finding | Implication |
 | --- | --- |
+| The image's lighttpd configuration sets 30-second network read and write idle limits and caps ordinary bodies at 4 KiB | Multipart POSTs allow 50 MiB including form overhead. Both HTTP and HTTPS reject larger declared bodies at the proxy. |
 | lighttpd `server.max-connections` is 8 and the API `MAX_SSE_CLIENTS` is 4 | The limits and proxy/backend connection accounting must be tested together; do not merely raise limits without resource and denial-of-service bounds. |
 | lighttpd streams SSE responses and `deneb-api` releases the client slot when the proxy disconnects | The host proxy test verifies that all four connections return to the descriptor baseline after disconnect. |
 | lighttpd streams multipart bodies with a known length. The API writes one chunk of up to 8 KiB per ready upload, limits pending bodies to 50 MiB in total, and closes an upload after 30 seconds without progress | REST and SSE can continue while an upload is waiting on the client. The API releases incomplete bodies when the proxy disconnects. Lighttpd decodes chunked requests before forwarding them. |
 | One transient API worker extracts and stages a completed print upload | REST and SSE continue during file preparation. The API loop checks pending-job state and publishes the staged file before native registration. |
 | `deneb-api` allows eight sockets waiting for a request or a blocked response, separate from streams and uploads | A request has 30 seconds from acceptance. Ordinary headers and bodies together must fit in 8,191 bytes, and the ordinary body limit is 4,095 bytes. Multipart POST bodies stream separately once the complete headers arrive. A blocked response resumes on write readiness and expires after 30 seconds without progress. |
 | Approximately 80 routes still perform dynamic printer/Cura work | The application service remains necessary even if all generic HTTP transport moves to lighttpd. |
+
+The API limits apply to its private Unix socket, which also accepts local
+service requests. Lighttpd cannot reclaim descriptors held by those peers.
+The API checks message framing before routing and reserves a terminating
+byte in the 4 KiB application buffer. Its 50 MiB upload budget is shared
+across outstanding bodies, while the proxy checks each request individually.
 
 The Web host suite includes `deneb-proxy-upload-tests` when the stub build has
 Node.js, lighttpd, and unzip available. It checks two-second REST replies and

@@ -21,4 +21,19 @@ ui.updateStatusPage(heating);
 assert.equal(abortButton.disabled, false, 'standalone heat remains stoppable');
 ui.updateStatusPage(idle);
 assert.equal(abortButton.disabled, true);
+// Render with the exact Web resources served by the locale endpoint.
+context.localStorage = {getItem: () => null};
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);
+const labels = {'status-dot': {}, 'status-text': {}};
+context.document = {getElementById: id => labels[id] || null, querySelectorAll: () => []};
+const locales = path.join(__dirname, '../www/locales');
+const catalogs = fs.readdirSync(locales).filter(name => name.endsWith('.json'));
+assert.ok(catalogs.includes('en.json'));
+for (const name of catalogs) {
+    const strings = JSON.parse(fs.readFileSync(path.join(locales, name), 'utf8'));
+    assert.ok(strings['status.heating'], name);
+    context.Deneb.i18n.strings = strings;
+    ui.updateStatus(heating);
+    assert.equal(labels['status-text'].textContent, strings['status.heating'], name);
+}
 console.log('Web motion readiness passed');

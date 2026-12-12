@@ -62,6 +62,11 @@ did not ship. On a printer running Deneb it is available at
   </div>
 </div>
 
+The image under development limits multipart uploads to 50 MiB including
+form data, shared across pending uploads. Its Web server can close a stalled
+transfer after 30 seconds without progress. Check job status before retrying
+a disconnected upload.
+
 ## What it can do today
 
 <div class="deneb-mini-grid">

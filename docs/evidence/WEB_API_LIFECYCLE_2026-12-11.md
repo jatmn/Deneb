@@ -75,6 +75,19 @@ two reads and checks that the HTTP slot releases before storage admission,
 including the refusal and mid-upload card-change paths. All ten Web tests
 passed including the HTTPS proxy check.
 
+## 2026-12-12 · HOST — image proxy limits
+
+The image configures lighttpd to limit ordinary request bodies to 4 KiB,
+multipart POST bodies to 50 MiB and read and write idleness to 30 seconds.
+The isolated image test received HTTP 413 for a declared 4,097-byte ordinary
+body and a declared 50 MiB plus one byte multipart body before sending
+either body. A 4,097-byte multipart request reached the API and received
+the expected JSON 404 on a deliberately unregistered route. Both HTTP and
+HTTPS passed on lighttpd 1.4.79 with OpenSSL and a Linux build of 1.4.85
+with mod_mbedtls and px5g. The latter closed a separate loopback connection
+31 seconds after its client stopped midway through a header. All ten Web
+host tests passed.
+
 ## Remaining target checks
 
 Keep the release blocker open. Repeat on the actual image with its process
