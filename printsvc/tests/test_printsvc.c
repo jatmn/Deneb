@@ -5868,10 +5868,31 @@ static void test_job_completion_waits_for_finish_cleanup(void)
     remove(job_path);
 }
 
-static void test_repeated_jobs_release_terminal_state(void)
+/* Optional Linux host measurement. Read only aggregate counters. */
+static void sample_cleanup_memory(int jobs)
 {
-    const char *job_path = "/tmp/deneb-printsvc-repeated-job-cleanup.gcode";
-    FILE *f = fopen(job_path, "wb");
+    FILE *stats = fopen("/proc/self/smaps_rollup", "r");
+    char line[256];
+    long rss = -1, clean = -1, dirty = -1;
+    assert(stats);
+    while (fgets(line, sizeof(line), stats)) {
+        if (sscanf(line, "Rss: %ld", &rss) == 1)
+            continue;
+        if (sscanf(line, "Private_Clean: %ld", &clean) == 1)
+            continue;
+        (void)sscanf(line, "Private_Dirty: %ld", &dirty);
+    }
+    assert(!ferror(stats) && rss >= 0 && clean >= 0 && dirty >= 0);
+    fclose(stats);
+    printf("jobs=%d rss_kib=%ld private_kib=%ld\n", jobs, rss, clean + dirty);
+}
+
+static void test_repeated_jobs_release_terminal_state(int sample)
+{
+    char job_path[] = "/tmp/deneb-cleanup-XXXXXX.gcode";
+    int fd = mkstemps(job_path, 6);
+    assert(fd >= 0);
+    FILE *f = fdopen(fd, "wb");
     deneb_print_service_t svc;
     deneb_command_t cmd;
     char frame[512];
@@ -5891,7 +5912,7 @@ static void test_repeated_jobs_release_terminal_state(void)
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", job_path);
     assert(deneb_command_parse(frame, &cmd) == 0);
 
-    for (int cycle = 0; cycle < 64; cycle++) {
+    for (int cycle = 0; cycle < (sample ? 10000 : 64); cycle++) {
         int guard = 0;
 
         assert(deneb_print_service_handle_command(&svc, &cmd, reply,
@@ -5927,6 +5948,8 @@ static void test_repeated_jobs_release_terminal_state(void)
         assert(strcmp(svc.status.file, DENEB_PRINT_NONE_VALUE) == 0);
         assert(svc.status.source[0] == '\0');
         assert(svc.status.uuid[0] == '\0');
+        if (sample && (cycle == 99 || (cycle + 1) % 1000 == 0))
+            sample_cleanup_memory(cycle + 1);
     }
 
     svc.serial_ready = 0;
@@ -8420,6 +8443,10 @@ static void test_background_action_ownership(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--sample-cleanup") == 0) {
+        test_repeated_jobs_release_terminal_state(1);
+        return 0;
+    }
     if (argc == 3 && strcmp(argv[1], "--manual-operation-id") == 0) {
         deneb_print_service_t svc;
         char reply[256];
@@ -8506,7 +8533,7 @@ int main(int argc, char **argv)
     test_ipc_frame_policy();
     test_job_poll_streams_after_preheat();
     test_job_completion_waits_for_finish_cleanup();
-    test_repeated_jobs_release_terminal_state();
+    test_repeated_jobs_release_terminal_state(0);
     test_standalone_heat_stop_and_fault();
     test_stationary_pause_wire_protocol();
     test_resume_requires_fresh_heat_confirmation();
