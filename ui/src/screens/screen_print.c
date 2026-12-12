@@ -11,7 +11,7 @@
 #include "print_job_file.h"
 #include "print_state_rules.h"
 #ifdef DENEB_IMAGE_STORAGE
-#include "sd_card.h"
+#include "storage_prompt.h"
 #endif
 #include "ui_theme.h"
 #include "lvgl.h"
@@ -152,25 +152,6 @@ static void file_click_cb(lv_event_t *e)
 }
 
 #ifdef DENEB_IMAGE_STORAGE
-static const char *storage_prompt(deneb_sd_state_t state)
-{
-    switch (state) {
-    case DENEB_SD_READY:
-        return NULL;
-    case DENEB_SD_CHANGED:
-        return locale_get("storage.changed");
-    case DENEB_SD_READ_ONLY:
-    case DENEB_SD_NO_VOLUME:
-    case DENEB_SD_EMPTY:
-        return locale_get("storage.volume");
-    case DENEB_SD_MISSING:
-    case DENEB_SD_TOO_SMALL:
-        return locale_get("storage.install");
-    default:
-        return locale_get("storage.unavailable");
-    }
-}
-
 static void populate_file_list(void);
 #endif
 

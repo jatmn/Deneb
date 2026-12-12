@@ -14,6 +14,9 @@ own fixed checksum stub. It renames the same archive and repeats.
 The stub verifies its data from its own directory, refuses tampering
 and always stops before install. No migration or second-stage package
 is included. This is a candidate transport for the first install only.
+Only the tar layout and script invocation follow the old builder here.
+The stub, manifest and member list differ. Deriving the real first-install
+package from that builder remains open and requires both screen tests.
 
 ## Measurements
 

@@ -240,6 +240,12 @@ jobs:
       - name: Confirm shellcheck and image selftest tools
         run: |
           packages=()
+          if ! command -v openssl >/dev/null; then
+            packages+=(openssl)
+          fi
+          if ! command -v jq >/dev/null; then
+            packages+=(jq)
+          fi
           if ! command -v shellcheck >/dev/null; then
             packages+=(shellcheck)
           fi
@@ -382,7 +388,7 @@ jobs:
 
       - name: Install native host libraries
         run: |
-          packages=(bzip2 libzmq3-dev lighttpd openssl unzip)
+          packages=(bzip2 libzmq3-dev lighttpd lighttpd-mod-openssl openssl unzip)
           if ! command -v cmake >/dev/null; then
             packages+=(cmake)
           fi
