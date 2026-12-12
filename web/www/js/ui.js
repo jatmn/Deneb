@@ -369,7 +369,7 @@ Deneb.ui = {
                 '<div id="filename">--</div>' +
                 '<div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>' +
                 '<div id="time-left">--:-- left</div>' +
-                '<button class="btn btn-warn" id="abort-print-btn" disabled onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel Print</button>' +
+                '<button class="btn-warn" id="abort-print-btn" disabled onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel Print</button>' +
                 '</div>' +
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.status.temperatures">Temperatures</div>' +
@@ -407,59 +407,61 @@ Deneb.ui = {
 
         control: function() {
             return '<h1 data-i18n="web.nav.control">Control</h1>' +
-                '<div class="card print-actions">' +
+                '<div class="card">' +
                 '<div class="card-title" data-i18n="web.control.print">Print Control</div>' +
                 '<div class="control-group">' +
-                '<button class="btn btn-secondary" onclick="Deneb.cmd(\'pause\')" data-i18n="web.control.pause">Pause</button>' +
-                '<button class="btn btn-secondary" onclick="Deneb.cmd(\'resume\')" data-i18n="web.control.resume">Resume</button>' +
-                '<button class="btn btn-warn" onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel</button>' +
+                '<button onclick="Deneb.cmd(\'pause\')" data-i18n="web.control.pause">Pause</button>' +
+                '<button onclick="Deneb.cmd(\'resume\')" data-i18n="web.control.resume">Resume</button>' +
+                '<button class="btn-warn" onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel</button>' +
                 '</div></div>' +
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.control.temperature">Temperature</div>' +
+                '<div class="heat">' +
                 '<label for="nozzle-slider" data-i18n="web.control.set_nozzle">Nozzle (\u00b0C)</label>' +
                 '<input type="range" class="input" id="nozzle-slider" min="0" max="260" value="0" oninput="document.getElementById(\'nozzle-val\').textContent=this.value">' +
-                '<span id="nozzle-val">0</span>\u00b0C ' +
-                '<button class="btn btn-primary" onclick="Deneb.setNozzle()" data-i18n="web.control.set">Set</button>' +
+                '<span><span id="nozzle-val">0</span>\u00b0C</span>' +
+                '<button class="btn-primary" onclick="Deneb.setNozzle()" data-i18n="web.control.set">Set</button>' +
                 '<label for="bed-slider" data-i18n="web.control.set_bed">Bed (\u00b0C)</label>' +
                 '<input type="range" class="input" id="bed-slider" min="0" max="110" value="0" oninput="document.getElementById(\'bed-val\').textContent=this.value">' +
-                '<span id="bed-val">0</span>\u00b0C ' +
-                '<button class="btn btn-primary" onclick="Deneb.setBed()" data-i18n="web.control.set">Set</button>' +
-                '<button class="btn btn-secondary btn-block" onclick="Deneb.cmdCooldown()" data-i18n="web.control.cooldown">Cooldown</button>' +
+                '<span><span id="bed-val">0</span>\u00b0C</span>' +
+                '<button class="btn-primary" onclick="Deneb.setBed()" data-i18n="web.control.set">Set</button>' +
+                '</div>' +
+                '<button class="btn-block" onclick="Deneb.cmdCooldown()" data-i18n="web.control.cooldown">Cooldown</button>' +
                 '</div>' +
                 '<div class="card motion-card">' +
                 '<div class="card-title" data-i18n="web.control.motion">Manual Control</div>' +
                 '<div class="motion-layout">' +
                 '<div class="motion-jog">' +
-                '<button class="btn btn-secondary motion-btn motion-up" data-motion-btn aria-label="Y+" onclick="Deneb.jog(\'Y\', 1)">&#9650;</button>' +
-                '<button class="btn btn-secondary motion-btn motion-left" data-motion-btn aria-label="X−" onclick="Deneb.jog(\'X\', -1)">&#9664;</button>' +
-                '<button class="btn btn-primary motion-btn motion-home" data-motion-btn onclick="Deneb.home()" data-i18n="web.control.home">Home</button>' +
-                '<button class="btn btn-secondary motion-btn motion-right" data-motion-btn aria-label="X+" onclick="Deneb.jog(\'X\', 1)">&#9654;</button>' +
-                '<button class="btn btn-secondary motion-btn motion-down" data-motion-btn aria-label="Y−" onclick="Deneb.jog(\'Y\', -1)">&#9660;</button>' +
+                '<button class="motion-up" data-motion-btn aria-label="Y+" onclick="Deneb.jog(\'Y\', 1)">&#9650;</button>' +
+                '<button class="motion-left" data-motion-btn aria-label="X−" onclick="Deneb.jog(\'X\', -1)">&#9664;</button>' +
+                '<button class="btn-primary motion-home" data-motion-btn onclick="Deneb.home()" data-i18n="web.control.home">Home</button>' +
+                '<button class="motion-right" data-motion-btn aria-label="X+" onclick="Deneb.jog(\'X\', 1)">&#9654;</button>' +
+                '<button class="motion-down" data-motion-btn aria-label="Y−" onclick="Deneb.jog(\'Y\', -1)">&#9660;</button>' +
                 '</div>' +
                 '<div class="motion-side">' +
                 '<div class="motion-axis-group">' +
                 '<div class="motion-axis-label">Z</div>' +
                 '<div class="control-group motion-vertical">' +
-                '<button class="btn btn-secondary" data-motion-btn aria-label="Z−" onclick="Deneb.jog(\'Z\', -1)">&#9650;</button>' +
-                '<button class="btn btn-secondary" data-motion-btn aria-label="Z+" onclick="Deneb.jog(\'Z\', 1)">&#9660;</button>' +
-                '<button class="btn btn-secondary" data-motion-btn onclick="Deneb.zHome()" data-i18n="web.control.z_home">Z Home</button>' +
+                '<button data-motion-btn aria-label="Z−" onclick="Deneb.jog(\'Z\', -1)">&#9650;</button>' +
+                '<button data-motion-btn aria-label="Z+" onclick="Deneb.jog(\'Z\', 1)">&#9660;</button>' +
+                '<button data-motion-btn onclick="Deneb.zHome()" data-i18n="web.control.z_home">Z Home</button>' +
                 '</div></div>' +
                 '<div class="motion-axis-group">' +
                 '<div class="motion-axis-label" data-i18n="web.control.build_plate">Build Plate</div>' +
                 '<div class="control-group motion-vertical">' +
-                '<button class="btn btn-secondary" data-motion-btn onclick="Deneb.bedUp()" data-i18n="web.control.bed_up">Up</button>' +
-                '<button class="btn btn-secondary" data-motion-btn onclick="Deneb.bedDown()" data-i18n="web.control.bed_down">Down</button>' +
+                '<button data-motion-btn onclick="Deneb.bedUp()" data-i18n="web.control.bed_up">Up</button>' +
+                '<button data-motion-btn onclick="Deneb.bedDown()" data-i18n="web.control.bed_down">Down</button>' +
                 '</div></div>' +
                 '</div></div>' +
                 '<div class="motion-toolbar">' +
                 '<div class="motion-step-row">' +
-                '<label class="motion-step-label" for="motion-step-input" data-i18n="web.control.step_input">Step (mm)</label>' +
+                '<label for="motion-step-input" data-i18n="web.control.step_input">Step (mm)</label>' +
                 '<input class="input motion-step-input" id="motion-step-input" type="text" inputmode="numeric" value="10" onblur="Deneb.motion.setStepFromInput()">' +
                 '</div>' +
                 '<div class="motion-presets">' +
-                '<button class="btn btn-secondary" type="button" data-motion-step="1" onclick="Deneb.setMotionStep(1)">1</button>' +
-                '<button class="btn btn-secondary" type="button" data-motion-step="10" onclick="Deneb.setMotionStep(10)">10</button>' +
-                '<button class="btn btn-secondary" type="button" data-motion-step="50" onclick="Deneb.setMotionStep(50)">50</button>' +
+                '<button type="button" data-motion-step="1" onclick="Deneb.setMotionStep(1)">1</button>' +
+                '<button type="button" data-motion-step="10" onclick="Deneb.setMotionStep(10)">10</button>' +
+                '<button type="button" data-motion-step="50" onclick="Deneb.setMotionStep(50)">50</button>' +
                 '</div>' +
                 '<div class="motion-position">' +
                 '<span>X <strong id="motion-pos-x">--</strong></span>' +
@@ -480,7 +482,7 @@ Deneb.ui = {
                 '</div>' +
                 '<label for="new-password" data-i18n="web.settings.new_password">New Password</label>' +
                 '<input type="password" class="input" id="new-password" placeholder="">' +
-                '<button class="btn btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
+                '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
                 '</div>' +
                 '<div class="card">' +
                 '<label class="card-title" for="lang-select" data-i18n="web.settings.language">Language</label>' +
@@ -496,7 +498,7 @@ Deneb.ui = {
 
         about: function() {
             return '<h1 data-i18n="web.nav.about">About</h1>' +
-                '<div class="card wide">' +
+                '<div class="card">' +
                 '<div class="card-title" data-i18n="web.about.title">About Deneb</div>' +
                 '<dl class="about-info">' +
                 '<dt>Version</dt><dd id="about-version">--</dd>' +
@@ -514,8 +516,8 @@ Deneb.ui = {
                 '<input type="password" class="input" id="setup-password" placeholder="">' +
                 '<label for="setup-confirm" data-i18n="web.setup.confirm">Confirm password</label>' +
                 '<input type="password" class="input" id="setup-confirm" placeholder="">' +
-                '<button class="btn btn-primary btn-block" onclick="Deneb.setup(true)" data-i18n="web.setup.save">Save &amp; Continue</button>' +
-                '<button class="btn btn-secondary btn-block" onclick="Deneb.setup(false)" data-i18n="web.setup.skip">Skip (Open Access)</button>' +
+                '<button class="btn-primary btn-block" onclick="Deneb.setup(true)" data-i18n="web.setup.save">Save &amp; Continue</button>' +
+                '<button class="btn-block" onclick="Deneb.setup(false)" data-i18n="web.setup.skip">Skip (Open Access)</button>' +
                 '</div>';
         }
     }
