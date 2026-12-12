@@ -37,7 +37,11 @@ static int lock_invitation(int create)
 int web_pair_issue(void)
 {
 #ifdef DENEB_IMAGE_STORAGE
-    if (!isatty(STDOUT_FILENO)) return 1;
+    if (!isatty(STDOUT_FILENO)) {
+        fputs("deneb-api --pair requires a private terminal. Run it without redirecting output.\n",
+              stderr);
+        return 1;
+    }
 #endif
     struct timespec now;
     unsigned char bytes[8];

@@ -37,10 +37,11 @@ The image is planned to contain:
   your browser warns the first time you open it. Verify the printer’s
   identity locally before entering any password. The test image keeps the
   Web UI off. In developer tests, choosing a password or Open Access for
-  the first time requires a one-use code from the printer console. Changing
-  credentials from Open Access also requires a fresh code. Cura compatibility
-  routes still use plain HTTP and allow
-  uploads and job control without a password on your local network;
+  the first time requires a one-use code from the printer console. Run
+  `deneb-api --pair` in a private terminal without redirecting its output.
+  Changing credentials from Open Access also requires a fresh code.
+  Cura compatibility routes still use plain HTTP and allow uploads and
+  job control without a password on your local network;
 - one file built by UltiMaker: the motion-controller firmware, unchanged.
   Deneb's own controller firmware, with published source, comes later.
 
