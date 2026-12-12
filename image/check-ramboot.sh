@@ -16,6 +16,8 @@
 #     partition (including 0x1f30000 firmware and 0x80000 user) read-only,
 #     disables ethernet and esw, and describes the FT5422 touch controller at
 #     I2C 0x38 (edt,edt-ft5406, GPIO 16 falling edge, raw 240x320).
+#   - GPIO 19 starts high, GPIO 38 is input only, and the buzzer on GPIO 18
+#     has no consumer. PWM stays disabled.
 #
 # usage: image/check-ramboot.sh --image FILE --dtb FILE [--kernel FILE] [--dtc BIN]
 
@@ -205,7 +207,7 @@ else
     # Search only the kernel. The DTB itself contains OF match strings.
     if ! head -c "$kernel_size" -- "$image_file" | LC_ALL=C strings -a | awk '
         BEGIN {
-            n = split("fb_ili9341 ilitek,ili9341 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev", names)
+            n = split("fb_ili9341 ilitek,ili9341 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export", names)
             for (i = 1; i <= n; i++) missing[names[i]] = 1
         }
         $0 in missing { delete missing[$0] }
@@ -217,7 +219,7 @@ else
             exit failed
         }
     '; then
-        fail "cannot verify built-in display and touch drivers"
+        fail "cannot verify built-in display, touch and GPIO drivers"
     fi
 
     if [ -n "$kernel_file" ]; then
@@ -398,12 +400,21 @@ else
         }
         function check_cells(path, key, expected,    n, cells, want, i) {
             n = parse_cells(props[path SUBSEP key], cells)
-            if (n == split(expected, want, " ")) {
+            if (props[path SUBSEP key] ~ /^<[^<>]+>$/ && n == split(expected, want, " ")) {
                 for (i = 1; i <= n; i++)
                     if (cells[i] != parse_num(want[i])) break
                 if (i > n) return
             }
             print path " " key " must be <" expected ">"
+        }
+        function check_export(path, name, pin) {
+            if (first_string(props[path SUBSEP "gpio-export,name"]) != name)
+                print path " must export " name
+            check_cells(path, "gpios", gc[1] " " pin " 0")
+            if ((path SUBSEP "gpio-export,direction_may_change") in props)
+                print path " direction must be fixed"
+            if ((path SUBSEP "status") in props && first_string(props[path SUBSEP "status"]) != "okay")
+                print path " is disabled"
         }
         END {
             # 1. Board identity
@@ -494,7 +505,7 @@ else
                 for (p in props) {
                     if (index(p, ts_node SUBSEP) != 1) continue
                     key = substr(p, length(ts_node SUBSEP) + 1)
-                    if (key ~ /^(interrupts-extended|touchscreen-swapped-x-y|touchscreen-inverted-[xy])$/ ||
+                    if (key ~ /^(touchscreen-swapped-x-y|touchscreen-inverted-[xy])$/ ||
                         key ~ /-gpios?$/)
                         print ts_node " unexpected " key
                 }
@@ -528,6 +539,53 @@ else
                 if (key ~ /^(spi-cpol|spi-cpha|spi-cs-high|spi-lsb-first|spi-3wire|width|height|regwidth|startbyte|backlight)$/ ||
                     (key ~ /-gpios?$/ && key != "dc-gpios" && key != "reset-gpios"))
                     print panel " unexpected " key
+            }
+
+            # 8. Named exports use the inherited GPIO mux, never PWM.
+            exports = "/gpio-export"
+            light = exports "/backlight"
+            button = exports "/reset-button"
+            if (first_string(props[exports SUBSEP "compatible"]) != "gpio-export" ||
+                ((exports SUBSEP "status") in props && first_string(props[exports SUBSEP "status"]) != "okay"))
+                print "missing or disabled gpio-export"
+            if (!((gpio_node SUBSEP "gpio-controller") in props))
+                print "GPIO controller missing"
+            check_cells(gpio_node, "#gpio-cells", "2")
+            check_export(light, "deneb-backlight", 19)
+            check_cells(light, "gpio-export,output", "1")
+            check_export(button, "deneb-reset", 38)
+            if ((button SUBSEP "gpio-export,output") in props)
+                print "reset button must be input only"
+            if (first_string(props["/palmbus@10000000/pwm@5000" SUBSEP "status"]) != "disabled")
+                print "PWM controller must stay disabled"
+            if (first_string(props["/pinctrl" SUBSEP "compatible"]) != "ralink,rt2880-pinmux" ||
+                first_string(props["/pinctrl" SUBSEP "pinctrl-names"]) != "default" ||
+                (("/pinctrl" SUBSEP "status") in props && first_string(props["/pinctrl" SUBSEP "status"]) != "okay") ||
+                parse_cells(props["/pinctrl/pinctrl0" SUBSEP "phandle"], pc) != 1 || pc[1] <= 0)
+                print "missing or disabled default pinctrl"
+            check_cells("/pinctrl", "pinctrl-0", pc[1])
+            split("pwm0 pwm1 wdt", groups, " ")
+            for (i in groups) {
+                mux = "/pinctrl/pinctrl0/" groups[i]
+                if (first_string(props[mux SUBSEP "groups"]) != groups[i] ||
+                    first_string(props[mux SUBSEP "function"]) != "gpio")
+                    print mux " must select gpio"
+            }
+
+            # Five GPIO descriptors and one direct GPIO interrupt (touch).
+            # The pinned tree uses simple interrupt specifiers throughout.
+            check_cells("/leds/system", "gpios", gc[1] " 44 1")
+            for (p in props) {
+                split(p, pair, SUBSEP)
+                if (pair[2] == "interrupt-parent" && pair[1] != ts_node &&
+                    parse_cells(props[p], irq_parent) && irq_parent[1] == gc[1])
+                    print pair[1] " unexpected GPIO interrupt parent"
+                if (pair[2] == "interrupts-extended" || pair[2] == "interrupt-map")
+                    print pair[1] " unexpected " pair[2]
+                if (pair[2] !~ /(^|-)gpios?$/) continue
+                if (pair[1] == panel && pair[2] ~ /^(dc|reset)-gpios$/) continue
+                if (pair[2] == "gpios" && (pair[1] == light || pair[1] == button || pair[1] == "/leds/system")) continue
+                print pair[1] " unexpected GPIO consumer " pair[2]
             }
         }
     ' "$dts_file")

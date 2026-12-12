@@ -112,9 +112,9 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
   general implementation pattern.
 - `image/`: the Deneb image recipe (OpenWrt `v25.12.6` pin, configuration seed,
   printer device tree in `image/dts/`, built-in ILI9341 framebuffer and FT5422
-  input, default rootfs files, minimal patches, build script, and
-  no-Python/policy/RAM-boot checks). Backlight/reset-button and Deneb
-  packages (`image/packages/`) follow in pieces 5 and 6 of step 1.
+  input, fixed GPIOs for backlight and reset button, default rootfs files,
+  minimal patches, build script, and no-Python/policy/RAM-boot checks).
+  Deneb packages (`image/packages/`) follow in piece 6 of step 1.
 - `motion-controller/stock/`: the carried stock controller firmware and its
   record. Never edited or regenerated.
 - `packages/ssh-bootstrap/`: the retired get-started package. Not the place
@@ -268,7 +268,7 @@ Deneb OpenWrt image recipe (`image/`, `.github/workflows/image.yml`):
   full-severity `shellcheck`, `bash image/check-no-python-selftest.sh`,
   `bash image/check-image-policy-selftest.sh`,
   `bash image/check-ramboot-selftest.sh` (including the built-in drivers
-  and compiled panel and touch node checks), and
+  and compiled panel, touch and GPIO checks), and
   `bash image/build-archives-selftest.sh`)
   and trigger `.github/workflows/image.yml`, which runs `bash image/build.sh`
   and uploads checksummed image artifacts without publishing a release.

@@ -5,7 +5,8 @@
  * Derived from the Onion Omega2+ base module (mt7628an_onion_omega2.dtsi) and
  * the hardware facts recorded in
  * docs/evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md:
- *   - removes the upstream GPIO 38 OpenWrt reset key;
+ *   - replaces the OpenWrt reset key with a passive GPIO 38 input and
+ *     gives Deneb a GPIO 19 backlight output;
  *   - marks the 0x1f30000 firmware partition and 0x80000 user partition
  *     read-only (stays read-only until step 4);
  *   - disables ethernet and esw so no router/LAN traffic leaves the board
@@ -24,8 +25,24 @@
 		     "mediatek,mt7628an-soc";
 	model = "UltiMaker 2+ Connect";
 
-	/* Remove the upstream OpenWrt reset key on GPIO 38 (piece 5 owns it). */
+	/* No input key or hotplug event, regardless of how long it is held. */
 	/delete-node/ keys;
+
+	/* OpenWrt named exports. Keep both directions fixed and PWM off. */
+	gpio-export {
+		compatible = "gpio-export";
+
+		backlight {
+			gpio-export,name = "deneb-backlight";
+			gpios = <&gpio 19 GPIO_ACTIVE_HIGH>;
+			gpio-export,output = <1>; /* Preserve the bootloader's lit panel. */
+		};
+
+		reset-button {
+			gpio-export,name = "deneb-reset";
+			gpios = <&gpio 38 GPIO_ACTIVE_HIGH>;
+		};
+	};
 };
 
 &flash0 {

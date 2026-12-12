@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [OPENWRT_25.12.6_CONTROLS_2026-12-11.md](OPENWRT_25.12.6_CONTROLS_2026-12-11.md) | Step 1 piece 5 backlight control, buzzer isolation and passive reset button |
 | [OPENWRT_25.12.6_TOUCH_2026-12-11.md](OPENWRT_25.12.6_TOUCH_2026-12-11.md) | Step 1 piece 4 FT5422 interrupt routing, raw axes and measured tap positions |
 | [OPENWRT_25.12.6_DISPLAY_2026-12-11.md](OPENWRT_25.12.6_DISPLAY_2026-12-11.md) | Step 1 piece 3 ILI9341 driver choice, framebuffer contract, RAM-boot checks and panel test |
 | [OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md) | Step 1 piece 2 target proof: CI-built Deneb OpenWrt 25.12.6 / Linux 6.12.112 RAM-boot artifact with committed printer device tree boots on the UltiMaker 2+ Connect to a serial console with identical before/after hashes across all compared flash partitions (all except the installed firmware's writable overlay) |

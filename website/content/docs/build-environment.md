@@ -28,7 +28,8 @@ releaseNotice: false
   with a non-empty default `root` password and client-only networking, and
   verifying the raw RAM-boot image and compiled printer device tree. It
   checks for display and touch drivers in the kernel, panel wiring and
-  initialization, the touch interrupt and axis settings, and read-only
+  initialization, the touch interrupt and axis settings, the fixed backlight
+  output and reset button input, disabled PWM and read-only
   flash partitions. The image README lists
   the limits of the static checks.
 - The repository carries only the recipe, never the operating-system source
@@ -37,8 +38,8 @@ releaseNotice: false
 
 Developer instructions for running `image/build.sh` are in
 [image/README.md](https://github.com/jatmn/Deneb/blob/main/image/README.md).
-Backlight and reset button handling and Deneb packages are planned for
-the remaining pieces of step 1. See
+Deneb application packages are planned for
+the last piece of step 1. See
 [Installing Deneb](/docs/quick-start/#progress) for progress.
 
 ## What the repository builds today

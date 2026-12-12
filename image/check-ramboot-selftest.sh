@@ -10,7 +10,7 @@
 # wrong board compatible, a present /keys node, a writable firmware or user
 # partition, a wrong firmware size, an enabled ethernet or esw node, a present
 # spidev@1 node, a broken touchscreen@38 or display@1 node, and missing
-# built-in display and touch driver strings each fail the check.
+# GPIO safeguards or built-in driver strings each fail the check.
 #
 # Uses a stand-in dtc binary that strictly validates "-I dtb -O dts -- FILE"
 # so the self-test runs without requiring device-tree-compiler on the host;
@@ -76,7 +76,7 @@ make_dtb() {
 #   0x0000..0x03ff: 1024-byte KSEG0 exception-vector nop sled (all 0x00)
 #   0x0400..0x0403: j 0x410 (0x08000104, little-endian)
 #   0x0404..0x0407: nop delay slot (0x00000000)
-#   0x0408..0x044f: 72 bytes kernel body (total 1104 bytes, 4-byte aligned)
+#   0x0408..0x045b: 84 bytes kernel body (total 1116 bytes, 4-byte aligned)
 make_raw_kernel() {
     local out=$1 entry_word=${2:-0x08000104} delay_word=${3:-0x00000000}
     {
@@ -84,7 +84,7 @@ make_raw_kernel() {
         write_le32 "$((entry_word))"
         write_le32 "$((delay_word))"
         printf '\0fb_ili9341\0ilitek,ili9341\0\0'
-        printf '\0i2c-mt7621\0edt,edt-ft5406\0edt_ft5x06\0evdev\0'
+        printf '\0i2c-mt7621\0edt,edt-ft5406\0edt_ft5x06\0evdev\0gpio-export\0'
     } > "$out"
 }
 
@@ -103,9 +103,55 @@ cat > "$clean_dts" <<'EOF'
 	compatible = "ultimaker,um2-connect", "onion,omega2p", "onion,omega2", "mediatek,mt7628an-soc";
 	model = "UltiMaker 2+ Connect";
 
+	gpio-export {
+		compatible = "gpio-export";
+		backlight {
+			gpio-export,name = "deneb-backlight";
+			gpios = <0x07 19 0>;
+			gpio-export,output = <1>;
+		};
+		reset-button {
+			gpio-export,name = "deneb-reset";
+			gpios = <0x07 38 0>;
+		};
+	};
+
+	leds {
+		system {
+			gpios = <0x07 44 1>;
+		};
+	};
+
+	pinctrl {
+		compatible = "ralink,rt2880-pinmux";
+		pinctrl-names = "default";
+		pinctrl-0 = <0x0e>;
+		pinctrl0 {
+			phandle = <0x0e>;
+			pwm0 {
+				groups = "pwm0";
+				function = "gpio";
+			};
+			pwm1 {
+				groups = "pwm1";
+				function = "gpio";
+			};
+			wdt {
+				groups = "wdt";
+				function = "gpio";
+			};
+		};
+	};
+
 	palmbus@10000000 {
+		pwm@5000 {
+			status = "disabled";
+		};
+
 		gpio@600 {
 			compatible = "mediatek,mt7621-gpio";
+			gpio-controller;
+			#gpio-cells = <2>;
 			interrupt-controller;
 			#interrupt-cells = <0x02>;
 			phandle = <0x07>;
@@ -241,7 +287,7 @@ expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$
 expect_pass "clean RAM-boot image with --kernel provenance check" --image "$clean_img" --kernel "$clean_kernel" --dtb "$clean_dtb"
 
 # Driver markers must stand alone in the kernel, before the appended DTB.
-for marker in fb_ili9341 ilitek,ili9341 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev; do
+for marker in fb_ili9341 ilitek,ili9341 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export; do
     LC_ALL=C sed "s/$marker/$(printf '%*s' "${#marker}" '')/" "$clean_kernel" > "$tmp/missing.kernel"
     make_raw_image "$tmp/missing.bin" "$clean_dtb" "$tmp/missing.kernel"
     expect_fail "kernel without $marker" "lacks built-in driver marker $marker" --image "$tmp/missing.bin" --dtb "$clean_dtb"
@@ -290,7 +336,7 @@ expect_fail "non-j instruction at 0x400" "expected MIPS32 j instruction" --image
 
 bad_target_kernel="$tmp/bad-target.kernel"
 bad_target_img="$tmp/bad-target.bin"
-# j 0x10000 (65536), outside 1104-byte kernel payload
+# j 0x10000 (65536), outside 1116-byte kernel payload
 make_raw_kernel "$bad_target_kernel" 0x08004000
 make_raw_image "$bad_target_img" "$clean_dtb" "$bad_target_kernel"
 expect_fail "out-of-range j target at 0x400" "is outside kernel payload" --image "$bad_target_img" --dtb "$clean_dtb"
@@ -406,5 +452,52 @@ for prop in spi-cpha spi-cpol led-gpios; do
     sed "/display@1 {/a $prop;" "$clean_dts" > "$mut"
     test_dts_mutation "panel $prop" "unexpected $prop" "$mut"
 done
+
+sed '/gpio-export {/a status = "disabled";' "$clean_dts" > "$mut"
+test_dts_mutation "disabled exports" "missing or disabled gpio-export" "$mut"
+
+sed 's/deneb-reset/reset/' "$clean_dts" > "$mut"
+test_dts_mutation "wrong button name" "must export deneb-reset" "$mut"
+
+sed 's/0x07 19 0/0x07 18 0/' "$clean_dts" > "$mut"
+test_dts_mutation "backlight on buzzer" "backlight gpios must be" "$mut"
+
+sed 's/0x07 38 0/0x07 38 1/' "$clean_dts" > "$mut"
+test_dts_mutation "button active low" "reset-button gpios must be" "$mut"
+
+sed '/gpio-export,output/d' "$clean_dts" > "$mut"
+test_dts_mutation "missing initial backlight" "gpio-export,output must be" "$mut"
+
+for value in ' = <0>' ''; do
+    sed "s/output = <1>;/output$value;/" "$clean_dts" > "$mut"
+    test_dts_mutation "invalid initial backlight" "gpio-export,output must be" "$mut"
+done
+sed '/reset-button {/a gpio-export,output = <0>;' "$clean_dts" > "$mut"
+test_dts_mutation "button driven low" "reset button must be input only" "$mut"
+
+for node in backlight reset-button; do
+    sed "/$node {/a gpio-export,direction_may_change;" "$clean_dts" > "$mut"
+    test_dts_mutation "mutable $node direction" "direction must be fixed" "$mut"
+done
+sed '/leds {/a buzzer-gpios = <0x07 18 0>;' "$clean_dts" > "$mut"
+test_dts_mutation "extra buzzer consumer" "unexpected GPIO consumer" "$mut"
+
+sed '/leds {/a interrupt-parent = <0x07>; interrupts = <19 2>;' "$clean_dts" > "$mut"
+test_dts_mutation "backlight claimed as IRQ" "unexpected GPIO interrupt parent" "$mut"
+
+sed '/leds {/a interrupts-extended = <0x07 18 2>;' "$clean_dts" > "$mut"
+test_dts_mutation "buzzer claimed as extended IRQ" "unexpected interrupts-extended" "$mut"
+
+sed '/leds {/a interrupt-map = <0 0x07 19 2>;' "$clean_dts" > "$mut"
+test_dts_mutation "remapped backlight IRQ" "unexpected interrupt-map" "$mut"
+
+sed '/pwm@5000 {/,/};/s/disabled/okay/' "$clean_dts" > "$mut"
+test_dts_mutation "enabled PWM" "PWM controller must stay disabled" "$mut"
+
+sed 's/pinctrl-0 = <0x0e>/pinctrl-0 = <0x0c>/' "$clean_dts" > "$mut"
+test_dts_mutation "wrong default mux" "pinctrl-0 must be" "$mut"
+
+sed '/pwm0 {/,/};/s/"gpio"/"pwm0"/' "$clean_dts" > "$mut"
+test_dts_mutation "buzzer PWM mux" "pwm0 must select gpio" "$mut"
 
 printf 'PASS: check-ramboot self-test passed\n'

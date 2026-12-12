@@ -4,7 +4,8 @@
 # Self-test for image/check-image-policy.sh.
 # Proves that a clean rootfs passes and that AP/mesh-capable wpa_supplicant,
 # missing WPA3-SAE support, static non-loopback networking, AP wireless mode,
-# enabled dropbear, and an empty root password each fail the policy check.
+# enabled dropbear, an empty root password, button actions and the PWM
+# driver each fail the policy check.
 #
 # usage: image/check-image-policy-selftest.sh
 
@@ -105,6 +106,18 @@ root="$tmp/rootfs"
 
 seed_clean "$root"
 expect_pass "clean rootfs passes image policy" "$root" "$manifest"
+
+mkdir -p "$root/etc/rc.button"
+for action in reset reboot failsafe; do
+    path="/etc/rc.button/$action"
+    touch "$root$path"
+    expect_fail "button action $action" "forbidden binary/path exists in rootfs: $path" "$root" "$manifest"
+    rm "$root$path"
+done
+for pkg in kmod-gpio-button-hotplug kmod-button-hotplug kmod-pwm-mediatek-ramips; do
+    { cat "$manifest"; printf '%s - 1\n' "$pkg"; } > "$tmp/bad.manifest"
+    expect_fail "$pkg" "forbidden package installed in manifest: $pkg" "$root" "$tmp/bad.manifest"
+done
 
 # Supplicant compiled with AP support must fail.
 seed_clean "$root"

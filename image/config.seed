@@ -2,13 +2,18 @@
 # OpenWrt v25.12.6 configuration seed for the Deneb base image
 # (UltiMaker 2+ Connect / Onion Omega2+ / MT7688, 32 MB flash).
 #
-# Piece 3 adds the built-in ILI9341 framebuffer (patch 004 and image/dts/).
-# Touch interrupt, backlight/reset-button ownership and Deneb packages follow.
-
 # Target: UltiMaker 2+ Connect (Onion Omega2+ / ramips/mt76x8)
 CONFIG_TARGET_ramips=y
 CONFIG_TARGET_ramips_mt76x8=y
 CONFIG_TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect=y
+
+# GPIO 38 is a passive input. Omit OpenWrt's reset-related actions as
+# well as the button hotplug driver excluded by the device profile.
+CONFIG_IMAGEOPT=y
+CONFIG_TARGET_BUTTON_CUSTOMIZATION=y
+CONFIG_TARGET_BUTTON_CUSTOMIZATION_RESET_DISABLED=y
+CONFIG_TARGET_BUTTON_CUSTOMIZATION_REBOOT_DISABLED=y
+CONFIG_TARGET_BUTTON_CUSTOMIZATION_FAILSAFE_DISABLED=y
 
 # Build only the RAM-bootable initramfs kernel image during step 1, with LZMA
 # initramfs compression to keep USB loading (~24 kB/s) as fast as possible.

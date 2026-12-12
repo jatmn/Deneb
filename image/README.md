@@ -7,7 +7,7 @@ firmware image targeting the UltiMaker 2+ Connect (Onion Omega2+ module,
 MT7688, 32 MB flash), as specified in
 [docs/PLATFORM_MODERNIZATION_ROADMAP.md](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
 
-## Current scope (Step 1, piece 4)
+## Current scope (Step 1, piece 5)
 
 Pieces 1 and 2 deliver the base OpenWrt `v25.12.6` recipe, the committed
 UltiMaker 2+ Connect device tree (`image/dts/mt7628an_ultimaker_um2-connect.dts`)
@@ -36,11 +36,19 @@ and swaps the axes before calibration. On the printer all five locations
 registered, with individual first-contact errors up to 20 pixels per axis.
 See the [routing and position checks](../docs/evidence/OPENWRT_25.12.6_TOUCH_2026-12-11.md).
 
-Planned for pieces 5 and 6 of step 1:
+Piece 5 uses OpenWrt's named GPIO exports. The directions are fixed.
+The backlight starts on, PWM stays disabled and GPIO 18 (buzzer) has no
+consumer. During Linux operation the button has no OpenWrt action at any
+press length. The bootloader's reset-button behaviour is unchanged.
 
-- GPIO 19 backlight / GPIO 38 reset button configuration,
-- Deneb component packages (`image/packages/`), lighttpd, and the carried
-  stock motion-controller firmware.
+| Interface | Meaning |
+| --- | --- |
+| `/sys/class/gpio/deneb-backlight/value` | GPIO 19 output, 1 on and 0 off |
+| `/sys/class/gpio/deneb-reset/value` | GPIO 38 input, 1 pressed and 0 released |
+
+See the [backlight and button checks](../docs/evidence/OPENWRT_25.12.6_CONTROLS_2026-12-11.md).
+Piece 6 will add Deneb component packages, lighttpd and the carried
+motion-controller firmware.
 
 Nothing in step 1 writes flash or publishes a release.
 
@@ -68,7 +76,7 @@ A read-only USB stick does not protect the printer's internal flash.
   (removes `/keys` reset button and upstream's 40 MHz `spidev@1` node, marks
   the `0x1f30000` `firmware` and `0x80000` `user` flash partitions read-only,
   disables `ethernet` and `esw`, and adds the I2C `0x38` `edt,edt-ft5406`
-  touch controller node and the SPI display described above).
+  touch controller, SPI display and named GPIO exports described above).
 - `files/`: default rootfs overlay (`/etc/config/network`,
   `/etc/config/wireless`, `/etc/config/dropbear`, `/etc/config/system`, and
   `/etc/shadow` with the Phase 4 item 10 default `root` password `deneb`).
@@ -81,7 +89,7 @@ A read-only USB stick does not protect the printer's internal flash.
   - `003-ultimaker-um2-connect-device.patch` adds the `ultimaker_um2-connect`
     device profile (`IMAGE_SIZE := 31936k`, `KERNEL_INITRAMFS := kernel-bin |
     append-dtb`, `-ramboot.bin` suffix) and registers `ultimaker,um2-connect`
-    in `02_network`.
+    in `02_network`. The profile excludes `kmod-gpio-button-hotplug`.
   - `004-mt76x8-ili9341.patch` enables fbdev, its device interface, fbtft
     and the ILI9341 driver in the target kernel configuration. No driver
     source changes or additional downloads are needed.
@@ -99,15 +107,16 @@ A read-only USB stick does not protect the printer's internal flash.
 - `check-image-policy.sh` and `check-image-policy-selftest.sh`: post-build
   audit (and self-test) for SSH-off-at-boot, non-empty `root` password hash,
   client-only networking, WPA3-capable `wpa_supplicant` built without AP or
-  mesh support, and forbidden packages.
+  mesh support, absence of reset-related button handlers, and forbidden packages.
 - `check-ramboot.sh` and `check-ramboot-selftest.sh`: post-build audit (and
   self-test) verifying that the RAM-boot artifact is a raw decompressed
   kernel with the exact compiled printer DTB appended, and that the compiled
   DTB preserves the hardware and read-only flash invariants. Checks include
   the display wiring, mode, rotation, transfer buffer and init sequence.
-  The audit checks the I2C bus, GPIO interrupt and untransformed touch axes,
-  and looks for display and touch driver strings in the kernel before the
-  DTB. Only a target test can prove binding, output and touch positions.
+  The audit checks the I2C bus, GPIO interrupt, untransformed touch axes,
+  default pin mux, GPIO consumers, fixed exports and disabled PWM. It looks
+  for display, touch and GPIO driver strings in the kernel before the DTB.
+  Only a target test can prove binding, output and input behaviour.
 
 ## Building locally on Linux
 
