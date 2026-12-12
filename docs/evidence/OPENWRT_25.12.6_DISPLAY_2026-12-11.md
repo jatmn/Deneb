@@ -208,6 +208,11 @@ the carriage returns, the only new bytes from the printer are the
 repeated block. The repeated `usb start` is the last identified event
 before the silence. It is not shown to be the cause.
 
+The repeated block resembles a garbled Linux 4.14.81 trace header
+(`Comm: ksoftirqd/0 Not tainted 4.14.81 #0`). One reading, not verified:
+the bootloader faulted, and the MIPS exception vector at `0x80000180`
+ran what the installed kernel had left in RAM before the reboot.
+
 With the stick out and reset released, the owner power-cycled the
 printer normally. The serial console confirmed installed Linux
 `4.14.81`, the board name and the factory hash. All six hashes taken
