@@ -1,7 +1,8 @@
 # ILI9341 framebuffer for the Deneb RAM image
 
-2026-12-11 · Step 1, piece 3 · **SOURCE + HOST**. **TARGET** covers bootloader
-attempts only. The panel test is pending.
+2026-12-11 · Step 1, piece 3 · **SOURCE + HOST + TARGET** (one printer).
+Attempts 1 to 4 did not reach the display kernel. On attempt 5 the panel
+showed the test frame with the expected geometry and colours.
 
 ## SOURCE — driver and panel
 
@@ -118,7 +119,7 @@ the pre-test hashes after each return to the installed system. As in
 [piece 2](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#flash-partition-hash-comparison-before-vs-after),
 the comparison excludes the installed system's writable JFFS2 overlay.
 
-| Region | SHA-256 before | SHA-256 after each of attempts 1–4 |
+| Region | SHA-256 before | SHA-256 after each of attempts 1–5 |
 | --- | --- | --- |
 | u-boot | `3bad2f7da78de0258e8ad0ecab3992ab64f9c9b278eae2968a0153ef71a61110` | `3bad2f7da78de0258e8ad0ecab3992ab64f9c9b278eae2968a0153ef71a61110` |
 | u-boot-env | `6f5091adda43640a089583cb54821a8a3b452273dcc7faebeccf3792333918f3` | `6f5091adda43640a089583cb54821a8a3b452273dcc7faebeccf3792333918f3` |
@@ -225,31 +226,94 @@ printer normally. The serial console confirmed installed Linux
 over serial before and after this attempt matched the table above,
 including all 324 blocks of 65,536 bytes in the firmware comparison.
 
-## Panel test — pending
+## TARGET — panel test on attempt 5
+
+Attempt 5 used the same image, stick and
+[piece 2 RAM load commands](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#boot-method)
+with `p3.bin` and its length and CRC above. The host side changed in
+four ways:
+
+- One process kept the serial port open from the reboot until the
+  display kernel's console answered.
+- The host sent no empty line at the bootloader prompt after `usb start`.
+  One carriage return before `usb start` confirmed the prompt. The line
+  before it was the unknown command `1`, which the bootloader does not
+  repeat.
+- The host would have stopped before `go` if `fatload` had printed
+  nothing within 15 s or the CRC replies had not matched.
+- Received data faster than 23,040 bytes per second, twice what the
+  line carries, would have counted as adapter repetition. None occurred.
+
+### Load and start
+
+| Step | Result |
+| --- | --- |
+| Menu entry | Option 1 and the prompt on one reset, stick out, same timings as attempt 4 |
+| `usb start` | 468 bytes of reply after the owner released reset and inserted the stick |
+| `fatload usb 0:1 0x80000000 p3.bin` | 382 s, 421 `*` marks received |
+| `crc32 0x80000000 0x8b0d51` | Six replies, all garbled. Accepted on three partial readings, see below |
+| `usb stop`, `go 0x80000000` | Kernel messages followed. `uname -r` answered `6.12.112` 30 s after `go` |
+
+**HOST.** No `crc32` reply arrived whole. Three held `71f6cf`, `21fcf`
+and `271fc5f` after the arrow. Each is `271f6c5f` with digits missing
+and none changed. The other three had no readable digits directly after
+the arrow and ended in `2c5f`, `2c5f` and `265f`. The host's rule accepts
+three such partial readings of five or more digits. That is weaker than
+one exact reading.
+
+### Display kernel
+
+| Check on Linux `6.12.112` | Result |
+| --- | --- |
+| `/proc/fb` | `0 fb_ili9341` |
+| Driver properties | `buswidth = 8`, `rotate = 90`, `txbuflen = 4096` |
+| Registration, 4.28 s after kernel start | `fb_ili9341 frame buffer, 320x240, 150 KiB video memory, 4 KiB buffer memory, fps=20, spi0.1 at 9 MHz` |
+| `/dev/fb0` | Character device 29:0 |
+| sysfs | `virtual_size` `320,240`, `bits_per_pixel` `16`, `stride` `640`, `rotate` `90` |
+| Memory before the frame was drawn | `MemTotal` 123,496 kB, `MemFree` 102,288 kB, `MemAvailable` 78,148 kB |
+| Flash partitions | `flags` `0x800` on all eight, none mounted |
+| `/proc/device-tree/keys` | Absent |
+| GPIO 3 (`dc`) | Output, high |
+| GPIO 15 (`reset`) | Output, active low, released |
+| GPIO 19 (backlight) | Not requested by any driver. No backlight device |
+
+### Frame
+
+A 4,804-byte test program, built on the host with the OpenWrt toolchain,
+went to `/tmp` over the console. It is not in the repository or the
+image. Its SHA-256 matched on the printer before it ran. It calls
+`FBIOGET_VSCREENINFO` and `FBIOGET_FSCREENINFO`, refuses any other
+format, maps `/dev/fb0` shared, writes one frame and calls `msync`.
+
+- **Both ioctls:** `fb_ili9341 320x240 16bpp R11:5 G5:6 B0:5 stride=640 size=153600`.
+- **Exit status:** 0 after `Frame submitted`.
+- **Owner's photo of the panel, not published:** white outline on all
+  four edges with the edge midpoint marks, a red square upper left,
+  green upper right, blue lower left and white lower right, and vertical
+  red, green, blue, white and black bars from left to right. The picture
+  is upright and fills the screen. The backlight was lit. The owner
+  noted that a faint ghost of the pattern in the photo is camera glare.
+
+The outline on all four edges shows that the full 320x240 area is
+addressed without offset or wrap. The colours show that the RGB565
+channel order and the inversion setting are right.
+
+### Return to the installed firmware
+
+The owner removed the stick with reset released. The host sent `reboot`
+to the display kernel and kept the port open, sending nothing, until the
+installed system's console came up. It confirmed Linux `4.14.81`, the
+board name and no USB storage. All six hashes matched the table above,
+including all 324 blocks of the firmware comparison. The same six
+matched immediately before the attempt.
+
+### Not measured
 
 The theoretical minimum for a full frame is **127.1 ms** at the SPI
 ceiling (153,600 bytes × 8 bits ÷ 9,666,600 Hz), at most 7.87 full frames
 per second. Commands, gaps between transfers and deferred I/O add latency.
 This estimate covers a full redraw. Partial updates can send fewer rows.
-Actual frame time has not been measured on the printer.
+Actual frame time has not been measured on the printer. `fps=20` is the
+driver's deferred I/O setting, not a measured rate.
 
-With the stick reconnected at the command prompt, use the
-[piece 2 RAM load commands](OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#boot-method)
-with `p3.bin` and its length and CRC above. Compare the same six regions before and
-after returning to the installed firmware, excluding its writable overlay.
-The next attempt changes the host side in four ways:
-
-- One process keeps the serial port open from the reboot until the
-  display kernel's console answers.
-- The host sends no empty line at the bootloader prompt after `usb start`.
-- The host stops before `go` if `fatload` prints nothing within 15 s or
-  the CRC reply does not match.
-- Received data faster than 23,040 bytes per second, twice what the
-  line carries, is adapter repetition and does not count as printer
-  output.
-
-Record boot messages, RAM and both ioctls. The expected frame has a white
-outline and edge midpoints, red and green upper corners, blue and white
-lower corners and vertical red, green, blue, white and black bars from left
-to right. The owner must verify the physical orientation and colours.
 No claim here about touch, backlight control, the UI or flash installation.
