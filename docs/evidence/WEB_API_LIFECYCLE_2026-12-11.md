@@ -26,7 +26,9 @@ the cause of the earlier four-client starvation on the printer.
 
 The API's event loop now accounts for sockets waiting for a request and
 sockets blocked writing a response. Eight slots match the proxy connection
-limit. A complete first read uses the existing stack buffer. Only incomplete
+limit. When all eight slots are occupied, the API attempts a single
+nonblocking HTTP 503 write and closes the socket. A stalled client may
+receive a partial response or none. A complete first read uses the existing stack buffer. Only incomplete
 requests allocate a saved 8 KiB buffer. The request deadline starts at
 acceptance, so fragmented writes cannot extend it indefinitely. Blocked
 responses have a separate progress deadline that resets when a write moves
@@ -42,7 +44,7 @@ determines how much of a spooled body is visible to a JSON handler.
 
 ## HOST
 
-The Web host suite passed 8 of 8 CTests with lighttpd 1.4.79. The proxy
+The earlier isolated Web suite passed 8 of 8 CTests with lighttpd 1.4.79. The proxy
 test also passed with a host build of lighttpd 1.4.85 and the image's
 prefix-matching configuration. The SSE and proxy tests passed again under
 AddressSanitizer and UndefinedBehaviorSanitizer.
@@ -54,8 +56,8 @@ ctest --test-dir /tmp/deneb-web-gate -N -R '^deneb-proxy-upload-tests$' | grep -
 ctest --test-dir /tmp/deneb-web-gate --output-on-failure
 ```
 
-- The C socket test fills all slots, checks deadline ordering and verifies
-  descriptor closure at expiry. The proxy test shortens the HTTP deadline
+- The C socket test fills all eight slots, checks for 503 and EOF on a
+  ninth connection, then verifies deadline ordering and closure at expiry. The proxy test shortens the HTTP deadline
   to three seconds in the fixture. It leaves an idle socket, a partial
   request and a stalled reader open and requires server-side reclamation.
 - Direct Unix clients split headers and login bodies at known points while

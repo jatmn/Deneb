@@ -62,10 +62,10 @@ identity.
 - Pause blocks new job lines, waits for queued motion (`M400`), turns the
   nozzle off (`M104 S0`), and requires a fresh `M114` report and ACK.
   Periodic position requests wait for this probe. The head stays in place.
-- Resume requires the saved position to match current telemetry. A positive
-  saved nozzle target uses `M104` and a host wait for a fresh reading with
-  matching target and sufficient heat. Zero leaves heat off. Both paths
-  wait for `M105` and outstanding ACKs before streaming.
+- Resume requires matching position telemetry and a valid positive saved
+  nozzle target. A missing, zero or invalid target leaves the job paused
+  with Stop available. After `M104`, the service waits for a fresh `M105`
+  report confirming target and heat, and for all outstanding ACKs.
   Pause and Resume add no moves, homing, extrusion or mode changes.
   [Host evidence and open target checks](../docs/evidence/PAUSE_STOP_2026-12-11.md)
   cover the limits of this approach.

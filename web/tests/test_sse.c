@@ -130,6 +130,24 @@ static void test_http_wait(void)
         slot->since_ms = now - HTTP_WAIT_TIMEOUT_MS + (i % 2 ? 50 : 100);
     }
     assert(!wait_for_http(-1));
+    /* A ninth real connection gets a bounded response without a new slot. */
+    struct sockaddr_un addr = { .sun_family = AF_UNIX };
+    socklen_t len = sizeof(sa_family_t);
+    listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(listen_fd >= 0 && bind(listen_fd, (struct sockaddr *)&addr, len) == 0);
+    len = sizeof(addr);
+    assert(getsockname(listen_fd, (struct sockaddr *)&addr, &len) == 0);
+    assert(listen(listen_fd, 1) == 0);
+    int extra = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    assert(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0);
+    handle_accept();
+    char response[128] = {0};
+    assert(read(extra, response, sizeof(response) - 1) > 0);
+    assert(!strcmp(response, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
+    assert(read(extra, response, sizeof(response)) == 0);
+    close(extra);
+    close(listen_fd);
+    listen_fd = -1;
     assert(next_wait_ms(now, -1) == 50);
     expire_http(now + 49);
     assert(waiting_count == MAX_PENDING_HTTP);
