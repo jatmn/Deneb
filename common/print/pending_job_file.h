@@ -58,6 +58,7 @@ typedef enum {
 
 typedef struct {
     deneb_pending_job_upload_status_t status;
+    char uuid[64];
     char path[1024];
     char display_name[128];
     int tracker;
@@ -92,6 +93,8 @@ int deneb_pending_job_file_plan_action(const deneb_pending_job_file_t *job,
 /* Serialize metadata updates across replacement of the job inode.
  * Close the returned descriptor after the mutation. Never unlink the lock. */
 int deneb_pending_job_file_lock(const char *path);
+/* Publish a complete record while holding the queue lock. Preserve claims. */
+int deneb_pending_job_file_write_locked(const char *path, const char *json, size_t len);
 int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,
                                    const deneb_pending_job_file_t *b);
 /* The caller owns the metadata lock through claim, RPC and completion.
@@ -130,6 +133,8 @@ int deneb_pending_job_file_same_path(const char *pending_path,
                                      const char *candidate_path);
 int deneb_pending_job_file_clear(const char *path);
 int deneb_pending_job_file_clear_default(void);
+int deneb_pending_job_file_clear_uuid(const char *uuid);
+int deneb_pending_job_file_clear_after_stop_uuid(const char *uuid);
 int deneb_pending_job_file_clear_after_stop(void);
 int deneb_pending_job_file_read_raw_array(const char *path,
                                           char *out,

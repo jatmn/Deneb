@@ -574,6 +574,7 @@ async function main() {
         assert.equal(result.code, 201, result.data);
         const response = JSON.parse(result.data);
         assert.equal(response.message, 'Print job accepted');
+        assert.match(response.uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
         assert.equal(response.name, 'completed.gcode');
         assert.equal(fs.readFileSync(path.join(spool, 'completed.gcode'), 'utf8'), gcode);
         assert.deepEqual(fs.readFileSync(path.join(root, 'deneb-active-thumb.rgb565')),
@@ -589,6 +590,7 @@ async function main() {
         const duplicate = await chunkedRetry.finish();
         assert.equal(duplicate.code, 200, duplicate.data);
         assert.equal(JSON.parse(duplicate.data).message, 'Print job already queued');
+        assert.equal(JSON.parse(duplicate.data).uuid, response.uuid);
 
         // Keep the pending job while making the spool path unusable for staging.
         const savedSpool = path.join(root, 'saved-spool');

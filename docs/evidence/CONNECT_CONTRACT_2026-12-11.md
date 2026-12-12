@@ -95,7 +95,9 @@ sequence 1, delivers a delayed ACK for retired sequence 0, then repeats
 the request for sequence 1. The old ACK gives no evidence that sequence 1
 arrived, so it leaves the resend pending. The repeated request returns
 zero and the resend count stays at one. The ACK for sequence 1 clears
-the pending resend while the controller fault stays latched.
+the pending resend while the controller fault stays latched. Neither a
+duplicate resend request nor a request for a retired packet overwrote
+the newer capacity reported by a standalone queue frame.
 
 If the resent packet is lost, repeated requests alone cannot recover it.
 Without an ACK for a pending packet or a protocol resynchronization,

@@ -12,8 +12,9 @@
 #define DENEB_COMMAND_VERB_PAUSE "PAUSE"
 #define DENEB_COMMAND_VERB_RESUME "RESUME"
 
-/* After a successful send, only an explicit error makes it safe to retry.
- * Return 0 for ok, -1 for error and this value for an unknown outcome. */
+/* A stale UUID is a definitive refusal. A missing or malformed reply
+ * leaves the outcome unknown, so the client must not retry. */
+#define DENEB_COMMAND_STALE (-2)
 #define DENEB_COMMAND_UNCONFIRMED (-4)
 int deneb_command_reply_result(const void *data, size_t size);
 

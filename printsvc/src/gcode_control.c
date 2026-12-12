@@ -68,20 +68,12 @@ void deneb_gcode_apply_heater_target(deneb_status_t *status, const char *line)
         status->head_t_set = target;
 }
 
-/* A heat wait keeps testing its own target, and Resume restores a paused one,
- * so a live change to that heater would leave the wait unsatisfiable. */
+/* A heat wait keeps testing its own target, so a live change to that
+ * heater would leave the wait unsatisfiable. */
 static int heater_held_by_wait(const deneb_print_service_t *svc, int is_bed)
 {
-    const deneb_heater_wait_t *waits[] = {
-        &svc->heater_wait,
-        svc->status.state == DENEB_PRINT_STATE_PAUSED ? &svc->paused_heater_wait : NULL
-    };
-    for (size_t i = 0; i < sizeof(waits) / sizeof(waits[0]); ++i) {
-        if (waits[i] && waits[i]->active &&
-            (is_bed ? waits[i]->wait_bed : waits[i]->wait_head))
-            return 1;
-    }
-    return 0;
+    const deneb_heater_wait_t *wait = &svc->heater_wait;
+    return wait->active && (is_bed ? wait->wait_bed : wait->wait_head);
 }
 
 static int service_has_lifecycle_work(const deneb_print_service_t *svc)
@@ -302,8 +294,8 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
             (code == 104 || code == 140 || code == 106 || code == 107 || code == 142)) {
             int is_bed;
             float target;
-            if (code == 104 && svc->status.state == DENEB_PRINT_STATE_PAUSED) {
-                deneb_command_reply_error(reply, reply_sz, "nozzle held off during pause");
+            if ((code == 104 || code == 140) && svc->status.state == DENEB_PRINT_STATE_PAUSED) {
+                deneb_command_reply_error(reply, reply_sz, "heater targets locked during pause");
                 return -1;
             }
             if (parse_heater_target(cmd->gcode[0], &is_bed, &target) &&

@@ -167,6 +167,20 @@ and captured WebSocket frames, the action test verified success for the
 confirmed OK response and failure for both queue warnings
 and for an empty response. No request was automatically repeated.
 
+### Job identity and queue replacement
+
+The cluster HTTP fixture submitted stale action and DELETE requests
+against a different pending job and a paused print. Both returned 409
+without a backend command or queue change. A matching active Cancel left
+a different queued job intact. The upload fixture checked that a retry
+returned the same generated job UUID. The connector fixture required the
+cluster job ID in its local action path. Live cloud ID mapping remains
+unverified.
+
+Registration and completion now replace the record by rename under the
+same queue lock. A host reader holding the old descriptor retained the
+complete original record while a new reader saw the completed one.
+
 ## Remaining target checks
 
 On an image with the full UI, verify the installed values against the

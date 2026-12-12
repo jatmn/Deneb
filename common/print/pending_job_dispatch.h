@@ -16,7 +16,7 @@ typedef struct {
 } deneb_pending_job_dispatch_ops_t;
 
 /* A stale prompt must be dismissed without issuing an instruction. */
-#define DENEB_PENDING_CONFLICT_STALE (-2)
+#define DENEB_PENDING_CONFLICT_STALE DENEB_COMMAND_STALE
 /* Accepted by the backend. Do not repeat the command on a cleanup error. */
 #define DENEB_PENDING_CONFLICT_CLEANUP_FAILED (-3)
 int deneb_pending_job_dispatch_conflict(
@@ -24,6 +24,9 @@ int deneb_pending_job_dispatch_conflict(
     const char *instruction,
     const deneb_pending_job_dispatch_ops_t *ops);
 
+int deneb_pending_job_dispatch_uuid(
+    const char *uuid, const char *instruction,
+    const deneb_pending_job_dispatch_ops_t *ops);
 int deneb_pending_job_dispatch_default(
     const char *instruction,
     const deneb_pending_job_dispatch_ops_t *ops);

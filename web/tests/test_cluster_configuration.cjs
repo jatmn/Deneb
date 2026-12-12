@@ -47,14 +47,16 @@ function getJson(socketPath, reqPath, timeout = 2000) {
 }
 
 async function checkPendingActions(socketPath, tmp) {
-    const action = (name, status = 200) => requestJson(socketPath,
-        '/cluster-api/v1/print_jobs/' + guid + '/action', 2000, JSON.stringify({action: name}), status);
+    const action = (name, status = 200, id = guid) => requestJson(socketPath,
+        '/cluster-api/v1/print_jobs/' + id + '/action', 2000, JSON.stringify({action: name}), status);
+    const remove = (id, status) => requestJson(socketPath,
+        '/cluster-api/v1/print_jobs/' + id, 2000, null, status, 'DELETE');
     const accepted = () => fs.readFileSync(path.join(tmp, 'accepted-commands'), 'utf8').trim().split('\n');
     const marker = path.join(tmp, 'block-pending-cleanup');
     const file = path.join(tmp, 'tmp', 'deneb-cluster-print-job.json');
     fs.mkdirSync(path.dirname(file));
-    const queue = (tracker, changes) => fs.writeFileSync(file, JSON.stringify([{
-        deneb_tracker: tracker, uuid: guid, path: 'spool/test.gcode', status: 'wait_user_action',
+    const queue = (tracker, changes, uuid = guid) => fs.writeFileSync(file, JSON.stringify([{
+        deneb_tracker: tracker, uuid, path: 'spool/test.gcode', status: 'wait_user_action',
         configuration_changes_required: changes
     }]));
     const material = [{type_of_change: 'material_change', origin_name: 'PLA', target_name: 'PETG'}];
@@ -68,6 +70,14 @@ async function checkPendingActions(socketPath, tmp) {
     assert.equal((await action('continue', 503)).message, 'Failed to continue print');
 
     queue(1, material);
+    const original = fs.readFileSync(file, 'utf8');
+    for (const id of [fallbackGuid, '0', defaultGuid, guid + '/extra']) {
+        await action('continue', 409, id);
+        await action('cancel', 409, id);
+        await remove(id, 409);
+    }
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+    assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
     fs.writeFileSync(marker, '');
     const warning = {message: 'Command accepted. Check job status. Do not retry.'};
     const unknown = {message: 'Command unconfirmed. Check job status. Do not retry.'};
@@ -144,6 +154,13 @@ async function checkPendingActions(socketPath, tmp) {
     fs.writeFileSync(paused, '');
     try {
         assert.equal(await getJson(socketPath, '/api/v1/print_job/state'), 'paused');
+        queue(9, material, fallbackGuid);
+        const other = fs.readFileSync(file, 'utf8');
+        for (const verb of ['pause', 'resume', 'continue', 'abort', 'cancel', 'stop'])
+            await action(verb, 409, fallbackGuid);
+        await remove(fallbackGuid, 409);
+        assert.equal(fs.readFileSync(file, 'utf8'), other);
+        assert.deepEqual(accepted(), beforeClear);
         queue(undefined, material);
         const untracked = fs.readFileSync(file, 'utf8');
         for (const contents of ['', '[{"deneb_tracker":', untracked]) {
@@ -162,6 +179,11 @@ async function checkPendingActions(socketPath, tmp) {
         fs.unlinkSync(file);
         assert.deepEqual(await action('resume'), {message: 'OK'});
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME']);
+        queue(10, material, fallbackGuid);
+        assert.deepEqual(await action('cancel'), {message: 'OK'});
+        assert.equal(JSON.parse(fs.readFileSync(file))[0].uuid, fallbackGuid);
+        assert.equal(await remove(guid, 204), '');
+        assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME', 'ABORT', 'ABORT']);
     } finally {
         fs.unlinkSync(paused);
     }

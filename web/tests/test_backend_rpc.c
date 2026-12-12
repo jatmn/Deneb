@@ -16,6 +16,7 @@ static const struct {
     int expected;
 } cases[] = {
     {"{\"status\":\"error\",\"message\":\"busy\"}", -1},
+    {"{\"status\":\"stale\",\"message\":\"Print job changed\"}", DENEB_COMMAND_STALE},
     {"{\"status\":\"ok\",\"message\":\"accepted\"}", 0},
     {"{\"status\":\"ok\"", DENEB_COMMAND_UNCONFIRMED},
     {"{\"status\":\"error\"", DENEB_COMMAND_UNCONFIRMED},
@@ -170,7 +171,14 @@ static void *serve(void *socket)
 {
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         char request[512];
-        assert(zmq_recv(socket, request, sizeof(request), 0) > 0);
+        int size = zmq_recv(socket, request, sizeof(request), 0);
+        assert(size > 0);
+#ifdef TEST_WEB_BACKEND
+        if (cases[i].expected == DENEB_COMMAND_STALE) {
+            const char frame[] = "ABORT<{\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
+            assert(size == (int)sizeof(frame) - 1 && !memcmp(request, frame, size));
+        }
+#endif
         assert(zmq_send(socket, cases[i].reply, strlen(cases[i].reply), 0) >= 0);
     }
     zmq_close(socket);
@@ -182,6 +190,7 @@ static void test_lost_continue_reply(void)
     FILE *job = fopen(DENEB_PENDING_JOB_PATH, "wx");
     assert(job);
     fputs("[{\"deneb_tracker\":123,\"status\":\"wait_user_action\","
+          "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\","
           "\"path\":\"spool/sample.gcode\",\"configuration_changes_required\":["
           "{\"type_of_change\":\"material_change\",\"origin_name\":\"PLA\","
           "\"target_name\":\"PETG\"}]}]", job);
@@ -198,7 +207,7 @@ static void test_lost_continue_reply(void)
         deneb_pending_job_file_t shown;
         assert(deneb_pending_job_file_load_conflict_default(&shown) == 0);
 #ifdef TEST_WEB_BACKEND
-        int rc = backend_zmq_send_pending_instruction(DENEB_PRINT_REQ_PREPARE);
+        int rc = backend_zmq_send_pending_instruction(shown.uuid, DENEB_PRINT_REQ_PREPARE);
 #else
         int rc = backend_send_pending_instruction(&shown, DENEB_PRINT_REQ_PREPARE);
 #endif
@@ -247,7 +256,9 @@ int main(void)
 #endif
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
 #ifdef TEST_WEB_BACKEND
-        int rc = backend_zmq_send_frame("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"));
+        int rc = cases[i].expected == DENEB_COMMAND_STALE ?
+            backend_zmq_send_job_action("11111111-2222-4333-8aaa-bbbbbbbbbbbb", "ABORT") :
+            backend_zmq_send_frame("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"));
 #else
         int rc = send_rpc("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"));
         if (i == 0)

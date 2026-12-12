@@ -41,12 +41,13 @@ static void set_message_response(http_response_t *resp, int status_code,
     api_http_set_body_str(resp, buf);
 }
 
-static void write_pending_job_response(http_response_t *resp, const char *job_name, int status_code)
+static void write_pending_job_response(http_response_t *resp, const char *job_name,
+                                       const char *uuid, int status_code)
 {
     char buf[512];
 
     deneb_print_job_summary_format_queued_response(
-        "Print job already queued", job_name, buf, sizeof(buf));
+        "Print job already queued", job_name, uuid, buf, sizeof(buf));
     api_http_set_body_str(resp, buf);
     resp->status_code = status_code;
 }
@@ -566,7 +567,7 @@ void api_print_job_commit_upload(const api_print_upload_t *upload,
         if (pending_upload.status == DENEB_PENDING_JOB_UPLOAD_DUPLICATE) {
             fprintf(stderr, "deneb-api: print upload deduped to existing pending job path=%s\n",
                     pending_upload.path);
-            write_pending_job_response(resp, pending_upload.display_name, 200);
+            write_pending_job_response(resp, pending_upload.display_name, pending_upload.uuid, 200);
             return;
         }
 
@@ -575,6 +576,22 @@ void api_print_job_commit_upload(const api_print_upload_t *upload,
                 pending_upload.path);
         set_message_response(resp, 409, "Another print job is already pending");
         return;
+    }
+
+    /* GET, upload replies and command dispatch must identify the same job.
+     * A shared placeholder would let yesterday's client control today's job. */
+    const char *uuid = upload->job_instance_uuid;
+    char generated[37] = "";
+    if (!deneb_print_is_job_uuid(uuid)) {
+        int fd = open("/proc/sys/kernel/random/uuid", O_RDONLY | O_CLOEXEC);
+        ssize_t n = fd < 0 ? -1 : read(fd, generated, sizeof(generated) - 1);
+        if (fd >= 0)
+            close(fd);
+        if (n != 36 || !deneb_print_is_job_uuid(generated)) {
+            set_message_response(resp, 503, "Cannot assign print job UUID");
+            return;
+        }
+        uuid = generated;
     }
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -599,7 +616,7 @@ void api_print_job_commit_upload(const api_print_upload_t *upload,
     int validation_status_code = 0;
     if (register_native_print(upload,
                               upload->owner[0] ? upload->owner : NULL,
-                              upload->job_instance_uuid[0] ? upload->job_instance_uuid : NULL,
+                              uuid,
                               upload->cloud_job_id[0] ? upload->cloud_job_id : NULL,
                               validation_message, sizeof(validation_message),
                               &validation_status_code) < 0) {
@@ -622,7 +639,7 @@ void api_print_job_commit_upload(const api_print_upload_t *upload,
 
     char buf[512];
     deneb_print_job_summary_format_queued_response(
-        "Print job accepted", storage->filename, buf, sizeof(buf));
+        "Print job accepted", storage->filename, uuid, buf, sizeof(buf));
     api_http_set_body_str(resp, buf);
     resp->status_code = 201;
 }

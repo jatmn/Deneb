@@ -259,6 +259,27 @@ static void test_command_dispatch_policy(void)
     deneb_print_service_init(&svc);
     assert(deneb_command_dispatch_handle(NULL, &cmd, reply, sizeof(reply)) < 0);
 
+    /* The request was correct at the Web snapshot but another job is now
+     * running. Exercise the final identity check through the real parser. */
+    const char *verbs[] = {"PAUSE", "RESUME", "ABORT"};
+    const char *id = "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
+    deneb_job_lifecycle_start(&svc.status, "next.gcode", "Cura",
+        "22222222-2222-4333-8aaa-bbbbbbbbbbbb", NULL, 0, 0);
+    svc.job_active = 1;
+    for (size_t i = 0; i < sizeof(verbs) / sizeof(verbs[0]); ++i) {
+        char frame[96];
+        snprintf(frame, sizeof(frame), "%s<{\"uuid\":\"%s\"}", verbs[i], id);
+        assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) < 0);
+        assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE);
+        assert(svc.job_active && !svc.abort_cleanup_pending && !deneb_flow_inflight(&svc.flow));
+    }
+    assert(deneb_command_parse("ABORT<{\"uuid\":\"\"}", &cmd) < 0);
+    assert(deneb_command_parse("ABORT<{\"uuid\":\"00000000-0000-0000-0000-000000000000\"}", &cmd) < 0);
+    assert(deneb_printsvc_ipc_handle_frame(&svc,
+        "ABORT<{\"uuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}", reply, sizeof(reply)) == 0);
+    assert(deneb_command_reply_result(reply, strlen(reply)) == 0);
+
+    deneb_print_service_init(&svc);
     assert(deneb_command_parse("GCODE<[\"M105\",\"G28 X Y\"]", &cmd) == 0);
     assert(deneb_command_dispatch_handle(&svc, &cmd, reply, sizeof(reply)) == 0);
     assert(strstr(reply, "\"status\":\"ok\"") != NULL);
@@ -2773,7 +2794,7 @@ static void test_print_job_summary(void)
     {
         char json[512];
         assert(deneb_print_job_summary_format_queued_response(
-                   "Print job accepted", "queued\"job.gcode",
+                   "Print job accepted", "queued\"job.gcode", NULL,
                    json, sizeof(json)) > 0);
         assert(strstr(json, "\"message\":\"Print job accepted\"") != NULL);
         assert(strstr(json, "\"name\":\"queued\\\"job.gcode\"") != NULL);
@@ -6351,6 +6372,12 @@ static void test_stationary_pause_wire_protocol(void)
             assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
             assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M104 S190\"]",
                                                     reply, sizeof(reply)) < 0);
+            assert(!svc.paused_heater_wait.active);
+            float bed_target = svc.status.bed_t_set;
+            assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M140 S40\"]",
+                                                    reply, sizeof(reply)) < 0);
+            assert(svc.status.bed_t_set == bed_target);
+            expect_controller_quiet(wire[1]);
             if (i == 0) {
                 /* A zero target cannot resume cold or restore stale heat. */
                 assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) < 0);
@@ -6535,6 +6562,35 @@ static void test_resume_latches_position_change(void)
     assert(deneb_print_service_poll_motion(&svc) < 0);
     assert(deneb_print_service_poll_job(&svc) < 0);
     expect_controller_quiet(wire[1]);
+    close(wire[1]);
+    deneb_print_service_close(&svc);
+}
+
+static void test_shutdown_once_per_fault(void)
+{
+    deneb_print_service_t svc;
+    int wire[2];
+    char reply[256];
+    start_active_controller_fixture(&svc, wire);
+    for (int episode = 0; episode < 2; ++episode) {
+        if (episode) {
+            /* Simulate a recovered controller in the same service instance.
+             * Production has no user command to clear a latched fault. */
+            deneb_flow_clear_inflight(&svc.flow);
+            deneb_status_init(&svc.status);
+            svc.status.state = DENEB_PRINT_STATE_PRINTING;
+            svc.job_active = 1;
+        }
+        assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)) == 0);
+        svc.abort_cleanup_deadline_ms = 0;
+        assert(deneb_print_service_poll_motion(&svc) < 0);
+        assert(svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
+        expect_controller_command(wire[1], "M401");
+        expect_controller_command(wire[1], "M104 S0");
+        expect_controller_command(wire[1], "M140 S0");
+        assert(deneb_print_service_poll_motion(&svc) < 0);
+        expect_controller_quiet(wire[1]);
+    }
     close(wire[1]);
     deneb_print_service_close(&svc);
 }
@@ -7717,7 +7773,29 @@ static void test_pending_job_structure(void)
     assert(job.tracker == 42 && !strcmp(job.path, "first.gcode"));
     assert(job.material.required && !strcmp(job.material.target, "PETG"));
     assert(deneb_pending_job_file_plan_action(&job, DENEB_PRINT_REQ_PREPARE, &plan) == 0);
+
+    /* A failed publish must leave the complete original record in place. */
+    char staging[sizeof(path) + sizeof(".tmp")];
+    snprintf(staging, sizeof(staging), "%s.tmp", path);
+    assert(mkdir(staging, 0700) == 0);
+    assert(deneb_pending_job_file_finish_action(path, &job, &plan) < 0);
+    deneb_pending_job_file_t unchanged;
+    assert(deneb_pending_job_file_load(path, &unchanged) == 0);
+    assert(deneb_pending_job_file_matches(&job, &unchanged));
+    assert(rmdir(staging) == 0);
+
+    /* A reader opened before publication still sees the original record. */
+    f = fopen(path, "rb");
+    assert(f);
     assert(deneb_pending_job_file_finish_action(path, &job, &plan) == 0);
+    char raw[1024];
+    assert(fgets(raw, sizeof(raw), f) && fclose(f) == 0);
+    assert(strstr(raw, changes) && strstr(raw, "\"wait_user_action\""));
+    assert(deneb_pending_job_file_read_raw_array(path, raw, sizeof(raw), NULL) == 0);
+    assert(strstr(raw, "\"configuration_changes_handled\"") && strstr(raw, "\"pre_print\""));
+    struct stat st;
+    assert(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
+    assert(access(staging, F_OK) < 0 && errno == ENOENT);
     assert(deneb_pending_job_file_load(path, &job) == 0);
     assert(!deneb_pending_job_file_has_conflict(&job));
     assert(!strcmp(job.name, "configuration_changes_required"));
@@ -8901,6 +8979,7 @@ int main(int argc, char **argv)
     test_job_completion_waits_for_finish_cleanup();
     test_repeated_jobs_release_terminal_state(0);
     test_standalone_heat_stop_and_fault();
+    test_shutdown_once_per_fault();
     test_stationary_pause_wire_protocol();
     test_resume_requires_fresh_heat_confirmation();
     test_rejected_pause_position();

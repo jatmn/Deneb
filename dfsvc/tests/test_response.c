@@ -18,7 +18,8 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 #define PRINTERS "/cluster-api/v1/printers"
 #define JOBS "/cluster-api/v1/print_jobs"
 #define STATUS "/api/v1/printer/status"
-#define ACTION "/cluster-api/v1/print_jobs/0/action"
+#define JOB_UUID "11111111-2222-4333-8aaa-bbbbbbbbbbbb"
+#define ACTION "/cluster-api/v1/print_jobs/" JOB_UUID "/action"
 
 typedef struct {
     const char *method;
@@ -272,13 +273,18 @@ static void test_action_confirmation(void)
     fail_after = sizeof(captured);
     for (size_t i = 0; i < count; ++i) {
         capture_size = 0;
-        handle_print_job_action_request(&ws, "{\"cluster_job_id\":\"test\",\"action\":\"resume\"}");
+        handle_print_job_action_request(&ws, "{\"cluster_job_id\":\"" JOB_UUID "\",\"action\":\"resume\"}");
         assert(capture_size > 6 && captured[0] == 0x81 && (captured[1] & 0x80));
         size_t len = captured[1] & 0x7f;
-        assert(len < 126 && capture_size == len + 6);
-        char response[126];
+        size_t mask = 2;
+        if (len == 126) {
+            len = (size_t)captured[2] * 256 + captured[3];
+            mask = 4;
+        }
+        char response[256];
+        assert(len < sizeof(response) && capture_size == len + mask + 4);
         for (size_t j = 0; j < len; ++j)
-            response[j] = (char)(captured[6 + j] ^ captured[2 + j % 4]);
+            response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]);
         response[len] = 0;
         assert(strstr(response, i ? "\"status\":\"failed\"" : "\"status\":\"success\""));
     }

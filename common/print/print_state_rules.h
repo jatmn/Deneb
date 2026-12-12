@@ -176,6 +176,7 @@ const char *deneb_print_cluster_job_status_label(const char *status);
 const char *deneb_print_job_name_or_default(const char *name);
 const char *deneb_print_job_uuid_or_default(const char *uuid);
 int deneb_print_is_cluster_guid(const char *uuid);
+int deneb_print_is_job_uuid(const char *uuid);
 const char *deneb_print_cluster_job_uuid_or_default(const char *uuid);
 const char *deneb_print_job_source_or_default(const char *source);
 const char *deneb_print_completion_state_label(int has_error, int time_total,

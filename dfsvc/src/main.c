@@ -2249,9 +2249,11 @@ static void handle_print_job_action_request(ws_client_t *ws, const char *msg)
                        sizeof(safe_cluster_job_id));
     json_escape_string(action_id, safe_action_id, sizeof(safe_action_id));
 
-    if (is_supported_print_job_action(action)) {
+    if (is_supported_print_job_action(action) && df_is_guid(cluster_job_id)) {
+        char path[96];
+        snprintf(path, sizeof(path), "/cluster-api/v1/print_jobs/%.36s/action", cluster_job_id);
         snprintf(body, sizeof(body), "%s", local_print_job_action(action));
-        int code = local_api_request("PUT", "/cluster-api/v1/print_jobs/0/action",
+        int code = local_api_request("PUT", path,
                                      body, api_body, sizeof(api_body));
         /* The cluster API also returns 200 for accepted actions whose
          * cleanup failed. Only its explicit confirmation means success.

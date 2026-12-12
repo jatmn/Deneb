@@ -355,9 +355,18 @@ int deneb_flow_handle_response(deneb_flow_control_t *flow, const char *line,
         return -1;
     }
     if (sync_rc > 0) {
-        /* A duplicate or stale ACK carries an old capacity snapshot too. */
-        if (code == 'o' && !pending_slot_for_sequence(flow, seq))
-            return 0;
+        /* Only a new ACK or resend for an outstanding command can update
+         * capacity. A standalone queue report has no associated slot. */
+        if (code != 'q') {
+            slot = pending_slot_for_sequence(flow, seq);
+            if (!slot) {
+                if (code == 'r')
+                    flow->reject_count++;
+                return 0;
+            }
+            if (code == 'r' && flow->handling_resend)
+                return 0;
+        }
         flow->controller_free_space = free_space;
         flow->controller_free_space_known = 1;
         if (code == 'q')
@@ -367,13 +376,6 @@ int deneb_flow_handle_response(deneb_flow_control_t *flow, const char *line,
             acknowledge_through(flow, seq, 1);
             return 1;
         }
-        slot = pending_slot_for_sequence(flow, seq);
-        if (!slot) {
-            flow->reject_count++;
-            return 0;
-        }
-        if (flow->handling_resend)
-            return 0;
         acknowledge_through(flow, seq, 0);
         return request_resend(flow, slot, seq, resend_sequence);
     }

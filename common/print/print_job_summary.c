@@ -60,6 +60,7 @@ void deneb_print_job_summary_init_queued(deneb_print_job_summary_t *summary,
 
 int deneb_print_job_summary_format_queued_response(const char *message,
                                                    const char *name,
+                                                   const char *job_uuid,
                                                    char *out,
                                                    size_t out_sz)
 {
@@ -75,6 +76,8 @@ int deneb_print_job_summary_format_queued_response(const char *message,
         return -1;
 
     deneb_print_job_summary_init_queued(&summary, name);
+    if (deneb_print_is_job_uuid(job_uuid))
+        summary.uuid = job_uuid;
     deneb_json_escape_string(message ? message : "", msg, sizeof(msg));
     deneb_json_escape_string(summary.name, safe_name, sizeof(safe_name));
     deneb_json_escape_string(summary.uuid, uuid, sizeof(uuid));

@@ -3,6 +3,7 @@
 #include "command.h"
 #include "command_format.h"
 #include "json_field.h"
+#include "print_state_rules.h"
 
 #include <string.h>
 
@@ -124,6 +125,18 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
                                          sizeof(out->macro));
     } else if (out->type == DENEB_COMMAND_GCODE) {
         return parse_gcode_array(out->payload, out);
+    } else if ((out->type == DENEB_COMMAND_PAUSE || out->type == DENEB_COMMAND_RESUME ||
+                out->type == DENEB_COMMAND_ABORT) && strcmp(out->payload, "{}")) {
+        /* Only the existing empty frame is unscoped. Never downgrade a
+         * malformed job-specific request to a command for the current job. */
+        static const char prefix[] = "{\"uuid\":\"";
+        if (payload_len != sizeof(prefix) - 1 + 36 + 2 ||
+            memcmp(out->payload, prefix, sizeof(prefix) - 1) ||
+            strcmp(out->payload + payload_len - 2, "\"}"))
+            return -1;
+        memcpy(out->uuid, out->payload + sizeof(prefix) - 1, 36);
+        if (!deneb_print_is_job_uuid(out->uuid))
+            return -1;
     }
 
     return 0;

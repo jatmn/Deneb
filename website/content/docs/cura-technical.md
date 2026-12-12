@@ -114,8 +114,8 @@ profile directly.
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs` | Active and pending cluster print jobs |
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs` | Stream `.ufp` upload and register print job |
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs/` | Trailing-slash alias for job submission |
-| <span class="deneb-method deneb-method-put">PUT</span> | `/cluster-api/v1/print_jobs/{uuid}/action` | Continue or cancel a pending job, or pause, resume, or abort an active job |
-| <span class="deneb-method deneb-method-delete">DELETE</span> | `/cluster-api/v1/print_jobs/{uuid}` | Ignores the supplied UUID; requests an abort whenever the backend reports an active job (including a paused print or error state), and clears the pending job only when no active job is reported |
+| <span class="deneb-method deneb-method-put">PUT</span> | `/cluster-api/v1/print_jobs/{uuid}/action` | Continue or cancel the matching queued job, or pause, resume, or abort the matching active job |
+| <span class="deneb-method deneb-method-delete">DELETE</span> | `/cluster-api/v1/print_jobs/{uuid}` | Abort the matching active job or, when idle, clear the matching queue entry |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs/{uuid}/preview` | Placeholder route; currently returns HTTP 404 with an empty body (preview retrieval not yet implemented) |
 
 ### UM API v1-shaped Web Endpoints
@@ -182,8 +182,13 @@ because there is no active print to cancel. The touchscreen cannot clear
 this entry. Wait until the original request has settled and verify that
 the printer is idle and the same job is still queued. Only then can a
 local client clear the queue with `DELETE /cluster-api/v1/print_jobs/{uuid}`.
-**This request aborts an active print, even if the UUID differs.** Never
+**This request aborts a matching active print.** Never
 automate this step or use it while the job status is uncertain.
+
+Use the UUID from the upload reply or the cluster job list. Deneb assigns
+one if the upload has no usable job ID. Give each new job a distinct ID.
+Both routes return HTTP 409 for a placeholder or a different job's UUID.
+Refresh the job list and verify the intended job before acting again.
 
 If Cura reports `Missing queue tracker`, Deneb could not read the job
 tracker from the queue file. This can happen with an empty or truncated

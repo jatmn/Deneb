@@ -304,6 +304,8 @@ int deneb_command_reply_result(const void *data, size_t size)
                 result = 0;
             else if (value_len == 5 && memcmp(value, "error", 5) == 0)
                 result = -1;
+            else if (value_len == 5 && memcmp(value, "stale", 5) == 0)
+                result = DENEB_COMMAND_STALE;
         }
         reply_space(&p, end);
         if (p == end)

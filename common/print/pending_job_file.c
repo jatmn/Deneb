@@ -1,19 +1,20 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "pending_job_file.h"
-#include "file_write.h"
 #include "command_format.h"
 #include "json_file.h"
 #include "print_state_rules.h"
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 void deneb_pending_job_file_init(deneb_pending_job_file_t *job)
 {
@@ -522,6 +523,7 @@ int deneb_pending_job_file_check_upload(const deneb_pending_job_file_t *job,
         return 0;
 
     check->tracker = job->tracker;
+    snprintf(check->uuid, sizeof(check->uuid), "%s", job->uuid);
     snprintf(check->path, sizeof(check->path), "%s", job->path);
     if (deneb_pending_job_file_display_name(job, check->display_name,
                                             sizeof(check->display_name)) != 0 &&
@@ -689,11 +691,25 @@ static int clear_locked(const char *path)
     return errno == ENOENT ? 0 : -1;
 }
 
-int deneb_pending_job_file_clear(const char *path)
+static int clear_matching(const char *path, const char *uuid)
 {
     int fd = deneb_pending_job_file_lock(path);
     if (fd < 0)
         return -1;
+    if (uuid) {
+        deneb_pending_job_file_t job;
+        if (deneb_pending_job_file_load(path, &job) != 0 ||
+            !deneb_pending_job_file_is_pending(&job)) {
+            struct stat st;
+            int missing = lstat(path, &st) != 0 && errno == ENOENT;
+            close(fd);
+            return missing ? DENEB_COMMAND_STALE : -1;
+        }
+        if (strcmp(job.uuid, uuid)) {
+            close(fd);
+            return DENEB_COMMAND_STALE;
+        }
+    }
     int result = clear_locked(path);
     if (result == 0)
         result = ftruncate(fd, 0);
@@ -701,26 +717,83 @@ int deneb_pending_job_file_clear(const char *path)
     return result;
 }
 
+int deneb_pending_job_file_clear(const char *path)
+{
+    return clear_matching(path, NULL);
+}
+
+int deneb_pending_job_file_clear_uuid(const char *uuid)
+{
+    if (!deneb_print_is_job_uuid(uuid))
+        return DENEB_COMMAND_STALE;
+    return clear_matching(DENEB_PENDING_JOB_PATH, uuid);
+}
+
 int deneb_pending_job_file_clear_default(void)
 {
     return deneb_pending_job_file_clear(DENEB_PENDING_JOB_PATH);
 }
 
-int deneb_pending_job_file_clear_after_stop(void)
+int deneb_pending_job_file_clear_after_stop_uuid(const char *uuid)
 {
-    if (deneb_pending_job_file_clear_default() == 0)
+    int rc = clear_matching(DENEB_PENDING_JOB_PATH, uuid);
+    if (rc == 0 || rc == DENEB_COMMAND_STALE)
         return 0;
 
     /* Do not delay an active Stop for a queue lock. If removal failed,
      * block both clients from continuing this record after the lock drops. */
     deneb_pending_job_file_t job;
-    if (deneb_pending_job_file_load_pending_default(&job) == 0) {
+    if (deneb_pending_job_file_load_pending_default(&job) == 0 &&
+        (!uuid || !strcmp(uuid, job.uuid))) {
         int fd = open_lock(DENEB_PENDING_JOB_PATH);
         if (fd >= 0) {
             (void)set_slot(fd, STOP_SLOT, (unsigned)job.tracker + 1);
             close(fd);
         }
     }
+    return -1;
+}
+
+int deneb_pending_job_file_clear_after_stop(void)
+{
+    return deneb_pending_job_file_clear_after_stop_uuid(NULL);
+}
+
+int deneb_pending_job_file_write_locked(const char *path, const char *json, size_t len)
+{
+    char tmp_path[1024];
+    int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+    if (n < 0 || (size_t)n >= sizeof(tmp_path))
+        return -1;
+
+    struct stat previous;
+    int preserve_mode = 0;
+    if (lstat(path, &previous) == 0)
+        preserve_mode = S_ISREG(previous.st_mode);
+    else if (errno != ENOENT)
+        return -1;
+
+    /* Registration and completion use the same lock and staging file. */
+    if (unlink(tmp_path) != 0 && errno != ENOENT)
+        return -1;
+    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
+                  preserve_mode ? 0600 : 0664);
+    if (fd < 0)
+        return -1;
+    FILE *f = fdopen(fd, "wb");
+    if (!f) {
+        close(fd);
+        unlink(tmp_path);
+        return -1;
+    }
+
+    /* Keep replacement data private while writing and exclude other-write. */
+    int written = fwrite(json, 1, len, f) == len &&
+                  (!preserve_mode ||
+                   (fflush(f) == 0 && fchmod(fd, previous.st_mode & 0775) == 0));
+    if (fclose(f) == 0 && written && rename(tmp_path, path) == 0)
+        return 0;
+    unlink(tmp_path);
     return -1;
 }
 
@@ -737,26 +810,28 @@ static int mark_handled_locked(const char *path)
     if (!fields.changes_key)
         return 0;
 
-    FILE *f = deneb_fopen_write(path, 0644);
-    if (!f)
-        return -1;
+    /* Both substitutions shrink the JSON. Compact the private buffer in
+     * one pass, regardless of the order of the two fields. */
+    char *out = buf;
     for (const char *p = buf; *p;) {
-        int rc;
+        const char *replacement;
         if (p == fields.changes_key) {
-            rc = fputs("\"configuration_changes_handled\"", f);
+            replacement = "\"configuration_changes_handled\"";
             p += sizeof("\"configuration_changes_required\"") - 1;
         } else if (p == fields.waiting_value) {
-            rc = fputs("\"" DENEB_PRINT_PHASE_NAME_PRE_PRINT "\"", f);
+            replacement = "\"" DENEB_PRINT_PHASE_NAME_PRE_PRINT "\"";
             p += sizeof("\"wait_user_action\"") - 1;
         } else {
-            rc = fputc(*p++, f);
+            *out++ = *p++;
+            continue;
         }
-        if (rc == EOF) {
-            fclose(f);
+        size_t count = strlen(replacement);
+        if (count > (size_t)(p - out))
             return -1;
-        }
+        memcpy(out, replacement, count);
+        out += count;
     }
-    return fclose(f) == 0 ? 0 : -1;
+    return deneb_pending_job_file_write_locked(path, buf, (size_t)(out - buf));
 }
 
 int deneb_pending_job_file_finish_locked(
@@ -774,10 +849,9 @@ int deneb_pending_job_file_finish_locked(
         return lstat(target, &st) < 0 && errno == ENOENT ? 0 : -1;
     if (!deneb_pending_job_file_matches(&current, expected))
         return !deneb_pending_job_file_is_pending(&current) || current.invalid_changes ? -1 : 0;
-    if (plan->clear_after_success ||
-        (plan->mark_handled_after_success && mark_handled_locked(target) < 0))
+    if (plan->clear_after_success)
         return clear_locked(target);
-    return 0;
+    return plan->mark_handled_after_success ? mark_handled_locked(target) : 0;
 }
 
 int deneb_pending_job_file_finish_action(

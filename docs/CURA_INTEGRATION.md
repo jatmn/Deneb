@@ -113,9 +113,16 @@ Cancel because there is no active print to abort. The touchscreen cannot
 clear that claim. First verify the printer is idle, the original request
 has settled and the same entry is still queued. Only then can a local
 client clear the queue with `DELETE /cluster-api/v1/print_jobs/{uuid}`.
-Success returns an empty HTTP 204. The route acts on the current job
-without matching the UUID. **It aborts an active print.** Never send it
-as an automatic fallback or while the outcome is uncertain.
+Success returns an empty HTTP 204. **DELETE aborts a matching active print.**
+Never send it as an automatic fallback or while the outcome is uncertain.
+
+Use the job UUID from the upload reply or the cluster job list for both PUT
+and DELETE. The API keeps a valid nonzero job instance UUID or assigns a
+fresh UUID when one is missing or invalid. Clients must never reuse a job
+instance UUID for a different job. A placeholder or mismatched UUID returns
+HTTP 409. The API checks queue identity under the metadata lock. For active
+commands, the print service rechecks the UUID before acting. Digital Factory
+forwards its cluster job ID and reports failure if it cannot identify the job.
 
 If the API cannot read a tracker from an existing queue file, including
 an empty or truncated file, the cluster action endpoint returns HTTP 503

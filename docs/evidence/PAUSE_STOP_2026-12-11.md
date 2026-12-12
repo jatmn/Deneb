@@ -84,6 +84,10 @@ A heated Resume test withholds the new reading, sends cold telemetry, then
 checks readiness and faults on missing, mismatched or invalid heat data.
 The Stop test checks the transmitted commands through the final ACK and
 requires an empty transmit window before idle.
+The host tests rejected both nozzle and bed target changes while paused,
+including a bed with no outstanding wait. After a simulated return to
+healthy status, a second fault triggered another shutdown attempt.
+The fixture does not establish a live recovery procedure.
 
 The active fixture starts at Z185 at F300 then descends in 0.1 mm steps at
 F15. The representative XYZ fixture spans Z184.4 to Z185. Both leave room

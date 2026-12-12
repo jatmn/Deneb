@@ -32,8 +32,7 @@ static int pending_dispatch_start_allowed(void *ctx)
 
 static int pending_dispatch_abort(void *ctx)
 {
-    (void)ctx;
-    return backend_zmq_abort();
+    return backend_zmq_send_job_action(ctx, DENEB_COMMAND_VERB_ABORT);
 }
 
 static int pending_dispatch_job(void *ctx,
@@ -47,10 +46,10 @@ static int pending_dispatch_job(void *ctx,
                                 plan->nozzle_target);
 }
 
-int backend_zmq_send_pending_instruction(const char *instruction)
+int backend_zmq_send_pending_instruction(const char *uuid, const char *instruction)
 {
     deneb_pending_job_dispatch_ops_t ops = {
-        NULL,
+        (void *)uuid,
         pending_dispatch_start_allowed,
         pending_dispatch_abort,
         pending_dispatch_job
@@ -58,7 +57,16 @@ int backend_zmq_send_pending_instruction(const char *instruction)
 
     fprintf(stderr, "deneb-api: sending pending job instruction=%s\n",
             instruction ? instruction : "(none)");
-    return deneb_pending_job_dispatch_default(instruction, &ops);
+    return deneb_pending_job_dispatch_uuid(uuid, instruction, &ops);
+}
+
+int backend_zmq_send_job_action(const char *uuid, const char *verb)
+{
+    char args[64];
+    if (!deneb_print_is_job_uuid(uuid))
+        return DENEB_COMMAND_STALE;
+    snprintf(args, sizeof(args), "{\"uuid\":\"%s\"}", uuid);
+    return backend_zmq_send_command(verb, args);
 }
 
 #ifdef BACKEND_ZMQ_STUB
@@ -113,10 +121,13 @@ const char *backend_zmq_get_status_label(void)
 void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary)
 {
     bool paused = state.is_paused;
+    const char *uuid = state.uuid;
 #ifdef DENEB_TEST_TRACE_PENDING
     paused = paused || access("paused-job", F_OK) == 0;
+    if (paused)
+        uuid = "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
 #endif
-    deneb_print_job_summary_init(summary, state.filename, state.uuid,
+    deneb_print_job_summary_init(summary, state.filename, uuid,
                                  state.source, state.has_error,
                                  paused, state.is_printing,
                                  state.time_total, state.time_left,
@@ -181,7 +192,20 @@ deneb_print_backend_t backend_zmq_get_print_backend(void) { return backend_route
 const char *backend_zmq_get_print_backend_name(void) { return deneb_print_backend_name(backend_route.backend); }
 const char *backend_zmq_get_print_backend_status_url(void) { return backend_route.status_url; }
 const char *backend_zmq_get_print_backend_command_url(void) { return backend_route.command_url; }
-int backend_zmq_send_command(const char *cmd, const char *args) { (void)cmd; (void)args; return 0; }
+int backend_zmq_send_command(const char *cmd, const char *args)
+{
+#ifdef DENEB_TEST_TRACE_PENDING
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_ABORT))
+        return backend_zmq_abort();
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_RESUME))
+        return backend_zmq_resume();
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_PAUSE))
+        return trace_command(cmd);
+#endif
+    (void)cmd;
+    (void)args;
+    return 0;
+}
 int backend_zmq_send_gcode(const char *gcode) { (void)gcode; return 0; }
 int backend_zmq_send_gcodes(const char *const *gcodes, size_t count) { (void)gcodes; (void)count; return 0; }
 int backend_zmq_send_macro(const char *macro) { (void)macro; return 0; }

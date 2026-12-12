@@ -414,6 +414,12 @@ int deneb_print_is_cluster_guid(const char *uuid)
     return 1;
 }
 
+int deneb_print_is_job_uuid(const char *uuid)
+{
+    return deneb_print_is_cluster_guid(uuid) &&
+           strcmp(uuid, DENEB_PRINT_DEFAULT_CLUSTER_JOB_UUID) != 0;
+}
+
 const char *deneb_print_cluster_job_uuid_or_default(const char *uuid)
 {
     if (!deneb_print_is_cluster_guid(uuid))

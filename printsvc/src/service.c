@@ -15,8 +15,13 @@
 
 int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
 {
-    if (!svc || (!svc->status.fault && svc->status.state != DENEB_PRINT_STATE_ERROR))
+    if (!svc)
         return 0;
+    if (!svc->status.fault && svc->status.state != DENEB_PRINT_STATE_ERROR) {
+        /* Suppress repeats only while the same fault is latched. */
+        svc->fault_shutdown_started = 0;
+        return 0;
+    }
     if (!svc->fault_shutdown_started) {
         svc->fault_shutdown_started = 1;
         /* Retire pre-fault movement so it cannot be retransmitted. Preserve
