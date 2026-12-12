@@ -187,11 +187,18 @@ static void check_flow(void)
     CHECK(flow.controller_free_space == 5 && flow.resend_count == 1);
     CHECK(deneb_flow_get_resend_packet(&flow, seq, b, sizeof(b), &m) == 0);
     CHECK(n == m && !memcmp(a, b, n));
+    /* A delayed ACK for retired sequence 0 says nothing about the resend
+     * of sequence 1. A second request for 1 must still be suppressed. */
+    CHECK(deneb_flow_handle_response(&flow, "o0000BD", NULL) == 0);
+    CHECK(flow.handling_resend && flow.controller_free_space == 5 && flow.ack_count == 1);
+    CHECK(deneb_flow_handle_response(&flow, "r01050B", &seq) == 0);
+    CHECK(flow.handling_resend && flow.resend_count == 1 && deneb_flow_inflight(&flow) == 1);
     CHECK(deneb_motion_observer_handle_line(&status, &wait, &flow,
                                             "Error:24V power check failed", NULL) < 0);
     CHECK(status.fault && deneb_flow_inflight(&flow) == 1);
     CHECK(deneb_motion_observer_handle_line(&status, &wait, &flow, "o010F93", NULL) == 1);
     CHECK(status.fault && status.state == DENEB_PRINT_STATE_ERROR && !deneb_flow_inflight(&flow));
+    CHECK(!flow.handling_resend && flow.ack_count == 2);
 
     deneb_flow_init(&flow);
     CHECK(deneb_flow_handle_response(&flow,

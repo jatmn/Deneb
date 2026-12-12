@@ -90,7 +90,19 @@ unsupported commands in job files, is a separate check.
 The stricter duplicate ACK assertion failed on the original host handler.
 It reported a fresh event even though the acknowledged packet had retired.
 The corrected handler ignores an ACK without a pending slot before updating
-planner capacity or resend state. The host test also checks the exact
+planner capacity or resend state. The host test requests a resend of
+sequence 1, delivers a delayed ACK for retired sequence 0, then repeats
+the request for sequence 1. The old ACK gives no evidence that sequence 1
+arrived, so it leaves the resend pending. The repeated request returns
+zero and the resend count stays at one. The ACK for sequence 1 clears
+the pending resend while the controller fault stays latched.
+
+If the resent packet is lost, repeated requests alone cannot recover it.
+Without an ACK for a pending packet or a protocol resynchronization,
+the host can stall. Test this loss case before relying on resend recovery
+on hardware. The fixture makes no claim of automatic recovery.
+
+The host test also checks the exact
 `G92 E-16.5` origin and excludes lowercase and line-numbered retracts.
 Verify the host change with the contract and print-service suites before
 merge. Exercise delayed ACKs and planner capacity under supervision before
