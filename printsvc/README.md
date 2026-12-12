@@ -59,19 +59,24 @@ identity.
   host/lab debugging only and must not be used by packaged init scripts.
 - Native firmware probing adds bounded `M115` diagnostics while keeping normal
   recurring polling on the stock-shaped `M105`/`M114` cadence.
-- Pause waits for the controller to finish queued motion (`M400`) before
-  requesting the `M114` position used for retract/park/cool and Resume.
-  Periodic position requests wait until the Pause probe has completed.
-- Resume uses the saved positive job nozzle target for the leading `M109`
-  reheat. If a paused position-aware job has no positive saved nozzle target,
-  resume fails closed instead of restoring motion cold.
+- Pause blocks new job lines, waits for queued motion (`M400`), turns the
+  nozzle off (`M104 S0`), and requires a fresh `M114` report and ACK.
+  Periodic position requests wait for this probe. The head stays in place.
+- Resume requires the saved position to match current telemetry. A positive
+  saved nozzle target uses `M104` and a host wait for a fresh reading with
+  matching target and sufficient heat. Zero leaves heat off. Both paths
+  wait for `M105` and outstanding ACKs before streaming.
+  Pause and Resume add no moves, homing, extrusion or mode changes.
+  [Host evidence and open target checks](../docs/evidence/PAUSE_STOP_2026-12-11.md)
+  cover the limits of this approach.
 - Job prepare homes once, centers the head, waits for heat, then enters the
   behavior-compatible startup/prime sequence. Deneb intentionally does not release Z
   during normal print prepare, so it does not perform the old second `G28 Z`
   before startup.
-- Abort uses a clean-room, behavior-compatible cleanup sequence with relative wipe/retract,
-  `G28 X Y`, `G28 Z`, heater/fan off, `M400`, and `M84`. It keeps status in
-  `aborting` until cleanup drains, then clears active identity to idle.
+- Abort stops host submission, retires pending replies without replaying
+  cancelled work, and queues Connect's `M401`, heater/fan shutdown, a drain,
+  default modes and motor release. It stays in `aborting` through the final
+  ACK. A timeout or transport failure requires recovery.
 - Completion keeps the job active until Deneb-authored finish cleanup and flow
   drain complete. Finish cleanup waits for motion, lowers the bed slightly,
   homes XY/Z, cools heaters/fan, waits again, releases motors, then clears
@@ -254,8 +259,9 @@ Fixture helpers:
 - `--make-representative-fixture PATH [CYCLES]` creates bounded Cura-style XYZ
   input with no heat, extrusion, dwell, or internal homing.
 
-Representative XYZ fixtures require `--prehome-action home`; Z-only fixtures
-use guarded `z_home` where appropriate. Every physical phase records a safety
+Representative XYZ fixtures and `--pause-resume` require
+`--prehome-action home`. Other Z-only fixtures use guarded `z_home`
+where appropriate. Every physical phase records a safety
 plan naming axes, required homing, expected travel/range, and stop conditions.
 These records are evidence metadata, not a replacement for supervised hardware
 observation.

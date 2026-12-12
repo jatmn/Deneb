@@ -14,6 +14,7 @@ typedef struct {
     deneb_serial_transport_t *serial;
     int *serial_ready;
     int allow_sequence_resync;
+    int hold_position;
 } deneb_motion_runtime_t;
 
 int deneb_motion_runtime_open(deneb_motion_runtime_t *runtime);

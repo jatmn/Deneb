@@ -9,6 +9,7 @@
 #include "motion_send_error.h"
 #include "motion_sender.h"
 #include "print_job_file.h"
+#include "service_context.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -51,7 +52,7 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
 
     if (svc->job_active || svc->finish_cleanup_pending ||
         svc->abort_cleanup_pending || svc->gcode_queue_active ||
-        svc->pause_policy_pending || svc->pause_position_probe_pending ||
+        svc->pause_position_probe_pending ||
         svc->resume_policy_pending) {
         deneb_command_reply_error(reply, reply_sz, "job already active");
         return -1;
@@ -91,7 +92,6 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
 
     svc->abort_requested = 0;
     svc->abort_cleanup_pending = 0;
-    svc->pause_policy_pending = 0;
     svc->pause_policy_index = 0;
     svc->pause_position_probe_pending = 0;
     svc->pause_position_probe_sent = 0;
@@ -100,9 +100,6 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     svc->resume_policy_index = 0;
     svc->paused_position_valid = 0;
     svc->paused_nozzle_setpoint = 0.0f;
-    svc->job_nozzle_resume_setpoint = cmd->head_target > 0.0f ?
-                                          cmd->head_target :
-                                          0.0f;
     svc->finish_cleanup_pending = 0;
     svc->finish_cleanup_index = 0;
     svc->finish_drain_ticks = 0;
@@ -170,8 +167,7 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
     if (svc->job_active) {
         deneb_motion_policy_abort(&abort_policy);
     } else {
-        /* Manual cancellation must not run the print parking/homing policy.
-         * Quick-stop is queued on Connect; this is not an emergency parser. */
+        /* Manual cancellation restores modes without releasing the steppers. */
         static const char *commands[] = {
             "M401", "G90", "M82", "G92 E0", "M104 S0", "M140 S0", "M400"
         };
@@ -180,12 +176,16 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
             snprintf(abort_policy.commands[abort_policy.count++],
                      DENEB_PRINTSVC_MAX_GCODE_LINE, "%s", commands[i]);
     }
-    if (svc->gcode_queue_active && svc->status.manual_state == DENEB_MANUAL_RUNNING) {
+    if (svc->gcode_queue_active && svc->status.manual_state == DENEB_MANUAL_RUNNING)
         svc->status.manual_state = DENEB_MANUAL_CANCELLING;
-        /* Pre-cancel packets may still await ACK. A resend must not replay
-         * them ahead of cleanup; motion_runtime faults instead. */
-        deneb_flow_cancel_inflight(&svc->flow);
-    }
+    /* Retain outstanding sequence numbers until ACK, but never replay a
+     * move or a heater request after Stop has taken ownership. */
+    deneb_flow_cancel_inflight(&svc->flow);
+    long long now = deneb_service_context_monotonic_ms();
+    svc->abort_cleanup_deadline_ms = now < 0 ? 0 : now + 60000;
+    if (svc->pause_position_probe_pending &&
+        svc->pause_probe_deadline_ms < svc->abort_cleanup_deadline_ms)
+        svc->abort_cleanup_deadline_ms = svc->pause_probe_deadline_ms;
     if (svc->job_active) {
         deneb_gcode_stream_close(&svc->job_stream);
         svc->job_active = 0;
@@ -200,22 +200,14 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
     svc->abort_requested = 0;
     svc->finish_cleanup_pending = 0;
     svc->finish_cleanup_index = 0;
-    svc->pause_policy_pending = 0;
     svc->pause_policy_index = 0;
-    /* Abort takes over the in-flight Pause barrier and its original deadline. */
-    svc->abort_pause_drain_deadline_ms =
-        svc->serial_ready && svc->pause_position_probe_pending &&
-        svc->pause_position_drain_sent && !svc->pause_position_probe_sent &&
-        deneb_flow_has_pending_barrier(&svc->flow) ? svc->pause_probe_deadline_ms : 0;
     svc->pause_position_probe_pending = 0;
-    svc->pause_position_drain_sent = 0;
     svc->pause_position_probe_sent = 0;
     svc->pause_position_report_start = 0;
     svc->resume_policy_pending = 0;
     svc->resume_policy_index = 0;
     svc->paused_position_valid = 0;
     svc->paused_nozzle_setpoint = 0.0f;
-    svc->job_nozzle_resume_setpoint = 0.0f;
     svc->gcode_queue_count = 0;
     svc->gcode_queue_index = 0;
     svc->gcode_queue_active = 0;
@@ -226,10 +218,7 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
     svc->abort_cleanup_index = 0;
     svc->abort_cleanup_pending = 1;
     svc->heater_wait.active = 0;
-    if (!svc->abort_pause_drain_deadline_ms) {
-        svc->status.bed_t_set = 0.0f;
-        svc->status.head_t_set = 0.0f;
-    }
+    /* Preserve observed heater targets until cleanup has drained. */
     deneb_job_lifecycle_aborting(&svc->status);
     if (!svc->serial_ready) {
         deneb_flow_clear_inflight(&svc->flow);
@@ -278,24 +267,15 @@ int deneb_job_control_poll_abort_cleanup(deneb_print_service_t *svc)
         deneb_gcode_control_manual_expired(svc))
         return fail_abort_cleanup(svc, DENEB_ERROR_SERIAL, "manual abort cleanup timed out");
 
-    if (svc->abort_pause_drain_deadline_ms) {
-        if (deneb_flow_has_pending_barrier(&svc->flow)) {
-            struct timespec now;
-            if (clock_gettime(CLOCK_MONOTONIC, &now) != 0 ||
-                now.tv_sec * 1000LL + now.tv_nsec / 1000000 >=
-                    svc->abort_pause_drain_deadline_ms)
-                return fail_abort_cleanup(svc, DENEB_ERROR_SERIAL,
-                                          "pause drain timed out during abort");
-            return 0;
-        }
-        svc->abort_pause_drain_deadline_ms = 0;
-    }
+    long long now = deneb_service_context_monotonic_ms();
+    if (now < 0 || now >= svc->abort_cleanup_deadline_ms)
+        return fail_abort_cleanup(svc, DENEB_ERROR_SERIAL, "abort cleanup timed out");
 
     while (svc->abort_cleanup_index < svc->abort_cleanup_policy.count) {
         int send_rc;
-        if (deneb_flow_has_pending_barrier(&svc->flow) ||
-            !deneb_flow_can_send(&svc->flow) ||
-            deneb_flow_inflight(&svc->flow) >= DENEB_PRINTSVC_STREAM_WINDOW)
+        /* Drain the previous slot before submitting the next cleanup
+         * command. A later ACK must not stand in for the quick-stop. */
+        if (deneb_flow_inflight(&svc->flow) != 0 || !deneb_flow_can_send(&svc->flow))
             return 0;
         send_rc = deneb_motion_sender_send_gcode(
             &svc->flow, &svc->serial, svc->serial_ready,
@@ -313,6 +293,7 @@ int deneb_job_control_poll_abort_cleanup(deneb_print_service_t *svc)
         return 0;
 
     svc->abort_cleanup_pending = 0;
+    svc->abort_cleanup_deadline_ms = 0;
     svc->abort_cleanup_index = 0;
     svc->abort_requested = 0;
     svc->heater_wait.active = 0;
@@ -325,7 +306,6 @@ int deneb_job_control_poll_abort_cleanup(deneb_print_service_t *svc)
     svc->job_elapsed_seconds = 0;
     svc->job_progress_started = 0;
     svc->job_original_time_total = 0;
-    svc->job_nozzle_resume_setpoint = 0.0f;
     return 1;
 }
 
@@ -375,7 +355,6 @@ int deneb_job_control_poll_finish_cleanup(deneb_print_service_t *svc)
         svc->job_stream.line_number = 0;
         deneb_job_lifecycle_complete(&svc->status);
         svc->status.time_left = 0;
-        svc->job_nozzle_resume_setpoint = 0.0f;
         svc->job_active = 0;
         svc->job_started_at = 0;
         svc->job_elapsed_seconds = 0;
@@ -396,7 +375,6 @@ int deneb_job_control_poll_finish_cleanup(deneb_print_service_t *svc)
     svc->job_stream.line_number = 0;
     deneb_job_lifecycle_complete(&svc->status);
     svc->status.time_left = 0;
-    svc->job_nozzle_resume_setpoint = 0.0f;
     svc->job_active = 0;
     svc->job_started_at = 0;
     svc->job_elapsed_seconds = 0;

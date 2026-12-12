@@ -119,6 +119,31 @@ static void test_event_wait(void)
     sse_last_push_ms = 0;
 }
 
+static void test_http_wait(void)
+{
+    int peers[MAX_PENDING_HTTP][2];
+    const uint64_t now = (uint64_t)UINT32_MAX + 1;
+    for (int i = 0; i < MAX_PENDING_HTTP; ++i) {
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, peers[i]) == 0);
+        pending_http_t *slot = wait_for_http(peers[i][0]);
+        assert(slot);
+        slot->since_ms = now - HTTP_WAIT_TIMEOUT_MS + (i % 2 ? 50 : 100);
+    }
+    assert(!wait_for_http(-1));
+    assert(next_wait_ms(now, -1) == 50);
+    expire_http(now + 49);
+    assert(waiting_count == MAX_PENDING_HTTP);
+    expire_http(now + 50);
+    assert(waiting_count == MAX_PENDING_HTTP / 2);
+    assert(next_wait_ms(now + 50, -1) == 50);
+    expire_http(now + 100);
+    assert(!waiting_count && next_wait_ms(now + 100, -1) == -1);
+    for (int i = 0; i < MAX_PENDING_HTTP; ++i) {
+        assert(fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
+        close(peers[i][1]);
+    }
+}
+
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
     snapshot_requests++;
@@ -148,6 +173,7 @@ int main(void)
     assert(epoll_fd >= 0);
     signal(SIGPIPE, SIG_IGN);
     test_event_wait();
+    test_http_wait();
     test_upload_status_pending();
     uint64_t now = monotonic_ms();
     sse_push_status(now);

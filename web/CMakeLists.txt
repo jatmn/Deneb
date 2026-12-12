@@ -172,7 +172,7 @@ add_test(NAME deneb-mdns-tests COMMAND deneb-mdns-tests)
 set_tests_properties(deneb-mdns-tests PROPERTIES TIMEOUT 5)
 add_executable(deneb-sse-tests tests/test_sse.c)
 target_include_directories(deneb-sse-tests PRIVATE src ../common/print)
-target_compile_options(deneb-sse-tests PRIVATE -ffunction-sections -fdata-sections)
+target_compile_options(deneb-sse-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
 target_link_options(deneb-sse-tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(deneb-sse-tests PRIVATE pthread)
 add_test(NAME deneb-sse-tests COMMAND deneb-sse-tests)
@@ -205,6 +205,7 @@ if(NODE_EXECUTABLE)
         target_include_directories(deneb-api-upload-fixture PRIVATE ${DENEB_API_INCLUDE_DIRS})
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
             BACKEND_ZMQ_STUB
+            HTTP_WAIT_TIMEOUT_MS=3000
             DENEB_API_SOCKET_PATH="api.sock"
             DENEB_API_AUTH_CONFIG_PATH="web-auth.conf"
             DENEB_API_LOCALE_DIR="locales"

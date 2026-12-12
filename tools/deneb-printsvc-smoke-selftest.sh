@@ -623,8 +623,8 @@ if grep -Eq '^G1 [XYE]' "$TMP_DIR/z-active.gcode"; then
     echo "FAIL: generated active fixture moves X/Y/E axes" >&2
     exit 1
 fi
-if ! grep -qx 'G1 Z206.8 F30' "$TMP_DIR/z-active.gcode" ||
-   ! grep -qx 'G1 Z199.8 F30' "$TMP_DIR/z-active.gcode"; then
+if ! grep -qx 'G1 Z185.0 F300' "$TMP_DIR/z-active.gcode" ||
+   ! grep -qx 'G1 Z181.5 F15' "$TMP_DIR/z-active.gcode"; then
     cat "$TMP_DIR/z-active.gcode"
     echo "FAIL: generated active fixture does not move away from homed Z max" >&2
     exit 1
@@ -675,8 +675,8 @@ if grep -Eq '[[:space:]]E-?[0-9]' "$TMP_DIR/representative-xyz.gcode"; then
     echo "FAIL: generated representative fixture extrudes material" >&2
     exit 1
 fi
-if ! grep -qx 'G1 X30.0 Y30.0 Z205.0 F1800' "$TMP_DIR/representative-xyz.gcode" ||
-   ! grep -qx 'G1 X150.0 Y150.0 Z204.6 F1800' "$TMP_DIR/representative-xyz.gcode"; then
+if ! grep -qx 'G1 X30.0 Y30.0 Z185.0 F1800' "$TMP_DIR/representative-xyz.gcode" ||
+   ! grep -qx 'G1 X150.0 Y150.0 Z184.6 F1800' "$TMP_DIR/representative-xyz.gcode"; then
     cat "$TMP_DIR/representative-xyz.gcode"
     echo "FAIL: generated representative fixture missing bounded Cura-style XYZ moves" >&2
     exit 1
@@ -688,6 +688,58 @@ if ! grep -Eq 'phase=make-representative-fixture .*rc=0 .*command=G1_XYZ' \
     exit 1
 fi
 echo "PASS: generated bounded representative XYZ fixture"
+
+# Check each destination in generated absolute-mode fixtures. Account for
+# the normal completion lift in addition to the 0..190 mm test envelope.
+check_fixture_axes() {
+    awk '
+        $1 == "G90" { absolute = 1 }
+        $1 == "G91" { exit 1 }
+        $1 == "G0" || $1 == "G1" {
+            if (!absolute) exit 1
+            for (i = 2; i <= NF; i++) {
+                if ($i !~ /^[XYZ]/) continue
+                if ($i !~ /^[XYZ][0-9]+([.][0-9]+)?$/) exit 1
+                v = substr($i, 2) + 0
+                if (v > 190 || ($i ~ /^Z/ && v + 3 > 190)) exit 1
+            }
+        }
+    ' "$1"
+}
+check_fixture_axes "$TMP_DIR/z-active.gcode"
+check_fixture_axes "$TMP_DIR/representative-xyz.gcode"
+for axis in Z205.0 Z206.8 Z187.1 X190.1 Y-1; do
+    printf 'G90\nG1 %s F30\n' "$axis" >"$TMP_DIR/bad-axis.gcode"
+    expect_failure "fixture_axis_$axis" check_fixture_axes "$TMP_DIR/bad-axis.gcode"
+done
+
+# Run only the state check with synthetic API replies and no printer.
+(
+    sed -n '/^run_pause_resume() {$/,/^}$/p' "$SMOKE" >"$TMP_DIR/pause-check.sh"
+    # shellcheck disable=SC1091
+    . "$TMP_DIR/pause-check.sh"
+    sleep() { :; }
+    snapshot() { :; }
+    api_step() { printf '%s\n' "$1" >>"$TMP_DIR/actions"; }
+    status_step() {
+        status_value=printing
+        if [ "$1" = job-before-resume ]; then
+            status_value="$observed"
+            [ "$observed" != failed ]
+        fi
+    }
+    for observed in pausing idle error failed; do
+        : >"$TMP_DIR/actions"
+        expect_failure "pause_status_$observed" run_pause_resume
+        [ "$(cat "$TMP_DIR/actions")" = job-pause ]
+    done
+    observed=paused
+    : >"$TMP_DIR/actions"
+    run_pause_resume
+    [ "$status_value" = printing ]
+    [ "$(cat "$TMP_DIR/actions")" = "$(printf 'job-pause\njob-resume\n')" ]
+)
+echo "PASS: smoke requires confirmed Pause before Resume"
 
 expect_failure smoke_rejects_oversized_representative_fixture \
     sh "$SMOKE" --make-representative-fixture "$TMP_DIR/representative-too-large.gcode" 121 \

@@ -62,8 +62,13 @@ static void start(int pair[2])
         "Content-Type: multipart/form-data; boundary=fixture\r\n"
         "Content-Length: 32\r\n\r\npartial";
     assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
-    assert(write(pair[1], request, sizeof(request) - 1) == sizeof(request) - 1);
+    assert(wait_for_http(pair[0]));
+    assert(write(pair[1], request, 7) == 7);
     handle_client(pair[0]);
+    assert(find_http(pair[0]) && !find_upload(pair[0]));
+    assert(write(pair[1], request + 7, sizeof(request) - 8) == sizeof(request) - 8);
+    handle_client(pair[0]);
+    assert(!find_http(pair[0]));
 }
 
 int main(void)

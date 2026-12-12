@@ -49,6 +49,11 @@
 #define SSE_KEEPALIVE_MS 500
 #define MAX_PENDING_UPLOADS 8 /* The packaged proxy accepts eight clients. */
 #define UPLOAD_IDLE_TIMEOUT_MS 30000
+#define MAX_PENDING_HTTP 8
+#define HTTP_RECEIVE_SIZE 8192
+#ifndef HTTP_WAIT_TIMEOUT_MS
+#define HTTP_WAIT_TIMEOUT_MS 30000
+#endif
 #define UPLOAD_FILE_TEMPLATE DENEB_UPLOAD_TEMP_DIR "/deneb-upload-XXXXXX"
 
 /* The signal handler may run on the upload worker thread. */
@@ -114,14 +119,24 @@ typedef struct {
     uint64_t sse_revision;
 } response_write_t;
 
-typedef struct pending_response {
-    struct pending_response *next;
-    int fd;
+typedef struct {
     response_write_t output;
     char headers[];
 } pending_response_t;
 
-static pending_response_t *pending_responses;
+/* Only sockets waiting for a request or a blocked write live here.
+ * Uploads and SSE own their sockets separately. A complete first read
+ * uses the stack and allocates no receive buffer. */
+typedef struct {
+    int fd;
+    uint64_t since_ms;
+    char *fragment;
+    size_t received;
+    pending_response_t *response;
+} pending_http_t;
+
+static pending_http_t waiting[MAX_PENDING_HTTP];
+static int waiting_count;
 
 static void wake_event_loop(void)
 {
@@ -199,6 +214,8 @@ static int next_wait_ms(uint64_t now_ms, int zmq_fd)
             wait = limit_wait(wait, (uint32_t)now_ms - state->last_update_ms,
                               DENEB_STATUS_STALE_MS);
     }
+    for (int i = 0; i < waiting_count; i++)
+        wait = limit_wait(wait, now_ms - waiting[i].since_ms, HTTP_WAIT_TIMEOUT_MS);
     for (int i = 0; i < MAX_PENDING_UPLOADS; i++) {
         if (uploads[i].request && !uploads[i].preparation_order)
             wait = limit_wait(wait, now_ms - uploads[i].last_progress_ms,
@@ -318,6 +335,35 @@ static void sse_push_status(uint64_t now_ms)
     }
 }
 
+static pending_http_t *wait_for_http(int fd)
+{
+    if (waiting_count == MAX_PENDING_HTTP)
+        return NULL;
+    pending_http_t *slot = &waiting[waiting_count++];
+    *slot = (pending_http_t){ .fd = fd, .since_ms = monotonic_ms() };
+    return slot;
+}
+
+static pending_http_t *find_http(int fd)
+{
+    for (int i = 0; i < waiting_count; i++)
+        if (waiting[i].fd == fd)
+            return &waiting[i];
+    return NULL;
+}
+
+static void release_http(pending_http_t *slot)
+{
+    if (!slot)
+        return;
+    free(slot->fragment);
+    if (slot->response) {
+        free(slot->response->output.body);
+        free(slot->response);
+    }
+    *slot = waiting[--waiting_count];
+}
+
 static void handle_accept(void)
 {
     int client_fd = accept4(listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -326,13 +372,11 @@ static void handle_accept(void)
             perror("accept");
         return;
     }
-    struct epoll_event ev;
-    ev.events = EPOLLIN;
-    ev.data.fd = client_fd;
-    if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, client_fd, &ev) < 0) {
+    if (watch_fd(client_fd) < 0) {
         perror("epoll_ctl add client");
         close(client_fd);
-    }
+    } else if (!wait_for_http(client_fd))
+        close(client_fd);
 }
 
 static upload_t *find_upload(int fd)
@@ -356,27 +400,9 @@ static void release_upload(upload_t *upload)
     upload->request = NULL;
 }
 
-static pending_response_t **pending_response_slot(int fd)
-{
-    pending_response_t **slot = &pending_responses;
-    while (*slot && (*slot)->fd != fd)
-        slot = &(*slot)->next;
-    return slot;
-}
-
-static void release_response(pending_response_t **slot)
-{
-    pending_response_t *pending = *slot;
-    if (pending) {
-        *slot = pending->next;
-        free(pending->output.body);
-        free(pending);
-    }
-}
-
 static void close_client(int fd)
 {
-    release_response(pending_response_slot(fd));
+    release_http(find_http(fd));
     upload_t *upload = find_upload(fd);
     if (upload && upload == preparation.upload) {
         upload->client_fd = -1;
@@ -387,6 +413,13 @@ static void close_client(int fd)
     epoll_ctl(epoll_fd, EPOLL_CTL_DEL, fd, NULL);
     sse_remove_client(fd);
     close(fd);
+}
+
+static void expire_http(uint64_t now_ms)
+{
+    for (int i = waiting_count - 1; i >= 0; i--)
+        if (now_ms - waiting[i].since_ms >= HTTP_WAIT_TIMEOUT_MS)
+            close_client(waiting[i].fd);
 }
 
 static enum write_result write_response(int fd, const char *headers, response_write_t *output)
@@ -413,6 +446,8 @@ static void finish_response(int fd, uint64_t sse_revision, int keep_alive, enum 
         close_client(fd);
     else if (sse_revision)
         sse_register_client(fd, sse_revision);
+    else if (!wait_for_http(fd))
+        close_client(fd);
 }
 
 static int defer_response(int fd, const char *headers, const response_write_t *output)
@@ -421,7 +456,6 @@ static int defer_response(int fd, const char *headers, const response_write_t *o
     pending_response_t *pending = malloc(sizeof(*pending) + remaining);
     if (!pending)
         return -1;
-    pending->fd = fd;
     pending->output = *output;
     pending->output.header_len = remaining;
     pending->output.header_written = 0;
@@ -434,24 +468,32 @@ static int defer_response(int fd, const char *headers, const response_write_t *o
         return -1;
     }
 
-    pending->next = pending_responses;
-    pending_responses = pending;
+    pending_http_t *slot = wait_for_http(fd);
+    if (!slot) {
+        free(pending);
+        return -1;
+    }
+    slot->response = pending;
     return 0;
 }
 
 static void resume_response(int fd)
 {
-    pending_response_t **slot = pending_response_slot(fd);
-    pending_response_t *pending = *slot;
-    if (!pending)
+    pending_http_t *slot = find_http(fd);
+    if (!slot || !slot->response)
         return;
 
+    pending_response_t *pending = slot->response;
+    size_t before = pending->output.header_written + pending->output.body_written;
     enum write_result result = write_response(fd, pending->headers, &pending->output);
-    if (result == WRITE_BLOCKED)
+    if (result == WRITE_BLOCKED) {
+        if (pending->output.header_written + pending->output.body_written != before)
+            slot->since_ms = monotonic_ms();
         return;
+    }
     uint64_t sse_revision = pending->output.sse_revision;
     int keep_alive = pending->output.keep_alive;
-    release_response(slot);
+    release_http(slot);
     finish_response(fd, sse_revision, keep_alive, result);
 }
 
@@ -588,7 +630,7 @@ static int route_completed_upload(upload_t *upload, http_response_t *resp)
                  saved->authorization);
     }
 
-    /* Preserve the initial body prefix for POST handlers that read req.body. */
+    /* Reconstruct the same prefix regardless of where the headers split. */
     while (req.body_len < saved->body_prefix_len) {
         ssize_t n = pread(upload->temp_fd, req.body + req.body_len,
                           (size_t)(saved->body_prefix_len - req.body_len), req.body_len);
@@ -681,8 +723,8 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     memcpy(saved->upload_path, UPLOAD_FILE_TEMPLATE, sizeof(saved->upload_path));
     saved->content_length = req->content_length;
     saved->upload_size = 0;
-    saved->body_prefix_len = req->body_len < req->content_length ?
-        req->body_len : req->content_length;
+    saved->body_prefix_len = req->content_length < HTTP_MAX_BODY ?
+        req->content_length : HTTP_MAX_BODY - 1;
 #ifdef DENEB_IMAGE_STORAGE
     if (deneb_sd_acquire(&saved->storage) < 0) {
         free(saved);
@@ -721,28 +763,53 @@ static void receive_upload(upload_t *upload)
 
 static void handle_client(int fd)
 {
-    char buf[8192];
-    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    pending_http_t *slot = find_http(fd);
+    if (!slot || slot->response)
+        return;
+
+    char first[HTTP_RECEIVE_SIZE];
+    char *buf = slot->fragment ? slot->fragment : first;
+    size_t used = slot->received;
+    ssize_t n = read(fd, buf + used, sizeof(first) - used - 1);
     if (n <= 0) {
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
         close_client(fd);
         return;
     }
-    buf[n] = '\0';
+    used += (size_t)n;
+    buf[used] = '\0';
 
     http_request_t req;
+    int parsed = api_http_parse(&req, buf, used);
+    if (parsed == HTTP_PARSE_MORE && used < sizeof(first) - 1) {
+        if (!slot->fragment) {
+            slot->fragment = malloc(sizeof(first));
+            if (!slot->fragment) {
+                close_client(fd);
+                return;
+            }
+            memcpy(slot->fragment, buf, used);
+        }
+        slot->received = used;
+        return;
+    }
+
+    /* Release the request slot before handing the fd to the next owner. */
+    char *fragment = slot->fragment;
+    slot->fragment = NULL;
+    release_http(slot);
     http_response_t resp;
     api_http_response_init(&resp);
 
-    if (api_http_parse(&req, buf, (size_t)n) < 0) {
+    if (parsed != HTTP_PARSE_READY) {
         resp.status_code = 400;
         api_http_set_body_str(&resp, "{\"message\":\"Bad request\"}");
     } else if (req.is_multipart && strcmp(req.method, "POST") == 0) {
-        const char *body_start = strstr(buf, "\r\n\r\n");
-        const char *body = body_start ? body_start + 4 : buf + n;
-        int result = start_upload(fd, &req, body, (size_t)(buf + n - body));
-        if (result == 0)
+        int result = start_upload(fd, &req, buf + req.body_offset, used - req.body_offset);
+        if (result == 0) {
+            free(fragment);
             return;
+        }
 #ifdef DENEB_IMAGE_STORAGE
         if (result == -2)
             set_storage_unavailable(&resp);
@@ -753,6 +820,7 @@ static void handle_client(int fd)
         backend_zmq_poll();
         api_http_route(&req, &resp);
     }
+    free(fragment);
     send_response(fd, &resp);
 }
 
@@ -877,6 +945,7 @@ int main(int argc, char *argv[])
         status_pending = backend_zmq_poll();
 
         uint64_t now_ms = monotonic_ms();
+        expire_http(now_ms);
         sse_push_status(now_ms);
         for (int i = 0; i < MAX_PENDING_UPLOADS; i++) {
             if (uploads[i].request && !uploads[i].preparation_order &&
@@ -901,8 +970,8 @@ shutdown:
         (void)collect_print_upload(false);
     }
 
-    while (pending_responses)
-        close_client(pending_responses->fd);
+    while (waiting_count)
+        close_client(waiting[waiting_count - 1].fd);
 
     /* Cleanup SSE clients */
     for (int i = 0; i < sse_client_count; i++) {

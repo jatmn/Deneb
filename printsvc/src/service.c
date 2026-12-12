@@ -39,10 +39,9 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
     svc->gcode_queue_count = 0;
     svc->gcode_queue_index = 0;
     svc->pause_position_probe_pending = 0;
-    svc->pause_policy_pending = 0;
     svc->resume_policy_pending = 0;
     svc->abort_cleanup_pending = 0;
-    svc->abort_pause_drain_deadline_ms = 0;
+    svc->abort_cleanup_deadline_ms = 0;
     svc->finish_cleanup_pending = 0;
     svc->heater_wait.active = 0;
     svc->paused_position_valid = 0;
@@ -66,7 +65,7 @@ int deneb_print_service_has_active_work(const deneb_print_service_t *svc)
     return svc &&
            (svc->job_active || svc->gcode_queue_active ||
             svc->abort_cleanup_pending || svc->finish_cleanup_pending ||
-            svc->pause_policy_pending || svc->pause_position_probe_pending ||
+            svc->pause_position_probe_pending ||
             svc->resume_policy_pending || svc->heater_wait.active);
 }
 
@@ -178,6 +177,8 @@ int deneb_print_service_poll_motion(deneb_print_service_t *svc)
         return -1;
     deneb_pause_resume_control_poll(svc);
     deneb_job_control_poll_abort_cleanup(svc);
+    if (deneb_print_service_stop_faulted_work(svc))
+        return -1;
     deneb_job_control_poll_finish_cleanup(svc);
     deneb_gcode_control_refresh_manual_status(svc);
     if (status_has_firmware(svc))

@@ -32,6 +32,8 @@ typedef struct {
     bool pcb_id_valid;
     float head_t_set;
     float head_t_cur;
+    float head_report_target;
+    unsigned int head_report_count;
     float bed_t_set;
     float bed_t_cur;
     float topcap_t_cur;

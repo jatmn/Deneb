@@ -137,6 +137,13 @@ void api_http_init(void)
 
 int api_http_parse(http_request_t *req, const char *raw, size_t len)
 {
+    const char *body = strstr(raw, "\r\n\r\n");
+    if (!body)
+        return memchr(raw, '\0', len) ? HTTP_PARSE_ERROR : HTTP_PARSE_MORE;
+    body += 4;
+    req->body_offset = (size_t)(body - raw);
+    int length_seen = 0;
+
     /* Avoid zeroing the ~4.8 KiB body/path arrays on every HTTP request. */
     req->method[0] = '\0';
     req->path[0] = '\0';
@@ -153,15 +160,18 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
 
     /* Parse request line: METHOD PATH HTTP/1.x */
     const char *p = raw;
-    const char *end = memchr(p, ' ', len);
-    if (!end || (size_t)(end - p) >= sizeof(req->method)) return -1;
+    const char *line_end = strstr(p, "\r\n");
+    const char *end = memchr(p, ' ', (size_t)(line_end - p));
+    if (!end || end == p || (size_t)(end - p) >= sizeof(req->method))
+        return HTTP_PARSE_ERROR;
     memcpy(req->method, p, (size_t)(end - p));
     req->method[end - p] = '\0';
     p = end + 1;
 
     /* Path */
-    end = memchr(p, ' ', (size_t)(raw + len - p));
-    if (!end || (size_t)(end - p) >= sizeof(req->path)) return -1;
+    end = memchr(p, ' ', (size_t)(line_end - p));
+    if (!end || end == p || (size_t)(end - p) >= sizeof(req->path))
+        return HTTP_PARSE_ERROR;
     memcpy(req->path, p, (size_t)(end - p));
     req->path[end - p] = '\0';
 
@@ -174,21 +184,23 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
 
     /* Skip to headers */
     p = end + 1;
-    const char *line_end = strstr(p, "\r\n");
-    if (!line_end) line_end = strstr(p, "\n");
-    if (line_end) p = line_end + (line_end[0] == '\r' ? 2 : 1);
+    if (line_end - p != 8 || memcmp(p, "HTTP/1.", 7) || (p[7] != '0' && p[7] != '1'))
+        return HTTP_PARSE_ERROR;
+    p = line_end + 2;
 
     /* Parse only the headers the API consumes directly. */
-    while (p < raw + len) {
+    while (p < body - 2) {
         line_end = strstr(p, "\r\n");
-        if (!line_end) line_end = strstr(p, "\n");
-        if (!line_end || line_end == p) break;
+        if (!line_end || line_end == p)
+            return HTTP_PARSE_ERROR;
 
         const char *colon = memchr(p, ':', (size_t)(line_end - p));
         if (colon) {
             size_t name_len = (size_t)(colon - p);
+            if (!name_len || strcspn(p, " \t\r\n") < name_len)
+                return HTTP_PARSE_ERROR;
             const char *val = colon + 1;
-            while (val < line_end && *val == ' ') val++;
+            while (val < line_end && (*val == ' ' || *val == '\t')) val++;
             size_t val_len = (size_t)(line_end - val);
 
             if (name_len == 12 && strncasecmp(p, "Content-Type", 12) == 0) {
@@ -214,13 +226,20 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
                     req->is_multipart = 1;
                 }
             } else if (name_len == 14 && strncasecmp(p, "Content-Length", 14) == 0) {
-                char cl_buf[32];
-                size_t cl_len = val_len < sizeof(cl_buf) - 1 ? val_len : sizeof(cl_buf) - 1;
-                memcpy(cl_buf, val, cl_len);
-                cl_buf[cl_len] = '\0';
-                long cl = strtol(cl_buf, NULL, 10);
-                req->content_length =
-                    (cl < 0 || cl > HTTP_MAX_CONTENT_LENGTH) ? 0 : (int)cl;
+                if (length_seen++ || val == line_end || !isdigit((unsigned char)*val))
+                    return HTTP_PARSE_ERROR;
+                while (val < line_end && isdigit((unsigned char)*val)) {
+                    int digit = *val++ - '0';
+                    if (req->content_length > (HTTP_MAX_CONTENT_LENGTH - digit) / 10)
+                        return HTTP_PARSE_ERROR;
+                    req->content_length = req->content_length * 10 + digit;
+                }
+                while (val < line_end && (*val == ' ' || *val == '\t')) val++;
+                if (val != line_end)
+                    return HTTP_PARSE_ERROR;
+            } else if (name_len == 17 && strncasecmp(p, "Transfer-Encoding", 17) == 0) {
+                /* The packaged proxy decodes chunked requests before forwarding. */
+                return HTTP_PARSE_ERROR;
             } else if (name_len == 13 && strncasecmp(p, "Authorization", 13) == 0 &&
                        !req->authorization[0] && val_len >= 7 &&
                        (strncasecmp(val, "Bearer ", 7) == 0 ||
@@ -229,24 +248,26 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
                 memcpy(req->authorization, val, copy_len);
                 req->authorization[copy_len] = '\0';
             }
+        } else {
+            return HTTP_PARSE_ERROR;
         }
-
-        p = line_end + (line_end[0] == '\r' ? 2 : 1);
+        p = line_end + 2;
     }
 
-    /* Find body (after double CRLF) */
-    const char *body_start = strstr(raw, "\r\n\r\n");
-    if (!body_start) body_start = strstr(raw, "\n\n");
-    if (body_start) {
-        body_start += (body_start[0] == '\r' ? 4 : 2);
-        size_t body_avail = (size_t)(raw + len - body_start);
-        if (body_avail >= HTTP_MAX_BODY) body_avail = HTTP_MAX_BODY - 1;
-        memcpy(req->body, body_start, body_avail);
-        req->body[body_avail] = '\0';
-        req->body_len = (int)body_avail;
-    }
+    size_t available = len - req->body_offset;
+    if (available > (size_t)req->content_length)
+        return HTTP_PARSE_ERROR;
+    if (req->is_multipart && !strcmp(req->method, "POST"))
+        return req->content_length ? HTTP_PARSE_READY : HTTP_PARSE_ERROR;
+    if (req->content_length >= HTTP_MAX_BODY)
+        return HTTP_PARSE_ERROR;
+    if (available < (size_t)req->content_length)
+        return HTTP_PARSE_MORE;
 
-    return 0;
+    memcpy(req->body, body, available);
+    req->body[available] = '\0';
+    req->body_len = (int)available;
+    return HTTP_PARSE_READY;
 }
 
 static int match_path(const char *pattern, const char *path)

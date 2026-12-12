@@ -3,6 +3,7 @@
 
 #include "config.h"
 #include "error_map.h"
+#include "gcode_control.h"
 #include "job_lifecycle.h"
 #include "motion_policy.h"
 #include "motion_send_error.h"
@@ -446,6 +447,10 @@ int deneb_job_streamer_poll(deneb_job_streamer_t *streamer)
                                       detail));
         return -1;
     }
+    /* Capture non-blocking M104/M140 too, including an explicit off before
+     * Pause, without waiting for a later temperature poll. */
+    if (*line == 'M' || *line == 'm')
+        deneb_gcode_apply_heater_target(streamer->status, line);
     {
         int wait_bed = 0;
         int wait_nozzle = 0;
@@ -458,9 +463,6 @@ int deneb_job_streamer_poll(deneb_job_streamer_t *streamer)
                                             1.0f);
             } else if (wait_nozzle) {
                 streamer->status->head_t_set = wait_target;
-                if (streamer->job_nozzle_resume_setpoint &&
-                    wait_target > 0.0f)
-                    *streamer->job_nozzle_resume_setpoint = wait_target;
                 deneb_heater_wait_start_head(streamer->heater_wait, wait_target,
                                              1.0f);
             }

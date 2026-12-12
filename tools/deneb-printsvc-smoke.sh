@@ -411,9 +411,13 @@ write_active_fixture() {
         printf 'G90\n'
         i=1
         while [ "$i" -le "$cycle_count" ]; do
-            z_tenths=$((2070 - (i * 2)))
-            printf 'G1 Z%d.%01d F30\n' \
-                $((z_tenths / 10)) $((z_tenths % 10))
+            # Leave room for the normal 3 mm completion lift. Approach the
+            # first target at 5 mm/s before the slow 0.1 mm increments.
+            z_tenths=$((1850 - (i - 1)))
+            feed=15
+            if [ "$i" -eq 1 ]; then feed=300; fi
+            printf 'G1 Z%d.%01d F%d\n' \
+                $((z_tenths / 10)) $((z_tenths % 10)) "$feed"
             i=$((i + 1))
         done
         printf 'M114\n'
@@ -470,10 +474,10 @@ write_representative_fixture() {
         i=1
         while [ "$i" -le "$cycle_count" ]; do
             case $((i % 4)) in
-                1) printf 'G1 X30.0 Y30.0 Z205.0 F1800\n' ;;
-                2) printf 'G1 X150.0 Y30.0 Z204.8 F1800\n' ;;
-                3) printf 'G1 X150.0 Y150.0 Z204.6 F1800\n' ;;
-                0) printf 'G1 X30.0 Y150.0 Z204.4 F1800\n' ;;
+                1) printf 'G1 X30.0 Y30.0 Z185.0 F1800\n' ;;
+                2) printf 'G1 X150.0 Y30.0 Z184.8 F1800\n' ;;
+                3) printf 'G1 X150.0 Y150.0 Z184.6 F1800\n' ;;
+                0) printf 'G1 X30.0 Y150.0 Z184.4 F1800\n' ;;
             esac
             i=$((i + 1))
         done
@@ -570,7 +574,7 @@ fi
 
 if [ "$RUN_JOB" = "1" ] && [ "$RUN_PAUSE_RESUME" = "1" ] &&
    [ "$PREHOME_ACTION" != "home" ]; then
-    say "ERROR: --job --pause-resume moves X/Y during pause and resume; use --prehome-action home"
+    say "ERROR: --job --pause-resume requires all axes homed; use --prehome-action home"
     summary "phase=pause-resume-safety-gate rc=2 reason=requires_all_axis_home"
     exit 2
 fi
@@ -1537,6 +1541,19 @@ snapshot() {
     printer_root_step "printer-$snapshot_label" || true
 }
 
+run_pause_resume() {
+    # A fixed sampling delay alone cannot confirm a completed Pause.
+    status_step job-before-pause && [ "$status_value" = printing ] || return 1
+    api_step "job-pause" PUT /print_job/state '{"action":"pause"}' || return 1
+    sleep 10
+    snapshot "job-paused"
+    status_step job-before-resume && [ "$status_value" = paused ] || return 1
+    api_step "job-resume" PUT /print_job/state '{"action":"resume"}' || return 1
+    sleep 10
+    snapshot "job-resumed"
+    status_step job-after-resume && [ "$status_value" = printing ]
+}
+
 api_snapshot() {
     snapshot_label="$1"
     say "===== API snapshot: $snapshot_label ====="
@@ -1728,7 +1745,7 @@ fi
 
 if [ "$RUN_JOB" = "1" ]; then
     if [ "$RUN_PAUSE_RESUME" = "1" ]; then
-        physical_safety_plan "job" "XYZ" "home" "pause_resume_restore_and_user_supplied_gcode_until_abort" "endstop_temperature_or_unexpected_motion"
+        physical_safety_plan "job" "XYZ" "home" "user_supplied_gcode_with_pause_resume_until_abort" "endstop_temperature_or_unexpected_motion"
     elif fixture_has_representative_geometry "$JOB_PATH"; then
         physical_safety_plan "job" "XYZ" "home" "bounded_cura_style_xyz_no_heat_no_extrusion_until_abort" "endstop_or_unexpected_motion"
     else
@@ -1744,13 +1761,10 @@ if [ "$RUN_JOB" = "1" ]; then
     [ "$rc" = "0" ] || exit "$rc"
     sleep 20
     snapshot "job-running"
+    pause_rc=0
     if [ "$RUN_PAUSE_RESUME" = "1" ]; then
-        api_step "job-pause" PUT /print_job/state '{"action":"pause"}'
-        sleep 10
-        snapshot "job-paused"
-        api_step "job-resume" PUT /print_job/state '{"action":"resume"}'
-        sleep 10
-        snapshot "job-resumed"
+        run_pause_resume || pause_rc=$?
+        summary "phase=pause-resume-state-check rc=$pause_rc"
     fi
     api_step "job-abort" PUT /print_job/state '{"action":"abort"}' || \
         api_step "job-stop" PUT /print_job/state '{"action":"stop"}' || true
@@ -1761,6 +1775,7 @@ if [ "$RUN_JOB" = "1" ]; then
     wait_for_abort_idle "job-aborted" "$ABORT_SETTLE_TIMEOUT" || abort_wait_rc=$?
     snapshot "job-aborted"
     [ "$abort_wait_rc" = "0" ] || exit "$abort_wait_rc"
+    [ "$pause_rc" = "0" ] || exit "$pause_rc"
 fi
 
 if [ "$RUN_PREHEAT_ABORT" = "1" ]; then

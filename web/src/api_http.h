@@ -24,6 +24,7 @@ typedef struct {
     char query[HTTP_MAX_PATH];         /* query string after ? */
     char authorization[HTTP_HEADER_VALUE_SIZE]; /* first Bearer/Digest Authorization header */
     char body[HTTP_MAX_BODY];
+    size_t body_offset;
     int body_len;
     char content_type[64];
     int content_length;
@@ -63,7 +64,9 @@ typedef struct {
 /* Initialize HTTP module. */
 void api_http_init(void);
 
-/* Parse an HTTP request from raw bytes. Returns 0 on success. */
+/* The receive buffer has a trailing NUL outside len. Multipart POSTs are
+ * ready once the headers arrive so their bodies can stream to disk. */
+enum { HTTP_PARSE_ERROR = -1, HTTP_PARSE_READY = 0, HTTP_PARSE_MORE = 1 };
 int api_http_parse(http_request_t *req, const char *raw, size_t len);
 
 /* Route a parsed request to the appropriate handler. */
