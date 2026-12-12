@@ -21,9 +21,11 @@ The regular file is read through EOF with a bounded command buffer.
 Overlong records fail as one physical line. The production stream reader
 can truncate input and rewrite or discard commands, so it cannot preserve
 the raw file evidence. The checker instead uses the
-[production rewriter](../../printsvc/src/gcode_rewrite.c) for M109, M190
-and M117 only. It checks the wait flags, target round trip and message
-suppression. Pass-through commands are limited to 96 bytes, based on the
+[production rewriter](../../printsvc/src/gcode_rewrite.c) for every candidate
+that passes the file restrictions. It requires an unchanged result for each
+pass-through command, suppression of M117 and the expected output opcode,
+wait flags and exact target round trip for M109 and M190. The file rules
+can reject more input than the runtime accepts. Pass-through commands are limited to 96 bytes, based on the
 [published Connect configuration](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/Configuration_adv.h).
 The heater target ceilings come from
 [Deneb's existing command constants](../../common/print/gcode_command.h).

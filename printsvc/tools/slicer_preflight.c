@@ -164,15 +164,26 @@ static bool fields_valid(char *p, const struct rule *rule)
 static bool matches_host(const struct rule *rule, const char *line)
 {
     deneb_gcode_rewrite_t rewrite;
-    if (deneb_gcode_rewrite_special(line, &rewrite) != 1)
+    /* Exactly the decision used by deneb_gcode_stream_next. A new host
+     * rewrite must also invalidate a formerly pass-through assumption. */
+    int rc = deneb_gcode_rewrite_special(line, &rewrite);
+    if (rule->kind == PASS)
+        return rc == 0;
+    if (rc != 1)
         return false;
     if (rule->kind == HOST)
         return rewrite.count == 0; /* M117 is consumed as a message. */
     if (rewrite.count != 1)
         return false;
-    const char *target = strchr(rewrite.commands[0], 'S');
-    return target && strtof(target + 1, NULL) == rewrite.wait_target &&
-           (!strcmp(rule->code, "M109") ? rewrite.wait_for_nozzle : rewrite.wait_for_bed);
+    bool nozzle = !strcmp(rule->code, "M109");
+    const char *prefix = nozzle ? "M104 S" : "M140 S";
+    if (strncmp(rewrite.commands[0], prefix, strlen(prefix)) ||
+        rewrite.wait_for_nozzle != nozzle || rewrite.wait_for_bed != !nozzle)
+        return false;
+    const char *target = rewrite.commands[0] + strlen(prefix);
+    char *end;
+    float value = strtof(target, &end);
+    return end != target && !*end && value == rewrite.wait_target;
 }
 
 static void classify(struct report *report, uint64_t number, char *raw, bool malformed)
@@ -207,8 +218,8 @@ static void classify(struct report *report, uint64_t number, char *raw, bool mal
         reject(report, number, UNSUPPORTED, "command", "Connect length limit");
         return;
     }
-    if (rule->kind != PASS && !matches_host(rule, line)) {
-        reject(report, number, UNSUPPORTED, "command", "no matching host rewrite");
+    if (!matches_host(rule, line)) {
+        reject(report, number, UNSUPPORTED, "command", "production stream behavior differs");
         return;
     }
     report->count[rule->kind]++;
