@@ -19,6 +19,7 @@ separate from current status and planning.
 | [MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md](MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md) | Current-toolchain MIPS shared ZeroMQ/C++ runtime size, ABI, compatibility, and license evaluation (scoped to Phase 3 OpenWrt image) |
 | [STATE_MACHINE_REPAIRS_2026-11-09.md](STATE_MACHINE_REPAIRS_2026-11-09.md) | State-transition source repairs, host regression boundaries and dispositions for all 49 audited workflows |
 | [TARGET_AUTOMATION_2026-07-10.md](TARGET_AUTOMATION_2026-07-10.md) | Latest bounded target automation, safety limits, passes, blocked tests, and discovered defects |
+| [OPENWRT_STARTUP_2026-12-11.md](OPENWRT_STARTUP_2026-12-11.md) | Step 5 Deneb splash and first-run setup on a simulated touchscreen |
 | [BASELINE_MEASUREMENTS.md](BASELINE_MEASUREMENTS.md) | Historical stock and Deneb resource measurements |
 | [FIRMWARE_AUDIT.md](FIRMWARE_AUDIT.md) | Stock firmware/platform inventory and dated device snapshots |
 | [DF_LIFECYCLE_CLASSIFICATION.md](DF_LIFECYCLE_CLASSIFICATION.md) | Digital Factory lifecycle measurements and ownership investigation |

@@ -222,6 +222,7 @@ list(LENGTH LVGL_SOURCES LVGL_SOURCE_COUNT)
 # Option: use stub backend (no ZMQ dependency) for host/testing builds
 option(BACKEND_COMM_STUB "Use stub backend (no ZMQ)" OFF)
 option(DENEB_STATUS_ONLY "RAM bring-up: show live status without printer controls or command IPC" OFF)
+option(DENEB_IMAGE_BOOT "Show the Deneb splash and interactive first-run setup" OFF)
 
 # Platform-specific driver selection
 if(WIN32 OR MINGW OR MSYS OR BACKEND_COMM_STUB)
@@ -338,6 +339,17 @@ if(DENEB_IMAGE_STORAGE)
 endif()
 
 
+if(DENEB_IMAGE_BOOT)
+    target_sources(deneb-ui PRIVATE src/boot_splash.c)
+    target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_BOOT)
+    if(NOT DENEB_STATUS_ONLY)
+        if(NOT DENEB_IMAGE_STORAGE)
+            message(FATAL_ERROR "Interactive setup requires DENEB_IMAGE_STORAGE")
+        endif()
+        target_sources(deneb-ui PRIVATE src/screens/screen_setup.c)
+    endif()
+endif()
+
 if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
     add_executable(deneb-touchscreen-motion-tests
@@ -423,6 +435,24 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         -Wl,--wrap=open -Wl,--wrap=open64 -Wl,--wrap=ioctl
         -Wl,--wrap=mmap -Wl,--wrap=mmap64 -Wl,--wrap=msync -Wl,--wrap=munmap -Wl,--wrap=close)
     add_test(NAME deneb-framebuffer-tests COMMAND deneb-framebuffer-tests)
+
+    add_executable(deneb-setup-tests
+        tests/test_setup.c
+        src/screens/screen_language.c
+        ../common/print/system_language.c
+        src/app_fonts.c
+        src/screen_mgr.c
+        src/locale.c
+        src/assets/deneb_logo_116.c
+        src/fonts/deneb_font_i18n_12.c
+        src/fonts/deneb_font_i18n_14.c
+        src/fonts/deneb_font_i18n_16.c
+        ../common/print/background_action.c)
+    target_include_directories(deneb-setup-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-setup-tests PRIVATE
+        DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
+    target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread -Wl,--wrap=system)
+    add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 
     add_executable(deneb-status-screen-tests
         tests/test_status_screen.c

@@ -19,7 +19,7 @@
 #define LOCALE_DIR      "/etc/deneb/locales"
 #endif
 #define MAX_FILE_SIZE   32768
-#define MAX_ENTRIES     256
+#define MAX_ENTRIES     288
 #define MAX_KEY_LEN     48
 #define MAX_VAL_LEN     128
 #define MAX_LANG_LEN    16
@@ -34,6 +34,23 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"menu.temp", "Temperature"},
     {"menu.settings", "Settings"},
     {"app.name", "Deneb"},
+    {"boot.touch", "Starting touchscreen"},
+    {"boot.service", "Starting printer connection"},
+    {"boot.settings", "Loading settings"},
+    {"setup.title", "Deneb setup"},
+    {"setup.welcome", "Welcome to Deneb"},
+    {"setup.intro", "Choose your language, then check your microSD card and how to connect your printer safely."},
+    {"setup.card", "Print storage"},
+    {"setup.card_ready", "Your microSD card is ready. Keep it installed for print jobs and uploads."},
+    {"setup.network", "Use a trusted network"},
+    {"setup.trust", "Anyone on the local network can send print jobs. SSH is off by default. Change its password before use."},
+    {"setup.unsaved", "Setup could not be saved"},
+    {"setup.session", "Try again or continue for now. Setup may appear again when you restart."},
+    {"setup.next", "Next"},
+    {"setup.back", "Back"},
+    {"setup.finish", "Finish"},
+    {"setup.skip", "Continue once"},
+    {"setup.retry", "Try again"},
     {"status.idle", "Idle"},
     {"status.printing", "Printing"},
     {"status.paused", "Paused"},
@@ -47,9 +64,9 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"status.bed", "Bed"},
     {"status.no_file", "No file loaded"},
     {"print.no_files", "No printable files found"},
-    {"storage.install", "Switch off and install a microSD card. 4 GB minimum, 8 GB recommended."},
+    {"storage.install", "Switch off and install a microSD card.\n4 GB minimum, 8 GB recommended."},
     {"storage.changed", "Card changed. No data erased. Switch off and reinstall the accepted microSD card."},
-    {"storage.volume", "Cannot write to this card. Check the mount or use another microSD card. 4 GB minimum, 8 GB recommended."},
+    {"storage.volume", "Cannot write to this card. Use another microSD card or back up your files before reformatting.\n4 GB minimum, 8 GB recommended."},
     {"storage.unavailable", "Storage unavailable. Check the card and wait for maintenance to finish."},
     {"print.start", "Start Print"},
     {"print.stop", "Stop"},
