@@ -240,7 +240,7 @@ for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui dene
 done
 # The verifier is an explicit maintenance tool only. Check literal startup
 # references and direct links without following symlinks outside the rootfs.
-for entry in "$rootfs"/etc/{init.d/*,rc.d/*,rc.local,inittab,crontab,crontabs/*,cron.*/*}; do
+for entry in "$rootfs"/etc/{init.d/*,rc.d/*,rc.local,inittab,uci-defaults/*,hotplug.d/*/*,crontab,crontabs/*,cron.*/*}; do
     if [[ -L $entry ]]; then
         [[ $(readlink -- "$entry") != *deneb-motion-firmware-verify* ]] ||
             fail "controller verifier in startup link"

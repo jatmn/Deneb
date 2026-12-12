@@ -23,7 +23,8 @@ fixture=("$tmp" "$(stat -c %s "$tmp/test.img")" "${outer%% *}" 3 "$sha")
 verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/data" 3 352441c2
 reject verify_archive "${fixture[@]}" 352441c3 "$tmp/test.img"
 reject verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/test.img"
-ln -s data "$tmp/link"
+cp "$tmp/data" "$tmp/abc"
+ln -s abc "$tmp/link"
 reject check_file "$tmp/link" 3 "$sha"
 reject bash "$here/check-stock-recovery.sh" "$tmp/data"
 truncate -s 21263973 "$tmp/data"
