@@ -13,6 +13,8 @@
 #include "pending_job_dispatch.h"
 #include "print_state_rules.h"
 
+#include <string.h>
+
 static deneb_pending_job_file_t shown;
 static lv_obj_t *status_label;
 static lv_obj_t *cancel_label;
@@ -40,10 +42,15 @@ static void decision_cb(lv_event_t *e)
     }
 
     const char *instruction = lv_event_get_user_data(e);
+    if (shown.invalid_changes && strcmp(instruction, DENEB_COMMAND_VERB_ABORT) != 0)
+        return;
     int rc = backend_send_pending_instruction(&shown, instruction);
     if (rc == 0)
         screen_mgr_pop();
-    else if (rc == DENEB_PENDING_CONFLICT_STALE)
+    else if (rc == DENEB_PENDING_CONFLICT_CLEANUP_FAILED) {
+        expire_prompt();
+        lv_label_set_text(status_label, locale_get("print_conflict.cleanup_failed"));
+    } else if (rc == DENEB_PENDING_CONFLICT_STALE)
         expire_prompt();
     else
         lv_label_set_text(status_label, locale_get("print_conflict.action_failed"));
@@ -121,6 +128,10 @@ static lv_obj_t *render_prompt(void)
                                     DENEB_PRINT_REQ_PREPARE, NULL);
     if (!prompt.has_conflict)
         expire_prompt();
+    else if (prompt.invalid_changes) {
+        lv_obj_add_state(continue_button, LV_STATE_DISABLED);
+        lv_label_set_text(status_label, locale_get("print_conflict.invalid"));
+    }
     return screen;
 }
 
@@ -130,9 +141,19 @@ static lv_obj_t *conflict_create(void)
     return render_prompt();
 }
 
+static void conflict_destroy(void)
+{
+    status_label = NULL;
+    cancel_label = NULL;
+    continue_button = NULL;
+    expired = false;
+    deneb_pending_job_file_init(&shown);
+}
+
 const screen_ops_t screen_print_conflict = {
     .name = "print_conflict.title",
     .create = conflict_create,
+    .destroy = conflict_destroy,
     .show_back = false,
 };
 
@@ -151,5 +172,6 @@ static lv_obj_t *example_create(void)
 const screen_ops_t screen_print_conflict_example = {
     .name = "print_conflict.title",
     .create = example_create,
+    .destroy = conflict_destroy,
 };
 #endif

@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Host-only lint for completed, plain-text slicer output. No transport. */
+/* Offline policy for completed, plain-text slicer output. The allowlist
+ * deliberately accepts a subset of the stream reader's input. Unknown
+ * commands and unverified fields fail here. Production command generation
+ * and rewrites stay in gcode_command and gcode_rewrite. This tool checks
+ * their rewrites without participating in job admission or transport. */
 #define _POSIX_C_SOURCE 200809L
 #include "gcode_command.h"
 #include "gcode_rewrite.h"
@@ -16,7 +20,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum { CONNECT_LIMIT = 96 };
 enum kind { PASS, REWRITE, HOST, PRIVATE, UNSUPPORTED, CONFLICT, KINDS };
 
 static const char *const names[] = {
@@ -146,7 +149,7 @@ static bool fields_valid(char *p, const struct rule *rule)
         if (errno || !isfinite(value) || (field == 'T' && value != 0))
             return false;
         if (field == 'S') {
-            float limit = !strcmp(rule->code, "M106") ? 255.0f :
+            float limit = !strcmp(rule->code, "M106") ? DENEB_GCODE_FAN_MAX_PWM :
                           !strcmp(rule->code, "M140") || !strcmp(rule->code, "M190") ?
                           DENEB_GCODE_MAX_BED_TEMP_C : DENEB_GCODE_MAX_NOZZLE_TEMP_C;
             if (value < 0 || value > limit)
@@ -200,7 +203,7 @@ static void classify(struct report *report, uint64_t number, char *raw, bool mal
         reject(report, number, UNSUPPORTED, "command", "noncanonical syntax or parameters");
         return;
     }
-    if (rule->kind == PASS && len > CONNECT_LIMIT) {
+    if (rule->kind == PASS && len > DENEB_GCODE_CONNECT_MAX_COMMAND_BYTES) {
         reject(report, number, UNSUPPORTED, "command", "Connect length limit");
         return;
     }

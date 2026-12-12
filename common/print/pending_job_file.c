@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 
 void deneb_pending_job_file_init(deneb_pending_job_file_t *job)
@@ -186,18 +187,24 @@ static const char *read_change(const char *p, deneb_pending_job_file_t *job)
     return skip_space(p + 1);
 }
 
-static void read_changes(const char *json, deneb_pending_job_file_t *job)
+static int read_changes(const char *json, deneb_pending_job_file_t *job)
 {
     static const char key[] = "\"configuration_changes_required\"";
     const char *p = json;
 
     while ((p = strstr(p, key))) {
+        const char *before = p;
+        while (before > json && isspace((unsigned char)before[-1]))
+            before--;
         p = skip_space(p + sizeof(key) - 1);
-        if (*p != ':')
+        /* A string value can have the same spelling as the key. */
+        if (before > json && before[-1] == ':')
             continue;
+        if (*p != ':')
+            return -1;
         p = skip_space(p + 1);
         if (*p != '[')
-            return;
+            return -1;
         do {
             p = read_change(skip_space(p + 1), job);
         } while (p && *p == ',');
@@ -209,24 +216,27 @@ static void read_changes(const char *json, deneb_pending_job_file_t *job)
             else
                 p = skip_space(p + 1);
         }
-        if (!p || *p) {
-            job->material.required = 0;
-            job->nozzle.required = 0;
-        }
-        return;
+        return p && !*p ? 0 : -1;
     }
+    /* A pending user decision always has a nonempty change list. */
+    char status[32];
+    if (deneb_json_get_value(json, "status", status, sizeof(status)) == 0 &&
+        strcmp(status, "wait_user_action") == 0)
+        return -1;
+    return 0;
 }
 
 int deneb_pending_job_file_load(const char *path,
                                 deneb_pending_job_file_t *job)
 {
     char buf[8192];
+    size_t len;
 
     if (!job)
         return -1;
 
     deneb_pending_job_file_init(job);
-    if (deneb_pending_job_file_read_raw_array(path, buf, sizeof(buf), NULL) < 0)
+    if (deneb_pending_job_file_read_raw_array(path, buf, sizeof(buf), &len) < 0)
         return -1;
 
     deneb_json_get_value(buf, "path", job->path, sizeof(job->path));
@@ -236,7 +246,11 @@ int deneb_pending_job_file_load(const char *path,
     deneb_json_get_value(buf, "cloud_job_id", job->cloud_job_id,
                          sizeof(job->cloud_job_id));
     deneb_json_get_int_value(buf, "deneb_tracker", &job->tracker);
-    read_changes(buf, job);
+    if (memchr(buf, '\0', len) || read_changes(buf, job) < 0) {
+        job->invalid_changes = 1;
+        job->material = (deneb_pending_change_t){0};
+        job->nozzle = (deneb_pending_change_t){0};
+    }
     return 0;
 }
 
@@ -286,7 +300,7 @@ int deneb_pending_job_file_plan_action(const deneb_pending_job_file_t *job,
     plan->tracker = job->tracker;
 
     if (strcmp(instruction, DENEB_PRINT_REQ_PREPARE) == 0) {
-        if (!job->path[0])
+        if (job->invalid_changes || !job->path[0])
             return -1;
         plan->kind = DENEB_PENDING_JOB_ACTION_START;
         snprintf(plan->command, sizeof(plan->command), "%s",
@@ -313,24 +327,44 @@ int deneb_pending_job_file_plan_action(const deneb_pending_job_file_t *job,
     return -1;
 }
 
-int deneb_pending_job_file_finish_action(
-    const char *path,
-    const deneb_pending_job_action_plan_t *plan)
+static int same_change(const deneb_pending_change_t *a, const deneb_pending_change_t *b)
 {
-    const char *target_path = path && path[0] ? path : DENEB_PENDING_JOB_PATH;
+    return a->required == b->required && !strcmp(a->loaded, b->loaded) &&
+           !strcmp(a->target, b->target);
+}
 
-    if (!plan)
+int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,
+                                   const deneb_pending_job_file_t *b)
+{
+    return a && b && a->tracker == b->tracker &&
+           a->invalid_changes == b->invalid_changes &&
+           !strcmp(a->uuid, b->uuid) && !strcmp(a->path, b->path) &&
+           !strcmp(a->name, b->name) && !strcmp(a->source, b->source) &&
+           !strcmp(a->cloud_job_id, b->cloud_job_id) &&
+           same_change(&a->material, &b->material) && same_change(&a->nozzle, &b->nozzle);
+}
+
+int deneb_pending_job_file_lock(const char *path)
+{
+    char name[1024];
+    struct stat st;
+    if (!path || !*path)
+        return -1;
+    int n = snprintf(name, sizeof(name), "%s.lock", path);
+    if (n < 0 || (size_t)n >= sizeof(name))
         return -1;
 
-    if (plan->mark_handled_after_success &&
-        deneb_pending_job_file_mark_handled(target_path) < 0) {
-        return deneb_pending_job_file_clear(target_path);
+    /* A replace or clear must leave the lock inode in place. Fail closed
+     * on contention rather than blocking the UI or API event loop. */
+    int fd = open(name, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return -1;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+        st.st_uid != geteuid() || flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        close(fd);
+        return -1;
     }
-
-    if (plan->clear_after_success)
-        return deneb_pending_job_file_clear(target_path);
-
-    return 0;
+    return fd;
 }
 
 int deneb_pending_job_file_check_upload(const deneb_pending_job_file_t *job,
@@ -396,8 +430,15 @@ int deneb_pending_job_file_conflict_prompt(
     if (job->name[0])
         snprintf(prompt->job_name, sizeof(prompt->job_name), "%s",
                  job->name);
-    prompt->material = job->material;
-    prompt->nozzle = job->nozzle;
+    prompt->invalid_changes = job->invalid_changes;
+    if (job->invalid_changes) {
+        /* Show placeholders for both rows. Neither pair can be trusted. */
+        prompt->material.required = 1;
+        prompt->nozzle.required = 1;
+    } else {
+        prompt->material = job->material;
+        prompt->nozzle = job->nozzle;
+    }
     prompt->is_pending = deneb_pending_job_file_is_pending(job);
     prompt->has_conflict = deneb_pending_job_file_has_conflict(job);
     return prompt->has_conflict ? 0 : -1;
@@ -468,7 +509,7 @@ int deneb_pending_job_file_default_display_name(char *out, size_t out_sz)
 int deneb_pending_job_file_has_conflict(const deneb_pending_job_file_t *job)
 {
     return deneb_pending_job_file_is_pending(job) &&
-           (job->material.required || job->nozzle.required);
+           (job->invalid_changes || job->material.required || job->nozzle.required);
 }
 
 int deneb_pending_job_file_is_pending(const deneb_pending_job_file_t *job)
@@ -499,13 +540,21 @@ int deneb_pending_job_file_same_path(const char *pending_path,
     return strcmp(pp, cp) == 0;
 }
 
-int deneb_pending_job_file_clear(const char *path)
+static int clear_locked(const char *path)
 {
-    if (!path || !*path)
-        return -1;
     if (remove(path) == 0)
         return 0;
     return errno == ENOENT ? 0 : -1;
+}
+
+int deneb_pending_job_file_clear(const char *path)
+{
+    int fd = deneb_pending_job_file_lock(path);
+    if (fd < 0)
+        return -1;
+    int result = clear_locked(path);
+    close(fd);
+    return result;
 }
 
 int deneb_pending_job_file_clear_default(void)
@@ -527,7 +576,7 @@ static int write_replaced(FILE *f, const char **p,
     return 1;
 }
 
-int deneb_pending_job_file_mark_handled(const char *path)
+static int mark_handled_locked(const char *path)
 {
     char buf[4096];
     FILE *f;
@@ -580,4 +629,30 @@ int deneb_pending_job_file_mark_handled(const char *path)
     if (fclose(f) != 0)
         return -1;
     return wrote_change ? 0 : -1;
+}
+
+int deneb_pending_job_file_finish_action(
+    const char *path, const deneb_pending_job_file_t *expected,
+    const deneb_pending_job_action_plan_t *plan)
+{
+    const char *target = path && path[0] ? path : DENEB_PENDING_JOB_PATH;
+    deneb_pending_job_file_t current;
+
+    if (!expected || !plan || expected->tracker != plan->tracker)
+        return -1;
+    int fd = deneb_pending_job_file_lock(target);
+    if (fd < 0)
+        return -1;
+
+    /* The RPC succeeded. If another job arrived, leave its metadata alone.
+     * Registration, direct clear and both finish paths use this same lock. */
+    int result = 0;
+    if (deneb_pending_job_file_load(target, &current) == 0 &&
+        deneb_pending_job_file_matches(&current, expected)) {
+        if (plan->clear_after_success ||
+            (plan->mark_handled_after_success && mark_handled_locked(target) < 0))
+            result = clear_locked(target);
+    }
+    close(fd);
+    return result;
 }

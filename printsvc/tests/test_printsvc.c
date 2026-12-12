@@ -4336,7 +4336,31 @@ static void test_pending_job_metadata_write_file(void)
     assert(prompt.has_conflict);
     assert(deneb_pending_job_file_conflict_prompt(NULL, &prompt) != 0);
     assert(deneb_pending_job_file_conflict_prompt(&loaded, NULL) != 0);
+
+    deneb_pending_job_action_plan_t start, cancel;
+    assert(deneb_pending_job_file_plan_action(&loaded, DENEB_PRINT_REQ_PREPARE, &start) == 0);
+    assert(deneb_pending_job_file_plan_action(&loaded, DENEB_COMMAND_VERB_ABORT, &cancel) == 0);
+    int lock = deneb_pending_job_file_lock(path);
+    assert(lock >= 0);
+    snprintf(job.target_material_name, sizeof(job.target_material_name), "New PETG");
+    assert(deneb_pending_job_write_file(&job, path) < 0);
+    assert(deneb_pending_job_file_clear(path) < 0);
+    assert(deneb_pending_job_file_finish_action(path, &loaded, &start) < 0);
+    assert(deneb_pending_job_file_finish_action(path, &loaded, &cancel) < 0);
+    close(lock);
+    deneb_pending_job_file_t current;
+    assert(deneb_pending_job_file_load(path, &current) == 0);
+    assert(deneb_pending_job_file_matches(&loaded, &current));
+    /* Same tracker and path, but the operator saw different values. */
+    assert(deneb_pending_job_write_file(&job, path) == 0);
+    assert(deneb_pending_job_file_finish_action(path, &loaded, &start) == 0);
+    assert(deneb_pending_job_file_finish_action(path, &loaded, &cancel) == 0);
+    assert(deneb_pending_job_file_load(path, &current) == 0);
+    assert(strcmp(current.material.target, "New PETG") == 0);
     assert(deneb_pending_job_file_clear(path) == 0);
+    char lock_path[sizeof(path) + sizeof(".lock")];
+    snprintf(lock_path, sizeof(lock_path), "%s.lock", path);
+    assert(unlink(lock_path) == 0);
     assert(rmdir(dir) == 0);
 
     assert(deneb_pending_job_file_clear_default() == 0);
@@ -7460,7 +7484,7 @@ static void test_pending_job_file_contract(void)
     assert(plan.tracker == 42);
     assert(plan.mark_handled_after_success);
     assert(!plan.clear_after_success);
-    assert(deneb_pending_job_file_finish_action(path, &plan) == 0);
+    assert(deneb_pending_job_file_finish_action(path, &job, &plan) == 0);
     assert(deneb_pending_job_file_load(path, &job) == 0);
     assert(deneb_pending_job_file_is_pending(&job));
     assert(deneb_pending_job_file_has_path(&job));
@@ -7473,7 +7497,7 @@ static void test_pending_job_file_contract(void)
     assert(plan.tracker == 42);
     assert(!plan.mark_handled_after_success);
     assert(plan.clear_after_success);
-    assert(deneb_pending_job_file_finish_action(path, &plan) == 0);
+    assert(deneb_pending_job_file_finish_action(path, &job, &plan) == 0);
     assert(deneb_pending_job_file_load(path, &job) != 0);
 
     f = fopen(path, "wb");

@@ -221,17 +221,13 @@ int deneb_pending_job_serialize(const deneb_pending_job_t *job,
     return (int)strlen(out);
 }
 
-int deneb_pending_job_write_file(const deneb_pending_job_t *job,
-                                 const char *path)
+static int write_locked(const deneb_pending_job_t *job, const char *path)
 {
     char json[4096];
     char tmp_path[320];
     FILE *f;
     int len;
     int n;
-
-    if (!job || !path || !path[0])
-        return -1;
 
     len = deneb_pending_job_serialize(job, json, sizeof(json));
     if (len < 0)
@@ -270,6 +266,18 @@ int deneb_pending_job_write_file(const deneb_pending_job_t *job,
         return 0;
     unlink(tmp_path);
     return -1;
+}
+
+int deneb_pending_job_write_file(const deneb_pending_job_t *job, const char *path)
+{
+    if (!job)
+        return -1;
+    int fd = deneb_pending_job_file_lock(path);
+    if (fd < 0)
+        return -1;
+    int result = write_locked(job, path);
+    close(fd);
+    return result;
 }
 
 int deneb_pending_job_write_default(const deneb_pending_job_t *job)
