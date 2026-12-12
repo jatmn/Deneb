@@ -80,6 +80,13 @@ job or temporary file. A subsequent upload retained its published name,
 path and 0.8 mm nozzle requirement and waited for confirmation. A readable
 job without metadata remains valid. These checks ran on the host only.
 
+The print-service storage fixture used a directory as the job path so
+Linux could open it but the metadata read would fail. Before the fix,
+the service accepted it. With the fix the service reported a storage
+error, stayed idle, closed the stream and released the volume and lock
+before preparation or a heater wait began. The same service then accepted
+a readable file without metadata. This host test covers admission only.
+
 The integrated host print-service suite passed 15 tests.
 Its storage fixture builds the guarded job path even in the normal host
 configuration. With storage enabled, the UI suite passed 14 tests and
