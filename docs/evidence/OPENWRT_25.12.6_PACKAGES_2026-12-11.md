@@ -70,6 +70,28 @@ The host suites passed for print service, connector, UI and Web. The
 UI smoke build used the real Linux drivers. The four-client proxy test
 ran with lighttpd 1.4.85 without PCRE2.
 
+## 2026-12-12 · HOST — losing the controller link
+
+The RAM monitor publishes `controller_unavailable` on a failed open, read
+error, hangup or five seconds without either sensor's report. The screen
+shows **Offline** and hides both readings. The monitor discards pending
+queries and retries after 1, 2, 4 and then 8 seconds, capped at 8 seconds.
+Only fresh nozzle and bed readings restore live status. A controller fault
+remains latched. Automatic reconnection is limited to the status-only build.
+
+All 14 print-service and 12 UI host tests passed. The monitor test uses a
+socket pair, a failing read and a simulated clock to check retry timing,
+partial reports, timeouts, recovery and fault handling. The LVGL test
+checks the badge and both temperature labels. A separate host run used the
+real ZeroMQ loop with private IPC endpoints and a pseudo-terminal. A
+subscriber observed live values, loss on hangup, continued unavailability
+with only a nozzle report on the replacement link, recovery on the bed
+report and a persistent simulated thermal fault.
+
+Both changed packages cross-built with the SDK. The earlier full image and
+size measurements above predate this change. A fresh manual full build is
+required for the printer test.
+
 ## Required before acceptance
 
 Use a checksummed **manual full** build with an owner present. Follow the

@@ -143,7 +143,7 @@ if(DENEB_PRINTSVC_STATUS_ONLY)
     target_compile_definitions(deneb-printsvc-core PUBLIC
         DENEB_PRINTSVC_STATUS_ONLY
         DENEB_PRINTSVC_DIAGNOSTIC_LOG="/var/log/deneb-printsvc.log")
-    add_executable(deneb-printsvc src/status_only_main.c src/ipc_zmq.c)
+    add_executable(deneb-printsvc src/status_only_main.c src/status_monitor.c src/ipc_zmq.c)
 else()
     add_executable(deneb-printsvc src/main.c src/ipc_zmq.c)
 endif()
@@ -194,10 +194,11 @@ if(BUILD_HOST_STUB)
     # Compile the same IPC and sender restrictions as the RAM image against
     # the normal core, so the host suite exercises both service variants.
     add_executable(deneb-status-only-tests
-        tests/test_status_only.c src/ipc_frame.c src/marlin_packet.c)
+        tests/test_status_only.c src/status_monitor.c src/ipc_frame.c src/marlin_packet.c)
     target_compile_definitions(deneb-status-only-tests PRIVATE DENEB_PRINTSVC_STATUS_ONLY)
     target_compile_options(deneb-status-only-tests PRIVATE -UNDEBUG)
-    target_link_libraries(deneb-status-only-tests PRIVATE deneb-printsvc-core)
+    target_link_libraries(deneb-status-only-tests PRIVATE deneb-printsvc-core
+        "-Wl,--wrap=deneb_serial_open")
     add_test(NAME deneb-status-only-tests COMMAND deneb-status-only-tests)
     set_tests_properties(deneb-status-only-tests PROPERTIES TIMEOUT 5)
 

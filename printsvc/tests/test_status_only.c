@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "ipc_zmq.h"
+#include "status_monitor.h"
 #include "motion_sender.h"
 
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -15,8 +17,121 @@ static void expect_quiet(int fd)
     assert(read(fd, &c, 1) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
 }
 
+static int next_fd = -1;
+static unsigned opens;
+
+int __wrap_deneb_serial_open(deneb_serial_transport_t *serial, const char *device,
+                             unsigned int baud)
+{
+    (void)device;
+    (void)baud;
+    opens++;
+    memset(serial, 0, sizeof(*serial));
+    serial->fd = next_fd;
+    next_fd = -1;
+    return serial->fd < 0 ? -1 : 0;
+}
+
+static int prepare_link(void)
+{
+    int wire[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire) == 0);
+    next_fd = wire[0];
+    return wire[1];
+}
+
+static void report(int fd, const char *line)
+{
+    assert(write(fd, line, strlen(line)) == (ssize_t)strlen(line));
+}
+
+static void expect_offline(deneb_print_service_t *svc)
+{
+    char frame[1536];
+    assert(deneb_status_serialize_frame(&svc->status, frame, sizeof(frame)) > 0);
+    assert(strstr(frame, "\"denebErrorKey\":\"controller_unavailable\""));
+    assert(strstr(frame, "Controller unavailable"));
+    assert(!svc->status.fault);
+}
+
+static void test_reconnect(void)
+{
+    deneb_print_service_t svc;
+    deneb_status_monitor_t monitor = {0};
+    deneb_print_service_init(&svc);
+    assert(deneb_status_monitor_poll(&monitor, &svc, 0, false));
+    expect_offline(&svc);
+    const int deadlines[] = {1000, 3000, 7000, 15000, 23000};
+    for (unsigned i = 0; i < sizeof(deadlines) / sizeof(deadlines[0]); i++) {
+        assert(!deneb_status_monitor_poll(&monitor, &svc, deadlines[i] - 1, false));
+        assert(opens == i + 1);
+        if (i + 1 == sizeof(deadlines) / sizeof(deadlines[0]))
+            break;
+        assert(!deneb_status_monitor_poll(&monitor, &svc, deadlines[i], false));
+        assert(!svc.serial_ready);
+    }
+
+    int peer = prepare_link();
+    assert(!deneb_status_monitor_poll(&monitor, &svc, 23000, false));
+    assert(svc.serial_ready && deneb_flow_inflight(&svc.flow) == 3);
+    report(peer, "ok\nT0:23.5\n");
+    assert(!deneb_status_monitor_poll(&monitor, &svc, 23100, false));
+    assert(svc.status.head_report_count == 1 && isnan(svc.status.head_report_target));
+    expect_offline(&svc);
+    report(peer, "B21.0/0.0@0\n");
+    assert(deneb_status_monitor_poll(&monitor, &svc, 23200, false));
+    assert(svc.status.error.code == DENEB_ERROR_NONE && svc.status.bed_t_cur == 21);
+
+    /* A real failing read, independently of the poll error path. */
+    int sink = open("/dev/null", O_WRONLY);
+    assert(sink >= 0 && dup2(sink, svc.serial.fd) == svc.serial.fd);
+    close(sink);
+    close(peer);
+    assert(deneb_status_monitor_poll(&monitor, &svc, 23300, false));
+    expect_offline(&svc);
+    assert(!svc.serial_ready && svc.serial.fd == -1);
+    assert(deneb_flow_inflight(&svc.flow) == 0 && svc.status.head_t_cur == 0);
+    peer = prepare_link();
+    assert(!deneb_status_monitor_poll(&monitor, &svc, 24299, false));
+    assert(!svc.serial_ready);
+    assert(!deneb_status_monitor_poll(&monitor, &svc, 24300, false));
+    assert(svc.serial_ready);
+    expect_offline(&svc);
+    report(peer, "ok\nB:20 /0\n");
+    assert(!deneb_status_monitor_poll(&monitor, &svc, 24400, false));
+    expect_offline(&svc);
+    report(peer, "T:22 /0\n");
+    assert(deneb_status_monitor_poll(&monitor, &svc, 24500, false));
+    assert(svc.status.head_report_count == 1 && svc.status.head_report_target == 0);
+    assert(svc.status.error.code == DENEB_ERROR_NONE && svc.status.head_t_cur == 22);
+
+    /* Head-only updates cannot keep a stale bed reading alive. */
+    report(peer, "T:24 /0\n");
+    assert(deneb_status_monitor_poll(&monitor, &svc, 29400, false));
+    assert(!svc.serial_ready);
+    expect_offline(&svc);
+    close(peer);
+    peer = prepare_link();
+    assert(!deneb_status_monitor_poll(&monitor, &svc, 30400, false));
+    assert(svc.serial_ready);
+    assert(!deneb_status_monitor_poll(&monitor, &svc, 30500, true));
+    assert(!svc.serial_ready);
+    expect_offline(&svc);
+    close(peer);
+
+    peer = prepare_link();
+    report(peer, "Error:Thermal runaway\n");
+    assert(deneb_status_monitor_poll(&monitor, &svc, 32500, false));
+    assert(!svc.serial_ready && svc.status.fault);
+    unsigned before = opens;
+    assert(!deneb_status_monitor_poll(&monitor, &svc, 60000, false));
+    assert(opens == before && svc.status.error.code == DENEB_ERROR_THERMAL);
+    close(peer);
+}
+
 int main(void)
 {
+    test_reconnect();
     deneb_print_service_t svc;
     char reply[128];
     int wire[2];

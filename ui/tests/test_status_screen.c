@@ -115,6 +115,22 @@ int main(void)
     observed.nozzle_temp_cur = 21.4f;
     assert_steady(display);
 
+#ifdef DENEB_STATUS_ONLY
+    observed.has_error = true;
+    strcpy(observed.error_key, "controller_unavailable");
+    tick(display);
+    assert_label(state_label, "Offline");
+    assert_label(nozzle_temp_label, "-- / --");
+    assert_label(bed_temp_label, "-- / --");
+    strcpy(observed.error_key, "thermal_fault");
+    tick(display);
+    assert_label(state_label, "status.error");
+    observed.has_error = false;
+    observed.error_key[0] = 0;
+    tick(display);
+    assert_label(state_label, "status.idle");
+    assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
+#endif
     observed.is_printing = true;
     observed.nozzle_temp_cur = 197.2f;
     observed.nozzle_temp_set = 205.0f;

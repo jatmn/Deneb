@@ -3,7 +3,6 @@
 #include "diagnostics_log.h"
 #include "ipc_zmq.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #ifndef DENEB_PRINTSVC_STATUS_ONLY
@@ -18,10 +17,6 @@ int main(int argc, char **argv)
         return 2;
 
     deneb_print_service_init(&svc);
-    if (deneb_print_service_open_motion(&svc) != 0) {
-        fprintf(stderr, "deneb-printsvc: motion serial unavailable\n");
-        return 1;
-    }
     deneb_diagnostics_log_open(NULL);
     return deneb_printsvc_ipc_run(&svc);
 }
