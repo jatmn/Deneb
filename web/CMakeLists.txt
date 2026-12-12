@@ -263,26 +263,30 @@ find_library(ZMQ_TEST_LIBRARY zmq)
 if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
     foreach(client ui web)
         add_executable(deneb-${client}-rpc-tests tests/test_backend_rpc.c
-            ../common/print/command_format.c ../common/print/json_field.c)
+            ../common/print/command_format.c ../common/print/json_field.c
+            ../common/print/json_string.c
+            ../common/print/pending_job_dispatch.c
+            ../common/print/pending_job_file.c
+            ../common/print/print_job_file.c
+            ../common/print/print_state_rules.c
+            ../common/print/print_string.c
+            ../common/print/status_state.c)
+        target_compile_definitions(deneb-${client}-rpc-tests PRIVATE
+            DENEB_PENDING_JOB_PATH="pending.json")
         target_include_directories(deneb-${client}-rpc-tests PRIVATE
-            src ../ui/src ../common/print "${ZMQ_TEST_INCLUDE_DIR}")
-        target_compile_options(deneb-${client}-rpc-tests PRIVATE -ffunction-sections -fdata-sections)
+            src ../ui/src ../common/print ../common/lodepng "${ZMQ_TEST_INCLUDE_DIR}")
+        target_compile_options(deneb-${client}-rpc-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
         target_link_options(deneb-${client}-rpc-tests PRIVATE -Wl,--gc-sections)
         target_link_libraries(deneb-${client}-rpc-tests PRIVATE "${ZMQ_TEST_LIBRARY}" pthread)
         if(client STREQUAL "web")
             target_compile_definitions(deneb-${client}-rpc-tests PRIVATE TEST_WEB_BACKEND)
             # The status projection regression drives the real subscription path.
             target_sources(deneb-${client}-rpc-tests PRIVATE
-                ../common/print/json_string.c
-                ../common/print/pending_job_file.c
                 ../common/print/print_backend_route.c
                 ../common/print/print_history.c
-                ../common/print/print_state_rules.c
-                ../common/print/print_string.c
                 ../common/print/print_timing_rules.c
                 ../common/print/printer_status_response.c
-                ../common/print/status_payload.c
-                ../common/print/status_state.c)
+                ../common/print/status_payload.c)
         endif()
         add_test(NAME deneb-${client}-rpc-tests COMMAND deneb-${client}-rpc-tests)
         set_tests_properties(deneb-${client}-rpc-tests PROPERTIES TIMEOUT 10)

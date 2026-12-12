@@ -14,11 +14,10 @@ const defaultGuid = '00000000-0000-0000-0000-000000000000';
 const pla = '506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9';
 const petg = '1cbfaeb3-1906-4b26-b2e7-6f777a8c197a';
 
-function requestJson(socketPath, reqPath, timeout, body, expectedStatus) {
+function requestJson(socketPath, reqPath, timeout, body, expectedStatus, method = body ? 'PUT' : 'GET') {
     return new Promise((resolve, reject) => {
-        const options = {socketPath, path: reqPath, agent: false};
+        const options = {socketPath, path: reqPath, agent: false, method};
         if (body) {
-            options.method = 'PUT';
             options.headers = {'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body)};
         }
         const req = http.request(options, (res) => {
@@ -29,7 +28,9 @@ function requestJson(socketPath, reqPath, timeout, body, expectedStatus) {
             res.on('end', () => {
                 try {
                     assert.equal(res.statusCode, expectedStatus, response);
-                    resolve(JSON.parse(response));
+                    if (expectedStatus === 204)
+                        assert.equal(res.headers['content-length'], undefined);
+                    resolve(expectedStatus === 204 ? response : JSON.parse(response));
                 } catch (error) {
                     reject(error);
                 }
@@ -117,6 +118,41 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(await action('cancel'), unknown);
     assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT', 'JOB', 'ABORT']);
+
+    // Lost Continue, then Cancel refused because there is no active print.
+    queue(8, material);
+    fs.writeFileSync(lost, '');
+    assert.deepEqual(await action('continue'), unknown);
+    const refused = path.join(tmp, 'refuse-idle-abort');
+    fs.writeFileSync(refused, '');
+    assert.equal((await action('cancel', 503)).message, 'Failed to cancel print');
+    assert.ok(!fs.existsSync(refused));
+    assert.deepEqual(await action('continue'), unknown);
+    const beforeClear = accepted();
+    assert.equal(beforeClear.length, 8);
+    assert.equal(beforeClear.at(-1), 'JOB');
+    assert.equal(await requestJson(socketPath, '/cluster-api/v1/print_jobs/' + guid,
+        2000, null, 204, 'DELETE'), '');
+    assert.ok(!fs.existsSync(file));
+    assert.equal(fs.statSync(file + '.lock').size, 0);
+    assert.deepEqual(accepted(), beforeClear);
+
+    // A damaged queue must not turn a queue choice into an active Resume.
+    queue(undefined, material);
+    const paused = path.join(tmp, 'paused-job');
+    fs.writeFileSync(paused, '');
+    try {
+        assert.equal(await getJson(socketPath, '/api/v1/print_job/state'), 'paused');
+        for (const verb of ['resume', 'continue', 'print', 'force', 'start'])
+            assert.equal((await action(verb, 503)).message, 'Missing queue tracker');
+        assert.deepEqual(accepted(), beforeClear);
+        const resume = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"resume"', 200);
+        assert.deepEqual(resume, {message: 'OK'});
+        assert.deepEqual(accepted(), [...beforeClear, 'RESUME']);
+        assert.ok(fs.existsSync(file));
+    } finally {
+        fs.unlinkSync(paused);
+    }
 }
 
 function getPrinter(socketPath, timeout = 2000) {

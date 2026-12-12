@@ -6,7 +6,10 @@
 #include "../../ui/src/backend_comm.c"
 #endif
 #include <assert.h>
+#include <errno.h>
 #include <pthread.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 static const struct {
     const char *reply;
@@ -173,8 +176,59 @@ static void *serve(void *socket)
     zmq_close(socket);
     return NULL;
 }
+
+static void test_lost_continue_reply(void)
+{
+    FILE *job = fopen(DENEB_PENDING_JOB_PATH, "wx");
+    assert(job);
+    fputs("[{\"deneb_tracker\":123,\"status\":\"wait_user_action\","
+          "\"path\":\"spool/sample.gcode\",\"configuration_changes_required\":["
+          "{\"type_of_change\":\"material_change\",\"origin_name\":\"PLA\","
+          "\"target_name\":\"PETG\"}]}]", job);
+    assert(fclose(job) == 0);
+    memset(&state, 0, sizeof(state));
+    state.connected = true;
+    backend_route.command_url = "inproc://deneb-lost-continue";
+    void *peer = zmq_socket(zmq_ctx, ZMQ_REP);
+    assert(peer && zmq_bind(peer, backend_route.command_url) == 0);
+#ifdef TEST_WEB_BACKEND
+    assert(create_rpc_socket() == 0);
+#endif
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        deneb_pending_job_file_t shown;
+        assert(deneb_pending_job_file_load_conflict_default(&shown) == 0);
+#ifdef TEST_WEB_BACKEND
+        int rc = backend_zmq_send_pending_instruction(DENEB_PRINT_REQ_PREPARE);
+#else
+        int rc = backend_send_pending_instruction(&shown, DENEB_PRINT_REQ_PREPARE);
+#endif
+        assert(rc == DENEB_COMMAND_UNCONFIRMED);
+        char request[1024];
+        int len = zmq_recv(peer, request, sizeof(request), ZMQ_DONTWAIT);
+        if (attempt == 0) {
+            assert(len > 4 && memcmp(request, "JOB<", 4) == 0);
+            /* Reply only after the client timed out. REP can now receive again. */
+            const char ok[] = "{\"status\":\"ok\"}";
+            assert(zmq_send(peer, ok, sizeof(ok) - 1, 0) == sizeof(ok) - 1);
+        } else {
+            assert(len == -1 && errno == EAGAIN);
+        }
+    }
+#ifdef TEST_WEB_BACKEND
+    assert(rpc_sock && zmq_close(rpc_sock) == 0);
+    rpc_sock = NULL;
+#else
+    assert(rpc_socket == NULL);
+#endif
+    assert(zmq_close(peer) == 0);
+    assert(unlink(DENEB_PENDING_JOB_PATH) == 0);
+    assert(unlink(DENEB_PENDING_JOB_PATH ".lock") == 0);
+}
+
 int main(void)
 {
+    char dir[] = "/tmp/deneb-rpc-XXXXXX";
+    assert(mkdtemp(dir) && chdir(dir) == 0);
     zmq_ctx = zmq_ctx_new();
     assert(zmq_ctx);
     backend_route.command_url = "inproc://deneb-rpc-regression";
@@ -235,6 +289,8 @@ int main(void)
     char request[512];
     assert(zmq_recv(server, request, sizeof(request), ZMQ_DONTWAIT) > 0);
     zmq_close(server);
+    test_lost_continue_reply();
     zmq_ctx_term(zmq_ctx);
+    assert(chdir("/") == 0 && rmdir(dir) == 0);
     return 0;
 }

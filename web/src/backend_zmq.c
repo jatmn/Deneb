@@ -112,9 +112,13 @@ const char *backend_zmq_get_status_label(void)
 }
 void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary)
 {
+    bool paused = state.is_paused;
+#ifdef DENEB_TEST_TRACE_PENDING
+    paused = paused || access("paused-job", F_OK) == 0;
+#endif
     deneb_print_job_summary_init(summary, state.filename, state.uuid,
                                  state.source, state.has_error,
-                                 state.is_paused, state.is_printing,
+                                 paused, state.is_printing,
                                  state.time_total, state.time_left,
                                  state.progress);
 }
@@ -195,10 +199,19 @@ int backend_zmq_send_job(const char *path, const char *source,
 #endif
 }
 int backend_zmq_pause(void) { return 0; }
-int backend_zmq_resume(void) { return 0; }
+int backend_zmq_resume(void)
+{
+#ifdef DENEB_TEST_TRACE_PENDING
+    return access("paused-job", F_OK) == 0 ? trace_command("RESUME") : -1;
+#else
+    return 0;
+#endif
+}
 int backend_zmq_abort(void)
 {
 #ifdef DENEB_TEST_TRACE_PENDING
+    if (unlink("refuse-idle-abort") == 0)
+        return -1;
     return trace_command("ABORT");
 #else
     return 0;

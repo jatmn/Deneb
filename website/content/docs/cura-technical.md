@@ -177,6 +177,19 @@ explicit refusal allows a new attempt. The safeguard
 survives a client restart while the queue and lock file remain. Clearing
 the queue or registering a new job resets it.
 
+If **Continue** is unconfirmed and no print starts, **Cancel** can fail
+because there is no active print to cancel. The touchscreen cannot clear
+this entry. Wait until the original request has settled and verify that
+the printer is idle and the same job is still queued. Only then can a
+local client clear the queue with `DELETE /cluster-api/v1/print_jobs/{uuid}`.
+**This request aborts an active print, even if the UUID differs.** Never
+automate this step or use it while the job status is uncertain.
+
+If Cura reports `Missing queue tracker`, the cluster API blocks **Resume**
+along with **Continue**, **Print**, **Force** and **Start**. For a paused
+print, verify the active job and use **Resume** in the Web UI. This leaves
+the damaged queue entry in place.
+
 If an active **Cancel** or **Stop** is accepted but the queue cannot be cleared, the
 touchscreen and Web UI warn that the job is still queued. Check the
 printer and queue before taking further action. Do not retry the command

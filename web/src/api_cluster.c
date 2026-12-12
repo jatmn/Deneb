@@ -640,6 +640,10 @@ void api_cluster_print_job_delete(const http_request_t *req, http_response_t *re
         api_print_job_dispatch_plan(&plan, resp) != 0)
         return;
 
+    /* Dispatch also serves PUT and supplies its JSON success body. */
+    free(resp->body);
+    resp->body = NULL;
+    resp->body_len = 0;
     resp->status_code = 204;
 }
 

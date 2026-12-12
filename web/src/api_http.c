@@ -345,7 +345,14 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
     const char *challenge_end = resp->auth_challenge[0] ? "\r\n" : "";
 
     int n;
-    if (resp->sse_revision) {
+    if (resp->status_code == 204) {
+        n = snprintf(buf, cap,
+            "HTTP/1.1 %d %s\r\n"
+            "Connection: %s\r\n"
+            "Cache-Control: no-store\r\n\r\n",
+            resp->status_code, status_text,
+            resp->keep_alive ? "keep-alive" : "close");
+    } else if (resp->sse_revision) {
         n = snprintf(buf, cap,
             "HTTP/1.1 %d %s\r\n"
             "Content-Type: %s\r\n"

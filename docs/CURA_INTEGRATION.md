@@ -107,7 +107,22 @@ A missing or invalid reply after a queued action, or an existing claim,
 returns HTTP 200 with `Command unconfirmed. Check job status. Do not retry.`
 The service may already have acted. The same guard prevents duplicate
 actions. A pre-send failure or explicit rejection releases the claim.
-A queue entry without a tracker cannot authorize a pending action.
+
+If Continue is unconfirmed and no print starts, the service may refuse
+Cancel because there is no active print to abort. The touchscreen cannot
+clear that claim. First verify the printer is idle, the original request
+has settled and the same entry is still queued. Only then can a local
+client clear the queue with `DELETE /cluster-api/v1/print_jobs/{uuid}`.
+Success returns an empty HTTP 204. The route acts on the current job
+without matching the UUID. **It aborts an active print.** Never send it
+as an automatic fallback or while the outcome is uncertain.
+
+When a loaded queue entry lacks a tracker, the cluster action endpoint
+returns HTTP 503 `Missing queue tracker` for Resume, Continue, Print,
+Force and Start, even with a paused print. These actions share a route,
+so the API cannot safely infer which job the caller meant. After verifying
+the active job, use Resume in the Web UI. It uses the separate
+`PUT /api/v1/print_job/state` endpoint and leaves the queue intact.
 
 Digital Factory receives a failed action response for an unconfirmed
 result. The bridge reports success only for an explicit local OK and

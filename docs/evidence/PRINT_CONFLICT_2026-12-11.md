@@ -132,11 +132,24 @@ error reply from a truncated, empty or malformed reply and confirm that a
 silent peer received the request despite the client reporting an unconfirmed
 outcome.
 
-A separate host check exercised the production Web and UI ZeroMQ request
-paths with private in-process peers. For each client, a peer withheld the
-first reply until the one-second client timeout. A second Continue against
-the same record returned unconfirmed. Each peer received exactly one JOB.
-No printer was connected.
+The HTTP fixture simulated a lost Continue and a refused idle Cancel.
+Continue stayed blocked. Idle DELETE cleared the entry and claims without
+another backend command. Before the fix, the client rejected the extra JSON
+body after HTTP 204. The test now checks for an empty response with no
+Content-Length. With a simulated paused print and an untracked queue entry,
+the five cluster start and resume verbs returned 503. Web Resume sent one
+RESUME and left the entry in place.
+
+Both [RPC tests](../../web/tests/test_backend_rpc.c) exercise the production
+queue dispatchers with private in-process ZeroMQ peers. Each peer sends its
+reply after the one-second client timeout. A second Continue against the
+same record returns unconfirmed. Each peer receives exactly one JOB.
+With the ZeroMQ development files installed, run the Web build above and
+repeat these tests with the following command. No printer was connected.
+
+```sh
+ctest --test-dir /tmp/deneb-conflict-web -R 'deneb-(ui|web)-rpc-tests' --no-tests=error --repeat until-fail:3 --output-on-failure
+```
 
 The connector fixture passed all four host tests. With a local socket
 and captured WebSocket frames, the action test verified success for the
