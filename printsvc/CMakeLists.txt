@@ -255,6 +255,17 @@ if(BUILD_HOST_STUB)
 endif()
 
 find_program(SH_EXECUTABLE sh)
+if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
+    # Keep this offline diagnostic out of the image and controller service.
+    add_executable(deneb-slicer-preflight tools/slicer_preflight.c src/gcode_rewrite.c)
+    target_include_directories(deneb-slicer-preflight PRIVATE src ../common/print)
+    if(SH_EXECUTABLE)
+        add_test(NAME deneb-slicer-preflight-tests COMMAND "${SH_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_slicer_preflight.sh"
+            "$<TARGET_FILE:deneb-slicer-preflight>")
+        set_tests_properties(deneb-slicer-preflight-tests PROPERTIES TIMEOUT 10)
+    endif()
+endif()
 if(SH_EXECUTABLE)
     add_test(
         NAME deneb-printsvc-smoke-selftest

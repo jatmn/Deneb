@@ -2,7 +2,7 @@
 title: Slicer compatibility
 kicker: "05 // Technical Reference"
 subtitle: "User-facing slicer support matrix, UltiMaker 2+ Connect controller protocol hazards, and G-code safety boundaries."
-badge: "Reconciled: 2026-12-04"
+badge: "Reconciled: 2026-12-11"
 badgeType: info
 audience: "Slicer & profile authors"
 artifact: "ultimaker2_plus_connect"
@@ -14,6 +14,10 @@ evidence is in
 [MARLIN_COMMAND_PROTOCOL_AUDIT.md](https://github.com/jatmn/Deneb/blob/main/docs/evidence/MARLIN_COMMAND_PROTOCOL_AUDIT.md).
 
 ## Current support
+Developers can check a completed plain-text job with the offline
+[command checker](https://github.com/jatmn/Deneb/blob/main/docs/SLICER_COMPATIBILITY.md#offline-check-for-a-generated-file).
+It reports line numbers and rejection reasons. It cannot certify a profile,
+verify that a move is safe, or prevent the printer from accepting an unchecked job.
 
 <div class="deneb-compare deneb-compare-3" aria-label="Slicer support matrix">
   <div class="deneb-compare-card is-ok">
@@ -125,7 +129,7 @@ fixtures prove the combined behavior.
   <ul>
     <li><span class="deneb-checklist-num">01</span><span>Export and version the actual profile and reviewed start/end templates.</span></li>
     <li><span class="deneb-checklist-num">02</span><span>Generate representative jobs covering layers, arcs, retracts, travel, support, cooling, heating, pauses, completion, and abort.</span></li>
-    <li><span class="deneb-checklist-num">03</span><span>Add a preflight validator classifying every command as pass-through, rewritten, Deneb-only, controller-private, unsupported, or unsafe/conflicting.</span></li>
+    <li><span class="deneb-checklist-num">03</span><span>Extend the offline checker to job admission, classifying every command as pass-through, rewritten, Deneb-only, controller-private, unsupported, or unsafe/conflicting.</span></li>
     <li><span class="deneb-checklist-num">04</span><span>Reject unknown or unsafe commands before any heat or motion.</span></li>
     <li><span class="deneb-checklist-num">05</span><span>Run host conformance first, then target testing under the physical-machine safety contract.</span></li>
     <li><span class="deneb-checklist-num">06</span><span>Publish the Deneb version, controller-firmware version, slicer version, and profile hash used for each accepted profile.</span></li>
