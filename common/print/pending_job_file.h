@@ -9,17 +9,20 @@
 #endif
 
 typedef struct {
+    char loaded[96];
+    char target[96];
+    int required;
+} deneb_pending_change_t;
+
+typedef struct {
     char path[1024];
     char name[128];
     char uuid[64];
     char source[32];
     char cloud_job_id[96];
-    char origin_name[96];
-    char target_name[96];
     int tracker;
-    int has_configuration_changes;
-    int has_material_change;
-    int has_print_core_change;
+    deneb_pending_change_t material;
+    deneb_pending_change_t nozzle;
 } deneb_pending_job_file_t;
 
 typedef enum {
@@ -54,9 +57,9 @@ typedef struct {
 } deneb_pending_job_upload_check_t;
 
 typedef struct {
-    char job_name[96];
-    char loaded_name[96];
-    char target_name[96];
+    char job_name[128];
+    deneb_pending_change_t material;
+    deneb_pending_change_t nozzle;
     int is_pending;
     int has_conflict;
 } deneb_pending_job_conflict_prompt_t;

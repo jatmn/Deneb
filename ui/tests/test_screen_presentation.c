@@ -3,6 +3,7 @@
 #include "backend_comm.h"
 #include "locale.h"
 #include "manual_operation.h"
+#include "pending_job_dispatch.h"
 #include "screen_mgr.h"
 
 #include <assert.h>
@@ -11,6 +12,7 @@
 #include <unistd.h>
 
 extern const screen_ops_t screen_print;
+extern const screen_ops_t screen_print_conflict;
 extern const screen_ops_t screen_material;
 extern const screen_ops_t screen_material_workflow;
 extern const screen_ops_t screen_language;
@@ -130,6 +132,127 @@ static unsigned tick_count(unsigned steps)
     return state_reads - initial;
 }
 
+static const char material[] =
+    "{\"type_of_change\":\"material_change\",\"origin_name\":\"PLA\",\"target_name\":\"PETG\"}";
+static const char nozzle[] =
+    "{\"target_name\":\"0.6 mm\",\"origin_name\":\"0.4 mm\",\"type_of_change\":\"print_core_change\"}";
+static unsigned starts, aborts;
+static bool allow_start, replace_during_abort;
+
+static void queue_fixture(int tracker, const char *first, const char *second)
+{
+    FILE *f = fopen(DENEB_PENDING_JOB_PATH, "w");
+    assert(f);
+    fprintf(f, "[{\"name\":\"Test.gcode\",\"path\":\"/fixture/Test.gcode\","
+            "\"deneb_tracker\":%d,\"configuration_changes_required\": [%s%s%s]}]",
+            tracker, first, second ? ", " : "", second ? second : "");
+    assert(fclose(f) == 0);
+}
+
+static int permit_start(void *ctx) { (void)ctx; return allow_start; }
+
+static int record_start(void *ctx, const deneb_print_job_start_plan_t *plan)
+{
+    (void)ctx;
+    assert(!strcmp(plan->path, "/fixture/Test.gcode"));
+    starts++;
+    return 0;
+}
+
+static int record_abort(void *ctx)
+{
+    (void)ctx;
+    aborts++;
+    if (replace_during_abort)
+        queue_fixture(3, nozzle, NULL);
+    return 0;
+}
+
+int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
+                                     const char *instruction)
+{
+    deneb_pending_job_dispatch_ops_t ops = { NULL, permit_start, record_abort, record_start };
+    return deneb_pending_job_dispatch_conflict(shown, instruction, &ops);
+}
+
+static void check_row(const char *type, const char *loaded, const char *target)
+{
+    lv_obj_t *label = find_label(lv_screen_active(), type);
+    assert(label);
+    lv_obj_t *line = lv_obj_get_parent(label);
+    lv_obj_t *left = find_label(line, loaded), *right = find_label(line, target);
+    assert(left && right);
+    assert(lv_obj_get_x(left) == lv_obj_get_x(find_label(lv_screen_active(), "Installed")));
+    assert(lv_obj_get_x(right) == lv_obj_get_x(find_label(lv_screen_active(), "File requires")));
+}
+
+static void test_print_conflict(void)
+{
+    queue_fixture(1, nozzle, NULL);
+    screen_mgr_push(&screen_print_conflict);
+    check_row("Nozzle", "0.4 mm", "0.6 mm");
+    assert(!find_label(lv_screen_active(), "Material"));
+    click("Continue Anyway");
+    assert(!starts && find_label(lv_screen_active(), "Unable to update print. Try again."));
+    allow_start = true;
+    click("Continue Anyway");
+    assert(starts == 1 && !deneb_pending_job_file_has_conflict_default());
+
+    queue_fixture(1, material, NULL);
+    screen_mgr_push(&screen_print_conflict);
+    check_row("Material", "PLA", "PETG");
+    assert(!find_label(lv_screen_active(), "Nozzle"));
+    queue_fixture(2, material, NULL);
+    click("Cancel");
+    assert(!aborts && lv_obj_has_state(visible_button("Continue Anyway"), LV_STATE_DISABLED));
+    click("Close");
+
+    queue_fixture(2, nozzle, material);
+    screen_mgr_push(&screen_print_conflict);
+    check_row("Material", "PLA", "PETG");
+    check_row("Nozzle", "0.4 mm", "0.6 mm");
+    assert(find_label(lv_screen_active(), "Test.gcode"));
+    lv_area_t bounds;
+    lv_obj_get_coords(visible_button("Continue Anyway"), &bounds);
+    assert(bounds.y2 < 240 && bounds.x2 < 320 && bounds.y1 > 160);
+    queue_fixture(2, material, NULL);
+    click("Continue Anyway");
+    assert(starts == 1 && find_label(lv_screen_active(), "Job changed. Close to refresh."));
+    click("Close");
+
+    screen_mgr_push(&screen_print_conflict);
+    replace_during_abort = true;
+    click("Cancel");
+    assert(aborts == 1 && deneb_pending_job_file_has_conflict_default());
+    screen_mgr_push(&screen_print_conflict);
+    check_row("Nozzle", "0.4 mm", "0.6 mm");
+    replace_during_abort = false;
+    click("Cancel");
+    assert(aborts == 2 && !deneb_pending_job_file_has_pending_default());
+
+    queue_fixture(1, nozzle, nozzle);
+    assert(!deneb_pending_job_file_has_conflict_default());
+    queue_fixture(1, material, "{\"type_of_change\":\"print_core_change\"}");
+    assert(!deneb_pending_job_file_has_conflict_default());
+    queue_fixture(1, material, NULL);
+    assert(deneb_pending_job_file_has_conflict_default());
+    FILE *f = fopen(DENEB_PENDING_JOB_PATH, "r+");
+    assert(f && fseek(f, -2, SEEK_END) == 0);
+    assert(ftruncate(fileno(f), ftell(f)) == 0);
+    assert(fclose(f) == 0);
+    assert(!deneb_pending_job_file_has_conflict_default());
+    queue_fixture(1, "{\"type_of_change\":\"material_change\","
+                  "\"origin_name\":\"print_core_change\",\"target_name\":\"\"}", NULL);
+    screen_mgr_push(&screen_print_conflict);
+    check_row("Material", "print_core_change", "Unknown");
+    assert(!find_label(lv_screen_active(), "Nozzle"));
+    assert(unlink(DENEB_PENDING_JOB_PATH) == 0);
+    click("Continue Anyway");
+    assert(starts == 1 && aborts == 2);
+    click("Close");
+    assert(screen_mgr_depth() == 1);
+}
+
 int main(int argc, char **argv)
 {
     bool measure_only = argc == 3 && strcmp(argv[2], "--measure") == 0;
@@ -240,6 +363,8 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     screen_mgr_pop();
     assert(screen_mgr_depth() == 1);
+    assert(locale_set("en") == 0);
+    test_print_conflict();
     lv_display_delete(display);
     locale_deinit();
     lv_deinit();

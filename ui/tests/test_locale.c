@@ -92,8 +92,7 @@ int main(int argc, char **argv)
         assert(locale_set(languages[i].code) == 0);
         assert(strcmp(locale_current(), languages[i].code) == 0);
         assert(strcmp(locale_get(key), languages[i].home) == 0);
-        assert(strcmp(locale_get("print_conflict.message_fmt"),
-                      "This job was sliced for %s, but %s is loaded.") == 0);
+        assert(strcmp(locale_get("print_conflict.required"), "File requires") == 0);
     }
 
     char formatted[128];

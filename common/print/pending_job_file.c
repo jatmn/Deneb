@@ -47,10 +47,6 @@ void deneb_pending_job_conflict_prompt_init(
     memset(prompt, 0, sizeof(*prompt));
     snprintf(prompt->job_name, sizeof(prompt->job_name), "%s",
              "network print");
-    snprintf(prompt->loaded_name, sizeof(prompt->loaded_name), "%s",
-             "loaded material");
-    snprintf(prompt->target_name, sizeof(prompt->target_name), "%s",
-             "sliced material");
 }
 
 static int read_file(const char *path, char *buf, size_t buf_sz, size_t *out_len)
@@ -116,6 +112,111 @@ void deneb_pending_job_file_read_default_array_or_empty(char *out,
     deneb_json_file_read_array_or_empty(DENEB_PENDING_JOB_PATH, out, out_sz);
 }
 
+static const char *skip_space(const char *p)
+{
+    return p + strspn(p, " \t\n\r");
+}
+
+/* Native pending files use the escaping from deneb_json_escape_string. */
+static const char *read_string(const char *p, char *out, size_t size)
+{
+    if (*p++ != '"')
+        return NULL;
+    while (*p != '"') {
+        if ((unsigned char)*p < 0x20 || size <= 1)
+            return NULL;
+        if (*p == '\\') {
+            p++;
+            if (*p != '"' && *p != '\\')
+                return NULL;
+        }
+        *out++ = *p++;
+        size--;
+    }
+    *out = '\0';
+    return skip_space(p + 1);
+}
+
+/* Each change describes one extruder. Keep both names inside that object,
+ * even if a name contains a quote, brace or the other change's type. */
+static const char *read_change(const char *p, deneb_pending_job_file_t *job)
+{
+    char type[32] = "";
+    deneb_pending_change_t change = {0};
+    int typed = 0, loaded = 0, target = 0, indexed = 0;
+
+    if (*p != '{')
+        return NULL;
+    do {
+        char key[32], value[96];
+        p = read_string(skip_space(p + 1), key, sizeof(key));
+        if (!p || *p != ':')
+            return NULL;
+        p = skip_space(p + 1);
+        if (strcmp(key, "index") == 0) {
+            if (indexed++ || *p != '0')
+                return NULL;
+            p = skip_space(p + 1);
+        } else if (strcmp(key, "type_of_change") == 0) {
+            if (typed++)
+                return NULL;
+            p = read_string(p, type, sizeof(type));
+        } else if (strcmp(key, "origin_name") == 0) {
+            if (loaded++)
+                return NULL;
+            p = read_string(p, change.loaded, sizeof(change.loaded));
+        } else if (strcmp(key, "target_name") == 0) {
+            if (target++)
+                return NULL;
+            p = read_string(p, change.target, sizeof(change.target));
+        } else {
+            p = read_string(p, value, sizeof(value));
+        }
+    } while (p && *p == ',');
+    if (!p || *p != '}' || !loaded || !target)
+        return NULL;
+
+    change.required = 1;
+    if (strcmp(type, "material_change") == 0 && !job->material.required)
+        job->material = change;
+    else if (strcmp(type, "print_core_change") == 0 && !job->nozzle.required)
+        job->nozzle = change;
+    else
+        return NULL;
+    return skip_space(p + 1);
+}
+
+static void read_changes(const char *json, deneb_pending_job_file_t *job)
+{
+    static const char key[] = "\"configuration_changes_required\"";
+    const char *p = json;
+
+    while ((p = strstr(p, key))) {
+        p = skip_space(p + sizeof(key) - 1);
+        if (*p != ':')
+            continue;
+        p = skip_space(p + 1);
+        if (*p != '[')
+            return;
+        do {
+            p = read_change(skip_space(p + 1), job);
+        } while (p && *p == ',');
+        /* The native single-job writer puts the change array last. Reject
+         * partial writes and extra jobs to avoid showing a subset. */
+        for (const char *end = "]}]"; p && *end; end++) {
+            if (*p != *end)
+                p = NULL;
+            else
+                p = skip_space(p + 1);
+        }
+        if (!p || *p) {
+            job->material.required = 0;
+            job->nozzle.required = 0;
+        }
+        return;
+    }
+}
+
 int deneb_pending_job_file_load(const char *path,
                                 deneb_pending_job_file_t *job)
 {
@@ -134,15 +235,8 @@ int deneb_pending_job_file_load(const char *path,
     deneb_json_get_value(buf, "source", job->source, sizeof(job->source));
     deneb_json_get_value(buf, "cloud_job_id", job->cloud_job_id,
                          sizeof(job->cloud_job_id));
-    deneb_json_get_value(buf, "origin_name", job->origin_name,
-                         sizeof(job->origin_name));
-    deneb_json_get_value(buf, "target_name", job->target_name,
-                         sizeof(job->target_name));
     deneb_json_get_int_value(buf, "deneb_tracker", &job->tracker);
-    job->has_configuration_changes =
-        strstr(buf, "\"configuration_changes_required\"") != NULL;
-    job->has_material_change = strstr(buf, "\"material_change\"") != NULL;
-    job->has_print_core_change = strstr(buf, "\"print_core_change\"") != NULL;
+    read_changes(buf, job);
     return 0;
 }
 
@@ -302,13 +396,8 @@ int deneb_pending_job_file_conflict_prompt(
     if (job->name[0])
         snprintf(prompt->job_name, sizeof(prompt->job_name), "%s",
                  job->name);
-    if (job->origin_name[0])
-        snprintf(prompt->loaded_name, sizeof(prompt->loaded_name), "%s",
-                 job->origin_name);
-    if (job->target_name[0])
-        snprintf(prompt->target_name, sizeof(prompt->target_name), "%s",
-                 job->target_name);
-
+    prompt->material = job->material;
+    prompt->nozzle = job->nozzle;
     prompt->is_pending = deneb_pending_job_file_is_pending(job);
     prompt->has_conflict = deneb_pending_job_file_has_conflict(job);
     return prompt->has_conflict ? 0 : -1;
@@ -379,8 +468,7 @@ int deneb_pending_job_file_default_display_name(char *out, size_t out_sz)
 int deneb_pending_job_file_has_conflict(const deneb_pending_job_file_t *job)
 {
     return deneb_pending_job_file_is_pending(job) &&
-           job->has_configuration_changes &&
-           (job->has_material_change || job->has_print_core_change);
+           (job->material.required || job->nozzle.required);
 }
 
 int deneb_pending_job_file_is_pending(const deneb_pending_job_file_t *job)

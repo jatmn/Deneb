@@ -59,6 +59,7 @@ void error_screen_show(const char *er_code, const char *description,
                        const char *action);
 int print_conflict_has_pending(void);
 #ifdef BACKEND_COMM_STUB
+extern const screen_ops_t screen_print_conflict_example;
 void screen_network_set_catalog_placeholder_mode(int enabled);
 #endif
 
@@ -257,7 +258,7 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
     const screenshot_screen_t screens[] = {
         {"status", &screen_status, NULL, NULL, NULL},
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
-        {"print-conflict", &screen_print_conflict, NULL, NULL, NULL},
+        {"print-conflict", &screen_print_conflict_example, NULL, NULL, NULL},
         {"material", &screen_material, NULL, NULL, NULL},
         {"set-material", &screen_set_material, NULL, NULL, NULL},
         {"maintenance", &screen_maintenance, NULL, NULL, NULL},

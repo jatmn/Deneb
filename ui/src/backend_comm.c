@@ -105,7 +105,13 @@ int backend_send_job(const char *path, const char *source, const char *uuid,
     (void)path; (void)source; (void)uuid; (void)bed_target; (void)head_target;
     return 0;
 }
-int backend_send_pending_instruction(const char *instruction) { (void)instruction; return 0; }
+int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
+                                     const char *instruction)
+{
+    (void)shown;
+    (void)instruction;
+    return 0;
+}
 int backend_send_command(const char *cmd, const char *args) { (void)cmd; (void)args; return 0; }
 int backend_abort_print(void) { return 0; }
 int backend_cancel_manual(uint64_t operation)
@@ -672,7 +678,8 @@ static int pending_dispatch_job(void *ctx,
                             plan->bed_target, plan->nozzle_target);
 }
 
-int backend_send_pending_instruction(const char *instruction)
+int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
+                                     const char *instruction)
 {
     deneb_pending_job_dispatch_ops_t ops = {
         NULL,
@@ -683,7 +690,7 @@ int backend_send_pending_instruction(const char *instruction)
 
     fprintf(stderr, "backend: send pending instruction=%s\n",
             instruction ? instruction : "(none)");
-    return deneb_pending_job_dispatch_default(instruction, &ops);
+    return deneb_pending_job_dispatch_conflict(shown, instruction, &ops);
 }
 
 int backend_send_command(const char *cmd, const char *args_json)
