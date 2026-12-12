@@ -12,7 +12,7 @@ separate from current status and planning.
 | [MANUAL_HEAT_2026-12-11.md](MANUAL_HEAT_2026-12-11.md) | Step 6 standalone heat, Stop and job classification |
 | [PAUSE_STOP_2026-12-11.md](PAUSE_STOP_2026-12-11.md) | Step 6 stationary Pause, Resume and Stop, acknowledgement and heater tests |
 | [WEB_API_LIFECYCLE_2026-12-11.md](WEB_API_LIFECYCLE_2026-12-11.md) | Step 6 split requests, stalled peers and four-client restart |
-| [OPENWRT_25.12.6_MONITOR_2026-12-12.md](OPENWRT_25.12.6_MONITOR_2026-12-12.md) | Supervised RAM boot, touchscreen, live controller temperatures and card inventory on one printer |
+| [OPENWRT_25.12.6_MONITOR_2026-12-12.md](OPENWRT_25.12.6_MONITOR_2026-12-12.md) | RAM boot of `00b4aa1` on one printer, partial CRC32 readings, touchscreen, live temperatures and card inventory |
 | [WEB_HTTPS_2026-12-11.md](WEB_HTTPS_2026-12-11.md) | Step 5 per-printer HTTPS, host proxy tests and remaining device checks |
 | [IMAGE_UPDATE_FORMAT_2026-12-11.md](IMAGE_UPDATE_FORMAT_2026-12-11.md) | Step 5 offline signed update framing and component version checks |
 | [INSTALL_REHEARSAL_2026-12-11.md](INSTALL_REHEARSAL_2026-12-11.md) | Step 4 image framing, generic profile rejection and one-file transport |
