@@ -69,8 +69,10 @@ identity.
   Pause and Resume add no moves, homing, extrusion or mode changes.
   [Host evidence and open target checks](../docs/evidence/PAUSE_STOP_2026-12-11.md)
   cover the limits of this approach.
-- Job prepare homes once, centers the head, waits for heat, then enters the
-  behavior-compatible startup/prime sequence. Deneb intentionally does not release Z
+- Job prepare homes once, centers the head, waits for heat and sets the
+  initial modes, E origin and feed rate. Startup and the `G280` rewrite
+  omit unsupported `G10` commands. Bare `G280` still generates motion
+  and extrusion. Deneb intentionally does not release Z
   during normal print prepare, so it does not perform the old second `G28 Z`
   before startup.
 - Abort stops host submission, retires pending replies without replaying
