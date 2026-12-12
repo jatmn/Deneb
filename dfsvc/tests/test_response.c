@@ -66,7 +66,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
                 assert(n > 0);
                 got += (size_t)n;
             }
-            assert(memcmp(body, "cancel", 6) == 0);
+            assert(memcmp(body, "resume", 6) == 0);
         }
 
         char header[1024];
@@ -110,7 +110,7 @@ static void test_local_http(void)
     char out[64];
     assert(local_api_request("GET", STATUS, NULL, out, sizeof(out)) == 200);
     assert(strcmp(out, "\"idle\"") == 0);
-    assert(local_api_request("PUT", ACTION, "cancel", out, sizeof(out)) == 409);
+    assert(local_api_request("PUT", ACTION, "resume", out, sizeof(out)) == 409);
     assert(strcmp(out, "conflict") == 0);
     assert(local_api_request("GET", STATUS, NULL, out, 1) == 204 && !out[0]);
     assert(local_api_request("GET", STATUS, NULL, out, 8) == 200);
@@ -258,6 +258,32 @@ static void test_masked_frames(void)
     assert(ws_send_text(&ws, text) == -1 && capture_size == fail_after && masks == 6);
 }
 
+static void test_action_confirmation(void)
+{
+    const local_reply_t replies[] = {
+        {"PUT", ACTION, 200, "{\"message\":\"OK\"}", 0, false},
+        {"PUT", ACTION, 200, "{\"message\":\"Command accepted. Check job status. Do not retry.\"}", 0, false},
+        {"PUT", ACTION, 204, "", 0, false}
+    };
+    ws_client_t ws = {0};
+    size_t count = sizeof(replies) / sizeof(replies[0]);
+    pid_t pid = serve_replies(replies, count);
+    fail_after = sizeof(captured);
+    for (size_t i = 0; i < count; ++i) {
+        capture_size = 0;
+        handle_print_job_action_request(&ws, "{\"cluster_job_id\":\"test\",\"action\":\"resume\"}");
+        assert(capture_size > 6 && captured[0] == 0x81 && (captured[1] & 0x80));
+        size_t len = captured[1] & 0x7f;
+        assert(len < 126 && capture_size == len + 6);
+        char response[126];
+        for (size_t j = 0; j < len; ++j)
+            response[j] = (char)(captured[6 + j] ^ captured[2 + j % 4]);
+        response[len] = 0;
+        assert(strstr(response, i ? "\"status\":\"failed\"" : "\"status\":\"success\""));
+    }
+    finish_replies(pid);
+}
+
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
@@ -271,6 +297,7 @@ int main(void)
     test_coalesced_reply(true);
     test_status_json();
     test_masked_frames();
+    test_action_confirmation();
     assert(chdir("/") == 0 && rmdir(dir) == 0);
     return 0;
 }
