@@ -592,11 +592,18 @@ static void test_pause_resume_control_policy(void)
     svc.status.x = svc.paused_x = 120.0f;
     svc.status.y = svc.paused_y = 80.0f;
     svc.status.z = svc.paused_z = 12.0f;
-    assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) < 0);
-    assert(strstr(reply, "invalid pause snapshot"));
-    assert(!svc.resume_policy_pending && !svc.heater_wait.active);
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-    assert(svc.flow.sent_count == 0 && !svc.paused_position_valid);
+    const float rejected[] = {0.0f, NAN, -1.0f, DENEB_GCODE_MAX_NOZZLE_TEMP_C + 1};
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(rejected[0]); ++i) {
+        svc.paused_nozzle_setpoint = rejected[i];
+        assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) < 0);
+        assert(strstr(reply, "no valid saved nozzle target"));
+        assert(!svc.resume_policy_pending && !svc.heater_wait.active);
+        assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+        assert(svc.flow.sent_count == 0 && svc.paused_position_valid);
+    }
+    svc.status.x += 1;
+    assert(deneb_pause_resume_control_poll(&svc) < 0);
+    assert(svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
 }
 
 static int command_audit_fake_handler(void *ctx, const deneb_command_t *cmd,
@@ -748,7 +755,7 @@ static void test_pause_resume_policy(void)
 
     deneb_status_init(&status);
     assert(deneb_pause_resume_pause(&status) < 0);
-    assert(deneb_pause_resume_resume(&status, 0) < 0);
+    assert(deneb_pause_resume_resume(&status) < 0);
 
     status.state = DENEB_PRINT_STATE_PREPARING;
     snprintf(status.req, sizeof(status.req), "%s",
@@ -757,7 +764,7 @@ static void test_pause_resume_policy(void)
     assert(status.state == DENEB_PRINT_STATE_PAUSED);
     assert(strcmp(status.req, DENEB_PRINT_REQ_PAUSED) == 0);
     assert(deneb_pause_resume_pause(&status) == 0);
-    assert(deneb_pause_resume_resume(&status, 1) == 1);
+    assert(deneb_pause_resume_resume(&status) == 1);
     assert(status.state == DENEB_PRINT_STATE_PREPARING);
     assert(strcmp(status.req, DENEB_PRINT_REQ_PREPARE) == 0);
 
@@ -766,9 +773,9 @@ static void test_pause_resume_policy(void)
              deneb_print_control_req_for_phase(DENEB_PRINT_PHASE_PRINTING));
     assert(deneb_pause_resume_pause(&status) == 1);
     assert(status.state == DENEB_PRINT_STATE_PAUSED);
-    assert(deneb_pause_resume_resume(&status, 0) == 1);
-    assert(status.state == DENEB_PRINT_STATE_PRINTING);
-    assert(strcmp(status.req, DENEB_COMMAND_VERB_JOB) == 0);
+    assert(deneb_pause_resume_resume(&status) == 1);
+    assert(status.state == DENEB_PRINT_STATE_PREPARING);
+    assert(strcmp(status.req, DENEB_PRINT_REQ_PREPARE) == 0);
 
     status.state = DENEB_PRINT_STATE_COMPLETE;
     assert(deneb_pause_resume_pause(&status) < 0);
@@ -6201,11 +6208,23 @@ static void test_stationary_pause_wire_protocol(void)
                 assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) < 0);
                 assert(svc.job_active && svc.status.state == DENEB_PRINT_STATE_PAUSED);
                 assert(!svc.resume_policy_pending && !svc.heater_wait.active);
+                assert(strstr(reply, "no valid saved nozzle target"));
                 assert(deneb_print_service_poll_job(&svc) == 0);
+                expect_controller_quiet(wire[1]);
+                /* Refusing heat must not disable the position guard. */
+                const char *moved = "X:0 Y:0 Z:1 E:0\n";
+                controller_send(wire[1], moved, strlen(moved));
+                assert(deneb_print_service_poll_motion(&svc) < 0);
+                assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
+                expect_controller_command(wire[1], "M401");
+                expect_controller_command(wire[1], "M104 S0");
+                expect_controller_command(wire[1], "M140 S0");
             } else if (i == 1) {
                 /* Detect a position change even before the next poll. */
                 svc.status.z -= 1;
                 assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) < 0);
+                assert(strstr(reply, "position changed while paused"));
+                assert(svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
                 assert(!svc.paused_position_valid);
                 svc.status.z += 1;
                 assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) < 0);
@@ -6325,6 +6344,19 @@ static void test_pause_after_nozzle_off(void)
     assert(deneb_pause_resume_control_pause(&svc, reply, sizeof(reply)) == 0);
     assert(svc.paused_nozzle_setpoint == 0.0f);
     assert(deneb_print_service_poll_job(&svc) == 0 && svc.job_stream.line_number == 2);
+    deneb_flow_clear_inflight(&svc.flow);
+    acknowledge_pause_drain(&svc);
+    assert(deneb_pause_resume_control_poll(&svc) == 0 && svc.pause_position_probe_sent);
+    deneb_flow_clear_inflight(&svc.flow);
+    svc.status.position_report_count++;
+    assert(deneb_pause_resume_control_poll(&svc) == 1);
+    assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) < 0);
+    assert(strstr(reply, "no valid saved nozzle target"));
+    assert(svc.paused_position_valid && svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    assert(deneb_print_service_poll_job(&svc) == 0 && svc.job_stream.line_number == 2);
+    assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
+    assert(!svc.job_active && !svc.paused_position_valid && svc.job_stream.fd < 0);
+    assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
     deneb_print_service_close(&svc);
 }
 

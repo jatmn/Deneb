@@ -127,6 +127,11 @@ the known safety problems on the image, such as Pause letting motion
 continue. Builds made before then are for developers to test. The project
 status holds the engineering detail and the evidence behind each step.
 
+The print service has a known Pause limitation in computer tests. If the job
+has already turned off the nozzle when you pause, you cannot resume it.
+Stop ends the job. Deneb keeps checking the reported position while paused.
+This behavior still needs testing on the printer.
+
 ## What you can do today
 
 - Keep your printer on UltiMaker firmware.

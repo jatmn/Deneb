@@ -40,11 +40,19 @@ static int position_is_valid(const deneb_status_t *status)
            isfinite(status->e);
 }
 
-static int snapshot_matches(const deneb_print_service_t *svc)
+static int check_held_position(deneb_print_service_t *svc)
 {
-    return svc->paused_position_valid && position_is_valid(&svc->status) &&
-           svc->paused_x == svc->status.x && svc->paused_y == svc->status.y &&
-           svc->paused_z == svc->status.z && svc->paused_e == svc->status.e;
+    if (!svc->paused_position_valid)
+        return 0;
+    if (position_is_valid(&svc->status) &&
+        svc->paused_x == svc->status.x && svc->paused_y == svc->status.y &&
+        svc->paused_z == svc->status.z && svc->paused_e == svc->status.e)
+        return 0;
+
+    svc->paused_position_valid = 0;
+    deneb_job_lifecycle_error(&svc->status,
+        deneb_error_make(DENEB_ERROR_SERIAL, "position changed while paused"));
+    return -1;
 }
 
 static int poll_pause_position_probe(deneb_print_service_t *svc)
@@ -239,17 +247,23 @@ int deneb_pause_resume_control_resume(deneb_print_service_t *svc,
         return -1;
     }
 
-    if (!snapshot_matches(svc) ||
-        deneb_motion_policy_resume(&svc->resume_policy, svc->paused_nozzle_setpoint) < 0) {
-        svc->paused_position_valid = 0;
+    if (!svc->paused_position_valid) {
         deneb_command_reply_error(reply, reply_sz, "invalid pause snapshot");
+        return -1;
+    }
+    if (check_held_position(svc) < 0) {
+        deneb_command_reply_error(reply, reply_sz, svc->status.error.detail);
+        return -1;
+    }
+    if (deneb_motion_policy_resume(&svc->resume_policy, svc->paused_nozzle_setpoint) < 0) {
+        deneb_command_reply_error(reply, reply_sz, "no valid saved nozzle target. Use Stop.");
         return -1;
     }
     svc->resume_policy_index = 0;
     svc->resume_policy_pending = 1;
     svc->resume_deadline_ms = deadline_after_ms(600000);
     svc->status.head_t_set = svc->paused_nozzle_setpoint;
-    if (deneb_pause_resume_resume(&svc->status, 1) < 0) {
+    if (deneb_pause_resume_resume(&svc->status) < 0) {
         svc->resume_policy_pending = 0;
         svc->heater_wait.active = 0;
         deneb_command_reply_error(reply, reply_sz, "print is not paused");
@@ -265,12 +279,8 @@ int deneb_pause_resume_control_poll(deneb_print_service_t *svc)
     if (!svc)
         return -1;
 
-    if (svc->paused_position_valid && !snapshot_matches(svc)) {
-        svc->paused_position_valid = 0;
-        deneb_job_lifecycle_error(&svc->status,
-            deneb_error_make(DENEB_ERROR_SERIAL, "position changed while paused"));
+    if (check_held_position(svc) < 0)
         return -1;
-    }
     if (svc->resume_policy_pending && deadline_expired(svc->resume_deadline_ms)) {
         svc->resume_policy_pending = 0;
         svc->heater_wait.active = 0;
