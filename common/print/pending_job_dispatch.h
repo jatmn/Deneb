@@ -21,12 +21,12 @@ int deneb_pending_job_dispatch_conflict(
     const char *instruction,
     const deneb_pending_job_dispatch_ops_t *ops);
 
-/* Initialize uncleared_start with deneb_pending_job_file_init on registration.
- * A repeated start for that same snapshot must not reach the backend twice. */
+/* Initialize uncleared_job with deneb_pending_job_file_init on registration.
+ * Block starts for a snapshot left behind by an accepted start or cancel. */
 int deneb_pending_job_dispatch_default(
     const char *instruction,
     const deneb_pending_job_dispatch_ops_t *ops,
-    deneb_pending_job_file_t *uncleared_start);
+    deneb_pending_job_file_t *uncleared_job);
 int deneb_pending_job_dispatch_from_path(
     const char *pending_path,
     const char *instruction,

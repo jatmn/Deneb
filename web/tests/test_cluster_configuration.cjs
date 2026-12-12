@@ -72,9 +72,15 @@ async function checkPendingActions(socketPath, tmp) {
     queue(2, material);
     assert.deepEqual(await action('continue'), {message: 'OK'});
     assert.ok(JSON.parse(fs.readFileSync(file))[0].configuration_changes_handled);
+    // Cancel an independent job that has never received Continue.
+    queue(3, material);
     fs.writeFileSync(marker, '');
     assert.deepEqual(await action('cancel'), warning);
     assert.ok(fs.existsSync(file) && !fs.existsSync(marker));
+    assert.deepEqual(await action('continue'), warning);
+    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+    queue(4, material);
+    assert.deepEqual(await action('continue'), {message: 'OK'});
 }
 
 function getPrinter(socketPath, timeout = 2000) {

@@ -37,9 +37,9 @@ the lock file. External edits bypass it. Contention leaves the file alone.
 If cleanup fails after the backend accepted a command, the touchscreen
 asks the operator to check job status and offers Close instead of retry.
 The [cluster endpoint](../CURA_INTEGRATION.md) acknowledges the accepted
-command with HTTP 200 and a warning. When a start cannot be recorded,
-the API keeps one snapshot in memory. A matching Continue returns the
-same warning without sending another start. Registration resets the
+command with HTTP 200 and a warning. When cleanup fails after either
+Continue or Cancel, the API keeps one snapshot in memory. A matching
+Continue returns the warning without sending a start. Registration resets the
 snapshot. This protection is local to the running API process and does
 not survive restart or coordinate retries from another client process
 that dispatches directly to the print service.
@@ -101,9 +101,11 @@ after registration and for no leaked upload files or descriptors.
 The cluster HTTP test held the lock after a simulated backend acceptance.
 Before the fix, Continue returned 503. With the fix, Continue and Cancel
 both returned 200 with a warning. Invalid job details still returned 503
-before dispatch. Repeating Continue with the same job and idle status
-kept the warning. A new tracker could proceed normally. A separate callback
-test counted one start for two requests and confirmed Cancel still worked.
+before dispatch. Continue after an accepted Cancel originally returned
+OK for the stale job. It now returns the warning even with idle status.
+A different tracker could proceed normally. Callback tests counted one
+start for two Continue requests and zero starts for Cancel followed by
+Continue. Both cases left Cancel available.
 
 ## Remaining target checks
 

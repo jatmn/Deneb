@@ -24,13 +24,13 @@
 #include "print_state_rules.h"
 #include "status_state.h"
 
-/* The single API event loop owns one queued job. Remember a start whose
- * acceptance could not be recorded on disk until a new job is registered. */
-static deneb_pending_job_file_t uncleared_start = { .tracker = -1 };
+/* The single API event loop owns one queued job. Remember the record if
+ * cleanup fails after an accepted start or cancellation. */
+static deneb_pending_job_file_t uncleared_job = { .tracker = -1 };
 
 void backend_zmq_pending_job_registered(void)
 {
-    deneb_pending_job_file_init(&uncleared_start);
+    deneb_pending_job_file_init(&uncleared_job);
 }
 
 static int pending_dispatch_start_allowed(void *ctx)
@@ -67,7 +67,7 @@ int backend_zmq_send_pending_instruction(const char *instruction)
 
     fprintf(stderr, "deneb-api: sending pending job instruction=%s\n",
             instruction ? instruction : "(none)");
-    return deneb_pending_job_dispatch_default(instruction, &ops, &uncleared_start);
+    return deneb_pending_job_dispatch_default(instruction, &ops, &uncleared_job);
 }
 
 #ifdef BACKEND_ZMQ_STUB

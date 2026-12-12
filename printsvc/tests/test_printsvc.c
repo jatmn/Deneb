@@ -4410,12 +4410,21 @@ static int pending_dispatch_fake_start_allowed(void *ctx)
     return fake && fake->start_allowed;
 }
 
+static void pending_dispatch_block_cleanup(pending_dispatch_fake_t *fake)
+{
+    if (fake->block_cleanup) {
+        fake->lock_fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+        assert(fake->lock_fd >= 0);
+    }
+}
+
 static int pending_dispatch_fake_abort(void *ctx)
 {
     pending_dispatch_fake_t *fake = (pending_dispatch_fake_t *)ctx;
     if (!fake || fake->fail_abort)
         return -1;
     fake->abort_calls++;
+    pending_dispatch_block_cleanup(fake);
     return 0;
 }
 
@@ -4426,10 +4435,7 @@ static int pending_dispatch_fake_job(void *ctx,
     if (!fake || !plan)
         return -1;
     fake->job_calls++;
-    if (fake->block_cleanup) {
-        fake->lock_fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
-        assert(fake->lock_fd >= 0);
-    }
+    pending_dispatch_block_cleanup(fake);
     if (fake->fail_job)
         return -1;
     snprintf(fake->job_path, sizeof(fake->job_path), "%s", plan->path);
@@ -4527,22 +4533,26 @@ static void test_pending_job_dispatch_helpers(void)
                                                 NULL) != 0);
     deneb_pending_job_file_clear(path);
 
-    /* The Web caller can see stale idle status after the first accepted JOB.
-     * Force cleanup contention only on that first request. */
-    deneb_pending_job_file_t uncleared;
-    deneb_pending_job_file_init(&uncleared);
-    fake = (pending_dispatch_fake_t){ .start_allowed = 1, .block_cleanup = 1 };
-    write_pending_dispatch_fixture(DENEB_PENDING_JOB_PATH, "wait_user_action");
-    assert(deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops, &uncleared)
-           == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
-    assert(fake.job_calls == 1 && fake.start_checks == 1);
-    close(fake.lock_fd);
-    fake.block_cleanup = 0;
-    assert(deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops, &uncleared)
-           == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
-    assert(fake.job_calls == 1 && fake.start_checks == 1);
-    assert(deneb_pending_job_dispatch_default(DENEB_COMMAND_VERB_ABORT, &ops, &uncleared) == 0);
-    assert(fake.abort_calls == 1 && !deneb_pending_job_file_has_pending_default());
+    /* A failed metadata update after either accepted command must not
+     * let Continue start the same job, even while status still says idle. */
+    const char *const first[] = { DENEB_PRINT_REQ_PREPARE, DENEB_COMMAND_VERB_ABORT };
+    for (size_t i = 0; i < sizeof(first) / sizeof(first[0]); ++i) {
+        deneb_pending_job_file_t uncleared;
+        deneb_pending_job_file_init(&uncleared);
+        fake = (pending_dispatch_fake_t){ .start_allowed = 1, .block_cleanup = 1 };
+        write_pending_dispatch_fixture(DENEB_PENDING_JOB_PATH, "wait_user_action");
+        assert(deneb_pending_job_dispatch_default(first[i], &ops, &uncleared)
+               == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
+        close(fake.lock_fd);
+        fake.block_cleanup = 0;
+        int retry = deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops, &uncleared);
+        /* Clear the shared fixture before checking whether Continue was blocked. */
+        assert(deneb_pending_job_dispatch_default(DENEB_COMMAND_VERB_ABORT, &ops, &uncleared) == 0);
+        assert(!deneb_pending_job_file_has_pending_default());
+        assert(retry == DENEB_PENDING_CONFLICT_CLEANUP_FAILED);
+        assert(fake.job_calls == (i == 0) && fake.start_checks == (i == 0));
+        assert(fake.abort_calls == (i == 0 ? 1 : 2));
+    }
 }
 
 static void test_pending_job_upload_default_check(void)
