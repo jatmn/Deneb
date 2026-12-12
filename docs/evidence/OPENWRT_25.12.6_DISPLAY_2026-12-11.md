@@ -188,7 +188,7 @@ A new packet replaces the repeated one, so 575 s of unchanged copies
 mean the printer sent nothing during the load. A working `fatload`
 prints `*` progress marks. Two host captures from the December 9 probe,
 not published, hold 436 and 499 marks for 10.9 MB loads that took 452 s
-and 453 s. The adapter made the copies, but the block itself is one
+and 453 s. If the adapter made the copies, the block itself is one
 packet that the printer sent before the load step. It is not load
 output, and a search of the public bootloader's message strings did not
 identify it.
@@ -209,10 +209,11 @@ bytes, so the repeats had stopped, and the console still did not answer.
 The loaded length and CRC were unverified, so the host never sent `go`.
 The owner saw a blank display before the display kernel could run.
 
-Not established: why the printer stopped answering. After the reply to
-the carriage returns, the one packet that the adapter then repeated is
-the last thing the printer sent. The repeated `usb start` is the last
-identified event before the silence. It is not shown to be the cause.
+Not established: why the printer stopped answering. On the adapter
+attribution above, the one packet that the adapter repeated is the last
+thing the printer sent after the reply to the carriage returns. The
+repeated `usb start` is the last identified event before the silence.
+It is not shown to be the cause.
 
 That packet resembles a garbled Linux 4.14.81 trace header
 (`Comm: ksoftirqd/0 Not tainted 4.14.81 #0`). One reading of what the
@@ -241,8 +242,10 @@ four ways:
   repeat.
 - The host would have stopped before `go` if `fatload` had printed
   nothing within 15 s or the CRC replies had not matched.
-- Received data faster than 23,040 bytes per second, twice what the
+- Serial bytes arriving faster than 23,040 per second, twice what the
   line carries, would have counted as adapter repetition. None occurred.
+  During a load the line carries only the progress marks, 421 bytes in
+  382 s here. The image itself moves over USB.
 
 ### Load and start
 
