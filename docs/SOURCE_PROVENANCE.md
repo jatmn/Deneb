@@ -188,7 +188,8 @@ panel inputs and packages feed commit. The [panel preparation script](../image/s
 [320 × 240 artwork](../assets/branding/deneb-boot-320x240.png) with the
 [existing converter](../tools/png-to-rgb565.c) and vendored LodePNG. It
 checks the pinned RGB565 digest and compresses the result with host XZ.
-The target uses the kernel’s built-in XZ decoder. The target cache key
+The target uses the kernel’s [built-in XZ decoder](evidence/OPENWRT_STARTUP_2026-12-11.md#kernel-xz-linkage).
+The target cache key
 covers the artwork, digest, converter, decoder sources, script and panel headers.
 The artifact of such a build records `target_build_source=build-cache`.
 A change to the pin, a patch or a panel input invalidates the tree.
