@@ -1,7 +1,7 @@
 ---
 title: Building Deneb
 kicker: "04 // Building From Source"
-subtitle: "The developer RAM image includes the printer device tree and display driver. It has no Deneb applications yet."
+subtitle: "The developer RAM image includes the printer device tree and drivers for display and touch. It has no Deneb applications yet."
 badge: "Early developer build"
 badgeType: warn
 audience: "Developers"
@@ -11,7 +11,7 @@ releaseNotice: false
 
 <div class="deneb-callout deneb-callout-danger">
   <p class="deneb-callout-title">There is no installable Deneb image yet</p>
-  <p>Step 1 produces a client-only OpenWrt <code>v25.12.6</code> image for RAM testing. The kernel includes the ILI9341 display driver. The touchscreen UI and touch input are still unavailable. Do not flash this image to a printer.</p>
+  <p>Step 1 produces a client-only OpenWrt <code>v25.12.6</code> image for RAM testing. The kernel includes the ILI9341 display driver and FT5422 touch input. The Deneb touchscreen UI is still to come. Do not flash this image to a printer.</p>
 </div>
 
 ## What the image build does now
@@ -27,8 +27,9 @@ releaseNotice: false
   if Python is present in any form, verifying that SSH is disabled at boot
   with a non-empty default `root` password and client-only networking, and
   verifying the raw RAM-boot image and compiled printer device tree. It
-  checks for the display driver in the kernel, the panel wiring and
-  initialization, and read-only flash partitions. The image README lists
+  checks for display and touch drivers in the kernel, panel wiring and
+  initialization, the touch interrupt and axis settings, and read-only
+  flash partitions. The image README lists
   the limits of the static checks.
 - The repository carries only the recipe, never the operating-system source
   or any UltiMaker application file.
@@ -36,8 +37,8 @@ releaseNotice: false
 
 Developer instructions for running `image/build.sh` are in
 [image/README.md](https://github.com/jatmn/Deneb/blob/main/image/README.md).
-The touch interrupt fix, backlight/reset button handling, and Deneb
-packages are added in the remaining pieces of step 1. See
+Backlight and reset button handling and Deneb packages are planned for
+the remaining pieces of step 1. See
 [Installing Deneb](/docs/quick-start/#progress) for progress.
 
 ## What the repository builds today

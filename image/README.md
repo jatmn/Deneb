@@ -32,7 +32,8 @@ for the hardware validation boundary.
 Piece 4 builds in the MT7628 I2C adapter, EDT FT5x06 driver and evdev.
 The FT5422 at 0x38 uses GPIO 16 on bank 0. The raw axes are 240x320.
 [`deneb-ui`](../ui/src/drivers/touch_driver.c) reads `/dev/input/event0`
-and swaps the axes before calibration.
+and swaps the axes before calibration. On the printer all five locations
+registered, with individual first-contact errors up to 20 pixels per axis.
 See the [routing and position checks](../docs/evidence/OPENWRT_25.12.6_TOUCH_2026-12-11.md).
 
 Planned for pieces 5 and 6 of step 1:
