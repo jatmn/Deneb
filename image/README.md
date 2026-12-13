@@ -71,17 +71,12 @@ A light sweeps under the tagline until the first framebuffer open, with
 a limit of 1,200 updates. The UI keeps the last frame until its destination
 is ready. USB loading happens before Linux can draw anything.
 The monitor does not run setup, enroll a card or start a print.
-The interactive build omits the legacy installer and factory reset.
 The [signed update rehearsal](../docs/evidence/IMAGE_PRODUCT_2026-12-12.md)
-runs on the host with OpenSSL 3, jq and squashfs-tools. The interactive
-build can preview USB candidates. Signing and installation are absent
-from the RAM build. CI compiles the interactive Web and touchscreen
-settings separately with host backends and keeps the image packages
-in their diagnostic configuration. The shared
-[package profile](packages/interactive.mk) uses the existing connector and
-its CA bundle for manual release checks and selects libuci for the interactive
-Web API. The [policy fixture](check-image-policy-selftest.sh) checks
-dependency expansion for both profiles without installing packages.
+runs on the host with OpenSSL 3, jq and squashfs-tools. The RAM images
+omit signing, installation and factory reset. CI also builds the full
+interactive Web and touchscreen settings with host backends. The
+[policy fixture](check-image-policy-selftest.sh) checks package options
+for the two RAM profiles without installing packages.
 
 The image workflow retains a separate `deneb-development-inventory`
 artifact. Run `bash image/inventory.sh build/image build/inventory` with
@@ -103,6 +98,34 @@ The [storage inventory](../docs/evidence/OPENWRT_SD_STORAGE_2026-12-11.md)
 can confirm partition enumeration. Expect `no-writable-volume` for an
 otherwise eligible partitioned card because this RAM image does not
 mount it. Writable storage remains unproven.
+
+## Interactive RAM preview
+
+Run **Deneb image** manually with `interactive_ram` enabled and both
+`incremental` and `stock_ram_verifier` disabled. Locally, run
+`bash image/build.sh --interactive-ram` with a fresh work directory and
+no target cache. The host toolchain cache is allowed. The default build
+still opens directly on the diagnostic screen.
+
+Use only a verified manual full build for a supervised printer test.
+Check the artifact name `deneb-interactive-ram`, the image suffix
+`-interactive-ram.bin`, the build revision and all checksums. Require
+`interactive_ram=1`, `stock_ram_verifier=0` and `target_build_source=built`
+in `build-metadata.txt`.
+
+Setup offers language selection, read-only card information and a network
+notice. Finish opens Home with live readings and **Run checks**. Use the
+back arrow for the menu. Material, nozzle and language choices last only
+until reboot. The preview never mounts or prepares a card. Printer control,
+SSH, Wi-Fi edits and USB imports are unavailable.
+
+**Settings → Access and storage** can start and stop an HTTPS dashboard.
+It starts off. The board device tree disables Ethernet. The supervised
+test reached the dashboard over loopback only. Anyone who can reach
+the service can view status and version information without signing in.
+Use it only on a trusted network. Its self-signed identity lasts for
+this boot. The dashboard excludes pairing, Cura, uploads and controls.
+See the [test record](../docs/evidence/INTERACTIVE_RAM_2026-12-13.md).
 
 ## Step 2 diagnostic build
 

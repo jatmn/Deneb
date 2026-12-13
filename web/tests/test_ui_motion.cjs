@@ -72,6 +72,16 @@ assert.equal(fields['connection-help'].hidden, false);
 ui.updateStatus(idle);
 assert.equal(fields.content.hidden, false);
 assert.equal(fields['connection-help'].hidden, true);
+// Live updates also work in the read-only dashboard, which omits Stop.
+context.Deneb.ramPreview = true;
+assert.doesNotMatch(ui.pages.status(), /abort-print-btn/);
+delete fields['abort-print-btn'];
+fields['nozzle-temp'] = {};
+ui.updateStatus({...idle, nozzle_temp_cur: 22});
+ui.updateStatus({...idle, nozzle_temp_cur: 23});
+assert.equal(fields['nozzle-temp'].textContent, '23.0');
+context.Deneb.ramPreview = false;
+assert.match(ui.pages.status(), /abort-print-btn/);
 // Render with the exact Web resources served by the locale endpoint.
 context.localStorage = {getItem: () => null};
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);
@@ -296,3 +306,35 @@ async function language() {
 }
 settings().then(language).then(() => console.log('Dashboard checks passed'))
     .catch(error => { console.error(error); process.exitCode = 1; });
+
+// A bookmarked control route must stay read-only even before version returns.
+async function previewNavigation() {
+    const links = ['status', 'jobs', 'control', 'settings', 'about'].map(page =>
+        ({dataset: {page}, remove() { this.removed = true; }}));
+    const pages = [];
+    const preview = {
+        document: {
+            body: {hasAttribute: attr => attr === 'data-ram-preview'},
+            addEventListener() {},
+            querySelectorAll: selector => selector === 'nav a' ? links : []
+        },
+        window: {location: {hash: '#/jobs'}, addEventListener() {}},
+        Deneb: {
+            api: {get: async () => ({setup_complete: false}), connectSSE() {}, onStatus() {}, pollStatus() {}},
+            i18n: {load() {}},
+            ui: {pages: ui.pages, showPage(page) { pages.push(page); }}
+        }
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), preview);
+    preview.Deneb.init();
+    await Promise.resolve();
+    assert.equal(preview.window.location.hash, '#/jobs');
+    assert.deepEqual(links.filter(link => !link.removed).map(link => link.dataset.page), ['status', 'about']);
+    preview.Deneb.loadAbout = () => {};
+    for (const name of ['control', 'settings', 'setup', 'about']) {
+        preview.window.location.hash = '#/' + name;
+        preview.Deneb.route();
+    }
+    assert.deepEqual(pages, ['status', 'status', 'status', 'status', 'about']);
+}
+previewNavigation().catch(error => { console.error(error); process.exitCode = 1; });

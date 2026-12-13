@@ -195,6 +195,9 @@ int backend_zmq_print_start_allowed(void)
 }
 int backend_zmq_manual_action_allowed(void)
 {
+#ifdef DENEB_RAM_PREVIEW
+    return 0;
+#endif
     return !deneb_status_state_manual_busy(&state) &&
         deneb_print_manual_action_allowed(state.connected, state.has_error,
                                              state.is_paused,
@@ -386,6 +389,10 @@ static void append_print_history(const printer_state_t *prev,
 
 static int create_rpc_socket(void)
 {
+#ifdef DENEB_RAM_PREVIEW
+    /* The initial connection and all reconnects subscribe to status only. */
+    return 0;
+#else
     rpc_sock = zmq_socket(zmq_ctx, ZMQ_REQ);
     if (!rpc_sock) return -1;
     if (zmq_connect(rpc_sock, backend_route.command_url) < 0) {
@@ -398,6 +405,7 @@ static int create_rpc_socket(void)
     zmq_setsockopt(rpc_sock, ZMQ_RCVTIMEO, &timeout, sizeof(timeout));
     zmq_setsockopt(rpc_sock, ZMQ_SNDTIMEO, &timeout, sizeof(timeout));
     return 0;
+#endif
 }
 
 static void reset_rpc_socket(void)
@@ -528,6 +536,9 @@ int backend_zmq_init(void)
     deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
     deneb_print_preheat_tracker_init(&preheat_tracker);
     backend_route = deneb_print_backend_route_detect();
+#ifdef DENEB_RAM_PREVIEW
+    backend_route.command_url = "";
+#endif
 
     zmq_ctx = zmq_ctx_new();
     if (!zmq_ctx) return -1;
@@ -741,6 +752,9 @@ int backend_zmq_print_start_allowed(void)
 
 int backend_zmq_manual_action_allowed(void)
 {
+#ifdef DENEB_RAM_PREVIEW
+    return 0;
+#endif
     return !deneb_status_state_manual_busy(&state) &&
         deneb_print_manual_action_allowed(state.connected, state.has_error,
                                              state.is_paused,

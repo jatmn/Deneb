@@ -62,6 +62,10 @@ on:
         description: "Start from the newest saved build tree and rebuild only what changed, as pull requests do. Needs the caches on; the run fails with them off. Off is a full build"
         type: boolean
         default: false
+      interactive_ram:
+        description: "Interactive RAM preview with status-only controller and opt-in read-only HTTPS. Requires a full build."
+        type: boolean
+        default: false
       stock_ram_verifier:
         description: "Build the Step 2 RAM verifier for a supervised test. Requires a full build. No stock payload is included."
         type: boolean
@@ -118,9 +122,14 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           USE_CACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.use_cache != false }}
           ASKED_INCREMENTAL: ${{ github.event_name == 'workflow_dispatch' && inputs.incremental == true }}
+          INTERACTIVE_RAM: ${{ github.event_name == 'workflow_dispatch' && inputs.interactive_ram == true }}
           STOCK_RAM_VERIFIER: ${{ github.event_name == 'workflow_dispatch' && inputs.stock_ram_verifier == true }}
         run: |
           set -euo pipefail
+          if [[ "$INTERACTIVE_RAM" == true && ( "$ASKED_INCREMENTAL" == true || "$STOCK_RAM_VERIFIER" == true ) ]]; then
+            echo "::error::Interactive RAM requires a full build without the stock verifier."
+            exit 1
+          fi
           if [ "$STOCK_RAM_VERIFIER" = "true" ] && [ "$ASKED_INCREMENTAL" = "true" ]; then
             echo "::error::The stock RAM verifier requires a full build."
             exit 1
@@ -139,6 +148,7 @@ jobs:
             echo "cache=$USE_CACHE"
             echo "incremental=$incremental"
             echo "stock_ram_verifier=$STOCK_RAM_VERIFIER"
+            echo "interactive_ram=$INTERACTIVE_RAM"
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: Run image audit self-tests
@@ -260,6 +270,7 @@ jobs:
         env:
           USE_CACHE: ${{ steps.mode.outputs.cache }}
           INCREMENTAL: ${{ steps.mode.outputs.incremental }}
+          INTERACTIVE_RAM: ${{ steps.mode.outputs.interactive_ram }}
           STOCK_RAM_VERIFIER: ${{ steps.mode.outputs.stock_ram_verifier }}
         run: |
           set -euo pipefail
@@ -267,12 +278,15 @@ jobs:
           cache_args=()
           if [ "$USE_CACHE" = "true" ]; then
             cache_args+=(--host-cache "$RUNNER_TEMP/openwrt-host")
-            if [ "$STOCK_RAM_VERIFIER" != "true" ]; then
+            if [[ "$STOCK_RAM_VERIFIER" != true && "$INTERACTIVE_RAM" != true ]]; then
               cache_args+=(--build-cache "$RUNNER_TEMP/openwrt-tree")
             fi
           fi
           if [ "$STOCK_RAM_VERIFIER" = "true" ]; then
             cache_args+=(--stock-ram-verifier)
+          fi
+          if [ "$INTERACTIVE_RAM" = "true" ]; then
+            cache_args+=(--interactive-ram)
           fi
           if [ "$INCREMENTAL" = "true" ]; then
             cache_args+=(--incremental)
@@ -343,7 +357,7 @@ jobs:
       - name: Upload image artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ steps.mode.outputs.stock_ram_verifier == 'true' && 'deneb-stock-ram-verifier' || 'deneb-openwrt-image' }}
+          name: ${{ steps.mode.outputs.interactive_ram == 'true' && 'deneb-interactive-ram' || steps.mode.outputs.stock_ram_verifier == 'true' && 'deneb-stock-ram-verifier' || 'deneb-openwrt-image' }}
           path: build/image/
           if-no-files-found: error
           retention-days: 14
@@ -353,7 +367,7 @@ jobs:
       # holds the time that took.
       - name: Check for a new build tree archive
         id: tree-archive
-        if: success() && steps.mode.outputs.cache == 'true' && steps.mode.outputs.stock_ram_verifier != 'true'
+        if: success() && steps.mode.outputs.cache == 'true' && steps.mode.outputs.stock_ram_verifier != 'true' && steps.mode.outputs.interactive_ram != 'true'
         run: |
           set -euo pipefail
           if grep -q '^stage_build_cache_save_seconds=' build/image/build-metadata.txt &&

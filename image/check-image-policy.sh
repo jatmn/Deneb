@@ -12,20 +12,25 @@
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
-# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE
+# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE [--interactive-ram]
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s --rootfs DIR --manifest FILE\n' "$0" >&2
+    printf 'usage: %s --rootfs DIR --manifest FILE [--interactive-ram]\n' "$0" >&2
     exit 2
 }
 
+preview=0
 rootfs=''
 manifest=''
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --interactive-ram)
+            preview=1
+            shift
+            ;;
         --rootfs)
             [ "$#" -ge 2 ] || usage
             rootfs=$2
@@ -234,10 +239,21 @@ if [[ -e $rootfs/etc/deneb/tls || -L $rootfs/etc/deneb/tls ]]; then
 fi
 [[ -x $rootfs/usr/sbin/px5g && -s $rootfs/usr/lib/lighttpd/mod_mbedtls.so ]] ||
     fail 'missing Web TLS runtime'
+web_conf=lighttpd.conf
+ui_notice='Deneb RAM test - status only'
+if (( preview )); then
+    web_conf=preview.conf
+    ui_notice='RAM preview - no control'
+    if ! grep -aFq 'Read-only RAM preview' "$rootfs/usr/bin/deneb-api" ||
+       ! grep -Fq 'data-ram-preview' "$rootfs/www/deneb/index.html" ||
+       ! grep -aFq 'setup-v1.complete' "$rootfs/usr/bin/deneb-ui"; then
+        fail "missing interactive setup or read-only Web preview"
+    fi
+fi
 if [[ ! -x $rootfs/usr/libexec/deneb-web-certificate ]] ||
     ! cmp -s "$web_files/deneb-web-certificate" "$rootfs/usr/libexec/deneb-web-certificate" ||
     ! cmp -s "$web_files/deneb-web.init" "$rootfs/etc/init.d/deneb-web" ||
-    ! cmp -s "$web_files/lighttpd.conf" "$rootfs/etc/deneb/lighttpd.conf"; then
+    ! cmp -s "$web_files/$web_conf" "$rootfs/etc/deneb/lighttpd.conf"; then
     fail 'missing or changed HTTPS service configuration'
 fi
 
@@ -301,7 +317,7 @@ done
 if ! grep -aFq -- '--status-only' "$rootfs/usr/bin/deneb-printsvc" ||
    ! grep -aFq 'controller status only' "$rootfs/usr/bin/deneb-printsvc" ||
    ! grep -Fq '/usr/bin/deneb-printsvc --status-only' "$rootfs/etc/init.d/deneb-printsvc" ||
-   ! grep -aFq 'Deneb RAM test - status only' "$rootfs/usr/bin/deneb-ui" ||
+   ! grep -aFq "$ui_notice" "$rootfs/usr/bin/deneb-ui" ||
    ! grep -aFq 'ram-check result=' "$rootfs/usr/bin/deneb-ui"; then
     fail "missing status-only RAM monitor or UI"
 fi

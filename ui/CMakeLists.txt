@@ -221,6 +221,7 @@ list(LENGTH LVGL_SOURCES LVGL_SOURCE_COUNT)
 
 # Option: use stub backend (no ZMQ dependency) for host/testing builds
 option(BACKEND_COMM_STUB "Use stub backend (no ZMQ)" OFF)
+option(DENEB_RAM_PREVIEW "Interactive RAM menus with status-only controller access" OFF)
 option(DENEB_STATUS_ONLY "RAM bring-up: show live status without printer controls or command IPC" OFF)
 option(DENEB_IMAGE_BOOT "Show the Deneb splash and interactive first-run setup" OFF)
 
@@ -323,7 +324,7 @@ target_include_directories(deneb-lvgl PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 if(DENEB_IMAGE_STORAGE)
-    if(DENEB_STATUS_ONLY)
+    if(DENEB_STATUS_ONLY AND NOT DENEB_RAM_PREVIEW)
         list(APPEND DENEB_SOURCES src/screens/screen_image_maintenance.c)
     else()
         list(APPEND DENEB_SOURCES src/screens/screen_image_update.c src/screens/screen_image_reset.c)
@@ -347,8 +348,14 @@ endif()
 
 
 option(DENEB_IMAGE_ADMIN "Installed image administration" OFF)
+if(DENEB_RAM_PREVIEW)
+    if(NOT DENEB_STATUS_ONLY OR NOT DENEB_IMAGE_ADMIN)
+        message(FATAL_ERROR "RAM preview requires the monitor and interactive image settings")
+    endif()
+    target_compile_definitions(deneb-ui PRIVATE DENEB_RAM_PREVIEW)
+endif()
 if(DENEB_IMAGE_ADMIN)
-    if(DENEB_STATUS_ONLY OR NOT DENEB_IMAGE_STORAGE OR NOT DENEB_IMAGE_BOOT)
+    if((DENEB_STATUS_ONLY AND NOT DENEB_RAM_PREVIEW) OR NOT DENEB_IMAGE_STORAGE OR NOT DENEB_IMAGE_BOOT)
         message(FATAL_ERROR "Administration requires the interactive image")
     endif()
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_ADMIN)
@@ -362,7 +369,7 @@ endif()
 
 if(DENEB_IMAGE_BOOT)
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_BOOT)
-    if(NOT DENEB_STATUS_ONLY)
+    if(NOT DENEB_STATUS_ONLY OR DENEB_RAM_PREVIEW)
         if(NOT DENEB_IMAGE_STORAGE)
             message(FATAL_ERROR "Interactive setup requires DENEB_IMAGE_STORAGE")
         endif()
@@ -488,6 +495,18 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread -Wl,--wrap=system)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
+
+    add_executable(deneb-preview-tests tests/test_ram_preview.c src/screens/screen_admin.c
+        src/screens/screen_home.c src/screens/screen_settings.c src/screens/screen_maintenance.c
+        src/app_fonts.c src/screen_mgr.c src/locale.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
+        ../common/print/background_action.c)
+    target_include_directories(deneb-preview-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-preview-tests PRIVATE DENEB_RAM_PREVIEW DENEB_STATUS_ONLY
+        DENEB_IMAGE_ADMIN DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE
+        DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
+    target_link_libraries(deneb-preview-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-preview-tests COMMAND deneb-preview-tests)
 
     add_executable(deneb-status-screen-tests
         tests/test_status_screen.c

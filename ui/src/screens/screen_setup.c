@@ -6,6 +6,7 @@
 #include "ui_theme.h"
 #include "background_action.h"
 
+#include <stdio.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -103,6 +104,7 @@ typedef enum { WELCOME, CARD, TRUST, UNSAVED } setup_page_t;
 static setup_page_t page;
 static bool active;
 static const screen_ops_t setup_screen;
+#ifndef DENEB_RAM_PREVIEW
 static uint64_t card_offer;
 
 static void use_card(lv_event_t *event)
@@ -113,6 +115,8 @@ static void use_card(lv_event_t *event)
     lv_label_set_text(body, locale_get(ready ? "setup.card_ready" : "storage.failed"));
     lv_obj_set_style_text_color(body, lv_color_hex(ready ? UI_COLOR_TEXT : UI_COLOR_WARN), 0);
 }
+
+#endif
 
 static void enter_status(void)
 {
@@ -159,18 +163,40 @@ static lv_obj_t *setup_create(void)
     const char *right_key = "setup.next";
     bool warn = false;
 
+#ifdef DENEB_RAM_PREVIEW
+    char storage[144];
+    message = "RAM preview. Try the menus and language. Settings last until reboot. Printing, motion and heating are disabled.";
+#else
     card_offer = 0;
+#endif
     if (page == CARD) {
         title_key = "setup.card";
+#ifdef DENEB_RAM_PREVIEW
+        deneb_sd_info_t info = {0};
+        deneb_sd_state_t state = deneb_sd_inspect(&info, false);
+        if (info.sectors) {
+            snprintf(storage, sizeof(storage), "microSD: %u MiB, %u partition(s).\nRead-only inspection. No mount or changes.",
+                     (unsigned)(info.sectors / 2048), info.partitions);
+            message = storage;
+        } else {
+            message = state == DENEB_SD_MISSING ? "No microSD card detected." : "Card information unavailable.";
+            warn = true;
+        }
+#else
         message = storage_offer_prompt(&card_offer);
         if (message)
             warn = true;
         else
             message = locale_get("setup.card_ready");
+#endif
         left_key = "setup.back";
     } else if (page == TRUST) {
         title_key = "setup.network";
+#ifdef DENEB_RAM_PREVIEW
+        message = "SSH and Web are off. Start the read-only Web dashboard only on a trusted network. Anyone on it can see live status.";
+#else
         message = locale_get("setup.trust");
+#endif
         left_key = "setup.back";
         right_key = "setup.finish";
     } else if (page == UNSAVED) {
@@ -202,12 +228,14 @@ static lv_obj_t *setup_create(void)
     lv_obj_set_style_text_color(body, lv_color_hex(warn ? UI_COLOR_WARN : UI_COLOR_TEXT), 0);
     lv_obj_align(body, LV_ALIGN_TOP_LEFT, 2, 42);
 
+#ifndef DENEB_RAM_PREVIEW
     if (card_offer) {
         lv_obj_t *use = ui_create_btn(root, 288, 36, locale_get("storage.use"),
                                       &deneb_font_14, UI_BTN_DEFAULT, use_card, body, NULL);
         lv_obj_align(use, LV_ALIGN_BOTTOM_MID, 0, -48);
     }
 
+#endif
     lv_obj_t *left = ui_create_btn(root, 142, 40, locale_get(left_key),
                                    &deneb_font_14, UI_BTN_DEFAULT, left_click, NULL, NULL);
     lv_obj_align(left, LV_ALIGN_BOTTOM_LEFT, 0, 0);
@@ -225,7 +253,9 @@ static const screen_ops_t setup_screen = {
 
 bool deneb_setup_begin(void)
 {
+#ifndef DENEB_RAM_PREVIEW
     deneb_reset_button_init();
+#endif
     if (setup_complete())
         return false;
     active = true;

@@ -320,6 +320,18 @@ static int match_path(const char *pattern, const char *path)
 
 void api_http_route(const http_request_t *req, http_response_t *resp)
 {
+#ifdef DENEB_RAM_PREVIEW
+    /* The dashboard needs only telemetry, language strings and version. */
+    const char *locale = "/api/v1/deneb/locale/";
+    if (strcmp(req->method, "GET") ||
+        (strcmp(req->path, "/api/v1/printer") &&
+         strcmp(req->path, "/api/v1/deneb/events") &&
+         strcmp(req->path, "/api/v1/deneb/version") &&
+         strncmp(req->path, locale, strlen(locale)))) {
+        handle_not_found(req, resp);
+        return;
+    }
+#endif
     /* Find matching route */
     for (const api_route_t *r = routes; r->method; r++) {
         if (strcmp(r->method, req->method) != 0) continue;

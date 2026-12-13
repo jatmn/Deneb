@@ -990,6 +990,12 @@ static void handle_client(int fd)
     if (parsed != HTTP_PARSE_READY) {
         resp.status_code = 400;
         api_http_set_body_str(&resp, "{\"message\":\"Bad request\",\"outcome\":\"rejected\"}");
+#ifdef DENEB_RAM_PREVIEW
+    } else if (strcmp(req.method, "GET") != 0 || req.is_multipart) {
+        /* Refuse before creating a spool file or dispatching any action. */
+        resp.status_code = 405;
+        api_http_set_body_str(&resp, "{\"message\":\"Read-only RAM preview\"}");
+#endif
     } else if (req.is_multipart && strcmp(req.method, "POST") == 0) {
         int result = start_upload(fd, &req, buf + req.body_offset, used - req.body_offset);
         if (result == 0) {
@@ -1022,6 +1028,9 @@ static void handle_client(int fd)
 
 int main(int argc, char *argv[])
 {
+#ifdef DENEB_RAM_PREVIEW
+    if (argc != 1) return 2;
+#endif
 #ifdef DENEB_WEB_PAIR_PATH
     if (argc == 2 && strcmp(argv[1], "--pair") == 0) return web_pair_issue();
 #endif

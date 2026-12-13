@@ -128,7 +128,14 @@ if(DENEB_IMAGE_STORAGE)
 endif()
 
 
+option(DENEB_RAM_PREVIEW "Read-only dashboard on the interactive RAM image" OFF)
 option(DENEB_IMAGE_ADMIN "Installed image administration over the image HTTPS proxy" OFF)
+if(DENEB_RAM_PREVIEW)
+    if(NOT DENEB_IMAGE_ADMIN)
+        message(FATAL_ERROR "RAM dashboard requires the interactive profile")
+    endif()
+    target_compile_definitions(deneb-api PRIVATE DENEB_RAM_PREVIEW)
+endif()
 if(DENEB_IMAGE_ADMIN)
     target_sources(deneb-api PRIVATE ../common/print/release_check.c src/upload_receipt.c)
     if(NOT CMAKE_CROSSCOMPILING)
@@ -142,7 +149,7 @@ if(DENEB_IMAGE_ADMIN)
     target_sources(deneb-api PRIVATE src/api_admin.c ../common/print/admin_settings.c)
     if(NOT CMAKE_CROSSCOMPILING)
         target_compile_definitions(deneb-api PRIVATE DENEB_ADMIN_ROOT="/dev/null")
-    else()
+    elseif(NOT DENEB_RAM_PREVIEW)
         target_compile_definitions(deneb-api PRIVATE DENEB_WIFI_PROFILE)
         target_link_libraries(deneb-api PRIVATE uci)
     endif()
@@ -188,6 +195,9 @@ if(DENEB_IMAGE_STORAGE OR NOT CMAKE_CROSSCOMPILING)
     file(MAKE_DIRECTORY "${asset_root}/assets")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS www/index.html)
     file(READ www/index.html index)
+    if(DENEB_RAM_PREVIEW)
+        string(REPLACE "<body>" "<body data-ram-preview>" index "${index}")
+    endif()
     foreach(asset IN ITEMS css/style.css js/i18n.js js/api.js js/ui.js js/release_check.js js/network.js js/app.js)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "www/${asset}")
         file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/www/${asset}" digest)
@@ -265,6 +275,27 @@ if(NODE_EXECUTABLE)
     add_test(NAME deneb-browser-motion-tests
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_ui_motion.cjs")
     if(BUILD_HOST_STUB)
+        add_executable(deneb-preview-api-fixture ${DENEB_API_SOURCES}
+            src/upload_spool.c src/api_admin.c src/upload_receipt.c
+            ../common/print/admin_settings.c ../common/print/release_check.c
+            ../common/print/sd_card.c ../common/print/background_action.c)
+        target_compile_definitions(deneb-preview-api-fixture PRIVATE
+            BACKEND_ZMQ_STUB DENEB_RAM_PREVIEW DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE
+            DENEB_ADMIN_ROOT="/dev/null" DENEB_SD_ROOT="/dev/null" DENEB_RELEASE_CLIENT="/dev/null"
+            DENEB_WEB_PAIR_PATH="pair" DENEB_API_SOCKET_PATH="preview.sock"
+            DENEB_API_AUTH_CONFIG_PATH="web-auth.conf" DENEB_ACTIVITY_PATH="tmp/activity"
+            DENEB_API_LOCALE_DIR="locales" DENEB_UPLOAD_TEMP_DIR="tmp")
+        target_include_directories(deneb-preview-api-fixture PRIVATE ${DENEB_API_INCLUDE_DIRS})
+        target_link_libraries(deneb-preview-api-fixture PRIVATE m pthread crypt)
+        add_executable(deneb-preview-pages-fixture tests/admin_pages_fixture.c
+            ../common/print/admin_settings.c ../common/print/background_action.c)
+        target_include_directories(deneb-preview-pages-fixture PRIVATE ../common/print)
+        target_compile_definitions(deneb-preview-pages-fixture PRIVATE DENEB_ADMIN_ROOT="." DENEB_RAM_PREVIEW)
+        add_test(NAME deneb-preview-api-tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/tests/test_ram_preview.cjs" $<TARGET_FILE:deneb-preview-api-fixture>
+            $<TARGET_FILE:deneb-preview-pages-fixture>)
+        set_tests_properties(deneb-preview-api-tests PROPERTIES TIMEOUT 20)
+
         # Use the normal API code with an isolated, per-test working directory.
         add_executable(deneb-api-upload-fixture ${DENEB_API_SOURCES} tests/small_send_buffer.c)
         target_sources(deneb-api-upload-fixture PRIVATE ../common/print/release_check.c src/upload_receipt.c)

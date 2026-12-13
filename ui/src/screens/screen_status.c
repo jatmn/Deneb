@@ -623,7 +623,11 @@ static lv_obj_t *status_create(void)
     lv_obj_t *notice = lv_label_create(checks);
     lv_obj_set_style_text_font(notice, &deneb_font_12, 0);
     lv_obj_align(notice, LV_ALIGN_LEFT_MID, 0, 0);
+#ifdef DENEB_RAM_PREVIEW
+    lv_label_set_text(notice, "RAM preview - no control");
+#else
     lv_label_set_text(notice, "Deneb RAM test - status only");
+#endif
     lv_obj_set_style_text_color(notice, lv_color_hex(UI_COLOR_WARN), 0);
     lv_obj_t *run = ui_create_btn(checks, 115, 34, "Run checks", &deneb_font_14,
                                   UI_BTN_PRIMARY, ram_checks_open, NULL, NULL);

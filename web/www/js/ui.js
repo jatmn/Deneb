@@ -170,7 +170,7 @@ Deneb.ui = {
         var abort = document.getElementById('abort-print-btn');
         var disabled = !(data.is_printing || data.is_paused ||
             (data.status === 'heating' && data.native_stop_allowed));
-        if (abort.disabled !== disabled) abort.disabled = disabled;
+        if (abort && abort.disabled !== disabled) abort.disabled = disabled;
     },
 
     updateJobsPage: function(data) {
@@ -380,13 +380,14 @@ Deneb.ui = {
     pages: {
         status: function() {
             return '<h1 data-i18n="web.nav.status">Status</h1>' +
+                (Deneb.ramPreview ? '<p>RAM preview · Read-only</p>' : '') +
                 '<div class="card progress">' +
                 '<div class="card-title" data-i18n="web.status.progress">Print Progress</div>' +
                 '<div id="progress-text">0%</div>' +
                 '<div id="filename">--</div>' +
                 '<div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>' +
                 '<div id="time-left">--:-- left</div>' +
-                '<button class="btn-warn" id="abort-print-btn" disabled onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel Print</button>' +
+                (Deneb.ramPreview ? '' : '<button class="btn-warn" id="abort-print-btn" disabled onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel Print</button>') +
                 '</div>' +
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.status.temperatures">Temperatures</div>' +

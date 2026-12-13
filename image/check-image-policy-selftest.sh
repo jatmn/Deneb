@@ -23,6 +23,17 @@ done
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# Invalid combinations must fail before any build, even with an empty cache.
+for mode in --incremental --build-cache --stock-ram-verifier; do
+    args=("$mode")
+    if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
+    if bash "$script_dir/build.sh" --interactive-ram "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
+        echo "FAIL: accepted $mode with the interactive preview" >&2
+        exit 1
+    fi
+    grep -Fq -- '--interactive-ram needs a full build' "$tmp/log"
+done
+
 # Evaluate the package metadata with an empty OpenWrt make harness.
 # Changing the common profile must change the dependencies and the build.
 pkg="$tmp/package/deneb"
@@ -48,11 +59,23 @@ for profile in OFF ON; do
             [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=ON* ]]
         else
             [[ $metadata == *+deneb-dfsvc* ]]
-            [[ $app != web || $metadata == *+libuci* ]]
-            [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=OFF* ]]
+            [[ $metadata == *-DDENEB_RAM_PREVIEW=ON* && $metadata != *+libuci* ]]
+            [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=ON* ]]
         fi
     done
-    sed -i 's/^DENEB_IMAGE_ADMIN:=OFF$/DENEB_IMAGE_ADMIN:=ON/' "$pkg/interactive.mk"
+    sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$pkg/interactive.mk"
+done
+# Only full administration needs the interactive UI and libuci in the API.
+for app in ui web; do
+    metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
+        recipe="$script_dir/packages/deneb-$app/Makefile" component="$app" \
+        DENEB_IMAGE_ADMIN=ON DENEB_RAM_PREVIEW=OFF)
+    [[ $metadata == *-DDENEB_IMAGE_ADMIN=ON* && $metadata == *-DDENEB_RAM_PREVIEW=OFF* ]]
+    if [[ $app == ui ]]; then
+        [[ $metadata == *-DDENEB_STATUS_ONLY=OFF* ]]
+    else
+        [[ $metadata == *+libuci* ]]
+    fi
 done
 echo 'PASS: interactive clients select the existing connector with its trust store'
 
@@ -168,7 +191,7 @@ seed_clean() {
 expect_pass() {
     local label=$1 root=$2 mf=$3
     local out="$tmp/out.log"
-    if ! bash "$checker" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
+    if ! bash "$checker" "${profile_args[@]}" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
         cat "$out" >&2
         printf 'FAIL: expected PASS for %s\n' "$label" >&2
         exit 1
@@ -179,7 +202,7 @@ expect_pass() {
 expect_fail() {
     local label=$1 pattern=$2 root=$3 mf=$4
     local out="$tmp/out.log"
-    if bash "$checker" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
+    if bash "$checker" "${profile_args[@]}" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
         cat "$out" >&2
         printf 'FAIL: expected failure for %s, but check passed\n' "$label" >&2
         exit 1
@@ -192,6 +215,20 @@ expect_fail() {
     printf 'PASS: rejects %s\n' "$label"
 }
 
+profile_args=(--interactive-ram)
+preview="$tmp/preview"
+seed_clean "$preview"
+expect_fail "diagnostic image as preview" "missing interactive setup" "$preview" "$manifest"
+sed -i 's/Deneb RAM test - status only/RAM preview - no control/' "$preview/usr/bin/deneb-ui"
+echo 'setup-v1.complete' >> "$preview/usr/bin/deneb-ui"
+echo 'Read-only RAM preview' >> "$preview/usr/bin/deneb-api"
+echo 'data-ram-preview' >> "$preview/www/deneb/index.html"
+expect_fail "full HTTPS config on preview" "changed HTTPS service" "$preview" "$manifest"
+cp "$script_dir/packages/deneb-web/files/preview.conf" "$preview/etc/deneb/lighttpd.conf"
+expect_pass "interactive RAM with status-only controller" "$preview" "$manifest"
+cp "$tmp/wpa_clean" "$preview/usr/bin/deneb-printsvc"
+expect_fail "control service on preview" "missing status-only RAM monitor" "$preview" "$manifest"
+profile_args=()
 root="$tmp/rootfs"
 
 seed_clean "$root"

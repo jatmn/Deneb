@@ -38,14 +38,18 @@ static lv_obj_t *maintenance_create(void)
     lv_obj_set_flex_align(maintenance_screen, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
+#ifndef DENEB_RAM_PREVIEW
     create_item(maintenance_screen, LV_SYMBOL_CHARGE, UI_COLOR_GOLD,
                 locale_get("maintenance.temperature"), &screen_temp);
+#endif
     create_item(maintenance_screen, LV_SYMBOL_DOWNLOAD, UI_COLOR_CYAN,
                 locale_get("maintenance.update_firmware"), &screen_update);
+#ifndef DENEB_RAM_PREVIEW
     create_item(maintenance_screen, LV_SYMBOL_GPS, UI_COLOR_CYAN,
                 locale_get("maintenance.move_buildplate"), &screen_jog);
     create_item(maintenance_screen, LV_SYMBOL_EDIT, UI_COLOR_CYAN,
                 locale_get("maintenance.level_buildplate"), &screen_level);
+#endif
     create_item(maintenance_screen, LV_SYMBOL_LIST, UI_COLOR_OK,
                 locale_get("maintenance.diagnostics"), &screen_diagnostics);
 

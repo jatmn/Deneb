@@ -16,7 +16,7 @@ define Package/deneb-web
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Deneb web UI, API and discovery
-  DEPENDS:=+libzmq-nc +libpthread $(DENEB_ADMIN_DEPS) $(if $(filter ON,$(DENEB_IMAGE_ADMIN)),+libuci) +lighttpd +lighttpd-mod-proxy +lighttpd-mod-mbedtls +px5g-mbedtls
+  DEPENDS:=+libzmq-nc +libpthread $(DENEB_ADMIN_DEPS) $(if $(DENEB_FULL_ADMIN),+libuci) +lighttpd +lighttpd-mod-proxy +lighttpd-mod-mbedtls +px5g-mbedtls
 endef
 
 CMAKE_SOURCE_SUBDIR:=web
@@ -25,6 +25,7 @@ CMAKE_OPTIONS += \
 	-DCMAKE_BUILD_TYPE=MinSizeRel \
 	-DDENEB_IMAGE_STORAGE=ON \
 	-DDENEB_IMAGE_ADMIN=$(DENEB_IMAGE_ADMIN) \
+	-DDENEB_RAM_PREVIEW=$(DENEB_RAM_PREVIEW) \
 	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version)
 
 define Build/Prepare
@@ -42,7 +43,7 @@ define Package/deneb-web/install
 	$(INSTALL_DIR) $(1)/usr/libexec
 	$(INSTALL_BIN) ./files/deneb-web-certificate $(1)/usr/libexec/
 	$(INSTALL_BIN) ./files/deneb-web.init $(1)/etc/init.d/deneb-web
-	$(INSTALL_DATA) ./files/lighttpd.conf $(1)/etc/deneb/
+	$(INSTALL_DATA) ./files/$(if $(filter ON,$(DENEB_RAM_PREVIEW)),preview.conf,lighttpd.conf) $(1)/etc/deneb/lighttpd.conf
 	$(CP) $(PKG_INSTALL_DIR)/usr/share/deneb/www/* $(PKG_BUILD_DIR)/web/www/locales $(1)/usr/share/deneb/www/
 	ln -s ../usr/share/deneb/www $(1)/www/deneb
 endef

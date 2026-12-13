@@ -9,9 +9,16 @@ artifact: "https://PRINTER_IP/"
 weight: 50
 ---
 
-The status-only RAM test leaves the Web service off. The following
-controls are in the interactive development build. They have computer
-tests and still need verification on the printer.
+The standard RAM test leaves the Web service off. In the separate
+interactive RAM preview, **Settings → Access and storage** can switch
+on a read-only HTTPS dashboard. The preview disables Ethernet. On the
+test printer only the printer itself could reach the dashboard.
+Anyone who can reach it can read status and version information without
+signing in. It starts off again after reboot. There are no uploads,
+Cura routes, pairing or printer controls in that preview.
+
+The following controls belong to the full interactive development build.
+They have computer tests and still need verification on the printer.
 
 **Use a trusted network.** In Open Access anyone on the network can
 change Wi-Fi, interrupt connectivity or request a print. A password

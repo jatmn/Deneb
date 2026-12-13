@@ -28,15 +28,25 @@ static void *work(void *arg)
     struct state state = {0};
     switch ((enum action)(intptr_t)arg) {
     case QUERY: break;
+#ifdef DENEB_RAM_PREVIEW
+    case SSH_ON: case SSH_OFF: state.failed = true; break;
+#else
     case SSH_ON: state.failed = !deneb_ssh_set(true); break;
     case SSH_OFF: state.failed = !deneb_ssh_set(false); break;
+#endif
     case WEB_ON: state.failed = !deneb_web_pages_set(true); break;
     case WEB_OFF: state.failed = !deneb_web_pages_set(false); break;
     }
     state.ssh = deneb_ssh_running();
     state.pages = deneb_web_pages_enabled();
+#ifdef DENEB_RAM_PREVIEW
+    deneb_sd_info_t info = {0};
+    deneb_sd_state_t card = deneb_sd_inspect(&info, false);
+    deneb_sd_preview(card, &info, &state.plan);
+#else
     if (!deneb_sd_format_plan(&state.plan))
         state.plan = (deneb_sd_layout_t){0};
+#endif
     pthread_mutex_lock(&mutex);
     result = state;
     running = false;
@@ -89,7 +99,11 @@ static void refresh(void)
                           locale_get(ssh_active ? "admin.on" : "admin.off"));
     lv_label_set_text_fmt(web_text, "Web UI    %s", pages_active < 0 ? "?" :
                           locale_get(pages_active ? "admin.on" : "admin.off"));
+#ifdef DENEB_RAM_PREVIEW
+    lv_label_set_text(ssh_text, ssh_active == 0 ? "SSH disabled" : "Check SSH status");
+#else
     if (ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
+#endif
     if (pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
     lv_label_set_text(warning, state.failed || ssh_active < 0 || pages_active < 0 ?
                       locale_get("admin.unknown") : "");
@@ -123,9 +137,17 @@ static lv_obj_t *create(void)
     lv_obj_t *page = ui_create_screen(8, 5, true);
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(page, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+#ifdef DENEB_RAM_PREVIEW
+    note(page, "RAM preview. No changes to network settings.", UI_COLOR_WARN);
+#else
     note(page, locale_get("admin.ssh"), UI_COLOR_WARN);
+#endif
     ssh = ui_create_btn(page, 296, 34, "SSH ...", &deneb_font_12, UI_BTN_DEFAULT, toggle, NULL, &ssh_text);
+#ifdef DENEB_RAM_PREVIEW
+    note(page, "HTTPS status only. Anyone on this network can view it while enabled.", UI_COLOR_TEXT);
+#else
     note(page, locale_get("admin.web"), UI_COLOR_TEXT);
+#endif
     web = ui_create_btn(page, 296, 34, "Web UI ...", &deneb_font_12, UI_BTN_DEFAULT, toggle, NULL, &web_text);
     warning = note(page, "", UI_COLOR_DANGER);
     ui_create_btn(page, 296, 34, locale_get("admin.refresh"), &deneb_font_12, UI_BTN_DEFAULT, reload, NULL, NULL);
