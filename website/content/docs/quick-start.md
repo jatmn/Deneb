@@ -110,10 +110,11 @@ printer.
 ### Garbled or repeating USB serial output
 
 For developers running supervised RAM tests, a readable Linux console
-can still show scrambled bootloader replies. On one PL2303-type adapter
-we also saw a single old packet repeat after restarting the printer.
-Repeated output can look like progress. A damaged reply alone does
-not mean the file failed its checksum.
+can still show scrambled bootloader replies. With one PL2303-type
+adapter, the same 27-byte packet flooded the terminal more than
+17 million times in under ten minutes. Those copies can look like
+progress. Stop if the final load reply is damaged. The checksum
+remains unknown until it can be verified.
 
 Keep one serial connection open throughout the boot. Never press
 Enter to get a fresh prompt after USB starts. It can repeat the last

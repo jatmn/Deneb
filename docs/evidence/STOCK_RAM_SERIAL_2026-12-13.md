@@ -64,17 +64,25 @@ pseudo-terminals. The four additions exercised the following decisions.
 | Attempt 19 with the second response cut off after the progress marks | Stopped before the CRC request |
 | Attempt 19 with an explicit failure appended to the second response | Stopped before the CRC request |
 
-For a damaged prompt, the fallback requires at least 500 progress marks
-for this diagnostic or 650 for this stock payload. It takes up to the
-last 80 bytes after the last run of two or more progress marks. At least
-eight bytes must remain after trimming surrounding marks, spaces and
-line endings. These thresholds are specific to these files and printer.
-They only permit advancing to the next load or checksum request.
-The live path requires output within 15 seconds and waits for 25
-seconds of quiet. The total time including that wait must reach 85%
-of the expected duration (410 or 830 seconds). The simulation
-shortens the waits and omits the elapsed-time
-minimum. It cannot test physical USB shutdown or prove the RAM read.
+In simulation, the fallback for a damaged prompt required at least
+500 progress marks for this diagnostic or 650 for this stock payload.
+It examined up to the last 80 bytes after the last run of two or more
+progress marks. It required at least eight bytes after trimming
+surrounding marks, spaces and line endings. This let the simulator
+advance to the next load or checksum request. The thresholds do not
+verify a transfer.
+
+The private runner's `fresh_load` calls use 410 and 830 seconds as
+estimates for these two files. They were already present in the
+attempt 13 runner. For comparison, subtracting the 25-second quiet
+interval from the 439 and 855 seconds measured in
+[attempt 13](STOCK_RAM_TRANSFERS_2026-12-12.md#target--two-stops-before-execution)
+and again above gives about 414 and 830 seconds of loading.
+The revised runner's untested hardware path checks for initial output
+within 15 seconds and compares total time including quiet against 85%
+of each estimate. The simulation shortened the waits and skipped that
+minimum. It did not validate the timing rule, USB shutdown or the RAM
+read. These settings are not instructions for a live boot.
 
 The private bench runs with `./bench` in the prepared host bundle
 (`ram20-private`). It uses no serial device. The new cases are

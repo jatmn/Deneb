@@ -168,7 +168,8 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 When hardware work is explicitly authorized:
 
 - Before a supervised RAM boot, read the [USB serial workaround](image/README.md#unreliable-usb-serial-adapters).
-  Replay damaged replies offline before asking the owner to repeat a transfer.
+  If you have a private capture and a simulator, use them to investigate
+  damaged replies offline before asking the owner to repeat a transfer.
 - Never move any axis before homing the required axes.
 - Treat every limit-switch, endstop, controller, or thermal alert as an absolute
   stop condition, never informational noise.

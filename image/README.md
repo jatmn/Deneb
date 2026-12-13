@@ -154,14 +154,14 @@ checks. This build cannot establish recovery by itself.
 ## Unreliable USB serial adapters
 
 These workarounds apply to supervised RAM tests on the 2+ Connect.
-One PL2303-type adapter exhibited both symptoms below. The symptoms
-alone cannot identify a clone. Keep the printer's USB storage separate
-from the host's USB serial adapter.
+Both symptoms occurred with one PL2303-type adapter. It was the likely
+source of the repeated packets. Neither symptom identifies a clone.
+Keep the printer's USB storage separate from the host's USB serial adapter.
 
 | Symptom | What to do |
 | --- | --- |
 | Linux is readable, but bootloader replies lose digits or whole words | Keep Linux at 115200 8N1. The bootloader on the test printer runs at about 119 kbaud. Check a custom rate with a known pattern before relying on it. The [adapter accepted the setting but failed the wire test](../docs/evidence/STOCK_RAM_VERIFIER_2026-12-12.md#why-measure-in-deneb). |
-| The same short packet floods the terminal, even after reopening it | Stop sending. At 115200 8N1 the wire carries at most 11,520 bytes per second. A sustained flood of identical packets far above that rate is [host-side replay](../docs/evidence/OPENWRT_25.12.6_DISPLAY_2026-12-11.md#target--bootloader-observations). Never count copies as fresh progress or repeated CRC readings. |
+| The same short packet floods the terminal, even after reopening it | Stop sending. At 115200 8N1 the wire carries at most 11,520 bytes per second. A sustained flood of identical packets far above that rate is [host-side replay](../docs/evidence/OPENWRT_25.12.6_DISPLAY_2026-12-11.md#command-line-entry-on-one-reset). Never count copies as fresh progress or repeated CRC readings. |
 
 The [tested transmit workaround](../docs/evidence/OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md#boot-method)
 used paired bytes at 230400 baud to emulate bootloader timing. It
@@ -187,35 +187,43 @@ disconnect the adapter mid-boot to clear a bad reply.
    the file. Serial carries progress and the reply. Keep the final
    response separate from the progress marks and the prompt. A digit
    in the prompt does not belong to the byte count.
-3. When a load ends with damaged text, distinguish **ready to ask for
-   a checksum** from **checksum passed**. The [host simulation](../docs/evidence/STOCK_RAM_SERIAL_2026-12-13.md#host--replaying-the-transfer)
-   uses sustained progress, a final response and quiet to advance to
-   the independent check even if the prompt and count are unreadable.
-   Timing and silence alone cannot establish completion. Check Deneb
-   in RAM after all loads and before kernel entry. Prefer one exact
-   CRC reply. The [preview test](../docs/evidence/INTERACTIVE_RAM_2026-12-13.md#owner-decision-for-attempt-18)
-   allowed three separate replies with missing digits only, or explicit
-   visual review. That is weaker evidence and requires the owner's
-   agreement. Stop on a conflicting result. Never reconstruct a missing
-   checksum from expected digits.
-4. In the [owner-approved preview](../docs/evidence/INTERACTIVE_RAM_2026-12-13.md#owner-decision-for-attempt-18),
-   the runner sent `usb stop` once and waited for three seconds of
-   quiet within ten seconds. This avoided repeating the command when
-   its reply was damaged. Quiet does **not** confirm USB shutdown.
-   That exception applied to one boot. Stop if shutdown is uncertain
-   unless the owner explicitly accepts that risk for this attempt.
+3. **Stop on a damaged final load reply.** Progress marks, elapsed time
+   and quiet cannot confirm completion. After all loads are confirmed,
+   check Deneb in RAM before kernel entry. Require a complete matching
+   CRC for the expected byte range. Stop on missing, partial or
+   conflicting results.
+4. Send `usb stop` once. If the reply does not confirm USB shutdown,
+   stop before kernel entry. Silence cannot confirm shutdown.
 
 If the runner stops in the bootloader, do not probe with Enter. Switch
 the printer off **before** removing the stick. Restart with reset
 released and the stick out. Check for alerts and compare the saved
-flash ranges. Keep captures private. Replay both the damaged reply
-and failure cases offline before scheduling another test.
+flash ranges. Keep captures private.
 
 For the Step 2 diagnostic, only Deneb may execute. The stock file is
 data. Require a fresh, complete length, CRC-32 and SHA-256 from the
 same Linux boot and [compare all three offline](../docs/evidence/STOCK_RECOVERY_PREFLIGHT_2026-12-11.md#offline-checks).
 Partial replies and USB file hashes cannot pass this check. A RAM
 test never authorizes a flash write.
+
+### Investigating a stopped transfer offline
+
+The [preview decision](../docs/evidence/INTERACTIVE_RAM_2026-12-13.md#owner-decision-for-attempt-18)
+applied only to that boot. The [damaged-reply fallback](../docs/evidence/STOCK_RAM_SERIAL_2026-12-13.md#host--replaying-the-transfer)
+has only been exercised in simulation. Neither authorizes continuing
+a live test.
+
+If you have your own capture and simulator, replay the reply with
+the printer disconnected. Also try truncating the reply and adding
+an explicit load error. The private bench and captures are not
+distributed. Anyone with the checkout can test the diagnostic and
+offline comparison with synthetic inputs. These tests do not exercise
+serial reception or require printer access.
+
+```sh
+bash image/stock-ram/selftest.sh
+bash tools/check-stock-recovery-selftest.sh
+```
 
 ## Files
 
