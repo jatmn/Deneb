@@ -7,6 +7,7 @@
   "admin.refresh": "Refresh",
   "admin.preview": "Preview (data / logs)",
   "admin.no_preview": "Card preview unavailable",
+  "admin.unknown": "Outcome unknown. Check settings before retrying.",
   "admin.erase": "Reformatting erases everything, including print files and logs. Disabled in this build.",
   "menu.status": "Home",
   "menu.print": "Print from USB",

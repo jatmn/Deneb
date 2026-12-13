@@ -119,8 +119,9 @@ void api_admin_execute(http_response_t *resp)
         saved = false;
         break;
     }
-    if (!saved)
-        reject(resp, 503);
-    else
+    if (!saved) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+    } else
         api_http_set_body_str(resp, "{\"saved\":true}");
 }

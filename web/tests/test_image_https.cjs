@@ -286,7 +286,9 @@ touch changed
     assert.equal(fs.existsSync(path.join(root, 'enabled')), true);
     assert.equal((await changeSSH('off')).status, 200);
     fs.writeFileSync(path.join(root, 'fail-start'), '');
-    assert.equal((await changeSSH('on')).status, 503);
+    const failedStart = await changeSSH('on');
+    assert.equal(failedStart.status, 503);
+    assert.equal(JSON.parse(failedStart.data).outcome, 'unknown');
     assert.equal(fs.readFileSync(path.join(root, 'setting'), 'utf8').trim(), '0');
     assert.equal(fs.existsSync(path.join(root, 'enabled')), false);
     assert.equal(JSON.parse((await request(true, admin)).data).ssh, false);

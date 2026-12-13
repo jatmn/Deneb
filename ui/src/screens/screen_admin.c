@@ -47,6 +47,8 @@ static void *work(void *arg)
 
 static void start(enum action action)
 {
+    bool had_ssh = !lv_obj_has_state(ssh, LV_STATE_DISABLED);
+    bool had_web = !lv_obj_has_state(web, LV_STATE_DISABLED);
     lv_obj_add_state(ssh, LV_STATE_DISABLED);
     lv_obj_add_state(web, LV_STATE_DISABLED);
     pthread_mutex_lock(&mutex);
@@ -56,8 +58,11 @@ static void start(enum action action)
         running = !pthread_create(&worker, NULL, work, (void *)(intptr_t)action);
         if (running)
             pthread_detach(worker);
-        else
+        else {
+            if (had_ssh && ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
+            if (had_web && pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
             lv_label_set_text(warning, locale_get("settings.save_failed"));
+        }
     }
     pthread_mutex_unlock(&mutex);
 }
@@ -87,7 +92,7 @@ static void refresh(void)
     if (ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
     if (pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
     lv_label_set_text(warning, state.failed || ssh_active < 0 || pages_active < 0 ?
-                      locale_get("settings.save_failed") : "");
+                      locale_get("admin.unknown") : "");
     if (state.plan.data_sectors) {
         lv_label_set_text_fmt(preview, "%s    %u MiB  /  %u MiB",
             locale_get("admin.preview"), (unsigned)(state.plan.data_sectors / 2048),
@@ -126,6 +131,7 @@ static lv_obj_t *create(void)
     ui_create_btn(page, 296, 34, locale_get("admin.refresh"), &deneb_font_12, UI_BTN_DEFAULT, reload, NULL, NULL);
     note(page, locale_get("admin.erase"), UI_COLOR_DANGER);
     preview = note(page, "", UI_COLOR_TEXT);
+    ssh_active = pages_active = -1;
     start(QUERY);
     return page;
 }

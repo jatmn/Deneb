@@ -66,3 +66,13 @@ on authorized disposable media, including media replacement, failures
 between stages, full-card scanning, both filesystems after restart, and
 recovery from power loss. Verify log, catalog, history and print writers
 during storage loss and prove no data falls back to internal flash.
+
+The host fixture also blocked receipt creation after the mount became
+visible. The manager requested a lazy detach through the descriptor it
+retained for that mount and accepted a subsequent retry. A detach error
+does not turn the rejection into admission. A kernel failure to detach
+could still require recovery on the device. Actual kernel mount and
+detach behavior needs a supervised check. Phase 3 item 3 specifies using
+the first usable card as it is without an alert. This requires trusting
+the inserted medium for filesystem parsing. A replacement still needs
+the owner's explicit selection before mounting.

@@ -26,6 +26,7 @@ static int fixture_SYS_pidfd_open(pid_t pid, unsigned flags)
 {
     return syscall(SYS_pidfd_open, pid, flags);
 }
+static int fixture_SYS_umount2(const char *path, int flags);
 static int fixture_SYS_fsopen(const char *type, unsigned flags);
 static int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *value, int aux);
 static int fixture_SYS_fsmount(int fd, unsigned flags, unsigned attr);
@@ -164,6 +165,17 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
     assert(flags == (MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH));
     assert(!rename(volume_path[candidate], SD_DATA));
     mounted = makedev(179, candidate);
+    return 0;
+}
+
+static int fixture_SYS_umount2(const char *path, int flags)
+{
+    struct stat pinned, current;
+    assert(flags == MNT_DETACH && mounted == makedev(179, candidate));
+    assert(!stat(path, &pinned) && !stat(SD_DATA, &current));
+    assert(pinned.st_ino == current.st_ino && pinned.st_dev == current.st_dev);
+    assert(!rename(SD_DATA, volume_path[candidate]) && !mkdir(SD_DATA, 0700));
+    mounted = 0;
     return 0;
 }
 
@@ -536,9 +548,16 @@ static void check_mount(void)
     identity(CID, 'd');
     assert(deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
     assert(!mounted && tried[0] == 2 && !tried[1]);
+    /* Refuse publication of a new receipt after attaching the volume. */
+    char stale[128];
+    snprintf(stale, sizeof(stale), SD_SETTINGS "/.card-%ld.tmp", (long)getpid());
+    put(stale, "stale");
+    token = deneb_sd_offer_replacement();
+    assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
+    assert(!mounted && !unlink(stale));
     token = deneb_sd_offer_replacement();
     assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_READY);
-    assert(tried[0] == 3 && tried[1] == 1 && mounted == makedev(179, 2));
+    assert(tried[0] == 4 && tried[1] == 2 && mounted == makedev(179, 2));
     assert(!access(SD_SPOOL, F_OK) && !access(SD_DATA "/deneb-logs", F_OK));
     field_t saved;
     assert(!field(AT_FDCWD, SD_DATA "/keep", saved) && !strcmp(saved, "original"));

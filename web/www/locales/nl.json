@@ -3,6 +3,7 @@
   "web.ssh.password": "Nieuw rootwachtwoord",
   "web.ssh.change": "Rootwachtwoord wijzigen",
   "web.ssh.invalid": "Voer twee keer dezelfde 8 tot 63 afdrukbare ASCII-tekens in. Alleen spaties zijn niet toegestaan.",
+  "web.ssh.unknown": "Resultaat onbekend. Controleer de instellingen voordat je het opnieuw probeert.",
   "web.ssh.saved": "Opgeslagen",
   "web.ssh.warning": "Gebruik een vertrouwd netwerk. Wijzig het openbare rootwachtwoord (deneb) voordat u SSH inschakelt.",
   "web.sd.preview": "Voorbeeld (data / logs)",
