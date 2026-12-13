@@ -16,6 +16,7 @@
 #include <time.h>
 
 #include <ctype.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -355,6 +356,31 @@ refused:
     return -1;
 }
 
+/* A manual packet is one printable line. Check the entire packet before
+ * interpreting comments, including display text suppressed by the rewriter. */
+static int manual_line_allowed(const char *line)
+{
+    for (const unsigned char *p = (const unsigned char *)line; *p; ++p)
+        if (*p < 32 || *p > 126)
+            return 0;
+
+    while (*line == ' ') ++line;
+    if (!strncmp(line, "M117 ", 5))
+        return 1;
+    for (; *line && *line != ';'; ++line) {
+        int c = toupper((unsigned char)*line);
+        if (c == 'E')
+            return 0;
+        if (c != 'G' && c != 'M')
+            continue;
+        unsigned long code = strtoul(line + 1, NULL, 10);
+        if ((c == 'G' && (code == 10 || code == 11 || code == 280)) ||
+            (c == 'M' && code == 302))
+            return 0;
+    }
+    return 1;
+}
+
 int deneb_gcode_control_run(deneb_print_service_t *svc,
                             const deneb_command_t *cmd,
                             char *reply, size_t reply_sz)
@@ -362,28 +388,9 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
     if (!svc || !cmd || !reply || !reply_sz)
         return -1;
 
-    /* The manual RPC accepts no extruder field or firmware retract/prime.
-     * Inspect every command, including compact and numbered forms. Only
-     * the named, temperature-gated operation may queue a material move. */
     for (size_t i = 0; i < cmd->gcode_count; ++i) {
-        const char *line = cmd->gcode[i];
-        while (isspace((unsigned char)*line)) ++line;
-        /* The rewriter consumes display messages without sending them. */
-        if (!strncmp(line, "M117", 4) && isspace((unsigned char)line[4]))
-            continue;
-        for (const char *p = line; *p && *p != ';'; ++p) {
-            int c = toupper((unsigned char)*p);
-            if (c == 'G') {
-                const char *code = p + 1;
-                while (isspace((unsigned char)*code) || *code == '0') ++code;
-                if ((strncmp(code, "280", 3) || isdigit((unsigned char)code[3])) &&
-                    (strncmp(code, "10", 2) || isdigit((unsigned char)code[2])) &&
-                    (strncmp(code, "11", 2) || isdigit((unsigned char)code[2])))
-                    continue;
-            } else if (c != 'E') {
-                continue;
-            }
-            deneb_command_reply_error(reply, reply_sz, "material target required");
+        if (!manual_line_allowed(cmd->gcode[i])) {
+            deneb_command_reply_error(reply, reply_sz, "unsupported manual command");
             return -1;
         }
     }

@@ -88,6 +88,10 @@ int main(void)
     assert(submit("GCODE<[\"n50g1e-1f60\"]") < 0);
     assert(submit("GCODE<[\"G280\"]") < 0);
     assert(submit("GCODE<[\"G1 X1\",\"G1E1\"]") < 0);
+    assert(submit("GCODE<[\"M302 S0\"]") < 0);
+    assert(submit("GCODE<[\"n3m0302s0\"]") < 0);
+    assert(submit("GCODE<[\"G1 X1 ;comment\nG1 E1\"]") < 0);
+    assert(submit("GCODE<[\"M117 hello\rG1 E1\"]") < 0);
     assert(!svc.gcode_queue_active && !svc.flow.sent_count);
     assert(submit("GCODE<[\"G92 E0\",\"G1 E360 F60\"]") < 0);
     assert(submit("GCODE<[\"G92 E0\",\"G1 E-360 F300\"]") < 0);
