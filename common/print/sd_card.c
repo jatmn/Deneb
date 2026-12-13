@@ -22,6 +22,7 @@
 
 #if defined(DENEB_IMAGE_BOOT) && defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
 #define SD_INTERACTIVE
+#include <sys/mount.h>
 #include <linux/mount.h>
 #endif
 
@@ -495,7 +496,7 @@ uint64_t deneb_sd_offer_replacement(void)
     offer.token = 0;
     deneb_sd_state_t state = inspect(NULL, false, offer.cid, offer.previous);
 #ifdef SD_INTERACTIVE
-    if (state == DENEB_SD_NO_VOLUME && select_volume(offer.cid, offer.previous, true))
+    if (state == DENEB_SD_NO_VOLUME && select_volume(offer.cid, offer.previous, NULL))
         state = DENEB_SD_CHANGED;
 #endif
     if (state == DENEB_SD_CHANGED) {
@@ -516,7 +517,8 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
         return DENEB_SD_UNKNOWN;
     deneb_sd_state_t state = DENEB_SD_UNKNOWN;
 #ifdef SD_INTERACTIVE
-    (void)select_volume(offer.cid, offer.previous, false);
+    int published = -1;
+    (void)select_volume(offer.cid, offer.previous, &published);
 #endif
     int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
     if (volume >= 0) {
@@ -524,6 +526,9 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
             state = publish_receipt(offer.cid, offer.previous, volume);
         close(volume);
     }
+#ifdef SD_INTERACTIVE
+    finish_mount(published, state);
+#endif
     close(lock);
     return state;
 }
@@ -536,8 +541,10 @@ deneb_sd_state_t deneb_sd_prepare(void)
         int lock = deneb_background_action_exclusive(SD_LOCK);
         if (lock < 0)
             return DENEB_SD_UNKNOWN;
-        (void)select_volume(cid, NULL, false);
+        int published = -1;
+        (void)select_volume(cid, NULL, &published);
         deneb_sd_state_t state = accept_first(cid);
+        finish_mount(published, state);
         close(lock);
         return state;
     }

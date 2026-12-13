@@ -89,10 +89,10 @@ static bool still_present(const char *cid, const char *previous, const partition
            now.number == part->number && now.dev == part->dev;
 }
 
-/* A dry run only checks the target, sysfs and device node. A replacement
+/* A null output requests a dry run that only checks the target, sysfs and device node. A replacement
  * must never be mounted, even privately, before its explicit acceptance.
  * The caller holds the exclusive maintenance lock for any actual mounts. */
-static bool select_volume(const char *cid, const char *previous, bool dry_run)
+static bool select_volume(const char *cid, const char *previous, int *published)
 {
     int target = open(SD_DATA, SD_READ | O_DIRECTORY);
     if (target < 0)
@@ -102,7 +102,7 @@ static bool select_volume(const char *cid, const char *previous, bool dry_run)
     while (!selected && empty_target(target) && next_partition(cid, previous, &part)) {
         int block = open_partition(&part);
         if (block >= 0) {
-            selected = dry_run;
+            selected = !published;
             const char *types[] = {"ext4", "vfat"};
             for (size_t i = 0; !selected && i < sizeof(types) / sizeof(types[0]); i++) {
                 if (!still_present(cid, previous, &part))
@@ -119,7 +119,10 @@ static bool select_volume(const char *cid, const char *previous, bool dry_run)
                     selected = !syscall(SYS_move_mount, volume, "", target, "",
                                         MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH);
                 }
-                close(volume);
+                if (selected)
+                    *published = volume;
+                else
+                    close(volume);
                 break;
             }
             close(block);
@@ -128,5 +131,19 @@ static bool select_volume(const char *cid, const char *previous, bool dry_run)
     }
     close(target);
     return selected;
+}
+
+/* Undo only the mount we attached while holding the maintenance lock.
+ * Resolve the pinned mount reference, never a replacement at SD_DATA. */
+static void finish_mount(int published, deneb_sd_state_t state)
+{
+    if (published < 0)
+        return;
+    if (state != DENEB_SD_READY) {
+        char path[48];
+        snprintf(path, sizeof(path), "/proc/self/fd/%d", published);
+        (void)syscall(SYS_umount2, path, MNT_DETACH);
+    }
+    close(published);
 }
 #endif

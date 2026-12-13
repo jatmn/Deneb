@@ -39,3 +39,10 @@ hide and restore pages while Cura continues to work. Updates must preserve
 the Dropbear configuration and boot links, changed password and Web page
 selection. A clean install or reset must restore the defaults. Measure the
 target HTTPS cost before rollout. No update, reset or card erase was run.
+
+The HTTPS fixture holds the password helper open while REST and Cura
+requests finish. Another settings request receives a busy response. A
+failed service start reports an unknown outcome and the client reloads
+the settings. A command timeout cannot establish whether it took effect.
+The page switch recovers an interrupted temporary link and leaves a
+foreign file alone. Target timing still needs measurement.
