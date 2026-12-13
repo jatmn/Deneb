@@ -405,6 +405,7 @@ Deneb.ui = {
 
         jobs: function() {
             return '<h1 data-i18n="web.nav.jobs">Jobs</h1>' +
+                (Deneb.network ? Deneb.network.uploadControls() : '') +
                 '<div class="card jobs-current-card">' +
                 '<div class="card-title" data-i18n="web.jobs.current">Current Print Job</div>' +
                 '<div id="jobs-current">' +
@@ -485,6 +486,7 @@ Deneb.ui = {
                 '<span>Y <strong id="motion-pos-y">--</strong></span>' +
                 '<span>Z <strong id="motion-pos-z">--</strong></span>' +
                 '</div></div>' +
+                (Deneb.network ? Deneb.network.jogControls() : '') +
                 '<div class="motion-note" id="motion-note"></div>' +
                 '</div>';
         },
@@ -504,6 +506,7 @@ Deneb.ui = {
                 '<input type="password" class="input" id="new-password" placeholder="">' +
                 '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
                 '</div>' +
+                (Deneb.network ? Deneb.network.controls() : "") +
                 '<section class="card" id="ssh-card" hidden>' +
                 '<div class="card-title">SSH</div>' +
                 '<div class="toggle">' +
@@ -523,6 +526,10 @@ Deneb.ui = {
                 '<p class="error" data-i18n="web.sd.erase">Reformatting erases everything, including print files and logs. Disabled in this build.</p>' +
                 '<p data-i18n="web.sd.preview">Preview only (data / logs)</p>' +
                 '<output id="sd-preview"></output></section>' +
+                '<section class="card" id="release-card" hidden>' +
+                '<p data-i18n="web.release.info">Contact deneb3d.dev once. No firmware is installed.</p>' +
+                '<button id="release-check" class="btn-primary btn-block" onclick="Deneb.checkRelease()" data-i18n="web.release.check">Check for update</button>' +
+                '<p id="release-result" role="status"></p></section>' +
                 '<div class="card">' +
                 '<label class="card-title" for="lang-select" data-i18n="web.settings.language">Language</label>' +
                 '<select class="input" id="lang-select" onchange="Deneb.i18n.load(this.value)">' +

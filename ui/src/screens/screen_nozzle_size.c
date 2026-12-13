@@ -1,7 +1,7 @@
 /**
  * SPDX-License-Identifier: MPL-2.0
  *
- * Nozzle size setting. Matches stock UCI option: ultimaker.option.nozzle_size.
+ * Nozzle size setting. Shared with the print profile used for job comparison.
  */
 
 #include "screen_mgr.h"

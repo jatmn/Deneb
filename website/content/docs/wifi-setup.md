@@ -16,6 +16,15 @@ and import via the touchscreen.
 Related: [Ethernet setup](/docs/ethernet-setup/), [UI README](https://github.com/jatmn/Deneb/blob/main/ui/README.md), and
 the [wifi.txt example template](https://github.com/jatmn/Deneb/blob/main/ui/wifi.txt.example).
 
+## Setup over Ethernet
+
+The interactive development build also offers **Settings → Wi-Fi** in
+the [Web UI](/docs/web-ui/). Connect by Ethernet and verify the printer's
+HTTPS certificate before entering a network name and WPA2 or WPA3
+password. Saving requests a reconnect. Check the printer to confirm it
+joined. In Open Access, anyone on the local network can change this
+setting. This option has computer tests only. The RAM test keeps it off.
+
 ## Interactive `wifi.txt` builder
 
 Build and download a clean UTF-8 (no BOM) `wifi.txt` locally in your browser—nothing leaves your computer. Copy it to the root of a FAT32 USB drive and import via **Settings > Network > Load WiFi Settings from USB**.

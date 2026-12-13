@@ -12,6 +12,10 @@
 #include "backend_comm.h"
 #include "print_job_file.h"
 #include "print_state_rules.h"
+#ifdef DENEB_IMAGE_ADMIN
+#include "remote_activity.h"
+static lv_obj_t *remote_badge;
+#endif
 #include "ui_theme.h"
 #include "lvgl.h"
 #include "misc/cache/instance/lv_image_cache.h"
@@ -149,6 +153,37 @@ static void apply_badge_state(deneb_print_display_state_t state)
 }
 
 #ifndef DENEB_STATUS_ONLY
+extern const screen_ops_t screen_error;
+void error_screen_show(const char *, const char *, const char *);
+
+static bool saw_status, lost_status, last_active, show_recovery;
+static uint32_t restored_at;
+static lv_obj_t *cloud_badge;
+
+static const char *fault_help(const printer_state_t *s)
+{
+    if (!strcmp(s->error_category, "thermal"))
+        return "error.thermal";
+    if (!strcmp(s->error_category, "motion"))
+        return "error.motion";
+    if (!strcmp(s->error_category, "serial"))
+        return "error.serial";
+    if (!strcmp(s->error_category, "storage"))
+        return "error.storage";
+    return "error.other";
+}
+
+static void fault_details_cb(lv_event_t *e)
+{
+    (void)e;
+    const printer_state_t *s = backend_get_state();
+    if (!s->connected || !s->has_error || screen_mgr_depth() >= SCREEN_STACK_MAX)
+        return;
+    screen_mgr_push(&screen_error);
+    error_screen_show(s->error_key[0] ? s->error_key : locale_get("status.error"),
+                      s->error_detail, locale_get(fault_help(s)));
+}
+
 static void stop_btn_cb(lv_event_t *e)
 {
     (void)e;
@@ -177,7 +212,7 @@ static void pause_resume_btn_cb(lv_event_t *e)
     (void)e;
 
     const printer_state_t *s = backend_get_state();
-    if (backend_has_abort_print_context())
+    if (!s->connected || s->has_error || backend_has_abort_print_context())
         return;
 
     if (s->is_paused) {
@@ -302,6 +337,10 @@ static void set_thumb_source(int job_active)
 
 static void update_status(void)
 {
+#ifdef DENEB_IMAGE_ADMIN
+    if (remote_badge)
+        lv_obj_set_hidden(remote_badge, !deneb_remote_recent());
+#endif
     if (!status_screen) return;
 
     const printer_state_t *s = backend_get_state();
@@ -325,13 +364,22 @@ static void update_status(void)
     }
 #endif
     if (!s->connected) {
+#ifndef DENEB_STATUS_ONLY
+        lost_status = saw_status;
+        lv_obj_set_hidden(cloud_badge, true);
+        apply_badge_state(lost_status ? DENEB_PRINT_DISPLAY_STATE_ERROR :
+                                        DENEB_PRINT_DISPLAY_STATE_PREPARING);
+        set_label_text(state_label, locale_get(lost_status ? "status.lost" : "status.wait"));
+        set_file_label_text(locale_get(last_active ? "status.unknown_job" : "status.no_file"));
+#else
         apply_badge_state(DENEB_PRINT_DISPLAY_STATE_PREPARING);
         set_label_text(state_label, locale_get("status.preparing"));
+        set_file_label_text(locale_get("status.no_file"));
+#endif
         set_label_text(nozzle_temp_label, "-- / --");
         set_label_text(bed_temp_label, "-- / --");
         set_label_text(time_left_label, "Left --:--");
         set_progress(0);
-        set_file_label_text(locale_get("status.no_file"));
         set_btn_enabled(pause_resume_btn, 0);
         if (pause_resume_label)
             set_label_text(pause_resume_label, locale_get("print.pause"));
@@ -355,7 +403,24 @@ static void update_status(void)
 
     /* Printer state */
     apply_badge_state(display_state);
+#ifndef DENEB_STATUS_ONLY
+    saw_status = true;
+    if (lost_status) {
+        restored_at = lv_tick_get();
+        show_recovery = last_active && !job_active;
+        lost_status = false;
+    }
+    last_active = job_active;
+    if (job_active || lv_tick_elaps(restored_at) >= 10000)
+        show_recovery = false;
+    if (show_recovery)
+        display_name = locale_get("status.unknown_job");
+    lv_obj_set_hidden(cloud_badge, !job_active || !s->cloud_job_id[0]);
+    set_label_text(state_label, locale_get(s->has_error ? "error.details" :
+                                          display_state_locale_key(display_state)));
+#else
     set_label_text(state_label, locale_get(display_state_locale_key(display_state)));
+#endif
 
     /* Temperatures */
     set_temp_label(nozzle_temp_label, s->nozzle_temp_cur, s->nozzle_temp_set);
@@ -384,7 +449,7 @@ static void update_status(void)
                        locale_get(s->is_paused ? "print.resume" : "print.pause"));
     set_btn_enabled(pause_resume_btn,
                     ((job_active && s->is_printing) || s->is_paused) &&
-                    !aborting && !pausing);
+                    !s->has_error && !aborting && !pausing);
     set_btn_enabled(stop_btn, context.has_stoppable_context &&
                                   !stop_inflight &&
                                   !backend_is_stop_print_inflight());
@@ -444,6 +509,28 @@ static lv_obj_t *status_create(void)
     lv_obj_center(thumb);
     lv_image_set_inner_align(thumb, LV_IMAGE_ALIGN_CONTAIN);
     thumb_is_job = 0;
+#ifndef DENEB_STATUS_ONLY
+    cloud_badge = lv_label_create(thumb_frame);
+    lv_obj_set_style_text_font(cloud_badge, &deneb_font_12, 0);
+    lv_obj_set_style_bg_color(cloud_badge, lv_color_hex(UI_COLOR_CARD), 0);
+    lv_obj_set_style_bg_opa(cloud_badge, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(cloud_badge, lv_color_hex(UI_COLOR_CYAN), 0);
+    lv_obj_set_style_pad_all(cloud_badge, 3, 0);
+    lv_label_set_text(cloud_badge, locale_get("status.cloud_job"));
+    lv_obj_align(cloud_badge, LV_ALIGN_TOP_MID, 0, 3);
+    lv_obj_set_hidden(cloud_badge, true);
+#endif
+#ifdef DENEB_IMAGE_ADMIN
+    remote_badge = lv_label_create(thumb_frame);
+    lv_obj_set_style_text_font(remote_badge, &deneb_font_12, 0);
+    lv_obj_set_style_bg_color(remote_badge, lv_color_hex(UI_COLOR_WARN), 0);
+    lv_obj_set_style_bg_opa(remote_badge, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(remote_badge, lv_color_hex(0x04101F), 0);
+    lv_obj_set_style_pad_all(remote_badge, 3, 0);
+    lv_label_set_text(remote_badge, locale_get("status.remote"));
+    lv_obj_align(remote_badge, LV_ALIGN_BOTTOM_MID, 0, -3);
+    lv_obj_set_hidden(remote_badge, !deneb_remote_recent());
+#endif
 
     lv_obj_t *info_col = ui_create_transparent_box(top_row, 184, 116);
     lv_obj_set_flex_flow(info_col, LV_FLEX_FLOW_COLUMN);
@@ -459,6 +546,10 @@ static lv_obj_t *status_create(void)
     lv_obj_set_style_pad_ver(state_badge, 0, 0);
     lv_obj_set_style_shadow_width(state_badge, 0, 0);
     lv_obj_remove_flag(state_badge, LV_OBJ_FLAG_SCROLLABLE);
+#ifndef DENEB_STATUS_ONLY
+    lv_obj_set_clickable(state_badge, true);
+    lv_obj_add_event_cb(state_badge, fault_details_cb, LV_EVENT_CLICKED, NULL);
+#endif
 
     state_label = lv_label_create(state_badge);
     lv_label_set_text(state_label, locale_get("status.idle"));
@@ -561,6 +652,13 @@ static lv_obj_t *status_create(void)
 
 static void status_destroy(void)
 {
+#ifndef DENEB_STATUS_ONLY
+    cloud_badge = NULL;
+    saw_status = lost_status = last_active = show_recovery = false;
+#endif
+#ifdef DENEB_IMAGE_ADMIN
+    remote_badge = NULL;
+#endif
 #ifdef DENEB_STATUS_ONLY
     ram_checks_close();
 #endif

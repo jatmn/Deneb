@@ -8,7 +8,10 @@
 #include "locale.h"
 #include "ui_theme.h"
 #include "lvgl.h"
-#include "material_catalog.h"
+#include "material_browser.h"
+#ifdef DENEB_IMAGE_STORAGE
+#include "sd_card.h"
+#endif
 #include "print_profile.h"
 
 #include <stdint.h>
@@ -21,90 +24,100 @@ static lv_obj_t *status_label = NULL;
 static lv_obj_t *material_list = NULL;
 static char current_guid[64];
 
-static int import_usb_material_profiles(void)
-{
-    int imported = 0;
+static material_browser_t *browser;
+static lv_obj_t *filter_label;
+static void show_choices(void);
 
-    if (deneb_material_catalog_import_tree(DENEB_MATERIAL_IMPORT_USB_ROOT,
-                                           DENEB_MATERIAL_CATALOG_DIR,
-                                           DENEB_MATERIAL_IMPORT_MAX_DEPTH,
-                                           &imported) < 0)
-        return -1;
-    return imported;
-}
-
-static void update_material_highlights(void)
+static void choose(lv_event_t *event)
 {
-    if (!material_list)
+    unsigned i = (unsigned)(uintptr_t)lv_event_get_user_data(event);
+    if (!browser || !browser_row(browser, i))
         return;
-
-    uint32_t child_count = lv_obj_get_child_count(material_list);
-    for (uint32_t i = 0; i < child_count; i++) {
-        lv_obj_t *btn = lv_obj_get_child(material_list, (int32_t)i);
-        const deneb_print_profile_material_choice_t *choice =
-            deneb_print_profile_material_choice((size_t)i);
-        if (!btn || !choice)
-            continue;
-        bool active = current_guid[0] && strcmp(current_guid, choice->guid) == 0;
-        ui_style_btn(btn, active ? UI_BTN_SELECTED : UI_BTN_DEFAULT);
-        if (!active)
-            lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_CARD), 0);
+    if (browser->depth < 2) {
+        browser->filter[browser->depth++] = i;
+        show_choices();
+        return;
     }
-}
-
-static void update_current_material_status(void)
-{
-    const char *label = NULL;
-
-    current_guid[0] = '\0';
-    deneb_print_profile_read_loaded_material_guid(current_guid, sizeof(current_guid));
-    label = deneb_print_profile_material_label_from_guid(current_guid);
-
-    lv_label_set_text_fmt(status_label, locale_get("material.current_fmt"),
-                          label ? label
-                                : locale_get("material.current_unknown"));
-    update_material_highlights();
-}
-
-static void set_material_cb(lv_event_t *e)
-{
-    int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    const deneb_print_profile_material_choice_t *choice;
+    const deneb_material_record_t *entry = &browser->entries[i];
     char cmd[256];
-
-    if (idx < 0)
-        return;
-    choice = deneb_print_profile_material_choice((size_t)idx);
-    if (!choice)
-        return;
-
-    if (deneb_print_profile_format_set_material_command(choice->guid, cmd,
-                                                        sizeof(cmd)) < 0)
-        return;
-
-    if (system(cmd) == 0) {
-        snprintf(current_guid, sizeof(current_guid), "%s", choice->guid);
-        update_material_highlights();
-        lv_label_set_text_fmt(status_label, locale_get("material.set_fmt"),
-                              choice->label);
-    } else {
+    if (!browser_current(entry) ||
+        deneb_print_profile_format_set_material_command(entry->guid, cmd, sizeof(cmd)) ||
+        system(cmd) != 0) {
         lv_label_set_text(status_label, locale_get("settings.save_failed"));
+        return;
     }
+    snprintf(current_guid, sizeof(current_guid), "%s", entry->guid);
+    lv_label_set_text_fmt(status_label, "%s / %s / %s", entry->brand, entry->type, entry->color);
+    show_choices();
+}
+
+static void go_up(lv_event_t *e)
+{
+    (void)e;
+    if (browser && browser->depth) {
+        --browser->depth;
+        show_choices();
+    }
+}
+
+static void show_choices(void)
+{
+    if (!browser)
+        return;
+    lv_obj_clean(material_list);
+    unsigned depth = browser->depth;
+    if (depth) {
+        const char *brand = browser->entries[browser->filter[0]].brand;
+        const char *type = depth == 2 ? browser->entries[browser->filter[1]].type : "";
+        lv_label_set_text_fmt(filter_label, LV_SYMBOL_LEFT " %s / %s%s%s", brand,
+                              type, depth == 2 ? " / " : "",
+                              locale_get(depth == 1 ? "material.type" : "material.color"));
+    } else {
+        lv_label_set_text(filter_label, locale_get(browser->limited ? "material.limit" : "material.brand"));
+    }
+    for (unsigned i = 0; i < browser->count; ++i) {
+        const char *text = browser_row(browser, i);
+        if (!text) continue;
+        deneb_material_record_t *entry = &browser->entries[i];
+        char color[64];
+        if (depth == 2 && !deneb_print_profile_material_label_from_guid(entry->guid)) {
+            snprintf(color, sizeof(color), "%s  ·  %.8s", text, entry->guid);
+            text = color;
+        }
+        lv_obj_t *btn = ui_create_list_row(material_list, 300, 34, NULL, 0,
+                       text, &deneb_font_12, depth < 2, false, choose, (void *)(uintptr_t)i);
+        if (depth == 2 && !strcmp(entry->guid, current_guid))
+            ui_style_btn(btn, UI_BTN_SELECTED);
+    }
+    lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
 }
 
 static void import_material_cb(lv_event_t *e)
 {
-    int imported;
-
     (void)e;
+    if (!browser) return;
     lv_label_set_text(status_label, locale_get("material.importing"));
-    imported = import_usb_material_profiles();
-    if (imported >= 0) {
-        lv_label_set_text_fmt(status_label, "Imported %d material profile%s",
-                              imported, imported == 1 ? "" : "s");
-    } else {
-        lv_label_set_text(status_label, locale_get("settings.save_failed"));
+    int imported = 0;
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t lease;
+    if (deneb_sd_acquire(&lease)) {
+        lv_label_set_text(status_label, locale_get("storage.failed"));
+        return;
     }
+#endif
+    int rc = deneb_material_catalog_import_tree(DENEB_MATERIAL_IMPORT_USB_ROOT,
+                                                DENEB_MATERIAL_CATALOG_DIR,
+                                                DENEB_MATERIAL_IMPORT_MAX_DEPTH,
+                                                &imported);
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_release(&lease);
+#endif
+    if (rc < 0)
+        lv_label_set_text(status_label, locale_get("settings.save_failed"));
+    else
+        lv_label_set_text_fmt(status_label, "%s: %d", locale_get("material.import"), imported);
+    browser_load(browser);
+    show_choices();
 }
 
 static lv_obj_t *set_material_create(void)
@@ -124,33 +137,39 @@ static lv_obj_t *set_material_create(void)
     lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
 
+    ui_create_btn(screen, 300, 32, "", &deneb_font_12, UI_BTN_DEFAULT, go_up, NULL, &filter_label);
     material_list = ui_create_transparent_box(screen, 300, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(material_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_gap(material_list, 5, 0);
 
-    size_t count = deneb_print_profile_material_choice_count();
-    for (size_t i = 0; i < count; i++) {
-        const deneb_print_profile_material_choice_t *choice =
-            deneb_print_profile_material_choice(i);
-        if (!choice)
-            continue;
-        ui_create_list_row(material_list, 300, 34, NULL, 0,
-                           choice->label, &deneb_font_12,
-                           false, false, set_material_cb,
-                           (void *)(intptr_t)i);
+    browser = calloc(1, sizeof(*browser));
+    if (!browser) {
+        lv_label_set_text(status_label, locale_get("settings.save_failed"));
+        return screen;
     }
+    browser_load(browser);
+    deneb_print_profile_read_loaded_material_guid(current_guid, sizeof(current_guid));
+    lv_label_set_text(status_label, locale_get("material.current_unknown"));
+    for (unsigned i = 0; i < browser->count; ++i) {
+        const deneb_material_record_t *entry = &browser->entries[i];
+        if (!strcmp(current_guid, entry->guid))
+            lv_label_set_text_fmt(status_label, "%s / %s / %s", entry->brand, entry->type, entry->color);
+    }
+    show_choices();
 
     ui_create_list_row(screen, 300, 36, LV_SYMBOL_DOWNLOAD, UI_COLOR_CYAN,
                        locale_get("material.import"), &deneb_font_12,
                        false, false, import_material_cb, NULL);
 
-    update_current_material_status();
 
     return screen;
 }
 
 static void set_material_destroy(void)
 {
+    free(browser);
+    browser = NULL;
+    filter_label = NULL;
     screen = NULL;
     status_label = NULL;
     material_list = NULL;

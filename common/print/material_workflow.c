@@ -280,7 +280,8 @@ int deneb_material_payload(char *out, size_t size, const char *action,
                            int target, int previous, uint64_t request)
 {
     if (!out || !request || !action || (strcmp(action, "set") && strcmp(action, "load") &&
-                            strcmp(action, "unload")) ||
+                            strcmp(action, "unload") && strcmp(action, "feed") &&
+                            strcmp(action, "retract")) ||
         target < 0 || target > DENEB_GCODE_MAX_NOZZLE_TEMP_C ||
         previous < 0 || previous > DENEB_GCODE_MAX_NOZZLE_TEMP_C)
         return -1;

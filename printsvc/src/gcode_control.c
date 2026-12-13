@@ -341,9 +341,18 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
         return deneb_command_reply_ok(reply, reply_sz, "material target accepted");
     }
     deneb_gcode_material_move_sequence_t seq;
-    if (target != previous || !material_ready(svc, target) ||
-        deneb_gcode_build_material_move_sequence(!strcmp(action, "unload"), &seq))
+    if (target != previous || !material_ready(svc, target))
         goto refused;
+    if (!strcmp(action, "feed") || !strcmp(action, "retract")) {
+        if (deneb_gcode_format_extrude(!strcmp(action, "feed") ? 1 : -1,
+                                       DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN,
+                                       seq.move, sizeof(seq.move)))
+            goto refused;
+        seq.lines[0] = DENEB_GCODE_RESET_EXTRUDER;
+        seq.lines[1] = seq.move;
+    } else if (deneb_gcode_build_material_move_sequence(!strcmp(action, "unload"), &seq)) {
+        goto refused;
+    }
     svc->material_move_target = target;
     for (size_t i = 0; i < 2; i++) {
         strcpy(svc->gcode_queue[i], seq.lines[i]);

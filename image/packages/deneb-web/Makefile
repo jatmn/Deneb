@@ -15,7 +15,7 @@ define Package/deneb-web
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Deneb web UI, API and discovery
-  DEPENDS:=+libzmq-nc +libpthread +lighttpd +lighttpd-mod-proxy +lighttpd-mod-mbedtls +px5g-mbedtls
+  DEPENDS:=+libuci +libzmq-nc +libpthread +lighttpd +lighttpd-mod-proxy +lighttpd-mod-mbedtls +px5g-mbedtls
 endef
 
 CMAKE_SOURCE_SUBDIR:=web

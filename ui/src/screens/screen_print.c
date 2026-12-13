@@ -9,6 +9,8 @@
 #include "locale.h"
 #include "backend_comm.h"
 #include "print_job_file.h"
+#include "print_preview.h"
+#include "misc/cache/instance/lv_image_cache.h"
 #include "print_state_rules.h"
 #ifdef DENEB_IMAGE_STORAGE
 #include "storage_prompt.h"
@@ -105,7 +107,13 @@ static void scan_print_files(const char *path)
 
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL && file_count < MAX_FILES) {
-        if (deneb_print_file_is_candidate(ent->d_name)) {
+        struct stat entry;
+        if (deneb_print_file_is_candidate(ent->d_name) &&
+            (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
+             deneb_print_job_file_has_extension(ent->d_name, ".ufp")) &&
+            strlen(ent->d_name) < MAX_FILENAME &&
+            strlen(path) + 1 + strlen(ent->d_name) < MAX_FILE_PATH &&
+            !fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW) && S_ISREG(entry.st_mode)) {
             snprintf(file_entries[file_count].name, MAX_FILENAME, "%s", ent->d_name);
             snprintf(file_entries[file_count].path, MAX_FILE_PATH, "%s/%s",
                      path, ent->d_name);
@@ -200,6 +208,105 @@ static void start_btn_cb(lv_event_t *e)
         lv_label_set_text(status_msg, locale_get("print.send_failed"));
         fprintf(stderr, "touch-ui: failed to send JOB command for %s\n", selected_path);
     }
+}
+
+static int preview_fd = -1;
+static print_preview_t review;
+static lv_image_dsc_t picture = {
+    .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
+                .w = 116, .h = 116, .stride = 232 },
+    .data_size = 116 * 116 * 2
+};
+
+static void close_review(void)
+{
+    if (preview_fd >= 0) close(preview_fd);
+    preview_fd = -1;
+    if (picture.data) {
+        lv_image_cache_drop(&picture);
+        free((void *)picture.data);
+        picture.data = NULL;
+    }
+}
+
+static void confirm_job(lv_event_t *e)
+{
+    (void)e;
+    bool current = preview_fd >= 0 && preview_current(selected_path, &review);
+    screen_mgr_pop();
+    if (current)
+        start_btn_cb(NULL);
+    else
+        lv_label_set_text(status_msg, locale_get("print.changed"));
+}
+
+static void review_line(lv_obj_t *parent, const char *text, uint32_t color)
+{
+    lv_obj_t *line = lv_label_create(parent);
+    lv_obj_set_width(line, 292);
+    lv_label_set_long_mode(line, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(line, &deneb_font_12, 0);
+    lv_obj_set_style_text_color(line, lv_color_hex(color), 0);
+    lv_label_set_text(line, text);
+}
+
+static void review_profile(lv_obj_t *parent, const char *title, const char *guid,
+                           const char *size, uint32_t color)
+{
+    char line[192];
+    const char *label = deneb_print_profile_material_label_from_guid(guid);
+    deneb_material_record_t record;
+    if (!label && !deneb_material_catalog_lookup(guid, &record) && record.brand[0])
+        snprintf(line, sizeof(line), "%s   %s %s %s   /   %s", title, record.brand,
+                 record.type, record.color, *size ? size : "?");
+    else
+        snprintf(line, sizeof(line), "%s   %s   /   %s", title,
+                 label ? label : *guid ? guid : "?", *size ? size : "?");
+    review_line(parent, line, color);
+}
+
+static lv_obj_t *open_review(void)
+{
+    lv_obj_t *page = ui_create_screen(6, 2, true);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(page, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    review_line(page, selected_name, UI_COLOR_CYAN);
+    char proc[48];
+    preview_fd = preview_open(selected_path, &review, proc);
+    if (preview_fd < 0) {
+        review_line(page, locale_get("print.changed"), UI_COLOR_WARN);
+    } else if (deneb_print_job_file_has_extension(selected_path, ".ufp")) {
+        picture.data = preview_image(proc);
+        if (picture.data)
+            lv_image_set_src(lv_image_create(page), &picture);
+        review_line(page, locale_get("print.archive"), UI_COLOR_WARN);
+    } else {
+        review_line(page, locale_get("print.requirements"), UI_COLOR_TEXT_DIM);
+        review_profile(page, locale_get("print_conflict.loaded"), review.loaded, review.nozzle, UI_COLOR_TEXT);
+        review_profile(page, locale_get("print_conflict.required"), review.required.material_guid,
+                       review.required.nozzle_size, review.mismatch ? UI_COLOR_WARN : UI_COLOR_TEXT);
+        if (review.mismatch)
+            review_line(page, locale_get("print_conflict.title"), UI_COLOR_WARN);
+        ui_create_btn(page, 252, 36, locale_get(review.mismatch ? "print_conflict.continue" : "print.start"),
+                      &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
+    }
+    return page;
+}
+
+static const screen_ops_t screen_review = {
+    .name = "print.review", .create = open_review, .destroy = close_review, .show_back = true
+};
+
+static void review_cb(lv_event_t *e)
+{
+    (void)e;
+    if (!selected_path[0])
+        lv_label_set_text(status_msg, locale_get("print.select_first"));
+    else if (!backend_print_start_allowed())
+        lv_label_set_text(status_msg, locale_get("material.busy"));
+    else
+        screen_mgr_push(&screen_review);
 }
 
 static void change_material_cb(lv_event_t *e)
@@ -354,8 +461,8 @@ static lv_obj_t *print_create(void)
     lv_obj_set_flex_align(row1, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    ui_create_btn(row1, 151, 28, locale_get("print.start"), &deneb_font_12,
-                  UI_BTN_PRIMARY, start_btn_cb, NULL, NULL);
+    ui_create_btn(row1, 151, 28, locale_get("print.review"), &deneb_font_12,
+                  UI_BTN_PRIMARY, review_cb, NULL, NULL);
     ui_create_btn(row1, 151, 28, locale_get("menu.material"), &deneb_font_12,
                   UI_BTN_DEFAULT, change_material_cb, NULL, NULL);
 

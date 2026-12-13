@@ -5501,7 +5501,9 @@ static void test_material_catalog_scan_boundaries(void)
     assert(close(material_pipe[1]) == 0);
     snprintf(pipe_path, sizeof(pipe_path), "/proc/self/fd/%d", material_pipe[0]);
     assert(deneb_material_catalog_parse_file(pipe_path, parsed_guid,
-                                            sizeof(parsed_guid), &version) == 0);
+                                            sizeof(parsed_guid), &version) < 0);
+    assert(deneb_material_catalog_parse_fd(material_pipe[0], parsed_guid,
+                                          sizeof(parsed_guid), &version) == 0);
     assert(strcmp(parsed_guid, guid) == 0 && version == 8);
     assert(read(material_pipe[0], material, sizeof(material)) == (ssize_t)sizeof(material) - 512);
     assert(close(material_pipe[0]) == 0);

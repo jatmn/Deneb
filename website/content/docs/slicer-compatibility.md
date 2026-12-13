@@ -16,7 +16,9 @@ evidence is in
 ## Current support
 Developers can check a completed plain-text job with the offline
 [command checker](https://github.com/jatmn/Deneb/blob/main/docs/SLICER_COMPATIBILITY.md#offline-check-for-a-generated-file).
-It reports line numbers and rejection reasons. It cannot certify a profile,
+It reports line numbers and rejection reasons. The optional
+`--absolute-profile` check also looks for explicit absolute modes and
+an extrusion origin in a candidate export. It cannot certify a profile,
 verify that a move is safe, or prevent the printer from accepting an unchecked job.
 
 <div class="deneb-compare deneb-compare-3" aria-label="Slicer support matrix">

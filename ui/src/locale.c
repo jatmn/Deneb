@@ -19,7 +19,7 @@
 #define LOCALE_DIR      "/etc/deneb/locales"
 #endif
 #define MAX_FILE_SIZE   32768
-#define MAX_ENTRIES     320
+#define MAX_ENTRIES     352
 #define MAX_KEY_LEN     48
 #define MAX_VAL_LEN     128
 #define MAX_LANG_LEN    16
@@ -34,6 +34,14 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"menu.temp", "Temperature"},
     {"menu.settings", "Settings"},
     {"settings.admin", "Access and storage"},
+    {"release.check", "Check for update"},
+    {"release.info", "Contact deneb3d.dev once. No firmware is installed."},
+    {"release.busy", "Checking deneb3d.dev..."},
+    {"release.none", "No stable release published."},
+    {"release.newer", "Newer release available"},
+    {"release.current", "No newer release. Latest stable"},
+    {"release.dev", "Cannot compare this build. Latest stable"},
+    {"release.failed", "Could not check for updates. Try again."},
     {"admin.ssh", "Use a trusted network. Change the public root password (deneb) before enabling SSH."},
     {"admin.web", "Hiding Web pages leaves the REST API and Cura available."},
     {"admin.on", "On - tap to turn off"},
@@ -72,6 +80,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"setup.finish", "Finish"},
     {"setup.skip", "Continue once"},
     {"setup.retry", "Try again"},
+    {"status.remote", "LAN request"},
     {"status.idle", "Idle"},
     {"status.printing", "Printing"},
     {"status.paused", "Paused"},
@@ -131,6 +140,14 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"material.move", "Move Material"},
     {"material.finish_move", "Finish Material Move"},
     {"material.stop", "Stop"},
+    {"material.brand", "Choose brand"},
+    {"material.type", "Choose type"},
+    {"material.color", "Choose color"},
+    {"material.limit", "Choose brand (limited list)"},
+    {"print.changed", "File or settings changed. Refresh and review."},
+    {"print.requirements", "Material / nozzle (mm)"},
+    {"print.archive", "Preview only. Export G-code for USB."},
+    {"print.review", "Review print"},
     {"material.import", "Import Material"},
     {"material.insert_material", "Insert material and select an option below."},
     {"material.heat_unconfirmed", "Temperature change unconfirmed. Check target before continuing."},
@@ -179,6 +196,18 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"about.printer_id", "Printer ID"},
     {"about.certifications", "Certifications"},
     {"error.title", "Error"},
+    {"status.wait", "Waiting for status"},
+    {"status.lost", "Status lost"},
+    {"status.unknown_job", "Previous print outcome unknown"},
+    {"status.cloud_job", "Cloud job"},
+    {"error.details", "Error - tap for details"},
+    {"error.thermal", "Temperature fault. Keep clear of hot parts. Have the heater and sensor checked before use."},
+    {"error.motion", "Position may be unknown. Keep clear of the axes and check the motion system before use."},
+    {"error.serial", "Controller link fault. Printer state is uncertain. Check communication before sending another command."},
+    {"error.storage", "Storage fault. Check the card and job file when the printer is idle."},
+    {"error.other", "Record the fault and check the printer before reuse. Closing this report leaves the fault unchanged."},
+    {"digital_factory.unknown", "No status available"},
+    {"digital_factory.last_report", "Last cloud report"},
     {"error.er_code", "ER code"},
     {"error.ok", "OK"},
     {"confirm.title", "Confirm"},

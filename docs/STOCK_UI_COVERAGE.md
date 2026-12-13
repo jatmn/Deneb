@@ -16,6 +16,34 @@ against the extracted recovery image at `rootfs/home/cygnus/menu`.
 > `.deneb` packages and is replaced by the image installer
 > ([roadmap Phase 4](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)).
 
+## Interactive image comparison
+
+This is a 2026-12-12 source comparison and [host rehearsal](evidence/PRODUCT_PARITY_2026-12-12.md).
+The catalog below this table describes the older packages. Present and
+replaced describe development builds. The full installed comparison is pending.
+
+| Owner function | Development state | What remains |
+| --- | --- | --- |
+| Welcome and first setup | Replaced by the setup wizard | Real first start and persistence |
+| Status and fault pages | Present with fault details and cloud job state | Panel and fault injection |
+| Recovered print and update success | Missing durable records | Reconnect reports uncertainty. No automatic motion or success claim |
+| USB job choice and preparation | Present for plain G-code, with material and nozzle review | UFP preview only, file identity at service admission and target printing |
+| Brand, type and color | Present for supported imported labels and built-ins | Validate on the actual card and screen |
+| Leveling, material change and diagnostics | Replaced by guarded actions and summary export | Supervised application checks |
+| Digital Factory | Present with local reconnect coverage | Live clients, pairing, remote prints and sustained load |
+| Wi-Fi without USB | Replaced by client settings over Ethernet and HTTPS | Real association and fallback |
+| Access point and captive portal | Dropped by owner decision | Keep client-only mode |
+| Update notice | Replaced by manual stable-version lookup | Production release and target trust store |
+| Installation, update and reset | Missing live execution | Verified install, migration and recovery on hardware |
+
+## Remaining Deneb features
+
+Validate the full screen catalog, Cura failure paths and multi-hour service
+load. Complete local and USB file management, persistent history and
+degraded-state recovery. A temporary LAN activity record cannot identify
+individual operators. Third-party slicer profiles need real exports and
+supervised prints. Feedback sounds are deferred. No buzzer pin is driven.
+
 ## Stock Top Level
 
 Stock `MainMenuPage` exposes:
@@ -51,7 +79,7 @@ Deneb now exposes:
 | About | About, printer ID, certifications | Present. Deneb About shows version/project info, stock base version, printer ID, and stock certification text. |
 | Startup/status | Welcome/update success, recovered print, faults, cloud state | Partial. Deneb has status and error display, but stock recovery/update-success/cloud flows are not yet matched. |
 
-## Open Parity Gaps
+## Historical gaps on the stock-based packages
 
 These are scheduled in
 [roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware).

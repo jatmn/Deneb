@@ -238,6 +238,12 @@ setpoint and only acknowledges the command. For `load` or `unload` both
 temperatures must equal the current setpoint and the service requires fresh
 controller feedback. Raw manual extrusion is refused.
 
+The interactive Web API may request `feed` or `retract` with the same
+material fields, using the service host clock. Each moves only 1 mm
+at the existing material load rate. The Web server retains the request
+ID across its confirmation step. Both actions require the same live
+temperature and admission checks as Load and Unload.
+
 Macros use the same bounded 64-command manual queue as G-code, reserving a slot
 for a final `M400`. Dispatch remains available while the poll loop executes
 commands. Completion requires the final barrier and all outstanding ACKs;

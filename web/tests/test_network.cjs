@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: MPL-2.0
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { Blob } = require('node:buffer');
+
+const fields = Object.create(null);
+function field(id) { return fields[id] || (fields[id] = {hidden: true}); }
+const location = {protocol: 'http:'};
+let confirmed = false, admin = false, clicked = false, blob, revoked;
+let reply = {saved: true, reload: true};
+const calls = [], transfers = [];
+class FakeRequest {
+    constructor() { this.upload = {}; this.headers = {}; }
+    open(method, url) { assert.equal(method, 'POST'); assert.equal(url, '/api/v1/print_job'); }
+    setRequestHeader(name, value) { this.headers[name] = value; }
+    send(data) { assert.ok(data.file); transfers.push(this); }
+    abort() { this.onabort(); }
+}
+const context = {
+    window: {location}, confirm: () => confirmed, Blob,
+    XMLHttpRequest: FakeRequest,
+    FormData: class { append(key, file) { assert.equal(key, 'file'); this.file = file; } },
+    setTimeout: fn => fn(),
+    URL: {createObjectURL(data) { blob = data; return 'blob:fixture'; }, revokeObjectURL(url) { revoked = url; }},
+    document: {
+        getElementById: field,
+        createElement(tag) {
+            assert.equal(tag, 'a');
+            return {click() {
+                assert.equal(this.download, 'deneb-diagnostics.json');
+                assert.equal(this.href, 'blob:fixture');
+                clicked = true;
+            }};
+        }
+    },
+    Deneb: {
+        i18n: {t: key => key},
+        ui: {lastStatus: null},
+        api: {
+            token: 'fixture',
+            put(url, body) {
+                calls.push([url, body]);
+                return Promise.resolve(reply);
+            },
+            get(url) {
+                if (url === '/deneb/config') return Promise.resolve({image_admin: admin});
+                assert.equal(url, '/deneb/admin/diagnostics');
+                return Promise.resolve({schema: 1, connected: 0});
+            }
+        }
+    }
+};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/network.js'), 'utf8'), context);
+const client = context.Deneb.network;
+
+async function run() {
+    assert.match(client.controls(), /type="password"/);
+    assert.match(client.uploadControls(), /<progress/);
+    client.show(true);
+    await client.loadUpload();
+    assert.ok(field('client-settings').hidden && field('upload-card').hidden);
+    location.protocol = 'https:';
+    client.show(false);
+    await client.loadUpload();
+    assert.ok(field('client-settings').hidden && field('upload-card').hidden);
+    await client.download();
+    assert.ok(!clicked);
+    admin = true;
+    client.show(true);
+    await client.loadUpload();
+    assert.ok(!field('client-settings').hidden && !field('upload-card').hidden);
+    field('wifi-ssid').value = 'é'.repeat(17);
+    field('wifi-password').value = 'Synthetic value';
+    field('wifi-security').value = 'sae';
+    confirmed = true;
+    await client.save();
+    assert.equal(field('wifi-result').textContent, 'web.wifi.invalid');
+    field('wifi-ssid').value = 'Test test';
+    confirmed = false;
+    await client.save();
+    assert.equal(calls.length, 0);
+    confirmed = true;
+    const saving = client.save();
+    assert.equal(field('wifi-password').value, '');
+    assert.ok(field('wifi-save').disabled);
+    client.save();
+    await saving;
+    assert.deepEqual(calls, [['/deneb/admin/wifi', 'sae\nTest test\nSynthetic value']]);
+    assert.equal(field('wifi-result').textContent, 'web.wifi.saved');
+    reply = {saved: true, reload: false};
+    field('wifi-password').value = 'Synthetic value';
+    await client.save();
+    assert.equal(field('wifi-result').textContent, 'web.wifi.reload');
+    reply = null;
+    field('wifi-password').value = 'Synthetic value';
+    await client.save();
+    assert.equal(field('wifi-result').textContent, 'web.wifi.unconfirmed');
+    await client.download();
+    assert.ok(clicked);
+    assert.equal(revoked, 'blob:fixture');
+    assert.deepEqual(JSON.parse(await blob.text()), {schema: 1, connected: 0});
+
+    const file = {name: 'fixture.txt', size: 10};
+    field('upload-file').files = [file];
+    client.upload();
+    assert.equal(client.lastResult, 'web.upload.invalid');
+    file.name = 'fixture.ufp';
+    client.upload();
+    assert.equal(client.lastResult, 'web.upload.busy');
+    context.Deneb.ui.lastStatus = {connected: true, status: 'idle'};
+    confirmed = false;
+    client.upload();
+    assert.equal(transfers.length, 0);
+    confirmed = true;
+    client.upload();
+    client.upload();
+    assert.equal(transfers.length, 1);
+    assert.deepEqual(transfers[0].headers, {'X-Deneb-Request': '1', Authorization: 'Bearer fixture'});
+    transfers[0].upload.onprogress({lengthComputable: true, loaded: 10, total: 40});
+    assert.equal(field('upload-progress').value, 25);
+    client.cancel();
+    assert.equal(client.lastResult, 'web.upload.unknown');
+    assert.equal(client.transfer, null);
+    file.name = 'fixture.gcode';
+    client.upload();
+    transfers[1].upload.onload();
+    client.cancel();
+    assert.ok(field('upload-cancel').disabled && client.transfer);
+    transfers[1].status = 507;
+    transfers[1].onload();
+    assert.equal(client.lastResult, 'web.upload.space');
+    client.upload();
+    transfers[2].status = 201;
+    transfers[2].onload();
+    assert.equal(client.lastResult, 'web.upload.accepted');
+    await client.showJog();
+    assert.equal(field('jog-card').hidden, false);
+    const request = '9223372036859876543';
+    const directions = [];
+    context.Deneb.api.post = async (url, direction) => {
+        assert.equal(url, '/deneb/admin/jog');
+        directions.push(direction);
+        return {request, target: 210};
+    };
+    confirmed = false;
+    const count = calls.length;
+    await client.jog(true);
+    assert.equal(calls.length, count);
+    confirmed = true;
+    reply = {accepted: true};
+    const pending = client.jog(false);
+    client.jog(true);
+    await pending;
+    assert.deepEqual(directions, ['feed', 'retract']);
+    assert.deepEqual(calls.at(-1), ['/deneb/admin/jog', request]);
+    assert.equal(field('jog-result').textContent, 'web.jog.accepted');
+    assert.ok(!field('upload-start').disabled);
+}
+
+run().catch(err => { console.error(err); process.exitCode = 1; });

@@ -5,6 +5,16 @@
 #undef main
 #include "background_action.h"
 #include <assert.h>
+#include <sys/statvfs.h>
+
+static int storage_fd;
+static unsigned free_blocks;
+int __wrap_fstatvfs(int fd, struct statvfs *fs)
+{
+    if (fd != storage_fd) return -1;
+    *fs = (struct statvfs) { .f_frsize = 4096, .f_bavail = free_blocks };
+    return 0;
+}
 
 static deneb_sd_state_t storage = DENEB_SD_MISSING;
 
@@ -102,6 +112,13 @@ static void check_spool(int swap)
         .storage = { .filename = "job.gcode", .dest_path = JOB }
     };
     assert(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload));
+    storage_fd = upload.volume_fd;
+    free_blocks = 257;
+    assert(api_upload_spool_space(&upload, 4096) == 1);
+    assert(api_upload_spool_space(&upload, 4097) == 0);
+    free_blocks = 255;
+    assert(api_upload_spool_space(&upload, 0) == 0);
+    assert(api_upload_spool_space(&(api_print_upload_t){ .volume_fd = -1 }, 4) < 0);
     int fd = open(upload.staged_gcode, O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0 && write(fd, "data", 4) == 4 && !close(fd));
     if (swap == 1)

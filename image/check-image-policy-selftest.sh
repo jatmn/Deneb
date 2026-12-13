@@ -263,6 +263,10 @@ seed_clean "$root"
 sed -i "s/option mode 'sta'/option mode 'ap'/" "$root/etc/config/wireless"
 expect_fail "wireless AP mode" "configures access-point mode" "$root" "$manifest"
 
+seed_clean "$root"
+sed -i "s/config wifi-iface 'sta'/config wifi-iface 'default_radio0'/" "$root/etc/config/wireless"
+expect_fail "incorrect client section" "lacks the named sta client" "$root" "$manifest"
+
 # Enabled dropbear boot symlink must fail.
 seed_clean "$root"
 ln -s ../init.d/dropbear "$root/etc/rc.d/S19dropbear"

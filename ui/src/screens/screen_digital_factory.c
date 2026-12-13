@@ -145,13 +145,17 @@ static int status_value(const char *status, const char *key,
         return 0;
     out[0] = '\0';
     snprintf(needle, sizeof(needle), "%s=", key);
-    start = strstr(status, needle);
-    if (!start)
-        return 0;
+    start = status;
+    while (strncmp(start, needle, strlen(needle)) != 0) {
+        start += strcspn(start, " \t\r\n");
+        start += strspn(start, " \t\r\n");
+        if (!*start)
+            return 0;
+    }
     start += strlen(needle);
-    len = strcspn(start, "\r\n ");
+    len = strcspn(start, "\r\n \t");
     if (len >= out_size)
-        len = out_size - 1;
+        return 0;
     memcpy(out, start, len);
     out[len] = '\0';
     return out[0] != '\0';
@@ -175,7 +179,7 @@ static void format_status_text(const char *status, char *out, size_t out_size)
             snprintf(out, out_size, "%s",
                      locale_get("digital_factory.status_disconnect_failed"));
         } else {
-            snprintf(out, out_size, "%s", status ? status : "");
+            snprintf(out, out_size, "%s", locale_get("digital_factory.unknown"));
         }
         return;
     }
@@ -195,7 +199,7 @@ static void format_status_text(const char *status, char *out, size_t out_size)
                status_value(status, "pin", pin, sizeof(pin))) {
         locale_format_s(out, out_size, "digital_factory.status_pin_fmt", pin);
     } else {
-        snprintf(out, out_size, "%s", status);
+        snprintf(out, out_size, "%s", locale_get("digital_factory.unknown"));
     }
 }
 
@@ -222,7 +226,7 @@ static void refresh_status(void)
     char display[160];
 
     read_status(status, sizeof(status));
-    if (status[0] && status_label) {
+    if (status_label && (status[0] || (!bridge_is_busy() && !disconnect_armed))) {
         format_status_text(status, display, sizeof(display));
         lv_label_set_text(status_label, display);
         lv_obj_set_style_text_color(status_label, status_text_color(status), 0);
@@ -325,7 +329,7 @@ static lv_obj_t *df_create(void)
     lv_obj_set_style_pad_gap(status_card, 4, 0);
 
     info_label = lv_label_create(status_card);
-    lv_label_set_text(info_label, locale_get("digital_factory.service"));
+    lv_label_set_text(info_label, locale_get("digital_factory.last_report"));
     lv_obj_set_width(info_label, 272);
     lv_obj_set_style_text_align(info_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(info_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);

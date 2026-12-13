@@ -200,10 +200,10 @@ static bool load_configuration(cluster_configuration_t *next, const char *hostna
                                       next->current_firmware, sizeof(next->current_firmware));
     complete &= read_firmware_setting("ultimaker.version.latest", " ",
                                       next->latest_firmware, sizeof(next->latest_firmware));
-    complete &= read_uci_value("ultimaker.option.nozzle_size",
+    complete &= read_uci_value(DENEB_PROFILE_SECTION "nozzle_size",
                                nozzle, sizeof(nozzle)) != UCI_VALUE_ERROR;
     deneb_print_profile_normalize_nozzle_id(nozzle, next->nozzle_id, sizeof(next->nozzle_id));
-    complete &= read_uci_value("ultimaker.option.material_guid", next->material_guid,
+    complete &= read_uci_value(DENEB_PROFILE_SECTION "material_guid", next->material_guid,
                                sizeof(next->material_guid)) != UCI_VALUE_ERROR;
     if (!next->material_guid[0]) {
         snprintf(next->material_guid, sizeof(next->material_guid), "%s",
@@ -394,9 +394,12 @@ static void write_configuration(json_writer_t *w)
     json_obj_open(w);
     if (material_guid[0])
         json_str(w, "guid", material_guid);
-    json_str(w, "brand", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND);
-    json_str(w, "material", material_type);
-    json_str(w, "color", material_color);
+    deneb_material_record_t record;
+    bool imported = !deneb_print_profile_material_label_from_guid(material_guid) &&
+        !deneb_material_catalog_lookup(material_guid, &record) && record.brand[0];
+    json_str(w, "brand", imported ? record.brand : DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND);
+    json_str(w, "material", imported ? record.type : material_type);
+    json_str(w, "color", imported ? record.color : material_color);
     json_obj_close(w);
     json_obj_close(w);
     json_arr_close(w);

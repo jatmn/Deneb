@@ -48,6 +48,7 @@ typedef struct {
 #ifdef DENEB_IMAGE_STORAGE
 #include <stdbool.h>
 bool api_upload_spool_current(const api_print_upload_t *upload);
+int api_upload_spool_space(const api_print_upload_t *upload, size_t bytes);
 int api_upload_spool_stage(api_print_upload_t *upload);
 int api_upload_spool_publish(const api_print_upload_t *upload);
 void api_upload_spool_release(const api_print_upload_t *upload);

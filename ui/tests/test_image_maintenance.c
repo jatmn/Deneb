@@ -3,6 +3,7 @@
 #define DENEB_USB_ROOTS "usb"
 #include "../src/screens/screen_image_update.c"
 #include "../src/screens/screen_image_reset.c"
+#include "../src/screens/release_button.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -19,6 +20,74 @@ static lv_obj_t *visible(void)
     lv_obj_t *screen = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_update_layout(screen);
     return screen;
+}
+
+static void release_reply(const char *text)
+{
+    write_fixture("release-reply", text, strlen(text));
+}
+
+static void check_release_button(void)
+{
+    const char client[] =
+        "#!/bin/sh\nset -eu\n"
+        "test \"$*\" = '-q --proto =https --silent --fail --cacert "
+        "/etc/ssl/certs/ca-certificates.crt --connect-timeout 3 --max-time 5 "
+        "--max-filesize 32 --write-out \n%{http_code} https://deneb3d.dev/firmware/stable.txt'\n"
+        "printf . >> release-called\n"
+        "test ! -f stall || exec /bin/sleep 3\n"
+        "test ! -f fail || exit 60\n"
+        "exec /bin/cat release-reply\n";
+    write_fixture("mock-release", client, sizeof(client) - 1);
+    assert(!chmod("mock-release", 0700));
+    release_reply("none\n\n200");
+    lv_obj_t *page = lv_obj_create(lv_screen_active());
+    add_release_button(page);
+    refresh_release();
+    assert(access("release-called", F_OK) < 0 && errno == ENOENT);
+    lv_obj_send_event(release_check_button, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
+    for (int i = 0; i < 1000 && atomic_load(&release_state) == RELEASE_CHECKING; ++i)
+        usleep(1000);
+    refresh_release();
+    assert(!lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
+    assert(strstr(lv_label_get_text(check_result), "No stable release"));
+    struct stat st;
+    assert(!stat("release-called", &st) && st.st_size == 1);
+    lv_obj_delete(page);
+
+    char stable[DENEB_RELEASE_SIZE];
+    release_reply("1.10.0\n\n200");
+    assert(deneb_check_release("1.9.999999", stable) == DENEB_RELEASE_NEWER);
+    assert(!strcmp(stable, "1.10.0"));
+    assert(deneb_check_release("1.10.0", stable) == DENEB_RELEASE_CURRENT);
+    assert(deneb_check_release("2.0.0", stable) == DENEB_RELEASE_CURRENT);
+    assert(deneb_check_release("abcdef012345", stable) == DENEB_RELEASE_DEVELOPMENT);
+    assert(!strcmp(stable, "1.10.0"));
+    release_reply("999999.999999.999999\n200");
+    assert(deneb_check_release("0.0.0", stable) == DENEB_RELEASE_NEWER);
+    const char *invalid[] = {
+        "1.2.3\n302", "1.2.3\n404", "none\n500", "\n200", "1.2\n200",
+        "1.02.3\n200", "1.2.3-rc\n200", "1.2.3\n4.5.6\n200", "1000000.2.3\n200",
+        "1.2.3\n200........................................\n200"
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
+        release_reply(invalid[i]);
+        assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED && !stable[0]);
+    }
+    const char embedded[] = "1.2.3\0extra\n200";
+    write_fixture("release-reply", embedded, sizeof(embedded) - 1);
+    assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
+    release_reply("1.2.3\n200");
+    write_fixture("fail", "", 0);
+    assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
+    assert(!unlink("fail"));
+    write_fixture("stall", "", 0);
+    alarm(2);
+    assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
+    alarm(0);
+    assert(!unlink("stall") && !unlink("release-called"));
+    assert(!unlink("release-reply") && !unlink("mock-release"));
 }
 
 static void scan_and_wait(lv_obj_t *scan)
@@ -244,6 +313,7 @@ static void simulate_power_cycle(void)
 
 void test_image_maintenance(void)
 {
+    check_release_button();
     check_usb();
     check_refusals();
     assert(!mkdir("card", 0700));

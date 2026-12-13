@@ -399,6 +399,16 @@ static void prepare_upload_thumbnail(const char *archive, api_print_upload_t *up
         unlink(path);
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+static bool room_for_upload(const api_print_upload_t *upload, size_t bytes, http_response_t *resp)
+{
+    int room = api_upload_spool_space(upload, bytes);
+    if (room < 0) set_message_response(resp, 503, "Print storage unavailable");
+    if (!room) set_message_response(resp, 507, "Insufficient print storage");
+    return room > 0;
+}
+#endif
+
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload,
                                  http_response_t *resp,
@@ -448,6 +458,8 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 
     /* The private directory keeps publication atomic and bulk scratch off /tmp. */
 #ifdef DENEB_IMAGE_STORAGE
+    if (!room_for_upload(upload, (size_t)file.length, resp))
+        goto done;
     if (api_upload_spool_stage(upload) < 0) {
         set_message_response(resp, 503, "Print storage unavailable");
         goto done;
@@ -501,6 +513,11 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 
     if (atomic_load(cancelled))
         goto done;
+#ifdef DENEB_IMAGE_STORAGE
+    /* UFP may expand beyond the original upload size. */
+    if (!room_for_upload(upload, 0, resp))
+        goto done;
+#endif
     /* Read only the worker's private staging file. Registration consumes this
      * snapshot, so it never has to reopen the published upload by name. */
     deneb_print_job_file_metadata_init(&upload->metadata);

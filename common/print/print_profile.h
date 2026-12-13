@@ -13,6 +13,14 @@
 #define DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE "0.4"
 #define DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_ID "0.4 mm"
 
+#ifdef DENEB_IMAGE_STORAGE
+#define DENEB_PROFILE_CONFIG "deneb"
+#define DENEB_PROFILE_SECTION "deneb.system."
+#else
+#define DENEB_PROFILE_CONFIG "ultimaker"
+#define DENEB_PROFILE_SECTION "ultimaker.option."
+#endif
+
 typedef struct {
     const char *label;
     const char *guid;

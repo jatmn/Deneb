@@ -350,9 +350,11 @@ if(DENEB_IMAGE_ADMIN)
         message(FATAL_ERROR "Administration requires the interactive image")
     endif()
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_ADMIN)
+    target_sources(deneb-ui PRIVATE ../common/print/release_check.c)
     target_sources(deneb-ui PRIVATE src/screens/screen_admin.c ../common/print/admin_settings.c)
     if(NOT CMAKE_CROSSCOMPILING)
-        target_compile_definitions(deneb-ui PRIVATE DENEB_ADMIN_ROOT="/dev/null")
+        target_compile_definitions(deneb-ui PRIVATE DENEB_ADMIN_ROOT="/dev/null"
+            DENEB_RELEASE_CLIENT="/dev/null")
     endif()
 endif()
 
@@ -368,6 +370,16 @@ endif()
 
 if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
+    add_executable(deneb-material-browser-tests
+        tests/test_material_browser.c ../common/print/material_catalog.c ../common/print/print_job_file.c
+        ../common/print/print_profile.c ../common/print/print_state_rules.c)
+    target_include_directories(deneb-material-browser-tests PRIVATE src ../common/print ../common/lodepng)
+    target_compile_definitions(deneb-material-browser-tests PRIVATE
+        DENEB_IMAGE_STORAGE DENEB_MATERIAL_CATALOG_DIR="profiles")
+    target_compile_options(deneb-material-browser-tests PRIVATE -UNDEBUG -ffunction-sections)
+    target_link_options(deneb-material-browser-tests PRIVATE -Wl,--gc-sections)
+    add_test(NAME deneb-material-browser-tests COMMAND deneb-material-browser-tests)
+
     add_executable(deneb-touchscreen-motion-tests
         tests/test_motion_workflows.c
         ../common/print/buildplate_level.c
@@ -456,6 +468,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_executable(deneb-setup-tests
         tests/test_setup.c
         tests/test_image_maintenance.c
+        ../common/print/release_check.c
         src/screens/screen_language.c
         ../common/print/system_language.c
         src/app_fonts.c
@@ -468,6 +481,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_include_directories(deneb-setup-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-setup-tests PRIVATE
         DENEB_RESET_INPUT="reset-input"
+        DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=500
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread -Wl,--wrap=system)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
@@ -526,6 +540,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/screens/screen_material.c
         src/screens/screen_print.c
         src/screens/screen_print_conflict.c
+        ../common/print/print_profile.c
+        ../common/print/material_catalog.c
         ../common/print/gcode_command.c
         ../common/print/json_field.c
         ../common/print/material_workflow.c

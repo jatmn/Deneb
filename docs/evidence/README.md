@@ -5,6 +5,11 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [PRODUCT_PARITY_2026-12-12.md](PRODUCT_PARITY_2026-12-12.md) | Step 7 remote activity, guarded jog and candidate slicer output |
+| [TOUCH_PREPARATION_2026-12-12.md](TOUCH_PREPARATION_2026-12-12.md) | Step 7 materials, job review, fault and cloud state |
+| [WEB_WIFI_2026-12-12.md](WEB_WIFI_2026-12-12.md) | Step 7 client Wi-Fi, diagnostics and uploads |
+| [DF_CLIENT_SOAK_2026-12-12.md](DF_CLIENT_SOAK_2026-12-12.md) | Step 7 local reconnect and TLS cycles |
+| [RELEASE_CHECK_2026-12-12.md](RELEASE_CHECK_2026-12-12.md) | Step 7 manual release lookup |
 | [DIAGNOSTIC_SUMMARY_2026-12-12.md](DIAGNOSTIC_SUMMARY_2026-12-12.md) | Step 6 Bounded diagnostic summary for USB |
 | [WEB_RECOVERY_2026-12-12.md](WEB_RECOVERY_2026-12-12.md) | Step 6 Web edge, client recovery and asynchronous settings |
 | [LEVEL_CANCEL_2026-12-12.md](LEVEL_CANCEL_2026-12-12.md) | Step 6 Leveling cancellation and restart |

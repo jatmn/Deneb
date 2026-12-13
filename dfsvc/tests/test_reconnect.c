@@ -51,6 +51,7 @@ static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
 #undef zmq_poll
 #undef fclose
 #include <assert.h>
+#include "open_descriptors.h"
 
 static void publish_request(void *socket, const char *source, const char *target)
 {
@@ -97,8 +98,65 @@ static void read_status_contents(char *buf, size_t buf_sz)
     assert(fclose(fp) == 0);
 }
 
+static void expect_reply(void *output, const char *bridge)
+{
+    zmq_msg_t reply;
+    assert(zmq_msg_init(&reply) == 0);
+    assert(zmq_msg_recv(&reply, output, 0) > 0 && zmq_msg_more(&reply));
+    char action[32] = "", source[128] = "", target[160] = "", expected[160];
+    assert(read_key_parts(&reply, action, sizeof(action), source, sizeof(source),
+                          target, sizeof(target)) == 0);
+    assert(snprintf(expected, sizeof(expected), "%s/rpc@reply|D1", bridge) > 0);
+    assert(!strcmp(action, "rpc-reply") && !strcmp(source, SOURCE) && !strcmp(target, expected));
+    assert(zmq_msg_recv(&reply, output, 0) == 11 && !zmq_msg_more(&reply));
+    assert(!memcmp(zmq_msg_data(&reply), "\x81\xa8" "accepted\xc3", 11));
+    assert(!zmq_msg_close(&reply));
+    char extra;
+    assert(zmq_recv(output, &extra, 1, ZMQ_DONTWAIT) < 0 && errno == EAGAIN);
+}
+
+static void reconnect_cycles(void *input, void *output)
+{
+    unsigned baseline = open_descriptors();
+    bool want = false, requested = false;
+    char status[128];
+    for (int i = 0; i < 256; ++i) {
+        char bridge[48];
+        snprintf(bridge, sizeof(bridge), "deneb/df-bridge/%d", 1000 + i);
+        publish_request(output, bridge, CONNECT_SERVICE "@execute|D1");
+        wait_for_retry(input, input, 1, &want, &requested);
+        assert(want && requested);
+        expect_reply(output, bridge);
+
+        write_status_file(DF_STATE_RECONNECTING, "");
+        read_status_contents(status, sizeof(status));
+        assert(!strcmp(status, "state=reconnecting\n"));
+        if (!(i % 16)) {
+            g_fail_next_status_close = true;
+            write_status_file(DF_STATE_CONNECTED, "");
+            read_status_contents(status, sizeof(status));
+            assert(!status[0]);
+        }
+        write_status_file(DF_STATE_CONNECTED, "");
+        read_status_contents(status, sizeof(status));
+        assert(!strcmp(status, "state=connected\n"));
+
+        publish_request(output, bridge, DISCONNECT_SERVICE "@execute|D1");
+        wait_for_retry(input, input, 1, &want, &requested);
+        assert(!want && !requested);
+        expect_reply(output, bridge);
+        write_status_file(DF_STATE_DISCONNECTED, "");
+        read_status_contents(status, sizeof(status));
+        assert(!strcmp(status, "state=disconnected\n"));
+        assert(open_descriptors() == baseline);
+    }
+}
+
 int main(void)
 {
+    /* The disconnect handler calls UCI by name. Never run the host's UCI. */
+    assert(!setenv("PATH", "/dev/null", 1));
+    alarm(30);
     void *ctx = zmq_ctx_new();
     void *input = zmq_socket(ctx, ZMQ_PAIR);
     void *output = zmq_socket(ctx, ZMQ_PAIR);
@@ -122,18 +180,7 @@ int main(void)
     wait_for_retry(input, input, 3, &want_connect, &connect_requested);
     assert(monotonic_ms() - start < 2000);
     assert(want_connect && connect_requested);
-    zmq_msg_t reply;
-    assert(zmq_msg_init(&reply) == 0);
-    assert(zmq_msg_recv(&reply, output, 0) > 0 && zmq_msg_more(&reply));
-    char action[32] = "", source[128] = "", target[160] = "";
-    assert(read_key_parts(&reply, action, sizeof(action), source, sizeof(source),
-                          target, sizeof(target)) == 0);
-    assert(strcmp(action, "rpc-reply") == 0);
-    assert(strcmp(source, SOURCE) == 0);
-    assert(strcmp(target, "deneb/df-bridge/123/rpc@reply|D1") == 0);
-    zmq_msg_close(&reply);
-    assert(zmq_recv(output, data, sizeof(data), 0) == 11);
-    assert(memcmp(data, "\x81\xa8" "accepted\xc3", 11) == 0);
+    expect_reply(output, bridge);
 
     start = monotonic_ms();
     wait_for_retry(input, input, 0, &want_connect, &connect_requested);
@@ -190,7 +237,8 @@ int main(void)
         assert(elapsed >= 50 && elapsed < 1000);
     }
     assert(poll_connector_commands(input, input, &want_connect, &connect_requested));
-    assert(!want_connect);
+    assert(!want_connect && !connect_requested);
+    expect_reply(output, bridge);
 
     /* WebSocket readability must return 1. */
     assert(write(sv[1], "x", 1) == 1);
@@ -204,9 +252,9 @@ int main(void)
     /* Failed status-file write must not be cached; subsequent publish must retry. */
     {
         char status_buf[128];
-        snprintf(g_test_status_file, sizeof(g_test_status_file),
-                 "/tmp/deneb-df-status-test-%d", (int)getpid());
-        unlink(g_test_status_file);
+        char directory[] = "./df-status-XXXXXX";
+        assert(mkdtemp(directory));
+        snprintf(g_test_status_file, sizeof(g_test_status_file), "%s/status", directory);
         g_status_close_count = 0;
 
         write_status_file(DF_STATE_DISCONNECTED, "");
@@ -230,12 +278,14 @@ int main(void)
         write_status_file(DF_STATE_CONNECTED, "");
         assert(g_status_close_count == 3);
 
-        unlink(g_test_status_file);
+        reconnect_cycles(input, output);
+        assert(!unlink(g_test_status_file) && !rmdir(directory));
         g_test_status_file[0] = '\0';
     }
 
     zmq_close(output);
     zmq_close(input);
     zmq_ctx_term(ctx);
+    alarm(0);
     return 0;
 }

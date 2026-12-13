@@ -15,8 +15,10 @@
 #include "api_cluster.h"
 #ifdef DENEB_IMAGE_ADMIN
 #include "api_admin.h"
+#include "remote_activity.h"
 #endif
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -96,9 +98,14 @@ static const api_route_t routes[] = {
 
     /* Deneb extensions */
 #ifdef DENEB_IMAGE_ADMIN
+    {"POST", "/api/v1/deneb/admin/jog",                            api_jog_prepare,           1},
+    {"PUT",  "/api/v1/deneb/admin/jog",                            api_jog_submit,            1},
     {"GET",  "/api/v1/deneb/admin",                                api_admin_get,             1},
+    {"POST", "/api/v1/deneb/admin/release",                        api_admin_release_post,    1},
     {"PUT",  "/api/v1/deneb/admin/ssh",                            api_admin_ssh_put,         1},
     {"PUT",  "/api/v1/deneb/admin/password",                       api_admin_password_put,    1},
+    {"PUT",  "/api/v1/deneb/admin/wifi",                           api_admin_wifi_put,        1},
+    {"GET",  "/api/v1/deneb/admin/diagnostics",                    api_admin_diagnostics_get, 1},
 #endif
     {"GET",  "/api/v1/deneb/events",                               api_deneb_events_get,      0},
     {"GET",  "/api/v1/deneb/version",                              api_deneb_version_get,     0},
@@ -304,7 +311,11 @@ void api_http_route(const http_request_t *req, http_response_t *resp)
         if (strcmp(r->method, req->method) != 0) continue;
         if (match_path(r->pattern, req->path)) {
             /* Check auth if required */
-            if (r->requires_auth && !api_http_check_auth(req)) {
+            bool denied = r->requires_auth && !api_http_check_auth(req);
+#ifdef DENEB_IMAGE_ADMIN
+            deneb_remote_attempt(r->pattern, r->method, denied);
+#endif
+            if (denied) {
                 resp->status_code = 401;
                 /* Send Digest auth challenge so Cura can authenticate */
                 char challenge[256];
@@ -352,6 +363,7 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
         case 500: status_text = "Internal Server Error"; break;
         case 501: status_text = "Not Implemented"; break;
         case 503: status_text = "Service Unavailable"; break;
+        case 507: status_text = "Insufficient Storage"; break;
         default: status_text = "OK"; break;
     }
 

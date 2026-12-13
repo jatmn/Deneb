@@ -73,6 +73,16 @@ retractions, print sequencing or a supported slicer profile. The printer
 does not run this tool at job admission. Host-generated startup and prime
 sequences remain outside the file check.
 
+### Absolute-mode candidate exports
+
+Use `deneb-slicer-preflight --absolute-profile job.gcode` to test an
+absolute-mode export. The candidate must select G90 before motion, set
+M82 after G90 and use G92 E0 before the first extrusion move. After another
+G90, reselect M82. The checker rejects G91, M83, other origin changes and
+files without an extrusion field on a move. The ordinary command checks
+still apply. This developer convention gives no printable profile or
+geometry guarantee. See [the synthetic tests](evidence/PRODUCT_PARITY_2026-12-12.md).
+
 ## Draft configuration for unsupported slicers
 
 This is a compatibility-development starting point, not a release-ready profile:

@@ -21,6 +21,7 @@ static bool fixture_upgrade_header_is_text(const char *header, size_t length);
 #include <mbedtls/pk.h>
 #include <mbedtls/ssl_ticket.h>
 #include <psa/crypto_extra.h>
+#include "open_descriptors.h"
 
 typedef struct {
     mbedtls_net_context listener;
@@ -29,6 +30,8 @@ typedef struct {
     mbedtls_ssl_protocol_version version;
     bool expect_success;
     bool reject_upgrade;
+    bool unavailable;
+    unsigned cycle;
 } test_tls_server_t;
 
 static bool count_upgrade_reads;
@@ -134,7 +137,21 @@ static void serve_websocket(test_tls_server_t *server)
                            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                            "Sec-WebSocket-Accept: %s\r\n\r\n", accept);
         assert(len > 0 && (size_t)len < sizeof(response));
-        if (server->reject_upgrade) {
+        if (server->unavailable) {
+            const uint8_t busy[] = "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n";
+            assert(mbedtls_ssl_write(&ssl, busy, sizeof(busy) - 1) == (int)sizeof(busy) - 1);
+        } else if (server->cycle) {
+            assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
+            expect_client_ping(&ssl);
+            /* A distinct text frame per session followed by either a clean
+             * WebSocket close or a transport loss during the next frame. */
+            const uint8_t frames[] = {
+                0x81, 2, '0' + server->cycle / 10, '0' + server->cycle % 10,
+                (server->cycle & 2) ? 0x81 : 0x88, 2, 0x03, 0xe8
+            };
+            size_t n = sizeof(frames) - ((server->cycle & 2) ? 1 : 0);
+            assert(mbedtls_ssl_write(&ssl, frames, n) == (int)n);
+        } else if (server->reject_upgrade) {
             assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
         } else if (server->version == MBEDTLS_SSL_VERSION_TLS1_3) {
             assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
@@ -211,6 +228,23 @@ static void assert_idle_retries(ws_client_t *client, char *message, size_t cap)
     first_retry = 0;
 }
 
+static void assert_session_end(ws_client_t *client, unsigned cycle)
+{
+    assert(ws_send_control(client, 0x9, NULL, 0) == 0);
+    char message[16], expected[16];
+    snprintf(expected, sizeof(expected), "%02u", cycle);
+    int64_t deadline = monotonic_ms() + 2000;
+    int rc;
+    do {
+        assert(monotonic_ms() < deadline);
+        assert(ws_wait_readable(client, 1000) == 1);
+        rc = ws_read_text(client, message, sizeof(message));
+    } while (rc == WS_READ_IDLE);
+    assert(rc == 0 && !strcmp(message, expected));
+    assert(ws_wait_readable(client, 1000) == 1);
+    assert(ws_read_text(client, message, sizeof(message)) < 0);
+}
+
 static void assert_connection(test_tls_server_t *server, const char *host,
                               const char *ca_directory)
 {
@@ -243,9 +277,11 @@ static void assert_connection(test_tls_server_t *server, const char *host,
     reject_upgrade = false;
     count_upgrade_reads = false;
     bool connected = client.connected;
-    bool expect_connected = server->expect_success && !server->reject_upgrade;
+    bool expect_connected = server->expect_success && !server->reject_upgrade && !server->unavailable;
     assert((rc == 0) == expect_connected && connected == expect_connected);
-    if (connected && server->version == MBEDTLS_SSL_VERSION_TLS1_2) {
+    if (connected && server->cycle) {
+        assert_session_end(&client, server->cycle);
+    } else if (connected && server->version == MBEDTLS_SSL_VERSION_TLS1_2) {
         assert_buffered_frames(&client);
     } else if (connected) {
         char message[16];
@@ -262,6 +298,7 @@ static void assert_connection(test_tls_server_t *server, const char *host,
         assert(strcmp(message, "ok") == 0);
     }
     ws_free(&client);
+    assert(!client.connected && !client.upgrade_tail_len && !client.read_deadline_ms);
     int status;
     assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
@@ -295,5 +332,19 @@ int main(int argc, char **argv)
     server.version = MBEDTLS_SSL_VERSION_TLS1_3;
     server.expect_success = true;
     assert_connection(&server, "localhost", argv[3]);
+    /* The connector process stays alive across 32 refusals and the next
+     * successful upgrade on each retry. Only the loopback peer restarts. */
+    unsigned baseline = open_descriptors();
+    for (unsigned i = 1; i <= 32; ++i) {
+        server.cycle = i;
+        server.version = (i & 1) ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3;
+        server.unavailable = true;
+        assert_connection(&server, "localhost", argv[3]);
+        assert(open_descriptors() == baseline);
+        server.unavailable = false;
+        assert_connection(&server, "localhost", argv[3]);
+        assert(open_descriptors() == baseline);
+    }
+    mbedtls_psa_crypto_free();
     return 0;
 }

@@ -89,13 +89,13 @@ int deneb_print_profile_format_set_material_command(const char *guid,
 {
     int n;
 
-    if (!guid || !*guid || !out || out_sz == 0)
+    if (!deneb_print_is_cluster_guid(guid) || !out || out_sz == 0)
         return -1;
 
     n = snprintf(out, out_sz,
-                 "uci -q set ultimaker.option.material_guid='%s' && "
-                 "{ uci -q commit ultimaker || "
-                 "{ uci -q revert ultimaker.option.material_guid; false; }; }",
+                 "uci -q set " DENEB_PROFILE_SECTION "material_guid='%s' && "
+                 "{ uci -q commit " DENEB_PROFILE_CONFIG " || "
+                 "{ uci -q revert " DENEB_PROFILE_SECTION "material_guid; false; }; }",
                  guid);
     if (n < 0 || n >= (int)out_sz)
         return -1;
@@ -142,8 +142,8 @@ int deneb_print_profile_format_set_nozzle_command(const char *size,
         return -1;
 
     n = snprintf(out, out_sz,
-                 "uci set ultimaker.option.nozzle_size=%s && "
-                 "uci commit ultimaker",
+                 "uci set " DENEB_PROFILE_SECTION "nozzle_size=%s && "
+                 "uci commit " DENEB_PROFILE_CONFIG,
                  normalized);
     if (n < 0 || n >= (int)out_sz)
         return -1;
@@ -153,7 +153,7 @@ int deneb_print_profile_format_set_nozzle_command(const char *size,
 
 void deneb_print_profile_read_loaded_material_guid(char *out, size_t out_sz)
 {
-    read_line_command("uci -q get ultimaker.option.material_guid 2>/dev/null",
+    read_line_command("uci -q get " DENEB_PROFILE_SECTION "material_guid 2>/dev/null",
                       out, out_sz,
                       DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
@@ -168,7 +168,7 @@ void deneb_print_profile_read_loaded_cluster_material_guid(char *out,
 
 void deneb_print_profile_read_loaded_nozzle_size(char *out, size_t out_sz)
 {
-    read_line_command("uci -q get ultimaker.option.nozzle_size 2>/dev/null",
+    read_line_command("uci -q get " DENEB_PROFILE_SECTION "nozzle_size 2>/dev/null",
                       out, out_sz,
                       DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE);
 }

@@ -123,6 +123,10 @@ case "$*" in
     *) exit 2 ;;
 esac
 `);
+    helperScript('sbin/wifi', `
+test "$#" = 1 && test "$1" = reload || exit 2
+test ! -e fail-reload
+`);
     helperScript('bin/busybox', `
 test "$#" = 2 && test "$1" = passwd && test "$2" = root || exit 2
 IFS= read -r first
@@ -236,7 +240,7 @@ touch changed
     assert.equal(index.headers['cache-control'], 'no-store');
     assert.equal(index.headers['referrer-policy'], 'no-referrer');
     const assets = [...index.data.matchAll(/"(assets\/([a-f0-9]{64})\.(?:css|js))"/g)];
-    assert.equal(assets.length, 5);
+    assert.equal(assets.length, 7);
     for (const [, asset, digest] of assets) {
         const file = await request(true, '/' + asset);
         assert.equal(createHash('sha256').update(file.data).digest('hex'), digest);
@@ -275,6 +279,19 @@ touch changed
         return (await request(true, setup, 'POST', JSON.stringify({ ...fields, pairing_code: code }), web)).status;
     }
     const admin = '/api/v1/deneb/admin';
+    const release = (text, secure = true, headers = {}) =>
+        request(secure, admin + '/release', 'POST', text, { ...web, ...headers, 'Content-Type': 'text/plain' });
+    helperScript('mock-release', 'printf . >> release-count\nprintf "none\\n\\n200"\n');
+    assert.equal((await release('check')).status, 403);
+    const jog = (method, value) => request(true, admin + '/jog', method, value,
+        { ...web, 'Content-Type': 'text/plain' });
+    assert.equal((await jog('POST', 'feed')).status, 403);
+    const diagnostics = admin + '/diagnostics';
+    const wifi = (body, headers = {}, secure = true) =>
+        request(secure, admin + '/wifi', 'PUT', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
+    const fixture = "psk2\nTest ' station\nSynthetic key";
+    assert.equal((await wifi(fixture)).status, 403);
+    assert.equal((await request(true, diagnostics)).status, 403);
     const changeSSH = (body, headers = {}) =>
         request(true, admin + '/ssh', 'PUT', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
     const password = (body, headers = {}) =>
@@ -300,9 +317,46 @@ touch changed
     assert.equal(await pair(open, code), 403);
     fs.chmodSync(pairFile, 0o600);
     assert.equal(await pair(open, code), 200);
+    assert.equal((await wifi(fixture, {'X-Deneb-HTTPS': '1'}, false)).status, 403);
+    assert.equal((await request(false, diagnostics)).status, 403);
+    for (const invalid of ['none\nTest\n', 'ap\nTest\nSynthetic key', 'sae\n\nSynthetic key',
+        'psk2\nx\nshort', fixture + '\nmore', fixture + '\0', 'sae\n' + 'é'.repeat(17) + '\nSynthetic key'])
+        assert.equal((await wifi(invalid)).status, 400);
+    for (const cause of ['wrong-mode', 'second-iface', 'fail-commit']) {
+        fs.writeFileSync(path.join(root, cause), '');
+        assert.equal((await wifi(fixture)).status, 503);
+        fs.unlinkSync(path.join(root, cause));
+    }
+    assert.equal(fs.existsSync(path.join(root, 'committed-mode')), false);
+    const applied = await wifi(fixture);
+    assert.deepEqual(JSON.parse(applied.data), {saved: true, reload: true});
+    assert.equal(fs.readFileSync(path.join(root, 'committed-mode'), 'utf8'), 'psk2');
+    fs.writeFileSync(path.join(root, 'fail-reload'), '');
+    assert.deepEqual(JSON.parse((await wifi(fixture.replace('psk2', 'sae'))).data),
+        {saved: true, reload: false});
+    fs.unlinkSync(path.join(root, 'fail-reload'));
+    assert.equal(fs.readFileSync(path.join(root, 'committed-mode'), 'utf8'), 'sae');
+    assert.equal((await jog('POST', 'load')).status, 400);
+    assert.equal((await jog('POST', 'feed')).status, 409);
+    assert.equal((await jog('PUT', '123')).status, 409);
+    const report = await request(true, diagnostics);
+    assert.match(report.headers['cache-control'], /no-store/);
+    assert.deepEqual(JSON.parse(report.data), {
+        schema: 1, connected: 1, ack: 0, sent: 0, resend: 0, reject: 0,
+        printing: 0, paused: 0, fault: 0, air_manager: 0,
+        nozzle_deci_c: 0, bed_deci_c: 0, volume_deci_c: null
+    });
     assert.equal(fs.existsSync(pairFile), false);
     assert.equal(await pair(JSON.parse(body), code), 403);
     assert.equal(JSON.parse((await request(true, '/api/v1/deneb/config')).data).image_admin, true);
+    assert.equal((await release('check', false)).status, 403);
+    assert.equal((await release('https://other.invalid')).status, 400);
+    assert.equal((await release('check\x00')).status, 400);
+    assert.equal(fs.existsSync(path.join(root, 'release-count')), false);
+    const releaseReply = await release('check');
+    assert.equal(releaseReply.status, 200);
+    assert.deepEqual(JSON.parse(releaseReply.data), { result: 'none', stable: '' });
+    assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '.');
     assert.equal(JSON.parse((await request(true, admin)).data).ssh, false);
     for (const invalid of ['start', 'on\x00', 'on\n', ''])
         assert.equal((await changeSSH(invalid)).status, 400);
@@ -413,9 +467,22 @@ touch changed
     assert.equal(login.status, 200);
     const { token } = JSON.parse(login.data);
     assert.ok(token);
+    assert.equal((await jog('POST', 'feed')).status, 401);
+    assert.equal((await release('check')).status, 401);
+    assert.equal((await release('check', true, {Authorization: 'Bearer ' + token})).status, 200);
+    assert.equal((await wifi(fixture)).status, 401);
+    assert.equal((await request(true, diagnostics)).status, 401);
+    assert.equal((await wifi(fixture, {Authorization: 'Bearer ' + token})).status, 200);
+    assert.equal((await request(true, diagnostics, 'GET', '', {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await password('\ntest example')).status, 401);
     assert.equal((await changeSSH('off')).status, 401);
     assert.equal((await password('\ntest example', {Authorization: 'Bearer ' + token})).status, 200);
+    const audit = fs.readFileSync(path.join(root, 'deneb-remote.activity'), 'utf8');
+    assert.match(audit, /denied settings put/);
+    assert.match(audit, /routed settings put/);
+    assert.ok(audit.length <= 8192 && audit.length % 64 === 0);
+    for (const line of audit.trimEnd().split('\n'))
+        assert.match(line, /^\d+ (denied|routed) (settings|printer|cluster|job) (post|put|delete) *$/);
     const event = await request(true, '/api/v1/deneb/events?token=' + encodeURIComponent(token));
     assert.equal(event.status, 200);
     assert.match(event.data, /^data: /);

@@ -67,7 +67,11 @@ int main(int argc, char **argv)
     deneb_font_16 = lv_font_montserrat_16;
     lv_display_t *display = lv_display_create(320, 240);
     assert(display && locale_init("en") == 0 && df_create());
-    expect_status(1000, true, false, "", 1);
+    const char *unknown = locale_get("digital_factory.unknown");
+    expect_status(1000, true, false, unknown, 1);
+    write_file(DF_STATUS_FILE, "old_state=connected\n");
+    expect_status(1100, true, false, unknown, 1);
+    assert(unlink(DF_STATUS_FILE) == 0);
 
     connect_cb(NULL);
     assert(manual_commands == 1);
@@ -94,8 +98,8 @@ int main(int argc, char **argv)
     expect_status(15000, true, false, offline, 3);
     assert(unlink(DF_STATUS_FILE) == 0);
     write_file("binding", "bound");
-    expect_status(19000, true, false, offline, 3);
-    expect_status(20000, true, true, offline, 4);
+    expect_status(19000, true, false, unknown, 3);
+    expect_status(20000, true, true, unknown, 4);
 
     disconnect_cb(NULL);
     assert(manual_commands == 2);

@@ -1,0 +1,217 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+var Deneb = Deneb || {};
+
+Deneb.network = {
+    transfer: null,
+    lastResult: '',
+
+    jogControls: function() {
+        return '<section class="card" id="jog-card" hidden>' +
+            '<button id="jog-feed" data-i18n="web.jog.feed" onclick="Deneb.network.jog(true)">Feed 1 mm</button>' +
+            '<button id="jog-retract" data-i18n="web.jog.retract" onclick="Deneb.network.jog(false)">Retract 1 mm</button>' +
+            '<p role="status" data-i18n="web.jog.ready" id="jog-result"></p></section>';
+    },
+
+    showJog: function() {
+        var card = document.getElementById('jog-card');
+        if (!card || window.location.protocol !== 'https:') return;
+        return Deneb.api.get('/deneb/config').then(function(data) {
+            card.hidden = !data.image_admin;
+        }).catch(function() { card.hidden = true; });
+    },
+
+    jog: function(feed) {
+        var card = document.getElementById('jog-card');
+        if (!card || card.hidden || this.jogBusy || window.location.protocol !== 'https:') return;
+        var first = document.getElementById('jog-feed');
+        var second = document.getElementById('jog-retract');
+        var result = document.getElementById('jog-result');
+        var action = feed ? 'feed' : 'retract';
+        var sent = false;
+        var route = '/deneb/admin/jog';
+        first.disabled = second.disabled = this.jogBusy = true;
+        result.textContent = '';
+        return Deneb.api.post(route, action).then(function(data) {
+            if (card !== document.getElementById('jog-card') || card.hidden ||
+                    typeof data.request !== 'string' || !/^[0-9]{19,20}$/.test(data.request) ||
+                    !Number.isInteger(data.target)) return;
+            if (!confirm(Deneb.i18n.t('web.jog.' + action) + ' (' + data.target + ' °C)?')) return;
+            sent = true;
+            return Deneb.api.put(route, data.request).then(function(reply) {
+                if (!reply || reply.accepted !== true) throw Error();
+                result.textContent = Deneb.i18n.t('web.jog.accepted');
+            });
+        }).catch(function() {
+            result.textContent = Deneb.i18n.t(sent ? 'web.jog.check' : 'web.jog.ready');
+        }).finally(function() {
+            first.disabled = second.disabled = Deneb.network.jogBusy = false;
+        });
+    },
+
+    uploadControls: function() {
+        return '<section id="upload-card" class="card" hidden>' +
+            '<label for="upload-file" data-i18n="web.upload.file">G-code or UFP file</label>' +
+            '<input id="upload-file" class="input" type="file" accept=".gcode,.ufp">' +
+            '<button class="btn-primary btn-block" id="upload-start" onclick="Deneb.network.upload()" data-i18n="web.upload.start">Upload and print</button>' +
+            '<label for="upload-progress" data-i18n="web.jobs.progress">Progress</label>' +
+            '<progress id="upload-progress" max="100" value="0"></progress>' +
+            '<button id="upload-cancel" disabled onclick="Deneb.network.cancel()" data-i18n="web.upload.cancel">Cancel upload</button>' +
+            '<p role="status" id="upload-result"></p></section>';
+    },
+
+    loadUpload: function() {
+        var card = document.getElementById('upload-card');
+        if (!card || window.location.protocol !== 'https:') return;
+        return Deneb.api.get('/deneb/config').then(function(config) {
+            if (config.image_admin && card === document.getElementById('upload-card')) {
+                card.hidden = false;
+                Deneb.network.renderTransfer();
+            }
+        }).catch(function() { card.hidden = true; });
+    },
+
+    renderTransfer: function() {
+        var card = document.getElementById('upload-card');
+        if (!card || card.hidden) return;
+        var active = this.transfer;
+        document.getElementById('upload-start').disabled = !!active;
+        document.getElementById('upload-file').disabled = !!active;
+        document.getElementById('upload-progress').value = active ? active.percent : 0;
+        document.getElementById('upload-cancel').disabled = !active || active.sent;
+        document.getElementById('upload-result').textContent =
+            this.lastResult ? Deneb.i18n.t(this.lastResult) : '';
+    },
+
+    cancel: function() {
+        if (this.transfer && !this.transfer.sent) this.transfer.request.abort();
+    },
+
+    upload: function() {
+        var card = document.getElementById('upload-card');
+        if (!card || card.hidden || window.location.protocol !== 'https:' || this.transfer) return;
+        var input = document.getElementById('upload-file');
+        var file = input.files[0];
+        var state = Deneb.ui.lastStatus;
+        if (!file || !/\.(gcode|ufp)$/i.test(file.name) || !file.size || file.size >= 50 * 1024 * 1024) {
+            this.lastResult = 'web.upload.invalid';
+            return this.renderTransfer();
+        }
+        if (!state || !state.connected || state.status !== 'idle' || state.native_active ||
+                state.has_error || state.is_printing || state.is_paused) {
+            this.lastResult = 'web.upload.busy';
+            return this.renderTransfer();
+        }
+        if (!confirm(Deneb.i18n.t('web.upload.confirm') + '\n' + file.name)) return;
+        var req = new XMLHttpRequest();
+        var data = new FormData();
+        data.append('file', file);
+        var task = {request: req, percent: 0, sent: false};
+        this.transfer = task;
+        this.lastResult = '';
+        this.renderTransfer();
+        function finish(key) {
+            if (Deneb.network.transfer !== task) return;
+            Deneb.network.transfer = null;
+            Deneb.network.lastResult = key;
+            input.value = '';
+            Deneb.network.renderTransfer();
+            if (Deneb.ui.currentPage === 'jobs') Deneb.loadJobs();
+        }
+        req.upload.onprogress = function(event) {
+            if (!event.lengthComputable || !event.total) return;
+            task.percent = Math.floor(100 * event.loaded / event.total);
+            if (event.loaded >= event.total) task.sent = true;
+            Deneb.network.renderTransfer();
+        };
+        req.upload.onload = function() {
+            task.sent = true;
+            task.percent = 100;
+            Deneb.network.renderTransfer();
+        };
+        req.onload = function() {
+            if (req.status === 201 || req.status === 200) finish('web.upload.accepted');
+            else if (req.status === 507) finish('web.upload.space');
+            else finish('web.upload.unknown');
+        };
+        /* Stopping a browser transfer cannot revoke a job already accepted. */
+        req.onerror = req.ontimeout = req.onabort = function() { finish('web.upload.unknown'); };
+        try {
+            req.open('POST', '/api/v1/print_job');
+            req.timeout = 120000;
+            req.setRequestHeader('X-Deneb-Request', '1');
+            if (Deneb.api.token) req.setRequestHeader('Authorization', 'Bearer ' + Deneb.api.token);
+            req.send(data);
+        } catch (err) {
+            finish('web.upload.unknown');
+        }
+    },
+
+    controls: function() {
+        return '<section id="client-settings" class="card" hidden>' +
+            '<div class="card-title">Wi-Fi</div>' +
+            '<p data-i18n="web.wifi.note">Use Ethernet. Changing Wi-Fi can disconnect the printer.</p>' +
+            '<label for="wifi-ssid" data-i18n="web.wifi.ssid">Network name</label>' +
+            '<input class="input" id="wifi-ssid" maxlength="32" autocomplete="off" spellcheck="false">' +
+            '<label for="wifi-security" data-i18n="web.wifi.security">Security</label>' +
+            '<select class="input" id="wifi-security"><option value="psk2">WPA2</option><option value="sae">WPA3</option></select>' +
+            '<label for="wifi-password" data-i18n="web.wifi.password">Wi-Fi password</label>' +
+            '<input id="wifi-password" class="input" type="password" maxlength="63" autocomplete="new-password">' +
+            '<button class="btn-primary btn-block" id="wifi-save" onclick="Deneb.network.save()" data-i18n="web.wifi.save">Save Wi-Fi settings</button>' +
+            '<p role="status" id="wifi-result"></p>' +
+            '<button class="btn-block" id="diagnostics" onclick="Deneb.network.download()" data-i18n="web.diagnostics">Download redacted diagnostics</button>' +
+            '</section>';
+    },
+
+    show: function(allowed) {
+        var card = document.getElementById('client-settings');
+        if (card) card.hidden = !(allowed && window.location.protocol === 'https:');
+    },
+
+    available: function() {
+        var card = document.getElementById('client-settings');
+        return card && !card.hidden && window.location.protocol === 'https:';
+    },
+
+    save: function() {
+        var button = document.getElementById('wifi-save');
+        if (!this.available() || button.disabled || Deneb.savingAccess) return;
+        var name = document.getElementById('wifi-ssid').value;
+        var security = document.getElementById('wifi-security').value;
+        var secret = document.getElementById('wifi-password');
+        var feedback = document.getElementById('wifi-result');
+        if (!name.trim() || new Blob([name]).size > 32 ||
+                !/^[ -~]{8,63}$/.test(secret.value) || !secret.value.trim()) {
+            feedback.textContent = Deneb.i18n.t('web.wifi.invalid');
+            return;
+        }
+        if (!confirm(Deneb.i18n.t('web.wifi.note'))) return;
+        var body = security + '\n' + name + '\n' + secret.value;
+        secret.value = '';
+        button.disabled = true;
+        feedback.textContent = '';
+        return Deneb.api.put('/deneb/admin/wifi', body).then(function(data) {
+            if (!data || !data.saved) throw Error();
+            feedback.textContent = Deneb.i18n.t(data.reload ? 'web.wifi.saved' : 'web.wifi.reload');
+        }).catch(function() {
+            feedback.textContent = Deneb.i18n.t('web.wifi.unconfirmed');
+        }).finally(function() {
+            button.disabled = false;
+        });
+    },
+
+    download: function() {
+        if (!this.available()) return;
+        return Deneb.api.get('/deneb/admin/diagnostics').then(function(summary) {
+            if (!summary || summary.schema !== 1) throw Error();
+            var file = new Blob([JSON.stringify(summary) + '\n'], {type: 'application/json'});
+            var link = document.createElement('a');
+            var url = URL.createObjectURL(file);
+            link.href = url;
+            link.download = 'deneb-diagnostics.json';
+            link.click();
+            setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+        }).catch(function() {
+            Deneb.ui.showError(Deneb.i18n.t('web.settings.retry'));
+        });
+    }
+};

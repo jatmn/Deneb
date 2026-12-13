@@ -1,5 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../src/screens/screen_status.c"
+#ifndef DENEB_STATUS_ONLY
+#include "../src/screens/screen_error.c"
+#define WAIT_KEY "status.wait"
+#else
+#define WAIT_KEY "status.preparing"
+#endif
 
 #include <assert.h>
 #include <string.h>
@@ -33,7 +39,7 @@ int backend_stop_print(void) { stops++; return BACKEND_STOP_QUEUE_UNCLEARED; }
 
 const char *locale_get(const char *key)
 {
-    if (translated && strcmp(key, "status.preparing") == 0)
+    if (translated && strcmp(key, WAIT_KEY) == 0)
         return "Verbinden";
     if (translated && strcmp(key, "status.no_file") == 0)
         return "Geen bestand";
@@ -59,6 +65,8 @@ static void tick(lv_display_t *display)
 
 static void assert_label(lv_obj_t *label, const char *text)
 {
+    if (strcmp(lv_label_get_text(label), text))
+        fprintf(stderr, "Expected %s, got %s\n", text, lv_label_get_text(label));
     assert(strcmp(lv_label_get_text(label), text) == 0);
 }
 
@@ -92,7 +100,7 @@ int main(void)
     lv_display_set_flush_cb(display, flush_frame);
     screen_mgr_init();
     screen_mgr_push(&screen_status);
-    assert_label(state_label, "status.preparing");
+    assert_label(state_label, WAIT_KEY);
     assert_label(file_label, "status.no_file");
     assert_label(progress_label, "0%");
 #ifdef DENEB_STATUS_ONLY
@@ -108,7 +116,7 @@ int main(void)
     assert(lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
 #endif
     tick(display);
-    assert_label(state_label, "status.preparing");
+    assert_label(state_label, WAIT_KEY);
     assert_label(nozzle_temp_label, "-- / --");
     assert_steady(display);
 
@@ -184,8 +192,52 @@ int main(void)
     assert(lv_bar_get_value(progress_bar) == 43);
     assert_label(time_left_label, "Left 1:01:05");
 
+#ifndef DENEB_STATUS_ONLY
+    assert(lv_obj_is_hidden(cloud_badge));
+    strcpy(observed.cloud_job_id, "fixture");
+    tick(display);
+    assert(!lv_obj_is_hidden(cloud_badge));
+    observed.has_error = true;
+    strcpy(observed.error_key, "thermal_fault");
+    strcpy(observed.error_category, "thermal");
+    memset(observed.error_detail, 'W', sizeof(observed.error_detail) - 1);
+    tick(display);
+    assert_label(state_label, "error.details");
+    assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    lv_obj_send_event(state_badge, LV_EVENT_CLICKED, NULL);
+    assert(screen_mgr_depth() == 2);
+    assert_label(er_code_label, "thermal_fault");
+    assert_label(er_desc_label, observed.error_detail);
+    assert_label(er_action_label, "error.thermal");
+    lv_obj_update_layout(error_screen);
+    lv_obj_t *card = lv_obj_get_child(error_screen, 0);
+    lv_obj_t *dismiss = lv_obj_get_child(card, -1);
+    assert(lv_obj_get_y(dismiss) + lv_obj_get_height(dismiss) <= lv_obj_get_content_height(card));
+    lv_obj_send_event(dismiss, LV_EVENT_CLICKED, NULL);
+    assert(screen_mgr_depth() == 1 && observed.has_error);
+    assert(!pauses && !resumes && !stops);
+    observed.has_error = false;
+#endif
     observed.connected = false;
     tick(display);
+#ifndef DENEB_STATUS_ONLY
+    assert_label(state_label, "status.lost");
+    assert_label(file_label, "status.unknown_job");
+    assert(lv_obj_is_hidden(cloud_badge));
+    observed.connected = true;
+    observed.is_printing = false;
+    observed.progress = 0;
+    tick(display);
+    assert_label(state_label, "status.idle");
+    assert_label(file_label, "status.unknown_job");
+    assert(lv_obj_is_hidden(cloud_badge));
+    lv_tick_inc(10000);
+    tick(display);
+    observed.is_printing = true;
+    observed.progress = 43.0f;
+    observed.cloud_job_id[0] = 0;
+#endif
     assert_label(file_label, "status.no_file");
     assert_label(progress_label, "0%");
     assert(lv_bar_get_value(progress_bar) == 0);
@@ -231,7 +283,11 @@ int main(void)
 #endif
     observed.has_error = true;
     tick(display);
+#ifdef DENEB_STATUS_ONLY
     assert_label(state_label, "status.error");
+#else
+    assert_label(state_label, "error.details");
+#endif
 
     observed = (printer_state_t){0};
     stops = 0;
