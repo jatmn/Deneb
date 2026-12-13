@@ -38,6 +38,13 @@ assert.equal(sources.length, 3);
 api.disconnectSSE();
 
 async function testStatusFallback() {
+    for (const [status, body, rejected] of [
+        [400, {}, true], [403, {}, true], [503, {message: 'Settings unavailable'}, true],
+        [503, {outcome: 'unknown'}, false], [502, {}, false]
+    ]) {
+        context.fetch = async () => ({status, ok: false, json: async () => body});
+        await assert.rejects(api.put('/deneb/admin/ssh', 'off'), error => error.rejected === rejected);
+    }
     const updates = [];
     const requests = [];
     api.onStatus(data => updates.push(data.status));
