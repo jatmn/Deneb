@@ -69,7 +69,7 @@ Deneb.ui = {
         var empty = document.createElement('div');
         empty.className = 'jobs-empty';
         empty.setAttribute('data-i18n', i18nKey);
-        empty.textContent = fallback;
+        empty.textContent = Deneb.i18n.t(i18nKey, fallback);
         return empty;
     },
 
@@ -82,7 +82,7 @@ Deneb.ui = {
         return '';
     },
 
-    createJobsItem: function(name, metaText, statusText, statusClass) {
+    createJobsItem: function(name, metaText, statusText, statusClass, width) {
         var item = document.createElement('div');
         item.className = 'jobs-item';
 
@@ -107,18 +107,17 @@ Deneb.ui = {
 
         item.appendChild(main);
         item.appendChild(status);
+        if (width !== undefined) {
+            var bar = document.createElement('div');
+            bar.className = 'jobs-progress-bar';
+            var fill = document.createElement('div');
+            fill.className = 'jobs-progress-fill';
+            fill.style.width = width;
+            bar.appendChild(fill);
+            main.appendChild(bar);
+            item.readouts = {name: nameEl, meta: meta, badge: status, fill: fill};
+        }
         return item;
-    },
-
-    appendJobsProgress: function(item, progress) {
-        var main = item.firstChild;
-        var bar = document.createElement('div');
-        bar.className = 'jobs-progress-bar';
-        var fill = document.createElement('div');
-        fill.className = 'jobs-progress-fill';
-        fill.style.width = this.asNumber(progress, 0).toFixed(0) + '%';
-        bar.appendChild(fill);
-        main.appendChild(bar);
     },
 
     updateStatus: function(data) {
@@ -184,23 +183,31 @@ Deneb.ui = {
         }
 
         var container = document.getElementById('jobs-current');
-        if (container) {
-            container.textContent = '';
-            if (current) {
-                var elapsed = this.formatTime(current.time_elapsed || 0);
-                var total = current.time_total > 0 ? this.formatTime(current.time_total) : '--:--';
-                var left = (current.time_left || 0) > 0 ? this.formatTime(current.time_left) : '--:--';
-                var item = this.createJobsItem(
-                    current.name || 'Unknown',
-                    elapsed + ' / ' + total + ' \u00b7 ' + (Deneb.i18n.t('web.jobs.left') || 'left') + ': ' + left,
-                    current.state || '',
-                    current.state || ''
-                );
-                this.appendJobsProgress(item, current.progress);
-                container.appendChild(item);
+        if (container && current) {
+            var elapsed = this.formatTime(current.time_elapsed || 0);
+            var total = current.time_total > 0 ? this.formatTime(current.time_total) : '--:--';
+            var left = current.time_left > 0 ? this.formatTime(current.time_left) : '--:--';
+            var meta = elapsed + ' / ' + total + ' · ' + Deneb.i18n.t('web.jobs.left', 'left') + ': ' + left;
+            var name = current.name || 'Unknown';
+            var state = current.state || '';
+            var width = this.asNumber(current.progress, 0).toFixed(0) + '%';
+            var fields = container.firstChild && container.firstChild.readouts;
+            if (!fields) {
+                container.textContent = '';
+                container.appendChild(this.createJobsItem(name, meta, state, state, width));
             } else {
-                container.appendChild(this.createJobsEmpty('web.jobs.no_current', 'No active print job'));
+                if (fields.name.textContent !== name) fields.name.textContent = name;
+                if (fields.meta.textContent !== meta) fields.meta.textContent = meta;
+                if (fields.badge.textContent !== state) {
+                    fields.badge.textContent = state;
+                    var extra = this.jobStatusClass(state);
+                    fields.badge.className = extra ? 'jobs-item-status ' + extra : 'jobs-item-status';
+                }
+                if (fields.fill.style.width !== width) fields.fill.style.width = width;
             }
+        } else if (container && (!container.firstChild || container.firstChild.className !== 'jobs-empty')) {
+            container.textContent = '';
+            container.appendChild(this.createJobsEmpty('web.jobs.no_current', 'No active print job'));
         }
 
         var pending = document.getElementById('jobs-pending');
@@ -483,6 +490,7 @@ Deneb.ui = {
                 '<span id="auth-label" data-i18n="web.settings.require_auth">Require password</span>' +
                 '<button id="auth-toggle" disabled aria-pressed="false" aria-labelledby="auth-label" onclick="Deneb.toggleAuth()"></button>' +
                 '</div>' +
+                '<button id="settings-retry" hidden onclick="Deneb.loadSettings()" data-i18n="web.settings.retry">Settings unavailable. Retry</button>' +
                 '<label id="pair-label" hidden><span data-i18n="web.setup.pair">Pairing code from deneb-api --pair</span>' +
                 '<input type="password" class="input" id="pair-code" autocomplete="off" maxlength="16"></label>' +
                 '<label for="new-password" data-i18n="web.settings.new_password">New Password</label>' +

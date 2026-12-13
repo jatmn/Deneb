@@ -49,8 +49,8 @@ https://deneb3d.dev/docs/web-ui/
 
 ## Resource Evidence
 
-The files under `web/www` total 65.1 KiB (66,634 bytes). The HTML, stylesheet,
-scripts and one locale total 51,040 bytes on a cold load, excluding headers
+The files under `web/www` total 70.1 KiB (71,758 bytes). The HTML, stylesheet,
+scripts and the English locale total 54,839 bytes on a cold load, excluding headers
 and printer data. These are source file sizes. They do not measure flash
 allocation or runtime memory. Status events update the active page and the
 header. Unchanged status readings keep their text nodes.
@@ -234,10 +234,22 @@ Shared state, pending-job, formatting, macro, and command ownership is tracked i
 implementation-by-implementation migration logs here; this file should describe
 the current external behavior and remaining product gaps.
 
+## Browser languages and locale compatibility
+
+The compact dashboard remembers the selected language in this browser.
+The selector offers English, Dutch, German, French and Simplified Chinese.
+The touchscreen language is independent.
+
+The locale endpoint previously included extra touchscreen labels. Clients
+that use those keys should bundle the matching [touchscreen catalog](../ui/locales)
+with their application before updating. All previously returned browser keys
+remain available, including the pairing prompt and standalone heating label.
+The browser no longer downloads the other touchscreen strings.
+
 ## Deneb Extensions
 
 - `GET /api/v1/deneb/events` — SSE stream (1 Hz status updates)
-- `GET /api/v1/deneb/locale/{lang}` — browser labels (`web.*` keys only). The touchscreen uses its own files under `ui/locales`.
+- `GET /api/v1/deneb/locale/{lang}` — browser labels (`web.*` and `status.heating`).
 - `GET /api/v1/deneb/version` — Deneb version info
 - `POST /api/v1/deneb/setup` — First-connect setup
 - `POST /api/v1/deneb/auth` — Session authentication

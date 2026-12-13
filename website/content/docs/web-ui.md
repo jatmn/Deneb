@@ -67,6 +67,20 @@ form data, shared across pending uploads. Its Web server can close a stalled
 transfer after 30 seconds without progress. Check job status before retrying
 a disconnected upload.
 
+## Compact dashboard in development
+
+On a wide screen, Status puts print progress, temperatures and position side
+by side. On a phone the panels stack. In Settings, choose English, Dutch,
+German, French or Simplified Chinese. The browser remembers your choice
+independently of the touchscreen. If the password setting cannot be read,
+use **Retry** before changing it.
+
+For integrations, `GET /api/v1/deneb/locale/{lang}` now returns the browser
+labels (`web.*` and `status.heating`). Clients that used the extra touchscreen
+labels should bundle the corresponding
+[touchscreen catalog](https://github.com/jatmn/Deneb/tree/main/ui/locales)
+before updating.
+
 ## What it can do today
 
 <div class="deneb-mini-grid">

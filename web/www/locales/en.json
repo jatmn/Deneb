@@ -63,5 +63,6 @@
   "web.jobs.status": "Status",
   "web.jobs.progress": "Progress",
   "web.jobs.time_elapsed": "Elapsed",
-  "web.jobs.time_total": "Total"
+  "web.jobs.time_total": "Total",
+  "web.settings.retry": "Settings unavailable. Retry"
 }
