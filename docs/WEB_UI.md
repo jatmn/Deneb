@@ -27,6 +27,28 @@ a password or Open Access for the first time, or changing credentials
 from Open Access. A new code invalidates the last one. Keep the terminal
 and code private. The existing password still protects later changes.
 
+### Installed-image controls
+
+These controls require an interactive image with administration enabled.
+The status-only RAM build leaves them disabled. The browser shows them
+after setup over HTTPS. With Open Access, anyone on the trusted network
+can change the Wi-Fi connection or submit a print. Set a Web password
+before sharing that network.
+
+Use **Settings → Wi-Fi** over Ethernet. Enter the network name and
+WPA2 or WPA3 password. Saving can interrupt the current connection.
+Check the printer to confirm it joined the network. USB setup remains
+available. **Download redacted diagnostics** saves a local JSON file with
+connection and print state, temperatures and controller counters.
+
+In **Jobs**, select a G-code or UFP file. Confirm **Upload and print**
+only after checking the build plate. The printer may start immediately.
+The 50 MiB request limit includes multipart headers. You can cancel during
+reservation or file transfer. If another job is pending, wait for the queue
+to clear before submitting the same file again. If the result is uncertain, check Jobs
+and the printer before retrying. Stopping a transfer does not stop a print.
+See the [host evidence and remaining target checks](evidence/WEB_WIFI_2026-12-12.md).
+
 The following diagram describes the stock-based update.
 
 ```
@@ -47,10 +69,26 @@ For the Cura-specific discovery, plugin, and upload/start behavior, see
 [Cura integration](CURA_INTEGRATION.md). Operator setup is at
 https://deneb3d.dev/docs/web-ui/
 
+### Local network control
+
+Use a trusted, isolated LAN. A Web password protects administrative
+actions. Cura compatibility traffic remains open. Hiding Web pages leaves
+the API reachable. In Open Access, any LAN client can change Wi-Fi and
+exercise the enabled controls. The [temporary activity record](evidence/PRODUCT_PARITY_2026-12-12.md)
+and the Status badge report attempts. They do not establish who acted
+or whether the printer executed a request.
+
+**Control** can request one 1 mm feed or retraction. With the bed target
+off and nozzle already at temperature, POST `feed` or `retract` as
+plain text to `/api/v1/deneb/admin/jog`. Confirm by sending the returned
+decimal string as a plain-text PUT to the same path within five seconds.
+The one outstanding confirmation is replaced by the next preparation.
+Inspect the printer after an uncertain response. Never replay a move.
+
 ## Resource Evidence
 
-The files under `web/www` total 70.1 KiB (71,758 bytes). The HTML, stylesheet,
-scripts and the English locale total 54,839 bytes on a cold load, excluding headers
+The files under `web/www` total 104.7 KiB (107,187 bytes). The index, stylesheet,
+scripts and the English locale total 74,411 bytes on a cold load, excluding headers
 and printer data. These are source file sizes. They do not measure flash
 allocation or runtime memory. Status events update the active page and the
 header. Unchanged status readings keep their text nodes.
@@ -86,7 +124,7 @@ backend.
 
 | Responsibility | Direction |
 | --- | --- |
-| Static files, MIME types, index handling | **lighttpd**; add cache validators and immutable caching for versioned assets |
+| Static files, MIME types, index handling | **lighttpd** serves static responses with cache validators. The image caches digest-named JS and CSS as immutable |
 | HTTP connection handling, keep-alive, headers, limits, timeouts, slow clients | **lighttpd** wherever supported and measured |
 | Security headers and sensitive-path denial | **lighttpd** |
 | Maintenance/degraded page while the API restarts | **lighttpd** |
@@ -101,7 +139,7 @@ backend.
 The image uses built-in `mod_redirect`, `mod_access` and `mod_setenv`
 with `mod_proxy` and `mod_mbedtls` as loadable modules. The maintenance
 service controls the whole proxy and its API. Stopping both is distinct
-from the planned browser-only switch, which must leave Cura available.
+from the interactive browser-only switch, which leaves Cura available.
 
 The stock-based lighttpd 1.4.85 build includes only `mod_access`,
 `mod_alias`, `mod_indexfile`, `mod_staticfile`, `mod_setenv`, and `mod_proxy`.
@@ -119,7 +157,7 @@ streaming uploads, SSE, Cura compatibility, and recovery behavior.
 
 | Finding | Implication |
 | --- | --- |
-| The image's lighttpd configuration sets 30-second network read and write idle limits and caps ordinary bodies at 4 KiB | Multipart POSTs allow 50 MiB including form overhead. Both HTTP and HTTPS reject larger declared bodies at the proxy. |
+| The image's lighttpd configuration sets 30-second network read and write idle limits and caps ordinary bodies at 4 KiB | Only multipart POSTs to the print upload routes allow 50 MiB including form overhead. Both HTTP and HTTPS reject larger declared bodies at the proxy. |
 | lighttpd `server.max-connections` is 8 and the API `MAX_SSE_CLIENTS` is 4 | The limits and proxy/backend connection accounting must be tested together; do not merely raise limits without resource and denial-of-service bounds. |
 | lighttpd streams SSE responses and `deneb-api` releases the client slot when the proxy disconnects | The host proxy test verifies that all four connections return to the descriptor baseline after disconnect. |
 | lighttpd streams multipart bodies with a known length. The API writes one chunk of up to 8 KiB per ready upload, limits pending bodies to 50 MiB in total, and closes an upload after 30 seconds without progress | REST and SSE can continue while an upload is waiting on the client. The API releases incomplete bodies when the proxy disconnects. Lighttpd decodes chunked requests before forwarding them. |
@@ -144,6 +182,13 @@ covers split requests, idle peers, a second API owner and four streams
 reconnecting through the running proxy after an API restart. The installed
 starvation and descriptor behavior still require a current-image retest.
 
+The [image HTTPS recovery test](evidence/WEB_RECOVERY_2026-12-12.md)
+keeps four live streams open during a delayed settings operation. A fifth
+receives HTTP 503. When both live delivery and REST polling fail, the
+browser hides stale print controls and links to `/maintenance.html`. That
+page works while the proxy is up and the Web pages are enabled. It cannot
+report whether a job is still running. Check the printer before retrying.
+
 The frontend should remain framework-free. Product work
 should focus on lifecycle accuracy, storage/upload UX, security, diagnostics,
 updates/rollback, accessibility, and hardware-backed browser workflows. See
@@ -161,7 +206,12 @@ Implemented local API surface:
   the SSE status stream)
 - `GET /api/v1/print_job` — current print job
 - `GET /api/v1/system` — system information
-- `POST /api/v1/print_job` — initial multipart upload and start handler
+- `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send
+  `reserve` as plain text to obtain a single-use upload key.
+- `POST /api/v1/print_job` — multipart upload and start handler. The
+  interactive browser includes the reserved `Idempotency-Key` on each
+  attempt. [Retry tests](evidence/UPLOAD_RECEIPTS_2026-12-12.md) cover
+  refusals before registration and lost replies after acceptance.
 - `PUT /api/v1/print_job/state` — pause/resume/cancel
 - `GET /cluster-api/v1/materials` and `POST /cluster-api/v1/materials` — Cura material compatibility data/import
 - `GET /cluster-api/v1/printers` — Cura local-network single-printer status

@@ -14,6 +14,10 @@ typedef struct {
     bool has_bed;
     bool confirmed;
     bool previous_hot;
+    uint8_t position_sequence;
+    bool position_expected;
+    bool position_seen;
+    bool position_confirmed;
 } deneb_resume_probe_t;
 
 typedef struct {

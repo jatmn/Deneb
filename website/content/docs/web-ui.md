@@ -5,19 +5,36 @@ subtitle: "A lightweight, trusted-LAN browser dashboard served directly from the
 badge: "MVP · Trusted LAN"
 badgeType: warn
 audience: "Full Deneb stack"
-artifact: "http://PRINTER_IP/"
+artifact: "https://PRINTER_IP/"
 weight: 50
 ---
 
-Deneb adds a local-network browser UI that stock UltiMaker 2+ Connect firmware
-did not ship. On a printer running Deneb it is available at
-`http://PRINTER_IP/`.
+The status-only RAM test leaves the Web service off. The following
+controls are in the interactive development build. They have computer
+tests and still need verification on the printer.
+
+**Use a trusted network.** In Open Access anyone on the network can
+change Wi-Fi, interrupt connectivity or request a print. A password
+protects Web actions. Cura routes still accept unauthenticated requests.
+The LAN request badge on the touchscreen reports recent attempts,
+including refusals. It does not identify a user.
+
+- **Settings** offers client Wi-Fi setup over Ethernet, a diagnostic
+  summary and a manual check for a stable release. Checking never installs.
+  The interactive image uses the built-in HTTPS client without signing
+  into a cloud account. The RAM monitor omits this control.
+- **Jobs** shows transfer progress. You can cancel while the browser
+  is sending. Check job status before trying again after an interruption.
+- **Control** offers a single 1 mm feed or retraction when the bed
+  target is off and nozzle feedback matches its hot target. Confirm
+  within five seconds. The control never starts heating. If the result
+  is uncertain, check the printer before another request.
 
 <div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
   <div class="deneb-arch-node">
     <span class="deneb-arch-node-step">01 · Client</span>
     <span class="deneb-arch-node-title">LAN Browser</span>
-    <span class="deneb-arch-node-desc">Opens <code>http://PRINTER_IP/</code> on your home or workshop network.</span>
+    <span class="deneb-arch-node-desc">Opens <code>https://PRINTER_IP/</code> on your home or workshop network.</span>
   </div>
   <div class="deneb-arch-node">
     <span class="deneb-arch-node-step">02 · HTTP Front End</span>
@@ -46,8 +63,10 @@ did not ship. On a printer running Deneb it is available at
 1. Use a printer that runs Deneb. [Installing Deneb](/docs/quick-start/) says what is available today.
 2. Put the printer on Ethernet or Wi-Fi ([Wi-Fi](/docs/wifi-setup/) /
    [Ethernet](/docs/ethernet-setup/)).
-3. Browse to `http://PRINTER_IP/`.
-4. On first visit, set a Web UI password or choose Open Access.
+3. Browse to `https://PRINTER_IP/`.
+4. Verify the certificate fingerprint locally. Follow the
+   [first-use pairing instructions](/docs/quick-start/) to set a password
+   or choose Open Access.
 
 <div class="deneb-compare" aria-label="Web UI authentication vs Cura cluster endpoints">
   <div class="deneb-compare-card is-accent">
@@ -65,7 +84,10 @@ did not ship. On a printer running Deneb it is available at
 The image under development limits multipart uploads to 50 MiB including
 form data, shared across pending uploads. Its Web server can close a stalled
 transfer after 30 seconds without progress. Check job status before retrying
-a disconnected upload.
+a disconnected upload. In the interactive image, retry the same file from
+the same browser and printer address. The browser keeps the request key
+after a lost response so the printer can report an earlier acceptance.
+Clearing site data or switching browsers can start a second print.
 
 ## Compact dashboard in development
 

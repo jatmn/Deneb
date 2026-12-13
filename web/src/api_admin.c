@@ -1,0 +1,323 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#include "api_admin.h"
+#include "release_check.h"
+#include "admin_settings.h"
+#include "manual_request.h"
+#include "material_workflow.h"
+#include "command_format.h"
+#include <inttypes.h>
+#include "api_auth.h"
+#include "backend_zmq.h"
+#include "diagnostics_export.h"
+#include "sd_card.h"
+#include "web_pairing.h"
+
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+
+static void reject(http_response_t *resp, int code)
+{
+    resp->status_code = code;
+    api_http_set_body_str(resp, "{\"message\":\"Settings unavailable\",\"outcome\":\"rejected\"}");
+}
+
+/* Authentication already ran in api_http_route. Only the image's HTTPS
+ * proxy supplies this marker. No remote administration before pairing. */
+static bool allowed(const http_request_t *req, http_response_t *resp)
+{
+    if (!req->image_https || !api_auth_is_setup_complete()) {
+        reject(resp, 403);
+        return false;
+    }
+    if (resp->admin_action == ADMIN_BUSY) {
+        reject(resp, 503);
+        return false;
+    }
+    if (req->query[0] || (strcmp(req->method, "GET") &&
+        (strcmp(req->content_type, "text/plain") ||
+         req->body_len != (int)strlen(req->body)))) {
+        reject(resp, 400);
+        return false;
+    }
+    return true;
+}
+
+void api_admin_get(const http_request_t *req, http_response_t *resp)
+{
+    if (allowed(req, resp)) resp->admin_action = ADMIN_READ;
+}
+
+static void read_settings(http_response_t *resp)
+{
+    deneb_sd_layout_t layout;
+    unsigned long long data = 0, logs = 0;
+    if (deneb_sd_format_plan(&layout)) {
+        data = layout.data_sectors / 2048;
+        logs = layout.log_sectors / 2048;
+    }
+    int ssh = deneb_ssh_running();
+    char buf[160];
+    snprintf(buf, sizeof(buf),
+             "{\"ssh\":%s,\"data_mib\":%llu,\"logs_mib\":%llu}",
+             ssh < 0 ? "null" : ssh ? "true" : "false", data, logs);
+    api_http_set_body_str(resp, buf);
+}
+
+void api_upload_reserve_post(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (strcmp(req->body, "reserve"))
+        reject(resp, 400);
+    else
+        resp->admin_action = ADMIN_RESERVE;
+}
+
+static void reserve_upload(http_response_t *resp)
+{
+    char key[UPLOAD_KEY_LEN + 1], body[64];
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    int result = deneb_sd_acquire(&lease);
+    if (!result) result = upload_reserve(lease.volume, key);
+    deneb_sd_release(&lease);
+#else
+    /* Host-only HTTPS fixture, isolated working directory. */
+    int fd = open(".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    int result = fd < 0 ? -1 : upload_reserve(fd, key);
+    if (fd >= 0) close(fd);
+#endif
+    if (result) {
+        reject(resp, 503);
+        return;
+    }
+    snprintf(body, sizeof(body), "{\"key\":\"%s\"}", key);
+    api_http_set_body_str(resp, body);
+}
+
+void api_admin_release_post(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (strcmp(req->body, "check"))
+        reject(resp, 400);
+    else
+        resp->admin_action = ADMIN_RELEASE;
+}
+
+static void check_release(http_response_t *resp)
+{
+    char stable[DENEB_RELEASE_SIZE];
+    const char *result;
+    switch (deneb_check_release(DENEB_VERSION, stable)) {
+    case DENEB_RELEASE_NONE: result = "none"; break;
+    case DENEB_RELEASE_NEWER: result = "newer"; break;
+    case DENEB_RELEASE_CURRENT: result = "current"; break;
+    case DENEB_RELEASE_DEVELOPMENT: result = "development"; break;
+    default:
+        reject(resp, 503);
+        return;
+    }
+    char json[96];
+    snprintf(json, sizeof(json), "{\"result\":\"%s\",\"stable\":\"%s\"}", result, stable);
+    api_http_set_body_str(resp, json);
+}
+
+void api_admin_ssh_put(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (strcmp(req->body, "on") && strcmp(req->body, "off"))
+        reject(resp, 400);
+    else
+        resp->admin_action = !strcmp(req->body, "on") ? ADMIN_SSH_ON : ADMIN_SSH_OFF;
+}
+
+/* Two lines of text. A fresh pairing code (empty for a signed-in owner),
+ * followed by the exact password. Neither value goes in the URL or argv. */
+void api_admin_password_put(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    const char *split = strchr(req->body, '\n');
+    if (!split || !deneb_ssh_password_valid(split + 1)) {
+        reject(resp, 400);
+        return;
+    }
+    size_t len = strlen(split + 1);
+    if (len >= sizeof(resp->admin_password)) {
+        reject(resp, 400);
+        return;
+    }
+    if (api_auth_is_disabled()) {
+        char code[17] = {0};
+        if (split - req->body != 16) {
+            reject(resp, 403);
+            return;
+        }
+        memcpy(code, req->body, 16);
+        if (!web_pair_consume(code)) {
+            reject(resp, 403);
+            return;
+        }
+        resp->admin_action = ADMIN_PAIRED_PASSWORD;
+    } else {
+        if (split != req->body || strncasecmp(req->authorization, "Bearer ", 7)) {
+            reject(resp, 403);
+            return;
+        }
+        resp->admin_action = ADMIN_PASSWORD;
+    }
+    memcpy(resp->admin_password, split + 1, len + 1);
+}
+
+void api_admin_execute(http_response_t *resp)
+{
+    bool saved;
+    switch (resp->admin_action) {
+    case ADMIN_READ:
+        read_settings(resp);
+        return;
+    case ADMIN_RESERVE:
+        reserve_upload(resp);
+        return;
+    case ADMIN_RELEASE:
+        check_release(resp);
+        return;
+    case ADMIN_WPA2:
+    case ADMIN_WPA3: {
+        int result = deneb_wifi_client(resp->admin_ssid, resp->admin_password,
+                                       resp->admin_action == ADMIN_WPA3);
+        memset(resp->admin_password, 0, sizeof(resp->admin_password));
+        memset(resp->admin_ssid, 0, sizeof(resp->admin_ssid));
+        if (result == -2) {
+            resp->status_code = 503;
+            api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+        } else if (result < 0) reject(resp, 503);
+        else api_http_set_body_str(resp, result == 0 ?
+            "{\"saved\":true,\"reload\":true}" : "{\"saved\":true,\"reload\":false}");
+        return;
+    }
+    case ADMIN_PAIRED_PASSWORD:
+    case ADMIN_PASSWORD:
+        saved = deneb_ssh_password_set(resp->admin_password);
+        memset(resp->admin_password, 0, sizeof(resp->admin_password));
+        break;
+    case ADMIN_SSH_ON:
+    case ADMIN_SSH_OFF:
+        saved = deneb_ssh_set(resp->admin_action == ADMIN_SSH_ON);
+        break;
+    default:
+        saved = false;
+        break;
+    }
+    if (!saved) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+    } else
+        api_http_set_body_str(resp, "{\"saved\":true}");
+}
+
+/* Two bounded values after the exact mode line. Reject embedded NULs in
+ * allowed() before interpreting the text. Only an installed image can apply. */
+void api_admin_wifi_put(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    bool sae = !strncmp(req->body, "sae\n", 4);
+    if (!sae && strncmp(req->body, "psk2\n", 5)) {
+        reject(resp, 400);
+        return;
+    }
+    const char *ssid = req->body + (sae ? 4 : 5);
+    const char *split = strchr(ssid, '\n');
+    if (!split || (size_t)(split - ssid) >= sizeof(resp->admin_ssid)) {
+        reject(resp, 400);
+        return;
+    }
+    memcpy(resp->admin_ssid, ssid, (size_t)(split - ssid));
+    resp->admin_ssid[split - ssid] = '\0';
+    if (!deneb_wifi_valid(resp->admin_ssid, split + 1)) {
+        reject(resp, 400);
+        return;
+    }
+    if (backend_zmq_has_active_job()) {
+        reject(resp, 409);
+        return;
+    }
+    memcpy(resp->admin_password, split + 1, strlen(split + 1) + 1);
+    resp->admin_action = sae ? ADMIN_WPA3 : ADMIN_WPA2;
+}
+
+void api_admin_diagnostics_get(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    char json[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
+    int n = deneb_diagnostics_summary(backend_zmq_get_state(), json, sizeof(json));
+    if (n < 0)
+        reject(resp, 503);
+    else
+        api_http_set_body(resp, json, (size_t)n);
+}
+
+/* Event-loop owned. Bind one confirmation to the sampled setpoint and
+ * direction. The service independently checks fresh numbered feedback. */
+static struct {
+    uint64_t request;
+    int target;
+    const char *action;
+} jog;
+
+static int jog_target(void)
+{
+    const printer_state_t *s = backend_zmq_get_state();
+    if (!s || !s->connected || s->is_printing || s->is_paused || s->has_error ||
+        s->nozzle_temp_missing || s->bed_temp_missing || s->bed_temp_set ||
+        s->manual_state == DENEB_MANUAL_RUNNING || s->manual_state == DENEB_MANUAL_CANCELLING ||
+        !deneb_material_temperature_ready(s->nozzle_temp_cur, s->nozzle_temp_set))
+        return 0;
+    int target = (int)s->nozzle_temp_set;
+    return target == s->nozzle_temp_set ? target : 0;
+}
+
+void api_jog_prepare(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    jog.request = 0;
+    if (strcmp(req->body, "feed") && strcmp(req->body, "retract")) {
+        reject(resp, 400);
+        return;
+    }
+    jog.target = jog_target();
+    if (!jog.target || !(jog.request = deneb_manual_request_now())) {
+        reject(resp, 409);
+        return;
+    }
+    jog.action = !strcmp(req->body, "feed") ? "feed" : "retract";
+    char json[96];
+    snprintf(json, sizeof(json), "{\"request\":\"%" PRIu64 "\",\"target\":%d}",
+             jog.request, jog.target);
+    api_http_set_body_str(resp, json);
+}
+
+void api_jog_submit(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    uint64_t id = deneb_manual_id_parse(req->body);
+    uint64_t now = deneb_manual_request_now();
+    if (!id || id != jog.request) {
+        reject(resp, 409);
+        return;
+    }
+    jog.request = 0;
+    char payload[128];
+    if (now < id || now - id >= UINT64_C(5000000000) || jog_target() != jog.target ||
+        deneb_material_payload(payload, sizeof(payload), jog.action, jog.target, jog.target, id)) {
+        reject(resp, 409);
+        return;
+    }
+    if (backend_zmq_send_command(DENEB_COMMAND_VERB_MACRO, payload)) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+        return;
+    }
+    api_http_set_body_str(resp, "{\"accepted\":true}");
+}

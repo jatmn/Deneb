@@ -736,6 +736,13 @@ int deneb_pending_job_file_clear_default(void)
     return deneb_pending_job_file_clear(DENEB_PENDING_JOB_PATH);
 }
 
+int deneb_pending_job_file_rollback_upload(const char *uuid)
+{
+    if (!deneb_print_is_job_uuid(uuid))
+        return -1;
+    return clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL);
+}
+
 int deneb_pending_job_file_clear_after_stop_uuid(const char *uuid)
 {
     int rc = clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL);

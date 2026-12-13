@@ -68,6 +68,7 @@ static const struct rule rules[] = {
 struct report {
     uint64_t count[KINDS];
     uint64_t rejected;
+    bool absolute_profile, xyz, e_mode, origin, extrusion;
 };
 
 static void reject(struct report *report, uint64_t number, enum kind kind,
@@ -186,6 +187,35 @@ static bool matches_host(const struct rule *rule, const char *line)
     return end != target && !*end && value == rewrite.wait_target;
 }
 
+/* For candidate absolute-mode exports only. Run after syntax validation
+ * so comments, M117 messages and invalid lines cannot set mode flags. */
+static const char *profile_issue(struct report *r, const char *code, char *args)
+{
+    if (!strcmp(code, "G91") || !strcmp(code, "M83"))
+        return "relative mode in absolute profile";
+    if (!strcmp(code, "G90")) {
+        r->xyz = true;
+        r->e_mode = false;
+    } else if (!strcmp(code, "M82")) {
+        if (!r->xyz)
+            return "select G90 before M82";
+        r->e_mode = true;
+    } else if (!strcmp(code, "G92")) {
+        if (!r->e_mode || strcmp(skip_space(args), "E0"))
+            return "only G92 E0 after G90 and M82 is allowed";
+        r->origin = true;
+    } else if (code[0] == 'G') {
+        if (!r->xyz)
+            return "missing G90 before motion";
+        if (strchr(args, 'E')) {
+            if (!r->e_mode || !r->origin)
+                return "missing M82 or explicit extrusion origin";
+            r->extrusion = true;
+        }
+    }
+    return NULL;
+}
+
 static void classify(struct report *report, uint64_t number, char *raw, bool malformed)
 {
     char *line = skip_space(raw);
@@ -222,6 +252,13 @@ static void classify(struct report *report, uint64_t number, char *raw, bool mal
         reject(report, number, UNSUPPORTED, "command", "production stream behavior differs");
         return;
     }
+    if (report->absolute_profile) {
+        const char *issue = profile_issue(report, rule->code, line + code_len);
+        if (issue) {
+            reject(report, number, CONFLICT, rule->code, issue);
+            return;
+        }
+    }
     report->count[rule->kind]++;
 }
 
@@ -249,7 +286,7 @@ static int scan(FILE *input, struct report *report)
         if (ferror(input))
             return 2;
         line[used] = 0;
-        classify(report, ++number, line, malformed);
+        classify(report, ++number, line, malformed || (cr && ch == EOF));
     } while (ch != EOF);
     return 0;
 }
@@ -261,6 +298,10 @@ static int summary(const struct report *report)
     printf("rejected=%" PRIu64 "\n", report->rejected);
     if (!report->rejected && !report->count[PASS] && !report->count[REWRITE]) {
         fputs("no executable commands\n", stderr);
+        return 1;
+    }
+    if (report->absolute_profile && !report->extrusion) {
+        fputs("no extrusion move in absolute profile\n", stderr);
         return 1;
     }
     return report->rejected ? 1 : 0;
@@ -276,14 +317,16 @@ static bool same_file(const struct stat *before, const struct stat *after)
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fputs("usage: deneb-slicer-preflight FILE.gcode\n", stderr);
+    bool absolute = argc == 3 && !strcmp(argv[1], "--absolute-profile");
+    if (!absolute && (argc != 2 || !strcmp(argv[1], "--absolute-profile"))) {
+        fputs("usage: deneb-slicer-preflight [--absolute-profile] FILE.gcode\n", stderr);
         return 2;
     }
+    const char *path = argv[argc - 1];
     struct stat before, actual;
-    if (lstat(argv[1], &before) || !S_ISREG(before.st_mode))
+    if (lstat(path, &before) || !S_ISREG(before.st_mode))
         goto error;
-    int fd = open(argv[1], O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0)
         goto error;
     FILE *input = NULL;
@@ -293,9 +336,9 @@ int main(int argc, char **argv)
         close(fd);
         goto error;
     }
-    struct report report = {0};
+    struct report report = {.absolute_profile = absolute};
     bool complete = !scan(input, &report) && ftello(input) == before.st_size &&
-                    !lstat(argv[1], &actual) && same_file(&before, &actual);
+                    !lstat(path, &actual) && same_file(&before, &actual);
     if (fclose(input) || !complete)
         goto error;
     return summary(&report);

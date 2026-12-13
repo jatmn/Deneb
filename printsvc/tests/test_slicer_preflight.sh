@@ -110,3 +110,21 @@ ln -s "$input" "$tmp/link"
 check_result 2 "$tmp/link"
 mkfifo "$tmp/pipe"
 check_result 2 "$tmp/pipe"
+
+# Candidate absolute-mode exports cannot depend on implicit machine state.
+printf 'G90\r\nM82\nG92 E0\nG1 X1 E1\nG2 X2 I1 E2\nG92 E0\nG1E.5\n' >"$input"
+check_result 0 --absolute-profile "$input"
+for bad in 'G91' 'M83' 'G92 X0' 'G92 E10' 'G10' 'G28' 'G90'; do
+    printf 'G90\nM82\nG92 E0\n%s\nG1 E1\n' "$bad" >"$input"
+    check_result 1 --absolute-profile "$input"
+done
+for prefix in 'G90' 'G90\nM82' 'M82\nG90' 'M117 G90 M82 G92 E0' ';G90 M82 G92 E0'; do
+    printf '%b\nG1E1\n' "$prefix" >"$input"
+    check_result 1 --absolute-profile "$input"
+done
+printf 'G90\nM82\nG92 E0\nG1 X1\n' >"$input"
+check_result 1 --absolute-profile "$input"
+check_result 0 "$input"
+printf 'G90\r' >"$input"
+check_result 1 "$input"
+check_result 2 --absolute-profile

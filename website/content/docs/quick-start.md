@@ -30,9 +30,9 @@ The image is planned to contain:
 - no Python and no UltiMaker application files;
 - SSH, switched off until you switch it on from the touchscreen or the Web
   UI. It starts with a public default password, `deneb`, which you can
-  change. The Web UI has no password until you set one. Until then, anyone
-  on your network can switch SSH on and log in, so use Deneb only on a
-  network you trust;
+  change. If you choose Open Access, anyone on your network can switch
+  SSH on and log in with the default password. Use Deneb only on a
+  network you trust and change the password before enabling SSH;
 - the Web UI over HTTPS, with a certificate the printer makes itself, so
   your browser warns the first time you open it. Verify the printer’s
   identity locally before entering any password. The test image keeps the
@@ -40,6 +40,12 @@ The image is planned to contain:
   the first time requires a one-use code from the printer console. Run
   `deneb-api --pair` in a private terminal without redirecting its output.
   Changing credentials from Open Access also requires a fresh code.
+  If the printer reports that it used the code but could not start the
+  password change, the password is unchanged. Get a new code before retrying.
+  In interactive developer builds, Open Access lets anyone on the local
+  network change Wi-Fi, disconnect the printer or request controls. Keep
+  the printer on a trusted network. The LAN request badge shows recent
+  attempts, including refusals.
   Cura compatibility routes still use plain HTTP and allow uploads and
   job control without a password on your local network;
 - one file built by UltiMaker: the motion-controller firmware, unchanged.
@@ -122,9 +128,9 @@ It is updated in the same change that starts or finishes a step.
 | 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | **RAM verification failed. Recovery is blocked.** The stock file passed its checksum check on the USB stick. Incomplete serial replies halted both follow-up tests before Deneb could check the copy in memory. The printer restarted normally both times. All six flash checks matched. The firmware check covered only the first 324 blocks and excluded the writable overlay where settings are stored. Recovery remains untested |
 | 3 | Deneb's own tool writes the motion-controller firmware | The native tool checked the supplied firmware and passed a complete simulated write and readback. The RAM image can only inspect the file. No printer has been programmed with this tool |
 | 4 | Install from UltiMaker firmware with one file | Private offline checks passed under both filenames. No installer is available. Both screens still need testing |
-| 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | On one printer, build `990bce4` showed the full-screen artwork through startup. A light moved back and forth with occasional pauses. The screen stays black while the bootloader loads the test image from USB. The USB file matched its checksum. The RAM check used three partial CRC32 readings because no complete reply came through. An earlier RAM test detected two card partitions without mounting them. Update signatures, setup and HTTPS have only been tested on a computer. There is no release or working reset yet |
-| 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Computer tests cover pausing in place, resuming, stopping and reconnecting Web clients. Physical stopping and safe printing remain unproven |
-| 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Computer tests cover queued material and nozzle changes and an offline slicer checker. The full comparison on the printer is pending |
+| 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | On one printer, build `990bce4` showed the full-screen artwork through startup. A light moved back and forth with occasional pauses. The screen stays black while the bootloader loads the test image from USB. The USB file matched its checksum. The RAM check used three partial CRC32 readings because no complete reply came through. An earlier RAM test detected two card partitions without mounting them. Computer tests cover update signatures and controller contents, setup, HTTPS, SSH controls and reset confirmation. The RAM build cannot install updates, format a card or reset the printer. No release is available |
+| 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Computer tests cover position checks on Resume, stopping, material changes, leveling cancellation, diagnostics and Web recovery. The printer still needs supervised testing, including stopping distance and a long print run |
+| 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Computer tests cover material browsing, print review, Wi-Fi settings, manual update checks, upload controls, guarded extrusion and cloud reconnects. The installed comparison and slicer profiles remain open |
 | 8 | Deneb's own motion-controller firmware with published source | The existing controller protocol has computer tests. Replacement firmware has not been built |
 
 No install file is offered to users before steps 1 to 6 of this table are

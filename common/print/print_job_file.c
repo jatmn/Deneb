@@ -283,7 +283,7 @@ int deneb_print_job_file_metadata_load(const char *path,
                                        deneb_print_job_file_metadata_t *meta)
 {
     enum {
-        META_MAX_SCAN_BYTES = 131072,
+        META_MAX_SCAN_BYTES = DENEB_METADATA_SCAN_LIMIT,
         META_CHUNK_BYTES = 4096,
         META_OVERLAP_BYTES = 256
     };
@@ -516,11 +516,11 @@ int deneb_print_job_file_replace_extension(const char *name,
 }
 
 static deneb_ufp_model_result_t drain_ufp_model(int reader, int output,
+                                               size_t remaining,
                                                const atomic_bool *cancelled)
 {
     char buf[8192];
     struct pollfd ready = { .fd = reader, .events = POLLIN };
-    bool has_output = false;
 
     while (!atomic_load(cancelled)) {
         int rc = poll(&ready, 1, 20);
@@ -532,7 +532,12 @@ static deneb_ufp_model_result_t drain_ufp_model(int reader, int output,
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0)
-            return n == 0 && has_output ? DENEB_UFP_MODEL_OK : DENEB_UFP_MODEL_EXTRACT_FAILED;
+            return n == 0 && remaining == 0 ? DENEB_UFP_MODEL_OK : DENEB_UFP_MODEL_EXTRACT_FAILED;
+        /* Neither an inaccurate directory nor duplicate member output may
+         * consume space beyond the preflighted model size. */
+        if ((size_t)n > remaining)
+            return DENEB_UFP_MODEL_EXTRACT_FAILED;
+        remaining -= (size_t)n;
 
         for (ssize_t done = 0; done < n;) {
             ssize_t written = write(output, buf + done, (size_t)(n - done));
@@ -542,7 +547,6 @@ static deneb_ufp_model_result_t drain_ufp_model(int reader, int output,
                 return DENEB_UFP_MODEL_STORAGE_FAILED;
             done += written;
         }
-        has_output = true;
     }
     errno = ECANCELED;
     return DENEB_UFP_MODEL_EXTRACT_FAILED;
@@ -574,6 +578,7 @@ static int spawn_ufp_extractor(const char *ufp_path, const char *member, int wri
 
 static deneb_ufp_model_result_t extract_ufp_member(const char *ufp_path, const char *member,
                                                    const char *gcode_path,
+                                                   size_t model_size,
                                                    const atomic_bool *cancelled)
 {
     if (atomic_load(cancelled)) {
@@ -593,7 +598,7 @@ static deneb_ufp_model_result_t extract_ufp_member(const char *ufp_path, const c
      * after writing only part of a member to redirected stdout. */
     deneb_ufp_model_result_t result = DENEB_UFP_MODEL_STORAGE_FAILED;
     if (output >= 0)
-        result = rc == 0 ? drain_ufp_model(stream[0], output, cancelled)
+        result = rc == 0 ? drain_ufp_model(stream[0], output, model_size, cancelled)
                          : DENEB_UFP_MODEL_EXTRACT_FAILED;
     close(stream[0]);
     if (output >= 0 && close(output) < 0)
@@ -809,6 +814,42 @@ static int find_zip_central_directory(FILE *f, uint32_t *cd_offset)
 
     free(tail);
     return found;
+}
+
+size_t deneb_print_job_file_ufp_model_size(const char *ufp_path)
+{
+    FILE *file = ufp_path ? fopen(ufp_path, "rb") : NULL;
+    if (!file)
+        return 0;
+    uint32_t offset;
+    size_t result = 0;
+    if (find_zip_central_directory(file, &offset) < 0)
+        goto done;
+    /* A classic ZIP has a 16-bit entry count. The model can occur after
+     * the shorter optional thumbnail search window. */
+    for (unsigned i = 0; i < UINT16_MAX; i++) {
+        unsigned char hdr[46];
+        if (offset > INT32_MAX - sizeof(hdr) ||
+            read_file_at(file, offset, hdr, sizeof(hdr)) < 0 ||
+            read_le32(hdr) != 0x02014b50U)
+            break;
+        offset += sizeof(hdr);
+        uint16_t len = read_le16(hdr + 28);
+        const char model[] = "/3D/model.gcode";
+        char name[sizeof(model) - 1];
+        if ((len == sizeof(name) || len == sizeof(name) - 1) &&
+            read_file_at(file, offset, name, len) == 0 &&
+            !memcmp(name, model + (sizeof(name) - len), len)) {
+            uint32_t declared = read_le32(hdr + 24);
+            if (declared <= INT32_MAX)
+                result = declared;
+            break;
+        }
+        offset += len + read_le16(hdr + 30) + read_le16(hdr + 32);
+    }
+done:
+    fclose(file);
+    return result;
 }
 
 static bool ufp_thumbnail_sizes_valid(uint16_t method, uint32_t compressed_size,
@@ -1245,18 +1286,19 @@ done:
 }
 
 deneb_ufp_model_result_t deneb_print_job_file_extract_ufp_model_gcode(
-    const char *ufp_path, const char *gcode_path, const atomic_bool *cancelled)
+    const char *ufp_path, const char *gcode_path, size_t model_size,
+    const atomic_bool *cancelled)
 {
-    if (!ufp_path || !*ufp_path || !gcode_path || !*gcode_path) {
+    if (!ufp_path || !*ufp_path || !gcode_path || !*gcode_path || !model_size) {
         errno = EINVAL;
         return DENEB_UFP_MODEL_EXTRACT_FAILED;
     }
 
     deneb_ufp_model_result_t rc =
-        extract_ufp_member(ufp_path, "3D/model.gcode", gcode_path, cancelled);
+        extract_ufp_member(ufp_path, "3D/model.gcode", gcode_path, model_size, cancelled);
     if (rc != DENEB_UFP_MODEL_EXTRACT_FAILED || atomic_load(cancelled))
         return rc;
-    return extract_ufp_member(ufp_path, "/3D/model.gcode", gcode_path, cancelled);
+    return extract_ufp_member(ufp_path, "/3D/model.gcode", gcode_path, model_size, cancelled);
 }
 
 int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,

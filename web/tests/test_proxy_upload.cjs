@@ -490,8 +490,10 @@ async function main() {
             'Content-Length: 0\r\nContent-Length: 0',
             'Transfer-Encoding: chunked', 'Content-Length: 4096', 'Content-Length: 52428801']) {
             const malformed = stagedRequest(apiSocket);
-            assert.match(await malformed.finish('GET ' + STATUS_PATH + ' HTTP/1.1\r\n' +
-                header + '\r\n\r\n'), /^HTTP\/1\.1 400 Bad Request\r\n/);
+            const rejection = await malformed.finish('GET ' + STATUS_PATH + ' HTTP/1.1\r\n' +
+                header + '\r\n\r\n');
+            assert.match(rejection, /^HTTP\/1\.1 400 Bad Request\r\n/);
+            assert.equal(JSON.parse(rejection.split('\r\n\r\n')[1]).outcome, 'rejected');
         }
 
         const interrupted = startUpload(port, archive, 'interrupted.ufp');

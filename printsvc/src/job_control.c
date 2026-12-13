@@ -9,6 +9,7 @@
 #include "motion_send_error.h"
 #include "motion_sender.h"
 #include "print_job_file.h"
+#include "print_job_review.h"
 #include "print_state_rules.h"
 #include "service_context.h"
 
@@ -80,7 +81,22 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     }
 
     deneb_print_job_file_metadata_init(&meta);
-    int metadata_result = deneb_print_job_file_metadata_load(cmd->file, &meta);
+    int metadata_result;
+    if (cmd->review[0]) {
+        char actual[65];
+        metadata_result = deneb_print_job_review(svc->job_stream.fd, &meta, actual);
+        if (metadata_result < 0 || strcmp(cmd->review, actual) ||
+            !deneb_print_job_file_has_extension(cmd->file, ".gcode")) {
+            deneb_gcode_stream_close(&svc->job_stream);
+#ifdef DENEB_IMAGE_STORAGE
+            deneb_sd_release(&svc->storage);
+#endif
+            deneb_command_reply_error(reply, reply_sz, "reviewed print file changed");
+            return -1;
+        }
+    } else {
+        metadata_result = deneb_print_job_file_metadata_load(cmd->file, &meta);
+    }
     char bv_error[256] = "";
     if (metadata_result < 0 ||
         deneb_print_job_file_check_build_volume(&meta, bv_error, sizeof(bv_error)) < 0) {
@@ -114,6 +130,7 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     svc->job_prepare_index = 0;
     svc->job_startup_index = 0;
     svc->job_active = 1;
+    svc->next_level_step = 0;
     svc->job_started_at = 0;
     svc->job_elapsed_seconds = 0;
     svc->job_progress_started = 0;
@@ -247,6 +264,15 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
 int deneb_job_control_cancel_manual(deneb_print_service_t *svc, uint64_t operation,
                                     char *reply, size_t reply_sz)
 {
+    /* A leveling stop can race its final drain or arrive while the user
+     * adjusts the plate. Invalidate only that continuation. Never issue
+     * motion or stop unrelated work after the move has completed. */
+    if (operation && operation == svc->status.manual_id && svc->next_level_step &&
+        svc->status.manual_state == DENEB_MANUAL_COMPLETE) {
+        svc->next_level_step = 0;
+        svc->status.manual_state = DENEB_MANUAL_CANCELLED;
+        return deneb_command_reply_ok(reply, reply_sz, "leveling cancelled");
+    }
     if (!operation || operation != svc->status.manual_id || svc->job_active ||
         !((svc->gcode_queue_active && svc->status.manual_state == DENEB_MANUAL_RUNNING) ||
           (svc->abort_cleanup_pending && svc->status.manual_state == DENEB_MANUAL_CANCELLING))) {

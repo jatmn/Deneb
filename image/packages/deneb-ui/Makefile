@@ -10,12 +10,13 @@ PKG_BUILD_FLAGS:=no-mips16
 
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/cmake.mk
+include $(TOPDIR)/package/deneb/interactive.mk
 
 define Package/deneb-ui
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=Deneb touchscreen
-  DEPENDS:=+libzmq-nc +libpthread
+  DEPENDS:=+libzmq-nc +libpthread $(DENEB_ADMIN_DEPS)
 endef
 
 define Package/deneb-ui/conffiles
@@ -28,15 +29,16 @@ CMAKE_OPTIONS += \
 	-DCMAKE_BUILD_TYPE=MinSizeRel \
 	-DDENEB_IMAGE_BOOT=ON \
 	-DDENEB_IMAGE_STORAGE=ON \
+	-DDENEB_IMAGE_ADMIN=$(DENEB_IMAGE_ADMIN) \
 	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version) \
-	-DDENEB_STATUS_ONLY=ON
+	-DDENEB_STATUS_ONLY=$(if $(filter ON,$(DENEB_IMAGE_ADMIN)),OFF,ON)
 
 define Build/Prepare
 	$(CP) $(TOPDIR)/deneb-src/ui $(TOPDIR)/deneb-src/common $(PKG_BUILD_DIR)/
 endef
 
 define Package/deneb-ui/install
-	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/etc/deneb/locales $(1)/etc/config
+	$(INSTALL_DIR) $(1)/home/3D $(1)/usr/bin $(1)/etc/init.d $(1)/etc/deneb/locales $(1)/etc/config
 	$(INSTALL_CONF) ./files/deneb.config $(1)/etc/config/deneb
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-ui $(1)/usr/bin/
 	$(INSTALL_BIN) ./files/deneb-ui.init $(1)/etc/init.d/deneb-ui

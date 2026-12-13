@@ -7,6 +7,7 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "backend_comm.h"
+#include "command_format.h"
 #include "buildplate_level.h"
 #include "ui_theme.h"
 #include "lvgl.h"
@@ -22,6 +23,7 @@ static lv_timer_t *level_macro_timer = NULL;
 static deneb_buildplate_level_workflow_t level_workflow;
 static int level_macro_running = 0;
 static uint64_t level_operation_id = 0;
+static uint64_t level_previous_id;
 static uint32_t level_operation_started;
 static int level_macro_rc = 0;
 static int level_macro_cancelled = 0;
@@ -115,8 +117,28 @@ static void level_update_step_nodes(void)
     }
 }
 
+/* Losing the completed point must not turn a tap on Next into a fresh
+ * homing command. Drop that tap and offer Step 1 separately. */
+static int level_point_lost(void)
+{
+    if (level_workflow.state != DENEB_BUILDPLATE_LEVEL_STATE_AT_TARGET)
+        return 0;
+    const printer_state_t *state = backend_get_state();
+    if (level_backend_ready() && level_previous_id &&
+        state->manual_id == level_previous_id && state->manual_state == DENEB_MANUAL_COMPLETE)
+        return 0;
+    level_previous_id = 0;
+    level_macro_rc = -1;
+    deneb_buildplate_level_workflow_cancel(&level_workflow);
+    return 1;
+}
+
 static void level_update(void)
 {
+    /* Do not repurpose a pressed Next button. Its click handler checks
+     * the original operation before advancing. */
+    if (!next_btn || !lv_obj_has_state(next_btn, LV_STATE_PRESSED))
+        level_point_lost();
     deneb_buildplate_level_step_t next;
     int can_run_next;
     can_run_next = level_backend_ready() && !level_workflow.moving &&
@@ -167,6 +189,7 @@ static void level_finish_move(int rc)
 {
     level_macro_rc = rc;
     level_macro_running = 0;
+    level_previous_id = !level_macro_cancelled && !rc ? level_operation_id : 0;
     level_operation_id = 0;
     if (level_macro_timer) {
         lv_timer_delete(level_macro_timer);
@@ -197,18 +220,16 @@ static void level_macro_timer_cb(lv_timer_t *timer)
 static void level_next_cb(lv_event_t *e)
 {
     deneb_buildplate_level_step_t next;
-    deneb_buildplate_level_plan_t plan;
     int transition_rc;
 
     (void)e;
-    if (!level_backend_ready() || level_macro_running) {
+    if (level_point_lost() || !level_backend_ready() || level_macro_running) {
         level_update();
         return;
     }
     if (level_prepare_if_needed() != 0 ||
         deneb_buildplate_level_workflow_next_step(&level_workflow,
-                                                 &next) != 0 ||
-        deneb_buildplate_level_plan_step(next, &plan) != 0) {
+                                                 &next) != 0) {
         level_update();
         return;
     }
@@ -223,8 +244,24 @@ static void level_next_cb(lv_event_t *e)
         return;
     }
 
-    level_macro_rc = backend_send_macro(plan.macro);
-    level_operation_id = backend_get_last_operation();
+    /* Do not admit work unless we can observe its outcome. */
+    level_macro_timer = lv_timer_create(level_macro_timer_cb, 100, NULL);
+    if (!level_macro_timer) {
+        level_finish_move(-1);
+        return;
+    }
+    char payload[128];
+    level_operation_id = backend_new_manual_request();
+    uint64_t previous = next == DENEB_BUILDPLATE_LEVEL_STEP_1 ? 0 : level_previous_id;
+    if (deneb_buildplate_level_payload(next, previous, level_operation_id,
+                                        payload, sizeof(payload))) {
+        level_finish_move(-1);
+        return;
+    }
+    /* A lost admission reply still leaves an operation we can stop by ID. */
+    level_macro_rc = backend_send_command(DENEB_COMMAND_VERB_MACRO, payload);
+    if (level_macro_rc == DENEB_COMMAND_UNCONFIRMED)
+        level_macro_rc = 0;
     level_operation_started = lv_tick_get();
     level_macro_cancelled = 0;
     level_cancel_unconfirmed = 0;
@@ -234,8 +271,6 @@ static void level_next_cb(lv_event_t *e)
     }
     level_macro_running = 1;
     level_update();
-    if (!level_macro_timer)
-        level_macro_timer = lv_timer_create(level_macro_timer_cb, 100, NULL);
 }
 
 static void level_cancel_cb(lv_event_t *e)
@@ -251,8 +286,11 @@ static void level_cancel_cb(lv_event_t *e)
         level_update();
         return;
     }
-    /* Completed steps have already drained. Reset the wizard; the next start
-     * homes before moving to step one. */
+    /* A drained step has no motion left to cancel. Retire its continuation
+     * in the service too. A lost reply cannot restore it in this wizard. */
+    if (level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_AT_TARGET && level_previous_id)
+        backend_cancel_manual(level_previous_id);
+    level_previous_id = 0;
     deneb_buildplate_level_workflow_cancel(&level_workflow);
     level_update();
 }
@@ -349,7 +387,8 @@ static void level_destroy(void)
     cancel_btn = NULL;
     for (int i = 0; i < 5; i++)
         level_step_nodes[i] = NULL;
-    if (level_macro_running && (!level_macro_cancelled || level_cancel_unconfirmed))
+    if (level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_AT_TARGET ||
+        (level_macro_running && (!level_macro_cancelled || level_cancel_unconfirmed)))
         level_cancel_cb(NULL);
 }
 
@@ -358,4 +397,6 @@ const screen_ops_t screen_level = {
     .create = level_create,
     .destroy = level_destroy,
     .show_back = true,
+    .refresh = level_update,
+    .refresh_period_ms = 500,
 };

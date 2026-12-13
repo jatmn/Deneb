@@ -16,11 +16,12 @@ Deneb.api = {
     lastStatusSequence: 0,
     statusCallbacks: [],
 
-    request: function(method, path, body) {
+    request: function(method, path, body, signal) {
         var opts = {
             method: method,
             headers: { 'X-Deneb-Request': '1' }
         };
+        if (signal) opts.signal = signal;
         if (this.token) {
             opts.headers['Authorization'] = 'Bearer ' + this.token;
         }
@@ -37,11 +38,16 @@ Deneb.api = {
             .then(function(r) {
                 if (r.status === 401) {
                     window.location.hash = '#/setup';
-                    throw new Error('Unauthorized');
+                    var unauthorized = new Error('Unauthorized');
+                    unauthorized.rejected = true;
+                    throw unauthorized;
                 }
                 return r.json().catch(function() { return {}; }).then(function(data) {
                     if (!r.ok) {
-                        throw new Error(data.message || ('HTTP ' + r.status));
+                        var error = new Error(data.message || ('HTTP ' + r.status));
+                        error.rejected = data.outcome === 'rejected';
+                        error.pairingConsumed = error.rejected && data.pairing_consumed === true;
+                        throw error;
                     }
                     return data;
                 });
@@ -49,7 +55,7 @@ Deneb.api = {
     },
 
     get: function(path) { return this.request('GET', path); },
-    post: function(path, body) { return this.request('POST', path, body); },
+    post: function(path, body, signal) { return this.request('POST', path, body, signal); },
     put: function(path, body) { return this.request('PUT', path, body); },
 
     jog: function(axis, distance) {
@@ -117,6 +123,8 @@ Deneb.api = {
     },
 
     disconnectSSE: function() {
+        /* Retire outstanding fallback polls with the stream that requested them. */
+        this.lastStatusSequence = ++this.statusSequence;
         if (this.sseRetry !== null) {
             clearTimeout(this.sseRetry);
             this.sseRetry = null;
@@ -149,12 +157,19 @@ Deneb.api = {
         if (this.sseHasSnapshot) return;
         var self = this;
         var sequence = ++this.statusSequence;
-        return this.get('/printer').then(function(data) {
+        function show(data) {
             if (sequence < self.lastStatusSequence) return;
             self.lastStatusSequence = sequence;
             for (var i = 0; i < self.statusCallbacks.length; i++) {
                 self.statusCallbacks[i](data);
             }
-        }).catch(function() {});
+        }
+        function unavailable() {
+            show({status: 'offline', connected: false, serviceUnavailable: true});
+        }
+        return this.get('/printer').then(function(data) {
+            if (!data || typeof data.status !== 'string') return unavailable();
+            show(data);
+        }, unavailable);
     }
 };

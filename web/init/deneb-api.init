@@ -21,7 +21,5 @@ start_service() {
     procd_close_instance
 }
 
-stop_service() {
-    service_stop "$PROG"
-    rm -f /var/run/deneb-api.sock
-}
+# rc.common stops the procd instance. Only the locked API owner unlinks
+# its socket, including recovery of a stale listener after a crash.

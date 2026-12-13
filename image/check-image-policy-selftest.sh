@@ -14,7 +14,7 @@ set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 checker="$script_dir/check-image-policy.sh"
 
-for tool in cc strings; do
+for tool in cc strings make; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'FAIL: required host tool for selftest is missing: %s\n' "$tool" >&2
         exit 1
@@ -23,6 +23,38 @@ done
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# Evaluate the package metadata with an empty OpenWrt make harness.
+# Changing the common profile must change the dependencies and the build.
+pkg="$tmp/package/deneb"
+mkdir -p "$pkg" "$tmp/include" "$tmp/deneb-src"
+touch "$tmp/rules.mk" "$tmp/include/package.mk" "$tmp/include/cmake.mk" "$tmp/deneb-src/version"
+cp "$script_dir/packages/interactive.mk" "$pkg/"
+cat > "$tmp/inspect.mk" <<'MAKE'
+include $(recipe)
+$(info $(Package/deneb-$(component)))
+$(info $(CMAKE_OPTIONS))
+all: ;
+MAKE
+for profile in OFF ON; do
+    for app in ui web dfsvc; do
+        metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
+            recipe="$script_dir/packages/deneb-$app/Makefile" component="$app")
+        [[ $metadata == *"-DDENEB_IMAGE_ADMIN=$profile"* ]]
+        [[ $metadata != *+curl* ]]
+        if [[ $app == dfsvc ]]; then
+            [[ $metadata == *+ca-bundle* ]]
+        elif [[ $profile == OFF ]]; then
+            [[ $metadata != *+deneb-dfsvc* && $metadata != *+libuci* ]]
+            [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=ON* ]]
+        else
+            [[ $metadata == *+deneb-dfsvc* ]]
+            [[ $app != web || $metadata == *+libuci* ]]
+            [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=OFF* ]]
+        fi
+    done
+    sed -i 's/^DENEB_IMAGE_ADMIN:=OFF$/DENEB_IMAGE_ADMIN:=ON/' "$pkg/interactive.mk"
+done
+echo 'PASS: interactive clients select the existing connector with its trust store'
 
 # Build small host ELF fixtures mimicking wpa_supplicant builds.
 cat > "$tmp/wpa_clean.c" <<'EOF'
@@ -262,6 +294,10 @@ expect_fail "static IP on lan with dhcp wwan" "non-loopback interface lan uses s
 seed_clean "$root"
 sed -i "s/option mode 'sta'/option mode 'ap'/" "$root/etc/config/wireless"
 expect_fail "wireless AP mode" "configures access-point mode" "$root" "$manifest"
+
+seed_clean "$root"
+sed -i "s/config wifi-iface 'sta'/config wifi-iface 'default_radio0'/" "$root/etc/config/wireless"
+expect_fail "incorrect client section" "lacks the named sta client" "$root" "$manifest"
 
 # Enabled dropbear boot symlink must fail.
 seed_clean "$root"

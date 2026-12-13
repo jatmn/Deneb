@@ -455,7 +455,7 @@ done
 # Stage default rootfs files cleanly and enforce shadow permissions.
 rm -rf "$work_dir/files"
 cp -a "$script_dir/files" "$work_dir/files"
-chmod 0600 "$work_dir/files/etc/shadow"
+chmod 0600 "$work_dir/files/etc/shadow" "$work_dir/files/etc/config/wireless"
 record_stage configure "$t0"
 
 # 4a. Start from a finished build tree (--build-cache with --incremental).

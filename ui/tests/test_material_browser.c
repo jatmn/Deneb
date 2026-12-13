@@ -1,0 +1,201 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#define DENEB_MATERIAL_UCI "./uci"
+#include "material_browser.h"
+#include "print_preview.h"
+#include <assert.h>
+#include <sys/stat.h>
+
+static const char id[] = "11111111-0000-0000-0000-000000000001";
+
+static void add_material(const char *color)
+{
+    FILE *file = fopen("fixture.xml", "w");
+    assert(file);
+    fprintf(file, "<GUID>%s</GUID><version>1</version><name><brand>Sample</brand>"
+                  "<material>PLA</material><color>%s</color></name>", id, color);
+    assert(!fclose(file));
+    char guid[64];
+    int version;
+    assert(!deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version));
+    assert(!strcmp(guid, id) && version == 1);
+}
+
+static void catalog_row(const char *guid, int version, const char *brand)
+{
+    char path[100];
+    snprintf(path, sizeof(path), "profiles/%s.json", guid);
+    if (!brand) {
+        assert(!unlink(path));
+        return;
+    }
+    FILE *file = fopen(path, "w");
+    assert(file);
+    fprintf(file, "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\","
+                  "\"type\":\"PETG\",\"color\":\"Blue\"}", guid, version, brand);
+    assert(!fclose(file));
+}
+
+static void test_material_identity(void)
+{
+    const char *upper = "AAAAAAAA-0000-0000-0000-000000000001";
+    const char *lower = "aaaaaaaa-0000-0000-0000-000000000001";
+    const char *builtin = "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9";
+    const char stock[] = "[{\"guid\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\",\"version\":47}]";
+    assert(!mkdir("profiles", 0700));
+    catalog_row(builtin, 99, "Other");
+    catalog_row(upper, 4, "Old");
+    catalog_row(lower, 7, "Sample");
+    catalog_row(id, 5, "Invalid\200");
+    char *response;
+    size_t size;
+    assert(!deneb_material_catalog_build_response(stock, "profiles", &response, &size));
+    assert(!strcmp(response, "[{\"guid\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID
+        "\",\"version\":47},{\"guid\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"version\":7}]"));
+    assert(size == strlen(response));
+    free(response);
+    material_browser_t b;
+    browser_load(&b);
+    assert(b.count == deneb_print_profile_material_choice_count() + 1);
+    assert(!strcmp(b.entries[b.count-1].brand, "Sample") && browser_current(&b.entries[b.count-1]));
+    deneb_material_record_t details;
+    deneb_print_profile_material_details(upper, &details);
+    assert(!strcmp(details.brand, "Sample") && !strcmp(details.type, "PETG"));
+    deneb_print_profile_material_details(builtin, &details);
+    assert(!strcmp(details.brand, "Generic") && !strcmp(details.type, "PLA"));
+    catalog_row(upper, 7, "Tie");
+    assert(!browser_current(&b.entries[b.count-1]));
+    assert(!deneb_material_catalog_lookup(lower, &details) && !strcmp(details.brand, "Tie"));
+    assert(!deneb_material_catalog_build_response("[]", "profiles", &response, &size));
+    assert(!strncmp(response, "[{\"guid\"", 8) && strstr(response, upper) && !strstr(response, lower));
+    free(response);
+    catalog_row(lower, 0, NULL);
+    catalog_row(upper, 0, NULL);
+    catalog_row(builtin, 0, NULL);
+    catalog_row(id, 0, NULL);
+    assert(!rmdir("profiles"));
+}
+
+static void test_catalog_guid_limit(void)
+{
+    char guid[65];
+    memset(guid, 'a', 64);
+    guid[64] = '\0';
+    assert(!mkdir("profiles", 0700));
+    catalog_row(guid, 2, "Too long");
+    catalog_row(guid + 1, 1, "Fits");
+    char *response, expected[100];
+    size_t size;
+    assert(!deneb_material_catalog_build_response("[]", "profiles", &response, &size));
+    snprintf(expected, sizeof(expected), "[{\"guid\":\"%s\",\"version\":1}]", guid + 1);
+    assert(size == strlen(expected) && !strcmp(response, expected));
+    free(response);
+    catalog_row(guid, 0, NULL);
+    catalog_row(guid + 1, 0, NULL);
+    assert(!rmdir("profiles"));
+}
+
+static void test_material_save(const deneb_material_record_t *entry)
+{
+    FILE *file = fopen("uci", "wx");
+    assert(file);
+    fputs("#!/bin/sh\n"
+          "[ \"$#\" = 3 ] && [ \"$1\" = -q ] || exit 2\n"
+          "printf '%s %s\\n' \"$2\" \"$3\" >> uci.log\n"
+          "[ ! -f \"fail-$2\" ]\n", file);
+    assert(!fclose(file) && !chmod("uci", 0700));
+    const char *failures[] = {"fail-set", "fail-commit", NULL};
+    for (size_t i = 0; i < 3; ++i) {
+        if (failures[i]) {
+            file = fopen(failures[i], "wx");
+            assert(file && !fclose(file));
+        }
+        assert((browser_save(entry) == 0) == (failures[i] == NULL));
+        file = fopen("uci.log", "r");
+        assert(file);
+        char actual[256] = {0}, expected[256];
+        size_t n = fread(actual, 1, sizeof(actual), file);
+        assert(n < sizeof(actual) && feof(file) && !fclose(file));
+        snprintf(expected, sizeof(expected), "set deneb.system.material_guid=%s\n%s%s", id,
+                 i ? "commit deneb\n" : "", i == 1 ? "revert deneb.system.material_guid\n" : "");
+        assert(!strcmp(actual, expected));
+        assert(!unlink("uci.log"));
+        if (failures[i])
+            assert(!unlink(failures[i]));
+    }
+    deneb_material_record_t invalid = *entry;
+    invalid.guid[0] = '\'';
+    char assignment[128];
+    assert(deneb_print_profile_material_assignment(invalid.guid, assignment, sizeof(assignment)) < 0);
+    assert(browser_save(&invalid) < 0);
+    add_material("Red");
+    assert(browser_save(entry) < 0);
+    assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
+    assert(!unlink("uci"));
+}
+
+int main(void)
+{
+    char directory[] = "/tmp/deneb-material-browser-XXXXXX";
+    assert(mkdtemp(directory) && !chdir(directory));
+    assert(!setenv("PATH", "/dev/null", 1));
+    FILE *job = fopen("sample.gcode", "w");
+    assert(job);
+    fprintf(job, ";material_guid=%s\n;nozzle_size=0.6\n", id);
+    assert(!fclose(job));
+    print_preview_t preview;
+    char proc[48];
+    int fd = preview_open("sample.gcode", &preview, proc);
+    assert(fd >= 0 && preview.mismatch && !strcmp(preview.required.material_guid, id));
+    assert(preview_current("sample.gcode", &preview));
+    assert(!rename("sample.gcode", "archive.ufp"));
+    assert(!preview_current("archive.ufp", &preview));
+    /* A different regular file can keep the path, size and requirements. */
+    job = fopen("sample.gcode", "wx");
+    assert(job);
+    fprintf(job, ";material_guid=%s\n;nozzle_size=0.6\n", id);
+    assert(!fclose(job));
+    assert(!preview_current("sample.gcode", &preview));
+    assert(!unlink("sample.gcode"));
+    assert(!symlink("archive.ufp", "sample.gcode"));
+    assert(!preview_current("sample.gcode", &preview));
+    close(fd);
+    assert(!unlink("sample.gcode") && !unlink("archive.ufp"));
+    add_material("Blue");
+    material_browser_t b;
+    browser_load(&b);
+    assert(b.count == deneb_print_profile_material_choice_count() + 1);
+    unsigned last = b.count - 1;
+    assert(!strcmp(browser_row(&b, 0), "Generic"));
+    assert(!browser_row(&b, 1));
+    assert(!strcmp(browser_row(&b, last), "Sample"));
+    b.filter[b.depth++] = last;
+    assert(!browser_row(&b, 0) && !strcmp(browser_row(&b, last), "PLA"));
+    b.filter[b.depth++] = last;
+    assert(!browser_row(&b, 0) && !strcmp(browser_row(&b, last), "Blue"));
+    assert(browser_current(&b.entries[last]));
+    char command[256];
+    assert(deneb_print_profile_material_assignment("bad'guid", command, sizeof(command)) < 0);
+    assert(!deneb_print_profile_format_set_nozzle_command("0.4", command, sizeof(command)));
+    assert(strstr(command, "deneb.system.nozzle_size"));
+    char *response;
+    size_t size;
+    assert(!deneb_material_catalog_build_response("[{}]", "profiles", &response, &size));
+    assert(strstr(response, id) && !strstr(response, "Blue"));
+    free(response);
+    test_material_save(&b.entries[last]);
+    assert(!browser_current(&b.entries[last]));
+    add_material("malformed\"value");
+    browser_load(&b);
+    assert(b.count == deneb_print_profile_material_choice_count());
+    char record[100];
+    snprintf(record, sizeof(record), "profiles/%s.json", id);
+    assert(!unlink(record));
+    assert(!symlink("../fixture.xml", record));
+    deneb_material_record_t item;
+    assert(deneb_material_catalog_lookup(id, &item));
+    assert(!unlink(record) && !rmdir("profiles") && !unlink("fixture.xml"));
+    test_material_identity();
+    test_catalog_guid_limit();
+    assert(!chdir("/") && !rmdir(directory));
+    return 0;
+}

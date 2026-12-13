@@ -34,6 +34,9 @@
 #include "backend_zmq.h"
 #include "df_bridge.h"
 #include "web_pairing.h"
+#ifdef DENEB_IMAGE_ADMIN
+#include "api_admin.h"
+#endif
 #include "print_string.h"
 #ifdef DENEB_IMAGE_STORAGE
 #include "sd_card.h"
@@ -81,6 +84,9 @@ typedef struct {
 #endif
     char path[HTTP_MAX_PATH];
     char authorization[HTTP_HEADER_VALUE_SIZE];
+#ifdef DENEB_IMAGE_ADMIN
+    char upload_key[UPLOAD_KEY_LEN + 1];
+#endif
     char upload_path[sizeof(UPLOAD_FILE_TEMPLATE)];
     char multipart_boundary[HTTP_MULTIPART_BOUNDARY_SIZE];
     int content_length;
@@ -104,11 +110,27 @@ static uint64_t next_preparation_order;
 static struct {
     upload_t *upload;
     pthread_t thread;
-    atomic_bool cancelled;
+    atomic_bool cancelled, done;
     int prepared;
+#ifdef DENEB_IMAGE_ADMIN
+    upload_receipt_t receipt;
+    upload_result_t result;
+#endif
     api_print_upload_t files;
     http_response_t response;
 } preparation;
+
+#ifdef DENEB_IMAGE_ADMIN
+/* One in-flight operation. The main loop owns all client descriptors.
+ * A disconnected client cannot reclaim an action already authorized. */
+static struct {
+    int client_fd;
+    bool active;
+    atomic_bool done;
+    pthread_t thread;
+    http_response_t response;
+} admin = { .client_fd = -1 };
+#endif
 
 typedef struct {
     char *body;
@@ -418,6 +440,9 @@ static void release_upload(upload_t *upload)
 
 static void close_client(int fd)
 {
+#ifdef DENEB_IMAGE_ADMIN
+    if (fd == admin.client_fd) admin.client_fd = -1;
+#endif
     release_http(find_http(fd));
     upload_t *upload = find_upload(fd);
     if (upload && upload == preparation.upload) {
@@ -555,6 +580,86 @@ static int upload_peer_gone(int fd)
     return poll(&peer, 1, 0) > 0 && (peer.revents & (POLLHUP | POLLERR | POLLNVAL));
 }
 
+#ifdef DENEB_IMAGE_ADMIN
+static void *run_admin(void *unused)
+{
+    (void)unused;
+    api_admin_execute(&admin.response);
+    atomic_store(&admin.done, true);
+    wake_event_loop();
+    return NULL;
+}
+
+static bool start_admin(int fd, http_response_t *resp)
+{
+    if (resp->admin_action == ADMIN_NONE || resp->admin_action == ADMIN_BUSY)
+        return false;
+    struct epoll_event ev = { .data.fd = fd };
+    if (!admin.active && epoll_ctl(epoll_fd, EPOLL_CTL_MOD, fd, &ev) == 0) {
+        admin.response = *resp;
+        atomic_store(&admin.done, false);
+        if (!pthread_create(&admin.thread, NULL, run_admin, NULL)) {
+            admin.client_fd = fd;
+            admin.active = true;
+            return true;
+        }
+        memset(&admin.response, 0, sizeof(admin.response));
+    }
+    resp->status_code = 503;
+    memset(resp->admin_password, 0, sizeof(resp->admin_password));
+    api_http_set_body_str(resp, resp->admin_action == ADMIN_PAIRED_PASSWORD ?
+        "{\"outcome\":\"rejected\",\"pairing_consumed\":true}" :
+        "{\"message\":\"Settings unavailable\",\"outcome\":\"rejected\"}");
+    return false;
+}
+
+static void collect_admin(void)
+{
+    pthread_join(admin.thread, NULL);
+    int fd = admin.client_fd;
+    admin.active = false;
+    admin.client_fd = -1;
+    if (running && fd >= 0 && !upload_peer_gone(fd))
+        send_response(fd, &admin.response);
+    else {
+        free(admin.response.body);
+        if (fd >= 0) close_client(fd);
+    }
+}
+#endif
+
+#ifdef DENEB_IMAGE_ADMIN
+static int claim_upload(const upload_request_t *request)
+{
+    if (!request->upload_key[0]) return 0;
+#ifdef DENEB_IMAGE_STORAGE
+    int volume = request->storage.volume;
+#else
+    int volume = AT_FDCWD;
+#endif
+    int status = upload_claim(volume, request->upload_key, &preparation.receipt);
+    if (status) {
+        preparation.response.status_code = status;
+        api_http_set_body_str(&preparation.response, status == 201 || status == 200 ?
+            "{\"replayed\":true,\"accepted\":true}" : "{\"message\":\"Check previous upload\"}");
+    }
+    return status;
+}
+
+/* Keep card writes and syncs off the request loop. Only the loop may dispatch. */
+static void *save_upload_result(void *unused)
+{
+    (void)unused;
+    if (upload_finish(&preparation.receipt, preparation.result)) {
+        preparation.response.status_code = 503;
+        api_http_set_body_str(&preparation.response, "{\"outcome\":\"unknown\"}");
+    }
+    atomic_store(&preparation.done, true);
+    wake_event_loop();
+    return NULL;
+}
+#endif
+
 static void *prepare_print_upload(void *unused)
 {
     (void)unused;
@@ -563,6 +668,15 @@ static void *prepare_print_upload(void *unused)
     if (deneb_sd_inspect(NULL, false) != DENEB_SD_READY) {
         preparation.prepared = 0;
         set_storage_unavailable(&preparation.response);
+        atomic_store(&preparation.done, true);
+        wake_event_loop();
+        return NULL;
+    }
+#endif
+#ifdef DENEB_IMAGE_ADMIN
+    if (claim_upload(request)) {
+        preparation.prepared = 0;
+        atomic_store(&preparation.done, true);
         wake_event_loop();
         return NULL;
     }
@@ -571,6 +685,14 @@ static void *prepare_print_upload(void *unused)
         request->multipart_boundary, request->upload_path,
         &preparation.files, &preparation.response,
         &preparation.cancelled) == 0;
+#ifdef DENEB_IMAGE_ADMIN
+    if (!preparation.prepared && preparation.receipt.fd >= 0) {
+        if (preparation.response.status_code < 400)
+            set_upload_failed(&preparation.response);
+        return save_upload_result(NULL);
+    }
+#endif
+    atomic_store(&preparation.done, true);
     wake_event_loop();
     return NULL;
 }
@@ -588,8 +710,25 @@ static bool collect_print_upload(bool status_pending)
 #endif
     if (respond && preparation.prepared) {
         status_pending = backend_zmq_poll();
+#ifdef DENEB_IMAGE_ADMIN
+        preparation.result = api_print_job_commit_upload(&preparation.files, &preparation.response);
+#else
         api_print_job_commit_upload(&preparation.files, &preparation.response);
+#endif
     }
+#ifdef DENEB_IMAGE_ADMIN
+    if (preparation.receipt.fd >= 0) {
+        /* A disconnect before commit leaves the default retryable result.
+         * Once committed, never infer admission from HTTP or socket state. */
+        preparation.prepared = 0;
+        atomic_store(&preparation.done, false);
+        if (running && !pthread_create(&preparation.thread, NULL, save_upload_result, NULL))
+            return status_pending;
+        /* No worker at shutdown or on thread exhaustion. Finish the claim
+         * here rather than abandoning an otherwise retryable reservation. */
+        save_upload_result(NULL);
+    }
+#endif
     api_print_job_release_upload(&preparation.files);
     release_upload(upload);
     preparation.upload = NULL;
@@ -620,12 +759,17 @@ static void start_print_preparation(void)
             continue;
         }
         preparation.upload = next;
+#ifdef DENEB_IMAGE_ADMIN
+        preparation.receipt.fd = -1;
+        preparation.result = UPLOAD_RETRYABLE;
+#endif
         memset(&preparation.files, 0, sizeof(preparation.files));
 #ifdef DENEB_IMAGE_STORAGE
         preparation.files.volume_fd = next->request->storage.volume;
         preparation.files.spool_fd = -1;
 #endif
         atomic_store(&preparation.cancelled, 0);
+        atomic_store(&preparation.done, false);
         api_http_response_init(&preparation.response);
         if (pthread_create(&preparation.thread, NULL, prepare_print_upload, NULL) == 0)
             return;
@@ -735,6 +879,9 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     if (!saved)
         return -1;
     snprintf(saved->path, sizeof(saved->path), "%s", req->path);
+#ifdef DENEB_IMAGE_ADMIN
+    snprintf(saved->upload_key, sizeof(saved->upload_key), "%s", req->upload_key);
+#endif
     const char *authorization = api_http_authorization(req);
     snprintf(saved->authorization, sizeof(saved->authorization), "%s",
              authorization ? authorization : "");
@@ -781,6 +928,25 @@ static void receive_upload(upload_t *upload)
     }
 }
 
+static void check_stream_capacity(http_response_t *resp)
+{
+    if (resp->sse_revision) {
+        /* A blocked initial write also reserves a stream. Refuse overload
+         * before sending a misleading 200 and then closing the connection. */
+        int reserved = sse_client_count;
+        for (int i = 0; i < waiting_count; ++i)
+            if (waiting[i].response && waiting[i].response->output.sse_revision)
+                ++reserved;
+        if (reserved >= MAX_SSE_CLIENTS) {
+            resp->sse_revision = 0;
+            resp->keep_alive = 0;
+            resp->status_code = 503;
+            strcpy(resp->content_type, "application/json");
+            api_http_set_body_str(resp, "{\"message\":\"Status stream limit reached\"}");
+        }
+    }
+}
+
 static void handle_client(int fd)
 {
     pending_http_t *slot = find_http(fd);
@@ -823,7 +989,7 @@ static void handle_client(int fd)
 
     if (parsed != HTTP_PARSE_READY) {
         resp.status_code = 400;
-        api_http_set_body_str(&resp, "{\"message\":\"Bad request\"}");
+        api_http_set_body_str(&resp, "{\"message\":\"Bad request\",\"outcome\":\"rejected\"}");
     } else if (req.is_multipart && strcmp(req.method, "POST") == 0) {
         int result = start_upload(fd, &req, buf + req.body_offset, used - req.body_offset);
         if (result == 0) {
@@ -838,7 +1004,17 @@ static void handle_client(int fd)
             set_upload_failed(&resp);
     } else {
         backend_zmq_poll();
+#ifdef DENEB_IMAGE_ADMIN
+        if (admin.active) resp.admin_action = ADMIN_BUSY;
+#endif
         api_http_route(&req, &resp);
+        check_stream_capacity(&resp);
+#ifdef DENEB_IMAGE_ADMIN
+        if (start_admin(fd, &resp)) {
+            free(fragment);
+            return;
+        }
+#endif
     }
     free(fragment);
     send_response(fd, &resp);
@@ -932,7 +1108,6 @@ int main(int argc, char *argv[])
             perror("epoll_wait");
             break;
         }
-        bool preparation_finished = false;
         for (int i = 0; running && i < n; i++) {
             int fd = events[i].data.fd;
             if (fd == listen_fd) {
@@ -945,7 +1120,8 @@ int main(int argc, char *argv[])
                 do {
                     size = read(notify_fd, &notifications, sizeof(notifications));
                 } while (size < 0 && errno == EINTR);
-                preparation_finished = size == sizeof(notifications);
+                /* Workers share this wake-up. Their own completion flags
+                 * determine which thread may be joined without waiting. */
             } else {
                 uint32_t ready = events[i].events;
                 upload_t *upload = find_upload(fd);
@@ -976,7 +1152,11 @@ int main(int argc, char *argv[])
                 finish_upload(&uploads[i], 0);
         }
         /* Process peer disconnects before publishing a finished upload. */
-        if (preparation_finished && preparation.upload) {
+#ifdef DENEB_IMAGE_ADMIN
+        if (admin.active && atomic_load(&admin.done))
+            collect_admin();
+#endif
+        if (preparation.upload && atomic_load(&preparation.done)) {
             pthread_join(preparation.thread, NULL);
             status_pending = collect_print_upload(status_pending);
         }
@@ -984,6 +1164,9 @@ int main(int argc, char *argv[])
     }
 
 shutdown:
+#ifdef DENEB_IMAGE_ADMIN
+    if (admin.active) collect_admin();
+#endif
     for (int i = 0; i < MAX_PENDING_UPLOADS; i++) {
         if (uploads[i].request && uploads[i].client_fd >= 0)
             close_client(uploads[i].client_fd);

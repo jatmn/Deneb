@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#ifndef DENEB_PRINTSVC_SHA256_H
-#define DENEB_PRINTSVC_SHA256_H
+#ifndef DENEB_COMMON_SHA256_H
+#define DENEB_COMMON_SHA256_H
 
 #include <stddef.h>
 #include <stdint.h>

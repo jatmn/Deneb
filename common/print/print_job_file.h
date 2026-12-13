@@ -6,6 +6,7 @@
 #include <stdatomic.h>
 
 #define DENEB_PRINT_JOB_USB_SCAN_DIR "/mnt/sda1"
+#define DENEB_METADATA_SCAN_LIMIT 131072
 #ifndef DENEB_PRINT_JOB_LOCAL_SCAN_DIR
 #define DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/home/3D"
 #endif
@@ -84,8 +85,12 @@ int deneb_print_job_file_replace_extension(const char *name,
                                            const char *extension,
                                            char *out,
                                            size_t out_sz);
+/* Read the declared size before staging. Zero means no supported model.
+ * Extraction independently enforces the exact output length. */
+size_t deneb_print_job_file_ufp_model_size(const char *ufp_path);
 deneb_ufp_model_result_t deneb_print_job_file_extract_ufp_model_gcode(
-    const char *ufp_path, const char *gcode_path, const atomic_bool *cancelled);
+    const char *ufp_path, const char *gcode_path, size_t model_size,
+    const atomic_bool *cancelled);
 int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
                                                const char *out_path);
 void deneb_print_job_file_clear_active_thumbnail(void);

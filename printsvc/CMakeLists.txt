@@ -114,7 +114,8 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     src/print_control.c
     src/runtime_diagnostics.c
     src/serial_transport.c
-    src/sha256.c
+    ../common/print/print_job_review.c
+    ../common/print/sha256.c
     src/service.c
     src/service_command.c
     src/service_context.c
@@ -213,6 +214,27 @@ if(BUILD_HOST_STUB)
         "-Wl,--wrap=deneb_serial_open")
     add_test(NAME deneb-status-only-tests COMMAND deneb-status-only-tests)
     set_tests_properties(deneb-status-only-tests PROPERTIES TIMEOUT 5)
+
+    add_executable(deneb-level-control-tests tests/test_level_control.c)
+    target_compile_options(deneb-level-control-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-level-control-tests PRIVATE deneb-printsvc-core
+        "-Wl,--wrap=deneb_macro_resolve")
+    add_test(NAME deneb-level-control-tests COMMAND deneb-level-control-tests)
+    set_tests_properties(deneb-level-control-tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/macros" TIMEOUT 5)
+
+    add_executable(deneb-reviewed-job-tests tests/test_reviewed_job.c)
+    target_compile_options(deneb-reviewed-job-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-reviewed-job-tests PRIVATE deneb-printsvc-core
+        "-Wl,--wrap=fstat")
+    add_test(NAME deneb-reviewed-job-tests COMMAND deneb-reviewed-job-tests)
+    set_tests_properties(deneb-reviewed-job-tests PROPERTIES TIMEOUT 5)
+
+    add_executable(deneb-material-flow-tests tests/test_material_flow.c)
+    target_compile_options(deneb-material-flow-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-material-flow-tests PRIVATE deneb-printsvc-core)
+    add_test(NAME deneb-material-flow-tests COMMAND deneb-material-flow-tests)
+    set_tests_properties(deneb-material-flow-tests PROPERTIES TIMEOUT 5)
 
     add_executable(deneb-connect-contract-tests tests/test_connect_contract.c)
     target_link_libraries(deneb-connect-contract-tests PRIVATE deneb-printsvc-core)

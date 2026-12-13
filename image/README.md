@@ -72,8 +72,20 @@ a limit of 1,200 updates. The UI keeps the last frame until its destination
 is ready. USB loading happens before Linux can draw anything.
 The monitor does not run setup, enroll a card or start a print.
 The interactive build omits the legacy installer and factory reset.
-The [signed update rehearsal](../docs/evidence/IMAGE_UPDATE_FORMAT_2026-12-11.md)
-runs on the host only.
+The [signed update rehearsal](../docs/evidence/IMAGE_PRODUCT_2026-12-12.md)
+runs on the host with OpenSSL 3, jq and squashfs-tools. The interactive
+build can preview USB candidates. Signing and installation are absent
+from the RAM build. CI compiles the interactive Web and touchscreen
+settings separately with host backends and keeps the image packages
+in their diagnostic configuration. The shared
+[package profile](packages/interactive.mk) uses the existing connector and
+its CA bundle for manual release checks and selects libuci for the interactive
+Web API. The [policy fixture](check-image-policy-selftest.sh) checks
+dependency expansion for both profiles without installing packages.
+
+The image workflow retains a separate `deneb-development-inventory`
+artifact. Run `bash image/inventory.sh build/image build/inventory` with
+a new output directory to generate it from a clean local build.
 
 Nothing in step 1 writes flash or publishes a release.
 

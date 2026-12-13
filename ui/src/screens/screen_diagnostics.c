@@ -1,7 +1,7 @@
 /**
  * SPDX-License-Identifier: MPL-2.0
  *
- * Diagnostics and log export screen.
+ * Diagnostics and USB summary export screen.
  */
 
 #include "screen_mgr.h"
@@ -12,8 +12,9 @@
 #include "ui_theme.h"
 #include "lvgl.h"
 
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 static lv_obj_t *diagnostics_screen = NULL;
@@ -22,7 +23,14 @@ static lv_obj_t *air_label = NULL;
 static lv_obj_t *build_temp_label = NULL;
 static lv_obj_t *fan_btn = NULL;
 static lv_obj_t *fan_label = NULL;
+static lv_obj_t *export_button;
 static int fan_on = 0;
+
+/* Only the UI starts exports. The worker owns this snapshot until it
+ * publishes a result, and never touches LVGL or live backend state. */
+enum { EXPORT_IDLE = -2, EXPORT_BUSY = -1 };
+static atomic_int export_state = EXPORT_IDLE;
+static printer_state_t snapshot;
 
 static void append_str(char *out, size_t out_sz, size_t *used, const char *s)
 {
@@ -120,11 +128,31 @@ static void set_label_if_changed(lv_obj_t *label, const char *text)
         lv_label_set_text(label, text);
 }
 
+static void refresh_export(void)
+{
+    int result = atomic_load(&export_state);
+    const char *key;
+    switch (result) {
+    case EXPORT_IDLE: return;
+    case EXPORT_BUSY: key = "diagnostics.export_started"; break;
+    case DENEB_EXPORT_SAVED: key = "diagnostics.export_saved"; break;
+    case DENEB_EXPORT_NO_USB: key = "diagnostics.usb_required"; break;
+    case DENEB_EXPORT_EXISTS: key = "diagnostics.export_exists"; break;
+    default: key = "diagnostics.export_failed"; break;
+    }
+    if (result == EXPORT_BUSY)
+        lv_obj_add_state(export_button, LV_STATE_DISABLED);
+    else
+        lv_obj_remove_state(export_button, LV_STATE_DISABLED);
+    set_label_if_changed(status_label, locale_get(key));
+}
+
 static void update_diag_labels(void)
 {
     const printer_state_t *s = backend_get_state();
     char buf[64];
 
+    refresh_export();
     if (!s)
         return;
 
@@ -160,28 +188,32 @@ static void fan_toggle_cb(lv_event_t *e)
     update_diag_labels();
 }
 
-static int usb_export_available(void)
+static void *write_summary(void *unused)
 {
-    return system(deneb_diagnostics_export_usb_available_command()) == 0;
+    (void)unused;
+    deneb_export_result_t result = deneb_diagnostics_export_usb(&snapshot);
+    memset(&snapshot, 0, sizeof(snapshot));
+    atomic_store(&export_state, result);
+    return NULL;
 }
 
-static void export_logs_cb(lv_event_t *e)
+static void export_summary_cb(lv_event_t *e)
 {
-    char cmd[2048];
-
     (void)e;
-    if (!usb_export_available()) {
-        lv_label_set_text(status_label, locale_get("diagnostics.usb_required"));
+    if (atomic_load(&export_state) == EXPORT_BUSY)
         return;
+    const printer_state_t *state = backend_get_state();
+    pthread_t worker;
+    atomic_store(&export_state, EXPORT_BUSY);
+    if (state)
+        snapshot = *state;
+    if (!state || pthread_create(&worker, NULL, write_summary, NULL)) {
+        memset(&snapshot, 0, sizeof(snapshot));
+        atomic_store(&export_state, DENEB_EXPORT_FAILED);
+    } else {
+        pthread_detach(worker);
     }
-
-    if (deneb_diagnostics_export_format_command(cmd, sizeof(cmd)) < 0) {
-        lv_label_set_text(status_label, locale_get("settings.save_failed"));
-        return;
-    }
-
-    system(cmd);
-    lv_label_set_text(status_label, locale_get("diagnostics.export_started"));
+    refresh_export();
 }
 
 static lv_obj_t *diagnostics_create(void)
@@ -221,9 +253,9 @@ static lv_obj_t *diagnostics_create(void)
     lv_label_set_text_fmt(fan_label, locale_get("diagnostics.fan_fmt"),
                           locale_get("diagnostics.off"));
 
-    ui_create_btn(diagnostics_screen, 300, 36,
+    export_button = ui_create_btn(diagnostics_screen, 300, 36,
                   locale_get("diagnostics.export_logs"), &deneb_font_12,
-                  UI_BTN_PRIMARY, export_logs_cb, NULL, NULL);
+                  UI_BTN_PRIMARY, export_summary_cb, NULL, NULL);
 
     status_label = lv_label_create(diagnostics_screen);
     lv_label_set_text(status_label, "");
@@ -232,6 +264,7 @@ static lv_obj_t *diagnostics_create(void)
     lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
+    refresh_export();
 
     return diagnostics_screen;
 }
@@ -240,6 +273,7 @@ static void diagnostics_destroy(void)
 {
     diagnostics_screen = NULL;
     status_label = NULL;
+    export_button = NULL;
     air_label = NULL;
     build_temp_label = NULL;
     fan_btn = NULL;

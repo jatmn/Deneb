@@ -15,6 +15,14 @@ typedef struct {
     float wait_target;
 } deneb_gcode_rewrite_t;
 
+typedef enum {
+    DENEB_GCODE_JOB,
+    DENEB_GCODE_MANUAL
+} deneb_gcode_source_t;
+
+/* Check the complete command before any rewrite can consume its arguments. */
+int deneb_gcode_line_allowed(const char *line, deneb_gcode_source_t source);
+
 /* Returns 0 for an unchanged line, 1 for a handled line, or -1 for invalid input.
  * A handled line with count zero is suppressed. */
 int deneb_gcode_rewrite_special(const char *line, deneb_gcode_rewrite_t *rewrite);

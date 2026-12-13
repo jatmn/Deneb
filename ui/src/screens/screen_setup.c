@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "screen_setup.h"
+#include "screen_image_reset.h"
 #include "screen_mgr.h"
 #include "storage_prompt.h"
 #include "ui_theme.h"
@@ -224,6 +225,7 @@ static const screen_ops_t setup_screen = {
 
 bool deneb_setup_begin(void)
 {
+    deneb_reset_button_init();
     if (setup_complete())
         return false;
     active = true;

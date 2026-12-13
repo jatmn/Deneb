@@ -5,6 +5,21 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [PRODUCT_PARITY_2026-12-12.md](PRODUCT_PARITY_2026-12-12.md) | Step 7 remote activity, guarded jog and candidate slicer output |
+| [TOUCH_PREPARATION_2026-12-12.md](TOUCH_PREPARATION_2026-12-12.md) | Step 7 materials, job review, fault and cloud state |
+| [MATERIAL_IDENTITY_2026-12-12.md](MATERIAL_IDENTITY_2026-12-12.md) | Step 7 material profile sources and catalog identity |
+| [UPLOAD_RECEIPTS_2026-12-12.md](UPLOAD_RECEIPTS_2026-12-12.md) | Step 7 lost upload replies and retry behavior |
+| [WEB_WIFI_2026-12-12.md](WEB_WIFI_2026-12-12.md) | Step 7 client Wi-Fi, diagnostics and uploads |
+| [DF_CLIENT_SOAK_2026-12-12.md](DF_CLIENT_SOAK_2026-12-12.md) | Step 7 local reconnect and TLS cycles |
+| [RELEASE_CHECK_2026-12-12.md](RELEASE_CHECK_2026-12-12.md) | Step 7 manual release lookup |
+| [DIAGNOSTIC_SUMMARY_2026-12-12.md](DIAGNOSTIC_SUMMARY_2026-12-12.md) | Step 6 Bounded diagnostic summary for USB |
+| [WEB_RECOVERY_2026-12-12.md](WEB_RECOVERY_2026-12-12.md) | Step 6 Web edge, client recovery and asynchronous settings |
+| [LEVEL_CANCEL_2026-12-12.md](LEVEL_CANCEL_2026-12-12.md) | Step 6 Leveling cancellation and restart |
+| [MATERIAL_FLOW_2026-12-12.md](MATERIAL_FLOW_2026-12-12.md) | Step 6 Material temperature and operation checks |
+| [IMAGE_WORKFLOWS_2026-12-12.md](IMAGE_WORKFLOWS_2026-12-12.md) | Step 6 Resume position confirmation, stream errors, mixed job memory and service sampling |
+| [IMAGE_ADMIN_SETTINGS_2026-12-12.md](IMAGE_ADMIN_SETTINGS_2026-12-12.md) | Step 5 interactive SSH, Web visibility and HTTPS administration tests |
+| [OPENWRT_SD_MANAGER_2026-12-12.md](OPENWRT_SD_MANAGER_2026-12-12.md) | Step 5 microSD mount selection and synthetic format checks |
+| [IMAGE_PRODUCT_2026-12-12.md](IMAGE_PRODUCT_2026-12-12.md) | Step 5 signed controller content, development inventory and update limits |
 | [CONNECT_CONTRACT_2026-12-11.md](CONNECT_CONTRACT_2026-12-11.md) | Step 8 Connect v1 command inventory, wire examples and response tests |
 | [PRINT_CONFLICT_2026-12-11.md](PRINT_CONFLICT_2026-12-11.md) | Step 7 queued-job material and nozzle comparison and stale choice tests |
 | [GENERATED_G10_2026-12-11.md](GENERATED_G10_2026-12-11.md) | Step 6 startup and prime sequences without unsupported generated retracts |
@@ -14,6 +29,7 @@ separate from current status and planning.
 | [WEB_API_LIFECYCLE_2026-12-11.md](WEB_API_LIFECYCLE_2026-12-11.md) | Step 6 split requests, stalled peers and four-client restart |
 | [OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md](OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md) | Guided RAM checks on one printer at `961ed38`, five first contacts, both reset durations, controller reports and partial CRC readings |
 | [OPENWRT_25.12.6_MONITOR_2026-12-12.md](OPENWRT_25.12.6_MONITOR_2026-12-12.md) | RAM boot of `00b4aa1` on one printer, partial CRC32 readings, touchscreen, live temperatures and card inventory |
+| [IMAGE_MAINTENANCE_2026-12-12.md](IMAGE_MAINTENANCE_2026-12-12.md) | Step 5 host reset confirmation and exclusion, first-run setup and read-only USB discovery |
 | [WEB_HTTPS_2026-12-11.md](WEB_HTTPS_2026-12-11.md) | Step 5 per-printer HTTPS, host proxy tests and remaining device checks |
 | [IMAGE_UPDATE_FORMAT_2026-12-11.md](IMAGE_UPDATE_FORMAT_2026-12-11.md) | Step 5 offline signed update framing and component version checks |
 | [INSTALL_REHEARSAL_2026-12-11.md](INSTALL_REHEARSAL_2026-12-11.md) | Step 4 image framing, generic profile rejection and one-file transport |

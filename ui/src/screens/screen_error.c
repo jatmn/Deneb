@@ -23,7 +23,7 @@ static void dismiss_btn_cb(lv_event_t *e)
 
 /**
  * Show an error screen with the given ER code and description.
- * Called from the main status polling loop when an error is detected.
+ * A snapshot opened by the operator. Dismissal never clears the fault.
  */
 void error_screen_show(const char *er_code, const char *description,
                        const char *action)
@@ -50,6 +50,7 @@ static lv_obj_t *error_create(void)
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_gap(card, 4, 0);
 
     /* Top severity row: danger icon pill + ER code */
     lv_obj_t *badge = lv_obj_create(card);
@@ -68,12 +69,19 @@ static lv_obj_t *error_create(void)
     lv_obj_set_style_text_font(icon, &deneb_font_16, 0);
 
     er_code_label = lv_label_create(badge);
+    lv_obj_set_style_max_width(er_code_label, 220, 0);
+    lv_label_set_long_mode(er_code_label, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     lv_label_set_text(er_code_label, "ER???");
     lv_obj_set_style_text_font(er_code_label, &deneb_font_16, 0);
     ui_style_badge(badge, er_code_label, UI_COLOR_DANGER_SOFT, UI_COLOR_DANGER);
 
-    /* Description */
-    er_desc_label = lv_label_create(card);
+    /* Keep dismissal visible even for a full controller report. */
+    lv_obj_t *body = ui_create_transparent_box(card, 280, 1);
+    lv_obj_set_flex_grow(body, 1);
+    lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scrollable(body, true);
+    lv_obj_set_scroll_dir(body, LV_DIR_VER);
+    er_desc_label = lv_label_create(body);
     lv_label_set_text(er_desc_label, "");
     lv_obj_set_style_text_color(er_desc_label, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(er_desc_label, &deneb_font_12, 0);
@@ -82,7 +90,7 @@ static lv_obj_t *error_create(void)
     lv_obj_set_style_text_align(er_desc_label, LV_TEXT_ALIGN_CENTER, 0);
 
     /* Recommended action */
-    er_action_label = lv_label_create(card);
+    er_action_label = lv_label_create(body);
     lv_label_set_text(er_action_label, "");
     lv_obj_set_style_text_color(er_action_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(er_action_label, &deneb_font_12, 0);

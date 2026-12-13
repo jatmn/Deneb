@@ -2,6 +2,7 @@
 #ifndef DENEB_COMMON_PRINT_PROFILE_H
 #define DENEB_COMMON_PRINT_PROFILE_H
 
+#include "material_catalog.h"
 #include <stddef.h>
 
 #define DENEB_PRINT_PROFILE_MACHINE_FAMILY "ultimaker2_plus_connect"
@@ -12,6 +13,15 @@
 #define DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_COLOR "Generic"
 #define DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE "0.4"
 #define DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_ID "0.4 mm"
+
+#ifdef DENEB_IMAGE_STORAGE
+#define DENEB_PROFILE_CONFIG "deneb"
+#define DENEB_PROFILE_SECTION "deneb.system."
+#else
+#define DENEB_PROFILE_CONFIG "ultimaker"
+#define DENEB_PROFILE_SECTION "ultimaker.option."
+#endif
+#define DENEB_PROFILE_MATERIAL_KEY DENEB_PROFILE_SECTION "material_guid"
 
 typedef struct {
     const char *label;
@@ -29,9 +39,7 @@ size_t deneb_print_profile_material_choice_count(void);
 const deneb_print_profile_material_choice_t *
 deneb_print_profile_material_choice(size_t index);
 const char *deneb_print_profile_material_label_from_guid(const char *guid);
-int deneb_print_profile_format_set_material_command(const char *guid,
-                                                    char *out,
-                                                    size_t out_sz);
+int deneb_print_profile_material_assignment(const char *guid, char *out, size_t out_sz);
 size_t deneb_print_profile_nozzle_choice_count(void);
 const deneb_print_profile_nozzle_choice_t *
 deneb_print_profile_nozzle_choice(size_t index);
@@ -50,6 +58,7 @@ void deneb_print_profile_read_loaded_nozzle_id(char *out, size_t out_sz);
 void deneb_print_profile_normalize_nozzle_id(const char *value,
                                              char *out,
                                              size_t out_sz);
+void deneb_print_profile_material_details(const char *guid, deneb_material_record_t *out);
 void deneb_print_profile_material_name_from_guid(const char *guid,
                                                  char *out,
                                                  size_t out_sz);

@@ -123,6 +123,13 @@ Deneb.ui = {
     updateStatus: function(data) {
         this.lastStatus = data || {};
         var status = this.statusFromData(data);
+        var help = document.getElementById('connection-help');
+        if (help) {
+            help.hidden = !data.serviceUnavailable;
+            // Never leave stale print controls or an idle claim on screen.
+            document.getElementById('content').hidden = !help.hidden &&
+                (this.currentPage === 'control' || this.currentPage === 'jobs' || this.currentPage === 'status');
+        }
         var dot = document.getElementById('status-dot');
         var cls = 'status-dot ' + status;
         if (dot.className !== cls) dot.className = cls;
@@ -398,6 +405,7 @@ Deneb.ui = {
 
         jobs: function() {
             return '<h1 data-i18n="web.nav.jobs">Jobs</h1>' +
+                (Deneb.network ? Deneb.network.uploadControls() : '') +
                 '<div class="card jobs-current-card">' +
                 '<div class="card-title" data-i18n="web.jobs.current">Current Print Job</div>' +
                 '<div id="jobs-current">' +
@@ -478,6 +486,7 @@ Deneb.ui = {
                 '<span>Y <strong id="motion-pos-y">--</strong></span>' +
                 '<span>Z <strong id="motion-pos-z">--</strong></span>' +
                 '</div></div>' +
+                (Deneb.network ? Deneb.network.jogControls() : '') +
                 '<div class="motion-note" id="motion-note"></div>' +
                 '</div>';
         },
@@ -497,6 +506,30 @@ Deneb.ui = {
                 '<input type="password" class="input" id="new-password" placeholder="">' +
                 '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
                 '</div>' +
+                (Deneb.network ? Deneb.network.controls() : "") +
+                '<section class="card" id="ssh-card" hidden>' +
+                '<div class="card-title">SSH</div>' +
+                '<div class="toggle">' +
+                '<span id="ssh-label" data-i18n="web.ssh.allow">Allow SSH logins</span>' +
+                '<button id="ssh-toggle" disabled aria-pressed="false" aria-labelledby="ssh-label" onclick="Deneb.saveSSH(false)"></button>' +
+                '</div>' +
+                '<p data-i18n="web.ssh.warning">Use a trusted network. Change the public root password (deneb) before enabling SSH.</p>' +
+                '<label for="ssh-password" data-i18n="web.ssh.password">New root password</label>' +
+                '<input type="password" class="input" id="ssh-password" autocomplete="new-password" maxlength="63">' +
+                '<label for="ssh-confirm" data-i18n="web.setup.confirm">Confirm password</label>' +
+                '<input type="password" class="input" id="ssh-confirm" autocomplete="new-password" maxlength="63">' +
+                '<label id="ssh-pair-label" hidden><span data-i18n="web.setup.pair">Pairing code from deneb-api --pair</span>' +
+                '<input type="password" class="input" id="ssh-pair" autocomplete="off" maxlength="16"></label>' +
+                '<button id="ssh-save" class="btn-primary btn-block" disabled onclick="Deneb.saveSSH(true)" data-i18n="web.ssh.change">Change root password</button>' +
+                '<p id="ssh-result" role="status"></p></section>' +
+                '<section class="card" id="sd-card" hidden><div class="card-title">microSD</div>' +
+                '<p class="error" data-i18n="web.sd.erase">Reformatting erases everything, including print files and logs. Disabled in this build.</p>' +
+                '<p data-i18n="web.sd.preview">Preview only (data / logs)</p>' +
+                '<output id="sd-preview"></output></section>' +
+                '<section class="card" id="release-card" hidden>' +
+                '<p data-i18n="web.release.info">Contact deneb3d.dev once. No firmware is installed.</p>' +
+                '<button id="release-check" class="btn-primary btn-block" onclick="Deneb.checkRelease()" data-i18n="web.release.check">Check for update</button>' +
+                '<p id="release-result" role="status"></p></section>' +
                 '<div class="card">' +
                 '<label class="card-title" for="lang-select" data-i18n="web.settings.language">Language</label>' +
                 '<select class="input" id="lang-select" onchange="Deneb.i18n.load(this.value)">' +

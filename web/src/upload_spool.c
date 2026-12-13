@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 /* The path passed over IPC must work in the print service. Only the API's
@@ -30,13 +32,32 @@ bool api_upload_spool_current(const api_print_upload_t *upload)
            same_directory(upload->spool_fd, DENEB_PRINT_JOB_SPOOL_DIR, volume.st_dev);
 }
 
+/* Called by the staging worker. Check the pinned volume in allocation units
+ * to avoid overflowing a byte counter on the 32-bit target. */
+int api_upload_spool_space(const api_print_upload_t *upload, size_t bytes)
+{
+    struct statvfs fs;
+    if (fstatvfs(upload->volume_fd, &fs) < 0 || !fs.f_frsize)
+        return -1;
+    /* Leave at least 1 MiB for metadata after staging. */
+    size_t unit = fs.f_frsize;
+    size_t reserve = 1 + (1024U * 1024U - 1) / unit;
+    return fs.f_bavail >= reserve &&
+        fs.f_bavail - reserve >= bytes / unit + (bytes % unit != 0);
+}
+
 int api_upload_spool_stage(api_print_upload_t *upload)
 {
     if (mkdirat(upload->volume_fd, DENEB_PRINT_JOB_SPOOL_NAME, 0755) < 0 && errno != EEXIST)
         return -1;
     upload->spool_fd = openat(upload->volume_fd, DENEB_PRINT_JOB_SPOOL_NAME,
                               O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    if (upload->spool_fd < 0 || !api_upload_spool_current(upload))
+    /* Lock the directory itself before measuring free blocks. Keep the
+     * descriptor through publication or rollback, including commit failures.
+     * The API already queues staging work, but a second owner must fail
+     * closed even if it has a different socket or process. */
+    if (upload->spool_fd < 0 || flock(upload->spool_fd, LOCK_EX | LOCK_NB) < 0 ||
+        !api_upload_spool_current(upload))
         return -1;
 
     /* mkdtemp and the shared UFP extractor require a path. Linux resolves

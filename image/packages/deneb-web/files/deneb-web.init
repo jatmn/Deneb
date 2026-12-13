@@ -24,7 +24,7 @@ start_service() {
 }
 
 # This service controls the entire proxy stack, including Cura routes.
-# A future browser-only switch must keep both services running.
+# The browser-only switch changes the static root and keeps both running.
 stop_service() {
     /etc/init.d/deneb-api stop
 }

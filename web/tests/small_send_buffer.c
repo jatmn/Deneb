@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -11,6 +12,26 @@
 #include "command_format.h"
 #include "pending_job_file.h"
 #include "print_job_file.h"
+#include "upload_receipt.h"
+
+int __real_upload_finish(upload_receipt_t *, upload_result_t);
+int __wrap_upload_finish(upload_receipt_t *claim, upload_result_t result)
+{
+    if (result == UPLOAD_REGISTERED && !unlink("fail-receipt-save")) {
+        close(claim->fd);
+        claim->fd = -1; /* inject a failure after registration */
+    }
+    return __real_upload_finish(claim, result);
+}
+
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+                          void *(*start)(void *), void *arg)
+{
+    if (unlink("fail-worker-start") == 0)
+        return EAGAIN;
+    return __real_pthread_create(thread, attr, start, arg);
+}
 
 int __real_deneb_print_job_file_metadata_load(const char *path,
                                              deneb_print_job_file_metadata_t *meta);
@@ -25,6 +46,11 @@ int __wrap_deneb_print_job_file_metadata_load(const char *path,
     const char *leaf = strchr(path + sizeof(prefix) - 1, '/');
     if (!leaf || strcmp(leaf, "/job") != 0)
         _exit(1);
+    if (!unlink("hold-metadata")) {
+        for (int i = 0; i < 500 && access("release-metadata", F_OK); i++)
+            usleep(10000);
+        if (unlink("release-metadata")) _exit(1);
+    }
     if (unlink("fail-metadata-read") == 0)
         return -1;
     return __real_deneb_print_job_file_metadata_load(path, meta);

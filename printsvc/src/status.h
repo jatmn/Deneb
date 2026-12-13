@@ -35,6 +35,10 @@ typedef struct {
     float head_t_cur;
     float head_report_target;
     unsigned int head_report_count;
+    long long material_sample_ms; /* complete T0 sample on this link */
+    long long material_probe_ms;
+    uint8_t material_probe_sequence;
+    bool material_probe_seen;
     float bed_t_set;
     float bed_t_cur;
     float topcap_t_cur;

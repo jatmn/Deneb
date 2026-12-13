@@ -300,6 +300,9 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
     json_obj_open(&w);
     json_str(&w, "language", lang);
     json_bool(&w, "auth_enabled", !api_auth_is_disabled());
+#ifdef DENEB_IMAGE_ADMIN
+    json_bool(&w, "image_admin", req->image_https && api_auth_is_setup_complete());
+#endif
 #ifdef DENEB_WEB_PAIR_PATH
     json_bool(&w, "pairing_required", api_auth_is_disabled());
 #endif

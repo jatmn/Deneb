@@ -4,14 +4,33 @@
 
 #include <stddef.h>
 
+#ifndef DENEB_MATERIAL_CATALOG_DIR
 #define DENEB_MATERIAL_CATALOG_DIR "/home/3D/deneb-materials"
+#endif
 #define DENEB_MATERIAL_IMPORT_USB_ROOT "/mnt/sda1"
 #define DENEB_MATERIAL_IMPORT_MAX_DEPTH 4
+
+typedef char deneb_material_guid_t[64];
+
+typedef struct {
+    deneb_material_guid_t guid;
+    char brand[40], type[40], color[40];
+    int version;
+} deneb_material_record_t;
+
+int deneb_material_catalog_read(int directory, const char *name,
+                                deneb_material_record_t *record);
+/* Rank two entries for the same case-insensitive GUID. */
+int deneb_material_catalog_prefer(const deneb_material_record_t *candidate,
+                                  const deneb_material_record_t *current);
+int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record);
 
 int deneb_material_catalog_file_is_candidate(const char *name);
 int deneb_material_catalog_copy_tag_value(const char *xml, const char *tag,
                                           char *out, size_t out_sz);
 int deneb_material_catalog_guid_is_safe(const char *guid);
+/* Read identity from a caller-owned stream. File imports require regular files. */
+int deneb_material_catalog_parse_fd(int fd, char *guid, size_t guid_sz, int *version);
 int deneb_material_catalog_parse_file(const char *path,
                                       char *guid, size_t guid_sz,
                                       int *version);

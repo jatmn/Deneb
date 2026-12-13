@@ -22,6 +22,10 @@ extern const screen_ops_t screen_nozzle_size;
 extern const screen_ops_t screen_factory_reset;
 extern const screen_ops_t screen_digital_factory;
 extern const screen_ops_t screen_language;
+#ifdef DENEB_IMAGE_ADMIN
+#include "release_button.h"
+extern const screen_ops_t screen_admin;
+#endif
 
 static void nav_btn_cb(lv_event_t *e)
 {
@@ -51,6 +55,10 @@ static lv_obj_t *settings_create(void)
                    locale_get("settings.nozzle_size"), &screen_nozzle_size);
     create_nav_btn(settings_screen, LV_SYMBOL_WIFI, UI_COLOR_OK,
                    locale_get("settings.network"), &screen_network);
+#ifdef DENEB_IMAGE_ADMIN
+    create_nav_btn(settings_screen, LV_SYMBOL_SETTINGS, UI_COLOR_CYAN,
+                   locale_get("settings.admin"), &screen_admin);
+#endif
     create_nav_btn(settings_screen, LV_SYMBOL_UPLOAD, UI_COLOR_CYAN,
                    locale_get("settings.digital_factory"), &screen_digital_factory);
     create_nav_btn(settings_screen, LV_SYMBOL_EYE_OPEN, UI_COLOR_TEXT,
@@ -59,6 +67,9 @@ static lv_obj_t *settings_create(void)
                    locale_get("settings.factory_reset"), &screen_factory_reset);
     create_nav_btn(settings_screen, LV_SYMBOL_LIST, UI_COLOR_TEXT_DIM,
                    locale_get("settings.about"), &screen_about);
+#ifdef DENEB_IMAGE_ADMIN
+    add_release_button(settings_screen);
+#endif
 
     return settings_screen;
 }
@@ -69,5 +80,8 @@ const screen_ops_t screen_settings = {
     .name = "menu.settings",
     .create = settings_create,
     .destroy = settings_destroy,
+#ifdef DENEB_IMAGE_ADMIN
+    .refresh = refresh_release, .refresh_period_ms = 250,
+#endif
     .show_back = true,
 };

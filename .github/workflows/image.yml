@@ -329,6 +329,17 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           df -h / "$RUNNER_TEMP"
 
+      - name: Build development inventory
+        run: bash image/inventory.sh build/image build/inventory
+
+      - name: Upload development inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: deneb-development-inventory
+          path: build/inventory/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload image artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

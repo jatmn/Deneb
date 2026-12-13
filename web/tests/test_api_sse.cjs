@@ -38,6 +38,18 @@ assert.equal(sources.length, 3);
 api.disconnectSSE();
 
 async function testStatusFallback() {
+    for (const [status, body, rejected] of [
+        [400, {outcome: 'rejected'}, true], [403, {outcome: 'rejected'}, true],
+        [503, {message: 'busy', outcome: 'rejected'}, true], [503, {message: 'Settings unavailable'}, false],
+        [503, {outcome: 'unknown'}, false], [502, {}, false]
+    ]) {
+        context.fetch = async () => ({status, ok: false, json: async () => body});
+        await assert.rejects(api.put('/deneb/admin/ssh', 'off'), error => error.rejected === rejected);
+    }
+    context.fetch = async () => ({status: 503, ok: false,
+        json: async () => ({outcome: 'rejected', pairing_consumed: true})});
+    await assert.rejects(api.put('/deneb/admin/password', 'fixture'),
+        error => error.rejected && error.pairingConsumed);
     const updates = [];
     const requests = [];
     api.onStatus(data => updates.push(data.status));
@@ -83,6 +95,15 @@ async function testStatusFallback() {
     requests.shift()({status: 'paused'});
     await older;
     assert.equal(updates.at(-1), 'idle', 'an older fallback reply cannot replace a newer one');
+    api.disconnectSSE();
+    api.get = async () => { throw Error('unavailable'); };
+    await api.pollStatus();
+    assert.equal(updates.at(-1), 'offline', 'REST failure must clear previously live status');
+    api.connectSSE();
+    const failed = api.pollStatus();
+    sources.at(-1).onmessage({data: '{"status":"paused"}'});
+    await failed;
+    assert.equal(updates.at(-1), 'paused', 'a late failure cannot override a new stream');
     api.disconnectSSE();
 }
 

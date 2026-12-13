@@ -49,6 +49,21 @@ These captures are layout references with placeholder data, not live printer
 photos. Click any screen to inspect it at 2× pixel-crisp scale—use arrow keys
 or the modal buttons to step through the filtered gallery.
 
+## Interactive development screens
+
+The interactive build groups supported materials by brand, type and
+color. Review the material and nozzle before confirming a USB job.
+A question mark means the file did not provide that value. UFP previews
+cannot start a local print. Export plain G-code for local use.
+
+Tap a fault for details. If the link drops during a print, check the
+printer before taking action. Reconnection alone cannot confirm whether
+a print finished. The LAN request badge shows recent control attempts
+for 15 seconds. Settings includes a manual version check that never
+installs an update. It uses the built-in HTTPS client only when you ask
+and works without a cloud account. The RAM monitor omits this control.
+These screens have computer tests only.
+
 ## Screen catalog
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
@@ -214,11 +229,11 @@ or the modal buttons to step through the filtered gallery.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Level Build Plate</h3>
-    <p>Guided leveling. Advance each step with the single action button.</p>
+    <p>In computer tests, Cancel or Back clears progress. Restarting begins with homing. A move may still be finishing after cancellation. Physical stopping remains unverified.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Hardware summary plus log export to USB, including Air Manager, build-volume, and fan information when present.">
+  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings.">
     <div class="deneb-bezel">
       <img src="/images/screens/diagnostics.png" width="320" height="240" alt="Diagnostics screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -228,7 +243,7 @@ or the modal buttons to step through the filtered gallery.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Diagnostics</h3>
-    <p>Hardware summary plus log export to USB, including Air Manager, build-volume, and fan information when present.</p>
+    <p>Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

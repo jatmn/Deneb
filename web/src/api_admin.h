@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#ifndef DENEB_API_ADMIN_H
+#define DENEB_API_ADMIN_H
+#include "api_http.h"
+/* Runs on one transient worker. The event loop has already authorized
+ * the action and consumed any required one-use invitation. */
+void api_admin_execute(http_response_t *resp);
+void api_jog_prepare(const http_request_t *req, http_response_t *resp);
+void api_jog_submit(const http_request_t *req, http_response_t *resp);
+void api_admin_get(const http_request_t *req, http_response_t *resp);
+void api_upload_reserve_post(const http_request_t *req, http_response_t *resp);
+void api_admin_release_post(const http_request_t *req, http_response_t *resp);
+void api_admin_ssh_put(const http_request_t *req, http_response_t *resp);
+void api_admin_password_put(const http_request_t *req, http_response_t *resp);
+void api_admin_wifi_put(const http_request_t *req, http_response_t *resp);
+void api_admin_diagnostics_get(const http_request_t *req, http_response_t *resp);
+#endif

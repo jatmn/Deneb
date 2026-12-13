@@ -36,14 +36,18 @@ typedef struct {
 bool deneb_sd_preview(deneb_sd_state_t state, const deneb_sd_info_t *info,
                       deneb_sd_layout_t *layout);
 
-/* Accept only the first already-mounted writable card. Writes a private
- * receipt in settings, never on the card. Never replaces an identity. */
+/* Read-only preview for the reformat warning. Never authorizes a write,
+ * even if the card appears unused. Refuse during jobs and maintenance. */
+bool deneb_sd_format_plan(deneb_sd_layout_t *layout);
+
+/* Interactive startup can mount an existing filesystem on first use or
+ * for a known card. Never replaces an identity or formats a card. */
 deneb_sd_state_t deneb_sd_prepare(void);
 
-/* Only the interactive UI may confirm use of an existing, mounted writable
+/* Only the interactive UI may confirm use of an existing
  * replacement. A nonzero offer is process-local and single-use. Capture it
  * when showing the choice, then pass it back only on explicit confirmation.
- * Each offer supersedes the previous one. Never formats or writes the card. */
+ * Each offer supersedes the previous one. No mount before confirmation. */
 uint64_t deneb_sd_offer_replacement(void);
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token);
 

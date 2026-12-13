@@ -3,6 +3,7 @@
 #define DENEB_COMMON_BUILDPLATE_LEVEL_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 typedef enum {
     DENEB_BUILDPLATE_LEVEL_STEP_1 = 0,
@@ -54,5 +55,8 @@ const char *deneb_buildplate_level_state_name(
 void deneb_buildplate_level_plan_init(deneb_buildplate_level_plan_t *plan);
 int deneb_buildplate_level_plan_step(deneb_buildplate_level_step_t step,
                                      deneb_buildplate_level_plan_t *plan);
+int deneb_buildplate_level_payload(deneb_buildplate_level_step_t step,
+                                   uint64_t previous, uint64_t request,
+                                   char *out, size_t size);
 
 #endif

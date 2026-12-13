@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#ifndef DENEB_ADMIN_SETTINGS_H
+#define DENEB_ADMIN_SETTINGS_H
+#include <stdbool.h>
+
+/* Installed image only. Queries return 1 on, 0 off, -1 unavailable. */
+int deneb_ssh_running(void);
+bool deneb_ssh_set(bool enabled);
+bool deneb_ssh_password_valid(const char *password);
+bool deneb_ssh_password_set(const char *password);
+int deneb_web_pages_enabled(void);
+bool deneb_web_pages_set(bool enabled);
+bool deneb_wifi_valid(const char *ssid, const char *password);
+/* 0 saved and reload requested, 1 saved but reload failed, -1 not confirmed,
+ * -2 committed but file protection unconfirmed, reload withheld. */
+int deneb_wifi_client(const char *ssid, const char *password, bool sae);
+
+#endif
