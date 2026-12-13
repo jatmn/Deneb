@@ -84,6 +84,9 @@ typedef struct {
 #endif
     char path[HTTP_MAX_PATH];
     char authorization[HTTP_HEADER_VALUE_SIZE];
+#ifdef DENEB_IMAGE_ADMIN
+    char upload_key[UPLOAD_KEY_LEN + 1];
+#endif
     char upload_path[sizeof(UPLOAD_FILE_TEMPLATE)];
     char multipart_boundary[HTTP_MULTIPART_BOUNDARY_SIZE];
     int content_length;
@@ -109,6 +112,9 @@ static struct {
     pthread_t thread;
     atomic_bool cancelled, done;
     int prepared;
+#ifdef DENEB_IMAGE_ADMIN
+    upload_receipt_t receipt;
+#endif
     api_print_upload_t files;
     http_response_t response;
 } preparation;
@@ -621,6 +627,36 @@ static void collect_admin(void)
 }
 #endif
 
+#ifdef DENEB_IMAGE_ADMIN
+static int claim_upload(const upload_request_t *request)
+{
+    if (!request->upload_key[0]) return 0;
+#ifdef DENEB_IMAGE_STORAGE
+    int volume = request->storage.volume;
+#else
+    int volume = AT_FDCWD;
+#endif
+    int status = upload_claim(volume, request->upload_key, &preparation.receipt);
+    if (status) {
+        preparation.response.status_code = status;
+        api_http_set_body_str(&preparation.response, status == 201 || status == 200 ?
+            "{\"replayed\":true,\"accepted\":true}" : "{\"message\":\"Check previous upload\"}");
+    }
+    return status;
+}
+
+/* Keep card writes and syncs off the request loop. Only the loop may dispatch. */
+static void *save_upload_result(void *unused)
+{
+    (void)unused;
+    if (upload_finish(&preparation.receipt, preparation.response.status_code))
+        set_upload_failed(&preparation.response);
+    atomic_store(&preparation.done, true);
+    wake_event_loop();
+    return NULL;
+}
+#endif
+
 static void *prepare_print_upload(void *unused)
 {
     (void)unused;
@@ -634,10 +670,25 @@ static void *prepare_print_upload(void *unused)
         return NULL;
     }
 #endif
+#ifdef DENEB_IMAGE_ADMIN
+    if (claim_upload(request)) {
+        preparation.prepared = 0;
+        atomic_store(&preparation.done, true);
+        wake_event_loop();
+        return NULL;
+    }
+#endif
     preparation.prepared = api_print_job_prepare_upload(
         request->multipart_boundary, request->upload_path,
         &preparation.files, &preparation.response,
         &preparation.cancelled) == 0;
+#ifdef DENEB_IMAGE_ADMIN
+    if (!preparation.prepared && preparation.receipt.fd >= 0) {
+        if (preparation.response.status_code < 400)
+            set_upload_failed(&preparation.response);
+        return save_upload_result(NULL);
+    }
+#endif
     atomic_store(&preparation.done, true);
     wake_event_loop();
     return NULL;
@@ -657,7 +708,21 @@ static bool collect_print_upload(bool status_pending)
     if (respond && preparation.prepared) {
         status_pending = backend_zmq_poll();
         api_print_job_commit_upload(&preparation.files, &preparation.response);
+#ifdef DENEB_IMAGE_ADMIN
+        if (preparation.receipt.fd >= 0) {
+            preparation.prepared = 0; /* Collect the result exactly once without dispatching again. */
+            atomic_store(&preparation.done, false);
+            if (!pthread_create(&preparation.thread, NULL, save_upload_result, NULL))
+                return status_pending;
+            set_upload_failed(&preparation.response);
+        }
+#endif
     }
+#ifdef DENEB_IMAGE_ADMIN
+    /* On disconnect, removal or worker failure keep the claim indeterminate. */
+    if (preparation.receipt.fd >= 0)
+        close(preparation.receipt.fd);
+#endif
     api_print_job_release_upload(&preparation.files);
     release_upload(upload);
     preparation.upload = NULL;
@@ -688,6 +753,9 @@ static void start_print_preparation(void)
             continue;
         }
         preparation.upload = next;
+#ifdef DENEB_IMAGE_ADMIN
+        preparation.receipt.fd = -1;
+#endif
         memset(&preparation.files, 0, sizeof(preparation.files));
 #ifdef DENEB_IMAGE_STORAGE
         preparation.files.volume_fd = next->request->storage.volume;
@@ -804,6 +872,9 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     if (!saved)
         return -1;
     snprintf(saved->path, sizeof(saved->path), "%s", req->path);
+#ifdef DENEB_IMAGE_ADMIN
+    snprintf(saved->upload_key, sizeof(saved->upload_key), "%s", req->upload_key);
+#endif
     const char *authorization = api_http_authorization(req);
     snprintf(saved->authorization, sizeof(saved->authorization), "%s",
              authorization ? authorization : "");

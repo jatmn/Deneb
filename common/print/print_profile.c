@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 static const deneb_print_profile_material_choice_t material_choices[] = {
     {"Generic PLA", "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9", "PLA", "Generic"},
@@ -76,7 +77,7 @@ const char *deneb_print_profile_material_label_from_guid(const char *guid)
         return NULL;
 
     for (i = 0; i < deneb_print_profile_material_choice_count(); i++) {
-        if (strcmp(material_choices[i].guid, guid) == 0)
+        if (strcasecmp(material_choices[i].guid, guid) == 0)
             return material_choices[i].label;
     }
 
@@ -241,6 +242,23 @@ void deneb_print_profile_read_loaded_nozzle_id(char *out, size_t out_sz)
     deneb_print_profile_normalize_nozzle_id(nozzle, out, out_sz);
 }
 
+/* The same identity and labels are used for printer status, active jobs
+ * and the Digital Factory fallback when the local status API is down. */
+void deneb_print_profile_material_details(const char *guid, deneb_material_record_t *out)
+{
+    if (!out)
+        return;
+    if (!deneb_print_profile_material_label_from_guid(guid) &&
+        deneb_print_is_cluster_guid(guid) &&
+        !deneb_material_catalog_lookup(guid, out) && out->brand[0])
+        return;
+    memset(out, 0, sizeof(*out));
+    snprintf(out->guid, sizeof(out->guid), "%s", guid ? guid : "");
+    snprintf(out->brand, sizeof(out->brand), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND);
+    deneb_print_profile_material_type_from_guid(guid, out->type, sizeof(out->type));
+    deneb_print_profile_material_color_from_guid(guid, out->color, sizeof(out->color));
+}
+
 void deneb_print_profile_material_name_from_guid(const char *guid,
                                                  char *out,
                                                  size_t out_sz)
@@ -251,7 +269,7 @@ void deneb_print_profile_material_name_from_guid(const char *guid,
         return;
 
     for (i = 0; guid && *guid && i < deneb_print_profile_material_choice_count(); i++) {
-        if (strcmp(material_choices[i].guid, guid) == 0) {
+        if (strcasecmp(material_choices[i].guid, guid) == 0) {
             snprintf(out, out_sz, "%s", material_choices[i].type);
             return;
         }
@@ -273,7 +291,7 @@ void deneb_print_profile_material_type_from_guid(const char *guid,
         return;
 
     for (i = 0; guid && *guid && i < deneb_print_profile_material_choice_count(); i++) {
-        if (strcmp(material_choices[i].guid, guid) == 0) {
+        if (strcasecmp(material_choices[i].guid, guid) == 0) {
             snprintf(out, out_sz, "%s", material_choices[i].type);
             return;
         }
@@ -292,7 +310,7 @@ void deneb_print_profile_material_color_from_guid(const char *guid,
         return;
 
     for (i = 0; guid && *guid && i < deneb_print_profile_material_choice_count(); i++) {
-        if (strcmp(material_choices[i].guid, guid) == 0) {
+        if (strcasecmp(material_choices[i].guid, guid) == 0) {
             snprintf(out, out_sz, "%s", material_choices[i].color);
             return;
         }

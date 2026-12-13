@@ -21,6 +21,8 @@ including refusals. It does not identify a user.
 
 - **Settings** offers client Wi-Fi setup over Ethernet, a diagnostic
   summary and a manual check for a stable release. Checking never installs.
+  The interactive image uses the built-in HTTPS client without signing
+  into a cloud account. The RAM monitor omits this control.
 - **Jobs** shows transfer progress. You can cancel while the browser
   is sending. Check job status before trying again after an interruption.
 - **Control** offers a single 1 mm feed or retraction when the bed
@@ -82,7 +84,10 @@ including refusals. It does not identify a user.
 The image under development limits multipart uploads to 50 MiB including
 form data, shared across pending uploads. Its Web server can close a stalled
 transfer after 30 seconds without progress. Check job status before retrying
-a disconnected upload.
+a disconnected upload. In the interactive image, retry the same file from
+the same browser and printer address. The browser keeps the request key
+after a lost response so the printer can report an earlier acceptance.
+Clearing site data or switching browsers can start a second print.
 
 ## Compact dashboard in development
 

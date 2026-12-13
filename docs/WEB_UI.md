@@ -205,7 +205,12 @@ Implemented local API surface:
   the SSE status stream)
 - `GET /api/v1/print_job` — current print job
 - `GET /api/v1/system` — system information
-- `POST /api/v1/print_job` — initial multipart upload and start handler
+- `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send
+  `reserve` as plain text to obtain a single-use upload key.
+- `POST /api/v1/print_job` — multipart upload and start handler. The
+  interactive browser includes the reserved `Idempotency-Key` on each
+  attempt. [Retry tests](evidence/UPLOAD_RECEIPTS_2026-12-12.md) cover
+  loss of the response after the original job has finished.
 - `PUT /api/v1/print_job/state` — pause/resume/cancel
 - `GET /cluster-api/v1/materials` and `POST /cluster-api/v1/materials` — Cura material compatibility data/import
 - `GET /cluster-api/v1/printers` — Cura local-network single-printer status

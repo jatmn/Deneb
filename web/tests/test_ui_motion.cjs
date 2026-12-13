@@ -204,6 +204,8 @@ async function settings() {
     const release = fields['release-card'] = element();
     fields['release-check'] = element();
     const releaseResult = fields['release-result'] = element();
+    let htmlWrites = 0;
+    Object.defineProperty(releaseResult, 'innerHTML', {set() { htmlWrites++; }});
     let checks = 0;
     app.api.post = async (url, body) => {
         checks++;
@@ -228,7 +230,9 @@ async function settings() {
     assert.match(releaseResult.textContent, /1\.10\.0$/);
     app.api.post = async () => ({result: 'newer', stable: '<img>'});
     await app.checkRelease();
-    assert.doesNotMatch(releaseResult.textContent, /<img>|1\.10\.0/);
+    assert.equal(releaseResult.textContent, app.i18n.t('web.release.failed'));
+    assert.equal(htmlWrites, 0);
+    assert.deepEqual(releaseResult.childNodes, []);
     assert.equal(fields['release-check'].disabled, false);
     assert.equal(fields['ssh-pair-label'].hidden, false);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'false');

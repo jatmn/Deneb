@@ -59,8 +59,8 @@ is implied by this test.
 
 ## Test boundary
 
-Debug CTest passed for UI (16), Web (16), printsvc (21) and dfsvc (4).
-Interactive UI and API binaries compiled on the host. Related records
+Debug CTest passed for UI (16), Web (17), printsvc (22) and dfsvc (4).
+Interactive UI, API and connector binaries compiled on the host. Related records
 cover [touch and fault screens](TOUCH_PREPARATION_2026-12-12.md),
 [manual release lookup](RELEASE_CHECK_2026-12-12.md),
 [Wi-Fi and uploads](WEB_WIFI_2026-12-12.md) and

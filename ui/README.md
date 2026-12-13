@@ -170,7 +170,7 @@ The UI communicates with native `deneb-printsvc` via ZeroMQ:
 Command format: `COMMAND<json_payload`
 - `GCODE<["M140 S60"]` - Send G-code
 - `MACRO<{"macro":"home_and_center_head.gcode"}` - Run macro
-- `JOB<{"file":"/mnt/sda1/file.gcode","source":"USB","uuid":"0"}` - Start print
+- `REVIEWED_JOB` starts a [reviewed local file](../docs/BACKEND_IPC_PROTOCOL.md#commands). Queued jobs still use `JOB`.
 - `PAUSE<{}` / `RESUME<{}` / `ABORT<{}` - Print control
 - `CANCEL_MANUAL<{"operation":"<id>"}` - Cancel an active manual/macro operation
 

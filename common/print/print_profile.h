@@ -2,6 +2,7 @@
 #ifndef DENEB_COMMON_PRINT_PROFILE_H
 #define DENEB_COMMON_PRINT_PROFILE_H
 
+#include "material_catalog.h"
 #include <stddef.h>
 
 #define DENEB_PRINT_PROFILE_MACHINE_FAMILY "ultimaker2_plus_connect"
@@ -58,6 +59,7 @@ void deneb_print_profile_read_loaded_nozzle_id(char *out, size_t out_sz);
 void deneb_print_profile_normalize_nozzle_id(const char *value,
                                              char *out,
                                              size_t out_sz);
+void deneb_print_profile_material_details(const char *guid, deneb_material_record_t *out);
 void deneb_print_profile_material_name_from_guid(const char *guid,
                                                  char *out,
                                                  size_t out_sz);

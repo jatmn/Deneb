@@ -12,6 +12,7 @@ static deneb_command_type_t command_type_from_verb(const char *verb)
     if (strcmp(verb, DENEB_COMMAND_VERB_GCODE) == 0) return DENEB_COMMAND_GCODE;
     if (strcmp(verb, DENEB_COMMAND_VERB_MACRO) == 0) return DENEB_COMMAND_MACRO;
     if (strcmp(verb, DENEB_COMMAND_VERB_JOB) == 0) return DENEB_COMMAND_JOB;
+    if (strcmp(verb, DENEB_COMMAND_VERB_REVIEWED_JOB) == 0) return DENEB_COMMAND_JOB;
     if (strcmp(verb, DENEB_COMMAND_VERB_ABORT) == 0) return DENEB_COMMAND_ABORT;
     if (strcmp(verb, DENEB_COMMAND_VERB_CANCEL_MANUAL) == 0) return DENEB_COMMAND_CANCEL_MANUAL;
     if (strcmp(verb, DENEB_COMMAND_VERB_PAUSE) == 0) return DENEB_COMMAND_PAUSE;
@@ -105,6 +106,21 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
 
     if (out->type == DENEB_COMMAND_CHECK_IDLE)
         return strcmp(out->payload, "{}") == 0 ? 0 : -1;
+    if (!strcmp(out->verb, DENEB_COMMAND_VERB_REVIEWED_JOB)) {
+        /* Never downgrade a malformed touchscreen request to plain JOB. */
+        char canonical[sizeof(out->payload) + sizeof(out->verb)];
+        if (deneb_command_extract_json_string(out->payload, "file", out->file,
+                                              sizeof(out->file)) ||
+            deneb_command_extract_json_string(out->payload, "review", out->review,
+                                              sizeof(out->review)) ||
+            deneb_command_format_reviewed_job(out->file, out->review, canonical,
+                                               sizeof(canonical)) < 0 ||
+            strcmp(canonical, frame))
+            return -1;
+        strcpy(out->source, DENEB_PRINT_USB_JOB_SOURCE);
+        strcpy(out->uuid, DENEB_PRINT_DEFAULT_JOB_UUID);
+        return 0;
+    }
     if (out->type == DENEB_COMMAND_JOB) {
         if (deneb_command_extract_json_string(out->payload, "file", out->file,
                                              sizeof(out->file)) != 0) {

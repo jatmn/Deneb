@@ -10,12 +10,13 @@ PKG_BUILD_FLAGS:=no-mips16
 
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/cmake.mk
+include $(TOPDIR)/package/deneb/interactive.mk
 
 define Package/deneb-web
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Deneb web UI, API and discovery
-  DEPENDS:=+libuci +libzmq-nc +libpthread +lighttpd +lighttpd-mod-proxy +lighttpd-mod-mbedtls +px5g-mbedtls
+  DEPENDS:=+libzmq-nc +libpthread $(DENEB_ADMIN_DEPS) $(if $(filter ON,$(DENEB_IMAGE_ADMIN)),+libuci) +lighttpd +lighttpd-mod-proxy +lighttpd-mod-mbedtls +px5g-mbedtls
 endef
 
 CMAKE_SOURCE_SUBDIR:=web
@@ -23,7 +24,7 @@ CMAKE_BINARY_SUBDIR:=build
 CMAKE_OPTIONS += \
 	-DCMAKE_BUILD_TYPE=MinSizeRel \
 	-DDENEB_IMAGE_STORAGE=ON \
-	-DDENEB_IMAGE_ADMIN=OFF \
+	-DDENEB_IMAGE_ADMIN=$(DENEB_IMAGE_ADMIN) \
 	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version)
 
 define Build/Prepare

@@ -19,8 +19,15 @@ class FakeRequest {
     send(data) { assert.ok(data.file); transfers.push(this); }
     abort() { this.onabort(); }
 }
+const receipts = new Map();
+let reserved = 0;
 const context = {
-    window: {location}, confirm: () => confirmed, Blob,
+    window: {location, Promise, Uint8Array, crypto: require('node:crypto').webcrypto},
+    localStorage: {
+        getItem: key => receipts.get(key),
+        setItem: (key, value) => receipts.set(key, value),
+        removeItem: key => receipts.delete(key)
+    }, confirm: () => confirmed, Blob,
     XMLHttpRequest: FakeRequest,
     FormData: class { append(key, file) { assert.equal(key, 'file'); this.file = file; } },
     setTimeout: fn => fn(),
@@ -41,6 +48,11 @@ const context = {
         ui: {lastStatus: null},
         api: {
             token: 'fixture',
+            async post(url, body) {
+                assert.equal(url, '/deneb/admin/upload');
+                assert.equal(body, 'reserve');
+                return {key: String(++reserved).padStart(32, '0')};
+            },
             put(url, body) {
                 calls.push([url, body]);
                 return Promise.resolve(reply);
@@ -103,39 +115,55 @@ async function run() {
     assert.equal(revoked, 'blob:fixture');
     assert.deepEqual(JSON.parse(await blob.text()), {schema: 1, connected: 0});
 
-    const file = {name: 'fixture.txt', size: 10};
+    const file = {name: 'fixture.txt', size: 10, arrayBuffer: async () => Buffer.from('test model')};
     field('upload-file').files = [file];
-    client.upload();
+    await client.upload();
     assert.equal(client.lastResult, 'web.upload.invalid');
     file.name = 'fixture.ufp';
-    client.upload();
+    await client.upload();
     assert.equal(client.lastResult, 'web.upload.busy');
     context.Deneb.ui.lastStatus = {connected: true, status: 'idle'};
     confirmed = false;
-    client.upload();
+    await client.upload();
     assert.equal(transfers.length, 0);
     confirmed = true;
-    client.upload();
-    client.upload();
+    await Promise.all([client.upload(), client.upload()]);
     assert.equal(transfers.length, 1);
-    assert.deepEqual(transfers[0].headers, {'X-Deneb-Request': '1', Authorization: 'Bearer fixture'});
+    const first = '1'.padStart(32, '0');
+    assert.deepEqual(transfers[0].headers, {'X-Deneb-Request': '1', Authorization: 'Bearer fixture',
+        'Idempotency-Key': first});
     transfers[0].upload.onprogress({lengthComputable: true, loaded: 10, total: 40});
     assert.equal(field('upload-progress').value, 25);
     client.cancel();
     assert.equal(client.lastResult, 'web.upload.unknown');
     assert.equal(client.transfer, null);
     file.name = 'fixture.gcode';
-    client.upload();
+    await client.upload();
+    assert.equal(transfers[1].headers['Idempotency-Key'], first);
     transfers[1].upload.onload();
     client.cancel();
     assert.ok(field('upload-cancel').disabled && client.transfer);
     transfers[1].status = 507;
     transfers[1].onload();
     assert.equal(client.lastResult, 'web.upload.space');
-    client.upload();
-    transfers[2].status = 201;
-    transfers[2].onload();
+    await client.upload();
+    const second = transfers[2].headers['Idempotency-Key'];
+    assert.notEqual(second, first);
+    transfers[2].upload.onload();
+    transfers[2].ontimeout();
+    await client.upload();
+    assert.equal(transfers[3].headers['Idempotency-Key'], second);
+    assert.equal(reserved, 2);
+    transfers[3].status = 201;
+    transfers[3].onload();
+    assert.equal(receipts.size, 0);
     assert.equal(client.lastResult, 'web.upload.accepted');
+    // A browser that cannot remember the key must not send the file.
+    context.localStorage.setItem = () => { throw new Error('storage disabled'); };
+    await client.upload();
+    assert.equal(client.transfer, null);
+    assert.equal(client.lastResult, 'web.upload.unknown');
+    assert.equal(transfers.length, 4);
     await client.showJog();
     assert.equal(field('jog-card').hidden, false);
     const request = '9223372036859876543';

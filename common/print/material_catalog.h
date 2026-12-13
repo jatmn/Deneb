@@ -17,6 +17,9 @@ typedef struct {
 
 int deneb_material_catalog_read(int directory, const char *name,
                                 deneb_material_record_t *record);
+/* Rank two entries for the same case-insensitive GUID. */
+int deneb_material_catalog_prefer(const deneb_material_record_t *candidate,
+                                  const deneb_material_record_t *current);
 int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record);
 
 int deneb_material_catalog_file_is_candidate(const char *name);

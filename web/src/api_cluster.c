@@ -377,13 +377,9 @@ static int serve_pending_cluster_job(http_response_t *resp)
 
 static void write_configuration(json_writer_t *w)
 {
-    char material_type[32];
-    char material_color[32];
     const char *material_guid = configuration.snapshot.material_guid;
-    deneb_print_profile_material_type_from_guid(material_guid, material_type,
-                                                sizeof(material_type));
-    deneb_print_profile_material_color_from_guid(material_guid, material_color,
-                                                 sizeof(material_color));
+    deneb_material_record_t record;
+    deneb_print_profile_material_details(material_guid, &record);
 
     json_key(w, "configuration");
     json_arr_open(w);
@@ -394,12 +390,9 @@ static void write_configuration(json_writer_t *w)
     json_obj_open(w);
     if (material_guid[0])
         json_str(w, "guid", material_guid);
-    deneb_material_record_t record;
-    bool imported = !deneb_print_profile_material_label_from_guid(material_guid) &&
-        !deneb_material_catalog_lookup(material_guid, &record) && record.brand[0];
-    json_str(w, "brand", imported ? record.brand : DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND);
-    json_str(w, "material", imported ? record.type : material_type);
-    json_str(w, "color", imported ? record.color : material_color);
+    json_str(w, "brand", record.brand);
+    json_str(w, "material", record.type);
+    json_str(w, "color", record.color);
     json_obj_close(w);
     json_obj_close(w);
     json_arr_close(w);

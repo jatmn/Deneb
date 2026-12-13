@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <stdint.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -163,8 +165,8 @@ static int displayable(const char *s)
 {
     if (!*s)
         return 0;
-    for (; *s; ++s)
-        if (*s < ' ' || *s > '~' || strchr("\"\\<>", *s))
+    for (const unsigned char *p = (const unsigned char *)s; *p; ++p)
+        if (*p < 0x20 || *p > 0x7e || strchr("\"\\<>", *p))
             return 0;
     return 1;
 }
@@ -300,17 +302,40 @@ int deneb_material_catalog_read(int directory, const char *name, deneb_material_
     return 0;
 }
 
+int deneb_material_catalog_prefer(const deneb_material_record_t *candidate,
+                                  const deneb_material_record_t *current)
+{
+    return candidate->version != current->version ?
+           candidate->version > current->version : strcmp(candidate->guid, current->guid) < 0;
+}
+
 int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record)
 {
-    if (!deneb_material_catalog_guid_is_safe(guid))
+    if (!record || !deneb_material_catalog_guid_is_safe(guid))
         return -1;
     int dir = open(DENEB_MATERIAL_CATALOG_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (dir < 0)
         return -1;
     char name[70];
     snprintf(name, sizeof(name), "%s.json", guid);
-    int rc = deneb_material_catalog_read(dir, name, record);
-    close(dir);
+    DIR *entries = fdopendir(dir);
+    if (!entries) {
+        close(dir);
+        return -1;
+    }
+    int rc = -1;
+    struct dirent *ent;
+    while ((ent = readdir(entries))) {
+        deneb_material_record_t candidate;
+        if (strcasecmp(name, ent->d_name) ||
+            deneb_material_catalog_read(dir, ent->d_name, &candidate))
+            continue;
+        if (rc || deneb_material_catalog_prefer(&candidate, record)) {
+            *record = candidate;
+            rc = 0;
+        }
+    }
+    closedir(entries);
     return rc;
 }
 
@@ -428,29 +453,34 @@ int deneb_material_catalog_import_tree(const char *root,
     return 0;
 }
 
-static int append_str(char **buf, size_t *cap, size_t *pos, const char *s)
+/* The generated built-in array has one compact object per GUID. Retain
+ * its versions, just as the touchscreen retains its built-in labels. */
+static int builtin_guid(const char *json, const char *guid)
 {
-    size_t len = strlen(s);
-
-    while (*pos + len + 1 > *cap) {
-        size_t new_cap = *cap ? (*cap * 2) : 256;
-        char *new_buf;
-
-        while (new_cap < *pos + len + 1)
-            new_cap *= 2;
-
-        new_buf = realloc(*buf, new_cap);
-        if (!new_buf)
-            return -1;
-
-        *buf = new_buf;
-        *cap = new_cap;
+    const char key[] = "\"guid\":\"";
+    size_t length = strlen(guid);
+    while ((json = strstr(json, key))) {
+        json += sizeof(key) - 1;
+        if (!strncasecmp(json, guid, length) && json[length] == '"')
+            return 1;
     }
-
-    memcpy(*buf + *pos, s, len);
-    *pos += len;
-    (*buf)[*pos] = '\0';
     return 0;
+}
+
+typedef struct {
+    char guid[64];
+    int version;
+} catalog_row_t;
+
+static int compare_rows(const void *left, const void *right)
+{
+    const catalog_row_t *a = left, *b = right;
+    int order = strcasecmp(a->guid, b->guid);
+    if (order)
+        return order;
+    if (a->version != b->version)
+        return a->version > b->version ? -1 : 1;
+    return strcmp(a->guid, b->guid);
 }
 
 int deneb_material_catalog_build_response(const char *stock_json,
@@ -458,53 +488,71 @@ int deneb_material_catalog_build_response(const char *stock_json,
                                           char **out,
                                           size_t *out_len)
 {
-    const size_t stock_len = stock_json ? strlen(stock_json) : 0;
-    size_t cap = stock_len + 1024;
-    size_t pos = stock_len > 0 ? stock_len - 1 : 0;
-    char *body;
-    DIR *dir;
-
-    if (!out || !out_len || !stock_json || stock_len == 0)
+    size_t stock_len = stock_json ? strlen(stock_json) : 0;
+    if (!out || !out_len || stock_len < 2 || stock_json[0] != '[' ||
+        stock_json[stock_len - 1] != ']')
         return -1;
 
-    body = malloc(cap);
-    if (!body)
-        return -1;
-    memcpy(body, stock_json, pos);
-    body[pos] = '\0';
-
-    dir = opendir(catalog_dir);
+    catalog_row_t *rows = NULL;
+    size_t count = 0, capacity = 0;
+    int fd = catalog_dir ? open(catalog_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) : -1;
+    DIR *dir = fd < 0 ? NULL : fdopendir(fd);
+    if (fd >= 0 && !dir)
+        close(fd);
     if (dir) {
         struct dirent *ent;
-
-        while ((ent = readdir(dir)) != NULL) {
-            char record[160];
+        while ((ent = readdir(dir))) {
             deneb_material_record_t saved;
-
-            if (ent->d_name[0] == '.')
+            if (ent->d_name[0] == '.' || !strstr(ent->d_name, ".json") ||
+                deneb_material_catalog_read(dirfd(dir), ent->d_name, &saved) ||
+                builtin_guid(stock_json, saved.guid))
                 continue;
-            if (!strstr(ent->d_name, ".json"))
-                continue;
-            if (deneb_material_catalog_read(dirfd(dir), ent->d_name, &saved))
-                continue;
-            snprintf(record, sizeof(record), "{\"guid\":\"%s\",\"version\":%d}", saved.guid, saved.version);
-
-            if (append_str(&body, &cap, &pos, ",") < 0 ||
-                append_str(&body, &cap, &pos, record) < 0) {
-                closedir(dir);
-                free(body);
-                return -1;
+            if (count == capacity) {
+                if (capacity > SIZE_MAX / 2 / sizeof(*rows))
+                    goto failed;
+                capacity = capacity ? 2 * capacity : 16;
+                catalog_row_t *next = realloc(rows, capacity * sizeof(*rows));
+                if (!next)
+                    goto failed;
+                rows = next;
             }
+            strcpy(rows[count].guid, saved.guid);
+            rows[count++].version = saved.version;
         }
         closedir(dir);
+        dir = NULL;
     }
+    if (count > 1)
+        qsort(rows, count, sizeof(*rows), compare_rows);
 
-    if (append_str(&body, &cap, &pos, "]") < 0) {
-        free(body);
-        return -1;
+    /* Decimal int, 63-byte GUID, comma, keys and delimiters fit in 100. */
+    if (count > (SIZE_MAX - stock_len - 1) / 100)
+        goto failed;
+    size_t size = stock_len + 1 + 100 * count, pos = stock_len - 1;
+    char *body = malloc(size);
+    if (!body)
+        goto failed;
+    memcpy(body, stock_json, pos);
+    for (size_t i = 0; i < count; i++) {
+        if (i && !strcasecmp(rows[i-1].guid, rows[i].guid))
+            continue;
+        int n = snprintf(body + pos, size - pos, "%s{\"guid\":\"%s\",\"version\":%d}",
+                         pos > 1 ? "," : "", rows[i].guid, rows[i].version);
+        if (n < 0 || (size_t)n >= size - pos - 1) {
+            free(body);
+            goto failed;
+        }
+        pos += (size_t)n;
     }
-
+    body[pos++] = ']';
+    body[pos] = '\0';
+    free(rows);
     *out = body;
     *out_len = pos;
     return 0;
+failed:
+    if (dir)
+        closedir(dir);
+    free(rows);
+    return -1;
 }

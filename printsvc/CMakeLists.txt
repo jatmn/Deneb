@@ -114,7 +114,8 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     src/print_control.c
     src/runtime_diagnostics.c
     src/serial_transport.c
-    src/sha256.c
+    ../common/print/print_job_review.c
+    ../common/print/sha256.c
     src/service.c
     src/service_command.c
     src/service_context.c
@@ -221,6 +222,13 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-level-control-tests COMMAND deneb-level-control-tests)
     set_tests_properties(deneb-level-control-tests PROPERTIES
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/macros" TIMEOUT 5)
+
+    add_executable(deneb-reviewed-job-tests tests/test_reviewed_job.c)
+    target_compile_options(deneb-reviewed-job-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-reviewed-job-tests PRIVATE deneb-printsvc-core
+        "-Wl,--wrap=fstat")
+    add_test(NAME deneb-reviewed-job-tests COMMAND deneb-reviewed-job-tests)
+    set_tests_properties(deneb-reviewed-job-tests PROPERTIES TIMEOUT 5)
 
     add_executable(deneb-material-flow-tests tests/test_material_flow.c)
     target_compile_options(deneb-material-flow-tests PRIVATE -UNDEBUG)

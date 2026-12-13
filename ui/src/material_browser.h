@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 /* Keep bounded screen-local storage even on a card with many profiles. */
@@ -55,13 +56,28 @@ static void browser_load(material_browser_t *b)
         if (++scanned > 512) { b->limited = true; break; }
         deneb_material_record_t item;
         if (ent->d_name[0] == '.' || deneb_material_catalog_read(fd, ent->d_name, &item) ||
-            !item.brand[0] || !deneb_print_is_cluster_guid(item.guid) ||
+            !deneb_print_is_cluster_guid(item.guid) ||
             deneb_print_profile_material_label_from_guid(item.guid))
             continue;
-        if (b->count == 64) { b->limited = true; break; }
-        b->entries[b->count++] = item;
+        unsigned i = 0;
+        while (i < b->count && strcasecmp(item.guid, b->entries[i].guid))
+            ++i;
+        if (i < b->count) {
+            if (deneb_material_catalog_prefer(&item, &b->entries[i]))
+                b->entries[i] = item;
+        } else if (b->count < 64) {
+            b->entries[b->count++] = item;
+        } else {
+            b->limited = true;
+        }
     }
     closedir(dir);
+    /* A winning identity-only version must hide any older labels. */
+    unsigned visible = 0;
+    for (unsigned i = 0; i < b->count; i++)
+        if (b->entries[i].brand[0])
+            b->entries[visible++] = b->entries[i];
+    b->count = visible;
     qsort(b->entries, b->count, sizeof(*b->entries), compare_material);
 }
 

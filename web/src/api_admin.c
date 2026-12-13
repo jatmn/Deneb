@@ -12,6 +12,8 @@
 #include "sd_card.h"
 #include "web_pairing.h"
 
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -62,6 +64,37 @@ static void read_settings(http_response_t *resp)
              "{\"ssh\":%s,\"data_mib\":%llu,\"logs_mib\":%llu}",
              ssh < 0 ? "null" : ssh ? "true" : "false", data, logs);
     api_http_set_body_str(resp, buf);
+}
+
+void api_upload_reserve_post(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (strcmp(req->body, "reserve"))
+        reject(resp, 400);
+    else
+        resp->admin_action = ADMIN_RESERVE;
+}
+
+static void reserve_upload(http_response_t *resp)
+{
+    char key[UPLOAD_KEY_LEN + 1], body[64];
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    int result = deneb_sd_acquire(&lease);
+    if (!result) result = upload_reserve(lease.volume, key);
+    deneb_sd_release(&lease);
+#else
+    /* Host-only HTTPS fixture, isolated working directory. */
+    int fd = open(".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    int result = fd < 0 ? -1 : upload_reserve(fd, key);
+    if (fd >= 0) close(fd);
+#endif
+    if (result) {
+        reject(resp, 503);
+        return;
+    }
+    snprintf(body, sizeof(body), "{\"key\":\"%s\"}", key);
+    api_http_set_body_str(resp, body);
 }
 
 void api_admin_release_post(const http_request_t *req, http_response_t *resp)
@@ -143,6 +176,9 @@ void api_admin_execute(http_response_t *resp)
     switch (resp->admin_action) {
     case ADMIN_READ:
         read_settings(resp);
+        return;
+    case ADMIN_RESERVE:
+        reserve_upload(resp);
         return;
     case ADMIN_RELEASE:
         check_release(resp);

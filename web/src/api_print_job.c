@@ -458,12 +458,12 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 
     /* The private directory keeps publication atomic and bulk scratch off /tmp. */
 #ifdef DENEB_IMAGE_STORAGE
-    if (!room_for_upload(upload, (size_t)file.length, resp))
-        goto done;
     if (api_upload_spool_stage(upload) < 0) {
         set_message_response(resp, 503, "Print storage unavailable");
         goto done;
     }
+    if (!ufp && !room_for_upload(upload, (size_t)file.length, resp))
+        goto done;
 #else
     char dir[] = DENEB_PRINT_JOB_SPOOL_DIR "/.upload-XXXXXX";
     if ((mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0755) < 0 && errno != EEXIST) || !mkdtemp(dir)) {
@@ -485,8 +485,17 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
             set_message_response(resp, 500, "Failed to save file");
             goto done;
         }
+        size_t model_size = deneb_print_job_file_ufp_model_size(upload_path);
+        if (!model_size) {
+            set_message_response(resp, 400, "Missing or unsupported UFP model size");
+            goto done;
+        }
+#ifdef DENEB_IMAGE_STORAGE
+        if (!room_for_upload(upload, model_size, resp))
+            goto done;
+#endif
         deneb_ufp_model_result_t extracted = deneb_print_job_file_extract_ufp_model_gcode(
-            upload_path, upload->staged_gcode, cancelled);
+            upload_path, upload->staged_gcode, model_size, cancelled);
         if (extracted == DENEB_UFP_MODEL_STORAGE_FAILED) {
             fprintf(stderr, "deneb-api: failed to stage extracted UFP for %s\n",
                     upload->storage.dest_path);
@@ -514,7 +523,7 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
     if (atomic_load(cancelled))
         goto done;
 #ifdef DENEB_IMAGE_STORAGE
-    /* UFP may expand beyond the original upload size. */
+    /* Unrelated writers may have consumed blocks since the first check. */
     if (!room_for_upload(upload, 0, resp))
         goto done;
 #endif

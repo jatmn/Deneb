@@ -90,6 +90,11 @@ static int uci_set(struct uci_context *ctx, struct uci_ptr *ptr)
 
 static int uci_commit(struct uci_context *ctx, struct uci_package **p, bool overwrite)
 {
+    int lease = deneb_background_action_share("./tmp/deneb-maintenance.lock");
+    if (lease >= 0) {
+        close(lease);
+        return -1;
+    }
     if (overwrite || *p != &ctx->package || ctx->changes != 31 ||
         !access("fail-commit", F_OK)) return -1;
     FILE *f = fopen("committed-mode", "w");

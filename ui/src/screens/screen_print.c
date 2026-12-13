@@ -176,11 +176,11 @@ static void use_card(lv_event_t *event)
 #endif
 #endif
 
-static void start_btn_cb(lv_event_t *e)
-{
-    deneb_print_job_start_plan_t plan;
+static int preview_fd = -1;
+static print_preview_t review;
 
-    (void)e;
+static void start_reviewed_job(void)
+{
 #ifdef DENEB_IMAGE_STORAGE
     if (deneb_sd_inspect(NULL, false) != DENEB_SD_READY) {
         populate_file_list();
@@ -196,22 +196,16 @@ static void start_btn_cb(lv_event_t *e)
         return;
     }
 
-    if (deneb_print_job_start_plan_file(selected_path,
-                                        DENEB_PRINT_USB_JOB_SOURCE,
-                                        &plan) == 0 &&
-        backend_send_job(plan.path, plan.source, plan.uuid, plan.bed_target,
-                         plan.nozzle_target) == 0) {
+    if (backend_send_reviewed_job(selected_path, review.token) == 0) {
         lv_label_set_text_fmt(status_msg, locale_get("print.starting_fmt"),
                               selected_name);
-        fprintf(stderr, "touch-ui: sent JOB command for %s\n", selected_path);
+        fprintf(stderr, "touch-ui: sent REVIEWED_JOB command for %s\n", selected_path);
     } else {
         lv_label_set_text(status_msg, locale_get("print.send_failed"));
-        fprintf(stderr, "touch-ui: failed to send JOB command for %s\n", selected_path);
+        fprintf(stderr, "touch-ui: failed to send REVIEWED_JOB command for %s\n", selected_path);
     }
 }
 
-static int preview_fd = -1;
-static print_preview_t review;
 static lv_image_dsc_t picture = {
     .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
                 .w = 116, .h = 116, .stride = 232 },
@@ -233,11 +227,11 @@ static void confirm_job(lv_event_t *e)
 {
     (void)e;
     bool current = preview_fd >= 0 && preview_current(selected_path, &review);
-    screen_mgr_pop();
     if (current)
-        start_btn_cb(NULL);
+        start_reviewed_job();
     else
         lv_label_set_text(status_msg, locale_get("print.changed"));
+    screen_mgr_pop();
 }
 
 static void review_line(lv_obj_t *parent, const char *text, uint32_t color)

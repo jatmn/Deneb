@@ -23,10 +23,11 @@
 
 struct locks { int maintenance, admin; };
 
-static bool acquire(struct locks *locks)
+static bool acquire(struct locks *locks, bool exclude_jobs)
 {
-    locks->maintenance = deneb_background_action_share(
-        DENEB_ADMIN_ROOT "/tmp/deneb-maintenance.lock");
+    const char *path = DENEB_ADMIN_ROOT "/tmp/deneb-maintenance.lock";
+    locks->maintenance = exclude_jobs ? deneb_background_action_exclusive(path)
+                                     : deneb_background_action_share(path);
     if (locks->maintenance < 0) return false;
     locks->admin = deneb_background_action_exclusive(
         DENEB_ADMIN_ROOT "/tmp/deneb-admin.lock");
@@ -95,7 +96,7 @@ static int running(void)
 int deneb_ssh_running(void)
 {
     struct locks locks;
-    if (!acquire(&locks)) return -1;
+    if (!acquire(&locks, false)) return -1;
     int active = running();
     release(&locks);
     return active;
@@ -120,7 +121,7 @@ static bool disable(void)
 bool deneb_ssh_set(bool enabled)
 {
     struct locks locks;
-    if (!acquire(&locks)) return false;
+    if (!acquire(&locks, false)) return false;
     bool ok;
     if (enabled) {
         ok = configure(true) && !run(DROPBEAR, "start", NULL, NULL) &&
@@ -149,7 +150,7 @@ bool deneb_ssh_password_valid(const char *password)
 bool deneb_ssh_password_set(const char *password)
 {
     struct locks locks;
-    if (!deneb_ssh_password_valid(password) || !acquire(&locks)) return false;
+    if (!deneb_ssh_password_valid(password) || !acquire(&locks, false)) return false;
     bool ok = !run(BUSYBOX, "passwd", "root", password);
     release(&locks);
     return ok;
@@ -176,7 +177,7 @@ int deneb_web_pages_enabled(void)
 bool deneb_web_pages_set(bool enabled)
 {
     struct locks locks;
-    if (!acquire(&locks)) return false;
+    if (!acquire(&locks, false)) return false;
     bool ok = false;
     /* A crash can leave a prepared link behind. Under the admin lock,
      * recover only one of our two known targets. Preserve foreign files. */
@@ -255,7 +256,9 @@ int deneb_wifi_client(const char *ssid, const char *password, bool sae)
 {
 #ifdef DENEB_WIFI_PROFILE
     struct locks locks;
-    if (!deneb_wifi_valid(ssid, password) || !acquire(&locks)) return -1;
+    /* Print admission and uploads take shared SD leases. The router's
+     * cached idle check alone cannot protect this asynchronous worker. */
+    if (!deneb_wifi_valid(ssid, password) || !acquire(&locks, true)) return -1;
     struct uci_context *ctx = uci_alloc_context();
     bool saved = ctx && save_station(ctx, ssid, password, sae);
     if (ctx) uci_free_context(ctx);

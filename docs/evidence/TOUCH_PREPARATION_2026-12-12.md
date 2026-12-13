@@ -18,9 +18,14 @@ settings with available G-code metadata. Missing values show as question
 marks. A separate action starts the job or acknowledges a mismatch.
 The [preview reader](../../ui/src/print_preview.h) checks for a regular
 file, holds its descriptor and rechecks identity, timestamps, size and
-profile data on confirmation. The service still opens by path. A change
-after the UI check remains possible until the service accepts an expected
-file identity. A UFP can display a 116 × 116 image through the existing
+profile data on confirmation. The touchscreen retains its descriptor
+through the start request. The service checks the same
+[review token](../../common/print/print_job_review.c) against its opened
+stream and reads metadata through that descriptor. The token covers
+identity and the first 128 KiB plus one byte. Later in-place changes
+outside that window could escape detection on coarse-timestamp media.
+An open descriptor does not freeze file contents during a print.
+A UFP can display a 116 × 116 image through the existing
 bounded thumbnail decoder. The local reader cannot stream an archive as
 G-code, so this page offers preview only for UFP. It never extracts a
 model to the card.
@@ -31,7 +36,12 @@ changed records, unusable labels, symlinks, compatibility output, Deneb
 setting names and a G-code mismatch. It checks refusal after substitution
 and exclusion of UFP from the start action. The locale and screen
 presentation CTests also passed. The new fixture does not measure image
-quality, actual storage or printing.
+quality, actual storage or printing. Both the browser test and the
+[service test](../../printsvc/tests/test_reviewed_job.c) reject a new
+regular file under the same G-code path with identical bytes. The
+service test also simulates unchanged timestamps across a same-size
+edit and verifies an unchanged job can still be read from its original
+descriptor after unlink. It sends nothing to a controller.
 
 **BLOCKED** for the full comparison on an installed image. Verify
 catalog persistence, card removal, long labels, thumbnail memory and

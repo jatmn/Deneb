@@ -27,7 +27,7 @@ replaced describe development builds. The full installed comparison is pending.
 | Welcome and first setup | Replaced by the setup wizard | Real first start and persistence |
 | Status and fault pages | Present with fault details and cloud job state | Panel and fault injection |
 | Recovered print and update success | Missing durable records | Reconnect reports uncertainty. No automatic motion or success claim |
-| USB job choice and preparation | Present for plain G-code, with material and nozzle review | UFP preview only, file identity at service admission and target printing |
+| USB job choice and preparation | Host-tested material and nozzle review and file identity at service admission for plain G-code | UFP preview only, target printing and later media edits |
 | Brand, type and color | Present for supported imported labels and built-ins | Validate on the actual card and screen |
 | Leveling, material change and diagnostics | Replaced by guarded actions and summary export | Supervised application checks |
 | Digital Factory | Present with local reconnect coverage | Live clients, pairing, remote prints and sustained load |

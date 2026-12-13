@@ -101,6 +101,7 @@ static const api_route_t routes[] = {
     {"POST", "/api/v1/deneb/admin/jog",                            api_jog_prepare,           1},
     {"PUT",  "/api/v1/deneb/admin/jog",                            api_jog_submit,            1},
     {"GET",  "/api/v1/deneb/admin",                                api_admin_get,             1},
+    {"POST", "/api/v1/deneb/admin/upload",                         api_upload_reserve_post,   1},
     {"POST", "/api/v1/deneb/admin/release",                        api_admin_release_post,    1},
     {"PUT",  "/api/v1/deneb/admin/ssh",                            api_admin_ssh_put,         1},
     {"PUT",  "/api/v1/deneb/admin/password",                       api_admin_password_put,    1},
@@ -169,6 +170,7 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
     req->content_length = 0;
 #ifdef DENEB_IMAGE_ADMIN
     req->image_https = 0;
+    req->upload_key[0] = 0;
 #endif
     req->upload_path[0] = '\0';
     req->upload_size = 0;
@@ -261,6 +263,13 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
             } else if (name_len == 13 && !strncasecmp(p, "X-Deneb-HTTPS", 13)) {
                 if (req->image_https || val_len != 1 || *val != '1') return HTTP_PARSE_ERROR;
                 req->image_https = 1;
+            } else if (name_len == 15 && !strncasecmp(p, "Idempotency-Key", 15)) {
+                if (req->upload_key[0] || val_len != UPLOAD_KEY_LEN)
+                    return HTTP_PARSE_ERROR;
+                memcpy(req->upload_key, val, UPLOAD_KEY_LEN);
+                req->upload_key[UPLOAD_KEY_LEN] = 0;
+                if (!upload_key_valid(req->upload_key))
+                    return HTTP_PARSE_ERROR;
 #endif
             } else if (name_len == 13 && strncasecmp(p, "Authorization", 13) == 0 &&
                        !req->authorization[0] && val_len >= 7 &&
@@ -276,6 +285,11 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
         p = line_end + 2;
     }
 
+#ifdef DENEB_IMAGE_ADMIN
+    if (req->upload_key[0] && (!req->image_https || !req->is_multipart ||
+        strcmp(req->method, "POST") || strcmp(req->path, "/api/v1/print_job")))
+        return HTTP_PARSE_ERROR;
+#endif
     size_t available = len - req->body_offset;
     if (available > (size_t)req->content_length)
         return HTTP_PARSE_ERROR;

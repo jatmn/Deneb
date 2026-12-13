@@ -23,6 +23,7 @@ typedef struct {
     char verb[16];
     char payload[512];
     char file[256];
+    char review[65];
     char source[32];
     char uuid[64];
     char cloud_job_id[96];

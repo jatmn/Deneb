@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 static lv_obj_t *screen = NULL;
 static lv_obj_t *status_label = NULL;
@@ -86,7 +87,7 @@ static void show_choices(void)
         }
         lv_obj_t *btn = ui_create_list_row(material_list, 300, 34, NULL, 0,
                        text, &deneb_font_12, depth < 2, false, choose, (void *)(uintptr_t)i);
-        if (depth == 2 && !strcmp(entry->guid, current_guid))
+        if (depth == 2 && !strcasecmp(entry->guid, current_guid))
             ui_style_btn(btn, UI_BTN_SELECTED);
     }
     lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);

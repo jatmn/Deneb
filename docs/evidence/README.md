@@ -7,6 +7,8 @@ separate from current status and planning.
 | --- | --- |
 | [PRODUCT_PARITY_2026-12-12.md](PRODUCT_PARITY_2026-12-12.md) | Step 7 remote activity, guarded jog and candidate slicer output |
 | [TOUCH_PREPARATION_2026-12-12.md](TOUCH_PREPARATION_2026-12-12.md) | Step 7 materials, job review, fault and cloud state |
+| [MATERIAL_IDENTITY_2026-12-12.md](MATERIAL_IDENTITY_2026-12-12.md) | Step 7 material profile sources and catalog identity |
+| [UPLOAD_RECEIPTS_2026-12-12.md](UPLOAD_RECEIPTS_2026-12-12.md) | Step 7 lost upload replies and retry behavior |
 | [WEB_WIFI_2026-12-12.md](WEB_WIFI_2026-12-12.md) | Step 7 client Wi-Fi, diagnostics and uploads |
 | [DF_CLIENT_SOAK_2026-12-12.md](DF_CLIENT_SOAK_2026-12-12.md) | Step 7 local reconnect and TLS cycles |
 | [RELEASE_CHECK_2026-12-12.md](RELEASE_CHECK_2026-12-12.md) | Step 7 manual release lookup |

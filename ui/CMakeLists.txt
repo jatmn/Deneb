@@ -278,6 +278,8 @@ set(DENEB_SOURCES
     ../common/print/background_action.c
     ../common/print/buildplate_level.c
     ../common/print/command_format.c
+    ../common/print/print_job_review.c
+    ../common/print/sha256.c
     ../common/print/diagnostics_export.c
     ../common/print/frame_light.c
     ../common/print/gcode_command.c
@@ -371,6 +373,7 @@ endif()
 if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
     add_executable(deneb-material-browser-tests
+        ../common/print/print_job_review.c ../common/print/sha256.c
         tests/test_material_browser.c ../common/print/material_catalog.c ../common/print/print_job_file.c
         ../common/print/print_profile.c ../common/print/print_state_rules.c)
     target_include_directories(deneb-material-browser-tests PRIVATE src ../common/print ../common/lodepng)
@@ -533,6 +536,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     endforeach()
 
     add_executable(deneb-screen-presentation-tests
+        ../common/print/print_job_review.c ../common/print/sha256.c
         tests/test_screen_presentation.c
         src/locale.c
         src/screen_mgr.c

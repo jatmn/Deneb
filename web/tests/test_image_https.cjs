@@ -125,6 +125,7 @@ esac
 `);
     helperScript('sbin/wifi', `
 test "$#" = 1 && test "$1" = reload || exit 2
+if flock -sn -E 17 tmp/deneb-maintenance.lock true; then exit 2; else test "$?" = 17; fi
 test ! -e fail-reload
 `);
     helperScript('bin/busybox', `
@@ -279,6 +280,9 @@ touch changed
         return (await request(true, setup, 'POST', JSON.stringify({ ...fields, pairing_code: code }), web)).status;
     }
     const admin = '/api/v1/deneb/admin';
+    const reserve = () => request(true, admin + '/upload', 'POST', 'reserve',
+        { ...web, 'Content-Type': 'text/plain' });
+    assert.equal((await reserve()).status, 403);
     const release = (text, secure = true, headers = {}) =>
         request(secure, admin + '/release', 'POST', text, { ...web, ...headers, 'Content-Type': 'text/plain' });
     helperScript('mock-release', 'printf . >> release-count\nprintf "none\\n\\n200"\n');
@@ -322,6 +326,17 @@ touch changed
     for (const invalid of ['none\nTest\n', 'ap\nTest\nSynthetic key', 'sae\n\nSynthetic key',
         'psk2\nx\nshort', fixture + '\nmore', fixture + '\0', 'sae\n' + 'é'.repeat(17) + '\nSynthetic key'])
         assert.equal((await wifi(invalid)).status, 400);
+    // The controller stub reports idle. A print already holding a shared
+    // lease must still prevent commit even when the status view is stale.
+    const lease = fs.openSync(path.join(root, 'tmp/deneb-maintenance.lock'), 'a', 0o600);
+    try {
+        assert.equal(spawnSync('flock', ['-sn', '3'],
+            {stdio: ['ignore', 'ignore', 'ignore', lease]}).status, 0);
+        assert.equal((await wifi(fixture)).status, 503);
+        assert.equal(fs.existsSync(path.join(root, 'committed-mode')), false);
+    } finally {
+        fs.closeSync(lease);
+    }
     for (const cause of ['wrong-mode', 'second-iface', 'fail-commit']) {
         fs.writeFileSync(path.join(root, cause), '');
         assert.equal((await wifi(fixture)).status, 503);
@@ -349,6 +364,28 @@ touch changed
     assert.equal(fs.existsSync(pairFile), false);
     assert.equal(await pair(JSON.parse(body), code), 403);
     assert.equal(JSON.parse((await request(true, '/api/v1/deneb/config')).data).image_admin, true);
+    const reservation = await reserve();
+    assert.equal(reservation.status, 200);
+    const {key} = JSON.parse(reservation.data);
+    assert.match(key, /^[0-9a-f]{32}$/);
+    const submit = (value, model) => request(true, '/api/v1/print_job', 'POST',
+        '--test\r\nContent-Disposition: form-data; name="file"; filename="receipt.gcode"\r\n' +
+        'Content-Type: application/octet-stream\r\n\r\n' + model + '\r\n--test--\r\n',
+        { ...web, ...multipart, 'Idempotency-Key': value });
+    const model = ';TIME:12\nG28\n';
+    assert.equal((await submit('bad', model)).status, 400);
+    assert.equal((await submit('A'.repeat(32), model)).status, 400);
+    assert.equal((await submit('g'.repeat(32), model)).status, 400);
+    assert.equal((await submit('0'.repeat(32), model)).status, 409);
+    const accepted = await submit(key, model);
+    assert.equal(accepted.status, 201, accepted.data);
+    // Simulate a completed job before retrying after a lost response.
+    fs.unlinkSync(path.join(root, 'tmp/deneb-cluster-print-job.json'));
+    const retry = await submit(key, model);
+    assert.equal(retry.status, 201);
+    assert.deepEqual(JSON.parse(retry.data), {replayed: true, accepted: true});
+    assert.equal((await request(true, cluster)).data, '[]');
+    assert.equal(fs.readdirSync(path.join(root, 'spool')).length, 1);
     assert.equal((await release('check', false)).status, 403);
     assert.equal((await release('https://other.invalid')).status, 400);
     assert.equal((await release('check\x00')).status, 400);

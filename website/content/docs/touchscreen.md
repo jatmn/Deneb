@@ -60,7 +60,9 @@ Tap a fault for details. If the link drops during a print, check the
 printer before taking action. Reconnection alone cannot confirm whether
 a print finished. The LAN request badge shows recent control attempts
 for 15 seconds. Settings includes a manual version check that never
-installs an update. These screens have computer tests only.
+installs an update. It uses the built-in HTTPS client only when you ask
+and works without a cloud account. The RAM monitor omits this control.
+These screens have computer tests only.
 
 ## Screen catalog
 

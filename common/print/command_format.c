@@ -84,6 +84,24 @@ int deneb_command_format_macro(const char *macro, char *out, size_t out_sz)
     return (int)pos;
 }
 
+int deneb_command_format_reviewed_job(const char *path, const char *review,
+                                      char *out, size_t out_sz)
+{
+    if (!path || !*path || !review || strlen(review) != 64 ||
+        strspn(review, "0123456789abcdef") != 64 || !out || !out_sz)
+        return -1;
+    for (const unsigned char *p = (const unsigned char *)path; *p; ++p)
+        if (*p < 0x20)
+            return -1;
+    size_t pos = 0;
+    if (append(out, out_sz, &pos, DENEB_COMMAND_VERB_REVIEWED_JOB "<{\"file\":\"") ||
+        append_escaped(out, out_sz, &pos, path) ||
+        append(out, out_sz, &pos, "\",\"review\":\"") ||
+        append(out, out_sz, &pos, review) || append(out, out_sz, &pos, "\"}"))
+        return -1;
+    return (int)pos;
+}
+
 int deneb_command_format_job(const char *path, const char *source,
                              const char *uuid, const char *cloud_job_id,
                              float bed_target,

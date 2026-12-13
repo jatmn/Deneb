@@ -33,6 +33,11 @@ int main(void)
     assert(!rename(DENEB_ACTIVITY_PATH, "old") && !symlink("../old", DENEB_ACTIVITY_PATH));
     deneb_remote_attempt("/api/v1/print_job", "PUT", false);
     assert(!stat("old", &st) && st.st_size == DENEB_EVENT_SIZE);
+    char after[DENEB_EVENT_SIZE];
+    fd = open("old", O_RDONLY | O_NOFOLLOW);
+    assert(fd >= 0 && read(fd, after, sizeof(after)) == sizeof(after) && !close(fd));
+    assert(!memcmp(after, "999999999999999999 ", 19));
+    assert(!memcmp(after + 19, line + 19, sizeof(after) - 19));
     assert(!unlink(DENEB_ACTIVITY_PATH) && !unlink("old") && !rmdir("tmp"));
     assert(!chdir("/") && !rmdir(root));
     return 0;

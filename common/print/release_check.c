@@ -13,7 +13,7 @@
 #include <unistd.h>
 
 #ifndef DENEB_RELEASE_CLIENT
-#define DENEB_RELEASE_CLIENT "/usr/bin/curl"
+#define DENEB_RELEASE_CLIENT "/usr/bin/deneb-dfsvc"
 #endif
 #ifndef DENEB_RELEASE_TIMEOUT_MS
 #define DENEB_RELEASE_TIMEOUT_MS 7000
@@ -45,12 +45,7 @@ static int fetch(char *reply, size_t capacity)
         return -1;
     pid_t pid = fork();
     if (!pid) {
-        char *const args[] = {
-            DENEB_RELEASE_CLIENT, "-q", "--proto", "=https", "--silent", "--fail",
-            "--cacert", "/etc/ssl/certs/ca-certificates.crt",
-            "--connect-timeout", "3", "--max-time", "5", "--max-filesize", "32",
-            "--write-out", "\n%{http_code}", "https://deneb3d.dev/firmware/stable.txt", NULL
-        };
+        char *const args[] = {DENEB_RELEASE_CLIENT, "--check-release", NULL};
         char *const environment[] = {NULL};
         if (dup2(channel[1], STDOUT_FILENO) < 0 ||
             fcntl(STDOUT_FILENO, F_SETFD, 0) || syscall(SYS_close_range, 3U, ~0U, 0))

@@ -64,6 +64,7 @@ lines that exceed the parser's bounds before dispatch.
 - GCODE<["G28 X Y", "M18"]              - Multiple G-code commands
 - MACRO<{"macro":"init.gcode"}           - Execute Deneb-owned native macro
 - JOB<{"file":"/mnt/sda1/file.gcode","source":"USB","uuid":"0"} - Start print
+- REVIEWED_JOB<{"file":"/mnt/sda1/file.gcode","review":"<64 lowercase hex digits>"} - Start a touchscreen-reviewed G-code file
 - ABORT<{}                               - Abort current print
 - CANCEL_MANUAL<{"operation":"<id>"}     - Cancel an active manual/macro operation by token
 - PAUSE<{}                               - Pause print
@@ -75,6 +76,23 @@ in place of the empty object. The service returns `"status":"stale"` if
 the active UUID differs. CHECK_IDLE is a read-only service query. It
 returns OK only in Idle or Complete with no fault or active work. A busy
 reply uses the same stale status. Neither refusal changes the job.
+
+The touchscreen uses `REVIEWED_JOB` for local files. The service sets
+the USB source and default job UUID. It requires the exact shared frame
+format and never retries this as an ordinary `JOB`. Queued jobs retain
+their existing `JOB` format.
+
+The [review token](../common/print/print_job_review.c) is SHA-256 over
+the decimal device, inode, size, modification seconds and nanoseconds,
+and change seconds and nanoseconds, each followed by an ASCII colon,
+then the first 131,073 bytes or the entire file if shorter. This covers
+the metadata scanner's 128 KiB and its one-byte lookahead. Each side
+checks the regular file's identity before and after reading it. The
+service computes the token from the opened stream descriptor and reads
+metadata via its own `/proc/self/fd` entry. A mismatch closes the
+stream before job preparation. The token is a change detector. It
+does not authenticate senders, cover later bytes of large files, or
+prevent writes to the opened file after admission.
 
 ### Available Macro Files
 

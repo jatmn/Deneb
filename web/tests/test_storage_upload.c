@@ -45,14 +45,14 @@ void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
     assert(0);
 }
 
-void api_print_job_commit_upload(const api_print_upload_t *upload, http_response_t *resp)
+void __wrap_api_print_job_commit_upload(const api_print_upload_t *upload, http_response_t *resp)
 {
     (void)upload;
     (void)resp;
     assert(0);
 }
 
-void api_print_job_release_upload(const api_print_upload_t *upload)
+void __wrap_api_print_job_release_upload(const api_print_upload_t *upload)
 {
     (void)upload;
     assert(deneb_background_action_running("lock"));
@@ -84,6 +84,49 @@ static void start(int pair[2])
 #define JOB DENEB_PRINT_JOB_SPOOL_DIR "/job.gcode"
 static int swap_during_rename;
 
+static unsigned extracts;
+deneb_ufp_model_result_t __wrap_deneb_print_job_file_extract_ufp_model_gcode(
+    const char *path, const char *output, size_t bytes, const atomic_bool *cancelled)
+{
+    (void)path;
+    (void)output;
+    assert(!atomic_load(cancelled) && bytes == 4097);
+    ++extracts;
+    return DENEB_UFP_MODEL_EXTRACT_FAILED;
+}
+
+static void check_ufp_space(unsigned blocks, bool enough)
+{
+    /* Synthetic ZIP directory only. Its compressed body fits in one
+     * block, but the declared model requires two. Never run unzip. */
+    FILE *file = fopen("multipart", "wb");
+    assert(file);
+    fputs("--body\r\nContent-Disposition: form-data; name=\"file\"; filename=\"job.ufp\"\r\n\r\n", file);
+    unsigned char hdr[46] = {'P','K',1,2, [24] = 1, [25] = 16, [28] = 14};
+    unsigned char end[22] = {'P','K',5,6};
+    assert(fwrite(hdr, 1, sizeof(hdr), file) == sizeof(hdr));
+    fputs("3D/model.gcode", file);
+    assert(fwrite(end, 1, sizeof(end), file) == sizeof(end));
+    fputs("\r\n--body--\r\n", file);
+    assert(!fclose(file));
+    assert(!mkdir("card", 0700));
+    storage_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(storage_fd >= 0);
+    api_print_upload_t upload = { .volume_fd = storage_fd, .spool_fd = -1 };
+    free_blocks = blocks;
+    extracts = 0;
+    atomic_bool cancelled = false;
+    http_response_t resp;
+    api_http_response_init(&resp);
+    assert(api_print_job_prepare_upload("body", "multipart", &upload, &resp, &cancelled) < 0);
+    assert(extracts == (enough ? 1u : 0u));
+    assert(resp.status_code == (enough ? 400 : 507));
+    free(resp.body);
+    api_upload_spool_release(&upload);
+    assert(!close(storage_fd) && !unlink("multipart"));
+    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
+}
+
 static void swap_volume(void)
 {
     /* Simulate the mount disappearing. A new tree at the same path must
@@ -112,6 +155,10 @@ static void check_spool(int swap)
         .storage = { .filename = "job.gcode", .dest_path = JOB }
     };
     assert(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload));
+    api_print_upload_t other = { .volume_fd = upload.volume_fd, .spool_fd = -1 };
+    assert(api_upload_spool_stage(&other) < 0);
+    assert(!other.staged_directory[0]);
+    api_upload_spool_release(&other);
     storage_fd = upload.volume_fd;
     free_blocks = 257;
     assert(api_upload_spool_space(&upload, 4096) == 1);
@@ -125,9 +172,17 @@ static void check_spool(int swap)
         swap_volume();
     swap_during_rename = swap == 2;
     assert((api_upload_spool_publish(&upload) == 0) == !swap);
+    if (!swap) {
+        assert(api_upload_spool_stage(&other) < 0);
+        api_upload_spool_release(&other);
+    }
     assert(!strcmp(upload.storage.dest_path, JOB));
     api_upload_spool_release(&upload);
     assert(fcntl(upload.spool_fd, F_GETFD) == -1 && errno == EBADF);
+    if (!swap) {
+        assert(!api_upload_spool_stage(&other));
+        api_upload_spool_release(&other);
+    }
     assert(!close(upload.volume_fd));
 
     fd = open(JOB, O_RDONLY);
@@ -164,6 +219,8 @@ int main(void)
     assert(!collect_print_upload(false));
     expect_unavailable(pair[1]);
     storage = DENEB_SD_READY;
+    check_ufp_space(257, false);
+    check_ufp_space(258, true);
     for (int swap = 0; swap < 3; swap++)
         check_spool(swap);
     assert(!unlink("lock") && !chdir("..") && !rmdir(tmp));

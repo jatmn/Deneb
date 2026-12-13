@@ -31,9 +31,7 @@ static void check_release_button(void)
 {
     const char client[] =
         "#!/bin/sh\nset -eu\n"
-        "test \"$*\" = '-q --proto =https --silent --fail --cacert "
-        "/etc/ssl/certs/ca-certificates.crt --connect-timeout 3 --max-time 5 "
-        "--max-filesize 32 --write-out \n%{http_code} https://deneb3d.dev/firmware/stable.txt'\n"
+        "test \"$#\" = 1 && test \"$1\" = '--check-release' || exit 2\n"
         "printf . >> release-called\n"
         "test ! -f stall || exec /bin/sleep 3\n"
         "test ! -f fail || exit 60\n"

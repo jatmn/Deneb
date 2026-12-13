@@ -77,7 +77,11 @@ runs on the host with OpenSSL 3, jq and squashfs-tools. The interactive
 build can preview USB candidates. Signing and installation are absent
 from the RAM build. CI compiles the interactive Web and touchscreen
 settings separately with host backends and keeps the image packages
-in their diagnostic configuration.
+in their diagnostic configuration. The shared
+[package profile](packages/interactive.mk) uses the existing connector and
+its CA bundle for manual release checks and selects libuci for the interactive
+Web API. The [policy fixture](check-image-policy-selftest.sh) checks
+dependency expansion for both profiles without installing packages.
 
 The image workflow retains a separate `deneb-development-inventory`
 artifact. Run `bash image/inventory.sh build/image build/inventory` with

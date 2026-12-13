@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -51,7 +52,12 @@ int api_upload_spool_stage(api_print_upload_t *upload)
         return -1;
     upload->spool_fd = openat(upload->volume_fd, DENEB_PRINT_JOB_SPOOL_NAME,
                               O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    if (upload->spool_fd < 0 || !api_upload_spool_current(upload))
+    /* Lock the directory itself before measuring free blocks. Keep the
+     * descriptor through publication or rollback, including commit failures.
+     * The API already queues staging work, but a second owner must fail
+     * closed even if it has a different socket or process. */
+    if (upload->spool_fd < 0 || flock(upload->spool_fd, LOCK_EX | LOCK_NB) < 0 ||
+        !api_upload_spool_current(upload))
         return -1;
 
     /* mkdtemp and the shared UFP extractor require a path. Linux resolves

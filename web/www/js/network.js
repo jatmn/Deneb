@@ -86,6 +86,20 @@ Deneb.network = {
         if (this.transfer && !this.transfer.sent) this.transfer.request.abort();
     },
 
+    reserveUpload: function(slot) {
+        function reserve() {
+            var pending = localStorage.getItem(slot);
+            if (pending) return pending;
+            return Deneb.api.post('/deneb/admin/upload', 'reserve').then(function(reply) {
+                if (!reply || !/^[0-9a-f]{32}$/.test(reply.key)) throw new Error('Missing receipt');
+                localStorage.setItem(slot, reply.key);
+                return reply.key;
+            });
+        }
+        return window.navigator && window.navigator.locks ?
+            window.navigator.locks.request(slot, reserve) : reserve();
+    },
+
     upload: function() {
         var card = document.getElementById('upload-card');
         if (!card || card.hidden || window.location.protocol !== 'https:' || this.transfer) return;
@@ -105,7 +119,8 @@ Deneb.network = {
         var req = new XMLHttpRequest();
         var data = new FormData();
         data.append('file', file);
-        var task = {request: req, percent: 0, sent: false};
+        var slot, receipt;
+        var task = {request: req, percent: 0, sent: true};
         this.transfer = task;
         this.lastResult = '';
         this.renderTransfer();
@@ -129,21 +144,42 @@ Deneb.network = {
             Deneb.network.renderTransfer();
         };
         req.onload = function() {
+            if (req.status === 201 || req.status === 200 || req.status === 507) {
+                try {
+                    if (localStorage.getItem(slot) === receipt) localStorage.removeItem(slot);
+                } catch (err) { /* A retained key can only replay its original result. */ }
+            }
             if (req.status === 201 || req.status === 200) finish('web.upload.accepted');
             else if (req.status === 507) finish('web.upload.space');
             else finish('web.upload.unknown');
         };
         /* Stopping a browser transfer cannot revoke a job already accepted. */
         req.onerror = req.ontimeout = req.onabort = function() { finish('web.upload.unknown'); };
-        try {
+        // Keep the same reservation across disconnects, reloads and filename changes.
+        return window.Promise.resolve().then(function() {
+            return file.arrayBuffer();
+        }).then(function(bytes) {
+            return window.crypto.subtle.digest('SHA-256', bytes);
+        }).then(function(digest) {
+            slot = 'deneb-upload-' + Array.from(new window.Uint8Array(digest), function(byte) {
+                return byte.toString(16).padStart(2, '0');
+            }).join('');
+            return Deneb.network.reserveUpload(slot);
+        }).then(function(key) {
+            receipt = key;
+            if (!/^[0-9a-f]{32}$/.test(receipt) || localStorage.getItem(slot) !== receipt)
+                throw new Error('Upload reservation unavailable');
             req.open('POST', '/api/v1/print_job');
+            req.setRequestHeader('Idempotency-Key', receipt);
+            task.sent = false;
+            Deneb.network.renderTransfer();
             req.timeout = 120000;
             req.setRequestHeader('X-Deneb-Request', '1');
             if (Deneb.api.token) req.setRequestHeader('Authorization', 'Bearer ' + Deneb.api.token);
             req.send(data);
-        } catch (err) {
+        }).catch(function() {
             finish('web.upload.unknown');
-        }
+        });
     },
 
     controls: function() {
