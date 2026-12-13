@@ -6,9 +6,9 @@
  *     png-to-rgb565 < deneb-boot-320x240.png > deneb-splash.rgb565
  *     cat deneb-splash.rgb565 > /dev/fb0
  *
- * Output is exactly 320 * 240 * 2 = 153,600 bytes. Alpha is ignored and each
- * channel is truncated to 5/6/5 bits. Only the format of the audited splash
- * is accepted: 320x240, 8-bit RGB or RGBA, non-interlaced.
+ * The default build accepts only the 320x240 splash. The logo generator
+ * builds a separate 116x116 converter with DENEB_HOME_MARK. Both require
+ * non-interlaced 8-bit RGB or RGBA, discard alpha and truncate to 5/6/5.
  *
  * tools/build-get-started.sh compiles this file with the vendored LodePNG
  * decoder, and tools/png-to-rgb565-selftest.sh holds it to generated fixtures.
@@ -19,9 +19,14 @@
 
 #include "lodepng.h"
 
-#define SPLASH_WIDTH 320u
-#define SPLASH_HEIGHT 240u
-#define SPLASH_PIXELS (SPLASH_WIDTH * SPLASH_HEIGHT)
+#ifdef DENEB_HOME_MARK
+#define IMAGE_WIDTH 116u
+#define IMAGE_HEIGHT 116u
+#else
+#define IMAGE_WIDTH 320u
+#define IMAGE_HEIGHT 240u
+#endif
+#define IMAGE_PIXELS (IMAGE_WIDTH * IMAGE_HEIGHT)
 /* Far above any 320x240 8-bit PNG; bounds the read from stdin. */
 #define MAX_PNG_BYTES (4u * 1024u * 1024u)
 
@@ -34,7 +39,7 @@ static int fail(const char *message)
 int main(void)
 {
     static unsigned char png[MAX_PNG_BYTES + 1u];
-    static unsigned char rgb565[SPLASH_PIXELS * 2u];
+    static unsigned char rgb565[IMAGE_PIXELS * 2u];
     const LodePNGColorMode *color;
     LodePNGState state;
     unsigned char *rgba = NULL;
@@ -57,12 +62,14 @@ int main(void)
         return fail(lodepng_error_text(error));
     }
     color = &state.info_png.color;
-    if (width != SPLASH_WIDTH || height != SPLASH_HEIGHT ||
+    if (width != IMAGE_WIDTH || height != IMAGE_HEIGHT ||
         color->bitdepth != 8 ||
         (color->colortype != LCT_RGB && color->colortype != LCT_RGBA) ||
         state.info_png.interlace_method != 0) {
         lodepng_state_cleanup(&state);
-        return fail("unsupported PNG: need 320x240, 8-bit RGB or RGBA, non-interlaced");
+        fprintf(stderr, "png-to-rgb565: need %ux%u, 8-bit RGB or RGBA, non-interlaced\n",
+                IMAGE_WIDTH, IMAGE_HEIGHT);
+        return 1;
     }
 
     /* A fresh state decodes to 8-bit RGBA. */
@@ -73,7 +80,7 @@ int main(void)
         return fail(lodepng_error_text(error));
     }
 
-    for (i = 0; i < SPLASH_PIXELS; i++) {
+    for (i = 0; i < IMAGE_PIXELS; i++) {
         unsigned r = rgba[i * 4u];
         unsigned g = rgba[i * 4u + 1u];
         unsigned b = rgba[i * 4u + 2u];

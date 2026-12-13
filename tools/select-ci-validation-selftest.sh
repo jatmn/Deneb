@@ -90,6 +90,11 @@ git -C "$repo" add .
 git -C "$repo" commit -qm bootstrap-converter
 assert_lanes true false true "$(run_selector pull_request)"
 
+printf '#!/bin/bash\n' > "$repo/tools/render-deneb-mark.sh"
+git -C "$repo" add .
+git -C "$repo" commit -qm home-logo-exporter
+assert_lanes true true true "$(run_selector pull_request)"
+
 mkdir -p "$repo/common/lodepng"
 printf '/* decoder */\n' > "$repo/common/lodepng/lodepng.c"
 git -C "$repo" add .

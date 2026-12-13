@@ -8,5 +8,7 @@ packages/ssh-bootstrap
 common/lodepng
 tools/png-to-rgb565.c
 tools/png-to-rgb565-selftest.sh
+# The RGB565 self-test exercises rollback in the Home logo exporter.
+tools/render-deneb-mark.sh
 tools/build-get-started.sh
 tools/get-started-source-paths.txt
