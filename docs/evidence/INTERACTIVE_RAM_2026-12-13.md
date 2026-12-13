@@ -15,9 +15,10 @@ The service still polls the controller for readings.
 Setup and **Access and storage** inspect card metadata without mounting,
 scanning for blank media, accepting a replacement or writing a card.
 Setup completion and profile changes live in the RAM filesystem.
-The preview omits the network and SSH controls, print submission,
+The SSH indicator stays disabled. The preview omits Wi-Fi edits, print submission,
 manual motion and heater controls. Diagnostics cannot run a fan or
-export data. The reset input remains available to the guided check.
+export data. The update screen can only count candidate files and states that
+installation is disabled. The reset input remains available to the guided check.
 
 The optional [HTTPS listener](../../image/packages/deneb-web/files/preview.conf)
 starts only from the touchscreen. Anyone on the network can read the
@@ -32,11 +33,20 @@ plain HTTP listener or Cura route in this profile.
   suites passed 17 touchscreen and 18 Web tests. The
   [320 × 240 fixture](../../ui/tests/test_ram_preview.c) exercises setup
   with absent and partitioned media, the Back action, Finish, and menu
-  navigation. It stubs leaf screens and card inspection.
+  navigation. It checks the real Access and storage screen before and
+  after refresh. The SSH indicator stayed disabled when the Web button
+  became available. Other leaf screens, services and card inspection
+  were simulated.
 - The [isolated API test](../../web/tests/test_ram_preview.cjs) checked the
-  allowed status, language, event and version endpoints, exercised the Web\n  switch with a stub service, refused pairing and verified
+  allowed status, language, event and version endpoints, exercised the Web
+  switch with a stub service, refused pairing and verified
   that a multipart request left no staged files. The browser test exercised
-  two status updates with the Stop button absent.
+  two status updates with the Stop button absent and verified that links
+  to Jobs, Control, Settings and setup return to Status.
+- In a separate host check each production ZeroMQ client received three
+  synthetic temperature changes. The test redirected status connections
+  to an isolated local socket and required exactly one subscriber per
+  client. Neither client attempted a command connection.
 - A separate loopback check used host lighttpd with OpenSSL, a temporary
   certificate and the preview API fixture. The index selected the preview,
   all referenced asset hashes matched, status and version returned JSON,
@@ -45,6 +55,17 @@ plain HTTP listener or Cura route in this profile.
 - The image policy fixture rejected an unrestricted Web configuration and
   a control-enabled print service. The build rejected combinations with
   incremental mode, a target archive or the stock RAM verifier.
+
+## PACKAGE
+
+[Manual full build 49142021309](https://github.com/jatmn/Deneb/actions/runs/49142021309)
+at `dcceb8c` produced a 10,566,241-byte RAM image. SHA-256 was
+`b9927fced6ad48c19034938b85c86d33c964aab8f63d58db0e050f3491e516ac`.
+The archive digest, four file checksums, board device tree, native splash
+and preview markers passed. The initramfs contained startup links for the
+monitor and touchscreen only among Deneb services. The seven dashboard
+asset hashes matched the index. The packaged OpenWrt `rc.common` supplies
+the `running` action through `procd_running` for the Web init script.
 
 ## TARGET — NOT TESTED
 

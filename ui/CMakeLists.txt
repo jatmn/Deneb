@@ -496,7 +496,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread -Wl,--wrap=system)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 
-    add_executable(deneb-preview-tests tests/test_ram_preview.c
+    add_executable(deneb-preview-tests tests/test_ram_preview.c src/screens/screen_admin.c
         src/screens/screen_home.c src/screens/screen_settings.c src/screens/screen_maintenance.c
         src/app_fonts.c src/screen_mgr.c src/locale.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c

@@ -65,6 +65,11 @@ for profile in OFF ON; do
     done
     sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$pkg/interactive.mk"
 done
+# The full admin API links libuci for Wi-Fi. Neither RAM build does.
+metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
+    recipe="$script_dir/packages/deneb-web/Makefile" component=web \
+    DENEB_IMAGE_ADMIN=ON DENEB_RAM_PREVIEW=OFF)
+[[ $metadata == *+libuci* && $metadata == *-DDENEB_IMAGE_ADMIN=ON* && $metadata == *-DDENEB_RAM_PREVIEW=OFF* ]]
 echo 'PASS: interactive clients select the existing connector with its trust store'
 
 # Build small host ELF fixtures mimicking wpa_supplicant builds.

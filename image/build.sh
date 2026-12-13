@@ -400,6 +400,7 @@ profile_args=()
 if (( interactive_ram )); then
     touch "$work_dir/.deneb-interactive-ram"
     sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$work_dir/package/deneb/interactive.mk"
+    grep -Fxq 'DENEB_RAM_PREVIEW:=ON' "$work_dir/package/deneb/interactive.mk"
     profile_args+=(--interactive-ram)
 fi
 record_stage feeds "$t0"

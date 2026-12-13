@@ -22,7 +22,17 @@ LEAF(status);
 LEAF(language);
 LEAF(set_material);
 LEAF(nozzle_size);
-LEAF(admin);
+int deneb_ssh_running(void) { return 0; }
+int deneb_web_pages_enabled(void) { return 0; }
+bool deneb_web_pages_set(bool enabled) { (void)enabled; assert(0); return false; }
+bool deneb_sd_preview(deneb_sd_state_t state, const deneb_sd_info_t *info, deneb_sd_layout_t *out)
+{
+    (void)state;
+    (void)info;
+    *out = (deneb_sd_layout_t){0};
+    return false;
+}
+extern const screen_ops_t screen_admin;
 LEAF(about);
 LEAF(update);
 LEAF(diagnostics);
@@ -88,7 +98,17 @@ int main(void)
     screen_mgr_pop();
     screen_mgr_pop();
     select_row(4, 3, "menu.settings");
-    select_row(4, 2, "admin");
+    select_row(4, 2, "settings.admin");
+    lv_obj_t *ssh = lv_obj_get_child(root(), 1);
+    lv_obj_t *web = lv_obj_get_child(root(), 3);
+    assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));
+    for (int i = 0; i < 500 && lv_obj_has_state(web, LV_STATE_DISABLED); ++i) {
+        usleep(2000);
+        screen_admin.refresh();
+    }
+    assert(!lv_obj_has_state(web, LV_STATE_DISABLED));
+    assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(ssh, 0)), "SSH disabled"));
     locale_deinit();
     lv_deinit();
     assert(!unlink(DENEB_SETUP_DIR "/" SETUP_MARKER) && !unlink(DENEB_SETUP_LOCK));
