@@ -248,18 +248,35 @@ git -C "$repo" add .
 git -C "$repo" commit -qm image-workflow
 assert_lanes false true false "$(run_selector pull_request)"
 
-# Run the actual native-validation step, including its failure paths.
+# Exercise the shell blocks from the workflow so the tests track the real gates.
+extract_step() {
+    awk -v job_name="$1" -v step_name="$2" '
+        $0 == "  " job_name ":" { job = 1; next }
+        /^  [^ ]/ { job = 0 }
+        body && /^          / { print substr($0, 11); next }
+        body && NF { exit }
+        /^      - / { step = job && $0 == "      - name: " step_name; next }
+        step && /^        run: \|$/ { body = 1; next }
+    ' "$SCRIPT_DIR/../.github/workflows/ci.yml" > "$3"
+    test -s "$3"
+}
+
+component_gate="$TMP_DIR/native-component.sh"
+extract_step native-builds 'Validate native component' "$component_gate"
+for component in printsvc ui web-dfsvc; do
+    COMPONENT="$component" bash -e "$component_gate"
+done
+for component in printsvcc web ''; do
+    if COMPONENT="$component" bash -e "$component_gate" 2>/dev/null; then
+        printf 'Accepted unsupported native component "%s"\n' "$component" >&2
+        exit 1
+    fi
+done
+printf 'Native build component validation: PASS\n'
+
 # A missing result is an empty string in a workflow expression.
 gate="$TMP_DIR/native-result.sh"
-awk '
-    /^  native-validation:$/ { job = 1; next }
-    /^  [^ ]/ { job = 0 }
-    job && /^      - name: Enforce native results$/ { step = 1; next }
-    step && /^        run: \|$/ { body = 1; next }
-    body && /^          / { print substr($0, 11); next }
-    body && NF { exit }
-' "$SCRIPT_DIR/../.github/workflows/ci.yml" > "$gate"
-test -s "$gate"
+extract_step native-validation 'Enforce native results' "$gate"
 results=(success failure cancelled skipped '')
 for fixtures in "${results[@]}"; do
     for builds in "${results[@]}"; do

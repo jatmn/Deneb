@@ -455,7 +455,21 @@ jobs:
     if: needs.select-validation.outputs.native == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Web tests and Digital Factory share the ZeroMQ installation.
+        component: [printsvc, ui, web-dfsvc]
+    env:
+      COMPONENT: ${{ matrix.component }}
     steps:
+      - name: Validate native component
+        run: |
+          case "$COMPONENT" in
+            printsvc|ui|web-dfsvc) ;;
+            *) echo "Unsupported native build component: $COMPONENT" >&2; exit 1 ;;
+          esac
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -464,11 +478,15 @@ jobs:
           submodules: false
 
       - name: Check out pinned LVGL build inputs
+        if: matrix.component == 'ui'
         run: sh tools/setup-lvgl.sh
 
       - name: Install native host libraries
         run: |
-          packages=(bzip2 libzmq3-dev lighttpd lighttpd-mod-openssl openssl unzip)
+          packages=()
+          if [ "$COMPONENT" = web-dfsvc ]; then
+            packages+=(bzip2 libzmq3-dev lighttpd lighttpd-mod-openssl openssl unzip)
+          fi
           if ! command -v cmake >/dev/null; then
             packages+=(cmake)
           fi
@@ -478,42 +496,53 @@ jobs:
           if ! command -v file >/dev/null; then
             packages+=(file)
           fi
-          sh tools/ci-apt-install.sh "${packages[@]}"
+          if [ "${#packages[@]}" -gt 0 ]; then
+            sh tools/ci-apt-install.sh "${packages[@]}"
+          fi
 
       # Only the installed prefix is cached. setup-mbedtls.sh still checks its
       # source receipt and rebuilds from the pinned archive when it is absent.
       - name: Restore pinned Mbed TLS build
+        if: matrix.component == 'web-dfsvc'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ci-mbedtls
           key: ci-mbedtls-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('tools/native-dependency-pins.sh', 'tools/setup-mbedtls.sh') }}
 
       - name: Build pinned Mbed TLS
+        if: matrix.component == 'web-dfsvc'
         run: sh tools/setup-mbedtls.sh "$PWD/build/ci-mbedtls"
 
       - name: Build and test native print service
+        if: matrix.component == 'printsvc'
         run: |
           cmake -S printsvc -B build/ci-printsvc -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build build/ci-printsvc --parallel
           ctest --test-dir build/ci-printsvc --output-on-failure --no-tests=error \
             --parallel "$(nproc)" --schedule-random
 
-      - name: Build host API and UI stubs
+      - name: Build and test host API
+        if: matrix.component == 'web-dfsvc'
         run: |
           cmake -S web -B build/ci-web -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build build/ci-web --parallel
           ctest --test-dir build/ci-web -N -R '^deneb-proxy-upload-tests$' | grep -F deneb-proxy-upload-tests
           ctest --test-dir build/ci-web --output-on-failure --no-tests=error \
             --parallel "$(nproc)" --schedule-random
+
+      - name: Build and test touchscreen UI
+        if: matrix.component == 'ui'
+        run: |
           cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build build/ci-ui --parallel
-          ctest --test-dir build/ci-ui --output-on-failure
+          ctest --test-dir build/ci-ui --output-on-failure --no-tests=error
 
       - name: Build native Digital Factory service
+        if: matrix.component == 'web-dfsvc'
         run: |
           cmake -S dfsvc -B build/ci-dfsvc -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
           cmake --build build/ci-dfsvc --parallel
-          ctest --test-dir build/ci-dfsvc --output-on-failure
+          ctest --test-dir build/ci-dfsvc --output-on-failure --no-tests=error
 
   # Enforce both results unless the entire workflow was cancelled.
   native-validation:
