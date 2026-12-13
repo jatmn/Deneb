@@ -110,6 +110,11 @@ void api_admin_password_put(const http_request_t *req, http_response_t *resp)
         reject(resp, 400);
         return;
     }
+    size_t len = strlen(split + 1);
+    if (len >= sizeof(resp->admin_password)) {
+        reject(resp, 400);
+        return;
+    }
     if (api_auth_is_disabled()) {
         char code[17] = {0};
         if (split - req->body != 16) {
@@ -121,17 +126,15 @@ void api_admin_password_put(const http_request_t *req, http_response_t *resp)
             reject(resp, 403);
             return;
         }
-    } else if (split != req->body || strncasecmp(req->authorization, "Bearer ", 7)) {
-        reject(resp, 403);
-        return;
-    }
-    size_t len = strlen(split + 1);
-    if (len >= sizeof(resp->admin_password)) {
-        reject(resp, 400);
-        return;
+        resp->admin_action = ADMIN_PAIRED_PASSWORD;
+    } else {
+        if (split != req->body || strncasecmp(req->authorization, "Bearer ", 7)) {
+            reject(resp, 403);
+            return;
+        }
+        resp->admin_action = ADMIN_PASSWORD;
     }
     memcpy(resp->admin_password, split + 1, len + 1);
-    resp->admin_action = ADMIN_PASSWORD;
 }
 
 void api_admin_execute(http_response_t *resp)
@@ -155,6 +158,7 @@ void api_admin_execute(http_response_t *resp)
             "{\"saved\":true,\"reload\":true}" : "{\"saved\":true,\"reload\":false}");
         return;
     }
+    case ADMIN_PAIRED_PASSWORD:
     case ADMIN_PASSWORD:
         saved = deneb_ssh_password_set(resp->admin_password);
         memset(resp->admin_password, 0, sizeof(resp->admin_password));

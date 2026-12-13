@@ -45,6 +45,7 @@ Deneb.api = {
                     if (!r.ok) {
                         var error = new Error(data.message || ('HTTP ' + r.status));
                         error.rejected = data.outcome === 'rejected';
+                        error.pairingConsumed = error.rejected && data.pairing_consumed === true;
                         throw error;
                     }
                     return data;

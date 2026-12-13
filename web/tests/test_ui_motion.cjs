@@ -248,6 +248,12 @@ async function settings() {
     assert.deepEqual(updates[1], ['/deneb/admin/password', 'fixture\nfixture value']);
     for (const id of ['ssh-password', 'ssh-confirm', 'ssh-pair']) assert.equal(fields[id].value, '');
     app.ui.showError = () => {};
+    fields['ssh-pair'].value = 'fixture';
+    fields['ssh-password'].value = fields['ssh-confirm'].value = 'fixture value';
+    app.api.put = async () => { throw Object.assign(new Error(), {rejected: true, pairingConsumed: true}); };
+    await app.saveSSH(true);
+    assert.equal(fields['ssh-result'].textContent, app.i18n.t('web.ssh.new_pair'));
+    assert.equal(fields['ssh-pair'].value, '');
     for (const rejected of [true, false]) {
         app.api.put = async () => { throw Object.assign(new Error(), {rejected}); };
         await app.saveSSH(false);

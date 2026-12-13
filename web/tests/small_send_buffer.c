@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -11,6 +12,15 @@
 #include "command_format.h"
 #include "pending_job_file.h"
 #include "print_job_file.h"
+
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+                          void *(*start)(void *), void *arg)
+{
+    if (unlink("fail-worker-start") == 0)
+        return EAGAIN;
+    return __real_pthread_create(thread, attr, start, arg);
+}
 
 int __real_deneb_print_job_file_metadata_load(const char *path,
                                              deneb_print_job_file_metadata_t *meta);

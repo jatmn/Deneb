@@ -46,6 +46,10 @@ async function testStatusFallback() {
         context.fetch = async () => ({status, ok: false, json: async () => body});
         await assert.rejects(api.put('/deneb/admin/ssh', 'off'), error => error.rejected === rejected);
     }
+    context.fetch = async () => ({status: 503, ok: false,
+        json: async () => ({outcome: 'rejected', pairing_consumed: true})});
+    await assert.rejects(api.put('/deneb/admin/password', 'fixture'),
+        error => error.rejected && error.pairingConsumed);
     const updates = [];
     const requests = [];
     api.onStatus(data => updates.push(data.status));

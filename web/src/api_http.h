@@ -49,7 +49,7 @@ typedef struct {
     int prepare_print_upload;
 #ifdef DENEB_IMAGE_ADMIN
     enum { ADMIN_NONE, ADMIN_BUSY, ADMIN_READ, ADMIN_RELEASE, ADMIN_SSH_ON, ADMIN_SSH_OFF,
-           ADMIN_PASSWORD, ADMIN_WPA2, ADMIN_WPA3 } admin_action;
+           ADMIN_PASSWORD, ADMIN_PAIRED_PASSWORD, ADMIN_WPA2, ADMIN_WPA3 } admin_action;
     char admin_password[64];
     char admin_ssid[33];
 #endif

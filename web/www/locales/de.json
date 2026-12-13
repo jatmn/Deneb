@@ -35,6 +35,7 @@
   "web.ssh.password": "Neues root-Passwort",
   "web.ssh.change": "root-Passwort ändern",
   "web.ssh.invalid": "Zweimal dieselben 8 bis 63 druckbaren ASCII-Zeichen eingeben. Nicht nur Leerzeichen.",
+  "web.ssh.new_pair": "Passwort unverändert. Vor dem nächsten Versuch einen neuen Kopplungscode anfordern.",
   "web.ssh.unknown": "Ergebnis unbekannt. Einstellungen vor erneutem Versuch prüfen.",
   "web.ssh.saved": "Gespeichert",
   "web.ssh.warning": "Nur in vertrauten Netzen verwenden. Vor SSH das öffentliche root-Passwort (deneb) ändern.",
