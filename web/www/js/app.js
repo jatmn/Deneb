@@ -170,8 +170,9 @@ Deneb.saveSSH = function(changePassword) {
         if (!data || data.saved !== true) throw Error();
         result.textContent = Deneb.i18n.t('web.ssh.saved');
     }).catch(function(error) {
-        result.textContent = Deneb.i18n.t(error && error.rejected ?
-            'web.settings.retry' : 'web.ssh.unknown');
+        var message = error && error.rejected ? 'web.settings.retry' : 'web.ssh.unknown';
+        if (changePassword && error && error.pairingConsumed) message = 'web.ssh.new_pair';
+        result.textContent = Deneb.i18n.t(message);
         Deneb.ui.showError(result.textContent);
     }).finally(function() {
         Deneb.savingAccess = false;

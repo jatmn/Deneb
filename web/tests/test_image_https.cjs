@@ -314,6 +314,14 @@ touch changed
     fs.unlinkSync(path.join(root, 'hold'));
     assert.equal((await slow).status, 200);
     fs.unlinkSync(path.join(root, 'changed'));
+    // The event loop consumed the invitation before the worker failed.
+    const spent = issue();
+    fs.writeFileSync(path.join(root, 'fail-worker-start'), '');
+    const failedWorker = await password(spent + '\ntest example');
+    assert.equal(failedWorker.status, 503);
+    assert.deepEqual(JSON.parse(failedWorker.data), {outcome: 'rejected', pairing_consumed: true});
+    assert.equal(fs.existsSync(path.join(root, 'changed')), false);
+    assert.equal((await password(spent + '\ntest example')).status, 403);
     const fresh = issue();
     for (const invalid of ['', 'short', '          ', 'x'.repeat(64), 'double\nline', 'body\x00cut'])
         assert.equal((await password(fresh + '\n' + invalid)).status, 400);
@@ -344,6 +352,11 @@ touch changed
     assert.ok(token);
     assert.equal((await password('\ntest example')).status, 401);
     assert.equal((await changeSSH('off')).status, 401);
+    fs.writeFileSync(path.join(root, 'fail-worker-start'), '');
+    const signedIn = await password('\ntest example', {Authorization: 'Bearer ' + token});
+    assert.equal(signedIn.status, 503);
+    assert.equal(JSON.parse(signedIn.data).outcome, 'rejected');
+    assert.equal(JSON.parse(signedIn.data).pairing_consumed, undefined);
     assert.equal((await password('\ntest example', {Authorization: 'Bearer ' + token})).status, 200);
     const event = await request(true, '/api/v1/deneb/events?token=' + encodeURIComponent(token));
     assert.equal(event.status, 200);

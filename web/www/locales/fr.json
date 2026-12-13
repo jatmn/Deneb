@@ -3,6 +3,7 @@
   "web.ssh.password": "Nouveau mot de passe root",
   "web.ssh.change": "Changer le mot de passe root",
   "web.ssh.invalid": "Saisissez deux fois les mêmes 8 à 63 caractères ASCII imprimables. Les espaces seuls sont interdits.",
+  "web.ssh.new_pair": "Mot de passe inchangé. Demandez un nouveau code d’appairage avant de réessayer.",
   "web.ssh.unknown": "Résultat inconnu. Vérifiez les réglages avant de réessayer.",
   "web.ssh.saved": "Enregistré",
   "web.ssh.warning": "Réseau de confiance uniquement. Changez le mot de passe root public (deneb) avant d’activer SSH.",

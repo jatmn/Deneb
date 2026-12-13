@@ -221,6 +221,7 @@ if(NODE_EXECUTABLE)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
             DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT="." DENEB_SD_ROOT=".")
         target_link_options(deneb-api-upload-fixture PRIVATE
+            -Wl,--wrap=pthread_create
             -Wl,--wrap=deneb_print_job_file_metadata_load
             -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event

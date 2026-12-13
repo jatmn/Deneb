@@ -22,6 +22,11 @@ cannot select the installed service paths.
   and rollback, and bounded password input. Open Access can switch SSH.
   Changing the root password under Open Access requires a fresh single-use
   console pairing code. With Web authentication on, a Web session is required.
+- The HTTPS fixture forced thread creation to fail before a password
+  change. In Open Access the server reported a consumed invitation,
+  rejected reuse and accepted a fresh code. For a signed-in owner it
+  reported a rejection without asking for a code. The browser fixture
+  checked the new-code message and cleared pairing field.
 - The same test switched the static document root twice with the touchscreen
   helper. A page returned 404 while hidden, then 200 when restored. The API
   and the plain HTTP Cura cluster route answered throughout. Existing clients

@@ -40,6 +40,8 @@ The image is planned to contain:
   the first time requires a one-use code from the printer console. Run
   `deneb-api --pair` in a private terminal without redirecting its output.
   Changing credentials from Open Access also requires a fresh code.
+  If the printer reports that it used the code but could not start the
+  password change, the password is unchanged. Get a new code before retrying.
   Cura compatibility routes still use plain HTTP and allow uploads and
   job control without a password on your local network;
 - one file built by UltiMaker: the motion-controller firmware, unchanged.
