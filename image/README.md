@@ -92,6 +92,25 @@ can confirm partition enumeration. Expect `no-writable-volume` for an
 otherwise eligible partitioned card because this RAM image does not
 mount it. Writable storage remains unproven.
 
+## Step 2 diagnostic build
+
+The optional **Deneb image** manual workflow input `stock_ram_verifier`
+builds a separate RAM image. Keep `incremental` off. The host tools cache
+is allowed. The diagnostic never imports or saves a target build tree.
+The artifact is named `deneb-stock-ram-verifier`, the binary ends in
+`-stock-verifier.bin`, and `build-metadata.txt` records
+`stock_ram_verifier=1`. The build checks the raw kernel for the diagnostic
+report format and rejects it in standard builds. For local compilation,
+use `image/build.sh --stock-ram-verifier` with a fresh work directory
+and no `--build-cache`. Only a verified manual full build is eligible
+for a supervised test.
+
+The [RAM verifier](stock-ram/deneb-stock.h) measures a separate buffer
+of data loaded by the bootloader. No recovery file goes into the build.
+The [test record](../docs/evidence/STOCK_RAM_VERIFIER_2026-12-12.md)
+describes the handoff, independent host comparison and remaining hardware
+checks. This build cannot establish recovery by itself.
+
 ## Files
 
 - `openwrt-pin.sh`: pinned OpenWrt tag (`v25.12.6`), exact commit SHA, and
@@ -220,6 +239,7 @@ Run the self-tests without building OpenWrt:
 bash image/check-no-python-selftest.sh
 bash image/check-image-policy-selftest.sh
 bash image/check-ramboot-selftest.sh
+bash image/stock-ram/selftest.sh
 bash image/build-archives-selftest.sh
 ```
 

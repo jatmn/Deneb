@@ -20,6 +20,7 @@
 #                      once its checks pass
 #   --incremental      Start from the archive in --build-cache when it matches
 #                      this build, and rebuild only what changed
+#   --stock-ram-verifier  Build the separate Step 2 read-only diagnostic
 #   --jobs N           Parallel make jobs (default: nproc)
 #   --clean            Delete any existing --work-dir before fetching
 #   --verbose          Pass V=s to OpenWrt make
@@ -40,6 +41,7 @@ dl_dir=''
 host_cache_dir=''
 build_cache_dir=''
 incremental=0
+stock_ram_verifier=0
 jobs=$(nproc 2>/dev/null || echo 1)
 clean_work=0
 verbose=0
@@ -58,6 +60,8 @@ usage: image/build.sh [OPTIONS]
                      once its checks pass
   --incremental      Start from the archive in --build-cache when it matches
                      this build, and rebuild only what changed
+  --stock-ram-verifier  Build the Step 2 diagnostic in a fresh work directory
+                        without --incremental or --build-cache
   --jobs N           Parallel make jobs (default: nproc)
   --clean            Delete any existing --work-dir before fetching
   --verbose          Pass V=s to OpenWrt make
@@ -96,6 +100,10 @@ while [ "$#" -gt 0 ]; do
             incremental=1
             shift
             ;;
+        --stock-ram-verifier)
+            stock_ram_verifier=1
+            shift
+            ;;
         --jobs)
             if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
             jobs=$2
@@ -118,6 +126,10 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+if [ "$stock_ram_verifier" -eq 1 ] && { [ "$incremental" -eq 1 ] || [ -n "$build_cache_dir" ]; }; then
+    printf 'FAIL: --stock-ram-verifier needs a full build without a target cache\n' >&2
+    exit 2
+fi
 if [ "$incremental" -eq 1 ] && [ -z "$build_cache_dir" ]; then
     printf 'FAIL: --incremental needs --build-cache DIR\n' >&2
     exit 2
@@ -241,6 +253,16 @@ if [ "$clean_work" -eq 1 ] && [ -e "$work_dir" ]; then
     rm -rf -- "$work_dir"
 fi
 
+# A reset of the OpenWrt checkout leaves untracked overlays in place.
+ramips="$work_dir/target/linux/ramips"
+stock_patch="$ramips/patches-6.12/952-deneb-stock.patch"
+stock_header="$ramips/files/arch/mips/kernel/deneb-stock.h"
+if [ -e "$stock_patch" ] || [ -e "$stock_header" ] ||
+   { [ "$stock_ram_verifier" -eq 1 ] && [ -e "$work_dir/build_dir" ]; }; then
+    printf 'FAIL: use a fresh work directory or --clean for the stock RAM verifier boundary\n' >&2
+    exit 1
+fi
+
 # A restore from --host-cache or --build-cache that was stopped leaves stamp
 # files without the files they stand for. OpenWrt would take such a work
 # directory for a built one.
@@ -317,6 +339,10 @@ if [ -d "$script_dir/patches" ]; then
         printf '==> Applying patch %s\n' "${patch_file#"$repo_root"/}"
         patch -d "$work_dir" -p1 --batch --forward < "$patch_file"
     done
+fi
+if [ "$stock_ram_verifier" -eq 1 ]; then
+    install -Dm644 "$script_dir/stock-ram/952-deneb-stock.patch" "$stock_patch"
+    install -Dm644 "$script_dir/stock-ram/deneb-stock.h" "$stock_header"
 fi
 record_stage patches "$t0"
 
@@ -629,6 +655,17 @@ bash "$script_dir/check-image-policy.sh" --rootfs "$rootfs_dir" --manifest "$man
 
 printf '==> Checking RAM-boot image framing and compiled printer DTB\n'
 bash "$script_dir/check-ramboot.sh" --image "$ramboot_image" --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
+ramboot_name=$(basename -- "$ramboot_image")
+if [ "$stock_ram_verifier" -eq 1 ]; then
+    ramboot_name=${ramboot_name%.bin}-stock-verifier.bin
+fi
+marker='Deneb stock RAM length=%x crc32=%08x'
+marker_status=0
+LC_ALL=C grep -aFq "$marker" "$kernel_bin" || marker_status=$?
+if [ "$marker_status" -ne "$((1 - stock_ram_verifier))" ]; then
+    echo "FAIL: kernel does not match the requested stock RAM verifier mode" >&2
+    exit 1
+fi
 record_stage checks "$t0"
 
 # 7b. Write the build tree archive. Only a build that built the kernel and
@@ -645,7 +682,8 @@ fi
 
 # 8. Stage artifacts, verify checksums, then swap staged directory into output_dir.
 stage_dir=$(mktemp -d "$(dirname -- "$output_dir")/.image-stage.XXXXXX")
-cp -- "${images[@]}" "$manifest_file" "$stage_dir/"
+cp -- "$ramboot_image" "$stage_dir/$ramboot_name"
+cp -- "$manifest_file" "$stage_dir/"
 cp -- "$work_dir/.config" "$stage_dir/openwrt.config"
 
 deneb_commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)
@@ -665,7 +703,8 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'openwrt_commit=%s\n' "$OPENWRT_COMMIT"
     printf 'openwrt_packages_feed_commit=%s\n' "$OPENWRT_PACKAGES_FEED_COMMIT"
     printf 'device=ultimaker_um2-connect\n'
-    printf 'ramboot_image=%s\n' "$(basename -- "$ramboot_image")"
+    printf 'ramboot_image=%s\n' "$ramboot_name"
+    printf 'stock_ram_verifier=%s\n' "$stock_ram_verifier"
     printf 'ramboot_bytes=%s\n' "$(stat -c '%s' -- "$ramboot_image")"
     printf 'disabled_services=%s\n' "$disabled_services"
     printf 'lvgl_commit=%s\n' "$(git -C "$repo_root" rev-parse HEAD:ui/lib/lvgl)"
