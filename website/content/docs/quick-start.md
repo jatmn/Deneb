@@ -107,6 +107,22 @@ printer.
 - **Return to UltiMaker firmware.** You must be able to put UltiMaker's own
   firmware back.
 
+### Garbled or repeating USB serial output
+
+For developers running supervised RAM tests, a readable Linux console
+can still show scrambled bootloader replies. With one PL2303-type
+adapter, the same 27-byte packet flooded the terminal more than
+17 million times in under ten minutes. Those copies can look like
+progress. Stop if the final load reply is damaged. The checksum
+remains unknown until it can be verified.
+
+Keep one serial connection open throughout the boot. Never press
+Enter to get a fresh prompt after USB starts. It can repeat the last
+command. If the test stops in the bootloader, switch the printer off
+before removing the stick. Restart with reset released and the stick
+out. See the [USB serial workaround](https://github.com/jatmn/Deneb/blob/main/image/README.md#unreliable-usb-serial-adapters)
+for clearing a repeating packet on the host and checking damaged replies.
+
 ### Official UltiMaker firmware
 
 UltiMaker hosts the official image itself. Deneb links to it and does not
@@ -128,7 +144,7 @@ It is updated in the same change that starts or finishes a step.
 | Step | What it delivers | State |
 | ---: | --- | --- |
 | 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | **Done on one printer.** Build `961ed38` showed live temperatures. In one run, all five taps landed within 15 pixels per axis. Five of 20 earlier taps missed that limit. The test cannot tell how much of the error came from finger placement or the sensor. Short and long reset presses caused no reboot. The USB file matched its checksum. The image started, but three incomplete checksum replies left the copy in memory unverified. All six flash checks matched. They excluded the writable overlay. An earlier build switched the backlight without a buzz |
-| 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | **RAM verification failed. Recovery is blocked.** The stock file passed its checksum check on the USB stick. Incomplete serial replies halted both follow-up tests before Deneb could check the copy in memory. The printer restarted normally both times. All six flash checks matched. The firmware check covered only the first 324 blocks and excluded the writable overlay where settings are stored. Recovery remains untested |
+| 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | **RAM verification failed. Recovery is blocked.** The stock file passed its checksum check on the USB stick. Damaged serial replies stopped three follow-up tests before Deneb could check the copy in memory. The revised workaround passed a computer simulation only. Each time the printer restarted normally and all six flash checks matched. The firmware check covered only the first 324 blocks and excluded the writable overlay where settings are stored. Recovery remains untested |
 | 3 | Deneb's own tool writes the motion-controller firmware | The native tool checked the supplied firmware and passed a complete simulated write and readback. The RAM image can only inspect the file. No printer has been programmed with this tool |
 | 4 | Install from UltiMaker firmware with one file | Private offline checks passed under both filenames. No installer is available. Both screens still need testing |
 | 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | On one printer, build `990bce4` showed the full-screen artwork through startup. A light moved back and forth with occasional pauses. The screen stays black while the bootloader loads the test image from USB. The USB file matched its checksum. The RAM check used three partial CRC32 readings because no complete reply came through. An earlier RAM test detected two card partitions without mounting them. Computer tests cover update signatures and controller contents, setup, HTTPS, SSH controls and reset confirmation. A separate RAM preview adds touchscreen setup, temporary settings, read-only card information and an optional HTTPS dashboard. Three loads stopped before Deneb started. A fourth reached setup and the menus with live readings. The RAM checksum was partial and the USB shutdown reply was garbled. The printer returned to installed firmware with all six measured flash ranges unchanged. The comparison excluded the writable overlay. Local HTTPS worked with a TLS 1.3 test client. The built-in downloader failed the handshake. Access from another device remains untested. Neither RAM build can install updates, format a card or reset the printer. No release is available |
