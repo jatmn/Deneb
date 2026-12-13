@@ -41,7 +41,7 @@ Browser/Cura  --->  lighttpd (:80)  --->  deneb-api (Unix socket)
 - **lighttpd** serves static files and reverse-proxies `/api/v1/*` and `/cluster-api/v1/*` to deneb-api
 - **deneb-api** implements the UltiMaker REST API v1, connecting to native `deneb-printsvc` via ZeroMQ by default
 - **deneb-mdns** advertises the printer on `_ultimaker._tcp.local.` for Cura's local discovery browser
-- **Static web UI** is vanilla HTML/CSS/JS (117.0 KiB tracked on 2026-12-04), no frameworks
+- **Static web UI** uses plain HTML, CSS and JavaScript. It follows the browser’s color scheme and uses system fonts.
 
 For the Cura-specific discovery, plugin, and upload/start behavior, see
 [Cura integration](CURA_INTEGRATION.md). Operator setup is at
@@ -49,8 +49,13 @@ https://deneb3d.dev/docs/web-ui/
 
 ## Resource Evidence
 
-The current static frontend is framework-free and totals 117.0 KiB in
-`web/www` as of 2026-12-04. Dated target RSS, concurrency, and descriptor
+The files under `web/www` total 70.1 KiB (71,758 bytes). The HTML, stylesheet,
+scripts and the English locale total 54,839 bytes on a cold load, excluding headers
+and printer data. These are source file sizes. They do not measure flash
+allocation or runtime memory. Status events update the active page and the
+header. Unchanged status readings keep their text nodes.
+
+Dated target RSS, concurrency, and descriptor
 measurements live in
 [TARGET_AUTOMATION_2026-07-10.md](evidence/TARGET_AUTOMATION_2026-07-10.md).
 They are observations, not fixed per-component budgets. Every Web-stack change
@@ -229,9 +234,22 @@ Shared state, pending-job, formatting, macro, and command ownership is tracked i
 implementation-by-implementation migration logs here; this file should describe
 the current external behavior and remaining product gaps.
 
+## Browser languages and locale compatibility
+
+The compact dashboard remembers the selected language in this browser.
+The selector offers English, Dutch, German, French and Simplified Chinese.
+The touchscreen language is independent.
+
+The locale endpoint previously included extra touchscreen labels. Clients
+that use those keys should bundle the matching [touchscreen catalog](../ui/locales)
+with their application before updating. All previously returned browser keys
+remain available, including the pairing prompt and standalone heating label.
+The browser no longer downloads the other touchscreen strings.
+
 ## Deneb Extensions
 
 - `GET /api/v1/deneb/events` — SSE stream (1 Hz status updates)
+- `GET /api/v1/deneb/locale/{lang}` — browser labels (`web.*` and `status.heating`).
 - `GET /api/v1/deneb/version` — Deneb version info
 - `POST /api/v1/deneb/setup` — First-connect setup
 - `POST /api/v1/deneb/auth` — Session authentication

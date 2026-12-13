@@ -143,7 +143,7 @@ var document = {
 };
 
 var context = {
-    Deneb: { i18n: { t: function(key) { return key; } } },
+    Deneb: { i18n: { t: function(key, fallback) { return fallback || key; } } },
     document: document,
     DOMParser: function() {
         throw new Error('unexpected DOMParser in jobs renderer test');

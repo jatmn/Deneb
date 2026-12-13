@@ -72,7 +72,11 @@ Deneb.route = function() {
     if (Deneb.ui.pages[page]) {
         Deneb.ui.showPage(page);
         /* Load page-specific data */
-        if (page === 'setup') Deneb.api.get('/deneb/version').then(Deneb.showPairing);
+        if (page === 'setup') {
+            Deneb.api.get('/deneb/version').then(function(data) {
+                if (Deneb.ui.currentPage === 'setup') Deneb.showPairing(data);
+            });
+        }
         if (page === 'about') Deneb.loadAbout();
         if (page === 'settings') Deneb.loadSettings();
         if (page === 'jobs') Deneb.loadJobs();
@@ -91,13 +95,28 @@ Deneb.showPairing = function(data) {
     if (label) label.hidden = !data.pairing_required;
 };
 
+Deneb.settingsRead = 0;
 Deneb.loadSettings = function() {
-    Deneb.api.get('/deneb/config').then(function(data) {
+    var toggle = document.getElementById('auth-toggle');
+    if (!toggle || Deneb.savingAccess) return;
+    var read = ++Deneb.settingsRead;
+    var retry = document.getElementById('settings-retry');
+    toggle.disabled = true;
+    retry.hidden = true;
+    function current() {
+        return read === Deneb.settingsRead && toggle === document.getElementById('auth-toggle');
+    }
+    return Deneb.api.get('/deneb/config').then(function(data) {
+        if (!current()) return;
+        if (!data || typeof data.auth_enabled !== 'boolean') {
+            retry.hidden = false;
+            return;
+        }
         Deneb.showPairing(data);
-        var toggle = document.getElementById('auth-toggle');
-        if (toggle) toggle.classList.toggle('on', data.auth_enabled);
-        var langSel = document.getElementById('lang-select');
-        if (langSel) langSel.value = data.language || 'en';
+        toggle.setAttribute('aria-pressed', String(data.auth_enabled));
+        toggle.disabled = false;
+    }).catch(function() {
+        if (current()) retry.hidden = false;
     });
 };
 
@@ -190,18 +209,29 @@ Deneb.bedDown = function() {
 };
 
 Deneb.saveAccess = function(body, done) {
+    if (Deneb.savingAccess) return;
+    Deneb.savingAccess = true;
+    Deneb.settingsRead++;
+    var toggle = document.getElementById('auth-toggle');
+    if (toggle) toggle.disabled = true;
     var code = document.getElementById('pair-code');
     if (code && code.value) body.pairing_code = code.value.trim();
-    Deneb.api.post('/deneb/setup', body).then(function(data) {
+    return Deneb.api.post('/deneb/setup', body).then(function(data) {
         if (code) code.value = '';
         if (data.token) Deneb.api.setToken(data.token, data.expires);
-        done();
-    }).catch(function(error) { Deneb.ui.showError(error.message); });
+        if (done) done();
+    }).catch(function(error) {
+        Deneb.ui.showError(error.message);
+    }).finally(function() {
+        Deneb.savingAccess = false;
+        return Deneb.loadSettings();
+    });
 };
 
 Deneb.toggleAuth = function() {
     var toggle = document.getElementById('auth-toggle');
-    var currentlyOn = toggle && toggle.classList.contains('on');
+    if (!toggle || toggle.disabled) return;
+    var currentlyOn = toggle.getAttribute('aria-pressed') === 'true';
     var body = {auth_required: !currentlyOn};
     if (currentlyOn) {
         body.password = '';
@@ -213,14 +243,13 @@ Deneb.toggleAuth = function() {
         }
         body.password = pw;
     }
-    Deneb.saveAccess(body, Deneb.loadSettings);
+    return Deneb.saveAccess(body);
 };
 
 Deneb.changePassword = function() {
     var pw = document.getElementById('new-password').value;
     if (!pw) return;
-    Deneb.saveAccess({password: pw, auth_required: true}, function() {
-        Deneb.loadSettings();
+    return Deneb.saveAccess({password: pw, auth_required: true}, function() {
         Deneb.ui.showError('Password changed');
     });
 };
