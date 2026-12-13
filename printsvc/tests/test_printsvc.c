@@ -1533,7 +1533,11 @@ static void test_gcode_stream_rewrite_policy(void)
     static const char *const invalid[] = {
         "G10", "g11 F100", "N7G10*4", "n42 G0011", "G1 X2\rY7",
         "G1 0", "G1 1", "g01\t0", "N7G1 1*4", "n42 G0 10", "G 11", "G+010",
-        "G65546", "N 7G10", "N7 1G11"
+        "G65546", "N 7G10", "N7 1G11",
+        "M302 S0", "N4m0302s0*7", "M3 02 S0", "M+302", "M65838",
+        "G1 X1 G10", "G1X1g011", "G1X1m302s0", "T0 M302", "M109 S205 G11",
+        "G1 X1 G1 0", "G1 X1 M105", "N7M117 G10", "G1 X1 (M302 S0)",
+        "M3(comment)02 S0", "(note) G11"
     };
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
         f = fopen(path, "wb");
@@ -1554,11 +1558,12 @@ static void test_gcode_stream_rewrite_policy(void)
     deneb_gcode_stream_close(&stream);
     f = fopen(path, "wb");
     assert(f);
-    fputs(";G10\r\nG1 X3 ;", f);
+    fputs(";G10\r\nM117 50% (G10) M302\nM106S128 ; M302\nG1 X3 ; M302 G11 ", f);
     for (int i = 0; i < 1000; ++i) fputc('x', f);
     fputs("\r\nG1 X4", f);
     assert(fclose(f) == 0);
     assert(deneb_gcode_stream_open(&stream, path) == 0);
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "M106S128"));
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "G1 X3"));
     memset(line, 'z', sizeof(line));
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "G1 X4"));

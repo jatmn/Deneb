@@ -363,18 +363,7 @@ static int manual_line_allowed(const char *line)
         if (*p < 32 || *p > 126)
             return 0;
 
-    while (*line == ' ') ++line;
-    if (!strncmp(line, "M117 ", 5))
-        return 1;
-    for (; *line && *line != ';'; ++line) {
-        int c = toupper((unsigned char)*line);
-        if (c == 'E')
-            return 0;
-        if ((c == 'G' || c == 'M') &&
-            !deneb_gcode_opcode_allowed(line, DENEB_GCODE_MANUAL))
-            return 0;
-    }
-    return 1;
+    return deneb_gcode_line_allowed(line, DENEB_GCODE_MANUAL);
 }
 
 int deneb_gcode_control_run(deneb_print_service_t *svc,

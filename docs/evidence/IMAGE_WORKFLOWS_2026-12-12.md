@@ -29,6 +29,14 @@ before rewriting. Tests reject split opcodes such as `G1 0` and `G1 1`
 and retain compact moves, numbered commands and named parameters.
 The controller's interpretation of split digits remains untested.
 
+The stream also accepted `M302 S0` in the host fixture. The shared check
+now rejects the minimum extrusion temperature override and a second G or
+M command on the same line, including compact forms. The Connect command
+inventory has no G or M parameter fields. Tests cover these refusals before
+heater rewrites, an ordinary compact fan command, semicolon comments and
+host-suppressed `M117` text. Parenthesized commands and comments are
+refused because the stream has no parser for that comment syntax.
+
 ## Mixed terminal paths
 
 Run the Debug host test executable with `--sample-mixed`. It uses one

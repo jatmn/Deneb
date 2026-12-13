@@ -11,12 +11,10 @@
 #define DENEB_REWRITE_PRIME_SPEED 300.0f
 #define DENEB_REWRITE_SLOW_WIPE_SPEED 1200.0f
 
-int deneb_gcode_opcode_allowed(const char *word, deneb_gcode_source_t source)
+static int opcode_allowed(const char *word, deneb_gcode_source_t source)
 {
-    if (!word)
-        return 0;
     int letter = toupper((unsigned char)*word++);
-    if ((letter != 'G' && letter != 'M') || !isdigit((unsigned char)*word))
+    if (!isdigit((unsigned char)*word))
         return 0;
 
     /* Require contiguous digits. A separate number has no field name. */
@@ -34,8 +32,10 @@ int deneb_gcode_opcode_allowed(const char *word, deneb_gcode_source_t source)
     /* Connect removed firmware retract and unretract. */
     if (letter == 'G' && (code == 10 || code == 11))
         return 0;
-    if (source == DENEB_GCODE_MANUAL &&
-        ((letter == 'G' && code == 280) || (letter == 'M' && code == 302)))
+    /* Neither source may override the minimum extrusion temperature. */
+    if (letter == 'M' && code == 302)
+        return 0;
+    if (source == DENEB_GCODE_MANUAL && letter == 'G' && code == 280)
         return 0;
     return 1;
 }
@@ -51,6 +51,41 @@ static int command_starts_with(const char *line, const char *prefix)
     len = strlen(prefix);
     return strncmp(line, prefix, len) == 0 &&
            (line[len] == '\0' || isspace((unsigned char)line[len]));
+}
+
+int deneb_gcode_line_allowed(const char *line, deneb_gcode_source_t source)
+{
+    if (!line)
+        return 0;
+    /* Exempt only display text that the rewriter actually suppresses. */
+    if (command_starts_with(line, "M117"))
+        return 1;
+
+    while (isspace((unsigned char)*line)) ++line;
+    if (source == DENEB_GCODE_JOB && (*line == 'N' || *line == 'n')) {
+        ++line;
+        if (!isdigit((unsigned char)*line))
+            return 0;
+        while (isdigit((unsigned char)*line)) ++line;
+        while (isspace((unsigned char)*line)) ++line;
+        if (isdigit((unsigned char)*line))
+            return 0;
+    }
+
+    /* Connect has no G or M parameter fields. A second such word is
+     * ambiguous even without a space. Only semicolons start comments. */
+    int seen_opcode = 0;
+    for (; *line && *line != ';'; ++line) {
+        int c = toupper((unsigned char)*line);
+        if (c == '(' || c == ')' || (source == DENEB_GCODE_MANUAL && c == 'E'))
+            return 0;
+        if (c == 'G' || c == 'M') {
+            if (seen_opcode || !opcode_allowed(line, source))
+                return 0;
+            seen_opcode = 1;
+        }
+    }
+    return 1;
 }
 
 static int scan_float_param(const char *line, char param, float *out)

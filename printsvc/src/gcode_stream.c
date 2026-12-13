@@ -72,21 +72,6 @@ static int stream_read_line(deneb_gcode_stream_t *stream, char *line,
     }
 }
 
-/* Skip an optional line number. M commands can contain free-form text. */
-static int job_opcode_allowed(const char *p)
-{
-    if (*p == 'N' || *p == 'n') {
-        ++p;
-        if (!isdigit((unsigned char)*p))
-            return 0;
-        while (isdigit((unsigned char)*p)) ++p;
-        while (isspace((unsigned char)*p)) ++p;
-        if (isdigit((unsigned char)*p))
-            return 0;
-    }
-    return (*p != 'G' && *p != 'g') || deneb_gcode_opcode_allowed(p, DENEB_GCODE_JOB);
-}
-
 int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path)
 {
     if (!stream || !path || !*path)
@@ -170,7 +155,8 @@ int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t lin
         if (len == 0)
             continue;
 
-        if (len >= DENEB_PRINTSVC_MAX_GCODE_LINE || !job_opcode_allowed(p))
+        if (len >= DENEB_PRINTSVC_MAX_GCODE_LINE ||
+            !deneb_gcode_line_allowed(p, DENEB_GCODE_JOB))
             return -1;
         if (p != line)
             memmove(line, p, len + 1);
