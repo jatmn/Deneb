@@ -23,6 +23,7 @@ CMAKE_BINARY_SUBDIR:=build
 CMAKE_OPTIONS += \
 	-DCMAKE_BUILD_TYPE=MinSizeRel \
 	-DDENEB_IMAGE_STORAGE=ON \
+	-DDENEB_IMAGE_ADMIN=OFF \
 	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version)
 
 define Build/Prepare
@@ -32,7 +33,7 @@ define Build/Prepare
 endef
 
 define Package/deneb-web/install
-	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/etc/deneb $(1)/www/deneb
+	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/etc/deneb $(1)/www $(1)/usr/share/deneb/www $(1)/usr/share/deneb/empty
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-api $(1)/usr/bin/
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-mdns $(1)/usr/bin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/web/init/deneb-api.init $(1)/etc/init.d/deneb-api
@@ -41,7 +42,8 @@ define Package/deneb-web/install
 	$(INSTALL_BIN) ./files/deneb-web-certificate $(1)/usr/libexec/
 	$(INSTALL_BIN) ./files/deneb-web.init $(1)/etc/init.d/deneb-web
 	$(INSTALL_DATA) ./files/lighttpd.conf $(1)/etc/deneb/
-	$(CP) $(PKG_BUILD_DIR)/web/www/* $(1)/www/deneb/
+	$(CP) $(PKG_BUILD_DIR)/web/www/* $(1)/usr/share/deneb/www/
+	ln -s ../usr/share/deneb/www $(1)/www/deneb
 endef
 
 $(eval $(call BuildPackage,deneb-web))

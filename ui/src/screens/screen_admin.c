@@ -1,0 +1,145 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#include "screen_mgr.h"
+#include "locale.h"
+#include "ui_theme.h"
+#include "admin_settings.h"
+#include "sd_card.h"
+
+#include <pthread.h>
+#include <stdint.h>
+
+enum action { QUERY, SSH_ON, SSH_OFF, WEB_ON, WEB_OFF };
+struct state {
+    int ssh, pages;
+    bool failed;
+    deneb_sd_layout_t plan;
+};
+
+static lv_obj_t *ssh, *web, *ssh_text, *web_text, *warning, *preview;
+static int ssh_active, pages_active;
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+static struct state result;
+static bool running, ready;
+
+/* Never hold LVGL up for procd or storage checks. The worker owns no screen
+ * objects and can finish safely while another screen is visible. */
+static void *work(void *arg)
+{
+    struct state state = {0};
+    switch ((enum action)(intptr_t)arg) {
+    case QUERY: break;
+    case SSH_ON: state.failed = !deneb_ssh_set(true); break;
+    case SSH_OFF: state.failed = !deneb_ssh_set(false); break;
+    case WEB_ON: state.failed = !deneb_web_pages_set(true); break;
+    case WEB_OFF: state.failed = !deneb_web_pages_set(false); break;
+    }
+    state.ssh = deneb_ssh_running();
+    state.pages = deneb_web_pages_enabled();
+    if (!deneb_sd_format_plan(&state.plan))
+        state.plan = (deneb_sd_layout_t){0};
+    pthread_mutex_lock(&mutex);
+    result = state;
+    running = false;
+    ready = true;
+    pthread_mutex_unlock(&mutex);
+    return NULL;
+}
+
+static void start(enum action action)
+{
+    bool had_ssh = !lv_obj_has_state(ssh, LV_STATE_DISABLED);
+    bool had_web = !lv_obj_has_state(web, LV_STATE_DISABLED);
+    lv_obj_add_state(ssh, LV_STATE_DISABLED);
+    lv_obj_add_state(web, LV_STATE_DISABLED);
+    pthread_mutex_lock(&mutex);
+    if (!running) {
+        ready = false;
+        pthread_t worker;
+        running = !pthread_create(&worker, NULL, work, (void *)(intptr_t)action);
+        if (running)
+            pthread_detach(worker);
+        else {
+            if (had_ssh && ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
+            if (had_web && pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
+            lv_label_set_text(warning, locale_get("settings.save_failed"));
+        }
+    }
+    pthread_mutex_unlock(&mutex);
+}
+
+static void toggle(lv_event_t *event)
+{
+    if (lv_event_get_target(event) == ssh)
+        start(ssh_active ? SSH_OFF : SSH_ON);
+    else
+        start(pages_active ? WEB_OFF : WEB_ON);
+}
+
+static void refresh(void)
+{
+    pthread_mutex_lock(&mutex);
+    bool updated = ready;
+    struct state state = result;
+    ready = false;
+    pthread_mutex_unlock(&mutex);
+    if (!updated) return;
+    ssh_active = state.ssh;
+    pages_active = state.pages;
+    lv_label_set_text_fmt(ssh_text, "SSH    %s", ssh_active < 0 ? "?" :
+                          locale_get(ssh_active ? "admin.on" : "admin.off"));
+    lv_label_set_text_fmt(web_text, "Web UI    %s", pages_active < 0 ? "?" :
+                          locale_get(pages_active ? "admin.on" : "admin.off"));
+    if (ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
+    if (pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
+    lv_label_set_text(warning, state.failed || ssh_active < 0 || pages_active < 0 ?
+                      locale_get("admin.unknown") : "");
+    if (state.plan.data_sectors) {
+        lv_label_set_text_fmt(preview, "%s    %u MiB  /  %u MiB",
+            locale_get("admin.preview"), (unsigned)(state.plan.data_sectors / 2048),
+            (unsigned)(state.plan.log_sectors / 2048));
+    } else {
+        lv_label_set_text(preview, locale_get("admin.no_preview"));
+    }
+}
+
+static void reload(lv_event_t *event)
+{
+    (void)event;
+    start(QUERY);
+}
+
+static lv_obj_t *note(lv_obj_t *parent, const char *text, uint32_t color)
+{
+    lv_obj_t *label = lv_label_create(parent);
+    lv_obj_set_width(label, 296);
+    lv_obj_set_style_text_font(label, &deneb_font_12, 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    lv_label_set_text(label, text);
+    return label;
+}
+
+static lv_obj_t *create(void)
+{
+    lv_obj_t *page = ui_create_screen(8, 5, true);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(page, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    note(page, locale_get("admin.ssh"), UI_COLOR_WARN);
+    ssh = ui_create_btn(page, 296, 34, "SSH ...", &deneb_font_12, UI_BTN_DEFAULT, toggle, NULL, &ssh_text);
+    note(page, locale_get("admin.web"), UI_COLOR_TEXT);
+    web = ui_create_btn(page, 296, 34, "Web UI ...", &deneb_font_12, UI_BTN_DEFAULT, toggle, NULL, &web_text);
+    warning = note(page, "", UI_COLOR_DANGER);
+    ui_create_btn(page, 296, 34, locale_get("admin.refresh"), &deneb_font_12, UI_BTN_DEFAULT, reload, NULL, NULL);
+    note(page, locale_get("admin.erase"), UI_COLOR_DANGER);
+    preview = note(page, "", UI_COLOR_TEXT);
+    ssh_active = pages_active = -1;
+    start(QUERY);
+    return page;
+}
+
+const screen_ops_t screen_admin = {
+    .name = "settings.admin",
+    .create = create,
+    .refresh = refresh,
+    .refresh_period_ms = 100,
+    .show_back = true,
+};

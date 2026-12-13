@@ -128,6 +128,19 @@ if(DENEB_IMAGE_STORAGE)
 endif()
 
 
+option(DENEB_IMAGE_ADMIN "Installed image administration over the image HTTPS proxy" OFF)
+if(DENEB_IMAGE_ADMIN)
+    if(NOT DENEB_IMAGE_STORAGE)
+        message(FATAL_ERROR "Administration requires image storage and Web pairing")
+    endif()
+    target_compile_definitions(deneb-api PRIVATE DENEB_IMAGE_ADMIN
+        DENEB_API_LOCALE_DIR="/usr/share/deneb/www/locales")
+    target_sources(deneb-api PRIVATE src/api_admin.c ../common/print/admin_settings.c)
+    if(NOT CMAKE_CROSSCOMPILING)
+        target_compile_definitions(deneb-api PRIVATE DENEB_ADMIN_ROOT="/dev/null")
+    endif()
+endif()
+
 # Host stub build (no ZMQ)
 option(BUILD_HOST_STUB "Build with stub ZMQ for host testing" OFF)
 
@@ -202,7 +215,13 @@ if(NODE_EXECUTABLE)
     if(BUILD_HOST_STUB)
         # Use the normal API code with an isolated, per-test working directory.
         add_executable(deneb-api-upload-fixture ${DENEB_API_SOURCES} tests/small_send_buffer.c)
+        target_sources(deneb-api-upload-fixture PRIVATE src/api_admin.c
+            ../common/print/admin_settings.c ../common/print/background_action.c
+            ../common/print/sd_card.c)
+        target_compile_definitions(deneb-api-upload-fixture PRIVATE
+            DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT="." DENEB_SD_ROOT=".")
         target_link_options(deneb-api-upload-fixture PRIVATE
+            -Wl,--wrap=pthread_create
             -Wl,--wrap=deneb_print_job_file_metadata_load
             -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
@@ -233,9 +252,13 @@ if(NODE_EXECUTABLE)
         find_program(LIGHTTPD_EXECUTABLE lighttpd)
         find_program(OPENSSL_EXECUTABLE openssl)
         if(LIGHTTPD_EXECUTABLE AND OPENSSL_EXECUTABLE)
+            add_executable(deneb-admin-pages-fixture tests/admin_pages_fixture.c
+                ../common/print/admin_settings.c ../common/print/background_action.c)
+            target_include_directories(deneb-admin-pages-fixture PRIVATE ../common/print)
+            target_compile_definitions(deneb-admin-pages-fixture PRIVATE DENEB_ADMIN_ROOT=".")
             add_test(NAME deneb-image-https-tests COMMAND "${NODE_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/tests/test_image_https.cjs"
-                "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}")
+                "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}" "" "$<TARGET_FILE:deneb-admin-pages-fixture>")
             set_tests_properties(deneb-image-https-tests PROPERTIES TIMEOUT 20)
         endif()
         find_program(UNZIP_EXECUTABLE unzip)

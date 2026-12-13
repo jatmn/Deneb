@@ -7,6 +7,7 @@ original Deneb work. It is an engineering inventory, not legal advice.
 
 | Path or component | Source | Revision/version | License | Treatment |
 | --- | --- | --- | --- | --- |
+| squashfs-tools | Distribution package of Squashfs-tools | Build host version | GPL-2.0-or-later | Only the offline update rehearsal uses mksquashfs and unsquashfs. Neither utility enters the image |
 | Original Deneb files | This repository | Current tree | MPL-2.0 | Default declared by `REUSE.toml` |
 | Cura integration plugin | Deneb adapter for UltiMaker Cura | Tested with Cura 5.13 | LGPL-3.0-or-later | Separate override; no Cura source is copied |
 | `web/src/api_cluster_materials.h` | `Ultimaker/fdm_materials` | `886e7ad927463493cc9c64f427b1ae2cf4ce12c1` | CC0-1.0 | 280 exact GUID/version records; one malformed upstream GUID omitted |

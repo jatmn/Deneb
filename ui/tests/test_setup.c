@@ -7,6 +7,8 @@
 #include <string.h>
 #include <sys/file.h>
 
+void test_image_maintenance(void);
+
 static unsigned flush_count;
 static deneb_sd_state_t media = DENEB_SD_MISSING;
 
@@ -131,7 +133,8 @@ static void test_setup(void)
     check_message("ready");
     click(-1, "Next");
     check_message("local network");
-    check_message("change the default root password (deneb)");
+    check_message("Open Web access lets them enable SSH");
+    check_message("Change the default root password (deneb)");
     assert(!setup_complete());
 
     int lock = open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600);
@@ -145,8 +148,15 @@ static void test_setup(void)
     assert(screen_mgr_depth() == 2 && !strcmp(screen_mgr_current_name(), "status"));
     assert(!deneb_setup_begin()); /* next startup */
     assert(save_setup()); /* idempotent */
-    assert(!unlink(DENEB_SETUP_DIR "/" SETUP_MARKER)); /* simulate reset */
+    test_image_maintenance();
     assert(!setup_complete());
+    assert(deneb_setup_begin() && deneb_setup_active());
+    check_message("microSD");
+    click(-1, "Next");
+    click(-1, "Next");
+    click(-1, "Finish");
+    assert(setup_complete() && !deneb_setup_active());
+    assert(!unlink(DENEB_SETUP_DIR "/" SETUP_MARKER));
 }
 
 static void test_continue_once(void)

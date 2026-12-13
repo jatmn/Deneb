@@ -321,7 +321,11 @@ target_include_directories(deneb-lvgl PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 if(DENEB_IMAGE_STORAGE)
-    list(APPEND DENEB_SOURCES src/screens/screen_image_maintenance.c)
+    if(DENEB_STATUS_ONLY)
+        list(APPEND DENEB_SOURCES src/screens/screen_image_maintenance.c)
+    else()
+        list(APPEND DENEB_SOURCES src/screens/screen_image_update.c src/screens/screen_image_reset.c)
+    endif()
 else()
     list(APPEND DENEB_SOURCES src/screens/screen_update.c src/screens/screen_factory_reset.c)
 endif()
@@ -339,6 +343,18 @@ if(DENEB_IMAGE_STORAGE)
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_STORAGE)
 endif()
 
+
+option(DENEB_IMAGE_ADMIN "Installed image administration" OFF)
+if(DENEB_IMAGE_ADMIN)
+    if(DENEB_STATUS_ONLY OR NOT DENEB_IMAGE_STORAGE OR NOT DENEB_IMAGE_BOOT)
+        message(FATAL_ERROR "Administration requires the interactive image")
+    endif()
+    target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_ADMIN)
+    target_sources(deneb-ui PRIVATE src/screens/screen_admin.c ../common/print/admin_settings.c)
+    if(NOT CMAKE_CROSSCOMPILING)
+        target_compile_definitions(deneb-ui PRIVATE DENEB_ADMIN_ROOT="/dev/null")
+    endif()
+endif()
 
 if(DENEB_IMAGE_BOOT)
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_BOOT)
@@ -439,6 +455,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-setup-tests
         tests/test_setup.c
+        tests/test_image_maintenance.c
         src/screens/screen_language.c
         ../common/print/system_language.c
         src/app_fonts.c
@@ -450,6 +467,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/background_action.c)
     target_include_directories(deneb-setup-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-setup-tests PRIVATE
+        DENEB_RESET_INPUT="reset-input"
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread -Wl,--wrap=system)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)

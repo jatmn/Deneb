@@ -1,0 +1,71 @@
+# Step 5 development image and update checks
+
+2026-12-12 · **SOURCE + HOST**. All checks used local files. Neither a
+release nor an installed update was produced. The printer was off.
+
+## Signed development package
+
+[Prepare](../../tools/prepare-image-update.sh) and
+[check](../../tools/check-image-update.sh) use the
+[original framing](IMAGE_UPDATE_FORMAT_2026-12-11.md) with marker
+`DENEB002`. This supersedes the first rehearsal. Both enforce the
+printer layout. The checker authenticates the entire signed region with
+a separately supplied Ed25519 key before interpreting the metadata or
+reading the filesystem. It reconstructs the exact compact, sorted JSON
+object including its final newline. Extra fields, alternate encodings,
+duplicate keys and the earlier marker fail.
+
+The new `controller_sha256` field must match the digest pinned in the
+[stock controller notice](../../motion-controller/stock/README.md).
+The checker reads only the packaged controller file from the candidate
+SquashFS with a memory, time and output limit and checks its SHA-256.
+The version paired with those bytes is `2022.4.4`, from the
+[package date](../../image/packages/deneb-controller-firmware/Makefile).
+This is a Deneb package identifier. It cannot identify the controller
+running on a printer. Unknown installed builds still need identification
+before any update. A new controller build needs review of both the date
+and the digest.
+
+Run `bash tools/check-image-update-selftest.sh` with OpenSSL 3, jq and
+the distribution's squashfs-tools on the build host. It passed with
+a temporary key, a synthetic kernel and a real compressed filesystem.
+Checks covered independent version ordering, signed content changes,
+a missing controller, a false controller version, duplicate fields,
+wrong boards and unsigned inputs. No key is provisioned by CI.
+
+## Development inventory
+
+[The inventory tool](../../image/inventory.sh) takes the local build
+directory and a new output directory. The image workflow keeps that
+directory in a separate short-lived artifact. It includes an SPDX 2.3
+package inventory, the license texts in this repository, source revision
+links, controller notice and checksums. The build identifier is the SHA-256
+of `build.json`. It binds the source revisions, configuration, manifest
+and RAM image, excluding machine paths and timing. The SPDX creation
+timestamp uses the source commit time for reproducibility.
+
+The [self-test](../../image/inventory-selftest.sh) passed with different
+build times, changed image bytes and a duplicate package. On the retained
+`961ed38` build the inventory contained 100 installed packages plus the
+image. This is package-level metadata. The manifest supplies no package
+license conclusions. Complete source and license accounting remains
+open, including the controller source gap. The development channel
+explicitly marks installation and rollback unavailable.
+
+## Remaining gates
+
+**BLOCKED** for an installed updater. The USB page only identifies
+candidates. A match grants no authority to install. Still required are
+recovery and initial installation proof, release trust anchors and key
+rotation, an interrupted-update and rollback test, and a versioned
+state migration. An in-place upgrade must retain the root password,
+Dropbear preference and host keys, network settings, Web visibility,
+pairing and authentication state, TLS identity, card receipt, setup
+marker and user data. Check this on a disposable installation across
+a restart and an interrupted update. Never restore these settings
+during a clean install or a factory reset. The card needs its own
+preservation test, including unrelated files.
+
+No scheduled or public release is enabled. Hardware acceptance of
+setup, card handling, reset, HTTPS resource use and the SSH controls
+remains open. The RAM monitor cannot perform those operations.

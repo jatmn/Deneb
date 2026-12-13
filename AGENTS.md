@@ -231,8 +231,11 @@ sh tools/write-package-checksum-selftest.sh
 bash tools/check-stock-recovery-selftest.sh
 sh tools/ssh-bootstrap-patch-selftest.sh
 sh tools/png-to-rgb565-selftest.sh
-shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh
+shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh
 bash tools/rehearse-install-selftest.sh
+bash tools/check-image-update-selftest.sh
+shellcheck image/inventory.sh image/inventory-selftest.sh
+bash image/inventory-selftest.sh
 bash tools/select-ci-validation-selftest.sh
 sh tools/ci-apt-install.sh --selftest
 bash image/check-no-python-selftest.sh

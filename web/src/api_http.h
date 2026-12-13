@@ -28,6 +28,9 @@ typedef struct {
     int body_len;
     char content_type[64];
     int content_length;
+#ifdef DENEB_IMAGE_ADMIN
+    int image_https;
+#endif
     /* For multipart file uploads */
     char upload_path[128];             /* temp file path if body was streamed */
     int upload_size;                   /* bytes written to upload_path */
@@ -44,6 +47,11 @@ typedef struct {
     size_t body_cap;
     int keep_alive;
     int prepare_print_upload;
+#ifdef DENEB_IMAGE_ADMIN
+    enum { ADMIN_NONE, ADMIN_BUSY, ADMIN_READ, ADMIN_SSH_ON, ADMIN_SSH_OFF,
+           ADMIN_PASSWORD, ADMIN_PAIRED_PASSWORD } admin_action;
+    char admin_password[64];
+#endif
     /* Nonzero for an SSE response, including the initial event revision. */
     uint64_t sse_revision;
     /* For Digest auth challenge */

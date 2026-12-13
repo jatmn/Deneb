@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Offline format and version rehearsal. Never unpack, apply or execute an update.
+# Offline format and version rehearsal. Read one embedded file. Never mount, apply or execute an update.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-install-layout.sh
@@ -24,6 +24,31 @@ decision() {
     echo keep
 }
 
+# The package date follows PKG_VERSION of deneb-controller-firmware. Controller
+# bytes are pinned independently of the package and the signing key.
+controller_digest=84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5
+verify_controller() {
+    local image=$1 scratch=$2 offset
+    offset=$(word 12)
+    (
+        ulimit -v 262144
+        timeout -k 2 15 unsquashfs -processors 1 -data-queue 4 -frag-queue 4 \
+            -no-wildcards -offset "$((64 + offset))" -cat "$image" \
+            usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
+    ) | head -c 262145 > "$scratch/controller" || fail 'cannot read controller file'
+    [[ $(sha256sum < "$scratch/controller" | cut -c1-64) == "$controller_digest" ]] ||
+        fail 'unexpected controller content'
+}
+metadata() {
+    version_parts "$1" >/dev/null
+    version_parts "$2" >/dev/null
+    [[ $2 == 2022.4.4 ]] || fail "wrong controller package version"
+    jq -cnS --arg os "$1" --arg controller "$2" --arg digest "$controller_digest" \
+        '{board:"ultimaker,um2-connect",firmware_offset:327680,firmware_size:32702464,
+          os:$os,controller:$controller,controller_sha256:$digest}'
+}
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 [[ $# == 4 ]] || fail 'usage: check-image-update.sh FILE PUBLIC_KEY INSTALLED_OS INSTALLED_CONTROLLER'
 [[ -f $1 && ! -L $1 ]] || fail 'expected a regular update file'
 umask 077
@@ -41,10 +66,13 @@ fi
 # parsing any supplied board, version, layout or filesystem information.
 head -c -64 "$tmp/update" > "$tmp/signed"
 tail -c 64 "$tmp/update" > "$tmp/signature"
-openssl pkeyutl -verify -pubin -inkey "$2" -rawin -in "$tmp/signed" \
+openssl pkey -pubin -in "$2" -outform DER -out "$tmp/key"
+[[ $(stat -c %s "$tmp/key") == 44 && $(od -An -N12 -tx1 "$tmp/key" | tr -d ' \n') == 302a300506032b6570032100 ]] ||
+    fail 'expected Ed25519 key'
+openssl pkeyutl -verify -keyform DER -pubin -inkey "$tmp/key" -rawin -in "$tmp/signed" \
     -sigfile "$tmp/signature" >/dev/null 2>&1 ||
     fail 'invalid signature or unsigned image (including raw OpenWrt and legacy packages)'
-[[ $(tail -c 8 "$tmp/signed" | od -An -tx1 | tr -d ' \n') == 44454e4542303031 ]] ||
+[[ $(tail -c 8 "$tmp/signed" | od -An -tx1 | tr -d ' \n') == 44454e4542303032 ]] ||
     fail 'unsupported format'
 hex=$(tail -c 16 "$tmp/signed" | head -c 8 | od -An -tx1 | tr -d ' \n')
 [[ $hex =~ ^(3[0-9]){8}$ ]] || fail 'invalid metadata length'
@@ -53,13 +81,12 @@ length=$((10#$length))
 ((length > 0 && length <= 4096 && length < size - 80)) || fail 'invalid metadata extent'
 head -c "$((size - 80 - length))" "$tmp/signed" > "$tmp/payload"
 tail -c "$((length + 16))" "$tmp/signed" | head -c "$length" > "$tmp/metadata"
-jq -se 'length == 1 and (.[0] |
-    keys == ["board","controller","firmware_offset","firmware_size","os"] and
-    .board == "ultimaker,um2-connect" and .firmware_offset == 327680 and
-    .firmware_size == 32702464 and
-    ([.os,.controller] | all(type == "string" and test("^[0-9.]{5,20}\\z"))))' \
-    "$tmp/metadata" >/dev/null || fail 'invalid update metadata'
+os_version=$(jq -er '.os | strings' "$tmp/metadata")
+controller_version=$(jq -er '.controller | strings' "$tmp/metadata")
+metadata "$os_version" "$controller_version" > "$tmp/expected"
+cmp -s "$tmp/expected" "$tmp/metadata" || fail 'invalid update metadata'
 verify_layout "$tmp/payload" "$tmp"
-os=$(decision "$3" "$(jq -r .os "$tmp/metadata")")
-controller=$(decision "$4" "$(jq -r .controller "$tmp/metadata")")
+verify_controller "$tmp/payload" "$tmp"
+os=$(decision "$3" "$os_version")
+controller=$(decision "$4" "$controller_version")
 printf 'HOST only. OS=%s controller=%s. No update applied.\n' "$os" "$controller"

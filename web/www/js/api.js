@@ -37,11 +37,16 @@ Deneb.api = {
             .then(function(r) {
                 if (r.status === 401) {
                     window.location.hash = '#/setup';
-                    throw new Error('Unauthorized');
+                    var unauthorized = new Error('Unauthorized');
+                    unauthorized.rejected = true;
+                    throw unauthorized;
                 }
                 return r.json().catch(function() { return {}; }).then(function(data) {
                     if (!r.ok) {
-                        throw new Error(data.message || ('HTTP ' + r.status));
+                        var error = new Error(data.message || ('HTTP ' + r.status));
+                        error.rejected = data.outcome === 'rejected';
+                        error.pairingConsumed = error.rejected && data.pairing_consumed === true;
+                        throw error;
                     }
                     return data;
                 });
