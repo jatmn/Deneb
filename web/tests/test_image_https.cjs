@@ -439,7 +439,19 @@ touch changed
         const lost = await submit(uncertain, model, cause + '.gcode');
         assert.equal(lost.status, 503);
         assert.equal(JSON.parse(lost.data).outcome, 'unknown');
-        fs.rmSync(pendingPath, {force: true});
+        const [pending] = JSON.parse((await request(true, cluster)).data);
+        assert.ok(pending);
+        assert.equal(pending.name, cause + '.gcode');
+        assert.equal(fs.readFileSync(path.join(root, 'spool', cause + '.gcode'), 'utf8'), model);
+        const another = JSON.parse((await reserve()).data).key;
+        assert.equal((await submit(another, model, 'unrelated.gcode')).status, 409);
+        // Emulate a native Cura action through the proxy.
+        const again = await request(true, cluster + '/' + pending.uuid + '/action',
+            'PUT', JSON.stringify({action: 'continue'}), {'Content-Type': 'application/json'});
+        assert.equal(again.status, 200, again.data);
+        assert.match(JSON.parse(again.data).message, /unconfirmed/);
+        assert.equal(commands(), before + 'JOB\n');
+        fs.unlinkSync(pendingPath);
         assert.equal((await submit(uncertain, model, cause + '.gcode')).status, 409);
         assert.equal(commands(), before + 'JOB\n');
     }

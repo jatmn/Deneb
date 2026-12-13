@@ -12,6 +12,7 @@
   "web.upload.confirm": "Druck kann sofort beginnen. Ist die Bauplatte frei?",
   "web.upload.accepted": "Auftrag angenommen oder bereits vorgemerkt. Aufträge prüfen.",
   "web.upload.space": "Nicht genügend Speicher. Vor erneutem Versuch Speicher freigeben.",
+  "web.upload.not_sent": "Datei nicht gesendet.",
   "web.upload.unknown": "Upload nicht bestätigt. Vor erneutem Versuch Aufträge prüfen.",
   "web.wifi.note": "Ethernet verwenden. Eine WLAN-Änderung kann die Verbindung zum Drucker trennen.",
   "web.wifi.ssid": "Netzwerkname",

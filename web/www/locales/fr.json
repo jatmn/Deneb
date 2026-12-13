@@ -12,6 +12,7 @@
   "web.upload.confirm": "L’impression peut démarrer immédiatement. Le plateau est-il libre ?",
   "web.upload.accepted": "Tâche acceptée ou déjà en attente. Vérifiez les tâches.",
   "web.upload.space": "Espace insuffisant. Libérez de l’espace avant de réessayer.",
+  "web.upload.not_sent": "Fichier non envoyé.",
   "web.upload.unknown": "Envoi non confirmé. Vérifiez les tâches avant de réessayer.",
   "web.wifi.note": "Utilisez Ethernet. Modifier le Wi-Fi peut déconnecter l’imprimante.",
   "web.wifi.ssid": "Nom du réseau",

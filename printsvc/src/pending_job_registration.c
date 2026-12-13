@@ -131,10 +131,13 @@ int deneb_pending_job_registration_from_metadata(
 }
 
 int deneb_pending_job_registration_write_default(
-    const deneb_pending_job_registration_t *registration)
+    const deneb_pending_job_registration_t *registration, int *start_lock)
 {
-    if (!registration)
+    if (!registration || !start_lock)
         return -1;
+    *start_lock = -1;
+    if (registration->should_start_immediately)
+        return deneb_pending_job_publish_start(&registration->job, start_lock);
     return deneb_pending_job_write_default(&registration->job);
 }
 

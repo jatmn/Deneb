@@ -4868,6 +4868,10 @@ static void test_pending_job_registration_policy(void)
     assert(registration.job.tracker == 123);
     assert(registration.change_count == 0);
     assert(registration.should_start_immediately);
+    int start_lock = -1;
+    assert(deneb_pending_job_registration_write_default(&registration, &start_lock) == 0);
+    assert(start_lock >= 0);
+    assert(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
     assert(strcmp(registration.job.path, plain_path) == 0);
     assert(strcmp(registration.job.source, DENEB_PRINT_DEFAULT_JOB_SOURCE) == 0);
     assert(registration.job.cloud_job_id[0] == '\0');
@@ -4880,6 +4884,8 @@ static void test_pending_job_registration_policy(void)
 
     assert(deneb_pending_job_registration_dispatch_start(
                &registration, &ops) == 0);
+    close(start_lock);
+    assert(deneb_pending_job_file_clear_default() == 0);
     assert(fake.start_checks == 1);
     assert(fake.job_calls == 1);
     assert(strcmp(fake.job_path, plain_path) == 0);
@@ -4928,6 +4934,17 @@ static void test_pending_job_registration_policy(void)
     assert(strcmp(registration.job.cloud_job_id, "cloud-job-456") == 0);
     assert(registration.change_count >= 1);
     assert(!registration.should_start_immediately);
+    assert(deneb_pending_job_registration_write_default(&registration, &start_lock) == 0);
+    assert(start_lock == -1);
+    int queue_fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    assert(queue_fd >= 0);
+    deneb_pending_job_action_plan_t start = {
+        .kind = DENEB_PENDING_JOB_ACTION_START,
+        .tracker = registration.job.tracker
+    };
+    assert(deneb_pending_job_file_claim(queue_fd, &start) == 0);
+    close(queue_fd);
+    assert(deneb_pending_job_file_clear_default() == 0);
 
     memset(&fake, 0, sizeof(fake));
     fake.start_allowed = 1;

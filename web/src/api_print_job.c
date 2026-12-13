@@ -144,7 +144,8 @@ static int register_native_print(const api_print_upload_t *upload,
         return -1;
 #endif
     int result = -1;
-    int published = deneb_pending_job_registration_write_default(&registration);
+    int start_lock = -1;
+    int published = deneb_pending_job_registration_write_default(&registration, &start_lock);
     if (published < 0) {
         fprintf(stderr, "deneb-api: failed to write pending print metadata for %s\n", path);
         if (published != DENEB_COMMAND_UNCONFIRMED)
@@ -153,8 +154,11 @@ static int register_native_print(const api_print_upload_t *upload,
     }
 
 #ifdef DENEB_IMAGE_STORAGE
-    if (!api_upload_spool_current(upload))
+    if (!api_upload_spool_current(upload)) {
+        if (start_lock >= 0)
+            close(start_lock);
         goto rollback;
+    }
 #endif
     if (!registration.should_start_immediately) {
         fprintf(stderr, "deneb-api: pending print waits for user action changes=%d\n",
@@ -163,6 +167,10 @@ static int register_native_print(const api_print_upload_t *upload,
     }
 
     result = deneb_pending_job_registration_dispatch_start(&registration, &ops);
+    close(start_lock);
+    /* A sent JOB may still be waiting for printsvc to open the file. */
+    if (result == DENEB_COMMAND_UNCONFIRMED)
+        return result;
     if (result < 0) {
         fprintf(stderr, "deneb-api: failed to send native JOB for %s\n", path);
         goto rollback;
@@ -657,6 +665,11 @@ upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload,
                               upload->cloud_job_id[0] ? upload->cloud_job_id : NULL,
                               validation_message, sizeof(validation_message),
                               &validation_status_code);
+    if (result == DENEB_COMMAND_UNCONFIRMED) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+        return UPLOAD_UNCONFIRMED;
+    }
     if (result < 0) {
         fprintf(stderr, "deneb-api: failed to register print natively for %s\n",
                 storage->dest_path);
@@ -665,11 +678,6 @@ upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload,
 #else
         unlink(storage->dest_path);
 #endif
-        if (result == DENEB_COMMAND_UNCONFIRMED) {
-            resp->status_code = 503;
-            api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
-            return UPLOAD_UNCONFIRMED;
-        }
         set_message_response(resp, validation_status_code > 0 ? validation_status_code : 503,
                              validation_message[0] ? validation_message : "Failed to start print");
         return UPLOAD_RETRYABLE;

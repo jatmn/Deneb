@@ -12,6 +12,7 @@
   "web.upload.confirm": "Printing may start immediately. Is the build plate clear?",
   "web.upload.accepted": "Job accepted or already pending. Check Jobs.",
   "web.upload.space": "Not enough print storage. Free space before trying again.",
+  "web.upload.not_sent": "File not sent.",
   "web.upload.unknown": "Upload unconfirmed. Check Jobs before trying again.",
   "web.wifi.note": "Use Ethernet. Changing Wi-Fi can disconnect the printer.",
   "web.wifi.ssid": "Network name",

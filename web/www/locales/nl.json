@@ -12,6 +12,7 @@
   "web.upload.confirm": "Het printen kan direct beginnen. Is de bouwplaat vrij?",
   "web.upload.accepted": "Taak geaccepteerd of al in de wachtrij. Controleer de taken.",
   "web.upload.space": "Onvoldoende ruimte. Maak ruimte vrij en probeer het opnieuw.",
+  "web.upload.not_sent": "Bestand niet verzonden.",
   "web.upload.unknown": "Upload niet bevestigd. Controleer de taken voor je het opnieuw probeert.",
   "web.wifi.note": "Gebruik ethernet. Een wifi-wijziging kan de verbinding met de printer verbreken.",
   "web.wifi.ssid": "Netwerknaam",

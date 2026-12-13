@@ -219,7 +219,8 @@ int deneb_pending_job_serialize(const deneb_pending_job_t *job,
     return (int)strlen(out);
 }
 
-int deneb_pending_job_write_file(const deneb_pending_job_t *job, const char *path)
+static int publish_job(const deneb_pending_job_t *job, const char *path,
+                       int *start_lock)
 {
     if (!job)
         return -1;
@@ -233,8 +234,34 @@ int deneb_pending_job_write_file(const deneb_pending_job_t *job, const char *pat
      * be reported as a refusal before publication. */
     if (result == 0 && ftruncate(fd, 0) != 0)
         result = DENEB_COMMAND_UNCONFIRMED;
+    /* Take the same start claim as Continue before releasing the queue
+     * lock. A lost reply must not allow a second start from another client. */
+    if (result == 0 && start_lock) {
+        deneb_pending_job_action_plan_t start = {
+            .kind = DENEB_PENDING_JOB_ACTION_START,
+            .tracker = job->tracker
+        };
+        if (deneb_pending_job_file_claim(fd, &start) == 0) {
+            *start_lock = fd;
+            return 0;
+        }
+        result = DENEB_COMMAND_UNCONFIRMED;
+    }
     close(fd);
     return result;
+}
+
+int deneb_pending_job_write_file(const deneb_pending_job_t *job, const char *path)
+{
+    return publish_job(job, path, NULL);
+}
+
+int deneb_pending_job_publish_start(const deneb_pending_job_t *job, int *start_lock)
+{
+    if (!start_lock)
+        return -1;
+    *start_lock = -1;
+    return publish_job(job, DENEB_PENDING_JOB_PATH, start_lock);
 }
 
 int deneb_pending_job_write_default(const deneb_pending_job_t *job)

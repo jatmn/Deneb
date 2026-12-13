@@ -159,8 +159,10 @@ async function run() {
         else client.cancel();
         assert.equal(client.transfer, null);
         assert.ok(signal.aborted);
+        assert.equal(client.lastResult, 'web.upload.not_sent');
         resolveReply({key: 'f'.repeat(32)});
         await pendingUpload;
+        assert.equal(field('upload-result').textContent, 'web.upload.not_sent');
         assert.equal(transfers.length, 0);
         assert.equal(receipts.size, 0);
     }
@@ -217,7 +219,7 @@ async function run() {
     context.localStorage.setItem = () => { throw new Error('storage disabled'); };
     await client.upload();
     assert.equal(client.transfer, null);
-    assert.equal(client.lastResult, 'web.upload.unknown');
+    assert.equal(client.lastResult, 'web.upload.not_sent');
     assert.equal(transfers.length, 5);
     await client.showJog();
     assert.equal(field('jog-card').hidden, false);
