@@ -129,6 +129,7 @@ static void run_main_loop(void)
             if (strcmp(current, "print_conflict.title") != 0 &&
 #ifdef DENEB_IMAGE_BOOT
                 !deneb_setup_active() &&
+                strcmp(current, screen_factory_reset.name) != 0 &&
 #endif
                 print_conflict_has_pending()) {
                 screen_mgr_push(&screen_print_conflict);

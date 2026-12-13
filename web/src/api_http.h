@@ -28,6 +28,9 @@ typedef struct {
     int body_len;
     char content_type[64];
     int content_length;
+#ifdef DENEB_IMAGE_ADMIN
+    int image_https;
+#endif
     /* For multipart file uploads */
     char upload_path[128];             /* temp file path if body was streamed */
     int upload_size;                   /* bytes written to upload_path */

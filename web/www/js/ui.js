@@ -497,6 +497,25 @@ Deneb.ui = {
                 '<input type="password" class="input" id="new-password" placeholder="">' +
                 '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
                 '</div>' +
+                '<section class="card" id="ssh-card" hidden>' +
+                '<div class="card-title">SSH</div>' +
+                '<div class="toggle">' +
+                '<span id="ssh-label" data-i18n="web.ssh.allow">Allow SSH logins</span>' +
+                '<button id="ssh-toggle" disabled aria-pressed="false" aria-labelledby="ssh-label" onclick="Deneb.saveSSH(false)"></button>' +
+                '</div>' +
+                '<p data-i18n="web.ssh.warning">Use a trusted network. Change the public root password (deneb) before enabling SSH.</p>' +
+                '<label for="ssh-password" data-i18n="web.ssh.password">New root password</label>' +
+                '<input type="password" class="input" id="ssh-password" autocomplete="new-password" maxlength="63">' +
+                '<label for="ssh-confirm" data-i18n="web.setup.confirm">Confirm password</label>' +
+                '<input type="password" class="input" id="ssh-confirm" autocomplete="new-password" maxlength="63">' +
+                '<label id="ssh-pair-label" hidden><span data-i18n="web.setup.pair">Pairing code from deneb-api --pair</span>' +
+                '<input type="password" class="input" id="ssh-pair" autocomplete="off" maxlength="16"></label>' +
+                '<button id="ssh-save" class="btn-primary btn-block" disabled onclick="Deneb.saveSSH(true)" data-i18n="web.ssh.change">Change root password</button>' +
+                '<p id="ssh-result" role="status"></p></section>' +
+                '<section class="card" id="sd-card" hidden><div class="card-title">microSD</div>' +
+                '<p class="error" data-i18n="web.sd.erase">Reformatting erases everything, including print files and logs. Disabled in this build.</p>' +
+                '<p data-i18n="web.sd.preview">Preview only (data / logs)</p>' +
+                '<output id="sd-preview"></output></section>' +
                 '<div class="card">' +
                 '<label class="card-title" for="lang-select" data-i18n="web.settings.language">Language</label>' +
                 '<select class="input" id="lang-select" onchange="Deneb.i18n.load(this.value)">' +

@@ -5,6 +5,9 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [IMAGE_ADMIN_SETTINGS_2026-12-12.md](IMAGE_ADMIN_SETTINGS_2026-12-12.md) | Step 5 interactive SSH, Web visibility and HTTPS administration tests |
+| [OPENWRT_SD_MANAGER_2026-12-12.md](OPENWRT_SD_MANAGER_2026-12-12.md) | Step 5 microSD mount selection and synthetic format checks |
+| [IMAGE_PRODUCT_2026-12-12.md](IMAGE_PRODUCT_2026-12-12.md) | Step 5 signed controller content, development inventory and update limits |
 | [CONNECT_CONTRACT_2026-12-11.md](CONNECT_CONTRACT_2026-12-11.md) | Step 8 Connect v1 command inventory, wire examples and response tests |
 | [PRINT_CONFLICT_2026-12-11.md](PRINT_CONFLICT_2026-12-11.md) | Step 7 queued-job material and nozzle comparison and stale choice tests |
 | [GENERATED_G10_2026-12-11.md](GENERATED_G10_2026-12-11.md) | Step 6 startup and prime sequences without unsupported generated retracts |
@@ -14,6 +17,7 @@ separate from current status and planning.
 | [WEB_API_LIFECYCLE_2026-12-11.md](WEB_API_LIFECYCLE_2026-12-11.md) | Step 6 split requests, stalled peers and four-client restart |
 | [OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md](OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md) | Guided RAM checks on one printer at `961ed38`, five first contacts, both reset durations, controller reports and partial CRC readings |
 | [OPENWRT_25.12.6_MONITOR_2026-12-12.md](OPENWRT_25.12.6_MONITOR_2026-12-12.md) | RAM boot of `00b4aa1` on one printer, partial CRC32 readings, touchscreen, live temperatures and card inventory |
+| [IMAGE_MAINTENANCE_2026-12-12.md](IMAGE_MAINTENANCE_2026-12-12.md) | Step 5 host reset confirmation and exclusion, first-run setup and read-only USB discovery |
 | [WEB_HTTPS_2026-12-11.md](WEB_HTTPS_2026-12-11.md) | Step 5 per-printer HTTPS, host proxy tests and remaining device checks |
 | [IMAGE_UPDATE_FORMAT_2026-12-11.md](IMAGE_UPDATE_FORMAT_2026-12-11.md) | Step 5 offline signed update framing and component version checks |
 | [INSTALL_REHEARSAL_2026-12-11.md](INSTALL_REHEARSAL_2026-12-11.md) | Step 4 image framing, generic profile rejection and one-file transport |

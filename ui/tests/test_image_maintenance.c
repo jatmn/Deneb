@@ -1,0 +1,263 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#undef NDEBUG
+#define DENEB_USB_ROOTS "usb"
+#include "../src/screens/screen_image_update.c"
+#include "../src/screens/screen_image_reset.c"
+
+#include <assert.h>
+#include <stdio.h>
+
+static void write_fixture(const char *name, const char *bytes, size_t length)
+{
+    int fd = open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    assert(fd >= 0 && write(fd, bytes, length) == (ssize_t)length);
+    assert(!close(fd));
+}
+
+static lv_obj_t *visible(void)
+{
+    lv_obj_t *screen = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_update_layout(screen);
+    return screen;
+}
+
+static void scan_and_wait(lv_obj_t *scan)
+{
+    lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    for (int i = 0; i < 1000 && atomic_load(&result) == SCANNING; i++)
+        usleep(1000);
+    assert(atomic_load(&result) != SCANNING);
+    screen_update.refresh();
+}
+
+static void check_usb(void)
+{
+    assert(count_candidates() == 0);
+    assert(!mkdir("usb", 0700));
+    char image[100] = "test";
+    memcpy(image + sizeof(image) - 72, "DENEB002", 8);
+    write_fixture("usb/omega2.bin", image, sizeof(image));
+    image[sizeof(image) - 72] = '?';
+    write_fixture("usb/old.deneb", image, sizeof(image));
+    assert(!symlink("omega2.bin", "usb/link.deneb"));
+    assert(!mkfifo("usb/pipe.deneb", 0600));
+    assert(count_candidates() == 1);
+    screen_mgr_push(&screen_update);
+    lv_obj_t *screen = visible();
+    assert(strstr(lv_label_get_text(lv_obj_get_child(screen, 0)), "Version"));
+    lv_obj_t *count = lv_obj_get_child(screen, 1);
+    assert(strstr(lv_label_get_text(count), "Insert a USB"));
+    scan_and_wait(lv_obj_get_child(screen, 3));
+    assert(strstr(lv_label_get_text(count), "Unverified USB candidates  1"));
+    lv_obj_t *notice = lv_obj_get_child(screen, 2);
+    lv_obj_t *scan = lv_obj_get_child(screen, 3);
+    assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
+    assert(!unlink("usb/omega2.bin"));
+    scan_and_wait(scan);
+    assert(strstr(lv_label_get_text(count), "Unverified USB candidates  0"));
+    assert(!unlink("usb/old.deneb") && !unlink("usb/link.deneb") && !unlink("usb/pipe.deneb"));
+    screen_mgr_pop();
+    char path[32];
+    for (int i = 0; i < 129; i++) {
+        snprintf(path, sizeof(path), "usb/%d", i);
+        write_fixture(path, "", 0);
+    }
+    assert(count_candidates() == -1);
+    for (int i = 0; i < 129; i++) {
+        snprintf(path, sizeof(path), "usb/%d", i);
+        assert(!unlink(path));
+    }
+    assert(!rmdir("usb"));
+}
+
+static uint64_t generation = 1;
+static bool busy, ssh = true, default_password, web_enabled, defaults, controller;
+static bool printing, stopping, disconnected;
+int backend_manual_action_allowed(void) { return !disconnected; }
+int backend_has_active_print_context(void) { return printing; }
+int backend_is_stop_print_inflight(void) { return stopping; }
+static enum reset_step next_step;
+static int fail_at = -1;
+static const char *const names[] = {
+    [PRINT_FILES] = "card/prints", [PRINT_HISTORY] = "card/history",
+    [MATERIAL_CATALOG] = "card/materials", [DENEB_LOGS] = "card/logs"
+};
+
+static uint64_t idle_card(void)
+{
+    return busy ? 0 : generation;
+}
+
+static bool simulate(enum reset_step step, uint64_t card)
+{
+    assert(card && card == generation);
+    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0);
+    assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0);
+    assert(step == next_step++);
+    if ((int)step == fail_at)
+        return false;
+    switch (step) {
+    case SSH_OFF: ssh = false; break;
+    case PRINTER_DEFAULTS: controller = true; break;
+    case PRINT_FILES:
+    case PRINT_HISTORY:
+    case MATERIAL_CATALOG:
+    case DENEB_LOGS: assert(!unlink(names[step])); break;
+    case LINUX_DEFAULTS: defaults = true; break;
+    case SSH_DEFAULT_PASSWORD: assert(!ssh); default_password = true; break;
+    case WEB_DEFAULTS: web_enabled = true; break;
+    case REQUIRE_SETUP: assert(!unlink(DENEB_SETUP_DIR "/setup-v1.complete")); break;
+    case RESTART: assert(!ssh && controller && defaults && default_password && web_enabled); break;
+    }
+    return true;
+}
+
+static void tap(lv_obj_t *button)
+{
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+}
+
+static void attempt_refused(void)
+{
+    tap(dialog.confirm);
+    assert(!dialog.card && dialog.lock < 0 && next_step == SSH_OFF);
+    assert(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK));
+    tap(dialog.cancel);
+}
+
+static void button(int value, unsigned elapsed)
+{
+    const char *text = value == 1 ? "1\n" : value == 0 ? "0\n" : "?\n";
+    write_fixture(DENEB_RESET_INPUT, text, 2);
+    for (unsigned i = 0; i < elapsed; i += 50) {
+        lv_tick_inc(50);
+        sample_reset(NULL);
+    }
+}
+
+static void hold_and_release(void)
+{
+    button(1, 6050);
+    button(0, 50);
+}
+
+static void check_button(void)
+{
+    int depth = screen_mgr_depth();
+    hold_and_release(); /* already held at startup */
+    button(1, 6000); /* observed for only 5950 ms */
+    button(0, 100);
+    button(1, 5000);
+    button(-1, 50);
+    hold_and_release();
+    button(1, 5000);
+    lv_tick_inc(250);
+    hold_and_release();
+    assert(screen_mgr_depth() == depth);
+    printing = true;
+    hold_and_release();
+    assert(screen_mgr_depth() == depth);
+    printing = false;
+    hold_and_release();
+    assert(screen_mgr_depth() == depth + 1 && dialog.card && !next_step);
+    hold_and_release();
+    assert(screen_mgr_depth() == depth + 1 && !next_step);
+    tap(dialog.cancel);
+    assert(screen_mgr_depth() == depth && !dialog.card);
+}
+
+static void check_refusals(void)
+{
+    screen_mgr_push(&screen_factory_reset);
+    lv_obj_t *warning = lv_obj_get_child(visible(), 0);
+    const char *scope = lv_label_get_text(warning);
+    assert(strstr(scope, "settings") && strstr(scope, "passwords") && strstr(scope, "SD card"));
+    assert(strstr(scope, "print files") && strstr(scope, "print history") &&
+           strstr(scope, "material catalog") && strstr(scope, "logs"));
+    assert(lv_color_eq(lv_obj_get_style_text_color(warning, 0), lv_color_hex(UI_COLOR_DANGER)));
+    assert(lv_obj_get_y2(warning) < lv_obj_get_y(dialog.status));
+    assert(lv_obj_get_y2(dialog.status) < lv_obj_get_y(dialog.confirm));
+    assert(lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
+    attempt_refused();
+
+    static const struct reset_executor fake = {idle_card, simulate};
+    executor = &fake;
+    check_button();
+    screen_mgr_push(&screen_factory_reset);
+    stopping = true;
+    attempt_refused();
+    stopping = false;
+    screen_mgr_push(&screen_factory_reset);
+    disconnected = true;
+    attempt_refused();
+    disconnected = false;
+    busy = true;
+    screen_mgr_push(&screen_factory_reset);
+    assert(!dialog.card);
+    busy = false;
+    attempt_refused();
+    screen_mgr_push(&screen_factory_reset);
+    busy = true;
+    attempt_refused();
+    busy = false;
+    screen_mgr_push(&screen_factory_reset);
+    ++generation;
+    attempt_refused();
+    screen_mgr_push(&screen_factory_reset);
+    lv_tick_inc(30000);
+    attempt_refused();
+    screen_mgr_push(&screen_factory_reset);
+    button(1, 100);
+    attempt_refused();
+    button(0, 100);
+    screen_mgr_push(&screen_factory_reset);
+    int upload = deneb_background_action_share(DENEB_SETUP_LOCK);
+    assert(upload >= 0);
+    attempt_refused();
+    screen_mgr_push(&screen_factory_reset);
+    assert(!dialog.card);
+    assert(!close(upload));
+    attempt_refused();
+}
+
+static void simulate_power_cycle(void)
+{
+    assert(dialog.lock >= 0 && deneb_background_action_share(DENEB_SETUP_LOCK) < 0);
+    tap(dialog.confirm);
+    assert(!close(dialog.lock));
+    dialog.lock = -1;
+    screen_mgr_pop();
+}
+
+void test_image_maintenance(void)
+{
+    check_usb();
+    check_refusals();
+    assert(!mkdir("card", 0700));
+    write_fixture("card/owner", "user", 4);
+    for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
+        write_fixture(names[i], "test", 4);
+
+    fail_at = PRINTER_DEFAULTS;
+    screen_mgr_push(&screen_factory_reset);
+    tap(dialog.confirm);
+    assert(!ssh && !controller && !defaults);
+    assert(!access(names[PRINT_FILES], F_OK) && !access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK));
+    simulate_power_cycle();
+    assert(next_step == PRINT_FILES);
+
+    next_step = SSH_OFF;
+    fail_at = -1;
+    hold_and_release();
+    assert(dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
+    tap(dialog.confirm);
+    simulate_power_cycle();
+    assert(next_step == RESTART + 1);
+    for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
+        assert(access(names[i], F_OK) && errno == ENOENT);
+    char data[4];
+    int owner = open("card/owner", O_RDONLY);
+    assert(owner >= 0 && read(owner, data, 4) == 4 && !memcmp(data, "user", 4) && !close(owner));
+    assert(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT));
+    executor = NULL;
+}

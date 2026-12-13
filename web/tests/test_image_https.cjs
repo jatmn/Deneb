@@ -13,7 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
-const [api, lighttpd, px5g] = process.argv.slice(2);
+const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin-pages-fixture')] = process.argv.slice(2);
 const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-tls-'));
 const children = [];
@@ -97,8 +97,40 @@ async function run() {
     let tlsPort;
     do { tlsPort = await unusedPort(); } while (tlsPort === port);
     const socket = path.join(root, 'api.sock');
-    const www = path.join(root, 'www');
-    fs.mkdirSync(www);
+    const www = path.join(root, 'www/deneb');
+    for (const dir of ['www', 'etc/init.d', 'sbin', 'bin', 'usr/share/deneb/www', 'usr/share/deneb/empty'])
+        fs.mkdirSync(path.join(root, dir), { recursive: true });
+    fs.symlinkSync('../usr/share/deneb/www', www);
+    function helperScript(name, source) {
+        fs.writeFileSync(path.join(root, name), '#!/bin/sh\nset -eu\n' + source, {mode: 0o700});
+    }
+    helperScript('etc/init.d/dropbear', `
+case "$1" in
+    start) test ! -e fail-start && touch running ;;
+    stop) rm -f running ;;
+    running) test -e running ;;
+    enable) touch enabled ;;
+    disable) rm -f enabled ;;
+    enabled) test -e enabled ;;
+    *) exit 2 ;;
+esac
+`);
+    helperScript('sbin/uci', `
+case "$*" in
+    'set dropbear.main.enable=1') echo 1 > staged ;;
+    'set dropbear.main.enable=0') echo 0 > staged ;;
+    'commit dropbear') mv staged setting ;;
+    *) exit 2 ;;
+esac
+`);
+    helperScript('bin/busybox', `
+test "$#" = 2 && test "$1" = passwd && test "$2" = root || exit 2
+IFS= read -r first
+IFS= read -r second
+test "$first" = "$second"
+test -n "$first"
+touch changed
+`);
     fs.mkdirSync(path.join(root, 'tmp'));
     fs.writeFileSync(path.join(www, 'index.html'), 'Deneb fixture');
     fs.writeFileSync(path.join(www, 'test.conf'), 'private');
@@ -212,6 +244,17 @@ async function run() {
     async function pair(fields, code) {
         return (await request(true, setup, 'POST', JSON.stringify({ ...fields, pairing_code: code }), web)).status;
     }
+    const admin = '/api/v1/deneb/admin';
+    const changeSSH = (body, headers = {}) =>
+        request(true, admin + '/ssh', 'PUT', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
+    const password = (body, headers = {}) =>
+        request(true, admin + '/password', 'PUT', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
+    assert.equal((await request(false, admin + '/password', 'PUT', 'test', {
+        ...web, 'X-Deneb-HTTPS': '1', 'Content-Type': 'text/plain'
+    })).status, 403);
+    assert.equal((await request(true, admin)).status, 403);
+    assert.equal((await changeSSH('on')).status, 403);
+    assert.equal((await password('\ntest example')).status, 403);
     const open = { auth_required: false };
     assert.equal(await pair(open), 403);
     assert.equal(await pair(JSON.parse(body)), 403);
@@ -229,6 +272,35 @@ async function run() {
     assert.equal(await pair(open, code), 200);
     assert.equal(fs.existsSync(pairFile), false);
     assert.equal(await pair(JSON.parse(body), code), 403);
+    assert.equal(JSON.parse((await request(true, '/api/v1/deneb/config')).data).image_admin, true);
+    assert.equal(JSON.parse((await request(true, admin)).data).ssh, false);
+    for (const invalid of ['start', 'on\x00', 'on\n', ''])
+        assert.equal((await changeSSH(invalid)).status, 400);
+    assert.equal((await changeSSH('on')).status, 200);
+    assert.equal(JSON.parse((await request(true, admin)).data).ssh, true);
+    assert.equal(fs.readFileSync(path.join(root, 'setting'), 'utf8').trim(), '1');
+    assert.equal(fs.existsSync(path.join(root, 'enabled')), true);
+    assert.equal((await changeSSH('off')).status, 200);
+    fs.writeFileSync(path.join(root, 'fail-start'), '');
+    assert.equal((await changeSSH('on')).status, 503);
+    assert.equal(fs.readFileSync(path.join(root, 'setting'), 'utf8').trim(), '0');
+    assert.equal(fs.existsSync(path.join(root, 'enabled')), false);
+    assert.equal(JSON.parse((await request(true, admin)).data).ssh, false);
+    const fresh = issue();
+    for (const invalid of ['', 'short', '          ', 'x'.repeat(64), 'double\nline', 'body\x00cut'])
+        assert.equal((await password(fresh + '\n' + invalid)).status, 400);
+    assert.equal((await password('\ntest example')).status, 403);
+    assert.equal(fs.existsSync(path.join(root, 'changed')), false);
+    assert.equal((await password(fresh + '\ntest example')).status, 200);
+    assert.equal(fs.existsSync(path.join(root, 'changed')), true);
+    assert.equal((await password(fresh + '\ntest example')).status, 403);
+    // Swap only the document root while the same proxy continues serving both APIs.
+    for (const visible of [false, true]) {
+        assert.equal(spawnSync(pages, [visible ? 'on' : 'off'], { cwd: root }).status, 0);
+        assert.equal((await request(true, '/index.html')).status, visible ? 200 : 404);
+        assert.equal((await request(true, admin)).status, 200);
+        assert.equal((await request(false, cluster)).data, '[]');
+    }
     assert.equal(await pair(JSON.parse(body), issue()), 200);
     assert.equal(await pair(open, issue()), 401);
     assert.equal((await request(false, auth, 'POST', body)).status, 403);
@@ -236,6 +308,9 @@ async function run() {
     assert.equal(login.status, 200);
     const { token } = JSON.parse(login.data);
     assert.ok(token);
+    assert.equal((await password('\ntest example')).status, 401);
+    assert.equal((await changeSSH('off')).status, 401);
+    assert.equal((await password('\ntest example', {Authorization: 'Bearer ' + token})).status, 200);
     const event = await request(true, '/api/v1/deneb/events?token=' + encodeURIComponent(token));
     assert.equal(event.status, 200);
     assert.match(event.data, /^data: /);

@@ -1,4 +1,13 @@
 {
+  "settings.admin": "访问和存储",
+  "admin.ssh": "请使用可信网络。开启 SSH 前，请更改公开的 root 密码 (deneb)。",
+  "admin.web": "隐藏网页后，REST API 和 Cura 仍然可用。",
+  "admin.on": "已开启 - 点击关闭",
+  "admin.off": "已关闭 - 点击开启",
+  "admin.refresh": "刷新",
+  "admin.preview": "预览 (数据 / 日志)",
+  "admin.no_preview": "无法预览存储卡",
+  "admin.erase": "格式化会清除所有数据，包括打印文件和日志。此版本已禁用此功能。",
   "menu.status": "主页",
   "menu.print": "从USB打印",
   "menu.material": "材料",

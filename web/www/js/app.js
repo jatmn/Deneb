@@ -103,6 +103,11 @@ Deneb.loadSettings = function() {
     var retry = document.getElementById('settings-retry');
     toggle.disabled = true;
     retry.hidden = true;
+    var ssh = document.getElementById('ssh-card');
+    if (ssh) {
+        ssh.hidden = true;
+        document.getElementById('sd-card').hidden = true;
+    }
     function current() {
         return read === Deneb.settingsRead && toggle === document.getElementById('auth-toggle');
     }
@@ -115,8 +120,60 @@ Deneb.loadSettings = function() {
         Deneb.showPairing(data);
         toggle.setAttribute('aria-pressed', String(data.auth_enabled));
         toggle.disabled = false;
+        if (!ssh || !data.image_admin || window.location.protocol !== 'https:') return;
+        return Deneb.api.get('/deneb/admin').then(function(state) {
+            if (!current()) return;
+            document.getElementById('sd-card').hidden = false;
+            document.getElementById('sd-preview').textContent = state.data_mib > 0 ?
+                state.data_mib + ' MiB / ' + state.logs_mib + ' MiB' : Deneb.i18n.t('web.sd.unavailable');
+            if (typeof state.ssh !== 'boolean') {
+                retry.hidden = false;
+                return;
+            }
+            var button = document.getElementById('ssh-toggle');
+            button.setAttribute('aria-pressed', String(state.ssh));
+            button.disabled = Deneb.savingAccess;
+            document.getElementById('ssh-save').disabled = Deneb.savingAccess;
+            document.getElementById('ssh-pair-label').hidden = !data.pairing_required;
+            ssh.hidden = false;
+        });
     }).catch(function() {
         if (current()) retry.hidden = false;
+    });
+};
+
+Deneb.saveSSH = function(changePassword) {
+    var card = document.getElementById('ssh-card');
+    if (!card || card.hidden || Deneb.savingAccess || window.location.protocol !== 'https:') return;
+    var toggle = document.getElementById('ssh-toggle');
+    var save = document.getElementById('ssh-save');
+    if (toggle.disabled || save.disabled) return;
+    var result = document.getElementById('ssh-result');
+    var value = toggle.getAttribute('aria-pressed') === 'true' ? 'off' : 'on';
+    if (changePassword) {
+        var password = document.getElementById('ssh-password');
+        var check = document.getElementById('ssh-confirm');
+        var code = document.getElementById('ssh-pair');
+        if (!/^[ -~]{8,63}$/.test(password.value) || !password.value.trim() ||
+                check.value !== password.value) {
+            result.textContent = Deneb.i18n.t('web.ssh.invalid');
+            return;
+        }
+        value = (document.getElementById('ssh-pair-label').hidden ? '' : code.value.trim()) + '\n' + password.value;
+        password.value = check.value = code.value = '';
+    }
+    result.textContent = '';
+    Deneb.savingAccess = true;
+    Deneb.settingsRead++;
+    toggle.disabled = save.disabled = document.getElementById('auth-toggle').disabled = true;
+    return Deneb.api.put('/deneb/admin/' + (changePassword ? 'password' : 'ssh'), value).then(function(data) {
+        if (!data || data.saved !== true) throw Error();
+        result.textContent = Deneb.i18n.t('web.ssh.saved');
+    }).catch(function() {
+        Deneb.ui.showError(Deneb.i18n.t('web.settings.retry'));
+    }).finally(function() {
+        Deneb.savingAccess = false;
+        return Deneb.loadSettings();
     });
 };
 

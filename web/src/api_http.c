@@ -13,6 +13,9 @@
 #include "api_auth.h"
 #include "api_deneb.h"
 #include "api_cluster.h"
+#ifdef DENEB_IMAGE_ADMIN
+#include "api_admin.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,6 +95,11 @@ static const api_route_t routes[] = {
     {"GET",  "/api/v1/airmanager",                                 api_printer_airmanager_get,0},
 
     /* Deneb extensions */
+#ifdef DENEB_IMAGE_ADMIN
+    {"GET",  "/api/v1/deneb/admin",                                api_admin_get,             1},
+    {"PUT",  "/api/v1/deneb/admin/ssh",                            api_admin_ssh_put,         1},
+    {"PUT",  "/api/v1/deneb/admin/password",                       api_admin_password_put,    1},
+#endif
     {"GET",  "/api/v1/deneb/events",                               api_deneb_events_get,      0},
     {"GET",  "/api/v1/deneb/version",                              api_deneb_version_get,     0},
     {"GET",  "/api/v1/deneb/locale/",                              api_deneb_locale_get,      0},  /* prefix: /deneb/locale/{lang} */
@@ -152,6 +160,9 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
     req->body_len = 0;
     req->content_type[0] = '\0';
     req->content_length = 0;
+#ifdef DENEB_IMAGE_ADMIN
+    req->image_https = 0;
+#endif
     req->upload_path[0] = '\0';
     req->upload_size = 0;
     req->multipart_boundary[0] = '\0';
@@ -239,6 +250,11 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
             } else if (name_len == 17 && strncasecmp(p, "Transfer-Encoding", 17) == 0) {
                 /* The packaged proxy decodes chunked requests before forwarding. */
                 return HTTP_PARSE_ERROR;
+#ifdef DENEB_IMAGE_ADMIN
+            } else if (name_len == 13 && !strncasecmp(p, "X-Deneb-HTTPS", 13)) {
+                if (req->image_https || val_len != 1 || *val != '1') return HTTP_PARSE_ERROR;
+                req->image_https = 1;
+#endif
             } else if (name_len == 13 && strncasecmp(p, "Authorization", 13) == 0 &&
                        !req->authorization[0] && val_len >= 7 &&
                        (strncasecmp(val, "Bearer ", 7) == 0 ||

@@ -173,6 +173,53 @@ async function settings() {
     assert.equal(toggle.disabled, false);
     assert.equal(retry.hidden, true);
     assert.equal(toggle['aria-pressed'], 'true');
+
+    for (const id of ['ssh-card', 'sd-card', 'sd-preview', 'ssh-toggle', 'ssh-save',
+            'ssh-result', 'ssh-pair-label', 'ssh-password', 'ssh-confirm', 'ssh-pair']) {
+        fields[id] = element();
+    }
+    let read = 0;
+    const updates = [];
+    let ssh = false;
+    app.api.get = async (url) => {
+        if (url === '/deneb/config') return {auth_enabled: false, pairing_required: true, image_admin: true};
+        assert.equal(url, '/deneb/admin');
+        read++;
+        return {ssh, data_mib: 4096, logs_mib: 256};
+    };
+    app.api.put = async (url, value) => {
+        updates.push([url, value]);
+        if (url.endsWith('/ssh')) ssh = value === 'on';
+        return {saved: true};
+    };
+    context.window.location = {protocol: 'http:'};
+    await app.loadSettings();
+    assert.equal(fields['ssh-card'].hidden, true);
+    assert.equal(read, 0);
+    context.window.location.protocol = 'https:';
+    await app.loadSettings();
+    assert.equal(fields['ssh-card'].hidden, false);
+    assert.equal(fields['ssh-pair-label'].hidden, false);
+    assert.equal(fields['ssh-toggle']['aria-pressed'], 'false');
+    assert.equal(fields['sd-preview'].textContent, '4096 MiB / 256 MiB');
+    const pending = app.saveSSH(false);
+    app.saveSSH(false);
+    await pending;
+    assert.deepEqual(updates, [['/deneb/admin/ssh', 'on']]);
+    assert.equal(fields['ssh-toggle']['aria-pressed'], 'true');
+    fields['ssh-pair'].value = 'fixture';
+    fields['ssh-password'].value = 'fixture value';
+    fields['ssh-confirm'].value = 'mismatch';
+    await app.saveSSH(true);
+    assert.equal(updates.length, 1);
+    fields['ssh-confirm'].value = 'fixture value';
+    await app.saveSSH(true);
+    assert.deepEqual(updates[1], ['/deneb/admin/password', 'fixture\nfixture value']);
+    for (const id of ['ssh-password', 'ssh-confirm', 'ssh-pair']) assert.equal(fields[id].value, '');
+    app.api.get = async () => ({auth_enabled: true});
+    await app.loadSettings();
+    assert.equal(fields['ssh-card'].hidden, true);
+    assert.equal(fields['sd-card'].hidden, true);
 }
 
 async function language() {

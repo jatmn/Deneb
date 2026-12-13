@@ -21,26 +21,35 @@ static int open_action_file(const char *path, int access_mode)
     return fd;
 }
 
-int deneb_background_action_share(const char *lock_path)
+static int acquire(const char *lock_path, int mode)
 {
     int fd = open_action_file(lock_path, O_RDWR | O_CLOEXEC);
     if (fd < 0)
         return -1;
-    if (flock(fd, LOCK_SH | LOCK_NB) != 0) {
+    if (flock(fd, mode | LOCK_NB) != 0) {
         close(fd);
         return -1;
     }
     return fd;
 }
 
+int deneb_background_action_share(const char *lock_path)
+{
+    return acquire(lock_path, LOCK_SH);
+}
+
+int deneb_background_action_exclusive(const char *lock_path)
+{
+    return acquire(lock_path, LOCK_EX);
+}
+
 int deneb_background_action_running(const char *lock_path)
 {
-    int fd = open_action_file(lock_path, O_RDWR);
+    int fd = deneb_background_action_exclusive(lock_path);
     if (fd < 0)
         return 1; /* Unknown ownership fails closed. */
-    int busy = flock(fd, LOCK_EX | LOCK_NB) != 0;
     close(fd);
-    return busy;
+    return 0;
 }
 
 int deneb_background_action_start(const char *lock_path, const char *command,

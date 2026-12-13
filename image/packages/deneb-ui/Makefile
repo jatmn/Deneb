@@ -28,6 +28,7 @@ CMAKE_OPTIONS += \
 	-DCMAKE_BUILD_TYPE=MinSizeRel \
 	-DDENEB_IMAGE_BOOT=ON \
 	-DDENEB_IMAGE_STORAGE=ON \
+	-DDENEB_IMAGE_ADMIN=OFF \
 	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version) \
 	-DDENEB_STATUS_ONLY=ON
 
@@ -36,7 +37,7 @@ define Build/Prepare
 endef
 
 define Package/deneb-ui/install
-	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/etc/deneb/locales $(1)/etc/config
+	$(INSTALL_DIR) $(1)/home/3D $(1)/usr/bin $(1)/etc/init.d $(1)/etc/deneb/locales $(1)/etc/config
 	$(INSTALL_CONF) ./files/deneb.config $(1)/etc/config/deneb
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-ui $(1)/usr/bin/
 	$(INSTALL_BIN) ./files/deneb-ui.init $(1)/etc/init.d/deneb-ui

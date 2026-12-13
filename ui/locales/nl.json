@@ -1,4 +1,13 @@
 {
+  "settings.admin": "Toegang en opslag",
+  "admin.ssh": "Gebruik een vertrouwd netwerk. Wijzig het openbare rootwachtwoord (deneb) voordat u SSH inschakelt.",
+  "admin.web": "Als u de webpagina’s verbergt, blijven de REST-API en Cura werken.",
+  "admin.on": "Aan - tik om uit te zetten",
+  "admin.off": "Uit - tik om aan te zetten",
+  "admin.refresh": "Vernieuwen",
+  "admin.preview": "Voorbeeld (data / logs)",
+  "admin.no_preview": "Geen kaartvoorbeeld beschikbaar",
+  "admin.erase": "Formatteren wist alles, ook printbestanden en logs. Uitgeschakeld in deze versie.",
   "menu.status": "Startpagina",
   "menu.print": "Print van USB",
   "menu.material": "Materiaal",

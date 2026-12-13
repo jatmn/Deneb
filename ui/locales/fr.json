@@ -1,4 +1,13 @@
 {
+  "settings.admin": "Accès et stockage",
+  "admin.ssh": "Réseau de confiance uniquement. Changez le mot de passe root public (deneb) avant d’activer SSH.",
+  "admin.web": "Masquer les pages Web laisse l’API REST et Cura disponibles.",
+  "admin.on": "Actif - toucher pour couper",
+  "admin.off": "Inactif - toucher pour activer",
+  "admin.refresh": "Actualiser",
+  "admin.preview": "Aperçu (données / journaux)",
+  "admin.no_preview": "Aperçu indisponible",
+  "admin.erase": "Le formatage efface tout, y compris les fichiers et les journaux. Désactivé dans cette version.",
   "menu.status": "Accueil",
   "menu.print": "Imprimer depuis USB",
   "menu.material": "Matériau",

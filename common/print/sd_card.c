@@ -13,13 +13,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#if defined(DENEB_IMAGE_BOOT) && defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+#define SD_INTERACTIVE
+#include <linux/mount.h>
+#endif
 
 #ifndef DENEB_SD_ROOT
 #define DENEB_SD_ROOT ""
@@ -40,6 +44,13 @@
 #define SD_READ (O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
 
 typedef char field_t[64];
+
+/* Find a candidate in partition number order, regardless of readdir order. */
+typedef struct {
+    unsigned after;
+    unsigned number;
+    dev_t dev;
+} partition_t;
 
 /* One bounded, nonempty record, optionally newline-terminated. ENOENT on
  * the receipt is distinct from a corrupt or unreadable settings file. */
@@ -210,16 +221,21 @@ static deneb_sd_state_t check_blank(int dir, uint64_t sectors)
     return DENEB_SD_UNKNOWN;
 }
 
+static bool writable_fd(int fd, dev_t dev)
+{
+    struct stat st;
+    struct statvfs fs;
+    return !fstat(fd, &st) && st.st_dev == dev &&
+           !fstatvfs(fd, &fs) && !(fs.f_flag & ST_RDONLY) &&
+           fs.f_bavail && faccessat(fd, ".", W_OK | X_OK, 0) == 0;
+}
+
 static bool writable_directory(const char *path, dev_t dev, bool optional)
 {
     int fd = open(path, SD_READ | O_DIRECTORY);
     if (fd < 0)
         return optional && errno == ENOENT;
-    struct stat st;
-    struct statvfs fs;
-    bool ok = !fstat(fd, &st) && st.st_dev == dev &&
-              !fstatvfs(fd, &fs) && !(fs.f_flag & ST_RDONLY) &&
-              fs.f_bavail && faccessat(fd, ".", W_OK | X_OK, 0) == 0;
+    bool ok = writable_fd(fd, dev);
     close(fd);
     return ok;
 }
@@ -227,11 +243,13 @@ static bool writable_directory(const char *path, dev_t dev, bool optional)
 /* Only the volume actually backing the application's paths is eligible.
  * A writable directory on the internal overlay must never pass. */
 static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
-                                     field_t cid, char *previous)
+                                     field_t cid, char *previous, partition_t *next)
 {
     int dir = dirfd(card);
     field_t value, saved;
+    dev_t disk;
     if (field(dir, "device/type", value) || strcmp(value, "SD") ||
+        !read_dev(dir, &disk) ||
         field(dir, "size", value) || !decimal(value, &out->sectors) ||
         !out->sectors || out->sectors > INT64_MAX / 512 ||
         field(dir, "device/cid", cid) || !valid_cid(cid))
@@ -243,7 +261,7 @@ static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
     if (receipt < 0 || (!receipt && !valid_cid(saved)))
         return DENEB_SD_UNKNOWN;
     if (previous) {
-        /* An offer needs both a different identity and a usable mount. */
+        /* A replacement must differ from an existing, valid receipt. */
         if (receipt || !strcmp(cid, saved))
             return DENEB_SD_UNKNOWN;
         memcpy(previous, saved, 33);
@@ -268,7 +286,7 @@ static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
             continue;
         uint64_t index;
         const char *number = entry->d_name + sizeof(prefix) - 1;
-        if (!decimal(number, &index) || !index || index > UINT32_MAX)
+        if (*number == '0' || !decimal(number, &index) || index > 255)
             return DENEB_SD_UNKNOWN;
         /* opendir followed the class link to the disk. Its children are
          * real directories. Follow the corresponding class partition link
@@ -283,12 +301,18 @@ static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
         bool valid = !fstat(part, &child) && !stat(path, &linked) &&
                      child.st_dev == linked.st_dev && child.st_ino == linked.st_ino &&
                      !field(part, "partition", value) && !strcmp(value, number) &&
-                     read_dev(part, &device) && !field(part, "ro", value);
+                     read_dev(part, &device) && device != disk && !field(part, "ro", value);
         close(part);
         if (!valid || (strcmp(value, "0") && strcmp(value, "1")))
             return DENEB_SD_UNKNOWN;
         out->partitions++;
-        if (strcmp(value, "0") || !writable_directory(SD_DATA, device, false) ||
+        if (strcmp(value, "0"))
+            continue;
+        if (next && index > next->after && (!next->number || index < next->number)) {
+            next->number = (unsigned)index;
+            next->dev = device;
+        }
+        if (!writable_directory(SD_DATA, device, false) ||
             !writable_directory(SD_SPOOL, device, true))
             continue;
         if (out->data_partition)
@@ -304,15 +328,15 @@ static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
     return receipt ? DENEB_SD_FIRST_USE : DENEB_SD_READY;
 }
 
-static deneb_sd_state_t inspect(deneb_sd_info_t *out, bool check_empty,
-                                field_t cid, char *previous)
+static deneb_sd_state_t inspect_next(deneb_sd_info_t *out, bool check_empty,
+                                     field_t cid, char *previous, partition_t *next)
 {
     deneb_sd_info_t info = {0};
     DIR *card = opendir(SD_SYS);
     deneb_sd_state_t state = DENEB_SD_UNKNOWN;
     if (card) {
         struct stat before, after;
-        state = inspect_card(card, &info, check_empty, cid, previous);
+        state = inspect_card(card, &info, check_empty, cid, previous, next);
         if (fstat(dirfd(card), &before) || stat(SD_SYS, &after) ||
             before.st_dev != after.st_dev || before.st_ino != after.st_ino)
             state = DENEB_SD_UNKNOWN;
@@ -324,18 +348,21 @@ static deneb_sd_state_t inspect(deneb_sd_info_t *out, bool check_empty,
     return state;
 }
 
+static deneb_sd_state_t inspect(deneb_sd_info_t *out, bool check_empty,
+                                field_t cid, char *previous)
+{
+    return inspect_next(out, check_empty, cid, previous, NULL);
+}
+
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty)
 {
     field_t cid;
     return inspect(out, check_empty, cid, NULL);
 }
 
-bool deneb_sd_preview(deneb_sd_state_t state, const deneb_sd_info_t *info,
-                      deneb_sd_layout_t *layout)
+static bool plan_layout(const deneb_sd_info_t *info, deneb_sd_layout_t *layout)
 {
-    *layout = (deneb_sd_layout_t){0};
-    if (state != DENEB_SD_EMPTY || info->partitions || info->data_partition ||
-        info->sectors < SD_MIN_SECTORS || info->sectors > UINT32_MAX)
+    if (info->sectors < SD_MIN_SECTORS || info->sectors > UINT32_MAX)
         return false;
     /* Leave one MiB for the partition table and alignment. Keep the full
      * tail, even when the reported disk size is not MiB-aligned. */
@@ -346,6 +373,39 @@ bool deneb_sd_preview(deneb_sd_state_t state, const deneb_sd_info_t *info,
     return true;
 }
 
+bool deneb_sd_preview(deneb_sd_state_t state, const deneb_sd_info_t *info,
+                      deneb_sd_layout_t *layout)
+{
+    *layout = (deneb_sd_layout_t){0};
+    return state == DENEB_SD_EMPTY && !info->partitions && !info->data_partition &&
+           plan_layout(info, layout);
+}
+
+static bool format_candidate(deneb_sd_info_t *info, field_t cid, deneb_sd_layout_t *layout)
+{
+    *layout = (deneb_sd_layout_t){0};
+    field_t previous;
+    deneb_sd_state_t state = inspect(info, false, cid, NULL);
+    if (state == DENEB_SD_CHANGED)
+        state = inspect(info, false, cid, previous);
+    return (state == DENEB_SD_READY || state == DENEB_SD_FIRST_USE ||
+            state == DENEB_SD_CHANGED || state == DENEB_SD_NO_VOLUME) &&
+           plan_layout(info, layout);
+}
+
+bool deneb_sd_format_plan(deneb_sd_layout_t *layout)
+{
+    *layout = (deneb_sd_layout_t){0};
+    int lock = deneb_background_action_exclusive(SD_LOCK);
+    if (lock < 0)
+        return false;
+    deneb_sd_info_t info;
+    field_t cid;
+    bool ok = format_candidate(&info, cid, layout);
+    close(lock);
+    return ok;
+}
+
 static bool same_volume(int fd)
 {
     struct stat pinned, current;
@@ -353,6 +413,10 @@ static bool same_volume(int fd)
            !fstatat(AT_FDCWD, SD_DATA, &current, AT_SYMLINK_NOFOLLOW) &&
            pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino;
 }
+
+#ifdef SD_INTERACTIVE
+#include "sd_card_mount.h"
+#endif
 
 static bool replacement_matches(const char *cid, const char *previous, int volume)
 {
@@ -394,22 +458,29 @@ static deneb_sd_state_t publish_receipt(const char *cid, const char *previous, i
     if (!ok)
         return DENEB_SD_UNKNOWN;
     deneb_sd_state_t state = inspect(NULL, false, current, NULL);
-    if (previous && (state != DENEB_SD_READY || strcmp(cid, current) ||
-                     !same_volume(volume)))
+    if ((state == DENEB_SD_READY && strcmp(cid, current)) ||
+        (previous && (state != DENEB_SD_READY || !same_volume(volume))))
         return DENEB_SD_UNKNOWN;
     return state;
 }
 
-static deneb_sd_state_t accept_first(void)
+static deneb_sd_state_t accept_first(const char *expected)
 {
     field_t cid;
     deneb_sd_state_t state = inspect(NULL, false, cid, NULL);
+    if (expected && (state == DENEB_SD_FIRST_USE || state == DENEB_SD_READY) &&
+        strcmp(expected, cid))
+        return DENEB_SD_UNKNOWN;
     if (state != DENEB_SD_FIRST_USE)
         return state;
     if (mkdir(SD_SETTINGS, 0700) && errno != EEXIST)
         return DENEB_SD_UNKNOWN;
     return publish_receipt(cid, NULL, -1);
 }
+
+#ifdef DENEB_SD_FORMAT_FIXTURE
+#include "sd_card_format.h"
+#endif
 
 /* The single-threaded UI holds one offer. Neither identity appears in the
  * token. Runtime admission and ordinary inspection never create offers. */
@@ -422,7 +493,12 @@ uint64_t deneb_sd_offer_replacement(void)
 {
     static uint64_t generation;
     offer.token = 0;
-    if (inspect(NULL, false, offer.cid, offer.previous) == DENEB_SD_CHANGED) {
+    deneb_sd_state_t state = inspect(NULL, false, offer.cid, offer.previous);
+#ifdef SD_INTERACTIVE
+    if (state == DENEB_SD_NO_VOLUME && select_volume(offer.cid, offer.previous, true))
+        state = DENEB_SD_CHANGED;
+#endif
+    if (state == DENEB_SD_CHANGED) {
         if (++generation == 0)
             ++generation;
         offer.token = generation;
@@ -435,17 +511,18 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
     if (!token || offer.token != token)
         return DENEB_SD_UNKNOWN;
     offer.token = 0;
-    int lock = deneb_background_action_share(SD_LOCK);
+    int lock = deneb_background_action_exclusive(SD_LOCK);
     if (lock < 0)
         return DENEB_SD_UNKNOWN;
     deneb_sd_state_t state = DENEB_SD_UNKNOWN;
-    if (!flock(lock, LOCK_EX | LOCK_NB)) {
-        int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
-        if (volume >= 0) {
-            if (replacement_matches(offer.cid, offer.previous, volume))
-                state = publish_receipt(offer.cid, offer.previous, volume);
-            close(volume);
-        }
+#ifdef SD_INTERACTIVE
+    (void)select_volume(offer.cid, offer.previous, false);
+#endif
+    int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
+    if (volume >= 0) {
+        if (replacement_matches(offer.cid, offer.previous, volume))
+            state = publish_receipt(offer.cid, offer.previous, volume);
+        close(volume);
     }
     close(lock);
     return state;
@@ -453,10 +530,22 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 
 deneb_sd_state_t deneb_sd_prepare(void)
 {
+#ifdef SD_INTERACTIVE
+    field_t cid;
+    if (inspect(NULL, false, cid, NULL) == DENEB_SD_NO_VOLUME) {
+        int lock = deneb_background_action_exclusive(SD_LOCK);
+        if (lock < 0)
+            return DENEB_SD_UNKNOWN;
+        (void)select_volume(cid, NULL, false);
+        deneb_sd_state_t state = accept_first(cid);
+        close(lock);
+        return state;
+    }
+#endif
     int fd = deneb_background_action_share(SD_LOCK);
     if (fd < 0)
         return DENEB_SD_UNKNOWN;
-    deneb_sd_state_t state = accept_first();
+    deneb_sd_state_t state = accept_first(NULL);
     close(fd);
     return state;
 }
@@ -477,7 +566,7 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease)
     if (lease->lock < 0)
         return -1;
     lease->volume = open(SD_DATA, SD_READ | O_DIRECTORY);
-    if (lease->volume < 0 || accept_first() != DENEB_SD_READY ||
+    if (lease->volume < 0 || accept_first(NULL) != DENEB_SD_READY ||
         !same_volume(lease->volume)) {
         deneb_sd_release(lease);
         return -1;
