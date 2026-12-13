@@ -532,10 +532,16 @@ static void check_mount(void)
     assert(access(SD_RECEIPT, F_OK) && access("./volume1/deneb-uploads", F_OK));
     swap_on_mount = 0;
     identity(CID, 'a');
+    char stale[128];
+    snprintf(stale, sizeof(stale), SD_SETTINGS "/.card-%ld.tmp", (long)getpid());
+    put(stale, "stale");
+    assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
+    assert(!mounted && access(SD_RECEIPT, F_OK) && !unlink(stale));
+    assert(tried[0] == 2 && !tried[1]);
     assert(deneb_sd_prepare() == DENEB_SD_READY);
-    assert(tried[0] == 2 && !tried[1] && mounted == makedev(179, 1));
+    assert(tried[0] == 3 && !tried[1] && mounted == makedev(179, 1));
     assert(!access(SD_SPOOL, F_OK) && !access(SD_DATA "/deneb-logs", F_OK));
-    assert(deneb_sd_prepare() == DENEB_SD_READY && tried[0] == 2);
+    assert(deneb_sd_prepare() == DENEB_SD_READY && tried[0] == 3);
 
     assert(!rename(SD_DATA, volume_path[1]) && !mkdir(SD_DATA, 0700));
     mounted = 0;
@@ -544,20 +550,18 @@ static void check_mount(void)
     put("./volume2/keep", "original");
     assert(deneb_sd_prepare() == DENEB_SD_CHANGED);
     uint64_t token = deneb_sd_offer_replacement();
-    assert(token && tried[0] == 2 && !tried[1]);
+    assert(token && tried[0] == 3 && !tried[1]);
     identity(CID, 'd');
     assert(deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
-    assert(!mounted && tried[0] == 2 && !tried[1]);
+    assert(!mounted && tried[0] == 3 && !tried[1]);
     /* Refuse publication of a new receipt after attaching the volume. */
-    char stale[128];
-    snprintf(stale, sizeof(stale), SD_SETTINGS "/.card-%ld.tmp", (long)getpid());
     put(stale, "stale");
     token = deneb_sd_offer_replacement();
     assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
     assert(!mounted && !unlink(stale));
     token = deneb_sd_offer_replacement();
     assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_READY);
-    assert(tried[0] == 4 && tried[1] == 2 && mounted == makedev(179, 2));
+    assert(tried[0] == 5 && tried[1] == 2 && mounted == makedev(179, 2));
     assert(!access(SD_SPOOL, F_OK) && !access(SD_DATA "/deneb-logs", F_OK));
     field_t saved;
     assert(!field(AT_FDCWD, SD_DATA "/keep", saved) && !strcmp(saved, "original"));

@@ -1,6 +1,7 @@
 {
   "settings.admin": "Access and storage",
   "admin.ssh": "Use a trusted network. Change the public root password (deneb) before enabling SSH.",
+  "admin.unknown": "R3sult unkn0wn. Ch3ck s3tt1ngs b3f0r3 r3try.",
   "admin.web": "Hiding Web pages leaves the REST API and Cura available.",
   "admin.on": "On - tap to turn off",
   "admin.off": "Off - tap to turn on",

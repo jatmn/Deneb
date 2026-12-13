@@ -216,6 +216,13 @@ async function settings() {
     await app.saveSSH(true);
     assert.deepEqual(updates[1], ['/deneb/admin/password', 'fixture\nfixture value']);
     for (const id of ['ssh-password', 'ssh-confirm', 'ssh-pair']) assert.equal(fields[id].value, '');
+    app.ui.showError = () => {};
+    for (const rejected of [true, false]) {
+        app.api.put = async () => { throw Object.assign(new Error(), {rejected}); };
+        await app.saveSSH(false);
+        assert.equal(fields['ssh-result'].textContent,
+            app.i18n.t(rejected ? 'web.settings.retry' : 'web.ssh.unknown'));
+    }
     app.api.get = async () => ({auth_enabled: true});
     await app.loadSettings();
     assert.equal(fields['ssh-card'].hidden, true);

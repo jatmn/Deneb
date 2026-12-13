@@ -169,8 +169,9 @@ Deneb.saveSSH = function(changePassword) {
     return Deneb.api.put('/deneb/admin/' + (changePassword ? 'password' : 'ssh'), value).then(function(data) {
         if (!data || data.saved !== true) throw Error();
         result.textContent = Deneb.i18n.t('web.ssh.saved');
-    }).catch(function() {
-        result.textContent = Deneb.i18n.t('web.ssh.unknown');
+    }).catch(function(error) {
+        result.textContent = Deneb.i18n.t(error && error.rejected ?
+            'web.settings.retry' : 'web.ssh.unknown');
         Deneb.ui.showError(result.textContent);
     }).finally(function() {
         Deneb.savingAccess = false;

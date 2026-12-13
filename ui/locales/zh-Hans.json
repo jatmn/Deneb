@@ -1,6 +1,7 @@
 {
   "settings.admin": "访问和存储",
   "admin.ssh": "请使用可信网络。开启 SSH 前，请更改公开的 root 密码 (deneb)。",
+  "admin.unknown": "结果未知。重试前请检查设置。",
   "admin.web": "隐藏网页后，REST API 和 Cura 仍然可用。",
   "admin.on": "已开启 - 点击关闭",
   "admin.off": "已关闭 - 点击开启",
