@@ -29,6 +29,11 @@ plain HTTP listener or Cura route in this profile.
 
 ## HOST
 
+- The touchscreen configured and built with stub communication using
+  the package's CMake options for the default monitor, RAM preview and
+  full administration. Both RAM profiles kept status-only mode. Only
+  full administration disabled it. This check built the host application
+  for each combination, without creating an installable image.
 - Both preview applications compiled with stub communication. The host
   suites passed 17 touchscreen and 18 Web tests. The
   [320 × 240 fixture](../../ui/tests/test_ram_preview.c) exercises setup
@@ -138,6 +143,14 @@ or 16. The raw console captures and host runner stay outside the
 public checkout.
 
 ## Remaining checks
+
+Neither attempt passed full RAM checksum verification. For the next
+supervised boot, the owner's rule allows one exact CRC reply or three
+partial readings with missing digits only and no changed digits.
+Otherwise review the replies by eye and record the decision and its
+basis before continuing. If the result remains undecided after review,
+stop before kernel entry unless the owner records a new decision.
+Accepting partial readings for boot still leaves the full CRC unverified.
 
 **TARGET · NOT TESTED** · Setup, menu navigation, live readings, card
 information, disabled services and rebooting from the preview still need
