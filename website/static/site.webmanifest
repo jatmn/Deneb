@@ -4,8 +4,8 @@
   "start_url": "/",
   "icons": [
     {
-      "src": "/images/branding/deneb-loading-mark-48x48.png",
-      "sizes": "48x48",
+      "src": "/images/branding/deneb-mark-192.png",
+      "sizes": "192x192",
       "type": "image/png"
     }
   ],

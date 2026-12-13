@@ -109,6 +109,8 @@ int main(int argc, char **argv)
     } else if (strcmp(name, "small") == 0) {
         width = 160;
         height = 120;
+    } else if (strcmp(name, "home") == 0) {
+        width = height = 116;
     } else if (strcmp(name, "badcrc") != 0) {
         return 2;
     }
@@ -129,11 +131,11 @@ cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPI
     "$repo_root/tools/png-to-rgb565.c" "$lodepng_dir/lodepng.c"
 
 accepted='rgb-0 rgb-1 rgb-2 rgb-3 rgb-4 rgb-mixed rgba-0 rgba-1 rgba-2 rgba-3 rgba-4 rgba-mixed'
-rejected='depth16 grey interlaced small badcrc truncated empty'
+rejected='depth16 grey interlaced small home badcrc truncated empty'
 
 "$work_dir/fixture" expected > "$work_dir/expected.rgb565"
 [ "$(wc -c < "$work_dir/expected.rgb565")" -eq 153600 ] || fail "bad expected image"
-for name in $accepted depth16 grey interlaced small badcrc; do
+for name in $accepted depth16 grey interlaced small home badcrc; do
     "$work_dir/fixture" "$name" > "$work_dir/$name.png" || fail "cannot generate $name"
 done
 head -c 2000 "$work_dir/rgba-mixed.png" > "$work_dir/truncated.png"
@@ -152,4 +154,43 @@ for name in $rejected; do
         fail "converter accepted $name"
     fi
 done
+# The smaller fixture encodes the first 116*116 pixels of the same buffer.
+cc -O2 -DDENEB_HOME_MARK -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_DISK \
+    -DLODEPNG_NO_COMPILE_CPP -I"$lodepng_dir" -o "$work_dir/home-convert" \
+    "$repo_root/tools/png-to-rgb565.c" "$lodepng_dir/lodepng.c"
+"$work_dir/home-convert" < "$work_dir/home.png" > "$work_dir/home.rgb565"
+head -c 26912 "$work_dir/expected.rgb565" > "$work_dir/home-expected.rgb565"
+cmp "$work_dir/home-expected.rgb565" "$work_dir/home.rgb565" || fail "wrong Home pixels"
+if "$work_dir/home-convert" < "$work_dir/rgb-mixed.png" > /dev/null 2>&1; then
+    fail "Home converter accepted a splash"
+fi
+
+# Exercise export rollback without needing librsvg or touching the checkout.
+(
+    cd "$work_dir"
+    mkdir -p tools assets/branding ui/src/assets bin
+    ln -s "$repo_root/common" common
+    cp "$repo_root/tools/render-deneb-mark.sh" "$repo_root/tools/png-to-rgb565.c" tools/
+    icon=assets/branding/deneb-mark-192.png
+    home=ui/src/assets/deneb_logo_116.inc
+    : > assets/branding/deneb-mark.svg
+    echo original-icon > "$icon"
+    echo original-home > "$home"
+    # Stand in for the renderer with the generated PNG fixture.
+    printf '%s\n' '#!/bin/sh' 'cat home.png' > bin/rsvg-convert
+    cat > bin/mv <<'EOF'
+#!/bin/sh
+if [ "$3" = ui/src/assets/deneb_logo_116.inc ]; then
+    cmp -s home.png assets/branding/deneb-mark-192.png || exit 1
+    exit 72
+fi
+exec /usr/bin/mv "$@"
+EOF
+    chmod +x bin/mv bin/rsvg-convert
+    result=0
+    PATH="$work_dir/bin:$PATH" bash tools/render-deneb-mark.sh --write || result=$?
+    [ "$result" -eq 72 ] || fail "did not exercise the second rename"
+    [ "$(cat "$icon")" = original-icon ] || fail "site icon was not restored"
+    [ "$(cat "$home")" = original-home ] || fail "Home export was modified"
+)
 printf 'png-to-rgb565 self-test: PASS\n'

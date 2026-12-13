@@ -80,6 +80,9 @@ jobs:
       - name: Check documentation and publication boundary
         run: bash tools/check-publication-boundary.sh
 
+      - name: Check the logo source and both approved exports
+        run: sha256sum --strict --check assets/branding/deneb-mark.sha256
+
       - name: Detect public site changes
         id: site
         env:
@@ -285,6 +288,7 @@ jobs:
           sh tools/sample-image-services-selftest.sh
           shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
           shellcheck image/stage-packages.sh image/openwrt-pin.sh image/build-archives.sh image/build-archives-selftest.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh image/check-image-policy-selftest.sh image/check-ramboot.sh image/check-ramboot-selftest.sh
+          shellcheck tools/render-deneb-mark.sh
           shellcheck image/splash/prepare.sh image/splash/selftest.sh
           shellcheck image/stock-ram/selftest.sh
           bash image/stock-ram/selftest.sh

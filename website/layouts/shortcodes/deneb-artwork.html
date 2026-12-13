@@ -1,0 +1,8 @@
+{{- $art := resources.Get "branding/deneb-tail-of-cygnus-source.png" -}}
+{{- $full := $art.Process "jpg q88" -}}
+{{- $small := $art.Resize "640x jpg q88 Lanczos" -}}
+<img src="{{ $small.RelPermalink }}"
+     srcset="{{ $small.RelPermalink }} {{ $small.Width }}w, {{ $full.RelPermalink }} {{ $full.Width }}w"
+     sizes="(max-width: 919px) 100vw, (max-width: 1184px) 48vw, 553px"
+     width="{{ $full.Width }}" height="{{ $full.Height }}"
+     alt="Deneb: Tail of the Cygnus artwork">
