@@ -13,14 +13,9 @@
 #include "lvgl.h"
 #include "lvgl/drivers/indev/lv_evdev.h"
 
-#define TOUCH_DEVICE          "/dev/input/event0"
 #define TOUCH_READ_PERIOD_MS  8
 #define TOUCH_SCROLL_LIMIT_PX 6
 #define TOUCH_SCROLL_THROW    10
-#define TOUCH_MIN_X           0
-#define TOUCH_MAX_X           319
-#define TOUCH_MIN_Y           -5
-#define TOUCH_MAX_Y           234
 #define TOUCH_DOT_TIMEOUT_MS  60000
 
 static lv_indev_t *indev = NULL;
@@ -92,7 +87,7 @@ int touch_driver_init(void)
     }
     touch_fd = fd;
 
-    lv_evdev_set_swap_axes(indev, true);
+    lv_evdev_set_swap_axes(indev, TOUCH_SWAP_AXES);
     lv_evdev_set_calibration(indev, TOUCH_MIN_X, TOUCH_MIN_Y,
                              TOUCH_MAX_X, TOUCH_MAX_Y);
     lv_timer_set_period(lv_indev_get_read_timer(indev), TOUCH_READ_PERIOD_MS);

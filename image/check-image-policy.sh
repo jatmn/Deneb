@@ -298,7 +298,8 @@ done
 if ! grep -aFq -- '--status-only' "$rootfs/usr/bin/deneb-printsvc" ||
    ! grep -aFq 'controller status only' "$rootfs/usr/bin/deneb-printsvc" ||
    ! grep -Fq '/usr/bin/deneb-printsvc --status-only' "$rootfs/etc/init.d/deneb-printsvc" ||
-   ! grep -aFq 'Deneb RAM test - status only' "$rootfs/usr/bin/deneb-ui"; then
+   ! grep -aFq 'Deneb RAM test - status only' "$rootfs/usr/bin/deneb-ui" ||
+   ! grep -aFq 'ram-check result=' "$rootfs/usr/bin/deneb-ui"; then
     fail "missing status-only RAM monitor or UI"
 fi
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd)

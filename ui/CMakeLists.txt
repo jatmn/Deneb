@@ -329,6 +329,7 @@ endif()
 add_executable(deneb-ui ${DENEB_SOURCES})
 if(DENEB_STATUS_ONLY)
     target_compile_definitions(deneb-ui PRIVATE DENEB_STATUS_ONLY)
+    target_sources(deneb-ui PRIVATE src/ram_checks.c src/screens/screen_ram_checks.c)
 endif()
 target_include_directories(deneb-ui PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 target_link_libraries(deneb-ui PRIVATE deneb-lvgl m pthread)
@@ -472,12 +473,32 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-status-screen-tests COMMAND deneb-status-screen-tests)
 
     add_executable(deneb-status-only-tests $<TARGET_PROPERTY:deneb-status-screen-tests,SOURCES>)
+    target_sources(deneb-status-only-tests PRIVATE src/ram_checks.c src/screens/screen_ram_checks.c)
     target_include_directories(deneb-status-only-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-status-only-tests PRIVATE DENEB_STATUS_ONLY
         DENEB_ACTIVE_THUMB_PATH="${CMAKE_CURRENT_BINARY_DIR}/status-only-thumbnail.rgb565")
     target_compile_options(deneb-status-only-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-status-only-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-status-only-tests COMMAND deneb-status-only-tests)
+
+    add_executable(deneb-ram-check-tests
+        tests/test_ram_checks.c src/ram_checks.c src/drivers/fb_driver_stub.c
+        src/app_fonts.c src/fonts/deneb_font_i18n_12.c
+        src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
+    target_include_directories(deneb-ram-check-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_options(deneb-ram-check-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-ram-check-tests PRIVATE deneb-lvgl m pthread)
+    target_link_options(deneb-ram-check-tests PRIVATE
+        -Wl,--wrap=open -Wl,--wrap=open64 -Wl,--wrap=ioctl)
+    add_test(NAME deneb-ram-check-tests COMMAND deneb-ram-check-tests)
+
+    target_sources(deneb-ram-check-tests PRIVATE
+        ../common/print/print_state_rules.c ../common/print/print_string.c)
+    foreach(test IN ITEMS deneb-status-only-tests deneb-ram-check-tests)
+        target_sources(${test} PRIVATE ../common/print/status_state.c)
+        target_compile_options(${test} PRIVATE -ffunction-sections -fdata-sections)
+        target_link_options(${test} PRIVATE -Wl,--gc-sections)
+    endforeach()
 
     add_executable(deneb-screen-presentation-tests
         tests/test_screen_presentation.c

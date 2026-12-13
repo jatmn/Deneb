@@ -119,6 +119,7 @@ seed_clean() {
     done
     echo mod_redirect >> "$dir/usr/sbin/lighttpd"
     echo 'Deneb RAM test - status only' >> "$dir/usr/bin/deneb-ui"
+    echo 'ram-check result=' >> "$dir/usr/bin/deneb-ui"
     echo '--status-only controller status only' >> "$dir/usr/bin/deneb-printsvc"
     for data in etc/deneb/locales/en.json www/deneb/index.html usr/lib/lighttpd/mod_{proxy,mbedtls}.so; do
         echo test > "$dir/$data"
@@ -202,6 +203,9 @@ expect_fail 'missing status reader' 'expected a single startup link for deneb-pr
 seed_clean "$root"
 cp "$tmp/wpa_clean" "$root/usr/bin/deneb-printsvc"
 expect_fail 'unrestricted print service' 'missing status-only RAM monitor' "$root" "$manifest"
+seed_clean "$root"
+sed -i '/ram-check result=/d' "$root/usr/bin/deneb-ui"
+expect_fail 'missing guided checks' 'missing status-only RAM monitor' "$root" "$manifest"
 seed_clean "$root"
 echo bad > "$root/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"
 expect_fail 'modified controller image' 'missing or changed motion-controller/stock/cygnus-marlin.hex' "$root" "$manifest"
