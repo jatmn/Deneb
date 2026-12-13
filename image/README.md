@@ -120,9 +120,11 @@ until reboot. The preview never mounts or prepares a card. Printer control,
 SSH, Wi-Fi edits and USB imports are unavailable.
 
 **Settings → Access and storage** can start and stop an HTTPS dashboard.
-It starts off. Anyone on the network can view status and version information
-while it runs. Use it only on a trusted LAN. Its self-signed identity lasts
-for this boot. The dashboard excludes pairing, Cura, uploads and controls.
+It starts off. The board device tree disables Ethernet. The supervised
+test reached the dashboard over loopback only. Anyone who can reach
+the service can view status and version information without signing in.
+Use it only on a trusted network. Its self-signed identity lasts for
+this boot. The dashboard excludes pairing, Cura, uploads and controls.
 See the [test record](../docs/evidence/INTERACTIVE_RAM_2026-12-13.md).
 
 ## Step 2 diagnostic build

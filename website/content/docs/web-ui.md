@@ -11,9 +11,11 @@ weight: 50
 
 The standard RAM test leaves the Web service off. In the separate
 interactive RAM preview, **Settings → Access and storage** can switch
-on a read-only HTTPS dashboard. Anyone on the network can see Status
-and About while it runs. It starts off again after reboot. There are
-no uploads, Cura routes, pairing or printer controls in that preview.
+on a read-only HTTPS dashboard. The preview disables Ethernet. On the
+test printer only the printer itself could reach the dashboard.
+Anyone who can reach it can read status and version information without
+signing in. It starts off again after reboot. There are no uploads,
+Cura routes, pairing or printer controls in that preview.
 
 The following controls belong to the full interactive development build.
 They have computer tests and still need verification on the printer.

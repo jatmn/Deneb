@@ -5,7 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
-| [INTERACTIVE_RAM_2026-12-13.md](INTERACTIVE_RAM_2026-12-13.md) | Step 5 interactive RAM profile, host tests and three transfers stopped before kernel entry |
+| [INTERACTIVE_RAM_2026-12-13.md](INTERACTIVE_RAM_2026-12-13.md) | Step 5 RAM preview, three stopped transfers, touchscreen setup, live status and local HTTPS on one printer |
 | [TOUCHSCREEN_CAPTURES_2026-12-13.md](TOUCHSCREEN_CAPTURES_2026-12-13.md) | Source revisions of the 21 host captures and the Home logo comparison |
 | [PRODUCT_PARITY_2026-12-12.md](PRODUCT_PARITY_2026-12-12.md) | Step 7 remote activity, guarded jog and candidate slicer output |
 | [TOUCH_PREPARATION_2026-12-12.md](TOUCH_PREPARATION_2026-12-12.md) | Step 7 materials, job review, fault and cloud state |

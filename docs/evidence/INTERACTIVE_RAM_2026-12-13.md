@@ -1,8 +1,9 @@
 # Interactive RAM preview, 2026-12-13
 
-**SOURCE + HOST.** This Step 5 profile combines the setup wizard and
-touchscreen menus with the status-only print service. It is for a
-supervised RAM test. Installation and recovery remain blocked.
+**SOURCE + HOST + TARGET.** This Step 5 profile combines the setup wizard
+and touchscreen menus with the status-only print service. On one printer,
+[attempt 18](#target--attempt-18-reached-the-preview) reached setup,
+live readings and local HTTPS. Installation and recovery remain blocked.
 
 ## SOURCE
 
@@ -21,8 +22,9 @@ export data. The update screen can only count candidate files and states that
 installation is disabled. The reset input remains available to the guided check.
 
 The optional [HTTPS listener](../../image/packages/deneb-web/files/preview.conf)
-starts only from the touchscreen. Anyone on the network can read the
-dashboard while enabled. It exposes static pages and GET requests for
+starts only from the touchscreen. It has no authentication, so anyone
+who can reach the listener can read the dashboard. The RAM device tree
+disables Ethernet. The listener exposes static pages and GET requests for
 printer status, events, version and language resources. The API denies
 other routes and rejects writes before upload handling. There is no
 plain HTTP listener or Cura route in this profile.
@@ -156,13 +158,15 @@ have offered review for attempt 16 and rejected attempt 15.
 **FAILED** · With the same USB copy as attempt 15, the owner held reset
 with the stick out and reinserted it at the confirmed prompt. Loading
 at `0x80000000` took about 440 seconds including the wait for quiet.
-The file length field retained only `1562` of the expected `10566241`.
+Only the digits `1562` survived in the damaged length field. They occur
+in order in `10566241`. This was not a reliable report of a 1,562-byte
+load. The number of bytes in RAM was not independently measured.
 
 Ten CRC-32 requests over `0xa13a61` bytes produced one automatic
 partial match (`68c6c9`). Manual review also identified `6cc` after
 the separator in the first reply and `6cc9` after a damaged separator
 in the third. The readable digits matched `682c6cc9` in order.
-The operator recorded this basis for accepting partial readings before
+The assistant recorded this basis for accepting partial readings before
 continuing to USB shutdown. The full RAM checksum was unverified.
 
 The shutdown reply contained neither recognizable USB text nor a
@@ -179,9 +183,28 @@ Linux 4.14.81 and no attached USB storage.
 attempt 15 matched their baseline SHA-256 values before and after
 the attempt. The comparison excludes the writable overlay.
 
+## Owner decision for attempt 18
+
+After attempt 17 the printer owner directed the assistant to use the
+earlier successful procedure. The assistant explained that the runner
+would send `usb stop` once, wait for quiet, log the reply and continue.
+The owner then authorized one supervised reboot using that sequence.
+The basis was the earlier successful RAM boots and the offline replay
+showing that requiring a readable shutdown reply would have rejected
+two of those boots. For this status-only test the owner allowed kernel
+entry without confirmation of USB shutdown. This decision did not
+authorize another reboot, a diagnostic stock load or any flash write.
+
+The owner set the CRC rule. The assistant reviewed the serial readings
+and operated the runner. The owner allowed one exact reply or three
+partial readings with only missing digits and no changed digits, with
+visual review otherwise. A partial match could permit this RAM boot
+without proving a complete CRC. The USB file SHA-256 covered the file
+on the stick, not memory after transfer.
+
 ## HOST — restored USB sequence
 
-The preview runner now uses the sequence from attempt 11. After the
+The preview runner used the sequence from attempt 11. After the
 RAM checksum decision it sends `usb stop` once, waits for three seconds
 of quiet with a ten-second limit, logs the reply and sends the kernel
 start command. The reply is no longer a prerequisite for starting
@@ -193,18 +216,79 @@ kernel without an extra Enter. The bad checksum and silent load cases
 still stopped before kernel entry. The tests simulated the other
 bootloader exchanges and did not exercise the physical USB controller.
 
+## TARGET — attempt 18 reached the preview
+
+**PASSED · RAM boot and setup on one printer.** The owner held reset
+with the stick out and inserted it at the confirmed prompt. This test
+used the same USB copy of the manual full build at `dcceb8c`. Loading
+at `0x80000000` took about 440 seconds including the wait for quiet.
+Only `0662` survived in the length field. A further digit on the
+prompt line was not part of the length.
+
+**Partial CRC only.** Ten requests over `0xa13a61` bytes produced one
+automatic partial match. Manual review accepted the readable fragments
+`62cc9`, `869`, `68` and `62c` from replies 4, 6, 7 and 9. The digits
+matched `682c6cc9` in order. The decision was recorded before proceeding.
+The restored runner sent `usb stop` once and then `go 0x80000000`
+after the quiet wait. The damaged reply did not verify USB shutdown.
+
+Linux 6.12.112 answered on the console. The status service held the
+controller port and the UI held the 320 × 240, 16-bit framebuffer and
+`/dev/input/event0`. No USB, flash or microSD mount was observed.
+SSH, the Web service, discovery and the connector were absent from the
+initial process check. A temporary status subscriber in RAM received
+seven idle reports with no faults, both targets zero, nozzle readings
+of 26.3–26.5 °C and bed readings of 23.7 °C.
+
+The owner reported that the setup and menu checks looked good and
+switched Web UI on. The setup marker changed from absent to present
+and GPIO 16 interrupts rose from 0 to 731 on the same boot. The kernel
+reported 30,244,864 sectors (14,768 MiB) and two microSD partitions.
+These figures and temperatures came from the system checks. The owner
+did not transcribe the displayed numbers.
+
+### HTTPS on the printer
+
+**TARGET · PASSED — local access only.** With the owner's approval,
+the touchscreen switch started lighttpd and the API. Only the loopback
+interface was present. The [board device tree](../../image/dts/mt7628an_ultimaker_um2-connect.dts)
+disables Ethernet and the switch. No network settings changed.
+
+**TARGET · FAILED — bundled client.** The printer's `wget` could not
+complete the local handshake. The server logged a protocol version
+outside its accepted range.
+
+A temporary TLS 1.3 client in RAM connected only to loopback and
+matched the server certificate byte for byte against the public
+certificate on the printer before each GET. The preview index, all
+seven referenced assets, version and printer status returned HTTP 200.
+Each asset matched the SHA-256 in its filename. The API reported idle,
+26.5 °C at the nozzle, 23.7 °C at the bed and zero targets. This
+checked the HTTPS responses without testing a browser over the LAN.
+
+### Return and flash comparison
+
+**TARGET · PASSED** · The owner left Web UI on and approved one return
+to installed firmware. The runner checked that USB storage was absent
+and reset was released before rebooting. Installed Linux 4.14.81
+answered on the expected board with no USB storage. All six SHA-256
+values matched both the pre-boot readings and the baseline for the
+[ranges in attempt 15](#target--attempt-15-stopped-before-kernel-entry).
+The comparison excluded the writable overlay. No flash write, motion,
+heating or network configuration change was requested.
+
 ## Remaining checks
 
-None of the three attempts passed full RAM checksum verification. For the next
-supervised boot, the owner's rule allows one exact CRC reply or three
-partial readings with missing digits only and no changed digits.
-Otherwise review the replies by eye and record the decision and its
-basis before continuing. If the result remains undecided after review,
-stop before kernel entry unless the owner records a new decision.
-Accepting partial readings for boot still leaves the full CRC unverified.
+None of the four attempts verified the full RAM checksum. The private
+runner logged the length digits but did not enforce the length. For
+any future load, stop before the CRC step on a confirmed wrong length.
+A damaged field with missing digits leaves the length unknown. Stop
+before kernel entry on a conflicting CRC or an undecided result after
+manual review. Record any partial decision and its basis before
+continuing under the owner's rule. Each reboot needs separate owner
+approval. Keep one serial session through startup.
 
-**TARGET · NOT TESTED** · Setup, menu navigation, live readings, card
-information, disabled services and rebooting from the preview still need
-a supervised RAM boot. Test HTTPS only with the owner's agreement on a
-trusted network. The [earlier guided check](OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md)
+**TARGET · NOT TESTED** · Turning Web UI off from the touchscreen,
+access from another computer and persistence across an installation
+remain untested. The [earlier guided check](OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md)
 covered a different image.
