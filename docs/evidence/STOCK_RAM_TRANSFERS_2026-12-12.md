@@ -33,12 +33,14 @@ held reset with the stick out and inserted it only after the host
 confirmed the bootloader prompt. One process held the serial port
 through each attempt. Times below include the final quiet interval.
 
-1. **USB stop reply incomplete.** The host observed 439 seconds of Deneb
-   loading and 855 seconds for the stock application, in separate RAM
-   windows. The fourth CRC query returned the exact expected Deneb CRC
-   over the full diagnostic length. The prompt returned after the USB
-   stop command, but the acknowledgement lacked characters the host
-   required. The runner exited without starting Deneb.
+1. **USB stop reply incomplete.** The host timed two read commands in
+   this attempt, 439 seconds for Deneb and 855 seconds for the stock
+   application. The latter independently matched the duration of the
+   [earlier read](STOCK_RAM_READ_2026-12-12.md). It measures elapsed
+   time only. The fourth CRC query confirmed the full Deneb CRC.
+   The USB stop reply included a recognizable prompt, but the
+   acknowledgement lacked the literal U required by the original host
+   check. The runner exited without starting Deneb.
 2. **No recognizable prompt after the first read.** After 439 seconds
    and 572 recorded progress marks, the host could not establish that
    the Deneb read had completed. It sent no further command. The second
@@ -47,13 +49,38 @@ through each attempt. Times below include the final quiet interval.
 
 ## HOST — serial checks
 
-Between attempts, the host check for USB shutdown was changed to require
-ordered characters from both the expected acknowledgement and the
-prompt. It accepted the first attempt's reply offline. All 33 simulated
-cases passed, including rejection of missing or contradictory replies.
-The retry stopped before this check. Replaying the first read's ending
-from the retry with and without masking the high bit yielded no
-recognizable prompt either way.
+The original rule required a recognizable prompt and at least two
+letters from “stopping” followed by optional spaces and a literal U.
+It rejected error, failure and unknown-command messages. A missing U
+alone could reject a reply even when part of “USB” survived.
+
+The revised rule tolerates that omission but checks both lines more
+strictly. It requires two fields separated by line breaks. The first
+must retain at least four letters of “stopping”, at least one letter
+of “USB” and one or two periods, all in order. The second must retain
+at least three characters of the bootloader name in the prompt. Both
+must be subsequences of the expected strings. Extra text or a detected
+adapter replay fails the check.
+
+The revised rule accepted the incomplete reply as a partial match
+**only in offline replay**. This cannot confirm USB shutdown or change
+the failed result. The retry never reached this check. Its first read
+still lacked a recognizable prompt when replayed with and without
+masking the high bit.
+
+### Private test record
+
+The private host bundles contain the original check
+(`ram13-private/a13.py`) and the revision (`ram14-private/a14.py`,
+`stop_ack` and its simulated cases). For a bench-only replay, copy
+`a14.py`, `attempt14`, `bench` and `check-report` from the latter into a
+fresh sibling directory and run `./bench` there. This uses simulated
+terminals and requires the private archive and payload for the final
+offline comparisons. The public checkout alone cannot run this suite.
+
+All 33 cases passed in a fresh directory. The `stop13` case exercises
+the partial match. The `wrongstop`, `missingstop`, `noreturnprompt`,
+`errorstop` and `badstop` cases require a stop before execution.
 
 ## TARGET — return and comparison scope
 
