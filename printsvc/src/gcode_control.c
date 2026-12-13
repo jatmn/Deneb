@@ -2,6 +2,7 @@
 #include "gcode_control.h"
 #include "gcode_command.h"
 #include "material_workflow.h"
+#include "manual_request.h"
 #include "service_context.h"
 #include "status_state.h"
 
@@ -266,7 +267,8 @@ static int manual_admit(deneb_print_service_t *svc, char *reply, size_t reply_sz
     return 0;
 }
 
-static int manual_accept(deneb_print_service_t *svc, char *reply, size_t reply_sz)
+static int manual_accept(deneb_print_service_t *svc, uint64_t request,
+                         char *reply, size_t reply_sz)
 {
     if (svc->gcode_queue_count >= DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS) {
         clear_queue(svc);
@@ -287,7 +289,15 @@ static int manual_accept(deneb_print_service_t *svc, char *reply, size_t reply_s
     /* Kernel monotonic time survives service restarts; a process-local
      * counter could match a different operation still awaited by the UI. */
     uint64_t id = (uint64_t)now.tv_sec * UINT64_C(1000000000) + now.tv_nsec;
-    svc->status.manual_id = id > svc->status.manual_id ? id : svc->status.manual_id + 1;
+    uint64_t previous = svc->status.manual_id;
+    uint64_t generic = !(previous & DENEB_MANUAL_REQUEST_BIT) && previous >= id ?
+                           previous + 1 : id;
+    if (!request && (generic & DENEB_MANUAL_REQUEST_BIT)) {
+        clear_queue(svc);
+        deneb_command_reply_error(reply, reply_sz, "operation ID unavailable");
+        return -1;
+    }
+    svc->status.manual_id = request ? request : generic;
     svc->status.manual_state = DENEB_MANUAL_RUNNING;
     svc->next_level_step = 0;
     svc->manual_deadline_ms = (long long)(id / UINT64_C(1000000)) +
@@ -303,16 +313,16 @@ static int manual_accept(deneb_print_service_t *svc, char *reply, size_t reply_s
 }
 
 int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command_t *cmd,
-                                 char *reply, size_t reply_sz)
+                                 uint64_t request, char *reply, size_t reply_sz)
 {
     if (manual_admit(svc, reply, reply_sz))
         return -1;
-    char action[8], expected[96];
+    char action[8], expected[128];
     int target, previous;
     if (sscanf(cmd->payload, "{\"macro\":\"" DENEB_MATERIAL_MACRO "\","
                "\"action\":\"%7[a-z]\",\"target\":%3d,\"previous\":%3d}",
                action, &target, &previous) != 3 ||
-        deneb_material_payload(expected, sizeof(expected), action, target, previous) ||
+        deneb_material_payload(expected, sizeof(expected), action, target, previous, request) ||
         strcmp(expected, cmd->payload) || !svc->serial_ready ||
         svc->status.head_t_set != previous || svc->heater_wait.active)
         goto refused;
@@ -339,7 +349,7 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
         svc->gcode_queue_wait_bed[i] = svc->gcode_queue_wait_nozzle[i] = 0;
         svc->gcode_queue_count++;
     }
-    return manual_accept(svc, reply, reply_sz);
+    return manual_accept(svc, request, reply, reply_sz);
 refused:
     deneb_command_reply_error(reply, reply_sz, "material action unavailable");
     return -1;
@@ -425,11 +435,17 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
             return -1;
         }
     }
-    return manual_accept(svc, reply, reply_sz);
+    return manual_accept(svc, 0, reply, reply_sz);
 }
 
 int deneb_gcode_control_run_file(deneb_print_service_t *svc, const char *path,
-                                 char *reply, size_t reply_sz)
+                                  char *reply, size_t reply_sz)
+{
+    return deneb_gcode_control_run_file_scoped(svc, path, 0, reply, reply_sz);
+}
+
+int deneb_gcode_control_run_file_scoped(deneb_print_service_t *svc, const char *path,
+                                         uint64_t request, char *reply, size_t reply_sz)
 {
     deneb_gcode_stream_t stream;
     char line[DENEB_PRINTSVC_MAX_GCODE_LINE];
@@ -462,5 +478,5 @@ int deneb_gcode_control_run_file(deneb_print_service_t *svc, const char *path,
         deneb_command_reply_error(reply, reply_sz, "macro failed or too large");
         return -1;
     }
-    return manual_accept(svc, reply, reply_sz);
+    return manual_accept(svc, request, reply, reply_sz);
 }

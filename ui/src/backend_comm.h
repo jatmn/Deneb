@@ -82,7 +82,7 @@ int backend_send_gcode(const char *gcode);
 int backend_send_gcodes(const char *const *gcodes, size_t count);
 uint64_t backend_get_last_operation(void);
 int backend_send_macro(const char *macro);
-int backend_send_level_step(deneb_buildplate_level_step_t step, uint64_t previous);
+uint64_t backend_new_manual_request(void);
 int backend_send_job(const char *path, const char *source, const char *uuid,
                      float bed_target, float head_target);
 int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,

@@ -2,6 +2,7 @@
 #include "service_context.h"
 
 #include "runtime_diagnostics.h"
+#include "manual_request.h"
 
 #include <string.h>
 
@@ -20,6 +21,7 @@ void deneb_service_context_init(deneb_print_service_t *svc)
         return;
 
     memset(svc, 0, sizeof(*svc));
+    svc->last_ui_request = deneb_manual_request_now();
     deneb_status_init(&svc->status);
     deneb_flow_init(&svc->flow);
     deneb_heater_wait_init(&svc->heater_wait);

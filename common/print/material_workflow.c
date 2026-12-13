@@ -6,6 +6,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <inttypes.h>
 
 void deneb_material_workflow_init(deneb_material_workflow_t *wf)
 {
@@ -276,16 +277,16 @@ deneb_material_workflow_status_t deneb_material_workflow_status_for_state(
 }
 
 int deneb_material_payload(char *out, size_t size, const char *action,
-                           int target, int previous)
+                           int target, int previous, uint64_t request)
 {
-    if (!out || !action || (strcmp(action, "set") && strcmp(action, "load") &&
+    if (!out || !request || !action || (strcmp(action, "set") && strcmp(action, "load") &&
                             strcmp(action, "unload")) ||
         target < 0 || target > DENEB_GCODE_MAX_NOZZLE_TEMP_C ||
         previous < 0 || previous > DENEB_GCODE_MAX_NOZZLE_TEMP_C)
         return -1;
     int n = snprintf(out, size, "{\"macro\":\"" DENEB_MATERIAL_MACRO "\","
-                     "\"action\":\"%s\",\"target\":%d,\"previous\":%d}",
-                     action, target, previous);
+                     "\"action\":\"%s\",\"target\":%d,\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
+                     action, target, previous, request);
     return n > 0 && (size_t)n < size ? 0 : -1;
 }
 

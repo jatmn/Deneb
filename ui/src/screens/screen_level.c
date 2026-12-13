@@ -7,6 +7,7 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "backend_comm.h"
+#include "command_format.h"
 #include "buildplate_level.h"
 #include "ui_theme.h"
 #include "lvgl.h"
@@ -249,9 +250,18 @@ static void level_next_cb(lv_event_t *e)
         level_finish_move(-1);
         return;
     }
-    level_macro_rc = backend_send_level_step(next,
-        next == DENEB_BUILDPLATE_LEVEL_STEP_1 ? 0 : level_previous_id);
-    level_operation_id = backend_get_last_operation();
+    char payload[128];
+    level_operation_id = backend_new_manual_request();
+    uint64_t previous = next == DENEB_BUILDPLATE_LEVEL_STEP_1 ? 0 : level_previous_id;
+    if (deneb_buildplate_level_payload(next, previous, level_operation_id,
+                                        payload, sizeof(payload))) {
+        level_finish_move(-1);
+        return;
+    }
+    /* A lost admission reply still leaves an operation we can stop by ID. */
+    level_macro_rc = backend_send_command(DENEB_COMMAND_VERB_MACRO, payload);
+    if (level_macro_rc == DENEB_COMMAND_UNCONFIRMED)
+        level_macro_rc = 0;
     level_operation_started = lv_tick_get();
     level_macro_cancelled = 0;
     level_cancel_unconfirmed = 0;

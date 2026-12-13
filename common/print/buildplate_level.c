@@ -127,15 +127,19 @@ int deneb_buildplate_level_workflow_next_step(
 /* Step one starts with homing. Every continuation names the completed
  * operation that established its starting point. */
 int deneb_buildplate_level_payload(deneb_buildplate_level_step_t step,
-                                   uint64_t previous, char *out, size_t size)
+                                   uint64_t previous, uint64_t request,
+                                   char *out, size_t size)
 {
     deneb_buildplate_level_plan_t plan;
     if (!out || !size || deneb_buildplate_level_plan_step(step, &plan) ||
         (step == DENEB_BUILDPLATE_LEVEL_STEP_1) != (previous == 0))
         return -1;
+    if (!request)
+        return -1;
     int n = previous ?
-        snprintf(out, size, "{\"macro\":\"%s\",\"previous\":\"%" PRIu64 "\"}", plan.macro, previous) :
-        snprintf(out, size, "{\"macro\":\"%s\"}", plan.macro);
+        snprintf(out, size, "{\"macro\":\"%s\",\"previous\":\"%" PRIu64 "\",\"request\":\"%" PRIu64 "\"}",
+                 plan.macro, previous, request) :
+        snprintf(out, size, "{\"macro\":\"%s\",\"request\":\"%" PRIu64 "\"}", plan.macro, request);
     return n >= 0 && (size_t)n < size ? 0 : -1;
 }
 

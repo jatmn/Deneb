@@ -71,11 +71,11 @@ static int material_temp_ready(const printer_state_t *s)
            deneb_material_temperature_ready(s->nozzle_temp_cur, s->nozzle_temp_set);
 }
 
-static int material_request(const char *action, int target)
+static int material_request(const char *action, int target, uint64_t request)
 {
-    char payload[96];
+    char payload[128];
     if (deneb_material_payload(payload, sizeof(payload), action, target,
-                               workflow_state.accepted_target_temp_c))
+                               workflow_state.accepted_target_temp_c, request))
         return -1;
     return backend_send_command(DENEB_COMMAND_VERB_MACRO, payload);
 }
@@ -231,7 +231,7 @@ static void workflow_set_temp_cb(lv_event_t *e)
 
     if (material_controls_allowed(backend_get_state())) {
         int target = workflow_state.target_temp_c;
-        int rc = material_request("set", target);
+        int rc = material_request("set", target, backend_new_manual_request());
         workflow_heat_unconfirmed = rc != 0;
         if (!rc || (rc == DENEB_COMMAND_UNCONFIRMED && target > 0))
             deneb_material_workflow_set_target(&workflow_state, target, 1);
@@ -249,10 +249,12 @@ static void workflow_send_move(deneb_material_workflow_op_t op)
         return;
     }
 
-    uint64_t operation = 0;
-    if (!material_request(deneb_material_workflow_op_name(op), workflow_state.accepted_target_temp_c))
-        operation = backend_get_last_operation();
-    workflow_move_unconfirmed = operation == 0;
+    /* Keep ownership even when the reply never arrives. Status and Stop
+     * use the request ID chosen here, never an unrelated publication. */
+    uint64_t operation = backend_new_manual_request();
+    int rc = material_request(deneb_material_workflow_op_name(op),
+                              workflow_state.accepted_target_temp_c, operation);
+    workflow_move_unconfirmed = rc != 0 && rc != DENEB_COMMAND_UNCONFIRMED;
     workflow_stop_unconfirmed = 0;
     if (!workflow_move_unconfirmed) {
         deneb_material_workflow_begin_move(&workflow_state, op);
@@ -283,7 +285,7 @@ static void workflow_stop_material(int update_ui)
             workflow_cancelling = 1;
         }
     } else if (workflow_state.target_sent) {
-        workflow_stop_unconfirmed = material_request("set", 0) != 0;
+        workflow_stop_unconfirmed = material_request("set", 0, backend_new_manual_request()) != 0;
         if (!workflow_stop_unconfirmed) {
             workflow_move_unconfirmed = workflow_heat_unconfirmed = 0;
             last_move = DENEB_MATERIAL_WORKFLOW_OP_NONE;
@@ -459,7 +461,7 @@ static void material_workflow_destroy(void)
      * last owner of its accepted target. */
     if (workflow_state.target_sent &&
         (!workflow_state.moving || workflow_stop_unconfirmed) &&
-        !material_request("set", 0))
+        !material_request("set", 0, backend_new_manual_request()))
         deneb_material_workflow_set_target(&workflow_state, 0, 0);
 
     if (workflow_timer) {

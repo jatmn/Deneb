@@ -56,6 +56,7 @@ void deneb_buildplate_level_plan_init(deneb_buildplate_level_plan_t *plan);
 int deneb_buildplate_level_plan_step(deneb_buildplate_level_step_t step,
                                      deneb_buildplate_level_plan_t *plan);
 int deneb_buildplate_level_payload(deneb_buildplate_level_step_t step,
-                                   uint64_t previous, char *out, size_t size);
+                                   uint64_t previous, uint64_t request,
+                                   char *out, size_t size);
 
 #endif

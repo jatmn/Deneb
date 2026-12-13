@@ -10,10 +10,12 @@ int deneb_gcode_control_heater_targets_active(const deneb_print_service_t *svc);
 int deneb_gcode_control_manual_expired(const deneb_print_service_t *svc);
 
 int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command_t *cmd,
-                                 char *reply, size_t reply_sz);
+                                 uint64_t request, char *reply, size_t reply_sz);
 int deneb_gcode_control_run(deneb_print_service_t *svc,
                             const deneb_command_t *cmd,
                             char *reply, size_t reply_sz);
+int deneb_gcode_control_run_file_scoped(deneb_print_service_t *svc, const char *path,
+                                         uint64_t request, char *reply, size_t reply_sz);
 int deneb_gcode_control_run_file(deneb_print_service_t *svc, const char *path,
                                   char *reply, size_t reply_sz);
 int deneb_gcode_control_poll(deneb_print_service_t *svc);

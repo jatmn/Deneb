@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "command_format.h"
+#include "manual_request.h"
 #include "crc.h"
 #include <stdio.h>
 #include "gcode_control.h"
@@ -19,6 +20,8 @@
 static deneb_print_service_t svc;
 static int wire[2];
 
+static char last_frame[160];
+
 static int submit(const char *frame)
 {
     char reply[256];
@@ -27,10 +30,14 @@ static int submit(const char *frame)
 
 static int action(const char *action, int target, int previous)
 {
-    char payload[96], frame[112];
-    assert(!deneb_material_payload(payload, sizeof(payload), action, target, previous));
-    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, frame, sizeof(frame)) > 0);
-    return submit(frame);
+    char payload[128];
+    uint64_t request = deneb_manual_request_now();
+    assert(!deneb_material_payload(payload, sizeof(payload), action, target, previous, request));
+    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, last_frame, sizeof(last_frame)) > 0);
+    int result = submit(last_frame);
+    if (!result && strcmp(action, "set"))
+        assert(svc.status.manual_id == request);
+    return result;
 }
 
 static void sample(const char *line)
@@ -89,6 +96,7 @@ int main(void)
     svc.job_active = 1;
     assert(action("set", 210, 0) < 0);
     svc.job_active = 0;
+    assert(submit(last_frame) < 0 && !svc.status.head_t_set);
     assert(!action("set", 210, 0));
     ack();
     assert(action("load", 210, 210) < 0);
@@ -118,11 +126,17 @@ int main(void)
     svc.serial_ready = 1;
     assert(action("unload", 209, 209) < 0);
     assert(!action("unload", 210, 210));
+    char retry[sizeof(last_frame)];
+    strcpy(retry, last_frame);
     assert(!strcmp(svc.gcode_queue[1], "G1 E-360 F300"));
     assert(!strcmp(svc.gcode_queue[2], "M400"));
     assert(action("set", 0, 210) < 0 && action("load", 210, 210) < 0);
     drain();
     uint64_t prior = svc.status.manual_id;
+    unsigned sent = svc.flow.sent_count;
+    assert(submit(retry) < 0);
+    assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
+    assert(svc.status.manual_id == prior && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     assert(!action("load", 210, 210));
     assert(!strcmp(svc.gcode_queue[1], "G1 E360 F60"));
     assert(svc.status.manual_id != prior);

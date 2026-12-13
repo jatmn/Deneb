@@ -19,6 +19,14 @@ continuation to ten minutes from admission of the previous step. A late
 continuation fails and the wizard resets. An active heater target blocks
 leveling admission.
 
+Each leveling macro ends with a decimal string field named `request`.
+Step 1 sends the macro name and request only. Subsequent steps insert
+`previous` before `request`. The UI sets bit 63 on the local monotonic
+nanosecond reading. The service rejects future readings, requests five
+seconds old or older, and readings at or before startup or the latest
+consumed request. Generic operations keep bit 63 clear. A leveling move
+uses the request as its operation ID even when the reply is lost.
+
 During a move, the existing scoped stop waits for the outstanding command
 and cleanup acknowledgments. A matching Cancel after the move has drained
 retires the continuation without sending another command to the controller.
@@ -35,10 +43,14 @@ Both Debug CTests passed with the native host backends.
   during home discarded queued motion and waited for cleanup. Cancellation
   between points emitted no controller packet. Tests rejected an expired,
   skipped, missing or superseded predecessor and accepted the complete
-  sequence with matching operations.
+  sequence with matching operations. Replaying the completed homing
+  request sent no packet. Pre-startup and future requests failed, and
+  a previous leveling ID could not cancel unrelated manual work.
 - [deneb-touchscreen-motion-tests](../../ui/tests/test_motion_workflows.c)
   exercised Cancel and Back, stale status, disconnection, a missing timer,
-  a lost Cancel reply and restarting at the first step. A late completion
+  missing admission and Cancel replies and restarting at the first step.
+  The fixture compared the first two steps' full payloads and checked that
+  a second tap during an uncertain admission sent no move. A late completion
   after Cancel cleared the wizard without advancing.
 
 **BLOCKED** for physical acceptance. The status-only RAM image has no

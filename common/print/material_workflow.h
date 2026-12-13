@@ -3,13 +3,14 @@
 #define DENEB_COMMON_MATERIAL_WORKFLOW_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #define DENEB_MATERIAL_WORKFLOW_DEFAULT_TEMP_C 210
 #define DENEB_MATERIAL_MACRO "deneb_material"
 
 /* The UI sends intent, never an arbitrary extrusion batch. */
 int deneb_material_payload(char *out, size_t size, const char *action,
-                           int target, int previous);
+                           int target, int previous, uint64_t request);
 int deneb_material_temperature_ready(float actual, float target);
 
 typedef enum {

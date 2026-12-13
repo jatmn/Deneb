@@ -213,14 +213,30 @@ later ABORT cleans up standalone heater activity. Clients must
 handle a superseding operation or service restart instead of waiting forever
 for a lost result.
 
-Leveling starts with `MACRO<{"macro":"buildplate_level_step1.gcode"}`.
-Wait for that operation to report complete. Step 2 then takes
-`MACRO<{"macro":"buildplate_level_step2.gcode","previous":"123"}`,
-replacing `123` with the exact decimal ID of Step 1. Use the same field
-for `buildplate_level_step3.gcode`, `buildplate_level_step4.gcode` and
-`buildplate_level_finish.gcode`, each naming its immediate predecessor.
-Keep this compact field order. Restart at Step 1 after cancellation,
-expiry, interruption or service restart. Raw manual extrusion is refused.
+Leveling and material requests use the local monotonic clock shared by
+the touchscreen and print service. Generate a fresh request ID from
+`CLOCK_MONOTONIC` nanoseconds with bit 63 set. Encode it as a decimal
+string. Keep that exact ID before sending. The service rejects IDs at
+or before its startup watermark or last consumed request, future IDs and
+ages of five seconds or more. It consumes the ID even if a subsequent
+admission check refuses the action. A lost reply leaves the outcome
+unknown. Never resend the move. Its ID is already available for status
+and scoped cancellation. Other manual operation IDs have bit 63 clear.
+
+Keep the compact field order below. Replace the example values with
+current request IDs and the last completed predecessor where applicable.
+
+- `MACRO<{"macro":"buildplate_level_step1.gcode","request":"9223373036854775808"}`
+- `MACRO<{"macro":"buildplate_level_step2.gcode","previous":"9223373036854775808","request":"9223373038854775808"}`
+- `MACRO<{"macro":"deneb_material","action":"load","target":210,"previous":210,"request":"9223373039854775808"}`
+
+Wait for each leveling operation to report complete. Use the same
+predecessor field for Step 3, Step 4 and `buildplate_level_finish.gcode`.
+Restart at Step 1 after cancellation, expiry, interruption or service
+restart. Material `set` names the requested temperature and previous
+setpoint and only acknowledges the command. For `load` or `unload` both
+temperatures must equal the current setpoint and the service requires fresh
+controller feedback. Raw manual extrusion is refused.
 
 Macros use the same bounded 64-command manual queue as G-code, reserving a slot
 for a final `M400`. Dispatch remains available while the poll loop executes
