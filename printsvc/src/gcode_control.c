@@ -16,7 +16,6 @@
 #include <time.h>
 
 #include <ctype.h>
-#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -382,7 +381,20 @@ static int manual_line_allowed(const char *line)
             return 0;
         if (c != 'G' && c != 'M')
             continue;
-        unsigned long code = strtoul(line + 1, NULL, 10);
+        /* Require one contiguous unsigned opcode. A separate numeric
+         * suffix has no field name and is ambiguous on the controller. */
+        const char *p = line + 1;
+        if (!isdigit((unsigned char)*p))
+            return 0;
+        unsigned code = 0;
+        while (isdigit((unsigned char)*p)) {
+            code = code * 10 + (unsigned)(*p++ - '0');
+            if (code > 65535)
+                return 0;
+        }
+        while (*p == ' ') ++p;
+        if (*p && *p != ';' && !isalpha((unsigned char)*p))
+            return 0;
         if ((c == 'G' && (code == 10 || code == 11 || code == 280)) ||
             (c == 'M' && code == 302))
             return 0;
