@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Deneb — Tail of the Cygnus</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#030918"/>
+      <stop offset=".56" stop-color="#06182e"/>
+      <stop offset="1" stop-color="#073858"/>
+    </linearGradient>
+    <linearGradient id="plumage" gradientUnits="userSpaceOnUse" x1="60" y1="15" x2="51" y2="105">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".55" stop-color="#c6e8fd"/>
+      <stop offset="1" stop-color="#a0ccee"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".27" stop-color="#c2eeff" stop-opacity=".95"/>
+      <stop offset=".48" stop-color="#68cfff" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#2d8cff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H128V128H0z"/>
+  <g fill="#a2dcff">
+    <circle cx="9" cy="53" r=".8"/>
+    <circle cx="67" cy="11" r=".85"/>
+    <circle cx="116" cy="107" r=".9"/>
+    <circle cx="58" cy="117" r=".65"/>
+    <path d="M121 53l.6 2.4 2.4.6-2.4.6-.6 2.4-.6-2.4-2.4-.6 2.4-.6zM54 23l.6 2.4 2.4.6-2.4.6-.6 2.4-.6-2.4-2.4-.6 2.4-.6z"/>
+  </g>
+  <!-- Folded wing, body and neck form one continuous silhouette. -->
+  <g fill="none" stroke="url(#plumage)" stroke-width="3.6" stroke-linejoin="round">
+    <path d="M33 89 58 99 72 105H90C106 105 118 93 118 78
+             C118 56 91 47 91 32C91 26 98 23 101 27
+             Q102 31 107 33L119 42 114 29
+             C117 11 86 9 84 32C82 48 103 59 101 70
+             Q100 76 95 76L77 50 19 17 40 61 67 78 33 89Z"/>
+    <path d="M29 38 67 61 77 50 82 90 58 99M67 61V78L82 90M95 76 105 91Q98 102 90 105"/>
+    <path d="M107 33Q109 30 108 25L114 29" stroke-width="2.6"/>
+  </g>
+  <g transform="translate(33 89)">
+    <circle r="40" fill="url(#glow)"/>
+    <path fill="#baddf3" d="M-17-17 0-8 17-17 8 0 17 17 0 8-17 17-8 0Z"/>
+    <path fill="#fff" d="M0-25 6-6 25 0 6 6 0 25-6 6-25 0-6-6Z"/>
+    <path fill="#c1e4fa" d="M0 0V-25L6-6ZM0 0H25L6 6ZM0 0V25L-6 6ZM0 0H-25L-6-6Z"/>
+  </g>
+</svg>

@@ -18,12 +18,7 @@ layout: hextra-home
   </div>
   <div class="deneb-hero-visual">
     <figure class="deneb-hero-art-wrap">
-      <img
-        src="/images/branding/deneb-readme-banner.jpg"
-        width="640"
-        height="430"
-        alt="Deneb: Tail of the Cygnus artwork"
-      >
+      {{< deneb-artwork >}}
     </figure>
     <div class="deneb-spec-strip" aria-label="Platform highlights">
       <div class="deneb-spec-cell">

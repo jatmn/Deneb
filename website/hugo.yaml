@@ -31,10 +31,12 @@ module:
       target: assets
     - source: i18n
       target: i18n
-    - source: ../assets/branding/deneb-loading-mark-48x48.png
-      target: static/images/branding/deneb-loading-mark-48x48.png
-    - source: ../assets/branding/deneb-readme-banner.jpg
-      target: static/images/branding/deneb-readme-banner.jpg
+    - source: ../assets/branding/deneb-mark.svg
+      target: static/images/branding/deneb-mark.svg
+    - source: ../assets/branding/deneb-mark-192.png
+      target: static/images/branding/deneb-mark-192.png
+    - source: ../assets/branding/deneb-tail-of-cygnus-source.png
+      target: assets/branding/deneb-tail-of-cygnus-source.png
     - source: ../docs/touchscreen-screens
       target: static/images/screens
 
@@ -77,8 +79,8 @@ params:
     displayLogo: true
     width: wide
     logo:
-      path: images/branding/deneb-loading-mark-48x48.png
-      dark: images/branding/deneb-loading-mark-48x48.png
+      path: images/branding/deneb-mark.svg
+      dark: images/branding/deneb-mark.svg
       link: /
       width: 28
       height: 28
