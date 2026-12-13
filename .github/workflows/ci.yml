@@ -460,7 +460,16 @@ jobs:
       matrix:
         # Web tests and Digital Factory share the ZeroMQ installation.
         component: [printsvc, ui, web-dfsvc]
+    env:
+      COMPONENT: ${{ matrix.component }}
     steps:
+      - name: Validate native component
+        run: |
+          case "$COMPONENT" in
+            printsvc|ui|web-dfsvc) ;;
+            *) echo "Unsupported native build component: $COMPONENT" >&2; exit 1 ;;
+          esac
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -473,8 +482,6 @@ jobs:
         run: sh tools/setup-lvgl.sh
 
       - name: Install native host libraries
-        env:
-          COMPONENT: ${{ matrix.component }}
         run: |
           packages=()
           if [ "$COMPONENT" = web-dfsvc ]; then
