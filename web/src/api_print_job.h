@@ -8,6 +8,7 @@
 #define API_PRINT_JOB_H
 
 #include "api_http.h"
+#include "upload_receipt.h"
 #include "print_job_file.h"
 #include "print_state_rules.h"
 
@@ -58,7 +59,7 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload,
                                  http_response_t *resp,
                                  const atomic_bool *cancelled);
-void api_print_job_commit_upload(const api_print_upload_t *upload,
+upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload,
                                   http_response_t *resp);
 void api_print_job_release_upload(const api_print_upload_t *upload);
 int api_print_job_dispatch_action(const char *action, http_response_t *resp,

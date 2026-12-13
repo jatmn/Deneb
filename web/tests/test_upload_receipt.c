@@ -25,7 +25,7 @@ int main(void)
     assert(upload_claim(dir, key, &claim) == 0);
     assert(upload_claim(dir, key, &duplicate) == 503);
     assert(upload_reserve(dir, other) < 0);
-    assert(upload_finish(&claim, 201) == 0);
+    assert(upload_finish(&claim, UPLOAD_REGISTERED) == 0);
     assert(upload_claim(dir, key, &duplicate) == 201);
     assert(duplicate.fd == -1);
     assert(upload_reserve(dir, other) == 0 && strcmp(key, other));
@@ -36,8 +36,10 @@ int main(void)
         assert(upload_reserve(dir, other) == 0);
     assert(upload_claim(dir, key, &duplicate) == 409);
     assert(upload_claim(dir, other, &claim) == 0);
-    assert(upload_finish(&claim, 507) == 0);
-    assert(upload_claim(dir, other, &duplicate) == 507);
+    assert(upload_finish(&claim, UPLOAD_RETRYABLE) == 0);
+    assert(upload_claim(dir, other, &duplicate) == 0);
+    assert(upload_finish(&duplicate, UPLOAD_UNCONFIRMED) == 0);
+    assert(upload_claim(dir, other, &claim) == 409);
     assert(unlinkat(dir, ".deneb-web-receipts", 0) == 0);
     assert(symlinkat("missing", dir, ".deneb-web-receipts") == 0);
     assert(upload_reserve(dir, key) < 0);

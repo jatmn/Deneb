@@ -378,24 +378,71 @@ touch changed
     assert.equal(reservation.status, 200);
     const {key} = JSON.parse(reservation.data);
     assert.match(key, /^[0-9a-f]{32}$/);
-    const submit = (value, model) => request(true, '/api/v1/print_job', 'POST',
-        '--test\r\nContent-Disposition: form-data; name="file"; filename="receipt.gcode"\r\n' +
-        'Content-Type: application/octet-stream\r\n\r\n' + model + '\r\n--test--\r\n',
-        { ...web, ...multipart, 'Idempotency-Key': value });
+    const uploadBody = (model, name = 'receipt.gcode') =>
+        '--test\r\nContent-Disposition: form-data; name="file"; filename="' + name + '"\r\n' +
+        'Content-Type: application/octet-stream\r\n\r\n' + model + '\r\n--test--\r\n';
+    const submit = (value, model, name) => request(true, '/api/v1/print_job', 'POST',
+        uploadBody(model, name), { ...web, ...multipart, 'Idempotency-Key': value });
     const model = ';TIME:12\nG28\n';
     assert.equal((await submit('bad', model)).status, 400);
     assert.equal((await submit('A'.repeat(32), model)).status, 400);
     assert.equal((await submit('g'.repeat(32), model)).status, 400);
     assert.equal((await submit('0'.repeat(32), model)).status, 409);
+    const pendingPath = path.join(root, 'tmp/deneb-cluster-print-job.json');
+    const commands = () => fs.readFileSync(path.join(root, 'accepted-commands'), 'utf8');
+    // Drop the peer while the preparation worker holds the claim.
+    const hold = path.join(root, 'hold-metadata');
+    fs.writeFileSync(hold, '');
+    const peer = net.createConnection(socket);
+    await once(peer, 'connect');
+    const payload = uploadBody(model);
+    peer.write('POST /api/v1/print_job HTTP/1.1\r\nX-Deneb-HTTPS: 1\r\nIdempotency-Key: ' + key +
+        '\r\nContent-Type: multipart/form-data; boundary=test\r\nContent-Length: ' +
+        Buffer.byteLength(payload) + '\r\n\r\n' + payload);
+    await until(() => !fs.existsSync(hold), 'upload never reached preparation');
+    peer.destroy();
+    await once(peer, 'close');
+    fs.writeFileSync(path.join(root, 'release-metadata'), '');
+    await until(() => !fs.readdirSync(path.join(root, 'spool')).length,
+        'disconnected upload did not release its staging files');
+    fs.writeFileSync(path.join(root, 'fail-metadata-read'), '');
+    assert.equal((await submit(key, model)).status, 503);
+    const queueLease = fs.openSync(pendingPath + '.lock', 'a', 0o600);
+    try {
+        assert.equal(spawnSync('flock', ['-xn', '3'],
+            {stdio: ['ignore', 'ignore', 'ignore', queueLease]}).status, 0);
+        assert.equal((await submit(key, model)).status, 503);
+    } finally {
+        fs.closeSync(queueLease);
+    }
     const accepted = await submit(key, model);
     assert.equal(accepted.status, 201, accepted.data);
+    assert.equal(commands(), 'JOB\n');
+    const nextKey = JSON.parse((await reserve()).data).key;
+    assert.equal((await submit(nextKey, model, 'other.gcode')).status, 409);
     // Simulate a completed job before retrying after a lost response.
-    fs.unlinkSync(path.join(root, 'tmp/deneb-cluster-print-job.json'));
+    fs.unlinkSync(pendingPath);
     const retry = await submit(key, model);
     assert.equal(retry.status, 201);
     assert.deepEqual(JSON.parse(retry.data), {replayed: true, accepted: true});
     assert.equal((await request(true, cluster)).data, '[]');
     assert.equal(fs.readdirSync(path.join(root, 'spool')).length, 1);
+    assert.equal(commands(), 'JOB\n');
+    assert.equal((await submit(nextKey, model, 'other.gcode')).status, 201);
+    assert.equal(commands(), 'JOB\nJOB\n');
+    fs.unlinkSync(pendingPath);
+    // The service may already be printing in either failure case.
+    for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
+        const uncertain = JSON.parse((await reserve()).data).key;
+        const before = commands();
+        fs.writeFileSync(path.join(root, cause), '');
+        const lost = await submit(uncertain, model, cause + '.gcode');
+        assert.equal(lost.status, 503);
+        assert.equal(JSON.parse(lost.data).outcome, 'unknown');
+        fs.rmSync(pendingPath, {force: true});
+        assert.equal((await submit(uncertain, model, cause + '.gcode')).status, 409);
+        assert.equal(commands(), before + 'JOB\n');
+    }
     assert.equal((await release('check', false)).status, 403);
     assert.equal((await release('https://other.invalid')).status, 400);
     assert.equal((await release('check\x00')).status, 400);

@@ -8,25 +8,35 @@ reservation from the paired HTTPS administration endpoint. It saves the
 key under a SHA-256 digest of the selected bytes in local browser storage
 before sending the multipart request with `Idempotency-Key`. A filename
 change or page reload leaves the same pending reservation. No transfer
-starts when hashing or storage fails. A confirmed acceptance or a
-low-space refusal retires the browser key. Other uncertain outcomes keep
-it. No automatic retry occurs.
+starts when hashing or storage fails. Hashing and reservation have a
+combined 30-second deadline. Cancelling or timing out prevents a late
+reservation from starting the upload. Only a confirmed acceptance retires
+the browser key. No automatic retry occurs.
 
 The [receipt file](../../web/src/upload_receipt.c) holds the latest 64
 reservations on the leased data volume. Its entries contain the random
 key, issue order and outcome code. The preparation worker locks the file
 and syncs the claim before the API can publish or register a print. A
-worker saves the final status before the reply. A repeated key returns
-the stored status and indicates a replay on success. It never republishes
-the file. An unknown, expired or unfinished claim cannot start a job.
+worker records the admission result before the reply.
+
+- A disconnect before submission, a preparation failure or a queue
+  conflict releases the claim. The same key can be tried again.
+- A confirmed acceptance replays the saved status without registering
+  another job, even after the queue clears.
+- An uncertain service reply or a failed receipt write reports an unknown
+  outcome. A retry can only replay acceptance or return a conflict.
+  An unknown, expired or unfinished claim cannot start a job.
 
 - The [browser fixture](../../web/tests/test_network.cjs) checks repeated
-  clicks, cancellation, low space, a lost response and reuse of the key.
-- The [HTTPS test](../../web/tests/test_image_https.cjs) removes the
-  simulated completed job before resubmission. The retry returns the
-  earlier acceptance and leaves the queue empty.
+  clicks, cancellation, late reservation replies, low space and key reuse.
+- The [HTTPS test](../../web/tests/test_image_https.cjs) retries after a
+  disconnect, metadata failure, busy queue lock and conflicting job.
+  It counts backend commands after a lost service reply, failed receipt
+  write and resubmission after the original job finished.
+- The [queue test](../../printsvc/tests/test_printsvc.c) checks that a
+  failed registration cannot roll back another job's UUID.
 - The [journal test](../../web/tests/test_upload_receipt.c) covers competing
-  claims, an interrupted claim, eviction, low space and a symlink.
+  claims, a released claim, interrupted claims, eviction and a symlink.
 
 **BLOCKED** for live proof on the installed image. Verify interrupted
 requests, browser storage, card persistence and free space there. The

@@ -32,7 +32,7 @@ function advance(ms) {
 }
 let reserved = 0;
 const context = {
-    window: {location, Promise, Uint8Array, crypto: require('node:crypto').webcrypto},
+    window: {location, Promise, Uint8Array, AbortController, crypto: require('node:crypto').webcrypto},
     localStorage: {
         getItem: key => receipts.get(key),
         setItem: (key, value) => receipts.set(key, value),
@@ -142,6 +142,29 @@ async function run() {
     await client.upload();
     assert.equal(transfers.length, 0);
     confirmed = true;
+    // A late response after a timeout or explicit cancellation must never
+    // persist a key or start the upload, even if the network ignores abort.
+    const post = context.Deneb.api.post;
+    for (const timeout of [true, false]) {
+        let ready, resolveReply;
+        const started = new Promise(resolve => { ready = resolve; });
+        context.Deneb.api.post = (url, body, signal) => {
+            ready(signal);
+            return new Promise(resolve => { resolveReply = resolve; });
+        };
+        const pendingUpload = client.upload();
+        const signal = await started;
+        assert.equal(field('upload-cancel').disabled, false);
+        if (timeout) advance(30000);
+        else client.cancel();
+        assert.equal(client.transfer, null);
+        assert.ok(signal.aborted);
+        resolveReply({key: 'f'.repeat(32)});
+        await pendingUpload;
+        assert.equal(transfers.length, 0);
+        assert.equal(receipts.size, 0);
+    }
+    context.Deneb.api.post = post;
     await Promise.all([client.upload(), client.upload()]);
     assert.equal(transfers.length, 1);
     const first = '1'.padStart(32, '0');
@@ -162,8 +185,7 @@ async function run() {
     transfers[1].onload();
     assert.equal(client.lastResult, 'web.upload.space');
     await client.upload();
-    const second = transfers[2].headers['Idempotency-Key'];
-    assert.notEqual(second, first);
+    assert.equal(transfers[2].headers['Idempotency-Key'], first);
     assert.ok(!transfers[2].timeout);
     for (let i = 1; i <= 6; i++) {
         advance(25000);
@@ -176,14 +198,15 @@ async function run() {
     advance(1);
     assert.equal(client.transfer, null);
     await client.upload();
-    assert.equal(transfers[3].headers['Idempotency-Key'], second);
-    assert.equal(reserved, 2);
+    assert.equal(transfers[3].headers['Idempotency-Key'], first);
+    assert.equal(reserved, 1);
     transfers[3].status = 201;
     transfers[3].onload();
     assert.equal(receipts.size, 0);
     assert.equal(client.lastResult, 'web.upload.accepted');
     assert.equal(timers.size, 0);
     await client.upload();
+    assert.notEqual(transfers[4].headers['Idempotency-Key'], first);
     advance(29000);
     transfers[4].upload.onprogress({lengthComputable: false, loaded: 0});
     advance(1000);

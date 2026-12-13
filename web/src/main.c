@@ -114,6 +114,7 @@ static struct {
     int prepared;
 #ifdef DENEB_IMAGE_ADMIN
     upload_receipt_t receipt;
+    upload_result_t result;
 #endif
     api_print_upload_t files;
     http_response_t response;
@@ -649,8 +650,10 @@ static int claim_upload(const upload_request_t *request)
 static void *save_upload_result(void *unused)
 {
     (void)unused;
-    if (upload_finish(&preparation.receipt, preparation.response.status_code))
-        set_upload_failed(&preparation.response);
+    if (upload_finish(&preparation.receipt, preparation.result)) {
+        preparation.response.status_code = 503;
+        api_http_set_body_str(&preparation.response, "{\"outcome\":\"unknown\"}");
+    }
     atomic_store(&preparation.done, true);
     wake_event_loop();
     return NULL;
@@ -707,21 +710,24 @@ static bool collect_print_upload(bool status_pending)
 #endif
     if (respond && preparation.prepared) {
         status_pending = backend_zmq_poll();
-        api_print_job_commit_upload(&preparation.files, &preparation.response);
 #ifdef DENEB_IMAGE_ADMIN
-        if (preparation.receipt.fd >= 0) {
-            preparation.prepared = 0; /* Collect the result exactly once without dispatching again. */
-            atomic_store(&preparation.done, false);
-            if (!pthread_create(&preparation.thread, NULL, save_upload_result, NULL))
-                return status_pending;
-            set_upload_failed(&preparation.response);
-        }
+        preparation.result = api_print_job_commit_upload(&preparation.files, &preparation.response);
+#else
+        api_print_job_commit_upload(&preparation.files, &preparation.response);
 #endif
     }
 #ifdef DENEB_IMAGE_ADMIN
-    /* On disconnect, removal or worker failure keep the claim indeterminate. */
-    if (preparation.receipt.fd >= 0)
-        close(preparation.receipt.fd);
+    if (preparation.receipt.fd >= 0) {
+        /* A disconnect before commit leaves the default retryable result.
+         * Once committed, never infer admission from HTTP or socket state. */
+        preparation.prepared = 0;
+        atomic_store(&preparation.done, false);
+        if (running && !pthread_create(&preparation.thread, NULL, save_upload_result, NULL))
+            return status_pending;
+        /* No worker at shutdown or on thread exhaustion. Finish the claim
+         * here rather than abandoning an otherwise retryable reservation. */
+        save_upload_result(NULL);
+    }
 #endif
     api_print_job_release_upload(&preparation.files);
     release_upload(upload);
@@ -755,6 +761,7 @@ static void start_print_preparation(void)
         preparation.upload = next;
 #ifdef DENEB_IMAGE_ADMIN
         preparation.receipt.fd = -1;
+        preparation.result = UPLOAD_RETRYABLE;
 #endif
         memset(&preparation.files, 0, sizeof(preparation.files));
 #ifdef DENEB_IMAGE_STORAGE

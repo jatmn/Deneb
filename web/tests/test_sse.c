@@ -34,10 +34,11 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
     return 0;
 }
 
-void api_print_job_commit_upload(const api_print_upload_t *upload, http_response_t *resp)
+upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload, http_response_t *resp)
 {
     (void)upload;
     resp->status_code = 200;
+    return UPLOAD_ALREADY_QUEUED;
 }
 
 void api_print_job_release_upload(const api_print_upload_t *upload)

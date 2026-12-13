@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "pending_job.h"
+#include "command_format.h"
 #include "pending_job_file.h"
 #include "json_string.h"
 #include "print_control.h"
@@ -228,8 +229,10 @@ int deneb_pending_job_write_file(const deneb_pending_job_t *job, const char *pat
     char json[4096];
     int len = deneb_pending_job_serialize(job, json, sizeof(json));
     int result = len < 0 ? -1 : deneb_pending_job_file_write_locked(path, json, (size_t)len);
-    if (result == 0)
-        result = ftruncate(fd, 0);
+    /* The rename succeeded. Failure to reset the action slots must not
+     * be reported as a refusal before publication. */
+    if (result == 0 && ftruncate(fd, 0) != 0)
+        result = DENEB_COMMAND_UNCONFIRMED;
     close(fd);
     return result;
 }

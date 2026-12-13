@@ -45,7 +45,7 @@ void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
     assert(0);
 }
 
-void __wrap_api_print_job_commit_upload(const api_print_upload_t *upload, http_response_t *resp)
+upload_result_t __wrap_api_print_job_commit_upload(const api_print_upload_t *upload, http_response_t *resp)
 {
     (void)upload;
     (void)resp;

@@ -4489,14 +4489,18 @@ static void test_pending_job_metadata_write_file(void)
                                                        sizeof(pending_json));
     assert(strcmp(pending_json, "[]") == 0);
     job.tracker = 78;
+    strcpy(job.uuid, "00000000-0000-4000-8000-000000000078");
     assert(deneb_pending_job_write_default(&job) == 0);
+    assert(deneb_pending_job_file_rollback_upload(
+               "00000000-0000-4000-8000-000000000077") == DENEB_COMMAND_STALE);
     assert(deneb_pending_job_file_read_default_raw_array(
                pending_json, sizeof(pending_json), NULL) == 0);
     assert(strstr(pending_json, "\"deneb_tracker\":78") != NULL);
     deneb_pending_job_file_read_default_array_or_empty(pending_json,
                                                        sizeof(pending_json));
     assert(strstr(pending_json, "\"deneb_tracker\":78") != NULL);
-    assert(deneb_pending_job_file_clear_default() == 0);
+    assert(deneb_pending_job_file_rollback_upload(job.uuid) == 0);
+    assert(deneb_pending_job_file_load_default(&loaded) < 0);
 }
 
 typedef struct {

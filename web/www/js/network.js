@@ -83,21 +83,23 @@ Deneb.network = {
     },
 
     cancel: function() {
-        if (this.transfer && !this.transfer.sent) this.transfer.request.abort();
+        if (this.transfer && !this.transfer.sent) this.transfer.abort();
     },
 
-    reserveUpload: function(slot) {
+    reserveUpload: function(slot, signal) {
         function reserve() {
+            if (signal.aborted) return;
             var pending = localStorage.getItem(slot);
             if (pending) return pending;
-            return Deneb.api.post('/deneb/admin/upload', 'reserve').then(function(reply) {
+            return Deneb.api.post('/deneb/admin/upload', 'reserve', signal).then(function(reply) {
+                if (signal.aborted) return;
                 if (!reply || !/^[0-9a-f]{32}$/.test(reply.key)) throw new Error('Missing receipt');
                 localStorage.setItem(slot, reply.key);
                 return reply.key;
             });
         }
         return window.navigator && window.navigator.locks ?
-            window.navigator.locks.request(slot, reserve) : reserve();
+            window.navigator.locks.request(slot, {signal: signal}, reserve) : reserve();
     },
 
     upload: function() {
@@ -119,15 +121,22 @@ Deneb.network = {
         var req = new XMLHttpRequest();
         var data = new FormData();
         data.append('file', file);
+        var controller = new window.AbortController();
         var slot, receipt, timer, loaded = 0;
+        function abort() {
+            if (Deneb.network.transfer !== task) return;
+            controller.abort();
+            req.abort();
+            // Before send(), XHR has no abort event.
+            finish('web.upload.unknown');
+        }
         function armTimeout(delay) {
             clearTimeout(timer);
-            timer = setTimeout(function() {
-                if (Deneb.network.transfer === task) req.abort();
-            }, delay);
+            timer = setTimeout(abort, delay);
         }
-        var task = {request: req, percent: 0, sent: true};
+        var task = {abort: abort, percent: 0, sent: false};
         this.transfer = task;
+        armTimeout(30000);
         this.lastResult = '';
         this.renderTransfer();
         function finish(key) {
@@ -156,7 +165,7 @@ Deneb.network = {
             Deneb.network.renderTransfer();
         };
         req.onload = function() {
-            if (req.status === 201 || req.status === 200 || req.status === 507) {
+            if (req.status === 201 || req.status === 200) {
                 try {
                     if (localStorage.getItem(slot) === receipt) localStorage.removeItem(slot);
                 } catch (err) { /* A retained key can only replay its original result. */ }
@@ -176,15 +185,14 @@ Deneb.network = {
             slot = 'deneb-upload-' + Array.from(new window.Uint8Array(digest), function(byte) {
                 return byte.toString(16).padStart(2, '0');
             }).join('');
-            return Deneb.network.reserveUpload(slot);
+            return Deneb.network.reserveUpload(slot, controller.signal);
         }).then(function(key) {
+            if (controller.signal.aborted || Deneb.network.transfer !== task) return;
             receipt = key;
             if (!/^[0-9a-f]{32}$/.test(receipt) || localStorage.getItem(slot) !== receipt)
                 throw new Error('Upload reservation unavailable');
             req.open('POST', '/api/v1/print_job');
             req.setRequestHeader('Idempotency-Key', receipt);
-            task.sent = false;
-            Deneb.network.renderTransfer();
             armTimeout(30000);
             req.setRequestHeader('X-Deneb-Request', '1');
             if (Deneb.api.token) req.setRequestHeader('Authorization', 'Bearer ' + Deneb.api.token);

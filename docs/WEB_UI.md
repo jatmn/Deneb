@@ -43,8 +43,9 @@ connection and print state, temperatures and controller counters.
 
 In **Jobs**, select a G-code or UFP file. Confirm **Upload and print**
 only after checking the build plate. The printer may start immediately.
-The 50 MiB request limit includes multipart headers. You can cancel while
-the browser is sending the file. If the result is uncertain, check Jobs
+The 50 MiB request limit includes multipart headers. You can cancel during
+reservation or file transfer. If another job is pending, wait for the queue
+to clear before submitting the same file again. If the result is uncertain, check Jobs
 and the printer before retrying. Stopping a transfer does not stop a print.
 See the [host evidence and remaining target checks](evidence/WEB_WIFI_2026-12-12.md).
 
@@ -210,7 +211,7 @@ Implemented local API surface:
 - `POST /api/v1/print_job` — multipart upload and start handler. The
   interactive browser includes the reserved `Idempotency-Key` on each
   attempt. [Retry tests](evidence/UPLOAD_RECEIPTS_2026-12-12.md) cover
-  loss of the response after the original job has finished.
+  refusals before registration and lost replies after acceptance.
 - `PUT /api/v1/print_job/state` — pause/resume/cancel
 - `GET /cluster-api/v1/materials` and `POST /cluster-api/v1/materials` — Cura material compatibility data/import
 - `GET /cluster-api/v1/printers` — Cura local-network single-printer status

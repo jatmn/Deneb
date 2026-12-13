@@ -16,11 +16,12 @@ Deneb.api = {
     lastStatusSequence: 0,
     statusCallbacks: [],
 
-    request: function(method, path, body) {
+    request: function(method, path, body, signal) {
         var opts = {
             method: method,
             headers: { 'X-Deneb-Request': '1' }
         };
+        if (signal) opts.signal = signal;
         if (this.token) {
             opts.headers['Authorization'] = 'Bearer ' + this.token;
         }
@@ -54,7 +55,7 @@ Deneb.api = {
     },
 
     get: function(path) { return this.request('GET', path); },
-    post: function(path, body) { return this.request('POST', path, body); },
+    post: function(path, body, signal) { return this.request('POST', path, body, signal); },
     put: function(path, body) { return this.request('PUT', path, body); },
 
     jog: function(axis, distance) {
