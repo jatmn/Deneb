@@ -248,4 +248,32 @@ git -C "$repo" add .
 git -C "$repo" commit -qm image-workflow
 assert_lanes false true false "$(run_selector pull_request)"
 
+# Run the actual native-validation step, including its failure paths.
+# A missing result is an empty string in a workflow expression.
+gate="$TMP_DIR/native-result.sh"
+awk '
+    /^  native-validation:$/ { job = 1; next }
+    /^  [^ ]/ { job = 0 }
+    job && /^      - name: Enforce native results$/ { step = 1; next }
+    step && /^        run: \|$/ { body = 1; next }
+    body && /^          / { print substr($0, 11); next }
+    body && NF { exit }
+' "$SCRIPT_DIR/../.github/workflows/ci.yml" > "$gate"
+test -s "$gate"
+results=(success failure cancelled skipped '')
+for fixtures in "${results[@]}"; do
+    for builds in "${results[@]}"; do
+        expected=fail
+        if [[ $fixtures == success && $builds == success ]]; then expected=pass; fi
+        actual=fail
+        if SELFTESTS="$fixtures" BUILDS="$builds" bash -e "$gate" > /dev/null; then actual=pass; fi
+        if [[ $actual != "$expected" ]]; then
+            printf 'native-validation: fixtures=%s builds=%s expected %s, got %s\n' \
+                "$fixtures" "$builds" "$expected" "$actual" >&2
+            exit 1
+        fi
+    done
+done
+printf 'Native validation result combinations: PASS\n'
+
 printf 'CI validation selector self-test: PASS\n'

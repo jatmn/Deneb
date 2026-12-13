@@ -515,11 +515,11 @@ jobs:
           cmake --build build/ci-dfsvc --parallel
           ctest --test-dir build/ci-dfsvc --output-on-failure
 
-  # Keep the required check even if a selected job fails or is skipped.
+  # Enforce both results unless the entire workflow was cancelled.
   native-validation:
     needs: [select-validation, native-selftests, native-builds]
     if: >-
-      always() &&
+      !cancelled() &&
       (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
       needs.select-validation.outputs.native != 'false'
     runs-on: ubuntu-24.04
@@ -531,5 +531,4 @@ jobs:
           BUILDS: ${{ needs.native-builds.result }}
         run: |
           printf 'native-selftests=%s native-builds=%s\n' "$SELFTESTS" "$BUILDS"
-          test "$SELFTESTS" = success
-          test "$BUILDS" = success
+          [[ "$SELFTESTS" == success && "$BUILDS" == success ]]
