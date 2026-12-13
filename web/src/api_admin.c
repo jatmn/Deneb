@@ -12,7 +12,7 @@
 static void reject(http_response_t *resp, int code)
 {
     resp->status_code = code;
-    api_http_set_body_str(resp, "{\"message\":\"Settings unavailable\"}");
+    api_http_set_body_str(resp, "{\"message\":\"Settings unavailable\",\"outcome\":\"rejected\"}");
 }
 
 /* Authentication already ran in api_http_route. Only the image's HTTPS

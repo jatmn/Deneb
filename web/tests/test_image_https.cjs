@@ -374,7 +374,9 @@ touch changed
     slow.catch(() => {});
     await until(() => fs.existsSync(path.join(root, 'waiting')), 'password helper did not start');
     // The helper is waiting for this test. No response can depend on its exit.
-    assert.equal((await request(true, admin)).status, 503);
+    const busy = await request(true, admin);
+    assert.equal(busy.status, 503);
+    assert.equal(JSON.parse(busy.data).outcome, 'rejected');
     const keepalive = Promise.all(streams.map(stream => once(stream, 'data')));
     const [rest, cura] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
     assert.equal(rest.status, 200);

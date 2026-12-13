@@ -44,9 +44,7 @@ Deneb.api = {
                 return r.json().catch(function() { return {}; }).then(function(data) {
                     if (!r.ok) {
                         var error = new Error(data.message || ('HTTP ' + r.status));
-                        error.rejected = data.outcome !== 'unknown' &&
-                            (r.status === 400 || r.status === 403 ||
-                            (r.status === 503 && data.message === 'Settings unavailable'));
+                        error.rejected = data.outcome === 'rejected';
                         throw error;
                     }
                     return data;
