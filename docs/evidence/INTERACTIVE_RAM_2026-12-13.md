@@ -222,13 +222,17 @@ bootloader exchanges and did not exercise the physical USB controller.
 with the stick out and inserted it at the confirmed prompt. This test
 used the same USB copy of the manual full build at `dcceb8c`. Loading
 at `0x80000000` took about 440 seconds including the wait for quiet.
-Only `0662` survived in the length field. A further digit on the
-prompt line was not part of the length.
+Only `0662` survived in the length field. The runner also counted a
+`2` from the prompt line. Visual review excluded that digit. The
+loaded length remained unknown when the runner proceeded to the CRC.
 
-**Partial CRC only.** Ten requests over `0xa13a61` bytes produced one
-automatic partial match. Manual review accepted the readable fragments
-`62cc9`, `869`, `68` and `62c` from replies 4, 6, 7 and 9. The digits
-matched `682c6cc9` in order. The decision was recorded before proceeding.
+**Partial CRC only.** Of ten replies over `0xa13a61` bytes, only
+`62cc9` met the runner's five-digit minimum for a partial match.
+The automatic check needed three such matches or one exact reply,
+so it paused. Under the owner's visual review rule, the assistant
+accepted four fragments from replies 4, 6, 7 and 9 (`62cc9`, `869`,
+`68` and `62c`). Each matched `682c6cc9` in order with missing digits
+only. The assistant recorded that decision before continuing.
 The restored runner sent `usb stop` once and then `go 0x80000000`
 after the quiet wait. The damaged reply did not verify USB shutdown.
 
@@ -280,13 +284,19 @@ heating or network configuration change was requested.
 ## Remaining checks
 
 None of the four attempts verified the full RAM checksum. The private
-runner logged the length digits but did not enforce the length. For
-any future load, stop before the CRC step on a confirmed wrong length.
-A damaged field with missing digits leaves the length unknown. Stop
-before kernel entry on a conflicting CRC or an undecided result after
-manual review. Record any partial decision and its basis before
-continuing under the owner's rule. Each reboot needs separate owner
-approval. Keep one serial session through startup.
+runner logged the length digits and proceeded directly to the CRC.
+It did not enforce a length check.
+
+For a future boot, include the owner's decision on an unreadable length
+in that reboot's approval. If missing digits leave the length unknown,
+stop unless the owner allowed that case for this boot. A confirmed
+wrong length always stops the attempt before the CRC step. Enforcing
+these decisions before the CRC requires a change to the private runner.
+
+Stop before kernel entry on a conflicting CRC or an undecided result
+after visual review. Record any partial decision and its basis before
+continuing under the owner's rule. Keep one serial session through
+startup.
 
 **TARGET · NOT TESTED** · Turning Web UI off from the touchscreen,
 access from another computer and persistence across an installation
