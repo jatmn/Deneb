@@ -170,7 +170,7 @@ Deneb.ui = {
         var abort = document.getElementById('abort-print-btn');
         var disabled = !(data.is_printing || data.is_paused ||
             (data.status === 'heating' && data.native_stop_allowed));
-        if (abort.disabled !== disabled) abort.disabled = disabled;
+        if (abort && abort.disabled !== disabled) abort.disabled = disabled;
     },
 
     updateJobsPage: function(data) {

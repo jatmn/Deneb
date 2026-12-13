@@ -23,6 +23,17 @@ done
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# Invalid combinations must fail before any build, even with an empty cache.
+for mode in --incremental --build-cache --stock-ram-verifier; do
+    args=("$mode")
+    if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
+    if bash "$script_dir/build.sh" --interactive-ram "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
+        echo "FAIL: accepted $mode with the interactive preview" >&2
+        exit 1
+    fi
+    grep -Fq -- '--interactive-ram needs a full build' "$tmp/log"
+done
+
 # Evaluate the package metadata with an empty OpenWrt make harness.
 # Changing the common profile must change the dependencies and the build.
 pkg="$tmp/package/deneb"

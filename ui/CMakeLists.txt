@@ -496,6 +496,18 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread -Wl,--wrap=system)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 
+    add_executable(deneb-preview-tests tests/test_ram_preview.c
+        src/screens/screen_home.c src/screens/screen_settings.c src/screens/screen_maintenance.c
+        src/app_fonts.c src/screen_mgr.c src/locale.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
+        ../common/print/background_action.c)
+    target_include_directories(deneb-preview-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-preview-tests PRIVATE DENEB_RAM_PREVIEW DENEB_STATUS_ONLY
+        DENEB_IMAGE_ADMIN DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE
+        DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
+    target_link_libraries(deneb-preview-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-preview-tests COMMAND deneb-preview-tests)
+
     add_executable(deneb-status-screen-tests
         tests/test_status_screen.c
         src/app_fonts.c

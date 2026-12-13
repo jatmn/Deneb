@@ -72,6 +72,16 @@ assert.equal(fields['connection-help'].hidden, false);
 ui.updateStatus(idle);
 assert.equal(fields.content.hidden, false);
 assert.equal(fields['connection-help'].hidden, true);
+// Live updates also work in the read-only dashboard, which omits Stop.
+context.Deneb.ramPreview = true;
+assert.doesNotMatch(ui.pages.status(), /abort-print-btn/);
+delete fields['abort-print-btn'];
+fields['nozzle-temp'] = {};
+ui.updateStatus({...idle, nozzle_temp_cur: 22});
+ui.updateStatus({...idle, nozzle_temp_cur: 23});
+assert.equal(fields['nozzle-temp'].textContent, '23.0');
+context.Deneb.ramPreview = false;
+assert.match(ui.pages.status(), /abort-print-btn/);
 // Render with the exact Web resources served by the locale endpoint.
 context.localStorage = {getItem: () => null};
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);
