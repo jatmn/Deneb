@@ -213,6 +213,15 @@ later ABORT cleans up standalone heater activity. Clients must
 handle a superseding operation or service restart instead of waiting forever
 for a lost result.
 
+Leveling starts with `MACRO<{"macro":"buildplate_level_step1.gcode"}`.
+Wait for that operation to report complete. Step 2 then takes
+`MACRO<{"macro":"buildplate_level_step2.gcode","previous":"123"}`,
+replacing `123` with the exact decimal ID of Step 1. Use the same field
+for `buildplate_level_step3.gcode`, `buildplate_level_step4.gcode` and
+`buildplate_level_finish.gcode`, each naming its immediate predecessor.
+Keep this compact field order. Restart at Step 1 after cancellation,
+expiry, interruption or service restart. Raw manual extrusion is refused.
+
 Macros use the same bounded 64-command manual queue as G-code, reserving a slot
 for a final `M400`. Dispatch remains available while the poll loop executes
 commands. Completion requires the final barrier and all outstanding ACKs;

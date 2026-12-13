@@ -3,7 +3,7 @@
 # One passive /proc sample. No command lines, file names, addresses or logs.
 set -eu
 export LC_ALL=C
-[ "$#" = 1 ] || { echo 'supply one workload label' >&2; exit 2; }
+[ "$#" = 1 ] || [ "$#" = 2 ] || { echo 'supply a workload and optional expected service list' >&2; exit 2; }
 case $1 in
     idle|sse1|sse4|poll|upload|active|drain|restart|recovered) phase=$1 ;;
     *) echo 'unknown workload' >&2; exit 2 ;;
@@ -71,6 +71,11 @@ read_sample() {
         "$phase" "$uptime" "$service" "${before% *}" "${after#* }" "$memory" "$fds" "$net"
 }
 rc=0
+expected=${2-lighttpd,deneb-api,deneb-mdns,deneb-printsvc}
+case "$expected" in ''|,*|*,|*,,*|*[!a-z,-]*) exit 2;; esac
+for name in $(printf '%s' "$expected" | tr ',' ' '); do
+    case "$name" in lighttpd|deneb-api|deneb-mdns|deneb-printsvc|deneb-dfsvc) ;; *) exit 2;; esac
+done
 for service in lighttpd deneb-api deneb-mdns deneb-printsvc deneb-dfsvc; do
     owners=0
     for dir in "$root"/[0-9]*; do
@@ -85,5 +90,8 @@ for service in lighttpd deneb-api deneb-mdns deneb-printsvc deneb-dfsvc; do
     done
     printf 'phase=%s uptime_s=%s service=%s owners=%s\n' "$phase" "$uptime" "$service" "$owners"
     if [ "$owners" -gt 1 ]; then rc=1; fi
+    case ",$expected," in
+        *,"$service",*) if [ "$owners" -eq 0 ]; then rc=1; fi ;;
+    esac
 done
 exit "$rc"

@@ -46,7 +46,10 @@ been measured here.
 [The sampling tool](../../tools/sample-image-services.sh) takes one
 read-only Linux sample per invocation. Use the workload labels `idle`,
 `sse1`, `sse4`, `poll`, `upload`, `active`, `drain`, `restart` and
-`recovered` during a separately supervised test. It starts no services
+`recovered` during a separately supervised test. By default lighttpd, deneb-api, deneb-mdns and deneb-printsvc
+must each have one owner. Pass a comma-separated second argument for
+another expected set, including deneb-dfsvc during cloud tests. Duplicate
+owners and incomplete reads fail even for optional services. It starts no services
 or traffic. Compare CPU tick deltas for the same start time and elapsed
 uptime, RSS, private memory, descriptors and socket counts for each
 service. Treat missing expected services, duplicate owners, unreadable

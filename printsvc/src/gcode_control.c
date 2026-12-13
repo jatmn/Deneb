@@ -352,16 +352,29 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
     if (!svc || !cmd || !reply || !reply_sz)
         return -1;
 
-    /* Retire the previous touchscreen pair. It lacks the target the
-     * operator selected and therefore cannot satisfy material admission. */
-    if (cmd->gcode_count == 2 && !strcmp(cmd->gcode[0], DENEB_GCODE_RESET_EXTRUDER)) {
-        deneb_gcode_material_move_sequence_t seq;
-        for (int unload = 0; unload <= 1; ++unload) {
-            if (!deneb_gcode_build_material_move_sequence(unload, &seq) &&
-                !strcmp(cmd->gcode[1], seq.move)) {
-                deneb_command_reply_error(reply, reply_sz, "material target required");
-                return -1;
+    /* The manual RPC accepts no extruder field or firmware retract/prime.
+     * Inspect every command, including compact and numbered forms. Only
+     * the named, temperature-gated operation may queue a material move. */
+    for (size_t i = 0; i < cmd->gcode_count; ++i) {
+        const char *line = cmd->gcode[i];
+        while (isspace((unsigned char)*line)) ++line;
+        /* The rewriter consumes display messages without sending them. */
+        if (!strncmp(line, "M117", 4) && isspace((unsigned char)line[4]))
+            continue;
+        for (const char *p = line; *p && *p != ';'; ++p) {
+            int c = toupper((unsigned char)*p);
+            if (c == 'G') {
+                const char *code = p + 1;
+                while (isspace((unsigned char)*code) || *code == '0') ++code;
+                if ((strncmp(code, "280", 3) || isdigit((unsigned char)code[3])) &&
+                    (strncmp(code, "10", 2) || isdigit((unsigned char)code[2])) &&
+                    (strncmp(code, "11", 2) || isdigit((unsigned char)code[2])))
+                    continue;
+            } else if (c != 'E') {
+                continue;
             }
+            deneb_command_reply_error(reply, reply_sz, "material target required");
+            return -1;
         }
     }
 

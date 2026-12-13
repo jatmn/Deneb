@@ -77,6 +77,11 @@ int main(void)
     deneb_print_service_init(&svc);
     svc.serial.fd = wire[0];
     svc.serial_ready = 1;
+    assert(submit("GCODE<[\"G92 E0\",\"G1 E360 F90\"]") < 0);
+    assert(submit("GCODE<[\"n50g1e-1f60\"]") < 0);
+    assert(submit("GCODE<[\"G280\"]") < 0);
+    assert(submit("GCODE<[\"G1 X1\",\"G1E1\"]") < 0);
+    assert(!svc.gcode_queue_active && !svc.flow.sent_count);
     assert(submit("GCODE<[\"G92 E0\",\"G1 E360 F60\"]") < 0);
     assert(submit("GCODE<[\"G92 E0\",\"G1 E-360 F300\"]") < 0);
     assert(submit("MACRO<{\"macro\":\"deneb_material\",\"action\":\"set\",\"target\":210,\"previous\":0}x") < 0);
