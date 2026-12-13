@@ -129,6 +129,10 @@ IFS= read -r first
 IFS= read -r second
 test "$first" = "$second"
 test -n "$first"
+if test -f hold; then
+    touch waiting
+    while test -f hold; do sleep 0.02; done
+fi
 touch changed
 `);
     fs.mkdirSync(path.join(root, 'tmp'));
@@ -286,6 +290,26 @@ touch changed
     assert.equal(fs.readFileSync(path.join(root, 'setting'), 'utf8').trim(), '0');
     assert.equal(fs.existsSync(path.join(root, 'enabled')), false);
     assert.equal(JSON.parse((await request(true, admin)).data).ssh, false);
+    async function until(check, reason) {
+        for (let i = 0; i < 300; ++i) {
+            if (check()) return;
+            await delay(20);
+        }
+        assert.fail(reason);
+    }
+    fs.writeFileSync(path.join(root, 'hold'), '');
+    const slow = password(issue() + '\ntest example');
+    slow.catch(() => {});
+    await until(() => fs.existsSync(path.join(root, 'waiting')), 'password helper did not start');
+    // The helper is waiting for this test. No response can depend on its exit.
+    assert.equal((await request(true, admin)).status, 503);
+    const [rest, cura] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
+    assert.equal(rest.status, 200);
+    assert.equal(cura.data, '[]');
+    assert.match(rest.headers['cache-control'], /no-store/);
+    fs.unlinkSync(path.join(root, 'hold'));
+    assert.equal((await slow).status, 200);
+    fs.unlinkSync(path.join(root, 'changed'));
     const fresh = issue();
     for (const invalid of ['', 'short', '          ', 'x'.repeat(64), 'double\nline', 'body\x00cut'])
         assert.equal((await password(fresh + '\n' + invalid)).status, 400);
@@ -295,6 +319,12 @@ touch changed
     assert.equal(fs.existsSync(path.join(root, 'changed')), true);
     assert.equal((await password(fresh + '\ntest example')).status, 403);
     // Swap only the document root while the same proxy continues serving both APIs.
+    const pendingPages = www + '.next';
+    fs.writeFileSync(pendingPages, 'unrelated');
+    assert.notEqual(spawnSync(pages, ['off'], { cwd: root }).status, 0);
+    assert.equal(fs.readFileSync(pendingPages, 'utf8'), 'unrelated');
+    fs.unlinkSync(pendingPages);
+    fs.symlinkSync('../usr/share/deneb/empty', pendingPages);
     for (const visible of [false, true]) {
         assert.equal(spawnSync(pages, [visible ? 'on' : 'off'], { cwd: root }).status, 0);
         assert.equal((await request(true, '/index.html')).status, visible ? 200 : 404);

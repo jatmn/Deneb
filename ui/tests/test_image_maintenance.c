@@ -42,7 +42,20 @@ static void check_usb(void)
     assert(!symlink("omega2.bin", "usb/link.deneb"));
     assert(!mkfifo("usb/pipe.deneb", 0600));
     assert(count_candidates() == 1);
+    /* Model a detached reader across Back and reopen. The global scan
+     * slot stays occupied, but the old count belongs to neither new view. */
     screen_mgr_push(&screen_update);
+    atomic_store(&result, SCANNING);
+    requested = true;
+    screen_mgr_pop();
+    screen_mgr_push(&screen_update);
+    screen_update.refresh();
+    assert(lv_obj_has_state(scan_button, LV_STATE_DISABLED));
+    scan_usb(NULL);
+    assert(!requested && atomic_load(&result) == SCANNING);
+    atomic_store(&result, 47);
+    screen_update.refresh();
+    assert(!lv_obj_has_state(scan_button, LV_STATE_DISABLED));
     lv_obj_t *screen = visible();
     assert(strstr(lv_label_get_text(lv_obj_get_child(screen, 0)), "Version"));
     lv_obj_t *count = lv_obj_get_child(screen, 1);

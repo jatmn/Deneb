@@ -157,10 +157,10 @@ bool deneb_ssh_password_set(const char *password)
 
 /* Swap only the static document root. API and Cura keep their proxy routes
  * and the API serves its locales from the immutable directory directly. */
-int deneb_web_pages_enabled(void)
+static int pages_target(const char *path)
 {
     char target[64];
-    ssize_t n = readlink(PAGES, target, sizeof(target) - 1);
+    ssize_t n = readlink(path, target, sizeof(target) - 1);
     if (n < 0) return -1;
     target[n] = '\0';
     if (!strcmp(target, VISIBLE)) return 1;
@@ -168,11 +168,22 @@ int deneb_web_pages_enabled(void)
     return -1;
 }
 
+int deneb_web_pages_enabled(void)
+{
+    return pages_target(PAGES);
+}
+
 bool deneb_web_pages_set(bool enabled)
 {
     struct locks locks;
     if (!acquire(&locks)) return false;
     bool ok = false;
+    /* A crash can leave a prepared link behind. Under the admin lock,
+     * recover only one of our two known targets. Preserve foreign files. */
+    if (pages_target(PAGES ".next") >= 0 && unlink(PAGES ".next")) {
+        release(&locks);
+        return false;
+    }
     if (deneb_web_pages_enabled() >= 0 &&
         !symlink(enabled ? VISIBLE : HIDDEN, PAGES ".next")) {
         ok = !rename(PAGES ".next", PAGES);

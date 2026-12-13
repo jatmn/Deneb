@@ -125,6 +125,8 @@ static void refresh_scan(void)
 static void scan_usb(lv_event_t *event)
 {
     (void)event;
+    /* Only this UI thread can start a reader. Leaving the screen never
+     * resets SCANNING, and the worker publishes exactly once, at exit. */
     if (atomic_load(&result) == SCANNING)
         return;
     requested = true;

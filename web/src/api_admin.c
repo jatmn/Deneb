@@ -23,6 +23,10 @@ static bool allowed(const http_request_t *req, http_response_t *resp)
         reject(resp, 403);
         return false;
     }
+    if (resp->admin_action == ADMIN_BUSY) {
+        reject(resp, 503);
+        return false;
+    }
     if (req->query[0] || (strcmp(req->method, "GET") &&
         (strcmp(req->content_type, "text/plain") ||
          req->body_len != (int)strlen(req->body)))) {
@@ -34,7 +38,11 @@ static bool allowed(const http_request_t *req, http_response_t *resp)
 
 void api_admin_get(const http_request_t *req, http_response_t *resp)
 {
-    if (!allowed(req, resp)) return;
+    if (allowed(req, resp)) resp->admin_action = ADMIN_READ;
+}
+
+static void read_settings(http_response_t *resp)
+{
     deneb_sd_layout_t layout;
     unsigned long long data = 0, logs = 0;
     if (deneb_sd_format_plan(&layout)) {
@@ -54,10 +62,8 @@ void api_admin_ssh_put(const http_request_t *req, http_response_t *resp)
     if (!allowed(req, resp)) return;
     if (strcmp(req->body, "on") && strcmp(req->body, "off"))
         reject(resp, 400);
-    else if (!deneb_ssh_set(!strcmp(req->body, "on")))
-        reject(resp, 503);
     else
-        api_http_set_body_str(resp, "{\"saved\":true}");
+        resp->admin_action = !strcmp(req->body, "on") ? ADMIN_SSH_ON : ADMIN_SSH_OFF;
 }
 
 /* Two lines of text. A fresh pairing code (empty for a signed-in owner),
@@ -85,7 +91,35 @@ void api_admin_password_put(const http_request_t *req, http_response_t *resp)
         reject(resp, 403);
         return;
     }
-    if (!deneb_ssh_password_set(split + 1))
+    size_t len = strlen(split + 1);
+    if (len >= sizeof(resp->admin_password)) {
+        reject(resp, 400);
+        return;
+    }
+    memcpy(resp->admin_password, split + 1, len + 1);
+    resp->admin_action = ADMIN_PASSWORD;
+}
+
+void api_admin_execute(http_response_t *resp)
+{
+    bool saved;
+    switch (resp->admin_action) {
+    case ADMIN_READ:
+        read_settings(resp);
+        return;
+    case ADMIN_PASSWORD:
+        saved = deneb_ssh_password_set(resp->admin_password);
+        memset(resp->admin_password, 0, sizeof(resp->admin_password));
+        break;
+    case ADMIN_SSH_ON:
+    case ADMIN_SSH_OFF:
+        saved = deneb_ssh_set(resp->admin_action == ADMIN_SSH_ON);
+        break;
+    default:
+        saved = false;
+        break;
+    }
+    if (!saved)
         reject(resp, 503);
     else
         api_http_set_body_str(resp, "{\"saved\":true}");
