@@ -82,7 +82,6 @@ int backend_send_gcode(const char *line)
     return 0;
 }
 int backend_send_macro(const char *macro) { assert(macro && *macro); return macro_rc; }
-uint64_t backend_get_last_operation(void) { return 0; }
 int backend_cancel_manual(uint64_t operation)
 {
     cancel_requested = operation;

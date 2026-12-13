@@ -86,7 +86,6 @@ uint64_t backend_new_manual_request(void)
 {
     return (UINT64_C(1) << 63) + ++material_requests;
 }
-uint64_t backend_get_last_operation(void) { return 0; }
 int backend_send_command(const char *verb, const char *payload)
 {
     static const struct { const char *action; int target, previous; } moves[] = {
