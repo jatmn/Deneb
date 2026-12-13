@@ -11,6 +11,7 @@
 
 #include "backend_comm.h"
 #include "command_format.h"
+#include "manual_request.h"
 #include "json_field.h"
 #include "pending_job_dispatch.h"
 #include "pending_job_file.h"
@@ -27,13 +28,21 @@
 
 #define BACKEND_RPC_TIMEOUT_MS 1000
 
-static uint64_t last_operation_id;
-uint64_t backend_get_last_operation(void) { return last_operation_id; }
+uint64_t backend_new_manual_request(void)
+{
+    static uint64_t last;
+    uint64_t request = deneb_manual_request_now();
+    if (request <= last)
+        return 0;
+    last = request;
+    return request;
+}
 
 #ifdef BACKEND_COMM_STUB
 
 /* ========== STUB IMPLEMENTATION (for host testing without ZMQ) ========== */
 
+static uint64_t stub_operation_id;
 static printer_state_t state = {
     .nozzle_temp_cur = 0, .nozzle_temp_set = 0,
     .bed_temp_cur = 0, .bed_temp_set = 0,
@@ -95,8 +104,8 @@ int backend_manual_action_allowed(void)
 }
 int backend_is_stop_print_inflight(void) { return 0; }
 int backend_send_gcode(const char *gcode) { (void)gcode; return 0; }
-int backend_send_gcodes(const char *const *gcodes, size_t count) { (void)gcodes; (void)count; state.manual_id = ++last_operation_id; state.manual_state = DENEB_MANUAL_COMPLETE; return 0; }
-int backend_send_macro(const char *macro) { (void)macro; state.manual_id = ++last_operation_id; state.manual_state = DENEB_MANUAL_COMPLETE; return 0; }
+int backend_send_gcodes(const char *const *gcodes, size_t count) { (void)gcodes; (void)count; state.manual_id = ++stub_operation_id; state.manual_state = DENEB_MANUAL_COMPLETE; return 0; }
+int backend_send_macro(const char *macro) { (void)macro; state.manual_id = ++stub_operation_id; state.manual_state = DENEB_MANUAL_COMPLETE; return 0; }
 int backend_send_job(const char *path, const char *source, const char *uuid,
                      float bed_target, float head_target)
 {
@@ -110,7 +119,17 @@ int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
     (void)instruction;
     return 0;
 }
-int backend_send_command(const char *cmd, const char *args) { (void)cmd; (void)args; return 0; }
+int backend_send_command(const char *cmd, const char *args)
+{
+    char id[24];
+    if (cmd && args && !strcmp(cmd, DENEB_COMMAND_VERB_MACRO) &&
+        !deneb_json_get_value(args, "request", id, sizeof(id)) &&
+        !strstr(args, "\"action\":\"set\"")) {
+        state.manual_id = deneb_manual_id_parse(id);
+        state.manual_state = DENEB_MANUAL_COMPLETE;
+    }
+    return 0;
+}
 int backend_abort_print(void) { return 0; }
 int backend_cancel_manual(uint64_t operation)
 {
@@ -576,18 +595,6 @@ static int send_rpc(const char *msg, size_t len)
         }
         int result = deneb_command_reply_result(
             zmq_msg_data(&reply), zmq_msg_size(&reply));
-        last_operation_id = 0;
-        if (result == 0) {
-            char json[1025];
-            size_t size = zmq_msg_size(&reply);
-            if (size >= sizeof(json))
-                size = sizeof(json) - 1;
-            memcpy(json, zmq_msg_data(&reply), size);
-            json[size] = '\0';
-            char id[32] = {0};
-            if (deneb_json_get_value(json, "operation", id, sizeof(id)) == 0)
-                last_operation_id = deneb_manual_id_parse(id);
-        }
         zmq_msg_close(&reply);
         return result;
     }
@@ -631,6 +638,7 @@ int backend_send_macro(const char *macro)
     int len = deneb_command_format_macro(macro, msg, sizeof(msg));
     return send_formatted_rpc(msg, len, sizeof(msg));
 }
+
 
 int backend_send_job(const char *path, const char *source, const char *uuid,
                      float bed_target, float head_target)

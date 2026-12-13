@@ -86,7 +86,7 @@ backend.
 
 | Responsibility | Direction |
 | --- | --- |
-| Static files, MIME types, index handling | **lighttpd**; add cache validators and immutable caching for versioned assets |
+| Static files, MIME types, index handling | **lighttpd** serves static responses with cache validators. The image caches digest-named JS and CSS as immutable |
 | HTTP connection handling, keep-alive, headers, limits, timeouts, slow clients | **lighttpd** wherever supported and measured |
 | Security headers and sensitive-path denial | **lighttpd** |
 | Maintenance/degraded page while the API restarts | **lighttpd** |
@@ -101,7 +101,7 @@ backend.
 The image uses built-in `mod_redirect`, `mod_access` and `mod_setenv`
 with `mod_proxy` and `mod_mbedtls` as loadable modules. The maintenance
 service controls the whole proxy and its API. Stopping both is distinct
-from the planned browser-only switch, which must leave Cura available.
+from the interactive browser-only switch, which leaves Cura available.
 
 The stock-based lighttpd 1.4.85 build includes only `mod_access`,
 `mod_alias`, `mod_indexfile`, `mod_staticfile`, `mod_setenv`, and `mod_proxy`.
@@ -119,7 +119,7 @@ streaming uploads, SSE, Cura compatibility, and recovery behavior.
 
 | Finding | Implication |
 | --- | --- |
-| The image's lighttpd configuration sets 30-second network read and write idle limits and caps ordinary bodies at 4 KiB | Multipart POSTs allow 50 MiB including form overhead. Both HTTP and HTTPS reject larger declared bodies at the proxy. |
+| The image's lighttpd configuration sets 30-second network read and write idle limits and caps ordinary bodies at 4 KiB | Only multipart POSTs to the print upload routes allow 50 MiB including form overhead. Both HTTP and HTTPS reject larger declared bodies at the proxy. |
 | lighttpd `server.max-connections` is 8 and the API `MAX_SSE_CLIENTS` is 4 | The limits and proxy/backend connection accounting must be tested together; do not merely raise limits without resource and denial-of-service bounds. |
 | lighttpd streams SSE responses and `deneb-api` releases the client slot when the proxy disconnects | The host proxy test verifies that all four connections return to the descriptor baseline after disconnect. |
 | lighttpd streams multipart bodies with a known length. The API writes one chunk of up to 8 KiB per ready upload, limits pending bodies to 50 MiB in total, and closes an upload after 30 seconds without progress | REST and SSE can continue while an upload is waiting on the client. The API releases incomplete bodies when the proxy disconnects. Lighttpd decodes chunked requests before forwarding them. |
@@ -143,6 +143,13 @@ shuts down. The [lifecycle regression](evidence/WEB_API_LIFECYCLE_2026-12-11.md)
 covers split requests, idle peers, a second API owner and four streams
 reconnecting through the running proxy after an API restart. The installed
 starvation and descriptor behavior still require a current-image retest.
+
+The [image HTTPS recovery test](evidence/WEB_RECOVERY_2026-12-12.md)
+keeps four live streams open during a delayed settings operation. A fifth
+receives HTTP 503. When both live delivery and REST polling fail, the
+browser hides stale print controls and links to `/maintenance.html`. That
+page works while the proxy is up and the Web pages are enabled. It cannot
+report whether a job is still running. Check the printer before retrying.
 
 The frontend should remain framework-free. Product work
 should focus on lifecycle accuracy, storage/upload UX, security, diagnostics,

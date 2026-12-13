@@ -9,6 +9,7 @@
 #include "print_state_rules.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 
 static int runtime_valid(const deneb_motion_runtime_t *runtime)
@@ -22,6 +23,8 @@ int deneb_motion_runtime_open(deneb_motion_runtime_t *runtime)
     if (!runtime_valid(runtime))
         return -1;
 
+    runtime->status->material_sample_ms = 0;
+    runtime->status->material_probe_ms = 0;
     if (deneb_serial_open(runtime->serial, DENEB_PRINTSVC_SERIAL_DEVICE,
                           DENEB_PRINTSVC_SERIAL_BAUD) == 0) {
         *runtime->serial_ready = 1;
@@ -29,6 +32,8 @@ int deneb_motion_runtime_open(deneb_motion_runtime_t *runtime)
     }
 
     *runtime->serial_ready = 0;
+    runtime->status->material_sample_ms = 0;
+    runtime->status->material_probe_ms = 0;
     return -1;
 }
 
@@ -36,10 +41,24 @@ int deneb_motion_runtime_open(deneb_motion_runtime_t *runtime)
  * numbered ACK. Accept only that order, with no second or late reading.
  * ACK-through, legacy "ok" and resend cannot substitute for this ACK. */
 static void observe_resume_probe(deneb_resume_probe_t *probe, const char *line,
-                                 bool head, bool bed, bool acknowledged)
+                                 bool head, bool bed, bool position, bool acknowledged)
 {
     if (!probe)
         return;
+    /* Only the position line following this poll's temperature ACK can
+     * corroborate the held position. A bare ACK must never reuse the
+     * position cached when Pause started. */
+    if (probe->confirmed && probe->position_expected) {
+        if (position && !probe->position_seen && !acknowledged) {
+            probe->position_seen = true;
+            return;
+        }
+        probe->position_expected = false;
+        probe->position_confirmed = probe->position_seen && acknowledged &&
+                                   deneb_flow_matches_ack(line, probe->position_sequence);
+    } else if (position) {
+        probe->position_confirmed = false;
+    }
     if (probe->pending && !probe->has_head && head && !acknowledged &&
         strncmp(line, "T0:", 3) == 0) {
         probe->has_head = true;
@@ -52,6 +71,31 @@ static void observe_resume_probe(deneb_resume_probe_t *probe, const char *line,
         probe->confirmed = true;
     } else if (probe->pending || head || bed) {
         probe->pending = probe->confirmed = probe->previous_hot = false;
+    }
+}
+
+/* Bind a complete Connect T0 pair to the following numbered M105 ACK.
+ * Date it from the request so a delayed reply cannot refresh stale heat. */
+static void observe_material_probe(deneb_status_t *s, const char *line,
+                                   bool head, bool acknowledged)
+{
+    if (head || strstr(line, "T0:") || strstr(line, "T:")) {
+        s->material_sample_ms = 0;
+        int end = 0;
+        float current, target;
+        if (s->material_probe_ms > 0 && !s->material_probe_seen && head &&
+            sscanf(line, "T0:%f /%f%n", &current, &target, &end) == 2 && end > 0 &&
+            (!line[end] || isspace((unsigned char)line[end]) || line[end] == '@') &&
+            !strstr(line + end, "T0:") && !strstr(line + end, "T:") &&
+            current == s->head_t_cur && target == s->head_report_target) {
+            s->material_probe_seen = true;
+            return;
+        }
+    }
+    if (s->material_probe_ms > 0) {
+        s->material_sample_ms = s->material_probe_seen && acknowledged &&
+            deneb_flow_matches_ack(line, s->material_probe_sequence) ? s->material_probe_ms : 0;
+        s->material_probe_ms = 0;
     }
 }
 
@@ -104,6 +148,8 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
         int flow_rc = deneb_motion_observer_handle_line(
             runtime->status, runtime->heater_wait, runtime->flow, line,
             &resend_sequence);
+        observe_material_probe(runtime->status, line, status->head_report_count != heads,
+                               runtime->flow->ack_count != acks);
         /* Faults dominate all subsequent transport recovery, including lines
          * in this same read batch. ACKs/temperatures may still be observed. */
         if (runtime->status->fault || runtime->status->state == DENEB_PRINT_STATE_ERROR)
@@ -117,6 +163,7 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
         observe_resume_probe(runtime->resume_probe, line,
                              status->head_report_count != heads,
                              status->bed_report_count != beds,
+                             status->position_report_count != positions,
                              runtime->flow->ack_count != acks);
         /* A second position report in this same read batch must not hide
          * a change seen while paused or waiting for a reheat. */
@@ -179,4 +226,6 @@ void deneb_motion_runtime_close(deneb_motion_runtime_t *runtime)
 
     deneb_serial_close(runtime->serial);
     *runtime->serial_ready = 0;
+    runtime->status->material_sample_ms = 0;
+    runtime->status->material_probe_ms = 0;
 }

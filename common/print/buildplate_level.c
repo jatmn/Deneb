@@ -3,7 +3,8 @@
 
 #include "print_macros.h"
 
-#include <stddef.h>
+#include <inttypes.h>
+#include <stdio.h>
 
 void deneb_buildplate_level_workflow_init(
     deneb_buildplate_level_workflow_t *wf)
@@ -95,6 +96,8 @@ int deneb_buildplate_level_workflow_cancel(
         return -1;
 
     wf->state = DENEB_BUILDPLATE_LEVEL_STATE_CANCELLED;
+    wf->current_step = DENEB_BUILDPLATE_LEVEL_STEP_1;
+    wf->step_count = 0;
     wf->moving = 0;
     return 0;
 }
@@ -119,6 +122,25 @@ int deneb_buildplate_level_workflow_next_step(
     }
 
     return -1;
+}
+
+/* Step one starts with homing. Every continuation names the completed
+ * operation that established its starting point. */
+int deneb_buildplate_level_payload(deneb_buildplate_level_step_t step,
+                                   uint64_t previous, uint64_t request,
+                                   char *out, size_t size)
+{
+    deneb_buildplate_level_plan_t plan;
+    if (!out || !size || deneb_buildplate_level_plan_step(step, &plan) ||
+        (step == DENEB_BUILDPLATE_LEVEL_STEP_1) != (previous == 0))
+        return -1;
+    if (!request)
+        return -1;
+    int n = previous ?
+        snprintf(out, size, "{\"macro\":\"%s\",\"previous\":\"%" PRIu64 "\",\"request\":\"%" PRIu64 "\"}",
+                 plan.macro, previous, request) :
+        snprintf(out, size, "{\"macro\":\"%s\",\"request\":\"%" PRIu64 "\"}", plan.macro, request);
+    return n >= 0 && (size_t)n < size ? 0 : -1;
 }
 
 const char *deneb_buildplate_level_state_name(

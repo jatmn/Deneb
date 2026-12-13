@@ -236,6 +236,8 @@ bash tools/rehearse-install-selftest.sh
 bash tools/check-image-update-selftest.sh
 shellcheck image/inventory.sh image/inventory-selftest.sh
 bash image/inventory-selftest.sh
+shellcheck tools/sample-image-services.sh tools/sample-image-services-selftest.sh
+sh tools/sample-image-services-selftest.sh
 bash tools/select-ci-validation-selftest.sh
 sh tools/ci-apt-install.sh --selftest
 bash image/check-no-python-selftest.sh

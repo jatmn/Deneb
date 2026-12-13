@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "gcode_control.h"
+#include "gcode_command.h"
+#include "material_workflow.h"
+#include "manual_request.h"
+#include "service_context.h"
+#include "status_state.h"
 
 #include "command_reply.h"
 #include "gcode_rewrite.h"
@@ -64,8 +69,11 @@ void deneb_gcode_apply_heater_target(deneb_status_t *status, const char *line)
 
     if (is_bed)
         status->bed_t_set = target;
-    else
+    else {
+        status->material_sample_ms = 0;
+        status->material_probe_ms = 0;
         status->head_t_set = target;
+    }
 }
 
 /* A heat wait keeps testing its own target, so a live change to that
@@ -127,6 +135,7 @@ static void clear_queue(deneb_print_service_t *svc)
     if (!svc)
         return;
     svc->gcode_queue_count = 0;
+    svc->material_move_target = 0;
     svc->gcode_queue_index = 0;
     svc->gcode_queue_active = 0;
 }
@@ -150,6 +159,18 @@ static int enqueue_rewrite(deneb_print_service_t *svc,
         svc->gcode_queue_count++;
     }
     return 0;
+}
+
+static int material_ready(const deneb_print_service_t *svc, int target)
+{
+    const deneb_status_t *s = &svc->status;
+    long long now = deneb_service_context_monotonic_ms();
+    return svc->serial_ready && !s->fault && !service_has_lifecycle_work(svc) &&
+           s->state == DENEB_PRINT_STATE_MANUAL_HEATING &&
+           s->material_sample_ms > 0 && now >= s->material_sample_ms &&
+           now - s->material_sample_ms < DENEB_STATUS_STALE_MS &&
+           s->head_t_set == target && s->head_report_target == target &&
+           !s->bed_t_set && deneb_material_temperature_ready(s->head_t_cur, target);
 }
 
 int deneb_gcode_control_poll(deneb_print_service_t *svc)
@@ -185,6 +206,14 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
             deneb_flow_inflight(&svc->flow) >= DENEB_PRINTSVC_STREAM_WINDOW)
             return 0;
 
+        /* A full send window can delay either part of the material pair.
+         * Keep the final drain barrier even if telemetry later ages out. */
+        if (svc->material_move_target && index < 2 &&
+            !material_ready(svc, svc->material_move_target)) {
+            clear_queue(svc);
+            svc->status.manual_state = DENEB_MANUAL_ERROR;
+            return -1;
+        }
         rc = deneb_motion_sender_send_gcode(&svc->flow, &svc->serial,
                                             svc->serial_ready,
                                             svc->gcode_queue[index]);
@@ -238,7 +267,8 @@ static int manual_admit(deneb_print_service_t *svc, char *reply, size_t reply_sz
     return 0;
 }
 
-static int manual_accept(deneb_print_service_t *svc, char *reply, size_t reply_sz)
+static int manual_accept(deneb_print_service_t *svc, uint64_t request,
+                         char *reply, size_t reply_sz)
 {
     if (svc->gcode_queue_count >= DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS) {
         clear_queue(svc);
@@ -259,8 +289,17 @@ static int manual_accept(deneb_print_service_t *svc, char *reply, size_t reply_s
     /* Kernel monotonic time survives service restarts; a process-local
      * counter could match a different operation still awaited by the UI. */
     uint64_t id = (uint64_t)now.tv_sec * UINT64_C(1000000000) + now.tv_nsec;
-    svc->status.manual_id = id > svc->status.manual_id ? id : svc->status.manual_id + 1;
+    uint64_t previous = svc->status.manual_id;
+    uint64_t generic = !(previous & DENEB_MANUAL_REQUEST_BIT) && previous >= id ?
+                           previous + 1 : id;
+    if (!request && (generic & DENEB_MANUAL_REQUEST_BIT)) {
+        clear_queue(svc);
+        deneb_command_reply_error(reply, reply_sz, "operation ID unavailable");
+        return -1;
+    }
+    svc->status.manual_id = request ? request : generic;
     svc->status.manual_state = DENEB_MANUAL_RUNNING;
+    svc->next_level_step = 0;
     svc->manual_deadline_ms = (long long)(id / UINT64_C(1000000)) +
                               DENEB_MANUAL_TIMEOUT_MS;
     apply_queued_heater_targets(svc);
@@ -273,12 +312,73 @@ static int manual_accept(deneb_print_service_t *svc, char *reply, size_t reply_s
     return n >= 0 && (size_t)n < reply_sz ? 0 : -1;
 }
 
+int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command_t *cmd,
+                                 uint64_t request, char *reply, size_t reply_sz)
+{
+    if (manual_admit(svc, reply, reply_sz))
+        return -1;
+    char action[8], expected[128];
+    int target, previous;
+    if (sscanf(cmd->payload, "{\"macro\":\"" DENEB_MATERIAL_MACRO "\","
+               "\"action\":\"%7[a-z]\",\"target\":%3d,\"previous\":%3d}",
+               action, &target, &previous) != 3 ||
+        deneb_material_payload(expected, sizeof(expected), action, target, previous, request) ||
+        strcmp(expected, cmd->payload) || !svc->serial_ready ||
+        svc->status.head_t_set != previous || svc->heater_wait.active)
+        goto refused;
+    if (!strcmp(action, "set")) {
+        char line[32];
+        if ((svc->status.state != DENEB_PRINT_STATE_MANUAL_HEATING &&
+             svc->status.state != DENEB_PRINT_STATE_IDLE &&
+             svc->status.state != DENEB_PRINT_STATE_COMPLETE) ||
+            (target && svc->status.bed_t_set != 0) ||
+            deneb_gcode_format_nozzle_target(target, line, sizeof(line)) ||
+            deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready, line))
+            goto refused;
+        deneb_gcode_apply_heater_target(&svc->status, line);
+        deneb_gcode_control_refresh_manual_status(svc);
+        return deneb_command_reply_ok(reply, reply_sz, "material target accepted");
+    }
+    deneb_gcode_material_move_sequence_t seq;
+    if (target != previous || !material_ready(svc, target) ||
+        deneb_gcode_build_material_move_sequence(!strcmp(action, "unload"), &seq))
+        goto refused;
+    svc->material_move_target = target;
+    for (size_t i = 0; i < 2; i++) {
+        strcpy(svc->gcode_queue[i], seq.lines[i]);
+        svc->gcode_queue_wait_bed[i] = svc->gcode_queue_wait_nozzle[i] = 0;
+        svc->gcode_queue_count++;
+    }
+    return manual_accept(svc, request, reply, reply_sz);
+refused:
+    deneb_command_reply_error(reply, reply_sz, "material action unavailable");
+    return -1;
+}
+
+/* A manual packet is one printable line. Check the entire packet before
+ * interpreting comments, including display text suppressed by the rewriter. */
+static int manual_line_allowed(const char *line)
+{
+    for (const unsigned char *p = (const unsigned char *)line; *p; ++p)
+        if (*p < 32 || *p > 126)
+            return 0;
+
+    return deneb_gcode_line_allowed(line, DENEB_GCODE_MANUAL);
+}
+
 int deneb_gcode_control_run(deneb_print_service_t *svc,
                             const deneb_command_t *cmd,
                             char *reply, size_t reply_sz)
 {
     if (!svc || !cmd || !reply || !reply_sz)
         return -1;
+
+    for (size_t i = 0; i < cmd->gcode_count; ++i) {
+        if (!manual_line_allowed(cmd->gcode[i])) {
+            deneb_command_reply_error(reply, reply_sz, "unsupported manual command");
+            return -1;
+        }
+    }
 
     /* Allow live print adjustments while keeping the manual queue exclusive. */
     if (cmd->gcode_count == 1 && !svc->status.fault &&
@@ -327,11 +427,17 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
             return -1;
         }
     }
-    return manual_accept(svc, reply, reply_sz);
+    return manual_accept(svc, 0, reply, reply_sz);
 }
 
 int deneb_gcode_control_run_file(deneb_print_service_t *svc, const char *path,
-                                 char *reply, size_t reply_sz)
+                                  char *reply, size_t reply_sz)
+{
+    return deneb_gcode_control_run_file_scoped(svc, path, 0, reply, reply_sz);
+}
+
+int deneb_gcode_control_run_file_scoped(deneb_print_service_t *svc, const char *path,
+                                         uint64_t request, char *reply, size_t reply_sz)
 {
     deneb_gcode_stream_t stream;
     char line[DENEB_PRINTSVC_MAX_GCODE_LINE];
@@ -364,5 +470,5 @@ int deneb_gcode_control_run_file(deneb_print_service_t *svc, const char *path,
         deneb_command_reply_error(reply, reply_sz, "macro failed or too large");
         return -1;
     }
-    return manual_accept(svc, reply, reply_sz);
+    return manual_accept(svc, request, reply, reply_sz);
 }

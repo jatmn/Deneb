@@ -60,6 +60,7 @@
   "web.setup.save": "Speichern und weiter",
   "web.setup.skip": "Überspringen (offener Zugang)",
   "web.about.title": "Über Deneb",
+  "web.error.connection": "Live-Status nicht verfügbar. Vor einem neuen Versuch den Drucker prüfen.",
   "web.error.offline": "Drucker offline",
   "web.error.auth_required": "Anmeldung erforderlich",
   "web.nav.jobs": "Aufträge",

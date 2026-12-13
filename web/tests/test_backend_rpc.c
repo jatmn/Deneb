@@ -263,6 +263,8 @@ int main(void)
 #endif
 #ifndef TEST_WEB_BACKEND
     void *first_rpc_socket = NULL;
+    uint64_t local_request = backend_new_manual_request();
+    assert(local_request & DENEB_MANUAL_REQUEST_BIT);
 #endif
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
 #ifdef TEST_WEB_BACKEND
@@ -278,7 +280,8 @@ int main(void)
         assert(rc == cases[i].expected);
     }
 #ifndef TEST_WEB_BACKEND
-    assert(backend_get_last_operation() == UINT64_MAX);
+    /* An unrelated reply ID cannot advance the local request clock. */
+    assert(backend_new_manual_request() > local_request);
 #else
     /* Keep reporting an active print throughout the cooldown. The immediate
      * repeat must not consume the second reply, but the later Stop must. */

@@ -214,6 +214,20 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-status-only-tests COMMAND deneb-status-only-tests)
     set_tests_properties(deneb-status-only-tests PROPERTIES TIMEOUT 5)
 
+    add_executable(deneb-level-control-tests tests/test_level_control.c)
+    target_compile_options(deneb-level-control-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-level-control-tests PRIVATE deneb-printsvc-core
+        "-Wl,--wrap=deneb_macro_resolve")
+    add_test(NAME deneb-level-control-tests COMMAND deneb-level-control-tests)
+    set_tests_properties(deneb-level-control-tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/macros" TIMEOUT 5)
+
+    add_executable(deneb-material-flow-tests tests/test_material_flow.c)
+    target_compile_options(deneb-material-flow-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-material-flow-tests PRIVATE deneb-printsvc-core)
+    add_test(NAME deneb-material-flow-tests COMMAND deneb-material-flow-tests)
+    set_tests_properties(deneb-material-flow-tests PROPERTIES TIMEOUT 5)
+
     add_executable(deneb-connect-contract-tests tests/test_connect_contract.c)
     target_link_libraries(deneb-connect-contract-tests PRIVATE deneb-printsvc-core)
     add_test(NAME deneb-connect-contract-tests COMMAND deneb-connect-contract-tests)

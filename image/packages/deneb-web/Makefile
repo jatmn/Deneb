@@ -42,7 +42,7 @@ define Package/deneb-web/install
 	$(INSTALL_BIN) ./files/deneb-web-certificate $(1)/usr/libexec/
 	$(INSTALL_BIN) ./files/deneb-web.init $(1)/etc/init.d/deneb-web
 	$(INSTALL_DATA) ./files/lighttpd.conf $(1)/etc/deneb/
-	$(CP) $(PKG_BUILD_DIR)/web/www/* $(1)/usr/share/deneb/www/
+	$(CP) $(PKG_INSTALL_DIR)/usr/share/deneb/www/* $(PKG_BUILD_DIR)/web/www/locales $(1)/usr/share/deneb/www/
 	ln -s ../usr/share/deneb/www $(1)/www/deneb
 endef
 

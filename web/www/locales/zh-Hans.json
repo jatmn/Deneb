@@ -60,6 +60,7 @@
   "web.setup.save": "保存并继续",
   "web.setup.skip": "跳过（开放访问）",
   "web.about.title": "关于 Deneb",
+  "web.error.connection": "实时状态不可用。重试前请先检查打印机。",
   "web.error.offline": "打印机离线",
   "web.error.auth_required": "需要身份验证",
   "web.nav.jobs": "任务",

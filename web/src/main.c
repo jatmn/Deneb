@@ -850,6 +850,25 @@ static void receive_upload(upload_t *upload)
     }
 }
 
+static void check_stream_capacity(http_response_t *resp)
+{
+    if (resp->sse_revision) {
+        /* A blocked initial write also reserves a stream. Refuse overload
+         * before sending a misleading 200 and then closing the connection. */
+        int reserved = sse_client_count;
+        for (int i = 0; i < waiting_count; ++i)
+            if (waiting[i].response && waiting[i].response->output.sse_revision)
+                ++reserved;
+        if (reserved >= MAX_SSE_CLIENTS) {
+            resp->sse_revision = 0;
+            resp->keep_alive = 0;
+            resp->status_code = 503;
+            strcpy(resp->content_type, "application/json");
+            api_http_set_body_str(resp, "{\"message\":\"Status stream limit reached\"}");
+        }
+    }
+}
+
 static void handle_client(int fd)
 {
     pending_http_t *slot = find_http(fd);
@@ -911,6 +930,7 @@ static void handle_client(int fd)
         if (admin.active) resp.admin_action = ADMIN_BUSY;
 #endif
         api_http_route(&req, &resp);
+        check_stream_capacity(&resp);
 #ifdef DENEB_IMAGE_ADMIN
         if (start_admin(fd, &resp)) {
             free(fragment);

@@ -23,6 +23,7 @@
 #include "job_lifecycle.h"
 #include "job_streamer.h"
 #include "background_action.h"
+#include <dirent.h>
 #include <sys/ioctl.h>
 #include <sys/inotify.h>
 #include <sys/socket.h>
@@ -1503,12 +1504,22 @@ static void test_gcode_stream_rewrite_policy(void)
     assert(strcmp(line, "G1 X2") == 0);
     assert(stream.line_number == 2);
     char long_line[DENEB_PRINTSVC_MAX_GCODE_LINE + 16];
-    assert(deneb_gcode_stream_next(&stream, long_line, sizeof(long_line)) == 1);
-    assert(strlen(long_line) == DENEB_PRINTSVC_MAX_GCODE_LINE - 1);
-    assert(strncmp(long_line, "G1 X", 4) == 0);
+    assert(deneb_gcode_stream_next(&stream, long_line, sizeof(long_line)) < 0);
     assert(stream.line_number == 3);
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1);
     assert(strcmp(line, prime[0]) == 0);
+    /* A short output must leave the next rewrite intact for an exact fit. */
+    char next[sizeof("G92 E0")] = "intact";
+    assert(deneb_gcode_stream_next(&stream, next, sizeof(next) - 1) < 0);
+    assert(strcmp(next, "intact") == 0 && stream.pending_index == 1);
+    assert(deneb_gcode_stream_next(&stream, next, sizeof(next)) == 1);
+    assert(strcmp(next, prime[1]) == 0);
+
+    /* Even a larger output must not let a command span two slots. */
+    memset(stream.pending.commands[2], 'X', sizeof(stream.pending.commands[2]));
+    memcpy(long_line, "intact", sizeof("intact"));
+    assert(deneb_gcode_stream_next(&stream, long_line, sizeof(long_line)) < 0);
+    assert(strcmp(long_line, "intact") == 0 && stream.pending_index == 2);
     deneb_gcode_stream_close(&stream);
     assert(stream.fd == -1);
     assert(stream.path[0] == '\0');
@@ -1519,6 +1530,53 @@ static void test_gcode_stream_rewrite_policy(void)
     assert(stream.read_pos == 0);
     assert(stream.read_buf[0] == '\0');
 
+    static const char *const invalid[] = {
+        "G10", "g11 F100", "N7G10*4", "n42 G0011", "G1 X2\rY7",
+        "G1 0", "G1 1", "g01\t0", "N7G1 1*4", "n42 G0 10", "G 11", "G+010",
+        "G65546", "N 7G10", "N7 1G11",
+        "M302 S0", "N4m0302s0*7", "M3 02 S0", "M+302", "M65838",
+        "G1 X1 G10", "G1X1g011", "G1X1m302s0", "T0 M302", "M109 S205 G11",
+        "G1 X1 G1 0", "G1 X1 M105", "N7M117 G10", "G1 X1 (M302 S0)",
+        "M3(comment)02 S0", "(note) G11"
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        f = fopen(path, "wb");
+        assert(f && fputs(invalid[i], f) >= 0 && fclose(f) == 0);
+        assert(deneb_gcode_stream_open(&stream, path) == 0);
+        assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) < 0);
+        deneb_gcode_stream_close(&stream);
+    }
+    f = fopen(path, "wb");
+    assert(f && fputs("N7G1X1*102\nN8G90*56\ng001\tX0\nG100\nG1 X123456789", f) >= 0);
+    assert(fclose(f) == 0);
+    assert(deneb_gcode_stream_open(&stream, path) == 0);
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "N7G1X1*102"));
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "N8G90*56"));
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "g001\tX0"));
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "G100"));
+    assert(deneb_gcode_stream_next(&stream, line, 10) < 0);
+    deneb_gcode_stream_close(&stream);
+    f = fopen(path, "wb");
+    assert(f);
+    fputs(";G10\r\nM117 50% (G10) M302\nM106S128 ; M302\nG1 X3 ; M302 G11 ", f);
+    for (int i = 0; i < 1000; ++i) fputc('x', f);
+    fputs("\r\nG1 X4", f);
+    assert(fclose(f) == 0);
+    assert(deneb_gcode_stream_open(&stream, path) == 0);
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "M106S128"));
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "G1 X3"));
+    memset(line, 'z', sizeof(line));
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "G1 X4"));
+    deneb_gcode_stream_close(&stream);
+    f = fopen(path, "wb");
+    assert(f && fwrite("G1\0 X", 1, 5, f) == 5 && fclose(f) == 0);
+    assert(deneb_gcode_stream_open(&stream, path) == 0);
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) < 0);
+    deneb_gcode_stream_close(&stream);
+    assert(deneb_gcode_stream_open(&stream, path) == 0);
+    assert(close(stream.fd) == 0);
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) < 0);
+    stream.fd = -1;
     remove(path);
 }
 
@@ -3562,33 +3620,67 @@ static void test_frame_light_helpers(void)
 
 static void test_diagnostics_export_helpers(void)
 {
-    const char *probe = deneb_diagnostics_export_usb_available_command();
-    char command[2048];
+    deneb_backend_status_state_t state = {
+        .connected = true, .is_printing = true, .has_error = true,
+        .nozzle_temp_cur = 24.25f, .bed_temp_cur = -1.25f,
+        .topcap_present = true, .topcap_temp_cur = 23,
+        .flow_sent = 7, .flow_ack = 4, .flow_resend = 2, .flow_reject = 1,
+        .filename = "../../private", .source = "private", .uuid = "private",
+        .cloud_job_id = "private", .firmware = "private", .machine_type = "private",
+        .error_key = "private", .error_category = "private", .error_detail = "private",
+        .flow_last_response = "private\n\"extra\":1", .current_req = "private"
+    };
+    const char expected[] =
+        "{\"schema\":1,\"connected\":1,\"printing\":1,\"paused\":0,\"fault\":1,"
+        "\"air_manager\":1,\"nozzle_deci_c\":243,\"bed_deci_c\":-13,\"volume_deci_c\":230,"
+        "\"sent\":7,\"ack\":4,\"resend\":2,\"reject\":1}\n";
+    char buffer[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
+    assert(deneb_diagnostics_summary(&state, buffer, sizeof(buffer)) == (int)strlen(expected));
+    assert(!strcmp(buffer, expected));
+    assert(deneb_diagnostics_summary(&state, buffer, strlen(expected)) < 0 && !buffer[0]);
+    assert(deneb_diagnostics_summary(NULL, buffer, sizeof(buffer)) < 0);
+    assert(deneb_diagnostics_summary(&state, NULL, sizeof(buffer)) < 0);
 
-    assert(strcmp(DENEB_DIAGNOSTICS_EXPORT_TMP_DIR,
-                  "/tmp/deneb-log-export") == 0);
-    assert(strcmp(DENEB_DIAGNOSTICS_EXPORT_LOG_PATH,
-                  "/tmp/deneb-log-export.log") == 0);
-    assert(strstr(probe, "/mnt/sda1") != NULL);
-    assert(strstr(probe, "/mnt/usb") != NULL);
-    assert(strstr(probe, "/media/usb") != NULL);
-    assert(strstr(probe, "[ -w \"$USB\" ]") != NULL);
+    char path[] = "./diag-usb-XXXXXX";
+    assert(mkdtemp(path));
+    int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(dir >= 0);
+    assert(deneb_diagnostics_export_at(AT_FDCWD, &state) == DENEB_EXPORT_FAILED);
+    assert(deneb_diagnostics_export_at(dir, NULL) == DENEB_EXPORT_FAILED);
+    assert(!symlinkat("other-file", dir, DENEB_DIAGNOSTICS_FILENAME));
+    assert(deneb_diagnostics_export_at(dir, &state) == DENEB_EXPORT_EXISTS);
+    assert(faccessat(dir, "other-file", F_OK, 0) < 0 && errno == ENOENT);
+    assert(!unlinkat(dir, DENEB_DIAGNOSTICS_FILENAME, 0));
 
-    assert(deneb_diagnostics_export_format_command(command,
-                                                   sizeof(command)) == 0);
-    assert(strstr(command, "No writable USB mount") != NULL);
-    assert(strstr(command, "UM2C_${NAME}_v${VER}_${STAMP}") != NULL);
-    assert(strstr(command, "logread.txt") != NULL);
-    assert(strstr(command, "digitalfactory_service_status.txt") != NULL);
-    assert(strstr(command, "cp /tmp/deneb*.log") != NULL);
-    assert(strstr(command, "cp /tmp/deneb-printsvc.log.deneb-previous \"$TMP/\"") != NULL);
-    assert(strstr(command, "grep -v ssid") != NULL);
-    assert(strstr(command, "grep -v key") != NULL);
-    assert(strstr(command, "grep -v encryption") != NULL);
-    assert(strstr(command, "tar -czf \"$OUT.tar.gz\"") != NULL);
-    assert(strstr(command, DENEB_DIAGNOSTICS_EXPORT_LOG_PATH) != NULL);
-    assert(deneb_diagnostics_export_format_command(command, 16) != 0);
-    assert(deneb_diagnostics_export_format_command(NULL, sizeof(command)) != 0);
+    /* A replacement directory at the original path cannot redirect the file. */
+    char moved[64];
+    snprintf(moved, sizeof(moved), "%s-moved", path);
+    assert(!rename(path, moved) && !mkdir(path, 0700));
+    assert(deneb_diagnostics_export_at(dir, &state) == DENEB_EXPORT_SAVED);
+    assert(!rmdir(path)); /* still empty */
+    state.connected = false;
+    assert(deneb_diagnostics_export_at(dir, &state) == DENEB_EXPORT_EXISTS);
+    int fd = openat(dir, DENEB_DIAGNOSTICS_FILENAME, O_RDONLY | O_NOFOLLOW);
+    struct stat file;
+    assert(fd >= 0 && !fstat(fd, &file) && !(file.st_mode & 077));
+    assert(read(fd, buffer, sizeof(buffer)) == (ssize_t)strlen(expected));
+    assert(!memcmp(buffer, expected, strlen(expected)));
+    assert(!close(fd) && !unlinkat(dir, DENEB_DIAGNOSTICS_FILENAME, 0));
+    assert(!close(dir) && !rmdir(moved));
+
+    assert(deneb_diagnostics_summary(&state, buffer, sizeof(buffer)) > 0);
+    assert(!strcmp(buffer, "{\"schema\":1,\"connected\":0}\n"));
+    state.connected = true;
+    state.nozzle_temp_missing = true;
+    state.bed_temp_cur = NAN;
+    state.topcap_temp_cur = INFINITY;
+    assert(deneb_diagnostics_summary(&state, buffer, sizeof(buffer)) > 0);
+    assert(strstr(buffer, "\"nozzle_deci_c\":null,\"bed_deci_c\":null,\"volume_deci_c\":null"));
+    state.topcap_present = false;
+    state.topcap_temp_cur = 25;
+    state.bed_temp_cur = 999999;
+    assert(deneb_diagnostics_summary(&state, buffer, sizeof(buffer)) > 0);
+    assert(strstr(buffer, "\"bed_deci_c\":null,\"volume_deci_c\":null"));
 }
 
 static void test_manual_motion_helpers(void)
@@ -6093,6 +6185,19 @@ static void test_job_completion_waits_for_finish_cleanup(void)
 }
 
 /* Optional Linux host measurement. Read only aggregate counters. */
+static int cleanup_fd_count(void)
+{
+    DIR *dir = opendir("/proc/self/fd");
+    assert(dir);
+    int count = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir)))
+        if (entry->d_name[0] != '.')
+            ++count;
+    assert(closedir(dir) == 0);
+    return count - 1; /* exclude the directory used to take the sample */
+}
+
 static void sample_cleanup_memory(int jobs)
 {
     FILE *stats = fopen("/proc/self/smaps_rollup", "r");
@@ -6108,10 +6213,10 @@ static void sample_cleanup_memory(int jobs)
     }
     assert(!ferror(stats) && rss >= 0 && clean >= 0 && dirty >= 0);
     fclose(stats);
-    printf("jobs=%d rss_kib=%ld private_kib=%ld\n", jobs, rss, clean + dirty);
+    printf("jobs=%d rss_kib=%ld private_kib=%ld fds=%d\n", jobs, rss, clean + dirty, cleanup_fd_count());
 }
 
-static void test_repeated_jobs_release_terminal_state(int sample)
+static void test_repeated_jobs_release_terminal_state(int sample, int mixed)
 {
     char job_path[] = "/tmp/deneb-cleanup-XXXXXX.gcode";
     int fd = mkstemps(job_path, 6);
@@ -6125,7 +6230,11 @@ static void test_repeated_jobs_release_terminal_state(int sample)
 
     assert(f != NULL);
     fputs("G1 X1 Y1\nG1 X2 Y2\nG1 X3 Y3\n", f);
-    fclose(f);
+    if (mixed) {
+        for (int line = 0; line < 96; line++)
+            fprintf(f, "G1 X%d Y%d F1200\n", line, 100 - line);
+    }
+    assert(fclose(f) == 0);
 
     deneb_print_service_init(&svc);
     null_fd = open("/dev/null", O_WRONLY);
@@ -6136,6 +6245,7 @@ static void test_repeated_jobs_release_terminal_state(int sample)
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", job_path);
     assert(deneb_command_parse(frame, &cmd) == 0);
 
+    int baseline = mixed ? cleanup_fd_count() : 0;
     for (int cycle = 0; cycle < (sample ? 10000 : 64); cycle++) {
         int guard = 0;
 
@@ -6145,9 +6255,19 @@ static void test_repeated_jobs_release_terminal_state(int sample)
         assert(svc.job_stream.fd >= 0);
         assert(svc.job_stream.path[0] != '\0');
 
-        while ((svc.job_active || svc.finish_cleanup_pending) &&
+        if (mixed && cycle % 2) {
+            assert(deneb_print_service_poll_job(&svc) == 1);
+            assert(deneb_flow_inflight(&svc.flow) == 1);
+            assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)) == 0);
+            assert(svc.abort_cleanup_pending && !svc.job_active);
+        }
+        while ((svc.job_active || svc.finish_cleanup_pending || svc.abort_cleanup_pending) &&
                guard++ < 256) {
             deneb_flow_clear_inflight(&svc.flow);
+            if (svc.abort_cleanup_pending) {
+                assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
+                continue;
+            }
             assert(deneb_print_service_poll_job(&svc) >= 0);
             deneb_flow_clear_inflight(&svc.flow);
             assert(deneb_job_control_poll_finish_cleanup(&svc) >= 0);
@@ -6172,6 +6292,8 @@ static void test_repeated_jobs_release_terminal_state(int sample)
         assert(strcmp(svc.status.file, DENEB_PRINT_NONE_VALUE) == 0);
         assert(svc.status.source[0] == '\0');
         assert(svc.status.uuid[0] == '\0');
+        if (mixed)
+            assert(cleanup_fd_count() == baseline);
         if (sample && (cycle == 99 || (cycle + 1) % 1000 == 0))
             sample_cleanup_memory(cycle + 1);
     }
@@ -6294,7 +6416,10 @@ static int resume_periodic_sample(deneb_print_service_t *svc, int peer, const ch
     uint8_t heat = expect_controller_command(peer, "M105");
     uint8_t position = expect_controller_command(peer, "M114");
     controller_acknowledge(peer, heat, report);
-    controller_acknowledge(peer, position, NULL);
+    char held[128];
+    snprintf(held, sizeof(held), "X:%.9g Y:%.9g Z:%.9g E:%.9g\n",
+             svc->paused_x, svc->paused_y, svc->paused_z, svc->paused_e);
+    controller_acknowledge(peer, position, held);
     return deneb_print_service_poll_motion(svc);
 }
 
@@ -6470,6 +6595,22 @@ static void test_resume_requires_fresh_heat_confirmation(void)
         assert(svc.resume_policy_pending && svc.paused_position_valid);
         assert(deneb_print_service_poll_motion(&svc) == 0);
         assert(svc.resume_policy_pending);
+        /* Even two acknowledged hot readings do not release the stream
+         * with a missing, late or duplicated position response. */
+        for (int mode = 0; mode < 3; mode++) {
+            test_monotonic_ms += 40;
+            assert(deneb_print_service_poll_motion(&svc) == 0);
+            uint8_t temp_seq = expect_controller_command(wire[1], "M105");
+            uint8_t pos_seq = expect_controller_command(wire[1], "M114");
+            controller_acknowledge(wire[1], temp_seq, hot);
+            const char *held = "X:0 Y:0 Z:0 E:0\n";
+            if (mode == 2) controller_send(wire[1], held, strlen(held));
+            controller_acknowledge(wire[1], pos_seq, mode == 2 ? held : NULL);
+            if (mode == 1) controller_send(wire[1], held, strlen(held));
+            assert(deneb_print_service_poll_motion(&svc) > 0);
+            assert(svc.resume_policy_pending && svc.paused_position_valid);
+            assert(deneb_print_service_poll_job(&svc) == 0);
+        }
         /* Later, unprompted reports and ambiguous or missing replies cannot
          * count. A cold sample also discards the prior hot observation. */
         controller_send(wire[1], hot, strlen(hot));
@@ -8900,8 +9041,12 @@ static void test_background_action_ownership(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--sample-mixed") == 0) {
+        test_repeated_jobs_release_terminal_state(1, 1);
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--sample-cleanup") == 0) {
-        test_repeated_jobs_release_terminal_state(1);
+        test_repeated_jobs_release_terminal_state(1, 0);
         return 0;
     }
     if (argc == 3 && strcmp(argv[1], "--manual-operation-id") == 0) {
@@ -8991,7 +9136,8 @@ int main(int argc, char **argv)
     test_ipc_frame_policy();
     test_job_poll_streams_after_preheat();
     test_job_completion_waits_for_finish_cleanup();
-    test_repeated_jobs_release_terminal_state(0);
+    test_repeated_jobs_release_terminal_state(0, 0);
+    test_repeated_jobs_release_terminal_state(0, 1);
     test_standalone_heat_stop_and_fault();
     test_shutdown_once_per_fault();
     test_stationary_pause_wire_protocol();

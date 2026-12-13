@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "backend_comm.h"
+#include "command_format.h"
 #include "locale.h"
 #include "manual_operation.h"
 #include "pending_job_dispatch.h"
@@ -9,6 +10,7 @@
 #include "sd_card.h"
 
 #include <assert.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -79,7 +81,32 @@ int backend_send_gcodes(const char *const *gcodes, size_t count)
     return 0;
 }
 
-uint64_t backend_get_last_operation(void) { return observed.manual_id; }
+static unsigned material_requests;
+uint64_t backend_new_manual_request(void)
+{
+    return (UINT64_C(1) << 63) + ++material_requests;
+}
+int backend_send_command(const char *verb, const char *payload)
+{
+    static const struct { const char *action; int target, previous; } moves[] = {
+        {"set", 210, 0}, {"unload", 210, 210}, {"load", 210, 210},
+        {"set", 210, 0}, {"load", 210, 210}, {"set", 0, 210}
+    };
+    unsigned i = material_requests - 1;
+    assert(!strcmp(verb, "MACRO") && i < sizeof(moves) / sizeof(moves[0]));
+    uint64_t request = (UINT64_C(1) << 63) + material_requests;
+    char expected[144];
+    snprintf(expected, sizeof(expected),
+             "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
+             "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
+             moves[i].action, moves[i].target, moves[i].previous, request);
+    assert(!strcmp(payload, expected));
+    if (strcmp(moves[i].action, "set")) {
+        observed.manual_id = request;
+        observed.manual_state = DENEB_MANUAL_RUNNING;
+    }
+    return i == 2 ? DENEB_COMMAND_UNCONFIRMED : 0;
+}
 
 int backend_cancel_manual(uint64_t operation)
 {
@@ -453,12 +480,17 @@ int main(int argc, char **argv)
     assert(card_accepts == 2 && card == DENEB_SD_READY);
     assert(!find_label(lv_screen_active(), locale_get("storage.use")));
 
-    observed.nozzle_temp_cur = 239.0f;
+    observed.nozzle_temp_cur = 210.0f;
     click(locale_get("menu.material"));
     click(locale_get("material.load_change"));
+    assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
+    click(locale_get("temp.set"));
+    observed.nozzle_temp_set = 210;
+    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    tick_count(1);
     assert(strcmp(screen_mgr_current_name(), screen_material_workflow.name) == 0);
     lv_obj_t *load = visible_button(locale_get("material.load_short"));
-    click(locale_get("material.load_short"));
+    click(locale_get("material.unload_short"));
     assert(lv_obj_has_state(load, LV_STATE_DISABLED));
     screen_mgr_push(&screen_language);
     observed.manual_state = DENEB_MANUAL_COMPLETE;
@@ -472,14 +504,21 @@ int main(int argc, char **argv)
     screen_mgr_push(&screen_language);
     observed.manual_state = DENEB_MANUAL_CANCELLED;
     observed.nozzle_temp_cur = 100.0f;
+    observed.nozzle_temp_set = 0;
+    observed.current_req[0] = 0;
     tick_count(1);
     click(LV_SYMBOL_LEFT);
     assert(find_label(lv_screen_active(), locale_get("material.set_target")));
     assert(cancel_requests == 1);
     click(LV_SYMBOL_LEFT);
 
-    observed.nozzle_temp_cur = 239.0f;
+    observed.nozzle_temp_cur = 210.0f;
     click(locale_get("material.load_change"));
+    assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
+    click(locale_get("temp.set"));
+    observed.nozzle_temp_set = 210;
+    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    tick_count(1);
     load = visible_button(locale_get("material.load_short"));
     click(locale_get("material.load_short"));
     screen_mgr_push(&screen_language);
@@ -496,6 +535,7 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     screen_mgr_pop();
     assert(screen_mgr_depth() == 1);
+    assert(material_requests == 6);
     assert(locale_set("en") == 0);
     test_print_conflict();
     lv_display_delete(display);

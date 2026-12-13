@@ -281,6 +281,8 @@ jobs:
           bash tools/check-image-update-selftest.sh
           shellcheck image/inventory.sh image/inventory-selftest.sh
           bash image/inventory-selftest.sh
+          shellcheck tools/sample-image-services.sh tools/sample-image-services-selftest.sh
+          sh tools/sample-image-services-selftest.sh
           shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
           shellcheck image/stage-packages.sh image/openwrt-pin.sh image/build-archives.sh image/build-archives-selftest.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh image/check-image-policy-selftest.sh image/check-ramboot.sh image/check-ramboot-selftest.sh
           shellcheck image/splash/prepare.sh image/splash/selftest.sh

@@ -214,11 +214,11 @@ or the modal buttons to step through the filtered gallery.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Level Build Plate</h3>
-    <p>Guided leveling. Advance each step with the single action button.</p>
+    <p>In computer tests, Cancel or Back clears progress. Restarting begins with homing. A move may still be finishing after cancellation. Physical stopping remains unverified.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Hardware summary plus log export to USB, including Air Manager, build-volume, and fan information when present.">
+  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings.">
     <div class="deneb-bezel">
       <img src="/images/screens/diagnostics.png" width="320" height="240" alt="Diagnostics screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -228,7 +228,7 @@ or the modal buttons to step through the filtered gallery.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Diagnostics</h3>
-    <p>Hardware summary plus log export to USB, including Air Manager, build-volume, and fan information when present.</p>
+    <p>Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
