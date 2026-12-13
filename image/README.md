@@ -168,6 +168,12 @@ used paired bytes at 230400 baud to emulate bootloader timing. It
 requires a dedicated sender. Selecting 230400 in a terminal will not
 reproduce it or repair incoming replies.
 
+**Check reception separately.** On one adapter a [calibrated reader](../docs/evidence/STOCK_RAM_COUNTS_2026-12-13.md#host--decoding-and-replay)
+recovered complete hexadecimal fields from shifted bits at 115200
+7N1. This required a decoder and tests with known good and deliberately
+altered values. Changing the terminal setting alone will not recover
+the text. Keep the Linux console at 115200 8N1.
+
 **Clear replay on the installed system.** With the printer idle at its
 normal Home screen, close the reader and stop any serial bridge. Reset
 only the identified host adapter or reconnect its host USB plug. Leave
@@ -187,13 +193,20 @@ disconnect the adapter mid-boot to clear a bad reply.
    the file. Serial carries progress and the reply. Keep the final
    response separate from the progress marks and the prompt. A digit
    in the prompt does not belong to the byte count.
-3. **Stop on a damaged final load reply.** Progress marks, elapsed time
-   and quiet cannot confirm completion. After all loads are confirmed,
-   check Deneb in RAM before kernel entry. Require a complete matching
-   CRC for the expected byte range. Stop on missing, partial or
-   conflicting results.
+3. **Stop without a complete, matching load count.** A runner can
+   request repeated `filesize` reports on the load line. A failed load
+   can leave the previous count in place. When using this method,
+   verify that the count changed to the expected length. Stop if
+   freshness is uncertain, counts conflict or any error appears.
+   Progress marks, elapsed time and quiet cannot confirm completion.
+   After all loads are confirmed, check Deneb in RAM
+   before kernel entry. Require a complete matching CRC for the
+   expected byte range. Stop on missing, partial or conflicting results.
 4. Send `usb stop` once. If the reply does not confirm USB shutdown,
-   stop before kernel entry. Silence cannot confirm shutdown.
+   stop before kernel entry. Silence cannot confirm shutdown. When
+   [testing the reader offline](../docs/evidence/STOCK_RAM_COUNTS_2026-12-13.md#host--why-the-usb-check-stopped),
+   include a prompt that ends in idle time. Adding a line ending to
+   every synthetic prompt can hide a difference in the final byte.
 
 If the runner stops in the bootloader, do not probe with Enter. Switch
 the printer off **before** removing the stick. Restart with reset

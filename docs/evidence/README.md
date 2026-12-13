@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [STOCK_RAM_COUNTS_2026-12-13.md](STOCK_RAM_COUNTS_2026-12-13.md) | Step 2 on one printer. Repeated counts and the Deneb CRC matched. The host rejected the USB stop reply before the stock memory check |
 | [STOCK_RAM_SERIAL_2026-12-13.md](STOCK_RAM_SERIAL_2026-12-13.md) | Step 2 stopped before the first RAM checksum request. Host replay covers the damaged second-load reply |
 | [INTERACTIVE_RAM_2026-12-13.md](INTERACTIVE_RAM_2026-12-13.md) | Step 5 RAM preview, three stopped transfers, touchscreen setup, live status and local HTTPS on one printer |
 | [TOUCHSCREEN_CAPTURES_2026-12-13.md](TOUCHSCREEN_CAPTURES_2026-12-13.md) | Source revisions of the 21 host captures and the Home logo comparison |
