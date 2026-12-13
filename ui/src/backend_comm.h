@@ -21,6 +21,7 @@
 #include "print_backend_route.h"
 #include "pending_job_file.h"
 #include "status_state.h"
+#include "buildplate_level.h"
 
 /* Printer state, updated from ZMQ SUB status stream */
 typedef deneb_backend_status_state_t printer_state_t;
@@ -81,6 +82,7 @@ int backend_send_gcode(const char *gcode);
 int backend_send_gcodes(const char *const *gcodes, size_t count);
 uint64_t backend_get_last_operation(void);
 int backend_send_macro(const char *macro);
+int backend_send_level_step(deneb_buildplate_level_step_t step, uint64_t previous);
 int backend_send_job(const char *path, const char *source, const char *uuid,
                      float bed_target, float head_target);
 int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,

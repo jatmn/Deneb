@@ -214,7 +214,7 @@ or the modal buttons to step through the filtered gallery.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Level Build Plate</h3>
-    <p>Guided leveling. Advance each step with the single action button.</p>
+    <p>In computer tests, Cancel or Back clears progress. Restarting begins with homing. A move may still be finishing after cancellation. Physical stopping remains unverified.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">

@@ -5,6 +5,7 @@
 #include "print_state_rules.h"
 
 #include <string.h>
+#include <stdio.h>
 
 void deneb_material_workflow_init(deneb_material_workflow_t *wf)
 {
@@ -272,4 +273,27 @@ deneb_material_workflow_status_t deneb_material_workflow_status_for_state(
         backend_ready, wf->moving, wf->target_sent,
         wf->target_sent ? wf->accepted_target_temp_c : wf->target_temp_c,
         temp_ready);
+}
+
+int deneb_material_payload(char *out, size_t size, const char *action,
+                           int target, int previous)
+{
+    if (!out || !action || (strcmp(action, "set") && strcmp(action, "load") &&
+                            strcmp(action, "unload")) ||
+        target < 0 || target > DENEB_GCODE_MAX_NOZZLE_TEMP_C ||
+        previous < 0 || previous > DENEB_GCODE_MAX_NOZZLE_TEMP_C)
+        return -1;
+    int n = snprintf(out, size, "{\"macro\":\"" DENEB_MATERIAL_MACRO "\","
+                     "\"action\":\"%s\",\"target\":%d,\"previous\":%d}",
+                     action, target, previous);
+    return n > 0 && (size_t)n < size ? 0 : -1;
+}
+
+int deneb_material_temperature_ready(float actual, float target)
+{
+    return actual >= DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C &&
+           actual <= DENEB_GCODE_MAX_NOZZLE_TEMP_C &&
+           target <= DENEB_GCODE_MAX_NOZZLE_TEMP_C &&
+           deneb_print_material_move_ready(actual, target) &&
+           actual <= target + DENEB_PRINT_MATERIAL_READY_TOLERANCE_C;
 }

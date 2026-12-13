@@ -3,7 +3,7 @@
 // as the third argument to exercise mod_mbedtls instead of the host adapter.
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
-const { X509Certificate, createPrivateKey, randomBytes } = require('node:crypto');
+const { X509Certificate, createPrivateKey, createHash, randomBytes } = require('node:crypto');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -54,7 +54,7 @@ async function start(binary, args, ready) {
     child.stderr.setEncoding('utf8').on('data', chunk => { log += chunk; });
     children.push(child);
     for (let i = 0; i < 100; ++i) {
-        if (ready(log)) return;
+        if (ready(log)) return child;
         if (child.exitCode !== null) break;
         await delay(20);
     }
@@ -136,7 +136,9 @@ fi
 touch changed
 `);
     fs.mkdirSync(path.join(root, 'tmp'));
-    fs.writeFileSync(path.join(www, 'index.html'), 'Deneb fixture');
+    const staged = path.resolve(path.dirname(api), 'image-www');
+    for (const name of ['index.html', 'maintenance.html', 'assets'])
+        fs.cpSync(path.join(staged, name), path.join(www, name), {recursive: true});
     fs.writeFileSync(path.join(www, 'test.conf'), 'private');
     const conf = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8')
         .replace('server.port = 80', 'server.port = ' + port)
@@ -154,10 +156,12 @@ touch changed
     const broken = spawnSync(lighttpd, ['-tt', '-f', 'broken.conf'], { cwd: root });
     assert.notEqual(broken.status, 0, 'lighttpd accepted an unusable TLS identity');
 
-    await start(api, [], () => fs.existsSync(socket));
-    await start(lighttpd, ['-D', '-f', 'test.conf'], log => log.includes('server started'));
+    const owner = await start(api, [], () => fs.existsSync(socket));
+    const proxy = await start(lighttpd, ['-D', '-f', 'test.conf'], log => log.includes('server started'));
+    const base = descriptors(owner);
+    const proxyBase = descriptors(proxy);
 
-    function request(secure, url, method = 'GET', body = '', headers = {}, trusted = true) {
+    function request(secure, url, method = 'GET', body = '', headers = {}, trusted = true, hold = false) {
         return new Promise((resolve, reject) => {
             const req = (secure ? https : http).request({
                 host: '127.0.0.1', port: secure ? tlsPort : port,
@@ -169,8 +173,9 @@ touch changed
                 res.setEncoding('utf8').on('data', chunk => {
                     data += chunk;
                     if (res.headers['content-type']?.startsWith('text/event-stream') && data.includes('\n\n')) {
-                        resolve({ status: res.statusCode, data });
-                        res.destroy();
+                        resolve({ status: res.statusCode, data, res });
+                        if (hold) res.removeAllListeners('data');
+                        else res.destroy();
                     }
                 });
                 res.once('end', () => resolve({ status: res.statusCode, data, headers: res.headers }));
@@ -213,15 +218,36 @@ touch changed
         assert.equal((await request(secure, unrouted, 'POST', '', {
             ...multipart, 'Content-Length': 50 * 1024 * 1024 + 1
         })).status, 413);
-        // The multipart exception must let larger bodies reach API routing.
-        const allowed = await request(secure, unrouted, 'POST', 'x'.repeat(4097), multipart);
-        assert.equal(allowed.status, 404);
-        assert.equal(JSON.parse(allowed.data).message, 'Not found');
+        // The larger body allowance belongs only to print upload routes.
+        assert.equal((await request(secure, unrouted, 'POST', 'x'.repeat(4097), multipart)).status, 413);
+        for (const print of [cluster, cluster + '/']) {
+            assert.equal((await request(secure, print, 'POST', '', {
+                ...multipart, 'Content-Length': 50 * 1024 * 1024 + 1
+            })).status, 413);
+            const invalid = await request(secure, print, 'POST', 'x'.repeat(4097), multipart);
+            assert.equal(invalid.status, 400);
+        }
     }
 
     // Separate the browser's initial trust failure from a pinned, verified connection.
     await assert.rejects(request(true, '/', 'GET', '', {}, false), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
-    assert.equal((await request(true, '/')).data, 'Deneb fixture');
+    const index = await request(true, '/');
+    assert.equal(index.status, 200);
+    assert.equal(index.headers['cache-control'], 'no-store');
+    assert.equal(index.headers['referrer-policy'], 'no-referrer');
+    const assets = [...index.data.matchAll(/"(assets\/([a-f0-9]{64})\.(?:css|js))"/g)];
+    assert.equal(assets.length, 5);
+    for (const [, asset, digest] of assets) {
+        const file = await request(true, '/' + asset);
+        assert.equal(createHash('sha256').update(file.data).digest('hex'), digest);
+        assert.match(file.headers['cache-control'], /immutable/);
+        const head = await request(true, '/' + asset, 'HEAD');
+        assert.ok(head.headers.etag);
+        assert.equal(head.data, '');
+        assert.equal((await request(true, '/' + asset, 'GET', '', {
+            'If-None-Match': head.headers.etag
+        })).status, 304);
+    }
     assert.equal((await request(true, '/test.conf')).status, 403);
     const web = { 'X-Deneb-Request': '1', Origin: 'https://deneb.local', 'Sec-Fetch-Site': 'same-origin' };
     const foreign = { Origin: 'https://other.invalid' };
@@ -290,26 +316,6 @@ touch changed
     assert.equal(fs.readFileSync(path.join(root, 'setting'), 'utf8').trim(), '0');
     assert.equal(fs.existsSync(path.join(root, 'enabled')), false);
     assert.equal(JSON.parse((await request(true, admin)).data).ssh, false);
-    async function until(check, reason) {
-        for (let i = 0; i < 300; ++i) {
-            if (check()) return;
-            await delay(20);
-        }
-        assert.fail(reason);
-    }
-    fs.writeFileSync(path.join(root, 'hold'), '');
-    const slow = password(issue() + '\ntest example');
-    slow.catch(() => {});
-    await until(() => fs.existsSync(path.join(root, 'waiting')), 'password helper did not start');
-    // The helper is waiting for this test. No response can depend on its exit.
-    assert.equal((await request(true, admin)).status, 503);
-    const [rest, cura] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
-    assert.equal(rest.status, 200);
-    assert.equal(cura.data, '[]');
-    assert.match(rest.headers['cache-control'], /no-store/);
-    fs.unlinkSync(path.join(root, 'hold'));
-    assert.equal((await slow).status, 200);
-    fs.unlinkSync(path.join(root, 'changed'));
     const fresh = issue();
     for (const invalid of ['', 'short', '          ', 'x'.repeat(64), 'double\nline', 'body\x00cut'])
         assert.equal((await password(fresh + '\n' + invalid)).status, 400);
@@ -331,6 +337,71 @@ touch changed
         assert.equal((await request(true, admin)).status, 200);
         assert.equal((await request(false, cluster)).data, '[]');
     }
+    // Use the installed configuration. All four TLS streams must coexist
+    // with same-origin REST and native HTTP Cura clients.
+    function descriptors(child) {
+        return fs.readdirSync('/proc/' + child.pid + '/fd').length;
+    }
+    async function until(check, reason) {
+        for (let i = 0; i < 300; ++i) {
+            if (check()) return;
+            await delay(20);
+        }
+        assert.fail(reason);
+    }
+    async function connectFour() {
+        const streams = await Promise.all(Array.from({length: 4}, async () => {
+            const event = await request(true, '/api/v1/deneb/events', 'GET', '', {}, true, true);
+            assert.equal(event.status, 200);
+            assert.match(event.res.headers['cache-control'], /no-store/);
+            assert.match(event.data, /^data: /);
+            return event.res;
+        }));
+        const full = await request(true, '/api/v1/deneb/events');
+        assert.equal(full.status, 503, 'fifth stream must receive an explicit rejection');
+        assert.match(full.headers['cache-control'], /no-store/);
+        return streams;
+    }
+    await until(() => descriptors(owner) === base && descriptors(proxy) === proxyBase,
+        'prior requests did not drain before opening streams');
+    const streams = await connectFour();
+    assert.equal(descriptors(owner), base + 4);
+    assert.ok(descriptors(proxy) >= proxyBase + 4);
+    fs.writeFileSync(path.join(root, 'hold'), '');
+    const slow = password(issue() + '\ntest example');
+    slow.catch(() => {});
+    await until(() => fs.existsSync(path.join(root, 'waiting')), 'password helper did not start');
+    // The helper is waiting for this test. No response can depend on its exit.
+    assert.equal((await request(true, admin)).status, 503);
+    const keepalive = Promise.all(streams.map(stream => once(stream, 'data')));
+    const [rest, cura] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
+    assert.equal(rest.status, 200);
+    assert.equal(cura.data, '[]');
+    assert.match(rest.headers['cache-control'], /no-store/);
+    await keepalive;
+    fs.unlinkSync(path.join(root, 'hold'));
+    assert.equal((await slow).status, 200);
+    for (const stream of streams) stream.destroy();
+    await until(() => descriptors(owner) === base && descriptors(proxy) === proxyBase,
+        'first disconnect did not release API and proxy descriptors');
+
+    const interrupted = await connectFour();
+    const stopped = once(owner, 'exit');
+    owner.kill('SIGTERM');
+    await stopped;
+    const help = await request(true, '/maintenance.html');
+    assert.equal(help.status, 200);
+    assert.match(help.data, /Check the printer screen/);
+    assert.equal(help.headers['cache-control'], 'no-store');
+    await until(() => interrupted.every(stream => stream.destroyed) &&
+        descriptors(proxy) === proxyBase, 'API restart retained a stream');
+    const restarted = await start(api, [], () => fs.existsSync(socket));
+    const reconnected = await connectFour();
+    assert.equal((await request(false, cluster)).data, '[]');
+    for (const stream of reconnected) stream.destroy();
+    await until(() => descriptors(restarted) === base && descriptors(proxy) === proxyBase,
+        'reconnect did not release API and proxy descriptors');
+
     assert.equal(await pair(JSON.parse(body), issue()), 200);
     assert.equal(await pair(open, issue()), 401);
     assert.equal((await request(false, auth, 'POST', body)).status, 403);

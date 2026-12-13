@@ -80,6 +80,15 @@ int backend_send_gcodes(const char *const *gcodes, size_t count)
 }
 
 uint64_t backend_get_last_operation(void) { return observed.manual_id; }
+int backend_send_command(const char *verb, const char *payload)
+{
+    assert(!strcmp(verb, "MACRO") && strstr(payload, "deneb_material"));
+    if (!strstr(payload, "\"action\":\"set\"")) {
+        observed.manual_id++;
+        observed.manual_state = DENEB_MANUAL_RUNNING;
+    }
+    return 0;
+}
 
 int backend_cancel_manual(uint64_t operation)
 {
@@ -453,9 +462,14 @@ int main(int argc, char **argv)
     assert(card_accepts == 2 && card == DENEB_SD_READY);
     assert(!find_label(lv_screen_active(), locale_get("storage.use")));
 
-    observed.nozzle_temp_cur = 239.0f;
+    observed.nozzle_temp_cur = 210.0f;
     click(locale_get("menu.material"));
     click(locale_get("material.load_change"));
+    assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
+    click(locale_get("temp.set"));
+    observed.nozzle_temp_set = 210;
+    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    tick_count(1);
     assert(strcmp(screen_mgr_current_name(), screen_material_workflow.name) == 0);
     lv_obj_t *load = visible_button(locale_get("material.load_short"));
     click(locale_get("material.load_short"));
@@ -472,14 +486,21 @@ int main(int argc, char **argv)
     screen_mgr_push(&screen_language);
     observed.manual_state = DENEB_MANUAL_CANCELLED;
     observed.nozzle_temp_cur = 100.0f;
+    observed.nozzle_temp_set = 0;
+    observed.current_req[0] = 0;
     tick_count(1);
     click(LV_SYMBOL_LEFT);
     assert(find_label(lv_screen_active(), locale_get("material.set_target")));
     assert(cancel_requests == 1);
     click(LV_SYMBOL_LEFT);
 
-    observed.nozzle_temp_cur = 239.0f;
+    observed.nozzle_temp_cur = 210.0f;
     click(locale_get("material.load_change"));
+    assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
+    click(locale_get("temp.set"));
+    observed.nozzle_temp_set = 210;
+    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    tick_count(1);
     load = visible_button(locale_get("material.load_short"));
     click(locale_get("material.load_short"));
     screen_mgr_push(&screen_language);

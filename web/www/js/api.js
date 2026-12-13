@@ -117,6 +117,8 @@ Deneb.api = {
     },
 
     disconnectSSE: function() {
+        /* Retire outstanding fallback polls with the stream that requested them. */
+        this.lastStatusSequence = ++this.statusSequence;
         if (this.sseRetry !== null) {
             clearTimeout(this.sseRetry);
             this.sseRetry = null;
@@ -149,12 +151,19 @@ Deneb.api = {
         if (this.sseHasSnapshot) return;
         var self = this;
         var sequence = ++this.statusSequence;
-        return this.get('/printer').then(function(data) {
+        function show(data) {
             if (sequence < self.lastStatusSequence) return;
             self.lastStatusSequence = sequence;
             for (var i = 0; i < self.statusCallbacks.length; i++) {
                 self.statusCallbacks[i](data);
             }
-        }).catch(function() {});
+        }
+        function unavailable() {
+            show({status: 'offline', connected: false, serviceUnavailable: true});
+        }
+        return this.get('/printer').then(function(data) {
+            if (!data || typeof data.status !== 'string') return unavailable();
+            show(data);
+        }, unavailable);
     }
 };

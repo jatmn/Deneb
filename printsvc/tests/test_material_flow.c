@@ -1,0 +1,146 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#include "command_format.h"
+#include "crc.h"
+#include <stdio.h>
+#include "gcode_control.h"
+#include "ipc_zmq.h"
+#include "job_control.h"
+#include "material_workflow.h"
+#include "service_context.h"
+#include "status_state.h"
+
+#include <assert.h>
+#include <fcntl.h>
+#include <math.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+static deneb_print_service_t svc;
+static int wire[2];
+
+static int submit(const char *frame)
+{
+    char reply[256];
+    return deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
+}
+
+static int action(const char *action, int target, int previous)
+{
+    char payload[96], frame[112];
+    assert(!deneb_material_payload(payload, sizeof(payload), action, target, previous));
+    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, frame, sizeof(frame)) > 0);
+    return submit(frame);
+}
+
+static void sample(const char *line)
+{
+    deneb_motion_runtime_t runtime;
+    assert(!deneb_service_context_motion_runtime(&svc, &runtime));
+    assert(write(wire[1], line, strlen(line)) == (ssize_t)strlen(line));
+    assert(deneb_motion_runtime_poll(&runtime) > 0);
+}
+
+static void ack(void)
+{
+    while (deneb_flow_inflight(&svc.flow))
+        assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
+}
+
+static void measured(const char *line)
+{
+    svc.last_status_probe_ms = 0;
+    assert(deneb_print_service_poll_motion(&svc) >= 0);
+    assert(svc.status.material_probe_ms > 0);
+    char response[96], packet[10];
+    snprintf(packet, sizeof(packet), "o%02X20", svc.status.material_probe_sequence);
+    snprintf(packet + 5, 5, "%02X\n", deneb_crc8((const uint8_t *)packet, 5));
+    snprintf(response, sizeof(response), "%s%s", line, packet);
+    sample(response);
+    ack();
+}
+
+static void drain(void)
+{
+    for (int i = 0; i < 8 && svc.gcode_queue_active; ++i) {
+        assert(deneb_gcode_control_poll(&svc) >= 0);
+        if (deneb_flow_inflight(&svc.flow))
+            assert(svc.status.manual_state == DENEB_MANUAL_RUNNING);
+        ack();
+    }
+    assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+}
+
+int main(void)
+{
+    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
+    deneb_print_service_init(&svc);
+    svc.serial.fd = wire[0];
+    svc.serial_ready = 1;
+    assert(submit("GCODE<[\"G92 E0\",\"G1 E360 F60\"]") < 0);
+    assert(submit("GCODE<[\"G92 E0\",\"G1 E-360 F300\"]") < 0);
+    assert(submit("MACRO<{\"macro\":\"deneb_material\",\"action\":\"set\",\"target\":210,\"previous\":0}x") < 0);
+    assert(action("load", 0, 0) < 0);
+    svc.job_active = 1;
+    assert(action("set", 210, 0) < 0);
+    svc.job_active = 0;
+    assert(!action("set", 210, 0));
+    ack();
+    assert(action("load", 210, 210) < 0);
+    sample("T0:210/210\n"); /* unsolicited */
+    assert(action("load", 210, 210) < 0);
+    measured("T0:210/210\nok\n"); /* unnumbered ACK */
+    assert(action("load", 210, 210) < 0);
+    measured("T0:210/210\nT0:210/210\n");
+    assert(action("load", 210, 210) < 0);
+    const char *bad[] = {"T0:207/210\n", "T0:213/210\n", "T0:210/0\n",
+        "T0:210\n", "T0:210/210x\n", "T0:nan/210\n", "T0:inf/210\n", "T0:bad\n"};
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
+        svc.status.head_t_set = 210;
+        measured("T0:210/210\n");
+        measured(bad[i]);
+        assert(action("unload", 210, 210) < 0 && !svc.gcode_queue_active);
+    }
+    assert(!deneb_material_temperature_ready(169, 170));
+    assert(!deneb_material_temperature_ready(261, 260));
+    assert(!deneb_material_temperature_ready(210, NAN));
+    measured("T0:208/210@0 B25/0@0\n");
+    svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
+    assert(action("unload", 210, 210) < 0);
+    measured("T0:208/210@0 B25/0@0\n");
+    svc.serial_ready = 0;
+    assert(action("unload", 210, 210) < 0);
+    svc.serial_ready = 1;
+    assert(action("unload", 209, 209) < 0);
+    assert(!action("unload", 210, 210));
+    assert(!strcmp(svc.gcode_queue[1], "G1 E-360 F300"));
+    assert(!strcmp(svc.gcode_queue[2], "M400"));
+    assert(action("set", 0, 210) < 0 && action("load", 210, 210) < 0);
+    drain();
+    uint64_t prior = svc.status.manual_id;
+    assert(!action("load", 210, 210));
+    assert(!strcmp(svc.gcode_queue[1], "G1 E360 F60"));
+    assert(svc.status.manual_id != prior);
+    char reply[128];
+    assert(deneb_job_control_cancel_manual(&svc, prior, reply, sizeof(reply)) < 0);
+    assert(!deneb_job_control_cancel_manual(&svc, svc.status.manual_id, reply, sizeof(reply)));
+    for (int i = 0; i < 16 && svc.abort_cleanup_pending; i++) {
+        assert(svc.status.manual_state == DENEB_MANUAL_CANCELLING);
+        assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
+        ack();
+    }
+    assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && svc.status.head_t_set == 0);
+    assert(!action("set", 210, 0));
+    ack();
+    measured("T0:210/210\n");
+    assert(!action("load", 210, 210));
+    svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
+    assert(deneb_gcode_control_poll(&svc) < 0 && !deneb_flow_inflight(&svc.flow));
+    assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
+    assert(action("set", 0, 190) < 0);
+    assert(!action("set", 0, 210));
+    assert(!svc.status.head_t_set);
+    close(wire[0]);
+    close(wire[1]);
+    return 0;
+}

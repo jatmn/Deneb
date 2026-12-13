@@ -9,6 +9,7 @@
 #include "locale.h"
 #include "backend_comm.h"
 #include "gcode_command.h"
+#include "command_format.h"
 #include "material_workflow.h"
 #include "print_state_rules.h"
 #include "ui_theme.h"
@@ -26,6 +27,9 @@ static lv_obj_t *workflow_slider = NULL;
 static lv_obj_t *workflow_load_btn = NULL;
 static lv_obj_t *workflow_unload_btn = NULL;
 static lv_obj_t *workflow_stop_btn = NULL;
+static lv_obj_t *workflow_set_btn;
+static int workflow_heat_unconfirmed;
+static deneb_material_workflow_op_t last_move;
 static lv_timer_t *workflow_timer = NULL;
 static deneb_material_workflow_t workflow_state;
 static uint64_t workflow_operation_id = 0;
@@ -42,18 +46,38 @@ static int material_backend_ready(void)
     return backend_is_ready();
 }
 
-static int material_motion_allowed(void)
+/* Ordinary manual actions stay locked during standalone heating. Only the
+ * material screen that set this target may request the next material step. */
+static int material_controls_allowed(const printer_state_t *s)
 {
-    return backend_manual_action_allowed();
+    if ((workflow_screen && !workflow_timer) || !s || !material_backend_ready() ||
+        s->is_printing || s->is_paused ||
+        s->native_active || s->bed_temp_set != 0 || s->nozzle_temp_missing ||
+        s->manual_state == DENEB_MANUAL_RUNNING ||
+        s->manual_state == DENEB_MANUAL_CANCELLING ||
+        workflow_state.moving || workflow_stop_unconfirmed || workflow_move_unconfirmed)
+        return 0;
+    if (!workflow_state.target_sent)
+        return !s->nozzle_temp_set && backend_manual_action_allowed();
+    return !strcmp(s->current_req, DENEB_PRINT_REQ_MANUAL_HEATING) &&
+           s->nozzle_temp_set == workflow_state.accepted_target_temp_c;
 }
 
 static int material_temp_ready(const printer_state_t *s)
 {
-    return s && deneb_print_material_move_ready(
-                    s->nozzle_temp_cur,
-                    (float)(workflow_state.target_sent ?
-                                workflow_state.accepted_target_temp_c :
-                                workflow_state.target_temp_c));
+    return material_controls_allowed(s) && workflow_state.target_sent &&
+           !workflow_heat_unconfirmed &&
+           workflow_state.target_temp_c == workflow_state.accepted_target_temp_c &&
+           deneb_material_temperature_ready(s->nozzle_temp_cur, s->nozzle_temp_set);
+}
+
+static int material_request(const char *action, int target)
+{
+    char payload[96];
+    if (deneb_material_payload(payload, sizeof(payload), action, target,
+                               workflow_state.accepted_target_temp_c))
+        return -1;
+    return backend_send_command(DENEB_COMMAND_VERB_MACRO, payload);
 }
 
 static void set_label_if_changed(lv_obj_t *label, const char *text)
@@ -103,12 +127,26 @@ static const char *workflow_status_locale_key(
     }
 }
 
+static const char *workflow_message(int backend_ready, int allowed, int ready)
+{
+    if (workflow_stop_unconfirmed) return "material.stop_unconfirmed";
+    if (workflow_move_unconfirmed) return "material.move_unconfirmed";
+    if (workflow_heat_unconfirmed) return "material.heat_unconfirmed";
+    if (workflow_cancelling) return "material.cancelling";
+    if (!workflow_state.moving && !allowed) return "material.busy";
+    if (ready && last_move == DENEB_MATERIAL_WORKFLOW_OP_UNLOAD) return "material.replace";
+    if (ready && last_move == DENEB_MATERIAL_WORKFLOW_OP_LOAD) return "material.loaded";
+    if (workflow_state.target_sent &&
+        workflow_state.target_temp_c != workflow_state.accepted_target_temp_c)
+        return "material.set_target";
+    return workflow_status_locale_key(deneb_material_workflow_status_for_state(
+        &workflow_state, backend_ready, ready));
+}
+
 static void workflow_update(void)
 {
     const printer_state_t *s = backend_get_state();
     int backend_ready = material_backend_ready();
-    int motion_allowed = material_motion_allowed();
-    int ready = material_temp_ready(s);
 
     if (workflow_state.moving) {
         deneb_manual_state_t result = deneb_status_state_manual_result(
@@ -119,6 +157,7 @@ static void workflow_update(void)
              * and exit cooldown still own it. */
             if (workflow_cancelling)
                 workflow_stop_unconfirmed = 1;
+            last_move = workflow_state.operation;
             deneb_material_workflow_complete_move(&workflow_state);
             workflow_operation_id = 0;
             workflow_cancelling = 0;
@@ -136,13 +175,22 @@ static void workflow_update(void)
             deneb_material_workflow_finalize(&workflow_state);
             deneb_material_workflow_prepare(&workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE);
             deneb_material_workflow_set_target(&workflow_state, owned_target, owned_target > 0);
+            if (workflow_slider)
+                lv_slider_set_value(workflow_slider, owned_target, LV_ANIM_OFF);
+            last_move = DENEB_MATERIAL_WORKFLOW_OP_NONE;
             workflow_operation_id = 0;
             workflow_cancelling = 0;
         }
     }
 
-    if (workflow_temp_label && s)
-        set_celsius_label(workflow_temp_label, s->nozzle_temp_cur);
+    int allowed = material_controls_allowed(s);
+    int ready = material_temp_ready(s);
+    if (workflow_temp_label) {
+        if (s && backend_ready && !s->nozzle_temp_missing)
+            set_celsius_label(workflow_temp_label, s->nozzle_temp_cur);
+        else
+            set_label_if_changed(workflow_temp_label, "---");
+    }
 
     if (workflow_target_label) {
         char target_text[16];
@@ -152,20 +200,15 @@ static void workflow_update(void)
     }
 
     if (workflow_status_label)
-        set_label_if_changed(
-            workflow_status_label,
-            locale_get(workflow_stop_unconfirmed ? "material.stop_unconfirmed" :
-                       workflow_move_unconfirmed ? "material.move_unconfirmed" :
-                       workflow_status_locale_key(
-                deneb_material_workflow_status_for_state(
-                    &workflow_state, backend_ready, ready))));
+        set_label_if_changed(workflow_status_label,
+            locale_get(workflow_message(backend_ready, allowed, ready)));
 
-    set_btn_enabled(workflow_load_btn,
-                    motion_allowed && ready && !workflow_state.moving);
-    set_btn_enabled(workflow_unload_btn,
-                    motion_allowed && ready && !workflow_state.moving);
+    set_btn_enabled(workflow_set_btn, allowed);
+    set_btn_enabled(workflow_slider, allowed);
+    set_btn_enabled(workflow_load_btn, ready);
+    set_btn_enabled(workflow_unload_btn, ready);
     set_btn_enabled(workflow_stop_btn,
-                    backend_ready &&
+                    backend_ready && (!workflow_cancelling || workflow_stop_unconfirmed) &&
                     (workflow_state.moving || workflow_state.target_sent));
 }
 
@@ -173,16 +216,6 @@ static void workflow_timer_cb(lv_timer_t *timer)
 {
     (void)timer;
     workflow_update();
-}
-
-static void send_material_target(void)
-{
-    char gcode[32];
-    if (deneb_gcode_format_nozzle_target((float)workflow_state.target_temp_c, gcode,
-                                         sizeof(gcode)) == 0 &&
-        backend_send_gcode(gcode) == 0)
-        deneb_material_workflow_set_target(&workflow_state,
-                                           workflow_state.target_temp_c, 1);
 }
 
 static void workflow_slider_cb(lv_event_t *e)
@@ -196,31 +229,28 @@ static void workflow_set_temp_cb(lv_event_t *e)
 {
     (void)e;
 
-    /* Intentionally allow setting a target nozzle temperature during active
-     * print flow; only actual filament motion is blocked while printing.
-     */
-    if (!material_backend_ready()) {
-        workflow_update();
-        return;
+    if (material_controls_allowed(backend_get_state())) {
+        int target = workflow_state.target_temp_c;
+        int rc = material_request("set", target);
+        workflow_heat_unconfirmed = rc != 0;
+        if (!rc || (rc == DENEB_COMMAND_UNCONFIRMED && target > 0))
+            deneb_material_workflow_set_target(&workflow_state, target, 1);
+        if (!target && !rc)
+            last_move = DENEB_MATERIAL_WORKFLOW_OP_NONE;
     }
-
-    send_material_target();
     workflow_update();
 }
 
 static void workflow_send_move(deneb_material_workflow_op_t op)
 {
     const printer_state_t *s = backend_get_state();
-    deneb_gcode_material_move_sequence_t seq;
-    if (workflow_state.moving || !material_motion_allowed() || !material_temp_ready(s)) {
+    if (!material_temp_ready(s)) {
         workflow_update();
         return;
     }
 
     uint64_t operation = 0;
-    if (deneb_gcode_build_material_move_sequence(
-            op == DENEB_MATERIAL_WORKFLOW_OP_UNLOAD, &seq) == 0 &&
-        backend_send_gcodes(seq.lines, 2) == 0)
+    if (!material_request(deneb_material_workflow_op_name(op), workflow_state.accepted_target_temp_c))
         operation = backend_get_last_operation();
     workflow_move_unconfirmed = operation == 0;
     workflow_stop_unconfirmed = 0;
@@ -245,52 +275,23 @@ static void workflow_unload_cb(lv_event_t *e)
     workflow_send_move(DENEB_MATERIAL_WORKFLOW_OP_UNLOAD);
 }
 
-static void workflow_cooldown_nozzle(int update_ui)
-{
-    deneb_material_workflow_stop_plan_t plan;
-
-    if (deneb_material_workflow_stop_plan(0, &plan) == 0 &&
-        backend_send_gcode(plan.cooldown_gcode) == 0)
-        deneb_material_workflow_set_target(&workflow_state, 0, 0);
-    if (update_ui && workflow_slider)
-        lv_slider_set_value(workflow_slider, workflow_state.target_temp_c, LV_ANIM_ON);
-    if (update_ui)
-        workflow_update();
-}
-
 static void workflow_stop_material(int update_ui)
 {
-    deneb_material_workflow_stop_plan_t plan;
-    int cooldown_sent = 0;
-
     if (workflow_state.moving) {
         if (!workflow_cancelling || workflow_stop_unconfirmed) {
             workflow_stop_unconfirmed = backend_cancel_manual(workflow_operation_id) != 0;
             workflow_cancelling = 1;
         }
-        if (update_ui)
-            workflow_update();
-        return;
+    } else if (workflow_state.target_sent) {
+        workflow_stop_unconfirmed = material_request("set", 0) != 0;
+        if (!workflow_stop_unconfirmed) {
+            workflow_move_unconfirmed = workflow_heat_unconfirmed = 0;
+            last_move = DENEB_MATERIAL_WORKFLOW_OP_NONE;
+            deneb_material_workflow_set_target(&workflow_state, 0, 0);
+            if (update_ui && workflow_slider)
+                lv_slider_set_value(workflow_slider, 0, LV_ANIM_OFF);
+        }
     }
-
-    if (deneb_material_workflow_stop_plan(workflow_state.moving, &plan) == 0) {
-        if (plan.stop_gcode)
-            backend_send_gcode(plan.stop_gcode);
-        cooldown_sent = backend_send_gcode(plan.cooldown_gcode) == 0;
-    }
-    if (cooldown_sent) {
-        workflow_stop_unconfirmed = 0;
-        deneb_material_workflow_set_target(&workflow_state, 0, 0);
-        if (workflow_state.state != DENEB_MATERIAL_WORKFLOW_STATE_CANCELLED)
-            deneb_material_workflow_cancel(&workflow_state);
-        deneb_material_workflow_finalize(&workflow_state);
-        deneb_material_workflow_prepare(&workflow_state,
-                                        DENEB_MATERIAL_WORKFLOW_OP_CHANGE);
-        deneb_material_workflow_set_target(&workflow_state, 0, 0);
-        workflow_operation_id = 0;
-    }
-    if (update_ui && workflow_slider)
-        lv_slider_set_value(workflow_slider, workflow_state.target_temp_c, LV_ANIM_ON);
     if (update_ui)
         workflow_update();
 }
@@ -361,6 +362,8 @@ static lv_obj_t *material_workflow_create(void)
     workflow_move_unconfirmed = 0;
     workflow_stop_unconfirmed = 0;
 
+    workflow_cancelling = workflow_heat_unconfirmed = 0;
+    last_move = DENEB_MATERIAL_WORKFLOW_OP_NONE;
     workflow_screen = ui_create_screen(8, 8, false);
     lv_obj_set_flex_flow(workflow_screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(workflow_screen, LV_FLEX_ALIGN_SPACE_BETWEEN,
@@ -409,10 +412,10 @@ static lv_obj_t *material_workflow_create(void)
     lv_obj_add_event_cb(workflow_slider, workflow_slider_cb,
                         LV_EVENT_VALUE_CHANGED, NULL);
 
-    lv_obj_t *set_btn = ui_create_btn(panel, 58, 28, locale_get("temp.set"),
+    workflow_set_btn = ui_create_btn(panel, 58, 28, locale_get("temp.set"),
                                       &deneb_font_12, UI_BTN_PRIMARY,
                                       workflow_set_temp_cb, NULL, NULL);
-    lv_obj_align(set_btn, LV_ALIGN_BOTTOM_RIGHT, 0, -1);
+    lv_obj_align(workflow_set_btn, LV_ALIGN_BOTTOM_RIGHT, 0, -1);
 
     lv_obj_t *status_card = ui_create_card(workflow_screen, 304, 48, 6);
     workflow_status_label = lv_label_create(status_card);
@@ -442,8 +445,8 @@ static lv_obj_t *material_workflow_create(void)
                                       &deneb_font_12, UI_BTN_DANGER,
                                       workflow_stop_cb, NULL, NULL);
 
-    workflow_update();
     workflow_timer = lv_timer_create(workflow_timer_cb, 500, NULL);
+    workflow_update();
 
     return workflow_screen;
 }
@@ -455,8 +458,9 @@ static void material_workflow_destroy(void)
     /* An unconfirmed Stop carried no heater cleanup, and this screen is the
      * last owner of its accepted target. */
     if (workflow_state.target_sent &&
-        (!workflow_state.moving || workflow_stop_unconfirmed))
-        workflow_cooldown_nozzle(0);
+        (!workflow_state.moving || workflow_stop_unconfirmed) &&
+        !material_request("set", 0))
+        deneb_material_workflow_set_target(&workflow_state, 0, 0);
 
     if (workflow_timer) {
         lv_timer_delete(workflow_timer);
@@ -470,7 +474,7 @@ static void material_workflow_destroy(void)
     workflow_slider = NULL;
     workflow_load_btn = NULL;
     workflow_unload_btn = NULL;
-    workflow_stop_btn = NULL;
+    workflow_stop_btn = workflow_set_btn = NULL;
 }
 
 const screen_ops_t screen_material_workflow = {

@@ -29,6 +29,8 @@ typedef struct {
     size_t gcode_queue_index;
     int gcode_queue_active;
     long long manual_deadline_ms;
+    int material_move_target;
+    unsigned next_level_step; /* zero means a fresh homing step is required */
     int serial_ready;
     int fault_shutdown_started;
     int job_active;

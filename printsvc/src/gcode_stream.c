@@ -47,22 +47,45 @@ static int stream_read_line(deneb_gcode_stream_t *stream, char *line,
 
     line[0] = '\0';
 
+    int comment = 0;
     for (;;) {
         char ch;
         int rc = stream_read_char(stream, &ch);
         if (rc < 0)
             return -1;
-        if (rc == 0)
-            return len > 0 ? 1 : 0;
-        if (ch == '\r')
-            continue;
-        if (ch == '\n') {
-            line[len] = '\0';
-            return 1;
+        if (rc > 0 && ch == '\r') {
+            if (stream_read_char(stream, &ch) != 1 || ch != '\n')
+                return -1;
         }
+        if (!rc || ch == '\n') {
+            line[len] = '\0';
+            return rc || len > 0;
+        }
+        if (!ch)
+            return -1;
+        if (ch == ';')
+            comment = 1;
         if (len + 1 < line_sz)
             line[len++] = ch;
+        else if (!comment)
+            return -1;
     }
+}
+
+/* The Connect firmware removed both retract commands. Include compact,
+ * line-numbered and zero-padded spellings before any rewrite. */
+static int removed_retract(const char *p)
+{
+    if (*p == 'N' || *p == 'n') {
+        ++p;
+        while (isdigit((unsigned char)*p)) ++p;
+        while (isspace((unsigned char)*p)) ++p;
+    }
+    if (*p != 'G' && *p != 'g')
+        return 0;
+    do { ++p; } while (isspace((unsigned char)*p));
+    while (*p == '0') ++p;
+    return p[0] == '1' && (p[1] == '0' || p[1] == '1') && !isdigit((unsigned char)p[2]);
 }
 
 int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path)
@@ -80,13 +103,18 @@ int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path)
     return 0;
 }
 
-static void stream_take_pending(deneb_gcode_stream_t *stream, char *line, size_t line_sz)
+static int stream_take_pending(deneb_gcode_stream_t *stream, char *line, size_t line_sz)
 {
-    snprintf(line, line_sz, "%s", stream->pending.commands[stream->pending_index++]);
+    const char *command = stream->pending.commands[stream->pending_index];
+    if (strlen(command) >= line_sz)
+        return -1;
+    strcpy(line, command);
+    stream->pending_index++;
     if (stream->pending_index == stream->pending.count) {
         stream->pending.count = 0;
         stream->pending_index = 0;
     }
+    return 1;
 }
 
 int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t line_sz)
@@ -105,11 +133,11 @@ int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t lin
     stream->last_time_elapsed = 0.0f;
 
     if (stream->pending_index < stream->pending.count) {
-        stream_take_pending(stream, line, line_sz);
-        return 1;
+        return stream_take_pending(stream, line, line_sz);
     }
 
-    while (stream_read_line(stream, line, line_sz) > 0) {
+    int read_rc;
+    while ((read_rc = stream_read_line(stream, line, line_sz)) > 0) {
         stream->line_number++;
 
         p = line;
@@ -141,26 +169,24 @@ int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t lin
         if (len == 0)
             continue;
 
+        if (len >= DENEB_PRINTSVC_MAX_GCODE_LINE || removed_retract(p))
+            return -1;
         if (p != line)
             memmove(line, p, len + 1);
         int rc = deneb_gcode_rewrite_special(line, &stream->pending);
         if (rc < 0)
             return -1;
-        if (rc == 0) {
-            if (len >= DENEB_PRINTSVC_MAX_GCODE_LINE)
-                line[DENEB_PRINTSVC_MAX_GCODE_LINE - 1] = '\0';
+        if (rc == 0)
             return 1;
-        }
         if (stream->pending.count == 0)
             continue;
         stream->last_wait_for_bed = stream->pending.wait_for_bed;
         stream->last_wait_for_nozzle = stream->pending.wait_for_nozzle;
         stream->last_wait_target = stream->pending.wait_target;
-        stream_take_pending(stream, line, line_sz);
-        return 1;
+        return stream_take_pending(stream, line, line_sz);
     }
 
-    return 0;
+    return read_rc;
 }
 
 int deneb_gcode_stream_last_wait(const deneb_gcode_stream_t *stream,

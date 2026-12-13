@@ -174,6 +174,30 @@ endif()
 
 install(TARGETS deneb-api deneb-mdns DESTINATION /usr/bin)
 
+# The OpenWrt package and loopback fixture share exactly these immutable
+# filenames. Source and stock-based packaging keep their relative URLs.
+if(DENEB_IMAGE_STORAGE OR NOT CMAKE_CROSSCOMPILING)
+    set(asset_root "${CMAKE_CURRENT_BINARY_DIR}/image-www")
+    file(MAKE_DIRECTORY "${asset_root}/assets")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS www/index.html)
+    file(READ www/index.html index)
+    foreach(asset IN ITEMS css/style.css js/i18n.js js/api.js js/ui.js js/app.js)
+        file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/www/${asset}" digest)
+        get_filename_component(ext "${asset}" EXT)
+        configure_file("www/${asset}" "${asset_root}/assets/${digest}${ext}" COPYONLY)
+        if(DENEB_IMAGE_STORAGE)
+            install(FILES "${asset_root}/assets/${digest}${ext}" DESTINATION /usr/share/deneb/www/assets)
+        endif()
+        string(REPLACE "\"${asset}\"" "\"assets/${digest}${ext}\"" index "${index}")
+    endforeach()
+    file(WRITE "${asset_root}/index.html" "${index}")
+    configure_file(www/maintenance.html "${asset_root}/maintenance.html" COPYONLY)
+    if(DENEB_IMAGE_STORAGE)
+        install(FILES "${asset_root}/index.html" "${asset_root}/maintenance.html"
+            DESTINATION /usr/share/deneb/www)
+    endif()
+endif()
+
 # Host-only connection regressions exercise production server/client code.
 if(NOT CMAKE_CROSSCOMPILING)
 enable_testing()
@@ -258,7 +282,7 @@ if(NODE_EXECUTABLE)
             add_test(NAME deneb-image-https-tests COMMAND "${NODE_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/tests/test_image_https.cjs"
                 "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}" "" "$<TARGET_FILE:deneb-admin-pages-fixture>")
-            set_tests_properties(deneb-image-https-tests PROPERTIES TIMEOUT 20)
+            set_tests_properties(deneb-image-https-tests PROPERTIES TIMEOUT 35)
         endif()
         find_program(UNZIP_EXECUTABLE unzip)
         if(LIGHTTPD_EXECUTABLE AND UNZIP_EXECUTABLE)

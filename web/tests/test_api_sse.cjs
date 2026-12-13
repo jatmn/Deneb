@@ -84,6 +84,15 @@ async function testStatusFallback() {
     await older;
     assert.equal(updates.at(-1), 'idle', 'an older fallback reply cannot replace a newer one');
     api.disconnectSSE();
+    api.get = async () => { throw Error('unavailable'); };
+    await api.pollStatus();
+    assert.equal(updates.at(-1), 'offline', 'REST failure must clear previously live status');
+    api.connectSSE();
+    const failed = api.pollStatus();
+    sources.at(-1).onmessage({data: '{"status":"paused"}'});
+    await failed;
+    assert.equal(updates.at(-1), 'paused', 'a late failure cannot override a new stream');
+    api.disconnectSSE();
 }
 
 testStatusFallback().then(() => {

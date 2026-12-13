@@ -123,6 +123,13 @@ Deneb.ui = {
     updateStatus: function(data) {
         this.lastStatus = data || {};
         var status = this.statusFromData(data);
+        var help = document.getElementById('connection-help');
+        if (help) {
+            help.hidden = !data.serviceUnavailable;
+            // Never leave stale print controls or an idle claim on screen.
+            document.getElementById('content').hidden = !help.hidden &&
+                (this.currentPage === 'control' || this.currentPage === 'jobs' || this.currentPage === 'status');
+        }
         var dot = document.getElementById('status-dot');
         var cls = 'status-dot ' + status;
         if (dot.className !== cls) dot.className = cls;

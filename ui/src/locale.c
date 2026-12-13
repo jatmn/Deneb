@@ -19,7 +19,7 @@
 #define LOCALE_DIR      "/etc/deneb/locales"
 #endif
 #define MAX_FILE_SIZE   32768
-#define MAX_ENTRIES     288
+#define MAX_ENTRIES     320
 #define MAX_KEY_LEN     48
 #define MAX_VAL_LEN     128
 #define MAX_LANG_LEN    16
@@ -132,6 +132,10 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"material.stop", "Stop"},
     {"material.import", "Import Material"},
     {"material.insert_material", "Insert material and select an option below."},
+    {"material.heat_unconfirmed", "Temperature change unconfirmed. Check target before continuing."},
+    {"material.cancelling", "Stopping material movement and cooling..."},
+    {"material.replace", "Remove old filament. Insert new filament and tap Load, or tap Stop to cool."},
+    {"material.loaded", "Check filament flow. Tap Stop to cool."},
     {"material.busy", "Printer busy or status unavailable"},
     {"material.cooling", "Cooling nozzle to 0C."},
     {"material.heating", "Heating nozzle to target temperature..."},
@@ -258,9 +262,12 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"network.eth_status_static_fmt", "%s (static)"},
     {"network.eth_status_dhcp_fmt", "%s (DHCP)"},
     {"network.not_connected", "not connected"},
-    {"diagnostics.message", "Export logs and config to USB for troubleshooting."},
-    {"diagnostics.export_logs", "Export Logs to USB"},
-    {"diagnostics.export_started", "Log export started"},
+    {"diagnostics.message", "Save temperatures and printer status to USB. No names, logs or settings."},
+    {"diagnostics.export_logs", "Save summary to USB"},
+    {"diagnostics.export_started", "Saving summary…"},
+    {"diagnostics.export_saved", "Saved deneb-diagnostics.json"},
+    {"diagnostics.export_exists", "File exists. Move it before retrying."},
+    {"diagnostics.export_failed", "Save failed. Check USB for a partial file."},
     {"diagnostics.air_manager_fmt", "Air Manager: %s"},
     {"diagnostics.build_volume_fmt", "Build volume: %.0f C"},
     {"diagnostics.build_volume_unknown", "Build volume: -- C"},

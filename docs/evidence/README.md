@@ -5,6 +5,11 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [DIAGNOSTIC_SUMMARY_2026-12-12.md](DIAGNOSTIC_SUMMARY_2026-12-12.md) | Step 6 Bounded diagnostic summary for USB |
+| [WEB_RECOVERY_2026-12-12.md](WEB_RECOVERY_2026-12-12.md) | Step 6 Web edge, client recovery and asynchronous settings |
+| [LEVEL_CANCEL_2026-12-12.md](LEVEL_CANCEL_2026-12-12.md) | Step 6 Leveling cancellation and restart |
+| [MATERIAL_FLOW_2026-12-12.md](MATERIAL_FLOW_2026-12-12.md) | Step 6 Material temperature and operation checks |
+| [IMAGE_WORKFLOWS_2026-12-12.md](IMAGE_WORKFLOWS_2026-12-12.md) | Step 6 Resume position confirmation, stream errors, mixed job memory and service sampling |
 | [IMAGE_ADMIN_SETTINGS_2026-12-12.md](IMAGE_ADMIN_SETTINGS_2026-12-12.md) | Step 5 interactive SSH, Web visibility and HTTPS administration tests |
 | [OPENWRT_SD_MANAGER_2026-12-12.md](OPENWRT_SD_MANAGER_2026-12-12.md) | Step 5 microSD mount selection and synthetic format checks |
 | [IMAGE_PRODUCT_2026-12-12.md](IMAGE_PRODUCT_2026-12-12.md) | Step 5 signed controller content, development inventory and update limits |

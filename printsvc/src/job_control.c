@@ -114,6 +114,7 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     svc->job_prepare_index = 0;
     svc->job_startup_index = 0;
     svc->job_active = 1;
+    svc->next_level_step = 0;
     svc->job_started_at = 0;
     svc->job_elapsed_seconds = 0;
     svc->job_progress_started = 0;
@@ -247,6 +248,15 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
 int deneb_job_control_cancel_manual(deneb_print_service_t *svc, uint64_t operation,
                                     char *reply, size_t reply_sz)
 {
+    /* A leveling stop can race its final drain or arrive while the user
+     * adjusts the plate. Invalidate only that continuation. Never issue
+     * motion or stop unrelated work after the move has completed. */
+    if (operation && operation == svc->status.manual_id && svc->next_level_step &&
+        svc->status.manual_state == DENEB_MANUAL_COMPLETE) {
+        svc->next_level_step = 0;
+        svc->status.manual_state = DENEB_MANUAL_CANCELLED;
+        return deneb_command_reply_ok(reply, reply_sz, "leveling cancelled");
+    }
     if (!operation || operation != svc->status.manual_id || svc->job_active ||
         !((svc->gcode_queue_active && svc->status.manual_state == DENEB_MANUAL_RUNNING) ||
           (svc->abort_cleanup_pending && svc->status.manual_state == DENEB_MANUAL_CANCELLING))) {

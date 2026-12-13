@@ -58,6 +58,7 @@
   "web.setup.save": "Enregistrer et continuer",
   "web.setup.skip": "Ignorer (accès libre)",
   "web.about.title": "À propos de Deneb",
+  "web.error.connection": "État en direct indisponible. Vérifiez l’imprimante avant de réessayer.",
   "web.error.offline": "Imprimante hors ligne",
   "web.error.auth_required": "Authentification requise",
   "web.nav.jobs": "Tâches",

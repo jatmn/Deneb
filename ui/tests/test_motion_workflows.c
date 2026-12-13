@@ -14,8 +14,23 @@ static int abort_rc;
 static uint64_t cancel_requested;
 static lv_timer_cb_t active_timer;
 static int timer_handle;
+static bool fail_level_timer;
+static uint64_t level_sent_previous;
+static unsigned level_sends;
+static deneb_buildplate_level_step_t level_sent_step;
 static const char *shown_status;
 static char sent_gcode[32];
+static unsigned material_actions;
+static int material_rc;
+int backend_send_command(const char *verb, const char *payload)
+{
+    assert(!strcmp(verb, DENEB_COMMAND_VERB_MACRO));
+    assert(strstr(payload, DENEB_MATERIAL_MACRO));
+    ++material_actions;
+    if (strstr(payload, "\"action\":\"set\"") && strstr(payload, "\"target\":0,"))
+        strcpy(sent_gcode, "M104 S0");
+    return material_rc;
+}
 
 const printer_state_t *backend_get_state(void) { return &observed; }
 int backend_is_ready(void) { return observed.connected && !observed.has_error; }
@@ -35,6 +50,13 @@ int backend_send_gcode(const char *line)
     return 0;
 }
 int backend_send_macro(const char *macro) { assert(macro && *macro); return macro_rc; }
+int backend_send_level_step(deneb_buildplate_level_step_t step, uint64_t previous)
+{
+    level_sends++;
+    level_sent_step = step;
+    level_sent_previous = previous;
+    return macro_rc;
+}
 uint64_t backend_get_last_operation(void) { return admitted_operation; }
 int backend_cancel_manual(uint64_t operation)
 {
@@ -67,6 +89,8 @@ lv_timer_t *lv_timer_create(lv_timer_cb_t cb, uint32_t period, void *data)
 {
     (void)period;
     (void)data;
+    if (fail_level_timer && cb == level_macro_timer_cb)
+        return NULL;
     active_timer = cb;
     return (lv_timer_t *)&timer_handle;
 }
@@ -74,6 +98,55 @@ void lv_timer_delete(lv_timer_t *timer)
 {
     assert(timer == (lv_timer_t *)&timer_handle);
     active_timer = NULL;
+}
+
+static void test_level_restart(void)
+{
+    for (unsigned attempt = 0; attempt < 5; ++attempt) {
+        admitted_operation = 100 + attempt * 2;
+        level_next_cb(NULL);
+        assert(active_timer && level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_1);
+        assert(!level_sent_previous);
+        observed.manual_state = DENEB_MANUAL_COMPLETE;
+        observed.manual_id = admitted_operation;
+        active_timer(NULL);
+        assert(level_workflow.step_count == 1);
+        cancel_requested = 0;
+        unsigned before = level_sends;
+        if (attempt == 0)
+            level_cancel_cb(NULL);
+        else if (attempt == 1)
+            level_destroy();
+        else if (attempt == 2) {
+            observed.manual_id++;
+            level_next_cb(NULL);
+        } else if (attempt == 3) {
+            observed.connected = false;
+            level_update();
+            observed.connected = true;
+        } else {
+            admitted_operation++;
+            level_next_cb(NULL);
+            assert(active_timer && level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_2);
+            assert(level_sent_previous == observed.manual_id);
+            level_cancel_cb(NULL);
+            observed.manual_id = admitted_operation;
+            observed.manual_state = DENEB_MANUAL_CANCELLED;
+            active_timer(NULL);
+            ++before;
+        }
+        assert(level_sends == before);
+        assert(cancel_requested == (attempt == 2 || attempt == 3 ? 0 : admitted_operation));
+        assert(level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_CANCELLED);
+        assert(!level_workflow.step_count && !level_previous_id && !active_timer);
+        assert(level_workflow.current_step == DENEB_BUILDPLATE_LEVEL_STEP_1);
+    }
+    fail_level_timer = true;
+    unsigned before = level_sends;
+    level_next_cb(NULL);
+    assert(!active_timer && !level_macro_running && level_sends == before);
+    assert(!strcmp(level_status_text(), "level.failed"));
+    fail_level_timer = false;
 }
 
 static void test_level_failed_abort(bool leaving_screen)
@@ -119,11 +192,86 @@ static void test_level_failed_abort(bool leaving_screen)
     assert(level_workflow.step_count == 0);
 }
 
+static void material_start(void)
+{
+    observed.connected = true;
+    observed.nozzle_temp_set = 190;
+    observed.nozzle_temp_cur = 190;
+    observed.manual_state = DENEB_MANUAL_NONE;
+    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    workflow_move_unconfirmed = workflow_stop_unconfirmed = 0;
+    workflow_heat_unconfirmed = workflow_cancelling = 0;
+    last_move = DENEB_MATERIAL_WORKFLOW_OP_NONE;
+    workflow_status_label = (lv_obj_t *)&timer_handle;
+}
+
+static void test_material_heat(void)
+{
+    material_start();
+    observed.nozzle_temp_set = 0;
+    observed.current_req[0] = 0;
+    deneb_material_workflow_init(&workflow_state);
+    deneb_material_workflow_prepare(&workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE);
+    deneb_material_workflow_edit_target(&workflow_state, 190);
+    material_actions = 0;
+    workflow_load_cb(NULL); /* residual heat with no accepted target */
+    observed.is_printing = true;
+    workflow_set_temp_cb(NULL);
+    observed.is_printing = false;
+    observed.is_paused = true;
+    workflow_set_temp_cb(NULL);
+    observed.is_paused = false;
+    assert(!material_actions);
+    material_rc = -1;
+    workflow_set_temp_cb(NULL);
+    assert(!workflow_state.target_sent && !strcmp(shown_status, "material.heat_unconfirmed"));
+    material_rc = 0;
+    workflow_set_temp_cb(NULL);
+    assert(workflow_state.target_sent && material_actions == 2);
+    workflow_load_cb(NULL);
+    observed.nozzle_temp_set = 185;
+    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    workflow_load_cb(NULL);
+    observed.nozzle_temp_set = 190;
+    observed.nozzle_temp_missing = true;
+    workflow_load_cb(NULL);
+    observed.nozzle_temp_missing = false;
+    observed.nozzle_temp_cur = 180;
+    workflow_load_cb(NULL);
+    assert(!strcmp(shown_status, "material.heating"));
+    observed.nozzle_temp_cur = 190;
+    deneb_material_workflow_edit_target(&workflow_state, 200);
+    workflow_load_cb(NULL);
+    assert(!strcmp(shown_status, "material.set_target"));
+    deneb_material_workflow_edit_target(&workflow_state, 190);
+    assert(material_actions == 2);
+    admitted_operation = 91;
+    workflow_unload_cb(NULL);
+    assert(workflow_state.moving && material_actions == 3);
+    workflow_set_temp_cb(NULL);
+    workflow_load_cb(NULL);
+    assert(material_actions == 3);
+    observed.manual_id = 91;
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    workflow_update();
+    assert(!strcmp(shown_status, "material.replace"));
+    admitted_operation = 92;
+    workflow_load_cb(NULL);
+    observed.manual_id = 92;
+    workflow_update();
+    assert(!strcmp(shown_status, "material.loaded"));
+    material_rc = -1;
+    workflow_stop_cb(NULL);
+    assert(workflow_state.target_sent && !strcmp(shown_status, "material.stop_unconfirmed"));
+    material_rc = 0;
+    workflow_stop_cb(NULL);
+    assert(!workflow_state.target_sent);
+}
 static void test_material_ack_requires_token(void)
 {
     lv_event_cb_t callbacks[] = {workflow_load_cb, workflow_unload_cb};
     workflow_status_label = (lv_obj_t *)&timer_handle;
-    observed.nozzle_temp_cur = 190;
+    material_start();
     for (size_t i = 0; i < sizeof(callbacks) / sizeof(callbacks[0]); ++i) {
         deneb_material_workflow_init(&workflow_state);
         assert(deneb_material_workflow_prepare(
@@ -133,6 +281,8 @@ static void test_material_ack_requires_token(void)
         callbacks[i](NULL);
         assert(!workflow_state.moving);
         assert(strcmp(shown_status, "material.move_unconfirmed") == 0);
+        workflow_stop_cb(NULL);
+        deneb_material_workflow_set_target(&workflow_state, 190, 1);
         admitted_operation = 8 + i;
         observed.manual_state = DENEB_MANUAL_COMPLETE;
         callbacks[i](NULL);
@@ -161,7 +311,7 @@ static void test_material_stop_race_keeps_cooldown(int route)
     /* Stop reaches the backend after the move completed: the scoped cancel
      * is rejected, so the heater cleanup it carried never ran. */
     workflow_status_label = (lv_obj_t *)&timer_handle;
-    observed.nozzle_temp_cur = 190;
+    material_start();
     deneb_material_workflow_init(&workflow_state);
     assert(deneb_material_workflow_prepare(
         &workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE) == 0);
@@ -209,7 +359,7 @@ static void test_material_status_outage_keeps_ownership(int route)
     /* Lost status is not backend evidence that the move or its heater
      * cleanup ended: the operation token and accepted target stay owned. */
     workflow_status_label = (lv_obj_t *)&timer_handle;
-    observed.nozzle_temp_cur = 190;
+    material_start();
     deneb_material_workflow_init(&workflow_state);
     assert(deneb_material_workflow_prepare(
         &workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE) == 0);
@@ -278,8 +428,10 @@ static void test_jog_rejection_feedback(void)
 int main(void)
 {
     observed.connected = true;
+    test_level_restart();
     test_level_failed_abort(false);
     test_level_failed_abort(true);
+    test_material_heat();
     test_material_ack_requires_token();
     test_material_stop_race_keeps_cooldown(STOP_RETRY);
     test_material_stop_race_keeps_cooldown(LEAVE_AFTER_COMPLETE);

@@ -9,6 +9,8 @@ void deneb_gcode_apply_heater_target(deneb_status_t *status, const char *line);
 int deneb_gcode_control_heater_targets_active(const deneb_print_service_t *svc);
 int deneb_gcode_control_manual_expired(const deneb_print_service_t *svc);
 
+int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command_t *cmd,
+                                 char *reply, size_t reply_sz);
 int deneb_gcode_control_run(deneb_print_service_t *svc,
                             const deneb_command_t *cmd,
                             char *reply, size_t reply_sz);

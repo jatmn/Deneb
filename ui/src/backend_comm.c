@@ -97,6 +97,14 @@ int backend_is_stop_print_inflight(void) { return 0; }
 int backend_send_gcode(const char *gcode) { (void)gcode; return 0; }
 int backend_send_gcodes(const char *const *gcodes, size_t count) { (void)gcodes; (void)count; state.manual_id = ++last_operation_id; state.manual_state = DENEB_MANUAL_COMPLETE; return 0; }
 int backend_send_macro(const char *macro) { (void)macro; state.manual_id = ++last_operation_id; state.manual_state = DENEB_MANUAL_COMPLETE; return 0; }
+int backend_send_level_step(deneb_buildplate_level_step_t step, uint64_t previous)
+{
+    deneb_buildplate_level_plan_t plan;
+    if ((previous && previous != state.manual_id) ||
+        deneb_buildplate_level_plan_step(step, &plan))
+        return -1;
+    return backend_send_macro(plan.macro);
+}
 int backend_send_job(const char *path, const char *source, const char *uuid,
                      float bed_target, float head_target)
 {
@@ -630,6 +638,14 @@ int backend_send_macro(const char *macro)
     char msg[256];
     int len = deneb_command_format_macro(macro, msg, sizeof(msg));
     return send_formatted_rpc(msg, len, sizeof(msg));
+}
+
+int backend_send_level_step(deneb_buildplate_level_step_t step, uint64_t previous)
+{
+    char payload[128];
+    if (deneb_buildplate_level_payload(step, previous, payload, sizeof(payload)))
+        return -1;
+    return backend_send_command(DENEB_COMMAND_VERB_MACRO, payload);
 }
 
 int backend_send_job(const char *path, const char *source, const char *uuid,

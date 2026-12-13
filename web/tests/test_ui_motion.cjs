@@ -65,6 +65,13 @@ ui.updateStatus(heating);
 assert.equal(fields['abort-print-btn'].disabled, false, 'standalone heat remains stoppable');
 ui.updateStatus(idle);
 assert.equal(fields['abort-print-btn'].disabled, true);
+fields['connection-help'] = {};
+ui.updateStatus({status: 'offline', connected: false, serviceUnavailable: true});
+assert.equal(fields.content.hidden, true);
+assert.equal(fields['connection-help'].hidden, false);
+ui.updateStatus(idle);
+assert.equal(fields.content.hidden, false);
+assert.equal(fields['connection-help'].hidden, true);
 // Render with the exact Web resources served by the locale endpoint.
 context.localStorage = {getItem: () => null};
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);

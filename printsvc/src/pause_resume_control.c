@@ -194,7 +194,9 @@ static int poll_resume(deneb_print_service_t *svc)
     }
     /* A single delayed, untagged report just before an ACK cannot prove
      * readiness. Require the next independently numbered poll to agree. */
-    if (!probe->previous_hot) {
+    /* The initial M105 has no position request. The final periodic poll
+     * must confirm both its temperature and its own M114 before streaming. */
+    if (!probe->previous_hot || !probe->position_confirmed) {
         probe->previous_hot = true;
         return 0;
     }
