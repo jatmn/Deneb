@@ -13,7 +13,7 @@ aliases:
 
 <div class="deneb-callout deneb-callout-danger">
   <p class="deneb-callout-title">There is no Deneb release to install</p>
-  <p>Deneb is being rebuilt as one complete firmware image. That image does not exist yet. Do not install the earlier <code>Deneb_get_started.img</code> file or a <code>.deneb</code> update package: that install is retired and gets no fixes. If your printer already runs it, read <a href="/docs/earlier-install/">Earlier two-file install</a>.</p>
+  <p>Deneb is being rebuilt as one complete firmware image. A developer test image runs from RAM. There is no image for users to install yet. Do not install the earlier <code>Deneb_get_started.img</code> file or a <code>.deneb</code> update package: that install is retired and gets no fixes. If your printer already runs it, read <a href="/docs/earlier-install/">Earlier two-file install</a>.</p>
 </div>
 
 ## What is being built
@@ -118,7 +118,7 @@ It is updated in the same change that starts or finishes a step.
 
 | Step | What it delivers | State |
 | ---: | --- | --- |
-| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | **In progress.** Build `00b4aa1` showed live temperatures and a red dot at the tap location on one printer. The USB file matched its checksum. The RAM check relied on three partial CRC32 readings because no complete reply came through. This test does not cover later builds. Earlier tests confirmed backlight control and both reset button states. Five of 20 taps missed the 15-pixel tolerance, and short and long press timings remain unverified. A guided check for both has passed simulation and awaits a printer test |
+| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | **Done on one printer.** Build `961ed38` showed live temperatures and registered all five taps within 15 pixels per axis. Short and long reset presses caused no reboot. The USB file matched its checksum. The RAM check used three partial CRC32 readings. All six flash regions checked were unchanged. An earlier build switched the backlight without a buzz. Five of 20 earlier taps missed the same tolerance |
 | 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | The recovery file was checked on a computer. Recovery on the printer is untested |
 | 3 | Deneb's own tool writes the motion-controller firmware | The native tool checked the supplied firmware and passed a complete simulated write and readback. The RAM image can only inspect the file. No printer has been programmed with this tool |
 | 4 | Install from UltiMaker firmware with one file | Private offline checks passed under both filenames. No installer is available. Both screens still need testing |

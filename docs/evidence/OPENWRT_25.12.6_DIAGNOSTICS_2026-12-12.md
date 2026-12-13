@@ -1,9 +1,11 @@
 # Guided checks in the RAM monitor
 
-**SOURCE + HOST, 2026-12-12.** The printer test is pending. Five of the
+**SOURCE + HOST + TARGET, 2026-12-12.** On one printer, build `961ed38`
+passed all five touch targets and both reset timings with live controller
+reports. The RAM copy was accepted on partial CRC readings. Five of the
 [previous 20 first contacts](OPENWRT_25.12.6_TOUCH_2026-12-11.md) missed
 the tolerance. The [previous reset capture](OPENWRT_25.12.6_CONTROLS_2026-12-11.md)
-started during a press. Neither result changes with this host test.
+started during a press. Those earlier results still stand.
 
 ## SOURCE — one supervised session
 
@@ -28,17 +30,17 @@ The guide asks for a retry when a gap interrupts a press and records
 the largest gap while armed. It keeps checking for release through the
 final controller acknowledgement. The short interval must be at least
 50 ms and under 3 seconds. For the hold, high samples must span at least
-6.5 seconds. The displayed durations
-are from the first high sample to the first low sample, subject to sampling
+6.5 seconds. The displayed durations run from the first high sample
+to the first low sample, subject to sampling
 and scheduling error.
 
 The [framebuffer driver](../../ui/src/drivers/fb_driver.c) copies the
 changed area into mapped memory, requests asynchronous sync and signals
 flush completion to LVGL. A full frame takes about 130 ms on the SPI
 wire. That time alone does not measure the interval between GPIO reads.
-Keep the 100 ms cutoff to avoid counting a hold across a long blind
-interval. A stall can require another press in the same session. Record
-`max_gap_ms` and any retries on the printer.
+The 100 ms cutoff prevents counting a hold across a long blind
+interval. A stall can require another press in the same session. The UI logs
+the longest gap while armed as `max_gap_ms`.
 
 The UI requires idle status, no running or cancelling manual operation,
 no manual heating or stopping request, zero heater targets, both readings above
@@ -96,17 +98,78 @@ the package manifest was identical and the image grew by 5,600 bytes.
 All eight host simulations passed with the new image name, length and
 CRC. The runner stopped before handoff on a silent load or bad CRC.
 
-## Pending printer test
+## TARGET — supervised RAM boot of `961ed38`
 
-Use a verified manual full build and the supervised RAM procedure from
-the [monitor test](OPENWRT_25.12.6_MONITOR_2026-12-12.md). Compare the
-six regions before and after. Once the stick is out and live readings
-are visible, tap **Run checks**. Tap the five gold dots with one finger,
-lifting after each. Follow the prompts for the brief tap and hold of the
-physical reset button. Leave it released. Report any unexpected action
-or sound. **Back to status** ends the view and allows a retry in RAM.
+The test used one printer. The six baseline comparisons passed on
+installed Linux 4.14.81. The new file on USB matched the full image
+SHA-256 on readback after remounting read-only and dropping caches.
+USB storage was absent at reboot. The owner held reset until the
+bootloader prompt, released it and reinserted the stick.
 
-Keep the console capture private. Record first-contact errors, the two
-durations, controller updates, available memory and whether the boot ID
-stayed unchanged. Keep misses and incomplete attempts in the results.
-A successful pass describes that run only.
+The USB load took 439 seconds including the runner's quiet interval.
+The incomplete byte count was consistent with the image length.
+**Partial CRC-32 only.** Three replies retained `d13cbc`, `7d13cbc`
+and `7d13cb` in order. The other reply was unreadable. Those digits
+are consistent with `7d130cbc` under the agreed missing-digit rule.
+None returned the complete checksum, and none retained the zero.
+The RAM copy therefore has less assurance than the file on USB.
+
+Linux 6.12.112 answered on the console. The UI held the 320 × 240,
+16-bit framebuffer and `/dev/input/event0`. The status-only print
+service held `/dev/ttyS1`, [configured for 250,000 baud](../../printsvc/src/config.h).
+A checksum-verified subscriber in temporary
+RAM read seven consecutive idle reports. Each showed 27.9 °C at
+the nozzle and 25.1 °C at the bed, zero targets and no fault. The
+acknowledgement count rose from 132 to 144 in steps of two.
+
+The first snapshot showed 72,912 KiB available of 123,396 KiB.
+Resident memory was 3,288 KiB for the monitor and 3,844 KiB for the
+UI. No Dropbear, lighttpd, Deneb API, mDNS, Digital Factory, dnsmasq,
+hostapd or odhcpd process was present. All eight MTD flags read
+`0x800`. No MTD device or USB storage was mounted.
+
+### Guided results on one printer
+
+The owner reported that the prompts progressed as expected. One run
+completed with five releases. GPIO 16's interrupt count rose from 0 to
+187. All five first contacts were within 15 pixels on each axis. The
+largest absolute error was 12 pixels on each axis.
+
+| Target | Raw X, Y | Display X, Y | Error X, Y (pixels) |
+| --- | --- | --- | --- |
+| Upper left (25, 25) | 23, 33 | 33, 28 | +8, +3 |
+| Upper right (294, 25) | 8, 306 | 306, 13 | +12, −12 |
+| Centre (160, 120) | 107, 159 | 159, 112 | −1, −8 |
+| Lower left (25, 214) | 216, 26 | 26, 221 | +1, +7 |
+| Lower right (294, 214) | 207, 306 | 306, 212 | +12, −2 |
+
+The two complete reset intervals measured **105 ms** and **6,815 ms**.
+The largest gap between samples while armed was 139 ms. This exceeds
+the 100 ms cutoff. The scorer discards a partial press on such a gap,
+so neither accepted interval spans that gap. The summary does not
+locate the gap or count retries. Only two complete pulses were logged.
+
+At entry the UI reported 73,616 KiB available. It saw 46 advances in
+the controller acknowledgement count, from 1,688 to 1,780. The boot
+ID and both process IDs were unchanged across the checks. Uptime
+advanced from 48.40 to 951.98 seconds. The backlight stayed high in
+both snapshots and reset read low afterward. No unexpected action or
+sound was reported. This pass covers one run on this printer. It leaves
+the earlier five misses in the record and cannot distinguish fingertip
+placement from sensor error.
+
+### Return and flash comparison
+
+After the owner confirmed the stick was out and authorized the return,
+the runner checked for USB storage and read reset low before rebooting
+once. Installed Linux 4.14.81 returned with no USB storage attached.
+
+All six SHA-256 comparisons matched before and after the test and
+agreed with the [baseline](OPENWRT_25.12.6_DISPLAY_2026-12-11.md#target--bootloader-observations).
+The comparison covered U-Boot, its environment, factory, kernel, user
+and the first 324 blocks of 65,536 bytes of firmware (up to `0x1440000`
+exclusive). It excludes the installed system's writable overlay.
+
+No flash writes, motion, heating, manual pin changes or network changes
+were requested. Returning from RAM used the existing installation.
+USB recovery and reinstallation remain untested.
