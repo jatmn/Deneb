@@ -599,7 +599,7 @@ static bool start_admin(int fd, http_response_t *resp)
         memset(&admin.response, 0, sizeof(admin.response));
     }
     resp->status_code = 503;
-    api_http_set_body_str(resp, "{\"message\":\"Settings unavailable\"}");
+    api_http_set_body_str(resp, "{\"message\":\"Settings unavailable\",\"outcome\":\"rejected\"}");
     return false;
 }
 

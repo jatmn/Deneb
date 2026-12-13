@@ -39,7 +39,8 @@ api.disconnectSSE();
 
 async function testStatusFallback() {
     for (const [status, body, rejected] of [
-        [400, {}, true], [403, {}, true], [503, {message: 'Settings unavailable'}, true],
+        [400, {outcome: 'rejected'}, true], [403, {outcome: 'rejected'}, true],
+        [503, {message: 'busy', outcome: 'rejected'}, true], [503, {message: 'Settings unavailable'}, false],
         [503, {outcome: 'unknown'}, false], [502, {}, false]
     ]) {
         context.fetch = async () => ({status, ok: false, json: async () => body});
