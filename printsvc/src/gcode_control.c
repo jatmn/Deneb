@@ -372,34 +372,7 @@ static int manual_line_allowed(const char *line)
         if (*p < 32 || *p > 126)
             return 0;
 
-    while (*line == ' ') ++line;
-    if (!strncmp(line, "M117 ", 5))
-        return 1;
-    for (; *line && *line != ';'; ++line) {
-        int c = toupper((unsigned char)*line);
-        if (c == 'E')
-            return 0;
-        if (c != 'G' && c != 'M')
-            continue;
-        /* Require one contiguous unsigned opcode. A separate numeric
-         * suffix has no field name and is ambiguous on the controller. */
-        const char *p = line + 1;
-        if (!isdigit((unsigned char)*p))
-            return 0;
-        unsigned code = 0;
-        while (isdigit((unsigned char)*p)) {
-            code = code * 10 + (unsigned)(*p++ - '0');
-            if (code > 65535)
-                return 0;
-        }
-        while (*p == ' ') ++p;
-        if (*p && *p != ';' && !isalpha((unsigned char)*p))
-            return 0;
-        if ((c == 'G' && (code == 10 || code == 11 || code == 280)) ||
-            (c == 'M' && code == 302))
-            return 0;
-    }
-    return 1;
+    return deneb_gcode_line_allowed(line, DENEB_GCODE_MANUAL);
 }
 
 int deneb_gcode_control_run(deneb_print_service_t *svc,

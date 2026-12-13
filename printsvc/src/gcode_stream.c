@@ -72,22 +72,6 @@ static int stream_read_line(deneb_gcode_stream_t *stream, char *line,
     }
 }
 
-/* The Connect firmware removed both retract commands. Include compact,
- * line-numbered and zero-padded spellings before any rewrite. */
-static int removed_retract(const char *p)
-{
-    if (*p == 'N' || *p == 'n') {
-        ++p;
-        while (isdigit((unsigned char)*p)) ++p;
-        while (isspace((unsigned char)*p)) ++p;
-    }
-    if (*p != 'G' && *p != 'g')
-        return 0;
-    do { ++p; } while (isspace((unsigned char)*p));
-    while (*p == '0') ++p;
-    return p[0] == '1' && (p[1] == '0' || p[1] == '1') && !isdigit((unsigned char)p[2]);
-}
-
 int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path)
 {
     if (!stream || !path || !*path)
@@ -106,9 +90,11 @@ int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path)
 static int stream_take_pending(deneb_gcode_stream_t *stream, char *line, size_t line_sz)
 {
     const char *command = stream->pending.commands[stream->pending_index];
-    if (strlen(command) >= line_sz)
+    size_t capacity = sizeof(stream->pending.commands[0]);
+    const char *end = memchr(command, '\0', line_sz < capacity ? line_sz : capacity);
+    if (!end)
         return -1;
-    strcpy(line, command);
+    memcpy(line, command, (size_t)(end - command) + 1);
     stream->pending_index++;
     if (stream->pending_index == stream->pending.count) {
         stream->pending.count = 0;
@@ -169,7 +155,8 @@ int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t lin
         if (len == 0)
             continue;
 
-        if (len >= DENEB_PRINTSVC_MAX_GCODE_LINE || removed_retract(p))
+        if (len >= DENEB_PRINTSVC_MAX_GCODE_LINE ||
+            !deneb_gcode_line_allowed(p, DENEB_GCODE_JOB))
             return -1;
         if (p != line)
             memmove(line, p, len + 1);

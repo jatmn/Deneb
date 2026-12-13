@@ -90,6 +90,7 @@ must be versioned against the Deneb host and controller protocol versions.
   <p class="deneb-chip-panel-head">Do not emit from generic printer profiles</p>
   <div class="deneb-chip-group">
     <span class="deneb-chip deneb-chip-danger">M290</span>
+    <span class="deneb-chip deneb-chip-danger">M302</span>
     <span class="deneb-chip deneb-chip-danger">M401</span>
     <span class="deneb-chip deneb-chip-danger">M405</span>
     <span class="deneb-chip deneb-chip-danger">M406</span>
@@ -100,7 +101,13 @@ must be versioned against the Deneb host and controller protocol versions.
   </div>
 </div>
 
-This is a compatibility-development starting point, not a release-ready profile:
+Use one command per line and start comments with a semicolon. The development
+job reader rejects parenthesized comments, multiple G or M commands on a
+line, and `M302` overrides of the minimum extrusion temperature. It checks
+each line as it reads it, so earlier commands may already have run.
+
+These guidelines are for profile development only. No third-party profile
+is approved for release.
 
 1. Start from the slicer's UltiMaker 2+ Connect definition when one exists.
    Otherwise copy physical geometry, nozzle, material, acceleration, and speed
