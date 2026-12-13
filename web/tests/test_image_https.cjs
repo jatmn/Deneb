@@ -98,7 +98,7 @@ async function run() {
     do { tlsPort = await unusedPort(); } while (tlsPort === port);
     const socket = path.join(root, 'api.sock');
     const www = path.join(root, 'www/deneb');
-    for (const dir of ['www', 'etc/init.d', 'sbin', 'bin', 'usr/share/deneb/www', 'usr/share/deneb/empty'])
+    for (const dir of ['www', 'etc/config', 'etc/init.d', 'sbin', 'bin', 'usr/share/deneb/www', 'usr/share/deneb/empty'])
         fs.mkdirSync(path.join(root, dir), { recursive: true });
     fs.symlinkSync('../usr/share/deneb/www', www);
     function helperScript(name, source) {
@@ -126,6 +126,8 @@ esac
     helperScript('sbin/wifi', `
 test "$#" = 1 && test "$1" = reload || exit 2
 if flock -sn -E 17 tmp/deneb-maintenance.lock true; then exit 2; else test "$?" = 17; fi
+test "$(stat -c %a etc/config/wireless)" = 600
+touch reload-called
 test ! -e fail-reload
 `);
     helperScript('bin/busybox', `
@@ -343,7 +345,15 @@ touch changed
         fs.unlinkSync(path.join(root, cause));
     }
     assert.equal(fs.existsSync(path.join(root, 'committed-mode')), false);
+    fs.writeFileSync(path.join(root, 'missing-wireless'), '');
+    const unconfirmed = await wifi(fixture);
+    assert.equal(unconfirmed.status, 503);
+    assert.equal(JSON.parse(unconfirmed.data).outcome, 'unknown');
+    assert.equal(fs.existsSync(path.join(root, 'reload-called')), false);
+    fs.unlinkSync(path.join(root, 'missing-wireless'));
     const applied = await wifi(fixture);
+    assert.equal(fs.statSync(path.join(root, 'etc/config/wireless')).mode & 0o7777, 0o600);
+    assert.equal(fs.existsSync(path.join(root, 'reload-called')), true);
     assert.deepEqual(JSON.parse(applied.data), {saved: true, reload: true});
     assert.equal(fs.readFileSync(path.join(root, 'committed-mode'), 'utf8'), 'psk2');
     fs.writeFileSync(path.join(root, 'fail-reload'), '');

@@ -5,6 +5,8 @@
 #define DENEB_TEST_UCI_H
 #include <assert.h>
 #include <stdlib.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #define UCI_OK 0
 struct uci_element { const char *name; };
@@ -97,6 +99,13 @@ static int uci_commit(struct uci_context *ctx, struct uci_package **p, bool over
     }
     if (overwrite || *p != &ctx->package || ctx->changes != 31 ||
         !access("fail-commit", F_OK)) return -1;
+    if (!access("missing-wireless", F_OK)) return UCI_OK;
+    /* Model a replacement inode with wider permissions. Never write keys. */
+    int fd = open("etc/config/replacement", O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd < 0) return -1;
+    int rc = fchmod(fd, 0644);
+    if (close(fd) || rc || rename("etc/config/replacement", "etc/config/wireless"))
+        return -1;
     FILE *f = fopen("committed-mode", "w");
     if (!f) return -1;
     fputs(ctx->mode, f);

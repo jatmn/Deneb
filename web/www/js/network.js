@@ -119,13 +119,20 @@ Deneb.network = {
         var req = new XMLHttpRequest();
         var data = new FormData();
         data.append('file', file);
-        var slot, receipt;
+        var slot, receipt, timer, loaded = 0;
+        function armTimeout(delay) {
+            clearTimeout(timer);
+            timer = setTimeout(function() {
+                if (Deneb.network.transfer === task) req.abort();
+            }, delay);
+        }
         var task = {request: req, percent: 0, sent: true};
         this.transfer = task;
         this.lastResult = '';
         this.renderTransfer();
         function finish(key) {
             if (Deneb.network.transfer !== task) return;
+            clearTimeout(timer);
             Deneb.network.transfer = null;
             Deneb.network.lastResult = key;
             input.value = '';
@@ -133,12 +140,17 @@ Deneb.network = {
             if (Deneb.ui.currentPage === 'jobs') Deneb.loadJobs();
         }
         req.upload.onprogress = function(event) {
+            if (event.loaded > loaded && !task.sent) {
+                loaded = event.loaded;
+                armTimeout(30000);
+            }
             if (!event.lengthComputable || !event.total) return;
             task.percent = Math.floor(100 * event.loaded / event.total);
             if (event.loaded >= event.total) task.sent = true;
             Deneb.network.renderTransfer();
         };
         req.upload.onload = function() {
+            armTimeout(120000); /* Only bound the reply once the entire body is sent. */
             task.sent = true;
             task.percent = 100;
             Deneb.network.renderTransfer();
@@ -173,7 +185,7 @@ Deneb.network = {
             req.setRequestHeader('Idempotency-Key', receipt);
             task.sent = false;
             Deneb.network.renderTransfer();
-            req.timeout = 120000;
+            armTimeout(30000);
             req.setRequestHeader('X-Deneb-Request', '1');
             if (Deneb.api.token) req.setRequestHeader('Authorization', 'Bearer ' + Deneb.api.token);
             req.send(data);

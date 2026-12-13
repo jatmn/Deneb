@@ -11,7 +11,8 @@ bool deneb_ssh_password_set(const char *password);
 int deneb_web_pages_enabled(void);
 bool deneb_web_pages_set(bool enabled);
 bool deneb_wifi_valid(const char *ssid, const char *password);
-/* 0 saved and reload requested, 1 saved but reload failed, -1 not confirmed. */
+/* 0 saved and reload requested, 1 saved but reload failed, -1 not confirmed,
+ * -2 committed but file protection unconfirmed, reload withheld. */
 int deneb_wifi_client(const char *ssid, const char *password, bool sae);
 
 #endif

@@ -19,7 +19,17 @@ class FakeRequest {
     send(data) { assert.ok(data.file); transfers.push(this); }
     abort() { this.onabort(); }
 }
-const receipts = new Map();
+const receipts = new Map(), timers = new Map();
+let now = 0;
+function advance(ms) {
+    now += ms;
+    for (const [fn, when] of timers) {
+        if (when <= now) {
+            timers.delete(fn);
+            fn();
+        }
+    }
+}
 let reserved = 0;
 const context = {
     window: {location, Promise, Uint8Array, crypto: require('node:crypto').webcrypto},
@@ -30,7 +40,12 @@ const context = {
     }, confirm: () => confirmed, Blob,
     XMLHttpRequest: FakeRequest,
     FormData: class { append(key, file) { assert.equal(key, 'file'); this.file = file; } },
-    setTimeout: fn => fn(),
+    setTimeout(fn, delay) {
+        if (delay === 1000) fn();
+        else timers.set(fn, now + delay);
+        return fn;
+    },
+    clearTimeout: fn => timers.delete(fn),
     URL: {createObjectURL(data) { blob = data; return 'blob:fixture'; }, revokeObjectURL(url) { revoked = url; }},
     document: {
         getElementById: field,
@@ -149,8 +164,17 @@ async function run() {
     await client.upload();
     const second = transfers[2].headers['Idempotency-Key'];
     assert.notEqual(second, first);
+    assert.ok(!transfers[2].timeout);
+    for (let i = 1; i <= 6; i++) {
+        advance(25000);
+        assert.ok(client.transfer);
+        transfers[2].upload.onprogress({lengthComputable: true, loaded: i, total: 10});
+    }
     transfers[2].upload.onload();
-    transfers[2].ontimeout();
+    advance(119999);
+    assert.ok(client.transfer);
+    advance(1);
+    assert.equal(client.transfer, null);
     await client.upload();
     assert.equal(transfers[3].headers['Idempotency-Key'], second);
     assert.equal(reserved, 2);
@@ -158,12 +182,20 @@ async function run() {
     transfers[3].onload();
     assert.equal(receipts.size, 0);
     assert.equal(client.lastResult, 'web.upload.accepted');
+    assert.equal(timers.size, 0);
+    await client.upload();
+    advance(29000);
+    transfers[4].upload.onprogress({lengthComputable: false, loaded: 0});
+    advance(1000);
+    assert.equal(client.transfer, null);
+    assert.equal(client.lastResult, 'web.upload.unknown');
     // A browser that cannot remember the key must not send the file.
+    file.arrayBuffer = async () => Buffer.from('new model');
     context.localStorage.setItem = () => { throw new Error('storage disabled'); };
     await client.upload();
     assert.equal(client.transfer, null);
     assert.equal(client.lastResult, 'web.upload.unknown');
-    assert.equal(transfers.length, 4);
+    assert.equal(transfers.length, 5);
     await client.showJog();
     assert.equal(field('jog-card').hidden, false);
     const request = '9223372036859876543';

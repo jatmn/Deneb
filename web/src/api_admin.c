@@ -189,7 +189,10 @@ void api_admin_execute(http_response_t *resp)
                                        resp->admin_action == ADMIN_WPA3);
         memset(resp->admin_password, 0, sizeof(resp->admin_password));
         memset(resp->admin_ssid, 0, sizeof(resp->admin_ssid));
-        if (result < 0) reject(resp, 503);
+        if (result == -2) {
+            resp->status_code = 503;
+            api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+        } else if (result < 0) reject(resp, 503);
         else api_http_set_body_str(resp, result == 0 ?
             "{\"saved\":true,\"reload\":true}" : "{\"saved\":true,\"reload\":false}");
         return;

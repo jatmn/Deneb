@@ -8,6 +8,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -224,6 +225,21 @@ static bool station_option(struct uci_context *ctx, struct uci_section *station,
     return value && !strcmp(value, expected);
 }
 
+/* UCI may replace the file on commit. Check the new inode before reload. */
+static bool private_station_file(void)
+{
+    int fd = open(DENEB_ADMIN_ROOT "/etc/config/wireless",
+                  O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return false;
+    struct stat st;
+    bool ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+              st.st_uid == geteuid() &&
+              ((st.st_mode & 07777) == 0600 || !fchmod(fd, 0600)) &&
+              !fstat(fd, &st) && (st.st_mode & 07777) == 0600;
+    close(fd);
+    return ok;
+}
+
 static bool save_station(struct uci_context *ctx, const char *ssid,
                          const char *password, bool sae)
 {
@@ -262,7 +278,10 @@ int deneb_wifi_client(const char *ssid, const char *password, bool sae)
     struct uci_context *ctx = uci_alloc_context();
     bool saved = ctx && save_station(ctx, ssid, password, sae);
     if (ctx) uci_free_context(ctx);
-    int result = saved ? (run(DENEB_ADMIN_ROOT "/sbin/wifi", "reload", NULL, NULL) != 0) : -1;
+    int result = -1;
+    if (saved)
+        result = private_station_file() ?
+            (run(DENEB_ADMIN_ROOT "/sbin/wifi", "reload", NULL, NULL) != 0) : -2;
     release(&locks);
     return result;
 #else
