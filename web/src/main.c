@@ -889,7 +889,7 @@ static void handle_client(int fd)
 
     if (parsed != HTTP_PARSE_READY) {
         resp.status_code = 400;
-        api_http_set_body_str(&resp, "{\"message\":\"Bad request\"}");
+        api_http_set_body_str(&resp, "{\"message\":\"Bad request\",\"outcome\":\"rejected\"}");
     } else if (req.is_multipart && strcmp(req.method, "POST") == 0) {
         int result = start_upload(fd, &req, buf + req.body_offset, used - req.body_offset);
         if (result == 0) {
