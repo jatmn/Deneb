@@ -21,6 +21,7 @@
 #define DENEB_PROFILE_CONFIG "ultimaker"
 #define DENEB_PROFILE_SECTION "ultimaker.option."
 #endif
+#define DENEB_PROFILE_MATERIAL_KEY DENEB_PROFILE_SECTION "material_guid"
 
 typedef struct {
     const char *label;
@@ -38,9 +39,7 @@ size_t deneb_print_profile_material_choice_count(void);
 const deneb_print_profile_material_choice_t *
 deneb_print_profile_material_choice(size_t index);
 const char *deneb_print_profile_material_label_from_guid(const char *guid);
-int deneb_print_profile_format_set_material_command(const char *guid,
-                                                    char *out,
-                                                    size_t out_sz);
+int deneb_print_profile_material_assignment(const char *guid, char *out, size_t out_sz);
 size_t deneb_print_profile_nozzle_choice_count(void);
 const deneb_print_profile_nozzle_choice_t *
 deneb_print_profile_nozzle_choice(size_t index);

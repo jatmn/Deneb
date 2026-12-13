@@ -40,10 +40,7 @@ static void choose(lv_event_t *event)
         return;
     }
     const deneb_material_record_t *entry = &browser->entries[i];
-    char cmd[256];
-    if (!browser_current(entry) ||
-        deneb_print_profile_format_set_material_command(entry->guid, cmd, sizeof(cmd)) ||
-        system(cmd) != 0) {
+    if (browser_save(entry)) {
         lv_label_set_text(status_label, locale_get("settings.save_failed"));
         return;
     }

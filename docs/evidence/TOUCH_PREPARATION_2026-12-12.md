@@ -13,6 +13,14 @@ directory entries. It checks the selected record again before saving.
 The image reads and writes material and nozzle settings in Deneb’s own
 configuration.
 
+**HOST follow-up, 2026-12-13.** The catalog response kept a 63-byte
+identifier and skipped a 64-byte one. Saving a selection requires a
+canonical 36-character GUID. The browser passes the assignment as one
+argument to a fixed UCI executable. A temporary stand-in verified that a
+failed set skips commit, a failed commit requests a revert of only the
+material option, and a successful commit skips revert. Invalid and stale
+selections made no calls. Persistence on the printer remains untested.
+
 The [review screen](../../ui/src/screens/screen_print.c) compares loaded
 settings with available G-code metadata. Missing values show as question
 marks. A separate action starts the job or acknowledges a mismatch.

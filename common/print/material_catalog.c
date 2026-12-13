@@ -468,7 +468,7 @@ static int builtin_guid(const char *json, const char *guid)
 }
 
 typedef struct {
-    char guid[64];
+    deneb_material_guid_t guid;
     int version;
 } catalog_row_t;
 
@@ -516,7 +516,7 @@ int deneb_material_catalog_build_response(const char *stock_json,
                     goto failed;
                 rows = next;
             }
-            strcpy(rows[count].guid, saved.guid);
+            memcpy(rows[count].guid, saved.guid, sizeof(saved.guid));
             rows[count++].version = saved.version;
         }
         closedir(dir);

@@ -84,21 +84,15 @@ const char *deneb_print_profile_material_label_from_guid(const char *guid)
     return NULL;
 }
 
-int deneb_print_profile_format_set_material_command(const char *guid,
-                                                    char *out,
-                                                    size_t out_sz)
+int deneb_print_profile_material_assignment(const char *guid, char *out, size_t out_sz)
 {
     int n;
 
     if (!deneb_print_is_cluster_guid(guid) || !out || out_sz == 0)
         return -1;
 
-    n = snprintf(out, out_sz,
-                 "uci -q set " DENEB_PROFILE_SECTION "material_guid='%s' && "
-                 "{ uci -q commit " DENEB_PROFILE_CONFIG " || "
-                 "{ uci -q revert " DENEB_PROFILE_SECTION "material_guid; false; }; }",
-                 guid);
-    if (n < 0 || n >= (int)out_sz)
+    n = snprintf(out, out_sz, DENEB_PROFILE_MATERIAL_KEY "=%s", guid);
+    if (n < 0 || (size_t)n >= out_sz)
         return -1;
 
     return 0;
@@ -154,7 +148,7 @@ int deneb_print_profile_format_set_nozzle_command(const char *size,
 
 void deneb_print_profile_read_loaded_material_guid(char *out, size_t out_sz)
 {
-    read_line_command("uci -q get " DENEB_PROFILE_SECTION "material_guid 2>/dev/null",
+    read_line_command("uci -q get " DENEB_PROFILE_MATERIAL_KEY " 2>/dev/null",
                       out, out_sz,
                       DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }

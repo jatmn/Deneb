@@ -10,8 +10,11 @@
 #define DENEB_MATERIAL_IMPORT_USB_ROOT "/mnt/sda1"
 #define DENEB_MATERIAL_IMPORT_MAX_DEPTH 4
 
+typedef char deneb_material_guid_t[64];
+
 typedef struct {
-    char guid[64], brand[40], type[40], color[40];
+    deneb_material_guid_t guid;
+    char brand[40], type[40], color[40];
     int version;
 } deneb_material_record_t;
 
