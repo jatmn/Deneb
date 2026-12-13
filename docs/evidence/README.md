@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [TOUCHSCREEN_CAPTURES_2026-12-13.md](TOUCHSCREEN_CAPTURES_2026-12-13.md) | Source revisions of the 21 host captures and the Home logo comparison |
 | [PRODUCT_PARITY_2026-12-12.md](PRODUCT_PARITY_2026-12-12.md) | Step 7 remote activity, guarded jog and candidate slicer output |
 | [TOUCH_PREPARATION_2026-12-12.md](TOUCH_PREPARATION_2026-12-12.md) | Step 7 materials, job review, fault and cloud state |
 | [MATERIAL_IDENTITY_2026-12-12.md](MATERIAL_IDENTITY_2026-12-12.md) | Step 7 material profile sources and catalog identity |

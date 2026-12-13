@@ -8,6 +8,8 @@ This file is the host-renderer capture procedure. Screenshots are written to
 data, not live printer photos.
 
 The Home screen uses the capture slug `status` and the filename `status.png`.
+See [capture provenance](evidence/TOUCHSCREEN_CAPTURES_2026-12-13.md) for
+the source revisions of the 21 images.
 
 ## Regenerate
 
