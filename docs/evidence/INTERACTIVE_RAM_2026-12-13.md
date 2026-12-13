@@ -67,11 +67,37 @@ monitor and touchscreen only among Deneb services. The seven dashboard
 asset hashes matched the index. The packaged OpenWrt `rc.common` supplies
 the `running` action through `procd_running` for the Web init script.
 
-## TARGET — NOT TESTED
+## TARGET — attempt 15 stopped before kernel entry
 
-A supervised run still needs to verify setup, menu navigation, live readings,
-card information, disabled services and the return to installed firmware.
-Compare the same six read-only flash ranges before and after. The comparison
-excludes the writable overlay. Test HTTPS only with the owner's agreement on
-a trusted network. The earlier [guided check](OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md)
+**FAILED** · The interactive image did not start. On one printer the USB
+copy matched the full image SHA-256 after a read-only remount and cache
+drop. The owner removed the stick before reboot and reinserted it at the
+confirmed bootloader prompt. Loading took about 440 seconds including
+the wait for output to stop.
+
+The expected CRC-32 over 10,566,241 bytes was `682c6cc9`. None of ten
+requests returned a complete checksum. The automatic check counted two
+five-digit matches and left the result undecided. Manual review accepted
+four legible partial fields in total (`82c9`, `68c6c`, `62cc`, `68c6c`).
+Each matched in order with missing digits. The other six replies were
+unusable. These fragments cannot establish the complete RAM checksum.
+
+The runner then requested USB shutdown. The reply contained a nonprinting
+byte and no legible USB letters in the stop message. The runner exited
+without sending the kernel start command. The owner powered off, removed
+the stick and powered on with reset released. The normal home screen
+returned without alerts. The console confirmed installed Linux 4.14.81
+and no attached USB storage.
+
+**TARGET · PASSED — flash comparison only.** Before and after the attempt,
+each of the six SHA-256 measurements matched its value in the
+[baseline](OPENWRT_25.12.6_DISPLAY_2026-12-11.md#target--bootloader-observations).
+They cover U-Boot, its environment, factory, kernel, user and the first
+324 blocks of 65,536 bytes of firmware (up to `0x1440000` exclusive).
+This excludes the writable overlay.
+
+**TARGET · NOT TESTED** · Setup, menu navigation, live readings, card
+information, disabled services and rebooting from the preview still need
+a supervised RAM boot. Test HTTPS only with the owner's agreement on a
+trusted network. The [earlier guided check](OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md)
 covered a different image.
