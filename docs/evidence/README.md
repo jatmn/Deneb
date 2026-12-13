@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [STOCK_RAM_HANDOFF_2026-12-13.md](STOCK_RAM_HANDOFF_2026-12-13.md) | Step 2 diagnostic booted after one authorized reconnect. The kernel rejected the length handoff. The separate count and checksum checks have host evidence only |
 | [STOCK_RAM_COUNTS_2026-12-13.md](STOCK_RAM_COUNTS_2026-12-13.md) | Step 2 on one printer. Repeated counts and the Deneb CRC matched. The host rejected the USB stop reply before the stock memory check |
 | [STOCK_RAM_SERIAL_2026-12-13.md](STOCK_RAM_SERIAL_2026-12-13.md) | Step 2 stopped before the first RAM checksum request. Host replay covers the damaged second-load reply |
 | [INTERACTIVE_RAM_2026-12-13.md](INTERACTIVE_RAM_2026-12-13.md) | Step 5 RAM preview, three stopped transfers, touchscreen setup, live status and local HTTPS on one printer |
@@ -39,7 +40,7 @@ separate from current status and planning.
 | [INSTALL_REHEARSAL_2026-12-11.md](INSTALL_REHEARSAL_2026-12-11.md) | Step 4 image framing, generic profile rejection and one-file transport |
 | [AVR_APPLICATION_REHEARSAL_2026-12-11.md](AVR_APPLICATION_REHEARSAL_2026-12-11.md) | Step 3 native inspection and STK500v2 simulation using the carried firmware |
 | [STOCK_RAM_TRANSFERS_2026-12-12.md](STOCK_RAM_TRANSFERS_2026-12-12.md) | Step 2 on one printer. Both attempts stopped before Deneb ran. Only the diagnostic CRC was confirmed in RAM |
-| [STOCK_RAM_VERIFIER_2026-12-12.md](STOCK_RAM_VERIFIER_2026-12-12.md) | Step 2 diagnostic build, early length, CRC-32 and SHA-256 checks, and the untested handoff from the bootloader |
+| [STOCK_RAM_VERIFIER_2026-12-12.md](STOCK_RAM_VERIFIER_2026-12-12.md) | Original Step 2 diagnostic build, early length, CRC-32 and SHA-256 checks, and the proposed handoff from the bootloader |
 | [STOCK_RAM_READ_2026-12-12.md](STOCK_RAM_READ_2026-12-12.md) | Step 2 RAM verification failed on one printer because the serial reply lacked a complete byte count. No CRC was requested and recovery remains untested |
 | [STOCK_RECOVERY_PREFLIGHT_2026-12-11.md](STOCK_RECOVERY_PREFLIGHT_2026-12-11.md) | Step 2 stock download, raw payload checks and supervised recovery gates |
 | [OPENWRT_25.12.6_PACKAGES_2026-12-11.md](OPENWRT_25.12.6_PACKAGES_2026-12-11.md) | Step 1 piece 6 status-only RAM packages and supervised checks |

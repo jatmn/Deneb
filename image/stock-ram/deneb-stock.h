@@ -4,32 +4,24 @@
 #include <crypto/sha2.h>
 #include <linux/crc32.h>
 #include <linux/hex.h>
-#include <linux/kstrtox.h>
+#include <linux/string.h>
 #endif
 
 #define DENEB_STOCK_BASE 0x04000000U
 #define DENEB_STOCK_BYTES 0x014400b3U
 
-static void __init deneb_stock_measure(void)
+/* The host observes the actual transfer count from the bootloader.
+ * Never substitute this fixed measurement size for that observation.
+ */
+static void __init deneb_stock_check(const char *expected_sha256)
 {
-	/* Ralink joins the go arguments with a leading space in arcs_cmdline.
-	 * The normal kernel command line still comes from the device tree.
-	 */
-	static const char prefix[] = " 0x80000000 deneb.stock=";
-	const char *hex = arcs_cmdline + sizeof(prefix) - 1;
+	const unsigned int bytes = DENEB_STOCK_BYTES;
 	struct sha256_state state;
 	u8 chunk[256], digest[SHA256_DIGEST_SIZE];
 	char hex_digest[2 * SHA256_DIGEST_SIZE + 1];
 	const u8 *source;
-	unsigned int bytes, offset, count;
+	unsigned int offset, count;
 	u32 crc = ~0U;
-
-	if (fw_arg0 != 2 || strncmp(arcs_cmdline, prefix, sizeof(prefix) - 1) ||
-	    strlen(hex) != 7 || strspn(hex, "0123456789abcdefABCDEF") != 7 ||
-	    kstrtouint(hex, 16, &bytes) || bytes != DENEB_STOCK_BYTES) {
-		pr_warn("Deneb stock RAM: missing or invalid handoff\n");
-		return;
-	}
 
 	/* Only the known printer and fixed, non-overlapping RAM window.
 	 * Neither an address nor the extent of the read is caller-selectable.
@@ -58,6 +50,15 @@ static void __init deneb_stock_measure(void)
 	}
 	sha256_final(&state, digest);
 	*bin2hex(hex_digest, digest, sizeof(digest)) = '\0';
-	pr_info("Deneb stock RAM length=%x crc32=%08x sha256=%s\n",
-		bytes, crc ^ ~0U, hex_digest);
+	/* Do not publish a fingerprint of unrelated memory on a bad load. */
+	if (strcmp(hex_digest, expected_sha256)) {
+		pr_warn("Deneb stock RAM: payload digest mismatch\n");
+		return;
+	}
+	pr_info("Deneb stock RAM crc32=%08x sha256=%s\n", crc ^ ~0U, hex_digest);
+}
+
+static void __init deneb_stock_measure(void)
+{
+	deneb_stock_check("064f8343140225303648b448c7c69475af84079a28fafc712a305a9717e7a2bc");
 }
