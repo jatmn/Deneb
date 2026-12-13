@@ -11,6 +11,35 @@
 #define DENEB_REWRITE_PRIME_SPEED 300.0f
 #define DENEB_REWRITE_SLOW_WIPE_SPEED 1200.0f
 
+int deneb_gcode_opcode_allowed(const char *word, deneb_gcode_source_t source)
+{
+    if (!word)
+        return 0;
+    int letter = toupper((unsigned char)*word++);
+    if ((letter != 'G' && letter != 'M') || !isdigit((unsigned char)*word))
+        return 0;
+
+    /* Require contiguous digits. A separate number has no field name. */
+    unsigned code = 0;
+    while (isdigit((unsigned char)*word)) {
+        code = code * 10 + (unsigned)(*word++ - '0');
+        if (code > 65535)
+            return 0;
+    }
+    while (isspace((unsigned char)*word)) ++word;
+    if (*word && *word != ';' && !isalpha((unsigned char)*word) &&
+        !(source == DENEB_GCODE_JOB && *word == '*'))
+        return 0;
+
+    /* Connect removed firmware retract and unretract. */
+    if (letter == 'G' && (code == 10 || code == 11))
+        return 0;
+    if (source == DENEB_GCODE_MANUAL &&
+        ((letter == 'G' && code == 280) || (letter == 'M' && code == 302)))
+        return 0;
+    return 1;
+}
+
 static int command_starts_with(const char *line, const char *prefix)
 {
     size_t len;

@@ -1531,15 +1531,27 @@ static void test_gcode_stream_rewrite_policy(void)
     assert(stream.read_buf[0] == '\0');
 
     static const char *const invalid[] = {
-        "G10", "g11 F100", "N7G10*4", "n42 G0011", "G1 X2\rY7", "G1 X123456789"
+        "G10", "g11 F100", "N7G10*4", "n42 G0011", "G1 X2\rY7",
+        "G1 0", "G1 1", "g01\t0", "N7G1 1*4", "n42 G0 10", "G 11", "G+010",
+        "G65546", "N 7G10", "N7 1G11"
     };
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
         f = fopen(path, "wb");
         assert(f && fputs(invalid[i], f) >= 0 && fclose(f) == 0);
         assert(deneb_gcode_stream_open(&stream, path) == 0);
-        assert(deneb_gcode_stream_next(&stream, line, 10) < 0);
+        assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) < 0);
         deneb_gcode_stream_close(&stream);
     }
+    f = fopen(path, "wb");
+    assert(f && fputs("N7G1X1*102\nN8G90*56\ng001\tX0\nG100\nG1 X123456789", f) >= 0);
+    assert(fclose(f) == 0);
+    assert(deneb_gcode_stream_open(&stream, path) == 0);
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "N7G1X1*102"));
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "N8G90*56"));
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "g001\tX0"));
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "G100"));
+    assert(deneb_gcode_stream_next(&stream, line, 10) < 0);
+    deneb_gcode_stream_close(&stream);
     f = fopen(path, "wb");
     assert(f);
     fputs(";G10\r\nG1 X3 ;", f);

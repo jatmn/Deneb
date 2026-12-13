@@ -15,6 +15,14 @@ typedef struct {
     float wait_target;
 } deneb_gcode_rewrite_t;
 
+typedef enum {
+    DENEB_GCODE_JOB,
+    DENEB_GCODE_MANUAL
+} deneb_gcode_source_t;
+
+/* Check one G or M word before rewriting. The caller locates the word. */
+int deneb_gcode_opcode_allowed(const char *word, deneb_gcode_source_t source);
+
 /* Returns 0 for an unchanged line, 1 for a handled line, or -1 for invalid input.
  * A handled line with count zero is suppressed. */
 int deneb_gcode_rewrite_special(const char *line, deneb_gcode_rewrite_t *rewrite);

@@ -72,20 +72,19 @@ static int stream_read_line(deneb_gcode_stream_t *stream, char *line,
     }
 }
 
-/* The Connect firmware removed both retract commands. Include compact,
- * line-numbered and zero-padded spellings before any rewrite. */
-static int removed_retract(const char *p)
+/* Skip an optional line number. M commands can contain free-form text. */
+static int job_opcode_allowed(const char *p)
 {
     if (*p == 'N' || *p == 'n') {
         ++p;
+        if (!isdigit((unsigned char)*p))
+            return 0;
         while (isdigit((unsigned char)*p)) ++p;
         while (isspace((unsigned char)*p)) ++p;
+        if (isdigit((unsigned char)*p))
+            return 0;
     }
-    if (*p != 'G' && *p != 'g')
-        return 0;
-    do { ++p; } while (isspace((unsigned char)*p));
-    while (*p == '0') ++p;
-    return p[0] == '1' && (p[1] == '0' || p[1] == '1') && !isdigit((unsigned char)p[2]);
+    return (*p != 'G' && *p != 'g') || deneb_gcode_opcode_allowed(p, DENEB_GCODE_JOB);
 }
 
 int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path)
@@ -171,7 +170,7 @@ int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t lin
         if (len == 0)
             continue;
 
-        if (len >= DENEB_PRINTSVC_MAX_GCODE_LINE || removed_retract(p))
+        if (len >= DENEB_PRINTSVC_MAX_GCODE_LINE || !job_opcode_allowed(p))
             return -1;
         if (p != line)
             memmove(line, p, len + 1);

@@ -94,6 +94,7 @@ int main(void)
     assert(submit("GCODE<[\"M0 302\"]") < 0);
     assert(submit("GCODE<[\"M3 02 S0\"]") < 0);
     assert(submit("GCODE<[\"G1 0\"]") < 0);
+    assert(submit("GCODE<[\"G1 1\"]") < 0);
     assert(submit("GCODE<[\"M65838\"]") < 0);
     assert(submit("GCODE<[\"G+010\"]") < 0);
     assert(submit("GCODE<[\"M302 S0\"]") < 0);
