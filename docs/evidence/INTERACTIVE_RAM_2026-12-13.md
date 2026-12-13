@@ -142,9 +142,60 @@ bytes only. It cannot determine whether USB stopped on attempts 15
 or 16. The raw console captures and host runner stay outside the
 public checkout.
 
+## HOST — USB reply review
+
+For attempt 17 the host runner could pause for review if the shutdown
+message and prompt were both recognizable despite limited corruption.
+It kept the same serial session open without transmitting while waiting.
+All 19 simulated cases passed, including review acceptance, abort,
+timeout and unexpected output during review. Offline replay would
+have offered review for attempt 16 and rejected attempt 15.
+
+## TARGET — attempt 17 stopped before kernel entry
+
+**FAILED** · With the same USB copy as attempt 15, the owner held reset
+with the stick out and reinserted it at the confirmed prompt. Loading
+at `0x80000000` took about 440 seconds including the wait for quiet.
+The file length field retained only `1562` of the expected `10566241`.
+
+Ten CRC-32 requests over `0xa13a61` bytes produced one automatic
+partial match (`68c6c9`). Manual review also identified `6cc` after
+the separator in the first reply and `6cc9` after a damaged separator
+in the third. The readable digits matched `682c6cc9` in order.
+The operator recorded this basis for accepting partial readings before
+continuing to USB shutdown. The full RAM checksum was unverified.
+
+The shutdown reply contained neither recognizable USB text nor a
+separate prompt. The runner exited without offering shutdown review
+or sending the kernel start command. USB shutdown remains unconfirmed.
+
+The owner powered off, removed the stick and restarted with reset
+released. The normal home screen returned without alerts. The first
+console reader detected repeated packets. After a host adapter reset,
+one read returned only zero bytes. A later read confirmed installed
+Linux 4.14.81 and no attached USB storage.
+
+**TARGET · PASSED — flash comparison only.** The same six ranges as
+attempt 15 matched their baseline SHA-256 values before and after
+the attempt. The comparison excludes the writable overlay.
+
+## HOST — restored USB sequence
+
+The preview runner now uses the sequence from attempt 11. After the
+RAM checksum decision it sends `usb stop` once, waits for three seconds
+of quiet with a ten-second limit, logs the reply and sends the kernel
+start command. The reply is no longer a prerequisite for starting
+the kernel. Silence alone cannot verify USB shutdown.
+
+All 11 simulated cases passed. Three replayed the saved USB shutdown
+replies from attempts 15–17 byte for byte. Each reached the simulated
+kernel without an extra Enter. The bad checksum and silent load cases
+still stopped before kernel entry. The tests simulated the other
+bootloader exchanges and did not exercise the physical USB controller.
+
 ## Remaining checks
 
-Neither attempt passed full RAM checksum verification. For the next
+None of the three attempts passed full RAM checksum verification. For the next
 supervised boot, the owner's rule allows one exact CRC reply or three
 partial readings with missing digits only and no changed digits.
 Otherwise review the replies by eye and record the decision and its
