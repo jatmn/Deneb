@@ -62,6 +62,10 @@ on:
         description: "Start from the newest saved build tree and rebuild only what changed, as pull requests do. Needs the caches on; the run fails with them off. Off is a full build"
         type: boolean
         default: false
+      stock_ram_verifier:
+        description: "Build the Step 2 RAM verifier for a supervised test. Requires a full build. No stock payload is included."
+        type: boolean
+        default: false
 
 # A newer change replaces a running build (owner decision, 2026-12-11): a
 # push to a pull request stops that pull request's build and starts one for
@@ -114,8 +118,13 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           USE_CACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.use_cache != false }}
           ASKED_INCREMENTAL: ${{ github.event_name == 'workflow_dispatch' && inputs.incremental == true }}
+          STOCK_RAM_VERIFIER: ${{ github.event_name == 'workflow_dispatch' && inputs.stock_ram_verifier == true }}
         run: |
           set -euo pipefail
+          if [ "$STOCK_RAM_VERIFIER" = "true" ] && [ "$ASKED_INCREMENTAL" = "true" ]; then
+            echo "::error::The stock RAM verifier requires a full build."
+            exit 1
+          fi
           if [ "$ASKED_INCREMENTAL" = "true" ] && [ "$USE_CACHE" != "true" ]; then
             echo "::error::An incremental build starts from a saved build tree and needs the caches on. Switch \"use_cache\" on, or switch \"incremental\" off."
             exit 1
@@ -129,6 +138,7 @@ jobs:
           {
             echo "cache=$USE_CACHE"
             echo "incremental=$incremental"
+            echo "stock_ram_verifier=$STOCK_RAM_VERIFIER"
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: Run image audit self-tests
@@ -138,6 +148,7 @@ jobs:
           bash image/check-ramboot-selftest.sh
           bash image/build-archives-selftest.sh
           bash image/splash/selftest.sh
+          bash image/stock-ram/selftest.sh
 
       # Upstream source tarballs (dl/). OpenWrt verifies every archive against
       # the SHA-256 recorded in the pinned Makefiles and fetches from upstream
@@ -249,12 +260,19 @@ jobs:
         env:
           USE_CACHE: ${{ steps.mode.outputs.cache }}
           INCREMENTAL: ${{ steps.mode.outputs.incremental }}
+          STOCK_RAM_VERIFIER: ${{ steps.mode.outputs.stock_ram_verifier }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/openwrt-dl"
           cache_args=()
           if [ "$USE_CACHE" = "true" ]; then
-            cache_args+=(--host-cache "$RUNNER_TEMP/openwrt-host" --build-cache "$RUNNER_TEMP/openwrt-tree")
+            cache_args+=(--host-cache "$RUNNER_TEMP/openwrt-host")
+            if [ "$STOCK_RAM_VERIFIER" != "true" ]; then
+              cache_args+=(--build-cache "$RUNNER_TEMP/openwrt-tree")
+            fi
+          fi
+          if [ "$STOCK_RAM_VERIFIER" = "true" ]; then
+            cache_args+=(--stock-ram-verifier)
           fi
           if [ "$INCREMENTAL" = "true" ]; then
             cache_args+=(--incremental)
@@ -314,7 +332,7 @@ jobs:
       - name: Upload image artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: deneb-openwrt-image
+          name: ${{ steps.mode.outputs.stock_ram_verifier == 'true' && 'deneb-stock-ram-verifier' || 'deneb-openwrt-image' }}
           path: build/image/
           if-no-files-found: error
           retention-days: 14
@@ -324,7 +342,7 @@ jobs:
       # holds the time that took.
       - name: Check for a new build tree archive
         id: tree-archive
-        if: success() && steps.mode.outputs.cache == 'true'
+        if: success() && steps.mode.outputs.cache == 'true' && steps.mode.outputs.stock_ram_verifier != 'true'
         run: |
           set -euo pipefail
           if grep -q '^stage_build_cache_save_seconds=' build/image/build-metadata.txt &&

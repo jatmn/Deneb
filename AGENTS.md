@@ -237,6 +237,8 @@ sh tools/ci-apt-install.sh --selftest
 bash image/check-no-python-selftest.sh
 bash image/check-image-policy-selftest.sh
 bash image/check-ramboot-selftest.sh
+shellcheck image/stock-ram/selftest.sh
+bash image/stock-ram/selftest.sh
 bash image/build-archives-selftest.sh
 bash tools/deneb-compile-all-selftest.sh
 bash tools/deneb-stock-menu-prune-selftest.sh
@@ -273,7 +275,8 @@ Deneb OpenWrt image recipe (`image/`, `.github/workflows/image.yml`):
   full-severity `shellcheck`, `bash image/check-no-python-selftest.sh`,
   `bash image/check-image-policy-selftest.sh`,
   `bash image/check-ramboot-selftest.sh` (including the built-in drivers
-  and compiled panel, touch and GPIO checks), and
+  and compiled panel, touch and GPIO checks),
+  `bash image/stock-ram/selftest.sh` (host OpenSSL headers required), and
   `bash image/build-archives-selftest.sh`)
   and trigger `.github/workflows/image.yml`, which runs `bash image/build.sh`
   and uploads checksummed image artifacts without publishing a release.
@@ -282,6 +285,7 @@ Deneb OpenWrt image recipe (`image/`, `.github/workflows/image.yml`):
 bash image/check-no-python-selftest.sh
 bash image/check-image-policy-selftest.sh
 bash image/check-ramboot-selftest.sh
+bash image/stock-ram/selftest.sh
 bash image/build-archives-selftest.sh
 bash image/build.sh
 ```

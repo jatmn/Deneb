@@ -6,7 +6,7 @@ export LC_ALL=C
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 usage() {
-    echo 'usage: check-stock-recovery.sh STOCK.img [STAGED_PAYLOAD [RAM_LENGTH_HEX RAM_CRC32_HEX]]' >&2
+    echo 'usage: check-stock-recovery.sh STOCK.img [STAGED_PAYLOAD [RAM_LENGTH_HEX RAM_CRC32_HEX RAM_SHA256_HEX]]' >&2
     exit 2
 }
 
@@ -19,9 +19,10 @@ check_file() {
 }
 
 check_ram() {
-    local length=${1,,} crc=${2,,}
-    [[ ${length#0x} == "$3" && ${crc#0x} == "$4" ]] ||
+    local length=${1,,} crc=${2,,} sha=${3,,}
+    [[ ${length#0x} == "$4" && ${crc#0x} == "$5" ]] ||
         fail 'expected an exact full-length RAM CRC, partial replies are insufficient'
+    [[ $sha == "$6" ]] || fail 'RAM SHA-256 mismatch'
 }
 
 # gzip's trailer stores the IEEE CRC in little-endian byte order.
@@ -33,7 +34,7 @@ crc32() {
 verify_archive() {
     local scratch=$1 outer_length=$2 outer_sha=$3 bytes=$4 raw_sha=$5 crc=$6
     shift 6
-    [[ $# == 1 || $# == 2 || $# == 4 ]] || usage
+    [[ $# == 1 || $# == 2 || $# == 5 ]] || usage
     local archive=$1 payload="$scratch/payload"
     # Copy a bounded snapshot first. The bytes that passed the digest
     # must be exactly the bytes the tar reader sees.
@@ -49,9 +50,9 @@ verify_archive() {
         check_file "$2" "$bytes" "$raw_sha"
         echo 'PASS: staged file matches embedded recovery payload'
     fi
-    if (( $# == 4 )); then
-        check_ram "$3" "$4" "$(printf '%x' "$bytes")" "$crc"
-        echo 'PASS: supplied RAM length and CRC match'
+    if (( $# == 5 )); then
+        check_ram "$3" "$4" "$5" "$(printf '%x' "$bytes")" "$crc" "$raw_sha"
+        echo 'PASS: supplied RAM length, CRC-32 and SHA-256 match'
     fi
     echo 'File checks only. No hardware action is authorized.'
 }

@@ -34,15 +34,17 @@ Linux host with GNU tools the [checker](../../tools/check-stock-recovery.sh)
 copies a bounded snapshot, verifies the outer digest before parsing, and
 reads only the named member into private temporary storage. It never
 opens a serial port or prepares a USB drive. Optional arguments compare
-a separately staged regular file and the length and CRC observed in RAM.
+a separately staged regular file and the measurements observed in RAM.
+As of the [early RAM verifier](STOCK_RAM_VERIFIER_2026-12-12.md), the
+RAM comparison requires the complete SHA-256 as well as length and CRC.
 
 ```sh
 bash tools/check-stock-recovery.sh "$archive"
 bash tools/check-stock-recovery.sh "$archive" "$staged_payload"
-bash tools/check-stock-recovery.sh "$archive" "$staged_payload" "$observed_length_hex" "$observed_crc_hex"
+bash tools/check-stock-recovery.sh "$archive" "$staged_payload" "$observed_length_hex" "$observed_crc_hex" "$observed_sha256_hex"
 ```
 
-All three paths passed offline with the verified file and **simulated**
+The original three paths passed offline with the verified file and **simulated**
 RAM arguments. The checker compresses the payload with gzip and reads
 the IEEE CRC-32 from the resulting trailer. The self-test checks a
 generated archive and its staged copy, then rejects wrong lengths and
@@ -50,7 +52,7 @@ hashes, symlinks, an incorrect archive of the right size, partial
 checksums and extra digits. A matching supplied CRC cannot attest to
 how it was obtained.
 
-The four-argument run on the verified archive printed the following
+The original four-argument run (since superseded) printed the following
 with a local copy of the embedded payload and the simulated values.
 
 ```text
