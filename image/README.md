@@ -183,7 +183,25 @@ disconnect the adapter mid-boot to clear a bad reply.
 
 ### During a supervised RAM boot
 
-1. Obtain approval for each reboot. Keep the stick out until the
+**If the reader cannot parse a reply, it must try the workaround
+before giving up.** Keep the same process on the port. Check the
+bytes already received before reporting failure or asking for another
+printer visit. Never repeat a load or USB command to repair a reply.
+Explicit errors and conflicting values still stop the run.
+
+| Unrecognized reply | Check before failing |
+| --- | --- |
+| Load count or CRC | Check for adapter replay. Apply the calibrated decoder for the active receive format to the original bytes. Check the complete field for this command, including any repeated size reports already requested. Never combine partial values. |
+| USB stop | Check for the shutdown message and a separate prompt. Compare the prompt with those after successful commands in this session. Check both the line-terminated and [idle prompt](../docs/evidence/STOCK_RAM_COUNTS_2026-12-13.md#host--why-the-usb-check-stopped) forms. A prompt alone or silence cannot confirm the command. |
+
+If the workaround recovers the required evidence, continue the
+approved sequence in the same session. If uncertainty remains, stop.
+Record which checks ran and what they found. Keep raw bytes private.
+
+1. Obtain approval for each reboot. In the same request, explain that
+   the stop reply only confirms return to the command line. Proceed
+   to kernel entry only if the owner approves a RAM boot with USB
+   potentially still active. Keep the stick out until the
    bootloader **command prompt** is confirmed. Keep one process on the
    port from reboot through the Linux console. Check command echoes.
    **Never send a blank line after `usb start`.** Enter can repeat the
@@ -193,20 +211,20 @@ disconnect the adapter mid-boot to clear a bad reply.
    the file. Serial carries progress and the reply. Keep the final
    response separate from the progress marks and the prompt. A digit
    in the prompt does not belong to the byte count.
-3. **Stop without a complete, matching load count.** A runner can
-   request repeated `filesize` reports on the load line. A failed load
-   can leave the previous count in place. When using this method,
-   verify that the count changed to the expected length. Stop if
-   freshness is uncertain, counts conflict or any error appears.
-   Progress marks, elapsed time and quiet cannot confirm completion.
-   After all loads are confirmed, check Deneb in RAM
-   before kernel entry. Require a complete matching CRC for the
-   expected byte range. Stop on missing, partial or conflicting results.
-4. Send `usb stop` once. If the reply does not confirm USB shutdown,
-   stop before kernel entry. Silence cannot confirm shutdown. When
-   [testing the reader offline](../docs/evidence/STOCK_RAM_COUNTS_2026-12-13.md#host--why-the-usb-check-stopped),
-   include a prompt that ends in idle time. Adding a line ending to
-   every synthetic prompt can hide a difference in the final byte.
+3. If the final load reply is still damaged after the checks above,
+   stop. Progress marks, elapsed time and quiet cannot confirm
+   completion. A failed load can leave `filesize` unchanged, so
+   repeated reports of a stale count cannot confirm it either.
+   After all loads are confirmed, check Deneb in RAM before kernel
+   entry. Require a complete matching CRC for the expected byte range.
+   Stop on missing, partial or conflicting results.
+4. Send `usb stop` once. Require its message and a fresh prompt after
+   applying the checks above. Stop before kernel entry if either is
+   missing or an error appears. The [reference implementation](../docs/evidence/STOCK_RAM_COUNTS_2026-12-13.md#host--why-the-usb-check-stopped)
+   reports no hardware status. Kernel entry under the approved RAM
+   procedure depends on the command returning, with USB potentially
+   still active. Keep the stick in until Linux confirms it is unmounted
+   or the printer is powered off.
 
 If the runner stops in the bootloader, do not probe with Enter. Switch
 the printer off **before** removing the stick. Restart with reset
@@ -227,11 +245,14 @@ has only been exercised in simulation. Neither authorizes continuing
 a live test.
 
 If you have your own capture and simulator, replay the reply with
-the printer disconnected. Also try truncating the reply and adding
-an explicit load error. The private bench and captures are not
-distributed. Anyone with the checkout can test the diagnostic and
-offline comparison with synthetic inputs. These tests do not exercise
-serial reception or require printer access.
+the printer disconnected. Test the exact reader you will use, including
+a prompt followed by idle time. Adding a line ending to every synthetic
+prompt can hide a difference in the final byte. Also try truncating
+the reply and adding an explicit error. The private bench and captures
+are not distributed. The first test below exercises the diagnostic and
+the [calibrated reply pattern](stock-ram/stop-reply.ere) with synthetic
+inputs. The second tests the offline comparison. Neither uses a serial
+device or checks physical USB state.
 
 ```sh
 bash image/stock-ram/selftest.sh

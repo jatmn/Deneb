@@ -3,8 +3,8 @@
 **TARGET · FAILED, 2026-12-13.** On one UltiMaker 2+ Connect with
 one PL2303-type adapter, the bootloader reported both expected file
 lengths and the correct Deneb CRC-32. The host rejected the USB stop
-reply before Deneb ran. The stock application in RAM remains
-unverified. Recovery and return to stock are **BLOCKED**.
+reply before Deneb ran. USB hardware state was unmeasured. The stock
+application in RAM remains unverified. Recovery and return to stock are **BLOCKED**.
 
 ## SOURCE — a fresh count for each load
 
@@ -158,11 +158,13 @@ symbols matched a 23-symbol sequence seen eleven times in calibration.
 The final symbol fell outside the reader's pattern. This was a
 receiver mismatch. It does not show that the printer failed to stop USB.
 
-The [reference USB command](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/common/cmd_usb.c#L497-L500)
+**SOURCE** The [reference USB command](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/common/cmd_usb.c#L497-L500)
 prints the message before calling the stop function and discards its
-return code. A matching message and prompt indicate that control
-returned to the command line. They cannot establish the electrical
-state of the USB port.
+return code. The reference [EHCI driver](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/drivers/ehci-hcd.c#L833-L836)
+calls a [Ralink stop routine](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/drivers/ehci-ra.c#L80-L83)
+that simply returns zero. Even a perfectly legible reply establishes
+only that the command returned. The printer's installed implementation
+and physical USB state were not verified by this source comparison.
 
 ### Offline replay
 
@@ -183,9 +185,28 @@ pseudo-terminal cases with the serial device disabled.
   or prompt, left only the prompt or only the message, added a USB busy
   error, supplied a wrong CRC or added a conflicting count.
 
-Only the private replay bundle contains this change. The public
-checkout cannot reproduce the captured responses. The revised pattern
-has **HOST** evidence only. The live test remains **FAILED**. [Phase 0 item 3](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline)
+### HOST — regression test
+
+The [public pattern](../../image/stock-ram/stop-reply.ere) describes
+one adapter's complete calibrated reply as lowercase hexadecimal.
+The first 13 symbols represent the synthetic stop message, followed by
+LF and CR and eight prompt symbols. The line-terminated case ends in
+`0a0d`, the idle case in `7e`. The [host self-test](../../image/stock-ram/selftest.sh)
+uses synthetic inputs for both endings and ten negative examples.
+Run `bash image/stock-ram/selftest.sh` from the repository root.
+The pattern applies to the isolated reply after checking for errors
+and replay. It cannot validate an entire serial stream.
+
+The private runner checks the same pattern before exiting on an
+unrecognized reply. Its `./bench` confirmed pattern equality, passed
+all 64 cases again and confirmed that the idle prompt matched three
+earlier replies in `actual20`. In a test copy that ignored the new
+match, `actual20` failed at the USB reply check. This is a regression
+test for the reader. It provides no independent evidence of USB
+shutdown. The revised reader has **HOST** evidence only. The live
+test remains **FAILED**.
+
+[Phase 0 item 3](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline)
 still requires a verified RAM read. For this diagnostic, the stock
 length, CRC-32 and SHA-256 from one supervised RAM boot must match the [pinned application](STOCK_RECOVERY_PREFLIGHT_2026-12-11.md#files-and-offsets).
 A RAM test never authorizes a write.
