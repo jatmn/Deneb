@@ -28,10 +28,25 @@ async function test() {
     let child;
     try {
         fs.mkdirSync(path.join(cwd, 'tmp'));
+        fs.mkdirSync(path.join(cwd, 'etc/init.d'), {recursive: true});
+        fs.writeFileSync(path.join(cwd, 'etc/init.d/deneb-web'), `#!/bin/sh
+set -eu
+case "$1" in
+    running) test -e active ;;
+    start) echo start >> transitions; touch active ;;
+    stop) echo stop >> transitions; rm active ;;
+    *) exit 2 ;;
+esac
+`, {mode: 0o700});
+        for (const state of ['on', 'off'])
+            assert.equal(spawnSync(process.argv[3], [state], {cwd}).status, 0);
+        assert.equal(fs.readFileSync(path.join(cwd, 'transitions'), 'utf8'), 'start\nstop\n');
+        fs.mkdirSync(path.join(cwd, 'locales'));
+        fs.copyFileSync(path.resolve(__dirname, '../www/locales/en.json'), path.join(cwd, 'locales/en.json'));
         assert.equal(spawnSync(executable, ['--pair'], {cwd}).status, 2);
         child = spawn(executable, [], {cwd, stdio: 'inherit'});
         for (let i = 0; i < 100 && !fs.existsSync(socketPath); i++) await delay(20);
-        for (const url of ['/api/v1/printer', '/api/v1/deneb/version', '/api/v1/deneb/events'])
+        for (const url of ['/api/v1/printer', '/api/v1/deneb/version', '/api/v1/deneb/locale/en', '/api/v1/deneb/events'])
             assert.equal(await request('GET', url), 200, url);
         for (const url of ['/api/v1/deneb/settings', '/api/v1/printer/status', '/cluster-api/v1/print_jobs'])
             assert.equal(await request('GET', url), 404, url);
@@ -42,7 +57,8 @@ async function test() {
             'Content-Length': body.length,
             'Content-Type': 'multipart/form-data; boundary=test'
         }, body), 405);
-        assert.deepEqual(fs.readdirSync(path.join(cwd, 'tmp')), []);
+        assert.deepEqual(fs.readdirSync(path.join(cwd, 'tmp')).filter(name =>
+            !['activity', 'deneb-admin.lock', 'deneb-maintenance.lock'].includes(name)), []);
         assert(!fs.existsSync(path.join(cwd, 'pair')));
     } finally {
         if (child && child.exitCode === null && child.signalCode === null) {

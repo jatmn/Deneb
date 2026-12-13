@@ -283,11 +283,17 @@ if(NODE_EXECUTABLE)
             BACKEND_ZMQ_STUB DENEB_RAM_PREVIEW DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE
             DENEB_ADMIN_ROOT="/dev/null" DENEB_SD_ROOT="/dev/null" DENEB_RELEASE_CLIENT="/dev/null"
             DENEB_WEB_PAIR_PATH="pair" DENEB_API_SOCKET_PATH="preview.sock"
+            DENEB_API_AUTH_CONFIG_PATH="web-auth.conf" DENEB_ACTIVITY_PATH="tmp/activity"
             DENEB_API_LOCALE_DIR="locales" DENEB_UPLOAD_TEMP_DIR="tmp")
         target_include_directories(deneb-preview-api-fixture PRIVATE ${DENEB_API_INCLUDE_DIRS})
         target_link_libraries(deneb-preview-api-fixture PRIVATE m pthread crypt)
+        add_executable(deneb-preview-pages-fixture tests/admin_pages_fixture.c
+            ../common/print/admin_settings.c ../common/print/background_action.c)
+        target_include_directories(deneb-preview-pages-fixture PRIVATE ../common/print)
+        target_compile_definitions(deneb-preview-pages-fixture PRIVATE DENEB_ADMIN_ROOT="." DENEB_RAM_PREVIEW)
         add_test(NAME deneb-preview-api-tests COMMAND "${NODE_EXECUTABLE}"
-            "${CMAKE_SOURCE_DIR}/tests/test_ram_preview.cjs" $<TARGET_FILE:deneb-preview-api-fixture>)
+            "${CMAKE_SOURCE_DIR}/tests/test_ram_preview.cjs" $<TARGET_FILE:deneb-preview-api-fixture>
+            $<TARGET_FILE:deneb-preview-pages-fixture>)
         set_tests_properties(deneb-preview-api-tests PROPERTIES TIMEOUT 20)
 
         # Use the normal API code with an isolated, per-test working directory.
