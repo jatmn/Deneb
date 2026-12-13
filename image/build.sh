@@ -42,6 +42,7 @@ host_cache_dir=''
 build_cache_dir=''
 incremental=0
 stock_ram_verifier=0
+interactive_ram=0
 jobs=$(nproc 2>/dev/null || echo 1)
 clean_work=0
 verbose=0
@@ -60,6 +61,7 @@ usage: image/build.sh [OPTIONS]
                      once its checks pass
   --incremental      Start from the archive in --build-cache when it matches
                      this build, and rebuild only what changed
+  --interactive-ram  Full build with interactive menus and a read-only Web dashboard
   --stock-ram-verifier  Build the Step 2 diagnostic in a fresh work directory
                         without --incremental or --build-cache
   --jobs N           Parallel make jobs (default: nproc)
@@ -100,6 +102,10 @@ while [ "$#" -gt 0 ]; do
             incremental=1
             shift
             ;;
+        --interactive-ram)
+            interactive_ram=1
+            shift
+            ;;
         --stock-ram-verifier)
             stock_ram_verifier=1
             shift
@@ -126,6 +132,10 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+if (( interactive_ram )) && { (( stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
+    echo 'FAIL: --interactive-ram needs a full build without a target cache or stock verifier' >&2
+    exit 2
+fi
 if [ "$stock_ram_verifier" -eq 1 ] && { [ "$incremental" -eq 1 ] || [ -n "$build_cache_dir" ]; }; then
     printf 'FAIL: --stock-ram-verifier needs a full build without a target cache\n' >&2
     exit 2
@@ -253,6 +263,10 @@ if [ "$clean_work" -eq 1 ] && [ -e "$work_dir" ]; then
     rm -rf -- "$work_dir"
 fi
 
+if [[ -d $work_dir/build_dir ]] && { (( interactive_ram )) || [[ -f $work_dir/.deneb-interactive-ram ]]; }; then
+    echo 'FAIL: use a fresh work directory or --clean across the interactive RAM boundary' >&2
+    exit 1
+fi
 # A reset of the OpenWrt checkout leaves untracked overlays in place.
 ramips="$work_dir/target/linux/ramips"
 stock_patch="$ramips/patches-6.12/952-deneb-stock.patch"
@@ -382,6 +396,12 @@ sed -i -e 's/-Dwith_pcre2=[$](if .*false)/-Dwith_pcre2=false -Dwith_pcre=disable
        -e 's/^BASE_MODULES:=dirlisting h2$/BASE_MODULES:=/' "$lighttpd_recipe"
 grep -qF -- '-Dwith_pcre=disabled' "$lighttpd_recipe"
 bash "$script_dir/stage-packages.sh" "$work_dir"
+profile_args=()
+if (( interactive_ram )); then
+    touch "$work_dir/.deneb-interactive-ram"
+    sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$work_dir/package/deneb/interactive.mk"
+    profile_args+=(--interactive-ram)
+fi
 record_stage feeds "$t0"
 
 # 4. Link optional download cache and apply configuration seed.
@@ -651,11 +671,14 @@ printf '==> Checking finished rootfs and manifest for Python\n'
 bash "$script_dir/check-no-python.sh" --rootfs "$rootfs_dir" --manifest "$manifest_file"
 
 printf '==> Checking image policy (SSH, root password, client-only networking)\n'
-bash "$script_dir/check-image-policy.sh" --rootfs "$rootfs_dir" --manifest "$manifest_file"
+bash "$script_dir/check-image-policy.sh" "${profile_args[@]}" --rootfs "$rootfs_dir" --manifest "$manifest_file"
 
 printf '==> Checking RAM-boot image framing and compiled printer DTB\n'
 bash "$script_dir/check-ramboot.sh" --image "$ramboot_image" --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
 ramboot_name=$(basename -- "$ramboot_image")
+if (( interactive_ram )); then
+    ramboot_name=${ramboot_name%.bin}-interactive-ram.bin
+fi
 if [ "$stock_ram_verifier" -eq 1 ]; then
     ramboot_name=${ramboot_name%.bin}-stock-verifier.bin
 fi
@@ -708,6 +731,7 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'device=ultimaker_um2-connect\n'
     printf 'ramboot_image=%s\n' "$ramboot_name"
     printf 'stock_ram_verifier=%s\n' "$stock_ram_verifier"
+    printf 'interactive_ram=%s\n' "$interactive_ram"
     printf 'ramboot_bytes=%s\n' "$(stat -c '%s' -- "$ramboot_image")"
     printf 'disabled_services=%s\n' "$disabled_services"
     printf 'lvgl_commit=%s\n' "$(git -C "$repo_root" rev-parse HEAD:ui/lib/lvgl)"

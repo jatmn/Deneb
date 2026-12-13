@@ -31,7 +31,8 @@ CMAKE_OPTIONS += \
 	-DDENEB_IMAGE_STORAGE=ON \
 	-DDENEB_IMAGE_ADMIN=$(DENEB_IMAGE_ADMIN) \
 	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version) \
-	-DDENEB_STATUS_ONLY=$(if $(filter ON,$(DENEB_IMAGE_ADMIN)),OFF,ON)
+	-DDENEB_RAM_PREVIEW=$(DENEB_RAM_PREVIEW) \
+	-DDENEB_STATUS_ONLY=ON
 
 define Build/Prepare
 	$(CP) $(TOPDIR)/deneb-src/ui $(TOPDIR)/deneb-src/common $(PKG_BUILD_DIR)/

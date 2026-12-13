@@ -48,11 +48,11 @@ for profile in OFF ON; do
             [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=ON* ]]
         else
             [[ $metadata == *+deneb-dfsvc* ]]
-            [[ $app != web || $metadata == *+libuci* ]]
-            [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=OFF* ]]
+            [[ $metadata == *-DDENEB_RAM_PREVIEW=ON* && $metadata != *+libuci* ]]
+            [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=ON* ]]
         fi
     done
-    sed -i 's/^DENEB_IMAGE_ADMIN:=OFF$/DENEB_IMAGE_ADMIN:=ON/' "$pkg/interactive.mk"
+    sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$pkg/interactive.mk"
 done
 echo 'PASS: interactive clients select the existing connector with its trust store'
 
@@ -168,7 +168,7 @@ seed_clean() {
 expect_pass() {
     local label=$1 root=$2 mf=$3
     local out="$tmp/out.log"
-    if ! bash "$checker" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
+    if ! bash "$checker" "${profile_args[@]}" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
         cat "$out" >&2
         printf 'FAIL: expected PASS for %s\n' "$label" >&2
         exit 1
@@ -179,7 +179,7 @@ expect_pass() {
 expect_fail() {
     local label=$1 pattern=$2 root=$3 mf=$4
     local out="$tmp/out.log"
-    if bash "$checker" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
+    if bash "$checker" "${profile_args[@]}" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
         cat "$out" >&2
         printf 'FAIL: expected failure for %s, but check passed\n' "$label" >&2
         exit 1
@@ -192,6 +192,20 @@ expect_fail() {
     printf 'PASS: rejects %s\n' "$label"
 }
 
+profile_args=(--interactive-ram)
+preview="$tmp/preview"
+seed_clean "$preview"
+expect_fail "diagnostic image as preview" "missing interactive setup" "$preview" "$manifest"
+sed -i 's/Deneb RAM test - status only/RAM preview - no control/' "$preview/usr/bin/deneb-ui"
+echo 'setup-v1.complete' >> "$preview/usr/bin/deneb-ui"
+echo 'Read-only RAM preview' >> "$preview/usr/bin/deneb-api"
+echo 'data-ram-preview' >> "$preview/www/deneb/index.html"
+expect_fail "full HTTPS config on preview" "changed HTTPS service" "$preview" "$manifest"
+cp "$script_dir/packages/deneb-web/files/preview.conf" "$preview/etc/deneb/lighttpd.conf"
+expect_pass "interactive RAM with status-only controller" "$preview" "$manifest"
+cp "$tmp/wpa_clean" "$preview/usr/bin/deneb-printsvc"
+expect_fail "control service on preview" "missing status-only RAM monitor" "$preview" "$manifest"
+profile_args=()
 root="$tmp/rootfs"
 
 seed_clean "$root"

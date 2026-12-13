@@ -26,7 +26,7 @@
 #include "sd_card.h"
 #endif
 #include "backend_comm.h"
-#if defined(DENEB_IMAGE_BOOT) && !defined(DENEB_STATUS_ONLY)
+#if defined(DENEB_IMAGE_BOOT) && (!defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW))
 #include "screens/screen_setup.h"
 #endif
 
@@ -385,11 +385,11 @@ int main(int argc, char *argv[])
         (void)deneb_sd_prepare();
 #endif
     screen_mgr_init();
-#if defined(DENEB_IMAGE_BOOT) && !defined(DENEB_STATUS_ONLY)
+#if defined(DENEB_IMAGE_BOOT) && (!defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW))
     if (screenshot_dir || !deneb_setup_begin())
 #endif
     {
-#ifndef DENEB_STATUS_ONLY
+#if !defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW)
         screen_mgr_push(&screen_home);
 #endif
         if (!screenshot_dir)

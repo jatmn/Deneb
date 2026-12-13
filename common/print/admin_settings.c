@@ -157,6 +157,25 @@ bool deneb_ssh_password_set(const char *password)
     return ok;
 }
 
+#ifdef DENEB_RAM_PREVIEW
+/* In RAM the switch owns the whole read-only HTTPS listener. It never
+ * enables a boot service or edits any interface configuration. */
+#define PREVIEW_WEB DENEB_ADMIN_ROOT "/etc/init.d/deneb-web"
+int deneb_web_pages_enabled(void)
+{
+    int rc = run(PREVIEW_WEB, "running", NULL, NULL);
+    return rc == 0 ? 1 : rc == 1 ? 0 : -1;
+}
+
+bool deneb_web_pages_set(bool enabled)
+{
+    struct locks locks;
+    if (!acquire(&locks, false)) return false;
+    int rc = run(PREVIEW_WEB, enabled ? "start" : "stop", NULL, NULL);
+    release(&locks);
+    return rc == 0 && deneb_web_pages_enabled() == (int)enabled;
+}
+#else
 /* Swap only the static document root. API and Cura keep their proxy routes
  * and the API serves its locales from the immutable directory directly. */
 static int pages_target(const char *path)
@@ -194,6 +213,8 @@ bool deneb_web_pages_set(bool enabled)
     release(&locks);
     return ok;
 }
+
+#endif
 
 bool deneb_wifi_valid(const char *ssid, const char *password)
 {

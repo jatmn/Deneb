@@ -90,6 +90,7 @@ static void show_choices(void)
     lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
 }
 
+#ifndef DENEB_RAM_PREVIEW
 static void import_material_cb(lv_event_t *e)
 {
     (void)e;
@@ -117,6 +118,8 @@ static void import_material_cb(lv_event_t *e)
     browser_load(browser);
     show_choices();
 }
+
+#endif
 
 static lv_obj_t *set_material_create(void)
 {
@@ -155,9 +158,11 @@ static lv_obj_t *set_material_create(void)
     }
     show_choices();
 
+#ifndef DENEB_RAM_PREVIEW
     ui_create_list_row(screen, 300, 36, LV_SYMBOL_DOWNLOAD, UI_COLOR_CYAN,
                        locale_get("material.import"), &deneb_font_12,
                        false, false, import_material_cb, NULL);
+#endif
 
 
     return screen;

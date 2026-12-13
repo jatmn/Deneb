@@ -45,9 +45,15 @@ Deneb.init = function() {
     /* Load locale */
     Deneb.i18n.load();
 
+    Deneb.ramPreview = document.body.hasAttribute('data-ram-preview');
+    if (Deneb.ramPreview) {
+        document.querySelectorAll('nav a').forEach(function(link) {
+            if (link.dataset.page !== 'status' && link.dataset.page !== 'about') link.remove();
+        });
+    }
     /* Check if setup is needed */
     Deneb.api.get('/deneb/version').then(function(data) {
-        if (!data.setup_complete) {
+        if (!Deneb.ramPreview && !data.setup_complete) {
             window.location.hash = '#/setup';
         }
     }).catch(function() {});
@@ -69,6 +75,7 @@ Deneb.init = function() {
 Deneb.route = function() {
     var hash = window.location.hash || '#/status';
     var page = hash.replace('#/', '') || 'status';
+    if (Deneb.ramPreview && page !== 'about') page = 'status';
     if (Deneb.ui.pages[page]) {
         Deneb.ui.showPage(page);
         /* Load page-specific data */

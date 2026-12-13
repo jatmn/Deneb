@@ -200,6 +200,9 @@ static void *write_summary(void *unused)
 static void export_summary_cb(lv_event_t *e)
 {
     (void)e;
+#ifdef DENEB_RAM_PREVIEW
+    return;
+#endif
     if (atomic_load(&export_state) == EXPORT_BUSY)
         return;
     const printer_state_t *state = backend_get_state();
@@ -257,6 +260,10 @@ static lv_obj_t *diagnostics_create(void)
                   locale_get("diagnostics.export_logs"), &deneb_font_12,
                   UI_BTN_PRIMARY, export_summary_cb, NULL, NULL);
 
+#ifdef DENEB_RAM_PREVIEW
+    lv_obj_add_state(fan_btn, LV_STATE_DISABLED);
+    lv_obj_add_state(export_button, LV_STATE_DISABLED);
+#endif
     status_label = lv_label_create(diagnostics_screen);
     lv_label_set_text(status_label, "");
     lv_obj_set_width(status_label, 300);
