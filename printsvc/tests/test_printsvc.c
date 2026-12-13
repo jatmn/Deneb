@@ -1508,6 +1508,18 @@ static void test_gcode_stream_rewrite_policy(void)
     assert(stream.line_number == 3);
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1);
     assert(strcmp(line, prime[0]) == 0);
+    /* A short output must leave the next rewrite intact for an exact fit. */
+    char next[sizeof("G92 E0")] = "intact";
+    assert(deneb_gcode_stream_next(&stream, next, sizeof(next) - 1) < 0);
+    assert(strcmp(next, "intact") == 0 && stream.pending_index == 1);
+    assert(deneb_gcode_stream_next(&stream, next, sizeof(next)) == 1);
+    assert(strcmp(next, prime[1]) == 0);
+
+    /* Even a larger output must not let a command span two slots. */
+    memset(stream.pending.commands[2], 'X', sizeof(stream.pending.commands[2]));
+    memcpy(long_line, "intact", sizeof("intact"));
+    assert(deneb_gcode_stream_next(&stream, long_line, sizeof(long_line)) < 0);
+    assert(strcmp(long_line, "intact") == 0 && stream.pending_index == 2);
     deneb_gcode_stream_close(&stream);
     assert(stream.fd == -1);
     assert(stream.path[0] == '\0');

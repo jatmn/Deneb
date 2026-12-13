@@ -106,9 +106,11 @@ int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path)
 static int stream_take_pending(deneb_gcode_stream_t *stream, char *line, size_t line_sz)
 {
     const char *command = stream->pending.commands[stream->pending_index];
-    if (strlen(command) >= line_sz)
+    size_t capacity = sizeof(stream->pending.commands[0]);
+    const char *end = memchr(command, '\0', line_sz < capacity ? line_sz : capacity);
+    if (!end)
         return -1;
-    strcpy(line, command);
+    memcpy(line, command, (size_t)(end - command) + 1);
     stream->pending_index++;
     if (stream->pending_index == stream->pending.count) {
         stream->pending.count = 0;
