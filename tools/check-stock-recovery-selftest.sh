@@ -28,6 +28,10 @@ bad_digest=("${fixture[@]}")
 bad_digest[2]=$(printf '%064d' 0)
 reject verify_archive "${bad_digest[@]}" 352441c2 "$tmp/test.img"
 # Exercise the optional RAM comparison through the full verifier.
+# Kernel digests alone, an empty count and the previous load's size all fail.
+reject verify_archive "${ram[@]}" 352441c2 "$sha"
+reject verify_archive "${ram[@]}" '' 352441c2 "$sha"
+reject verify_archive "${ram[@]}" a0f501 352441c2 "$sha"
 reject verify_archive "${ram[@]}" 4 352441c2 "$sha"
 reject verify_archive "${ram[@]}" 3 352441c3 "$sha"
 # A matching length and CRC alone must never suffice.

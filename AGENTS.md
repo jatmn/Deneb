@@ -172,8 +172,9 @@ When hardware work is explicitly authorized:
   verify that the runner handles the known replies for that adapter.
   During the run, keep the port open and apply the relevant checks to
   the bytes already received **before** exiting on a parse error,
-  requesting a power cycle or repeating a transfer. A prompt can end
-  in idle time. Never send Enter to repair a reply after USB starts.
+  requesting a power cycle or repeating a transfer. For USB stop, test
+  every calibrated message and prompt combination with both line and
+  idle endings. Never send Enter to repair a reply after USB starts.
   Stop on explicit errors, conflicting results or unresolved uncertainty.
   If captures and a simulator are available, replay the exact failure
   and test the fix offline before asking the owner to retry.

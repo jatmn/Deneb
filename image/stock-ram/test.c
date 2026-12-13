@@ -14,8 +14,7 @@ typedef uint8_t u8;
 #define BASE (64U << 20)
 #define BYTES 21233843U
 
-static unsigned long fw_arg0 = 2;
-static char arcs_cmdline[1024], report[160];
+static char report[160];
 static u8 buffer[BYTES];
 static unsigned int reads, ram_end = SZ_128M, kernel_end = 16U << 20;
 static int memory = 1, reserved, printer = 1;
@@ -42,13 +41,6 @@ static int memblock_is_region_reserved(unsigned int start, unsigned int len)
 {
     assert(start == BASE && len == BYTES);
     return reserved;
-}
-
-static int kstrtouint(const char *s, int base, unsigned int *value)
-{
-    char *end;
-    *value = strtoul(s, &end, base);
-    return *end != 0;
 }
 
 static const u8 *KSEG1ADDR(unsigned int start)
@@ -117,22 +109,6 @@ static void reject(void)
 
 int main(void)
 {
-    const char prefix[] = " 0x80000000 deneb.stock=";
-    const char *bad[] = {"", "${filesize}", "14400B", "14400B2", "14400B4",
-                         "14400B3x", "14400B3 ", "14400B3\n", "014400B3",
-                         "14400B!", "14400B3 deneb.stock=14400B3"};
-    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
-        snprintf(arcs_cmdline, sizeof(arcs_cmdline), "%s%s", prefix, bad[i]);
-        reject();
-    }
-    strcpy(arcs_cmdline, " 0x84000000 deneb.stock=14400B3");
-    reject();
-    snprintf(arcs_cmdline, sizeof(arcs_cmdline), "%s14400B3", prefix);
-    fw_arg0 = 1;
-    reject();
-    fw_arg0 = 3;
-    reject();
-    fw_arg0 = 2;
     printer = 0;
     reject();
     printer = 1;
@@ -150,25 +126,26 @@ int main(void)
     reserved = 0;
 
     /* Independent gzip trailer and sha256sum for 21,233,843 zero bytes. */
-    const char expected[] = "Deneb stock RAM length=14400b3 crc32=f2b0b375 sha256="
+    static const char zero_sha[] =
+        "19aa7bb068ffadd4231dbef5bfc268213e3e6ea6d28bd9982751f065bfe29e41";
+    const char expected[] = "Deneb stock RAM crc32=f2b0b375 sha256="
         "19aa7bb068ffadd4231dbef5bfc268213e3e6ea6d28bd9982751f065bfe29e41\n";
+
+    /* A safe window alone must not produce a report for unrelated bytes. */
     deneb_stock_measure();
-    assert(reads == 1 && !strcmp(report, expected));
-    snprintf(arcs_cmdline, sizeof(arcs_cmdline), "%s14400b3", prefix);
-    deneb_stock_measure();
+    assert(reads == 1 && !report[0]);
+    deneb_stock_check(zero_sha);
     assert(reads == 2 && !strcmp(report, expected));
     const size_t positions[] = {0, BYTES / 2, BYTES - 1};
     for (size_t i = 0; i < sizeof(positions) / sizeof(*positions); i++) {
         buffer[positions[i]] ^= 1;
-        deneb_stock_measure();
-        assert(reads == 2 * i + 3 && strlen(report) == strlen(expected));
-        assert(!strstr(report, "crc32=f2b0b375"));
-        assert(strstr(report, "sha256=") &&
-               strcmp(strstr(report, "sha256="), strstr(expected, "sha256=")));
+        report[0] = 0;
+        deneb_stock_check(zero_sha);
+        assert(reads == 2 * i + 3 && !report[0]);
         buffer[positions[i]] ^= 1;
-        deneb_stock_measure();
+        deneb_stock_check(zero_sha);
         assert(!strcmp(report, expected));
     }
-    puts("PASS: stock RAM handoff, memory guards, full CRC-32 and SHA-256");
+    puts("PASS: fixed RAM window, memory guards, digest filter, CRC-32 and SHA-256");
     return 0;
 }

@@ -142,14 +142,14 @@ use `image/build.sh --stock-ram-verifier` with a fresh work directory
 and no `--build-cache`. Only a verified manual full build is eligible
 for a supervised test.
 
-The [RAM verifier](stock-ram/deneb-stock.h) measures a separate buffer
-of data loaded by the bootloader. It reports the length, CRC-32 and
-SHA-256. The host must match all three against the pinned payload.
-Only the diagnostic selects the kernel SHA-256 library for this check.
-No recovery file goes into the build.
-The [test record](../docs/evidence/STOCK_RAM_VERIFIER_2026-12-12.md)
-describes the handoff, independent host comparison and remaining hardware
-checks. This build cannot establish recovery by itself.
+The [RAM verifier](stock-ram/deneb-stock.h) checks a fixed 21,233,843-byte
+window at physical address `0x04000000` before Linux reuses that memory.
+Only the diagnostic includes this check. It has no recovery file and
+accepts no address or size argument. On the expected printer it checks
+the memory map, computes CRC-32 and SHA-256 together and reports the
+two results only if the SHA-256 matches the pinned stock application.
+The diagnostic cannot tell how many bytes the bootloader transferred.
+The host must obtain that count independently during the same run.
 
 ## Unreliable USB serial adapters
 
@@ -192,7 +192,7 @@ Explicit errors and conflicting values still stop the run.
 | Unrecognized reply | Check before failing |
 | --- | --- |
 | Load count or CRC | Check for adapter replay. Apply the calibrated decoder for the active receive format to the original bytes. Check the complete field for this command, including any repeated size reports already requested. Never combine partial values. |
-| USB stop | Check for the shutdown message and a separate prompt. Compare the prompt with those after successful commands in this session. Check both the line-terminated and [idle prompt](../docs/evidence/STOCK_RAM_COUNTS_2026-12-13.md#host--why-the-usb-check-stopped) forms. A prompt alone or silence cannot confirm the command. |
+| USB stop | Check the message and prompt together. Try both endings with every [calibrated message and prompt form](../docs/evidence/STOCK_RAM_HANDOFF_2026-12-13.md#revised-checks). Compare the prompt with earlier successful replies. A prompt alone or silence cannot confirm the command. |
 
 If the workaround recovers the required evidence, continue the
 approved sequence in the same session. If uncertainty remains, stop.
@@ -231,11 +231,24 @@ the printer off **before** removing the stick. Restart with reset
 released and the stick out. Check for alerts and compare the saved
 flash ranges. Keep captures private.
 
-For the Step 2 diagnostic, only Deneb may execute. The stock file is
-data. Require a fresh, complete length, CRC-32 and SHA-256 from the
-same Linux boot and [compare all three offline](../docs/evidence/STOCK_RECOVERY_PREFLIGHT_2026-12-11.md#offline-checks).
-Partial replies and USB file hashes cannot pass this check. A RAM
-test never authorizes a flash write.
+### Step 2 measurements
+
+Only Deneb may execute. Use the supervised procedure above with two
+distinct full loads. Keep these observations together in one session.
+
+1. Load the diagnostic at `0x80000000` and the stock application last
+   at `0x84000000`. Record the fresh hexadecimal `filesize` reported
+   for the stock load. Require a change from the diagnostic length to
+   `14400b3` with no conflicting counts. Never supply the expected size
+   in place of an observation. Do not load another file.
+2. After the Deneb CRC and USB stop checks above, enter the diagnostic
+   with `go 0x80000000`. Require a single complete kernel log record
+   of the form `Deneb stock RAM crc32=… sha256=…` from this boot.
+   Reject missing, duplicate, malformed or conflicting measurements.
+3. [Compare all three offline](../docs/evidence/STOCK_RECOVERY_PREFLIGHT_2026-12-11.md#offline-checks)
+   using the bootloader count and both kernel digests. The stock USB
+   file hash and the diagnostic's fixed window size cannot establish
+   that the transfer completed. A RAM test never authorizes a write.
 
 ### Investigating a stopped transfer offline
 
