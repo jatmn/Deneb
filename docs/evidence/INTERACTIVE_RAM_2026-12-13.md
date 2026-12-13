@@ -287,11 +287,13 @@ None of the four attempts verified the full RAM checksum. The private
 runner logged the length digits and proceeded directly to the CRC.
 It did not enforce a length check.
 
-For a future boot, include the owner's decision on an unreadable length
-in that reboot's approval. If missing digits leave the length unknown,
-stop unless the owner allowed that case for this boot. A confirmed
-wrong length always stops the attempt before the CRC step. Enforcing
-these decisions before the CRC requires a change to the private runner.
+Each reboot needs separate owner approval, including the return to
+installed firmware. For a RAM boot, include the owner's decision on
+an unreadable length in that reboot's approval. If missing digits
+leave the length unknown, stop unless the owner allowed that case
+for this boot. A confirmed wrong length always stops the attempt
+before the CRC step. Enforcing these decisions before the CRC requires
+a change to the private runner.
 
 Stop before kernel entry on a conflicting CRC or an undecided result
 after visual review. Record any partial decision and its basis before
