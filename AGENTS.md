@@ -191,11 +191,11 @@ non-motion and non-heating validation whenever it can answer the question.
 ## Validation
 
 Run the narrowest relevant checks first, then the broader gates affected by the
-change. The CI source of truth is `.github/workflows/ci.yml`. GitHub Actions
-splits host validation across `policy-validation`, conditional shell/bootstrap
-producers aggregated by `shell-validation`, and `native-validation`. Branch
-protection requires those three stable jobs plus `select-validation`; the shell
-aggregate fails when a selected shell or bootstrap producer fails.
+change. The CI source of truth is `.github/workflows/ci.yml`. Branch protection
+requires `select-validation`, `policy-validation`, `shell-validation`, and
+`native-validation`. `shell-validation` enforces the selected shell and
+bootstrap results. When native validation is selected, `native-selftests` and
+`native-builds` run in parallel and `native-validation` requires both to pass.
 CI uses diff selection for PR feedback. Merge groups, main pushes and manual
 CI dispatches run all host lanes and the full site build.
 Title or body edits do not start CI, so they cannot replace a live required
