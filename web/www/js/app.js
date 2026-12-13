@@ -79,6 +79,7 @@ Deneb.route = function() {
         }
         if (page === 'about') Deneb.loadAbout();
         if (page === 'settings') Deneb.loadSettings();
+        if (page === 'control' && Deneb.network) Deneb.network.showJog();
         if (page === 'jobs') Deneb.loadJobs();
     }
 };
@@ -104,6 +105,9 @@ Deneb.loadSettings = function() {
     toggle.disabled = true;
     retry.hidden = true;
     var ssh = document.getElementById('ssh-card');
+    var release = document.getElementById('release-card');
+    if (release) release.hidden = true;
+    if (Deneb.network) Deneb.network.show(false);
     if (ssh) {
         ssh.hidden = true;
         document.getElementById('sd-card').hidden = true;
@@ -121,6 +125,8 @@ Deneb.loadSettings = function() {
         toggle.setAttribute('aria-pressed', String(data.auth_enabled));
         toggle.disabled = false;
         if (!ssh || !data.image_admin || window.location.protocol !== 'https:') return;
+        if (Deneb.network) Deneb.network.show(true);
+        if (release) release.hidden = false;
         return Deneb.api.get('/deneb/admin').then(function(state) {
             if (!current()) return;
             document.getElementById('sd-card').hidden = false;
@@ -181,6 +187,7 @@ Deneb.saveSSH = function(changePassword) {
 };
 
 Deneb.loadJobs = function() {
+    if (Deneb.network) Deneb.network.loadUpload();
     Deneb.api.get('/deneb/print_jobs').then(function(data) {
         Deneb.ui.updateJobsPage(data);
     }).catch(function() {

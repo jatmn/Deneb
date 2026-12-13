@@ -27,6 +27,28 @@ a password or Open Access for the first time, or changing credentials
 from Open Access. A new code invalidates the last one. Keep the terminal
 and code private. The existing password still protects later changes.
 
+### Installed-image controls
+
+These controls require an interactive image with administration enabled.
+The status-only RAM build leaves them disabled. The browser shows them
+after setup over HTTPS. With Open Access, anyone on the trusted network
+can change the Wi-Fi connection or submit a print. Set a Web password
+before sharing that network.
+
+Use **Settings → Wi-Fi** over Ethernet. Enter the network name and
+WPA2 or WPA3 password. Saving can interrupt the current connection.
+Check the printer to confirm it joined the network. USB setup remains
+available. **Download redacted diagnostics** saves a local JSON file with
+connection and print state, temperatures and controller counters.
+
+In **Jobs**, select a G-code or UFP file. Confirm **Upload and print**
+only after checking the build plate. The printer may start immediately.
+The 50 MiB request limit includes multipart headers. You can cancel during
+reservation or file transfer. If another job is pending, wait for the queue
+to clear before submitting the same file again. If the result is uncertain, check Jobs
+and the printer before retrying. Stopping a transfer does not stop a print.
+See the [host evidence and remaining target checks](evidence/WEB_WIFI_2026-12-12.md).
+
 The following diagram describes the stock-based update.
 
 ```
@@ -47,10 +69,26 @@ For the Cura-specific discovery, plugin, and upload/start behavior, see
 [Cura integration](CURA_INTEGRATION.md). Operator setup is at
 https://deneb3d.dev/docs/web-ui/
 
+### Local network control
+
+Use a trusted, isolated LAN. A Web password protects administrative
+actions. Cura compatibility traffic remains open. Hiding Web pages leaves
+the API reachable. In Open Access, any LAN client can change Wi-Fi and
+exercise the enabled controls. The [temporary activity record](evidence/PRODUCT_PARITY_2026-12-12.md)
+and the Status badge report attempts. They do not establish who acted
+or whether the printer executed a request.
+
+**Control** can request one 1 mm feed or retraction. With the bed target
+off and nozzle already at temperature, POST `feed` or `retract` as
+plain text to `/api/v1/deneb/admin/jog`. Confirm by sending the returned
+decimal string as a plain-text PUT to the same path within five seconds.
+The one outstanding confirmation is replaced by the next preparation.
+Inspect the printer after an uncertain response. Never replay a move.
+
 ## Resource Evidence
 
-The files under `web/www` total 70.1 KiB (71,758 bytes). The HTML, stylesheet,
-scripts and the English locale total 54,839 bytes on a cold load, excluding headers
+The files under `web/www` total 104.7 KiB (107,187 bytes). The index, stylesheet,
+scripts and the English locale total 74,411 bytes on a cold load, excluding headers
 and printer data. These are source file sizes. They do not measure flash
 allocation or runtime memory. Status events update the active page and the
 header. Unchanged status readings keep their text nodes.
@@ -168,7 +206,12 @@ Implemented local API surface:
   the SSE status stream)
 - `GET /api/v1/print_job` — current print job
 - `GET /api/v1/system` — system information
-- `POST /api/v1/print_job` — initial multipart upload and start handler
+- `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send
+  `reserve` as plain text to obtain a single-use upload key.
+- `POST /api/v1/print_job` — multipart upload and start handler. The
+  interactive browser includes the reserved `Idempotency-Key` on each
+  attempt. [Retry tests](evidence/UPLOAD_RECEIPTS_2026-12-12.md) cover
+  refusals before registration and lost replies after acceptance.
 - `PUT /api/v1/print_job/state` — pause/resume/cancel
 - `GET /cluster-api/v1/materials` and `POST /cluster-api/v1/materials` — Cura material compatibility data/import
 - `GET /cluster-api/v1/printers` — Cura local-network single-printer status

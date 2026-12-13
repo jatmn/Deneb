@@ -8,6 +8,7 @@
 #include "api_print_job.h"
 #include "api_multipart.h"
 #include "backend_zmq.h"
+#include "command_format.h"
 #include "pending_job_file.h"
 #include "pending_job_registration.h"
 #include "print_action_dispatch.h"
@@ -142,14 +143,22 @@ static int register_native_print(const api_print_upload_t *upload,
     if (!api_upload_spool_current(upload))
         return -1;
 #endif
-    if (deneb_pending_job_registration_write_default(&registration) < 0) {
+    int result = -1;
+    int start_lock = -1;
+    int published = deneb_pending_job_registration_write_default(&registration, &start_lock);
+    if (published < 0) {
         fprintf(stderr, "deneb-api: failed to write pending print metadata for %s\n", path);
-        return -1;
+        if (published != DENEB_COMMAND_UNCONFIRMED)
+            return -1;
+        goto rollback;
     }
 
 #ifdef DENEB_IMAGE_STORAGE
-    if (!api_upload_spool_current(upload))
-        return -1;
+    if (!api_upload_spool_current(upload)) {
+        if (start_lock >= 0)
+            close(start_lock);
+        goto rollback;
+    }
 #endif
     if (!registration.should_start_immediately) {
         fprintf(stderr, "deneb-api: pending print waits for user action changes=%d\n",
@@ -157,14 +166,24 @@ static int register_native_print(const api_print_upload_t *upload,
         return 0;
     }
 
-    if (deneb_pending_job_registration_dispatch_start(
-            &registration, &ops) < 0) {
+    result = deneb_pending_job_registration_dispatch_start(&registration, &ops);
+    close(start_lock);
+    /* A sent JOB may still be waiting for printsvc to open the file. */
+    if (result == DENEB_COMMAND_UNCONFIRMED)
+        return result;
+    if (result < 0) {
         fprintf(stderr, "deneb-api: failed to send native JOB for %s\n", path);
-        return -1;
+        goto rollback;
     }
 
     fprintf(stderr, "deneb-api: native print registration accepted for %s\n", path);
     return 0;
+
+rollback:
+    /* Only reopen a refused upload if its queue record is gone. */
+    if (deneb_pending_job_file_rollback_upload(uuid) != 0)
+        return DENEB_COMMAND_UNCONFIRMED;
+    return result;
 }
 
 void api_print_job_get(const http_request_t *req, http_response_t *resp)
@@ -399,6 +418,16 @@ static void prepare_upload_thumbnail(const char *archive, api_print_upload_t *up
         unlink(path);
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+static bool room_for_upload(const api_print_upload_t *upload, size_t bytes, http_response_t *resp)
+{
+    int room = api_upload_spool_space(upload, bytes);
+    if (room < 0) set_message_response(resp, 503, "Print storage unavailable");
+    if (!room) set_message_response(resp, 507, "Insufficient print storage");
+    return room > 0;
+}
+#endif
+
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload,
                                  http_response_t *resp,
@@ -452,6 +481,8 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
         set_message_response(resp, 503, "Print storage unavailable");
         goto done;
     }
+    if (!ufp && !room_for_upload(upload, (size_t)file.length, resp))
+        goto done;
 #else
     char dir[] = DENEB_PRINT_JOB_SPOOL_DIR "/.upload-XXXXXX";
     if ((mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0755) < 0 && errno != EEXIST) || !mkdtemp(dir)) {
@@ -473,8 +504,17 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
             set_message_response(resp, 500, "Failed to save file");
             goto done;
         }
+        size_t model_size = deneb_print_job_file_ufp_model_size(upload_path);
+        if (!model_size) {
+            set_message_response(resp, 400, "Missing or unsupported UFP model size");
+            goto done;
+        }
+#ifdef DENEB_IMAGE_STORAGE
+        if (!room_for_upload(upload, model_size, resp))
+            goto done;
+#endif
         deneb_ufp_model_result_t extracted = deneb_print_job_file_extract_ufp_model_gcode(
-            upload_path, upload->staged_gcode, cancelled);
+            upload_path, upload->staged_gcode, model_size, cancelled);
         if (extracted == DENEB_UFP_MODEL_STORAGE_FAILED) {
             fprintf(stderr, "deneb-api: failed to stage extracted UFP for %s\n",
                     upload->storage.dest_path);
@@ -501,6 +541,11 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 
     if (atomic_load(cancelled))
         goto done;
+#ifdef DENEB_IMAGE_STORAGE
+    /* Unrelated writers may have consumed blocks since the first check. */
+    if (!room_for_upload(upload, 0, resp))
+        goto done;
+#endif
     /* Read only the worker's private staging file. Registration consumes this
      * snapshot, so it never has to reopen the published upload by name. */
     deneb_print_job_file_metadata_init(&upload->metadata);
@@ -550,13 +595,13 @@ void api_print_job_release_upload(const api_print_upload_t *upload)
         unlink(upload->staged_thumbnail);
 }
 
-void api_print_job_commit_upload(const api_print_upload_t *upload,
+upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload,
                                   http_response_t *resp)
 {
     const deneb_print_job_upload_storage_plan_t *storage = &upload->storage;
     if (!upload->staged_gcode[0]) {
         set_message_response(resp, 500, "Failed to save file");
-        return;
+        return UPLOAD_RETRYABLE;
     }
 
     deneb_pending_job_upload_check_t pending_upload;
@@ -568,14 +613,14 @@ void api_print_job_commit_upload(const api_print_upload_t *upload,
             fprintf(stderr, "deneb-api: print upload deduped to existing pending job path=%s\n",
                     pending_upload.path);
             write_pending_job_response(resp, pending_upload.display_name, pending_upload.uuid, 200);
-            return;
+            return UPLOAD_ALREADY_QUEUED;
         }
 
         fprintf(stderr,
                 "deneb-api: print upload rejected because another pending print exists: %s\n",
                 pending_upload.path);
         set_message_response(resp, 409, "Another print job is already pending");
-        return;
+        return UPLOAD_RETRYABLE;
     }
 
     /* GET, upload replies and command dispatch must identify the same job.
@@ -589,7 +634,7 @@ void api_print_job_commit_upload(const api_print_upload_t *upload,
             close(fd);
         if (n != 36 || !deneb_print_is_job_uuid(generated)) {
             set_message_response(resp, 503, "Cannot assign print job UUID");
-            return;
+            return UPLOAD_RETRYABLE;
         }
         uuid = generated;
     }
@@ -597,13 +642,13 @@ void api_print_job_commit_upload(const api_print_upload_t *upload,
 #ifdef DENEB_IMAGE_STORAGE
     if (api_upload_spool_publish(upload) < 0) {
         set_message_response(resp, 503, "Print storage unavailable");
-        return;
+        return UPLOAD_RETRYABLE;
     }
 #else
     if (rename(upload->staged_gcode, storage->dest_path) < 0) {
         fprintf(stderr, "deneb-api: failed to save print file to %s\n", storage->dest_path);
         set_message_response(resp, 500, "Failed to save file");
-        return;
+        return UPLOAD_RETRYABLE;
     }
 
 #endif
@@ -614,15 +659,20 @@ void api_print_job_commit_upload(const api_print_upload_t *upload,
 
     char validation_message[256] = "";
     int validation_status_code = 0;
-    if (register_native_print(upload,
+    int result = register_native_print(upload,
                               upload->owner[0] ? upload->owner : NULL,
                               uuid,
                               upload->cloud_job_id[0] ? upload->cloud_job_id : NULL,
                               validation_message, sizeof(validation_message),
-                              &validation_status_code) < 0) {
+                              &validation_status_code);
+    if (result == DENEB_COMMAND_UNCONFIRMED) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+        return UPLOAD_UNCONFIRMED;
+    }
+    if (result < 0) {
         fprintf(stderr, "deneb-api: failed to register print natively for %s\n",
                 storage->dest_path);
-        deneb_pending_job_file_clear_default();
 #ifdef DENEB_IMAGE_STORAGE
         unlinkat(upload->spool_fd, storage->filename, 0);
 #else
@@ -630,7 +680,7 @@ void api_print_job_commit_upload(const api_print_upload_t *upload,
 #endif
         set_message_response(resp, validation_status_code > 0 ? validation_status_code : 503,
                              validation_message[0] ? validation_message : "Failed to start print");
-        return;
+        return UPLOAD_RETRYABLE;
     }
     if (upload->staged_thumbnail[0])
         (void)rename(upload->staged_thumbnail, DENEB_ACTIVE_THUMB_PATH);
@@ -642,4 +692,5 @@ void api_print_job_commit_upload(const api_print_upload_t *upload,
         "Print job accepted", storage->filename, uuid, buf, sizeof(buf));
     api_http_set_body_str(resp, buf);
     resp->status_code = 201;
+    return UPLOAD_REGISTERED;
 }

@@ -82,8 +82,7 @@ int backend_send_gcode(const char *gcode);
 int backend_send_gcodes(const char *const *gcodes, size_t count);
 int backend_send_macro(const char *macro);
 uint64_t backend_new_manual_request(void);
-int backend_send_job(const char *path, const char *source, const char *uuid,
-                     float bed_target, float head_target);
+int backend_send_reviewed_job(const char *path, const char *review);
 int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
                                      const char *instruction);
 

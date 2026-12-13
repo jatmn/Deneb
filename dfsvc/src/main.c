@@ -37,7 +37,11 @@
 
 #include "file_write.h"
 #include "print_job_file.h"
+#include "print_profile.h"
 #include "ws_upgrade_header.h"
+#ifdef DENEB_IMAGE_ADMIN
+#include "release_response.h"
+#endif
 
 #define IPC_BASE "tcp://127.0.0.1:"
 #define GERSHWIN_PUB_BASE 5546
@@ -419,31 +423,6 @@ static void read_host_guid(char *out, size_t out_size)
         out[i] = (char)tolower((unsigned char)out[i]);
     if (!df_is_guid(out))
         snprintf(out, out_size, "00000000-0000-0000-0000-000000000000");
-}
-
-static void normalize_nozzle_id(const char *in, char *out, size_t out_size)
-{
-    char tmp[24];
-    size_t len;
-
-    if (!out || out_size == 0)
-        return;
-    snprintf(tmp, sizeof(tmp), "%s", in && in[0] ? in : "0.4");
-    len = strlen(tmp);
-    while (len > 0 && (tmp[len - 1] == '\n' || tmp[len - 1] == '\r' ||
-                       tmp[len - 1] == ' ' || tmp[len - 1] == '\t'))
-        tmp[--len] = '\0';
-    if (strcmp(tmp, "0.40") == 0)
-        snprintf(tmp, sizeof(tmp), "0.4");
-    else if (strcmp(tmp, "0.60") == 0)
-        snprintf(tmp, sizeof(tmp), "0.6");
-    else if (strcmp(tmp, "0.80") == 0)
-        snprintf(tmp, sizeof(tmp), "0.8");
-    if (strstr(tmp, "mm")) {
-        snprintf(out, out_size, "%s", tmp);
-    } else {
-        snprintf(out, out_size, "%s mm", tmp);
-    }
 }
 
 /* Takes ownership of file_fd, including on failure. */
@@ -853,31 +832,6 @@ static void json_escape_string(const char *src, char *out, size_t out_size)
     out[n] = '\0';
 }
 
-static const char *material_type_from_guid(const char *guid)
-{
-    if (!guid)
-        return "PLA";
-    if (strcmp(guid, "9d5d2d7c-4e77-441c-85a0-e9eefd4aa68c") == 0)
-        return "Tough PLA";
-    if (strcmp(guid, "1cbfaeb3-1906-4b26-b2e7-6f777a8c197a") == 0)
-        return "PETG";
-    if (strcmp(guid, "60636bb4-518f-42e7-8237-fe77b194ebe0") == 0)
-        return "ABS";
-    if (strcmp(guid, "12f41353-1a33-415e-8b4f-a775a6c70cc6") == 0)
-        return "CPE";
-    if (strcmp(guid, "e2409626-b5a0-4025-b73e-b58070219259") == 0)
-        return "CPE+";
-    if (strcmp(guid, "28fb4162-db74-49e1-9008-d05f1e8bef5c") == 0)
-        return "Nylon";
-    if (strcmp(guid, "98c05714-bf4e-4455-ba27-57d74fe331e4") == 0)
-        return "PC";
-    if (strcmp(guid, "aa22e9c7-421f-4745-afc2-81851694394a") == 0)
-        return "PP";
-    if (strcmp(guid, "1d52b2be-a3a2-41de-a8b1-3bcdb5618695") == 0)
-        return "TPU 95A";
-    return "PLA";
-}
-
 static bool is_supported_print_job_action(const char *action)
 {
     return strcmp(action, "abort") == 0 || strcmp(action, "remove") == 0 ||
@@ -1257,7 +1211,7 @@ static int ws_write_all(ws_client_t *ws, const uint8_t *buf, size_t len)
     return 0;
 }
 
-enum { WS_READ_IDLE = 2 };
+enum { WS_READ_IDLE = 2, WS_READ_CLOSED = -2 };
 
 static int ws_tls_send(void *context, const unsigned char *buf, size_t len)
 {
@@ -1300,6 +1254,8 @@ static int ws_read_some(ws_client_t *ws, uint8_t *buf, size_t len,
         ws->read_deadline_ms = 0;
         if (n > 0)
             return n;
+        if (!n || n == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
+            return WS_READ_CLOSED;
         if (n == MBEDTLS_ERR_SSL_WANT_WRITE) {
             int64_t remaining = deadline - monotonic_ms();
             if (remaining <= 0 ||
@@ -1438,7 +1394,7 @@ static void ws_send_close(ws_client_t *ws)
     (void)ws_send_control(ws, 0x8, NULL, 0);
 }
 
-static int ws_connect(ws_client_t *ws, const df_url_t *url, const char *ca_directory)
+static int tls_connect(ws_client_t *ws, const df_url_t *url, const char *ca_directory)
 {
     mbedtls_x509_crt ca;
     memset(ws, 0, sizeof(*ws));
@@ -1453,7 +1409,13 @@ static int ws_connect(ws_client_t *ws, const df_url_t *url, const char *ca_direc
      * parsing the entire certificate directory. */
     if (mbedtls_net_connect(&ws->net, url->host, url->port, MBEDTLS_NET_PROTO_TCP) != 0)
         return -1;
-    (void)mbedtls_x509_crt_parse_path(&ca, ca_directory);
+#ifdef DENEB_IMAGE_ADMIN
+    if (!ca_directory) {
+        if (mbedtls_x509_crt_parse_file(&ca, "/etc/ssl/certs/ca-certificates.crt") < 0)
+            goto fail_ca;
+    } else
+#endif
+        (void)mbedtls_x509_crt_parse_path(&ca, ca_directory);
     if (mbedtls_ssl_config_defaults(&ws->conf, MBEDTLS_SSL_IS_CLIENT,
                                     MBEDTLS_SSL_TRANSPORT_STREAM,
                                     MBEDTLS_SSL_PRESET_DEFAULT) != 0)
@@ -1477,7 +1439,57 @@ static int ws_connect(ws_client_t *ws, const df_url_t *url, const char *ca_direc
      * release the parsed CA store immediately to reclaim ~0.5-1.2 MiB heap. */
     mbedtls_ssl_conf_ca_chain(&ws->conf, NULL, NULL);
     mbedtls_x509_crt_free(&ca);
+    return 0;
 
+fail_ca:
+    mbedtls_ssl_conf_ca_chain(&ws->conf, NULL, NULL);
+    mbedtls_x509_crt_free(&ca);
+    return -1;
+}
+
+#ifdef DENEB_IMAGE_ADMIN
+/* Independent of connector startup. The caller imposes a hard wall-clock
+ * bound covering name resolution, TCP, TLS, and this single request. */
+static int release_command(int argc, char **argv)
+{
+    if (argc != 2 || strcmp(argv[1], "--check-release"))
+        return 1;
+    static const df_url_t url = {.host = "deneb3d.dev", .port = "443"};
+    static const char request[] =
+        "GET /firmware/stable.txt HTTP/1.0\r\nHost: deneb3d.dev\r\n"
+        "Accept-Encoding: identity\r\nConnection: close\r\n\r\n";
+    ws_client_t client;
+    int result = 1;
+    if (tls_connect(&client, &url, NULL) ||
+        ws_write_all(&client, (const uint8_t *)request, sizeof(request) - 1))
+        goto done;
+    char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1];
+    char output[RELEASE_BODY_LIMIT + 4];
+    int64_t deadline = monotonic_ms() + 5000;
+    size_t used = 0;
+    while (used < sizeof(response)) {
+        int n = ws_read_some(&client, (uint8_t *)response + used,
+                             sizeof(response) - used, false, deadline);
+        if (n == WS_READ_CLOSED) {
+            int size = release_response(response, used, output);
+            if (size > 0 && write(STDOUT_FILENO, output, (size_t)size) == size)
+                result = 0;
+            break;
+        }
+        if (n <= 0)
+            break;
+        used += (size_t)n;
+    }
+done:
+    ws_free(&client);
+    return result;
+}
+#endif
+
+static int ws_connect(ws_client_t *ws, const df_url_t *url, const char *ca_directory)
+{
+    if (tls_connect(ws, url, ca_directory))
+        return -1;
     char key[25];
     char expected_accept[32];
     if (ws_make_key(key) < 0 || ws_expected_accept(key, expected_accept) < 0)
@@ -1528,11 +1540,6 @@ static int ws_connect(ws_client_t *ws, const df_url_t *url, const char *ca_direc
         return -1;
     ws->connected = true;
     return 0;
-
-fail_ca:
-    mbedtls_ssl_conf_ca_chain(&ws->conf, NULL, NULL);
-    mbedtls_x509_crt_free(&ca);
-    return -1;
 }
 
 static int ws_wait_readable(ws_client_t *ws, uint32_t timeout_ms)
@@ -2152,10 +2159,11 @@ static DF_NOINLINE bool build_status_response(char *out, size_t out_size)
     if (build_local_status_response(out, out_size))
         return true;
 
-    char host_guid[64], host_name[64], friendly_name[64], version[32], latest_version[32], update_status[32], material[48], nozzle[24], nozzle_id[32], ip[64], status[64];
+    char host_guid[64], host_name[64], friendly_name[64], version[32], latest_version[32], update_status[32], material[48], nozzle_id[32], ip[64], status[64];
     char safe_host_guid[128], safe_host_name[128], safe_friendly_name[128], safe_version[64], safe_ip[128];
     char safe_latest_version[64], safe_update_status[64];
-    char safe_material[96], safe_nozzle[48], safe_material_type[64], safe_status[96];
+    char safe_material[96], safe_nozzle[64], safe_status[96];
+    deneb_material_record_t record;
     char material_guid_json[128];
     read_host_guid(host_guid, sizeof(host_guid));
     uci_get("system.@system[0].hostname", "Ultimaker", host_name, sizeof(host_name));
@@ -2170,13 +2178,9 @@ static DF_NOINLINE bool build_status_response(char *out, size_t out_size)
         snprintf(update_status, sizeof(update_status), "update_available");
     else
         snprintf(update_status, sizeof(update_status), "up_to_date");
-    uci_get("ultimaker.option.material_guid",
-            "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9", material,
-            sizeof(material));
-    uci_get("ultimaker.option.nozzle_size", "0.4", nozzle, sizeof(nozzle));
-    normalize_nozzle_id(nozzle, nozzle_id, sizeof(nozzle_id));
-    if (!df_is_guid(material))
-        material[0] = '\0';
+    deneb_print_profile_read_loaded_cluster_material_guid(material, sizeof(material));
+    deneb_print_profile_read_loaded_nozzle_id(nozzle_id, sizeof(nozzle_id));
+    deneb_print_profile_material_details(material, &record);
     if (run_read_line("ip -4 addr show | awk '/inet / && $2 !~ /^127/ { sub(\"/.*\", \"\", $2); print $2; exit }'",
                       ip, sizeof(ip)) < 0)
         snprintf(ip, sizeof(ip), "127.0.0.1");
@@ -2202,8 +2206,6 @@ static DF_NOINLINE bool build_status_response(char *out, size_t out_size)
     json_escape_string(ip, safe_ip, sizeof(safe_ip));
     json_escape_string(material, safe_material, sizeof(safe_material));
     json_escape_string(nozzle_id, safe_nozzle, sizeof(safe_nozzle));
-    json_escape_string(material_type_from_guid(material), safe_material_type,
-                       sizeof(safe_material_type));
     json_escape_string(status, safe_status, sizeof(safe_status));
     if (safe_material[0])
         snprintf(material_guid_json, sizeof(material_guid_json),
@@ -2212,8 +2214,8 @@ static DF_NOINLINE bool build_status_response(char *out, size_t out_size)
         material_guid_json[0] = '\0';
     int n = snprintf(out, out_size,
              "{\"payload\":{\"print_jobs\":[],\"printers\":[{\"build_plate\":{\"type\":\"glass\"},"
-             "\"configuration\":[{\"extruder_index\":0,\"material\":{\"brand\":\"Generic\","
-             "\"color\":\"Generic\",%s\"material\":\"%s\"},"
+             "\"configuration\":[{\"extruder_index\":0,\"material\":{\"brand\":\"%s\","
+             "\"color\":\"%s\",%s\"material\":\"%s\"},"
              "\"print_core_id\":\"%s\"}],\"enabled\":true,"
              "\"faults\":[],\"firmware_update_status\":\"%s\","
              "\"firmware_version\":\"%s\",\"friendly_name\":\"%s\","
@@ -2221,7 +2223,7 @@ static DF_NOINLINE bool build_status_response(char *out, size_t out_size)
              "\"machine_variant\":\"Ultimaker 2+ Connect\",\"status\":\"%s\","
              "\"unique_name\":\"%s\",\"uuid\":\"%s\"}],\"recently_completed\":[]},"
              "\"type\":\"status_response\"}",
-             material_guid_json, safe_material_type, safe_nozzle,
+             record.brand, record.color, material_guid_json, record.type, safe_nozzle,
              safe_update_status,
              safe_version, safe_friendly_name, safe_ip, safe_latest_version,
              safe_status,
@@ -2769,8 +2771,16 @@ static void wait_for_retry(void *sub, void *pub, int seconds, bool *want_connect
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+#ifdef DENEB_IMAGE_ADMIN
+    if (argc != 1)
+        return release_command(argc, argv);
+#else
+    (void)argv;
+    if (argc != 1)
+        return 1;
+#endif
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     log_line("info", "starting native Digital Factory connector");

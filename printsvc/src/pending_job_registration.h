@@ -37,8 +37,9 @@ int deneb_pending_job_registration_prepare(
     const char *cloud_job_id,
     long long tracker_seed,
     deneb_pending_job_registration_t *registration);
+/* Close a nonnegative start_lock after the immediate dispatch returns. */
 int deneb_pending_job_registration_write_default(
-    const deneb_pending_job_registration_t *registration);
+    const deneb_pending_job_registration_t *registration, int *start_lock);
 int deneb_pending_job_registration_dispatch_start(
     const deneb_pending_job_registration_t *registration,
     const deneb_pending_job_registration_dispatch_ops_t *ops);

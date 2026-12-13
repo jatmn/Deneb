@@ -8,6 +8,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -23,10 +24,11 @@
 
 struct locks { int maintenance, admin; };
 
-static bool acquire(struct locks *locks)
+static bool acquire(struct locks *locks, bool exclude_jobs)
 {
-    locks->maintenance = deneb_background_action_share(
-        DENEB_ADMIN_ROOT "/tmp/deneb-maintenance.lock");
+    const char *path = DENEB_ADMIN_ROOT "/tmp/deneb-maintenance.lock";
+    locks->maintenance = exclude_jobs ? deneb_background_action_exclusive(path)
+                                     : deneb_background_action_share(path);
     if (locks->maintenance < 0) return false;
     locks->admin = deneb_background_action_exclusive(
         DENEB_ADMIN_ROOT "/tmp/deneb-admin.lock");
@@ -95,7 +97,7 @@ static int running(void)
 int deneb_ssh_running(void)
 {
     struct locks locks;
-    if (!acquire(&locks)) return -1;
+    if (!acquire(&locks, false)) return -1;
     int active = running();
     release(&locks);
     return active;
@@ -120,7 +122,7 @@ static bool disable(void)
 bool deneb_ssh_set(bool enabled)
 {
     struct locks locks;
-    if (!acquire(&locks)) return false;
+    if (!acquire(&locks, false)) return false;
     bool ok;
     if (enabled) {
         ok = configure(true) && !run(DROPBEAR, "start", NULL, NULL) &&
@@ -149,7 +151,7 @@ bool deneb_ssh_password_valid(const char *password)
 bool deneb_ssh_password_set(const char *password)
 {
     struct locks locks;
-    if (!deneb_ssh_password_valid(password) || !acquire(&locks)) return false;
+    if (!deneb_ssh_password_valid(password) || !acquire(&locks, false)) return false;
     bool ok = !run(BUSYBOX, "passwd", "root", password);
     release(&locks);
     return ok;
@@ -176,7 +178,7 @@ int deneb_web_pages_enabled(void)
 bool deneb_web_pages_set(bool enabled)
 {
     struct locks locks;
-    if (!acquire(&locks)) return false;
+    if (!acquire(&locks, false)) return false;
     bool ok = false;
     /* A crash can leave a prepared link behind. Under the admin lock,
      * recover only one of our two known targets. Preserve foreign files. */
@@ -191,4 +193,101 @@ bool deneb_web_pages_set(bool enabled)
     }
     release(&locks);
     return ok;
+}
+
+bool deneb_wifi_valid(const char *ssid, const char *password)
+{
+    size_t n = strlen(ssid);
+    if (!n || n > 32 || strspn(ssid, " ") == n) return false;
+    for (size_t i = 0; i < n; ++i)
+        if ((unsigned char)ssid[i] < 32 || ssid[i] == 127) return false;
+    return deneb_ssh_password_valid(password);
+}
+
+#ifdef DENEB_WIFI_PROFILE
+#include <uci.h>
+
+/* Operate on one in-memory UCI package. An SSID or key is always an option
+ * value, never an argument, a batch command or part of an option name. */
+static bool set_option(struct uci_context *ctx, struct uci_section *section,
+                       const char *option, const char *value)
+{
+    struct uci_ptr ptr = { .p = section->package, .s = section,
+        .package = "wireless", .section = section->e.name,
+        .option = option, .value = value };
+    return uci_set(ctx, &ptr) == UCI_OK;
+}
+
+static bool station_option(struct uci_context *ctx, struct uci_section *station,
+                           const char *option, const char *expected)
+{
+    const char *value = uci_lookup_option_string(ctx, station, option);
+    return value && !strcmp(value, expected);
+}
+
+/* UCI may replace the file on commit. Check the new inode before reload. */
+static bool private_station_file(void)
+{
+    int fd = open(DENEB_ADMIN_ROOT "/etc/config/wireless",
+                  O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return false;
+    struct stat st;
+    bool ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+              st.st_uid == geteuid() &&
+              ((st.st_mode & 07777) == 0600 || !fchmod(fd, 0600)) &&
+              !fstat(fd, &st) && (st.st_mode & 07777) == 0600;
+    close(fd);
+    return ok;
+}
+
+static bool save_station(struct uci_context *ctx, const char *ssid,
+                         const char *password, bool sae)
+{
+    struct uci_package *package;
+    if (uci_load(ctx, "wireless", &package) != UCI_OK) return false;
+    struct uci_section *radio = uci_lookup_section(ctx, package, "radio0");
+    struct uci_section *station = uci_lookup_section(ctx, package, "sta");
+    if (!radio || !station || strcmp(radio->type, "wifi-device") ||
+        strcmp(station->type, "wifi-iface") ||
+        !station_option(ctx, station, "mode", "sta") ||
+        !station_option(ctx, station, "device", "radio0") ||
+        !station_option(ctx, station, "network", "wwan")) return false;
+
+    /* Enabling the physical radio must not bring up a second interface. */
+    struct uci_element *e;
+    uci_foreach_element(&package->sections, e) {
+        struct uci_section *s = uci_to_section(e);
+        if (s != station && !strcmp(s->type, "wifi-iface")) return false;
+    }
+    return set_option(ctx, station, "ssid", ssid) &&
+           set_option(ctx, station, "key", password) &&
+           set_option(ctx, station, "encryption", sae ? "sae" : "psk2") &&
+           set_option(ctx, station, "disabled", "0") &&
+           set_option(ctx, radio, "disabled", "0") &&
+           uci_commit(ctx, &package, false) == UCI_OK;
+}
+#endif
+
+int deneb_wifi_client(const char *ssid, const char *password, bool sae)
+{
+#ifdef DENEB_WIFI_PROFILE
+    struct locks locks;
+    /* Print admission and uploads take shared SD leases. The router's
+     * cached idle check alone cannot protect this asynchronous worker. */
+    if (!deneb_wifi_valid(ssid, password) || !acquire(&locks, true)) return -1;
+    struct uci_context *ctx = uci_alloc_context();
+    bool saved = ctx && save_station(ctx, ssid, password, sae);
+    if (ctx) uci_free_context(ctx);
+    int result = -1;
+    if (saved)
+        result = private_station_file() ?
+            (run(DENEB_ADMIN_ROOT "/sbin/wifi", "reload", NULL, NULL) != 0) : -2;
+    release(&locks);
+    return result;
+#else
+    (void)ssid;
+    (void)password;
+    (void)sae;
+    return -1;
+#endif
 }

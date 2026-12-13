@@ -115,6 +115,8 @@ int main(void)
     assert(submit(last_frame) < 0 && !svc.status.head_t_set);
     assert(!action("set", 210, 0));
     ack();
+    assert(action("feed", 210, 210) < 0);
+    assert(action("retract", 210, 210) < 0);
     assert(action("load", 210, 210) < 0);
     sample("T0:210/210\n"); /* unsolicited */
     assert(action("load", 210, 210) < 0);
@@ -141,6 +143,15 @@ int main(void)
     assert(action("unload", 210, 210) < 0);
     svc.serial_ready = 1;
     assert(action("unload", 209, 209) < 0);
+    assert(action("feed", 209, 209) < 0);
+    for (int direction = 0; direction < 2; direction++) {
+        assert(!action(direction ? "feed" : "retract", 210, 210));
+        assert(!strcmp(svc.gcode_queue[0], "G92 E0"));
+        assert(!strcmp(svc.gcode_queue[1], direction ? "G1 E1 F60" : "G1 E-1 F60"));
+        assert(!strcmp(svc.gcode_queue[2], "M400"));
+        drain();
+        assert(submit(last_frame) < 0 && !svc.gcode_queue_active);
+    }
     assert(!action("unload", 210, 210));
     char retry[sizeof(last_frame)];
     strcpy(retry, last_frame);

@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 static const deneb_print_profile_material_choice_t material_choices[] = {
     {"Generic PLA", "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9", "PLA", "Generic"},
@@ -76,28 +77,22 @@ const char *deneb_print_profile_material_label_from_guid(const char *guid)
         return NULL;
 
     for (i = 0; i < deneb_print_profile_material_choice_count(); i++) {
-        if (strcmp(material_choices[i].guid, guid) == 0)
+        if (strcasecmp(material_choices[i].guid, guid) == 0)
             return material_choices[i].label;
     }
 
     return NULL;
 }
 
-int deneb_print_profile_format_set_material_command(const char *guid,
-                                                    char *out,
-                                                    size_t out_sz)
+int deneb_print_profile_material_assignment(const char *guid, char *out, size_t out_sz)
 {
     int n;
 
-    if (!guid || !*guid || !out || out_sz == 0)
+    if (!deneb_print_is_cluster_guid(guid) || !out || out_sz == 0)
         return -1;
 
-    n = snprintf(out, out_sz,
-                 "uci -q set ultimaker.option.material_guid='%s' && "
-                 "{ uci -q commit ultimaker || "
-                 "{ uci -q revert ultimaker.option.material_guid; false; }; }",
-                 guid);
-    if (n < 0 || n >= (int)out_sz)
+    n = snprintf(out, out_sz, DENEB_PROFILE_MATERIAL_KEY "=%s", guid);
+    if (n < 0 || (size_t)n >= out_sz)
         return -1;
 
     return 0;
@@ -142,8 +137,8 @@ int deneb_print_profile_format_set_nozzle_command(const char *size,
         return -1;
 
     n = snprintf(out, out_sz,
-                 "uci set ultimaker.option.nozzle_size=%s && "
-                 "uci commit ultimaker",
+                 "uci set " DENEB_PROFILE_SECTION "nozzle_size=%s && "
+                 "uci commit " DENEB_PROFILE_CONFIG,
                  normalized);
     if (n < 0 || n >= (int)out_sz)
         return -1;
@@ -153,7 +148,7 @@ int deneb_print_profile_format_set_nozzle_command(const char *size,
 
 void deneb_print_profile_read_loaded_material_guid(char *out, size_t out_sz)
 {
-    read_line_command("uci -q get ultimaker.option.material_guid 2>/dev/null",
+    read_line_command("uci -q get " DENEB_PROFILE_MATERIAL_KEY " 2>/dev/null",
                       out, out_sz,
                       DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
@@ -168,7 +163,7 @@ void deneb_print_profile_read_loaded_cluster_material_guid(char *out,
 
 void deneb_print_profile_read_loaded_nozzle_size(char *out, size_t out_sz)
 {
-    read_line_command("uci -q get ultimaker.option.nozzle_size 2>/dev/null",
+    read_line_command("uci -q get " DENEB_PROFILE_SECTION "nozzle_size 2>/dev/null",
                       out, out_sz,
                       DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE);
 }
@@ -241,6 +236,23 @@ void deneb_print_profile_read_loaded_nozzle_id(char *out, size_t out_sz)
     deneb_print_profile_normalize_nozzle_id(nozzle, out, out_sz);
 }
 
+/* The same identity and labels are used for printer status, active jobs
+ * and the Digital Factory fallback when the local status API is down. */
+void deneb_print_profile_material_details(const char *guid, deneb_material_record_t *out)
+{
+    if (!out)
+        return;
+    if (!deneb_print_profile_material_label_from_guid(guid) &&
+        deneb_print_is_cluster_guid(guid) &&
+        !deneb_material_catalog_lookup(guid, out) && out->brand[0])
+        return;
+    memset(out, 0, sizeof(*out));
+    snprintf(out->guid, sizeof(out->guid), "%s", guid ? guid : "");
+    snprintf(out->brand, sizeof(out->brand), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND);
+    deneb_print_profile_material_type_from_guid(guid, out->type, sizeof(out->type));
+    deneb_print_profile_material_color_from_guid(guid, out->color, sizeof(out->color));
+}
+
 void deneb_print_profile_material_name_from_guid(const char *guid,
                                                  char *out,
                                                  size_t out_sz)
@@ -251,7 +263,7 @@ void deneb_print_profile_material_name_from_guid(const char *guid,
         return;
 
     for (i = 0; guid && *guid && i < deneb_print_profile_material_choice_count(); i++) {
-        if (strcmp(material_choices[i].guid, guid) == 0) {
+        if (strcasecmp(material_choices[i].guid, guid) == 0) {
             snprintf(out, out_sz, "%s", material_choices[i].type);
             return;
         }
@@ -273,7 +285,7 @@ void deneb_print_profile_material_type_from_guid(const char *guid,
         return;
 
     for (i = 0; guid && *guid && i < deneb_print_profile_material_choice_count(); i++) {
-        if (strcmp(material_choices[i].guid, guid) == 0) {
+        if (strcasecmp(material_choices[i].guid, guid) == 0) {
             snprintf(out, out_sz, "%s", material_choices[i].type);
             return;
         }
@@ -292,7 +304,7 @@ void deneb_print_profile_material_color_from_guid(const char *guid,
         return;
 
     for (i = 0; guid && *guid && i < deneb_print_profile_material_choice_count(); i++) {
-        if (strcmp(material_choices[i].guid, guid) == 0) {
+        if (strcasecmp(material_choices[i].guid, guid) == 0) {
             snprintf(out, out_sz, "%s", material_choices[i].color);
             return;
         }

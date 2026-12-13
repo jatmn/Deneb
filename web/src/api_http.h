@@ -9,6 +9,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#ifdef DENEB_IMAGE_ADMIN
+#include "upload_receipt.h"
+#endif
 
 #define HTTP_MAX_PATH    256
 #define HTTP_MAX_HEADERS 16
@@ -30,6 +33,7 @@ typedef struct {
     int content_length;
 #ifdef DENEB_IMAGE_ADMIN
     int image_https;
+    char upload_key[UPLOAD_KEY_LEN + 1];
 #endif
     /* For multipart file uploads */
     char upload_path[128];             /* temp file path if body was streamed */
@@ -48,9 +52,10 @@ typedef struct {
     int keep_alive;
     int prepare_print_upload;
 #ifdef DENEB_IMAGE_ADMIN
-    enum { ADMIN_NONE, ADMIN_BUSY, ADMIN_READ, ADMIN_SSH_ON, ADMIN_SSH_OFF,
-           ADMIN_PASSWORD, ADMIN_PAIRED_PASSWORD } admin_action;
+    enum { ADMIN_NONE, ADMIN_BUSY, ADMIN_READ, ADMIN_RESERVE, ADMIN_RELEASE, ADMIN_SSH_ON, ADMIN_SSH_OFF,
+           ADMIN_PASSWORD, ADMIN_PAIRED_PASSWORD, ADMIN_WPA2, ADMIN_WPA3 } admin_action;
     char admin_password[64];
+    char admin_ssid[33];
 #endif
     /* Nonzero for an SSE response, including the initial event revision. */
     uint64_t sse_revision;

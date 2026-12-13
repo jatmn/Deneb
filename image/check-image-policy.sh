@@ -221,6 +221,9 @@ else
     if ! grep -Eq "^[[:space:]]*option[[:space:]]+mode[[:space:]]+'?sta'?" "$wifi_cfg"; then
         fail "/etc/config/wireless does not configure station mode"
     fi
+    if ! grep -Fxq "config wifi-iface 'sta'" "$wifi_cfg"; then
+        fail "/etc/config/wireless lacks the named sta client"
+    fi
 fi
 
 # The first explicit Web service start must create its own key.

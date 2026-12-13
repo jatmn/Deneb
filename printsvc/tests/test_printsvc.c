@@ -4183,82 +4183,6 @@ static void test_status_state_helpers(void)
                                          1) < 0);
 }
 
-static void verify_set_material_command_execution(const char *command)
-{
-    const char *tmp = getenv("TMPDIR");
-    char dir[256];
-    char uci_path[sizeof(dir) + sizeof("/uci")];
-    char log_path[sizeof(dir) + sizeof("/uci.log")];
-    char exec_cmd[1024];
-    char log_buf[512];
-    FILE *f;
-    size_t nread;
-
-    int len = snprintf(dir, sizeof(dir), "%s/deneb-material-cmd-XXXXXX",
-                       tmp ? tmp : "/tmp");
-    assert(len >= 0 && (size_t)len < sizeof(dir) && mkdtemp(dir));
-    snprintf(uci_path, sizeof(uci_path), "%s/uci", dir);
-    snprintf(log_path, sizeof(log_path), "%s/uci.log", dir);
-
-    f = fopen(uci_path, "w");
-    assert(f != NULL);
-    fputs("#!/bin/sh\n"
-          "printf '%s\\n' \"$*\" >> \"$UCI_LOG\"\n"
-          "if [ \"$2\" = \"$UCI_FAIL_OP\" ]; then exit 1; fi\n"
-          "exit 0\n",
-          f);
-    assert(fclose(f) == 0);
-    assert(chmod(uci_path, 0700) == 0);
-
-    /* Case 1: uci set fails -> command fails and commit is never invoked. */
-    snprintf(exec_cmd, sizeof(exec_cmd),
-             "export PATH='%s':\"$PATH\" UCI_LOG='%s' UCI_FAIL_OP=set; %s",
-             dir, log_path, command);
-    assert(system(exec_cmd) != 0);
-    f = fopen(log_path, "r");
-    assert(f != NULL);
-    nread = fread(log_buf, 1, sizeof(log_buf) - 1, f);
-    log_buf[nread] = '\0';
-    assert(fclose(f) == 0);
-    assert(strstr(log_buf, "-q set ultimaker.option.material_guid=") != NULL);
-    assert(strstr(log_buf, "commit") == NULL);
-    assert(strstr(log_buf, "revert") == NULL);
-    assert(unlink(log_path) == 0);
-
-    /* Case 2: uci set succeeds, commit fails -> command fails and reverts GUID. */
-    snprintf(exec_cmd, sizeof(exec_cmd),
-             "export PATH='%s':\"$PATH\" UCI_LOG='%s' UCI_FAIL_OP=commit; %s",
-             dir, log_path, command);
-    assert(system(exec_cmd) != 0);
-    f = fopen(log_path, "r");
-    assert(f != NULL);
-    nread = fread(log_buf, 1, sizeof(log_buf) - 1, f);
-    log_buf[nread] = '\0';
-    assert(fclose(f) == 0);
-    assert(strstr(log_buf, "-q set ultimaker.option.material_guid=") != NULL);
-    assert(strstr(log_buf, "-q commit ultimaker") != NULL);
-    assert(strstr(log_buf, "-q revert ultimaker.option.material_guid") != NULL);
-    assert(unlink(log_path) == 0);
-
-    /* Case 3: both set and commit succeed -> exits 0 without revert. */
-    snprintf(exec_cmd, sizeof(exec_cmd),
-             "export PATH='%s':\"$PATH\" UCI_LOG='%s' UCI_FAIL_OP=none; %s",
-             dir, log_path, command);
-    assert(system(exec_cmd) == 0);
-    f = fopen(log_path, "r");
-    assert(f != NULL);
-    nread = fread(log_buf, 1, sizeof(log_buf) - 1, f);
-    log_buf[nread] = '\0';
-    assert(fclose(f) == 0);
-    assert(strstr(log_buf, "-q set ultimaker.option.material_guid=") != NULL);
-    assert(strstr(log_buf, "-q commit ultimaker") != NULL);
-    assert(strstr(log_buf, "revert") == NULL);
-
-    assert(unlink(log_path) == 0);
-    assert(unlink(uci_path) == 0);
-    assert(rmdir(dir) == 0);
-}
-
 static void test_print_profile_helpers(void)
 {
     char value[64];
@@ -4280,10 +4204,10 @@ static void test_print_profile_helpers(void)
     assert(strcmp(deneb_print_profile_material_label_from_guid(material->guid),
                   "Generic PLA") == 0);
     assert(deneb_print_profile_material_label_from_guid("unknown") == NULL);
-    assert(deneb_print_profile_format_set_material_command(
+    assert(deneb_print_profile_material_assignment(
                material->guid, command, sizeof(command)) == 0);
-    assert(strstr(command, "material_guid='506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9'") != NULL);
-    verify_set_material_command_execution(command);
+    assert(!strcmp(command, "ultimaker.option.material_guid=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+    assert(deneb_print_profile_material_assignment(material->guid, command, strlen(command)) < 0);
 
     assert(deneb_print_profile_nozzle_choice_count() == 4);
     nozzle = deneb_print_profile_nozzle_choice(1);
@@ -4518,14 +4442,18 @@ static void test_pending_job_metadata_write_file(void)
                                                        sizeof(pending_json));
     assert(strcmp(pending_json, "[]") == 0);
     job.tracker = 78;
+    strcpy(job.uuid, "00000000-0000-4000-8000-000000000078");
     assert(deneb_pending_job_write_default(&job) == 0);
+    assert(deneb_pending_job_file_rollback_upload(
+               "00000000-0000-4000-8000-000000000077") == DENEB_COMMAND_STALE);
     assert(deneb_pending_job_file_read_default_raw_array(
                pending_json, sizeof(pending_json), NULL) == 0);
     assert(strstr(pending_json, "\"deneb_tracker\":78") != NULL);
     deneb_pending_job_file_read_default_array_or_empty(pending_json,
                                                        sizeof(pending_json));
     assert(strstr(pending_json, "\"deneb_tracker\":78") != NULL);
-    assert(deneb_pending_job_file_clear_default() == 0);
+    assert(deneb_pending_job_file_rollback_upload(job.uuid) == 0);
+    assert(deneb_pending_job_file_load_default(&loaded) < 0);
 }
 
 typedef struct {
@@ -4893,6 +4821,10 @@ static void test_pending_job_registration_policy(void)
     assert(registration.job.tracker == 123);
     assert(registration.change_count == 0);
     assert(registration.should_start_immediately);
+    int start_lock = -1;
+    assert(deneb_pending_job_registration_write_default(&registration, &start_lock) == 0);
+    assert(start_lock >= 0);
+    assert(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
     assert(strcmp(registration.job.path, plain_path) == 0);
     assert(strcmp(registration.job.source, DENEB_PRINT_DEFAULT_JOB_SOURCE) == 0);
     assert(registration.job.cloud_job_id[0] == '\0');
@@ -4905,6 +4837,8 @@ static void test_pending_job_registration_policy(void)
 
     assert(deneb_pending_job_registration_dispatch_start(
                &registration, &ops) == 0);
+    close(start_lock);
+    assert(deneb_pending_job_file_clear_default() == 0);
     assert(fake.start_checks == 1);
     assert(fake.job_calls == 1);
     assert(strcmp(fake.job_path, plain_path) == 0);
@@ -4953,6 +4887,17 @@ static void test_pending_job_registration_policy(void)
     assert(strcmp(registration.job.cloud_job_id, "cloud-job-456") == 0);
     assert(registration.change_count >= 1);
     assert(!registration.should_start_immediately);
+    assert(deneb_pending_job_registration_write_default(&registration, &start_lock) == 0);
+    assert(start_lock == -1);
+    int queue_fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    assert(queue_fd >= 0);
+    deneb_pending_job_action_plan_t start = {
+        .kind = DENEB_PENDING_JOB_ACTION_START,
+        .tracker = registration.job.tracker
+    };
+    assert(deneb_pending_job_file_claim(queue_fd, &start) == 0);
+    close(queue_fd);
+    assert(deneb_pending_job_file_clear_default() == 0);
 
     memset(&fake, 0, sizeof(fake));
     fake.start_allowed = 1;
@@ -5530,7 +5475,9 @@ static void test_material_catalog_scan_boundaries(void)
     assert(close(material_pipe[1]) == 0);
     snprintf(pipe_path, sizeof(pipe_path), "/proc/self/fd/%d", material_pipe[0]);
     assert(deneb_material_catalog_parse_file(pipe_path, parsed_guid,
-                                            sizeof(parsed_guid), &version) == 0);
+                                            sizeof(parsed_guid), &version) < 0);
+    assert(deneb_material_catalog_parse_fd(material_pipe[0], parsed_guid,
+                                          sizeof(parsed_guid), &version) == 0);
     assert(strcmp(parsed_guid, guid) == 0 && version == 8);
     assert(read(material_pipe[0], material, sizeof(material)) == (ssize_t)sizeof(material) - 512);
     assert(close(material_pipe[0]) == 0);

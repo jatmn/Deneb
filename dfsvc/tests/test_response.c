@@ -197,6 +197,40 @@ static void test_status_json(void)
     finish_replies(pid);
 }
 
+static void test_profile_fallback(void)
+{
+    /* No API socket. Conflicting namespaces make any wrong reader visible. */
+    const char path[] = "profiles/11111111-2222-4333-8aaa-bbbbbbbbbbbb.json";
+    assert(!mkdir("profiles", 0700));
+    FILE *profile = fopen(path, "w");
+    assert(profile);
+    fputs("{\"guid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",\"version\":7,"
+          "\"brand\":\"Fixture\",\"type\":\"PETG\",\"color\":\"Amber\"}", profile);
+    assert(!fclose(profile));
+    FILE *uci = fopen("uci", "w");
+    assert(uci);
+    fputs("#!/bin/sh\ncase \"$3\" in\n"
+          "deneb.system.material_guid) echo 11111111-2222-4333-8aaa-bbbbbbbbbbbb;;\n"
+          "deneb.system.nozzle_size) echo 0.6;;\n"
+          "ultimaker.option.material_guid) echo 60636bb4-518f-42e7-8237-fe77b194ebe0;;\n"
+          "ultimaker.option.nozzle_size) echo 0.25;;\n"
+          "*) exit 1;;\nesac\n", uci);
+    assert(!fclose(uci) && !chmod("uci", 0700));
+    assert(!setenv("PATH", ".", 1));
+    char out[4096];
+    assert(build_status_response(out, sizeof(out)));
+#ifdef DENEB_IMAGE_STORAGE
+    assert(strstr(out, "\"guid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\""));
+    assert(strstr(out, "\"material\":\"PETG\"") && strstr(out, "\"brand\":\"Fixture\""));
+    assert(strstr(out, "\"color\":\"Amber\"") && strstr(out, "\"print_core_id\":\"0.6 mm\""));
+#else
+    assert(strstr(out, "\"guid\":\"60636bb4-518f-42e7-8237-fe77b194ebe0\""));
+    assert(strstr(out, "\"material\":\"ABS\"") && strstr(out, "\"print_core_id\":\"0.25 mm\""));
+#endif
+    assert(!setenv("PATH", "/nonexistent", 1));
+    assert(!unlink("uci") && !unlink(path) && !rmdir("profiles"));
+}
+
 static uint8_t captured[65535 + 8];
 static size_t capture_size, largest_write, fail_after;
 static unsigned masks;
@@ -303,6 +337,7 @@ int main(void)
     test_coalesced_reply(false);
     test_coalesced_reply(true);
     test_status_json();
+    test_profile_fallback();
     test_masked_frames();
     test_action_confirmation();
     assert(chdir("/") == 0 && rmdir(dir) == 0);

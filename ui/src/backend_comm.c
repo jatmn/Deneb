@@ -106,11 +106,10 @@ int backend_is_stop_print_inflight(void) { return 0; }
 int backend_send_gcode(const char *gcode) { (void)gcode; return 0; }
 int backend_send_gcodes(const char *const *gcodes, size_t count) { (void)gcodes; (void)count; state.manual_id = ++stub_operation_id; state.manual_state = DENEB_MANUAL_COMPLETE; return 0; }
 int backend_send_macro(const char *macro) { (void)macro; state.manual_id = ++stub_operation_id; state.manual_state = DENEB_MANUAL_COMPLETE; return 0; }
-int backend_send_job(const char *path, const char *source, const char *uuid,
-                     float bed_target, float head_target)
+int backend_send_reviewed_job(const char *path, const char *review)
 {
-    (void)path; (void)source; (void)uuid; (void)bed_target; (void)head_target;
-    return 0;
+    char msg[1024];
+    return deneb_command_format_reviewed_job(path, review, msg, sizeof(msg)) < 0 ? -1 : 0;
 }
 int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
                                      const char *instruction)
@@ -640,15 +639,9 @@ int backend_send_macro(const char *macro)
 }
 
 
-int backend_send_job(const char *path, const char *source, const char *uuid,
-                     float bed_target, float head_target)
+static int send_job_frame(const char *path, const char *msg, int len, size_t capacity)
 {
-    char msg[1024];
-    int len;
-
-    len = deneb_command_format_job(path, source, uuid, NULL, bed_target,
-                                   head_target, msg, sizeof(msg));
-    int rc = send_formatted_rpc(msg, len, sizeof(msg));
+    int rc = send_formatted_rpc(msg, len, capacity);
     if (rc == 0 && path && *path) {
         retain_print_filename(path);
         set_filename_or_none(state.filename, path);
@@ -657,6 +650,13 @@ int backend_send_job(const char *path, const char *source, const char *uuid,
     }
 
     return rc;
+}
+
+int backend_send_reviewed_job(const char *path, const char *review)
+{
+    char msg[1024];
+    int len = deneb_command_format_reviewed_job(path, review, msg, sizeof(msg));
+    return send_job_frame(path, msg, len, sizeof(msg));
 }
 
 static int pending_dispatch_start_allowed(void *ctx)
@@ -677,8 +677,11 @@ static int pending_dispatch_job(void *ctx,
     (void)ctx;
     if (!plan)
         return -1;
-    return backend_send_job(plan->path, plan->source, plan->uuid,
-                            plan->bed_target, plan->nozzle_target);
+    char msg[1024];
+    int len = deneb_command_format_job(plan->path, plan->source, plan->uuid, NULL,
+                                       plan->bed_target, plan->nozzle_target,
+                                       msg, sizeof(msg));
+    return send_job_frame(plan->path, msg, len, sizeof(msg));
 }
 
 int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,

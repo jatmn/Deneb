@@ -42,6 +42,10 @@ The image is planned to contain:
   Changing credentials from Open Access also requires a fresh code.
   If the printer reports that it used the code but could not start the
   password change, the password is unchanged. Get a new code before retrying.
+  In interactive developer builds, Open Access lets anyone on the local
+  network change Wi-Fi, disconnect the printer or request controls. Keep
+  the printer on a trusted network. The LAN request badge shows recent
+  attempts, including refusals.
   Cura compatibility routes still use plain HTTP and allow uploads and
   job control without a password on your local network;
 - one file built by UltiMaker: the motion-controller firmware, unchanged.
@@ -126,7 +130,7 @@ It is updated in the same change that starts or finishes a step.
 | 4 | Install from UltiMaker firmware with one file | Private offline checks passed under both filenames. No installer is available. Both screens still need testing |
 | 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | On one printer, build `990bce4` showed the full-screen artwork through startup. A light moved back and forth with occasional pauses. The screen stays black while the bootloader loads the test image from USB. The USB file matched its checksum. The RAM check used three partial CRC32 readings because no complete reply came through. An earlier RAM test detected two card partitions without mounting them. Computer tests cover update signatures and controller contents, setup, HTTPS, SSH controls and reset confirmation. The RAM build cannot install updates, format a card or reset the printer. No release is available |
 | 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Computer tests cover position checks on Resume, stopping, material changes, leveling cancellation, diagnostics and Web recovery. The printer still needs supervised testing, including stopping distance and a long print run |
-| 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Computer tests cover queued material and nozzle changes and an offline slicer checker. The full comparison on the printer is pending |
+| 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Computer tests cover material browsing, print review, Wi-Fi settings, manual update checks, upload controls, guarded extrusion and cloud reconnects. The installed comparison and slicer profiles remain open |
 | 8 | Deneb's own motion-controller firmware with published source | The existing controller protocol has computer tests. Replacement firmware has not been built |
 
 No install file is offered to users before steps 1 to 6 of this table are

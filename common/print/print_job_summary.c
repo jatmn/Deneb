@@ -267,8 +267,8 @@ int deneb_print_job_summary_format_cluster_active_response(
     char material_raw[80];
     char nozzle_id[64];
     char material_guid[128];
-    char material_type_raw[64];
-    char material_color_raw[64];
+    deneb_material_record_t record;
+    char material_brand[128];
     char material_type[128];
     char material_color[128];
     int n;
@@ -298,18 +298,14 @@ int deneb_print_job_summary_format_cluster_active_response(
     deneb_print_profile_read_loaded_nozzle_id(nozzle_raw, sizeof(nozzle_raw));
     deneb_print_profile_read_loaded_cluster_material_guid(material_raw,
                                                           sizeof(material_raw));
-    deneb_print_profile_material_type_from_guid(material_raw,
-                                                material_type_raw,
-                                                sizeof(material_type_raw));
-    deneb_print_profile_material_color_from_guid(material_raw,
-                                                 material_color_raw,
-                                                 sizeof(material_color_raw));
+    deneb_print_profile_material_details(material_raw, &record);
     deneb_json_escape_string(nozzle_raw, nozzle_id, sizeof(nozzle_id));
     deneb_json_escape_string(material_raw, material_guid,
                              sizeof(material_guid));
-    deneb_json_escape_string(material_type_raw, material_type,
+    deneb_json_escape_string(record.brand, material_brand, sizeof(material_brand));
+    deneb_json_escape_string(record.type, material_type,
                              sizeof(material_type));
-    deneb_json_escape_string(material_color_raw, material_color,
+    deneb_json_escape_string(record.color, material_color,
                              sizeof(material_color));
 
     if (material_guid[0]) {
@@ -329,7 +325,7 @@ int deneb_print_job_summary_format_cluster_active_response(
             created, machine_variant, name,
             summary->started ? "true" : "false", state, summary->time_total,
             summary->time_elapsed, uuid, cloud_job_id_binding, nozzle_id, material_guid,
-            DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND, material_type,
+            material_brand, material_type,
             material_color, printer, printer);
         if (n < 0 || (size_t)n >= sizeof(with_guid) ||
             (size_t)n >= out_sz)
@@ -352,7 +348,7 @@ int deneb_print_job_summary_format_cluster_active_response(
         created, machine_variant, name,
         summary->started ? "true" : "false", state, summary->time_total,
         summary->time_elapsed, uuid, cloud_job_id_binding, nozzle_id,
-        DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND, material_type,
+        material_brand, material_type,
         material_color, printer, printer);
     if (n < 0 || (size_t)n >= out_sz)
         return -1;

@@ -56,14 +56,10 @@ int backend_is_stop_print_inflight(void) { return 0; }
 int backend_pause_print(void) { return -1; }
 int backend_resume_print(void) { return -1; }
 int backend_stop_print(void) { return -1; }
-int backend_send_job(const char *path, const char *source, const char *uuid,
-                     float bed_target, float head_target)
+int backend_send_reviewed_job(const char *path, const char *review)
 {
     (void)path;
-    (void)source;
-    (void)uuid;
-    (void)bed_target;
-    (void)head_target;
+    (void)review;
     return -1;
 }
 

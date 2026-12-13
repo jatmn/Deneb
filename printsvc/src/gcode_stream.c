@@ -79,7 +79,7 @@ int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path)
 
     memset(stream, 0, sizeof(*stream));
     stream->fd = -1;
-    stream->fd = open(path, O_RDONLY);
+    stream->fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (stream->fd < 0)
         return -1;
 

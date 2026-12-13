@@ -200,10 +200,10 @@ static bool load_configuration(cluster_configuration_t *next, const char *hostna
                                       next->current_firmware, sizeof(next->current_firmware));
     complete &= read_firmware_setting("ultimaker.version.latest", " ",
                                       next->latest_firmware, sizeof(next->latest_firmware));
-    complete &= read_uci_value("ultimaker.option.nozzle_size",
+    complete &= read_uci_value(DENEB_PROFILE_SECTION "nozzle_size",
                                nozzle, sizeof(nozzle)) != UCI_VALUE_ERROR;
     deneb_print_profile_normalize_nozzle_id(nozzle, next->nozzle_id, sizeof(next->nozzle_id));
-    complete &= read_uci_value("ultimaker.option.material_guid", next->material_guid,
+    complete &= read_uci_value(DENEB_PROFILE_SECTION "material_guid", next->material_guid,
                                sizeof(next->material_guid)) != UCI_VALUE_ERROR;
     if (!next->material_guid[0]) {
         snprintf(next->material_guid, sizeof(next->material_guid), "%s",
@@ -377,13 +377,9 @@ static int serve_pending_cluster_job(http_response_t *resp)
 
 static void write_configuration(json_writer_t *w)
 {
-    char material_type[32];
-    char material_color[32];
     const char *material_guid = configuration.snapshot.material_guid;
-    deneb_print_profile_material_type_from_guid(material_guid, material_type,
-                                                sizeof(material_type));
-    deneb_print_profile_material_color_from_guid(material_guid, material_color,
-                                                 sizeof(material_color));
+    deneb_material_record_t record;
+    deneb_print_profile_material_details(material_guid, &record);
 
     json_key(w, "configuration");
     json_arr_open(w);
@@ -394,9 +390,9 @@ static void write_configuration(json_writer_t *w)
     json_obj_open(w);
     if (material_guid[0])
         json_str(w, "guid", material_guid);
-    json_str(w, "brand", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND);
-    json_str(w, "material", material_type);
-    json_str(w, "color", material_color);
+    json_str(w, "brand", record.brand);
+    json_str(w, "material", record.type);
+    json_str(w, "color", record.color);
     json_obj_close(w);
     json_obj_close(w);
     json_arr_close(w);

@@ -7,6 +7,7 @@
 #define DENEB_COMMAND_VERB_GCODE "GCODE"
 #define DENEB_COMMAND_VERB_MACRO "MACRO"
 #define DENEB_COMMAND_VERB_JOB "JOB"
+#define DENEB_COMMAND_VERB_REVIEWED_JOB "REVIEWED_JOB"
 #define DENEB_COMMAND_VERB_ABORT "ABORT"
 #define DENEB_COMMAND_VERB_CANCEL_MANUAL "CANCEL_MANUAL"
 #define DENEB_COMMAND_VERB_PAUSE "PAUSE"
@@ -28,6 +29,8 @@ typedef struct {
 int deneb_command_format_gcode(const char *const *lines, size_t count,
                                char *out, size_t out_sz);
 int deneb_command_format_macro(const char *macro, char *out, size_t out_sz);
+int deneb_command_format_reviewed_job(const char *path, const char *review,
+                                      char *out, size_t out_sz);
 int deneb_command_format_job(const char *path, const char *source,
                              const char *uuid, const char *cloud_job_id,
                              float bed_target,

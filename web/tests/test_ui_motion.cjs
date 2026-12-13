@@ -133,6 +133,7 @@ assert.equal(writes, 0);
 
 async function settings() {
     context.document.addEventListener = () => {};
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/release_check.js'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), context);
     const app = context.Deneb;
     ui.currentPage = 'settings';
@@ -200,12 +201,39 @@ async function settings() {
         return {saved: true};
     };
     context.window.location = {protocol: 'http:'};
+    const release = fields['release-card'] = element();
+    fields['release-check'] = element();
+    const releaseResult = fields['release-result'] = element();
+    let htmlWrites = 0;
+    Object.defineProperty(releaseResult, 'innerHTML', {set() { htmlWrites++; }});
+    let checks = 0;
+    app.api.post = async (url, body) => {
+        checks++;
+        assert.equal(url, '/deneb/admin/release');
+        assert.equal(body, 'check');
+        return { result: 'newer', stable: '1.10.0' };
+    };
     await app.loadSettings();
+    assert.equal(release.hidden, true);
+    app.checkRelease();
     assert.equal(fields['ssh-card'].hidden, true);
     assert.equal(read, 0);
     context.window.location.protocol = 'https:';
     await app.loadSettings();
     assert.equal(fields['ssh-card'].hidden, false);
+    assert.equal(release.hidden, false);
+    assert.equal(checks, 0, 'opening Settings must not contact the release service');
+    const checking = app.checkRelease();
+    app.checkRelease();
+    await checking;
+    assert.equal(checks, 1);
+    assert.match(releaseResult.textContent, /1\.10\.0$/);
+    app.api.post = async () => ({result: 'newer', stable: '<img>'});
+    await app.checkRelease();
+    assert.equal(releaseResult.textContent, app.i18n.t('web.release.failed'));
+    assert.equal(htmlWrites, 0);
+    assert.deepEqual(releaseResult.childNodes, []);
+    assert.equal(fields['release-check'].disabled, false);
     assert.equal(fields['ssh-pair-label'].hidden, false);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'false');
     assert.equal(fields['sd-preview'].textContent, '4096 MiB / 256 MiB');

@@ -130,6 +130,10 @@ endif()
 
 option(DENEB_IMAGE_ADMIN "Installed image administration over the image HTTPS proxy" OFF)
 if(DENEB_IMAGE_ADMIN)
+    target_sources(deneb-api PRIVATE ../common/print/release_check.c src/upload_receipt.c)
+    if(NOT CMAKE_CROSSCOMPILING)
+        target_compile_definitions(deneb-api PRIVATE DENEB_RELEASE_CLIENT="/dev/null")
+    endif()
     if(NOT DENEB_IMAGE_STORAGE)
         message(FATAL_ERROR "Administration requires image storage and Web pairing")
     endif()
@@ -138,6 +142,9 @@ if(DENEB_IMAGE_ADMIN)
     target_sources(deneb-api PRIVATE src/api_admin.c ../common/print/admin_settings.c)
     if(NOT CMAKE_CROSSCOMPILING)
         target_compile_definitions(deneb-api PRIVATE DENEB_ADMIN_ROOT="/dev/null")
+    else()
+        target_compile_definitions(deneb-api PRIVATE DENEB_WIFI_PROFILE)
+        target_link_libraries(deneb-api PRIVATE uci)
     endif()
 endif()
 
@@ -181,7 +188,7 @@ if(DENEB_IMAGE_STORAGE OR NOT CMAKE_CROSSCOMPILING)
     file(MAKE_DIRECTORY "${asset_root}/assets")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS www/index.html)
     file(READ www/index.html index)
-    foreach(asset IN ITEMS css/style.css js/i18n.js js/api.js js/ui.js js/app.js)
+    foreach(asset IN ITEMS css/style.css js/i18n.js js/api.js js/ui.js js/release_check.js js/network.js js/app.js)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "www/${asset}")
         file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/www/${asset}" digest)
         get_filename_component(ext "${asset}" EXT)
@@ -202,6 +209,20 @@ endif()
 # Host-only connection regressions exercise production server/client code.
 if(NOT CMAKE_CROSSCOMPILING)
 enable_testing()
+add_executable(deneb-jog-tests tests/test_jog.c ../common/print/material_workflow.c ../common/print/print_state_rules.c)
+target_include_directories(deneb-jog-tests PRIVATE src ../common/print)
+target_compile_definitions(deneb-jog-tests PRIVATE DENEB_IMAGE_ADMIN)
+target_compile_options(deneb-jog-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+target_link_options(deneb-jog-tests PRIVATE -Wl,--gc-sections)
+add_test(NAME deneb-jog-tests COMMAND deneb-jog-tests)
+add_executable(deneb-receipt-tests tests/test_upload_receipt.c src/upload_receipt.c)
+target_include_directories(deneb-receipt-tests PRIVATE src)
+target_compile_options(deneb-receipt-tests PRIVATE -UNDEBUG)
+add_test(NAME deneb-receipt-tests COMMAND deneb-receipt-tests)
+add_executable(deneb-activity-tests tests/test_remote_activity.c)
+target_include_directories(deneb-activity-tests PRIVATE ../common/print)
+target_compile_options(deneb-activity-tests PRIVATE -UNDEBUG)
+add_test(NAME deneb-activity-tests COMMAND deneb-activity-tests)
 add_executable(deneb-mdns-tests tests/test_mdns.c)
 target_compile_options(deneb-mdns-tests PRIVATE -UNDEBUG)
 foreach(function popen fopen getifaddrs freeifaddrs if_nametoindex inet_ntop
@@ -217,13 +238,17 @@ target_link_options(deneb-sse-tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(deneb-sse-tests PRIVATE pthread)
 add_test(NAME deneb-sse-tests COMMAND deneb-sse-tests)
 add_executable(deneb-storage-upload-tests tests/test_storage_upload.c src/api_http.c src/upload_spool.c
-    ../common/print/background_action.c)
+    src/api_multipart.c src/api_print_job.c ../common/print/print_job_file.c
+    ../common/lodepng/lodepng.c ../common/print/background_action.c)
 target_include_directories(deneb-storage-upload-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-storage-upload-tests PRIVATE
     DENEB_IMAGE_STORAGE DENEB_UPLOAD_TEMP_DIR="." DENEB_PRINT_JOB_LOCAL_SCAN_DIR="card")
 target_compile_options(deneb-storage-upload-tests PRIVATE -ffunction-sections -fdata-sections)
-target_link_options(deneb-storage-upload-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route -Wl,--wrap=renameat)
-target_link_libraries(deneb-storage-upload-tests PRIVATE pthread)
+target_link_options(deneb-storage-upload-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route
+    -Wl,--wrap=api_print_job_commit_upload -Wl,--wrap=api_print_job_release_upload
+    -Wl,--wrap=deneb_print_job_file_extract_ufp_model_gcode
+    -Wl,--wrap=renameat -Wl,--wrap=fstatvfs)
+target_link_libraries(deneb-storage-upload-tests PRIVATE m pthread)
 add_test(NAME deneb-storage-upload-tests COMMAND deneb-storage-upload-tests)
 set_tests_properties(deneb-storage-upload-tests PROPERTIES TIMEOUT 5)
 add_executable(deneb-ufp-thumbnail-tests tests/test_ufp_thumbnail.c)
@@ -233,6 +258,8 @@ target_link_options(deneb-ufp-thumbnail-tests PRIVATE -Wl,--gc-sections)
 add_test(NAME deneb-ufp-thumbnail-tests COMMAND deneb-ufp-thumbnail-tests)
 find_program(NODE_EXECUTABLE node)
 if(NODE_EXECUTABLE)
+    add_test(NAME deneb-browser-network-tests
+        COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_network.cjs")
     add_test(NAME deneb-browser-sse-tests
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_api_sse.cjs")
     add_test(NAME deneb-browser-motion-tests
@@ -240,13 +267,18 @@ if(NODE_EXECUTABLE)
     if(BUILD_HOST_STUB)
         # Use the normal API code with an isolated, per-test working directory.
         add_executable(deneb-api-upload-fixture ${DENEB_API_SOURCES} tests/small_send_buffer.c)
+        target_sources(deneb-api-upload-fixture PRIVATE ../common/print/release_check.c src/upload_receipt.c)
+        target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_RELEASE_CLIENT="./mock-release")
         target_sources(deneb-api-upload-fixture PRIVATE src/api_admin.c
             ../common/print/admin_settings.c ../common/print/background_action.c
             ../common/print/sd_card.c)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
-            DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT="." DENEB_SD_ROOT=".")
+            DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT="." DENEB_SD_ROOT="."
+            DENEB_ACTIVITY_PATH="./deneb-remote.activity")
+        target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_WIFI_PROFILE)
+        target_include_directories(deneb-api-upload-fixture PRIVATE tests/fake-uci)
         target_link_options(deneb-api-upload-fixture PRIVATE
-            -Wl,--wrap=pthread_create
+            -Wl,--wrap=pthread_create -Wl,--wrap=upload_finish
             -Wl,--wrap=deneb_print_job_file_metadata_load
             -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
