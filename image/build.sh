@@ -659,7 +659,10 @@ ramboot_name=$(basename -- "$ramboot_image")
 if [ "$stock_ram_verifier" -eq 1 ]; then
     ramboot_name=${ramboot_name%.bin}-stock-verifier.bin
 fi
-marker='Deneb stock RAM length=%x crc32=%08x'
+marker='Deneb stock RAM length='
+if [ "$stock_ram_verifier" -eq 1 ]; then
+    marker+='%x crc32=%08x sha256=%s'
+fi
 marker_status=0
 LC_ALL=C grep -aFq "$marker" "$kernel_bin" || marker_status=$?
 if [ "$marker_status" -ne "$((1 - stock_ram_verifier))" ]; then

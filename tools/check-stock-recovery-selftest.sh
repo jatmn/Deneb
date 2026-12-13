@@ -20,14 +20,22 @@ cp "$tmp/data" "$tmp/omega2.bin"
 tar -C "$tmp" -czf "$tmp/test.img" ./omega2.bin
 outer=$(sha256sum < "$tmp/test.img")
 fixture=("$tmp" "$(stat -c %s "$tmp/test.img")" "${outer%% *}" 3 "$sha")
-verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/data" 3 352441c2
+ram=("${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/data")
+verify_archive "${ram[@]}" 3 352441c2 "$sha"
+verify_archive "${ram[@]}" 0x3 0x352441C2 "${sha^^}"
 # Change only the expected archive digest. The member and its CRC still match.
 bad_digest=("${fixture[@]}")
 bad_digest[2]=$(printf '%064d' 0)
 reject verify_archive "${bad_digest[@]}" 352441c2 "$tmp/test.img"
 # Exercise the optional RAM comparison through the full verifier.
-reject verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/data" 4 352441c2
-reject verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/data" 3 352441c3
+reject verify_archive "${ram[@]}" 4 352441c2 "$sha"
+reject verify_archive "${ram[@]}" 3 352441c3 "$sha"
+# A matching length and CRC alone must never suffice.
+reject verify_archive "${ram[@]}" 3 352441c2
+reject verify_archive "${ram[@]}" 3 352441c2 "0${sha:1}"
+reject verify_archive "${ram[@]}" 3 352441c2 "${sha:1}"
+reject verify_archive "${ram[@]}" 3 352441c2 "${sha}0"
+reject verify_archive "${ram[@]}" 3 352441c2 "$sha" extra
 reject verify_archive "${fixture[@]}" 352441c3 "$tmp/test.img"
 reject verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/test.img"
 cp "$tmp/data" "$tmp/abc"
@@ -36,9 +44,9 @@ reject check_file "$tmp/link" 3 "$sha"
 reject bash "$here/check-stock-recovery.sh" "$tmp/data"
 truncate -s 21263973 "$tmp/data"
 reject bash "$here/check-stock-recovery.sh" "$tmp/data"
-check_ram 0x14400B3 458213e4 14400b3 458213e4
-reject check_ram 14400b2 458213e4 14400b3 458213e4
-reject check_ram 14400b3 458213e 14400b3 458213e4
-reject check_ram 14400b3 458213e5 14400b3 458213e4
-reject check_ram 14400b3 '458213e4extra' 14400b3 458213e4
-echo 'PASS: recovery file and exact CRC checks'
+check_ram 0x14400B3 458213e4 "$sha" 14400b3 458213e4 "$sha"
+reject check_ram 14400b2 458213e4 "$sha" 14400b3 458213e4 "$sha"
+reject check_ram 14400b3 458213e "$sha" 14400b3 458213e4 "$sha"
+reject check_ram 14400b3 458213e5 "$sha" 14400b3 458213e4 "$sha"
+reject check_ram 14400b3 '458213e4extra' "$sha" 14400b3 458213e4 "$sha"
+echo 'PASS: recovery file and exact CRC-32 and SHA-256 checks'

@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Included only by the diagnostic build of arch/mips/kernel/setup.c. */
 #ifdef __KERNEL__
+#include <crypto/sha2.h>
 #include <linux/crc32.h>
+#include <linux/hex.h>
 #include <linux/kstrtox.h>
 #endif
 
@@ -15,8 +17,12 @@ static void __init deneb_stock_measure(void)
 	 */
 	static const char prefix[] = " 0x80000000 deneb.stock=";
 	const char *hex = arcs_cmdline + sizeof(prefix) - 1;
-	unsigned int bytes;
-	u32 crc;
+	struct sha256_state state;
+	u8 chunk[256], digest[SHA256_DIGEST_SIZE];
+	char hex_digest[2 * SHA256_DIGEST_SIZE + 1];
+	const u8 *source;
+	unsigned int bytes, offset, count;
+	u32 crc = ~0U;
 
 	if (fw_arg0 != 2 || strncmp(arcs_cmdline, prefix, sizeof(prefix) - 1) ||
 	    strlen(hex) != 7 || strspn(hex, "0123456789abcdefABCDEF") != 7 ||
@@ -40,6 +46,18 @@ static void __init deneb_stock_measure(void)
 	/* Read once through the uncached alias, before Linux reuses this RAM.
 	 * The host compares the observation with the independently pinned file.
 	 */
-	crc = crc32_le(~0U, (const u8 *)KSEG1ADDR(DENEB_STOCK_BASE), bytes) ^ ~0U;
-	pr_info("Deneb stock RAM length=%x crc32=%08x\n", bytes, crc);
+	source = (const u8 *)KSEG1ADDR(DENEB_STOCK_BASE);
+	sha256_init(&state);
+	for (offset = 0; offset < bytes; offset += count) {
+		count = bytes - offset;
+		if (count > sizeof(chunk))
+			count = sizeof(chunk);
+		memcpy(chunk, source + offset, count);
+		crc = crc32_le(crc, chunk, count);
+		sha256_update(&state, chunk, count);
+	}
+	sha256_final(&state, digest);
+	*bin2hex(hex_digest, digest, sizeof(digest)) = '\0';
+	pr_info("Deneb stock RAM length=%x crc32=%08x sha256=%s\n",
+		bytes, crc ^ ~0U, hex_digest);
 }

@@ -4,7 +4,7 @@ set -euo pipefail
 dir=$(cd -- "$(dirname -- "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-cc -std=c11 -Wall -Wextra -Werror -O2 "$dir/test.c" -lz -o "$tmp/test"
+cc -std=c11 -Wall -Wextra -Werror -O2 "$dir/test.c" -lcrypto -o "$tmp/test"
 "$tmp/test"
 
 # Reject target cache use before attempting a checkout or a build.

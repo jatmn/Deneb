@@ -47,8 +47,10 @@ allocation, the [check](../../image/stock-ram/deneb-stock.h) requires the
 printer model, a RAM end of at least 128 MiB, a kernel ending before
 or at the window, and the whole window present and unreserved. Only
 seven hex digits matching the pinned length permit a read. It calculates
-the IEEE CRC-32 over that exact extent through the uncached MIPS alias.
-It emits the observation to the kernel log. It never executes the
+the IEEE CRC-32 and SHA-256 over the same bytes in one pass through
+the uncached MIPS alias. A 256-byte stack buffer holds each chunk.
+The diagnostic links the kernel SHA-256 library directly so the check
+can run before module loading. It emits one line to the kernel log. It never executes the
 payload or writes to the buffer. Linux may reuse the RAM afterwards.
 
 ## HOST — results
@@ -59,10 +61,13 @@ payload or writes to the buffer. Linux may reuse the RAM afterwards.
 - `bash image/stock-ram/selftest.sh` exercised the same verifier with
   simulated kernel inputs. Invalid arguments and memory maps caused
   zero checksum reads. A synthetic 21,233,843-byte zero buffer produced
-  `f2b0b375`. Changes at the first, middle and last bytes changed the CRC.
+  CRC-32 `f2b0b375` and the digest from an independent `sha256sum`.
+  Changes at the first, middle and last bytes changed both results.
+- `bash tools/check-stock-recovery-selftest.sh` rejected missing, short,
+  extra and altered digest values even with matching length and CRC-32.
 - A separate host harness used the private, verified application file.
-  With a simulated handoff it reported length `14400b3` and CRC-32
-  `458213e4`. The [offline checker](../../tools/check-stock-recovery.sh)
+  With a simulated handoff it reported length `14400b3`, CRC-32
+  `458213e4` and the pinned application SHA-256. The [offline checker](../../tools/check-stock-recovery.sh)
   accepted those values with the pinned archive and staged copy. No
   stock bytes, console captures or device identifiers are included.
 
@@ -80,7 +85,10 @@ transfer, USB stopped and a separate integrity check of Deneb in RAM
 after both loads before any handoff. Stop on an ambiguous command,
 destination, transfer or Deneb check. Only Deneb may run. Require one
 complete diagnostic observation from this boot over the Linux console.
-Compare both fields with the pinned archive and staged copy using the
-offline checker. Missing, partial, duplicate or conflicting reports
+Use the [offline checker](STOCK_RECOVERY_PREFLIGHT_2026-12-11.md#offline-checks)
+to compare all three fields. CRC-32 detects transfer errors. The SHA-256
+of the RAM bytes must independently match the pinned digest of the inner
+application, even if the staged file already passed. The result assumes
+a trusted diagnostic and console. Missing, partial, duplicate or conflicting reports
 cannot pass. A match would cover only the RAM read. No flash operation
 is part of this test or authorized by its result.

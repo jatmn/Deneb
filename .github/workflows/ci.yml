@@ -252,8 +252,8 @@ jobs:
           if ! command -v cc >/dev/null; then
             packages+=(gcc libc6-dev)
           fi
-          if [ ! -f /usr/include/zlib.h ]; then
-            packages+=(zlib1g-dev)
+          if [ ! -f /usr/include/openssl/evp.h ]; then
+            packages+=(libssl-dev)
           fi
           if ! command -v readelf >/dev/null || ! command -v strings >/dev/null; then
             packages+=(binutils)
