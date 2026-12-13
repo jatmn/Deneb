@@ -96,6 +96,49 @@ They cover U-Boot, its environment, factory, kernel, user and the first
 324 blocks of 65,536 bytes of firmware (up to `0x1440000` exclusive).
 This excludes the writable overlay.
 
+## TARGET — attempt 16 stopped before kernel entry
+
+**FAILED** · The retry used the same USB copy verified for attempt 15.
+The stick was out for reboot and went back in at the confirmed prompt.
+The runner started USB and loaded the image at `0x80000000` in about
+440 seconds, including the wait for output to stop.
+
+Ten CRC-32 requests over `0xa13a61` bytes produced no complete reply.
+Only `682c69` met the automatic five-digit minimum for a partial match.
+The runner required three such matches or one exact reply. It paused
+for manual review. The two readable fields (`8cc` and `682c69`) matched
+`682c6cc9` in order. Two corrupt replies ended in `cc9` and one in `6c9`. Those
+endings alone cannot verify the intervening digits. Manual review
+accepted the partial readings and allowed the runner to continue.
+The full RAM checksum remains unconfirmed.
+
+The USB shutdown reply contained extra characters in the message and
+a corrupt prompt. The runner stopped without sending the kernel start
+command. The owner powered off, removed the stick and restarted with
+reset released. The normal home screen returned without alerts. The
+console confirmed installed Linux 4.14.81 and no USB storage.
+
+**TARGET · PASSED — flash comparison only.** Each of the six ranges
+matched its baseline SHA-256 before and after the retry. The comparison
+covered the same ranges as attempt 15 and excluded the writable overlay.
+
+## HOST — why earlier boots continued
+
+For attempts 8–11 the host runner waited for quiet after `usb stop`,
+logged the reply and continued. Attempts 15 and 16 also required the
+[two-field reply check](STOCK_RAM_TRANSFERS_2026-12-12.md#host--serial-checks)
+from the stock verifier tests. This check allows dropped characters
+but rejects extra characters in the message or prompt.
+
+Offline replay of the private USB shutdown replies from four boots
+that reached Linux passed the attempt 16 `stop_ack` check for attempts
+9 and 11 and failed it for 8 and 10. The replay used the saved reply
+bytes only. It cannot determine whether USB stopped on attempts 15
+or 16. The raw console captures and host runner stay outside the
+public checkout.
+
+## Remaining checks
+
 **TARGET · NOT TESTED** · Setup, menu navigation, live readings, card
 information, disabled services and rebooting from the preview still need
 a supervised RAM boot. Test HTTPS only with the owner's agreement on a
