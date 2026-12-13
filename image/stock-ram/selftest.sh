@@ -7,11 +7,12 @@ trap 'rm -rf -- "$tmp"' EXIT
 cc -std=c11 -Wall -Wextra -Werror -O2 "$dir/test.c" -lcrypto -o "$tmp/test"
 "$tmp/test"
 
-# A diagnostic built for a different payload could never pass the host check.
-pin=$(grep -Eo '[0-9a-f]{64}' "$dir/deneb-stock.h")
-if [[ ! $pin =~ ^[0-9a-f]{64}$ ]] ||
+# Independent omega2.bin digest from STOCK_RECOVERY_PREFLIGHT_2026-12-11.md.
+# Changing both production pins together must still fail this check.
+pin=064f8343140225303648b448c7c69475af84079a28fafc712a305a9717e7a2bc
+if ! grep -Fq "deneb_stock_check(\"$pin\");" "$dir/deneb-stock.h" ||
     ! grep -Fq "21233843 $pin " "$dir/../../tools/check-stock-recovery.sh"; then
-    echo 'FAIL: diagnostic and offline verifier disagree on the stock application' >&2
+    echo 'FAIL: expected the recorded stock application SHA-256 in both verifiers' >&2
     exit 1
 fi
 
