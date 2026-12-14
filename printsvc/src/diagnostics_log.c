@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "config.h"
 #include "diagnostics_log.h"
 #include "print_control.h"
 #include "print_state_rules.h"
+#include "diagnostics_sd.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -21,12 +22,6 @@
 #define DENEB_DIAG_MAX_LOG_BYTES (1024L * 1024L)
 #define DENEB_DIAG_GENERATION_BYTES (DENEB_DIAG_MAX_LOG_BYTES / 2)
 #define DENEB_DIAG_RECHECK_MS 60000LL
-#define DENEB_DIAG_PREVIOUS_SUFFIX ".deneb-previous"
-
-typedef struct {
-    char text[2048];
-    size_t length;
-} deneb_diag_event_t;
 
 typedef struct {
     deneb_print_state_t state;
@@ -48,16 +43,18 @@ typedef struct {
     char error_detail[128];
 } deneb_diag_snapshot_t;
 
+#ifndef DENEB_PRINTSVC_SD_LOG
 static const char primary_path[] = DENEB_PRINTSVC_DIAGNOSTIC_LOG;
 static const char fallback_path[] = DENEB_PRINTSVC_DIAGNOSTIC_LOG_FALLBACK;
-static const char *diag_path;
 static char *custom_path;
+#endif
+/* Only the writer touches these. Image writes are relative to a leased
+ * log directory for the duration of one event, including any rotation. */
+static int log_dir = AT_FDCWD;
+static const char *diag_path;
 static int diag_fd = -1;
 static off_t diag_bytes;
 static long long next_check_ms;
-static deneb_diag_snapshot_t last_snapshot;
-static int have_snapshot;
-static long long last_status_ms;
 
 static long long monotonic_ms(void)
 {
@@ -66,68 +63,6 @@ static long long monotonic_ms(void)
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
         return 0;
     return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
-}
-
-static void event_printf(deneb_diag_event_t *event, const char *format, ...)
-{
-    size_t space = sizeof(event->text) - event->length;
-    if (space == 0)
-        return;
-    va_list args;
-    va_start(args, format);
-    int n = vsnprintf(event->text + event->length, space, format, args);
-    va_end(args);
-    if (n < 0 || (size_t)n >= space)
-        event->length = sizeof(event->text);
-    else
-        event->length += (size_t)n;
-}
-
-static void event_char(deneb_diag_event_t *event, char c)
-{
-    if (event->length < sizeof(event->text))
-        event->text[event->length++] = c;
-}
-
-static void write_timestamp(deneb_diag_event_t *event)
-{
-    time_t now = time(NULL);
-    struct tm tm_now;
-    char buf[32];
-
-    if (localtime_r(&now, &tm_now) &&
-        strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S%z", &tm_now))
-        event_printf(event, "ts=\"%s\" ", buf);
-}
-
-static void write_quoted(deneb_diag_event_t *event, const char *key, const char *value)
-{
-    event_printf(event, "%s=\"", key);
-    for (const char *p = value ? value : ""; *p; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c == '"' || c == '\\')
-            event_char(event, '\\');
-        if (c >= 0x20)
-            event_char(event, (char)c);
-    }
-    event_printf(event, "\" ");
-}
-
-static int snapshot_changed(const deneb_diag_snapshot_t *next)
-{
-    if (!have_snapshot)
-        return 1;
-
-    return last_snapshot.state != next->state ||
-           strcmp(last_snapshot.req, next->req) != 0 ||
-           strcmp(last_snapshot.file, next->file) != 0 ||
-           strcmp(last_snapshot.firmware, next->firmware) != 0 ||
-           strcmp(last_snapshot.machine_type, next->machine_type) != 0 ||
-           last_snapshot.pcb_id != next->pcb_id ||
-           last_snapshot.pcb_id_valid != next->pcb_id_valid ||
-           last_snapshot.flow_resend != next->flow_resend ||
-           last_snapshot.flow_reject != next->flow_reject ||
-           strcmp(last_snapshot.error_detail, next->error_detail) != 0;
 }
 
 static int append_bytes(int fd, const char *data, size_t length, size_t *written)
@@ -276,22 +211,124 @@ static int normalize_log(int fd, off_t *size)
     return 0;
 }
 
+#ifdef DENEB_PRINTSVC_SD_LOG
+/* The writer holds the log directory lock through publication. */
+static char stage[sizeof("." DENEB_SD_LOG_NAME ".00.tmp")];
+
+static bool owns_stage(int fd)
+{
+    struct stat opened, named;
+    return !fstat(fd, &opened) && opened.st_nlink == 1 &&
+           !fstatat(log_dir, stage, &named, AT_SYMLINK_NOFOLLOW) &&
+           opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
+}
+
+static int publish_stage(int fd)
+{
+    if (fsync(fd) || !owns_stage(fd) ||
+        renameat2(log_dir, stage, log_dir, DENEB_SD_LOG_NAME, RENAME_NOREPLACE))
+        return -1;
+    stage[0] = '\0';
+    return fsync(log_dir);
+}
+
+/* Recover a complete first record stranded before rename. Empty, partial
+ * and unrelated files cannot establish ownership and stay untouched. */
+static bool recoverable_stage(int fd)
+{
+    struct stat st;
+    deneb_diag_event_t record;
+    const off_t offset = sizeof(DENEB_SD_LOG_HEADER) - 1;
+    if (fstat(fd, &st) || st.st_size <= offset || st.st_size - offset >= (off_t)sizeof(record.text) ||
+        !deneb_sd_log_file_valid(log_dir, fd, &st, false))
+        return false;
+    size_t length = (size_t)(st.st_size - offset);
+    return !read_log(fd, record.text, length, offset) && !memchr(record.text, '\0', length) &&
+           memchr(record.text, '\n', length) == record.text + length - 1;
+}
+
+static int stage_log(int flags)
+{
+    for (unsigned i = 0; i < 16; ++i) {
+        snprintf(stage, sizeof(stage), "." DENEB_SD_LOG_NAME ".%02x.tmp", i);
+        int fd = openat(log_dir, stage, flags | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0)
+            return fd;
+        if (errno != EEXIST)
+            break;
+        struct stat st;
+        if (fstatat(log_dir, stage, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode))
+            continue;
+        fd = openat(log_dir, stage, flags);
+        if (fd < 0)
+            continue;
+        if (recoverable_stage(fd)) {
+            if (!publish_stage(fd))
+                return fd;
+            close(fd);
+            break;
+        }
+        close(fd);
+    }
+    stage[0] = '\0';
+    return -1;
+}
+
+static void discard_stage(int fd)
+{
+    if (stage[0] && owns_stage(fd))
+        (void)unlinkat(log_dir, stage, 0);
+    stage[0] = '\0';
+}
+#endif
+
 static int open_log_file(const char *path, int create, off_t *size)
 {
     int flags = O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
-    int fd = open(path, flags | (create ? O_CREAT : 0), 0664);
+#ifdef DENEB_PRINTSVC_SD_LOG
+    /* Only an exclusive create proves an empty file belongs to this write. */
+    int fd = openat(log_dir, path, flags);
+    bool created = false;
+    if (fd < 0 && errno == ENOENT && create) {
+        fd = stage_log(flags);
+        created = fd >= 0 && stage[0];
+    }
+#else
+    int fd = openat(log_dir, path, flags | (create ? O_CREAT : 0), 0664);
+#endif
     if (fd < 0)
         return -1;
 
     struct stat st;
     /* Linux pwrite appends despite its offset when O_APPEND is set. */
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+#ifdef DENEB_PRINTSVC_SD_LOG
+        !deneb_sd_log_file_valid(log_dir, fd, &st, created) ||
+        /* Tail compaction would discard the ownership header. The SD
+         * writer rotates before this limit, so refuse oversized files. */
+        st.st_size > DENEB_DIAG_GENERATION_BYTES ||
+#endif
         normalize_log(fd, &st.st_size) != 0 ||
         (create && fcntl(fd, F_SETFL, O_APPEND | O_NONBLOCK) != 0)) {
+#ifdef DENEB_PRINTSVC_SD_LOG
+        if (created)
+            discard_stage(fd);
+#endif
         close(fd);
         return -1;
     }
     *size = st.st_size;
+#ifdef DENEB_PRINTSVC_SD_LOG
+    if (created) {
+        size_t written = 0;
+        if (append_bytes(fd, DENEB_SD_LOG_HEADER, sizeof(DENEB_SD_LOG_HEADER) - 1, &written)) {
+            discard_stage(fd);
+            close(fd);
+            return -1;
+        }
+        *size = (off_t)written;
+    }
+#endif
     return fd;
 }
 
@@ -308,7 +345,8 @@ static int open_log_location(const char *path, long long now)
     struct stat st;
     if (log_name(previous, sizeof(previous), path, DENEB_DIAG_PREVIOUS_SUFFIX) != 0)
         return -1;
-    if (lstat(previous, &st) == 0 && st.st_size > DENEB_DIAG_GENERATION_BYTES) {
+    if (fstatat(log_dir, previous, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+        st.st_size > DENEB_DIAG_GENERATION_BYTES) {
         off_t size;
         int fd = open_log_file(previous, 0, &size);
         if (fd < 0)
@@ -329,7 +367,7 @@ static int refresh_log(long long now)
     struct stat named;
     if (fstat(diag_fd, &current) != 0)
         return -1;
-    if (lstat(diag_path, &named) == 0 &&
+    if (fstatat(log_dir, diag_path, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
         current.st_dev == named.st_dev && current.st_ino == named.st_ino &&
         current.st_size <= DENEB_DIAG_GENERATION_BYTES) {
         diag_bytes = current.st_size;
@@ -344,7 +382,7 @@ static int rotate_log(long long now)
 {
     char previous[PATH_MAX];
     if (log_name(previous, sizeof(previous), diag_path, DENEB_DIAG_PREVIOUS_SUFFIX) != 0 ||
-        rename(diag_path, previous) != 0)
+        renameat(log_dir, diag_path, log_dir, previous) != 0)
         return -1;
     close_log_file();
     return open_log_location(diag_path, now);
@@ -376,6 +414,121 @@ static int write_event(const deneb_diag_event_t *event, long long now)
     return 0;
 }
 
+#ifdef DENEB_PRINTSVC_SD_LOG
+int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, bool verify_write)
+{
+    long long now = monotonic_ms();
+    log_dir = dir;
+    int rc = open_log_location(DENEB_SD_LOG_NAME, now);
+    if (!rc) {
+        rc = write_event(event, now);
+        bool staged = stage[0] != '\0';
+        if (staged && (rc || !event->length || publish_stage(diag_fd))) {
+            discard_stage(diag_fd);
+            rc = -1;
+        }
+        if (!rc && verify_write) {
+            char tail[sizeof(event->text)];
+            struct stat written, named;
+            if ((!staged && (fsync(diag_fd) || fsync(dir))) || fstat(diag_fd, &written) ||
+                !deneb_sd_log_file_valid(dir, diag_fd, &written, false) ||
+                written.st_size != diag_bytes ||
+                fstatat(dir, DENEB_SD_LOG_NAME, &named, AT_SYMLINK_NOFOLLOW) ||
+                written.st_dev != named.st_dev || written.st_ino != named.st_ino ||
+                read_log(diag_fd, tail, event->length, diag_bytes - (off_t)event->length) ||
+                memcmp(tail, event->text, event->length))
+                rc = -1;
+        }
+        if (diag_fd >= 0 && close(diag_fd))
+            rc = -1;
+        diag_fd = -1;
+    }
+    log_dir = AT_FDCWD;
+    return rc;
+}
+#endif
+
+#ifndef DENEB_STORAGE_SESSION
+static deneb_diag_snapshot_t last_snapshot;
+static int have_snapshot;
+static long long last_status_ms;
+
+static void event_printf(deneb_diag_event_t *event, const char *format, ...)
+{
+    size_t space = sizeof(event->text) - event->length;
+    if (space == 0)
+        return;
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(event->text + event->length, space, format, args);
+    va_end(args);
+    if (n < 0 || (size_t)n >= space)
+        event->length = sizeof(event->text);
+    else
+        event->length += (size_t)n;
+}
+
+static void event_char(deneb_diag_event_t *event, char c)
+{
+    if (event->length < sizeof(event->text))
+        event->text[event->length++] = c;
+}
+
+static void write_timestamp(deneb_diag_event_t *event)
+{
+    time_t now = time(NULL);
+    struct tm tm_now;
+    char buf[32];
+
+    if (localtime_r(&now, &tm_now) &&
+        strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S%z", &tm_now))
+        event_printf(event, "ts=\"%s\" ", buf);
+}
+
+static void write_quoted(deneb_diag_event_t *event, const char *key, const char *value)
+{
+    event_printf(event, "%s=\"", key);
+    for (const char *p = value ? value : ""; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '"' || c == '\\')
+            event_char(event, '\\');
+        if (c >= 0x20)
+            event_char(event, (char)c);
+    }
+    event_printf(event, "\" ");
+}
+
+static int snapshot_changed(const deneb_diag_snapshot_t *next)
+{
+    if (!have_snapshot)
+        return 1;
+
+    return last_snapshot.state != next->state ||
+           strcmp(last_snapshot.req, next->req) != 0 ||
+           strcmp(last_snapshot.file, next->file) != 0 ||
+           strcmp(last_snapshot.firmware, next->firmware) != 0 ||
+           strcmp(last_snapshot.machine_type, next->machine_type) != 0 ||
+           last_snapshot.pcb_id != next->pcb_id ||
+           last_snapshot.pcb_id_valid != next->pcb_id_valid ||
+           last_snapshot.flow_resend != next->flow_resend ||
+           last_snapshot.flow_reject != next->flow_reject ||
+           strcmp(last_snapshot.error_detail, next->error_detail) != 0;
+}
+
+#ifdef DENEB_PRINTSVC_SD_LOG
+static int log_ready(long long now)
+{
+    (void)now;
+    return deneb_sd_log_running();
+}
+
+static void publish_event(const deneb_diag_event_t *event, long long now)
+{
+    (void)now;
+    if (event->length < sizeof(event->text))
+        deneb_sd_log_enqueue(event);
+}
+#else
 static int open_selected_log(const char *path, long long now)
 {
     if (open_log_location(path, now) == 0)
@@ -407,6 +560,7 @@ static void publish_event(const deneb_diag_event_t *event, long long now)
     close_log_file();
     next_check_ms = now + DENEB_DIAG_RECHECK_MS;
 }
+#endif
 
 static void lifecycle_event(const char *name, long long now)
 {
@@ -419,6 +573,16 @@ static void lifecycle_event(const char *name, long long now)
 
 int deneb_diagnostics_log_open(const char *path)
 {
+#ifdef DENEB_PRINTSVC_SD_LOG
+    if (path)
+        return -1;
+    if (deneb_sd_log_running())
+        return 0;
+    if (deneb_sd_log_start())
+        return -1;
+    lifecycle_event("log_open", monotonic_ms());
+    return 0;
+#else
     if (diag_fd >= 0)
         return 0;
     int is_default = !path || strcmp(path, primary_path) == 0;
@@ -437,16 +601,24 @@ int deneb_diagnostics_log_open(const char *path)
 
     lifecycle_event("log_open", now);
     return diag_fd >= 0 ? 0 : -1;
+#endif
 }
 
 void deneb_diagnostics_log_close(void)
 {
+#ifdef DENEB_PRINTSVC_SD_LOG
+    if (deneb_sd_log_running()) {
+        lifecycle_event("log_close", monotonic_ms());
+        deneb_sd_log_stop();
+    }
+#else
     if (diag_fd >= 0)
         lifecycle_event("log_close", monotonic_ms());
     close_log_file();
     free(custom_path);
     custom_path = NULL;
     diag_path = NULL;
+#endif
     have_snapshot = 0;
     last_status_ms = 0;
     memset(&last_snapshot, 0, sizeof(last_snapshot));
@@ -460,7 +632,7 @@ void deneb_diagnostics_log_status(const deneb_status_t *status, int force)
     long long heartbeat_ms;
     int changed;
 
-    if (!status || !diag_path)
+    if (!status)
         return;
     now_ms = monotonic_ms();
     if (!log_ready(now_ms))
@@ -544,7 +716,7 @@ void deneb_diagnostics_log_status(const deneb_status_t *status, int force)
 void deneb_diagnostics_log_command(const deneb_command_t *cmd, int rc,
                                    unsigned int latency_ms)
 {
-    if (!cmd || !diag_path)
+    if (!cmd)
         return;
     long long now = monotonic_ms();
     if (!log_ready(now))
@@ -562,3 +734,4 @@ void deneb_diagnostics_log_command(const deneb_command_t *cmd, int rc,
             latency_ms);
     publish_event(&event, now);
 }
+#endif /* !DENEB_STORAGE_SESSION */

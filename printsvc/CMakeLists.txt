@@ -133,9 +133,27 @@ set_source_files_properties(
 add_library(deneb-printsvc-core STATIC ${DENEB_PRINTSVC_LIB_SOURCES})
 
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
+option(DENEB_STORAGE_SESSION "Build a manual existing-card probe for supervised RAM use" OFF)
+if(DENEB_STORAGE_SESSION)
+    if(NOT DENEB_IMAGE_STORAGE OR NOT DENEB_PRINTSVC_STATUS_ONLY)
+        message(FATAL_ERROR "The storage session requires the status-only RAM image and image storage")
+    endif()
+    add_executable(deneb-storage-session src/storage_session.c
+        ../common/print/sd_card.c ../common/print/background_action.c
+        src/diagnostics_log.c src/diagnostics_sd.c)
+    target_include_directories(deneb-storage-session PRIVATE src ../common/print)
+    target_compile_definitions(deneb-storage-session PRIVATE DENEB_IMAGE_BOOT
+        DENEB_IMAGE_STORAGE DENEB_STORAGE_SESSION DENEB_PRINTSVC_SD_LOG)
+    install(TARGETS deneb-storage-session DESTINATION /usr/bin)
+endif()
 if(DENEB_IMAGE_STORAGE)
     target_sources(deneb-printsvc-core PRIVATE ../common/print/sd_card.c)
     target_compile_definitions(deneb-printsvc-core PUBLIC DENEB_IMAGE_STORAGE)
+    if(NOT DENEB_PRINTSVC_STATUS_ONLY)
+        target_sources(deneb-printsvc-core PRIVATE src/diagnostics_sd.c)
+        target_compile_definitions(deneb-printsvc-core PRIVATE DENEB_PRINTSVC_SD_LOG)
+        target_link_libraries(deneb-printsvc-core PUBLIC pthread)
+    endif()
     add_executable(deneb-storage-status src/storage_status.c)
     target_link_libraries(deneb-storage-status PRIVATE deneb-printsvc-core)
     install(TARGETS deneb-storage-status DESTINATION /usr/bin)
@@ -262,6 +280,22 @@ if(BUILD_HOST_STUB)
         deneb-printsvc-core -Wl,--wrap=clock_gettime -Wl,--wrap=pread -Wl,--wrap=pwrite)
     add_test(NAME deneb-diagnostics-rotation-tests COMMAND deneb-diagnostics-rotation-tests)
 
+    foreach(t deneb-diagnostics-sd-tests deneb-storage-session-tests)
+        add_executable(${t} tests/test_diagnostics_sd.c src/diagnostics_sd.c src/diagnostics_log.c)
+        target_compile_definitions(${t} PRIVATE DENEB_IMAGE_STORAGE DENEB_PRINTSVC_SD_LOG
+            DENEB_PRINTSVC_DIAGNOSTIC_LOG="internal.log"
+            DENEB_PRINTSVC_DIAGNOSTIC_LOG_FALLBACK="fallback.log")
+        target_include_directories(${t} PRIVATE src ../common/print)
+        target_compile_options(${t} PRIVATE -UNDEBUG)
+        target_link_libraries(${t} PRIVATE -Wl,--wrap=deneb_sd_acquire_ready
+            -Wl,--wrap=deneb_sd_lease_current -Wl,--wrap=deneb_sd_release)
+        add_test(NAME ${t} COMMAND ${t})
+        set_tests_properties(${t} PROPERTIES TIMEOUT 10)
+    endforeach()
+    target_link_libraries(deneb-diagnostics-sd-tests PRIVATE deneb-printsvc-core pthread)
+    target_compile_definitions(deneb-storage-session-tests PRIVATE DENEB_STORAGE_SESSION)
+    target_link_libraries(deneb-storage-session-tests PRIVATE -Wl,--wrap=fsync -Wl,--wrap=write)
+
     add_executable(deneb-storage-tests tests/test_sd_card.c
         src/job_control.c src/service.c src/service_context.c)
     target_compile_definitions(deneb-storage-tests PRIVATE DENEB_IMAGE_STORAGE)
@@ -303,6 +337,24 @@ if(BUILD_HOST_STUB)
     set_tests_properties(deneb-motion-firmware-verify-tests PROPERTIES TIMEOUT 45)
 endif()
 
+set(cli_test_binary deneb-printsvc)
+if(DENEB_IMAGE_STORAGE AND BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
+    # The legacy suite writes to arbitrary scratch paths. Keep that behavior
+    # confined to fixtures. Card-bound records have dedicated image tests.
+    add_library(deneb-path-fixtures OBJECT src/diagnostics_log.c
+        ../common/print/print_history.c ../common/print/material_catalog.c)
+    target_include_directories(deneb-path-fixtures PRIVATE src ../common/print)
+    target_sources(deneb-printsvc-tests PRIVATE $<TARGET_OBJECTS:deneb-path-fixtures>)
+    add_executable(deneb-cli-fixture src/main.c src/ipc_zmq.c)
+    target_compile_definitions(deneb-cli-fixture PRIVATE DENEB_PRINTSVC_HOST_STUB)
+    target_link_libraries(deneb-cli-fixture PRIVATE deneb-printsvc-core m pthread)
+    set(cli_test_binary deneb-cli-fixture)
+    foreach(fixture IN ITEMS deneb-printsvc-tests deneb-reviewed-job-tests deneb-cli-fixture)
+        target_sources(${fixture} PRIVATE tests/job_storage_fixture.c)
+        target_link_options(${fixture} PRIVATE -Wl,--wrap=deneb_sd_acquire)
+    endforeach()
+endif()
+
 find_program(SH_EXECUTABLE sh)
 if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
     # Keep this offline diagnostic out of the image and controller service.
@@ -331,7 +383,7 @@ if(SH_EXECUTABLE)
         NAME deneb-printsvc-cli-selftest
         COMMAND "${SH_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/../tools/deneb-printsvc-cli-selftest.sh"
-                "$<TARGET_FILE:deneb-printsvc>"
+                "$<TARGET_FILE:${cli_test_binary}>"
     )
     # Both binaries exercise the lifecycle code that clears the active
     # thumbnail in /tmp.
@@ -345,7 +397,7 @@ if(SH_EXECUTABLE)
         NAME deneb-printsvc-staged-install-selftest
         COMMAND "${SH_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/../tools/deneb-printsvc-staged-install-selftest.sh"
-                "$<TARGET_FILE:deneb-printsvc>"
+                "$<TARGET_FILE:${cli_test_binary}>"
     )
     set_tests_properties(deneb-printsvc-staged-install-selftest
         PROPERTIES RESOURCE_LOCK "deneb-active-thumbnail;deneb-printsvc-rss")

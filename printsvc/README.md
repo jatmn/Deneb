@@ -93,8 +93,12 @@ identity.
 
 ## Diagnostics Log
 
-`deneb-printsvc` writes comparison-oriented diagnostics to
-`/var/log/ultimaker/deneb-printsvc.log`, falling back to `/tmp` when needed.
+The full image service writes `deneb-logs/deneb-printsvc.log` on the
+accepted microSD volume. A bounded queue keeps card I/O off the serial
+loop. Each record needs a fresh storage lease. An unavailable card, full
+queue or write failure can drop records. There is no internal fallback.
+The RAM monitor keeps volatile logs. The legacy service uses
+`/var/log/ultimaker/deneb-printsvc.log`, falling back to `/tmp`.
 Normal ACK, line-number, and `flow_last_response` churn is heartbeat-throttled
 so logs do not grow rapidly during healthy serial traffic. Resend, reject,
 error, state change, latency, and lifecycle information remains visible.

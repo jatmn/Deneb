@@ -1,0 +1,366 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
+#include "diagnostics_log.h"
+#include "diagnostics_sd.h"
+#include "sd_card.h"
+
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <time.h>
+#include <unistd.h>
+
+#define LOGS "card/deneb-logs"
+#define CURRENT LOGS "/" DENEB_SD_LOG_NAME
+#define PREVIOUS CURRENT DENEB_DIAG_PREVIOUS_SUFFIX
+#define GENERATION (512 * 1024)
+
+/* Only the lease boundary is substituted. All directory, file, rotation
+ * and readback operations use ordinary files under the temporary root. */
+static int acquired, released, checks, stale_at;
+static bool ready = true;
+#ifndef DENEB_STORAGE_SESSION
+static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
+int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+#ifndef DENEB_STORAGE_SESSION
+    assert(!pthread_mutex_lock(&gate));
+    assert(!pthread_mutex_unlock(&gate));
+#endif
+    assert(acquired == released);
+    if (!ready)
+        return -1;
+    lease->volume = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(lease->volume >= 0);
+    ++acquired;
+    return 0;
+}
+
+bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
+{
+    assert(lease->volume >= 0 && acquired == released + 1);
+    if (++checks == stale_at)
+        ready = false;
+    return ready;
+}
+
+void __wrap_deneb_sd_release(deneb_sd_lease_t *lease)
+{
+    assert(acquired == released + 1);
+    assert(!close(lease->volume));
+    ++released;
+}
+
+static off_t bytes(const char *path)
+{
+    struct stat st;
+    assert(!stat(path, &st));
+    return st.st_size;
+}
+
+static bool contains(const char *path, const char *marker)
+{
+    FILE *file = fopen(path, "r");
+    assert(file);
+    bool found = false;
+    char buf[2048];
+    while (fgets(buf, sizeof(buf), file))
+        if (strstr(buf, marker))
+            found = true;
+    assert(!ferror(file) && !fclose(file));
+    return found;
+}
+
+#ifdef DENEB_STORAGE_SESSION
+#define main session_main
+#include "../src/storage_session.c"
+#undef main
+
+static unsigned prepares, syncs, fail_sync;
+static bool permit = true;
+static bool replace_log, replace_dir;
+static bool fail_write, occupy_name;
+
+ssize_t __real_write(int fd, const void *data, size_t length);
+ssize_t __wrap_write(int fd, const void *data, size_t length)
+{
+    if (fail_write) {
+        errno = ENOSPC;
+        return -1;
+    }
+    return __real_write(fd, data, length);
+}
+
+deneb_sd_state_t deneb_sd_prepare(void)
+{
+    ++prepares;
+    return permit ? DENEB_SD_READY : DENEB_SD_CHANGED;
+}
+
+deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool scan)
+{
+    assert(!scan);
+    info->partitions = 2;
+    info->data_partition = ready ? 1 : 0;
+    return ready ? DENEB_SD_READY : DENEB_SD_NO_VOLUME;
+}
+
+int __real_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+    if (++syncs == fail_sync) {
+        errno = EIO;
+        return -1;
+    }
+    if (occupy_name && syncs == 1)
+        assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    if (syncs == 1 && replace_log) {
+        assert(!rename(CURRENT, "old.log"));
+        assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    }
+    if (syncs == 3 && replace_dir) {
+        assert(!rename(LOGS, "old-dir") && !mkdir(LOGS, 0700));
+    }
+    return __real_fsync(fd);
+}
+
+static char *args[] = {"deneb-storage-session", "--use-existing", "extra", NULL};
+
+static bool attempt(void)
+{
+    return session_main(2, args) == 0;
+}
+
+static void session_tests(void)
+{
+    assert(session_main(1, args) == 2 && session_main(3, args) == 2);
+    assert(session_main(2, (char *[]){"test", "--other", NULL}) == 2);
+    assert(!prepares && !acquired);
+    permit = false;
+    assert(!attempt() && !acquired);
+    permit = true;
+    /* No empty live file after an interrupted first append. A name taken
+     * during the sync belongs to someone else, even when it is empty. */
+    fail_write = true;
+    assert(!attempt() && access(CURRENT, F_OK));
+    fail_write = false;
+    occupy_name = true;
+    assert(!attempt() && !bytes(CURRENT) && !unlink(CURRENT));
+    occupy_name = false;
+    const char *orphan = LOGS "/." DENEB_SD_LOG_NAME ".00.tmp";
+    assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    for (unsigned i = 1; i <= 3; i++) {
+        syncs = 0;
+        fail_sync = i;
+        assert(!attempt() && syncs == i);
+        if (i == 1)
+            assert(access(CURRENT, F_OK));
+    }
+    assert(!bytes(orphan) && !unlink(orphan));
+    fail_sync = 0;
+    syncs = 0;
+    replace_log = true;
+    assert(!attempt() && !bytes(CURRENT) && !unlink("old.log"));
+    replace_log = false;
+    assert(!attempt() && !bytes(CURRENT) && !unlink(CURRENT));
+    syncs = 0;
+    replace_dir = true;
+    assert(!attempt() && access(CURRENT, F_OK));
+    assert(!rmdir(LOGS) && !rename("old-dir", LOGS));
+    replace_dir = false;
+    stale_at = checks + 2;
+    assert(!attempt() && !ready);
+    ready = true;
+    syncs = 0;
+    assert(attempt() && syncs == 3 && contains(CURRENT, "event=storage_probe"));
+    assert(!unlink(CURRENT));
+
+    /* The production writer syncs the directory at publish, even without
+     * probe readback. A failed directory sync must leave the live file. */
+    int dir = open(LOGS, O_RDONLY | O_DIRECTORY);
+    assert(dir >= 0 && !flock(dir, LOCK_EX | LOCK_NB));
+    deneb_diag_event_t event = { .text = "event=log_open component=deneb-printsvc\n" };
+    event.length = strlen(event.text);
+    syncs = 0;
+    fail_sync = 2;
+    assert(deneb_diagnostics_write_sd_record(dir, &event, false) < 0 && syncs == 2);
+    assert(contains(CURRENT, "event=log_open"));
+    fail_sync = syncs = 0;
+    assert(!deneb_diagnostics_write_sd_record(dir, &event, false) && !syncs);
+    assert(!close(dir) && !unlink(CURRENT));
+}
+#else
+static void stalled_shutdown(void)
+{
+    /* The writer cannot finish log_open until after close returns. It
+     * still owns its queue and must drain it before a new writer starts. */
+    int before = acquired;
+    assert(!pthread_mutex_lock(&gate));
+    assert(!deneb_diagnostics_log_open(NULL));
+    struct timespec start, stop;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+    deneb_diagnostics_log_close();
+    assert(!clock_gettime(CLOCK_MONOTONIC, &stop));
+    long long elapsed = (stop.tv_sec - start.tv_sec) * 1000LL +
+                        (stop.tv_nsec - start.tv_nsec) / 1000000;
+    assert(elapsed < 1500);
+    assert(!deneb_sd_log_running());
+    assert(deneb_diagnostics_log_open(NULL) == -1);
+    assert(!pthread_mutex_unlock(&gate));
+
+    for (unsigned i = 0; deneb_diagnostics_log_open(NULL); ++i) {
+        assert(i < 1000);
+        nanosleep(&(struct timespec){ .tv_nsec = 1000000 }, NULL);
+    }
+    deneb_diagnostics_log_close();
+    assert(acquired == before + 4 && acquired == released);
+    assert(contains(CURRENT, "event=log_close"));
+    assert(!unlink(CURRENT));
+}
+
+static bool attempt(void)
+{
+    deneb_status_t status = {0};
+    strcpy(status.req, "idle");
+    assert(deneb_diagnostics_log_open(NULL) == 0);
+    deneb_diagnostics_log_status(&status, 1);
+    deneb_diagnostics_log_close();
+    struct stat st;
+    return !lstat(CURRENT, &st) && S_ISREG(st.st_mode) && contains(CURRENT, "event=status");
+}
+
+static void session_tests(void)
+{
+    assert(deneb_diagnostics_log_open("internal.log") == -1);
+    stalled_shutdown();
+    /* Stall card I/O. A blocking send would deadlock under this load. */
+    assert(!pthread_mutex_lock(&gate));
+    assert(!deneb_diagnostics_log_open(NULL));
+    deneb_status_t status = {0};
+    for (unsigned i = 0; i < 5000; i++)
+        deneb_diagnostics_log_status(&status, 1);
+    assert(!pthread_mutex_unlock(&gate));
+    deneb_diagnostics_log_close();
+    assert(acquired > 0 && acquired < 5000 && acquired == released);
+    assert(contains(CURRENT, "event=log_open"));
+    assert(!unlink(CURRENT));
+    /* Each event checks its own lease, including lifecycle events. */
+    int before = acquired;
+    assert(attempt() && acquired == before + 3);
+    assert(contains(CURRENT, "event=log_close"));
+    assert(!unlink(CURRENT));
+}
+#endif
+
+static void recover_first_record(void)
+{
+    /* Fill every slot, including a partial Deneb record and a symlink.
+     * Only a complete, single-link first record may be published. */
+    char path[128];
+    for (unsigned i = 0; i < 16; ++i) {
+        snprintf(path, sizeof(path), LOGS "/." DENEB_SD_LOG_NAME ".%02x.tmp", i);
+        if (i == 0) {
+            assert(!symlink("missing", path));
+            continue;
+        }
+        FILE *file = fopen(path, "wx");
+        assert(file);
+        if (i == 1 || i == 15)
+            assert(fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc", file) >= 0);
+        if (i == 2)
+            assert(fputs("event=log_open component=deneb-printsvc\n", file) >= 0);
+        if (i == 15)
+            assert(fputs(" recovered=yes\n", file) >= 0);
+        assert(!fclose(file));
+    }
+    int dir = open(LOGS, O_RDONLY | O_DIRECTORY);
+    assert(dir >= 0 && !flock(dir, LOCK_EX | LOCK_NB));
+    assert(!attempt() && access(CURRENT, F_OK) && contains(path, "recovered=yes"));
+    assert(!close(dir));
+    assert(attempt() && contains(CURRENT, "recovered=yes"));
+    assert(access(path, F_OK) && errno == ENOENT);
+    assert(!unlink(CURRENT));
+    for (unsigned i = 0; i < 15; ++i) {
+        snprintf(path, sizeof(path), LOGS "/." DENEB_SD_LOG_NAME ".%02x.tmp", i);
+        if (i == 1)
+            assert(contains(path, "component=deneb-printsvc"));
+        assert(!unlink(path));
+    }
+}
+
+int main(void)
+{
+    char tmp[] = "/tmp/deneb-log-sd-XXXXXX";
+    assert(mkdtemp(tmp) && !chdir(tmp));
+    assert(!mkdir("card", 0700) && !mkdir(LOGS, 0700));
+    session_tests();
+    recover_first_record();
+
+    ready = false;
+    assert(!attempt() && access(CURRENT, F_OK));
+    ready = true;
+    stale_at = checks + 1;
+    assert(!attempt() && !ready && access(CURRENT, F_OK));
+    ready = true;
+    assert(!rmdir(LOGS));
+    assert(!attempt() && !symlink("..", LOGS));
+    assert(!attempt() && access(DENEB_SD_LOG_NAME, F_OK));
+    assert(!unlink(LOGS) && !mkdir(LOGS, 0700));
+
+    FILE *other = fopen("unrelated", "w");
+    assert(other && fputs("not a log", other) >= 0 && !fclose(other));
+    const char *slots[] = {CURRENT, PREVIOUS};
+    for (size_t i = 0; i < 2; ++i) {
+        /* A reserved name alone cannot establish ownership on reused media. */
+        assert(!close(open(slots[i], O_WRONLY | O_CREAT | O_EXCL, 0600)));
+        assert(!attempt() && !bytes(slots[i]) && !unlink(slots[i]));
+        assert(access(CURRENT, F_OK));
+        /* An exported log line can match the old component filter. */
+        static const char unrelated[] = "event=log_open component=deneb-printsvc\nprivate notes";
+        FILE *other_log = fopen(slots[i], "wx");
+        assert(other_log && fputs(unrelated, other_log) >= 0 && !fclose(other_log));
+        assert(!attempt() && bytes(slots[i]) == sizeof(unrelated) - 1);
+        assert(contains(slots[i], "private notes") && !unlink(slots[i]));
+        assert(access(CURRENT, F_OK));
+        assert(!symlink("../../unrelated", slots[i]));
+        assert(!attempt() && !unlink(slots[i]));
+        /* A valid record still must not authorize writing a second name. */
+        FILE *valid = fopen("retained", "w");
+        assert(valid && fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n", valid) >= 0);
+        assert(!fclose(valid));
+        off_t before = bytes("retained");
+        assert(!link("retained", slots[i]));
+        assert(!attempt() && !unlink(slots[i]));
+        assert(bytes("retained") == before && !unlink("retained"));
+        assert(!mkfifo(slots[i], 0600));
+        assert(!attempt() && !unlink(slots[i]));
+        assert(!rename("unrelated", slots[i]));
+        assert(!attempt() && !rename(slots[i], "unrelated"));
+        assert(bytes("unrelated") == 9 && contains("unrelated", "not a log"));
+    }
+    assert(!unlink("unrelated"));
+
+    /* A full current file rotates on the next event, even after restart. */
+    FILE *full = fopen(CURRENT, "w");
+    assert(full && fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n", full) >= 0);
+    assert(!fseek(full, GENERATION - 1, SEEK_SET));
+    assert(fputc('\n', full) >= 0 && !fclose(full));
+    assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    assert(!attempt() && bytes(CURRENT) == GENERATION && !bytes(PREVIOUS));
+    assert(!unlink(PREVIOUS));
+    assert(attempt());
+    assert(bytes(CURRENT) > 0 && bytes(CURRENT) <= GENERATION);
+    assert(bytes(PREVIOUS) == GENERATION && contains(PREVIOUS, "event=log_open"));
+    assert(acquired == released);
+    assert(access("internal.log", F_OK) && access("fallback.log", F_OK));
+    assert(!unlink(CURRENT) && !unlink(PREVIOUS));
+    assert(!rmdir(LOGS) && !rmdir("card") && !chdir("/") && !rmdir(tmp));
+    return 0;
+}
