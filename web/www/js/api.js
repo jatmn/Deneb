@@ -21,6 +21,9 @@ Deneb.api = {
         var page = window.location.hash;
         var opts = {
             method: method,
+            /* Let the app handle a 401 even without a token. The Digest
+             * challenge is for native clients, not a browser login prompt. */
+            credentials: 'omit',
             headers: { 'X-Deneb-Request': '1' }
         };
         if (signal) opts.signal = signal;

@@ -85,6 +85,7 @@ typedef struct {
     char path[HTTP_MAX_PATH];
     char authorization[HTTP_HEADER_VALUE_SIZE];
 #ifdef DENEB_IMAGE_ADMIN
+    int image_https;
     char upload_key[UPLOAD_KEY_LEN + 1];
 #endif
     char upload_path[sizeof(UPLOAD_FILE_TEMPLATE)];
@@ -284,13 +285,25 @@ static int create_listen_socket_at(const char *path)
         return -1;
     }
 
+#ifdef DENEB_IMAGE_ADMIN
+    /* lighttpd and the API share an owner. Only that owner may assert
+     * X-Deneb-HTTPS. Set permissions before accepting any connections. */
+    const mode_t mode = 0600;
+#else
+    const mode_t mode = 0660;
+#endif
+    if (chmod(path, mode) < 0) {
+        perror("chmod");
+        close(fd);
+        unlink(path);
+        return -1;
+    }
     if (listen(fd, 8) < 0) {
         perror("listen");
         close(fd);
         return -1;
     }
 
-    chmod(path, 0660);
     set_nonblocking(fd);
     return fd;
 }
@@ -789,6 +802,9 @@ static int route_completed_upload(upload_t *upload, http_response_t *resp)
              saved->multipart_boundary);
     req.content_length = saved->content_length;
     req.upload_size = saved->upload_size;
+#ifdef DENEB_IMAGE_ADMIN
+    req.image_https = saved->image_https;
+#endif
     if (saved->authorization[0]) {
         snprintf(req.authorization, sizeof(req.authorization), "%s",
                  saved->authorization);
@@ -880,6 +896,7 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
         return -1;
     snprintf(saved->path, sizeof(saved->path), "%s", req->path);
 #ifdef DENEB_IMAGE_ADMIN
+    saved->image_https = req->image_https;
     snprintf(saved->upload_key, sizeof(saved->upload_key), "%s", req->upload_key);
 #endif
     const char *authorization = api_http_authorization(req);

@@ -364,7 +364,7 @@ async function jobsLogin() {
         window: {location},
         document: {addEventListener() {}, getElementById: id => elements[id]},
         localStorage: {
-            getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value),
+            getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
             removeItem: key => stored.delete(key)
         },
         EventSource: function(url) { streams.push(url); },
@@ -376,7 +376,33 @@ async function jobsLogin() {
     const {Deneb: app} = client;
     app.i18n = {t: key => key};
     app.ui.showError = key => errors.push(key);
-    await assert.rejects(app.api.get('/deneb/print_jobs'));
+    assert.equal(app.api.token, null);
+    const stalePage = app.api.get('/deneb/print_jobs');
+    location.hash = '#/about';
+    await assert.rejects(stalePage);
+    assert.equal(location.hash, '#/about');
+    location.hash = '#/jobs';
+    const staleSession = app.api.get('/deneb/print_jobs');
+    app.api.setToken('replacement');
+    await assert.rejects(staleSession);
+    assert.equal(app.api.token, 'replacement');
+    assert.equal(location.hash, '#/jobs');
+    app.api.setToken(null);
+    await assert.rejects(app.api.post('/deneb/auth', {password: 'bad'}));
+    assert.equal(location.hash, '#/jobs');
+    const requests = [];
+    client.fetch = async (url, options) => {
+        requests.push({url, options});
+        return {status: 401};
+    };
+    app.ui.showPage = () => {};
+    app.ui.updateJobsPage = () => {};
+    app.route();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, '/api/v1/deneb/print_jobs');
+    assert.equal(requests[0].options.credentials, 'omit');
+    assert.equal(requests[0].options.headers.Authorization, undefined);
     assert.equal(location.hash, '#/login');
     assert.match(app.ui.pages.login(), /autocomplete="current-password"/);
     assert.doesNotMatch(app.ui.pages.login(), /Deneb\.setup/);

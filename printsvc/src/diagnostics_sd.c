@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -23,7 +24,8 @@
 bool deneb_sd_log_file_valid(int dir, int fd, const struct stat *st, bool created)
 {
     struct stat parent;
-    if (!S_ISREG(st->st_mode) || st->st_nlink != 1 ||
+    if (!S_ISREG(st->st_mode) || st->st_nlink != 1 || st->st_uid != geteuid() ||
+        (st->st_mode & 07777) != 0600 ||
         fstat(dir, &parent) || st->st_dev != parent.st_dev)
         return false;
     if (!st->st_size)
@@ -37,23 +39,6 @@ bool deneb_sd_log_file_valid(int dir, int fd, const struct stat *st, bool create
     return n == (ssize_t)sizeof(header) && !memcmp(header, DENEB_SD_LOG_HEADER, sizeof(header));
 }
 
-static bool valid_slot(int dir, const char *name)
-{
-    struct stat st;
-    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW))
-        return errno == ENOENT;
-    if (!S_ISREG(st.st_mode))
-        return false;
-    int fd = openat(dir, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0)
-        return false;
-    struct stat opened;
-    bool ok = !fstat(fd, &opened) && opened.st_dev == st.st_dev &&
-              opened.st_ino == st.st_ino && deneb_sd_log_file_valid(dir, fd, &opened, false);
-    close(fd);
-    return ok;
-}
-
 static bool current_directory(const deneb_sd_lease_t *lease, int dir)
 {
     struct stat data, logs, current;
@@ -63,11 +48,30 @@ static bool current_directory(const deneb_sd_lease_t *lease, int dir)
            logs.st_dev == current.st_dev && logs.st_ino == current.st_ino;
 }
 
+#ifndef DENEB_STORAGE_SESSION
+/* Only the writer changes the pin after startup. The producer tags each
+ * packet without touching either filesystem on the controller loop. */
+static int approval = -1;
+static atomic_uint generation;
+#endif
+
 static int store_event(const deneb_diag_event_t *event, bool verify_write)
 {
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     if (deneb_sd_acquire_ready(&lease))
         return -1;
+#ifndef DENEB_STORAGE_SESSION
+    if (approval < 0 || !deneb_sd_approval_current(approval)) {
+        /* First enrollment or a replacement begins a new logging session.
+         * Discard the triggering packet and all others queued before it. */
+        if (approval >= 0)
+            close(approval);
+        approval = deneb_sd_pin_approval();
+        atomic_fetch_add(&generation, 1);
+        deneb_sd_release(&lease);
+        return -1;
+    }
+#endif
     int rc = -1;
     int dir = openat(lease.volume, "deneb-logs",
                      O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -77,8 +81,6 @@ static int store_event(const deneb_diag_event_t *event, bool verify_write)
         /* The lease is shared. Serialize rotation and scratch recovery
          * with the console probe until close(dir) releases this lock. */
         if (!flock(dir, LOCK_EX | LOCK_NB) && current_directory(&lease, dir) &&
-            valid_slot(dir, DENEB_SD_LOG_NAME) &&
-            valid_slot(dir, DENEB_SD_LOG_NAME DENEB_DIAG_PREVIOUS_SUFFIX) &&
             !deneb_diagnostics_write_sd_record(dir, event, verify_write) &&
             (!verify_write || (!fsync(lease.volume) && current_directory(&lease, dir))))
             rc = 0;
@@ -109,17 +111,25 @@ static void *run_writer(void *unused)
     deneb_diag_event_t event;
     bool failed = false;
     for (;;) {
-        ssize_t n = recv(queue[1], event.text, sizeof(event.text), 0);
+        unsigned session;
+        struct iovec parts[] = {{&session, sizeof(session)}, {event.text, sizeof(event.text)}};
+        struct msghdr packet = {.msg_iov = parts, .msg_iovlen = 2};
+        ssize_t n = recvmsg(queue[1], &packet, 0);
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0)
             break;
-        event.length = (size_t)n;
+        if ((size_t)n <= sizeof(session) || (packet.msg_flags & MSG_TRUNC) ||
+            session != atomic_load(&generation))
+            continue;
+        event.length = (size_t)n - sizeof(session);
         bool unavailable = store_event(&event, false) != 0;
         if (unavailable && !failed)
             fputs("deneb-printsvc: cannot save diagnostics, check microSD and log files\n", stderr);
         failed = unavailable;
     }
+    if (approval >= 0)
+        close(approval);
     close(queue[1]);
     /* Last access to shared writer state. Only now can start reuse it. */
     atomic_store(&writer_active, 0);
@@ -138,12 +148,15 @@ int deneb_sd_log_start(void)
         return -1;
     }
     int bytes = 8192;
+    approval = deneb_sd_pin_approval();
     atomic_store(&writer_active, 1);
     int failed = setsockopt(queue[0], SOL_SOCKET, SO_SNDBUF, &bytes, sizeof(bytes)) ||
                  pthread_create(&writer, &attr, run_writer, NULL);
     pthread_attr_destroy(&attr);
     if (!failed)
         return 0;
+    if (approval >= 0)
+        close(approval);
     close(queue[0]);
     close(queue[1]);
     queue[0] = queue[1] = -1;
@@ -158,7 +171,10 @@ bool deneb_sd_log_running(void)
 
 void deneb_sd_log_enqueue(const deneb_diag_event_t *event)
 {
-    (void)send(queue[0], event->text, event->length, MSG_DONTWAIT | MSG_NOSIGNAL);
+    unsigned session = atomic_load(&generation);
+    struct iovec parts[] = {{&session, sizeof(session)}, {(void *)event->text, event->length}};
+    struct msghdr packet = {.msg_iov = parts, .msg_iovlen = 2};
+    (void)sendmsg(queue[0], &packet, MSG_DONTWAIT | MSG_NOSIGNAL);
 }
 
 void deneb_sd_log_stop(void)

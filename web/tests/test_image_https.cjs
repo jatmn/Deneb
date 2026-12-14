@@ -164,6 +164,7 @@ touch changed
     assert.notEqual(broken.status, 0, 'lighttpd accepted an unusable TLS identity');
 
     const owner = await start(api, [], () => fs.existsSync(socket));
+    assert.equal(fs.statSync(socket).mode & 0o777, 0o600);
     const proxy = await start(lighttpd, ['-D', '-f', 'test.conf'], log => log.includes('server started'));
     const base = descriptors(owner);
     const proxyBase = descriptors(proxy);
@@ -171,6 +172,8 @@ touch changed
     function request(secure, url, method = 'GET', body = '', headers = {}, trusted = true, hold = false) {
         return new Promise((resolve, reject) => {
             const req = (secure ? https : http).request({
+                // null exercises the API directly, without proxy headers.
+                socketPath: secure === null ? socket : undefined,
                 host: '127.0.0.1', port: secure ? tlsPort : port,
                 path: url, method, servername: 'deneb.local', agent: false,
                 ca: trusted ? identity.toString() : undefined,
@@ -218,6 +221,8 @@ touch changed
     assert.equal((await request(false, '/api/v1/deneb/events')).status, 403);
     assert.equal((await request(false, cluster, 'GET', '', { Authorization: 'Bearer test' })).status, 403);
     assert.equal((await request(false, cluster)).data, '[]');
+    // An invalid marker would be rejected by the API if lighttpd forwarded it.
+    assert.equal((await request(false, cluster, 'GET', '', {'x-deneb-https': '0'})).data, '[]');
 
     // Lighttpd must reject declared over-limit bodies before reading them
     // or forwarding a request to the application's Unix socket.
@@ -327,7 +332,18 @@ touch changed
     fs.chmodSync(pairFile, 0o644);
     assert.equal(await pair(open, code), 403);
     fs.chmodSync(pairFile, 0o600);
+    const proposed = JSON.stringify({...JSON.parse(body), pairing_code: code});
+    assert.equal((await request(null, setup, 'POST', proposed, web)).status, 403);
+    assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
     assert.equal(await pair(open, code), 200);
+    // In Open Access, transport is the only barrier protecting saved history.
+    for (const secure of [null, false]) {
+        const denied = await request(secure, jobs, 'GET', '', secure === null ? {} : {'x-deneb-https': '1'});
+        assert.equal(denied.status, 403);
+        assert.doesNotMatch(denied.data, /private\.gcode/);
+    }
+    assert.equal((await request(null, jobs, 'GET', '', {'X-Deneb-HTTPS': ['1', '1']})).status, 400);
+    assert.deepEqual(JSON.parse((await request(true, jobs, 'GET', '', {'X-Deneb-HTTPS': '0'})).data).history, saved);
     assert.deepEqual(JSON.parse((await request(true, jobs)).data).history, saved);
     assert.equal((await wifi(fixture, {'X-Deneb-HTTPS': '1'}, false)).status, 403);
     assert.equal((await request(false, diagnostics)).status, 403);
@@ -583,6 +599,7 @@ touch changed
     assert.equal(await pair(JSON.parse(body), issue()), 200);
     assert.equal(await pair(open, issue()), 401);
     assert.equal((await request(false, auth, 'POST', body)).status, 403);
+    assert.equal((await request(null, auth, 'POST', body, web)).status, 403);
     const login = await request(true, auth, 'POST', body, web);
     assert.equal(login.status, 200);
     const { token } = JSON.parse(login.data);

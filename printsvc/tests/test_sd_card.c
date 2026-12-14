@@ -124,10 +124,15 @@ static int fixture_stat(int fd, struct stat *st)
 
 /* Every mount syscall is substituted at compile time. Moving the fixture
  * tree into an empty directory simulates publication of a detached mount. */
+static bool fat_only, fat, masked;
 static int fixture_SYS_fsopen(const char *type, unsigned flags)
 {
     assert(flags == FSOPEN_CLOEXEC && deneb_background_action_running(SD_LOCK));
     assert(!strcmp(type, "ext4") || !strcmp(type, "vfat"));
+    fat = !strcmp(type, "vfat");
+    masked = false;
+    if (fat_only && !fat)
+        return -1;
     return open(".", O_DIRECTORY | O_RDONLY);
 }
 
@@ -135,7 +140,12 @@ static int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *va
 {
     assert(fd >= 0 && aux == 0);
     if (cmd == FSCONFIG_CMD_CREATE) {
-        assert(!key && !value);
+        assert(!key && !value && masked == fat);
+        return 0;
+    }
+    if (cmd == FSCONFIG_SET_STRING && !strcmp(key, "fmask")) {
+        assert(fat && !masked && !strcmp(value, "0177"));
+        masked = true;
         return 0;
     }
     assert(cmd == FSCONFIG_SET_STRING && !strcmp(key, "source"));
@@ -352,6 +362,15 @@ static void check_acceptance(void)
     assert(!stat(SD_RECEIPT, &st) && st.st_size == 32 && !(st.st_mode & 077));
     int pin = deneb_sd_pin_approval();
     assert(pin >= 0 && deneb_sd_approval_current(pin));
+    const char *invalid[] = {"", "bad", "00000000000000000000000000000000",
+                             "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+                             "aaaaaaaaxaaaaaaaaaaaaaaaaaaaaaaa", "a\nb"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        put(SD_RECEIPT, invalid[i]);
+        assert(deneb_sd_pin_approval() < 0 && !deneb_sd_approval_current(pin));
+    }
+    identity(SD_RECEIPT, 'a');
+    assert(deneb_sd_approval_current(pin));
     assert(!unlink(SD_RECEIPT) && deneb_sd_prepare() == DENEB_SD_READY);
     assert(!deneb_sd_approval_current(pin) && !close(pin));
     assert(!deneb_sd_acquire_ready(&background));
@@ -576,7 +595,10 @@ static void check_mount(void)
     assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
     assert(!mounted && !unlink(stale));
     token = deneb_sd_offer_replacement();
+    fat_only = true;
     assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_READY);
+    assert(fat && masked);
+    fat_only = false;
     assert(tried[0] == 5 && tried[1] == 2 && mounted == makedev(179, 2));
     assert(!access(SD_SPOOL, F_OK) && !access(SD_DATA "/deneb-logs", F_OK));
     field_t saved;
