@@ -31,6 +31,18 @@ The probe then signed on, matched the three signature bytes, read the two
 populated ranges of a synthetic application and left the session.
 The original serial speeds were restored. A socket peer was refused.
 
+## Manual full build
+
+**HOST** The [manual image run](https://github.com/jatmn/Deneb/actions/runs/49191502298)
+at `b42391f02486a1f52225720e45facf8b7c40f6e8` used the host toolchain
+cache and rebuilt the target. The archive digest and all four inner
+checksums matched. The 10,554,681-byte RAM image has SHA-256
+`2661802c5376d604540dbeba2f0a43c31e19c2e810c7de7e8156009a8c52ec61`
+and CRC-32 `c6d07a38`. Its appended device tree passed the probe audit.
+The embedded filesystem contained the readback verifier and the same
+carried HEX as the checkout. Only the status service and touchscreen
+had Deneb startup links.
+
 ## Remaining work
 
 These tests cannot establish physical reset behaviour, controller identity,
