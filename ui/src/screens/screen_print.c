@@ -424,7 +424,7 @@ static lv_obj_t *open_review(void)
 #ifdef DENEB_RAM_PREVIEW
 static void refresh_review(void)
 {
-    if (usb_media_id(-1) != listed_drive)
+    if (usb_media_current() != listed_drive)
         screen_mgr_pop();
 }
 #endif
@@ -442,7 +442,7 @@ static void review_cb(lv_event_t *e)
 #ifdef DENEB_RAM_PREVIEW
     if (scanning)
         return;
-    if (!listed_drive || usb_media_id(-1) != listed_drive) {
+    if (!listed_drive || usb_media_current() != listed_drive) {
         populate_file_list();
         return;
     }
@@ -661,14 +661,15 @@ static void refresh_usb(void)
     if (!file_list)
         return;
     usb_child_finished(&retired_reader);
+    unsigned long long drive = usb_media_current();
     if (scanning) {
         if (!atomic_load(&scan.done)) {
-            if (!discard_scan && usb_media_id(-1) != listed_drive)
+            if (!discard_scan && drive != listed_drive)
                 populate_file_list();
             return;
         }
         scanning = false;
-        if (discard_scan || usb_media_id(-1) != scan.drive) {
+        if (discard_scan || drive != scan.drive) {
             free(atomic_exchange(&scan.pixels, NULL));
             populate_file_list();
             return;
@@ -689,7 +690,7 @@ static void refresh_usb(void)
         draw_file_list(scan.pending ? "usb.waiting" :
                        !scan.ok ? "update.incomplete" : scan.result.limited ? "print.limit" :
                        file_count ? NULL : "print.no_files");
-    } else if (usb_media_id(-1) != listed_drive) {
+    } else if (drive != listed_drive) {
         populate_file_list();
     } else if (scan.pending && !listing_blocked()) {
         /* Coalesce refresh requests while the old read drains. Do not
@@ -733,7 +734,7 @@ static void populate_file_list(void)
         draw_file_list("update.scanning");
         return;
     }
-    listed_drive = usb_media_id(-1);
+    listed_drive = usb_media_current();
     retry_listing = listed_drive && listing_blocked();
     if (retry_listing) {
         draw_file_list("usb.waiting");
