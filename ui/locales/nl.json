@@ -192,6 +192,8 @@
   "frame_lighting.on": "Frameverlichting aan",
   "frame_lighting.setting_fmt": "Instelling: %s op %d%%",
   "frame_lighting.off": "Frameverlichting uit",
+  "frame_lighting.brightness_fmt": "Helderheid: %d%%",
+  "frame_lighting.status_fmt": "Opgeslagen: %s op %d%%",
   "factory_reset.warning": "Fabrieksreset wist lokale printerinstellingen en herstart.",
   "factory_reset.started": "Fabrieksreset gestart",
   "digital_factory.title": "Digital Factory",

@@ -192,6 +192,8 @@
   "frame_lighting.on": "框架灯开",
   "frame_lighting.setting_fmt": "设置：%s，亮度 %d%%",
   "frame_lighting.off": "框架灯关",
+  "frame_lighting.brightness_fmt": "亮度：%d%%",
+  "frame_lighting.status_fmt": "已保存：%s，亮度 %d%%",
   "factory_reset.warning": "恢复出厂设置会清除本地打印机设置并重启。",
   "factory_reset.started": "恢复出厂设置已开始",
   "digital_factory.title": "Digital Factory",

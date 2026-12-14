@@ -192,6 +192,8 @@
   "frame_lighting.on": "Rahmenlicht an",
   "frame_lighting.setting_fmt": "Einstellung: %s bei %d%%",
   "frame_lighting.off": "Rahmenlicht aus",
+  "frame_lighting.brightness_fmt": "Helligkeit: %d%%",
+  "frame_lighting.status_fmt": "Gespeichert: %s bei %d%%",
   "factory_reset.warning": "Werkseinstellungen löschen lokale Druckereinstellungen und starten neu.",
   "factory_reset.started": "Zurücksetzen gestartet",
   "digital_factory.title": "Digital Factory",

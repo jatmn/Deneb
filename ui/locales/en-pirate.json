@@ -180,6 +180,8 @@
   "frame_lighting.on": "Lanterns On",
   "frame_lighting.setting_fmt": "Lanterns: %s at %d%%",
   "frame_lighting.off": "Lanterns Off",
+  "frame_lighting.brightness_fmt": "Lantern glow: %d%%",
+  "frame_lighting.status_fmt": "Stowed: %s at %d%%",
   "factory_reset.warning": "Factory reset scuttles local printer settings and reboots.",
   "factory_reset.started": "Factory reset started",
   "factory_reset.tap_again": "Tap again to scuttle settings",
