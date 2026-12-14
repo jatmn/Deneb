@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -104,6 +105,7 @@ static void *run_writer(void *unused)
 {
     (void)unused;
     deneb_diag_event_t event;
+    bool failed = false;
     for (;;) {
         ssize_t n = recv(queue[1], event.text, sizeof(event.text), 0);
         if (n < 0 && errno == EINTR)
@@ -111,7 +113,10 @@ static void *run_writer(void *unused)
         if (n <= 0)
             break;
         event.length = (size_t)n;
-        (void)store_event(&event, false);
+        bool unavailable = store_event(&event, false) != 0;
+        if (unavailable && !failed)
+            fputs("deneb-printsvc: cannot save diagnostics, check microSD and log files\n", stderr);
+        failed = unavailable;
     }
     close(queue[1]);
     /* Last access to shared writer state. Only now can start reuse it. */

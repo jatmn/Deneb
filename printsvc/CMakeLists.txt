@@ -294,7 +294,7 @@ if(BUILD_HOST_STUB)
     endforeach()
     target_link_libraries(deneb-diagnostics-sd-tests PRIVATE deneb-printsvc-core pthread)
     target_compile_definitions(deneb-storage-session-tests PRIVATE DENEB_STORAGE_SESSION)
-    target_link_libraries(deneb-storage-session-tests PRIVATE -Wl,--wrap=fsync)
+    target_link_libraries(deneb-storage-session-tests PRIVATE -Wl,--wrap=fsync -Wl,--wrap=write)
 
     add_executable(deneb-storage-tests tests/test_sd_card.c
         src/job_control.c src/service.c src/service_context.c)

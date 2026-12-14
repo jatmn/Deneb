@@ -85,6 +85,17 @@ static bool contains(const char *path, const char *marker)
 static unsigned prepares, syncs, fail_sync;
 static bool permit = true;
 static bool replace_log, replace_dir;
+static bool fail_write, occupy_name;
+
+ssize_t __real_write(int fd, const void *data, size_t length);
+ssize_t __wrap_write(int fd, const void *data, size_t length)
+{
+    if (fail_write) {
+        errno = ENOSPC;
+        return -1;
+    }
+    return __real_write(fd, data, length);
+}
 
 deneb_sd_state_t deneb_sd_prepare(void)
 {
@@ -107,6 +118,8 @@ int __wrap_fsync(int fd)
         errno = EIO;
         return -1;
     }
+    if (occupy_name && syncs == 1)
+        assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     if (syncs == 1 && replace_log) {
         assert(!rename(CURRENT, "old.log"));
         assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
@@ -132,11 +145,24 @@ static void session_tests(void)
     permit = false;
     assert(!attempt() && !acquired);
     permit = true;
+    /* No empty live file after an interrupted first append. A name taken
+     * during the sync belongs to someone else, even when it is empty. */
+    fail_write = true;
+    assert(!attempt() && access(CURRENT, F_OK));
+    fail_write = false;
+    occupy_name = true;
+    assert(!attempt() && !bytes(CURRENT) && !unlink(CURRENT));
+    occupy_name = false;
+    const char *orphan = LOGS "/." DENEB_SD_LOG_NAME ".00.tmp";
+    assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     for (unsigned i = 1; i <= 3; i++) {
         syncs = 0;
         fail_sync = i;
         assert(!attempt() && syncs == i);
+        if (i == 1)
+            assert(access(CURRENT, F_OK));
     }
+    assert(!bytes(orphan) && !unlink(orphan));
     fail_sync = 0;
     syncs = 0;
     replace_log = true;
