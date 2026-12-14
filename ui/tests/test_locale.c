@@ -74,14 +74,14 @@ static void test_overlay(void)
 
 int main(int argc, char **argv)
 {
-    static const struct { const char *code; const char *home; } languages[] = {
-        {"en", "Home"},
-        {"de", "Startseite"},
-        {"en-1337", "H0m3"},
-        {"en-pirate", "Home Port"},
-        {"fr", "Accueil"},
-        {"nl", "Startpagina"},
-        {"zh-Hans", "主页"},
+    static const struct { const char *code, *home, *page; } languages[] = {
+        {"en", "Home", "Page"},
+        {"de", "Startseite", "Seite"},
+        {"en-1337", "H0m3", "P4g3"},
+        {"en-pirate", "Home Port", "Chart"},
+        {"fr", "Accueil", "Page"},
+        {"nl", "Startpagina", "Pagina"},
+        {"zh-Hans", "主页", "#"},
     };
     const char key[] = "menu.status";
     assert(locale_get(key) == key);
@@ -106,8 +106,7 @@ int main(int argc, char **argv)
         assert(*light && *save && strcmp(light, save));
         assert((!strcmp(light, "Light unknown. Choose On or Off.")) == english);
         assert((!strcmp(save, "Save unconfirmed. Choose On or Off.")) == english);
-        const char *page = locale_get("print.page");
-        assert(*page && strcmp(page, "print.page"));
+        assert(strcmp(locale_get("print.page"), languages[i].page) == 0);
         assert((!strcmp(local, "Local file scan incomplete")) == english);
         assert((!strcmp(usb, "USB scan incomplete")) == english);
         assert(strcmp(locale_get("print_conflict.required"), "File requires") == 0);

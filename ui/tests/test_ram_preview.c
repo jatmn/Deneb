@@ -639,12 +639,17 @@ static void check_usb_review(void)
     assert(selected_idx == 0);
     lv_obj_t *pager = lv_obj_get_child(overflow, -1);
     assert(lv_obj_has_state(lv_obj_get_child(pager, 0), LV_STATE_DISABLED));
-    /* A late lookup on Next preserves the request without reading a
-     * directory until a fresh identity matches the original disk. */
+    /* Even if Next itself is a second miss, retain the page without
+     * reading a directory until a fresh identity matches the disk. */
     miss_identity = true;
+    screen_print.refresh();
     lv_obj_send_event(lv_obj_get_child(pager, -1), LV_EVENT_CLICKED, NULL);
     assert(retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
     assert(has_text(overflow, locale_get("update.scanning")));
+    screen_print.refresh();
+    screen_print.refresh();
+    assert(retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
+    assert(!has_text(overflow, locale_get("preview.no_usb")));
     miss_identity = false;
     finish_scan();
     assert(selected_idx == -1 && !selected_name[0] && !selected_path[0]);
@@ -678,6 +683,9 @@ static void check_usb_review(void)
     assert(retry_listing && !scanning && file_offset == MAX_FILES);
     assert(has_text(overflow, locale_get("usb.waiting")));
     assert(!has_text(overflow, locale_get("update.scanning")));
+    screen_print.refresh();
+    assert(scan.pending && retry_listing && file_offset == MAX_FILES);
+    assert(has_text(overflow, locale_get("usb.waiting")));
     miss_identity = false;
     screen_print.refresh();
     assert(scan.pending && !scanning && has_text(overflow, locale_get("usb.waiting")));
@@ -701,11 +709,23 @@ static void check_usb_review(void)
     /* The same rule holds when the replacement arrives during a missed lookup. */
     miss_identity = true;
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    screen_print.refresh();
     assert(retry_listing && !scanning && file_offset == MAX_FILES);
     ++mount_id;
     miss_identity = false;
     finish_scan();
     assert(file_count == MAX_FILES && !file_offset && has_text(overflow, "Page 1"));
+    /* Confirmed removal drops a queued page and clears the pager. */
+    miss_identity = true;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    screen_print.refresh();
+    assert(retry_listing && !scanning && file_offset == MAX_FILES);
+    usb_present = false;
+    miss_identity = false;
+    screen_print.refresh();
+    assert(!retry_listing && !scanning && !file_offset && !file_count);
+    assert(has_text(overflow, locale_get("preview.no_usb")));
+    usb_present = true;
     assert(!unlink("usb/extra.gcode"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();

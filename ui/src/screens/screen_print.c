@@ -441,11 +441,11 @@ static lv_obj_t *open_review(void)
 }
 
 #ifdef DENEB_RAM_PREVIEW
-/* A single missed UI poll can be scheduling delay. Keep the current screen
- * for one tick without accepting a scan result. Two misses clear it. */
+/* Two missed polls clear stale rows or an open review. A queued page
+ * has no rows to expose, so wait for a confirmed identity or removal. */
 static bool missed_lookup;
 
-static bool refresh_drive(unsigned long long *drive)
+static bool refresh_drive(unsigned long long *drive, bool page_change)
 {
     if (usb_media_lookup(drive)) {
         missed_lookup = false;
@@ -453,13 +453,13 @@ static bool refresh_drive(unsigned long long *drive)
     }
     bool repeated = missed_lookup;
     missed_lookup = true;
-    return repeated;
+    return repeated && !page_change && !retry_listing;
 }
 
 static void refresh_review(void)
 {
     unsigned long long drive;
-    if (refresh_drive(&drive) && drive != listed_drive)
+    if (refresh_drive(&drive, false) && drive != listed_drive)
         screen_mgr_pop();
 }
 #endif
@@ -478,7 +478,7 @@ static void review_cb(lv_event_t *e)
     if (scanning)
         return;
     unsigned long long drive;
-    if (!refresh_drive(&drive)) {
+    if (!refresh_drive(&drive, false)) {
         lv_label_set_text(status_msg, locale_get("update.incomplete"));
         return;
     }
@@ -712,7 +712,7 @@ static void refresh_usb(void)
         return;
     usb_child_finished(&retired_reader);
     unsigned long long drive;
-    if (!refresh_drive(&drive))
+    if (!refresh_drive(&drive, false))
         return;
     if (scanning) {
         if (!atomic_load(&scan.done)) {
@@ -768,7 +768,7 @@ static void refresh_usb(void)
 static void load_file_page(unsigned offset, bool refresh)
 {
     unsigned long long drive;
-    if (!refresh_drive(&drive)) {
+    if (!refresh_drive(&drive, !refresh)) {
         if (!scanning && (!refresh || !listed_drive)) {
             load_usb_page(listed_drive, offset, true);
             return;
