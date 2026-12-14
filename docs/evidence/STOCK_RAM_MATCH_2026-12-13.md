@@ -1,6 +1,7 @@
 # Step 2 — stock application verified in RAM
 
-**TARGET · PASSED, 2026-12-13.** On one UltiMaker 2+ Connect, the
+**TARGET · RAM read PASSED, recovery BLOCKED, 2026-12-13.**
+On one UltiMaker 2+ Connect, the
 bootloader read the entire stock application from USB into RAM. Deneb
 measured it in place. The observed byte count, CRC-32 and SHA-256 all
 matched the [pinned application](STOCK_RECOVERY_PREFLIGHT_2026-12-11.md#files-and-offsets).
@@ -87,6 +88,17 @@ after the test and matched each other. They covered the bootloader,
 environment, factory data, kernel, user partition and the first 324
 firmware blocks of 64 KiB each. The writable overlay was excluded.
 The test requested no flash write, motion or heating.
+
+**HOST** The firmware comparison covered 21,233,664 bytes
+(`324 × 65,536`). The RAM check included all 21,233,843 bytes.
+The final 179 bytes of the stock file start at firmware partition
+offset `0x1440000`, where the [backed-up writable overlay begins](STOCK_RAM_READ_2026-12-12.md#host--files-and-backups).
+Rechecking the backup confirmed that the first 324 blocks match the
+file and the following 179-byte range differs. These comparisons
+cannot establish which sectors recovery would change or whether
+settings would survive.
+
+## Remaining work
 
 This supplies the full-file RAM read and checksum evidence for
 [Phase 0 item 3](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline)
