@@ -246,7 +246,7 @@ sh tools/ssh-bootstrap-patch-selftest.sh
 sh tools/png-to-rgb565-selftest.sh
 shellcheck tools/render-deneb-mark.sh
 sha256sum --strict --check assets/branding/deneb-mark.sha256
-shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/fwtool-trailer.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh tools/check-install-candidate.sh tools/build-first-install.sh tools/first-install-selftest.sh packages/first-install/update.sh
+shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/fwtool-trailer.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh tools/check-install-candidate.sh tools/build-first-install.sh tools/check-first-install.sh tools/first-install-selftest.sh packages/first-install/update.sh
 bash tools/rehearse-install-selftest.sh
 bash tools/first-install-selftest.sh
 bash tools/check-image-update-selftest.sh

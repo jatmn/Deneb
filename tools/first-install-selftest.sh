@@ -38,6 +38,36 @@ grep -q 'usage:' log
 [[ ! -e refused ]]
 build --verify-only signed/test.deneb verify
 (cd verify && sha256sum --check SHA256SUMS)
+archive=verify/Deneb_verify_only.img
+compare() { bash "$here/check-first-install.sh" "$@"; }
+reject_archive() {
+    local reason=$1
+    shift
+    if compare "$@" >log 2>&1; then fail "accepted $reason"; fi
+    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
+}
+# Require an independent deterministic rebuild, even without a sidecar.
+cp "$archive" copy.img
+compare copy.img signed/test.deneb public >log
+grep -Fq "SHA-256 $(sha256sum < copy.img | cut -c1-64)" log
+ln -s copy.img link.img
+reject_archive 'regular files' link.img signed/test.deneb public
+ln signed/test.deneb alias.img
+reject_archive 'separate files' alias.img signed/test.deneb public
+reject_archive 'invalid signature' copy.img image public
+openssl genpkey -algorithm ED25519 | openssl pkey -pubout -out wrong.pub
+reject_archive 'invalid signature' copy.img signed/test.deneb wrong.pub
+truncate -s 4097 wrong.pub
+reject_archive 'oversized public key' copy.img signed/test.deneb wrong.pub
+differs='archive differs'
+bash "$here/prepare-image-update.sh" image private 1.2.4 2022.4.4 newer >/dev/null
+reject_archive "$differs" copy.img newer/test.deneb public
+head -c -1 "$archive" > altered.img
+reject_archive "$differs" altered.img signed/test.deneb public
+cp "$archive" altered.img
+printf X >> altered.img
+reject_archive "$differs" altered.img signed/test.deneb public
+
 mkdir verify/extracted
 tar -xf verify/Deneb_verify_only.img -C verify/extracted
 cmp image verify/extracted/firmware.bin
@@ -50,6 +80,15 @@ cat > expected-call <<'CALL'
 /sbin/sysupgrade -T -n "$candidate" || fail 'stock image check'
 CALL
 grep 'sysupgrade' "$script" | grep -v '^check ' | diff -u expected-call -
+
+# Change a single byte of each member without altering the tar headers.
+for member in update.sh firmware.bin; do
+    offset=$(tar --block-number -tf "$archive" "$member" | awk 'NR == 1 { print ($2+1)*512 }')
+    cmp -n "$(stat -c %s "verify/extracted/$member")" -i "$offset:0" "$archive" "verify/extracted/$member"
+    cp "$archive" altered.img
+    printf X | dd of=altered.img bs=1 seek="$offset" conv=notrunc status=none
+    reject_archive "$differs" altered.img signed/test.deneb public
+done
 
 # The old fwtool reads the outer information record. Its CRC includes the
 # unmodified inner printer image. Normal Deneb updates must reject this alias.
