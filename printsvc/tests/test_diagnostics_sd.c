@@ -508,19 +508,26 @@ static void queue_recovery(void)
     drop_next = true;
     deneb_diagnostics_log_status(&status, 0);
     assert(!drop_next && sends == before + 1);
+    drop_next = true;
     deneb_diagnostics_log_status(&status, 0);
-    assert(sends == before + 2);
+    assert(!drop_next && sends == before + 2);
     deneb_diagnostics_log_status(&status, 0);
-    assert(sends == before + 2);
+    assert(sends == before + 3);
+    deneb_diagnostics_log_status(&status, 0);
+    assert(sends == before + 3);
     finish_writer();
     assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     rewind(report);
     char line[256];
-    bool reported = false;
-    while (fgets(line, sizeof(line), report))
-        if (!strcmp(line, "deneb-printsvc: diagnostics queue dropped 1 record\n"))
-            reported = true;
-    assert(reported && !ferror(report) && !fclose(report));
+    /* The writer can wake between the two rejected attempts. */
+    unsigned rejected = 0;
+    while (fgets(line, sizeof(line), report)) {
+        if (!strcmp(line, "deneb-printsvc: diagnostics queue rejected 1 send attempt\n"))
+            ++rejected;
+        if (!strcmp(line, "deneb-printsvc: diagnostics queue rejected 2 send attempts\n"))
+            rejected += 2;
+    }
+    assert(rejected == 2 && !ferror(report) && !fclose(report));
     assert(contains(CURRENT, "event=command") && contains(CURRENT, "event=status"));
     assert(!unlink(CURRENT));
     fail_queue = true;
@@ -655,7 +662,7 @@ static void recover_first_record(void)
     assert(syncs == 1 && access(CURRENT, F_OK) && bytes(path) == length);
     syncs = 0;
     fail_sync = 2;
-    expect_probe_failure("log_probe=unconfirmed\n");
+    expect_probe_failure("log_probe=skipped log_recovery=unconfirmed\n");
     assert(syncs == 2 && access(path, F_OK) && errno == ENOENT);
     assert(bytes(CURRENT) == length && contains(CURRENT, "recovered=yes"));
     assert(!contains(CURRENT, "event=storage_probe") && descriptor_count() == before);

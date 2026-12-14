@@ -99,10 +99,13 @@ The optional full service built with `DENEB_IMAGE_STORAGE=ON` writes
 If the manual storage session reports `log_probe=unconfirmed`, the record
 may already be in the log. Check for `event=storage_probe` before retrying.
 The command exits with a failure status because it could not verify the save.
+If it reports `log_probe=skipped log_recovery=unconfirmed`, the sync failed
+while recovering an earlier record. No new probe was written.
 
 A bounded queue keeps card I/O off the serial loop. Each record needs a
 fresh storage lease. An unavailable card, full queue or write failure can
-drop records. The writer reports queue drops on stderr when it resumes.
+drop records. The writer reports rejected send attempts on stderr when
+it resumes. Several attempts can refer to one status that later succeeds.
 If the queue fails to start, the next command or status update after one
 minute retries startup. There is no internal fallback. On shutdown the service waits
 up to 200 ms for the writer to finish. A slow card can leave queued records
