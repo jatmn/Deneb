@@ -108,6 +108,7 @@
   "web.jobs.no_pending": "No pending jobs",
   "web.jobs.history_blocked": "History could not be saved. Check the microSD card for leftover history files.",
   "web.jobs.history_unavailable": "Print history is unavailable. Check the microSD card.",
+  "web.jobs.history_unconfirmed": "Some history saves could not be confirmed. Check the microSD card.",
   "web.jobs.history_pending": "Some completed jobs are waiting to be saved.",
   "web.jobs.history_dropped": "The history queue filled up. Some completed jobs could not be saved.",
   "web.jobs.no_history": "No print history yet",

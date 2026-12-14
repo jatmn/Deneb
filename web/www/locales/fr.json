@@ -108,6 +108,7 @@
   "web.jobs.no_pending": "Aucune tâche en attente",
   "web.jobs.history_blocked": "Historique non enregistré. Vérifiez les anciens fichiers sur la carte microSD.",
   "web.jobs.history_unavailable": "Historique indisponible. Vérifiez la carte microSD.",
+  "web.jobs.history_unconfirmed": "Enregistrement de certaines impressions non confirmé. Vérifiez la carte microSD.",
   "web.jobs.history_pending": "Certaines impressions terminées sont en attente d’enregistrement.",
   "web.jobs.history_dropped": "La file d’attente de l’historique était pleine. Certaines impressions terminées n’ont pas pu être enregistrées.",
   "web.jobs.no_history": "Aucun historique d’impression",

@@ -95,6 +95,7 @@ static void stalled_writer(deneb_print_history_entry_t *job)
     /* A synchronous append, a second writer, or waiting on the writer
      * during shutdown would deadlock this test or trip the lease checks. */
     assert(!pthread_mutex_lock(&card_gate));
+    result = DENEB_HISTORY_UNCERTAIN;
     int before = writes;
     history_queue_begin();
     int pin = last_pin;
@@ -122,6 +123,8 @@ static void stalled_writer(deneb_print_history_entry_t *job)
     assert(!pthread_mutex_unlock(&card_gate));
     wait_writer();
     assert(writes == before + 1 && !held && fcntl(pin, F_GETFD) < 0);
+    assert(!history_queue_unconfirmed());
+    result = 0;
     assert(history_queue_pending() == 1);
     history_queue_retry(405);
     wait_writer();
@@ -157,6 +160,7 @@ int main(void)
     history_queue_retry(25);
     wait_writer();
     assert(writes == 2 && fcntl(last_pin, F_GETFD) < 0 && !history_queue_pending());
+    assert(!history_queue_unconfirmed());
     name[0] = 'f';
     result = DENEB_HISTORY_UNCERTAIN;
     history_queue_begin();
@@ -165,17 +169,19 @@ int main(void)
     history_queue_retry(30);
     wait_writer();
     assert(writes == 3 && !held);
+    assert(history_queue_unconfirmed() && !history_queue_pending());
     history_queue_begin();
     changed = true;
     history_queue_finish(&job);
     wait_writer();
     assert(writes == 3 && fcntl(last_pin, F_GETFD) < 0);
+    assert(history_queue_unconfirmed());
     present = changed = false;
     history_queue_begin();
     history_queue_finish(&job);
     history_queue_close();
     wait_writer();
-    assert(!history_queue_pending());
+    assert(!history_queue_pending() && !history_queue_unconfirmed());
     assert(fcntl(last_pin, F_GETFD) < 0);
     /* No storage available. Each overflow must release one pin, and the
      * warning outlives the remaining records when the card returns. */

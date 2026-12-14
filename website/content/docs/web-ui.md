@@ -37,6 +37,9 @@ including refusals. It does not identify a user.
   Anyone on the trusted network can read history in Open Access.
   If history is **unavailable**, check the accepted microSD card.
   A **blocked** save means you should check for leftover history files.
+  **Unconfirmed** means Deneb wrote a record but could not verify that it
+  was saved. Check the microSD card. The warning lasts until the Web
+  service restarts. Deneb skips retries to avoid duplicate entries.
   **Pending** entries wait in memory for their original card and are
   lost if the service restarts. A **dropped** warning means the queue
   filled and some completed jobs were lost from history.

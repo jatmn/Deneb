@@ -250,6 +250,10 @@ Deneb.ui = {
                 history.appendChild(this.createJobsEmpty('web.jobs.history_unavailable',
                     'Print history is unavailable. Check the microSD card.'));
             }
+            if (data.history_unconfirmed) {
+                history.appendChild(this.createJobsEmpty('web.jobs.history_unconfirmed',
+                    'Some history saves could not be confirmed. Check the microSD card.'));
+            }
             if (data.history_pending) {
                 history.appendChild(this.createJobsEmpty('web.jobs.history_pending',
                     'Some completed jobs are waiting to be saved.'));

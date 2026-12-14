@@ -507,18 +507,41 @@ typedef struct {
     char quarantine[sizeof(DENEB_HISTORY_NAME ".corrupt-") + 16];
 } history_slot_t;
 
+#define HISTORY_SLOTS 64
+
+static void quarantine_name(history_slot_t *slot, unsigned i)
+{
+    snprintf(slot->quarantine, sizeof(slot->quarantine), DENEB_HISTORY_NAME ".corrupt-%016x", i);
+}
+
+/* A repair may have stopped after moving the old file aside. Do not
+ * restore unreadable data or assume an abandoned stage is complete. */
+static int missing_history_flags(int dir)
+{
+    history_slot_t slot;
+    struct stat st;
+    for (unsigned i = 0; i < HISTORY_SLOTS; ++i) {
+        quarantine_name(&slot, i);
+        if (!fstatat(dir, slot.quarantine, &st, AT_SYMLINK_NOFOLLOW))
+            return DENEB_HISTORY_BLOCKED;
+        if (errno != ENOENT)
+            return DENEB_HISTORY_UNAVAILABLE;
+    }
+    return 0;
+}
+
 /* 0 available, 1 exhausted, -1 could not inspect this volume. */
 static int find_history_slot(int dir, bool malformed, history_slot_t *slot)
 {
     struct stat st;
-    for (unsigned i = 0; i < 64; ++i) {
+    for (unsigned i = 0; i < HISTORY_SLOTS; ++i) {
         snprintf(slot->temp, sizeof(slot->temp), "." DENEB_HISTORY_NAME ".%016x.tmp", i);
         if (!fstatat(dir, slot->temp, &st, AT_SYMLINK_NOFOLLOW))
             continue;
         if (errno != ENOENT)
             return -1;
         if (malformed) {
-            snprintf(slot->quarantine, sizeof(slot->quarantine), DENEB_HISTORY_NAME ".corrupt-%016x", i);
+            quarantine_name(slot, i);
             if (!fstatat(dir, slot->quarantine, &st, AT_SYMLINK_NOFOLLOW))
                 continue;
             if (errno != ENOENT)
@@ -550,6 +573,8 @@ int deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
     bool malformed = ready && !in && errno == EFBIG;
     if (!ready || (!in && errno != ENOENT))
         flags = DENEB_HISTORY_UNAVAILABLE;
+    else if (!in)
+        flags = missing_history_flags(lease.volume);
 #else
     FILE *in = open_history(AT_FDCWD, DENEB_PRINT_HISTORY_PATH, NULL);
     if (!in && errno != ENOENT)
@@ -598,11 +623,10 @@ static void format_utc_time(long long unix_time, char *out, size_t out_sz)
     if (unix_time <= 0)
         return;
 
-    if (!gmtime_r(&t, &utc))
+    if ((long long)t != unix_time || !gmtime_r(&t, &utc) || utc.tm_year > 9999 - 1900)
         return;
-    snprintf(out, out_sz, "%04d-%02d-%02dT%02d:%02d:%02dZ",
-             utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
-             utc.tm_hour, utc.tm_min, utc.tm_sec);
+    if (!strftime(out, out_sz, "%Y-%m-%dT%H:%M:%SZ", &utc))
+        out[0] = '\0';
 }
 
 static size_t utf8_character_length(const unsigned char *text)
