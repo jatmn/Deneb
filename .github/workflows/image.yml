@@ -66,6 +66,10 @@ on:
         description: "Interactive RAM preview with status-only controller and opt-in read-only HTTPS. Requires a full build."
         type: boolean
         default: false
+      avr_program:
+        description: "Step 3 supervised RAM image with manual stock controller programming. Never runs at boot. Full build only."
+        type: boolean
+        default: false
       avr_probe:
         description: "Step 3 supervised RAM diagnostic. GPIO 17 starts low. Manual controller readback only."
         type: boolean
@@ -128,9 +132,14 @@ jobs:
           ASKED_INCREMENTAL: ${{ github.event_name == 'workflow_dispatch' && inputs.incremental == true }}
           INTERACTIVE_RAM: ${{ github.event_name == 'workflow_dispatch' && inputs.interactive_ram == true }}
           AVR_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.avr_probe == true }}
+          AVR_PROGRAM: ${{ github.event_name == 'workflow_dispatch' && inputs.avr_program == true }}
           STOCK_RAM_VERIFIER: ${{ github.event_name == 'workflow_dispatch' && inputs.stock_ram_verifier == true }}
         run: |
           set -euo pipefail
+          if [[ "$AVR_PROGRAM" == true && ( "$AVR_PROBE" == true || "$ASKED_INCREMENTAL" == true || "$STOCK_RAM_VERIFIER" == true || "$INTERACTIVE_RAM" == true ) ]]; then
+            echo "::error::AVR programming requires a full build without other diagnostic profiles."
+            exit 1
+          fi
           if [[ "$AVR_PROBE" == true && ( "$ASKED_INCREMENTAL" == true || "$STOCK_RAM_VERIFIER" == true || "$INTERACTIVE_RAM" == true ) ]]; then
             echo "::error::AVR probe requires a full build without other diagnostic profiles."
             exit 1
@@ -158,6 +167,7 @@ jobs:
             echo "incremental=$incremental"
             echo "stock_ram_verifier=$STOCK_RAM_VERIFIER"
             echo "avr_probe=$AVR_PROBE"
+            echo "avr_program=$AVR_PROGRAM"
             echo "interactive_ram=$INTERACTIVE_RAM"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -282,6 +292,7 @@ jobs:
           INCREMENTAL: ${{ steps.mode.outputs.incremental }}
           INTERACTIVE_RAM: ${{ steps.mode.outputs.interactive_ram }}
           AVR_PROBE: ${{ steps.mode.outputs.avr_probe }}
+          AVR_PROGRAM: ${{ steps.mode.outputs.avr_program }}
           STOCK_RAM_VERIFIER: ${{ steps.mode.outputs.stock_ram_verifier }}
         run: |
           set -euo pipefail
@@ -289,11 +300,13 @@ jobs:
           cache_args=()
           if [ "$USE_CACHE" = "true" ]; then
             cache_args+=(--host-cache "$RUNNER_TEMP/openwrt-host")
-            if [[ "$AVR_PROBE" != true && "$STOCK_RAM_VERIFIER" != true && "$INTERACTIVE_RAM" != true ]]; then
+            if [[ "$AVR_PROGRAM" != true && "$AVR_PROBE" != true && "$STOCK_RAM_VERIFIER" != true && "$INTERACTIVE_RAM" != true ]]; then
               cache_args+=(--build-cache "$RUNNER_TEMP/openwrt-tree")
             fi
           fi
-          if [ "$AVR_PROBE" = "true" ]; then
+          if [ "$AVR_PROGRAM" = "true" ]; then
+            cache_args+=(--avr-program)
+          elif [ "$AVR_PROBE" = "true" ]; then
             cache_args+=(--avr-probe)
           fi
           if [ "$STOCK_RAM_VERIFIER" = "true" ]; then
@@ -371,7 +384,7 @@ jobs:
       - name: Upload image artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ steps.mode.outputs.avr_probe == 'true' && 'deneb-avr-probe' || steps.mode.outputs.interactive_ram == 'true' && 'deneb-interactive-ram' || steps.mode.outputs.stock_ram_verifier == 'true' && 'deneb-stock-ram-verifier' || 'deneb-openwrt-image' }}
+          name: ${{ steps.mode.outputs.avr_program == 'true' && 'deneb-avr-program' || steps.mode.outputs.avr_probe == 'true' && 'deneb-avr-probe' || steps.mode.outputs.interactive_ram == 'true' && 'deneb-interactive-ram' || steps.mode.outputs.stock_ram_verifier == 'true' && 'deneb-stock-ram-verifier' || 'deneb-openwrt-image' }}
           path: build/image/
           if-no-files-found: error
           retention-days: 14
@@ -381,7 +394,7 @@ jobs:
       # holds the time that took.
       - name: Check for a new build tree archive
         id: tree-archive
-        if: success() && steps.mode.outputs.cache == 'true' && steps.mode.outputs.avr_probe != 'true' && steps.mode.outputs.stock_ram_verifier != 'true' && steps.mode.outputs.interactive_ram != 'true'
+        if: success() && steps.mode.outputs.cache == 'true' && steps.mode.outputs.avr_program != 'true' && steps.mode.outputs.avr_probe != 'true' && steps.mode.outputs.stock_ram_verifier != 'true' && steps.mode.outputs.interactive_ram != 'true'
         run: |
           set -euo pipefail
           if grep -q '^stage_build_cache_save_seconds=' build/image/build-metadata.txt &&

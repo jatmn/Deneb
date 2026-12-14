@@ -75,7 +75,18 @@ typedef enum {
     SIM_PTY_PROBE_BROKEN_PIPE,
     SIM_PTY_READ_RETRY_NOISE,
     SIM_PTY_WRITE_COMPACT,
-    SIM_PTY_DISCONNECT
+    SIM_PTY_DISCONNECT,
+    SIM_STOCK_REFRESH,
+    SIM_STOCK_PRECHECK_TIMEOUT,
+    SIM_STOCK_INTERRUPTION,
+    SIM_STOCK_RECOVERY_INTERRUPTION,
+    SIM_STOCK_MISMATCH,
+    SIM_STOCK_BAD_IDENTITY,
+    SIM_STOCK_SECOND_IDENTITY,
+    SIM_STOCK_RECOVERY,
+    SIM_STOCK_UART_FAILURE,
+    SIM_STOCK_PADDING_BEFORE,
+    SIM_STOCK_BAD_PADDING
 } sim_mode_t;
 
 static int64_t monotonic_ms(void)
@@ -288,14 +299,19 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
                                 const char *image_path, const char *cache_path)
 {
     static uint8_t flash[0x3e000];
-    memset(flash, 0xaa, sizeof(flash));
+    /* Preserve the flash seeded by SIM_WRITE_CARRIED across RAM sessions. */
+    const bool stock = mode >= SIM_STOCK_REFRESH && mode <= SIM_STOCK_BAD_PADDING;
+    if (!stock)
+        memset(flash, 0xaa, sizeof(flash));
+    else if (mode == SIM_STOCK_REFRESH)
+        memset(flash + 71816, 0, 120);  /* Observed stock tail for the first refresh. */
     uint8_t seq = 1;
 
     const bool failed_entry = mode == SIM_PTY_PROBE_ENTER_LOST ||
                               mode == SIM_PTY_PROBE_ENTER_CORRUPT;
     const bool probe = mode == SIM_PTY_PROBE || failed_entry ||
                        mode == SIM_PTY_PROBE_BROKEN_PIPE || mode == SIM_PTY_PROBE_BAD_TAIL;
-    if (probe)
+    if (probe || stock)
         assert(reset_read_fd >= 0);
     int64_t reset_released_ms = -1;
     if (reset_read_fd >= 0) {
@@ -304,7 +320,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         int64_t t0 = monotonic_ms();
         read_exact(reset_read_fd, &lv1, 1);
         int64_t t1 = monotonic_ms();
-        if (probe)
+        if (probe || stock)
             assert(lv0 == '1' && lv1 == '0');
         else
             assert(lv0 == '0' && lv1 == '1');
@@ -366,8 +382,18 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     }
 
     expect_sign_on(fd, &seq, "AVRISP_2", false);
+    if (stock) {
+        struct termios2 tio;
+        assert(monotonic_ms() - reset_released_ms >= 135);
+        assert(ioctl(fd, TCGETS2, &tio) == 0);
+        assert(tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
+    }
     expect_enter_progmode(fd, &seq);
 
+    if (mode == SIM_STOCK_BAD_IDENTITY) {
+        expect_signature_reads(fd, &seq, true);
+        return;
+    }
     if (mode == SIM_SESSION_BAD_IDENTITY || mode == SIM_WRITE_BAD_IDENTITY) {
         expect_signature_reads(fd, &seq, true);
         expect_leave_progmode(fd, &seq, 0x00);
@@ -404,8 +430,24 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
 
     /* Programming modes: verify sequential page writes from 0 through max_page. */
     uint32_t expected_pages = (mode == SIM_WRITE_OK_FULL) ? (0x3e000u / 256u) : 3u;
-    if (mode == SIM_WRITE_CARRIED)
+    if (mode == SIM_WRITE_CARRIED || stock)
         expected_pages = 281;
+    if (mode == SIM_STOCK_PRECHECK_TIMEOUT) {
+        expect_request(fd, seq, (uint8_t[]){ 0x06, 0x80, 0, 0, 0 }, 5);
+        reply(fd, seq, (uint8_t[]){ 0x06, 0 }, 2, PEER_MATCH);
+        expect_request(fd, (uint8_t)(seq + 1), (uint8_t[]){ 0x14, 1, 0, 0x20 }, 4);
+        return;
+    }
+    if (mode == SIM_STOCK_REFRESH || mode == SIM_STOCK_INTERRUPTION ||
+        mode == SIM_STOCK_MISMATCH || mode == SIM_STOCK_PADDING_BEFORE) {
+        for (uint32_t page = 0; page < expected_pages; ++page) {
+            expect_flash_read(fd, seq, page * 128, flash + page * 256, 256, false);
+            seq = (uint8_t)(seq + 2);
+            if ((mode == SIM_STOCK_MISMATCH && page == 140) ||
+                (mode == SIM_STOCK_PADDING_BEFORE && page == 280))
+                return;
+        }
+    }
     uint32_t current_byte_addr = 0;
 
     for (uint32_t page = 0; page < expected_pages; ++page) {
@@ -428,7 +470,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         assert(body[0] == 0x13 && body[1] == 0x01 && body[2] == 0x00);
         assert(body[3] == 0xc1 && body[5] == 0x40 && body[6] == 0x4c && body[7] == 0x20);
         assert(current_byte_addr + 256u <= sizeof(flash));
-        if (page == 0) {
+        if (page == 0 && !stock) {
             /* Receipt must already be invalidated BEFORE page 0 is committed/acked. */
             assert_receipt_invalidated(image_path, cache_path);
         }
@@ -443,13 +485,24 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
             return;
         }
 
+        if (mode == SIM_STOCK_INTERRUPTION && page == 140) {
+            /* Power loss after erase, before the first word was restored. */
+            memset(flash + current_byte_addr, 0xff, 256);
+            return;
+        }
+        if (mode == SIM_STOCK_RECOVERY_INTERRUPTION && page == 80) {
+            /* Lose the reply with a half-restored page and page 140 still blank. */
+            memset(flash + current_byte_addr, 0xff, 256);
+            memcpy(flash + current_byte_addr, body + 10, 128);
+            return;
+        }
         memcpy(flash + current_byte_addr, body + 10, 256);
         reply(fd, seq, (uint8_t[]){ 0x13, 0x00 }, 2, PEER_MATCH);
         ++seq;
     }
 
     /* Validate the programmed flash image contents before readback. */
-    if (mode == SIM_WRITE_CARRIED) {
+    if (mode == SIM_WRITE_CARRIED || stock) {
         /* Independent reference from GNU objcopy -I ihex -O binary. */
         deneb_sha256_t sha;
         uint8_t digest[32];
@@ -460,7 +513,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         deneb_sha256_hex(digest, hex);
         assert(!strcmp(hex, "76f7ae033620434e99989a02cf73962fa08104a31404522115e60c1131aa6e82"));
         for (size_t i = 71816; i < expected_pages * 256; ++i)
-            assert(flash[i] == 0xff);
+            assert(flash[i] == (stock ? 0x00 : 0xff));
         assert(flash[expected_pages * 256] == 0xaa);
     } else if (mode == SIM_WRITE_OK_FULL) {
         assert(flash[0x00000] == 0xff);
@@ -483,13 +536,35 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     if (mode == SIM_WRITE_READBACK_MISMATCH)
         flash[0x202] ^= 0x01;
 
+    if (stock) {
+        /* No LEAVE between writing and the independent readback session. */
+        uint8_t level;
+        read_exact(reset_read_fd, &level, 1);
+        assert(level == '1');
+        int64_t high = monotonic_ms();
+        read_exact(reset_read_fd, &level, 1);
+        assert(level == '0');
+        int64_t released = monotonic_ms();
+        assert(released - high >= 15 && released - high <= 100);
+        seq = 1;
+        expect_sign_on(fd, &seq, "AVRISP_2", false);
+        assert(monotonic_ms() - released >= 135);
+        expect_enter_progmode(fd, &seq);
+        expect_signature_reads(fd, &seq, mode == SIM_STOCK_SECOND_IDENTITY);
+        if (mode == SIM_STOCK_SECOND_IDENTITY)
+            return;
+        if (mode == SIM_STOCK_BAD_PADDING)
+            flash[71816] ^= 1;
+    }
+
     /* Serve mandatory post-write readback verification. */
     for (uint32_t page = 0; page < expected_pages; ++page) {
         uint32_t byte_addr = page * 256u;
         uint32_t word = byte_addr / 2u;
         expect_flash_read(fd, seq, word, flash + byte_addr, 256, false);
         seq = (uint8_t)(seq + 2);
-        if (mode == SIM_WRITE_READBACK_MISMATCH && page == 2) {
+        if ((mode == SIM_WRITE_READBACK_MISMATCH && page == 2) ||
+            (mode == SIM_STOCK_BAD_PADDING && page == 280)) {
             /* Must NOT send CMD_LEAVE_PROGMODE_ISP after post-write readback failed. */
             return;
         }
@@ -735,6 +810,10 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
             setenv("DENEB_TEST_FAIL_DIR_FSYNC", fail_dir_fsync, 1);
         else
             unsetenv("DENEB_TEST_FAIL_DIR_FSYNC");
+        if (sim_mode == SIM_STOCK_UART_FAILURE)
+            assert(setenv("DENEB_TEST_FAIL_UART_RESTORE", "1", 1) == 0);
+        else
+            unsetenv("DENEB_TEST_FAIL_UART_RESTORE");
         int slave = open(slave_name, slave_open_flags | O_NOCTTY);
         if (slave < 0 ||
             dup2(slave, STDIN_FILENO) < 0 ||
@@ -814,7 +893,10 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         assert(slave_check >= 0);
         struct termios2 tio;
         assert(ioctl(slave_check, TCGETS2, &tio) == 0);
-        assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
+        if (sim_mode == SIM_STOCK_UART_FAILURE)
+            assert(tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
+        else
+            assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
         assert(close(slave_check) == 0);
     }
 
@@ -859,7 +941,7 @@ static void write_image(const char *path, const char *image, size_t size)
 
 int main(int argc, char **argv)
 {
-    assert(argc >= 2 && argc <= 5);
+    assert(argc >= 2 && argc <= 6);
     const char *binary = argv[1];
     const char *fsync_probe = (argc >= 3) ? argv[2] : NULL;
     const char *tmp = getenv("TMPDIR");
@@ -960,7 +1042,41 @@ int main(int argc, char **argv)
     /* Compact multi-page image tests for session and write-flash negative paths. */
     write_image(image_path, compact_image, sizeof(compact_image) - 1);
 
-    if (argc == 5) {
+    if (argc == 6) {
+        const char *refresh[] = { "--program-stock", NULL };
+        const char *recover[] = { "--recover-stock", NULL };
+        const char *success = "ATmega2560 application image programmed and verified by readback\n";
+        run_socket_case(argv[5], recover, image_path, 0, PEER_UNUSED, false,
+                        SIM_SESSION_READ_OK, "Expected the pinned stock application\n", 3, true);
+        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, true,
+                     SIM_STOCK_REFRESH, "Controller serial device is busy\n", 11);
+        /* The unrestricted writer just seeded erased-value padding. */
+        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_PADDING_BEFORE, "Flash mismatch at byte 0x11888\n", 10);
+        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_REFRESH, success, 0);
+        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_PRECHECK_TIMEOUT, "Controller reply timed out\n", 6);
+        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_INTERRUPTION, "Controller reply timed out\n", 6);
+        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_MISMATCH, "Flash mismatch at byte 0x08c00\n", 10);
+        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_BAD_IDENTITY, "Unexpected controller signature\n", 5);
+        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_RECOVERY_INTERRUPTION, "Controller reply timed out\n", 6);
+        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_RECOVERY, success, 0);
+        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_UART_FAILURE, "Controller UART settings restoration failed\n", 15);
+        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_SECOND_IDENTITY, "Unexpected controller signature\n", 5);
+        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_BAD_PADDING, "Flash mismatch at byte 0x11888\n", 10);
+        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_PADDING_BEFORE, "Flash mismatch at byte 0x11888\n", 10);
+    }
+    if (argc >= 5) {
         const char *probe_args[] = { "--probe", NULL };
         run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
                      SIM_PTY_PROBE, "ATmega2560 signature matched\n"

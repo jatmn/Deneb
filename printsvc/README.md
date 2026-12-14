@@ -155,7 +155,37 @@ verify those bindings. The probe validates the HEX and locks the TTY
 at 250000 baud before pulsing GPIO 17 high for 20 ms and releasing it
 low. It reports the ATmega2560 signature separately before comparing
 each byte specified in the HEX. It cannot program flash or update a
-receipt. The remaining options below apply to the unrestricted tool.
+receipt.
+
+The separate [manual RAM programmer](../image/README.md#step-3-stock-application-programmer)
+uses `DENEB_AVR_PROGRAM_STOCK`. Every operation requires the exact
+parsed stock application on fd 3. For live operations it also compares
+stdin and fd 4 to the UART and reset paths above before taking the same
+locks and pulsing reset. It accepts exactly one operation.
+
+- `--inspect` validates the file offline.
+- `--probe` checks the controller signature and application without writing.
+- `--program-stock` requires a matching signature, application and padding
+  before programming all 281 pages from page zero.
+- `--recover-stock` requires the same signature and pinned input but
+  permits a damaged application. Recovery never runs automatically.
+
+Both write operations keep the UART locked across a second reset,
+sign on again and recheck the signature. They verify all 71,936
+bytes before requesting application restart. The last 120 bytes are
+outside the HEX data. This profile requires and writes the zero padding
+[observed on the stock controller](../docs/evidence/AVR_STOCK_PROGRAM_2026-12-13.md).
+A failed UART settings restore turns
+an otherwise successful operation into exit 15. Check the UART before
+restarting the service. Do not repeat a write on this basis.
+The supervisor must first verify that the installed system is stock
+and that its firmware receipt is absent, following the
+[installed-system preflight](../image/README.md#step-3-stock-application-programmer).
+RAM cannot invalidate a receipt on installed flash. Either write could
+leave it stale. Neither operation requests application startup after a
+programming or readback failure or repairs a missing bootloader.
+
+The remaining options below apply to the unrestricted tool.
 
 Default invocation (`deneb-motion-firmware-verify 3<IMAGE.hex`) is strictly
 read-only and sends no write or erase commands. Over a connected local stream

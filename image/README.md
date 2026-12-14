@@ -104,7 +104,7 @@ mount it. Writable storage remains unproven.
 ## Step 3 controller readback
 
 The separate **Deneb image** manual workflow input `avr_probe` builds
-`deneb-avr-probe`. Use a full build with both other diagnostics off.
+`deneb-avr-probe`. Use a full build with all other diagnostics off.
 Locally, use `image/build.sh --avr-probe` in a fresh work directory
 without a target cache. Check the artifact checksums, the
 `-avr-probe.bin` suffix and the metadata fields `avr_probe=1` and
@@ -131,6 +131,55 @@ the session while the link is available.
 Stop on any fault. Check that reset returned low and the serial lock
 was released. Restart the status service and confirm fresh readings
 before recording a successful session. No step authorizes programming.
+
+## Step 3 stock application programmer
+
+The manual workflow input `avr_program` builds `deneb-avr-program`.
+Select a full build with every other diagnostic off. Locally use
+`image/build.sh --avr-program` in a fresh directory without a target
+cache. Verify the checksums, the `-avr-program.bin` suffix and metadata
+`avr_program=1`, `avr_probe=0` and `target_build_source=built`.
+
+This maintainer image has the same GPIO 17 startup state and status
+service as the [readback profile](#step-3-controller-readback).
+It never starts the verifier automatically. The same approval, idle,
+alert, serial ownership and reset checks apply. Only the
+[restricted programmer](../printsvc/README.md#motion-controller-verification-and-programming)
+can refresh or restore the carried application in this image.
+
+Use this profile only on the supervised stock UltiMaker installation.
+Before leaving the **installed system**, the operator must confirm
+the stock version, mounted writable overlay and stock print service.
+Verify that neither a file nor a symlink exists at
+`/etc/deneb/motion-controller-firmware.sha256`. Check parent directories
+for symlinks and fail closed on any lookup error other than absence.
+Record that result for this boot. If a receipt exists, the operating
+system is uncertain or the check was missed, **do not program**. A
+legacy Deneb installation is ineligible. The RAM root cannot check
+or clear an installed receipt. Never mount the installed flash to
+work around this restriction.
+
+The matching-image operation is confined to supervised hardware
+acceptance. Rewriting matching pages consumes flash endurance and
+has no routine update purpose. Never use recovery to override a
+failed preflight. The stock profile uses 120 zero bytes at the end
+of the last application page. Discard older programmer images that
+use erased-value padding. They would restore a different page.
+
+**Hardware writes remain blocked.** The [host simulation](../docs/evidence/AVR_STOCK_PROGRAM_2026-12-13.md)
+assumes a responsive bootloader. Require a known-good recovery path,
+verified backups and restoration files and explicit owner authorization
+for the operation under [Phase 0 item 4](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline).
+A write requires authorization for two 20 ms reset pulses, one before
+programming and one for readback. No leave command separates the two
+sessions. A reset or RAM boot approval does not authorize a write. On a failed
+write, keep power connected, stop and preserve the session for review.
+Do not restart the status service or retry automatically. After an
+interrupted write, require separately approved recovery and a complete
+readback before returning to normal use. A cached hash cannot establish
+success. If the installed system might have a stale receipt, keep the
+printer out of service until the installed state is repaired under
+separate authorization and verified against actual controller readback.
 
 ## Interactive RAM preview
 

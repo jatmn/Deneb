@@ -280,18 +280,27 @@ if(BUILD_HOST_STUB)
 
     add_executable(deneb-avr-probe src/motion_firmware_verify.c)
     target_compile_definitions(deneb-avr-probe PRIVATE DENEB_AVR_PROBE_ONLY)
+    # Test only. Bind the reset and serial device checks to the inherited
+    # pipe and pseudo-terminal, without opening a physical port.
+    add_executable(deneb-avr-program-test-peer src/motion_firmware_verify.c
+        ../common/print/sha256.c tests/wrap_avr_ioctl.c)
+    target_link_libraries(deneb-avr-program-test-peer PRIVATE -Wl,--wrap=ioctl)
+    target_include_directories(deneb-avr-program-test-peer PRIVATE ../common/print)
+    target_compile_definitions(deneb-avr-program-test-peer PRIVATE DENEB_AVR_PROGRAM_STOCK
+        DENEB_AVR_UART_PATH="/proc/self/fd/0" DENEB_AVR_RESET_PATH="/proc/self/fd/4")
     add_executable(deneb-motion-firmware-verify-tests tests/test_motion_firmware_verify.c)
     target_link_libraries(deneb-motion-firmware-verify-tests PRIVATE deneb-printsvc-core)
     add_dependencies(deneb-motion-firmware-verify-tests
         deneb-motion-firmware-verify
-        deneb-motion-firmware-verify-fsync-probe deneb-avr-probe)
+        deneb-motion-firmware-verify-fsync-probe deneb-avr-probe deneb-avr-program-test-peer)
     add_test(NAME deneb-motion-firmware-verify-tests
         COMMAND deneb-motion-firmware-verify-tests
                 "$<TARGET_FILE:deneb-motion-firmware-verify>"
                 "$<TARGET_FILE:deneb-motion-firmware-verify-fsync-probe>"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex"
-                "$<TARGET_FILE:deneb-avr-probe>")
-    set_tests_properties(deneb-motion-firmware-verify-tests PROPERTIES TIMEOUT 15)
+                "$<TARGET_FILE:deneb-avr-probe>"
+                "$<TARGET_FILE:deneb-avr-program-test-peer>")
+    set_tests_properties(deneb-motion-firmware-verify-tests PROPERTIES TIMEOUT 45)
 endif()
 
 find_program(SH_EXECUTABLE sh)

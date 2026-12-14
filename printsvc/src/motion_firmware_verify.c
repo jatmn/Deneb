@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "config.h"
+#ifdef DENEB_AVR_PROGRAM_STOCK
+#include "sha256.h"
+#endif
 
 #include <asm/ioctls.h>
 #include <asm/termbits.h>
@@ -66,6 +69,7 @@ typedef struct {
     bool inspect;
     bool session;
     bool write_flash;
+    bool recover;
     bool reset;
     bool cache_fd;
     bool baud_set;
@@ -97,14 +101,19 @@ typedef enum {
     VERIFY_BUSY,
     VERIFY_RESET,
     VERIFY_PROGRAM,
-    VERIFY_CACHE
+    VERIFY_CACHE,
+    VERIFY_RESTORE
 } verify_result_t;
 
-#if defined(DENEB_AVR_PROBE_ONLY) && defined(DENEB_AVR_INSPECT_ONLY)
+#if defined(DENEB_AVR_PROBE_ONLY) + defined(DENEB_AVR_INSPECT_ONLY) + defined(DENEB_AVR_PROGRAM_STOCK) > 1
 #error "Choose exactly one restricted AVR mode"
 #endif
 
-#if !defined(DENEB_AVR_INSPECT_ONLY) && !defined(DENEB_AVR_PROBE_ONLY)
+#if defined(DENEB_AVR_PROBE_ONLY) || defined(DENEB_AVR_PROGRAM_STOCK)
+#define DENEB_AVR_RAM_SESSION
+#endif
+
+#if !defined(DENEB_AVR_INSPECT_ONLY) && !defined(DENEB_AVR_RAM_SESSION)
 static void print_usage(const char *program)
 {
     fprintf(stderr,
@@ -267,7 +276,42 @@ static uint32_t last_page(const firmware_image_t *image)
     return 0;
 }
 
-/* Exclude the entire controller transport and programmer from the RAM image. */
+#ifdef DENEB_AVR_PROGRAM_STOCK
+/* Pin the actual bytes to be sent, after parsing and before opening the
+ * transport. Neither a second file read nor a caller-supplied digest is used. */
+static bool carried_application(const firmware_image_t *image)
+{
+    const uint32_t size = 71816;
+    for (uint32_t a = 0; a < APPLICATION_BYTES; ++a)
+        if (image_has_byte(image, a) != (a < size))
+            return false;
+    deneb_sha256_t ctx;
+    uint8_t digest[32];
+    char hex[65];
+    deneb_sha256_init(&ctx);
+    deneb_sha256_update(&ctx, image->bytes, size);
+    deneb_sha256_final(&ctx, digest);
+    deneb_sha256_hex(digest, hex);
+    return strcmp(hex, "76f7ae033620434e99989a02cf73962fa08104a31404522115e60c1131aa6e82") == 0;
+}
+
+/* The supervisor supplies already-open descriptors. Refuse a different
+ * UART or reset export before changing either one's state. */
+#ifndef DENEB_AVR_UART_PATH
+#define DENEB_AVR_UART_PATH "/dev/ttyS1"
+#endif
+#ifndef DENEB_AVR_RESET_PATH
+#define DENEB_AVR_RESET_PATH "/sys/class/gpio/deneb-avr-reset/value"
+#endif
+static bool bound_to(int fd, const char *path)
+{
+    struct stat actual, expected;
+    return fstat(fd, &actual) == 0 && stat(path, &expected) == 0 &&
+           actual.st_dev == expected.st_dev && actual.st_ino == expected.st_ino;
+}
+#endif
+
+/* Exclude all controller access from the default RAM image. */
 #ifndef DENEB_AVR_INSPECT_ONLY
 static bool connected_local_stream(int fd)
 {
@@ -338,14 +382,17 @@ static void unlock_posix(int fd)
     } while (rc < 0 && errno == EINTR);
 }
 
-static void close_peer(peer_t *peer)
+static bool close_peer(peer_t *peer)
 {
+    bool restored = true;
     if (peer->flags_saved) {
-        (void)fcntl(peer->fd, F_SETFL, peer->saved_flags);
+        if (fcntl(peer->fd, F_SETFL, peer->saved_flags) < 0)
+            restored = false;
         peer->flags_saved = false;
     }
     if (peer->tio_saved) {
-        (void)ioctl(peer->fd, TCSETS2, &peer->saved_tio);
+        if (ioctl(peer->fd, TCSETS2, &peer->saved_tio) < 0)
+            restored = false;
         peer->tio_saved = false;
     }
     if (peer->locked) {
@@ -356,6 +403,7 @@ static void close_peer(peer_t *peer)
         unlock_posix(peer->fd);
         peer->posix_locked = false;
     }
+    return restored;
 }
 
 static verify_result_t open_peer(peer_t *peer, const verify_options_t *opts)
@@ -391,25 +439,21 @@ static verify_result_t open_peer(peer_t *peer, const verify_options_t *opts)
     } while (lock_rc < 0 && errno == EINTR);
     if (lock_rc < 0) {
         int err = errno;
-        close_peer(peer);
         return (err == EWOULDBLOCK || err == EAGAIN) ? VERIFY_BUSY : VERIFY_PEER;
     }
     peer->locked = true;
 
     if (!configure_tty(peer, opts->baud)) {
-        close_peer(peer);
         return VERIFY_PEER;
     }
 
     /* Re-read status flags under both locks so a prior holder's O_NONBLOCK restore cannot race. */
     flags = fcntl(STDIN_FILENO, F_GETFL);
     if (flags < 0) {
-        close_peer(peer);
         return VERIFY_PEER;
     }
     if (!(flags & O_NONBLOCK)) {
         if (fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0) {
-            close_peer(peer);
             return VERIFY_PEER;
         }
         peer->saved_flags = flags;
@@ -444,7 +488,7 @@ static bool sleep_ms(int ms)
 
 static bool write_reset_level(char level)
 {
-#ifdef DENEB_AVR_PROBE_ONLY
+#ifdef DENEB_AVR_RAM_SESSION
     /* The stock sysfs descriptor inverts the active-high reset signal.
      * Our named GPIO 17 export exposes physical levels instead. */
     level = level == '0' ? '1' : '0';
@@ -785,6 +829,7 @@ static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence
 }
 
 #ifndef DENEB_AVR_PROBE_ONLY
+#ifndef DENEB_AVR_PROGRAM_STOCK
 static bool validate_cache_fd(void)
 {
     int flags = fcntl(CACHE_FD, F_GETFL);
@@ -871,6 +916,43 @@ static verify_result_t invalidate_firmware_cache(const peer_t *peer,
     return VERIFY_MATCH;
 }
 
+#endif
+
+static uint8_t programmed_byte(const firmware_image_t *image, uint32_t address)
+{
+    if (image_has_byte(image, address))
+        return image->bytes[address];
+#ifdef DENEB_AVR_PROGRAM_STOCK
+    /* The pinned HEX is dense. The stock controller had 120 trailing zeros. */
+    return 0x00;
+#else
+    return 0xff;
+#endif
+}
+
+/* Compare every byte in the programmed span, including final padding. */
+static verify_result_t verify_flash_pages(const peer_t *peer, uint8_t *sequence,
+                                          const firmware_image_t *image)
+{
+    const uint32_t max_page = last_page(image);
+    uint8_t reply[RESPONSE_BYTES + 1];
+    for (uint32_t page = 0; page <= max_page; page += FLASH_PAGE_BYTES) {
+        verify_result_t result = read_flash_page(peer, sequence, page, reply);
+        if (result != VERIFY_MATCH)
+            return result;
+
+        for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
+            uint32_t a = page + i;
+            uint8_t expected = programmed_byte(image, a);
+            if (reply[2 + i] != expected) {
+                fprintf(stderr, "Flash mismatch at byte 0x%05lx\n", (unsigned long)a);
+                return VERIFY_MISMATCH;
+            }
+        }
+    }
+    return VERIFY_MATCH;
+}
+
 static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *sequence,
                                                 const firmware_image_t *image,
                                                 const verify_options_t *opts,
@@ -878,6 +960,16 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
 {
     const uint32_t max_page = last_page(image);
 
+#ifdef DENEB_AVR_PROGRAM_STOCK
+    /* This RAM build has no installed receipt. Normal programming only
+     * refreshes an identified, matching application. A separately requested
+     * restore must also work after interruption left a partial image. */
+    if (!opts->recover) {
+        verify_result_t before = verify_flash_pages(peer, sequence, image);
+        if (before != VERIFY_MATCH)
+            return before;
+    }
+#else
     /*
      * Invalidate any deployed firmware SHA-256 receipt before the first flash
      * mutation so an interrupted write or different image cannot leave the
@@ -886,13 +978,14 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
     verify_result_t cache_result = invalidate_firmware_cache(peer, opts);
     if (cache_result != VERIFY_MATCH)
         return cache_result;
+#endif
 
     uint8_t request[PROGRAM_HEADER_BYTES + FLASH_PAGE_BYTES];
     uint8_t reply[RESPONSE_BYTES + 1];
 
     /*
      * Program sequentially from page 0 through the highest populated page,
-     * padding unpopulated bytes with 0xFF (erased flash). Sequential page
+     * using the same padding as the verification pass. Sequential page
      * programming keeps ATmega2560 STK500v2 bootloaders that auto-erase on
      * write aligned with the target page address while staying strictly below
      * the 8 KiB bootloader boundary (APPLICATION_BYTES = 0x3e000).
@@ -914,8 +1007,7 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
         request[9] = 0xff;
         for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
             uint32_t a = page + i;
-            request[PROGRAM_HEADER_BYTES + i] =
-                image_has_byte(image, a) ? image->bytes[a] : 0xff;
+            request[PROGRAM_HEADER_BYTES + i] = programmed_byte(image, a);
         }
         *flash_mutated = true;
         result = exchange(peer, sequence, request, sizeof(request), reply, 2);
@@ -923,22 +1015,23 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
             return result;
     }
 
-    /* Mandatory full readback verification across every programmed page. */
-    for (uint32_t page = 0; page <= max_page; page += FLASH_PAGE_BYTES) {
-        verify_result_t result = read_flash_page(peer, sequence, page, reply);
-        if (result != VERIFY_MATCH)
-            return result;
-
-        for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
-            uint32_t a = page + i;
-            uint8_t expected = image_has_byte(image, a) ? image->bytes[a] : 0xff;
-            if (reply[2 + i] != expected) {
-                fprintf(stderr, "Flash mismatch at byte 0x%05lx\n", (unsigned long)a);
-                return VERIFY_MISMATCH;
-            }
-        }
-    }
-    return VERIFY_MATCH;
+#ifdef DENEB_AVR_PROGRAM_STOCK
+    /* With the stock loader in emulation, a read immediately after the
+     * final write ended in 0xff instead of STK_OK. Keep both locks and
+     * start a fresh session without sending LEAVE or relaxing framing.
+     * The owner must authorize both reset pulses before programming. */
+    verify_result_t result = pulse_reset_gpio(peer);
+    *sequence = 1;
+    if (result == VERIFY_MATCH)
+        result = sign_on(peer, sequence);
+    if (result == VERIFY_MATCH)
+        result = enter_progmode(peer, sequence);
+    if (result == VERIFY_MATCH)
+        result = verify_signature(peer, sequence);
+    if (result != VERIFY_MATCH)
+        return result;
+#endif
+    return verify_flash_pages(peer, sequence, image);
 }
 
 #endif
@@ -984,13 +1077,15 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
         if (result == VERIFY_MATCH) {
             result = leave_progmode(peer, &sequence);
         } else if (!flash_mutated &&
+#ifdef DENEB_AVR_PROGRAM_STOCK
+                   !opts->write_flash &&
+#endif
                    result != VERIFY_DISCONNECT &&
                    result != VERIFY_PEER) {
             /*
-             * Leave programming mode on failure whenever flash was never
-             * mutated and the peer remains connected. After a flash write has
-             * been attempted and failed or mismatched, do not explicitly start
-             * an unverified application image.
+             * A RAM write session might start with an incomplete application.
+             * Never explicitly launch it after a failed check or write.
+             * A read-only probe can leave if the peer is still connected.
              */
             if (result == VERIFY_TIMEOUT || result == VERIFY_TRUNCATED) {
                 if (peer->is_tty)
@@ -1013,19 +1108,27 @@ int main(int argc, char **argv)
         fprintf(stderr, "Usage: %s --inspect 3<IMAGE.hex (inspection only)\n", argv[0]);
         return VERIFY_USAGE;
     }
-#elif defined(DENEB_AVR_PROBE_ONLY)
+#elif defined(DENEB_AVR_RAM_SESSION)
     verify_options_t opts = {
         .inspect = argc == 2 && strcmp(argv[1], "--inspect") == 0,
         .baud = 250000,
         .baud_set = true,
         .reset = true,
     };
-    if (!opts.inspect && (argc != 2 || strcmp(argv[1], "--probe") != 0)) {
+#ifdef DENEB_AVR_PROGRAM_STOCK
+    opts.recover = argc == 2 && strcmp(argv[1], "--recover-stock") == 0;
+    opts.write_flash = opts.recover || (argc == 2 && strcmp(argv[1], "--program-stock") == 0);
+#endif
+    if (!opts.inspect && !opts.write_flash && (argc != 2 || strcmp(argv[1], "--probe") != 0)) {
+#ifdef DENEB_AVR_PROGRAM_STOCK
+        fprintf(stderr, "Usage: %s --inspect | --probe | --program-stock | --recover-stock\n", argv[0]);
+#else
         fprintf(stderr, "Usage: %s --inspect or --probe (readback only)\n", argv[0]);
+#endif
         return VERIFY_USAGE;
     }
 #else
-    verify_options_t opts;
+    verify_options_t opts = {0};
     if (!parse_options(argc, argv, &opts)) {
         print_usage(argv[0]);
         return VERIFY_USAGE;
@@ -1052,6 +1155,19 @@ int main(int argc, char **argv)
         fputs("Invalid Intel HEX application image\n", stderr);
         return VERIFY_IMAGE;
     }
+#ifdef DENEB_AVR_PROGRAM_STOCK
+    if (!carried_application(image)) {
+        free(image);
+        fputs("Expected the pinned stock application\n", stderr);
+        return VERIFY_IMAGE;
+    }
+    if (!opts.inspect && (!bound_to(STDIN_FILENO, DENEB_AVR_UART_PATH) ||
+                          !bound_to(RESET_FD, DENEB_AVR_RESET_PATH))) {
+        free(image);
+        fputs("Expected controller UART and reset descriptors\n", stderr);
+        return VERIFY_PEER;
+    }
+#endif
 #ifndef DENEB_AVR_INSPECT_ONLY
     if (opts.inspect)
 #endif
@@ -1067,7 +1183,7 @@ int main(int argc, char **argv)
         return 0;
     }
 #ifndef DENEB_AVR_INSPECT_ONLY
-#ifdef DENEB_AVR_PROBE_ONLY
+#ifdef DENEB_AVR_RAM_SESSION
     /* Defer termination and job control for the entire UART session.
      * Release reset, finish readback and LEAVE, then restore the serial
      * settings and drop both locks before delivering pending signals. */
@@ -1087,7 +1203,7 @@ int main(int argc, char **argv)
 #endif
     peer_t peer = {0};
     verify_result_t result;
-#ifndef DENEB_AVR_PROBE_ONLY
+#ifndef DENEB_AVR_RAM_SESSION
     if (opts.cache_fd && !validate_cache_fd()) {
         result = VERIFY_CACHE;
     } else
@@ -1095,7 +1211,7 @@ int main(int argc, char **argv)
     {
         result = open_peer(&peer, &opts);
         if (result == VERIFY_USAGE) {
-#ifdef DENEB_AVR_PROBE_ONLY
+#ifdef DENEB_AVR_RAM_SESSION
             fputs("Probe requires a serial TTY on stdin\n", stderr);
 #else
             fprintf(stderr, "Option --baud requires a serial TTY on stdin\n");
@@ -1105,9 +1221,12 @@ int main(int argc, char **argv)
         }
         if (result == VERIFY_MATCH)
             result = run_controller(&peer, image, &opts);
-        close_peer(&peer);
+        /* Always release both locks. Preserve an earlier protocol failure
+         * and never report success when UART cleanup failed. */
+        if (!close_peer(&peer) && result == VERIFY_MATCH)
+            result = VERIFY_RESTORE;
     }
-#ifdef DENEB_AVR_PROBE_ONLY
+#ifdef DENEB_AVR_RAM_SESSION
     (void)sigprocmask(SIG_SETMASK, &original, NULL);
 #endif
     free(image);
@@ -1121,9 +1240,12 @@ int main(int argc, char **argv)
         [VERIFY_PROTOCOL] = "Invalid STK500v2 controller reply",
         [VERIFY_BUSY] = "Controller serial device is busy",
         [VERIFY_RESET] = "Controller reset GPIO unavailable",
+        [VERIFY_RESTORE] = "Controller UART settings restoration failed",
 #ifndef DENEB_AVR_PROBE_ONLY
         [VERIFY_PROGRAM] = "Controller flash programming failed",
+#ifndef DENEB_AVR_PROGRAM_STOCK
         [VERIFY_CACHE] = "Firmware cache receipt invalidation failed"
+#endif
 #endif
     };
     if (result == VERIFY_MATCH) {

@@ -3,11 +3,16 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=deneb-avr
 PKG_VERSION:=1
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=MPL-2.0
 PKG_BUILD_FLAGS:=no-mips16
 
 include $(INCLUDE_DIR)/package.mk
+
+DENEB_AVR_MODE:=DENEB_AVR_INSPECT_ONLY
+ifeq ($(DENEB_AVR_MODE),DENEB_AVR_PROGRAM_STOCK)
+  DENEB_AVR_HASH:=$(TOPDIR)/deneb-src/common/print/sha256.c
+endif
 
 define Package/deneb-avr
   SECTION:=utils
@@ -22,8 +27,8 @@ define Build/Prepare
 endef
 
 define Build/Compile
-	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) -DDENEB_AVR_INSPECT_ONLY $(TARGET_LDFLAGS) \
-		-o $(PKG_BUILD_DIR)/deneb-motion-firmware-verify $(PKG_BUILD_DIR)/motion_firmware_verify.c
+	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) -D$(DENEB_AVR_MODE) -I$(TOPDIR)/deneb-src/common/print $(TARGET_LDFLAGS) \
+		-o $(PKG_BUILD_DIR)/deneb-motion-firmware-verify $(PKG_BUILD_DIR)/motion_firmware_verify.c $(DENEB_AVR_HASH)
 endef
 
 define Package/deneb-avr/install
