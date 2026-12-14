@@ -100,7 +100,12 @@ Run the tool in a checkout containing that commit in its history. The
 checkout's `image/source-tree.sh` must match the build revision byte for
 byte. If it has changed, use a checkout of the build revision. The tool checks
 the build checksums and matches the OpenWrt, packages feed and LVGL pins
-against that revision. The archive digest is in `build.json` and
+against that revision. It checks the RAM profile against the image name,
+byte count and target build source. The resolved configuration must select
+the printer and initramfs. Only an install-candidate build may include
+SquashFS and it must include the corresponding candidate and checksum.
+These checks catch mixed build outputs. They do not authenticate an image.
+The archive digest is in `build.json` and
 `SHA256SUMS`. Keep the matching build artifact for the resolved
 `openwrt.config` and profile flags. The archive omits upstream downloads,
 LVGL and the stock controller binary. The controller source gap remains
