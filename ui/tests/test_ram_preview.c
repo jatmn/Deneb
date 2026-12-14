@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_setup.c"
-#define DENEB_USB_ROOTS "usb"
 #include "../src/screens/screen_image_update.c"
 static void thumbnail_published(void);
 #define DENEB_TEST_THUMBNAIL_PUBLISHED thumbnail_published
@@ -933,6 +932,16 @@ static void check_thumbnail_exit(void)
     assert(!close(pair[0]) && !close(pair[1]));
 }
 
+static void check_update_scan(lv_obj_t *scan, const char *expected)
+{
+    lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    long long deadline = test_ms() + 5000;
+    while (lv_obj_has_state(scan, LV_STATE_DISABLED))
+        wait_step(deadline, &screen_update);
+    assert(has_text(root(), expected));
+    assert(has_text(root(), locale_get("update.disabled")));
+}
+
 static void check_update_info(void)
 {
     assert(!mkdir("usb", 0700));
@@ -945,15 +954,54 @@ static void check_update_info(void)
     assert(lv_obj_get_child_count(root()) == 4);
     lv_obj_t *scan = lv_obj_get_child(root(), -1);
     assert(has_text(scan, locale_get("update.rescan")));
+    /* A directory at the old path does not establish a mounted stick. */
+    usb_present = false;
+    check_update_scan(scan, locale_get("preview.no_usb"));
+    usb_present = true;
+    miss_identity = true;
     lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_has_state(scan, LV_STATE_DISABLED));
+    assert(has_text(root(), locale_get("update.scanning")));
+    miss_identity = false;
     long long deadline = test_ms() + 5000;
     while (lv_obj_has_state(scan, LV_STATE_DISABLED))
         wait_step(deadline, &screen_update);
-    assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
     assert(has_text(root(), "Unverified USB candidates  1"));
-    assert(has_text(root(), locale_get("update.disabled")));
+    miss_identity = true;
+    screen_update.refresh();
+    assert(has_text(root(), "Unverified USB candidates  1"));
+    miss_identity = false;
+    ++mount_id;
+    screen_update.refresh();
+    assert(has_text(root(), locale_get("update.incomplete")));
+    miss_identity = true;
+    check_update_scan(scan, locale_get("update.incomplete"));
+    miss_identity = false;
+    const char *faults[] = {"wrong-directory", "wrong-file", "fail-read"};
+    for (size_t i = 0; i < sizeof(faults) / sizeof(*faults); ++i) {
+        assert(!close(open(faults[i], O_WRONLY | O_CREAT | O_EXCL, 0600)));
+        check_update_scan(scan, locale_get("update.incomplete"));
+        assert(!unlink(faults[i]));
+    }
+    check_update_scan(scan, "Unverified USB candidates  1");
+    usb_present = false;
+    screen_update.refresh();
+    assert(has_text(root(), locale_get("preview.no_usb")));
     assert(lv_obj_get_child_count(root()) == 4 && has_text(scan, locale_get("update.rescan")));
+
+    /* Back must cancel the update reader even if readdir is blocked. */
+    usb_present = true;
+    assert(!sem_init(&scan_reaped, 0, 0));
+    atomic_store(&freeze_deadline, true);
+    assert(!close(open("hold-scan", O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    wait_for_marker("reading");
     screen_mgr_pop();
+    wait_for_signal(&scan_reaped);
+    atomic_store(&freeze_deadline, false);
+    assert(!sem_destroy(&scan_reaped));
+    assert(!unlink("hold-scan") && !unlink("reading"));
+    usb_present = false;
     assert(!unlink("usb/test.bin") && !rmdir("usb"));
 }
 
@@ -969,6 +1017,11 @@ static void wait_for_storage(lv_obj_t *web, const char *message)
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "--scan-usb-updates")) {
+        usb_present = true;
+        mount_id = (unsigned)strtoul(argv[2], NULL, 10);
+        return usb_update_child(argv[2]);
+    }
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb")) {
         /* Check the real spawn environment before substituting the fixture. */
         assert(getenv("PATH") && !strcmp(getenv("PATH"), "/sbin:/usr/sbin:/bin:/usr/bin"));

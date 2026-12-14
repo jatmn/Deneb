@@ -42,6 +42,14 @@ If the wait continues, unplug and reinsert the stick. Deneb
 can scan it again while one earlier read is still stuck. If two reads
 stall, the next scan waits for one to finish.
 
+In the interactive RAM preview, choose **Maintenance → Update Firmware → Scan USB**
+to count possible updates on the first FAT partition. The scan is read-only.
+Keep at most 128 files and folders at the top level of the stick, including
+unrelated items. If you see **USB scan incomplete**, check the stick and
+tap **Scan USB** again. The count checks only file size and a marker.
+It cannot confirm that an update is genuine or compatible. Installation
+is disabled. This scan has been tested on a computer only.
+
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen
 shows **Offline** and hides both temperatures until fresh readings arrive.

@@ -3,8 +3,10 @@
 #define DENEB_USB_CHILD_H
 #include <errno.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -78,5 +80,31 @@ static inline bool usb_child_wait(pid_t pid, pid_t *pending, const atomic_bool *
     for (int i = 0; i < 10 && !usb_child_finished(pending); ++i)
         usleep(5000);
     return false;
+}
+
+/* Worker only. Return the result socket after a clean scanner exit.
+ * Callers read complete packets without blocking, then close it. */
+static inline int usb_child_scan(char *const args[], pid_t *pending, const atomic_bool *cancel)
+{
+    int pair[2];
+    if (!usb_child_finished(pending) ||
+        socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair))
+        return -1;
+    /* Profile reads invoke /sbin/uci through the shell. Keep the child's
+     * search path independent of the launcher and the mounted media. */
+    char *const env[] = {"PATH=/sbin:/usr/sbin:/bin:/usr/bin", NULL};
+    posix_spawn_file_actions_t actions;
+    pid_t pid = -1;
+    if (!posix_spawn_file_actions_init(&actions)) {
+        if (!posix_spawn_file_actions_adddup2(&actions, pair[1], STDOUT_FILENO) &&
+            posix_spawn(&pid, "/proc/self/exe", &actions, NULL, args, env))
+            pid = -1;
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(pair[1]);
+    if (pid > 0 && usb_child_wait(pid, pending, cancel))
+        return pair[0];
+    close(pair[0]);
+    return -1;
 }
 #endif
