@@ -288,8 +288,16 @@ static void profile_publication_tests(void)
     write_file("usb/sub/a.xml", xml);
     write_file("usb/sub/b.xml", xml);
     write_file("usb/sub/c.xml", xml);
-    fail_sync = 5;
     int count = 0;
+    ready = false;
+    assert(deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1, &count) < 0);
+    assert(!count && !readers);
+    ready = true;
+    fail_sync = 4; /* second temporary file fails before rename */
+    assert(deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1, &count) < 0);
+    assert(count == 2 && !readers && !fail_sync);
+    count = 0;
+    fail_sync = 5;
     assert(deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1,
                                               &count) == DENEB_MATERIAL_UNCONFIRMED);
     assert(count == 1 && !readers && !fail_sync);

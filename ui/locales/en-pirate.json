@@ -120,6 +120,7 @@
   "material.move_finished": "Booty moved",
   "material.set_fmt": "Booty set: %s",
   "material.importing": "Importin material charts...",
+  "material.import_incomplete_fmt": "Import incomplete. %s stowed.",
   "material.import_stopped_fmt": "Import halted. %s stowed, one unconfirmed. Don’t try again.",
   "maintenance.temperature": "Set Cannon Heat",
   "maintenance.update_firmware": "Update Ship's Charts",

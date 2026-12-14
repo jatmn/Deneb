@@ -185,6 +185,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"material.move_finished", "Material move finished"},
     {"material.set_fmt", "Material set: %s"},
     {"material.importing", "Importing material profiles..."},
+    {"material.import_incomplete_fmt", "Import incomplete. %s saved."},
     {"material.import_stopped_fmt", "Import stopped. %s confirmed, one save uncertain. Do not retry."},
     {"settings.language", "Language"},
     {"settings.about", "About Deneb"},

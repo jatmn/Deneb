@@ -112,16 +112,17 @@ static void import_material_cb(lv_event_t *e)
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_release(&lease);
 #endif
-    if (rc == DENEB_MATERIAL_UNCONFIRMED) {
+    if (rc != 0) {
+        bool uncertain = rc == DENEB_MATERIAL_UNCONFIRMED;
+        const char *key = uncertain ? "material.import_stopped_fmt" : "material.import_incomplete_fmt";
         char count[16], message[160];
         snprintf(count, sizeof(count), "%d", imported);
-        if (locale_format_s(message, sizeof(message), "material.import_stopped_fmt", count))
-            lv_label_set_text_fmt(status_label, "%s (%d)", locale_get("settings.save_unconfirmed"), imported);
+        if (locale_format_s(message, sizeof(message), key, count))
+            lv_label_set_text_fmt(status_label, "%s (%d)", locale_get(uncertain ?
+                                  "settings.save_unconfirmed" : "settings.save_failed"), imported);
         else
             lv_label_set_text(status_label, message);
-    } else if (rc < 0)
-        lv_label_set_text(status_label, locale_get("settings.save_failed"));
-    else
+    } else
         lv_label_set_text_fmt(status_label, "%s: %d", locale_get("material.import"), imported);
     browser_load(browser);
     show_choices();
