@@ -101,8 +101,8 @@ static void confirm_reset(lv_event_t *event)
         return;
     }
 
-    /* Keep exclusion through restart, including after a partially completed
-     * reset. A second attempt must never replay the remaining operations. */
+    /* Keep the lock for the rest of this process, even after partial
+     * failure. It cannot prevent a new attempt after a restart. */
     dialog.lock = lock;
     uint64_t card = dialog.card;
     dialog.card = 0;
