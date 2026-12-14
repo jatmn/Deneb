@@ -341,18 +341,28 @@ if(BUILD_HOST_STUB)
     target_include_directories(deneb-avr-program-test-peer PRIVATE ../common/print)
     target_compile_definitions(deneb-avr-program-test-peer PRIVATE DENEB_AVR_PROGRAM_STOCK
         DENEB_AVR_UART_PATH="/proc/self/fd/0" DENEB_AVR_RESET_PATH="/proc/self/fd/4")
+    add_executable(deneb-avr-installed-test-peer src/motion_firmware_verify.c
+        ../common/print/sha256.c tests/wrap_avr_ioctl.c tests/wrap_fsync.c)
+    target_link_libraries(deneb-avr-installed-test-peer PRIVATE -Wl,--wrap=ioctl -Wl,--wrap=fsync)
+    target_include_directories(deneb-avr-installed-test-peer PRIVATE ../common/print)
+    target_compile_definitions(deneb-avr-installed-test-peer PRIVATE DENEB_AVR_VERIFY_INSTALLED
+        DENEB_IMAGE_STORAGE DENEB_MOTION_FW_DIR="."
+        DENEB_AVR_IMAGE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex"
+        DENEB_AVR_UART_PATH="/proc/self/fd/0" DENEB_AVR_RESET_PATH="/proc/self/fd/4")
     add_executable(deneb-motion-firmware-verify-tests tests/test_motion_firmware_verify.c)
     target_link_libraries(deneb-motion-firmware-verify-tests PRIVATE deneb-printsvc-core)
     add_dependencies(deneb-motion-firmware-verify-tests
         deneb-motion-firmware-verify
-        deneb-motion-firmware-verify-fsync-probe deneb-avr-probe deneb-avr-program-test-peer)
+        deneb-motion-firmware-verify-fsync-probe deneb-avr-probe deneb-avr-program-test-peer
+        deneb-avr-installed-test-peer)
     add_test(NAME deneb-motion-firmware-verify-tests
         COMMAND deneb-motion-firmware-verify-tests
                 "$<TARGET_FILE:deneb-motion-firmware-verify>"
                 "$<TARGET_FILE:deneb-motion-firmware-verify-fsync-probe>"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex"
                 "$<TARGET_FILE:deneb-avr-probe>"
-                "$<TARGET_FILE:deneb-avr-program-test-peer>")
+                "$<TARGET_FILE:deneb-avr-program-test-peer>"
+                "$<TARGET_FILE:deneb-avr-installed-test-peer>")
     set_tests_properties(deneb-motion-firmware-verify-tests PROPERTIES TIMEOUT 45)
 endif()
 

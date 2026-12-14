@@ -7,7 +7,7 @@
 
 int __real_ioctl(int fd, unsigned long request, ...);
 
-/* Only the simulated RAM programmer links this wrapper. */
+/* Only simulated controller sessions link this wrapper. */
 int __wrap_ioctl(int fd, unsigned long request, ...)
 {
     va_list args;

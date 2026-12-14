@@ -20,8 +20,12 @@
 #define DENEB_MOTION_FW_HEX "/home/atmel_programmer/cygnus-marlin.hex"
 #define DENEB_MOTION_FW_PROGRAMMER "/home/atmel_programmer/prog.sh"
 #endif
+#ifndef DENEB_MOTION_FW_DIR
+#define DENEB_MOTION_FW_DIR "/etc/deneb"
+#endif
+#define DENEB_MOTION_FW_NAME "motion-controller-firmware.sha256"
 #ifndef DENEB_MOTION_FW_CACHE
-#define DENEB_MOTION_FW_CACHE "/etc/deneb/motion-controller-firmware.sha256"
+#define DENEB_MOTION_FW_CACHE DENEB_MOTION_FW_DIR "/" DENEB_MOTION_FW_NAME
 #endif
 #ifndef DENEB_PRINTSVC_DIAGNOSTIC_LOG
 #define DENEB_PRINTSVC_DIAGNOSTIC_LOG "/var/log/ultimaker/deneb-printsvc.log"

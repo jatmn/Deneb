@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#define _GNU_SOURCE
 #include "config.h"
-#ifdef DENEB_AVR_PROGRAM_STOCK
+#if defined(DENEB_AVR_PROGRAM_STOCK) || defined(DENEB_AVR_VERIFY_INSTALLED)
+#define DENEB_AVR_PINNED
 #include "sha256.h"
 #endif
 
@@ -102,18 +104,30 @@ typedef enum {
     VERIFY_RESET,
     VERIFY_PROGRAM,
     VERIFY_CACHE,
-    VERIFY_RESTORE
+    VERIFY_RESTORE,
+    VERIFY_UNCONFIRMED
 } verify_result_t;
 
-#if defined(DENEB_AVR_PROBE_ONLY) + defined(DENEB_AVR_INSPECT_ONLY) + defined(DENEB_AVR_PROGRAM_STOCK) > 1
+#if defined(DENEB_AVR_PROBE_ONLY) + defined(DENEB_AVR_INSPECT_ONLY) + \
+    defined(DENEB_AVR_PROGRAM_STOCK) + defined(DENEB_AVR_VERIFY_INSTALLED) > 1
 #error "Choose exactly one restricted AVR mode"
 #endif
 
-#if defined(DENEB_AVR_PROBE_ONLY) || defined(DENEB_AVR_PROGRAM_STOCK)
-#define DENEB_AVR_RAM_SESSION
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+#define STOCK_HEX_SHA256 "84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5"
+#ifndef DENEB_AVR_IMAGE_PATH
+#define DENEB_AVR_IMAGE_PATH DENEB_MOTION_FW_HEX
+#endif
 #endif
 
-#if !defined(DENEB_AVR_INSPECT_ONLY) && !defined(DENEB_AVR_RAM_SESSION)
+#if defined(DENEB_AVR_PROBE_ONLY) || defined(DENEB_AVR_PINNED)
+#define DENEB_AVR_FIXED_SESSION
+#endif
+#if defined(DENEB_AVR_PROGRAM_STOCK) || (!defined(DENEB_AVR_FIXED_SESSION) && !defined(DENEB_AVR_INSPECT_ONLY))
+#define DENEB_AVR_CAN_PROGRAM
+#endif
+
+#if !defined(DENEB_AVR_INSPECT_ONLY) && !defined(DENEB_AVR_FIXED_SESSION)
 static void print_usage(const char *program)
 {
     fprintf(stderr,
@@ -213,6 +227,10 @@ static bool read_image(FILE *file, firmware_image_t *image)
     uint32_t base = 0;
     bool have_data = false;
     bool have_eof = false;
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+    deneb_sha256_t raw;
+    deneb_sha256_init(&raw);
+#endif
 
     for (;;) {
         size_t len = 0;
@@ -222,8 +240,23 @@ static bool read_image(FILE *file, firmware_image_t *image)
                 return false;
             line[len++] = (char)ch;
         }
-        if (ch == EOF && len == 0)
+        if (ch == EOF && len == 0) {
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+            uint8_t digest[32];
+            char hex[65];
+            deneb_sha256_final(&raw, digest);
+            deneb_sha256_hex(digest, hex);
+            if (strcmp(hex, STOCK_HEX_SHA256) != 0)
+                return false;
+#endif
             return !ferror(file) && have_eof && have_data;
+        }
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+        /* Bind the service's file digest to exactly the records we parse. */
+        deneb_sha256_update(&raw, (const uint8_t *)line, len);
+        if (ch == '\n')
+            deneb_sha256_update(&raw, (const uint8_t *)"\n", 1);
+#endif
         if (ch == '\n' && len > 0 && line[len - 1] == '\r')
             --len;
         if (have_eof || len > 1 + 2 * HEX_RECORD_BYTES ||
@@ -276,7 +309,7 @@ static uint32_t last_page(const firmware_image_t *image)
     return 0;
 }
 
-#ifdef DENEB_AVR_PROGRAM_STOCK
+#ifdef DENEB_AVR_PINNED
 /* Pin the actual bytes to be sent, after parsing and before opening the
  * transport. Neither a second file read nor a caller-supplied digest is used. */
 static bool carried_application(const firmware_image_t *image)
@@ -382,7 +415,7 @@ static void unlock_posix(int fd)
     } while (rc < 0 && errno == EINTR);
 }
 
-static bool close_peer(peer_t *peer)
+static bool restore_peer(peer_t *peer)
 {
     bool restored = true;
     if (peer->flags_saved) {
@@ -395,6 +428,11 @@ static bool close_peer(peer_t *peer)
             restored = false;
         peer->tio_saved = false;
     }
+    return restored;
+}
+
+static void unlock_peer(peer_t *peer)
+{
     if (peer->locked) {
         (void)flock(peer->fd, LOCK_UN);
         peer->locked = false;
@@ -403,7 +441,6 @@ static bool close_peer(peer_t *peer)
         unlock_posix(peer->fd);
         peer->posix_locked = false;
     }
-    return restored;
 }
 
 static verify_result_t open_peer(peer_t *peer, const verify_options_t *opts)
@@ -488,7 +525,7 @@ static bool sleep_ms(int ms)
 
 static bool write_reset_level(char level)
 {
-#ifdef DENEB_AVR_RAM_SESSION
+#ifdef DENEB_AVR_FIXED_SESSION
     /* The stock sysfs descriptor inverts the active-high reset signal.
      * Our named GPIO 17 export exposes physical levels instead. */
     level = level == '0' ? '1' : '0';
@@ -801,6 +838,7 @@ static verify_result_t read_flash_page(const peer_t *peer, uint8_t *sequence,
     return exchange(peer, sequence, request, sizeof(request), reply, FLASH_PAGE_BYTES + 3);
 }
 
+#ifndef DENEB_AVR_VERIFY_INSTALLED
 static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence,
                                            const firmware_image_t *image)
 {
@@ -828,8 +866,9 @@ static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence
     return VERIFY_MATCH;
 }
 
-#ifndef DENEB_AVR_PROBE_ONLY
-#ifndef DENEB_AVR_PROGRAM_STOCK
+#endif
+
+#ifndef DENEB_AVR_FIXED_SESSION
 static bool validate_cache_fd(void)
 {
     int flags = fcntl(CACHE_FD, F_GETFL);
@@ -918,11 +957,12 @@ static verify_result_t invalidate_firmware_cache(const peer_t *peer,
 
 #endif
 
+#ifndef DENEB_AVR_PROBE_ONLY
 static uint8_t programmed_byte(const firmware_image_t *image, uint32_t address)
 {
     if (image_has_byte(image, address))
         return image->bytes[address];
-#ifdef DENEB_AVR_PROGRAM_STOCK
+#ifdef DENEB_AVR_PINNED
     /* The pinned HEX is dense. The stock controller had 120 trailing zeros. */
     return 0x00;
 #else
@@ -953,6 +993,9 @@ static verify_result_t verify_flash_pages(const peer_t *peer, uint8_t *sequence,
     return VERIFY_MATCH;
 }
 
+#endif
+
+#ifdef DENEB_AVR_CAN_PROGRAM
 static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *sequence,
                                                 const firmware_image_t *image,
                                                 const verify_options_t *opts,
@@ -1062,7 +1105,9 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
     if (result == VERIFY_MATCH)
         result = verify_signature(peer, &sequence);
     if (result == VERIFY_MATCH) {
-#ifdef DENEB_AVR_PROBE_ONLY
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+        result = verify_flash_pages(peer, &sequence, image);
+#elif defined(DENEB_AVR_PROBE_ONLY)
         puts("ATmega2560 signature matched");
         fflush(stdout);
         result = verify_flash_sparse(peer, &sequence, image);
@@ -1100,6 +1145,40 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
 
 #endif
 
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+/* First receipt only. An existing entry, including an interrupted staging
+ * file, requires operator review before another reset. */
+#define RECEIPT_STAGE "." DENEB_MOTION_FW_NAME ".new"
+static int receipt_directory(void)
+{
+    int dir = open(DENEB_MOTION_FW_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dir < 0)
+        return -1;
+    struct stat st;
+    if (fstat(dir, &st) == 0 && st.st_uid == geteuid() && !(st.st_mode & 0022) &&
+        fstatat(dir, DENEB_MOTION_FW_NAME, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT &&
+        fstatat(dir, RECEIPT_STAGE, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT)
+        return dir;
+    close(dir);
+    return -1;
+}
+
+static verify_result_t publish_receipt(int dir)
+{
+    static const char record[] = STOCK_HEX_SHA256 "\n";
+    int fd = openat(dir, RECEIPT_STAGE, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return VERIFY_CACHE;
+    bool ready = write(fd, record, sizeof(record) - 1) == sizeof(record) - 1 && fsync(fd) == 0;
+    if (close(fd) != 0 || !ready ||
+        renameat2(dir, RECEIPT_STAGE, dir, DENEB_MOTION_FW_NAME, RENAME_NOREPLACE) != 0) {
+        (void)unlinkat(dir, RECEIPT_STAGE, 0);
+        return VERIFY_CACHE;
+    }
+    return fsync(dir) == 0 ? VERIFY_MATCH : VERIFY_UNCONFIRMED;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     (void)signal(SIGPIPE, SIG_IGN);
@@ -1108,7 +1187,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "Usage: %s --inspect 3<IMAGE.hex (inspection only)\n", argv[0]);
         return VERIFY_USAGE;
     }
-#elif defined(DENEB_AVR_RAM_SESSION)
+#elif defined(DENEB_AVR_FIXED_SESSION)
     verify_options_t opts = {
         .inspect = argc == 2 && strcmp(argv[1], "--inspect") == 0,
         .baud = 250000,
@@ -1119,6 +1198,16 @@ int main(int argc, char **argv)
     opts.recover = argc == 2 && strcmp(argv[1], "--recover-stock") == 0;
     opts.write_flash = opts.recover || (argc == 2 && strcmp(argv[1], "--program-stock") == 0);
 #endif
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+    if (!opts.inspect && (argc != 2 || strcmp(argv[1], "--verify-installed") != 0)) {
+        fprintf(stderr, "Usage: %s --inspect or --verify-installed\n", argv[0]);
+        return VERIFY_USAGE;
+    }
+    if (!opts.inspect && !bound_to(IMAGE_FD, DENEB_AVR_IMAGE_PATH)) {
+        fputs("Expected the installed controller image\n", stderr);
+        return VERIFY_IMAGE;
+    }
+#else
     if (!opts.inspect && !opts.write_flash && (argc != 2 || strcmp(argv[1], "--probe") != 0)) {
 #ifdef DENEB_AVR_PROGRAM_STOCK
         fprintf(stderr, "Usage: %s --inspect | --probe | --program-stock | --recover-stock\n", argv[0]);
@@ -1127,6 +1216,7 @@ int main(int argc, char **argv)
 #endif
         return VERIFY_USAGE;
     }
+#endif
 #else
     verify_options_t opts = {0};
     if (!parse_options(argc, argv, &opts)) {
@@ -1152,10 +1242,14 @@ int main(int argc, char **argv)
 
     if (!valid) {
         free(image);
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+        fputs("Expected the pinned stock HEX file\n", stderr);
+#else
         fputs("Invalid Intel HEX application image\n", stderr);
+#endif
         return VERIFY_IMAGE;
     }
-#ifdef DENEB_AVR_PROGRAM_STOCK
+#ifdef DENEB_AVR_PINNED
     if (!carried_application(image)) {
         free(image);
         fputs("Expected the pinned stock application\n", stderr);
@@ -1183,7 +1277,7 @@ int main(int argc, char **argv)
         return 0;
     }
 #ifndef DENEB_AVR_INSPECT_ONLY
-#ifdef DENEB_AVR_RAM_SESSION
+#ifdef DENEB_AVR_FIXED_SESSION
     /* Defer termination and job control for the entire UART session.
      * Release reset, finish readback and LEAVE, then restore the serial
      * settings and drop both locks before delivering pending signals. */
@@ -1203,30 +1297,46 @@ int main(int argc, char **argv)
 #endif
     peer_t peer = {0};
     verify_result_t result;
-#ifndef DENEB_AVR_RAM_SESSION
+#ifndef DENEB_AVR_FIXED_SESSION
     if (opts.cache_fd && !validate_cache_fd()) {
         result = VERIFY_CACHE;
     } else
 #endif
     {
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+        int dir = -1;
+#endif
         result = open_peer(&peer, &opts);
         if (result == VERIFY_USAGE) {
-#ifdef DENEB_AVR_RAM_SESSION
+#ifdef DENEB_AVR_FIXED_SESSION
             fputs("Probe requires a serial TTY on stdin\n", stderr);
 #else
             fprintf(stderr, "Option --baud requires a serial TTY on stdin\n");
 #endif
-        } else if (result == VERIFY_MATCH && opts.reset) {
+        }
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+        if (result == VERIFY_MATCH && (dir = receipt_directory()) < 0)
+            result = VERIFY_CACHE;
+#endif
+        if (result == VERIFY_MATCH && opts.reset) {
             result = pulse_reset_gpio(&peer);
         }
         if (result == VERIFY_MATCH)
             result = run_controller(&peer, image, &opts);
         /* Always release both locks. Preserve an earlier protocol failure
          * and never report success when UART cleanup failed. */
-        if (!close_peer(&peer) && result == VERIFY_MATCH)
+        if (!restore_peer(&peer) && result == VERIFY_MATCH)
             result = VERIFY_RESTORE;
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+        /* Keep both UART locks until the verified result is published. */
+        if (result == VERIFY_MATCH)
+            result = publish_receipt(dir);
+        if (dir >= 0)
+            close(dir);
+#endif
+        unlock_peer(&peer);
     }
-#ifdef DENEB_AVR_RAM_SESSION
+#ifdef DENEB_AVR_FIXED_SESSION
     (void)sigprocmask(SIG_SETMASK, &original, NULL);
 #endif
     free(image);
@@ -1241,7 +1351,11 @@ int main(int argc, char **argv)
         [VERIFY_BUSY] = "Controller serial device is busy",
         [VERIFY_RESET] = "Controller reset GPIO unavailable",
         [VERIFY_RESTORE] = "Controller UART settings restoration failed",
-#ifndef DENEB_AVR_PROBE_ONLY
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+        [VERIFY_CACHE] = "Cannot create first controller receipt",
+        [VERIFY_UNCONFIRMED] = "Controller receipt published but directory sync failed",
+#endif
+#ifdef DENEB_AVR_CAN_PROGRAM
         [VERIFY_PROGRAM] = "Controller flash programming failed",
 #ifndef DENEB_AVR_PROGRAM_STOCK
         [VERIFY_CACHE] = "Firmware cache receipt invalidation failed"
@@ -1249,7 +1363,7 @@ int main(int argc, char **argv)
 #endif
     };
     if (result == VERIFY_MATCH) {
-#ifndef DENEB_AVR_PROBE_ONLY
+#ifdef DENEB_AVR_CAN_PROGRAM
         if (opts.write_flash)
             puts("ATmega2560 application image programmed and verified by readback");
         else
