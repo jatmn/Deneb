@@ -103,8 +103,10 @@ must be versioned against the Deneb host and controller protocol versions.
 
 Use one command per line and start comments with a semicolon. The development
 job reader rejects parenthesized comments, multiple G or M commands on a
-line, and `M302` overrides of the minimum extrusion temperature. It checks
-each line as it reads it, so earlier commands may already have run.
+line, and `M302` overrides of the minimum extrusion temperature. The full
+service checks the whole file before job homing or heating. It checks again
+while printing. If the file changes after the first check, the printer
+may already have run earlier commands when it detects the change.
 
 These guidelines are for profile development only. No third-party profile
 is approved for release.
@@ -145,9 +147,10 @@ fixtures prove the combined behavior.
   </ul>
 </div>
 
-## Known source discrepancy
+## Firmware retract and print preparation
 
 <div class="deneb-callout deneb-callout-warn">
-  <p class="deneb-callout-title">Open firmware-retract discrepancy</p>
-  <p>Current native prime, abort, pause, and resume paths emit <code>G10</code>, while public Connect source removed <code>G10</code> and <code>G11</code>. Existing Cura happy-path target evidence does not prove those individual commands behaved as intended. Resolve that discrepancy before publishing third-party profiles or treating the command table as a final allowlist.</p>
+  <p class="deneb-callout-title">Keep firmware retraction off</p>
+  <p>The full print service under development checks the file before job homing or heating. It rejects <code>G10</code> and <code>G11</code> and omits them from its own sequences. A large job can appear as Preparing while Deneb checks the remaining lines. Stop cancels the check.</p>
+  <p>Host tests cover this check. Priming and first-layer behavior still need printer testing. The check cannot establish that a tool path or temperature is safe.</p>
 </div>

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "config.h"
 #include "gcode_stream.h"
+#include "sha256.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -9,6 +10,63 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+/* At most 2 MiB of SHA-256 digests for a full-size FAT32 file. Read
+ * checked bytes directly into the buffer the parser consumes. */
+#define BLOCK_SIZE (64U * 1024U)
+struct deneb_verified_blocks {
+    struct stat original;
+    off_t offset;
+    const atomic_bool *cancel;
+    int io_error;
+    uint8_t block[BLOCK_SIZE];
+    uint8_t hashes[][32];
+};
+
+int deneb_gcode_stream_current(const deneb_gcode_stream_t *stream)
+{
+    if (!stream->verified)
+        return 1;
+    const struct stat *s = &stream->verified->original;
+    struct stat now;
+    return !fstat(stream->fd, &now) && s->st_dev == now.st_dev &&
+           s->st_ino == now.st_ino && s->st_size == now.st_size &&
+           s->st_mtim.tv_sec == now.st_mtim.tv_sec &&
+           s->st_mtim.tv_nsec == now.st_mtim.tv_nsec &&
+           s->st_ctim.tv_sec == now.st_ctim.tv_sec &&
+           s->st_ctim.tv_nsec == now.st_ctim.tv_nsec;
+}
+
+static ssize_t verified_read(deneb_gcode_stream_t *stream)
+{
+    struct deneb_verified_blocks *v = stream->verified;
+    off_t remaining = v->original.st_size - v->offset;
+    if (!remaining)
+        return deneb_gcode_stream_current(stream) ? 0 : -1;
+    size_t want = remaining > (off_t)BLOCK_SIZE ? BLOCK_SIZE : (size_t)remaining;
+    for (size_t got = 0; got < want;) {
+        if (v->cancel && atomic_load(v->cancel))
+            return -1;
+        ssize_t n = pread(stream->fd, v->block + got, want - got, v->offset + (off_t)got);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return -1;
+        got += (size_t)n;
+    }
+    deneb_sha256_t sha;
+    uint8_t digest[32];
+    deneb_sha256_init(&sha);
+    deneb_sha256_update(&sha, v->block, want);
+    deneb_sha256_final(&sha, digest);
+    uint8_t *expected = v->hashes[v->offset / BLOCK_SIZE];
+    if (v->cancel)
+        memcpy(expected, digest, sizeof(digest));
+    else if (memcmp(expected, digest, sizeof(digest)))
+        return -1;
+    v->offset += (off_t)want;
+    return (ssize_t)want;
+}
 
 static int stream_read_char(deneb_gcode_stream_t *stream, char *ch)
 {
@@ -19,10 +77,15 @@ static int stream_read_char(deneb_gcode_stream_t *stream, char *ch)
         ssize_t n;
         if (stream->eof)
             return 0;
-        do {
-            n = read(stream->fd, stream->read_buf,
-                     sizeof(stream->read_buf));
-        } while (n < 0 && errno == EINTR);
+        if (stream->verified) {
+            n = verified_read(stream);
+            if (n < 0)
+                stream->verified->io_error = 1;
+        } else {
+            do {
+                n = read(stream->fd, stream->read_buf, sizeof(stream->read_buf));
+            } while (n < 0 && errno == EINTR);
+        }
         if (n < 0)
             return -1;
         if (n == 0) {
@@ -33,43 +96,91 @@ static int stream_read_char(deneb_gcode_stream_t *stream, char *ch)
         stream->read_len = (size_t)n;
     }
 
-    *ch = stream->read_buf[stream->read_pos++];
+    const char *buf = stream->verified ? (const char *)stream->verified->block :
+                                        stream->read_buf;
+    *ch = buf[stream->read_pos++];
     return 1;
+}
+
+typedef struct {
+    size_t len;
+    int comment, cr;
+} deneb_line_state_t;
+
+/* Admission and streaming must agree on CRLF, NUL and comment truncation. */
+static int line_char(deneb_line_state_t *s, char *line, size_t size, char ch)
+{
+    if (!ch || (s->cr && ch != '\n'))
+        return -1;
+    if (ch == '\r') {
+        s->cr = 1;
+        return 0;
+    }
+    if (ch == '\n') {
+        line[s->len] = '\0';
+        return 1;
+    }
+    if (ch == ';')
+        s->comment = 1;
+    if (s->len + 1 < size)
+        line[s->len++] = ch;
+    else if (!s->comment)
+        return -1;
+    return 0;
 }
 
 static int stream_read_line(deneb_gcode_stream_t *stream, char *line,
                             size_t line_sz)
 {
-    size_t len = 0;
-
-    if (!stream || stream->fd < 0 || !line || line_sz == 0)
-        return -1;
-
-    line[0] = '\0';
-
-    int comment = 0;
+    deneb_line_state_t state = {0};
     for (;;) {
         char ch;
         int rc = stream_read_char(stream, &ch);
         if (rc < 0)
             return -1;
-        if (rc > 0 && ch == '\r') {
-            if (stream_read_char(stream, &ch) != 1 || ch != '\n')
-                return -1;
+        if (!rc) {
+            line[state.len] = '\0';
+            return state.cr ? -1 : state.len > 0;
         }
-        if (!rc || ch == '\n') {
-            line[len] = '\0';
-            return rc || len > 0;
-        }
-        if (!ch)
-            return -1;
-        if (ch == ';')
-            comment = 1;
-        if (len + 1 < line_sz)
-            line[len++] = ch;
-        else if (!comment)
-            return -1;
+        rc = line_char(&state, line, line_sz, ch);
+        if (rc)
+            return rc;
     }
+}
+
+int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, const struct stat *original,
+                              const atomic_bool *cancel, unsigned long *error_line)
+{
+    *error_line = 0;
+    if (original->st_size < 0 || (uintmax_t)original->st_size > UINT32_MAX)
+        return -1;
+    size_t blocks = original->st_size / BLOCK_SIZE + !!(original->st_size % BLOCK_SIZE);
+    struct deneb_verified_blocks *v = calloc(1, sizeof(*v) + blocks * sizeof(v->hashes[0]));
+    if (!v)
+        return -1;
+    v->original = *original;
+    v->cancel = cancel;
+    /* Use the actual parser, including whitespace, special rewrites and
+     * their pending commands, without advancing the live stream. */
+    deneb_gcode_stream_t trial = {.fd = stream->fd, .verified = v};
+    char line[DENEB_PRINTSVC_MAX_GCODE_LINE];
+    int rc = deneb_gcode_stream_next(&trial, line, sizeof(line));
+    if (!rc) {
+        free(v);
+        return 1;
+    }
+    while (rc > 0)
+        rc = deneb_gcode_stream_next(&trial, line, sizeof(line));
+    if (rc < 0) {
+        if (!v->io_error)
+            *error_line = trial.line_number;
+        free(v);
+        return -1;
+    }
+    v->offset = 0;
+    v->cancel = NULL;
+    stream->verified = v;
+    return 0;
 }
 
 int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path)
@@ -173,6 +284,8 @@ int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t lin
         return stream_take_pending(stream, line, line_sz);
     }
 
+    if (read_rc < 0)
+        stream->line_number++;
     return read_rc;
 }
 
@@ -199,6 +312,7 @@ void deneb_gcode_stream_close(deneb_gcode_stream_t *stream)
     fd = stream->fd;
     if (fd >= 0)
         close(fd);
+    free(stream->verified);
     line_number = stream->line_number;
     memset(stream, 0, sizeof(*stream));
     stream->fd = -1;

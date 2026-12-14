@@ -122,11 +122,20 @@ fixtures prove the combined behavior.
 - Publish the Deneb version, controller-firmware version, slicer version, and
   profile hash used for each accepted profile.
 
-## Known source discrepancy
+## Job checks in the full print service
 
-Current native prime, abort, pause, and resume paths (`printsvc/src/job_streamer.c`,
-`gcode_rewrite.c`, and `motion_policy.c`) emit `G10`, while public Connect
-source removed `G10` and `G11`. Existing Cura happy-path target evidence does
-not prove those individual commands behaved as intended. Resolve that
-discrepancy before publishing third-party profiles or treating the command
-table as a final allowlist.
+The service scans the open G-code file before job homing or heating. It uses
+the stream's command rules, including rejection of raw `G10`, `G11` and
+`M302`. This is a narrower check than the offline tool. It allows the
+existing `G280` prime marker. Deneb's [generated sequences omit
+`G10`](evidence/GENERATED_G10_2026-12-11.md).
+
+A successful request can reserve a job while the service is still checking
+the file. Stop cancels the check. A line rejected during admission leaves
+the job unstarted and reports its physical line number. The service also
+rejects files with no executable commands.
+
+The service checks file metadata before homing and verifies each 64 KiB
+block against its admission SHA-256 before parsing the bytes for printing.
+If a file changes after admission, earlier commands may already have run
+when the service reaches a changed block.
