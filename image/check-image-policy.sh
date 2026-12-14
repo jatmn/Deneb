@@ -12,15 +12,16 @@
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
-# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE [--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]
+# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE [--installed-rootfs|--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s --rootfs DIR --manifest FILE [--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]\n' "$0" >&2
+    printf 'usage: %s --rootfs DIR --manifest FILE [--installed-rootfs|--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]\n' "$0" >&2
     exit 2
 }
 
+installed=0
 preview=0
 ethernet_ram=0
 rootfs=''
@@ -36,6 +37,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --avr-probe)
             avr_probe=1
+            shift
+            ;;
+        --installed-rootfs)
+            installed=1
             shift
             ;;
         --interactive-ram)
@@ -65,7 +70,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-if (( avr_probe + avr_program + preview + ethernet_ram > 1 )); then usage; fi
+if (( avr_probe + avr_program + preview + ethernet_ram + installed > 1 )); then usage; fi
 if (( ethernet_ram )); then preview=1; fi
 if [ -z "$rootfs" ] || [ -z "$manifest" ]; then
     usage
@@ -266,27 +271,29 @@ if (( ethernet_ram )); then
        ! cmp -s "$script_dir/../tools/sample-image-services.sh" "$sampler"; then
         fail "missing or changed manual service sampler"
     fi
+elif [[ -e $sampler || -L $sampler ]]; then
+    fail "unexpected manual service sampler"
+fi
+if (( ethernet_ram || installed )); then
     # OpenWrt preinit would configure the router address before netifd.
     preinit="$rootfs/lib/preinit/00_preinit.conf"
     if [[ ! -f $preinit || -L $preinit ]] ||
        [[ $(grep '^[[:space:]]*pi_preinit_no_failsafe=' "$preinit") != 'pi_preinit_no_failsafe="y"' ]]; then
-        fail "wired preview requires preinit failsafe networking disabled"
+        fail "wired profile requires preinit failsafe networking disabled"
     fi
     for config in network wireless; do
         cmp -s "$script_dir/files/etc/config/$config" "$rootfs/etc/config/$config" ||
-            fail "wired preview requires the shipped $config configuration"
+            fail "wired profile requires the shipped $config configuration"
     done
     for program in sbin/netifd sbin/swconfig bin/busybox etc/init.d/network \
                    lib/netifd/proto/dhcp.sh lib/netifd/dhcp.script; do
         [[ -f $rootfs/$program && ! -L $rootfs/$program && -x $rootfs/$program ]] ||
-            fail "missing wired preview dependency $program"
+            fail "missing wired profile dependency $program"
     done
     [[ $(readlink "$rootfs/sbin/udhcpc") == ../bin/busybox ]] ||
-        fail "missing wired preview dependency sbin/udhcpc"
+        fail "missing wired profile dependency sbin/udhcpc"
     [[ $(readlink "$rootfs/etc/rc.d/S20network") == ../init.d/network ]] ||
-        fail "wired preview requires network startup"
-elif [[ -e $sampler || -L $sampler ]]; then
-    fail "unexpected manual service sampler"
+        fail "wired profile requires network startup"
 fi
 
 # The first explicit Web service start must create its own key.
@@ -300,17 +307,19 @@ fi
 web_conf=lighttpd.conf
 ui_notice='Deneb RAM test - status only'
 session="$rootfs/usr/bin/deneb-storage-session"
-if (( preview )); then
+if (( preview || installed )); then
     if [[ ! -d $rootfs/home/3D || -L $rootfs/home || -L $rootfs/home/3D ]] ||
        [[ -n $(find "$rootfs/home/3D" -mindepth 1 -print -quit) ]]; then
         fail "missing or occupied storage mount point"
     fi
+    for module in kmod-fs-ext4 kmod-fs-vfat kmod-usb-storage; do
+        grep -q "^$module " "$manifest" || fail "missing storage dependency $module"
+    done
+fi
+if (( preview )); then
     if [[ ! -x $session || -L $session ]] || ! grep -aFq -- '--use-existing' "$session"; then
         fail "missing manual storage helper"
     fi
-    for module in kmod-fs-ext4 kmod-fs-vfat kmod-usb-storage; do
-        grep -q "^$module " "$manifest" || fail "missing preview dependency $module"
-    done
     web_conf=preview.conf
     ui_notice='RAM preview - no control'
     if ! grep -aFq 'Read-only RAM preview' "$rootfs/usr/bin/deneb-api" ||
@@ -321,6 +330,31 @@ if (( preview )); then
 elif [[ -e $session || -L $session ]]; then
     fail "unexpected manual storage helper"
 fi
+# On installed systems, start the print service before its clients,
+# and advertise only after starting the Web stack. Compare two-digit
+# priorities independently of the script/link consistency checks.
+previous_start=20
+for service in lighttpd deneb-api deneb-dfsvc deneb-printsvc deneb-ui deneb-web deneb-mdns; do
+    [ -x "$rootfs/etc/init.d/$service" ] || fail "missing init script for $service"
+    shopt -s nullglob
+    links=("$rootfs"/etc/rc.d/S*"$service")
+    shopt -u nullglob
+    if [[ $service == deneb-ui || $service == deneb-printsvc ||
+          ( $installed == 1 && ( $service == deneb-web || $service == deneb-mdns ) ) ]]; then
+        if [[ ${#links[@]} != 1 || $(readlink -- "${links[0]}") != "../init.d/$service" ]]; then
+            fail "expected a single startup link for $service"
+        elif (( installed )); then
+            start=$(sed -n 's/^START=\([0-9][0-9]\)$/\1/p' "$rootfs/etc/init.d/$service")
+            [[ -n $start && ${links[0]} == "$rootfs/etc/rc.d/S$start$service" ]] ||
+                fail "incorrect startup order for $service"
+            (( 10#$start > 10#$previous_start )) || fail "out-of-order installed service: $service"
+            previous_start=$start
+        fi
+    else
+        [[ ${#links[@]} == 0 ]] || fail "unexpected startup link for $service"
+    fi
+done
+
 if [[ ! -x $rootfs/usr/libexec/deneb-web-certificate ]] ||
     ! cmp -s "$web_files/deneb-web-certificate" "$rootfs/usr/libexec/deneb-web-certificate" ||
     ! cmp -s "$web_files/deneb-web.init" "$rootfs/etc/init.d/deneb-web" ||
@@ -328,21 +362,44 @@ if [[ ! -x $rootfs/usr/libexec/deneb-web-certificate ]] ||
     fail 'missing or changed HTTPS service configuration'
 fi
 
-# 3. The RAM test owns only the status service and touchscreen at startup.
-for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui deneb-printsvc; do
-    [ -x "$rootfs/etc/init.d/$service" ] || fail "missing init script for $service"
-    shopt -s nullglob
-    links=("$rootfs"/etc/rc.d/S*"$service")
-    shopt -u nullglob
-    case "$service" in
-        deneb-ui|deneb-printsvc)
-            if [ "${#links[@]}" -ne 1 ] || [ "$(readlink -- "${links[0]}")" != "../init.d/$service" ]; then
-                fail "expected a single startup link for $service"
-            fi
-            ;;
-        *) [ "${#links[@]}" -eq 0 ] || fail "unexpected startup link for $service" ;;
-    esac
-done
+# The installed Web service starts its own API after creating the TLS key.
+# Only the installed filesystem advertises the printer to Cura.
+if (( installed )); then
+    for state in setup-v1.complete card.cid web-auth.conf motion-controller-firmware.sha256; do
+        if [[ -e $rootfs/etc/deneb/$state || -L $rootfs/etc/deneb/$state ]]; then
+            fail "preinstalled owner state: $state"
+        fi
+    done
+    [[ -x $rootfs/sbin/uci && -x $rootfs/sbin/wifi ]] || fail "missing installed settings tools"
+    if ! cmp -s "$script_dir/packages/deneb-ui/files/deneb.config" "$rootfs/etc/config/deneb" ||
+       ! cmp -s "$script_dir/packages/deneb-ui/files/deneb-ui.init" "$rootfs/etc/init.d/deneb-ui" ||
+       ! cmp -s "$script_dir/../web/init/deneb-api.init" "$rootfs/etc/init.d/deneb-api" ||
+       ! cmp -s "$script_dir/../web/init/deneb-mdns.init" "$rootfs/etc/init.d/deneb-mdns"; then
+        fail "missing or changed installed defaults or startup scripts"
+    fi
+    if ! grep -aFq 'setup-v1.complete' "$rootfs/usr/bin/deneb-ui" ||
+       ! grep -aFq '/tmp/deneb-admin.lock' "$rootfs/usr/bin/deneb-ui" ||
+       ! grep -aFq '/sbin/wifi' "$rootfs/usr/bin/deneb-api" ||
+       grep -aFq 'ram-check result=' "$rootfs/usr/bin/deneb-ui" ||
+       grep -aFq 'Read-only RAM preview' "$rootfs/usr/bin/deneb-api" ||
+       grep -Fq 'data-ram-preview' "$rootfs/www/deneb/index.html"; then
+        fail "expected installed setup, administration and Web controls"
+    fi
+    if ! cmp -s "$script_dir/packages/deneb-printsvc/files/deneb-printsvc-installed.init" "$rootfs/etc/init.d/deneb-printsvc" ||
+       ! grep -aFq '/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex' "$rootfs/usr/bin/deneb-printsvc" ||
+       ! grep -aFq '# Deneb printsvc microSD diagnostics v1' "$rootfs/usr/bin/deneb-printsvc" ||
+       grep -aFq -e '--status-only' -e '--program-motion-firmware' "$rootfs/usr/bin/deneb-printsvc"; then
+        fail "expected installed print service"
+    fi
+    macros=("$script_dir"/../printsvc/macros/*.gcode)
+    for macro in "${macros[@]}"; do
+        dest="$rootfs/etc/deneb/marlindriver/gcode/${macro##*/}"
+        if [[ ! -f $dest || -L $dest ]] || ! cmp -s "$macro" "$dest"; then
+            fail "missing or changed print macro ${macro##*/}"
+        fi
+    done
+fi
+
 # The verifier is an explicit maintenance tool only. Check literal startup
 # references and direct links without following symlinks outside the rootfs.
 # Scan interpreter inputs outside the hook directories too. APK records
@@ -393,6 +450,9 @@ while IFS= read -r -d '' entry; do
     fi
     if [[ $entry == ./lib/apk/packages/deneb-printsvc.list ]]; then
         inventory=(/etc/init.d/deneb-printsvc /usr/bin/deneb-printsvc /usr/bin/deneb-storage-status)
+        if (( installed )); then
+            for macro in "${macros[@]}"; do inventory+=("/etc/deneb/marlindriver/gcode/${macro##*/}"); done
+        fi
         if (( preview )); then inventory+=(/usr/bin/deneb-storage-session); fi
         if [[ -x $file ]] || ! LC_ALL=C sort "$file" | cmp -s - <(printf '%s\n' "${inventory[@]}" | LC_ALL=C sort); then
             fail "invalid print service inventory"
@@ -414,11 +474,11 @@ done
 for data in /etc/deneb/locales/en.json /etc/deneb/lighttpd.conf /www/deneb/index.html /usr/lib/lighttpd/mod_proxy.so; do
     [ -s "$rootfs$data" ] || fail "missing application file $data"
 done
-if ! grep -aFq -- '--status-only' "$rootfs/usr/bin/deneb-printsvc" ||
+if (( !installed )) && { ! grep -aFq -- '--status-only' "$rootfs/usr/bin/deneb-printsvc" ||
    ! grep -aFq 'controller status only' "$rootfs/usr/bin/deneb-printsvc" ||
    ! grep -Fq '/usr/bin/deneb-printsvc --status-only' "$rootfs/etc/init.d/deneb-printsvc" ||
    ! grep -aFq "$ui_notice" "$rootfs/usr/bin/deneb-ui" ||
-   ! grep -aFq 'ram-check result=' "$rootfs/usr/bin/deneb-ui"; then
+   ! grep -aFq 'ram-check result=' "$rootfs/usr/bin/deneb-ui"; }; then
     fail "missing status-only RAM monitor or UI"
 fi
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd)

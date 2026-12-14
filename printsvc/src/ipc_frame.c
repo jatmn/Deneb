@@ -15,6 +15,10 @@ int deneb_printsvc_ipc_handle_frame(deneb_print_service_t *svc,
     deneb_command_reply_error(reply, reply_sz, "controller status only");
     return -1;
 #else
+    if (svc->status.error.code == DENEB_ERROR_FIRMWARE_UNVERIFIED) {
+        deneb_command_reply_error(reply, reply_sz, svc->status.error.detail);
+        return -1;
+    }
     deneb_command_t cmd;
     if (deneb_command_parse(frame, &cmd) != 0) {
         deneb_command_reply_error(reply, reply_sz, "bad command");

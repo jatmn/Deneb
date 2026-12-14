@@ -305,7 +305,8 @@ if(BUILD_HOST_STUB)
     target_link_libraries(deneb-diagnostics-sd-tests PRIVATE deneb-printsvc-core pthread
         -Wl,--wrap=deneb_sd_pin_approval -Wl,--wrap=deneb_sd_approval_current
         -Wl,--wrap=clock_gettime -Wl,--wrap=sendmsg -Wl,--wrap=recvmsg -Wl,--wrap=nanosleep
-        -Wl,--wrap=socketpair -Wl,--wrap=pthread_create -Wl,--wrap=deneb_motion_firmware_ensure)
+        -Wl,--wrap=socketpair -Wl,--wrap=pthread_create -Wl,--wrap=deneb_motion_firmware_check_cache
+        -Wl,--wrap=deneb_print_service_open_motion)
     set_tests_properties(deneb-diagnostics-sd-tests PROPERTIES TIMEOUT 30)
     target_compile_definitions(deneb-storage-session-tests PRIVATE DENEB_STORAGE_SESSION)
     target_link_libraries(deneb-storage-session-tests PRIVATE

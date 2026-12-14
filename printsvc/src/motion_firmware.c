@@ -3,9 +3,11 @@
 #include "file_write.h"
 #include "sha256.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -45,13 +47,20 @@ int deneb_motion_firmware_hash_file(const char *path, char out_hex[65])
 
 static int read_cache_hash(const char *path, char out_hex[65])
 {
-    FILE *f = fopen(path, "rb");
-    if (!f)
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0)
         return -1;
-    size_t n = fread(out_hex, 1, 64, f);
-    fclose(f);
-    if (n != 64)
+    /* Accept one digest, with or without a final newline. A matching
+     * prefix of a damaged receipt cannot authorize controller access. */
+    struct stat st;
+    char record[66];
+    int valid = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+                (st.st_size == 64 || st.st_size == 65) &&
+                read(fd, record, sizeof(record)) == st.st_size &&
+                (st.st_size == 64 || record[64] == '\n');
+    if (close(fd) != 0 || !valid)
         return -1;
+    memcpy(out_hex, record, 64);
     out_hex[64] = '\0';
     return 0;
 }

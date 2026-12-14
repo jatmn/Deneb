@@ -14,11 +14,15 @@
 #define DENEB_PRINTSVC_SERIAL_LINE 256
 #define DENEB_PRINTSVC_SERIAL_WRITE_TIMEOUT_MS 1000
 #define DENEB_PRINTSVC_STREAM_WINDOW 4
+#ifdef DENEB_IMAGE_STORAGE
+#define DENEB_MOTION_FW_HEX "/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"
+#else
 #define DENEB_MOTION_FW_HEX "/home/atmel_programmer/cygnus-marlin.hex"
+#define DENEB_MOTION_FW_PROGRAMMER "/home/atmel_programmer/prog.sh"
+#endif
 #ifndef DENEB_MOTION_FW_CACHE
 #define DENEB_MOTION_FW_CACHE "/etc/deneb/motion-controller-firmware.sha256"
 #endif
-#define DENEB_MOTION_FW_PROGRAMMER "/home/atmel_programmer/prog.sh"
 #ifndef DENEB_PRINTSVC_DIAGNOSTIC_LOG
 #define DENEB_PRINTSVC_DIAGNOSTIC_LOG "/var/log/ultimaker/deneb-printsvc.log"
 #endif

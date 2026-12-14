@@ -12,7 +12,8 @@ typedef enum {
     DENEB_ERROR_SERIAL,
     DENEB_ERROR_STORAGE,
     DENEB_ERROR_COMMAND,
-    DENEB_ERROR_UNKNOWN
+    DENEB_ERROR_UNKNOWN,
+    DENEB_ERROR_FIRMWARE_UNVERIFIED
 } deneb_error_code_t;
 
 typedef struct {
