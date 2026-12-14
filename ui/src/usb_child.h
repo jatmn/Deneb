@@ -38,7 +38,7 @@ static inline void usb_child_wait_failed(pid_t *pending)
 }
 
 /* The worker owns pending until it publishes completion. After that the
- * UI can poll it. Never start a second child behind a blocked read. */
+ * UI can poll it. Keep ownership until the child is accounted for. */
 static inline bool usb_child_finished(pid_t *pending)
 {
     if (!*pending)
