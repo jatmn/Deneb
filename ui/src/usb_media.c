@@ -8,7 +8,7 @@
 #include "usb_media.h"
 
 #if defined(BACKEND_COMM_STUB) && !defined(DENEB_USB_FIXTURE)
-unsigned long long usb_media_current(void) { return 0; }
+bool usb_media_lookup(unsigned long long *drive) { *drive = 0; return true; }
 unsigned long long usb_media_id(int fd) { (void)fd; return 0; }
 bool usb_media_root(unsigned long long expected, char *path, size_t size)
 {
@@ -99,30 +99,32 @@ static void *check_disk(void *arg)
     return NULL;
 }
 
-unsigned long long usb_media_current(void)
+bool usb_media_lookup(unsigned long long *drive)
 {
+    *drive = 0;
     if (atomic_exchange(&checking_disk, true))
-        return 0;
+        return false;
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair)) {
         atomic_store(&checking_disk, false);
-        return 0;
+        return false;
     }
     pthread_t worker;
     if (pthread_create(&worker, NULL, check_disk, (void *)(intptr_t)pair[1])) {
         close(pair[0]);
         close(pair[1]);
         atomic_store(&checking_disk, false);
-        return 0;
+        return false;
     }
     pthread_detach(worker);
     struct pollfd reply = {.fd = pair[0], .events = POLLIN};
     unsigned long long sequence;
-    if (poll(&reply, 1, 10) != 1 ||
-        recv(pair[0], &sequence, sizeof(sequence), MSG_TRUNC) != sizeof(sequence))
-        sequence = 0;
+    bool received = poll(&reply, 1, 10) == 1 &&
+        recv(pair[0], &sequence, sizeof(sequence), MSG_TRUNC) == sizeof(sequence);
     close(pair[0]);
-    return sequence;
+    if (received)
+        *drive = sequence;
+    return received;
 }
 
 static unsigned long long mount_number(int fd)
