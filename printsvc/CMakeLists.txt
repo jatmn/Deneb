@@ -296,7 +296,8 @@ if(BUILD_HOST_STUB)
         -Wl,--wrap=deneb_sd_pin_approval -Wl,--wrap=deneb_sd_approval_current
         -Wl,--wrap=socketpair -Wl,--wrap=deneb_motion_firmware_ensure)
     target_compile_definitions(deneb-storage-session-tests PRIVATE DENEB_STORAGE_SESSION)
-    target_link_libraries(deneb-storage-session-tests PRIVATE -Wl,--wrap=fsync -Wl,--wrap=write)
+    target_link_libraries(deneb-storage-session-tests PRIVATE
+        -Wl,--wrap=fsync -Wl,--wrap=write -Wl,--wrap=pread)
 
     add_executable(deneb-storage-tests tests/test_sd_card.c
         src/job_control.c src/service.c src/service_context.c)

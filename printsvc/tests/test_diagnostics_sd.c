@@ -107,6 +107,18 @@ static bool permit = true;
 static bool replace_log, replace_dir;
 static bool fail_write, occupy_name;
 static const char *swap_slot;
+static bool fail_tail_read;
+
+ssize_t __real_pread(int fd, void *data, size_t length, off_t offset);
+ssize_t __wrap_pread(int fd, void *data, size_t length, off_t offset)
+{
+    if (fail_tail_read && offset > 0) {
+        fail_tail_read = false;
+        errno = EIO;
+        return -1;
+    }
+    return __real_pread(fd, data, length, offset);
+}
 
 ssize_t __real_write(int fd, const void *data, size_t length);
 ssize_t __wrap_write(int fd, const void *data, size_t length)
@@ -379,6 +391,13 @@ static void recover_first_record(void)
     assert(attempt() && contains(CURRENT, "recovered=yes"));
     assert(access(path, F_OK) && errno == ENOENT);
     assert(!unlink(CURRENT));
+    /* Without a complete record, preserve all 16 slots. Freeing just one
+     * must allow the next attempt to publish without touching the rest. */
+    FILE *header = fopen(path, "wx");
+    assert(header && fputs(DENEB_SD_LOG_HEADER, header) >= 0 && !fclose(header));
+    assert(!attempt() && access(CURRENT, F_OK));
+    assert(bytes(path) == sizeof(DENEB_SD_LOG_HEADER) - 1);
+    assert(!unlink(path) && attempt() && !unlink(CURRENT));
     for (unsigned i = 0; i < 15; ++i) {
         snprintf(path, sizeof(path), LOGS "/." DENEB_SD_LOG_NAME ".%02x.tmp", i);
         if (i == 1)
@@ -461,6 +480,13 @@ int main(void)
         assert(large && fputs(DENEB_SD_LOG_HEADER "old record\n", large) >= 0);
         assert(!fseek(large, GENERATION + 100, SEEK_SET));
         assert(fputs("\nlast complete record\npartial", large) >= 0 && !fclose(large));
+#ifdef DENEB_STORAGE_SESSION
+        off_t original = bytes(slots[i]);
+        fail_tail_read = true;
+        assert(!attempt() && !fail_tail_read);
+        assert(bytes(slots[i]) == original && contains(slots[i], "old record"));
+        assert(contains(slots[i], "last complete record") && contains(slots[i], "partial"));
+#endif
     }
     assert(attempt() && attempt());
     for (size_t i = 0; i < 2; ++i) {
