@@ -324,6 +324,7 @@ deneb_worktree_dirty=false
 source_changes=$(bash "$script_dir/source-tree.sh" status "$repo_root" "$deneb_commit")
 stage_args=()
 if [[ -n $source_changes ]]; then
+    bash "$script_dir/stage-packages.sh" --check-local
     deneb_worktree_dirty=true
     deneb_commit="${deneb_commit}-dirty"
 else

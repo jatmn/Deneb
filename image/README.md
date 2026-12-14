@@ -501,9 +501,11 @@ bash tools/check-stock-recovery-selftest.sh
 
 ## Building locally on Linux
 
-Run `git submodule update --init ui/lib/lvgl` first. Add new application
-source files to the Git index before building. The image builder stages
-tracked working files only, and takes LVGL from the pinned commit.
+Run `git submodule update --init ui/lib/lvgl` first. Local builds include
+edits to tracked application files. Add new source files to the Git index
+before building. The builder stops if it finds untracked, non-ignored
+package inputs or if LVGL has local changes or differs from the pinned
+commit. Save any LVGL work before updating the submodule.
 
 Host prerequisites on Debian/Ubuntu (the build machine runs the host Python
 interpreter required by the OpenWrt build system; no Python is written by

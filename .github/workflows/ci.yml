@@ -254,6 +254,9 @@ jobs:
           if ! command -v jq >/dev/null; then
             packages+=(jq)
           fi
+          if ! command -v rsync >/dev/null; then
+            packages+=(rsync)
+          fi
           if ! command -v shellcheck >/dev/null; then
             packages+=(shellcheck)
           fi

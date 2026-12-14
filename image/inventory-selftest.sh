@@ -2,6 +2,25 @@
 # SPDX-License-Identifier: MPL-2.0
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+# Check each event separately so a source-only change always gets an inventory.
+for event in push pull_request; do
+    filters=$(awk -v event="$event" '
+        /^  [a-z_]+:/ { selected = ($1 == event ":"); paths = 0 }
+        selected && /^    paths:/ { paths = 1; next }
+        paths && /^      - "/ { split($0, field, "\""); print field[2] }
+    ' "$here/../.github/workflows/image.yml")
+    while IFS= read -r path; do
+        if [[ -d $here/../$path ]]; then
+            path+="/**"
+        elif [[ $path == */* ]] && grep -Fxq "${path%/*}/**" <<< "$filters"; then
+            continue
+        fi
+        if ! grep -Fxq "$path" <<< "$filters"; then
+            echo "Missing $event image workflow filter for $path" >&2
+            exit 1
+        fi
+    done < "$here/source-paths.txt"
+done
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
@@ -28,6 +47,37 @@ git -C "$repo" commit -qm original
 commit=$(git -C "$repo" rev-parse HEAD)
 unrelated=$(git -C "$repo" commit-tree 'HEAD^{tree}' -m unrelated)
 [[ -z $(bash "$here/source-tree.sh" status "$repo" "$commit") ]]
+# Exercise local preflight and direct staging with a real submodule worktree.
+mkdir local-work local-work/package
+touch local-work/rules.mk
+reject_local() {
+    for arg in --check-local local-work; do
+        if bash "$here/stage-packages.sh" "$arg" >local.log 2>&1; then
+            echo "Unexpectedly accepted $1" >&2
+            exit 1
+        fi
+        grep -Fq "$1" local.log
+    done
+}
+echo local > "$repo/printsvc/new file.c"
+reject_local 'printsvc/new file.c'
+git -C "$repo" add -f 'printsvc/new file.c'
+echo edit >> "$repo/printsvc/new file.c"
+echo changed >> "$lvgl/src/module.c"
+reject_local 'clean ui/lib/lvgl'
+git -C "$lvgl" add src/module.c
+reject_local 'clean ui/lib/lvgl'
+git -C "$lvgl" restore --source=HEAD --staged --worktree src/module.c
+touch "$lvgl/src/extra.c"
+reject_local 'clean ui/lib/lvgl'
+rm "$lvgl/src/extra.c"
+printf '%s\n' 'printsvc/ignored.o' >> "$repo/.git/info/exclude"
+touch "$repo/printsvc/ignored.o"
+bash "$here/stage-packages.sh" --check-local
+bash "$here/stage-packages.sh" local-work
+cmp "$repo/printsvc/new file.c" 'local-work/deneb-src/printsvc/new file.c'
+[[ ! -e local-work/deneb-src/printsvc/ignored.o ]]
+git -C "$repo" rm -qf 'printsvc/new file.c'
 for file in LICENSE THIRD_PARTY_NOTICES.md COMPLIANCE.md notices/MPL-2.0.txt \
             docs/SOURCE_PROVENANCE.md motion-controller/stock/README.md \
             image/config.seed LICENSES/GPL-3.0-or-later.txt; do
