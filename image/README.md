@@ -166,7 +166,16 @@ key received alongside an unknown package.
 bash tools/first-install-selftest.sh
 bash tools/prepare-image-update.sh "$candidate" "$test_private_key" 0.0.1 2022.4.4 "$signed_dir"
 bash tools/build-first-install.sh --verify-only "$signed_dir/test.deneb" "$test_public_key" "$new_dir"
+bash tools/check-first-install.sh "$new_dir/Deneb_verify_only.img" "$signed_dir/test.deneb" "$test_public_key"
 ```
+
+Use the [offline archive check](../tools/check-first-install.sh) again on
+the copy intended for a supervised test. Supply a trusted checkout of
+the builder revision, the signed reference update and an independently
+trusted public key. The check rebuilds the verification package and
+compares every byte without extracting the supplied archive. It ignores
+any checksum beside that archive. A match confirms only that specific
+copy. Compare the reported SHA-256 again after transfer.
 
 The builder accepts only `--verify-only`. Its tar uses the installed
 stock system's test mode. Keep it out of both menus. Stock stops
