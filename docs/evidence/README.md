@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [FIRST_INSTALL_2026-12-13.md](FIRST_INSTALL_2026-12-13.md) | Step 4 single-file packaging, stock board compatibility and controller recovery review |
 | [AVR_STOCK_PROGRAM_2026-12-13.md](AVR_STOCK_PROGRAM_2026-12-13.md) | Step 3 read-only controller flash backup, measured stock padding and simulated application refresh, interruption and recovery |
 | [AVR_RAM_PROBE_2026-12-13.md](AVR_RAM_PROBE_2026-12-13.md) | Step 3 partial. A short read failed. A temporary full-page verifier matched the ATmega2560 signature and all 71,816 listed bytes on one printer. Live status resumed |
 | [STOCK_USB_RECOVERY_2026-12-13.md](STOCK_USB_RECOVERY_2026-12-13.md) | Step 2 partial. After automatic USB recovery on one legacy Deneb install, Linux reported UltiMaker 1.5.3 and stock services started. The final 179 bytes differed from the file after startup |

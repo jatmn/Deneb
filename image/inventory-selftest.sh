@@ -20,6 +20,14 @@ run b
 diff -r a b
 (cd a && sha256sum --check --quiet SHA256SUMS)
 jq -e '(.relationships|length)==2 and .packages[1].name=="busybox"' a/packages.spdx.json >/dev/null
+echo candidate > build/deneb-squashfs.candidate
+if run unexpected 2>/dev/null; then exit 1; fi
+echo 'install_candidate=1' >> build/build-metadata.txt
+run candidate
+[[ $(jq -r .sha256.install_candidate candidate/build.json) == "$(sha256sum < build/deneb-squashfs.candidate | cut -c1-64)" ]]
+rm build/deneb-squashfs.candidate
+if run missing 2>/dev/null; then exit 1; fi
+sed -i '/^install_candidate=/d' build/build-metadata.txt
 echo x >> build/test.bin
 run c
 ! cmp -s a/build.json c/build.json || exit 1

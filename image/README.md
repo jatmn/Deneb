@@ -101,6 +101,47 @@ can confirm partition enumeration. Expect `no-writable-volume` for an
 otherwise eligible partitioned card because this RAM image does not
 mount it. Writable storage remains unproven.
 
+## Step 4 first-install development
+
+The manual `install_candidate` workflow input (locally
+`bash image/build.sh --install-candidate`) selects a full interactive
+preview build. Use a fresh work directory and no other diagnostics or
+target cache. It adds `deneb-squashfs.candidate` to the RAM output.
+The candidate uses the same read-only device tree, status service and
+restricted menus. CI verifies its uImage, compressed kernel, exact
+appended tree, SquashFS framing, controller HEX, metadata and size.
+The development inventory includes both hashes.
+
+**Do not install this preview.** It has no persistent setup. CI does
+not create an installer. Use a private directory outside Git for the
+following host checks, with OpenSSL 3 and a verified local build.
+A test key exercises the format only. Never distribute it or trust a
+key received alongside an unknown package.
+
+```sh
+bash tools/first-install-selftest.sh
+bash tools/prepare-image-update.sh "$candidate" "$test_private_key" 0.0.1 2022.4.4 "$signed_dir"
+bash tools/build-first-install.sh --verify-only "$signed_dir/test.deneb" "$test_public_key" "$new_dir"
+```
+
+The verification tar contains no write invocation. It uses the installed
+stock system's test mode. Keep it out of the stock menu, which stops
+services before running the package. The separate `--install` mode
+can replace Linux and discard settings. It refuses this preview, even
+when signed. It requires the exact line `ultimaker,um2-connect-v1` in
+`/etc/deneb/first-install` inside the signed filesystem. Only the host
+test fixture includes that marker. Reserve it for a future persistent
+profile after the
+[recovery and hardware conditions](../docs/evidence/FIRST_INSTALL_2026-12-13.md#remaining-work)
+are met. Never put either raw payload on recovery media. A RAM boot or
+a verification approval gives no permission to install.
+
+The same tar uses the `.img` suffix for stock and `.deneb` for the
+legacy Deneb menu. Check the whole file against its trusted host
+SHA-256 before use, including after renaming. The old screens cannot
+authenticate the entry script. The raw signed input is a different
+format and cannot be selected directly in either legacy screen.
+
 ## Step 3 controller readback
 
 The separate **Deneb image** manual workflow input `avr_probe` builds
@@ -432,7 +473,7 @@ Deneb or installed into the target image):
 ```sh
 sudo apt-get install --no-install-recommends \
   binutils build-essential file gawk gettext git libncurses-dev libssl-dev \
-  python3-setuptools rsync unzip wget xz-utils zlib1g-dev zstd
+  python3-setuptools rsync unzip wget xz-utils zlib1g-dev zstd jq squashfs-tools
 ```
 
 Run the build from the repository root:
