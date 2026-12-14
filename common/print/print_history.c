@@ -723,13 +723,52 @@ static bool named_file(int dir, const char *name, const struct stat *expected)
            same_regular_file(&st, expected) && st.st_size == expected->st_size;
 }
 
-/* The descriptor stays open, so its inode cannot be recycled. A partial
- * write can change the length and leave further descriptor stats failing. */
-static void discard_scratch(int dir, const char *name, const struct stat *created)
+/* Linux exposes the open file's mount and inode without asking the card
+ * for attributes. Use this only when stat cannot identify the scratch file. */
+static bool scratch_identity(int fd, unsigned long long *mount, unsigned long long *inode)
+{
+    char path[48], line[80];
+    snprintf(path, sizeof(path), "/proc/self/fdinfo/%d", fd);
+    FILE *info = fopen(path, "re");
+    if (!info)
+        return false;
+    bool have_mount = false, have_inode = false;
+    while (fgets(line, sizeof(line), info)) {
+        if (sscanf(line, "mnt_id: %llu", mount) == 1)
+            have_mount = true;
+        if (sscanf(line, "ino: %llu", inode) == 1)
+            have_inode = true;
+        if (have_mount && have_inode)
+            break;
+    }
+    fclose(info);
+    return have_mount && have_inode;
+}
+
+/* Keep the original descriptor open so its inode cannot be recycled.
+ * Never unlink by name alone, even under the advisory writer lock. */
+static void discard_scratch(int dir, const char *name, int fd, const struct stat *created)
 {
     struct stat st;
-    if (!fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) && same_regular_file(&st, created))
+    if (!fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)) {
+        if (created) {
+            if (same_regular_file(&st, created))
+                unlinkat(dir, name, 0);
+            return;
+        }
+        if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size)
+            return;
+    } else if (errno == ENOENT) {
+        return;
+    }
+    int named = openat(dir, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (named < 0)
+        return;
+    unsigned long long mount, inode, other_mount, other_inode;
+    if (scratch_identity(fd, &mount, &inode) && scratch_identity(named, &other_mount, &other_inode) &&
+        mount == other_mount && inode == other_inode)
         unlinkat(dir, name, 0);
+    close(named);
 }
 
 /* Hold the source and scratch descriptors through publication. A missing
@@ -824,17 +863,13 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
     if (fd < 0)
         goto done;
 #ifdef DENEB_IMAGE_STORAGE
-    /* Record the empty slot reserved by O_EXCL under the volume lock.
-     * If the descriptor check fails, recheck that identity before cleanup. */
-    struct stat reserved, created;
-    bool empty = !fstatat(dir, tmp_path, &reserved, AT_SYMLINK_NOFOLLOW) &&
-                 S_ISREG(reserved.st_mode) && reserved.st_nlink == 1 && !reserved.st_size;
-    bool identified = !fstat(fd, &created);
-    if (!identified || !empty || !same_regular_file(&reserved, &created)) {
-        if (identified)
-            discard_scratch(dir, tmp_path, &created);
-        else if (empty && named_file(dir, tmp_path, &reserved))
-            unlinkat(dir, tmp_path, 0);
+    struct stat created;
+    if (fstat(fd, &created)) {
+        discard_scratch(dir, tmp_path, fd, NULL);
+        close(fd);
+        goto done;
+    }
+    if (!S_ISREG(created.st_mode) || created.st_nlink != 1 || created.st_size) {
         close(fd);
         goto done;
     }
@@ -842,7 +877,7 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
     FILE *out = fdopen(fd, "wb");
     if (!out) {
 #ifdef DENEB_IMAGE_STORAGE
-        discard_scratch(dir, tmp_path, &created);
+        discard_scratch(dir, tmp_path, fd, &created);
 #else
         unlinkat(dir, tmp_path, 0);
 #endif
@@ -863,7 +898,7 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
         result = publish_history(lease, tmp_path, &staged, in ? &previous : NULL,
                                  malformed ? slot.quarantine : NULL);
     if (result < 0)
-        discard_scratch(dir, tmp_path, &created);
+        discard_scratch(dir, tmp_path, fd, &created);
     if (fclose(out) && result == 0)
         result = DENEB_HISTORY_UNCERTAIN;
 #else

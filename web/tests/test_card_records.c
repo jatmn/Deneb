@@ -20,13 +20,19 @@
 #define HISTORY "card/" DENEB_HISTORY_NAME
 #define CORRUPT HISTORY ".corrupt-"
 #define STAGE "card/." DENEB_HISTORY_NAME "."
-static bool stat_error;
+static bool stat_error, fail_stage_lookup, saw_lookup_error, fail_at_creation;
 static int failed_stage = -1;
 int __real_fstatat(int dir, const char *path, struct stat *st, int flags);
 int __wrap_fstatat(int dir, const char *path, struct stat *st, int flags)
 {
-    /* Both descriptor-based forms fail for the rest of the attempt.
-     * Directory lookups still work. */
+    /* Optionally fail the name lookup too, but only once the slot exists. */
+    if (fail_stage_lookup && (fail_at_creation || failed_stage >= 0) &&
+        !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp") &&
+        !__real_fstatat(dir, path, st, flags)) {
+        saw_lookup_error = true;
+        errno = EIO;
+        return -1;
+    }
     if ((dir >= 0 && dir == failed_stage && !*path) ||
         (stat_error && !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp"))) {
         errno = EIO;
@@ -38,7 +44,7 @@ int __wrap_fstatat(int dir, const char *path, struct stat *st, int flags)
 static enum { NORMAL, SWAP_FILE, ADD_FILE, SWAP_STAGE, BLOCK_BACKUP,
               OTHER_WRITER, LOSE_AFTER_RENAME } change;
 static char changed_path[128];
-static bool fail_stage_stat, fail_at_creation;
+static bool fail_stage_stat;
 static const char *scratch_replacement;
 
 static void write_file(const char *path, const char *text)
@@ -191,6 +197,29 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
     assert(!unlink(HISTORY));
 }
 
+static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
+{
+    const char *const replacements[] = { NULL, "", "unrelated" };
+    for (int creation = 0; creation < 2; ++creation) {
+        fail_at_creation = creation;
+        for (size_t i = 0; i < sizeof(replacements) / sizeof(replacements[0]); ++i) {
+            scratch_replacement = replacements[i];
+            fail_stage_stat = true;
+            saw_lookup_error = false;
+            assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+            failed_stage = -1;
+            assert(saw_lookup_error == fail_stage_lookup);
+            assert(!fail_stage_stat && access(HISTORY, F_OK) && errno == ENOENT);
+            if (scratch_replacement) {
+                check_file(changed_path, scratch_replacement);
+                assert(!unlink(changed_path));
+            }
+            assert(access(STAGE "0000000000000000.tmp", F_OK) && errno == ENOENT);
+        }
+    }
+    scratch_replacement = NULL;
+}
+
 static void history_tests(const deneb_print_history_entry_t *entry)
 {
     char out[1024];
@@ -221,24 +250,10 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(strstr(out, entry->name));
     check_file(STAGE "000000000000003f.tmp", "partial");
     assert(!unlink(STAGE "000000000000003f.tmp") && !unlink(HISTORY));
-    /* Fail at creation and after sync, with and without a replacement. */
-    const char *const replacements[] = { NULL, "", "unrelated" };
-    for (int creation = 0; creation < 2; ++creation) {
-        fail_at_creation = creation;
-        for (size_t i = 0; i < sizeof(replacements) / sizeof(replacements[0]); ++i) {
-            scratch_replacement = replacements[i];
-            fail_stage_stat = true;
-            assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-            failed_stage = -1;
-            assert(!fail_stage_stat && access(HISTORY, F_OK) && errno == ENOENT);
-            if (scratch_replacement) {
-                check_file(changed_path, scratch_replacement);
-                assert(!unlink(changed_path));
-            }
-            assert(access(STAGE "0000000000000000.tmp", F_OK) && errno == ENOENT);
-        }
-    }
-    scratch_replacement = NULL;
+    scratch_failure_tests(entry);
+    fail_stage_lookup = true;
+    scratch_failure_tests(entry);
+    fail_stage_lookup = false;
     change = ADD_FILE;
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     check_file(HISTORY, "[]");
