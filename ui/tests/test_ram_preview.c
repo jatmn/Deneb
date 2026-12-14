@@ -267,7 +267,7 @@ int deneb_settings_save(char *key, char *assignment)
 {
     assert(!strcmp(key, DENEB_PROFILE_MATERIAL_KEY));
     assert(!strcmp(assignment, DENEB_PROFILE_MATERIAL_KEY "=00000020-0000-0000-0000-000000000001"));
-    FILE *file = fopen("selected-guid", "wx");
+    FILE *file = fopen("selected-guid", "w");
     assert(file && fprintf(file, "%s\n", strchr(assignment, '=') + 1) > 0 && !fclose(file));
     ++material_saves;
     return 0;
@@ -317,6 +317,9 @@ static void check_material_pages(void)
     lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
     assert(!fail_growth && has_text(list, "Generic") && has_text(list, locale_get("material.memory")));
     assert(!has_text(root(), locale_get("material.limit")) && !has_text(list, locale_get("storage.unavailable")));
+    /* Start with the first of the identically named colors selected. */
+    FILE *current = fopen("selected-guid", "wx");
+    assert(current && fputs("0000001f-0000-0000-0000-000000000001\n", current) >= 0 && !fclose(current));
     lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
     assert(!lv_obj_is_hidden(controls));
     assert(has_text(controls, "1 / 2") && lv_obj_get_child_count(list) == 16);
@@ -331,12 +334,18 @@ static void check_material_pages(void)
     assert(!lv_obj_is_hidden(controls) && has_text(heading, LV_SYMBOL_LEFT "  Sample16 / PETG"));
     assert(has_text(controls, "1 / 2") && lv_obj_get_child_count(list) == 16);
     assert(has_text(list, "Blue16") && has_text(list, "1. Blue31"));
+    assert(has_text(lv_obj_get_child(list, -1), LV_SYMBOL_OK) && lv_obj_is_hidden(summary));
     lv_obj_send_event(forward, LV_EVENT_CLICKED, NULL);
     assert(lv_obj_get_child_count(list) == 1 && has_text(controls, "2 / 2"));
     assert(has_text(list, "2. Blue31") && !has_text(list, LV_SYMBOL_OK));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     const char *selection = "Current material: Sample16 PETG / 2. Blue31";
     assert(material_saves == 1 && has_text(list, LV_SYMBOL_OK) && lv_obj_is_hidden(summary));
+    lv_obj_send_event(back, LV_EVENT_CLICKED, NULL);
+    assert(has_text(list, "1. Blue31") && !has_text(list, LV_SYMBOL_OK));
+    assert(!lv_obj_is_hidden(summary) && has_text(summary, selection));
+    lv_obj_send_event(forward, LV_EVENT_CLICKED, NULL);
+    assert(has_text(list, "2. Blue31") && has_text(list, LV_SYMBOL_OK) && lv_obj_is_hidden(summary));
     lv_obj_send_event(up, LV_EVENT_CLICKED, NULL);
     assert(!lv_obj_is_hidden(summary) && has_text(summary, selection));
     lv_obj_send_event(up, LV_EVENT_CLICKED, NULL);

@@ -143,6 +143,19 @@ static void test_material_identity(void)
     assert(!strcmp(details.brand, "Sample") && !strcmp(details.type, "PETG"));
     deneb_print_profile_material_details(builtin, &details);
     assert(!strcmp(details.brand, "Generic") && !strcmp(details.type, "PLA"));
+    /* Pending jobs name a material by type, never by its internal ID. */
+    char name[64];
+    deneb_print_profile_material_name_from_guid(upper, name, sizeof(name));
+    assert(!strcmp(name, "PETG") && !leases);
+    deneb_print_profile_material_name_from_guid(builtin, name, sizeof(name));
+    assert(!strcmp(name, "PLA"));
+    deneb_print_profile_material_name_from_guid(id, name, sizeof(name));
+    assert(!strcmp(name, "Unknown") && !leases);
+    change_on_close = true;
+    deneb_print_profile_material_name_from_guid(upper, name, sizeof(name));
+    assert(!strcmp(name, "Unknown") && !leases && !card_current);
+    change_on_close = false;
+    card_current = true;
     catalog_row(upper, 7, "Tie");
     assert(!browser_current(&b.entries[b.count-1]));
     browser_clear(&b);

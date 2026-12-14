@@ -239,15 +239,19 @@ void deneb_print_profile_read_loaded_nozzle_id(char *out, size_t out_sz)
     deneb_print_profile_normalize_nozzle_id(nozzle, out, out_sz);
 }
 
+static bool imported_material(const char *guid, deneb_material_record_t *out)
+{
+    return deneb_print_is_cluster_guid(guid) &&
+           !deneb_material_catalog_lookup(guid, out) && out->brand[0];
+}
+
 /* The same identity and labels are used for printer status, active jobs
  * and the Digital Factory fallback when the local status API is down. */
 void deneb_print_profile_material_details(const char *guid, deneb_material_record_t *out)
 {
     if (!out)
         return;
-    if (!deneb_print_profile_material_label_from_guid(guid) &&
-        deneb_print_is_cluster_guid(guid) &&
-        !deneb_material_catalog_lookup(guid, out) && out->brand[0])
+    if (!deneb_print_profile_material_label_from_guid(guid) && imported_material(guid, out))
         return;
     memset(out, 0, sizeof(*out));
     snprintf(out->guid, sizeof(out->guid), "%s", guid ? guid : "");
@@ -272,7 +276,12 @@ void deneb_print_profile_material_name_from_guid(const char *guid,
         }
     }
 
-    snprintf(out, out_sz, "Unknown");
+    /* Pending job names also supply the material type for registration. */
+    deneb_material_record_t record;
+    if (imported_material(guid, &record) && !deneb_print_is_cluster_guid(record.type))
+        snprintf(out, out_sz, "%s", record.type);
+    else
+        snprintf(out, out_sz, "Unknown");
 }
 
 void deneb_print_profile_material_type_from_guid(const char *guid,
