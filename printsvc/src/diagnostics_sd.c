@@ -104,6 +104,7 @@ int deneb_sd_log_probe(void)
  * Drop new diagnostics under backpressure, never spill onto flash. */
 static int queue[2] = { -1, -1 };
 static atomic_int writer_active;
+static atomic_uint dropped;
 
 static void *run_writer(void *unused)
 {
@@ -117,6 +118,12 @@ static void *run_writer(void *unused)
         ssize_t n = recvmsg(queue[1], &packet, 0);
         if (n < 0 && errno == EINTR)
             continue;
+        /* Report backpressure from the writer, including on shutdown.
+         * The serial loop must never wait for stderr to drain. */
+        unsigned lost = atomic_exchange(&dropped, 0);
+        if (lost)
+            fprintf(stderr, "deneb-printsvc: diagnostics queue dropped %u record%s\n",
+                    lost, lost == 1 ? "" : "s");
         if (n <= 0)
             break;
         if ((size_t)n <= sizeof(session) || (packet.msg_flags & MSG_TRUNC) ||
@@ -173,12 +180,16 @@ bool deneb_sd_log_running(void)
     return queue[0] >= 0;
 }
 
-void deneb_sd_log_enqueue(const deneb_diag_event_t *event)
+bool deneb_sd_log_enqueue(const deneb_diag_event_t *event)
 {
     unsigned session = atomic_load(&generation);
     struct iovec parts[] = {{&session, sizeof(session)}, {(void *)event->text, event->length}};
     struct msghdr packet = {.msg_iov = parts, .msg_iovlen = 2};
-    (void)sendmsg(queue[0], &packet, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (sendmsg(queue[0], &packet, MSG_DONTWAIT | MSG_NOSIGNAL) ==
+        (ssize_t)(sizeof(session) + event->length))
+        return true;
+    atomic_fetch_add(&dropped, 1);
+    return false;
 }
 
 void deneb_sd_log_stop(void)

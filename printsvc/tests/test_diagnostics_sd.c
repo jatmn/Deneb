@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -404,10 +405,35 @@ static void session_tests(void)
 #include "../src/main.c"
 #undef main
 
-static bool fail_queue;
+static bool fail_queue, drop_next;
+static unsigned starts, sends;
+static time_t test_time;
+int __real_clock_gettime(clockid_t, struct timespec *);
+int __wrap_clock_gettime(clockid_t clock, struct timespec *ts)
+{
+    if (clock != CLOCK_MONOTONIC || !test_time)
+        return __real_clock_gettime(clock, ts);
+    *ts = (struct timespec){.tv_sec = test_time};
+    return 0;
+}
+
+ssize_t __real_sendmsg(int, const struct msghdr *, int);
+ssize_t __wrap_sendmsg(int fd, const struct msghdr *msg, int flags)
+{
+    assert((flags & MSG_DONTWAIT) && (flags & MSG_NOSIGNAL));
+    ++sends;
+    if (drop_next) {
+        drop_next = false;
+        errno = EAGAIN;
+        return -1;
+    }
+    return __real_sendmsg(fd, msg, flags);
+}
+
 int __real_socketpair(int, int, int, int *);
 int __wrap_socketpair(int domain, int type, int protocol, int *fds)
 {
+    ++starts;
     return fail_queue ? -1 : __real_socketpair(domain, type, protocol, fds);
 }
 
@@ -449,6 +475,63 @@ static void service_shutdown(void)
     assert(contains("startup", "microSD diagnostics writable") && !unlink("startup"));
     assert(contains(CURRENT, "event=log_open") && contains(CURRENT, "event=log_close"));
     assert(!unlink(CURRENT));
+}
+
+static void queue_recovery(void)
+{
+    deneb_status_t status = {0};
+    deneb_command_t command = {0};
+    int saved = dup(STDERR_FILENO);
+    FILE *report = tmpfile();
+    assert(saved >= 0 && report && dup2(fileno(report), STDERR_FILENO) >= 0);
+    test_time = 100;
+    unsigned before = starts;
+    fail_queue = true;
+    assert(deneb_diagnostics_log_open(NULL) < 0);
+    test_time = 159;
+    deneb_diagnostics_log_status(&status, 0);
+    assert(starts == before + 1 && !deneb_sd_log_running());
+    test_time = 160;
+    deneb_diagnostics_log_command(&command, 0, 1);
+    assert(starts == before + 2 && !deneb_sd_log_running());
+    fail_queue = false;
+    test_time = 219;
+    deneb_diagnostics_log_status(&status, 0);
+    assert(starts == before + 2 && !deneb_sd_log_running());
+    test_time = 220;
+    deneb_diagnostics_log_command(&command, 0, 1);
+    assert(starts == before + 3 && deneb_sd_log_running());
+
+    /* A rejected packet must leave this same status eligible immediately.
+     * A successful retry must restore the usual heartbeat suppression. */
+    before = sends;
+    drop_next = true;
+    deneb_diagnostics_log_status(&status, 0);
+    assert(!drop_next && sends == before + 1);
+    deneb_diagnostics_log_status(&status, 0);
+    assert(sends == before + 2);
+    deneb_diagnostics_log_status(&status, 0);
+    assert(sends == before + 2);
+    finish_writer();
+    assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
+    rewind(report);
+    char line[256];
+    bool reported = false;
+    while (fgets(line, sizeof(line), report))
+        if (!strcmp(line, "deneb-printsvc: diagnostics queue dropped 1 record\n"))
+            reported = true;
+    assert(reported && !ferror(report) && !fclose(report));
+    assert(contains(CURRENT, "event=command") && contains(CURRENT, "event=status"));
+    assert(!unlink(CURRENT));
+    fail_queue = true;
+    assert(deneb_diagnostics_log_open(NULL) < 0);
+    deneb_diagnostics_log_close();
+    fail_queue = false;
+    unsigned before_retry = starts;
+    test_time += 120;
+    deneb_diagnostics_log_status(&status, 0);
+    assert(!deneb_sd_log_running() && starts == before_retry);
+    test_time = 0;
 }
 
 static void change_approval(bool first_use)
@@ -513,6 +596,7 @@ static void session_tests(void)
     assert(!sem_init(&first_release, 0, 0) && !sem_init(&writer_done, 0, 0));
     assert(deneb_diagnostics_log_open("internal.log") == -1);
     service_shutdown();
+    queue_recovery();
     change_approval(true);
     change_approval(false);
     stalled_shutdown();
@@ -734,6 +818,14 @@ int main(void)
     swap_slot = NULL;
 #endif
     assert(attempt());
+#ifdef DENEB_STORAGE_SESSION
+    const char rotated[] = DENEB_SD_LOG_HEADER "event=storage_probe component=deneb-printsvc\n";
+    assert(bytes(CURRENT) == (off_t)sizeof(rotated) - 1);
+    char actual[sizeof(rotated)];
+    int log_fd = open(CURRENT, O_RDONLY);
+    assert(log_fd >= 0 && read(log_fd, actual, sizeof(actual)) == (ssize_t)sizeof(rotated) - 1);
+    assert(!memcmp(rotated, actual, sizeof(rotated) - 1) && !close(log_fd));
+#endif
     assert(bytes(CURRENT) > 0 && bytes(CURRENT) <= GENERATION);
     assert(bytes(PREVIOUS) == GENERATION && contains(PREVIOUS, "event=log_open"));
     /* Rotate only after the first new record has been staged. */
