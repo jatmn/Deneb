@@ -223,6 +223,15 @@ static char stage[sizeof("." DENEB_SD_LOG_NAME ".00.tmp")];
  * Never authorize a replacement just because it also carries our header. */
 static int current_pin = -1, previous_pin = -1;
 
+/* unlinkat cannot condition deletion on an inode. Keep other users out
+ * of the directory's writer set. The service and probe share its flock. */
+static bool protected_directory(int dir)
+{
+    struct stat st;
+    return !fstat(dir, &st) && S_ISDIR(st.st_mode) && st.st_uid == geteuid() &&
+           !(st.st_mode & (S_IWGRP | S_IWOTH));
+}
+
 static bool pin_slot(int dir, const char *name, int *pin)
 {
     struct stat st;
@@ -246,7 +255,7 @@ static bool pin_slot(int dir, const char *name, int *pin)
 static bool same_file(int fd, const char *name)
 {
     struct stat opened, named;
-    return !fstat(fd, &opened) && opened.st_nlink == 1 &&
+    return protected_directory(log_dir) && !fstat(fd, &opened) && opened.st_nlink == 1 &&
            !fstatat(log_dir, name, &named, AT_SYMLINK_NOFOLLOW) &&
            opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
 }
@@ -627,6 +636,8 @@ static int write_event(const deneb_diag_event_t *event, long long now)
 #ifdef DENEB_PRINTSVC_SD_LOG
 int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, bool verify_write)
 {
+    if (!protected_directory(dir))
+        return -1;
     long long now = monotonic_ms();
     log_dir = dir;
     int rc = -1;
