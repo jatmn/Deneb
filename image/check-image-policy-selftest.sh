@@ -141,6 +141,8 @@ expect_usage() {
 }
 expect_usage
 expect_usage --probe
+expect_usage --program-stock
+expect_usage --recover-stock
 expect_usage --session
 expect_usage --reset
 expect_usage --write-flash
@@ -272,7 +274,14 @@ expect_fail "probe in programmer build" "missing pinned stock programmer" "$root
 cp "$tmp/program" "$verifier"
 expect_pass "supervised stock programmer" "$root" "$manifest"
 "$verifier" --inspect 3<"$hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900$'
+# Swap two data bytes without changing addresses, length or record checksum.
+sed -E '1s/^(:10000000)(..)(..)/\1\3\2/' "$hex" > "$tmp/changed.hex"
+! cmp -s "$hex" "$tmp/changed.hex" || exit 1
+"$tmp/inspect" --inspect 3<"$tmp/changed.hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900$'
 for op in --program-stock --recover-stock; do
+    status=0
+    "$verifier" "$op" 3<"$tmp/changed.hex" 4>/dev/null </dev/null 2>"$tmp/program.err" || status=$?
+    [[ $status == 3 && $(<"$tmp/program.err") == 'Expected the pinned stock application' ]] || exit 1
     status=0
     "$verifier" "$op" 3<"$hex" 4>/dev/null </dev/null 2>"$tmp/program.err" || status=$?
     [[ $status == 4 && $(<"$tmp/program.err") == 'Expected controller UART and reset descriptors' ]] || exit 1

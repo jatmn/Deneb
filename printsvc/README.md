@@ -155,7 +155,27 @@ verify those bindings. The probe validates the HEX and locks the TTY
 at 250000 baud before pulsing GPIO 17 high for 20 ms and releasing it
 low. It reports the ATmega2560 signature separately before comparing
 each byte specified in the HEX. It cannot program flash or update a
-receipt. The remaining options below apply to the unrestricted tool.
+receipt.
+
+The separate [manual RAM programmer](../image/README.md#step-3-stock-application-programmer)
+uses `DENEB_AVR_PROGRAM_STOCK`. Every operation requires the exact
+parsed stock application on fd 3. For live operations it also compares
+stdin and fd 4 to the UART and reset paths above before taking the same
+locks and pulsing reset. It accepts exactly one operation.
+
+- `--inspect` validates the file offline.
+- `--probe` checks the controller signature and application without writing.
+- `--program-stock` requires a matching signature and application before
+  programming all 281 pages from page zero.
+- `--recover-stock` requires the same signature and pinned input but
+  permits a damaged application. Recovery never runs automatically.
+
+Both write operations verify all 71,936 bytes including the final 120
+bytes of erased-value padding before requesting application restart.
+Neither uses a receipt or explicitly launches the application on a
+failed write session. Neither repairs a missing bootloader.
+
+The remaining options below apply to the unrestricted tool.
 
 Default invocation (`deneb-motion-firmware-verify 3<IMAGE.hex`) is strictly
 read-only and sends no write or erase commands. Over a connected local stream

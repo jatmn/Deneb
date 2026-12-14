@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [AVR_STOCK_PROGRAM_2026-12-13.md](AVR_STOCK_PROGRAM_2026-12-13.md) | Step 3 host simulation of a stock application refresh, interrupted page write and recovery with a responsive controller bootloader |
 | [AVR_RAM_PROBE_2026-12-13.md](AVR_RAM_PROBE_2026-12-13.md) | Step 3 partial. A short read failed. A temporary full-page verifier matched the ATmega2560 signature and all 71,816 listed bytes on one printer. Live status resumed |
 | [STOCK_USB_RECOVERY_2026-12-13.md](STOCK_USB_RECOVERY_2026-12-13.md) | Step 2 partial. After automatic USB recovery on one legacy Deneb install, Linux reported UltiMaker 1.5.3 and stock services started. The final 179 bytes differed from the file after startup |
 | [STOCK_RAM_MATCH_2026-12-13.md](STOCK_RAM_MATCH_2026-12-13.md) | Step 2 RAM read passed on one printer. The stock application length, CRC-32 and SHA-256 matched in one boot. This RAM test did not exercise flash recovery |
