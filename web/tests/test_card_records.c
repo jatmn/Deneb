@@ -163,6 +163,19 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!link(HISTORY, "alias"));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     assert(!unlink("alias") && !readers);
+    /* Simulate repeated interrupted writes without assuming ownership of
+     * any file the operator already has on the card. */
+    for (unsigned i = 0; i < 64; ++i) {
+        snprintf(changed_path, sizeof(changed_path), STAGE "%016x.tmp", i);
+        write_file(changed_path, "occupied");
+    }
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    for (unsigned i = 0; i < 64; ++i) {
+        snprintf(changed_path, sizeof(changed_path), STAGE "%016x.tmp", i);
+        check_file(changed_path, "occupied");
+        assert(!unlink(changed_path));
+    }
+    assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
 }
 
 static int save_profile(int version)

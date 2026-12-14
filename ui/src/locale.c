@@ -188,7 +188,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"settings.digital_factory", "Digital Factory"},
     {"settings.frame_lighting", "Frame Lighting"},
     {"settings.factory_reset", "Factory Reset"},
-    {"settings.save_failed", "Save failed"},
+    {"settings.save_failed", "Save unconfirmed"},
     {"language.en", "English"},
     {"language.nl", "Nederlands"},
     {"language.de", "Deutsch"},

@@ -161,6 +161,8 @@ expect_usage --baud 115200
 manifest="$tmp/clean.manifest"
 cat > "$manifest" <<'EOF'
 base-files - 1
+ubus - 1
+jsonfilter - 1
 lighttpd - 1
 lighttpd-mod-proxy - 1
 lighttpd-mod-mbedtls - 1
@@ -261,7 +263,7 @@ echo '--use-existing' > "$preview/usr/bin/deneb-storage-session"
 chmod +x "$preview/usr/bin/deneb-storage-session"
 expect_fail "no filesystem drivers" "missing preview dependency" "$preview" "$manifest"
 cp "$manifest" "$tmp/interactive.manifest"
-printf '%s\n' 'kmod-fs-ext4 - 1' 'kmod-fs-vfat - 1' 'kmod-usb-storage - 1' 'ubus - 1' 'jsonfilter - 1' >> "$tmp/interactive.manifest"
+printf '%s\n' 'kmod-fs-ext4 - 1' 'kmod-fs-vfat - 1' 'kmod-usb-storage - 1' >> "$tmp/interactive.manifest"
 inventory="$preview/lib/apk/packages/deneb-printsvc.list"
 printf '%s\n' /etc/init.d/deneb-printsvc /usr/bin/deneb-{printsvc,storage-session,storage-status} > "$inventory"
 expect_pass "interactive RAM with status-only controller" "$preview" "$tmp/interactive.manifest"
@@ -284,6 +286,10 @@ root="$tmp/rootfs"
 
 seed_clean "$root"
 expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
+for helper in ubus jsonfilter; do
+    grep -v "^$helper " "$manifest" > "$tmp/missing-helper.manifest"
+    expect_fail "missing $helper" "required package missing from manifest: $helper" "$root" "$tmp/missing-helper.manifest"
+done
 cp "$preview/usr/bin/deneb-storage-session" "$root/usr/bin/"
 expect_fail "storage helper outside preview" "unexpected manual storage helper" "$root" "$manifest"
 rm "$root/usr/bin/deneb-storage-session"

@@ -261,7 +261,7 @@ if (( preview )); then
     if [[ ! -x $session || -L $session ]] || ! grep -aFq -- '--use-existing' "$session"; then
         fail "missing manual storage helper"
     fi
-    for module in kmod-fs-ext4 kmod-fs-vfat kmod-usb-storage ubus jsonfilter; do
+    for module in kmod-fs-ext4 kmod-fs-vfat kmod-usb-storage; do
         grep -q "^$module " "$manifest" || fail "missing preview dependency $module"
     done
     web_conf=preview.conf
@@ -381,7 +381,7 @@ done
 
 # 4. Installed package manifest checks.
 pkgs=$(awk '{ print $1 }' "$manifest")
-for required_pkg in dropbear wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy lighttpd-mod-mbedtls px5g-mbedtls libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
+for required_pkg in ubus jsonfilter dropbear wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy lighttpd-mod-mbedtls px5g-mbedtls libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
     if ! printf '%s\n' "$pkgs" | grep -Fxq "$required_pkg"; then
         fail "required package missing from manifest: $required_pkg"
     fi
