@@ -3,6 +3,7 @@
 #include "../src/screens/screen_setup.c"
 #define DENEB_USB_ROOTS "usb"
 #include "../src/screens/screen_image_update.c"
+#include "../src/screens/screen_print.c"
 #include "backend_comm.h"
 #include "net_utils.h"
 #include "usb_media.h"
@@ -18,7 +19,6 @@
 #include <sys/wait.h>
 #include <time.h>
 
-extern const screen_ops_t screen_print;
 static unsigned inspections;
 static bool fail_worker;
 /* Exclude normal timeout as a reason for the blocked scan to exit. */
@@ -231,13 +231,36 @@ static void check_temperatures(void)
     screen_mgr_pop();
 }
 
+/* Use a real deadline even when the child supervisor's clock is frozen. */
+static long long test_ms(void)
+{
+    struct timespec now;
+    assert(!__real_clock_gettime(CLOCK_MONOTONIC, &now));
+    return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
+}
+
+static void wait_step(long long deadline, const screen_ops_t *screen)
+{
+    assert(test_ms() < deadline);
+    usleep(2000);
+    if (screen)
+        screen->refresh();
+}
+
+static void wait_for_marker(const char *name)
+{
+    long long deadline = test_ms() + 5000;
+    while (access(name, F_OK)) {
+        assert(errno == ENOENT || errno == EINTR);
+        wait_step(deadline, NULL);
+    }
+}
+
 static void finish_scan(void)
 {
-    for (int i = 0; i < 500 && has_text(root(), locale_get("update.scanning")); ++i) {
-        usleep(2000);
-        screen_print.refresh();
-    }
-    assert(!has_text(root(), locale_get("update.scanning")));
+    long long deadline = test_ms() + DENEB_USB_TIMEOUT_MS + 5000;
+    while (has_text(root(), locale_get("update.scanning")))
+        wait_step(deadline, &screen_print);
 }
 
 static void finish_delayed_scan(void)
@@ -247,11 +270,9 @@ static void finish_delayed_scan(void)
     screen_print.refresh();
     assert(has_text(root(), locale_get("usb.waiting")));
     atomic_store(&delay_reap, false);
-    for (int i = 0; i < 500 && has_text(root(), locale_get("usb.waiting")); ++i) {
-        usleep(2000);
-        screen_print.refresh();
-    }
-    assert(!has_text(root(), locale_get("usb.waiting")));
+    long long deadline = test_ms() + 5000;
+    while (has_text(root(), locale_get("usb.waiting")))
+        wait_step(deadline, &screen_print);
     assert(has_text(root(), locale_get("update.incomplete")));
 }
 
@@ -279,9 +300,7 @@ static void check_usb_review(void)
     atomic_store(&freeze_deadline, true);
     usb_state = USB_OPEN;
     screen_print.refresh();
-    for (int i = 0; i < 500 && access("reading", F_OK); ++i)
-        usleep(1000);
-    assert(!access("reading", F_OK));
+    wait_for_marker("reading");
     screen_print.refresh();
     assert(has_text(root(), locale_get("update.scanning")));
     screen_mgr_pop();
@@ -292,7 +311,6 @@ static void check_usb_review(void)
     while (sem_timedwait(&scan_reaped, &deadline))
         assert(errno == EINTR);
     atomic_store(&freeze_deadline, false);
-    assert(!sem_destroy(&scan_reaped));
     assert(!unlink("reading"));
     select_row(7, 1, "menu.print");
     refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
@@ -312,10 +330,9 @@ static void check_usb_review(void)
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     assert(has_text(root(), locale_get("usb.waiting")));
     atomic_store(&delay_reap, false);
-    for (int i = 0; i < 500 && !has_text(root(), "test.gcode"); ++i) {
-        usleep(2000);
-        screen_print.refresh();
-    }
+    long long until = test_ms() + 5000;
+    while (!has_text(root(), "test.gcode"))
+        wait_step(until, &screen_print);
     assert(has_text(root(), "test.gcode") && !has_text(root(), locale_get("usb.waiting")));
     atomic_store(&delay_reap, true);
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
@@ -347,6 +364,20 @@ static void check_usb_review(void)
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(has_text(root(), locale_get("update.incomplete")) && !unlink(long_name));
+    const char *invalid[] = { "usb/\x80.gcode", "usb/\xc0\x80.ufp", "usb/\xe2\x82.gcode",
+                              "usb/\xed\xa0\x80.ufp", "usb/\xf4\x90\x80\x80.gcode" };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
+        assert(!close(open(invalid[i], O_CREAT | O_EXCL | O_WRONLY, 0600)));
+        lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+        finish_scan();
+        assert(has_text(root(), locale_get("update.incomplete")) && !has_text(root(), "test.gcode"));
+        assert(!unlink(invalid[i]));
+    }
+    assert(!close(open("usb/caf\u00e9-\u661f-\U0001f31f.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(has_text(root(), "caf\u00e9-\u661f-\U0001f31f.gcode"));
+    assert(!unlink("usb/caf\u00e9-\u661f-\U0001f31f.gcode"));
     char path[48];
     for (int i = 1; i <= 32; ++i) {
         snprintf(path, sizeof(path), "usb/test%d.gcode", i);
@@ -392,14 +423,16 @@ static void check_usb_review(void)
     assert(has_text(root(), locale_get("print.select_usb_file")));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     assert(!close(open("hold-file", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    atomic_store(&freeze_deadline, true);
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
-    for (int i = 0; i < 300 && access("reading-file", F_OK); ++i)
-        usleep(1000);
-    assert(!access("reading-file", F_OK) && has_text(root(), locale_get("update.scanning")));
+    wait_for_marker("reading-file");
+    assert(has_text(root(), locale_get("update.scanning")));
+    atomic_store(&freeze_deadline, false);
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(root(), "test.gcode"));
     assert(!unlink("hold-file") && !unlink("reading-file"));
+    assert(!sem_destroy(&scan_reaped));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     atomic_store(&delay_reap, true);
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
@@ -430,6 +463,33 @@ static void check_usb_review(void)
     screen_mgr_pop();
 }
 
+static void check_thumbnail_exit(void)
+{
+    /* Feed the same packets as a UFP worker, with no LVGL refresh between
+     * receipt and exit. Exercise both orders without scheduling a thread. */
+    int pair[2];
+    assert(!scanning && !socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
+    static const unsigned char pixels[116 * 116 * 2] = {1};
+    print_preview_t data = {0};
+    memcpy(scan.name, "job.ufp", sizeof("job.ufp"));
+    for (int pass = 0; pass < 3; ++pass) {
+        assert(send(pair[0], &data, sizeof(data), 0) == sizeof(data));
+        if (pass != 2)
+            assert(send(pair[0], pixels, sizeof(pixels), 0) == sizeof(pixels));
+        scanning = true;
+        atomic_store(&scan.cancel, false);
+        if (pass == 1)
+            print_destroy();
+        assert(read_result(pair[1]));
+        assert((atomic_load(&scan.pixels) != NULL) == (pass == 0));
+        if (pass != 1)
+            print_destroy();
+        assert(!atomic_load(&scan.pixels));
+        scanning = false;
+    }
+    assert(!close(pair[0]) && !close(pair[1]));
+}
+
 static void check_update_info(void)
 {
     assert(!mkdir("usb", 0700));
@@ -443,10 +503,9 @@ static void check_update_info(void)
     lv_obj_t *scan = lv_obj_get_child(root(), -1);
     assert(has_text(scan, locale_get("update.rescan")));
     lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
-    for (int i = 0; i < 500 && lv_obj_has_state(scan, LV_STATE_DISABLED); ++i) {
-        usleep(2000);
-        screen_update.refresh();
-    }
+    long long deadline = test_ms() + 5000;
+    while (lv_obj_has_state(scan, LV_STATE_DISABLED))
+        wait_step(deadline, &screen_update);
     assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
     assert(has_text(root(), "Unverified USB candidates  1"));
     assert(has_text(root(), locale_get("update.disabled")));
@@ -457,10 +516,9 @@ static void check_update_info(void)
 
 static void wait_for_storage(lv_obj_t *web, const char *message)
 {
-    for (int i = 0; i < 500 && lv_obj_has_state(web, LV_STATE_DISABLED); ++i) {
-        usleep(2000);
-        screen_admin.refresh();
-    }
+    long long deadline = test_ms() + 5000;
+    while (lv_obj_has_state(web, LV_STATE_DISABLED))
+        wait_step(deadline, &screen_admin);
     assert(!lv_obj_has_state(web, LV_STATE_DISABLED));
     assert(has_text(root(), message));
     assert(!has_text(root(), locale_get("admin.erase")));
@@ -500,6 +558,7 @@ int main(int argc, char **argv)
     assert(!strcmp(screen_mgr_current_name(), "status"));
     screen_mgr_pop();
     check_usb_review();
+    check_thumbnail_exit();
     select_row(7, 2, "menu.material");
     locked(0, "material.load_change");
     select_row(2, 1, "set_material");

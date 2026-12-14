@@ -23,6 +23,7 @@ static bool start_scan(const char *name);
 #endif
 #include "misc/cache/instance/lv_image_cache.h"
 #include "print_state_rules.h"
+#include "print_utf8.h"
 #ifdef DENEB_IMAGE_STORAGE
 #include "storage_prompt.h"
 #endif
@@ -112,6 +113,18 @@ static void update_print_runtime(void)
 
 enum scan_notice { SCAN_COMPLETE, SCAN_PARTIAL, SCAN_LIMIT };
 
+static bool valid_filename_encoding(const char *name)
+{
+    const unsigned char *p = (const unsigned char *)name;
+    while (*p) {
+        size_t n = *p < 0x80 ? 1 : utf8_character_length(p);
+        if (!n)
+            return false;
+        p += n;
+    }
+    return true;
+}
+
 static int scan_print_files(const char *path, print_file_entry_t *entries,
                             unsigned long long expected_drive, enum scan_notice *notice)
 {
@@ -160,7 +173,8 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
                 continue;
             size_t length = strlen(ent->d_name);
             size_t prefix = strlen(path);
-            if (length >= MAX_FILENAME || prefix >= MAX_FILE_PATH - length - 1) {
+            if (length >= MAX_FILENAME || prefix >= MAX_FILE_PATH - length - 1 ||
+                !valid_filename_encoding(ent->d_name)) {
 #ifdef DENEB_RAM_PREVIEW
                 ok = false;
                 break;
@@ -499,7 +513,7 @@ int usb_scan_child(const char *drive, const char *name)
     if (name) {
         char path[MAX_FILE_PATH], proc[48];
         if (strchr(name, '/') || strlen(name) >= MAX_FILENAME ||
-            !deneb_print_file_is_candidate(name) ||
+            !valid_filename_encoding(name) || !deneb_print_file_is_candidate(name) ||
             snprintf(path, sizeof(path), "%s/%s", root, name) >= (int)sizeof(path))
             return 1;
         print_preview_t data;
@@ -527,12 +541,20 @@ static struct {
     struct listing result;
     char name[MAX_FILENAME];
     print_preview_t metadata;
-    unsigned char *pixels;
+    _Atomic(unsigned char *) pixels;
     bool ok;
     unsigned long long drive;
     pid_t pending;
     atomic_bool done, cancel;
 } scan;
+
+/* Exit can race the worker's last receive. Either side may reclaim the
+ * buffer, but only after the worker has finished filling it. */
+static void cancel_scan(void)
+{
+    atomic_store(&scan.cancel, true);
+    free(atomic_exchange(&scan.pixels, NULL));
+}
 
 static bool read_result(int fd)
 {
@@ -543,10 +565,13 @@ static bool read_result(int fd)
         return false;
     if (deneb_print_job_file_has_extension(scan.name, ".ufp")) {
         unsigned char *pixels = malloc(picture.data_size);
-        if (pixels && recv(fd, pixels, picture.data_size, MSG_DONTWAIT | MSG_TRUNC) == (ssize_t)picture.data_size)
-            scan.pixels = pixels;
-        else
+        if (pixels && recv(fd, pixels, picture.data_size, MSG_DONTWAIT | MSG_TRUNC) == (ssize_t)picture.data_size) {
+            atomic_store(&scan.pixels, pixels);
+            if (atomic_load(&scan.cancel))
+                free(atomic_exchange(&scan.pixels, NULL));
+        } else {
             free(pixels);
+        }
     }
     return true;
 }
@@ -576,7 +601,7 @@ static bool run_scan(void)
     return ok;
 }
 
-static void *scan_usb(void *unused)
+static void *scan_usb_worker(void *unused)
 {
     (void)unused;
     scan.ok = run_scan();
@@ -592,7 +617,7 @@ static bool start_scan(const char *name)
     discard_scan = false;
     atomic_store(&scan.cancel, false);
     atomic_store(&scan.done, false);
-    scanning = !pthread_create(&worker, NULL, scan_usb, NULL);
+    scanning = !pthread_create(&worker, NULL, scan_usb_worker, NULL);
     if (scanning)
         pthread_detach(worker);
     return scanning;
@@ -607,8 +632,7 @@ static void refresh_usb(void)
             return;
         scanning = false;
         if (discard_scan || usb_media_id(-1) != scan.drive) {
-            free(scan.pixels);
-            scan.pixels = NULL;
+            free(atomic_exchange(&scan.pixels, NULL));
             populate_file_list();
             return;
         }
@@ -618,8 +642,7 @@ static void refresh_usb(void)
                 return;
             preview_ready = scan.ok;
             review = scan.metadata;
-            picture.data = scan.pixels;
-            scan.pixels = NULL;
+            picture.data = atomic_exchange(&scan.pixels, NULL);
             screen_mgr_push(&screen_review);
             return;
         }
@@ -669,7 +692,7 @@ static void populate_file_list(void)
     lv_label_set_text(status_msg, "");
     if (scanning) {
         discard_scan = true;
-        atomic_store(&scan.cancel, true);
+        cancel_scan();
         draw_file_list("update.scanning");
         return;
     }
@@ -835,7 +858,7 @@ static void print_destroy(void)
 #ifdef DENEB_RAM_PREVIEW
     retry_listing = false;
     if (scanning)
-        atomic_store(&scan.cancel, true);
+        cancel_scan();
 #endif
     print_screen = NULL;
     file_list = NULL;

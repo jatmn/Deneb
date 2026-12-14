@@ -21,8 +21,8 @@ read-only**, then **Print from USB** to review files on its first partition.
 The preview lists the first 32 printable files it finds in the root
 directory. If it finds more, it keeps those files visible and shows
 **Showing only the first 32 files**. Each filename, including its
-extension, must fit in 63 UTF-8 bytes. If the preview encounters a longer
-name, cannot read the directory or cannot check a file, it hides the
+extension, must fit in 63 UTF-8 bytes. If a name is too long or contains
+invalid UTF-8, or the preview cannot read the directory or check a file, it hides the
 list and shows **USB scan incomplete**.
 
 Leave the review and choose **Eject USB** under **Access and storage**.
