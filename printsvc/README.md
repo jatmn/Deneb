@@ -93,8 +93,50 @@ identity.
 
 ## Diagnostics Log
 
-`deneb-printsvc` writes comparison-oriented diagnostics to
-`/var/log/ultimaker/deneb-printsvc.log`, falling back to `/tmp` when needed.
+The packaged image runs the status-only monitor and keeps volatile logs.
+The optional full service built with `DENEB_IMAGE_STORAGE=ON` writes
+`deneb-logs/deneb-printsvc.log` on the accepted microSD volume.
+If the manual storage session reports `log_probe=unconfirmed`, the record
+may already be in the log. Check for `event=storage_probe` before retrying.
+The command exits with a failure status because it could not verify the save.
+If it reports `log_probe=skipped log_recovery=unconfirmed`, the sync failed
+while recovering an earlier record. No new probe was written.
+
+A bounded queue keeps card I/O off the serial loop. Each record needs a
+fresh storage lease. An unavailable card, full queue or write failure can
+drop records. The writer reports rejected send attempts on stderr when
+it resumes. Several attempts can refer to one status that later succeeds.
+If the queue fails to start or the writer exits, a command or status update
+retries startup at most once per minute. There is no internal fallback.
+On shutdown the service waits
+up to 200 ms for the writer to finish. A slow card can leave queued records
+unwritten when the process exits.
+
+The service user must own `deneb-logs`. Group or other write permission
+disables logging. The service and probe lock this directory during writes.
+Other processes running as the service user or root must leave it alone.
+Both the current and previous SD logs must be regular files with one link,
+owned by the service user, with mode `0600` (owner read and write only).
+Each must start with `# Deneb printsvc microSD diagnostics v1`. If either
+file fails these checks, logging stops to protect it. With the printer off,
+back up the affected file and move it out of `deneb-logs` before reusing
+the card.
+
+If incomplete or unrecognized files occupy all 16 staging slots, logging
+cannot start a new generation.
+With the printer off, back up and move at least one hidden file named
+`.deneb-printsvc.log.00.tmp` through `.deneb-printsvc.log.0f.tmp` out of
+`deneb-logs`. Deneb leaves these files intact if it cannot recover a record.
+
+SD rotation and oversized log recovery use separate `.next` and `.old`
+files with the same numbered prefixes. An interruption can leave these
+files outside the two live generations. The `.old` file can hold the
+original log. If all 16 pairs are occupied, rotation stops. With the
+printer off, back up the directory and move the recovery files out of
+`deneb-logs` to free a matching pair.
+
+The legacy service uses
+`/var/log/ultimaker/deneb-printsvc.log`, falling back to `/tmp`.
 Normal ACK, line-number, and `flow_last_response` churn is heartbeat-throttled
 so logs do not grow rapidly during healthy serial traffic. Resend, reject,
 error, state change, latency, and lifecycle information remains visible.

@@ -55,11 +55,8 @@ typedef struct {
 
 /* One bounded, nonempty record, optionally newline-terminated. ENOENT on
  * the receipt is distinct from a corrupt or unreadable settings file. */
-static int read_field(int dir, const char *name, field_t out, bool private)
+static int read_field_fd(int fd, field_t out, bool private)
 {
-    int fd = openat(dir, name, SD_READ);
-    if (fd < 0)
-        return errno == ENOENT ? 1 : -1;
     struct stat st;
     ssize_t len = -1;
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
@@ -70,13 +67,22 @@ static int read_field(int dir, const char *name, field_t out, bool private)
         if (len > 0 && read(fd, &extra, 1) != 0)
             len = -1;
     }
-    close(fd);
     if (len <= 0 || (size_t)len == sizeof(field_t) || memchr(out, 0, len))
         return -1;
     if (out[len - 1] == '\n')
         --len;
     out[len] = 0;
     return len ? 0 : -1;
+}
+
+static int read_field(int dir, const char *name, field_t out, bool private)
+{
+    int fd = openat(dir, name, SD_READ);
+    if (fd < 0)
+        return errno == ENOENT ? 1 : -1;
+    int result = read_field_fd(fd, out, private);
+    close(fd);
+    return result;
 }
 
 static int field(int dir, const char *name, field_t out)
@@ -415,6 +421,43 @@ static bool same_volume(int fd)
            pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino;
 }
 
+static bool partition_matches(const char *path, uint64_t start, uint64_t sectors,
+                              int mounted)
+{
+    int dir = open(path, SD_READ | O_DIRECTORY);
+    if (dir < 0)
+        return false;
+    field_t text;
+    uint64_t n;
+    dev_t dev;
+    bool ok = !field(dir, "start", text) && decimal(text, &n) && n == start &&
+              !field(dir, "size", text) && decimal(text, &n) && n == sectors &&
+              !field(dir, "ro", text) && !strcmp(text, "0") &&
+              read_dev(dir, &dev) && writable_fd(mounted, dev);
+    close(dir);
+    return ok;
+}
+
+static bool matches_layout(const deneb_sd_info_t *info, const deneb_sd_layout_t *layout,
+                           int volume, int logs)
+{
+    return info->partitions == 2 && info->data_partition == 2 &&
+           partition_matches(SD_SYS "/mmcblk0p1", layout->log_start, layout->log_sectors, logs) &&
+           partition_matches(SD_SYS "/mmcblk0p2", layout->data_start, layout->data_sectors, volume);
+}
+
+/* A separate log mount must match both partitions of the accepted card.
+ * No mount, enrollment or formatting is performed here. */
+bool deneb_sd_log_partition_current(const deneb_sd_lease_t *lease, int logs)
+{
+    deneb_sd_info_t info;
+    deneb_sd_layout_t layout;
+    return lease->lock >= 0 && lease->volume >= 0 && logs >= 0 &&
+           deneb_sd_inspect(&info, false) == DENEB_SD_READY && same_volume(lease->volume) &&
+           plan_layout(&info, &layout) && matches_layout(&info, &layout, lease->volume, logs) &&
+           deneb_sd_lease_current(lease);
+}
+
 #ifdef SD_INTERACTIVE
 #include "sd_card_mount.h"
 #endif
@@ -566,17 +609,63 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
     *lease = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
 }
 
-int deneb_sd_acquire(deneb_sd_lease_t *lease)
+static int acquire_volume(deneb_sd_lease_t *lease, bool enroll)
 {
     *lease = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
     lease->lock = deneb_background_action_share(SD_LOCK);
     if (lease->lock < 0)
         return -1;
     lease->volume = open(SD_DATA, SD_READ | O_DIRECTORY);
-    if (lease->volume < 0 || accept_first(NULL) != DENEB_SD_READY ||
+    if (lease->volume < 0 ||
+        (enroll ? accept_first(NULL) : deneb_sd_inspect(NULL, false)) != DENEB_SD_READY ||
         !same_volume(lease->volume)) {
         deneb_sd_release(lease);
         return -1;
     }
     return 0;
+}
+
+int deneb_sd_acquire(deneb_sd_lease_t *lease)
+{
+    return acquire_volume(lease, true);
+}
+
+int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    return acquire_volume(lease, false);
+}
+
+bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
+{
+    return lease->lock >= 0 && lease->volume >= 0 &&
+           deneb_sd_inspect(NULL, false) == DENEB_SD_READY && same_volume(lease->volume);
+}
+
+/* Receipts are replaced atomically on explicit approval. Hold the inode
+ * across an outage so a retry can never migrate to a newly approved card. */
+int deneb_sd_pin_approval(void)
+{
+    int dir = settings_dir();
+    if (dir < 0)
+        return -1;
+    int fd = openat(dir, "card.cid", SD_READ);
+    close(dir);
+    field_t saved;
+    if (fd >= 0 && (read_field_fd(fd, saved, true) || !valid_cid(saved))) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+bool deneb_sd_approval_current(int pin)
+{
+    int current = deneb_sd_pin_approval();
+    if (current < 0)
+        return false;
+    struct stat a, b;
+    bool same = !fstat(pin, &a) && !fstat(current, &b) &&
+                a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    close(current);
+    return same;
 }

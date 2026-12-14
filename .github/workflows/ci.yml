@@ -534,6 +534,14 @@ jobs:
           cmake --build build/ci-printsvc --parallel
           ctest --test-dir build/ci-printsvc --output-on-failure --no-tests=error \
             --parallel "$(nproc)" --schedule-random
+          cmake -S printsvc -B build/printsvc-image -DBUILD_HOST_STUB=ON \
+            -DDENEB_IMAGE_STORAGE=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build/printsvc-image --parallel
+          ctest --test-dir build/printsvc-image --output-on-failure --no-tests=error \
+            --parallel "$(nproc)" --schedule-random
+          cmake -S printsvc -B build/storage-session -DBUILD_HOST_STUB=ON \
+            -DDENEB_PRINTSVC_STATUS_ONLY=ON -DDENEB_IMAGE_STORAGE=ON -DDENEB_STORAGE_SESSION=ON
+          cmake --build build/storage-session --target deneb-storage-session --parallel
 
       - name: Build and test host API
         if: matrix.component == 'web-dfsvc'
