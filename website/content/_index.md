@@ -179,11 +179,12 @@ layout: hextra-home
     <div class="deneb-stage">
       <span class="deneb-stage-kicker">Required first · Recovery</span>
       <h3>Recover, or go back</h3>
-      <span class="deneb-stage-file">Recovery still unproven</span>
+      <span class="deneb-stage-file">Recovery partially tested</span>
       <p>Keep USB storage disconnected when starting the printer with reset held. On the test printer, a menu timeout starts USB recovery automatically and can overwrite the firmware.</p>
       <ul>
-        <li>Recovery from a failed install must be proven on a printer</li>
-        <li>The return to UltiMaker firmware must be proven too</li>
+        <li>On one legacy install, the printer reported UltiMaker 1.5.3 and stock services started</li>
+        <li>The first 324 firmware blocks were unchanged. The final 179 bytes differed from the file after startup for an unknown reason</li>
+        <li>Recovery after a failed install and return from the new Deneb image still need testing</li>
         <li>UltiMaker's firmware is linked, never redistributed</li>
       </ul>
       <a class="deneb-stage-link" href="/docs/quick-start/#recovery-and-the-way-back">Read about recovery →</a>
