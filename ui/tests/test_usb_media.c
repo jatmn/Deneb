@@ -63,6 +63,7 @@ static bool on_usb(int fd)
     return fd != alternate_mount && same_object(fd, usb_file);
 }
 
+static unsigned sequence_reads;
 static FILE *mock_info(const char *path, const char *mode)
 {
     assert(!strcmp(mode, "re"));
@@ -71,6 +72,7 @@ static FILE *mock_info(const char *path, const char *mode)
         data = mount_table;
     else {
         assert(!strcmp(path, "/sys/block/sda/diskseq"));
+        ++sequence_reads;
         if (identity_fixture) {
             if (!access("absent", F_OK))
                 return NULL;
@@ -295,7 +297,7 @@ int main(int argc, char **argv)
     assert(partition_fd == -1);
     const char *good = sys_path;
     sys_path = "/sys/devices/platform/host0/target0/block/sda/sda1";
-    assert(!disk_sequence() && !usb_media_root(100, path, sizeof(path)));
+    assert(!disk_sequence() && !usb_media_root("100", path, sizeof(path)));
     sys_path = good;
     const char *bad[] = {NULL, "0\n", "-1\n", "1\n2\n", "1x\n", "18446744073709551616\n"};
     for (size_t i = 0; i < sizeof(bad)/sizeof(bad[0]); ++i) {
@@ -303,36 +305,45 @@ int main(int argc, char **argv)
         assert(!disk_sequence());
     }
     sequence_text = "100\n";
+    const char *bad_drive[] = {NULL, "", "0", "0100", "+100", "-100", " 100", "100\n",
+                               "100x", "18446744073709551616"};
+    unsigned reads = sequence_reads;
+    for (size_t i = 0; i < sizeof(bad_drive) / sizeof(*bad_drive); ++i)
+        assert(!usb_media_root(bad_drive[i], path, sizeof(path)));
+    assert(sequence_reads == reads);
     mount_table = MOUNTED;
-    assert(!usb_media_root(100, path, sizeof(path)));
+    assert(!usb_media_root("100", path, sizeof(path)));
     mount_table = ROOT "3 1 8:1 / /other ro - vfat /dev/sda1 ro\n";
-    assert(!usb_media_root(100, path, sizeof(path)));
+    assert(!usb_media_root("100", path, sizeof(path)));
     mount_table = ROOT;
-    assert(!usb_media_root(101, path, sizeof(path)));
+    assert(!usb_media_root("101", path, sizeof(path)));
     substitute_fd = fileno(other);
-    assert(!usb_media_root(100, path, sizeof(path)) && substitute_fd < 0);
+    assert(!usb_media_root("100", path, sizeof(path)) && substitute_fd < 0);
     assert(source_fd == -1);
     sequence = 101;
-    assert(!usb_media_root(100, path, sizeof(path)) && source_fd == -1);
+    assert(!usb_media_root("100", path, sizeof(path)) && source_fd == -1);
     sequence = 100;
     fail_create = true;
-    assert(!usb_media_root(100, path, sizeof(path)));
+    assert(!usb_media_root("100", path, sizeof(path)));
     fail_create = false;
     swap_disk = true;
-    assert(!usb_media_root(100, path, sizeof(path)));
+    assert(!usb_media_root("100", path, sizeof(path)));
     swap_disk = false;
     sequence = 101;
     assert(disk_sequence() == 101);
-    assert(!usb_media_root(101, path, 3));
-    assert(usb_media_root(101, path, sizeof(path)));
+    assert(!usb_media_root("101", path, 3));
+    assert(usb_media_root("101", path, sizeof(path)) == 101);
     int fd = open(path, O_DIRECTORY | O_NOFOLLOW | O_RDONLY);
     assert(fd >= 0 && usb_media_id(fd) == 101 && !usb_media_id(fileno(other)));
     /* Model a second mount of the same root. Only statx distinguishes it. */
     alternate_mount = open(".", O_DIRECTORY | O_RDONLY);
     assert(alternate_mount >= 0 && same_object(alternate_mount, fd));
+    reads = sequence_reads;
+    assert(usb_media_on_mount(fd) && !usb_media_on_mount(alternate_mount));
+    assert(sequence_reads == reads);
     assert(!usb_media_id(alternate_mount) && usb_media_id(fd) == 101);
     assert(!close(alternate_mount));
-    assert(!usb_media_root(101, path, sizeof(path)));
+    assert(!usb_media_root("101", path, sizeof(path)));
     sequence_text = NULL;
     assert(!usb_media_id(fd) && !disk_sequence());
     sequence_text = "102\n";

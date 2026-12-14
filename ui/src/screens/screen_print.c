@@ -646,10 +646,9 @@ static bool send_packet(const void *data, size_t size)
 int usb_scan_child(const char *drive, const char *offset, const char *name)
 {
     char *end;
-    errno = 0;
-    unsigned long long expected = strtoull(drive, &end, 10);
     char root[MAX_FILE_PATH];
-    if (!expected || *end || errno || !usb_media_root(expected, root, sizeof(root)))
+    unsigned long long expected = usb_media_root(drive, root, sizeof(root));
+    if (!expected)
         return 1;
     errno = 0;
     unsigned long skip = strtoul(offset, &end, 10);

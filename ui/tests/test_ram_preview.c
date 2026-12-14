@@ -111,11 +111,14 @@ struct dirent *__wrap_readdir(DIR *dir)
 }
 static atomic_bool usb_present;
 static atomic_uint mount_id = 10;
-bool usb_media_root(unsigned long long expected, char *path, size_t size)
+unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 {
-    assert(expected == atomic_load(&mount_id) && size >= sizeof("usb"));
+    unsigned expected = atomic_load(&mount_id);
+    char id[32];
+    snprintf(id, sizeof(id), "%u", expected);
+    assert(!strcmp(id, drive) && size >= sizeof("usb"));
     memcpy(path, "usb", sizeof("usb"));
-    return true;
+    return expected;
 }
 static bool miss_identity;
 bool usb_media_lookup(unsigned long long *drive)
@@ -125,8 +128,16 @@ bool usb_media_lookup(unsigned long long *drive)
     *drive = usb_present ? atomic_load(&mount_id) : 0;
     return !miss_identity;
 }
+bool usb_media_on_mount(int fd)
+{
+    struct stat st;
+    assert(!fstat(fd, &st) && S_ISREG(st.st_mode));
+    return access("wrong-file", F_OK) != 0;
+}
+static unsigned live_checks;
 unsigned long long usb_media_id(int fd)
 {
+    ++live_checks;
     assert(fd >= 0);
     struct stat st;
     if (fd >= 0) {
@@ -136,7 +147,8 @@ unsigned long long usb_media_id(int fd)
             assert(!close(open("reading-file", O_CREAT | O_WRONLY, 0600)));
             sleep(20);
         }
-        if (!access(S_ISDIR(st.st_mode) ? "wrong-directory" : "wrong-file", F_OK))
+        if (!access(S_ISDIR(st.st_mode) ? "wrong-directory" : "wrong-file", F_OK) ||
+            (live_checks == 2 && !access("swap-during-scan", F_OK)))
             return atomic_load(&mount_id) + 1;
     }
     return usb_present ? atomic_load(&mount_id) : 0;
@@ -977,13 +989,25 @@ static void check_update_info(void)
     miss_identity = true;
     check_update_scan(scan, locale_get("update.incomplete"));
     miss_identity = false;
-    const char *faults[] = {"wrong-directory", "wrong-file", "fail-read"};
+    const char *faults[] = {"wrong-directory", "wrong-file", "fail-read", "swap-during-scan"};
     for (size_t i = 0; i < sizeof(faults) / sizeof(*faults); ++i) {
         assert(!close(open(faults[i], O_WRONLY | O_CREAT | O_EXCL, 0600)));
         check_update_scan(scan, locale_get("update.incomplete"));
         assert(!unlink(faults[i]));
     }
-    check_update_scan(scan, "Unverified USB candidates  1");
+    /* Fill the directory to the limit. The child must still perform only
+     * two live identity checks while checking every candidate's mount. */
+    char path[32];
+    for (int i = 1; i < UPDATE_LIMIT; ++i) {
+        snprintf(path, sizeof(path), "usb/candidate%d", i);
+        fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        assert(fd >= 0 && write(fd, image, sizeof(image)) == sizeof(image) && !close(fd));
+    }
+    check_update_scan(scan, "Unverified USB candidates  128");
+    for (int i = 1; i < UPDATE_LIMIT; ++i) {
+        snprintf(path, sizeof(path), "usb/candidate%d", i);
+        assert(!unlink(path));
+    }
     usb_present = false;
     screen_update.refresh();
     assert(has_text(root(), locale_get("preview.no_usb")));
@@ -1020,7 +1044,10 @@ int main(int argc, char **argv)
     if (argc == 3 && !strcmp(argv[1], "--scan-usb-updates")) {
         usb_present = true;
         mount_id = (unsigned)strtoul(argv[2], NULL, 10);
-        return usb_update_child(argv[2]);
+        int rc = usb_update_child(argv[2]);
+        /* Only re-read sysfs for the directory before and after scanning. */
+        assert(rc || live_checks == 2);
+        return rc;
     }
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb")) {
         /* Check the real spawn environment before substituting the fixture. */

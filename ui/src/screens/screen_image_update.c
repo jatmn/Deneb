@@ -19,7 +19,6 @@
 #include "usb_child.h"
 #include "usb_media.h"
 #include <stdio.h>
-#include <stdlib.h>
 #elif !defined(DENEB_USB_ROOTS)
 #ifdef BACKEND_COMM_STUB
 #define DENEB_USB_ROOTS "/dev/null"
@@ -40,7 +39,6 @@ static bool candidate_size(const struct stat *st)
 static int count_roots(const char *const *roots, size_t length, unsigned long long drive)
 {
     int count = 0, remaining = UPDATE_LIMIT;
-    bool found = false;
     for (size_t i = 0; i < length; ++i) {
         int fd = open(roots[i], O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (fd < 0) {
@@ -48,7 +46,6 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 continue;
             return -1;
         }
-        found = true;
 #ifdef DENEB_RAM_PREVIEW
         if (usb_media_id(fd) != drive) {
             close(fd);
@@ -90,7 +87,7 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 opened.st_dev == st.st_dev && opened.st_ino == st.st_ino &&
                 opened.st_size == st.st_size &&
 #ifdef DENEB_RAM_PREVIEW
-                usb_media_id(file) == drive &&
+                usb_media_on_mount(file) &&
 #endif
                 pread(file, marker, sizeof(marker), st.st_size - trailer) == sizeof(marker);
             close(file);
@@ -108,7 +105,7 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
         if (closedir(dir) || count < 0)
             return -1;
     }
-    return found ? count : NO_DRIVE;
+    return count;
 }
 
 #ifdef DENEB_RAM_PREVIEW
@@ -116,11 +113,9 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
  * read-only mount in the same kind of short-lived child for this scan. */
 int usb_update_child(const char *drive)
 {
-    char root[64], *end;
-    errno = 0;
-    unsigned long long expected = strtoull(drive, &end, 10);
-    if (*drive < '1' || *drive > '9' || !expected || *end || errno ||
-        !usb_media_root(expected, root, sizeof(root)))
+    char root[64];
+    unsigned long long expected = usb_media_root(drive, root, sizeof(root));
+    if (!expected)
         return 1;
     const char *path = root;
     int count = count_roots(&path, 1, expected);
@@ -236,8 +231,10 @@ static void refresh_scan(void)
     lv_obj_remove_state(scan_button, LV_STATE_DISABLED);
     if (!requested)
         lv_label_set_text(label, locale_get("update.hint"));
+#ifdef DENEB_RAM_PREVIEW
     else if (count == NO_DRIVE)
         lv_label_set_text(label, locale_get("preview.no_usb"));
+#endif
     else if (count < 0)
         lv_label_set_text(label, locale_get("update.incomplete"));
     else

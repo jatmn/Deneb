@@ -99,7 +99,7 @@ static void scan_and_wait(lv_obj_t *scan)
 
 static void check_usb(void)
 {
-    assert(count_candidates() == NO_DRIVE);
+    assert(count_candidates() == 0);
     assert(!mkdir("usb", 0700));
     assert(count_candidates() == 0);
     char image[100] = "test";
