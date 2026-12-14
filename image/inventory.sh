@@ -9,14 +9,18 @@ known_id='^(MIT|Zlib|MPL-2\.0|Apache-2\.0|BSD-[23]-Clause|ISC|0BSD|OpenSSL|L?GPL
 project() {
     jq -seS --arg known "$known_id" --rawfile manifest "$1" '
         def valid($pattern): type == "string" and test($pattern);
-        # Accept a slash only between known license IDs. Other slash labels
-        # are indistinguishable from a relative path in the build tree.
+        # Match older GPL spellings against the same list for slash filtering
+        # only. Keep the original text and never infer a declaration from it.
+        def known_term:
+            gsub("^ +| +$"; "") |
+            test($known) or
+            (test("^L?GPL-[0-9.]+\\+?\\z") and
+             (rtrimstr("+") + "-only" | test($known)));
         def clean_label:
             if . == null or . == "" then null
             elif valid("^[A-Za-z0-9(][A-Za-z0-9.+_()/ -]{0,255}\\z") and
                (contains("..") | not) and
-               ((contains("/") | not) or all(split("/")[]; gsub("^ +| +$"; "") |
-                   test($known) or test("^L?GPL-(2\\.0|2\\.1|3\\.0)\\+?\\z")))
+               ((contains("/") | not) or all(split("/")[]; known_term))
             then . else "[filtered]" end;
         if length != 1 or (.[0]|type) != "array" then error("invalid APK query") else .[0] end |
         map(if (.name|valid("^[A-Za-z0-9.+_-]+\\z")) and

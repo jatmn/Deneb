@@ -63,11 +63,12 @@ run compound
 jq -e '.[1].license=="MIT/GPL-2.0-only"' compound/packages.json >/dev/null
 jq -e '.packages[2].licenseDeclared=="NOASSERTION" and
        (.packages[2].licenseComments|contains("MIT/GPL-2.0-only"))' compound/packages.spdx.json >/dev/null
-for label in 'GPL-2.0+/MIT' 'BSD-3-Clause/GPL-2.0+'; do
+for label in 'GPL-2.0+/MIT' 'BSD-3-Clause/GPL-2.0+' 'LGPL-2.1/MIT' 'LGPL-2.1-only/MIT'; do
     jq --arg label "$label" '.[0].license=$label' original > query.json
     collect 0 | jq -e --arg label "$label" '.[1].license == $label' >/dev/null
 done
-for label in 'a/../b' 'src/private/path' 'MIT..Zlib' 'MIT/' 'MIT//Zlib' 'Unrecognized/MIT'; do
+for label in 'a/../b' 'src/private/path' 'MIT..Zlib' 'MIT/' 'MIT//Zlib' 'Unrecognized/MIT' \
+             'GPL-2.1/MIT' 'GPL-2.1-only/MIT' 'GPL-2.1-or-later/MIT'; do
     jq --arg label "$label" '.[0].license=$label' original > query.json
     collect 0 | jq -e '.[1].license == "[filtered]"' >/dev/null
 done
