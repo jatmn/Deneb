@@ -21,10 +21,12 @@ readback.
 
 ## Bootloader checks
 
-**HOST** · Before this boot (attempt 27), the private pseudo-terminal
-bench passed the adapter replay case. The runner rejected an altered
-length, an altered CRC and replies with a missing or changed USB stop
-message or prompt. The [earlier bench record](STOCK_RAM_COUNTS_2026-12-13.md#host--decoding-and-replay)
+**HOST · Attempt 27, 2026-12-14** · All 59 private pseudo-terminal
+cases passed before the boot. The bench log and individual case results
+agree. The runner completed 15 simulated boots, including adapter replay,
+and stopped as expected in 44 cases, including an altered length, an
+altered CRC and missing or changed USB stop messages or prompts.
+The [earlier bench record](STOCK_RAM_COUNTS_2026-12-13.md#host--decoding-and-replay)
 describes the decoding method and the separate attempt 20 test run.
 The [public stop-reply tests](../../image/stock-ram/selftest.sh) check
 the calibrated pattern. The attempt 27 runner and captures stay private.
@@ -47,12 +49,17 @@ plain-text count or CRC fields came through.
 No decoded value conflicted with another. Only the CRC query was repeated.
 The second reply supplied all eight digits on its own.
 
-The runner sent `usb stop` once. The text and line-ended checks missed.
-The [calibrated pattern](../../image/stock-ram/stop-reply.ere) covered
-all message and prompt combinations with both line and idle endings.
-The final 22 bytes matched the stop message and a fresh idle-ended prompt.
-The prompt matched the one after the full image load. This confirmed
-return to the command line. USB hardware shutdown remained unverified.
+The runner sent `usb stop` once. Neither the plain-text message and
+prompt check nor the calibrated check requiring a final line break
+recognized the reply. Neither produced a conflicting result, and the
+runner detected no explicit error or adapter replay.
+
+The runner checked the same reply against the [calibrated pattern](../../image/stock-ram/stop-reply.ere)
+for all known message and prompt forms with both line and idle endings.
+The final 22 bytes matched the stop message followed by a fresh prompt
+that ended in idle instead of a line break. The prompt matched the one
+after the full image load. This confirmed return to the command line.
+USB hardware shutdown remained unverified.
 
 **HOST** · An independent decode of the saved replies reproduced the
 counts, CRC and stop match above. Recomputing CRC-32 over the complete
