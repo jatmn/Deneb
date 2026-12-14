@@ -2,6 +2,12 @@
 #ifndef DENEB_SETTINGS_STORE_H
 #define DENEB_SETTINGS_STORE_H
 
+#define DENEB_SAVE_UNCONFIRMED (-2)
+static inline const char *deneb_save_error_key(int result)
+{
+    return result == DENEB_SAVE_UNCONFIRMED ? "settings.save_unconfirmed" : "settings.save_failed";
+}
+
 /* Supply a validated assignment. Legacy overlays need the option for
  * revert, while image builds use a private delta directory. */
 int deneb_settings_save(char *option, char *assignment);

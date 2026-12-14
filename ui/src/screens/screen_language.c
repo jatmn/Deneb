@@ -46,8 +46,9 @@ static void lang_btn_cb(lv_event_t *e)
     if (!deneb_system_language_code_is_valid(lang))
         return;
 
-    if (persist_lang_code(lang) != 0) {
-        lv_label_set_text(status_label, locale_get("settings.save_failed"));
+    int result = persist_lang_code(lang);
+    if (result != 0) {
+        lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
         lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_WARN), 0);
         lv_obj_scroll_to_view(status_label, LV_ANIM_OFF);
         return;

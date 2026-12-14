@@ -70,13 +70,14 @@ static int save_size(const char *size)
 static void size_cb(lv_event_t *e)
 {
     const char *size = (const char *)lv_event_get_user_data(e);
-    if (save_size(size) == 0) {
+    int result = save_size(size);
+    if (result == 0) {
         snprintf(selected_size, sizeof(selected_size), "%s", size);
         update_button_highlights();
         lv_label_set_text(status_label,
                           deneb_print_profile_nozzle_label_from_size(size));
     } else {
-        lv_label_set_text(status_label, locale_get("settings.save_failed"));
+        lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
     }
 }
 

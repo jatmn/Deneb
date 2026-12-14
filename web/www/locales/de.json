@@ -102,6 +102,7 @@
   "web.jobs.history": "Druckverlauf",
   "web.jobs.no_current": "Kein aktiver Druckauftrag",
   "web.jobs.no_pending": "Keine wartenden Aufträge",
+  "web.jobs.history_blocked": "Verlauf nicht gespeichert. microSD auf alte Verlaufsdateien prüfen.",
   "web.jobs.no_history": "Noch kein Druckverlauf",
   "web.jobs.left": "verbleibend",
   "web.jobs.name": "Name",

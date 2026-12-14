@@ -240,6 +240,10 @@ Deneb.ui = {
         if (history && hasJobsData) {
             var hist = data.history || [];
             history.textContent = '';
+            if (data.history_blocked) {
+                history.appendChild(this.createJobsEmpty('web.jobs.history_blocked',
+                    'History could not be saved. Check the microSD card for leftover history files.'));
+            }
             if (hist.length > 0) {
                 for (var i = hist.length - 1; i >= 0; i--) {
                     var job = hist[i];
@@ -253,7 +257,7 @@ Deneb.ui = {
                         job.state || ''
                     ));
                 }
-            } else {
+            } else if (!data.history_blocked) {
                 history.appendChild(this.createJobsEmpty('web.jobs.no_history', 'No print history yet'));
             }
         }

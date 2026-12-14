@@ -102,6 +102,7 @@
   "web.jobs.history": "Afdrukgeschiedenis",
   "web.jobs.no_current": "Geen actieve afdruktaak",
   "web.jobs.no_pending": "Geen wachtende taken",
+  "web.jobs.history_blocked": "Geschiedenis niet opgeslagen. Controleer oude bestanden op de microSD-kaart.",
   "web.jobs.no_history": "Nog geen afdrukgeschiedenis",
   "web.jobs.left": "resterend",
   "web.jobs.name": "Naam",

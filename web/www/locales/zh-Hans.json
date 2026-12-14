@@ -102,6 +102,7 @@
   "web.jobs.history": "打印历史",
   "web.jobs.no_current": "没有正在执行的打印任务",
   "web.jobs.no_pending": "没有等待中的任务",
+  "web.jobs.history_blocked": "无法保存打印历史。请检查 microSD 卡上的历史记录文件。",
   "web.jobs.no_history": "暂无打印历史",
   "web.jobs.left": "剩余",
   "web.jobs.name": "名称",

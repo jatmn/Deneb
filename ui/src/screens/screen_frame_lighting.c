@@ -105,8 +105,9 @@ static void light_cb(lv_event_t *e)
     output_brightness = deneb_frame_light_output_brightness(&next_light);
     if (apply_light_pwm(output_brightness) == 0) {
         saved_light = next_light;
-        if (save_light_state() != 0)
-            lv_label_set_text(status_label, locale_get("settings.save_failed"));
+        int result = save_light_state();
+        if (result != 0)
+            lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
         else
             update_status_label();
     } else if (status_label) {
@@ -131,8 +132,9 @@ static void brightness_slider_release_cb(lv_event_t *e)
         return;
     }
 
-    if (save_light_state() != 0)
-        lv_label_set_text(status_label, locale_get("settings.save_failed"));
+    int result = save_light_state();
+    if (result != 0)
+        lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
     else
         update_status_label();
 }

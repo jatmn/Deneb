@@ -102,6 +102,7 @@
   "web.jobs.history": "Historique des impressions",
   "web.jobs.no_current": "Aucune impression en cours",
   "web.jobs.no_pending": "Aucune tâche en attente",
+  "web.jobs.history_blocked": "Historique non enregistré. Vérifiez les anciens fichiers sur la carte microSD.",
   "web.jobs.no_history": "Aucun historique d’impression",
   "web.jobs.left": "restant",
   "web.jobs.name": "Nom",

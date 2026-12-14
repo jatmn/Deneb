@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -74,16 +75,18 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
         now = now_ms();
     } while (now >= 0 && now < deadline);
 
+    /* Only a commit may have published a setting before its reply was lost. */
+    int timed_out = !strcmp(operation, "commit") ? DENEB_SAVE_UNCONFIRMED : -1;
     kill(-child, SIGKILL);
     kill(child, SIGKILL);
     for (int i = 0; i < 20; ++i) {
         pid_t result = waitpid(child, NULL, WNOHANG);
         if (result == child || (result < 0 && errno == ECHILD))
-            return -1;
+            return timed_out;
         usleep(5000);
     }
     outstanding = child;
-    return -1;
+    return timed_out;
 }
 
 #ifdef DENEB_IMAGE_BOOT

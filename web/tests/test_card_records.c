@@ -170,12 +170,14 @@ static void history_tests(const deneb_print_history_entry_t *entry)
         write_file(changed_path, "occupied");
     }
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    assert(deneb_print_history_slots_full());
     for (unsigned i = 0; i < 64; ++i) {
         snprintf(changed_path, sizeof(changed_path), STAGE "%016x.tmp", i);
         check_file(changed_path, "occupied");
         assert(!unlink(changed_path));
     }
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
+    assert(!deneb_print_history_slots_full());
 }
 
 static int save_profile(int version)

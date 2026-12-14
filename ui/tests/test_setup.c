@@ -178,7 +178,7 @@ static void choose_light(bool success)
     lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_send_event(on_button, LV_EVENT_CLICKED, NULL);
     assert(light_calls == before + 1);
-    assert((strcmp(lv_label_get_text(label), "Save unconfirmed") != 0) == success);
+    assert((strcmp(lv_label_get_text(label), "Save failed") != 0) == success);
     screen_mgr_pop();
 }
 
@@ -200,7 +200,8 @@ static void test_setup(void)
         lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
         alarm(0);
         assert(!strcmp(locale_current(), "en"));
-        assert(!strcmp(lv_label_get_text(lv_obj_get_child(languages, -1)), "Save unconfirmed"));
+        const char *message = !strcmp(failures[i], "stall-commit") ? "Save unconfirmed" : "Save failed";
+        assert(!strcmp(lv_label_get_text(lv_obj_get_child(languages, -1)), message));
         assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
         assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
         assert(!unlink(failures[i]));
@@ -286,14 +287,14 @@ static void test_setup(void)
     lv_obj_t *button = lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2);
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-    assert(!strcmp(lv_label_get_text(label), "Save unconfirmed"));
+    assert(!strcmp(lv_label_get_text(label), "Save failed"));
     assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("fail-commit"));
     assert(!mkdir(".uci", 0700));
     FILE *shared = fopen(".uci/deneb", "wx");
     assert(shared && fputs("another writer", shared) >= 0 && !fclose(shared));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-    assert(!strcmp(lv_label_get_text(label), "Save unconfirmed"));
+    assert(!strcmp(lv_label_get_text(label), "Save failed"));
     assert(!unlink(".uci/deneb") && !rmdir(".uci"));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
     assert(!strcmp(lv_label_get_text(label), "0.6 mm"));

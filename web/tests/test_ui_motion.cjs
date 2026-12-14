@@ -140,6 +140,11 @@ assert.equal(fields['jobs-current'].firstChild.className, 'jobs-empty');
 writes = 0;
 ui.updateStatus(idle);
 assert.equal(writes, 0);
+fields['jobs-history'] = element();
+ui.updateJobsPage({history: [], history_blocked: true});
+assert.match(fields['jobs-history'].firstChild.textContent, /microSD/);
+ui.updateJobsPage({history: [], history_blocked: false});
+assert.doesNotMatch(fields['jobs-history'].firstChild.textContent, /microSD/);
 
 async function settings() {
     context.document.addEventListener = () => {};

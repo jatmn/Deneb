@@ -40,8 +40,9 @@ static void choose(lv_event_t *event)
         return;
     }
     const deneb_material_record_t *entry = &browser->entries[i];
-    if (browser_save(entry)) {
-        lv_label_set_text(status_label, locale_get("settings.save_failed"));
+    int result = browser_save(entry);
+    if (result) {
+        lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
         return;
     }
     snprintf(current_guid, sizeof(current_guid), "%s", entry->guid);

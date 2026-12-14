@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #ifdef DENEB_IMAGE_STORAGE
+#include <stdatomic.h>
 #include <sys/file.h>
 #endif
 #include <sys/stat.h>
@@ -626,6 +627,13 @@ static int build_entry_json(const deneb_print_history_entry_t *entry,
 }
 
 #ifdef DENEB_IMAGE_STORAGE
+static atomic_bool slots_full;
+
+int deneb_print_history_slots_full(void)
+{
+    return atomic_load(&slots_full);
+}
+
 static bool named_file(int dir, const char *name, const struct stat *expected)
 {
     struct stat st;
@@ -723,6 +731,7 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
         if (errno != EEXIST)
             goto done;
     }
+    atomic_store(&slots_full, fd < 0);
     if (fd < 0)
         fprintf(stderr, "deneb-api: no free history scratch slot, inspect card\n");
 #else

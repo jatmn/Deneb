@@ -29,6 +29,9 @@ void deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz);
  * returns a positive result when published but not confirmed durable.
  * Do not replay that entry, as it may already be visible. */
 #define DENEB_HISTORY_UNCERTAIN 1
+#ifdef DENEB_IMAGE_STORAGE
+int deneb_print_history_slots_full(void);
+#endif
 int deneb_print_history_append_entry(const char *path,
                                      const deneb_print_history_entry_t *entry);
 
