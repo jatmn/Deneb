@@ -476,7 +476,11 @@ static void review_cb(lv_event_t *e)
 #ifdef DENEB_RAM_PREVIEW
     if (scanning)
         return;
-    unsigned long long drive = usb_media_current();
+    unsigned long long drive;
+    if (!refresh_drive(&drive)) {
+        lv_label_set_text(status_msg, locale_get("update.incomplete"));
+        return;
+    }
     if (!listed_drive || drive != listed_drive) {
         populate_file_list();
         return;
@@ -738,8 +742,13 @@ static void refresh_usb(void)
     } else if (drive != listed_drive) {
         populate_file_list();
     } else if (retry_listing) {
-        if (!listing_blocked())
-            load_file_page(file_offset, false);
+        /* This refresh already verified the disk. A second lookup here
+         * could time out again and lose the requested page. */
+        if (!listing_blocked()) {
+            retry_listing = false;
+            lv_obj_clean(file_list);
+            draw_file_list(start_scan(NULL) ? "update.scanning" : "update.incomplete");
+        }
     } else if (scan.pending && usb_child_finished(&scan.pending)) {
         if (listed_drive != scan.drive)
             return;
@@ -779,8 +788,15 @@ static void load_file_page(unsigned offset, bool refresh)
         draw_file_list("update.scanning");
         return;
     }
-    missed_lookup = false;
-    unsigned long long drive = usb_media_current();
+    unsigned long long drive;
+    if (refresh || !listed_drive) {
+        missed_lookup = false;
+        drive = usb_media_current();
+    } else if (!refresh_drive(&drive)) {
+        retry_listing = true;
+        draw_file_list("update.scanning");
+        return;
+    }
     if (refresh || drive != listed_drive)
         file_offset = 0;
     listed_drive = drive;

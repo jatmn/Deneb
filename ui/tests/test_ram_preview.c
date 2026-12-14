@@ -627,10 +627,24 @@ static void check_usb_review(void)
     assert(selected_idx == 0);
     lv_obj_t *pager = lv_obj_get_child(overflow, -1);
     assert(lv_obj_has_state(lv_obj_get_child(pager, 0), LV_STATE_DISABLED));
+    /* A late lookup on Next preserves the request without reading a
+     * directory until a fresh identity matches the original disk. */
+    miss_identity = true;
     lv_obj_send_event(lv_obj_get_child(pager, -1), LV_EVENT_CLICKED, NULL);
+    assert(retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
+    assert(has_text(overflow, locale_get("update.scanning")));
+    miss_identity = false;
     finish_scan();
     assert(selected_idx == -1 && !selected_name[0] && !selected_path[0]);
     assert(file_count == 1 && !more_files && has_text(overflow, "Page 2"));
+    lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
+    miss_identity = true;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), 2), 0), LV_EVENT_CLICKED, NULL);
+    assert(!scanning && selected_idx == 0 && file_offset == MAX_FILES);
+    assert(has_text(root(), locale_get("update.incomplete")));
+    miss_identity = false;
+    screen_print.refresh();
+    assert(file_count == 1 && has_text(overflow, "Page 2"));
     for (int i = 0; i < MAX_FILES; ++i)
         assert(strcmp(first[i].name, file_entries[0].name));
     pager = lv_obj_get_child(overflow, 0);
@@ -664,6 +678,14 @@ static void check_usb_review(void)
     /* Never continue a page walk on a replacement mount. */
     ++mount_id;
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(file_count == MAX_FILES && !file_offset && has_text(overflow, "Page 1"));
+    /* The same rule holds when the replacement arrives during a missed lookup. */
+    miss_identity = true;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    assert(retry_listing && !scanning && file_offset == MAX_FILES);
+    ++mount_id;
+    miss_identity = false;
     finish_scan();
     assert(file_count == MAX_FILES && !file_offset && has_text(overflow, "Page 1"));
     assert(!unlink("usb/extra.gcode"));
