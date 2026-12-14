@@ -24,6 +24,7 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <unistd.h>
+#include "../src/usb_child.h"
 
 #ifndef STATX_MNT_ID_UNIQUE
 #define STATX_MNT_ID_UNIQUE 0x00004000U
@@ -41,11 +42,12 @@ static pthread_t ui_thread;
 
 static void wait_signal(sem_t *signal)
 {
-    struct timespec until;
-    assert(!clock_gettime(CLOCK_REALTIME, &until));
-    until.tv_sec += 5;
-    while (sem_timedwait(signal, &until))
-        assert(errno == EINTR);
+    long long until = usb_milliseconds() + 5000;
+    while (sem_trywait(signal)) {
+        assert(errno == EAGAIN || errno == EINTR);
+        assert(usb_milliseconds() < until);
+        usleep(1000);
+    }
 }
 static unsigned long long sequence = 100;
 static int partition_fd = -1, source_fd = -1;
@@ -206,21 +208,22 @@ static void check_identity_timeout(void)
     unsigned long long current = 100;
     assert(!usb_media_lookup(&current) && !current);
     wait_signal(&entered);
-    assert(atomic_load(&checking_disk) && !usb_media_current());
+    current = 100;
+    assert(atomic_load(&checking_disk) && !usb_media_lookup(&current) && !current);
     /* The worker already captured 100. Its delayed answer must not
      * identify a replacement disk, even if the socket number is reused. */
     sequence_text = "101\n";
     stall_identity = false;
     assert(!sem_post(&resume));
-    time_t until = time(NULL) + 5;
+    long long until = usb_milliseconds() + 5000;
     while (!usb_media_lookup(&current)) {
-        assert(time(NULL) < until);
+        assert(usb_milliseconds() < until);
         usleep(1000);
     }
     assert(current == 101 && partition_fd == -1);
     sequence_text = NULL;
     while (!usb_media_lookup(&current)) {
-        assert(time(NULL) < until);
+        assert(usb_milliseconds() < until);
         usleep(1000);
     }
     assert(!current);

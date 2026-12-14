@@ -429,11 +429,11 @@ static void wait_step(long long deadline, const screen_ops_t *screen)
 
 static void wait_for_signal(sem_t *signal)
 {
-    struct timespec deadline;
-    assert(!clock_gettime(CLOCK_REALTIME, &deadline));
-    deadline.tv_sec += 5;
-    while (sem_timedwait(signal, &deadline))
-        assert(errno == EINTR);
+    long long deadline = test_ms() + 5000;
+    while (sem_trywait(signal)) {
+        assert(errno == EAGAIN || errno == EINTR);
+        wait_step(deadline, NULL);
+    }
 }
 
 static void wait_for_marker(const char *name)
@@ -468,16 +468,28 @@ static void finish_delayed_scan(void)
 static void check_usb_review(void)
 {
     /* The preview reads the USB fixture without preparing a microSD card.
-     * Profile reads use their fallback values, never the host's UCI. */
+     * Only the spawned reviewer can find the fixture UCI. */
     assert(!setenv("PATH", "/nonexistent", 1));
+    FILE *uci = fopen("uci", "wx");
+    assert(uci);
+    assert(fprintf(uci, "#!/bin/sh\ncase \"$*\" in\n"
+                   "'-q get " DENEB_PROFILE_MATERIAL_KEY "') echo '%s' ;;\n"
+                   "'-q get " DENEB_PROFILE_SECTION "nozzle_size') echo 0.6 ;;\n"
+                   "*) exit 1 ;;\nesac\n", deneb_print_profile_material_choice(2)->guid) > 0);
+    assert(!fclose(uci) && !chmod("uci", 0700));
+    miss_identity = true;
     select_row(7, 1, "menu.print");
+    assert(!scanning && has_text(root(), locale_get("update.scanning")));
+    miss_identity = false;
+    screen_print.refresh();
     assert(has_text(root(), locale_get("preview.no_usb")));
     assert(has_text(root(), locale_get("preview.read_only")));
     assert(has_text(root(), locale_get("print.review")));
     assert(!has_text(root(), locale_get("print.pause")) && !has_text(root(), locale_get("print.stop")));
     assert(!mkdir("usb", 0700));
     FILE *file = fopen("usb/test.gcode", "wx");
-    assert(file && fputs("; material_guid='12345678-abcd-1234-9876-000000000000'\n", file) >= 0 && !fclose(file));
+    assert(file && fputs("; material_guid: 11111111-1111-1111-1111-111111111111\n"
+                         "; nozzle_size: 0.4\n", file) >= 0 && !fclose(file));
     assert(!symlink("test.gcode", "usb/link.gcode"));
     lv_obj_t *refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
@@ -744,6 +756,15 @@ static void check_usb_review(void)
     assert(!has_text(root(), locale_get("print.requirements")));
     screen_mgr_pop();
     assert(!unlink("wrong-file"));
+    miss_identity = true;
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(!scanning && selected_idx == 0 && has_text(list, "test.gcode"));
+    miss_identity = false;
+    screen_print.refresh();
+    miss_identity = true;
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    assert(!scanning && selected_idx == 0 && has_text(root(), locale_get("update.incomplete")));
+    miss_identity = false;
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     until = test_ms() + 5000;
     while (!atomic_load(&scan.done))
@@ -755,10 +776,9 @@ static void check_usb_review(void)
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     assert(has_text(root(), locale_get("print.requirements")));
-    char required[120];
-    snprintf(required, sizeof(required), "%s   %s   /   ?", locale_get("print_conflict.required"),
-             locale_get("material.current_unknown"));
-    assert(has_text(root(), required));
+    assert(has_text(root(), "Installed   Generic PETG   /   0.6"));
+    assert(has_text(root(), "File requires   Unknown   /   0.4"));
+    assert(has_text(root(), locale_get("print_conflict.title")));
     assert(has_text(root(), locale_get("preview.read_only")));
     assert(!has_text(root(), locale_get("print.start")));
     assert(!has_text(root(), locale_get("print_conflict.continue")));
@@ -785,6 +805,7 @@ static void check_usb_review(void)
     assert(!strcmp(screen_mgr_current_name(), "menu.print"));
     assert(!has_text(root(), "test.gcode"));
     assert(!unlink("usb/link.gcode") && !unlink("usb/test.gcode") && !rmdir("usb"));
+    assert(!unlink("uci"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     assert(has_text(root(), locale_get("preview.no_usb")) && !has_text(root(), "test.gcode"));
     screen_mgr_pop();
@@ -888,7 +909,9 @@ static void wait_for_storage(lv_obj_t *web, const char *message)
 int main(int argc, char **argv)
 {
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb")) {
-        assert(!setenv("PATH", "/nonexistent", 1));
+        /* Check the real spawn environment before substituting the fixture. */
+        assert(getenv("PATH") && !strcmp(getenv("PATH"), "/sbin:/usr/sbin:/bin:/usr/bin"));
+        assert(!setenv("PATH", ".", 1));
         usb_present = true;
         mount_id = (unsigned)strtoul(argv[2], NULL, 10);
         return usb_scan_child(argv[2], argv[3], argv[4]);
