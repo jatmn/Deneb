@@ -130,9 +130,27 @@ void api_deneb_print_backend_get(const http_request_t *req, http_response_t *res
     api_http_set_body_str(resp, buf);
 }
 
+/* Only the installed image's HTTPS proxy can mark a request secure.
+ * The status image has no TLS listener. Preserve stock-based builds. */
+static int require_image_https(const http_request_t *req, http_response_t *resp)
+{
+    (void)req;
+#ifdef DENEB_IMAGE_ADMIN
+    if (req->image_https)
+        return 1;
+#elif !defined(DENEB_WEB_PAIR_PATH)
+    return 1;
+#endif
+    resp->status_code = 403;
+    api_http_set_body_str(resp, "{\"message\":\"HTTPS required\"}");
+    return 0;
+}
+
 /* Setup: /api/v1/deneb/setup (POST) */
 void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
 {
+    if (!require_image_https(req, resp))
+        return;
     /*
      * Body: {"password": "...", "auth_required": true/false}
      * Or:   {"password": "..."} (defaults to auth_required: true)
@@ -202,6 +220,8 @@ void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
 /* Auth: /api/v1/deneb/auth (POST) */
 void api_deneb_auth_post(const http_request_t *req, http_response_t *resp)
 {
+    if (!require_image_https(req, resp))
+        return;
     /*
      * Body: {"password": "..."}
      * Returns: {"token": "...", "expires": ...}

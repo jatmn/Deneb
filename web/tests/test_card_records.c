@@ -265,6 +265,27 @@ static void profile_label_tests(void)
     }
 }
 
+static void profile_quota_tests(void)
+{
+    char path[128], guid[64];
+    int version;
+    assert(!unlink(RECORD));
+    for (unsigned i = 0; i < 255; ++i) {
+        snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i);
+        write_file(path, "{}");
+    }
+    assert(!save_profile(1)); /* Last free entry. */
+    write_file("upload", "<GUID>bbbbbbbb-0000-0000-0000-000000000001</GUID><version>1</version>");
+    assert(deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &version) < 0);
+    assert(access("upload", F_OK) && !readers);
+    assert(!save_profile(2)); /* Existing entries still accept updates. */
+    assert(save_profile(1) < 0);
+    for (unsigned i = 0; i < 255; ++i) {
+        snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i);
+        assert(!unlink(path));
+    }
+}
+
 static void profile_publication_tests(void)
 {
     fail_sync = 1; /* temporary file */
@@ -365,6 +386,7 @@ int main(void)
     assert(!fclose(file));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     profile_version_tests();
+    profile_quota_tests();
     profile_label_tests();
     profile_publication_tests();
     swap_directory = true;

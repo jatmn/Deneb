@@ -442,14 +442,23 @@ static bool select_destination(int dir, const char *name, int version,
         close(fd);
         return false;
     }
+    /* Cura uploads are unauthenticated. Bound their persistent cost while
+     * holding the same directory lock as USB import. Count every entry
+     * except . and .., including aliases and interrupted import files. */
+    enum { MAX_CARD_PROFILES = 256 };
+    unsigned used = 0;
     bool valid = false;
     for (;;) {
         errno = 0;
         struct dirent *ent = readdir(entries);
         if (!ent) {
-            valid = !errno;
+            valid = !errno && (used < MAX_CARD_PROFILES || current->guid[0]);
             break;
         }
+        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
+            continue;
+        if (used < MAX_CARD_PROFILES)
+            ++used;
         if (strcasecmp(name, ent->d_name))
             continue;
         struct stat st;
