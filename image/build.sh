@@ -192,7 +192,7 @@ if [ "$(id -u)" -eq 0 ] && [ "${FORCE_UNSAFE_CONFIGURE:-0}" != "1" ]; then
     exit 1
 fi
 
-for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock tar od cmp tail stat; do
+for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock tar od cmp tail stat jq; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'FAIL: required host tool is missing: %s\n' "$tool" >&2
         exit 1
@@ -778,6 +778,14 @@ if (( install_candidate )); then
     # already audited in the sibling RAM image. Never execute the payload.
     bash "$repo_root/tools/check-install-candidate.sh" "${candidates[0]}" "${kernel_bin%-initramfs}" "$dtb_file"
 fi
+
+# Image/Manifest queries TARGET_DIR_ORIG before rootfs cleanup. Reconcile
+# that same installed database before caching the tree or copying images.
+# The EXIT trap owns the stage until the final directory swap.
+stage_dir=$(mktemp -d "$(dirname -- "$output_dir")/.image-stage.XXXXXX")
+bash "$script_dir/inventory.sh" --collect "$work_dir/staging_dir/host/bin/apk" \
+    "$work_dir/build_dir/target-mipsel_24kc_musl/root.orig-ramips" "$manifest_file" \
+    > "$stage_dir/packages.json"
 record_stage checks "$t0"
 
 # 7b. Write the build tree archive. Only a build that built the kernel and
@@ -793,7 +801,6 @@ if [ -n "$build_cache_dir" ] && [ "$target_build_source" = built ]; then
 fi
 
 # 8. Stage artifacts, verify checksums, then swap staged directory into output_dir.
-stage_dir=$(mktemp -d "$(dirname -- "$output_dir")/.image-stage.XXXXXX")
 cp -- "$ramboot_image" "$stage_dir/$ramboot_name"
 if (( install_candidate )); then
     cp -- "${candidates[0]}" "$stage_dir/deneb-squashfs.candidate"
