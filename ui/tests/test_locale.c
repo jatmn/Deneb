@@ -101,6 +101,11 @@ int main(int argc, char **argv)
         assert(*local && strcmp(local, "print.local_incomplete"));
         assert(*usb && strcmp(usb, "update.incomplete") && strcmp(local, usb));
         bool english = !strcmp(languages[i].code, "en");
+        const char *light = locale_get("frame_lighting.unknown");
+        const char *save = locale_get("frame_lighting.save_unknown");
+        assert(*light && *save && strcmp(light, save));
+        assert((!strcmp(light, "Light unknown. Choose On or Off.")) == english);
+        assert((!strcmp(save, "Save unconfirmed. Choose On or Off.")) == english);
         const char *limit = locale_get("print.limit");
         assert(strstr(limit, "32") && (!strcmp(limit, "Showing only the first 32 files")) == english);
         assert((!strcmp(local, "Local file scan incomplete")) == english);

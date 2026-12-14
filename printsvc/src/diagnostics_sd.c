@@ -118,6 +118,8 @@ static void *run_writer(void *unused)
         ssize_t n = recvmsg(queue[1], &packet, 0);
         if (n < 0 && errno == EINTR)
             continue;
+        if (n < 0)
+            fputs("deneb-printsvc: diagnostics receiver failed, queued records may be lost\n", stderr);
         /* Report backpressure from the writer, including on shutdown.
          * The serial loop must never wait for stderr to drain. */
         unsigned rejected = atomic_exchange(&rejected_attempts, 0);
@@ -151,7 +153,12 @@ int deneb_sd_log_start(void)
 {
     pthread_attr_t attr;
     pthread_t writer;
-    if (queue[0] >= 0 || atomic_load(&writer_active) || pthread_attr_init(&attr))
+    if (atomic_load(&writer_active))
+        return -1;
+    /* Only the producer closes the sender. A failed receiver can leave
+     * it open, but has already released its approval and receive socket. */
+    deneb_sd_log_stop();
+    if (pthread_attr_init(&attr))
         return -1;
     if (pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) ||
         socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, queue)) {
@@ -177,7 +184,7 @@ int deneb_sd_log_start(void)
 
 bool deneb_sd_log_running(void)
 {
-    return queue[0] >= 0;
+    return queue[0] >= 0 && atomic_load(&writer_active);
 }
 
 bool deneb_sd_log_enqueue(const deneb_diag_event_t *event)
@@ -194,6 +201,8 @@ bool deneb_sd_log_enqueue(const deneb_diag_event_t *event)
 
 void deneb_sd_log_stop(void)
 {
+    if (queue[0] < 0)
+        return;
     close(queue[0]);
     queue[0] = -1;
     /* Allow 200 ms of sleeps, but never join a writer stuck in card I/O.

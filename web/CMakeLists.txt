@@ -244,7 +244,8 @@ target_compile_definitions(deneb-card-records-tests PRIVATE DENEB_IMAGE_STORAGE
     DENEB_PRINT_HISTORY_PATH="flash/deneb-print-history.json"
     DENEB_MATERIAL_CATALOG_DIR="flash/deneb-materials")
 target_compile_options(deneb-card-records-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
-target_link_options(deneb-card-records-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatat -Wl,--wrap=fsync)
+target_link_options(deneb-card-records-tests PRIVATE -Wl,--gc-sections
+    -Wl,--wrap=fstat -Wl,--wrap=fstatat -Wl,--wrap=fsync)
 add_test(NAME deneb-card-records-tests COMMAND deneb-card-records-tests)
 set_tests_properties(deneb-card-records-tests PROPERTIES TIMEOUT 10)
 add_executable(deneb-activity-tests tests/test_remote_activity.c)

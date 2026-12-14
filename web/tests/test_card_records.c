@@ -34,6 +34,8 @@ int __wrap_fstatat(int dir, const char *path, struct stat *st, int flags)
 static enum { NORMAL, SWAP_FILE, ADD_FILE, SWAP_STAGE, BLOCK_BACKUP,
               OTHER_WRITER, LOSE_AFTER_RENAME } change;
 static char changed_path[128];
+static bool fail_stage_stat, replace_stage;
+static int synced_stage = -1;
 
 static void write_file(const char *path, const char *text)
 {
@@ -56,6 +58,23 @@ static void find_one(const char *pattern)
     int n = snprintf(changed_path, sizeof(changed_path), "%s", found.gl_pathv[0]);
     assert(n > 0 && (size_t)n < sizeof(changed_path));
     globfree(&found);
+}
+
+int __real_fstat(int fd, struct stat *st);
+int __wrap_fstat(int fd, struct stat *st)
+{
+    if (fd == synced_stage && fd >= 0) {
+        synced_stage = -1;
+        fail_stage_stat = false;
+        if (replace_stage) {
+            find_one(STAGE "*.tmp");
+            assert(!unlink(changed_path));
+            write_file(changed_path, "unrelated");
+        }
+        errno = EIO;
+        return -1;
+    }
+    return __real_fstat(fd, st);
 }
 
 /* Deliberately put the lease and the unmounted fallback on different paths. */
@@ -194,6 +213,19 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(strstr(out, entry->name));
     check_file(STAGE "000000000000003f.tmp", "partial");
     assert(!unlink(STAGE "000000000000003f.tmp") && !unlink(HISTORY));
+    /* A post-sync error must only remove the scratch file we opened. */
+    for (int swap = 0; swap < 2; ++swap) {
+        replace_stage = swap;
+        fail_stage_stat = true;
+        assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+        assert(!fail_stage_stat && access(HISTORY, F_OK) && errno == ENOENT);
+        if (swap) {
+            check_file(changed_path, "unrelated");
+            assert(!unlink(changed_path));
+        }
+        assert(access(STAGE "0000000000000000.tmp", F_OK) && errno == ENOENT);
+    }
+    replace_stage = false;
     change = ADD_FILE;
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     check_file(HISTORY, "[]");
@@ -298,7 +330,10 @@ int __wrap_fsync(int fd)
         errno = EIO;
         return -1;
     }
-    return __real_fsync(fd);
+    int rc = __real_fsync(fd);
+    if (!rc && fail_stage_stat)
+        synced_stage = fd;
+    return rc;
 }
 
 static int save_profile(int version)
@@ -372,7 +407,18 @@ static void profile_quota_tests(void)
         snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i);
         write_file(path, "{}");
     }
-    assert(!save_profile(1)); /* Last free entry. */
+    const char *scratch = "card/" DENEB_MATERIAL_CATALOG_NAME "/.import-1234-63";
+    const char *others[] = {".import-1234-63.json", ".import-1234-64", ".import-abc-1"};
+    write_file(scratch, "partial");
+    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); ++i) {
+        snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%s", others[i]);
+        write_file(path, "reserved");
+        assert(save_profile(1) < 0); /* A similar prefix alone does not exempt a file. */
+        assert(!unlink(path));
+    }
+    assert(!save_profile(1)); /* Last free entry, even with an interrupted import. */
+    check_file(scratch, "partial");
+    assert(!unlink(scratch));
     write_file("upload", "<GUID>bbbbbbbb-0000-0000-0000-000000000001</GUID><version>1</version>");
     assert(deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &version) < 0);
     assert(access("upload", F_OK) && errno == ENOENT && !readers);

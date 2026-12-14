@@ -346,6 +346,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"frame_lighting.off", "Frame Light Off"},
     {"frame_lighting.brightness_fmt", "Brightness: %d%%"},
     {"frame_lighting.status_fmt", "Saved: %s at %d%%"},
+    {"frame_lighting.unknown", "Light unknown. Choose On or Off."},
+    {"frame_lighting.save_unknown", "Save unconfirmed. Choose On or Off."},
     {"factory_reset.warning", "Factory reset erases local printer settings and reboots."},
     {"factory_reset.started", "Factory reset started"},
     {"factory_reset.tap_again", "Tap again to erase settings"},

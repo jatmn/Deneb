@@ -355,7 +355,7 @@ These screens have computer tests only.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Frame Lighting</h3>
-    <p>Turn the frame light on or off and drag brightness.</p>
+    <p>Drag to adjust brightness. If the light or save is unconfirmed, neither button is highlighted. Check the lamp, then choose On or Off to apply the slider value.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

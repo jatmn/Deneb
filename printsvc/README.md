@@ -106,8 +106,9 @@ A bounded queue keeps card I/O off the serial loop. Each record needs a
 fresh storage lease. An unavailable card, full queue or write failure can
 drop records. The writer reports rejected send attempts on stderr when
 it resumes. Several attempts can refer to one status that later succeeds.
-If the queue fails to start, the next command or status update after one
-minute retries startup. There is no internal fallback. On shutdown the service waits
+If the queue fails to start or the writer exits, a command or status update
+retries startup at most once per minute. There is no internal fallback.
+On shutdown the service waits
 up to 200 ms for the writer to finish. A slow card can leave queued records
 unwritten when the process exits.
 

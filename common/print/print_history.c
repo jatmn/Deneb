@@ -691,6 +691,15 @@ static bool named_file(int dir, const char *name, const struct stat *expected)
            st.st_size == expected->st_size;
 }
 
+/* Check ownership under the volume lock even if the publication stat
+ * failed. Leave the slot alone if we cannot identify the file. */
+static void discard_scratch(int dir, const char *name, int fd)
+{
+    struct stat held;
+    if (!fstatat(fd, "", &held, AT_EMPTY_PATH) && named_file(dir, name, &held))
+        unlinkat(dir, name, 0);
+}
+
 /* Hold the source and scratch descriptors through publication. A missing
  * original must still be absent when the new file takes its name. */
 static int publish_history(const deneb_sd_lease_t *lease, const char *temp,
@@ -785,10 +794,10 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
     FILE *out = fdopen(fd, "wb");
     if (!out) {
 #ifdef DENEB_IMAGE_STORAGE
-        struct stat empty;
-        if (!fstat(fd, &empty) && named_file(dir, tmp_path, &empty))
+        discard_scratch(dir, tmp_path, fd);
+#else
+        unlinkat(dir, tmp_path, 0);
 #endif
-            unlinkat(dir, tmp_path, 0);
         close(fd);
         goto done;
     }
@@ -802,13 +811,11 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
 #ifdef DENEB_IMAGE_STORAGE
     struct stat staged;
     written = written && !fflush(out) && !fsync(fd);
-    if (!fstat(fd, &staged)) {
-        if (written)
-            result = publish_history(lease, tmp_path, &staged, in ? &previous : NULL,
-                                     malformed ? slot.quarantine : NULL);
-        if (result < 0 && named_file(dir, tmp_path, &staged))
-            unlinkat(dir, tmp_path, 0);
-    }
+    if (written && !fstat(fd, &staged))
+        result = publish_history(lease, tmp_path, &staged, in ? &previous : NULL,
+                                 malformed ? slot.quarantine : NULL);
+    if (result < 0)
+        discard_scratch(dir, tmp_path, fd);
     if (fclose(out) && result == 0)
         result = DENEB_HISTORY_UNCERTAIN;
 #else
