@@ -46,8 +46,12 @@ static int64_t now_ms(void)
  * the next save, and never pile more writers behind it. */
 static pid_t outstanding;
 
+struct commit_locks {
+    int writer, maintenance, shared_delta;
+};
+
 static int run_uci(char *delta, char *operation, char *argument, int64_t deadline,
-                   int writer, int maintenance)
+                   const struct commit_locks *locks)
 {
     if (outstanding) {
         pid_t reaped = waitpid(outstanding, NULL, WNOHANG);
@@ -70,9 +74,10 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
     pid_t child = fork();
     if (!child) {
         /* Only a commit can publish. Its locks must survive a timeout or
-         * UI restart until this process exits, even during kernel I/O.
-         * Keep the default UCI delta descriptor close-on-exec. */
-        if (writer >= 0 && (fcntl(writer, F_SETFD, 0) || fcntl(maintenance, F_SETFD, 0)))
+         * UI restart until this process exits, even during kernel I/O. */
+        if (locks && (fcntl(locks->writer, F_SETFD, 0) ||
+                      fcntl(locks->maintenance, F_SETFD, 0) ||
+                      fcntl(locks->shared_delta, F_SETFD, 0)))
             _exit(127);
         if (setsid() >= 0)
             execve(DENEB_SETTINGS_UCI, args, env);
@@ -108,9 +113,8 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
 
 #ifdef DENEB_IMAGE_BOOT
 /* UCI -t redirects writes but still reads the default delta. Hold libuci's
- * shared read lock through commit or the bounded timeout cleanup. Do not
- * strand other writers behind a killed child still waiting in kernel I/O.
- * In that case the commit is unconfirmed and the next save must reap it. */
+ * shared read lock until the commit exits. The private delta is the only
+ * one that the commit needs to lock exclusively. */
 static int guard_shared_delta(void)
 {
     const char *path = DENEB_SETTINGS_TMPDIR "/.uci";
@@ -137,14 +141,14 @@ static int guard_shared_delta(void)
 
 static int save_group(char *const assignments[])
 {
-    int writer = -1, lock = -1;
+    const struct commit_locks *locks = NULL;
 #ifdef DENEB_IMAGE_BOOT
     /* An imported material already owns a shared maintenance lease. Use
      * a separate exclusive lock to serialize settings across UI processes. */
-    lock = deneb_background_action_share(DENEB_SETUP_LOCK);
+    int lock = deneb_background_action_share(DENEB_SETUP_LOCK);
     if (lock < 0)
         return -1;
-    writer = deneb_background_action_exclusive(DENEB_SETTINGS_TMPDIR "/deneb-settings.lock");
+    int writer = deneb_background_action_exclusive(DENEB_SETTINGS_TMPDIR "/deneb-settings.lock");
     int shared = writer >= 0 ? guard_shared_delta() : -1;
     if (shared < 0) {
         if (writer >= 0)
@@ -152,6 +156,8 @@ static int save_group(char *const assignments[])
         close(lock);
         return -1;
     }
+    const struct commit_locks held = {writer, lock, shared};
+    locks = &held;
 #endif
     int result = -1;
     int64_t start = now_ms();
@@ -161,9 +167,9 @@ static int save_group(char *const assignments[])
 
     int64_t deadline = start + DENEB_SETTINGS_TIMEOUT_MS;
     for (size_t i = 0; assignments[i]; ++i)
-        if (run_uci(delta, "set", assignments[i], deadline, -1, -1))
+        if (run_uci(delta, "set", assignments[i], deadline, NULL))
             goto cleanup;
-    result = run_uci(delta, "commit", DENEB_SETTINGS_PACKAGE, deadline, writer, lock);
+    result = run_uci(delta, "commit", DENEB_SETTINGS_PACKAGE, deadline, locks);
 
 cleanup:
     /* Even a partial set, failed commit or interrupted cleanup cannot feed

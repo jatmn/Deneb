@@ -116,14 +116,12 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
     int count = 0;
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
-        return -1;
+        return !expected_drive && errno == ENOENT ? 0 : -1;
 #ifdef DENEB_RAM_PREVIEW
     if (!expected_drive || usb_media_id(fd) != expected_drive) {
         close(fd);
         return -1;
     }
-#else
-    (void)expected_drive;
 #endif
     DIR *dir = fdopendir(fd);
     if (!dir) {
@@ -183,6 +181,26 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
     }
     return closedir(dir) || !ok ? -1 : count;
 }
+
+#ifndef DENEB_RAM_PREVIEW
+static const char *scan_device_files(void)
+{
+    file_count = 0;
+    if (!file_entries)
+        file_entries = calloc(MAX_FILES, sizeof(*file_entries));
+    if (!file_entries)
+        return "update.incomplete";
+    int count = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR, file_entries, 0);
+    if (count < 0)
+        return "update.incomplete";
+    if (!count)
+        count = scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR, file_entries, 0);
+    if (count < 0)
+        return "print.local_incomplete";
+    file_count = count;
+    return "print.no_files";
+}
+#endif
 
 static void update_file_selection_styles(void)
 {
@@ -632,7 +650,6 @@ static void populate_file_list(void)
     if (listed_drive)
         empty_key = start_scan(NULL) ? "update.scanning" : "update.incomplete";
 #else
-    const char *empty_key = "print.no_files";
 #ifdef DENEB_IMAGE_STORAGE
 #ifdef DENEB_STATUS_ONLY
     const char *prompt = storage_prompt(deneb_sd_inspect(NULL, false));
@@ -655,15 +672,7 @@ static void populate_file_list(void)
         return;
     }
 #endif
-    if (!file_entries)
-        file_entries = calloc(MAX_FILES, sizeof(*file_entries));
-    if (file_entries) {
-        file_count = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR, file_entries, 0);
-        if (file_count <= 0)
-            file_count = scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR, file_entries, 0);
-        if (file_count < 0)
-            file_count = 0;
-    }
+    const char *empty_key = scan_device_files();
 #endif
     draw_file_list(empty_key);
 }
