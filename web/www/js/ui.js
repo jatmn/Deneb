@@ -246,7 +246,8 @@ Deneb.ui = {
             if (data.history_blocked) {
                 history.appendChild(this.createJobsEmpty('web.jobs.history_blocked',
                     'History could not be saved. Check the microSD card for leftover history files.'));
-            } else if (data.history_unavailable) {
+            }
+            if (data.history_unavailable) {
                 history.appendChild(this.createJobsEmpty('web.jobs.history_unavailable',
                     'Print history is unavailable. Check the microSD card.'));
             }
@@ -261,6 +262,10 @@ Deneb.ui = {
             if (data.history_overflow_dropped) {
                 history.appendChild(this.createJobsEmpty('web.jobs.history_dropped',
                     'The history queue filled up. Some completed jobs could not be saved.'));
+            }
+            if (data.history_approval_dropped) {
+                history.appendChild(this.createJobsEmpty('web.jobs.history_approval_dropped',
+                    'Some jobs were omitted from history because Deneb could not verify the original microSD card.'));
             }
             if (hist.length > 0) {
                 for (var i = hist.length - 1; i >= 0; i--) {

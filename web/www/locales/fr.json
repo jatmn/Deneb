@@ -111,6 +111,7 @@
   "web.jobs.history_unconfirmed": "Enregistrement de certaines impressions non confirmé. Vérifiez la carte microSD.",
   "web.jobs.history_pending": "Certaines impressions terminées sont en attente d’enregistrement.",
   "web.jobs.history_dropped": "La file d’attente de l’historique était pleine. Certaines impressions terminées n’ont pas pu être enregistrées.",
+  "web.jobs.history_approval_dropped": "Certaines impressions ne figurent pas dans l’historique, car Deneb n’a pas pu vérifier la carte microSD d’origine.",
   "web.jobs.no_history": "Aucun historique d’impression",
   "web.jobs.left": "restant",
   "web.jobs.name": "Nom",

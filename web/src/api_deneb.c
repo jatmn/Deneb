@@ -408,6 +408,7 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
 #ifdef DENEB_IMAGE_STORAGE
     json_int(&w, "history_pending", history_queue_pending());
     json_int(&w, "history_overflow_dropped", history_queue_overflow_dropped());
+    json_int(&w, "history_approval_dropped", history_queue_approval_dropped());
     if (history_queue_unconfirmed())
         json_bool(&w, "history_unconfirmed", true);
 #endif

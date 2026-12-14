@@ -111,6 +111,7 @@
   "web.jobs.history_unconfirmed": "Einige Einträge im Druckverlauf wurden eventuell nicht gespeichert. Prüfe die microSD-Karte.",
   "web.jobs.history_pending": "Einige abgeschlossene Aufträge warten auf das Speichern.",
   "web.jobs.history_dropped": "Die Warteschlange für den Verlauf war voll. Einige abgeschlossene Aufträge konnten nicht gespeichert werden.",
+  "web.jobs.history_approval_dropped": "Einige Aufträge fehlen im Verlauf, weil Deneb die ursprüngliche microSD-Karte nicht überprüfen konnte.",
   "web.jobs.no_history": "Noch kein Druckverlauf",
   "web.jobs.left": "verbleibend",
   "web.jobs.name": "Name",

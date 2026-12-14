@@ -16,6 +16,7 @@ unsigned history_queue_pending(void);
 bool history_queue_flushing(void);
 /* Cumulative for this API session, even after the queue drains. */
 unsigned history_queue_overflow_dropped(void);
+unsigned history_queue_approval_dropped(void);
 bool history_queue_unconfirmed(void);
 
 #endif

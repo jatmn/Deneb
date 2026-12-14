@@ -162,6 +162,18 @@ ui.updateJobsPage({history: [{name: 'saved.gcode'}], history_unconfirmed: true})
 assert.equal(fields['jobs-history'].childNodes.length, 2);
 assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_unconfirmed');
 
+ui.updateJobsPage({history: [], history_blocked: true, history_unavailable: true,
+    history_approval_dropped: 1, history_overflow_dropped: 2, history_pending: 1, history_unconfirmed: true});
+assert.deepEqual(fields['jobs-history'].childNodes.map(node => node.getAttribute('data-i18n')), [
+    'web.jobs.history_blocked', 'web.jobs.history_unavailable', 'web.jobs.history_unconfirmed',
+    'web.jobs.history_pending', 'web.jobs.history_dropped', 'web.jobs.history_approval_dropped'
+]);
+ui.updateJobsPage({history: [], history_approval_dropped: 1});
+assert.equal(fields['jobs-history'].childNodes.length, 1);
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_approval_dropped');
+ui.updateJobsPage({history: [], history_approval_dropped: 0});
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');
+
 async function settings() {
     context.document.addEventListener = () => {};
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/release_check.js'), 'utf8'), context);
