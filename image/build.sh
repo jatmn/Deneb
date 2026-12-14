@@ -192,7 +192,7 @@ if [ "$(id -u)" -eq 0 ] && [ "${FORCE_UNSAFE_CONFIGURE:-0}" != "1" ]; then
     exit 1
 fi
 
-for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock tar od cmp tail stat; do
+for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock tar od cmp tail stat jq; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'FAIL: required host tool is missing: %s\n' "$tool" >&2
         exit 1

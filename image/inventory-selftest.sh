@@ -44,7 +44,16 @@ for filter in '[]' '{}' '.,.' '.[0].name="bad name"' '.[0].version="bad version"
     if collect 0 >/dev/null 2>&1; then exit 1; fi
 done
 run() { bash "$here/inventory.sh" build "$1"; }
+reject_new() {
+    if run "$1" 2>/dev/null || [[ -e $1 || -L $1 ]] || compgen -G '.inventory.*' >/dev/null; then
+        echo "Expected rejection without output or staging files: $1" >&2
+        exit 1
+    fi
+}
 run a
+ln -s absent dangling
+if run dangling 2>/dev/null; then exit 1; fi
+[[ -L dangling && $(readlink dangling) == absent ]]
 if grep -rF 'private' a/packages*.json; then exit 1; fi
 jq 'reverse' original > query.json
 collect 0 > build/packages.json
@@ -81,24 +90,22 @@ jq -e '.packages[1].licenseComments == "APK license field: [filtered]" and
 jq -e 'all(.packages[]; .licenseDeclared=="NOASSERTION")' unknown/packages.spdx.json >/dev/null
 [[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace unknown/packages.spdx.json)" ]]
 jq '.[1].version="2"' a/packages.json > build/packages.json
-if run stale 2>/dev/null; then exit 1; fi
-[[ ! -e stale ]]
+reject_new stale
 cp a/packages.json build/
 run stale
 if run stale 2>/dev/null; then exit 1; fi
 diff -r a stale
 echo candidate > build/deneb-squashfs.candidate
-if run unexpected 2>/dev/null; then exit 1; fi
+reject_new unexpected
 echo 'install_candidate=1' >> build/build-metadata.txt
 run candidate
 [[ $(jq -r .sha256.install_candidate candidate/build.json) == "$(sha256sum < build/deneb-squashfs.candidate | cut -c1-64)" ]]
 rm build/deneb-squashfs.candidate
-if run missing 2>/dev/null; then exit 1; fi
-[[ ! -e missing ]] && ! compgen -G '.inventory.*' >/dev/null || exit 1
+reject_new missing
 sed -i '/^install_candidate=/d' build/build-metadata.txt
 echo x >> build/test.bin
 run c
 ! cmp -s a/build.json c/build.json || exit 1
 echo 'busybox - 1.2-r1' >> build/test.manifest
-if run d 2>/dev/null; then exit 1; fi
+reject_new d
 echo 'PASS: installed package reconciliation, license projection, reproducibility and content binding'
