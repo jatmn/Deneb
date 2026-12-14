@@ -20,7 +20,8 @@ read-only**, then **Print from USB** to review files on its first partition.
 
 The preview lists printable files in the root directory in pages of 32.
 Use the arrows to move between pages. Changing pages clears the selection.
-**Refresh** starts again at the first page.
+**Refresh** starts again at the first page. Adding or removing files can
+shift jobs between pages because each page reads the directory again.
 
 The preview reads through the first file on the next page to decide
 whether to enable the forward arrow. It checks each name it reaches for valid
@@ -89,7 +90,7 @@ A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.
 
 The normal Print screen also shows 32 printable files per page. Use
-**Refresh** to pick up a change of source between USB and local storage.
+**Refresh** after changing USB sticks or switching between USB and local storage.
 If it cannot check an individual file, it keeps the
 other files visible and warns that the scan is incomplete. If it cannot
 read the directory, it hides the list. Neither error switches to local jobs.

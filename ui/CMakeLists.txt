@@ -417,7 +417,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_IMAGE_STORAGE LV_DISABLE_API_MAPPING LOCALE_DIR="."
         DENEB_PRINT_JOB_USB_SCAN_DIR="usb" DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local")
     target_compile_options(deneb-storage-prompt-tests PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(deneb-storage-prompt-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir)
+    target_link_options(deneb-storage-prompt-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir -Wl,--wrap=fstatat)
     add_test(NAME deneb-storage-prompt-tests COMMAND deneb-storage-prompt-tests)
 
     add_executable(deneb-ui-loop-tests tests/test_main_loop.c)

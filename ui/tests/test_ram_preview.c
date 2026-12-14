@@ -78,6 +78,14 @@ struct dirent *__wrap_readdir(DIR *dir)
 }
 static _Atomic enum usb_status usb_state = USB_CLOSED;
 static atomic_uint mount_id = 10;
+static bool media_busy;
+bool usb_media_try_current(unsigned long long *id)
+{
+    if (media_busy)
+        return false;
+    *id = usb_media_id(-1);
+    return true;
+}
 bool usb_media_root(unsigned long long expected, char *path, size_t size)
 {
     assert(expected == atomic_load(&mount_id) && size >= sizeof("usb"));
@@ -496,7 +504,11 @@ static void check_usb_review(void)
     assert(selected_idx == 0);
     lv_obj_t *pager = lv_obj_get_child(overflow, -1);
     assert(lv_obj_has_state(lv_obj_get_child(pager, 0), LV_STATE_DISABLED));
+    media_busy = true;
     lv_obj_send_event(lv_obj_get_child(pager, -1), LV_EVENT_CLICKED, NULL);
+    assert(has_text(overflow, locale_get("usb.waiting")) && file_offset == MAX_FILES);
+    media_busy = false;
+    screen_print.refresh();
     finish_scan();
     assert(selected_idx == -1 && !selected_name[0] && !selected_path[0]);
     assert(file_count == 1 && !more_files && has_text(overflow, "Page 2"));
@@ -509,6 +521,27 @@ static void check_usb_review(void)
     assert(file_count == MAX_FILES && more_files && has_text(overflow, "Page 1"));
     for (int i = 0; i < MAX_FILES; ++i)
         assert(!strcmp(first[i].name, file_entries[i].name));
+    /* Queue Next behind a timed-out file review. Reaping that child
+     * must preserve the queued offset, even if the last job disappears. */
+    lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
+    atomic_store(&delay_reap, true);
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), 2), 0), LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(scan.pending && has_text(root(), locale_get("usb.waiting")));
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    assert(retry_listing && file_offset == MAX_FILES);
+    assert(!unlink("usb/extra.gcode"));
+    atomic_store(&delay_reap, false);
+    until = test_ms() + 5000;
+    while (retry_listing)
+        wait_step(until, &screen_print);
+    finish_scan();
+    assert(!file_count && has_text(overflow, "Page 2") && has_text(overflow, locale_get("print.no_files")));
+    assert(!has_text(overflow, locale_get("update.incomplete")));
+    assert(!close(open("usb/extra.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), 0), LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(file_count == MAX_FILES && more_files && !file_offset);
     /* Never continue a page walk on a replacement mount. */
     ++mount_id;
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);

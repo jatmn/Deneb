@@ -10,6 +10,7 @@
 #if defined(BACKEND_COMM_STUB) && !defined(DENEB_USB_FIXTURE)
 enum usb_status usb_media_status(void) { return USB_UNAVAILABLE; }
 unsigned long long usb_media_id(int fd) { (void)fd; return 0; }
+bool usb_media_try_current(unsigned long long *id) { *id = 0; return true; }
 bool usb_media_root(unsigned long long expected, char *path, size_t size)
 {
     (void)expected; (void)path; (void)size;
@@ -252,18 +253,29 @@ enum usb_status usb_media_status(void)
     return status;
 }
 
-unsigned long long usb_media_id(int fd)
+static bool try_id(int fd, unsigned long long *id)
 {
     if (pthread_mutex_trylock(&media_lock))
-        return 0;
+        return false;
     struct attachment drive;
-    unsigned long long id = 0;
+    *id = 0;
     if (!outstanding && mounted_state(&drive) == USB_OPEN &&
         (fd < 0 || mount_number(fd, "", STATX_MNT_ID_UNIQUE) == drive.saved.unique) &&
         mount_number(AT_FDCWD, drive.root, STATX_MNT_ID_UNIQUE) == drive.saved.unique)
-        id = drive.saved.unique;
+        *id = drive.saved.unique;
     pthread_mutex_unlock(&media_lock);
-    return id;
+    return true;
+}
+
+bool usb_media_try_current(unsigned long long *id)
+{
+    return try_id(-1, id);
+}
+
+unsigned long long usb_media_id(int fd)
+{
+    unsigned long long id;
+    return try_id(fd, &id) ? id : 0;
 }
 
 /* Only the re-executed scanner resolves a path. It rechecks the actual

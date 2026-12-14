@@ -427,6 +427,8 @@ int main(void)
     assert(dup2(fileno(other), alias) == alias && !usb_media_id(alias));
     assert(!close(alias));
     assert(!pthread_mutex_lock(&media_lock));
+    unsigned long long current = unique_id;
+    assert(!usb_media_try_current(&current) && current == unique_id);
     assert(!usb_media_id(usb_file));
     pthread_t checker;
     assert(!sem_init(&attempted, 0, 0));
@@ -435,6 +437,7 @@ int main(void)
     assert(!sem_wait(&attempted));
     assert(!atomic_load(&finished));
     assert(!pthread_mutex_unlock(&media_lock));
+    assert(usb_media_try_current(&current) && current == unique_id);
     assert(!pthread_join(checker, NULL));
     watched = NULL;
     assert(!sem_destroy(&attempted));

@@ -137,7 +137,7 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
     int count = 0;
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
-        return !expected_drive && errno == ENOENT ? 0 : -1;
+        return !expected_drive && !skip && errno == ENOENT ? 0 : -1;
 #ifdef DENEB_RAM_PREVIEW
     if (!expected_drive || usb_media_id(fd) != expected_drive) {
         close(fd);
@@ -162,6 +162,14 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
         if (deneb_print_file_is_candidate(ent->d_name) &&
             (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
              deneb_print_job_file_has_extension(ent->d_name, ".ufp"))) {
+            /* Known directory types let us count past earlier pages without
+             * a metadata read per file. Always stat the displayed rows. */
+#if defined(DT_UNKNOWN) && defined(DT_REG)
+            if (skip && ent->d_type != DT_UNKNOWN) {
+                if (ent->d_type != DT_REG)
+                    continue;
+            } else
+#endif
             if (fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW)) {
 #ifdef DENEB_RAM_PREVIEW
                 /* Never present an unreadable directory as a verified list. */
@@ -173,8 +181,7 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
                 info->partial = true;
                 continue;
 #endif
-            }
-            if (!S_ISREG(entry.st_mode))
+            } else if (!S_ISREG(entry.st_mode))
                 continue;
             size_t length = strlen(ent->d_name);
             size_t prefix = strlen(path);
@@ -234,7 +241,7 @@ static const char *scan_device_files(bool refresh)
         return local_files ? "print.local_incomplete" : "update.incomplete";
     file_count = count;
     more_files = info.more;
-    if (info.partial || (!count && file_offset))
+    if (info.partial)
         return local_files ? "print.local_incomplete" : "update.incomplete";
     return file_count ? NULL : "print.no_files";
 }
@@ -286,6 +293,7 @@ static void file_click_cb(lv_event_t *e)
 
 #ifdef DENEB_IMAGE_STORAGE
 static void populate_file_list(void);
+static void load_file_page(unsigned offset, bool refresh);
 #ifndef DENEB_STATUS_ONLY
 static uint64_t card_offer;
 
@@ -444,7 +452,12 @@ static void review_cb(lv_event_t *e)
 #ifdef DENEB_RAM_PREVIEW
     if (scanning)
         return;
-    if (!listed_drive || usb_media_id(-1) != listed_drive) {
+    unsigned long long drive;
+    if (!usb_media_try_current(&drive)) {
+        load_file_page(file_offset, false);
+        return;
+    }
+    if (!listed_drive || drive != listed_drive) {
         populate_file_list();
         return;
     }
@@ -653,11 +666,14 @@ static void refresh_usb(void)
 {
     if (!file_list)
         return;
+    if (scanning && !atomic_load(&scan.done))
+        return;
+    unsigned long long drive;
+    if (!usb_media_try_current(&drive))
+        return;
     if (scanning) {
-        if (!atomic_load(&scan.done))
-            return;
         scanning = false;
-        if (discard_scan || usb_media_id(-1) != scan.drive) {
+        if (discard_scan || drive != scan.drive) {
             free(atomic_exchange(&scan.pixels, NULL));
             populate_file_list();
             return;
@@ -677,17 +693,14 @@ static void refresh_usb(void)
         file_count = scan.ok ? scan.result.count : 0;
         more_files = scan.ok && scan.result.more;
         draw_file_list(scan.pending ? "usb.waiting" :
-                       !scan.ok || (!file_count && file_offset) ? "update.incomplete" :
+                       !scan.ok ? "update.incomplete" :
                        file_count ? NULL : "print.no_files");
-    } else if (usb_media_id(-1) != listed_drive) {
+    } else if (drive != listed_drive) {
         populate_file_list();
+    } else if (retry_listing) {
+        if (usb_child_finished(&scan.pending))
+            load_file_page(file_offset, false);
     } else if (scan.pending && usb_child_finished(&scan.pending)) {
-        /* Coalesce refresh requests while the old read drains. Do not
-         * retry a failed drive on a timer without an operator request. */
-        if (retry_listing) {
-            populate_file_list();
-            return;
-        }
         if (listed_drive != scan.drive)
             return;
         if (scan.name[0]) {
@@ -726,7 +739,12 @@ static void load_file_page(unsigned offset, bool refresh)
         draw_file_list("update.scanning");
         return;
     }
-    unsigned long long drive = usb_media_id(-1);
+    unsigned long long drive;
+    if (!usb_media_try_current(&drive)) {
+        retry_listing = true;
+        draw_file_list("usb.waiting");
+        return;
+    }
     if (refresh || drive != listed_drive)
         file_offset = 0;
     listed_drive = drive;
@@ -777,7 +795,7 @@ static void change_file_page(lv_event_t *event)
     if (scanning)
         return;
 #endif
-    if (lv_event_get_user_data(event)) {
+    if ((intptr_t)lv_event_get_user_data(event) > 0) {
         if (more_files && file_offset <= UINT_MAX - MAX_FILES)
             load_file_page(file_offset + MAX_FILES, false);
     } else if (file_offset >= MAX_FILES) {
@@ -797,7 +815,7 @@ static void draw_file_pages(void)
     lv_obj_set_style_text_color(number, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_label_set_text_fmt(number, "%s %u", locale_get("print.page"), 1 + file_offset / MAX_FILES);
     lv_obj_t *next = ui_create_btn(row, 76, 30, LV_SYMBOL_RIGHT, &deneb_font_14,
-                                   UI_BTN_DEFAULT, change_file_page, row, NULL);
+                                   UI_BTN_DEFAULT, change_file_page, (void *)(intptr_t)1, NULL);
     if (!file_offset)
         lv_obj_add_state(prev, LV_STATE_DISABLED);
     if (!more_files)
@@ -806,7 +824,7 @@ static void draw_file_pages(void)
 
 static void draw_file_list(const char *notice)
 {
-    bool pages = file_count && (file_offset || more_files);
+    bool pages = file_offset || more_files;
     if (pages)
         draw_file_pages();
     if (notice) {
@@ -827,6 +845,7 @@ static void draw_file_list(const char *notice)
         lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_CARD_ALT), 0);
         file_buttons[i] = btn;
     }
+    /* Don't duplicate navigation on a short final page. */
     if (pages && file_count > 2)
         draw_file_pages();
 }
