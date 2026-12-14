@@ -10,6 +10,19 @@
 static const char id[] = "11111111-0000-0000-0000-000000000001";
 static bool card_ready, card_current, change_on_close, maintenance, read_only;
 static unsigned leases;
+static size_t catalog_peak, fail_size;
+
+void *__real_realloc(void *, size_t);
+void *__wrap_realloc(void *old, size_t bytes)
+{
+    if (bytes == fail_size && fail_size) {
+        fail_size = 0;
+        return NULL;
+    }
+    if (bytes > catalog_peak)
+        catalog_peak = bytes;
+    return __real_realloc(old, bytes);
+}
 
 /* Inject an enumeration error only after a complete imported row. */
 static bool fail_after_profile, fail_next_read;
@@ -121,7 +134,7 @@ static void test_material_identity(void)
         "\",\"version\":47},{\"guid\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"version\":7}]"));
     assert(size == strlen(response));
     free(response);
-    material_browser_t b;
+    material_browser_t b = {0};
     browser_load(&b);
     assert(b.count == deneb_print_profile_material_choice_count() + 1);
     assert(!strcmp(b.entries[b.count-1].brand, "Sample") && browser_current(&b.entries[b.count-1]));
@@ -130,8 +143,22 @@ static void test_material_identity(void)
     assert(!strcmp(details.brand, "Sample") && !strcmp(details.type, "PETG"));
     deneb_print_profile_material_details(builtin, &details);
     assert(!strcmp(details.brand, "Generic") && !strcmp(details.type, "PLA"));
+    /* Pending jobs name a material by type, never by its internal ID. */
+    char name[64];
+    deneb_print_profile_material_name_from_guid(upper, name, sizeof(name));
+    assert(!strcmp(name, "PETG") && !leases);
+    deneb_print_profile_material_name_from_guid(builtin, name, sizeof(name));
+    assert(!strcmp(name, "PLA"));
+    deneb_print_profile_material_name_from_guid(id, name, sizeof(name));
+    assert(!strcmp(name, "Unknown") && !leases);
+    change_on_close = true;
+    deneb_print_profile_material_name_from_guid(upper, name, sizeof(name));
+    assert(!strcmp(name, "Unknown") && !leases && !card_current);
+    change_on_close = false;
+    card_current = true;
     catalog_row(upper, 7, "Tie");
     assert(!browser_current(&b.entries[b.count-1]));
+    browser_clear(&b);
     assert(!deneb_material_catalog_lookup(lower, &details) && !strcmp(details.brand, "Tie"));
     assert(!deneb_material_catalog_build_response("[]", "profiles", &response, &size));
     assert(!strncmp(response, "[{\"guid\"", 8) && strstr(response, upper) && !strstr(response, lower));
@@ -140,6 +167,55 @@ static void test_material_identity(void)
     catalog_row(upper, 0, NULL);
     catalog_row(builtin, 0, NULL);
     catalog_row(id, 0, NULL);
+    assert(!rmdir("profiles"));
+}
+
+static void test_full_catalog(void)
+{
+    assert(!mkdir("profiles", 0700));
+    char guid[64];
+    for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT; ++i) {
+        snprintf(guid, sizeof(guid), "%08x-0000-0000-0000-000000000001", i);
+        catalog_row(guid, 1, "Sample");
+    }
+    material_browser_t b = {0};
+    /* Refuse the first allocation and a later growth after 32 imports. */
+    for (unsigned n = 32; n <= 64; n += 32) {
+        fail_size = (DENEB_PRINT_PROFILE_BUILTIN_COUNT + n) * sizeof(*b.entries);
+        browser_load(&b);
+        assert(!fail_size && b.low_memory && !b.limited && !b.unavailable && !leases);
+        assert(b.entries == b.builtins && b.count == deneb_print_profile_material_choice_count());
+        for (unsigned i = 0; i < b.count; ++i)
+            assert(!strcmp(b.entries[i].guid, deneb_print_profile_material_choice(i)->guid));
+    }
+    catalog_peak = 0;
+    browser_load(&b);
+    assert(!b.low_memory && !b.limited && !b.unavailable && !leases);
+    assert(b.count == deneb_print_profile_material_choice_count() + DENEB_MATERIAL_CARD_LIMIT);
+    assert(catalog_peak == b.count * sizeof(*b.entries));
+    printf("Full material catalog: %zu bytes requested, %zu bytes static browser\n",
+           catalog_peak, sizeof(b));
+    material_page_t brands = browser_page(&b);
+    assert(brands.pages == 1 && brands.count == 2);
+    b.filter[b.depth++] = brands.rows[1];
+    material_page_t types = browser_page(&b);
+    assert(types.pages == 1 && types.count == 1);
+    b.filter[b.depth++] = types.rows[0];
+    unsigned seen = 0;
+    for (;;) {
+        material_page_t colors = browser_page(&b);
+        assert(colors.count && colors.count <= MATERIAL_PAGE_SIZE);
+        for (unsigned i = 0; i < colors.count; ++i) {
+            const deneb_material_record_t *record = &b.entries[colors.rows[i]];
+            snprintf(guid, sizeof(guid), "%08x-0000-0000-0000-000000000001", seen++);
+            assert(!strcmp(record->guid, guid));
+            catalog_row(guid, 0, NULL);
+        }
+        if (++b.page[b.depth] == colors.pages)
+            break;
+    }
+    assert(seen == DENEB_MATERIAL_CARD_LIMIT);
+    browser_clear(&b);
     assert(!rmdir("profiles"));
 }
 
@@ -284,7 +360,7 @@ int main(void)
     close(fd);
     assert(!unlink("sample.gcode") && !unlink("archive.ufp"));
     add_material("Blue");
-    material_browser_t b;
+    material_browser_t b = {0};
     deneb_material_record_t rejected;
     char *stock = NULL;
     size_t length;
@@ -350,6 +426,7 @@ int main(void)
     add_material("malformed\"value");
     browser_load(&b);
     assert(b.count == deneb_print_profile_material_choice_count());
+    browser_clear(&b);
     char record[100];
     snprintf(record, sizeof(record), "profiles/%s.json", id);
     assert(!unlink(record));
@@ -358,6 +435,7 @@ int main(void)
     assert(deneb_material_catalog_lookup(id, &item));
     assert(!unlink(record) && !rmdir("profiles") && !unlink("fixture.xml"));
     test_material_identity();
+    test_full_catalog();
     test_catalog_guid_limit();
     assert(!chdir("/") && !rmdir(directory));
     return 0;

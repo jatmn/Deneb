@@ -102,8 +102,10 @@ struct dirent *__wrap_readdir(DIR *dir)
     bool fail_read = !access("fail-read", F_OK);
     errno = 0;
     struct dirent *entry = __real_readdir(dir);
-    if (entry && !strcmp(entry->d_name, "gone.gcode"))
+    if (entry && !strcmp(entry->d_name, "gone.gcode")) {
+        entry->d_type = DT_REG;
         assert(!unlinkat(dirfd(dir), entry->d_name, 0));
+    }
     if (!entry && fail_read)
         errno = EIO;
     return entry;
@@ -119,7 +121,9 @@ bool usb_media_root(unsigned long long expected, char *path, size_t size)
 static bool miss_identity;
 bool usb_media_lookup(unsigned long long *drive)
 {
-    *drive = !miss_identity && usb_present ? atomic_load(&mount_id) : 0;
+    /* A failed lookup must never be used as evidence that a disk is
+     * still present, even if the output holds the last valid sequence. */
+    *drive = usb_present ? atomic_load(&mount_id) : 0;
     return !miss_identity;
 }
 unsigned long long usb_media_id(int fd)
@@ -154,7 +158,6 @@ static lv_obj_t *blank(void) { return ui_create_screen(0, 0, false); }
 #define LEAF(id) const screen_ops_t screen_##id = {.name = #id, .create = blank, .show_back = true}
 LEAF(status);
 LEAF(language);
-LEAF(set_material);
 LEAF(nozzle_size);
 static printer_state_t temperatures;
 const printer_state_t *backend_get_state(void) { return &temperatures; }
@@ -224,6 +227,165 @@ static bool has_text(lv_obj_t *obj, const char *text)
         if (has_text(lv_obj_get_child(obj, i), text))
             return true;
     return false;
+}
+
+/* Only the picker fixture has access to an approved catalog. */
+static bool catalog_present, catalog_busy, fail_growth;
+static unsigned material_saves;
+
+void *__real_realloc(void *, size_t);
+void *__wrap_realloc(void *old, size_t bytes)
+{
+    if (fail_growth && bytes == (DENEB_PRINT_PROFILE_BUILTIN_COUNT + 32) * sizeof(deneb_material_record_t)) {
+        fail_growth = false;
+        return NULL;
+    }
+    return __real_realloc(old, bytes);
+}
+
+int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    if (catalog_busy)
+        return DENEB_SD_LEASE_UNAVAILABLE;
+    if (!catalog_present)
+        return DENEB_SD_LEASE_ABSENT;
+    lease->volume = open(".", O_RDONLY | O_DIRECTORY);
+    assert(lease->volume >= 0);
+    return 0;
+}
+
+bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
+{
+    return catalog_present && lease->volume >= 0;
+}
+
+void deneb_sd_release(deneb_sd_lease_t *lease)
+{
+    assert(lease->volume >= 0 && !close(lease->volume));
+    lease->volume = -1;
+}
+
+int deneb_settings_save(char *key, char *assignment)
+{
+    assert(!strcmp(key, DENEB_PROFILE_MATERIAL_KEY));
+    assert(!strcmp(assignment, DENEB_PROFILE_MATERIAL_KEY "=00000020-0000-0000-0000-000000000001"));
+    FILE *file = fopen("selected-guid", "w");
+    assert(file && fprintf(file, "%s\n", strchr(assignment, '=') + 1) > 0 && !fclose(file));
+    ++material_saves;
+    return 0;
+}
+
+static void check_material_pages(void)
+{
+    const char *path_env = getenv("PATH");
+    char *old_path = strdup(path_env ? path_env : "/nonexistent");
+    FILE *uci = fopen("uci", "wx");
+    assert(old_path && uci);
+    fputs("#!/bin/sh\n[ \"$*\" = '-q get " DENEB_PROFILE_MATERIAL_KEY "' ] || exit 2\n"
+          "[ -f selected-guid ] || exit 1\n"
+          "IFS= read -r guid < selected-guid && printf '%s\\n' \"$guid\"\n", uci);
+    assert(!fclose(uci) && !chmod("uci", 0700) && !setenv("PATH", ".", 1));
+    select_row(2, 1, "material.set");
+    lv_obj_t *summary = lv_obj_get_child(root(), 0);
+    lv_obj_t *nav = lv_obj_get_child(root(), 1);
+    lv_obj_t *up = lv_obj_get_child(nav, 1);
+    lv_obj_t *heading = lv_obj_get_child(up, 0);
+    assert(lv_label_get_long_mode(heading) == LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_t *controls = lv_obj_get_child(root(), 2);
+    lv_obj_t *back = lv_obj_get_child(controls, 0);
+    lv_obj_t *forward = lv_obj_get_child(controls, 2);
+    lv_obj_t *reload = lv_obj_get_child(nav, 2);
+    lv_obj_t *list = lv_obj_get_child(root(), 3);
+    assert(has_text(reload, LV_SYMBOL_REFRESH) && has_text(list, "Generic"));
+    assert(lv_obj_is_hidden(up) && has_text(nav, locale_get("material.brand")));
+    assert(lv_obj_is_hidden(controls) && !lv_obj_is_hidden(summary));
+    assert(has_text(summary, "Current material: Generic PLA"));
+    assert(!has_text(root(), locale_get("material.import")));
+    assert(lv_obj_has_state(back, LV_STATE_DISABLED) && lv_obj_has_state(forward, LV_STATE_DISABLED));
+    assert(!mkdir("profiles", 0700));
+    char path[80];
+    /* Seventeen brands plus Generic. Identical colors straddle a page break. */
+    for (unsigned i = 0; i <= 32; ++i) {
+        snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-000000000001.json", i);
+        FILE *file = fopen(path, "wx");
+        assert(file);
+        fprintf(file, "{\"guid\":\"%08x-0000-0000-0000-000000000001\",\"version\":1,"
+                      "\"brand\":\"Sample%02u\",\"type\":\"PETG\",\"color\":\"Blue%02u\"}",
+                i, i < 16 ? i : 16, i == 32 ? 31 : i);
+        assert(!fclose(file));
+    }
+    catalog_present = true;
+    fail_growth = true;
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    assert(!fail_growth && has_text(list, "Generic") && has_text(list, locale_get("material.memory")));
+    assert(!has_text(root(), locale_get("material.limit")) && !has_text(list, locale_get("storage.unavailable")));
+    /* Start with the first of the identically named colors selected. */
+    FILE *current = fopen("selected-guid", "wx");
+    assert(current && fputs("0000001f-0000-0000-0000-000000000001\n", current) >= 0 && !fclose(current));
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    assert(!lv_obj_is_hidden(controls));
+    assert(has_text(controls, "1 / 2") && lv_obj_get_child_count(list) == 16);
+    assert(!has_text(list, "Sample16") && !lv_obj_has_state(forward, LV_STATE_DISABLED));
+    lv_obj_send_event(forward, LV_EVENT_CLICKED, NULL);
+    assert(has_text(controls, "2 / 2") && has_text(list, "Sample16"));
+    assert(lv_obj_has_state(forward, LV_STATE_DISABLED));
+    lv_obj_send_event(lv_obj_get_child(list, -1), LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_is_hidden(controls) && has_text(list, "PETG"));
+    assert(!lv_obj_is_hidden(up) && has_text(heading, LV_SYMBOL_LEFT "  Sample16"));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    assert(!lv_obj_is_hidden(controls) && has_text(heading, LV_SYMBOL_LEFT "  Sample16 / PETG"));
+    assert(has_text(controls, "1 / 2") && lv_obj_get_child_count(list) == 16);
+    assert(has_text(list, "Blue16") && has_text(list, "1. Blue31"));
+    assert(has_text(lv_obj_get_child(list, -1), LV_SYMBOL_OK) && lv_obj_is_hidden(summary));
+    lv_obj_send_event(forward, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_get_child_count(list) == 1 && has_text(controls, "2 / 2"));
+    assert(has_text(list, "2. Blue31") && !has_text(list, LV_SYMBOL_OK));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    const char *selection = "Current material: Sample16 PETG / 2. Blue31";
+    assert(material_saves == 1 && has_text(list, LV_SYMBOL_OK) && lv_obj_is_hidden(summary));
+    lv_obj_send_event(back, LV_EVENT_CLICKED, NULL);
+    assert(has_text(list, "1. Blue31") && !has_text(list, LV_SYMBOL_OK));
+    assert(!lv_obj_is_hidden(summary) && has_text(summary, selection));
+    lv_obj_send_event(forward, LV_EVENT_CLICKED, NULL);
+    assert(has_text(list, "2. Blue31") && has_text(list, LV_SYMBOL_OK) && lv_obj_is_hidden(summary));
+    lv_obj_send_event(up, LV_EVENT_CLICKED, NULL);
+    assert(!lv_obj_is_hidden(summary) && has_text(summary, selection));
+    lv_obj_send_event(up, LV_EVENT_CLICKED, NULL);
+    assert(has_text(controls, "2 / 2") && has_text(list, "Sample16"));
+    lv_obj_send_event(back, LV_EVENT_CLICKED, NULL);
+    assert(has_text(controls, "1 / 2") && !has_text(list, "Sample16"));
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    assert(has_text(summary, selection) && has_text(controls, "1 / 2"));
+    catalog_present = false;
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    assert(material_saves == 1 && lv_obj_is_hidden(controls));
+    assert(lv_obj_get_child_count(list) == 1 && has_text(list, "Generic"));
+    assert(!has_text(summary, selection));
+    assert(has_text(root(), locale_get("material.current_unknown")));
+    deneb_material_guid_t saved;
+    deneb_print_profile_read_loaded_material_guid(saved, sizeof(saved));
+    assert(!strcmp(saved, "00000020-0000-0000-0000-000000000001"));
+    catalog_present = catalog_busy = true;
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    const char *warning = locale_get("storage.unavailable");
+    assert(has_text(list, warning) && has_text(list, "Generic"));
+    lv_obj_send_event(lv_obj_get_child(list, 1), LV_EVENT_CLICKED, NULL);
+    assert(has_text(list, warning) && has_text(list, "PLA"));
+    lv_obj_send_event(lv_obj_get_child(list, 1), LV_EVENT_CLICKED, NULL);
+    assert(has_text(list, warning) && has_text(list, "Generic"));
+    catalog_busy = false;
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    assert(material_saves == 1 && has_text(summary, selection));
+    assert(!has_text(list, warning) && !has_text(list, locale_get("material.memory")));
+    catalog_present = false;
+    assert(!setenv("PATH", old_path, 1) && !unlink("uci") && !unlink("selected-guid"));
+    free(old_path);
+    for (unsigned i = 0; i <= 32; ++i) {
+        snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-000000000001.json", i);
+        assert(!unlink(path));
+    }
+    assert(!rmdir("profiles"));
+    screen_mgr_pop();
 }
 
 static void locked(int row, const char *key)
@@ -430,6 +592,11 @@ static void check_usb_review(void)
     finish_scan();
     assert(has_text(root(), locale_get("update.incomplete")) && !has_text(root(), "test.gcode"));
     assert(!unlink("wrong-directory"));
+    /* Both candidates precede the requested page, regardless of directory order. */
+    assert(!close(open("usb/gone.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    struct scan_info skipped;
+    assert(scan_print_files("usb", file_entries, atomic_load(&mount_id), MAX_FILES, &skipped) < 0);
+    assert(access("usb/gone.gcode", F_OK) && errno == ENOENT);
     assert(!close(open("usb/gone.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
@@ -468,19 +635,113 @@ static void check_usb_review(void)
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(lv_obj_get_child_count(lv_obj_get_child(root(), 1)) == 32);
-    assert(!has_text(root(), locale_get("print.limit")));
+    assert(!more_files && !file_offset);
     /* The extra job can appear anywhere in readdir order. */
     assert(!close(open("usb/extra.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     lv_obj_t *overflow = lv_obj_get_child(root(), 1);
-    assert(lv_obj_get_child_count(overflow) == 33 && has_text(overflow, locale_get("print.limit")));
+    assert(lv_obj_get_child_count(overflow) == 34 && has_text(overflow, "Page 1"));
     assert(!has_text(overflow, locale_get("update.incomplete")));
+    assert(file_count == MAX_FILES && more_files);
+    print_file_entry_t first[MAX_FILES];
+    memcpy(first, file_entries, sizeof(first));
+    lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
+    assert(selected_idx == 0);
+    lv_obj_t *pager = lv_obj_get_child(overflow, -1);
+    assert(lv_obj_has_state(lv_obj_get_child(pager, 0), LV_STATE_DISABLED));
+    /* Even if Next itself is a second miss, retain the page without
+     * reading a directory until a fresh identity matches the disk. */
+    miss_identity = true;
+    screen_print.refresh();
+    lv_obj_send_event(lv_obj_get_child(pager, -1), LV_EVENT_CLICKED, NULL);
+    assert(retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
+    assert(has_text(overflow, locale_get("update.scanning")));
+    screen_print.refresh();
+    screen_print.refresh();
+    assert(retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
+    assert(!has_text(overflow, locale_get("preview.no_usb")));
+    miss_identity = false;
+    finish_scan();
+    assert(selected_idx == -1 && !selected_name[0] && !selected_path[0]);
+    assert(file_count == 1 && !more_files && has_text(overflow, "Page 2"));
+    lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
+    miss_identity = true;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), 2), 0), LV_EVENT_CLICKED, NULL);
+    assert(!scanning && selected_idx == 0 && file_offset == MAX_FILES);
+    assert(has_text(root(), locale_get("update.incomplete")));
+    miss_identity = false;
+    screen_print.refresh();
+    assert(file_count == 1 && has_text(overflow, "Page 2"));
+    for (int i = 0; i < MAX_FILES; ++i)
+        assert(strcmp(first[i].name, file_entries[0].name));
+    pager = lv_obj_get_child(overflow, 0);
+    assert(lv_obj_has_state(lv_obj_get_child(pager, -1), LV_STATE_DISABLED));
+    lv_obj_send_event(lv_obj_get_child(pager, 0), LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(file_count == MAX_FILES && more_files && has_text(overflow, "Page 1"));
+    for (int i = 0; i < MAX_FILES; ++i)
+        assert(!strcmp(first[i].name, file_entries[i].name));
+    /* A late identity reply on Next must not hide the timed-out reader.
+     * Reaping it preserves the offset even if the last job disappears. */
+    lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
+    atomic_store(&delay_reap, true);
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), 2), 0), LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(scan.pending && has_text(status_msg, locale_get("usb.review_timeout")));
+    miss_identity = true;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    assert(retry_listing && !scanning && file_offset == MAX_FILES);
+    assert(has_text(overflow, locale_get("usb.waiting")));
+    assert(!has_text(overflow, locale_get("update.scanning")));
+    screen_print.refresh();
+    assert(scan.pending && retry_listing && file_offset == MAX_FILES);
+    assert(has_text(overflow, locale_get("usb.waiting")));
+    miss_identity = false;
+    screen_print.refresh();
+    assert(scan.pending && !scanning && has_text(overflow, locale_get("usb.waiting")));
+    assert(!unlink("usb/extra.gcode"));
+    atomic_store(&delay_reap, false);
+    until = test_ms() + 5000;
+    while (retry_listing)
+        wait_step(until, &screen_print);
+    finish_scan();
+    assert(!file_count && has_text(overflow, "Page 2") && has_text(overflow, locale_get("print.no_files")));
+    assert(!has_text(overflow, locale_get("update.incomplete")));
+    assert(!close(open("usb/extra.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), 0), LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(file_count == MAX_FILES && more_files && !file_offset);
+    /* Never continue a page walk on a replacement mount. */
+    ++mount_id;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(file_count == MAX_FILES && !file_offset && has_text(overflow, "Page 1"));
+    /* The same rule holds when the replacement arrives during a missed lookup. */
+    miss_identity = true;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    screen_print.refresh();
+    assert(retry_listing && !scanning && file_offset == MAX_FILES);
+    ++mount_id;
+    miss_identity = false;
+    finish_scan();
+    assert(file_count == MAX_FILES && !file_offset && has_text(overflow, "Page 1"));
+    /* Confirmed removal drops a queued page and clears the pager. */
+    miss_identity = true;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    screen_print.refresh();
+    assert(retry_listing && !scanning && file_offset == MAX_FILES);
+    usb_present = false;
+    miss_identity = false;
+    screen_print.refresh();
+    assert(!retry_listing && !scanning && !file_offset && !file_count);
+    assert(has_text(overflow, locale_get("preview.no_usb")));
+    usb_present = true;
     assert(!unlink("usb/extra.gcode"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(lv_obj_get_child_count(lv_obj_get_child(root(), 1)) == 32);
-    assert(!has_text(root(), locale_get("print.limit")));
+    assert(!more_files && !file_offset);
     assert(!close(open("fail-read", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
@@ -591,6 +852,7 @@ static void check_usb_review(void)
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     screen_review.refresh();
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && !has_text(root(), "test.gcode"));
+    assert(!has_text(root(), locale_get("preview.no_usb")) && !scanning && retry_listing);
     miss_identity = false;
     screen_print.refresh();
     finish_scan();
@@ -706,13 +968,13 @@ static void wait_for_storage(lv_obj_t *web, const char *message)
 
 int main(int argc, char **argv)
 {
-    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--scan-usb")) {
+    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb")) {
         /* Check the real spawn environment before substituting the fixture. */
         assert(getenv("PATH") && !strcmp(getenv("PATH"), "/sbin:/usr/sbin:/bin:/usr/bin"));
         assert(!setenv("PATH", ".", 1));
         usb_present = true;
         mount_id = (unsigned)strtoul(argv[2], NULL, 10);
-        return usb_scan_child(argv[2], argv[3]);
+        return usb_scan_child(argv[2], argv[3], argv[4]);
     }
     check_failed_wait(EIO);
     check_failed_wait(ECHILD);
@@ -752,8 +1014,7 @@ int main(int argc, char **argv)
     check_thumbnail_exit();
     select_row(7, 2, "menu.material");
     locked(0, "material.load_change");
-    select_row(2, 1, "set_material");
-    screen_mgr_pop();
+    check_material_pages();
     screen_mgr_pop();
     check_temperatures();
     locked(4, "menu.jog");

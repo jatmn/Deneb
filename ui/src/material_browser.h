@@ -16,14 +16,23 @@
 #include <strings.h>
 #include <unistd.h>
 
-/* Keep bounded screen-local storage even on a card with many profiles. */
+/* Keep built-ins usable even if the card catalog cannot fit in memory. */
 typedef struct {
-    deneb_material_record_t entries[64];
+    deneb_material_record_t builtins[DENEB_PRINT_PROFILE_BUILTIN_COUNT];
+    deneb_material_record_t *entries;
     unsigned count;
     unsigned depth;
     unsigned filter[2];
-    bool limited, unavailable;
+    unsigned page[3];
+    bool limited, unavailable, low_memory;
 } material_browser_t;
+
+static void browser_clear(material_browser_t *b)
+{
+    if (b->entries != b->builtins)
+        free(b->entries);
+    memset(b, 0, sizeof(*b));
+}
 
 static int compare_material(const void *a, const void *b)
 {
@@ -36,8 +45,10 @@ static int compare_material(const void *a, const void *b)
 
 static void browser_load(material_browser_t *b)
 {
-    memset(b, 0, sizeof(*b));
-    for (size_t i = 0; i < deneb_print_profile_material_choice_count() && b->count < 64; i++) {
+    browser_clear(b);
+    unsigned capacity = deneb_print_profile_material_choice_count();
+    b->entries = b->builtins;
+    for (unsigned i = 0; i < capacity; i++) {
         const deneb_print_profile_material_choice_t *choice = deneb_print_profile_material_choice(i);
         deneb_material_record_t *entry = &b->entries[b->count++];
         snprintf(entry->guid, sizeof(entry->guid), "%s", choice->guid);
@@ -74,16 +85,37 @@ static void browser_load(material_browser_t *b)
         if (i < b->count) {
             if (deneb_material_catalog_prefer(&item, &b->entries[i]))
                 b->entries[i] = item;
-        } else if (b->count < 64) {
-            b->entries[b->count++] = item;
         } else {
-            b->limited = true;
+            if (b->count == capacity) {
+                if (b->limited || capacity == builtins + DENEB_MATERIAL_CARD_LIMIT) {
+                    b->limited = true;
+                    continue;
+                }
+                unsigned next = capacity + 32;
+                if (next > builtins + DENEB_MATERIAL_CARD_LIMIT)
+                    next = builtins + DENEB_MATERIAL_CARD_LIMIT;
+                bool first = b->entries == b->builtins;
+                deneb_material_record_t *entries = realloc(first ? NULL : b->entries,
+                                                            next * sizeof(*entries));
+                if (!entries) {
+                    b->low_memory = true;
+                    break;
+                }
+                if (first)
+                    memcpy(entries, b->builtins, sizeof(b->builtins));
+                b->entries = entries;
+                capacity = next;
+            }
+            b->entries[b->count++] = item;
         }
     }
-    if (!deneb_material_catalog_finish(dir, &lease) || failed) {
+    b->unavailable = !deneb_material_catalog_finish(dir, &lease) || failed;
+    if (b->unavailable || b->low_memory) {
+        if (b->entries != b->builtins)
+            free(b->entries);
+        b->entries = b->builtins;
         b->count = builtins;
         b->limited = false;
-        b->unavailable = true;
         return;
     }
     /* A winning identity-only version must hide any older labels. */
@@ -108,6 +140,29 @@ static const char *browser_row(const material_browser_t *b, unsigned i)
     if (b->depth == 1)
         return same_brand && !strcmp(entry->type, b->entries[i-1].type) ? NULL : entry->type;
     return strcmp(entry->type, b->entries[b->filter[1]].type) ? NULL : entry->color;
+}
+
+/* Page the visible choices, not the backing records. Multiple profiles
+ * with the same brand and type form one row at the first two levels. */
+enum { MATERIAL_PAGE_SIZE = 16 };
+typedef struct {
+    unsigned rows[MATERIAL_PAGE_SIZE];
+    unsigned count, pages;
+} material_page_t;
+
+static material_page_t browser_page(const material_browser_t *b)
+{
+    material_page_t result = {0};
+    unsigned first = b->page[b->depth] * MATERIAL_PAGE_SIZE;
+    unsigned visible = 0;
+    for (unsigned i = 0; i < b->count; ++i) {
+        if (!browser_row(b, i))
+            continue;
+        if (visible++ >= first && result.count < MATERIAL_PAGE_SIZE)
+            result.rows[result.count++] = i;
+    }
+    result.pages = (visible + MATERIAL_PAGE_SIZE - 1) / MATERIAL_PAGE_SIZE;
+    return result;
 }
 
 static DIR *browser_pin(const deneb_material_record_t *entry, deneb_sd_lease_t *lease,

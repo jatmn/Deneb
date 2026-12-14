@@ -52,7 +52,6 @@ extern const screen_ops_t screen_digital_factory;
 extern const screen_ops_t screen_frame_lighting;
 extern const screen_ops_t screen_factory_reset;
 extern const screen_ops_t screen_about;
-extern const screen_ops_t screen_set_material;
 extern const screen_ops_t screen_error;
 extern const screen_ops_t screen_print_conflict;
 void frame_lighting_schedule_saved_apply(void);
@@ -61,6 +60,7 @@ void error_screen_show(const char *er_code, const char *description,
 int print_conflict_has_pending(void);
 #ifdef BACKEND_COMM_STUB
 extern const screen_ops_t screen_print_conflict_example;
+extern const screen_ops_t screen_material_brand_example, screen_material_color_example;
 void screen_network_set_catalog_placeholder_mode(int enabled);
 #endif
 
@@ -262,7 +262,8 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
         {"print-conflict", &screen_print_conflict_example, NULL, NULL, NULL},
         {"material", &screen_material, NULL, NULL, NULL},
-        {"set-material", &screen_set_material, NULL, NULL, NULL},
+        {"set-material", &screen_material_brand_example, NULL, NULL, NULL},
+        {"set-material-color", &screen_material_color_example, NULL, NULL, NULL},
         {"maintenance", &screen_maintenance, NULL, NULL, NULL},
         {"temperature", &screen_temp, NULL, NULL, NULL},
         {"update-firmware", &screen_update, NULL, NULL, NULL},
@@ -327,8 +328,8 @@ int main(int argc, char *argv[])
 #ifdef DENEB_RAM_PREVIEW
     if (argc == 2 && !strcmp(argv[1], "--usb-identity"))
         return usb_identity_child();
-    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--scan-usb"))
-        return usb_scan_child(argv[2], argv[3]);
+    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb"))
+        return usb_scan_child(argv[2], argv[3], argv[4]);
 #endif
     const char *lang = NULL;
     const char *screenshot_dir = NULL;

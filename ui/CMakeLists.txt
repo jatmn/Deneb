@@ -390,8 +390,9 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-material-browser-tests PRIVATE
         DENEB_IMAGE_STORAGE DENEB_MATERIAL_CATALOG_DIR="profiles"
         DENEB_MATERIAL_CATALOG_NAME="profiles" DENEB_SETTINGS_UCI="./uci")
-    target_compile_options(deneb-material-browser-tests PRIVATE -UNDEBUG -ffunction-sections)
-    target_link_options(deneb-material-browser-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir)
+    target_compile_options(deneb-material-browser-tests PRIVATE -UNDEBUG -ffunction-sections -fno-builtin-realloc)
+    target_link_options(deneb-material-browser-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir
+        -Wl,--wrap=realloc)
     add_test(NAME deneb-material-browser-tests COMMAND deneb-material-browser-tests)
 
     add_executable(deneb-touchscreen-motion-tests
@@ -417,7 +418,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_IMAGE_STORAGE LV_DISABLE_API_MAPPING LOCALE_DIR="."
         DENEB_PRINT_JOB_USB_SCAN_DIR="usb" DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local")
     target_compile_options(deneb-storage-prompt-tests PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(deneb-storage-prompt-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir)
+    target_link_libraries(deneb-storage-prompt-tests PRIVATE pthread)
+    target_link_options(deneb-storage-prompt-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir -Wl,--wrap=fstatat)
     add_test(NAME deneb-storage-prompt-tests COMMAND deneb-storage-prompt-tests)
 
     add_executable(deneb-ui-loop-tests tests/test_main_loop.c)
@@ -522,7 +524,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-usb-tests PRIVATE pthread)
     add_test(NAME deneb-usb-tests COMMAND deneb-usb-tests)
 
-    add_executable(deneb-preview-tests tests/test_ram_preview.c tests/no_material_card.c src/screens/screen_admin.c
+    add_executable(deneb-preview-tests tests/test_ram_preview.c src/screens/screen_admin.c
+        src/screens/screen_set_material.c
         src/wifi_setup.c src/eth_setup.c
         src/screens/screen_home.c src/screens/screen_settings.c src/screens/screen_maintenance.c
         src/screens/screen_material.c src/screens/screen_network.c src/screens/screen_temp.c
@@ -539,9 +542,11 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-preview-tests PRIVATE DENEB_RAM_PREVIEW DENEB_STATUS_ONLY
         DENEB_IMAGE_ADMIN DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE
         DENEB_PRINT_JOB_USB_SCAN_DIR="usb"
+        DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
-    target_compile_options(deneb-preview-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_compile_options(deneb-preview-tests PRIVATE -ffunction-sections -fdata-sections -fno-builtin-realloc)
     target_link_options(deneb-preview-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir
+        -Wl,--wrap=realloc
         -Wl,--wrap=pthread_create -Wl,--wrap=clock_gettime -Wl,--wrap=waitpid)
     target_link_libraries(deneb-preview-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-preview-tests COMMAND deneb-preview-tests)

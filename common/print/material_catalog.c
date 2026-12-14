@@ -489,22 +489,21 @@ static bool select_destination(int dir, const char *name, int version,
         close(fd);
         return false;
     }
-    /* Authenticated saves and USB imports share the same lock and quota.
+    /* Cura saves and USB imports share the same lock and quota.
      * Count aliases and unrelated entries but exclude scratch files. */
-    enum { MAX_CARD_PROFILES = 256 };
     unsigned used = 0;
     bool valid = false;
     for (;;) {
         errno = 0;
         struct dirent *ent = readdir(entries);
         if (!ent) {
-            valid = !errno && (used < MAX_CARD_PROFILES || current->guid[0]);
+            valid = !errno && (used < DENEB_MATERIAL_CARD_LIMIT || current->guid[0]);
             break;
         }
         if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..") ||
             import_scratch_name(ent->d_name))
             continue;
-        if (used < MAX_CARD_PROFILES)
+        if (used < DENEB_MATERIAL_CARD_LIMIT)
             ++used;
         if (strcasecmp(name, ent->d_name))
             continue;

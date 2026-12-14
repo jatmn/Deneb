@@ -18,13 +18,16 @@ In the interactive preview, wait for Deneb to start, insert a trusted FAT
 stick and choose **Print from USB**. Deneb automatically reads the first
 partition without writing to it. Unplug the stick when you're done.
 
-The preview lists up to 32 printable files in the root directory. It
-checks each filename, including the 33rd, for valid UTF-8 and a length
-of at most 63 bytes including the extension. If a name fails either
-check or the preview cannot read the directory or check a file, it hides
-the list and shows **USB scan incomplete**. If the 33rd file passes,
-the preview keeps the first 32 visible and shows **Showing only the first 32 files**.
-It stops there without checking later entries.
+The preview lists printable files in the root directory in pages of 32.
+Use the arrows to move between pages. Changing pages clears the selection.
+The refresh icon starts again at the first page. Adding or removing files can
+shift jobs between pages because each page reads the directory again.
+
+The preview reads through the first file on the next page to decide
+whether to enable the forward arrow. It checks each name it reaches for valid
+UTF-8 and a length of at most 63 bytes including the extension. If a name
+fails either check or the preview cannot read the directory or check a
+file, it hides the list and shows **USB scan incomplete**.
 
 When you swap sticks, the browser refreshes the list and clears the old
 selection. Choose a file on the new stick to review it.
@@ -81,13 +84,29 @@ or the modal buttons to step through the filtered gallery.
 
 ## Interactive development screens
 
-The interactive build groups supported materials by brand, type and
-color. Review the material and nozzle before confirming a USB job.
+In the interactive build, open **Material → Set Material** and choose
+a brand, type and color. Page arrows appear when there are more than
+16 choices. Tap the brand or material heading to go back one level.
+The refresh icon reloads the
+catalog and returns to the first page of brands without changing your
+selection. The picker supports the built-in materials and up to 256
+profiles on the approved microSD card. Only valid profiles with
+displayable brand, type and color appear.
+If the card becomes unavailable or memory runs low, you can still
+choose a built-in material. **Unknown** means the saved profile could
+not be found. Reinsert the approved card and tap the refresh icon to look
+it up again.
+
+Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.
 
-The normal Print screen also shows the first 32 printable files and warns
-when there are more. If it cannot check an individual file, it keeps the
+The normal Print screen also shows 32 printable files per page. It rereads
+the directory on each page, so adding or removing files can move a job
+to another page. After changing USB sticks or switching between USB and
+local storage, tap the refresh icon to start at page one.
+
+If it cannot check an individual file, it keeps the
 other files visible and warns that the scan is incomplete. If it cannot
 read the directory, it hides the list. Neither error switches to local jobs.
 
@@ -184,7 +203,7 @@ These screens have computer tests only.
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/set-material.png" data-title="Set Material" data-caption="Pick the installed material profile from the catalog.">
+  <a class="deneb-zoom" href="/images/screens/set-material.png" data-title="Set Material" data-caption="Choose a brand, then a material type and color.">
     <div class="deneb-bezel">
       <img src="/images/screens/set-material.png" width="320" height="240" alt="Set Material screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -194,7 +213,7 @@ These screens have computer tests only.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Set Material</h3>
-    <p>Pick the installed material profile from the catalog.</p>
+    <p>Choose a brand and type, then tap a <a href="/images/screens/set-material-color.png">color</a>. A check mark shows the current choice. Numbers distinguish profiles only when all three names match.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
