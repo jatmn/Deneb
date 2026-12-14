@@ -118,10 +118,10 @@ static const api_route_t routes[] = {
     {"GET",  "/api/v1/deneb/print_backend",                        api_deneb_print_backend_get, 0},
 
     /* Cura local cluster API endpoints */
-    {"GET",  "/cluster-api/v1/materials",                           api_cluster_materials_get, 0},
-    {"POST", "/cluster-api/v1/materials",                           api_cluster_materials_get, 0},
-    {"GET",  "/cluster-api/v1/materials/",                          api_cluster_materials_get, 0},
-    {"POST", "/cluster-api/v1/materials/",                          api_cluster_materials_get, 0},
+    {"GET",  CLUSTER_MATERIALS_PATH,                                api_cluster_materials_get, 0},
+    {"POST", CLUSTER_MATERIALS_PATH,                                api_cluster_materials_get, 0},
+    {"GET",  CLUSTER_MATERIALS_PATH "/",                            api_cluster_materials_get, 0},
+    {"POST", CLUSTER_MATERIALS_PATH "/",                            api_cluster_materials_get, 0},
     {"GET",  "/cluster-api/v1/printers",                            api_cluster_printers_get,  0},
     {"GET",  "/cluster-api/v1/print_jobs",                          api_cluster_print_jobs_get, 0},
     {"POST", "/cluster-api/v1/print_jobs",                          api_cluster_print_jobs_post, 0},

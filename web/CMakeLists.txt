@@ -346,6 +346,7 @@ if(NODE_EXECUTABLE)
             DENEB_UPLOAD_TEMP_DIR="tmp"
             DENEB_PRINT_JOB_SPOOL_DIR="spool"
             DENEB_PRINT_HISTORY_PATH="tmp/deneb-print-history.json"
+            DENEB_MATERIAL_CATALOG_DIR="catalog"
             DENEB_PENDING_JOB_PATH="tmp/deneb-cluster-print-job.json"
             DENEB_ACTIVE_THUMB_PATH="deneb-active-thumb.rgb565")
         target_link_libraries(deneb-api-upload-fixture PRIVATE m pthread crypt)

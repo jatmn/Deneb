@@ -29,6 +29,7 @@
 #endif
 
 #include "api_http.h"
+#include "api_cluster.h"
 #include "api_multipart.h"
 #include "api_print_job.h"
 #include "backend_zmq.h"
@@ -879,6 +880,12 @@ static void append_upload(upload_t *upload, const char *data, size_t len)
 
 static int start_upload(int fd, const http_request_t *req, const char *data, size_t len)
 {
+#if defined(DENEB_IMAGE_STORAGE) || defined(DENEB_IMAGE_ADMIN)
+    bool material = !strcmp(req->path, CLUSTER_MATERIALS_PATH) ||
+                    !strncmp(req->path, CLUSTER_MATERIALS_PATH "/", sizeof(CLUSTER_MATERIALS_PATH));
+    if (material && req->authorization[0] && !api_cluster_material_session(req))
+        return -3;
+#endif
     upload_t *upload = NULL;
     /* The receive files share /tmp, which may be RAM-backed on the printer. */
     int available = HTTP_MAX_CONTENT_LENGTH;
@@ -910,7 +917,11 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     saved->body_prefix_len = req->content_length < HTTP_MAX_BODY ?
         req->content_length : HTTP_MAX_BODY - 1;
 #ifdef DENEB_IMAGE_STORAGE
-    if (deneb_sd_acquire(&saved->storage) < 0) {
+    /* Anonymous Cura profile checks use only the temporary upload. Even
+     * an authenticated import must never enroll a card on the network. */
+    saved->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
+    if (material ? (authorization && deneb_sd_acquire_ready(&saved->storage) < 0)
+                 : deneb_sd_acquire(&saved->storage) < 0) {
         free(saved);
         return -2;
     }
@@ -1019,11 +1030,15 @@ static void handle_client(int fd)
             free(fragment);
             return;
         }
+        if (result == -3) {
+            resp.status_code = 403;
+            api_http_set_body_str(&resp, "{\"message\":\"Saving materials requires an HTTPS session\"}");
+        }
 #ifdef DENEB_IMAGE_STORAGE
-        if (result == -2)
+        else if (result == -2)
             set_storage_unavailable(&resp);
-        else
 #endif
+        else
             set_upload_failed(&resp);
     } else {
         backend_zmq_poll();
