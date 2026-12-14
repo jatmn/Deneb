@@ -18,7 +18,7 @@
 #include <spawn.h>
 #include <sys/socket.h>
 static unsigned long long listed_drive;
-static bool scanning, discard_scan;
+static bool scanning, discard_scan, retry_listing;
 static bool start_scan(const char *name);
 #endif
 #include "misc/cache/instance/lv_image_cache.h"
@@ -486,13 +486,14 @@ int usb_scan_child(const char *drive, const char *name)
     char *end;
     errno = 0;
     unsigned long long expected = strtoull(drive, &end, 10);
-    if (!expected || *end || errno)
+    char root[MAX_FILE_PATH];
+    if (!expected || *end || errno || !usb_media_root(expected, root, sizeof(root)))
         return 1;
     if (name) {
         char path[MAX_FILE_PATH], proc[48];
         if (strchr(name, '/') || strlen(name) >= MAX_FILENAME ||
             !deneb_print_file_is_candidate(name) ||
-            snprintf(path, sizeof(path), "%s/%s", DENEB_PRINT_JOB_USB_SCAN_DIR, name) >= (int)sizeof(path))
+            snprintf(path, sizeof(path), "%s/%s", root, name) >= (int)sizeof(path))
             return 1;
         print_preview_t data;
         int fd = preview_open_on_drive(path, &data, proc, expected);
@@ -507,7 +508,7 @@ int usb_scan_child(const char *drive, const char *name)
         return !ok;
     }
     struct listing result = {0};
-    result.count = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR, result.entries, expected, NULL);
+    result.count = scan_print_files(root, result.entries, expected, NULL);
     return result.count < 0 || !send_packet(&result, sizeof(result));
 }
 
@@ -621,8 +622,12 @@ static void refresh_usb(void)
     } else if (usb_media_id(-1) != listed_drive) {
         populate_file_list();
     } else if (scan.pending && usb_child_finished(&scan.pending)) {
-        /* The worker has exited. Reap a delayed child without starting
-         * another read on a potentially failing drive. */
+        /* Coalesce refresh requests while the old read drains. Do not
+         * retry a failed drive on a timer without an operator request. */
+        if (retry_listing) {
+            populate_file_list();
+            return;
+        }
         if (listed_drive != scan.drive)
             return;
         if (scan.name[0]) {
@@ -659,6 +664,11 @@ static void populate_file_list(void)
         return;
     }
     listed_drive = usb_media_id(-1);
+    retry_listing = listed_drive && scan.pending && !usb_child_finished(&scan.pending);
+    if (retry_listing) {
+        draw_file_list("usb.waiting");
+        return;
+    }
     const char *empty_key = "preview.no_usb";
     if (listed_drive)
         empty_key = start_scan(NULL) ? "update.scanning" : "update.incomplete";
@@ -813,6 +823,7 @@ static lv_obj_t *print_create(void)
 static void print_destroy(void)
 {
 #ifdef DENEB_RAM_PREVIEW
+    retry_listing = false;
     if (scanning)
         atomic_store(&scan.cancel, true);
 #endif

@@ -26,6 +26,10 @@
 #include <stdbool.h>
 #include <unistd.h>
 
+#ifndef STATX_MNT_ID_UNIQUE
+#define STATX_MNT_ID_UNIQUE 0x00004000U
+#endif
+
 #define ROOT "1 0 0:1 / / rw - rootfs rootfs rw\n"
 #define MOUNTED ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /proc/self/fd/7 ro\n"
 static const char *mounts = ROOT;
@@ -35,6 +39,8 @@ static int busy;
 static int fail_move;
 static unsigned parks;
 static char parked[128], parked_mount[256];
+static char active[128], active_mount[384];
+static int partition_fd = -1, source_fd = -1, destination_fd = -1;
 static int pinned = -1;
 /* The mount, its eject pin and a file on the drive share one fixture inode.
  * Descriptor numbers can be reused, so compare the backing object. */
@@ -69,21 +75,17 @@ static int mock_stat(const char *path, struct stat *st)
     }
     return 0;
 }
-static int mock_mkdir(const char *path, mode_t mode)
-{
-    assert(!strcmp(path, "/mnt/sda1") && mode == 0700);
-    errno = EEXIST;
-    return -1;
-}
-static DIR *mock_dir(const char *path)
-{
-    assert(!strcmp(path, "/mnt/sda1"));
-    return opendir(".");
-}
 static unsigned long long sequence = 100;
 static int replace_at, rollback, stall, source_set, readonly;
 static int mock_open(const char *path, int flags)
 {
+    if (!strncmp(path, "/tmp/deneb-usb-read-", sizeof("/tmp/deneb-usb-read-") - 1)) {
+        assert(flags == (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        assert(snprintf(active, sizeof(active), "%s", path) < (int)sizeof(active));
+        struct stat st;
+        assert(!stat(path, &st) && S_ISDIR(st.st_mode) && !(st.st_mode & 077));
+        return destination_fd = open(path, flags);
+    }
     if (!strncmp(path, "/tmp/deneb-usb-eject-", sizeof("/tmp/deneb-usb-eject-") - 1)) {
         assert(flags == (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
         assert(snprintf(parked, sizeof(parked), "%s", path) < (int)sizeof(parked));
@@ -93,7 +95,7 @@ static int mock_open(const char *path, int flags)
     }
     assert(!strcmp(path, "/dev/sda1"));
     assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
-    return open("/dev/null", O_RDONLY);
+    return partition_fd = open("/dev/null", O_RDONLY);
 }
 static int mock_fstat(int fd, struct stat *st)
 {
@@ -118,6 +120,8 @@ static long mock_syscall(long call, ...)
         assert(!strcmp(va_arg(args, const char *), "vfat"));
         assert(va_arg(args, int) == FSOPEN_CLOEXEC);
         source_set = readonly = 0;
+        source_fd = partition_fd;
+        assert(source_fd >= 0 && fcntl(source_fd, F_GETFD) >= 0);
         rc = open("/dev/null", O_RDONLY);
     } else if (call == SYS_fsconfig) {
         assert(va_arg(args, int) >= 0);
@@ -133,11 +137,14 @@ static long mock_syscall(long call, ...)
                 readonly = 1;
             } else if (!strcmp(key, "source")) {
                 assert(op == FSCONFIG_SET_STRING);
-                assert(!strncmp(va_arg(args, const char *), "/proc/self/fd/", 14));
+                char expected[48];
+                snprintf(expected, sizeof(expected), "/proc/self/fd/%d", source_fd);
+                assert(!strcmp(va_arg(args, const char *), expected));
                 source_set = 1;
             }
         }
     } else if (call == SYS_fsmount) {
+        assert(source_set && fcntl(source_fd, F_GETFD) >= 0);
         assert(va_arg(args, int) >= 0 && va_arg(args, int) == FSMOUNT_CLOEXEC);
         assert(va_arg(args, int) == (MOUNT_ATTR_RDONLY | MOUNT_ATTR_NODEV |
                                      MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOEXEC));
@@ -146,7 +153,7 @@ static long mock_syscall(long call, ...)
         rc = fcntl(usb_file, F_DUPFD_CLOEXEC, 0);
     } else if (call == SYS_open_tree) {
         assert(va_arg(args, int) == AT_FDCWD);
-        assert(!strcmp(va_arg(args, const char *), "/mnt/sda1"));
+        assert(!strcmp(va_arg(args, const char *), active));
         assert(va_arg(args, int) == (OPEN_TREE_CLOEXEC | AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT));
         rc = pinned = fcntl(usb_file, F_DUPFD_CLOEXEC, 0);
     } else if (call == SYS_statx) {
@@ -154,11 +161,20 @@ static long mock_syscall(long call, ...)
         const char *path = va_arg(args, const char *);
         int flags = va_arg(args, int);
         unsigned mask = va_arg(args, unsigned);
+        assert(mask == STATX_MNT_ID || mask == STATX_MNT_ID_UNIQUE);
         if (fd == AT_FDCWD)
-            assert((!strcmp(path, "/mnt/sda1") || !strcmp(path, parked)) &&
+            assert((!strcmp(path, "/tmp") || !strcmp(path, active) || !strcmp(path, parked)) &&
                    flags == (AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT));
         else
             assert(fd >= 0 && !*path && flags == AT_EMPTY_PATH);
+        if ((fd == AT_FDCWD && !strcmp(path, "/tmp")) ||
+            (fd == destination_fd && fd >= 0 && !on_usb(fd))) {
+            assert(mask == STATX_MNT_ID_UNIQUE);
+            *va_arg(args, struct statx *) = (struct statx){.stx_mask=mask,
+                .stx_mnt_id=500 + (replace_at == 5 && fd >= 0)};
+            va_end(args);
+            return 0;
+        }
         bool replaced = (fd != AT_FDCWD && !on_usb(fd)) || (fd == pinned && replaced_pin) ||
                         (fd == AT_FDCWD && !strcmp(path, parked) && replaced_park);
         *va_arg(args, struct statx *) = (struct statx){.stx_mask=mask,
@@ -167,7 +183,8 @@ static long mock_syscall(long call, ...)
         int source = va_arg(args, int);
         assert(source >= 0 && !strcmp(va_arg(args, const char *), ""));
         int target = va_arg(args, int);
-        if (target != AT_FDCWD) {
+        assert(target >= 0);
+        if (target != destination_fd) {
             assert(source == pinned && !replaced_pin && fcntl(source, F_GETFD) >= 0);
             struct stat opened_dir, named;
             assert(!fstat(target, &opened_dir) && !stat(parked, &named));
@@ -184,8 +201,12 @@ static long mock_syscall(long call, ...)
             mounts = parked_mount;
             return 0;
         }
-        assert(!strcmp(va_arg(args, const char *), "/mnt/sda1"));
-        assert(va_arg(args, int) == MOVE_MOUNT_F_EMPTY_PATH);
+        struct stat opened_target, named_target;
+        assert(on_usb(source) && !fstat(target, &opened_target) && !stat(active, &named_target));
+        assert(opened_target.st_dev == named_target.st_dev && opened_target.st_ino == named_target.st_ino);
+        assert(!strcmp(va_arg(args, const char *), ""));
+        assert(va_arg(args, int) == (MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH));
+        destination_fd = -1;
         if (fail_move) {
             va_end(args);
             errno = EBUSY;
@@ -193,8 +214,12 @@ static long mock_syscall(long call, ...)
         }
         if (replace_at == 2)
             ++sequence;
-        mounts = replace_at == 3 ? "bad" : replace_at == 4 ?
-            ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /dev/sda1 ro\n" : MOUNTED;
+        int n = snprintf(active_mount, sizeof(active_mount),
+            ROOT "%s2 1 8:1 / %s ro,nodev,noexec,nosuid - vfat %s ro\n",
+            replace_at == 4 ? "3 1 8:2 / /mnt/sda1 rw - ext4 /dev/sda2 rw\n" : "",
+            active, replace_at == 4 ? "/dev/sda1" : "/proc/self/fd/7");
+        assert(n > 0 && (size_t)n < sizeof(active_mount));
+        mounts = replace_at == 3 ? "bad" : active_mount;
         ++opened;
     } else {
         assert(call == SYS_umount2);
@@ -237,8 +262,6 @@ static int observe_lock(pthread_mutex_t *mutex)
 #define fopen mock_info
 #define realpath mock_path
 #define lstat mock_stat
-#define mkdir mock_mkdir
-#define opendir mock_dir
 #define open mock_open
 #define fstat mock_fstat
 #define ioctl mock_ioctl
@@ -274,8 +297,6 @@ int main(void)
     assert(usb_media_status() == USB_UNAVAILABLE && !usb_media_set(false));
     mounts = ROOT;
     sys_path = valid;
-    assert(!mkdirat(AT_FDCWD, "occupied", 0700));
-    assert(!usb_media_set(true) && !rmdir("occupied"));
     const char *conflicts[] = {
         ROOT "2 1 8:1 / /mnt/sda1 rw,nodev,noexec,nosuid - vfat /dev/sda1 rw\n",
         ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,nosuid - vfat /proc/self/fd/7 ro\n",
@@ -313,6 +334,8 @@ int main(void)
     assert(!usb_media_set(true) && !opened && !rollback);
     assert(access(DENEB_USB_RECEIPT, F_OK) < 0 && errno == ENOENT);
     fail_move = 0;
+    replace_at = 5;
+    assert(!usb_media_set(true) && !opened && !rollback && access(active, F_OK));
     replace_at = 1;
     assert(!usb_media_set(true) && !opened && !rollback);
     replace_at = 2;
@@ -321,6 +344,9 @@ int main(void)
     assert(!usb_media_set(true) && opened == 2 && rollback == 2);
     replace_at = 0;
     assert(usb_media_set(true) && usb_media_status() == USB_OPEN);
+    char root[128];
+    assert(usb_media_root(unique_id, root, sizeof(root)) && !strcmp(root, active));
+    assert(!usb_media_root(unique_id + 1, root, sizeof(root)));
     assert(usb_media_id(-1) == unique_id && usb_media_id(usb_file) == unique_id);
     assert(!usb_media_id(fileno(other)));
     int alias = dup(usb_file);
@@ -366,6 +392,10 @@ int main(void)
     assert(parks == 2 && closed == 3);
     replace_at = 4;
     assert(usb_media_set(true) && usb_media_status() == USB_OPEN);
+    /* Another actor claimed /mnt/sda1 at publish time. Neither the
+     * preview nor its subsequent eject can use the shared path. */
+    assert(strstr(mounts, " /mnt/sda1 rw ") && usb_media_root(unique_id, root, sizeof(root)));
+    assert(!strcmp(root, active) && strcmp(root, "/mnt/sda1"));
     ++unique_id;
     assert(usb_media_status() == USB_UNAVAILABLE && !usb_media_set(false) && !usb_media_id(usb_file));
     --unique_id;
@@ -380,7 +410,7 @@ int main(void)
     assert(usb_media_status() == USB_STALE);
     mounts = ROOT "3 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /dev/sda1 ro\n";
     assert(usb_media_status() == USB_UNAVAILABLE && !usb_media_set(false));
-    mounts = MOUNTED;
+    mounts = active_mount;
     assert(usb_media_set(false) && usb_media_status() == USB_CLOSED);
     assert(!fclose(job) && !fclose(other));
     assert(!chdir("..") && !rmdir(tmp));

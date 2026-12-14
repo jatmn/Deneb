@@ -21,8 +21,8 @@ static inline long long usb_milliseconds(void)
     return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
 }
 
-/* Called by the owning worker only. Never stack another child behind a
- * task waiting for the kernel to complete uninterruptible device I/O. */
+/* The worker owns pending until it publishes completion. After that the
+ * UI can poll it. Never start a second child behind a blocked read. */
 static inline bool usb_child_finished(pid_t *pending)
 {
     if (!*pending)

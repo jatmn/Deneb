@@ -242,7 +242,7 @@ edits, SSH, imports, factory reset and update installation remain disabled.
 
 After the RAM screen appears, insert one trusted FAT drive. In **Settings →
 Access and storage**, tap **Open USB read-only**. This mounts only the
-first USB partition (`/dev/sda1`) at `/mnt/sda1` with
+first USB partition (`/dev/sda1`) in a fresh private directory under `/tmp` with
 `ro,nosuid,nodev,noexec`. Insertion alone does nothing. **Print from USB**
 reviews files without starting a print. Leave the review, return to
 **Access and storage** and tap **Eject USB**. Wait for **USB closed** before

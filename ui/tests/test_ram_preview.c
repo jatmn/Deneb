@@ -72,6 +72,12 @@ struct dirent *__wrap_readdir(DIR *dir)
 }
 static _Atomic enum usb_status usb_state = USB_CLOSED;
 static atomic_uint mount_id = 10;
+bool usb_media_root(unsigned long long expected, char *path, size_t size)
+{
+    assert(expected == atomic_load(&mount_id) && size >= sizeof("usb"));
+    memcpy(path, "usb", sizeof("usb"));
+    return true;
+}
 unsigned long long usb_media_id(int fd)
 {
     struct stat st;
@@ -295,6 +301,18 @@ static void check_usb_review(void)
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(has_text(root(), locale_get("usb.waiting")));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(has_text(root(), locale_get("usb.waiting")));
+    atomic_store(&delay_reap, false);
+    for (int i = 0; i < 500 && !has_text(root(), "test.gcode"); ++i) {
+        usleep(2000);
+        screen_print.refresh();
+    }
+    assert(has_text(root(), "test.gcode") && !has_text(root(), locale_get("usb.waiting")));
+    atomic_store(&delay_reap, true);
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(has_text(root(), locale_get("usb.waiting")));
     usb_state = USB_CLOSED;
     screen_print.refresh();
     assert(has_text(root(), locale_get("preview.no_usb")));
@@ -325,6 +343,8 @@ static void check_usb_review(void)
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(has_text(root(), locale_get("update.incomplete")));
+    lv_obj_t *overflow = lv_obj_get_child(root(), 1);
+    assert(lv_obj_get_child_count(overflow) == 1 && has_text(overflow, locale_get("update.incomplete")));
     assert(!unlink("usb/test32.gcode"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
