@@ -59,8 +59,19 @@ set -- ./*.manifest
 [[ $# == 1 && -s $1 && ! -L $1 ]]
 manifest=$1
 [[ -f packages.json && -s packages.json && ! -L packages.json ]]
-project "$manifest" < packages.json > "$out/packages.json"
-cmp -- packages.json "$out/packages.json"
+[[ -f SHA256SUMS && ! -L SHA256SUMS ]]
+# Only the build checksum covers architecture and license. Check the same
+# private copy that feeds SPDX, without opening paths from the sums file.
+cat packages.json > "$out/packages.json"
+metadata=$(sha "$out/packages.json")
+recorded=$(awk '$2 ~ /^\*?(\.\/)?packages[.]json$/ {print}' SHA256SUMS)
+if [[ $recorded != "$metadata  packages.json" ]]; then
+    echo 'missing, duplicate or mismatched build checksum for packages.json' >&2
+    exit 1
+fi
+project "$manifest" < "$out/packages.json" > "$out/projected"
+cmp -- "$out/packages.json" "$out/projected"
+rm -- "$out/projected"
 set -- ./*.bin
 [[ $# == 1 && -s $1 && ! -L $1 ]]
 binary=$1
@@ -82,7 +93,7 @@ digest=$(sha "$binary")
 manifest_digest=$(sha "$manifest")
 config_digest=$(sha openwrt.config)
 jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lvgl "$lvgl" \
-    --arg metadata "$(sha "$out/packages.json")" \
+    --arg metadata "$metadata" \
     --arg candidate "$candidate" --arg binary "$digest" --arg manifest "$manifest_digest" --arg config "$config_digest" \
     '{channel:"development",installable:false,rollback:"blocked",board:"ultimaker,um2-connect",
       revisions:{deneb:$deneb,openwrt:$os,packages:$feed,lvgl:$lvgl},

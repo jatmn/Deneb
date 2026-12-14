@@ -44,13 +44,35 @@ for filter in '[]' '{}' '.,.' '.[0].name="bad name"' '.[0].version="bad version"
     if collect 0 >/dev/null 2>&1; then exit 1; fi
 done
 run() { bash "$here/inventory.sh" build "$1"; }
+seal_build() {
+    (cd build && rm -f SHA256SUMS && sha256sum -- * > ../sums && mv ../sums SHA256SUMS)
+}
 reject_new() {
     if run "$1" 2>/dev/null || [[ -e $1 || -L $1 ]] || compgen -G '.inventory.*' >/dev/null; then
         echo "Expected rejection without output or staging files: $1" >&2
         exit 1
     fi
 }
+reject_new no_sums
+seal_build
+cp build/SHA256SUMS original.sums
+sed -i '/  packages.json$/d' build/SHA256SUMS
+reject_new no_package_checksum
+cat original.sums original.sums > build/SHA256SUMS
+reject_new duplicate_checksum
+cp original.sums build/SHA256SUMS
 run a
+for field in arch license; do
+    jq -S --arg field "$field" '.[0][$field] = (if $field == "arch" then "all" else "MIT" end)' \
+        a/packages.json > build/packages.json
+    cp original.sums build/SHA256SUMS
+    reject_new "changed-$field"
+    seal_build
+    run "rebuilt-$field"
+    [[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace "rebuilt-$field/packages.spdx.json")" ]]
+done
+cp a/packages.json build/
+seal_build
 ln -s absent dangling
 if run dangling 2>/dev/null; then exit 1; fi
 [[ -L dangling && $(readlink dangling) == absent ]]
@@ -58,6 +80,7 @@ if grep -rF 'private' a/packages*.json; then exit 1; fi
 jq 'reverse' original > query.json
 collect 0 > build/packages.json
 echo 'total_seconds=100' >> build/build-metadata.txt
+seal_build
 run b
 diff -r a b
 (cd a && sha256sum --check --quiet SHA256SUMS)
@@ -68,6 +91,7 @@ jq -e '(.relationships|length)==2 and .packages[1].name=="busybox" and
 [[ $(jq -r .sha256.packages a/build.json) == "$(sha256sum < a/packages.json | cut -c1-64)" ]]
 jq '.[0].license="MIT/GPL-2.0-only"' original > query.json
 collect 0 > build/packages.json
+seal_build
 run compound
 jq -e '.[1].license=="MIT/GPL-2.0-only"' compound/packages.json >/dev/null
 jq -e '.packages[2].licenseDeclared=="NOASSERTION" and
@@ -83,6 +107,7 @@ for label in 'a/../b' 'src/private/path' 'MIT..Zlib' 'MIT/' 'MIT//Zlib' 'Unrecog
 done
 jq 'del(.[0].license) | .[1].license="/private/src"' original > query.json
 collect 0 > build/packages.json
+seal_build
 run unknown
 jq -e '.[0].license == "[filtered]" and .[1].license == null' unknown/packages.json >/dev/null
 jq -e '.packages[1].licenseComments == "APK license field: [filtered]" and
@@ -90,22 +115,29 @@ jq -e '.packages[1].licenseComments == "APK license field: [filtered]" and
 jq -e 'all(.packages[]; .licenseDeclared=="NOASSERTION")' unknown/packages.spdx.json >/dev/null
 [[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace unknown/packages.spdx.json)" ]]
 jq '.[1].version="2"' a/packages.json > build/packages.json
+seal_build
 reject_new stale
 cp a/packages.json build/
+seal_build
 run stale
 if run stale 2>/dev/null; then exit 1; fi
 diff -r a stale
 echo candidate > build/deneb-squashfs.candidate
+seal_build
 reject_new unexpected
 echo 'install_candidate=1' >> build/build-metadata.txt
+seal_build
 run candidate
 [[ $(jq -r .sha256.install_candidate candidate/build.json) == "$(sha256sum < build/deneb-squashfs.candidate | cut -c1-64)" ]]
 rm build/deneb-squashfs.candidate
+seal_build
 reject_new missing
 sed -i '/^install_candidate=/d' build/build-metadata.txt
 echo x >> build/test.bin
+seal_build
 run c
 ! cmp -s a/build.json c/build.json || exit 1
 echo 'busybox - 1.2-r1' >> build/test.manifest
+seal_build
 reject_new d
 echo 'PASS: installed package reconciliation, license projection, reproducibility and content binding'

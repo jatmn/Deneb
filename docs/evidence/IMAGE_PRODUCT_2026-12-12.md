@@ -40,8 +40,10 @@ directory and a new output directory. The image workflow keeps that
 directory in a separate short-lived artifact. It includes an SPDX 2.3
 package inventory, the license texts in this repository, source revision
 links, controller notice and checksums. The build identifier is the SHA-256
-of `build.json`. It binds the source revisions, configuration, manifest
-and RAM image, excluding machine paths and timing. The SPDX creation
+of `build.json`. It binds the source revisions, configuration, manifest,
+RAM image, optional install candidate and projected installed-package
+metadata in `packages.json`, including architecture and license labels.
+Machine paths and timing are excluded. The SPDX creation
 timestamp uses the source commit time for reproducibility.
 
 The [self-test](../../image/inventory-selftest.sh) passed with different
