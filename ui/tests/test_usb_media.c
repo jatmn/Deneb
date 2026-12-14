@@ -7,6 +7,8 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
+#include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -206,6 +208,19 @@ static int mock_unmount(const char *dst, int flags)
     mounts = ROOT;
     return 0;
 }
+/* Signal only after observing contention on the actual status lock. */
+static pthread_mutex_t *watched;
+static sem_t attempted;
+static int observe_lock(pthread_mutex_t *mutex)
+{
+    if (mutex == watched) {
+        assert(pthread_mutex_trylock(mutex) == EBUSY);
+        assert(!sem_post(&attempted));
+    }
+    return pthread_mutex_lock(mutex);
+}
+
+#define pthread_mutex_lock observe_lock
 #define DENEB_USB_FIXTURE
 #define DENEB_USB_RECEIPT "usb-receipt"
 #define fopen mock_info
@@ -220,14 +235,16 @@ static int mock_unmount(const char *dst, int flags)
 #define DENEB_USB_TIMEOUT_MS 100
 #define umount2 mock_unmount
 #include "../src/usb_media.c"
+#undef pthread_mutex_lock
 
-static atomic_bool started, finished;
+static atomic_bool finished;
 static void *check_open(void *unused)
 {
     (void)unused;
-    atomic_store(&started, true);
     assert(usb_media_status() == USB_OPEN);
     atomic_store(&finished, true);
+    /* Wake the test even if the status path bypassed the lock. */
+    assert(!sem_post(&attempted));
     return NULL;
 }
 
@@ -295,13 +312,15 @@ int main(void)
     assert(!pthread_mutex_lock(&media_lock));
     assert(!usb_media_id(42));
     pthread_t checker;
+    assert(!sem_init(&attempted, 0, 0));
+    watched = &media_lock;
     assert(!pthread_create(&checker, NULL, check_open, NULL));
-    while (!atomic_load(&started))
-        usleep(1000);
-    usleep(10000);
+    assert(!sem_wait(&attempted));
     assert(!atomic_load(&finished));
     assert(!pthread_mutex_unlock(&media_lock));
     assert(!pthread_join(checker, NULL));
+    watched = NULL;
+    assert(!sem_destroy(&attempted));
     assert(atomic_load(&finished));
     assert(!usb_media_set(true));
     replaced_pin = true;

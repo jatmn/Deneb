@@ -145,9 +145,12 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
              deneb_print_job_file_has_extension(ent->d_name, ".ufp"))) {
             if (fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW)) {
 #ifdef DENEB_RAM_PREVIEW
+                /* The preview promises a complete listing for this mount. */
                 ok = false;
                 break;
 #else
+                /* Keep other jobs visible if one candidate disappears.
+                 * Normal printing revalidates the selected file on review. */
                 continue;
 #endif
             }

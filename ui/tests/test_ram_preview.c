@@ -14,10 +14,39 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <time.h>
 
 extern const screen_ops_t screen_print;
 static unsigned inspections;
 static bool fail_worker;
+/* Exclude normal timeout as a reason for the blocked scan to exit. */
+static atomic_bool freeze_deadline, scan_reaped;
+int __real_clock_gettime(clockid_t, struct timespec *);
+int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
+{
+    if (clock == CLOCK_MONOTONIC && atomic_load(&freeze_deadline)) {
+        *now = (struct timespec){.tv_sec = 1};
+        return 0;
+    }
+    return __real_clock_gettime(clock, now);
+}
+
+pid_t __real_waitpid(pid_t, int *, int);
+pid_t __wrap_waitpid(pid_t pid, int *status, int options)
+{
+    int result;
+    pid_t child = __real_waitpid(pid, &result, options);
+    if (child > 0) {
+        if (status)
+            *status = result;
+        if (atomic_load(&freeze_deadline) && child == pid && WIFSIGNALED(result) &&
+            WTERMSIG(result) == SIGKILL)
+            atomic_store(&scan_reaped, true);
+    }
+    return child;
+}
+
 int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
 int __wrap_pthread_create(pthread_t *id, const pthread_attr_t *attr,
                           void *(*worker)(void *), void *arg)
@@ -219,6 +248,7 @@ static void check_usb_review(void)
     usb_state = USB_UNAVAILABLE;
     screen_print.refresh();
     assert(!close(open("hold-scan", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    atomic_store(&freeze_deadline, true);
     usb_state = USB_OPEN;
     screen_print.refresh();
     for (int i = 0; i < 500 && access("reading", F_OK); ++i)
@@ -227,7 +257,11 @@ static void check_usb_review(void)
     screen_print.refresh();
     assert(has_text(root(), locale_get("update.scanning")));
     screen_mgr_pop();
-    /* Leaving cancels even when the read never returns. */
+    /* Reopening the screen would independently cancel any abandoned scan. */
+    for (int i = 0; i < 1000 && !atomic_load(&scan_reaped); ++i)
+        usleep(1000);
+    assert(atomic_load(&scan_reaped));
+    atomic_store(&freeze_deadline, false);
     assert(!unlink("reading"));
     select_row(7, 1, "menu.print");
     refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
