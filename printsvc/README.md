@@ -97,6 +97,10 @@ The full image service writes `deneb-logs/deneb-printsvc.log` on the
 accepted microSD volume. A bounded queue keeps card I/O off the serial
 loop. Each record needs a fresh storage lease. An unavailable card, full
 queue or write failure can drop records. There is no internal fallback.
+Both SD log generations must start with `# Deneb printsvc microSD diagnostics v1`.
+If either name holds an older or unrelated file without this marker, logging
+stops to protect it. With the printer off, back up the file and move it out
+of the way before reusing the card. Unmarked staging files stay untouched.
 The RAM monitor keeps volatile logs. The legacy service uses
 `/var/log/ultimaker/deneb-printsvc.log`, falling back to `/tmp`.
 Normal ACK, line-number, and `flow_last_response` churn is heartbeat-throttled

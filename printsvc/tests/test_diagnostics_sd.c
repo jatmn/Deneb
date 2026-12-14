@@ -347,6 +347,22 @@ int main(void)
     }
     assert(!unlink("unrelated"));
 
+    /* Leave room for the header during tail recovery. Both generations
+     * must still be recognized on the next independent open. */
+    for (size_t i = 0; i < 2; ++i) {
+        FILE *large = fopen(slots[i], "wx");
+        assert(large && fputs(DENEB_SD_LOG_HEADER "old record\n", large) >= 0);
+        assert(!fseek(large, GENERATION + 100, SEEK_SET));
+        assert(fputs("\nlast complete record\npartial", large) >= 0 && !fclose(large));
+    }
+    assert(attempt() && attempt());
+    for (size_t i = 0; i < 2; ++i) {
+        assert(bytes(slots[i]) <= GENERATION);
+        assert(contains(slots[i], DENEB_SD_LOG_HEADER));
+        assert(contains(slots[i], "last complete record") && !contains(slots[i], "partial"));
+        assert(!unlink(slots[i]));
+    }
+
     /* A full current file rotates on the next event, even after restart. */
     FILE *full = fopen(CURRENT, "w");
     assert(full && fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n", full) >= 0);
