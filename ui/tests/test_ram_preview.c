@@ -257,7 +257,7 @@ static void check_usb_review(void)
     screen_print.refresh();
     assert(has_text(root(), locale_get("update.scanning")));
     screen_mgr_pop();
-    /* Reopening the screen would independently cancel any abandoned scan. */
+    /* Leaving Print must cancel and reap the scan before we reopen it. */
     for (int i = 0; i < 1000 && !atomic_load(&scan_reaped); ++i)
         usleep(1000);
     assert(atomic_load(&scan_reaped));
