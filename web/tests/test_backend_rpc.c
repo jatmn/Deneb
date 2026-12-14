@@ -230,7 +230,7 @@ static void test_lost_continue_reply(void)
             const char *start = strstr(request, "\"deneb_start\":\"0000007b");
             assert(start);
             start += strlen("\"deneb_start\":\"0000007b");
-            assert(strspn(start, "0123456789abcdef") == 16 && start[16] == '"');
+            assert(strspn(start, "0123456789abcdef") == 32 && start[32] == '"');
             assert(strncmp(start, "0000000000000000", 16));
             /* Reply only after the client timed out. REP can now receive again. */
             const char ok[] = "{\"status\":\"ok\"}";

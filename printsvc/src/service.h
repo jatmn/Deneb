@@ -22,6 +22,7 @@ typedef struct {
     deneb_gcode_stream_t job_stream;
     struct deneb_job_check *job_check;
     deneb_pending_job_key_t upload;
+    int upload_cleanup_warned;
     deneb_heater_wait_t heater_wait;
     deneb_heater_wait_t paused_heater_wait;
     char gcode_queue[DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS][DENEB_PRINTSVC_MAX_GCODE_LINE];

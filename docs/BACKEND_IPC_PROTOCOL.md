@@ -82,12 +82,19 @@ the USB source and default job UUID. It requires the exact shared frame
 format and never retries this as an ordinary `JOB`.
 
 For a queued `JOB`, the uploader or Continue dispatcher includes
-`"deneb_start":"0000007b0000000000000001"` in the JSON payload. The
-first eight lowercase hex digits encode the nonnegative queue tracker.
-The remaining sixteen encode the nonzero monotonic start timestamp in
-nanoseconds. The sender creates this value while holding the queue lock
-and keeps the lock through dispatch. An ordinary `JOB` without this field
-has no authority to clear a queue record.
+`deneb_start` as 40 lowercase hex digits. The first eight encode the
+nonnegative queue tracker. The final 32 encode a fresh 128-bit random
+value with a nonzero high word. If the kernel cannot supply randomness,
+the sender does not dispatch. Upgrade the service and both senders
+together. The earlier 24-digit development format is rejected.
+
+The sender holds the queue lock through dispatch. It stores a SHA-256
+digest binding the random value to the tracker, UUID and spool path in
+the lock file. The local RPC carries the random value. Keep it private.
+The single service command loop checks the live start claim and digest,
+then records the consumed digest separately before launching a worker.
+A replay, a cancelled claim or a mismatch is refused. An ordinary `JOB`
+without this field has no authority to clear a queue record.
 
 The [review token](../common/print/print_job_review.c) is SHA-256 over
 the decimal device, inode, size, modification seconds and nanoseconds,
@@ -159,16 +166,22 @@ Deneb validates metadata, waits for conflict confirmation, prepares, and
 preheats.
 
 The `checking job file` reply reserves the job while the full service
-checks the remaining commands. The service retains the start identity
-from the command before checking the file. On rejection, completion or
-Stop, it clears the record and action claims only if the UUID, spool
-path, tracker and start timestamp still match under the queue lock. It
-retries a busy lock on idle polls. A new start gets a fresh timestamp
-even when it reuses the same UUID, path and tracker.
+checks the remaining commands. If the worker cannot start, Continue
+releases its claim so the operator can try again. Once the worker starts,
+even a file rejection before the reply counts as a checked job. On
+rejection, completion or Stop the service clears the record and action
+claims only if the UUID, spool path, tracker and dispatch digest still
+match under the queue lock. Idle polls retry lock contention and I/O
+errors until cleanup succeeds or the record is absent or replaced.
 
 The API status subscriber records history and never removes queue entries.
 Restarting the subscriber or missing an idle interval does not affect
-cleanup. The uploader can roll back an immediate refusal under its original
+cleanup. If the print service itself restarts, its in-memory cleanup key
+is lost. The surviving claim blocks automatic retries. Use the
+[operator recovery procedure](../website/content/docs/cura-technical.md#when-a-job-still-appears-pending-after-continue-or-cancel)
+after verifying the outcome and confirming idle.
+
+The uploader can roll back an immediate refusal under its original
 dispatch lock. A late rejection leaves the spool file in place. The
 cluster Stop endpoint still matches the UUID for its own cleanup.
 

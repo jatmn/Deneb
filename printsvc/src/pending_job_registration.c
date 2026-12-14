@@ -170,7 +170,7 @@ int deneb_pending_job_registration_dispatch_start(
             &plan) < 0)
         return -1;
 
-    if (!registration->attempt)
+    if (!registration->attempt.high)
         return -1;
     plan.tracker = registration->job.tracker;
     plan.attempt = registration->attempt;

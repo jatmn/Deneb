@@ -248,7 +248,7 @@ if(BUILD_HOST_STUB)
     target_compile_definitions(deneb-reviewed-job-tests PRIVATE DENEB_PENDING_JOB_PATH="pending.json")
     target_compile_options(deneb-reviewed-job-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-reviewed-job-tests PRIVATE deneb-printsvc-core
-        "-Wl,--wrap=clock_gettime"
+        "-Wl,--wrap=clock_gettime" "-Wl,--wrap=pthread_create"
         "-Wl,--wrap=deneb_gcode_stream_lease"
         "-Wl,--wrap=deneb_print_job_file_extract_ufp_thumbnail_fd"
         "-Wl,--wrap=deneb_print_job_file_clear_active_thumbnail" "-Wl,--wrap=rename"

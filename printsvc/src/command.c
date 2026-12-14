@@ -133,14 +133,16 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
         deneb_command_extract_json_string(out->payload, "uuid", out->uuid,
                                          sizeof(out->uuid));
         if (deneb_json_field_present(out->payload, "deneb_start")) {
-            char start[25];
+            char start[41];
             if (deneb_command_extract_json_string(out->payload, "deneb_start",
                                                   start, sizeof(start)) ||
-                strlen(start) != 24 || strspn(start, "0123456789abcdef") != 24 ||
+                strlen(start) != 40 || strspn(start, "0123456789abcdef") != 40 ||
                 start[0] > '7' || !deneb_print_is_job_uuid(out->uuid))
                 return -1;
-            out->attempt = strtoull(start + 8, NULL, 16);
-            if (!out->attempt)
+            out->attempt.low = strtoull(start + 24, NULL, 16);
+            start[24] = '\0';
+            out->attempt.high = strtoull(start + 8, NULL, 16);
+            if (!out->attempt.high)
                 return -1;
             start[8] = '\0';
             out->tracker = (int)strtoul(start, NULL, 16);

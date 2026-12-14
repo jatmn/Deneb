@@ -96,14 +96,17 @@ The service returned to idle with the line number and removed the
 matching record and start claim. A new start kept its record and claim
 even with the same UUID, path and tracker as the rejected job.
 
-The host fixtures checked the tracker and start timestamp in both
-touchscreen and web Continue requests. The service test compared all
-four fields received from a queued command with the original claim.
-It held the submitting thread's clock still to force an immediate
-refusal, then exercised both upload rollback and Continue claim release.
-Two simulated completions reused the same UUID, path and tracker without
-a status subscriber. One held the queue lock through completion and the
-next idle poll cleared the record after unlock.
+The touchscreen and web RPC fixtures checked the tracker and 128-bit
+random value on Continue. The service refused a changed value, a
+different path and a consumed request. With the submitting thread's
+clock frozen, a same-UUID replacement kept its own claim. The tests also
+covered an immediate file rejection, upload rollback and claim release.
+
+A cancelled reader held in cleanup and a failed worker launch both left
+Continue retryable. Two simulated completions exercised a busy queue
+lock and a transient digest read error. Each record cleared on the next
+idle poll. A simulated service restart retained the claim, rejected a
+replay and allowed explicit cleanup after idle confirmation.
 
 **TARGET verification pending.** Before enabling the full service, run
 `deneb-printsvc --local-job-smoke <file.gcode>` on a valid fixture just

@@ -197,20 +197,22 @@ static void test_command_format_round_trip(void)
     assert(strcmp(cmd.cloud_job_id, "cloud-job-1") == 0);
     assert(cmd.bed_target == 60.0f);
     assert(cmd.head_target == 210.0f);
-    assert(!cmd.attempt);
+    assert(!cmd.attempt.high);
     start_plan.uuid = "86ab818f-15e4-42e8-9dc7-16e18d2c2880";
     start_plan.tracker = 123;
-    start_plan.attempt = UINT64_C(0x123456789abcdef0);
+    start_plan.attempt = (deneb_start_attempt_t){UINT64_C(0x123456789abcdef0), 42};
     assert(deneb_command_format_job(&start_plan, frame, sizeof(frame)) > 0);
     assert(!deneb_command_parse(frame, &cmd));
-    assert(cmd.tracker == start_plan.tracker && cmd.attempt == start_plan.attempt);
-    char *stamp = strstr(frame, "0000007b123456789abcdef0");
+    assert(cmd.tracker == start_plan.tracker && cmd.attempt.high == start_plan.attempt.high &&
+           cmd.attempt.low == start_plan.attempt.low);
+    char *stamp = strstr(frame, "0000007b123456789abcdef0000000000000002a");
     assert(stamp);
     stamp[0] = '8';
     assert(deneb_command_parse(frame, &cmd) < 0);
-    memset(stamp, '0', 24);
+    memset(stamp, '0', 40);
     assert(deneb_command_parse(frame, &cmd) < 0);
-    stamp[23] = 'x';
+    stamp[8] = '1';
+    stamp[39] = 'x';
     assert(deneb_command_parse(frame, &cmd) < 0);
     assert(deneb_command_extract_job_path("{\"path\":\"/home/3D/path.gcode\"}",
                                           path, sizeof(path)) == 0);
@@ -4526,7 +4528,7 @@ typedef struct {
     char job_uuid[64];
     char job_cloud_job_id[96];
     int tracker;
-    uint64_t attempt;
+    deneb_start_attempt_t attempt;
     float bed_target;
     float nozzle_target;
 } pending_dispatch_fake_t;
@@ -4904,7 +4906,9 @@ static void test_pending_job_registration_policy(void)
     assert(strcmp(fake.job_path, plain_path) == 0);
     assert(strcmp(fake.job_source, DENEB_PRINT_DEFAULT_JOB_SOURCE) == 0);
     assert(fake.job_uuid[0] != '\0');
-    assert(fake.tracker == 123 && fake.attempt && fake.attempt == registration.attempt);
+    assert(fake.tracker == 123 && fake.attempt.high &&
+           fake.attempt.high == registration.attempt.high &&
+           fake.attempt.low == registration.attempt.low);
     assert(fake.job_cloud_job_id[0] == '\0');
     assert(fake.bed_target == 0.0f);
     assert(fake.nozzle_target == 0.0f);

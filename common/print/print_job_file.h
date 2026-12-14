@@ -2,6 +2,7 @@
 #ifndef DENEB_COMMON_PRINT_JOB_FILE_H
 #define DENEB_COMMON_PRINT_JOB_FILE_H
 
+#include "start_attempt.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <stdatomic.h>
@@ -51,7 +52,7 @@ typedef struct {
     float bed_target;
     float nozzle_target;
     int tracker;
-    uint64_t attempt;
+    deneb_start_attempt_t attempt;
 } deneb_print_job_start_plan_t;
 
 typedef struct {

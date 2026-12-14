@@ -119,15 +119,22 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
         return -1;
     }
 #endif
-    /* The sender stamps this start under the queue lock. Keep that exact
-     * attempt through admission, including a refusal before the reply. */
-    if (cmd->attempt) {
-        svc->upload.tracker = cmd->tracker;
-        svc->upload.attempt = cmd->attempt;
-        snprintf(svc->upload.uuid, sizeof(svc->upload.uuid), "%s", cmd->uuid);
-        snprintf(svc->upload.path, sizeof(svc->upload.path), "%s", cmd->file);
+    deneb_pending_job_key_t upload = {.tracker = cmd->tracker, .attempt = cmd->attempt};
+    if (cmd->attempt.high) {
+        snprintf(upload.uuid, sizeof(upload.uuid), "%s", cmd->uuid);
+        snprintf(upload.path, sizeof(upload.path), "%s", cmd->file);
+        if (deneb_pending_job_file_consume_start(&upload)) {
+            deneb_command_reply_error(reply, reply_sz, "invalid or expired queue start");
+            return -1;
+        }
     }
     int check = deneb_job_check_begin(svc, cmd, &result);
+    /* Retire real file rejections even when they beat the RPC reply.
+     * Failure to launch a worker leaves Continue available for retry. */
+    if (cmd->attempt.high && check != DENEB_JOB_CHECK_REFUSED) {
+        svc->upload = upload;
+        svc->upload_cleanup_warned = 0;
+    }
     if (check < 0) {
         deneb_command_reply_error(reply, reply_sz, svc->status.error.detail);
         return -1;

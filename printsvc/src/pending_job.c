@@ -220,7 +220,7 @@ int deneb_pending_job_serialize(const deneb_pending_job_t *job,
 }
 
 static int publish_job(const deneb_pending_job_t *job, const char *path,
-                       int *start_lock, uint64_t *attempt)
+                       int *start_lock, deneb_start_attempt_t *attempt)
 {
     if (!job)
         return -1;
@@ -241,6 +241,8 @@ static int publish_job(const deneb_pending_job_t *job, const char *path,
             .kind = DENEB_PENDING_JOB_ACTION_START,
             .tracker = job->tracker
         };
+        strcpy(start.uuid, job->uuid);
+        strcpy(start.path, job->path);
         if (deneb_pending_job_file_claim(fd, &start) == 0) {
             *start_lock = fd;
             *attempt = start.attempt;
@@ -258,12 +260,12 @@ int deneb_pending_job_write_file(const deneb_pending_job_t *job, const char *pat
 }
 
 int deneb_pending_job_publish_start(const deneb_pending_job_t *job, int *start_lock,
-                                    uint64_t *attempt)
+                                    deneb_start_attempt_t *attempt)
 {
     if (!start_lock || !attempt)
         return -1;
     *start_lock = -1;
-    *attempt = 0;
+    *attempt = (deneb_start_attempt_t){0};
     return publish_job(job, DENEB_PENDING_JOB_PATH, start_lock, attempt);
 }
 

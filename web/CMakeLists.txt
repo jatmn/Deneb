@@ -86,6 +86,7 @@ set(DENEB_API_SOURCES
     ../common/print/print_backend_route.c
     ../common/print/pending_job_dispatch.c
     ../common/print/pending_job_file.c
+    ../common/print/sha256.c
     ../common/print/print_action_rules.c
     ../common/print/print_history.c
     ../common/print/print_action_dispatch.c
@@ -413,6 +414,7 @@ if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
             ../common/print/json_string.c
             ../common/print/pending_job_dispatch.c
             ../common/print/pending_job_file.c
+            ../common/print/sha256.c
             ../common/print/print_job_file.c
             ../common/print/print_state_rules.c
             ../common/print/print_string.c

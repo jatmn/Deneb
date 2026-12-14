@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "command_format.h"
 #include "job_check.h"
 #include "service_command.h"
 #include "service_context.h"
@@ -299,13 +300,15 @@ int deneb_print_service_poll_job(deneb_print_service_t *svc)
     int result = poll_job(svc);
     /* Retire the queued start on rejection, completion or Stop. The
      * sender may still own the lock, so retry on subsequent idle polls. */
-    if (svc && svc->upload.attempt && !svc->job_active &&
+    if (svc && svc->upload.attempt.high && !svc->job_active &&
         !svc->finish_cleanup_pending && !svc->abort_cleanup_pending) {
         int rc = deneb_pending_job_file_clear_key(&svc->upload);
-        if (rc == -1)
-            fprintf(stderr, "deneb-printsvc: could not clear queued upload\n");
-        if (rc <= 0)
-            svc->upload.attempt = 0;
+        if (rc == -1 && !svc->upload_cleanup_warned) {
+            fprintf(stderr, "deneb-printsvc: could not clear queued upload, retrying\n");
+            svc->upload_cleanup_warned = 1;
+        }
+        if (rc == 0 || rc == DENEB_COMMAND_STALE)
+            svc->upload = (deneb_pending_job_key_t){0};
     }
 #ifdef DENEB_IMAGE_STORAGE
     if (svc && svc->storage.lock >= 0 && !deneb_print_service_has_active_work(svc))

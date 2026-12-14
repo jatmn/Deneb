@@ -7,7 +7,7 @@
 
 typedef struct {
     deneb_pending_job_t job;
-    uint64_t attempt;
+    deneb_start_attempt_t attempt;
     int change_count;
     int should_start_immediately;
     int failure_status_code;

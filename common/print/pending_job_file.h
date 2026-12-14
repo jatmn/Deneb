@@ -2,6 +2,7 @@
 #ifndef DENEB_COMMON_PENDING_JOB_FILE_H
 #define DENEB_COMMON_PENDING_JOB_FILE_H
 
+#include "start_attempt.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -32,7 +33,7 @@ typedef struct {
     char path[256];
     char uuid[64];
     int tracker;
-    uint64_t attempt;
+    deneb_start_attempt_t attempt;
 } deneb_pending_job_key_t;
 
 typedef enum {
@@ -55,7 +56,7 @@ typedef struct {
     char uuid[64];
     char cloud_job_id[96];
     int tracker;
-    uint64_t attempt;
+    deneb_start_attempt_t attempt;
     int mark_handled_after_success;
     int clear_after_success;
 } deneb_pending_job_action_plan_t;
@@ -146,6 +147,8 @@ int deneb_pending_job_file_clear_default(void);
 int deneb_pending_job_file_rollback_upload(const char *uuid);
 /* Caller still holds the lock acquired when publishing this upload. */
 int deneb_pending_job_file_rollback_locked(int fd, const char *uuid);
+/* Only the single print service consumes a start, before checking its file. */
+int deneb_pending_job_file_consume_start(const deneb_pending_job_key_t *key);
 /* Returns 1 for a busy lock, 0 if cleared, DENEB_COMMAND_STALE for a
  * missing or replaced job and -1 on error. */
 int deneb_pending_job_file_clear_key(const deneb_pending_job_key_t *key);

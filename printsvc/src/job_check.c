@@ -234,7 +234,7 @@ int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd
 {
     if (atomic_flag_test_and_set(&occupied)) {
         svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE, "previous file check still stopping");
-        return -1;
+        return DENEB_JOB_CHECK_REFUSED;
     }
     struct deneb_job_check *check = calloc(1, sizeof(*check));
     if (!check) {
@@ -272,5 +272,5 @@ int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd
 
 failed:
     svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE, "cannot start print file check");
-    return -1;
+    return DENEB_JOB_CHECK_REFUSED;
 }

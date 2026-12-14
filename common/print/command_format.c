@@ -143,11 +143,12 @@ int deneb_command_format_job(const deneb_print_job_start_plan_t *plan,
             return -1;
     }
 
-    if (plan->attempt) {
+    if (plan->attempt.high) {
         if (plan->tracker < 0 || !deneb_print_is_job_uuid(uuid))
             return -1;
-        snprintf(tmp, sizeof(tmp), ",\"deneb_start\":\"%08x%016llx\"",
-                 (unsigned)plan->tracker, (unsigned long long)plan->attempt);
+        snprintf(tmp, sizeof(tmp), ",\"deneb_start\":\"%08x%016llx%016llx\"",
+                 (unsigned)plan->tracker, (unsigned long long)plan->attempt.high,
+                 (unsigned long long)plan->attempt.low);
         if (append(out, out_sz, &pos, tmp))
             return -1;
     }

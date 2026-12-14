@@ -20,7 +20,16 @@
 
 /* Hold only the submitting thread's short admission deadline. The real
  * worker still reads and parses the job, and CTest bounds the fixture. */
-static _Thread_local int hold_deadline;
+static _Thread_local int hold_deadline, fail_start, fail_digest_read;
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+                          void *(*fn)(void *), void *arg)
+{
+    if (fail_start)
+        return EAGAIN;
+    return __real_pthread_create(thread, attr, fn, arg);
+}
+
 int __real_clock_gettime(clockid_t clock, struct timespec *now);
 int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 {
@@ -34,6 +43,15 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 /* Hold a real preflight read until the service has processed Stop. */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t retiring = PTHREAD_MUTEX_INITIALIZER;
+
+static void wait_for_retirement(void *unused)
+{
+    (void)unused;
+    pthread_mutex_lock(&retiring);
+    pthread_mutex_unlock(&retiring);
+}
+
 static int block_read, entered, stalled[2], change_review;
 static int lease_error;
 int __real_deneb_gcode_stream_lease(int fd);
@@ -93,13 +111,23 @@ ssize_t __real_pread(int fd, void *buf, size_t n, off_t pos);
 ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t pos)
 {
     pthread_mutex_lock(&lock);
+    if (fail_digest_read && n == 32) {
+        fail_digest_read = 0;
+        pthread_mutex_unlock(&lock);
+        errno = EIO;
+        return -1;
+    }
     if (block_read && n != 4096) {
         block_read = 0;
         entered = 1;
         pthread_cond_signal(&gate);
         pthread_mutex_unlock(&lock);
         /* No writer supplies data. Stop must interrupt this read. */
-        return read(stalled[0], buf, n);
+        ssize_t result;
+        pthread_cleanup_push(wait_for_retirement, NULL);
+        result = read(stalled[0], buf, n);
+        pthread_cleanup_pop(0);
+        return result;
     }
     pthread_mutex_unlock(&lock);
     ssize_t got = __real_pread(fd, buf, n, pos);
@@ -181,20 +209,37 @@ static int finish_check(void)
     return result;
 }
 
-static int submit_upload(const deneb_pending_job_t *upload, uint64_t attempt)
+static int dispatch_upload(const deneb_pending_job_t *upload, deneb_start_attempt_t attempt,
+                           const char *error)
 {
     deneb_print_job_start_plan_t plan = {
         .path = upload->path, .uuid = upload->uuid, .source = upload->source,
         .tracker = upload->tracker, .attempt = attempt
     };
     char frame[512], reply[256];
-    assert(attempt && deneb_command_format_job(&plan, frame, sizeof(frame)) > 0);
+    assert(attempt.high && deneb_command_format_job(&plan, frame, sizeof(frame)) > 0);
     int rc = deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
-    assert(svc.upload.attempt == attempt && svc.upload.tracker == upload->tracker);
+    if (error) {
+        assert(rc < 0 && strstr(reply, error) && !svc.job_check && !svc.job_active);
+        assert(!svc.upload.attempt.high);
+        return rc;
+    }
+    assert(svc.upload.attempt.high == attempt.high && svc.upload.attempt.low == attempt.low);
+    assert(svc.upload.tracker == upload->tracker);
     assert(!strcmp(svc.upload.uuid, upload->uuid) && !strcmp(svc.upload.path, upload->path));
     if (svc.job_check)
         assert(strstr(reply, "checking job file"));
     return rc;
+}
+
+static int submit_upload(const deneb_pending_job_t *upload, deneb_start_attempt_t attempt)
+{
+    return dispatch_upload(upload, attempt, NULL);
+}
+
+static int confirm_idle(void)
+{
+    return svc.job_active || svc.job_check ? -1 : 0;
 }
 
 static void check_queued_upload(void)
@@ -203,7 +248,7 @@ static void check_queued_upload(void)
     deneb_pending_job_init(&upload, "sample.gcode");
     strcpy(upload.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
     upload.tracker = 42;
-    uint64_t attempt;
+    deneb_start_attempt_t attempt;
     long_fixture("G11\n");
 
     /* No status subscriber. Reject once before and once after the uploader
@@ -237,6 +282,22 @@ static void check_queued_upload(void)
     assert(fd >= 0 && !deneb_pending_job_file_load_conflict_default(&current));
     assert(!deneb_pending_job_file_plan_action(&current, DENEB_PRINT_REQ_PREPARE, &start));
     assert(!deneb_pending_job_file_claim(fd, &start));
+    deneb_start_attempt_t wrong = start.attempt;
+    wrong.low ^= 1;
+    dispatch_upload(&upload, wrong, "invalid or expired queue start");
+    deneb_pending_job_t other = upload;
+    strcpy(other.path, "other.gcode");
+    dispatch_upload(&other, start.attempt, "invalid or expired queue start");
+    fail_start = 1;
+    dispatch_upload(&upload, start.attempt, "cannot start print file check");
+    fail_start = 0;
+    dispatch_upload(&upload, start.attempt, "invalid or expired queue start");
+    deneb_pending_job_file_release_claim(fd, &start);
+    assert(!close(fd));
+    deneb_print_service_poll_job(&svc);
+    assert(deneb_pending_job_file_has_conflict_default());
+    fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    assert(fd >= 0 && !deneb_pending_job_file_claim(fd, &start));
     assert(!submit_upload(&upload, start.attempt));
     assert(!deneb_pending_job_file_finish_locked(DENEB_PENDING_JOB_PATH, &current, &start));
     assert(!close(fd) && !deneb_pending_job_file_has_conflict_default());
@@ -268,15 +329,18 @@ static void check_queued_upload(void)
     assert(!deneb_pending_job_file_rollback_locked(fd, upload.uuid) && !close(fd));
     assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
     deneb_print_service_poll_job(&svc);
-    assert(!svc.upload.attempt && deneb_pending_job_file_has_pending_default());
+    assert(!svc.upload.attempt.high && deneb_pending_job_file_has_pending_default());
     assert(!deneb_pending_job_file_clear_default());
     long_fixture("G11\n");
 
-    /* A replacement can even reuse the same UUID, filename and tracker. */
+    /* Even the same clock sample, UUID, filename and tracker are insufficient. */
+    hold_deadline = 1;
     assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt));
     assert(!submit_upload(&upload, attempt));
     assert(finish_check() < 0 && !close(fd));
     assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
+    hold_deadline = 0;
+    assert(svc.upload.attempt.high != attempt.high || svc.upload.attempt.low != attempt.low);
     deneb_print_service_poll_job(&svc);
     assert(!deneb_pending_job_file_load_pending_default(&current));
     assert(current.tracker == upload.tracker && !strcmp(current.uuid, upload.uuid));
@@ -309,16 +373,33 @@ static void check_queued_upload(void)
         deneb_gcode_stream_close(&svc.job_stream);
         svc.finish_cleanup_pending = 1;
         assert(deneb_job_control_poll_finish_cleanup(&svc) == 1);
+        if (!busy) {
+            fail_digest_read = 1;
+            deneb_print_service_poll_job(&svc);
+            assert(!fail_digest_read && svc.upload.attempt.high && svc.upload_cleanup_warned);
+            assert(deneb_pending_job_file_has_pending_default());
+        }
         deneb_print_service_poll_job(&svc);
         if (busy) {
             assert(deneb_pending_job_file_has_pending_default() && !close(fd));
             deneb_print_service_poll_job(&svc);
         }
-        assert(!svc.upload.attempt && !svc.job_active);
+        assert(!svc.upload.attempt.high && !svc.job_active);
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
     }
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
+    /* A restarted service cannot infer the outcome of an earlier dispatch. */
+    assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt));
+    assert(!submit_upload(&upload, attempt) && !close(fd));
+    assert(!finish_check() && svc.job_active);
+    assert(deneb_pending_job_file_clear_if_idle(upload.uuid, confirm_idle) != 0);
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+    deneb_print_service_poll_job(&svc);
+    assert(deneb_pending_job_file_has_pending_default());
+    dispatch_upload(&upload, attempt, "invalid or expired queue start");
+    assert(!deneb_pending_job_file_clear_if_idle(upload.uuid, confirm_idle));
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
 }
 
@@ -465,9 +546,34 @@ static void check_admission(void)
         pthread_cond_wait(&gate, &lock);
     pthread_mutex_unlock(&lock);
     assert(svc.job_check && !deneb_print_service_poll_job(&svc));
+    pthread_mutex_lock(&retiring);
     assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
     assert(!svc.job_active && !svc.abort_cleanup_pending && !svc.flow.sent_count);
     assert(svc.job_stream.fd < 0 && svc.status.state == DENEB_PRINT_STATE_IDLE);
+
+    /* Keep the cancelled reader in cleanup until a real Continue has
+     * been refused, released its claim and survived the idle poll. */
+    deneb_pending_job_t queued;
+    deneb_pending_job_init(&queued, "sample.gcode");
+    strcpy(queued.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
+    queued.tracker = 123;
+    queued.print_core_change_required = 1;
+    strcpy(queued.origin_nozzle_id, "0.8 mm");
+    assert(!deneb_pending_job_write_default(&queued));
+    int fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    deneb_pending_job_file_t current;
+    deneb_pending_job_action_plan_t plan;
+    assert(fd >= 0 && !deneb_pending_job_file_load_conflict_default(&current));
+    assert(!deneb_pending_job_file_plan_action(&current, DENEB_PRINT_REQ_PREPARE, &plan));
+    assert(!deneb_pending_job_file_claim(fd, &plan));
+    dispatch_upload(&queued, plan.attempt, "previous file check still stopping");
+    deneb_pending_job_file_release_claim(fd, &plan);
+    assert(!close(fd));
+    deneb_print_service_poll_job(&svc);
+    assert(deneb_pending_job_file_has_conflict_default());
+    assert(!deneb_pending_job_file_clear_default());
+    assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
+    pthread_mutex_unlock(&retiring);
 
     /* A fresh check can start while the pipe is still open and empty. */
     restart(job);
