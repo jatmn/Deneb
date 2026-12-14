@@ -57,8 +57,12 @@ identity.
 
 - Startup fails closed if `/dev/ttyS1` cannot be opened. `--dry-run` is for
   host/lab debugging only and must not be used by packaged init scripts.
-- Native firmware probing adds bounded `M115` diagnostics while keeping normal
-  recurring polling on the stock-shaped `M105`/`M114` cadence.
+- The service tries `M115` up to six times per connection. A firmware name
+  alone leaves the machine and board unknown. A complete Connect reply
+  supplies all three fields. The parser accepts leading whitespace and an
+  optional `echo:` before `MACHINE_TYPE:`. Only whitespace may follow
+  the closing quote of `BUILD`. Retries wait for idle time and leave
+  recurring `M105`/`M114` polling in place.
 - Pause blocks new job lines, waits for queued motion (`M400`), turns the
   nozzle off (`M104 S0`), and requires a fresh `M114` report and ACK.
   Periodic position requests wait for this probe. The head stays in place.
