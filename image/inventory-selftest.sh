@@ -4,8 +4,53 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-commit=$(git -C "$here" rev-parse HEAD)
 cd "$tmp"
+# CI may have one shallow commit. Give the fixture a real parent, a
+# different current tree and a valid but unrelated commit with the same pins.
+repo="$tmp/deneb"
+original_commit=$(git -C "$here" rev-parse HEAD)
+bash "$here/source-tree.sh" snapshot "$here/.." "$original_commit" | tar -xf -
+cp "$here"/{inventory,source-tree,build,stage-packages}.sh "$repo/image/"
+here="$repo/image"
+export GIT_AUTHOR_NAME=Inventory GIT_AUTHOR_EMAIL=inventory@example.invalid
+export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
+git init -q "$repo"
+git -C "$repo" add -f .
+lvgl="$repo/ui/lib/lvgl"
+git init -q "$lvgl"
+mkdir "$lvgl/src"
+echo fixture > "$lvgl/src/module.c"
+touch "$lvgl/lvgl.h" "$lvgl/LICENCE.txt"
+git -C "$lvgl" add -f .
+git -C "$lvgl" commit -qm lvgl
+git -C "$repo" update-index --add --cacheinfo "160000,$(git -C "$lvgl" rev-parse HEAD),ui/lib/lvgl"
+git -C "$repo" commit -qm original
+commit=$(git -C "$repo" rev-parse HEAD)
+unrelated=$(git -C "$repo" commit-tree 'HEAD^{tree}' -m unrelated)
+[[ -z $(bash "$here/source-tree.sh" status "$repo" "$commit") ]]
+for file in LICENSE THIRD_PARTY_NOTICES.md COMPLIANCE.md notices/MPL-2.0.txt \
+            docs/SOURCE_PROVENANCE.md motion-controller/stock/README.md \
+            image/config.seed LICENSES/GPL-3.0-or-later.txt; do
+    echo changed >> "$repo/$file"
+    bash "$here/source-tree.sh" status "$repo" "$commit" | grep -Fx " M $file" >/dev/null
+done
+git -C "$repo" commit -qam newer
+[[ $(git -C "$repo" rev-parse HEAD) != "$commit" ]]
+# Materialize the build side after HEAD moved. Only the build gets the HEX
+# and the pinned LVGL files. Stage the packages without fetching OpenWrt.
+mkdir snapshot work work/package
+touch work/rules.mk
+bash "$here/source-tree.sh" snapshot "$repo" "$commit" | tar -xf - -C snapshot
+mkdir -p snapshot/deneb/ui/lib/lvgl
+git -C "$lvgl" archive "$(git -C "$repo" rev-parse "$commit:ui/lib/lvgl")" src '*.h' LICENCE.txt |
+    tar -xf - -C snapshot/deneb/ui/lib/lvgl
+bash snapshot/deneb/image/stage-packages.sh work "${commit:0:12}"
+[[ $(cat work/deneb-src/version) == "${commit:0:12}" ]]
+cmp "$lvgl/src/module.c" work/deneb-src/ui/lib/lvgl/src/module.c
+cmp "$repo/motion-controller/stock/cygnus-marlin.hex" work/deneb-src/motion-controller/stock/cygnus-marlin.hex
+for file in LICENSES/GPL-3.0-or-later.txt motion-controller/stock/README.md; do
+    git -C "$repo" cat-file blob "$commit:$file" | cmp "work/deneb-src/$file" -
+done
 mkdir build
 {
     printf 'deneb_commit=%s\n' "$commit"
@@ -59,6 +104,10 @@ reject_new() {
     fi
 }
 reject_new no_sums
+sed -i "s/^deneb_commit=.*/deneb_commit=$unrelated/" build/build-metadata.txt
+seal_build
+reject_new unrelated
+sed -i "s/^deneb_commit=.*/deneb_commit=$commit/" build/build-metadata.txt
 seal_build
 cp build/SHA256SUMS original.sums
 sed -i '/  packages.json$/d' build/SHA256SUMS
@@ -104,7 +153,8 @@ for file in image/build.sh image/config.seed image/patches/001-support-disabled-
             image/inventory.sh image/openwrt-pin.sh image/stage-packages.sh .gitmodules \
             common/lodepng/lodepng.c ui/CMakeLists.txt printsvc/CMakeLists.txt web/CMakeLists.txt \
             dfsvc/CMakeLists.txt assets/branding/deneb-boot-320x240.png tools/png-to-rgb565.c \
-            motion-controller/stock/README.md LICENSES/GPL-3.0-or-later.txt; do
+            motion-controller/stock/README.md LICENSES/GPL-3.0-or-later.txt LICENSE \
+            THIRD_PARTY_NOTICES.md COMPLIANCE.md notices/MPL-2.0.txt docs/SOURCE_PROVENANCE.md; do
     git -C "$here" cat-file blob "$commit:$file" > expected
     tar -xOf sources.tar "deneb/$file" | cmp expected -
 done

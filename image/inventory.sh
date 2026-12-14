@@ -117,12 +117,7 @@ config_digest=$(checked_hash openwrt.config)
 
 # Export the tracked Deneb sources and recipe at the build revision. Gitlinks
 # carry no source bytes. Keep the stock HEX out of this source archive.
-git -C "$root" -c tar.umask=0022 -c core.autocrlf=false archive --format=tar --prefix=deneb/ "$commit" -- \
-    common dfsvc printsvc ui web image ':!ui/lib/lvgl' .gitmodules \
-    assets/branding/deneb-boot-320x240.png assets/branding/deneb-splash.rgb565.sha256 \
-    tools/png-to-rgb565.c tools/check-{install-candidate,image-update,install-layout,stock-recovery}.sh \
-    LICENSE LICENSES REUSE.toml notices THIRD_PARTY_NOTICES.md COMPLIANCE.md \
-    docs/SOURCE_PROVENANCE.md motion-controller/stock/README.md |
+bash "$root/image/source-tree.sh" archive "$root" "$commit" |
     gzip -n > "$out/deneb-source.tar.gz"
 source_digest=$(sha "$out/deneb-source.tar.gz")
 jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lvgl "$lvgl" \

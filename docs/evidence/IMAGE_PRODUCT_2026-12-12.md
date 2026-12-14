@@ -66,9 +66,11 @@ SPDX document namespace.
 
 ### Host check on 2026-12-14
 
-The inventory self-test used synthetic build files and a real Deneb Git
-revision. It compared archived application, recipe, patch, artwork and
-notice files with the committed bytes. Reordering packages and changing
+The inventory self-test staged Deneb files in a temporary Git repository
+with a small LVGL fixture. After advancing the checkout it compared the
+package inputs and archived application, recipe, patch, artwork and notice
+files with the earlier revision. A commit outside that history was refused.
+Reordering packages and changing
 build time produced identical archives. The tool rejected stale checksums,
 dirty build metadata and conflicting OpenWrt, feed and LVGL revisions.
 The archive excludes the controller HEX, LVGL and upstream downloads.

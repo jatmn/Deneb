@@ -92,6 +92,10 @@ their sources before distribution.
 
 The inventory also includes `deneb-source.tar.gz` with Deneb's application
 sources, patches, image recipe and notices from the recorded Git commit.
+Clean builds export those inputs to a private directory at startup and
+add the pinned LVGL sources and stock controller HEX for the build only.
+Local builds with changes to these inputs use the checkout and carry a
+`-dirty` revision, which the inventory rejects.
 Run the tool in a checkout containing that commit in its history. It checks
 the build checksums and matches the OpenWrt, packages feed and LVGL pins
 against that revision. The archive digest is in `build.json` and
