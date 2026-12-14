@@ -115,6 +115,13 @@ With the printer off, back up and move at least one hidden file named
 `.deneb-printsvc.log.00.tmp` through `.deneb-printsvc.log.0f.tmp` out of
 `deneb-logs`. Deneb leaves these files intact if it cannot recover a record.
 
+SD rotation and oversized log recovery use separate `.next` and `.old`
+files with the same numbered prefixes. An interruption can leave these
+files outside the two live generations. The `.old` file can hold the
+original log. If all 16 pairs are occupied, rotation stops. With the
+printer off, back up the directory and move the recovery files out of
+`deneb-logs` to free a matching pair.
+
 The legacy service uses
 `/var/log/ultimaker/deneb-printsvc.log`, falling back to `/tmp`.
 Normal ACK, line-number, and `flow_last_response` churn is heartbeat-throttled

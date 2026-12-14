@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "diagnostics_log.h"
 #include "diagnostics_sd.h"
 #include "sd_card.h"
@@ -145,7 +145,24 @@ static bool replace_log, replace_dir;
 static bool fail_write, occupy_name;
 static const char *swap_slot;
 static bool fail_tail_read;
-static bool swap_during_copy, interrupt_copy;
+static bool interrupt_copy;
+static bool occupy_backup;
+static unsigned fail_move;
+int __real_renameat2(int from, const char *old, int to, const char *name, unsigned flags);
+int __wrap_renameat2(int from, const char *old, int to, const char *name, unsigned flags)
+{
+    assert(from == to && flags == RENAME_NOREPLACE);
+    if (occupy_backup && !strcmp(name, DENEB_SD_LOG_NAME DENEB_DIAG_PREVIOUS_SUFFIX)) {
+        occupy_backup = false;
+        FILE *other = fopen(PREVIOUS, "wx");
+        assert(other && fputs("private\n", other) >= 0 && !fclose(other));
+    }
+    if (fail_move && !--fail_move) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_renameat2(from, old, to, name, flags);
+}
 
 ssize_t __real_pwrite(int fd, const void *data, size_t length, off_t offset);
 ssize_t __wrap_pwrite(int fd, const void *data, size_t length, off_t offset)
@@ -154,10 +171,6 @@ ssize_t __wrap_pwrite(int fd, const void *data, size_t length, off_t offset)
         interrupt_copy = false;
         errno = ENOSPC;
         return -1;
-    }
-    if (swap_during_copy) {
-        swap_during_copy = false;
-        assert(!rename(PREVIOUS, "original") && !rename("replacement", PREVIOUS));
     }
     return __real_pwrite(fd, data, length, offset);
 }
@@ -536,6 +549,9 @@ int main(void)
     for (size_t i = 0; i < 2; ++i) {
         FILE *large = fopen(slots[i], "wx");
         assert(large && fputs(DENEB_SD_LOG_HEADER "old record\n", large) >= 0);
+        assert(!fseek(large, 16 * 1024, SEEK_SET) && fputc('\n', large) >= 0);
+        for (int line = 0; line < 256; ++line)
+            assert(fputs("retained record\n", large) >= 0);
         assert(!fseek(large, GENERATION + 100, SEEK_SET));
         assert(fputs("\nlast complete record\npartial", large) >= 0 && !fclose(large));
 #ifdef DENEB_STORAGE_SESSION
@@ -544,12 +560,21 @@ int main(void)
         assert(!attempt() && !fail_tail_read);
         assert(bytes(slots[i]) == original && contains(slots[i], "old record"));
         assert(contains(slots[i], "last complete record") && contains(slots[i], "partial"));
+        interrupt_copy = true;
+        assert(!attempt() && !interrupt_copy);
+        assert(bytes(slots[i]) == original && contains(slots[i], "old record"));
+        assert(contains(slots[i], "last complete record") && contains(slots[i], "partial"));
+        fail_move = 2;
+        assert(!attempt() && !fail_move);
+        assert(bytes(slots[i]) == original && contains(slots[i], "old record"));
+        assert(contains(slots[i], "last complete record") && contains(slots[i], "partial"));
 #endif
     }
     assert(attempt() && attempt());
     for (size_t i = 0; i < 2; ++i) {
         assert(bytes(slots[i]) <= GENERATION);
         assert(contains(slots[i], DENEB_SD_LOG_HEADER));
+        assert(contains(slots[i], "retained record"));
         assert(contains(slots[i], "last complete record") && !contains(slots[i], "partial"));
         assert(!unlink(slots[i]));
     }
@@ -576,7 +601,7 @@ int main(void)
         off_t size = bytes("replacement");
         swap_slot = targets[i];
         syncs = 0;
-        assert(!attempt() && syncs == 1);
+        assert(!attempt());
         assert(bytes(swap_slot) == size && contains(swap_slot, "private"));
         if (i < 2) {
             assert(bytes(CURRENT) == GENERATION && !unlink(PREVIOUS));
@@ -592,26 +617,41 @@ int main(void)
     assert(attempt());
     assert(bytes(CURRENT) > 0 && bytes(CURRENT) <= GENERATION);
     assert(bytes(PREVIOUS) == GENERATION && contains(PREVIOUS, "event=log_open"));
-    /* Reuse the pinned backup for the next full generation. */
+    /* Rotate only after the first new record has been staged. */
     full = fopen(CURRENT, "r+");
     assert(full && !fseek(full, 0, SEEK_END) && fputs("second generation\n", full) >= 0);
     assert(!fseek(full, GENERATION - 1, SEEK_SET));
     assert(fputc('\n', full) >= 0 && !fclose(full));
 #ifdef DENEB_STORAGE_SESSION
-    FILE *other_log = fopen("replacement", "wx");
-    assert(other_log && fputs("private\n", other_log) >= 0 && !fclose(other_log));
-    swap_during_copy = true;
-    assert(!attempt() && !swap_during_copy && bytes(CURRENT) == GENERATION);
+    struct stat pinned[2];
+    for (size_t i = 0; i < 2; ++i)
+        assert(!stat(slots[i], &pinned[i]));
+    /* Fail staging, each rename, and each sync through publication. */
+    for (unsigned step = 0; step <= 6; ++step) {
+        fail_write = step == 0;
+        fail_move = step <= 3 ? step : 0;
+        syncs = 0;
+        fail_sync = step > 3 ? step - 3 : 0;
+        assert(!attempt() && !fail_move && syncs >= fail_sync);
+        fail_sync = 0;
+        fail_write = false;
+        for (size_t i = 0; i < 2; ++i) {
+            struct stat st;
+            assert(!stat(slots[i], &st) && st.st_ino == pinned[i].st_ino);
+            assert(st.st_size == GENERATION);
+        }
+        assert(contains(CURRENT, "second generation"));
+        assert(contains(PREVIOUS, "event=log_open") && !contains(PREVIOUS, "second generation"));
+    }
+    /* A replacement arriving after the old backup has been parked
+     * must survive both publication and rollback. Preserve the displaced
+     * generation in the recovery slot if its name is no longer free. */
+    const char *parked = LOGS "/." DENEB_SD_LOG_NAME ".00.old";
+    occupy_backup = true;
+    assert(!attempt() && !occupy_backup && bytes(CURRENT) == GENERATION);
     assert(bytes(PREVIOUS) == 8 && contains(PREVIOUS, "private"));
-    assert(contains("original", "second generation") && !rename("original", PREVIOUS));
-    interrupt_copy = true;
-    assert(!attempt() && !interrupt_copy && bytes(CURRENT) == GENERATION);
-    assert(bytes(PREVIOUS) == sizeof(DENEB_SD_LOG_HEADER) - 1);
-    assert(contains(PREVIOUS, DENEB_SD_LOG_HEADER));
-    syncs = 0;
-    fail_sync = 2;
-    assert(!attempt() && syncs == 2 && bytes(CURRENT) == GENERATION);
-    fail_sync = 0;
+    assert(bytes(parked) == GENERATION && contains(parked, "event=log_open"));
+    assert(!unlink(PREVIOUS) && !rename(parked, PREVIOUS));
 #endif
     assert(attempt() && bytes(PREVIOUS) == GENERATION && contains(PREVIOUS, "second generation"));
 #ifndef DENEB_STORAGE_SESSION
