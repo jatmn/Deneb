@@ -203,6 +203,12 @@ static int normalize_log(int fd, off_t *size)
     int moved = 0;
     if (clip_log(fd, size, &moved) == 0)
         return 0;
+#ifdef DENEB_PRINTSVC_SD_LOG
+    /* Refuse an untouched generation on a failed scan or first copy.
+     * A later lease can retry after revalidating the file and header. */
+    if (!moved)
+        return -1;
+#else
     struct stat current;
     if (!moved && fstat(fd, &current) == 0 && current.st_size != *size) {
         /* The file changed before any record moved; clip what is there now. */
@@ -210,6 +216,7 @@ static int normalize_log(int fd, off_t *size)
         if (clip_log(fd, size, &moved) == 0)
             return 0;
     }
+#endif
     /* Drop partly moved records without losing the SD ownership marker. */
     if (*size <= DENEB_DIAG_GENERATION_BYTES || ftruncate(fd, LOG_PREFIX_BYTES) != 0)
         return -1;
@@ -279,11 +286,15 @@ static bool recoverable_stage(int fd)
 
 static int stage_log(int flags)
 {
-    for (unsigned i = 0; i < 16; ++i) {
+    static bool warned;
+    unsigned i;
+    for (i = 0; i < 16; ++i) {
         snprintf(stage, sizeof(stage), "." DENEB_SD_LOG_NAME ".%02x.tmp", i);
         int fd = openat(log_dir, stage, flags | O_CREAT | O_EXCL, 0600);
-        if (fd >= 0)
+        if (fd >= 0) {
+            warned = false;
             return fd;
+        }
         if (errno != EEXIST)
             break;
         struct stat st;
@@ -293,12 +304,18 @@ static int stage_log(int flags)
         if (fd < 0)
             continue;
         if (recoverable_stage(fd)) {
-            if (!publish_stage(fd))
+            if (!publish_stage(fd)) {
+                warned = false;
                 return fd;
+            }
             close(fd);
             break;
         }
         close(fd);
+    }
+    if (i == 16 && !warned) {
+        fputs("deneb-printsvc: no free log staging slot, check hidden files in deneb-logs\n", stderr);
+        warned = true;
     }
     stage[0] = '\0';
     return -1;
