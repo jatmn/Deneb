@@ -29,6 +29,7 @@ static const char *mounts = ROOT;
 static const char *sys_path = "/sys/devices/platform/usb1/1-1/host0/target0/block/sda/sda1";
 static unsigned opened, closed;
 static int busy;
+static int fail_move;
 static FILE *mock_info(const char *path, const char *mode)
 {
     assert(!strcmp(path, "/proc/self/mountinfo") && !strcmp(mode, "re"));
@@ -134,6 +135,11 @@ static long mock_syscall(long call, ...)
         assert(va_arg(args, int) == AT_FDCWD);
         assert(!strcmp(va_arg(args, const char *), "/mnt/sda1"));
         assert(va_arg(args, int) == MOVE_MOUNT_F_EMPTY_PATH);
+        if (fail_move) {
+            va_end(args);
+            errno = EBUSY;
+            return -1;
+        }
         if (replace_at == 2)
             ++sequence;
         mounts = replace_at == 3 ? "bad" : replace_at == 4 ?
@@ -207,6 +213,10 @@ int main(void)
     assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
     alarm(0);
     stall = 0;
+    fail_move = 1;
+    assert(!usb_media_set(true) && !opened && !rollback);
+    assert(access(DENEB_USB_RECEIPT, F_OK) < 0 && errno == ENOENT);
+    fail_move = 0;
     replace_at = 1;
     assert(!usb_media_set(true) && !opened && !rollback);
     replace_at = 2;

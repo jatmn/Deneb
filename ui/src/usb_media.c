@@ -316,10 +316,12 @@ static bool attach(int block, unsigned long long sequence)
         return false;
     bool ok = false;
     if (current(sequence) && mounted_state() == USB_CLOSED && empty_target() &&
-        remember(volume, sequence) &&
-        !syscall(SYS_move_mount, volume, "", AT_FDCWD, TARGET, MOVE_MOUNT_F_EMPTY_PATH)) {
-        ok = mounted_state() == USB_OPEN;
-        if (!ok) {
+        remember(volume, sequence)) {
+        if (syscall(SYS_move_mount, volume, "", AT_FDCWD, TARGET, MOVE_MOUNT_F_EMPTY_PATH)) {
+            unlink(DENEB_USB_RECEIPT);
+        } else if (mounted_state() == USB_OPEN) {
+            ok = true;
+        } else {
             /* This mount has never been offered to the operator. Undo
              * just our own attachment, even if the target was replaced. */
             char path[48];
