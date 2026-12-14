@@ -164,6 +164,18 @@ static void check_usb_review(void)
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     assert(has_text(root(), locale_get("update.incomplete")) && !has_text(root(), "test.gcode"));
     fail_read = false;
+    char path[48];
+    for (int i = 1; i <= 32; ++i) {
+        snprintf(path, sizeof(path), "usb/test%d.gcode", i);
+        assert(!close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    }
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *limited = lv_obj_get_child(root(), 1);
+    assert(lv_obj_get_child_count(limited) == 33 && has_text(limited, locale_get("print.limit")));
+    for (int i = 1; i <= 32; ++i) {
+        snprintf(path, sizeof(path), "usb/test%d.gcode", i);
+        assert(!unlink(path));
+    }
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     lv_obj_t *list = lv_obj_get_child(root(), 1);
     assert(lv_obj_get_child_count(list) == 1 && has_text(list, "test.gcode"));

@@ -45,6 +45,19 @@ int backend_send_gcode(const char *gcode)
 static mode_t fail_sync;
 static bool delay_exit;
 static pid_t delayed;
+static int lose_status;
+pid_t __real_waitpid(pid_t, int *, int);
+pid_t __wrap_waitpid(pid_t pid, int *status, int options)
+{
+    pid_t result = __real_waitpid(pid, status, options);
+    if (lose_status && result > 0 && !--lose_status) {
+        assert(WIFEXITED(*status) && !WEXITSTATUS(*status));
+        errno = ECHILD;
+        return -1;
+    }
+    return result;
+}
+
 int __real_kill(pid_t pid, int sig);
 int __wrap_kill(pid_t pid, int sig)
 {
@@ -460,6 +473,11 @@ int main(int argc, char **argv)
     char tmp[] = "./setup-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     create_uci();
+    /* Collect the commit elsewhere after a successful set and commit. */
+    lose_status = 2;
+    assert(deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
+           DENEB_SAVE_UNCONFIRMED);
+    assert(!lose_status && !unlink("deneb.system.language"));
     test_delayed_commit();
     lv_init();
     deneb_fonts_init();

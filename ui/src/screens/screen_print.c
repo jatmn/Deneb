@@ -136,11 +136,7 @@ static enum scan_result scan_print_files(const char *path)
             strlen(path) + 1 + strlen(ent->d_name) < MAX_FILE_PATH &&
             !fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW) && S_ISREG(entry.st_mode)) {
             if (file_count == MAX_FILES) {
-#ifdef DENEB_RAM_PREVIEW
-                result = SCAN_INCOMPLETE;
-#else
                 result = SCAN_LIMIT;
-#endif
                 break;
             }
             snprintf(file_entries[file_count].name, MAX_FILENAME, "%s", ent->d_name);
@@ -421,6 +417,7 @@ static void populate_file_list(void)
     enum scan_result scan = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR);
     const char *notice = scan == SCAN_UNAVAILABLE ? "preview.no_usb" :
                          scan == SCAN_INCOMPLETE ? "update.incomplete" :
+                         scan == SCAN_LIMIT ? "print.limit" :
                          file_count ? NULL : "print.no_files";
 #else
 #ifdef DENEB_IMAGE_STORAGE
