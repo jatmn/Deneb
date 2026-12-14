@@ -25,6 +25,7 @@ static unsigned inspections;
 static bool fail_worker;
 /* Exclude normal timeout as a reason for the blocked scan to exit. */
 static atomic_bool freeze_deadline, delay_reap;
+static int wait_error;
 static sem_t scan_reaped;
 int __real_clock_gettime(clockid_t, struct timespec *);
 int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
@@ -39,6 +40,11 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 pid_t __real_waitpid(pid_t, int *, int);
 pid_t __wrap_waitpid(pid_t pid, int *status, int options)
 {
+    if (options == WNOHANG && wait_error) {
+        errno = wait_error;
+        wait_error = 0;
+        return -1;
+    }
     if (options == WNOHANG && atomic_load(&delay_reap))
         return 0;
     int result;
@@ -51,6 +57,31 @@ pid_t __wrap_waitpid(pid_t pid, int *status, int options)
             assert(!sem_post(&scan_reaped));
     }
     return child;
+}
+
+static void check_failed_wait(int error)
+{
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+        alarm(5);
+        for (;;)
+            pause();
+    }
+    pid_t pending = 0;
+    wait_error = error;
+    atomic_store(&delay_reap, true);
+    assert(!usb_child_wait(pid, &pending, NULL));
+    assert(!wait_error && pending == pid);
+    siginfo_t info = {0};
+    assert(!waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
+    assert(info.si_pid == pid && info.si_code == CLD_KILLED && info.si_status == SIGKILL);
+    assert(!usb_child_finished(&pending) && pending == pid);
+    atomic_store(&delay_reap, false);
+    /* A second failed wait must still reap the exited child. */
+    wait_error = error;
+    assert(usb_child_finished(&pending) && !pending && !wait_error);
+    assert(__real_waitpid(pid, NULL, WNOHANG) < 0 && errno == ECHILD);
 }
 
 int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
@@ -764,6 +795,8 @@ int main(int argc, char **argv)
         mount_id = (unsigned)strtoul(argv[2], NULL, 10);
         return usb_scan_child(argv[2], argv[3], argv[4]);
     }
+    check_failed_wait(EIO);
+    check_failed_wait(ECHILD);
     char tmp[] = "./preview-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     lv_init();
