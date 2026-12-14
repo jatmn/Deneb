@@ -60,10 +60,11 @@ The official image and its checksum are linked in
 
 **Do not start the printer with reset held and USB storage connected.**
 On the test printer, the menu can time out and start USB recovery
-automatically, risking a firmware overwrite. One supervised
+automatically, risking a firmware overwrite. After one supervised
 [reset-button recovery](/docs/quick-start/#recovery-and-the-way-back)
-restored UltiMaker 1.5.3 from the earlier Deneb install. The
-printer rebuilt its writable settings area. Settings may be lost.
+on an earlier Deneb install, the printer reported UltiMaker 1.5.3
+and stock services started. Printing remains unverified. The printer
+rebuilt its writable settings area. Settings may be lost.
 There is no supported self-service procedure yet.
 
 Factory reset on the Deneb touchscreen resets local settings. It does not put

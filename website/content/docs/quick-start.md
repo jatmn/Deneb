@@ -99,14 +99,23 @@ What to expect from that install:
   <p>Do not try this recovery route. For developer RAM tests, keep USB storage disconnected until you confirm the bootloader command prompt on the serial console. The menu itself is not the prompt.</p>
 </div>
 
-One supervised test restored UltiMaker firmware 1.5.3 on a working
-printer running the [earlier Deneb install](/docs/earlier-install/).
-The bootloader started USB recovery without a menu selection. The
-printer rebuilt the area that stores settings. **Assume you can lose
-your settings.**
+In one supervised test on a printer running the
+[earlier Deneb install](/docs/earlier-install/), the bootloader started
+USB recovery without a menu selection. After restart, the printer
+reported UltiMaker 1.5.3 and stock services started. The owner saw
+the stock setup screen without alerts. Touch input, controller
+communication, temperatures and printing remain unverified.
+The printer rebuilt the area that stores settings.
+**Assume you can lose your settings.**
+
+The first 324 firmware blocks already matched the USB file and stayed
+unchanged. After startup, the bytes where the settings area begins
+differed from the file’s final 179 bytes. The reason is unknown.
+The serial connection gave no reliable write result. The test did
+not include a full readback before Linux started.
 
 Before offering an install file, Deneb still needs to demonstrate
-recovery after a failed installation and a return to UltiMaker firmware
+recovery after a failed install and a return to UltiMaker firmware
 from the new Deneb image.
 
 ### Garbled or repeating USB serial output
@@ -124,8 +133,13 @@ Keep one serial connection open throughout the boot. Never press
 Enter to get a fresh prompt after USB starts. It can repeat the last
 command. **If recovery may be writing flash, keep power and USB
 connected.** A dark screen or silent console cannot tell you when
-the write has finished. Only for a stopped RAM test with no recovery
-file on the stick, switch the printer off before removing the stick.
+the write has finished.
+
+Before a RAM test, show hidden files and file extensions on a computer
+and check the top level of the USB drive. If you see `omega2.bin` in any
+mix of upper and lower case, or cannot check, leave the drive out.
+If the RAM test stops in the bootloader and you confirmed beforehand
+that the file was absent, switch off before removing the stick.
 Restart with reset released and the stick out.
 See the [USB serial workaround](https://github.com/jatmn/Deneb/blob/main/image/README.md#unreliable-usb-serial-adapters)
 for clearing a repeating packet on the host and checking damaged replies.
@@ -151,7 +165,7 @@ It is updated in the same change that starts or finishes a step.
 | Step | What it delivers | State |
 | ---: | --- | --- |
 | 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | **Done on one printer.** Build `961ed38` showed live temperatures. In one run, all five taps landed within 15 pixels per axis. Five of 20 earlier taps missed that limit. The test cannot tell how much of the error came from finger placement or the sensor. Short and long reset presses caused no reboot. The USB file matched its checksum. The image started, but three incomplete checksum replies left the copy in memory unverified. All six flash checks matched. They excluded the writable overlay. An earlier build switched the backlight without a buzz |
-| 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | **Partial.** USB recovery restored UltiMaker 1.5.3 on one working printer running the earlier Deneb install. Its writable settings area was rebuilt. [Recovery after a failed install and return from the new image](#recovery-and-the-way-back) remain untested |
+| 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | **Partial.** After USB recovery on one earlier Deneb install, the printer reported UltiMaker 1.5.3 and stock services started. The first 324 firmware blocks stayed unchanged. The final 179 bytes differed from the file after startup for an unknown reason. Printing remains unverified. [Recovery after a failed install and return from the new image](#recovery-and-the-way-back) remain untested |
 | 3 | Deneb's own tool writes the motion-controller firmware | The native tool checked the supplied firmware and passed a complete simulated write and readback. The RAM image can only inspect the file. No printer has been programmed with this tool |
 | 4 | Install from UltiMaker firmware with one file | Private offline checks passed under both filenames. No installer is available. Both screens still need testing |
 | 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | On one printer, build `990bce4` showed the full-screen artwork through startup. A light moved back and forth with occasional pauses. The screen stays black while the bootloader loads the test image from USB. The USB file matched its checksum. The RAM check used three partial CRC32 readings because no complete reply came through. An earlier RAM test detected two card partitions without mounting them. Computer tests cover update signatures and controller contents, setup, HTTPS, SSH controls and reset confirmation. A separate RAM preview adds touchscreen setup, temporary settings, read-only card information and an optional HTTPS dashboard. Three loads stopped before Deneb started. A fourth reached setup and the menus with live readings. The RAM checksum was partial and the USB shutdown reply was garbled. The printer returned to installed firmware with all six measured flash ranges unchanged. The comparison excluded the writable overlay. Local HTTPS worked with a TLS 1.3 test client. The built-in downloader failed the handshake. Access from another device remains untested. Neither RAM build can install updates, format a card or reset the printer. No release is available |

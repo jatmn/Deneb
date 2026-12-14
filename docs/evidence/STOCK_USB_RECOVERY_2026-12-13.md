@@ -1,9 +1,12 @@
 # Step 2 — stock USB recovery on one UltiMaker 2+ Connect
 
-**TARGET · 2026-12-13.** The stock bootloader restored UltiMaker 1.5.3
-from USB on a working printer running the older Deneb overlay. The
-stock menu, print service and coordinator started. The writable
-overlay was rebuilt. Assume settings can be lost.
+**TARGET · 2026-12-13.** After automatic USB recovery on one printer
+that previously booted the legacy Deneb overlay, Linux reported
+UltiMaker 1.5.3. It rebuilt the writable overlay and started the stock
+menu process, print service and coordinator. Assume settings can be lost.
+The owner saw the stock setup screen. Touch input, controller
+communication, temperatures and printing remain unverified.
+A full image match remains unproven.
 
 This exercised the first write in [Phase 0 item 4](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline).
 The new Deneb image has never been installed on this printer.
@@ -72,9 +75,12 @@ root filesystem by SHA-256. The first process check missed the stock
 services during startup. A later check found the stock menu, print
 service and coordinator running. The print service held the controller
 UART. Deneb's UI and print service were absent from the process list.
-An open UART alone cannot prove controller communication. The
-serial checks did not establish what the touchscreen displayed or
-whether the controller reported normal temperatures.
+An open UART alone cannot prove controller communication or
+establish whether the controller reported normal temperatures.
+
+The owner separately confirmed that the stock setup screen appeared
+with no alerts or unexpected activity. This confirms what the panel
+displayed at startup. The test did not exercise setup or printing.
 
 The bootloader, environment, factory data, kernel, user partition and
 first 324 firmware blocks of 64 KiB each matched the saved SHA-256
@@ -84,12 +90,14 @@ already showed that the stock file and those first 21,233,664 firmware
 bytes were identical. Those matches protect against unexpected changes
 but cannot distinguish this recovery from an ordinary reboot.
 
-The final 179 file bytes overlap the start of the writable overlay.
+The final 179 file bytes overlap the start of the writable overlay
+at firmware offset `0x1440000`.
 Linux initially used a temporary overlay. JFFS2 found the end marker
 at offset zero, reported clearing blocks after it and mounted the
 writable overlay. After startup, the 179-byte sample matched the old
 backup at that offset and differed from the recovery file's trailer.
-This small sample does not establish that old settings survived.
+The reason for the difference is unknown. This small sample does not
+establish that old settings survived.
 The overlay rebuild and transition from legacy Deneb to stock services
 are the evidence of recovery. There was no readback of the full
 application between the write and Linux starting.
