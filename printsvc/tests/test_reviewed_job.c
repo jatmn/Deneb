@@ -5,11 +5,37 @@
 
 #include <assert.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+/* Hold a real preflight read until the service has processed Stop. */
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gate = PTHREAD_COND_INITIALIZER;
+static int block_read, entered;
+ssize_t __real_pread(int fd, void *buf, size_t n, off_t pos);
+ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t pos)
+{
+    pthread_mutex_lock(&lock);
+    if (block_read) {
+        entered = 1;
+        pthread_cond_signal(&gate);
+        while (block_read)
+            pthread_cond_wait(&gate, &lock);
+    }
+    pthread_mutex_unlock(&lock);
+    return __real_pread(fd, buf, n, pos);
+}
+
+/* A future rewrite refusal must be caught even when the opcode is legal. */
+int __real_deneb_gcode_rewrite_special(const char *line, deneb_gcode_rewrite_t *rewrite);
+int __wrap_deneb_gcode_rewrite_special(const char *line, deneb_gcode_rewrite_t *rewrite)
+{
+    return !strcmp(line, "G280 S777") ? -1 : __real_deneb_gcode_rewrite_special(line, rewrite);
+}
 
 /* Simulate a filesystem whose timestamp granularity misses an edit. */
 static struct stat original;
@@ -34,10 +60,14 @@ static void fixture(int value)
 }
 
 static deneb_print_service_t svc;
+static int finish_check(void);
 static void refuse(const char *frame)
 {
     char reply[256];
-    assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) < 0);
+    int rc = deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
+    if (svc.job_check)
+        rc = finish_check();
+    assert(rc < 0);
     assert(!svc.job_active && svc.job_stream.fd < 0);
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
 }
@@ -54,13 +84,33 @@ static void long_fixture(const char *tail)
     assert(!fclose(f));
 }
 
+static int finish_check(void)
+{
+    int result = 0;
+    while (svc.job_check) {
+        result = deneb_print_service_poll_job(&svc);
+        if (svc.job_check)
+            usleep(1000);
+    }
+    return result;
+}
+
+static void restart(const char *job)
+{
+    char reply[256];
+    while (deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply))) {
+        assert(strstr(reply, "previous file check still stopping"));
+        usleep(1000);
+    }
+}
+
 static void check_admission(void)
 {
     const char *job = "JOB<{\"file\":\"sample.gcode\",\"uuid\":\"check\","
                       "\"bedTset\":40,\"headTset\":175}";
     char reply[256], frame[512], token[65], line[256];
     deneb_print_job_file_metadata_t meta;
-    const char *bad[] = {"G10", "g011", "N3G10*4", "G1 X1G11", "M302 S0"};
+    const char *bad[] = {"G10", "g011", "N3G10*4", "G1 X1G11", "M302 S0", " G280 S777 ;test"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
         FILE *f = fopen("sample.gcode", "w");
         assert(f && fprintf(f, "; test\r\nG1 X1\r\n%s", bad[i]) > 0 && !fclose(f));
@@ -73,34 +123,78 @@ static void check_admission(void)
         assert(!svc.heater_wait.active && !svc.job_prepare_stage && !svc.flow.sent_count);
     }
 
+    const char *empty[] = {"", ";TIME:42\n  ;ignored\r\n", "  M117 G11\n"};
+    for (size_t i = 0; i < sizeof(empty) / sizeof(empty[0]); ++i) {
+        FILE *f = fopen("sample.gcode", "w");
+        assert(f && fputs(empty[i], f) >= 0 && !fclose(f));
+        refuse(job);
+        assert(strstr(svc.status.error.detail, "no commands"));
+        assert(!svc.heater_wait.active && !svc.job_prepare_stage && !svc.flow.sent_count);
+    }
+    FILE *broken = fopen("sample.gcode", "w");
+    assert(broken && fputs("G1 X2\rG1 X3\n", broken) >= 0 && !fclose(broken));
+    refuse(job);
+    assert(strstr(svc.status.error.detail, "line 1"));
+
     long_fixture("G11");
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
     assert(svc.job_active && !svc.flow.sent_count);
     assert(!svc.heater_wait.active && !svc.status.bed_t_set && !svc.status.head_t_set);
     assert(deneb_printsvc_ipc_handle_frame(&svc, "PAUSE<{}", reply, sizeof(reply)) < 0);
     assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M104 S100\"]", reply, sizeof(reply)) < 0);
-    for (int i = 0; i < 32 && svc.job_active; ++i)
-        deneb_print_service_poll_job(&svc);
+    assert(finish_check() < 0);
     assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.flow.sent_count);
     assert(!svc.status.fault && svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(!svc.heater_wait.active && !svc.job_prepare_stage);
     assert(strstr(svc.status.error.detail, "line 3"));
 
-    long_fixture("G1 X3\r\n");
+    fixture(1);
+    pthread_mutex_lock(&lock);
+    block_read = 1;
+    pthread_mutex_unlock(&lock);
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    pthread_mutex_lock(&lock);
+    while (!entered)
+        pthread_cond_wait(&gate, &lock);
+    pthread_mutex_unlock(&lock);
+    assert(svc.job_check && !deneb_print_service_poll_job(&svc));
     assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
     assert(!svc.job_active && !svc.abort_cleanup_pending && !svc.flow.sent_count);
     assert(svc.job_stream.fd < 0 && svc.status.state == DENEB_PRINT_STATE_IDLE);
 
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
-    assert(!truncate("sample.gcode", 15));
+    refuse(job); /* A stuck worker cannot stack another reader. */
+    assert(strstr(svc.status.error.detail, "still stopping"));
+    pthread_mutex_lock(&lock);
+    block_read = 0;
+    pthread_cond_signal(&gate);
+    pthread_mutex_unlock(&lock);
+    restart(job);
+    assert(!finish_check());
+    assert(!truncate("sample.gcode", 5));
     assert(deneb_print_service_poll_job(&svc) < 0);
     assert(!svc.job_active && !svc.flow.sent_count && svc.job_stream.fd < 0);
 
-    long_fixture("G100\r\nM117 G11\n;G10\nG280\n");
+    /* Identical file size and timestamps do not authorize changed bytes.
+     * The second command straddles the block boundary after the long comment. */
+    long_fixture("G1 X3\n");
+    assert(!stat("sample.gcode", &original));
+    mask_times = 1;
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
-    for (int i = 0; i < 32 && !svc.flow.sent_count; ++i)
-        assert(deneb_print_service_poll_job(&svc) >= 0);
+    assert(!finish_check());
+    int changed = open("sample.gcode", O_WRONLY);
+    assert(changed >= 0 && pwrite(changed, "9", 1, original.st_size - 2) == 1);
+    assert(!close(changed));
+    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
+    assert(!strcmp(line, "G1 X1"));
+    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) < 0);
+    mask_times = 0;
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+
+    long_fixture("G100\r\n  M117 G11\n;G10\nG280\n");
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(!finish_check());
+    assert(deneb_print_service_poll_job(&svc) >= 0);
     assert(svc.job_active && svc.flow.sent_count && svc.job_stream.line_number == 0);
     assert(svc.heater_wait.active && svc.status.bed_t_set == 40 && svc.status.head_t_set == 175);
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
@@ -142,12 +236,13 @@ int main(void)
     assert(fd >= 0 && !deneb_print_job_review(fd, &meta, token));
     assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
     assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!finish_check());
     assert(svc.job_active && svc.status.time_total == 42);
     assert(!strcmp(svc.status.source, "USB"));
     assert(!unlink("sample.gcode") && !close(fd));
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
     assert(!strcmp(line, "M105"));
-    deneb_gcode_stream_close(&svc.job_stream);
+    deneb_print_service_close(&svc);
     assert(!unlink("old.gcode") && !chdir("/") && !rmdir(directory));
     return 0;
 }

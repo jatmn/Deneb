@@ -413,18 +413,31 @@ static void check_acceptance(void)
 /* The fixture never touches the system thumbnail. */
 void __wrap_deneb_print_job_file_clear_active_thumbnail(void) {}
 
+static int accept_small(deneb_print_service_t *svc, const deneb_command_t *cmd,
+                        char *reply, size_t size)
+{
+    int rc = deneb_job_control_accept(svc, cmd, reply, size);
+    while (svc->job_check) {
+        usleep(1000);
+        rc = deneb_print_service_poll_job(svc);
+        if (rc < 0)
+            snprintf(reply, size, "%s", svc->status.error.detail);
+    }
+    return rc;
+}
+
 static void check_job(void)
 {
     deneb_print_service_t svc;
     deneb_print_service_init(&svc);
     char reply[128];
     deneb_command_t cmd = {.type = DENEB_COMMAND_JOB, .file = "test.gcode"};
-    assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
+    assert(accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(!deneb_background_action_running(SD_LOCK)); /* open failure */
 
     /* Linux opens a directory read-only, then fails the metadata read. */
     assert(!mkdir(cmd.file, 0700));
-    assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
+    assert(accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(strstr(reply, "failed to read print job file"));
     assert(svc.status.error.code == DENEB_ERROR_STORAGE);
     assert(!svc.job_active && !svc.job_prepare_stage && !svc.heater_wait.active);
@@ -436,34 +449,44 @@ static void check_job(void)
     /* Admission refusal and Stop during a longer scan both release the
      * shared card lease without sending a job or cleanup command. */
     put(cmd.file, "G1 X1\nG10\n");
-    assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
+    assert(accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(strstr(reply, "line 2") && !deneb_background_action_running(SD_LOCK));
     FILE *job = fopen(cmd.file, "w");
     assert(job && fprintf(job, ";%32768s\nG11\n", "") > 0 && !fclose(job));
     assert(!deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)));
-    assert(svc.job_stream.check.pending && deneb_background_action_running(SD_LOCK));
+    assert(svc.job_check);
+    while (!deneb_background_action_running(SD_LOCK))
+        usleep(1000);
     assert(!deneb_job_control_abort(&svc, reply, sizeof(reply)));
-    assert(!deneb_background_action_running(SD_LOCK) && !svc.flow.sent_count);
-    assert(!deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)));
-    for (int i = 0; i < 10 && svc.job_active; ++i)
+    /* The cancelled worker keeps its lease until its final read returns. */
+    while (deneb_background_action_running(SD_LOCK))
+        usleep(1000);
+    assert(!svc.flow.sent_count);
+    while (deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply))) {
+        assert(strstr(reply, "previous file check still stopping"));
+        usleep(1000);
+    }
+    while (svc.job_check) {
         deneb_print_service_poll_job(&svc);
+        usleep(1000);
+    }
     assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.flow.sent_count);
     assert(!deneb_background_action_running(SD_LOCK));
 
     /* An ordinary readable job without optional metadata is still valid. */
-    put(cmd.file, "; fixture\n");
+    put(cmd.file, "; fixture\nG1 X1\n");
     identity(CID, 'b');
-    assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
+    assert(accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(!svc.job_active && strstr(reply, "storage unavailable"));
     identity(CID, 'a');
-    assert(!deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)));
+    assert(!accept_small(&svc, &cmd, reply, sizeof(reply)));
     assert(svc.job_active && deneb_background_action_running(SD_LOCK));
     svc.status.fault = 1;
     assert(deneb_print_service_poll_job(&svc) < 0);
     assert(!deneb_background_action_running(SD_LOCK));
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
-    assert(!deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)));
+    assert(!accept_small(&svc, &cmd, reply, sizeof(reply)));
     deneb_print_service_close(&svc);
     assert(!deneb_background_action_running(SD_LOCK));
 }

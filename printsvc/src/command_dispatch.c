@@ -24,7 +24,7 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
         deneb_command_reply_json(reply, reply_sz, "stale", "Print job changed");
         return -1;
     }
-    if (svc->job_stream.check.pending && cmd->type != DENEB_COMMAND_ABORT &&
+    if (svc->job_check && cmd->type != DENEB_COMMAND_ABORT &&
         cmd->type != DENEB_COMMAND_CHECK_IDLE) {
         deneb_command_reply_error(reply, reply_sz, "checking job file");
         return -1;

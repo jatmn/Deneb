@@ -94,6 +94,7 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     src/gcode_stream.c
     src/heater_wait.c
     src/ipc_frame.c
+    src/job_check.c
     src/job_control.c
     src/job_lifecycle.c
     src/job_streamer.c
@@ -131,6 +132,7 @@ set_source_files_properties(
 )
 
 add_library(deneb-printsvc-core STATIC ${DENEB_PRINTSVC_LIB_SOURCES})
+target_link_libraries(deneb-printsvc-core PUBLIC pthread)
 
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 option(DENEB_STORAGE_SESSION "Build a manual existing-card probe for supervised RAM use" OFF)
@@ -152,7 +154,6 @@ if(DENEB_IMAGE_STORAGE)
     if(NOT DENEB_PRINTSVC_STATUS_ONLY)
         target_sources(deneb-printsvc-core PRIVATE src/diagnostics_sd.c)
         target_compile_definitions(deneb-printsvc-core PRIVATE DENEB_PRINTSVC_SD_LOG)
-        target_link_libraries(deneb-printsvc-core PUBLIC pthread)
     endif()
     add_executable(deneb-storage-status src/storage_status.c)
     target_link_libraries(deneb-storage-status PRIVATE deneb-printsvc-core)
@@ -213,6 +214,7 @@ target_compile_options(deneb-printsvc-tests PRIVATE -UNDEBUG)
 target_link_libraries(deneb-printsvc-tests PRIVATE
     deneb-printsvc-core
     "-Wl,--wrap=deneb_gcode_stream_close"
+    "-Wl,--wrap=deneb_job_check_begin"
     "-Wl,--wrap=deneb_service_context_monotonic_ms"
 )
 
@@ -244,7 +246,7 @@ if(BUILD_HOST_STUB)
     add_executable(deneb-reviewed-job-tests tests/test_reviewed_job.c)
     target_compile_options(deneb-reviewed-job-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-reviewed-job-tests PRIVATE deneb-printsvc-core
-        "-Wl,--wrap=fstat")
+        "-Wl,--wrap=fstat" "-Wl,--wrap=pread" "-Wl,--wrap=deneb_gcode_rewrite_special")
     add_test(NAME deneb-reviewed-job-tests COMMAND deneb-reviewed-job-tests)
     set_tests_properties(deneb-reviewed-job-tests PROPERTIES TIMEOUT 5)
 
@@ -304,11 +306,12 @@ if(BUILD_HOST_STUB)
         -Wl,--wrap=renameat2)
 
     add_executable(deneb-storage-tests tests/test_sd_card.c
-        src/job_control.c src/service.c src/service_context.c)
+        src/job_check.c src/job_control.c src/service.c src/service_context.c)
     target_compile_definitions(deneb-storage-tests PRIVATE DENEB_IMAGE_STORAGE)
     target_link_libraries(deneb-storage-tests PRIVATE deneb-printsvc-core
         -Wl,--wrap=deneb_print_job_file_clear_active_thumbnail)
     add_test(NAME deneb-storage-tests COMMAND deneb-storage-tests)
+    set_tests_properties(deneb-storage-tests PROPERTIES TIMEOUT 30)
 
     add_executable(deneb-motion-firmware-verify-fsync-probe
         src/motion_firmware_verify.c

@@ -1,0 +1,180 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#include "job_check.h"
+#include "print_job_review.h"
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* One reader per service process, including a cancelled reader still in
+ * kernel I/O. No worker ever references the service or the caller's command. */
+static atomic_flag occupied = ATOMIC_FLAG_INIT;
+struct deneb_job_check {
+    atomic_bool released, large;
+    char path[256], review[65];
+    deneb_gcode_stream_t stream;
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t storage;
+#endif
+    deneb_error_t error;
+    int seconds;
+};
+
+static void dispose(struct deneb_job_check *check)
+{
+    if (check->stream.fd >= 0)
+        deneb_gcode_stream_close(&check->stream);
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_release(&check->storage);
+#endif
+    free(check);
+    atomic_flag_clear(&occupied);
+}
+
+static deneb_error_t inspect(struct deneb_job_check *check)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    if (deneb_sd_acquire(&check->storage) < 0)
+        return deneb_error_make(DENEB_ERROR_STORAGE, "storage unavailable or maintenance active");
+#endif
+    deneb_gcode_stream_t *stream = &check->stream;
+    if (atomic_load(&check->released) || deneb_gcode_stream_open(stream, check->path))
+        return deneb_error_make(DENEB_ERROR_STORAGE, "failed to open job file");
+    struct stat original;
+    if (fstat(stream->fd, &original) || !S_ISREG(original.st_mode))
+        return deneb_error_make(DENEB_ERROR_STORAGE, "failed to read print job file");
+    if (original.st_size > 16384)
+        atomic_store(&check->large, true);
+
+    deneb_print_job_file_metadata_t meta;
+    deneb_print_job_file_metadata_init(&meta);
+    int result;
+    if (check->review[0]) {
+        char actual[65];
+        result = deneb_print_job_review(stream->fd, &meta, actual);
+        if (result < 0 || strcmp(check->review, actual) ||
+            !deneb_print_job_file_has_extension(check->path, ".gcode"))
+            return deneb_error_make(DENEB_ERROR_COMMAND, "reviewed print file changed");
+    } else {
+        /* Never reopen a possibly replaced directory entry for metadata. */
+        char proc[48];
+        snprintf(proc, sizeof(proc), "/proc/self/fd/%d", stream->fd);
+        result = deneb_print_job_file_metadata_load(proc, &meta);
+        if (result < 0)
+            return deneb_error_make(DENEB_ERROR_STORAGE, "failed to read print job file");
+    }
+    char reason[256] = "";
+    if (deneb_print_job_file_check_build_volume(&meta, reason, sizeof(reason)) < 0)
+        return deneb_error_make(DENEB_ERROR_COMMAND, reason);
+    if (!result && meta.print_time_seconds > 0)
+        check->seconds = meta.print_time_seconds;
+
+    unsigned long line;
+    int rc = deneb_gcode_stream_check(stream, &original, &check->released, &line);
+    if (rc > 0)
+        return deneb_error_make(DENEB_ERROR_COMMAND, "print job has no commands");
+    if (rc < 0) {
+        if (!line)
+            return deneb_error_make(DENEB_ERROR_STORAGE, "print job changed or unreadable");
+        snprintf(reason, sizeof(reason), "unsupported or malformed G-code on line %lu", line);
+        return deneb_error_make(DENEB_ERROR_COMMAND, reason);
+    }
+    return (deneb_error_t){0};
+}
+
+static void *run_check(void *arg)
+{
+    struct deneb_job_check *check = arg;
+    check->error = inspect(check);
+    /* Last owner disposes. The exchange publishes all fields to poll, or
+     * observes cancellation and cleans up after the blocked read returns. */
+    if (atomic_exchange(&check->released, true))
+        dispose(check);
+    return NULL;
+}
+
+void deneb_job_check_cancel(deneb_print_service_t *svc)
+{
+    struct deneb_job_check *check = svc->job_check;
+    svc->job_check = NULL;
+    if (check && atomic_exchange(&check->released, true))
+        dispose(check);
+}
+
+int deneb_job_check_poll(deneb_print_service_t *svc, int *seconds)
+{
+    struct deneb_job_check *check = svc->job_check;
+    if (!atomic_load(&check->released))
+        return 1;
+    svc->job_check = NULL;
+    int failed = check->error.code != DENEB_ERROR_NONE;
+    if (failed) {
+        svc->status.error = check->error;
+    } else {
+        *seconds = check->seconds;
+        svc->job_stream = check->stream;
+        check->stream.fd = -1;
+#ifdef DENEB_IMAGE_STORAGE
+        svc->storage = check->storage;
+        check->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
+#endif
+    }
+    dispose(check);
+    return failed ? -1 : 0;
+}
+
+int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd,
+                          int *seconds)
+{
+    if (atomic_flag_test_and_set(&occupied)) {
+        svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE, "previous file check still stopping");
+        return -1;
+    }
+    struct deneb_job_check *check = calloc(1, sizeof(*check));
+    if (!check) {
+        atomic_flag_clear(&occupied);
+        goto failed;
+    }
+    check->stream.fd = -1;
+#ifdef DENEB_IMAGE_STORAGE
+    check->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
+#endif
+    atomic_init(&check->released, false);
+    atomic_init(&check->large, false);
+    snprintf(check->path, sizeof(check->path), "%s", cmd->file);
+    snprintf(check->review, sizeof(check->review), "%s", cmd->review);
+    pthread_attr_t attr;
+    pthread_t thread;
+    int rc = pthread_attr_init(&attr);
+    if (!rc) {
+        rc = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (!rc)
+            rc = pthread_create(&thread, &attr, run_check, check);
+        pthread_attr_destroy(&attr);
+    }
+    if (rc) {
+        dispose(check);
+        goto failed;
+    }
+    svc->job_check = check;
+    /* Keep immediate replies for short local jobs within one active status
+     * interval. A slow device never holds up the control loop indefinitely. */
+    struct timespec start, now;
+    if (clock_gettime(CLOCK_MONOTONIC, &start))
+        return 1;
+    while (!atomic_load(&check->released)) {
+        if (atomic_load(&check->large) || clock_gettime(CLOCK_MONOTONIC, &now) ||
+            (now.tv_sec - start.tv_sec) * 1000LL +
+                (now.tv_nsec - start.tv_nsec) / 1000000 >= 40)
+            return 1;
+        nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
+    }
+    return atomic_load(&check->large) ? 1 : deneb_job_check_poll(svc, seconds);
+
+failed:
+    svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE, "cannot start print file check");
+    return -1;
+}

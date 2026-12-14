@@ -20,6 +20,7 @@
 #include "json_file.h"
 #include "json_string.h"
 #include "job_control.h"
+#include "job_check.h"
 #include "job_lifecycle.h"
 #include "job_streamer.h"
 #include "background_action.h"
@@ -95,6 +96,21 @@ long long __wrap_deneb_service_context_monotonic_ms(void)
 
 static void write_build_volume_fixture(const char *path,
                                        const char *bounds_metadata);
+
+/* These synchronous controller fixtures start at the admission decision.
+ * Let a delayed host worker finish. test_reviewed_job covers the live
+ * service polls, including Stop while a storage read is blocked. */
+int __real_deneb_job_check_begin(deneb_print_service_t *, const deneb_command_t *, int *);
+int __wrap_deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd,
+                                 int *seconds)
+{
+    int rc = __real_deneb_job_check_begin(svc, cmd, seconds);
+    while (rc > 0) {
+        usleep(1000);
+        rc = deneb_job_check_poll(svc, seconds);
+    }
+    return rc;
+}
 
 static unsigned int gcode_stream_close_calls;
 void __real_deneb_gcode_stream_close(deneb_gcode_stream_t *stream);
@@ -6045,6 +6061,7 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.job_queue_depth == 1);
     assert(svc.status.job_line_number == 2);
     assert(svc.status.planner_starvation_count == 1);
+    deneb_print_service_close(&svc);
     remove(job_path);
 }
 
@@ -7683,7 +7700,6 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
     snprintf(frame, sizeof(frame),
              "JOB<{\"file\":\"%s\",\"bedTset\":45,\"headTset\":180}", path);
     assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) == 0);
-    assert(unlink(path) == 0);
     assert(svc.heater_wait.active);
 
     test_monotonic_ms = 1000;
@@ -7728,6 +7744,7 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
 
     close(wire[1]);
     deneb_print_service_close(&svc);
+    assert(unlink(path) == 0);
     test_monotonic_ms = -1;
 }
 
