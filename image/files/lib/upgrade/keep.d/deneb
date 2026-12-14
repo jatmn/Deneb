@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+# OpenWrt already keeps /etc/config, /etc/dropbear and /etc/shadow.
+# Select individual settings, never all of /etc/deneb or the mounted card.
+/etc/deneb/card.cid
+/etc/deneb/setup-v1.complete
+/etc/deneb/tls/server.pem
+/etc/deneb/web-auth.conf
+# OpenWrt saves disabled services, but this image ships Dropbear disabled.
+# Preserve both links created by rc.common when the owner enables it.
+/etc/rc.d/K50dropbear
+/etc/rc.d/S19dropbear
+/www/deneb

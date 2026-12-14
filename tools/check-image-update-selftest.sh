@@ -70,3 +70,61 @@ product ultimaker_um2-connect
 sign_fixture ultimaker,um2-connect 1.10.0
 if check update public 1.9.9 2022.4.4; then fail 'accepted missing controller'; fi
 echo 'PASS: signed offline update framing, independent versions and refusal cases'
+
+# Rehearse the Deneb contribution to OpenWrt's normal config backup. Use
+# synthetic files only. These fixtures must never select paths on the host.
+keep="$here/../image/files/lib/upgrade/keep.d/deneb"
+deneb=(etc/deneb/{card.cid,setup-v1.complete,tls/server.pem,web-auth.conf})
+files=("${deneb[@]}" etc/config/{deneb,dropbear,network,system,wireless}
+       etc/shadow etc/dropbear/authorized_keys etc/dropbear/dropbear_{ecdsa,ed25519,rsa}_host_key)
+boot=(etc/rc.d/K50dropbear etc/rc.d/S19dropbear)
+printf '/%s\n' "${deneb[@]}" "${boot[@]}" www/deneb | sort > expected
+sed '/^[[:space:]]*$/d; /^#/d' "$keep" | sort > actual
+diff -u expected actual || fail 'unexpected update settings selection'
+# The image-policy audit checks these three upstream selections in the rootfs.
+mapfile -t paths < <(sed 's,^/,,' actual)
+paths+=(etc/config etc/dropbear etc/shadow)
+mkdir -p old/{etc/{config,deneb/tls,dropbear,rc.d},www,usr/share/deneb/empty,home/3D}
+for path in "${files[@]}"; do printf 'saved %s\n' "$path" > "old/$path"; done
+: > old/etc/deneb/setup-v1.complete
+for path in "${boot[@]}"; do ln -s ../init.d/dropbear "old/$path"; done
+ln -s ../usr/share/deneb/empty old/www/deneb
+touch old/etc/deneb/{lighttpd.conf,card.cid.tmp} old/home/3D/unrelated old/usr/share/deneb/empty/page
+
+# As in sysupgrade, select files and symlinks, then pass relative names
+# to tar. Skip absent settings. Never carry over a previous release's Web
+# files or transient data.
+for new in ssh-on ssh-off; do
+    if [[ $new == ssh-off ]]; then
+        for path in "${boot[@]}"; do rm "old/$path"; done
+        ln -sfn ../usr/share/deneb/www old/www/deneb
+        echo "option enable '0'" > old/etc/config/dropbear
+    else
+        echo "option enable '1'" > old/etc/config/dropbear
+    fi
+    (
+        cd old
+        for path in "${paths[@]}"; do
+            if [[ -L $path || -e $path ]]; then find "$path" \( -type f -o -type l \); fi
+        done
+    ) | sort -u > selected
+    tar czf settings.tgz -C old -T selected
+    mkdir -p "$new"/{www,etc/config,usr/share/deneb/www,usr/share/deneb/empty}
+    ln -s ../usr/share/deneb/www "$new/www/deneb"
+    echo defaults > "$new/etc/config/deneb"
+    tar xzf settings.tgz -C "$new"
+    for path in "${files[@]}"; do
+        cmp "old/$path" "$new/$path"
+        [[ $(stat -c %a "$new/$path") == 600 ]] || fail "changed permissions on $path"
+    done
+    for path in "${boot[@]}" www/deneb; do
+        if [[ -L old/$path ]]; then
+            [[ -L $new/$path && $(readlink "$new/$path") == "$(readlink "old/$path")" ]] ||
+                fail "changed update link $path"
+        else
+            [[ ! -L $new/$path && ! -e $new/$path ]] || fail "unexpected update link $path"
+        fi
+    done
+    (cd "$new" && find . \( -type f -o -type l \) -printf '%P\n' | sort) | diff -u selected -
+done
+echo 'PASS: settings, setup, card receipt, service links and Web visibility survive a host archive round trip'

@@ -76,6 +76,17 @@ fail() {
     failures=$((failures + 1))
 }
 
+# The normal update archive combines Deneb's entries with OpenWrt defaults.
+keep="$rootfs/lib/upgrade/keep.d"
+if [[ ! -f $keep/deneb || -L $keep/deneb ]] ||
+   ! cmp -s "$(dirname -- "$0")/files/lib/upgrade/keep.d/deneb" "$keep/deneb"; then
+    fail "missing or changed Deneb upgrade settings list"
+fi
+for path in /etc/config/ /etc/dropbear/; do
+    grep -Fxq "$path" "$keep/base-files" || fail "upgrade selection missing $path"
+done
+grep -Fxq /etc/shadow "$keep/base-files-essential" || fail "upgrade selection missing /etc/shadow"
+
 # 1. SSH server installed, disabled at boot, and non-empty root password.
 [ -x "$rootfs/usr/sbin/dropbear" ] || fail "dropbear binary missing at /usr/sbin/dropbear"
 
