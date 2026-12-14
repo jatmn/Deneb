@@ -72,8 +72,11 @@ static int mock_open(const char *path, int flags)
 static int mock_fstat(int fd, struct stat *st)
 {
     assert(fd >= 0);
+    if (!fstat(fd, st) && S_ISREG(st->st_mode))
+        return 0;
     return mock_stat("/dev/sda1", st);
 }
+static unsigned long long unique_id = 101;
 static int mock_ioctl(int fd, unsigned long request, unsigned long long *out)
 {
     assert(fd >= 0 && request == BLKGETDISKSEQ);
@@ -116,10 +119,16 @@ static long mock_syscall(long call, ...)
             ++sequence;
         rc = open("/dev/null", O_RDONLY);
     } else if (call == SYS_statx) {
-        assert(va_arg(args, int) >= 0 && !strcmp(va_arg(args, const char *), ""));
-        assert(va_arg(args, int) == AT_EMPTY_PATH);
-        assert(va_arg(args, unsigned) == STATX_MNT_ID);
-        *va_arg(args, struct statx *) = (struct statx){.stx_mask=STATX_MNT_ID, .stx_mnt_id=2};
+        int fd = va_arg(args, int);
+        const char *path = va_arg(args, const char *);
+        int flags = va_arg(args, int);
+        unsigned mask = va_arg(args, unsigned);
+        if (fd == AT_FDCWD)
+            assert(!strcmp(path, "/mnt/sda1") && flags == (AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT));
+        else
+            assert(fd >= 0 && !*path && flags == AT_EMPTY_PATH);
+        *va_arg(args, struct statx *) = (struct statx){.stx_mask=mask,
+            .stx_mnt_id=mask == STATX_MNT_ID ? 2 : unique_id};
     } else if (call == SYS_move_mount) {
         assert(va_arg(args, int) >= 0 && !strcmp(va_arg(args, const char *), ""));
         assert(va_arg(args, int) == AT_FDCWD);
@@ -150,6 +159,7 @@ static int mock_unmount(const char *dst, int flags)
     return 0;
 }
 #define DENEB_USB_FIXTURE
+#define DENEB_USB_RECEIPT "usb-receipt"
 #define fopen mock_info
 #define realpath mock_path
 #define lstat mock_stat
@@ -213,6 +223,12 @@ int main(void)
     assert(opened == 3 && closed == 2);
     replace_at = 4;
     assert(usb_media_set(true) && usb_media_status() == USB_OPEN);
+    ++unique_id;
+    assert(usb_media_status() == USB_UNAVAILABLE && !usb_media_set(false));
+    --unique_id;
+    assert(!rename(DENEB_USB_RECEIPT, "saved"));
+    assert(usb_media_status() == USB_UNAVAILABLE);
+    assert(!rename("saved", DENEB_USB_RECEIPT) && usb_media_status() == USB_OPEN);
     ++sequence;
     assert(usb_media_status() == USB_STALE && !usb_media_set(true));
     assert(usb_media_set(false) && usb_media_status() == USB_CLOSED);
