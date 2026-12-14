@@ -591,11 +591,13 @@ static int write_event(const deneb_diag_event_t *event, long long now)
         return -1;
     if (diag_bytes + (off_t)event->length > DENEB_DIAG_GENERATION_BYTES) {
 #ifdef DENEB_PRINTSVC_SD_LOG
-        int next = replace_generation(diag_fd, diag_path, &diag_bytes, event);
+        off_t next_bytes = diag_bytes;
+        int next = replace_generation(diag_fd, diag_path, &next_bytes, event);
         if (next < 0)
             return -1;
         close_log_file();
         diag_fd = next;
+        diag_bytes = next_bytes;
         return 0;
 #else
         if (rotate_log(now) || diag_bytes + (off_t)event->length > DENEB_DIAG_GENERATION_BYTES)
@@ -736,17 +738,20 @@ static int snapshot_changed(const deneb_diag_snapshot_t *next)
 }
 
 #ifdef DENEB_PRINTSVC_SD_LOG
+/* Producer only. The writer owns next_check_ms for file rechecks. */
+static long long retry_start_ms;
+
 static int log_ready(long long now)
 {
-    (void)now;
-    return deneb_sd_log_running();
+    if (deneb_sd_log_running())
+        return 1;
+    return retry_start_ms && now >= retry_start_ms && !deneb_diagnostics_log_open(NULL);
 }
 
-static void publish_event(const deneb_diag_event_t *event, long long now)
+static bool publish_event(const deneb_diag_event_t *event, long long now)
 {
     (void)now;
-    if (event->length < sizeof(event->text))
-        deneb_sd_log_enqueue(event);
+    return event->length < sizeof(event->text) && deneb_sd_log_enqueue(event);
 }
 #else
 static int open_selected_log(const char *path, long long now)
@@ -768,17 +773,20 @@ static int log_ready(long long now)
     return 0;
 }
 
-static void publish_event(const deneb_diag_event_t *event, long long now)
+static bool publish_event(const deneb_diag_event_t *event, long long now)
 {
-    if (event->length >= sizeof(event->text) || write_event(event, now) == 0)
-        return;
+    if (event->length >= sizeof(event->text))
+        return false;
+    if (write_event(event, now) == 0)
+        return true;
     int try_fallback = diag_path == primary_path;
     close_log_file();
     if (try_fallback && open_log_location(fallback_path, now) == 0 &&
         write_event(event, now) == 0)
-        return;
+        return true;
     close_log_file();
     next_check_ms = now + DENEB_DIAG_RECHECK_MS;
+    return false;
 }
 #endif /* DENEB_PRINTSVC_SD_LOG */
 
@@ -798,8 +806,11 @@ int deneb_diagnostics_log_open(const char *path)
         return -1;
     if (deneb_sd_log_running())
         return 0;
-    if (deneb_sd_log_start())
+    if (deneb_sd_log_start()) {
+        retry_start_ms = monotonic_ms() + DENEB_DIAG_RECHECK_MS;
         return -1;
+    }
+    retry_start_ms = 0;
     lifecycle_event("log_open", monotonic_ms());
     return 0;
 #else
@@ -827,6 +838,7 @@ int deneb_diagnostics_log_open(const char *path)
 void deneb_diagnostics_log_close(void)
 {
 #ifdef DENEB_PRINTSVC_SD_LOG
+    retry_start_ms = 0;
     if (deneb_sd_log_running()) {
         lifecycle_event("log_close", monotonic_ms());
         deneb_sd_log_stop();
@@ -926,7 +938,8 @@ void deneb_diagnostics_log_status(const deneb_status_t *status, int force)
                  status->error.key : DENEB_PRINT_NONE_VALUE);
     write_quoted(&event, "native.errorDetail", status->error.detail);
     event_char(&event, '\n');
-    publish_event(&event, now_ms);
+    if (!publish_event(&event, now_ms))
+        return;
 
     last_snapshot = next;
     have_snapshot = 1;
