@@ -6,7 +6,9 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #ifdef TEST_HISTORY_STATUS
@@ -15,7 +17,9 @@
 int deneb_pending_job_file_clear_default(void) { return 0; }
 #endif
 
-static bool present, changed, held;
+static bool present, held;
+static FILE *receipt;
+static const char *expected_uuid = "A";
 static int writes, result, last_pin, pins;
 static pthread_mutex_t card_gate = PTHREAD_MUTEX_INITIALIZER;
 static atomic_bool appending;
@@ -28,17 +32,27 @@ static void wait_writer(void)
     }
 }
 
+/* Replacing the receipt leaves old pins open on the previous inode. */
+static void replace_receipt(void)
+{
+    if (receipt)
+        assert(!fclose(receipt));
+    receipt = tmpfile();
+    assert(receipt);
+}
+
 int deneb_sd_pin_approval(void)
 {
     ++pins;
-    last_pin = open("/dev/null", O_RDONLY);
+    last_pin = dup(fileno(receipt));
     assert(last_pin >= 0);
     return last_pin;
 }
 bool deneb_sd_approval_current(int pin)
 {
-    assert(held && fcntl(pin, F_GETFD) >= 0);
-    return !changed;
+    struct stat pinned, current;
+    assert(held && !fstat(pin, &pinned) && !fstat(fileno(receipt), &current));
+    return pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino;
 }
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
@@ -59,6 +73,7 @@ int deneb_print_history_append_entry(const char *path, const deneb_print_history
     assert(!pthread_mutex_unlock(&card_gate));
     atomic_store(&appending, false);
     assert(!strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
+    assert(!strcmp(entry->uuid, expected_uuid));
     assert(entry->started_at == 10 && entry->finished_at == 15);
     ++writes;
     return result;
@@ -132,8 +147,39 @@ static void stalled_writer(deneb_print_history_entry_t *job)
     history_queue_close();
 }
 
+static void replacement_retry(deneb_print_history_entry_t job)
+{
+    int before = writes;
+    present = false;
+    history_queue_begin();
+    int original = last_pin;
+    history_queue_finish(&job);
+    wait_writer();
+    replace_receipt();
+    history_queue_begin();
+    int replacement = last_pin;
+    job.uuid = "B";
+    history_queue_finish(&job);
+    assert(history_queue_pending() == 2 && original != replacement);
+    assert(fcntl(original, F_GETFD) >= 0 && fcntl(replacement, F_GETFD) >= 0);
+
+    /* Retry with both pins live. Only the replacement's job can be saved. */
+    present = true;
+    expected_uuid = "B";
+    history_queue_retry(500);
+    wait_writer();
+    assert(writes == before && history_queue_pending() == 1);
+    assert(fcntl(original, F_GETFD) < 0 && fcntl(replacement, F_GETFD) >= 0);
+    history_queue_retry(505);
+    wait_writer();
+    assert(writes == before + 1 && !history_queue_pending());
+    assert(fcntl(replacement, F_GETFD) < 0);
+    history_queue_close();
+}
+
 int main(void)
 {
+    replace_receipt();
 #ifdef TEST_HISTORY_STATUS
     already_printing();
 #endif
@@ -171,12 +217,12 @@ int main(void)
     assert(writes == 3 && !held);
     assert(history_queue_unconfirmed() && !history_queue_pending());
     history_queue_begin();
-    changed = true;
+    replace_receipt();
     history_queue_finish(&job);
     wait_writer();
     assert(writes == 3 && fcntl(last_pin, F_GETFD) < 0);
     assert(history_queue_unconfirmed());
-    present = changed = false;
+    present = false;
     history_queue_begin();
     history_queue_finish(&job);
     history_queue_close();
@@ -208,5 +254,7 @@ int main(void)
     history_queue_close();
     assert(!history_queue_overflow_dropped());
     stalled_writer(&job);
+    replacement_retry(job);
+    assert(!fclose(receipt));
     return 0;
 }

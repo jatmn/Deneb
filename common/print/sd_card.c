@@ -614,20 +614,24 @@ static int acquire_volume(deneb_sd_lease_t *lease, bool enroll)
     *lease = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
     lease->lock = deneb_background_action_share(SD_LOCK);
     if (lease->lock < 0)
-        return -1;
+        return DENEB_SD_LEASE_UNAVAILABLE;
     lease->volume = open(SD_DATA, SD_READ | O_DIRECTORY);
-    if (lease->volume < 0 ||
-        (enroll ? accept_first(NULL) : deneb_sd_inspect(NULL, false)) != DENEB_SD_READY ||
-        !same_volume(lease->volume)) {
+    deneb_sd_state_t state = DENEB_SD_UNKNOWN;
+    if (lease->volume >= 0)
+        state = enroll ? accept_first(NULL) : deneb_sd_inspect(NULL, false);
+    else if (!enroll && errno == ENOENT)
+        state = deneb_sd_inspect(NULL, false);
+    if (state != DENEB_SD_READY || lease->volume < 0 || !same_volume(lease->volume)) {
         deneb_sd_release(lease);
-        return -1;
+        return state == DENEB_SD_READY || state == DENEB_SD_UNKNOWN
+                   ? DENEB_SD_LEASE_UNAVAILABLE : DENEB_SD_LEASE_ABSENT;
     }
     return 0;
 }
 
 int deneb_sd_acquire(deneb_sd_lease_t *lease)
 {
-    return acquire_volume(lease, true);
+    return acquire_volume(lease, true) ? -1 : 0;
 }
 
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
