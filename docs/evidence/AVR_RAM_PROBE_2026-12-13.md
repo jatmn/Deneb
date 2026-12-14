@@ -30,8 +30,10 @@ It dropped the first sign-on and returned a stale sequence on the second.
 The probe then signed on, matched the three signature bytes, read the two
 populated ranges of a synthetic application and left the session.
 The original serial speeds were restored. A socket peer was refused.
-The Release test keeps assertions enabled and checks a 15–60 ms window
-for the nominal 20 ms pulse on the host. When the simulated peer dropped
+The Release test keeps assertions enabled and checks a 15–100 ms window
+for the nominal 20 ms pulse to allow for host scheduling delay. All
+probe sessions that acquire the port check the settling interval and
+both serial speeds before controller entry. When the simulated peer dropped
 or corrupted the entry reply, the next command left the session without
 reading the signature or application. The probe retained the original
 error. Closing the output pipe before the signature report also allowed

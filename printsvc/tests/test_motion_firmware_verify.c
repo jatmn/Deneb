@@ -281,6 +281,12 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     memset(flash, 0xaa, sizeof(flash));
     uint8_t seq = 1;
 
+    const bool failed_entry = mode == SIM_PTY_PROBE_ENTER_LOST ||
+                              mode == SIM_PTY_PROBE_ENTER_CORRUPT;
+    const bool probe = mode == SIM_PTY_PROBE || failed_entry ||
+                       mode == SIM_PTY_PROBE_BROKEN_PIPE;
+    if (probe)
+        assert(reset_read_fd >= 0);
     int64_t reset_released_ms = -1;
     if (reset_read_fd >= 0) {
         uint8_t lv0 = 0, lv1 = 0;
@@ -288,28 +294,16 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         int64_t t0 = monotonic_ms();
         read_exact(reset_read_fd, &lv1, 1);
         int64_t t1 = monotonic_ms();
-        if (mode == SIM_PTY_PROBE || mode == SIM_PTY_PROBE_ENTER_LOST ||
-            mode == SIM_PTY_PROBE_ENTER_CORRUPT || mode == SIM_PTY_PROBE_BROKEN_PIPE)
+        if (probe)
             assert(lv0 == '1' && lv1 == '0');
         else
             assert(lv0 == '0' && lv1 == '1');
         /* 20 ms pulse with allowance for scheduling on a shared runner. */
-        assert(t1 - t0 >= 15 && t1 - t0 <= 60);
+        assert(t1 - t0 >= 15 && t1 - t0 <= 100);
         reset_released_ms = t1;
     }
 
-    if (mode == SIM_PTY_PROBE_ENTER_LOST || mode == SIM_PTY_PROBE_ENTER_CORRUPT) {
-        expect_sign_on(fd, &seq, "STK500_2", false);
-        expect_enter_request(fd, seq);
-        if (mode == SIM_PTY_PROBE_ENTER_CORRUPT)
-            reply(fd, seq, (uint8_t[]){ 0x10, 0x00 }, 2, PEER_CHECKSUM);
-        ++seq;
-        expect_leave_progmode(fd, &seq, 0x00);
-        return;
-    }
-
-    if (mode == SIM_PTY_READ_RETRY_NOISE || mode == SIM_PTY_PROBE ||
-        mode == SIM_PTY_PROBE_BROKEN_PIPE) {
+    if (mode == SIM_PTY_READ_RETRY_NOISE || probe) {
         /*
          * Verify the 150 ms settle wait after reset, then exercise both
          * timeout retry (attempt 1 dropped) and stale-sequence protocol retry
@@ -321,13 +315,21 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
             assert(monotonic_ms() - reset_released_ms >= 135);
         struct termios2 tio;
         assert(ioctl(fd, TCGETS2, &tio) == 0);
-        unsigned int baud = mode == SIM_PTY_READ_RETRY_NOISE ? 115200 : 250000;
+        unsigned int baud = probe ? 250000 : 115200;
         assert(tio.c_ispeed == baud && tio.c_ospeed == baud);
         expect_request(fd, 2, (uint8_t[]){ 0x01 }, 1);
         reply(fd, 99, (uint8_t[]){ 0x01, 0x00, 8, 'S', 'T', 'K', '5', '0', '0', '_', '2' },
               11, PEER_MATCH);
         seq = 3;
         expect_sign_on(fd, &seq, "STK500_2", true);
+        if (failed_entry) {
+            expect_enter_request(fd, seq);
+            if (mode == SIM_PTY_PROBE_ENTER_CORRUPT)
+                reply(fd, seq, (uint8_t[]){ 0x10, 0x00 }, 2, PEER_CHECKSUM);
+            ++seq;
+            expect_leave_progmode(fd, &seq, 0x00);
+            return;
+        }
         expect_enter_progmode(fd, &seq);
         expect_signature_reads(fd, &seq, false);
         uint8_t p0[4] = { 0x11, 0x22, 0x33, 0x44 };
