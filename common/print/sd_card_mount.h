@@ -54,9 +54,10 @@ static int detached_volume(int block, const char *type)
     char path[48];
     snprintf(path, sizeof(path), "/proc/self/fd/%d", block);
     if (!syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "source", path, 0) &&
-        /* FAT synthesizes permissions for every file, including private logs. */
+        /* FAT synthesizes permissions for both files and directories. */
         (strcmp(type, "vfat") ||
-         !syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "fmask", "0177", 0)) &&
+         (!syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "fmask", "0177", 0) &&
+          !syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "dmask", "0077", 0))) &&
         !syscall(SYS_fsconfig, fs, FSCONFIG_CMD_CREATE, NULL, NULL, 0))
         volume = syscall(SYS_fsmount, fs, FSMOUNT_CLOEXEC, MOUNT_ATTR_NODEV |
                          MOUNT_ATTR_NOEXEC | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOSYMFOLLOW);

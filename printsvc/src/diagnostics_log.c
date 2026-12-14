@@ -177,12 +177,11 @@ static int truncate_log(int fd, off_t original, off_t length)
     return ftruncate(fd, length);
 }
 
-/* Recover only complete lines, using the open inode and no second file. */
+#ifndef DENEB_PRINTSVC_SD_LOG
+/* The legacy logger recovers complete lines in place. */
 static int clip_log(int fd, off_t *size, int *moved)
 {
     int oversized = *size > DENEB_DIAG_GENERATION_BYTES;
-    /* Existing SD generations have already passed the ownership check.
-     * Keep that header in place and budget it against the retained tail. */
     off_t start = oversized ? *size - (DENEB_DIAG_GENERATION_BYTES - LOG_PREFIX_BYTES) : 0;
     off_t end = *size;
     if (find_log_end(fd, start, &end) != 0 ||
@@ -203,12 +202,6 @@ static int normalize_log(int fd, off_t *size)
     int moved = 0;
     if (clip_log(fd, size, &moved) == 0)
         return 0;
-#ifdef DENEB_PRINTSVC_SD_LOG
-    /* Refuse an untouched generation on a failed scan or first copy.
-     * A later lease can retry after revalidating the file and header. */
-    if (!moved)
-        return -1;
-#else
     struct stat current;
     if (!moved && fstat(fd, &current) == 0 && current.st_size != *size) {
         /* The file changed before any record moved; clip what is there now. */
@@ -216,15 +209,13 @@ static int normalize_log(int fd, off_t *size)
         if (clip_log(fd, size, &moved) == 0)
             return 0;
     }
-#endif
-    /* Drop partly moved records without losing the SD ownership marker. */
     if (*size <= DENEB_DIAG_GENERATION_BYTES || ftruncate(fd, LOG_PREFIX_BYTES) != 0)
         return -1;
     *size = LOG_PREFIX_BYTES;
     return 0;
 }
 
-#ifdef DENEB_PRINTSVC_SD_LOG
+#else
 /* The writer holds the log directory lock through publication. */
 static char stage[sizeof("." DENEB_SD_LOG_NAME ".00.tmp")];
 
@@ -258,6 +249,123 @@ static bool same_file(int fd, const char *name)
     return !fstat(fd, &opened) && opened.st_nlink == 1 &&
            !fstatat(log_dir, name, &named, AT_SYMLINK_NOFOLLOW) &&
            opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
+}
+
+/* Stage a clipped tail or the first event of a new generation before
+ * moving either live name. Every move, including rollback, refuses an
+ * occupied destination. The directory lease and lock cover all steps. */
+#define SD_PREVIOUS DENEB_SD_LOG_NAME DENEB_DIAG_PREVIOUS_SUFFIX
+#define SD_SCRATCH "." DENEB_SD_LOG_NAME ".%02x."
+struct log_move {
+    int fd;
+    const char *from, *to;
+};
+
+static bool install_log(const struct log_move *moves, size_t count)
+{
+    size_t done = 0;
+    while (done < count) {
+        const struct log_move *m = &moves[done];
+        if (!same_file(m->fd, m->from) ||
+            renameat2(log_dir, m->from, log_dir, m->to, RENAME_NOREPLACE))
+            goto rollback;
+        ++done;
+        if (!same_file(m->fd, m->to))
+            goto rollback;
+    }
+    if (fsync(log_dir))
+        goto rollback;
+    for (size_t i = 0; i < count; ++i)
+        if (!same_file(moves[i].fd, moves[i].to))
+            goto rollback;
+    return true;
+
+rollback:
+    while (done) {
+        const struct log_move *m = &moves[--done];
+        if (!same_file(m->fd, m->to) ||
+            renameat2(log_dir, m->to, log_dir, m->from, RENAME_NOREPLACE)) {
+            fputs("deneb-printsvc: log recovery incomplete, check deneb-logs\n", stderr);
+            break;
+        }
+    }
+    (void)fsync(log_dir);
+    return false;
+}
+
+static bool valid_slot(int fd, const char *name, off_t size)
+{
+    struct stat st;
+    return !fstat(fd, &st) && st.st_size == size &&
+           deneb_sd_log_file_valid(log_dir, fd, &st, false) && same_file(fd, name);
+}
+
+/* A non-null event rotates current to previous without copying it.
+ * Otherwise replace only the oversized file, keeping complete lines. */
+static int replace_generation(int source, const char *name, off_t *size,
+                              const deneb_diag_event_t *event)
+{
+    off_t end = *size, start = 0;
+    if (!event) {
+        start = end - (DENEB_DIAG_GENERATION_BYTES - LOG_PREFIX_BYTES);
+        if (find_log_end(source, start, &end) || find_log_start(source, &start, end))
+            return -1;
+    } else if (fsync(source) || !valid_slot(source, name, *size) ||
+               !event->length || event->length >= sizeof(event->text)) {
+        return -1;
+    }
+
+    char next[sizeof(SD_SCRATCH "next")], old[sizeof(SD_SCRATCH "old")];
+    int fd = -1;
+    for (unsigned i = 0; i < 16; ++i) {
+        snprintf(old, sizeof(old), SD_SCRATCH "old", i);
+        snprintf(next, sizeof(next), SD_SCRATCH "next", i);
+        struct stat st;
+        if (!fstatat(log_dir, old, &st, AT_SYMLINK_NOFOLLOW))
+            continue;
+        if (errno != ENOENT)
+            return -1;
+        fd = openat(log_dir, next, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0 || errno != EEXIST)
+            break;
+    }
+    if (fd < 0)
+        return -1;
+
+    size_t written = 0;
+    int moved = 0;
+    off_t length = LOG_PREFIX_BYTES + (event ? (off_t)event->length : end - start);
+    if (append_bytes(fd, DENEB_SD_LOG_HEADER, LOG_PREFIX_BYTES, &written) ||
+        (event ? append_bytes(fd, event->text, event->length, &written)
+               : copy_log_tail(source, fd, start, end, &moved)) ||
+        fsync(fd) || !valid_slot(fd, next, length) || !valid_slot(source, name, *size))
+        goto fail;
+
+    int retired = event ? previous_pin : source;
+    if (event && retired >= 0) {
+        struct stat st;
+        if (fstat(retired, &st) || !deneb_sd_log_file_valid(log_dir, retired, &st, false))
+            goto fail;
+    }
+    struct log_move moves[3];
+    size_t count = 0;
+    if (retired >= 0)
+        moves[count++] = (struct log_move){retired, event ? SD_PREVIOUS : name, old};
+    if (event)
+        moves[count++] = (struct log_move){source, name, SD_PREVIOUS};
+    moves[count++] = (struct log_move){fd, next, name};
+    if (!install_log(moves, count))
+        goto fail;
+    if (retired >= 0 && same_file(retired, old) && unlinkat(log_dir, old, 0))
+        fputs("deneb-printsvc: retained old diagnostics in deneb-logs\n", stderr);
+    *size = length;
+    return fd;
+
+fail:
+    if (same_file(fd, next))
+        (void)unlinkat(log_dir, next, 0);
+    close(fd);
+    return -1;
 }
 
 static int publish_stage(int fd)
@@ -327,6 +435,18 @@ static void discard_stage(int fd)
         (void)unlinkat(log_dir, stage, 0);
     stage[0] = '\0';
 }
+
+/* Oversized files have already been replaced through a private stage.
+ * An ordinary unfinished last line only needs a single truncate. */
+static int normalize_log(int fd, off_t *size)
+{
+    off_t end = *size;
+    if (end > DENEB_DIAG_GENERATION_BYTES || find_log_end(fd, 0, &end) ||
+        (end < *size && truncate_log(fd, *size, end)))
+        return -1;
+    *size = end;
+    return 0;
+}
 #endif
 
 static int open_log_file(const char *path, int create, off_t *size)
@@ -334,13 +454,21 @@ static int open_log_file(const char *path, int create, off_t *size)
     int flags = O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
 #ifdef DENEB_PRINTSVC_SD_LOG
     /* Only an exclusive create proves an empty file belongs to this write. */
-    int pin = create ? current_pin : previous_pin;
+    int *pin = create ? &current_pin : &previous_pin;
     int fd;
     bool created = false;
-    if (pin >= 0) {
-        if (!same_file(pin, path))
+    if (*pin >= 0) {
+        struct stat original;
+        if (!same_file(*pin, path) || fstat(*pin, &original))
             return -1;
-        fd = fcntl(pin, F_DUPFD_CLOEXEC, 0);
+        if (original.st_size > DENEB_DIAG_GENERATION_BYTES) {
+            int clipped = replace_generation(*pin, path, &original.st_size, NULL);
+            if (clipped < 0)
+                return -1;
+            close(*pin);
+            *pin = clipped;
+        }
+        fd = fcntl(*pin, F_DUPFD_CLOEXEC, 0);
     } else if (create) {
         fd = stage_log(flags);
         created = fd >= 0 && stage[0];
@@ -433,53 +561,18 @@ static int refresh_log(long long now)
 #endif
 }
 
-#ifdef DENEB_PRINTSVC_SD_LOG
-static bool rotation_slot(int fd, const char *name)
-{
-    struct stat st;
-    return !fstat(fd, &st) && deneb_sd_log_file_valid(log_dir, fd, &st, false) &&
-           same_file(fd, name);
-}
-#endif
-
+#ifndef DENEB_PRINTSVC_SD_LOG
 static int rotate_log(long long now)
 {
     char previous[PATH_MAX];
     if (log_name(previous, sizeof(previous), diag_path, DENEB_DIAG_PREVIOUS_SUFFIX) != 0)
         return -1;
-#ifdef DENEB_PRINTSVC_SD_LOG
-    if (fsync(diag_fd) || !rotation_slot(diag_fd, diag_path))
-        return -1;
-    if (previous_pin >= 0) {
-        /* A rename over an existing name could discard a replacement.
-         * Reuse only the pinned backup. Keep current intact until its
-         * copy has synced and both names still refer to our files. */
-        int moved = 0;
-        if (!rotation_slot(previous_pin, previous))
-            return -1;
-        if (copy_log_tail(diag_fd, previous_pin, LOG_PREFIX_BYTES, diag_bytes, &moved)) {
-            if (moved)
-                (void)ftruncate(previous_pin, LOG_PREFIX_BYTES);
-            return -1;
-        }
-        if (ftruncate(previous_pin, diag_bytes) || fsync(previous_pin) ||
-            !rotation_slot(previous_pin, previous) || !rotation_slot(diag_fd, diag_path) ||
-            truncate_log(diag_fd, diag_bytes, LOG_PREFIX_BYTES))
-            return -1;
-        diag_bytes = LOG_PREFIX_BYTES;
-        return 0;
-    }
-    if (renameat2(log_dir, diag_path, log_dir, previous, RENAME_NOREPLACE))
-        return -1;
-    previous_pin = current_pin;
-    current_pin = -1;
-#else
     if (renameat(log_dir, diag_path, log_dir, previous) != 0)
         return -1;
-#endif
     close_log_file();
     return open_log_location(diag_path, now);
 }
+#endif
 
 static int write_event(const deneb_diag_event_t *event, long long now)
 {
@@ -487,11 +580,19 @@ static int write_event(const deneb_diag_event_t *event, long long now)
          diag_bytes + (off_t)event->length > DENEB_DIAG_GENERATION_BYTES) &&
         refresh_log(now) != 0)
         return -1;
-    if (diag_bytes + (off_t)event->length > DENEB_DIAG_GENERATION_BYTES &&
-        rotate_log(now) != 0)
-        return -1;
-    if (diag_bytes + (off_t)event->length > DENEB_DIAG_GENERATION_BYTES)
-        return -1;
+    if (diag_bytes + (off_t)event->length > DENEB_DIAG_GENERATION_BYTES) {
+#ifdef DENEB_PRINTSVC_SD_LOG
+        int next = replace_generation(diag_fd, diag_path, &diag_bytes, event);
+        if (next < 0)
+            return -1;
+        close_log_file();
+        diag_fd = next;
+        return 0;
+#else
+        if (rotate_log(now) || diag_bytes + (off_t)event->length > DENEB_DIAG_GENERATION_BYTES)
+            return -1;
+#endif
+    }
     size_t written = 0;
     if (append_bytes(diag_fd, event->text, event->length, &written) != 0) {
         struct stat st;

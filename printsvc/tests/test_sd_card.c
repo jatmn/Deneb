@@ -124,13 +124,13 @@ static int fixture_stat(int fd, struct stat *st)
 
 /* Every mount syscall is substituted at compile time. Moving the fixture
  * tree into an empty directory simulates publication of a detached mount. */
-static bool fat_only, fat, masked;
+static bool fat_only, fat, masked, dirs_masked;
 static int fixture_SYS_fsopen(const char *type, unsigned flags)
 {
     assert(flags == FSOPEN_CLOEXEC && deneb_background_action_running(SD_LOCK));
     assert(!strcmp(type, "ext4") || !strcmp(type, "vfat"));
     fat = !strcmp(type, "vfat");
-    masked = false;
+    masked = dirs_masked = false;
     if (fat_only && !fat)
         return -1;
     return open(".", O_DIRECTORY | O_RDONLY);
@@ -140,12 +140,17 @@ static int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *va
 {
     assert(fd >= 0 && aux == 0);
     if (cmd == FSCONFIG_CMD_CREATE) {
-        assert(!key && !value && masked == fat);
+        assert(!key && !value && masked == fat && dirs_masked == fat);
         return 0;
     }
     if (cmd == FSCONFIG_SET_STRING && !strcmp(key, "fmask")) {
         assert(fat && !masked && !strcmp(value, "0177"));
         masked = true;
+        return 0;
+    }
+    if (cmd == FSCONFIG_SET_STRING && !strcmp(key, "dmask")) {
+        assert(fat && !dirs_masked && !strcmp(value, "0077"));
+        dirs_masked = true;
         return 0;
     }
     assert(cmd == FSCONFIG_SET_STRING && !strcmp(key, "source"));
@@ -597,7 +602,7 @@ static void check_mount(void)
     token = deneb_sd_offer_replacement();
     fat_only = true;
     assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_READY);
-    assert(fat && masked);
+    assert(fat && masked && dirs_masked);
     fat_only = false;
     assert(tried[0] == 5 && tried[1] == 2 && mounted == makedev(179, 2));
     assert(!access(SD_SPOOL, F_OK) && !access(SD_DATA "/deneb-logs", F_OK));
