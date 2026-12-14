@@ -118,8 +118,16 @@ config_digest=$(checked_hash openwrt.config)
 
 # Export the tracked Deneb sources and recipe at the build revision. Gitlinks
 # carry no source bytes. Keep the stock HEX out of this source archive.
-bash "$root/image/source-tree.sh" archive "$root" "$commit" |
+# Only run the trusted checkout's helper, and only if that exact copy
+# matches the build revision. Metadata must never select code to execute.
+cat "$root/image/source-tree.sh" > "$out/source-tree.sh"
+if ! git -C "$root" cat-file blob "$commit:image/source-tree.sh" | cmp -s - "$out/source-tree.sh"; then
+    echo 'Source archive helper differs from the build revision. Use a matching checkout.' >&2
+    exit 1
+fi
+bash "$out/source-tree.sh" archive "$root" "$commit" |
     gzip -n > "$out/deneb-source.tar.gz"
+rm -- "$out/source-tree.sh"
 source_digest=$(sha "$out/deneb-source.tar.gz")
 jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lvgl "$lvgl" \
     --arg metadata "$metadata" --arg source "$source_digest" \

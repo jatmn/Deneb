@@ -63,6 +63,12 @@ echo local > "$repo/printsvc/new file.c"
 reject_local 'printsvc/new file.c'
 git -C "$repo" add -f 'printsvc/new file.c'
 echo edit >> "$repo/printsvc/new file.c"
+recipe=image/packages/deneb-fixture/Makefile
+mkdir "$repo/image/packages/deneb-fixture"
+echo local > "$repo/$recipe"
+reject_local "$recipe"
+git -C "$repo" add -f "$recipe"
+echo edit >> "$repo/$recipe"
 echo changed >> "$lvgl/src/module.c"
 reject_local 'clean ui/lib/lvgl'
 git -C "$lvgl" add src/module.c
@@ -71,13 +77,15 @@ git -C "$lvgl" restore --source=HEAD --staged --worktree src/module.c
 touch "$lvgl/src/extra.c"
 reject_local 'clean ui/lib/lvgl'
 rm "$lvgl/src/extra.c"
-printf '%s\n' 'printsvc/ignored.o' >> "$repo/.git/info/exclude"
-touch "$repo/printsvc/ignored.o"
+printf '%s\n' 'printsvc/ignored.o' 'image/packages/ignored.mk' >> "$repo/.git/info/exclude"
+touch "$repo/printsvc/ignored.o" "$repo/image/packages/ignored.mk"
 bash "$here/stage-packages.sh" --check-local
 bash "$here/stage-packages.sh" local-work
 cmp "$repo/printsvc/new file.c" 'local-work/deneb-src/printsvc/new file.c'
+cmp "$repo/$recipe" local-work/package/deneb/deneb-fixture/Makefile
+[[ ! -e local-work/package/deneb/ignored.mk ]]
 [[ ! -e local-work/deneb-src/printsvc/ignored.o ]]
-git -C "$repo" rm -qf 'printsvc/new file.c'
+git -C "$repo" rm -qf 'printsvc/new file.c' "$recipe"
 for file in LICENSE THIRD_PARTY_NOTICES.md COMPLIANCE.md notices/MPL-2.0.txt \
             docs/SOURCE_PROVENANCE.md motion-controller/stock/README.md \
             image/config.seed LICENSES/GPL-3.0-or-later.txt; do
@@ -99,6 +107,7 @@ git -C "$lvgl" archive "$(git -C "$repo" rev-parse "$commit:ui/lib/lvgl")" src '
     tar -xf - -C snapshot/deneb/ui/lib/lvgl
 bash snapshot/deneb/image/stage-packages.sh work "${commit:0:12}"
 [[ $(cat work/deneb-src/version) == "${commit:0:12}" ]]
+cmp snapshot/deneb/image/packages/deneb-ui/Makefile work/package/deneb/deneb-ui/Makefile
 cmp "$lvgl/src/module.c" work/deneb-src/ui/lib/lvgl/src/module.c
 cmp "$repo/motion-controller/stock/cygnus-marlin.hex" work/deneb-src/motion-controller/stock/cygnus-marlin.hex
 for file in LICENSES/GPL-3.0-or-later.txt motion-controller/stock/README.md; do
@@ -151,7 +160,7 @@ seal_build() {
     (cd build && rm -f SHA256SUMS && sha256sum -- * > ../sums && mv ../sums SHA256SUMS)
 }
 reject_new() {
-    if run "$1" 2>/dev/null || [[ -e $1 || -L $1 ]] || compgen -G '.inventory.*' >/dev/null; then
+    if run "$1" 2>rejection.log || [[ -e $1 || -L $1 ]] || compgen -G '.inventory.*' >/dev/null; then
         echo "Expected rejection without output or staging files: $1" >&2
         exit 1
     fi
@@ -163,6 +172,14 @@ reject_new unrelated
 sed -i "s/^deneb_commit=.*/deneb_commit=$commit/" build/build-metadata.txt
 seal_build
 cp build/SHA256SUMS original.sums
+# A later helper must not silently change the archive or run on mismatch.
+printf '%s\n' 'touch ../unexpected-helper' >> "$here/source-tree.sh"
+git -C "$repo" commit -qam changed-helper
+reject_new changed-helper
+grep -Fq 'Source archive helper differs from the build revision' rejection.log
+[[ ! -e unexpected-helper ]]
+git -C "$repo" restore --source="$commit" image/source-tree.sh
+git -C "$repo" commit -qam restored-helper
 sed -i '/  packages.json$/d' build/SHA256SUMS
 reject_new no_package_checksum
 cat original.sums original.sums > build/SHA256SUMS
@@ -196,6 +213,7 @@ reject_new duplicate_revision
 mv backup build/build-metadata.txt
 seal_build
 run a
+[[ ! -e a/source-tree.sh ]]
 [[ $(jq -r .sha256.deneb_source a/build.json) == "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)" ]]
 grep -Fxq "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)  deneb-source.tar.gz" a/SHA256SUMS
 gzip -dc a/deneb-source.tar.gz > sources.tar

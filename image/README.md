@@ -96,7 +96,9 @@ Clean builds export those inputs to a private directory at startup and
 add the pinned LVGL sources and stock controller HEX for the build only.
 Local builds with changes to these inputs use the checkout and carry a
 `-dirty` revision, which the inventory rejects.
-Run the tool in a checkout containing that commit in its history. It checks
+Run the tool in a checkout containing that commit in its history. The
+checkout's `image/source-tree.sh` must match the build revision byte for
+byte. If it has changed, use a checkout of the build revision. The tool checks
 the build checksums and matches the OpenWrt, packages feed and LVGL pins
 against that revision. The archive digest is in `build.json` and
 `SHA256SUMS`. Keep the matching build artifact for the resolved
@@ -502,7 +504,8 @@ bash tools/check-stock-recovery-selftest.sh
 ## Building locally on Linux
 
 Run `git submodule update --init ui/lib/lvgl` first. Local builds include
-edits to tracked application files. Add new source files to the Git index
+edits to tracked application files and package recipes under `image/packages`.
+Add new source files and recipes to the Git index
 before building. The builder stops if it finds untracked, non-ignored
 package inputs or if LVGL has local changes or differs from the pinned
 commit. Save any LVGL work before updating the submodule.

@@ -13,7 +13,8 @@ inputs=(ui web common dfsvc printsvc motion-controller/stock LICENSES/GPL-3.0-or
 if [[ $# == 1 ]]; then
     # Local builds use tracked working files and the pinned LVGL revision.
     # Check before the OpenWrt build and again before replacing staged files.
-    untracked=$(git -C "$repo" ls-files --others --exclude-standard -- "${inputs[@]}" ':!ui/lib/lvgl')
+    untracked=$(git -C "$repo" ls-files --others --exclude-standard -- \
+        "${inputs[@]}" image/packages ':!ui/lib/lvgl')
     if [[ -n $untracked ]]; then
         printf 'Add new package inputs to Git or move them outside the source tree:\n%s\n' "$untracked" >&2
         exit 1
@@ -41,14 +42,16 @@ rm -rf -- "$src" "$work/package/deneb"
 mkdir -p "$src/ui/lib/lvgl"
 if [[ $# == 2 ]]; then
     cp -a --parents -- "${inputs[@]}" "$src/"
+    cp -a image/packages "$work/package/deneb"
     printf '%s\n' "$2" > "$src/version"
 else
     git ls-files -z -- "${inputs[@]}" ':!ui/lib/lvgl' |
         rsync -a --from0 --files-from=- ./ "$src/"
+    git -C image/packages ls-files -z -- . |
+        rsync -a --from0 --files-from=- image/packages/ "$work/package/deneb/"
     git -C ui/lib/lvgl archive "$lvgl" src '*.h' LICENCE.txt | tar -x -C "$src/ui/lib/lvgl"
     git rev-parse --short=12 HEAD > "$src/version"
 fi
-cp -a image/packages "$work/package/deneb"
 
 # Build the lossless panel overlay before OpenWrt applies the fbtft patch.
 bash image/splash/prepare.sh "$work/target/linux/ramips/files/drivers/staging/fbtft"

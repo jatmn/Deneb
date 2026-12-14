@@ -78,8 +78,12 @@ The archive excludes the controller HEX, LVGL and upstream downloads.
 The local build checks rejected an untracked application source and
 staged, unstaged and untracked changes in the LVGL fixture. After adding
 the application file to Git, staging included its latest working copy
-and omitted an ignored object file. The self-test also checked the
-push and pull request filters against the archive path list.
+and omitted an ignored object file. The same checks covered a new
+package recipe, its subsequent edits and an ignored makefile. The
+self-test also checked both workflow filters against the archive path
+list. A newer commit with a changed archive helper failed before the
+helper ran or an inventory was published. Restoring the matching helper
+allowed the older build's inventory to succeed.
 
 ## Remaining gates
 
