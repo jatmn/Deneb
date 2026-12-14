@@ -169,6 +169,17 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     return 0;
 }
 
+static void finish_abort(deneb_print_service_t *svc)
+{
+    /* Successful cleanup returns to idle. Keep the reason for an automatic
+     * Stop, but never carry an old error through an operator's Stop. */
+    deneb_error_t reason = svc->status.error;
+    deneb_job_lifecycle_abort(&svc->status);
+    if (svc->abort_for_storage)
+        svc->status.error = reason;
+    svc->abort_for_storage = false;
+}
+
 int deneb_job_control_abort(deneb_print_service_t *svc,
                             char *reply, size_t reply_sz)
 {
@@ -205,6 +216,8 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
         return -1;
     }
 
+    svc->abort_for_storage = svc->job_active && svc->abort_requested &&
+                             svc->status.error.code == DENEB_ERROR_STORAGE;
     if (svc->job_active) {
         deneb_motion_policy_abort(&abort_policy);
     } else {
@@ -271,7 +284,7 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
         svc->abort_cleanup_pending = 0;
         svc->abort_cleanup_index = 0;
         svc->job_stream.line_number = 0;
-        deneb_job_lifecycle_abort(&svc->status);
+        finish_abort(svc);
         svc->job_started_at = 0;
         svc->job_elapsed_seconds = 0;
         svc->job_progress_started = 0;
@@ -354,7 +367,7 @@ int deneb_job_control_poll_abort_cleanup(deneb_print_service_t *svc)
     svc->heater_wait.active = 0;
     deneb_flow_clear_inflight(&svc->flow);
     svc->job_stream.line_number = 0;
-    deneb_job_lifecycle_abort(&svc->status);
+    finish_abort(svc);
     if (svc->status.manual_state == DENEB_MANUAL_CANCELLING)
         svc->status.manual_state = DENEB_MANUAL_CANCELLED;
     svc->job_started_at = 0;

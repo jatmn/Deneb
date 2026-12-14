@@ -45,6 +45,7 @@ typedef struct {
     size_t job_startup_index;
     int abort_requested;
     int abort_cleanup_pending;
+    bool abort_for_storage;
     deneb_motion_policy_t abort_cleanup_policy;
     size_t abort_cleanup_index;
     long long abort_cleanup_deadline_ms;

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "command_format.h"
 #include "ipc_zmq.h"
+#include "job_control.h"
 #include "print_job_review.h"
 
 #include <assert.h>
@@ -326,11 +327,47 @@ static void check_admission(void)
     assert(svc.heater_wait.active && svc.status.bed_t_set == 40 && svc.status.head_t_set == 175);
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
     assert(!strcmp(line, "G1 X1"));
-    /* A writer after the first preparation command takes the Stop path. */
+    /* A writer after the first preparation command takes the Stop path.
+     * Exercise the deferred cleanup, including its final acknowledgement. */
+    int wire[2];
+    assert(!pipe(wire));
+    svc.serial.fd = wire[1];
+    svc.serial_ready = 1;
+    assert(open("sample.gcode", O_WRONLY | O_NONBLOCK) < 0 && errno == EAGAIN);
+    assert(deneb_print_service_poll_job(&svc) < 0 && svc.abort_requested);
+    assert(svc.status.error.code == DENEB_ERROR_STORAGE && !svc.status.fault);
+    assert(!deneb_print_service_poll_job(&svc));
+    assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.heater_wait.active);
+    assert(svc.abort_cleanup_pending);
+    for (int i = 0; svc.abort_cleanup_pending && i < 32; ++i) {
+        uint8_t resend = 0;
+        while (deneb_flow_inflight(&svc.flow))
+            assert(deneb_flow_handle_response(&svc.flow, "ok", &resend) == 1);
+        assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
+    }
+    assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
+    assert(!svc.status.fault && svc.status.error.code == DENEB_ERROR_STORAGE);
+    char payload[4096];
+    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+    assert(strstr(payload, "\"denebErrorDetail\":\"print job lost write protection\""));
+    assert(!close(wire[0]));
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+
+    /* The host's immediate cleanup reports the same cause. Starting a new
+     * job clears it, and an operator Stop must not bring it back. */
+    fixture(1);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(!finish_check() && deneb_print_service_poll_job(&svc) >= 0);
     assert(open("sample.gcode", O_WRONLY | O_NONBLOCK) < 0 && errno == EAGAIN);
     assert(deneb_print_service_poll_job(&svc) < 0 && svc.abort_requested);
     assert(!deneb_print_service_poll_job(&svc));
-    assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.heater_wait.active);
+    assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
+    assert(svc.status.error.code == DENEB_ERROR_STORAGE);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(!finish_check() && svc.status.error.code == DENEB_ERROR_NONE);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
+    assert(!svc.job_active && svc.status.error.code == DENEB_ERROR_NONE);
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
 }

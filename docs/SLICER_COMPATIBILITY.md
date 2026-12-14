@@ -135,15 +135,17 @@ the file. Stop cancels the check. A line rejected during admission leaves
 the job unstarted and reports its physical line number. The service also
 rejects files with no executable commands.
 
-For a reviewed job, the service computes the touchscreen token from the
-file identity and the first 128 KiB plus one lookahead byte, using the
-same buffers it parses during admission. It checks commands throughout
+When you review a G-code file, the touchscreen creates a token from the
+file identity and the first 128 KiB plus one lookahead byte. During
+admission the service recomputes that token from the identity and the
+buffers it parses. It rejects a mismatch and checks commands throughout
 the file, including those beyond the review window.
 
 The full service requires a Linux read lease on the open file through
 preparation. Close any writer before starting a job. The service checks
 the lease and file metadata before homing. A lease break detected after
-preparation starts requests the normal Stop sequence. Once preparation
+preparation starts requests the normal Stop sequence. After cleanup,
+job status retains the storage error explaining the stop. Once preparation
 finishes, the service releases the lease and verifies each 64 KiB block
 against its admission SHA-256 before parsing those bytes for printing.
 Earlier commands may already have run when it reaches a changed block.

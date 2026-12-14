@@ -106,9 +106,11 @@ job reader rejects parenthesized comments, multiple G or M commands on a
 line, and `M302` overrides of the minimum extrusion temperature. The full
 service checks the whole file before job homing or heating. Finish copying
 the file and close any editor before starting. Deneb refuses to start if
-it cannot prevent writes during preparation. It checks the file again
-as it prints. Earlier commands may already have run when it detects a
-later change.
+it cannot prevent writes during preparation. If another program tries
+to write the file during preparation, Deneb stops the job and reports
+a storage error. Close the program and review the file again before
+retrying. Deneb also checks the file as it prints. Earlier commands may
+already have run when it detects a later change.
 
 These guidelines are for profile development only. No third-party profile
 is approved for release.

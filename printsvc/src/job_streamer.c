@@ -233,6 +233,14 @@ static int send_job_startup(deneb_job_streamer_t *streamer)
                              streamer->job_startup_index);
 }
 
+static int stop_for_storage(deneb_job_streamer_t *streamer, const char *detail)
+{
+    /* Keep the normal Stop sequence in charge of outstanding commands. */
+    streamer->status->error = deneb_error_make(DENEB_ERROR_STORAGE, detail);
+    *streamer->abort_requested = 1;
+    return -1;
+}
+
 static int poll_job_prepare(deneb_job_streamer_t *streamer)
 {
     int rc;
@@ -241,10 +249,8 @@ static int poll_job_prepare(deneb_job_streamer_t *streamer)
      * cleanup, including in-flight commands. Before the first send we
      * can still abandon the job without issuing any commands. */
     if ((*streamer->job_prepare_stage != DENEB_JOB_PREPARE_HOME ||
-         *streamer->job_prepare_index) && !deneb_gcode_stream_protected(streamer->stream)) {
-        *streamer->abort_requested = 1;
-        return -1;
-    }
+         *streamer->job_prepare_index) && !deneb_gcode_stream_protected(streamer->stream))
+        return stop_for_storage(streamer, "print job lost write protection");
     switch (*streamer->job_prepare_stage) {
         case DENEB_JOB_PREPARE_HOME:
             if (!*streamer->job_prepare_index &&
@@ -307,10 +313,8 @@ static int poll_job_prepare(deneb_job_streamer_t *streamer)
         case DENEB_JOB_PREPARE_STARTUP_DRAIN:
             if (deneb_flow_inflight(streamer->flow) != 0)
                 return 0;
-            if (!deneb_gcode_stream_end_prepare(streamer->stream)) {
-                *streamer->abort_requested = 1;
-                return -1;
-            }
+            if (!deneb_gcode_stream_end_prepare(streamer->stream))
+                return stop_for_storage(streamer, "cannot release print job read lease");
             *streamer->job_prepare_stage = DENEB_JOB_PREPARE_DONE;
             return 0;
 

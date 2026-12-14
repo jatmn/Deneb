@@ -36,9 +36,12 @@ decoding a real archive on the printer.
 The follow-up host tests refused a file with an open writer. They also
 attempted a nonblocking write open immediately after the pre-home stat.
 The open returned `EAGAIN` and no job command was sent. A write request
-after the first preparation command triggered Stop. The reviewed-job
-fixture changed a byte in the parser buffer while leaving the metadata
-read unchanged. The service rejected the mismatched token and accepted
+after the first preparation command triggered Stop. The storage error
+remained visible in idle status after both immediate cleanup and simulated
+controller acknowledgements. A new job cleared it, and an operator Stop
+did not bring it back. The reviewed-job fixture changed a byte in the
+parser buffer while leaving the metadata read unchanged. The service
+rejected the mismatched token and accepted
 the original file, which extended past the review window.
 
 Two fixtures held admission reads on empty pipes. Stop allowed a new
