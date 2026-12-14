@@ -828,19 +828,9 @@ fi
 printf '==> Checking RAM-boot image framing and compiled printer DTB\n'
 bash "$script_dir/check-ramboot.sh" "${ramboot_args[@]}" --image "$ramboot_image" --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
 ramboot_name=$(basename -- "$ramboot_image")
-if (( avr_program )); then
-    ramboot_name=${ramboot_name%.bin}-avr-program.bin
-elif (( avr_probe )); then
-    ramboot_name=${ramboot_name%.bin}-avr-probe.bin
-fi
-if (( ethernet_ram )); then
-    ramboot_name=${ramboot_name%.bin}-ethernet-ram.bin
-elif (( interactive_ram )); then
-    ramboot_name=${ramboot_name%.bin}-interactive-ram.bin
-fi
-if [ "$stock_ram_verifier" -eq 1 ]; then
-    ramboot_name=${ramboot_name%.bin}-stock-verifier.bin
-fi
+suffix=$(bash "$script_dir/ram-profile.sh" "$stock_ram_verifier" "$avr_probe" "$avr_program" \
+    "$interactive_ram" "$ethernet_ram" "$install_candidate")
+ramboot_name=${ramboot_name%.bin}$suffix.bin
 marker='Deneb stock RAM '
 if [ "$stock_ram_verifier" -eq 1 ]; then
     marker+='crc32=%08x sha256=%s'

@@ -74,7 +74,8 @@ checked_hash() {
 [[ -f SHA256SUMS && ! -L SHA256SUMS ]]
 shopt -s nullglob dotglob
 set -- ./*.manifest
-[[ $# == 1 && $1 == *ultimaker_um2-connect*.manifest && -f $1 && ! -L $1 ]]
+[[ $# == 1 && $1 == *ultimaker_um2-connect*.manifest && -f $1 && ! -L $1 ]] ||
+    { echo 'expected one printer manifest' >&2; exit 1; }
 manifest=$1
 for name in packages.json build-metadata.txt openwrt.config; do
     [[ -f $name && ! -L $name ]]
@@ -89,7 +90,8 @@ project "$out/manifest" < "$out/packages.json" > "$out/projected"
 cmp -- "$out/packages.json" "$out/projected"
 rm -- "$out/projected" "$out/manifest"
 set -- ./*.bin
-[[ $# == 1 && -f $1 && -s $1 && ! -L $1 ]]
+[[ $# == 1 && -f $1 && -s $1 && ! -L $1 ]] ||
+    { echo 'expected one RAM image' >&2; exit 1; }
 binary=$1
 candidates=(./*.candidate)
 shopt -u dotglob nullglob
@@ -127,17 +129,8 @@ else
     ethernet=0
     if grep -q '^ethernet_ram=' "$out/build-metadata.txt"; then exit 1; fi
 fi
-if (( stock + probe + program + interactive > 1 || ethernet + candidate_mode > interactive )); then
-    echo 'inconsistent RAM profile flags' >&2
-    exit 1
-fi
-suffix=''
-if (( stock )); then suffix=-stock-verifier
-elif (( probe )); then suffix=-avr-probe
-elif (( program )); then suffix=-avr-program
-elif (( ethernet )); then suffix=-ethernet-ram
-elif (( interactive )); then suffix=-interactive-ram
-fi
+suffix=$(bash "$root/image/ram-profile.sh" "$stock" "$probe" "$program" \
+    "$interactive" "$ethernet" "$candidate_mode")
 if [[ -n $suffix && $target_source != built ]]; then
     echo 'selected RAM profile requires a full build' >&2
     exit 1
@@ -169,6 +162,8 @@ if ! awk -v mode="$candidate_mode" '
 fi
 candidate=''
 if [[ $candidate_mode == 1 ]]; then
+    [[ ${candidates[0]} == ./deneb-squashfs.candidate ]] ||
+        { echo 'unexpected install candidate name' >&2; exit 1; }
     candidate=$(checked_hash deneb-squashfs.candidate)
 fi
 rm -- "$out/build-metadata.txt" "$out/openwrt.config"

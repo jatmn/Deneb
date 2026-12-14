@@ -29,7 +29,7 @@ cd "$tmp"
 repo="$tmp/deneb"
 original_commit=$(git -C "$here" rev-parse HEAD)
 bash "$here/source-tree.sh" snapshot "$here/.." "$original_commit" | tar -xf -
-cp "$here"/{inventory,source-tree,build,stage-packages}.sh "$repo/image/"
+cp "$here"/{inventory,source-tree,build,stage-packages,ram-profile}.sh "$repo/image/"
 here="$repo/image"
 export GIT_AUTHOR_NAME=Inventory GIT_AUTHOR_EMAIL=inventory@example.invalid
 export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
@@ -184,6 +184,11 @@ reject_new() {
         echo "Expected rejection without output or staging files: $1" >&2
         exit 1
     fi
+    if [[ $# == 2 ]] && ! grep -Fxq -- "$2" rejection.log; then
+        echo "Wrong rejection for $1, expected: $2" >&2
+        cat rejection.log >&2
+        exit 1
+    fi
 }
 reject_new no_sums
 sed -i "s/^deneb_commit=.*/deneb_commit=$unrelated/" build/build-metadata.txt
@@ -207,8 +212,9 @@ reject_new duplicate_checksum
 cp original.sums build/SHA256SUMS
 for file in "$ram" "$manifest" openwrt.config build-metadata.txt; do
     cp "build/$file" backup
-    echo changed >> "build/$file"
-    reject_new "stale-$file"
+    # Change a byte without changing the size so the hash must detect it.
+    printf X | dd of="build/$file" conv=notrunc status=none
+    reject_new "stale-$file" "missing, duplicate or mismatched build checksum for $file"
     rm "build/$file"
     ln -s ../backup "build/$file"
     reject_new "symlink-$file"
@@ -241,7 +247,7 @@ gzip -dc a/deneb-source.tar.gz > sources.tar
 tar -tf sources.tar > members
 if grep -E 'cygnus-marlin[.]hex|/ui/lib/lvgl|^deneb/(build|dist)/' members; then exit 1; fi
 for file in image/build.sh image/source-paths.txt image/config.seed image/patches/001-support-disabled-services.patch \
-            image/inventory.sh image/openwrt-pin.sh image/stage-packages.sh .gitmodules \
+            image/inventory.sh image/ram-profile.sh image/openwrt-pin.sh image/stage-packages.sh .gitmodules \
             common/lodepng/lodepng.c ui/CMakeLists.txt printsvc/CMakeLists.txt web/CMakeLists.txt \
             dfsvc/CMakeLists.txt assets/branding/deneb-boot-320x240.png tools/png-to-rgb565.c \
             tools/sample-image-services.sh motion-controller/stock/README.md LICENSES/GPL-3.0-or-later.txt LICENSE \
@@ -324,23 +330,35 @@ diff -r a stale
 # Recompute all checksums so these failures exercise profile consistency.
 reject_profile() {
     seal_build
-    reject_new "$1"
+    reject_new "$1" "$2"
 }
-for edit in '/^ethernet_ram=/d' 's/^avr_probe=0$/avr_probe=2/' 's/^device=.*/device=other/' \
-            's/^ramboot_image=.*/ramboot_image=other.bin/' 's/^ramboot_bytes=.*/ramboot_bytes=1/'; do
+flags_error='inconsistent RAM profile flags'
+image_error='RAM image name or size disagrees with build metadata'
+candidate_error='install candidate disagrees with profile or configuration'
+for key in ethernet_ram avr_probe device; do
     profile ''
-    sed -i "$edit" build/build-metadata.txt
-    reject_profile invalid_metadata
+    if [[ $key == ethernet_ram ]]; then
+        sed -i '/^ethernet_ram=/d' build/build-metadata.txt
+    else
+        sed -i "s/^$key=.*/$key=2/" build/build-metadata.txt
+    fi
+    reject_profile "invalid_$key" "missing, duplicate or invalid $key"
 done
+profile ''
+sed -i 's/^ramboot_image=.*/ramboot_image=other.bin/' build/build-metadata.txt
+reject_profile wrong_name "$image_error"
+profile ''
+sed -i 's/^ramboot_bytes=.*/ramboot_bytes=1/' build/build-metadata.txt
+reject_profile wrong_size "$image_error"
 profile ''
 cp build/openwrt.config original.config
 sed -i '/DEVICE_/d' build/openwrt.config
-reject_profile missing_device
+reject_profile missing_device 'missing TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect in the resolved build configuration'
 sed '/ROOTFS_INITRAMFS/d' original.config > build/openwrt.config
-reject_profile missing_initramfs
+reject_profile missing_initramfs 'missing TARGET_ROOTFS_INITRAMFS in the resolved build configuration'
 mv original.config build/openwrt.config
 echo interactive_ram=0 >> build/build-metadata.txt
-reject_profile duplicate_flag
+reject_profile duplicate_flag 'missing, duplicate or invalid interactive_ram'
 profile ''
 sed -i -e '/^ethernet_ram=/d' -e "s/^deneb_commit=.*/deneb_commit=$before_ethernet/" build/build-metadata.txt
 seal_build
@@ -368,54 +386,54 @@ profile -ethernet-ram interactive_ram ethernet_ram
 seal_build
 run ethernet
 sed -i 's/^target_build_source=.*/target_build_source=build-cache/' build/build-metadata.txt
-reject_profile cached_preview
+reject_profile cached_preview 'selected RAM profile requires a full build'
 profile -avr-program avr_program avr_probe
-reject_profile both_avr
+reject_profile both_avr "$flags_error"
 profile -stock-verifier stock_ram_verifier interactive_ram
-reject_profile stock_interactive
+reject_profile stock_interactive "$flags_error"
 profile -interactive-ram interactive_ram avr_probe
-reject_profile avr_interactive
+reject_profile avr_interactive "$flags_error"
 profile -ethernet-ram ethernet_ram
-reject_profile wired_without_interactive
+reject_profile wired_without_interactive "$flags_error"
 profile -interactive-ram interactive_ram ethernet_ram
-reject_profile wrong_suffix
+reject_profile wrong_suffix "$image_error"
 profile -avr-probe
-reject_profile unexpected_suffix
+reject_profile unexpected_suffix "$image_error"
 profile ''
 mv "build/$manifest" build/other.manifest
-reject_profile wrong_manifest
+reject_profile wrong_manifest 'expected one printer manifest'
 mv build/other.manifest "build/$manifest"
 cp "build/$ram" build/other.bin
-reject_profile extra_ram
+reject_profile extra_ram 'expected one RAM image'
 rm build/other.bin
 echo candidate > build/deneb-squashfs.candidate
-reject_profile unexpected
+reject_profile unexpected "$candidate_error"
 mv build/deneb-squashfs.candidate saved-candidate
-reject_new leftover_candidate_checksum
+reject_new leftover_candidate_checksum 'unexpected image, manifest or candidate checksums'
 mv saved-candidate build/deneb-squashfs.candidate
 profile -interactive-ram interactive_ram install_candidate
-reject_profile missing_squashfs
+reject_profile missing_squashfs "$candidate_error"
 echo CONFIG_TARGET_ROOTFS_SQUASHFS=y >> build/openwrt.config
 profile '' install_candidate
-reject_profile candidate_without_interactive
+reject_profile candidate_without_interactive "$flags_error"
 profile -ethernet-ram interactive_ram ethernet_ram install_candidate
-reject_profile wired_candidate
+reject_profile wired_candidate "$flags_error"
 profile -interactive-ram interactive_ram install_candidate
 cp build/deneb-squashfs.candidate build/other.candidate
-reject_profile extra_candidate
+reject_profile extra_candidate "$candidate_error"
 rm build/deneb-squashfs.candidate
-reject_profile misnamed_candidate
+reject_profile misnamed_candidate 'unexpected install candidate name'
 mv build/other.candidate build/deneb-squashfs.candidate
 seal_build
 run candidate
 [[ $(jq -r .sha256.install_candidate candidate/build.json) == "$(sha256sum < build/deneb-squashfs.candidate | cut -c1-64)" ]]
 echo change >> build/deneb-squashfs.candidate
-reject_new stale_candidate
+reject_new stale_candidate 'missing, duplicate or mismatched build checksum for deneb-squashfs.candidate'
 rm build/deneb-squashfs.candidate
 seal_build
-reject_new missing
+reject_new missing "$candidate_error"
 profile ''
-reject_profile unexpected_squashfs
+reject_profile unexpected_squashfs "$candidate_error"
 sed -i '/^CONFIG_TARGET_ROOTFS_SQUASHFS=/d' build/openwrt.config
 echo changed > "build/$ram"
 seal_build

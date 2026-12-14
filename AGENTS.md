@@ -250,7 +250,7 @@ shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/fwt
 bash tools/rehearse-install-selftest.sh
 bash tools/first-install-selftest.sh
 bash tools/check-image-update-selftest.sh
-shellcheck image/inventory.sh image/inventory-selftest.sh
+shellcheck image/ram-profile.sh image/inventory.sh image/inventory-selftest.sh
 bash image/inventory-selftest.sh
 shellcheck tools/sample-image-services.sh tools/sample-image-services-selftest.sh
 sh tools/sample-image-services-selftest.sh
