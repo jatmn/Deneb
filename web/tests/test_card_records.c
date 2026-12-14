@@ -169,15 +169,34 @@ static void history_tests(const deneb_print_history_entry_t *entry)
         snprintf(changed_path, sizeof(changed_path), STAGE "%016x.tmp", i);
         write_file(changed_path, "occupied");
     }
+    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    assert(strstr(out, entry->name));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-    assert(deneb_print_history_slots_full());
+    removed = true;
+    assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    removed = false;
     for (unsigned i = 0; i < 64; ++i) {
         snprintf(changed_path, sizeof(changed_path), STAGE "%016x.tmp", i);
         check_file(changed_path, "occupied");
         assert(!unlink(changed_path));
     }
+    assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
-    assert(!deneb_print_history_slots_full());
+    for (unsigned i = 0; i < 64; ++i) {
+        snprintf(changed_path, sizeof(changed_path), CORRUPT "%016x", i);
+        write_file(changed_path, "occupied");
+    }
+    assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    assert(!unlink(HISTORY));
+    write_file(HISTORY, "malformed");
+    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    assert(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1));
+    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    for (unsigned i = 0; i < 64; ++i) {
+        snprintf(changed_path, sizeof(changed_path), CORRUPT "%016x", i);
+        assert(!unlink(changed_path));
+    }
+    assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
 }
 
 static int save_profile(int version)
