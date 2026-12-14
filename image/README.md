@@ -90,6 +90,22 @@ unknown terms appear as `[filtered]` to keep paths out of the inventory.
 Review these packages, compound labels and `NOASSERTION` entries against
 their sources before distribution.
 
+The inventory also includes `deneb-source.tar.gz` with Deneb's application
+sources, patches, image recipe and notices from the recorded Git commit.
+Clean builds export those inputs to a private directory at startup and
+add the pinned LVGL sources and stock controller HEX for the build only.
+Local builds with changes to these inputs use the checkout and carry a
+`-dirty` revision, which the inventory rejects.
+Run the tool in a checkout containing that commit in its history. The
+checkout's `image/source-tree.sh` must match the build revision byte for
+byte. If it has changed, use a checkout of the build revision. The tool checks
+the build checksums and matches the OpenWrt, packages feed and LVGL pins
+against that revision. The archive digest is in `build.json` and
+`SHA256SUMS`. Keep the matching build artifact for the resolved
+`openwrt.config` and profile flags. The archive omits upstream downloads,
+LVGL and the stock controller binary. The controller source gap remains
+open, and the archive alone cannot rebuild the image.
+
 Nothing in step 1 writes flash or publishes a release.
 
 **Keep USB storage disconnected until the bootloader
@@ -487,9 +503,12 @@ bash tools/check-stock-recovery-selftest.sh
 
 ## Building locally on Linux
 
-Run `git submodule update --init ui/lib/lvgl` first. Add new application
-source files to the Git index before building. The image builder stages
-tracked working files only, and takes LVGL from the pinned commit.
+Run `git submodule update --init ui/lib/lvgl` first. Local builds include
+edits to tracked application files and package recipes under `image/packages`.
+Add new source files and recipes to the Git index
+before building. The builder stops if it finds untracked, non-ignored
+package inputs or if LVGL has local changes or differs from the pinned
+commit. Save any LVGL work before updating the submodule.
 
 Host prerequisites on Debian/Ubuntu (the build machine runs the host Python
 interpreter required by the OpenWrt build system; no Python is written by

@@ -4,24 +4,54 @@
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
-work=$(cd -- "${1:?OpenWrt work directory required}" && pwd)
-[[ -f "$work/rules.mk" && -d "$work/package" && "$work" != "$repo" ]] || exit 1
-cd "$repo"
-lvgl=$(git rev-parse HEAD:ui/lib/lvgl)
-if [[ ! -f ui/lib/lvgl/lvgl.h || $(git -C ui/lib/lvgl rev-parse HEAD) != "$lvgl" ]]; then
+if [[ ! -f "$repo/ui/lib/lvgl/lvgl.h" ]]; then
     echo 'Initialize the pinned UI dependency with git submodule update --init ui/lib/lvgl' >&2
     exit 1
 fi
 
+inputs=(ui web common dfsvc printsvc motion-controller/stock LICENSES/GPL-3.0-or-later.txt)
+if [[ $# == 1 ]]; then
+    # Local builds use tracked working files and the pinned LVGL revision.
+    # Check before the OpenWrt build and again before replacing staged files.
+    untracked=$(git -C "$repo" ls-files --others --exclude-standard -- \
+        "${inputs[@]}" image/packages ':!ui/lib/lvgl')
+    if [[ -n $untracked ]]; then
+        printf 'Add new package inputs to Git or move them outside the source tree:\n%s\n' "$untracked" >&2
+        exit 1
+    fi
+    lvgl=$(git -C "$repo" rev-parse HEAD:ui/lib/lvgl)
+    current=$(git -C "$repo/ui/lib/lvgl" rev-parse HEAD)
+    changes=$(git -C "$repo/ui/lib/lvgl" status --porcelain --untracked-files=all --ignore-submodules=none)
+    if [[ $current != "$lvgl" || -n $changes ]]; then
+        echo 'Local builds require a clean ui/lib/lvgl at the pinned commit. Save your changes before updating the submodule.' >&2
+        exit 1
+    fi
+    if [[ $1 == --check-local ]]; then exit 0; fi
+elif [[ $# == 2 && $1 != --check-local ]]; then
+    # Only the private Git export already contains the pinned LVGL subset.
+    [[ $2 =~ ^[a-f0-9]{12}$ && ! -e $repo/.git ]]
+else
+    exit 2
+fi
+
+work=$(cd -- "${1:?OpenWrt work directory required}" && pwd)
+[[ -f "$work/rules.mk" && -d "$work/package" && "$work" != "$repo" ]] || exit 1
+cd "$repo"
 src="$work/deneb-src"
 rm -rf -- "$src" "$work/package/deneb"
 mkdir -p "$src/ui/lib/lvgl"
-# Keep local build outputs, keys and unrelated files out of the source tree.
-git ls-files -z -- ui web common dfsvc printsvc motion-controller/stock LICENSES/GPL-3.0-or-later.txt ':!ui/lib/lvgl' |
-    rsync -a --from0 --files-from=- ./ "$src/"
-git -C ui/lib/lvgl archive "$lvgl" src '*.h' LICENCE.txt | tar -x -C "$src/ui/lib/lvgl"
-git rev-parse --short=12 HEAD > "$src/version"
-cp -a image/packages "$work/package/deneb"
+if [[ $# == 2 ]]; then
+    cp -a --parents -- "${inputs[@]}" "$src/"
+    cp -a image/packages "$work/package/deneb"
+    printf '%s\n' "$2" > "$src/version"
+else
+    git ls-files -z -- "${inputs[@]}" ':!ui/lib/lvgl' |
+        rsync -a --from0 --files-from=- ./ "$src/"
+    git -C image/packages ls-files -z -- . |
+        rsync -a --from0 --files-from=- image/packages/ "$work/package/deneb/"
+    git -C ui/lib/lvgl archive "$lvgl" src '*.h' LICENCE.txt | tar -x -C "$src/ui/lib/lvgl"
+    git rev-parse --short=12 HEAD > "$src/version"
+fi
 
 # Build the lossless panel overlay before OpenWrt applies the fbtft patch.
 bash image/splash/prepare.sh "$work/target/linux/ramips/files/drivers/staging/fbtft"

@@ -30,10 +30,10 @@ set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$script_dir/.." && pwd)
 
-# shellcheck source=image/openwrt-pin.sh
-. "$script_dir/openwrt-pin.sh"
-# shellcheck source=image/build-archives.sh
-. "$script_dir/build-archives.sh"
+# Capture both revisions before loading the pins or staging build inputs.
+export GIT_NO_REPLACE_OBJECTS=1
+deneb_commit=$(git -C "$repo_root" rev-parse --verify HEAD)
+lvgl_commit=$(git -C "$repo_root" rev-parse --verify "$deneb_commit:ui/lib/lvgl")
 
 work_dir="$repo_root/build/openwrt"
 output_dir="$repo_root/build/image"
@@ -316,6 +316,29 @@ if [ -e "$stock_patch" ] || [ -e "$stock_header" ] ||
     exit 1
 fi
 
+# Take clean inputs from Git once. Later checkout changes cannot mix
+# revisions of patches, packages, artwork, build helpers or notices.
+snapshot=$(mktemp -d)
+trap 'rm -rf -- "$snapshot"' EXIT
+deneb_worktree_dirty=false
+source_changes=$(bash "$script_dir/source-tree.sh" status "$repo_root" "$deneb_commit")
+stage_args=()
+if [[ -n $source_changes ]]; then
+    bash "$script_dir/stage-packages.sh" --check-local
+    deneb_worktree_dirty=true
+    deneb_commit="${deneb_commit}-dirty"
+else
+    checkout=$repo_root
+    git -C "$checkout" cat-file blob "$deneb_commit:image/source-tree.sh" > "$snapshot/source-tree.sh"
+    bash "$snapshot/source-tree.sh" snapshot "$checkout" "$deneb_commit" | tar -xf - -C "$snapshot"
+    repo_root="$snapshot/deneb"
+    script_dir="$repo_root/image"
+fi
+# shellcheck source=image/openwrt-pin.sh
+. "$script_dir/openwrt-pin.sh"
+# shellcheck source=image/build-archives.sh
+. "$script_dir/build-archives.sh"
+
 # A restore from --host-cache or --build-cache that was stopped leaves stamp
 # files without the files they stand for. OpenWrt would take such a work
 # directory for a built one.
@@ -325,10 +348,22 @@ if archive_extract_unfinished "$work_dir"; then
     exit 1
 fi
 
+if [[ $deneb_worktree_dirty == false ]]; then
+    if [[ ! -f $checkout/ui/lib/lvgl/lvgl.h ]]; then
+        echo 'Initialize the pinned UI dependency with git submodule update --init ui/lib/lvgl' >&2
+        exit 1
+    fi
+    mkdir -p "$repo_root/ui/lib/lvgl"
+    git -C "$checkout/ui/lib/lvgl" archive "$lvgl_commit" src '*.h' LICENCE.txt |
+        tar -xf - -C "$repo_root/ui/lib/lvgl"
+    stage_args+=("${deneb_commit:0:12}")
+fi
+
 build_start=$(date +%s)
 timings_file=$(mktemp)
 stage_dir=''
 cleanup() {
+    rm -rf -- "$snapshot"
     rm -f "$timings_file"
     if [ -n "$host_cache_dir" ] && [ -d "$host_cache_dir" ]; then
         archive_discard_partial "$host_cache_dir" host-tools
@@ -434,7 +469,7 @@ lighttpd_recipe="$work_dir/feeds/packages/net/lighttpd/Makefile"
 sed -i -e 's/-Dwith_pcre2=[$](if .*false)/-Dwith_pcre2=false -Dwith_pcre=disabled/' \
        -e 's/^BASE_MODULES:=dirlisting h2$/BASE_MODULES:=/' "$lighttpd_recipe"
 grep -qF -- '-Dwith_pcre=disabled' "$lighttpd_recipe"
-bash "$script_dir/stage-packages.sh" "$work_dir"
+bash "$script_dir/stage-packages.sh" "$work_dir" "${stage_args[@]}"
 profile_args=()
 ramboot_args=()
 if (( avr_probe || avr_program )); then
@@ -808,15 +843,6 @@ fi
 cp -- "$manifest_file" "$stage_dir/"
 cp -- "$work_dir/.config" "$stage_dir/openwrt.config"
 
-deneb_commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)
-deneb_worktree_dirty=false
-if [ "$deneb_commit" != "unknown" ]; then
-    if [ -n "$(git -C "$repo_root" status --porcelain -- image/ common/ ui/ printsvc/ web/ dfsvc/ motion-controller/stock/ LICENSES/)" ]; then
-        deneb_commit="${deneb_commit}-dirty"
-        deneb_worktree_dirty=true
-    fi
-fi
-
 total_seconds=$(( $(date +%s) - build_start ))
 {
     printf 'deneb_commit=%s\n' "$deneb_commit"
@@ -833,7 +859,7 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'interactive_ram=%s\n' "$interactive_ram"
     printf 'ramboot_bytes=%s\n' "$(stat -c '%s' -- "$ramboot_image")"
     printf 'disabled_services=%s\n' "$disabled_services"
-    printf 'lvgl_commit=%s\n' "$(git -C "$repo_root" rev-parse HEAD:ui/lib/lvgl)"
+    printf 'lvgl_commit=%s\n' "$lvgl_commit"
     printf 'host_tools_source=%s\n' "$host_tools_source"
     printf 'target_build_source=%s\n' "$target_build_source"
     cat "$timings_file"

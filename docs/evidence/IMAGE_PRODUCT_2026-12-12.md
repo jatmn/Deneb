@@ -40,7 +40,7 @@ directory and a new output directory. The image workflow keeps that
 directory in a separate short-lived artifact. It includes an SPDX 2.3
 package inventory, the license texts in this repository, source revision
 links, controller notice and checksums. The build identifier is the SHA-256
-of `build.json`. It binds the source revisions, configuration, manifest,
+of `build.json`. It binds the source revisions, Deneb source archive, configuration, manifest,
 RAM image, optional install candidate and projected installed-package
 metadata in `packages.json`, including architecture and license labels.
 Machine paths and timing are excluded. The SPDX creation
@@ -63,6 +63,27 @@ The inventory self-test passed with exact SPDX architecture comments and
 rejected changed architecture or license values under the original build
 checksum. Recomputing the checksum for each change produced a distinct
 SPDX document namespace.
+
+### Host check on 2026-12-14
+
+The inventory self-test staged Deneb files in a temporary Git repository
+with a small LVGL fixture. After advancing the checkout it compared the
+package inputs and archived application, recipe, patch, artwork and notice
+files with the earlier revision. A commit outside that history was refused.
+Reordering packages and changing
+build time produced identical archives. The tool rejected stale checksums,
+dirty build metadata and conflicting OpenWrt, feed and LVGL revisions.
+The archive excludes the controller HEX, LVGL and upstream downloads.
+
+The local build checks rejected an untracked application source and
+staged, unstaged and untracked changes in the LVGL fixture. After adding
+the application file to Git, staging included its latest working copy
+and omitted an ignored object file. The same checks covered a new
+package recipe, its subsequent edits and an ignored makefile. The
+self-test also checked both workflow filters against the archive path
+list. A newer commit with a changed archive helper failed before the
+helper ran or an inventory was published. Restoring the matching helper
+allowed the older build's inventory to succeed.
 
 ## Remaining gates
 

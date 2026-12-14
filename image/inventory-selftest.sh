@@ -2,14 +2,126 @@
 # SPDX-License-Identifier: MPL-2.0
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+# Check each event separately so a source-only change always gets an inventory.
+for event in push pull_request; do
+    filters=$(awk -v event="$event" '
+        /^  [a-z_]+:/ { selected = ($1 == event ":"); paths = 0 }
+        selected && /^    paths:/ { paths = 1; next }
+        paths && /^      - "/ { split($0, field, "\""); print field[2] }
+    ' "$here/../.github/workflows/image.yml")
+    while IFS= read -r path; do
+        if [[ -d $here/../$path ]]; then
+            path+="/**"
+        elif [[ $path == */* ]] && grep -Fxq "${path%/*}/**" <<< "$filters"; then
+            continue
+        fi
+        if ! grep -Fxq "$path" <<< "$filters"; then
+            echo "Missing $event image workflow filter for $path" >&2
+            exit 1
+        fi
+    done < "$here/source-paths.txt"
+done
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-commit=$(git -C "$here" rev-parse HEAD)
 cd "$tmp"
+# CI may have one shallow commit. Give the fixture a real parent, a
+# different current tree and a valid but unrelated commit with the same pins.
+repo="$tmp/deneb"
+original_commit=$(git -C "$here" rev-parse HEAD)
+bash "$here/source-tree.sh" snapshot "$here/.." "$original_commit" | tar -xf -
+cp "$here"/{inventory,source-tree,build,stage-packages}.sh "$repo/image/"
+here="$repo/image"
+export GIT_AUTHOR_NAME=Inventory GIT_AUTHOR_EMAIL=inventory@example.invalid
+export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
+git init -q "$repo"
+git -C "$repo" add -f .
+lvgl="$repo/ui/lib/lvgl"
+git init -q "$lvgl"
+mkdir "$lvgl/src"
+echo fixture > "$lvgl/src/module.c"
+touch "$lvgl/lvgl.h" "$lvgl/LICENCE.txt"
+git -C "$lvgl" add -f .
+git -C "$lvgl" commit -qm lvgl
+git -C "$repo" update-index --add --cacheinfo "160000,$(git -C "$lvgl" rev-parse HEAD),ui/lib/lvgl"
+git -C "$repo" commit -qm original
+commit=$(git -C "$repo" rev-parse HEAD)
+unrelated=$(git -C "$repo" commit-tree 'HEAD^{tree}' -m unrelated)
+[[ -z $(bash "$here/source-tree.sh" status "$repo" "$commit") ]]
+# Exercise local preflight and direct staging with a real submodule worktree.
+mkdir local-work local-work/package
+touch local-work/rules.mk
+reject_local() {
+    for arg in --check-local local-work; do
+        if bash "$here/stage-packages.sh" "$arg" >local.log 2>&1; then
+            echo "Unexpectedly accepted $1" >&2
+            exit 1
+        fi
+        grep -Fq "$1" local.log
+    done
+}
+echo local > "$repo/printsvc/new file.c"
+reject_local 'printsvc/new file.c'
+git -C "$repo" add -f 'printsvc/new file.c'
+echo edit >> "$repo/printsvc/new file.c"
+recipe=image/packages/deneb-fixture/Makefile
+mkdir "$repo/image/packages/deneb-fixture"
+echo local > "$repo/$recipe"
+reject_local "$recipe"
+git -C "$repo" add -f "$recipe"
+echo edit >> "$repo/$recipe"
+echo changed >> "$lvgl/src/module.c"
+reject_local 'clean ui/lib/lvgl'
+git -C "$lvgl" add src/module.c
+reject_local 'clean ui/lib/lvgl'
+git -C "$lvgl" restore --source=HEAD --staged --worktree src/module.c
+touch "$lvgl/src/extra.c"
+reject_local 'clean ui/lib/lvgl'
+rm "$lvgl/src/extra.c"
+printf '%s\n' 'printsvc/ignored.o' 'image/packages/ignored.mk' >> "$repo/.git/info/exclude"
+touch "$repo/printsvc/ignored.o" "$repo/image/packages/ignored.mk"
+bash "$here/stage-packages.sh" --check-local
+bash "$here/stage-packages.sh" local-work
+cmp "$repo/printsvc/new file.c" 'local-work/deneb-src/printsvc/new file.c'
+cmp "$repo/$recipe" local-work/package/deneb/deneb-fixture/Makefile
+[[ ! -e local-work/package/deneb/ignored.mk ]]
+[[ ! -e local-work/deneb-src/printsvc/ignored.o ]]
+git -C "$repo" rm -qf 'printsvc/new file.c' "$recipe"
+for file in LICENSE THIRD_PARTY_NOTICES.md COMPLIANCE.md notices/MPL-2.0.txt \
+            docs/SOURCE_PROVENANCE.md motion-controller/stock/README.md \
+            image/config.seed LICENSES/GPL-3.0-or-later.txt; do
+    echo changed >> "$repo/$file"
+    bash "$here/source-tree.sh" status "$repo" "$commit" | grep -Fx " M $file" >/dev/null
+done
+# A newer checkout omits a notice and a package tree from its path list.
+# The old build and inventory must still include both.
+sed -i -e '/^THIRD_PARTY_NOTICES.md$/d' -e '/^printsvc$/d' "$here/source-paths.txt"
+git -C "$repo" commit -qam newer
+[[ $(git -C "$repo" rev-parse HEAD) != "$commit" ]]
+# Materialize the build side after HEAD moved. Only the build gets the HEX
+# and the pinned LVGL files. Stage the packages without fetching OpenWrt.
+mkdir snapshot work work/package
+touch work/rules.mk
+bash "$here/source-tree.sh" snapshot "$repo" "$commit" | tar -xf - -C snapshot
+mkdir -p snapshot/deneb/ui/lib/lvgl
+git -C "$lvgl" archive "$(git -C "$repo" rev-parse "$commit:ui/lib/lvgl")" src '*.h' LICENCE.txt |
+    tar -xf - -C snapshot/deneb/ui/lib/lvgl
+bash snapshot/deneb/image/stage-packages.sh work "${commit:0:12}"
+[[ $(cat work/deneb-src/version) == "${commit:0:12}" ]]
+cmp snapshot/deneb/image/packages/deneb-ui/Makefile work/package/deneb/deneb-ui/Makefile
+cmp "$lvgl/src/module.c" work/deneb-src/ui/lib/lvgl/src/module.c
+cmp "$repo/motion-controller/stock/cygnus-marlin.hex" work/deneb-src/motion-controller/stock/cygnus-marlin.hex
+for file in LICENSES/GPL-3.0-or-later.txt motion-controller/stock/README.md; do
+    git -C "$repo" cat-file blob "$commit:$file" | cmp "work/deneb-src/$file" -
+done
 mkdir build
-for rev in deneb openwrt openwrt_packages_feed lvgl; do
-    printf '%s_commit=%s\n' "$rev" "$commit"
-done > build/build-metadata.txt
+{
+    printf 'deneb_commit=%s\n' "$commit"
+    printf '%s\n' deneb_worktree_dirty=false install_candidate=0
+    git -C "$here" show "$commit:image/openwrt-pin.sh" |
+        sed -n -e 's/^OPENWRT_COMMIT=/openwrt_commit=/p' \
+               -e 's/^OPENWRT_PACKAGES_FEED_COMMIT=/openwrt_packages_feed_commit=/p'
+    printf 'lvgl_commit=%s\n' "$(git -C "$here" rev-parse "$commit:ui/lib/lvgl")"
+} > build/build-metadata.txt
 printf '%s\n' 'busybox - 1.1-r1' 'libstdcpp6 - 3~git' > build/test.manifest
 echo example > build/test.bin
 echo example > build/openwrt.config
@@ -48,20 +160,78 @@ seal_build() {
     (cd build && rm -f SHA256SUMS && sha256sum -- * > ../sums && mv ../sums SHA256SUMS)
 }
 reject_new() {
-    if run "$1" 2>/dev/null || [[ -e $1 || -L $1 ]] || compgen -G '.inventory.*' >/dev/null; then
+    if run "$1" 2>rejection.log || [[ -e $1 || -L $1 ]] || compgen -G '.inventory.*' >/dev/null; then
         echo "Expected rejection without output or staging files: $1" >&2
         exit 1
     fi
 }
 reject_new no_sums
+sed -i "s/^deneb_commit=.*/deneb_commit=$unrelated/" build/build-metadata.txt
+seal_build
+reject_new unrelated
+sed -i "s/^deneb_commit=.*/deneb_commit=$commit/" build/build-metadata.txt
 seal_build
 cp build/SHA256SUMS original.sums
+# A later helper must not silently change the archive or run on mismatch.
+printf '%s\n' 'touch ../unexpected-helper' >> "$here/source-tree.sh"
+git -C "$repo" commit -qam changed-helper
+reject_new changed-helper
+grep -Fq 'Source archive helper differs from the build revision' rejection.log
+[[ ! -e unexpected-helper ]]
+git -C "$repo" restore --source="$commit" image/source-tree.sh
+git -C "$repo" commit -qam restored-helper
 sed -i '/  packages.json$/d' build/SHA256SUMS
 reject_new no_package_checksum
 cat original.sums original.sums > build/SHA256SUMS
 reject_new duplicate_checksum
 cp original.sums build/SHA256SUMS
+for file in test.bin test.manifest openwrt.config build-metadata.txt; do
+    cp "build/$file" backup
+    echo changed >> "build/$file"
+    reject_new "stale-$file"
+    rm "build/$file"
+    ln -s ../backup "build/$file"
+    reject_new "symlink-$file"
+    rm "build/$file"
+    mv backup "build/$file"
+done
+for rev in openwrt openwrt_packages_feed lvgl; do
+    cp build/build-metadata.txt backup
+    sed -i "s/^${rev}_commit=.*/${rev}_commit=$commit/" build/build-metadata.txt
+    seal_build
+    reject_new "wrong-$rev"
+    mv backup build/build-metadata.txt
+done
+cp build/build-metadata.txt backup
+sed -i 's/deneb_worktree_dirty=false/deneb_worktree_dirty=true/' build/build-metadata.txt
+seal_build
+reject_new dirty
+cp backup build/build-metadata.txt
+echo 'deneb_commit=' >> build/build-metadata.txt
+seal_build
+reject_new duplicate_revision
+mv backup build/build-metadata.txt
+seal_build
 run a
+[[ ! -e a/source-tree.sh ]]
+[[ $(jq -r .sha256.deneb_source a/build.json) == "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)" ]]
+grep -Fxq "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)  deneb-source.tar.gz" a/SHA256SUMS
+gzip -dc a/deneb-source.tar.gz > sources.tar
+[[ $(git get-tar-commit-id < sources.tar) == "$commit" ]]
+tar -tf sources.tar > members
+if grep -E 'cygnus-marlin[.]hex|/ui/lib/lvgl|^deneb/(build|dist)/' members; then exit 1; fi
+for file in image/build.sh image/source-paths.txt image/config.seed image/patches/001-support-disabled-services.patch \
+            image/inventory.sh image/openwrt-pin.sh image/stage-packages.sh .gitmodules \
+            common/lodepng/lodepng.c ui/CMakeLists.txt printsvc/CMakeLists.txt web/CMakeLists.txt \
+            dfsvc/CMakeLists.txt assets/branding/deneb-boot-320x240.png tools/png-to-rgb565.c \
+            motion-controller/stock/README.md LICENSES/GPL-3.0-or-later.txt LICENSE \
+            THIRD_PARTY_NOTICES.md COMPLIANCE.md notices/MPL-2.0.txt docs/SOURCE_PROVENANCE.md; do
+    git -C "$here" cat-file blob "$commit:$file" > expected
+    tar -xOf sources.tar "deneb/$file" | cmp expected -
+done
+tar -xOf sources.tar deneb/motion-controller/stock/README.md | cmp a/controller-notice.md -
+tar -xOf sources.tar deneb/LICENSES/GPL-3.0-or-later.txt | cmp a/LICENSES/GPL-3.0-or-later.txt -
+[[ ! -e a/build-metadata.txt && ! -L a/build-metadata.txt && ! -e a/manifest && ! -L a/manifest ]]
 for field in arch license; do
     jq -S --arg field "$field" '.[0][$field] = (if $field == "arch" then "all" else "MIT" end)' \
         a/packages.json > build/packages.json
@@ -133,14 +303,16 @@ diff -r a stale
 echo candidate > build/deneb-squashfs.candidate
 seal_build
 reject_new unexpected
-echo 'install_candidate=1' >> build/build-metadata.txt
+sed -i 's/^install_candidate=0$/install_candidate=1/' build/build-metadata.txt
 seal_build
 run candidate
 [[ $(jq -r .sha256.install_candidate candidate/build.json) == "$(sha256sum < build/deneb-squashfs.candidate | cut -c1-64)" ]]
+echo change >> build/deneb-squashfs.candidate
+reject_new stale_candidate
 rm build/deneb-squashfs.candidate
 seal_build
 reject_new missing
-sed -i '/^install_candidate=/d' build/build-metadata.txt
+sed -i 's/^install_candidate=1$/install_candidate=0/' build/build-metadata.txt
 echo x >> build/test.bin
 seal_build
 run c
@@ -148,4 +320,4 @@ run c
 echo 'busybox - 1.2-r1' >> build/test.manifest
 seal_build
 reject_new d
-echo 'PASS: installed package reconciliation, license projection, reproducibility and content binding'
+echo 'PASS: installed packages, license projection, pinned Deneb sources, reproducibility and content binding'

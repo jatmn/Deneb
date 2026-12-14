@@ -17,6 +17,7 @@ name: Deneb image
 # cross-toolchain included, from the pin.
 
 on:
+  # Keep both path filters in sync with image/source-paths.txt.
   push:
     branches: [main]
     paths:
@@ -30,7 +31,17 @@ on:
       - "web/**"
       - "dfsvc/**"
       - "motion-controller/stock/**"
-      - "LICENSES/GPL-3.0-or-later.txt"
+      - "tools/check-install-candidate.sh"
+      - "tools/check-image-update.sh"
+      - "tools/check-install-layout.sh"
+      - "tools/check-stock-recovery.sh"
+      - "LICENSE"
+      - "LICENSES/**"
+      - "REUSE.toml"
+      - "notices/**"
+      - "THIRD_PARTY_NOTICES.md"
+      - "COMPLIANCE.md"
+      - "docs/SOURCE_PROVENANCE.md"
       - ".gitmodules"
       - ".github/workflows/image.yml"
   pull_request:
@@ -49,7 +60,17 @@ on:
       - "web/**"
       - "dfsvc/**"
       - "motion-controller/stock/**"
-      - "LICENSES/GPL-3.0-or-later.txt"
+      - "tools/check-install-candidate.sh"
+      - "tools/check-image-update.sh"
+      - "tools/check-install-layout.sh"
+      - "tools/check-stock-recovery.sh"
+      - "LICENSE"
+      - "LICENSES/**"
+      - "REUSE.toml"
+      - "notices/**"
+      - "THIRD_PARTY_NOTICES.md"
+      - "COMPLIANCE.md"
+      - "docs/SOURCE_PROVENANCE.md"
       - ".gitmodules"
       - ".github/workflows/image.yml"
   workflow_dispatch:
