@@ -70,8 +70,12 @@ static void create_uci(void)
     fputs("#!/bin/sh\nset -eu\n"
           "if [ \"$1\" = -q ]; then shift; fi\n"
           "if [ \"$1\" = -t ]; then\n"
-          "    case $2 in ./deneb-settings-??????) ;; *) exit 2 ;; esac\n"
+          "    case $2 in ./deneb-settings-?????? ) ;; *) exit 2 ;; esac\n"
           "    test -d \"$2\"\n"
+          /* Match libuci's shared read and then try to stage another
+           * writer's change during both set and commit. */
+          "    flock -sn .uci/deneb /bin/true\n"
+          "    if flock -xn -E 88 .uci/deneb /bin/true; then exit 3; else test \"$?\" = 88; fi\n"
           "    delta=\"$2/deneb\"\n"
           "    shift 2\n"
           "fi\n"
@@ -290,8 +294,13 @@ static void test_setup(void)
     assert(!strcmp(lv_label_get_text(label), "Save failed"));
     assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("fail-commit"));
-    assert(!mkdir(".uci", 0700));
-    FILE *shared = fopen(".uci/deneb", "wx");
+    int writer = open(".uci/deneb", O_RDWR | O_CLOEXEC);
+    assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(lv_label_get_text(label), "Save failed"));
+    assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
+    assert(!close(writer));
+    FILE *shared = fopen(".uci/deneb", "w");
     assert(shared && fputs("another writer", shared) >= 0 && !fclose(shared));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
     assert(!strcmp(lv_label_get_text(label), "Save failed"));
@@ -304,6 +313,7 @@ static void test_setup(void)
     assert(access(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY, F_OK) < 0 && errno == ENOENT);
     choose_light(true);
     check_restart();
+    assert(!unlink(".uci/deneb") && !rmdir(".uci"));
     assert(!unlink("deneb.frame_light") && !unlink(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
     assert(!unlink(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY));
     assert(!unlink("deneb.system.nozzle_size") && !unlink("deneb.system.language"));

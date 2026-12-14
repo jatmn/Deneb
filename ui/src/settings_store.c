@@ -3,11 +3,13 @@
 #include "print_profile.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -21,12 +23,15 @@
 #endif
 #ifdef DENEB_IMAGE_BOOT
 #include "background_action.h"
+#define DENEB_SETTINGS_PACKAGE "deneb"
 #ifndef DENEB_SETUP_LOCK
 #define DENEB_SETUP_LOCK "/tmp/deneb-maintenance.lock"
 #endif
+#else
+#define DENEB_SETTINGS_PACKAGE DENEB_PROFILE_CONFIG
+#endif
 #ifndef DENEB_SETTINGS_TMPDIR
 #define DENEB_SETTINGS_TMPDIR "/tmp"
-#endif
 #endif
 
 static int64_t now_ms(void)
@@ -52,13 +57,19 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
     int64_t now = now_ms();
     if (now < 0 || now >= deadline)
         return -1;
-    char *const args[] = {DENEB_SETTINGS_UCI, "-q", "-t", delta, operation, argument, NULL};
-    char *const legacy[] = {DENEB_SETTINGS_UCI, "-q", operation, argument, NULL};
+#ifdef DENEB_IMAGE_BOOT
+    char *mode = "-t";
+#else
+    /* OpenWrt 18.06 has no -t. -P writes private deltas but disables
+     * commit, so import those deltas with -p on the commit invocation. */
+    char *mode = !strcmp(operation, "set") ? "-P" : "-p";
+#endif
+    char *const args[] = {DENEB_SETTINGS_UCI, "-q", mode, delta, operation, argument, NULL};
     char *const env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
     pid_t child = fork();
     if (!child) {
         if (setsid() >= 0)
-            execve(DENEB_SETTINGS_UCI, delta ? args : legacy, env);
+            execve(DENEB_SETTINGS_UCI, args, env);
         _exit(127);
     }
     if (child < 0)
@@ -90,63 +101,86 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
 }
 
 #ifdef DENEB_IMAGE_BOOT
-/* UCI -t redirects writes but still reads the default delta directory.
- * Don't adopt a pending change from another writer. */
-static int shared_delta_clear(void)
+/* UCI -t redirects writes but still reads the default delta. Match
+ * libuci's shared lock on reads and exclude its LOCK_EX writers until
+ * commit exits, including the case where no delta file existed yet. */
+static int guard_shared_delta(void)
 {
+    const char *path = DENEB_SETTINGS_TMPDIR "/.uci";
+    if (mkdir(path, 0700) && errno != EEXIST)
+        return -1;
+    int dir = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0)
+        return -1;
     struct stat st;
-    if (lstat(DENEB_SETTINGS_TMPDIR "/.uci/deneb", &st))
-        return errno == ENOENT;
-    return S_ISREG(st.st_mode) && !st.st_size;
+    int fd = -1;
+    if (!fstat(dir, &st) && st.st_uid == geteuid() && !(st.st_mode & 022))
+        fd = openat(dir, "deneb", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CREAT, 0600);
+    close(dir);
+    if (fd < 0)
+        return -1;
+    if (flock(fd, LOCK_SH | LOCK_NB) || fstat(fd, &st) || !S_ISREG(st.st_mode) ||
+        st.st_size || st.st_nlink != 1 || st.st_uid != geteuid() || (st.st_mode & 022)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
 }
+#endif
 
-int deneb_settings_save_group(char *const assignments[])
+static int save_group(char *const assignments[])
 {
+#ifdef DENEB_IMAGE_BOOT
     int lock = deneb_background_action_share(DENEB_SETUP_LOCK);
     if (lock < 0)
         return -1;
+    int shared = guard_shared_delta();
+    if (shared < 0) {
+        close(lock);
+        return -1;
+    }
+#endif
     int result = -1;
     int64_t start = now_ms();
     char delta[] = DENEB_SETTINGS_TMPDIR "/deneb-settings-XXXXXX";
-    if (start < 0 || !assignments || !assignments[0] ||
-        !shared_delta_clear() || !mkdtemp(delta))
+    if (start < 0 || !assignments || !assignments[0] || !mkdtemp(delta))
         goto done;
 
     int64_t deadline = start + DENEB_SETTINGS_TIMEOUT_MS;
     for (size_t i = 0; assignments[i]; ++i)
         if (run_uci(delta, "set", assignments[i], deadline))
             goto cleanup;
-    if (shared_delta_clear())
-        result = run_uci(delta, "commit", "deneb", deadline);
+    result = run_uci(delta, "commit", DENEB_SETTINGS_PACKAGE, deadline);
 
 cleanup:
     /* Even a partial set, failed commit or interrupted cleanup cannot feed
      * another save. Each transaction gets a fresh, private delta directory. */
     {
-        char path[sizeof(delta) + sizeof("/deneb")];
-        snprintf(path, sizeof(path), "%s/deneb", delta);
+        char path[sizeof(delta) + sizeof("/" DENEB_SETTINGS_PACKAGE)];
+        snprintf(path, sizeof(path), "%s/" DENEB_SETTINGS_PACKAGE, delta);
         unlink(path);
         rmdir(delta);
     }
 done:
+#ifdef DENEB_IMAGE_BOOT
+    close(shared);
     close(lock);
+#endif
     return result;
+}
+
+#ifdef DENEB_IMAGE_BOOT
+int deneb_settings_save_group(char *const assignments[])
+{
+    return save_group(assignments);
 }
 #endif
 
 int deneb_settings_save(char *option, char *assignment)
 {
-#ifdef DENEB_IMAGE_BOOT
-    (void)option;
-    char *const changes[] = {assignment, NULL};
-    return deneb_settings_save_group(changes);
-#else
-    int64_t start = now_ms();
-    if (start < 0 || run_uci(NULL, "set", assignment, start + DENEB_SETTINGS_TIMEOUT_MS))
+    if (!option || !assignment || strncmp(assignment, option, strlen(option)) ||
+        assignment[strlen(option)] != '=')
         return -1;
-    int result = run_uci(NULL, "commit", DENEB_PROFILE_CONFIG, start + DENEB_SETTINGS_TIMEOUT_MS);
-    if (result)
-        run_uci(NULL, "revert", option, now_ms() + DENEB_SETTINGS_TIMEOUT_MS);
-    return result;
-#endif
+    char *const changes[] = {assignment, NULL};
+    return save_group(changes);
 }

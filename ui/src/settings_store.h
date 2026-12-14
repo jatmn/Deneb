@@ -8,8 +8,8 @@ static inline const char *deneb_save_error_key(int result)
     return result == DENEB_SAVE_UNCONFIRMED ? "settings.save_unconfirmed" : "settings.save_failed";
 }
 
-/* Supply a validated assignment. Legacy overlays need the option for
- * revert, while image builds use a private delta directory. */
+/* Supply the expected key and a validated assignment. Every save uses
+ * its own delta directory, including on the legacy overlay. */
 int deneb_settings_save(char *option, char *assignment);
 
 #ifdef DENEB_IMAGE_BOOT

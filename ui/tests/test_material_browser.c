@@ -135,25 +135,42 @@ static void test_material_save(const deneb_material_record_t *entry)
 {
     FILE *file = fopen("uci", "wx");
     assert(file);
-    fputs("#!/bin/sh\n"
-          "[ \"$#\" = 3 ] && [ \"$1\" = -q ] || exit 2\n"
-          "printf '%s %s\\n' \"$2\" \"$3\" >> uci.log\n"
-          "[ ! -f \"fail-$2\" ]\n", file);
+    fputs("#!/bin/sh\nset -eu\n"
+          "[ \"$#\" = 5 ] && [ \"$1\" = -q ] && [ -d \"$3\" ] || exit 2\n"
+          "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
+          "case \"$2:$4\" in\n"
+          "  -P:set)\n"
+          "    test ! -e \"$3/deneb\"\n"
+          "    echo \"$3\" > last_dir\n"
+          "    echo \"$5\" > \"$3/deneb\"\n"
+          "    if [ -e stall-set ]; then exec /bin/sleep 20; fi ;;\n"
+          "  -p:commit) test -s \"$3/deneb\" ;;\n"
+          "  *) exit 2 ;;\n"
+          "esac\n"
+          "test ! -f \"fail-$4\"\n", file);
     assert(!fclose(file) && !chmod("uci", 0700));
-    const char *failures[] = {"fail-set", "fail-commit", NULL};
-    for (size_t i = 0; i < 3; ++i) {
+    const char *failures[] = {"fail-set", "stall-set", "fail-commit", NULL};
+    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
         if (failures[i]) {
             file = fopen(failures[i], "wx");
             assert(file && !fclose(file));
         }
+        alarm(5);
         assert((browser_save(entry) == 0) == (failures[i] == NULL));
+        alarm(0);
+        file = fopen("last_dir", "r");
+        char delta[128];
+        assert(file && fgets(delta, sizeof(delta), file) && !fclose(file));
+        delta[strcspn(delta, "\n")] = '\0';
+        assert(*delta && access(delta, F_OK) < 0 && errno == ENOENT);
+        assert(!unlink("last_dir"));
         file = fopen("uci.log", "r");
         assert(file);
         char actual[256] = {0}, expected[256];
         size_t n = fread(actual, 1, sizeof(actual), file);
         assert(n < sizeof(actual) && feof(file) && !fclose(file));
-        snprintf(expected, sizeof(expected), "set deneb.system.material_guid=%s\n%s%s", id,
-                 i ? "commit deneb\n" : "", i == 1 ? "revert deneb.system.material_guid\n" : "");
+        snprintf(expected, sizeof(expected), "-P set deneb.system.material_guid=%s\n%s", id,
+                 (!failures[i] || !strcmp(failures[i], "fail-commit")) ? "-p commit deneb\n" : "");
         assert(!strcmp(actual, expected));
         assert(!unlink("uci.log"));
         if (failures[i])
