@@ -35,7 +35,7 @@ static const char *mount_table = ROOT;
 static const char *sequence_text = "100\n";
 static unsigned long long sequence = 100;
 static int partition_fd = -1, source_fd = -1;
-static int usb_file, partition_file;
+static int usb_file, partition_file, alternate_mount = -1;
 static bool same_object(int fd, int reference)
 {
     struct stat expected, actual;
@@ -46,7 +46,7 @@ static bool same_object(int fd, int reference)
 
 static bool on_usb(int fd)
 {
-    return same_object(fd, usb_file);
+    return fd != alternate_mount && same_object(fd, usb_file);
 }
 
 static FILE *mock_info(const char *path, const char *mode)
@@ -222,6 +222,11 @@ int main(void)
     assert(usb_media_root(101, path, sizeof(path)));
     int fd = open(path, O_DIRECTORY | O_NOFOLLOW | O_RDONLY);
     assert(fd >= 0 && usb_media_id(fd) == 101 && !usb_media_id(fileno(other)));
+    /* Model a second mount of the same root. Only statx distinguishes it. */
+    alternate_mount = open(".", O_DIRECTORY | O_RDONLY);
+    assert(alternate_mount >= 0 && same_object(alternate_mount, fd));
+    assert(!usb_media_id(alternate_mount) && usb_media_id(fd) == 101);
+    assert(!close(alternate_mount));
     assert(!usb_media_root(101, path, sizeof(path)));
     sequence_text = NULL;
     assert(!usb_media_id(fd) && !usb_media_id(-1));
