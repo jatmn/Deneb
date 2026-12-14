@@ -253,8 +253,11 @@ expect_pass "manual AVR readback" "$root" "$manifest"
 "$verifier" --inspect 3<"$hex" | grep -q '^Offline HEX:'
 for forbidden in --write-flash --cache-fd --baud --reset --session --inspect; do
     status=0
-    "$verifier" --probe "$forbidden" 3<"$hex" </dev/null 2>/dev/null || status=$?
-    [[ $status == 2 ]] || exit 1
+    "$verifier" --probe "$forbidden" 3<"$hex" </dev/null 2>"$tmp/probe.err" || status=$?
+    if [[ $status != 2 || $(<"$tmp/probe.err") != "Usage: $verifier --inspect or --probe (readback only)" ]]; then
+        echo "Expected probe option rejection for $forbidden" >&2
+        exit 1
+    fi
 done
 profile_args=()
 expect_fail "probe in normal build" "unexpected controller probe" "$root" "$manifest"

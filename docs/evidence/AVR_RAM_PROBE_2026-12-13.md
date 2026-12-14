@@ -30,8 +30,14 @@ It dropped the first sign-on and returned a stale sequence on the second.
 The probe then signed on, matched the three signature bytes, read the two
 populated ranges of a synthetic application and left the session.
 The original serial speeds were restored. A socket peer was refused.
+The Release test keeps assertions enabled and checks a 15–60 ms window
+for the nominal 20 ms pulse on the host. When the simulated peer dropped
+or corrupted the entry reply, the next command left the session without
+reading the signature or application. The probe retained the original
+error. Closing the output pipe before the signature report also allowed
+the session to finish and the serial speeds to be restored.
 
-## Manual full build
+## Initial manual full build
 
 **HOST** The [manual image run](https://github.com/jatmn/Deneb/actions/runs/49191502298)
 at `b42391f02486a1f52225720e45facf8b7c40f6e8` used the host toolchain
@@ -41,7 +47,8 @@ checksums matched. The 10,554,681-byte RAM image has SHA-256
 and CRC-32 `c6d07a38`. Its appended device tree passed the probe audit.
 The embedded filesystem contained the readback verifier and the same
 carried HEX as the checkout. Only the status service and touchscreen
-had Deneb startup links.
+had Deneb startup links. This build predates the changes to job control
+and session cleanup. Use a fresh full build for the printer.
 
 ## Remaining work
 

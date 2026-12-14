@@ -123,6 +123,11 @@ and zero heater targets. Confirm the named export has `active_low=0`
 and `value=0`. Check the carried HEX with `--inspect`. Obtain explicit
 permission for one reset pulse. Stop the status service, confirm it
 released the UART and use the [probe descriptor contract](../printsvc/README.md#motion-controller-verification-and-programming).
+The probe defers Ctrl-C, Ctrl-Z, hangup and termination through readback
+and serial cleanup. If the reply to the command to enter programming
+mode is missing or malformed, it skips readback and attempts to leave
+the session while the link is available.
+
 Stop on any fault. Check that reset returned low and the serial lock
 was released. Restart the status service and confirm fresh readings
 before recording a successful session. No step authorizes programming.

@@ -951,7 +951,6 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
 {
     uint8_t sequence = 1;
     bool use_session = opts->session || opts->write_flash || peer->is_tty;
-    bool in_progmode = false;
     bool flash_mutated = false;
     verify_result_t result = VERIFY_MATCH;
 
@@ -959,13 +958,19 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
         result = sign_on(peer, &sequence);
         if (result != VERIFY_MATCH)
             return result;
+        /* ENTER can take effect even when its reply is lost or corrupt.
+         * Fall through to LEAVE without issuing any reads in that case. */
+        uint8_t enter_sequence = sequence;
         result = enter_progmode(peer, &sequence);
-        if (result != VERIFY_MATCH)
-            return result;
-        in_progmode = true;
+        if (result == VERIFY_PROTOCOL && sequence == enter_sequence) {
+            if (peer->is_tty)
+                (void)ioctl(peer->fd, TCFLSH, TCIFLUSH);
+            ++sequence;
+        }
     }
 
-    result = verify_signature(peer, &sequence);
+    if (result == VERIFY_MATCH)
+        result = verify_signature(peer, &sequence);
     if (result == VERIFY_MATCH) {
 #ifdef DENEB_AVR_PROBE_ONLY
         puts("ATmega2560 signature matched");
@@ -978,7 +983,7 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
 #endif
     }
 
-    if (in_progmode) {
+    if (use_session) {
         if (result == VERIFY_MATCH) {
             result = leave_progmode(peer, &sequence);
         } else if (!flash_mutated &&
@@ -1066,14 +1071,18 @@ int main(int argc, char **argv)
     }
 #ifndef DENEB_AVR_INSPECT_ONLY
 #ifdef DENEB_AVR_PROBE_ONLY
-    /* Keep terminal hangup or interruption from cutting the pulse short.
-     * Defer delivery until the line is released and the UART restored. */
+    /* Defer termination and job control for the entire UART session.
+     * Release reset, finish readback and LEAVE, then restore the serial
+     * settings and drop both locks before delivering pending signals. */
     sigset_t defer, original;
     sigemptyset(&defer);
     sigaddset(&defer, SIGHUP);
     sigaddset(&defer, SIGINT);
     sigaddset(&defer, SIGQUIT);
     sigaddset(&defer, SIGTERM);
+    sigaddset(&defer, SIGTSTP);
+    sigaddset(&defer, SIGTTIN);
+    sigaddset(&defer, SIGTTOU);
     if (sigprocmask(SIG_BLOCK, &defer, &original) < 0) {
         free(image);
         return VERIFY_RESET;

@@ -69,6 +69,9 @@ typedef enum {
     SIM_WRITE_READBACK_MISMATCH,
     SIM_WRITE_DISCONNECT_MIDWRITE,
     SIM_PTY_PROBE,
+    SIM_PTY_PROBE_ENTER_LOST,
+    SIM_PTY_PROBE_ENTER_CORRUPT,
+    SIM_PTY_PROBE_BROKEN_PIPE,
     SIM_PTY_READ_RETRY_NOISE,
     SIM_PTY_WRITE_COMPACT,
     SIM_PTY_DISCONNECT
@@ -223,10 +226,15 @@ static void expect_sign_on(int fd, uint8_t *seq, const char *sig, bool with_nois
     ++*seq;
 }
 
-static void expect_enter_progmode(int fd, uint8_t *seq)
+static void expect_enter_request(int fd, uint8_t seq)
 {
     const uint8_t req[] = { 0x10, 200, 100, 25, 32, 0, 0x53, 3, 0xac, 0x53, 0x00, 0x00 };
-    expect_request(fd, *seq, req, sizeof(req));
+    expect_request(fd, seq, req, sizeof(req));
+}
+
+static void expect_enter_progmode(int fd, uint8_t *seq)
+{
+    expect_enter_request(fd, *seq);
     reply(fd, *seq, (uint8_t[]){ 0x10, 0x00 }, 2, PEER_MATCH);
     ++*seq;
 }
@@ -280,15 +288,28 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         int64_t t0 = monotonic_ms();
         read_exact(reset_read_fd, &lv1, 1);
         int64_t t1 = monotonic_ms();
-        if (mode == SIM_PTY_PROBE)
+        if (mode == SIM_PTY_PROBE || mode == SIM_PTY_PROBE_ENTER_LOST ||
+            mode == SIM_PTY_PROBE_ENTER_CORRUPT || mode == SIM_PTY_PROBE_BROKEN_PIPE)
             assert(lv0 == '1' && lv1 == '0');
         else
             assert(lv0 == '0' && lv1 == '1');
-        assert(t1 - t0 >= 15);
+        /* 20 ms pulse with allowance for scheduling on a shared runner. */
+        assert(t1 - t0 >= 15 && t1 - t0 <= 60);
         reset_released_ms = t1;
     }
 
-    if (mode == SIM_PTY_READ_RETRY_NOISE || mode == SIM_PTY_PROBE) {
+    if (mode == SIM_PTY_PROBE_ENTER_LOST || mode == SIM_PTY_PROBE_ENTER_CORRUPT) {
+        expect_sign_on(fd, &seq, "STK500_2", false);
+        expect_enter_request(fd, seq);
+        if (mode == SIM_PTY_PROBE_ENTER_CORRUPT)
+            reply(fd, seq, (uint8_t[]){ 0x10, 0x00 }, 2, PEER_CHECKSUM);
+        ++seq;
+        expect_leave_progmode(fd, &seq, 0x00);
+        return;
+    }
+
+    if (mode == SIM_PTY_READ_RETRY_NOISE || mode == SIM_PTY_PROBE ||
+        mode == SIM_PTY_PROBE_BROKEN_PIPE) {
         /*
          * Verify the 150 ms settle wait after reset, then exercise both
          * timeout retry (attempt 1 dropped) and stale-sequence protocol retry
@@ -300,7 +321,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
             assert(monotonic_ms() - reset_released_ms >= 135);
         struct termios2 tio;
         assert(ioctl(fd, TCGETS2, &tio) == 0);
-        unsigned int baud = mode == SIM_PTY_PROBE ? 250000 : 115200;
+        unsigned int baud = mode == SIM_PTY_READ_RETRY_NOISE ? 115200 : 250000;
         assert(tio.c_ispeed == baud && tio.c_ospeed == baud);
         expect_request(fd, 2, (uint8_t[]){ 0x01 }, 1);
         reply(fd, 99, (uint8_t[]){ 0x01, 0x00, 8, 'S', 'T', 'K', '5', '0', '0', '_', '2' },
@@ -754,6 +775,8 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     char sync_byte = 0;
     assert(read(ready_pipe[0], &sync_byte, 1) == 0);
     assert(close(ready_pipe[0]) == 0);
+    if (sim_mode == SIM_PTY_PROBE_BROKEN_PIPE)
+        assert(close(output[0]) == 0);
 
     if (!hold_printsvc_lock && slave_open_flags == O_RDWR) {
         simulate_bootloader(master, sim_mode, attach_reset ? reset_pipe[0] : -1,
@@ -764,7 +787,13 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         }
     }
 
-    collect_child(child, output[0], expected, exit_code, true);
+    if (sim_mode == SIM_PTY_PROBE_BROKEN_PIPE) {
+        int status;
+        assert(waitpid(child, &status, 0) == child);
+        assert(WIFEXITED(status) && WEXITSTATUS(status) == exit_code);
+    } else {
+        collect_child(child, output[0], expected, exit_code, true);
+    }
 
     /* Verify original TTY termios2 settings were restored before exit. */
     if (!hold_printsvc_lock && master >= 0) {
@@ -925,6 +954,12 @@ int main(int argc, char **argv)
                      "ATmega2560 application image bytes verified by readback\n", 0);
         run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, true,
                      SIM_PTY_PROBE, "Controller serial device is busy\n", 11);
+        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
+                     SIM_PTY_PROBE_ENTER_LOST, "Controller reply timed out\n", 6);
+        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
+                     SIM_PTY_PROBE_ENTER_CORRUPT, "Invalid STK500v2 controller reply\n", 9);
+        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
+                     SIM_PTY_PROBE_BROKEN_PIPE, NULL, 0);
         run_socket_case(argv[4], probe_args, image_path, 1, PEER_UNUSED, false,
                         SIM_SESSION_READ_OK, "Probe requires a serial TTY on stdin\n", 2, true);
     }
