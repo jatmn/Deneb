@@ -142,19 +142,19 @@ static int find_log_start(int fd, off_t *start, off_t end)
     return 0;
 }
 
-/* Copy forward so each destination chunk ends before the next source chunk. */
-static int move_log_tail(int fd, off_t start, off_t end, int *moved)
+/* Copy forward so in-place recovery never overwrites the next source chunk. */
+static int copy_log_tail(int source, int dest, off_t start, off_t end, int *moved)
 {
     char buf[2048];
     off_t target = LOG_PREFIX_BYTES;
     while (start < end) {
         size_t count = end - start < (off_t)sizeof(buf) ?
             (size_t)(end - start) : sizeof(buf);
-        if (read_log(fd, buf, count, start) != 0)
+        if (read_log(source, buf, count, start) != 0)
             return -1;
         size_t copied = 0;
         while (copied < count) {
-            ssize_t n = pwrite(fd, buf + copied, count - copied,
+            ssize_t n = pwrite(dest, buf + copied, count - copied,
                                target + (off_t)copied);
             if (n < 0 && errno == EINTR)
                 continue;
@@ -191,7 +191,7 @@ static int clip_log(int fd, off_t *size, int *moved)
     off_t length = oversized ? LOG_PREFIX_BYTES + (end - start) : end;
     if (length == *size)
         return 0;
-    if ((oversized && move_log_tail(fd, start, end, moved) != 0) ||
+    if ((oversized && copy_log_tail(fd, fd, start, end, moved) != 0) ||
         truncate_log(fd, *size, length) != 0)
         return -1;
     *size = length;
@@ -448,13 +448,29 @@ static int rotate_log(long long now)
     if (log_name(previous, sizeof(previous), diag_path, DENEB_DIAG_PREVIOUS_SUFFIX) != 0)
         return -1;
 #ifdef DENEB_PRINTSVC_SD_LOG
-    if (fsync(diag_fd) || !rotation_slot(diag_fd, diag_path) ||
-        (previous_pin >= 0 && !rotation_slot(previous_pin, previous)) ||
-        renameat2(log_dir, diag_path, log_dir, previous,
-                  previous_pin < 0 ? RENAME_NOREPLACE : 0))
+    if (fsync(diag_fd) || !rotation_slot(diag_fd, diag_path))
         return -1;
-    if (previous_pin >= 0)
-        close(previous_pin);
+    if (previous_pin >= 0) {
+        /* A rename over an existing name could discard a replacement.
+         * Reuse only the pinned backup. Keep current intact until its
+         * copy has synced and both names still refer to our files. */
+        int moved = 0;
+        if (!rotation_slot(previous_pin, previous))
+            return -1;
+        if (copy_log_tail(diag_fd, previous_pin, LOG_PREFIX_BYTES, diag_bytes, &moved)) {
+            if (moved)
+                (void)ftruncate(previous_pin, LOG_PREFIX_BYTES);
+            return -1;
+        }
+        if (ftruncate(previous_pin, diag_bytes) || fsync(previous_pin) ||
+            !rotation_slot(previous_pin, previous) || !rotation_slot(diag_fd, diag_path) ||
+            truncate_log(diag_fd, diag_bytes, LOG_PREFIX_BYTES))
+            return -1;
+        diag_bytes = LOG_PREFIX_BYTES;
+        return 0;
+    }
+    if (renameat2(log_dir, diag_path, log_dir, previous, RENAME_NOREPLACE))
+        return -1;
     previous_pin = current_pin;
     current_pin = -1;
 #else
@@ -645,7 +661,7 @@ static void publish_event(const deneb_diag_event_t *event, long long now)
     close_log_file();
     next_check_ms = now + DENEB_DIAG_RECHECK_MS;
 }
-#endif
+#endif /* DENEB_PRINTSVC_SD_LOG */
 
 static void lifecycle_event(const char *name, long long now)
 {

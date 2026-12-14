@@ -8,7 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <stdatomic.h>
+#include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +27,41 @@ static int acquired, released, checks, stale_at;
 static bool ready = true;
 #ifndef DENEB_STORAGE_SESSION
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
-static atomic_int drained;
+static sem_t first_release, writer_done;
+static bool notify_release;
+
+/* Observe completion without changing the daemon's detached thread or
+ * its bounded shutdown. Only one writer may be started at a time. */
+static void *(*writer_entry)(void *);
+static void *watch_writer(void *arg)
+{
+    void *result = writer_entry(arg);
+    assert(!sem_post(&writer_done));
+    return result;
+}
+
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *id, const pthread_attr_t *attr,
+                          void *(*entry)(void *), void *arg)
+{
+    writer_entry = entry;
+    return __real_pthread_create(id, attr, watch_writer, arg);
+}
+
+static void wait_for(sem_t *event)
+{
+    struct timespec deadline;
+    assert(!clock_gettime(CLOCK_REALTIME, &deadline));
+    deadline.tv_sec += 5;
+    while (sem_timedwait(event, &deadline))
+        assert(errno == EINTR);
+}
+
+static void finish_writer(void)
+{
+    deneb_diagnostics_log_close();
+    wait_for(&writer_done);
+}
 
 int __wrap_deneb_sd_pin_approval(void)
 {
@@ -73,7 +107,10 @@ void __wrap_deneb_sd_release(deneb_sd_lease_t *lease)
     assert(!close(lease->volume));
     ++released;
 #ifndef DENEB_STORAGE_SESSION
-    atomic_store(&drained, released);
+    if (notify_release) {
+        notify_release = false;
+        assert(!sem_post(&first_release));
+    }
 #endif
 }
 
@@ -108,6 +145,22 @@ static bool replace_log, replace_dir;
 static bool fail_write, occupy_name;
 static const char *swap_slot;
 static bool fail_tail_read;
+static bool swap_during_copy, interrupt_copy;
+
+ssize_t __real_pwrite(int fd, const void *data, size_t length, off_t offset);
+ssize_t __wrap_pwrite(int fd, const void *data, size_t length, off_t offset)
+{
+    if (interrupt_copy && offset > (off_t)(sizeof(DENEB_SD_LOG_HEADER) - 1)) {
+        interrupt_copy = false;
+        errno = ENOSPC;
+        return -1;
+    }
+    if (swap_during_copy) {
+        swap_during_copy = false;
+        assert(!rename(PREVIOUS, "original") && !rename("replacement", PREVIOUS));
+    }
+    return __real_pwrite(fd, data, length, offset);
+}
 
 ssize_t __real_pread(int fd, void *data, size_t length, off_t offset);
 ssize_t __wrap_pread(int fd, void *data, size_t length, off_t offset)
@@ -268,10 +321,18 @@ static void service_shutdown(void)
     assert(saved >= 0 && err >= 0 && dup2(err, STDERR_FILENO) >= 0 && !close(err));
     fail_queue = true;
     assert(service_main(2, argv) == -1 && !deneb_sd_log_running());
-    assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
-    assert(contains("startup", "diagnostics unavailable at startup") && !unlink("startup"));
+    assert(!fflush(stderr) && contains("startup", "diagnostics unavailable at startup"));
     fail_queue = false;
+    ready = false;
+    assert(!deneb_diagnostics_log_open(NULL));
+    finish_writer();
+    assert(!fflush(stderr) && contains("startup", "cannot save diagnostics") && access(CURRENT, F_OK));
+    assert(!contains("startup", "microSD diagnostics writable"));
+    ready = true;
     assert(!service_main(2, argv) && !deneb_sd_log_running());
+    wait_for(&writer_done);
+    assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
+    assert(contains("startup", "microSD diagnostics writable") && !unlink("startup"));
     assert(contains(CURRENT, "event=log_open") && contains(CURRENT, "event=log_close"));
     assert(!unlink(CURRENT));
 }
@@ -281,6 +342,7 @@ static void change_approval(bool first_use)
     int before = acquired;
     if (first_use)
         assert(!unlink("approval"));
+    notify_release = true;
     assert(!pthread_mutex_lock(&gate));
     assert(!deneb_diagnostics_log_open(NULL));
     deneb_diag_event_t old = {.text = "previous job\n", .length = 13};
@@ -288,11 +350,8 @@ static void change_approval(bool first_use)
     assert(!close(open("replacement", O_CREAT | O_EXCL | O_RDWR, 0600)));
     assert(!rename("replacement", "approval"));
     assert(!pthread_mutex_unlock(&gate));
-    for (unsigned i = 0; atomic_load(&drained) == before; ++i) {
-        assert(i < 1000);
-        nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
-    }
-    deneb_diagnostics_log_close();
+    wait_for(&first_release);
+    finish_writer();
     assert(acquired == before + 2 && released == acquired);
     assert(contains(CURRENT, "event=log_close") && !contains(CURRENT, "event=log_open"));
     assert(!contains(CURRENT, "previous job") && !unlink(CURRENT));
@@ -316,11 +375,9 @@ static void stalled_shutdown(void)
     assert(deneb_diagnostics_log_open(NULL) == -1);
     assert(!pthread_mutex_unlock(&gate));
 
-    for (unsigned i = 0; deneb_diagnostics_log_open(NULL); ++i) {
-        assert(i < 1000);
-        nanosleep(&(struct timespec){ .tv_nsec = 1000000 }, NULL);
-    }
-    deneb_diagnostics_log_close();
+    wait_for(&writer_done);
+    assert(!deneb_diagnostics_log_open(NULL));
+    finish_writer();
     assert(acquired == before + 4 && acquired == released);
     assert(contains(CURRENT, "event=log_close"));
     assert(!unlink(CURRENT));
@@ -332,13 +389,14 @@ static bool attempt(void)
     strcpy(status.req, "idle");
     assert(deneb_diagnostics_log_open(NULL) == 0);
     deneb_diagnostics_log_status(&status, 1);
-    deneb_diagnostics_log_close();
+    finish_writer();
     struct stat st;
     return !lstat(CURRENT, &st) && S_ISREG(st.st_mode) && contains(CURRENT, "event=status");
 }
 
 static void session_tests(void)
 {
+    assert(!sem_init(&first_release, 0, 0) && !sem_init(&writer_done, 0, 0));
     assert(deneb_diagnostics_log_open("internal.log") == -1);
     service_shutdown();
     change_approval(true);
@@ -351,7 +409,7 @@ static void session_tests(void)
     for (unsigned i = 0; i < 5000; i++)
         deneb_diagnostics_log_status(&status, 1);
     assert(!pthread_mutex_unlock(&gate));
-    deneb_diagnostics_log_close();
+    finish_writer();
     assert(acquired > 0 && acquired < 5000 && acquired == released);
     assert(contains(CURRENT, "event=log_open"));
     assert(!unlink(CURRENT));
@@ -534,12 +592,31 @@ int main(void)
     assert(attempt());
     assert(bytes(CURRENT) > 0 && bytes(CURRENT) <= GENERATION);
     assert(bytes(PREVIOUS) == GENERATION && contains(PREVIOUS, "event=log_open"));
-    /* A stable previous slot may be replaced by the next full generation. */
+    /* Reuse the pinned backup for the next full generation. */
     full = fopen(CURRENT, "r+");
     assert(full && !fseek(full, 0, SEEK_END) && fputs("second generation\n", full) >= 0);
     assert(!fseek(full, GENERATION - 1, SEEK_SET));
     assert(fputc('\n', full) >= 0 && !fclose(full));
+#ifdef DENEB_STORAGE_SESSION
+    FILE *other_log = fopen("replacement", "wx");
+    assert(other_log && fputs("private\n", other_log) >= 0 && !fclose(other_log));
+    swap_during_copy = true;
+    assert(!attempt() && !swap_during_copy && bytes(CURRENT) == GENERATION);
+    assert(bytes(PREVIOUS) == 8 && contains(PREVIOUS, "private"));
+    assert(contains("original", "second generation") && !rename("original", PREVIOUS));
+    interrupt_copy = true;
+    assert(!attempt() && !interrupt_copy && bytes(CURRENT) == GENERATION);
+    assert(bytes(PREVIOUS) == sizeof(DENEB_SD_LOG_HEADER) - 1);
+    assert(contains(PREVIOUS, DENEB_SD_LOG_HEADER));
+    syncs = 0;
+    fail_sync = 2;
+    assert(!attempt() && syncs == 2 && bytes(CURRENT) == GENERATION);
+    fail_sync = 0;
+#endif
     assert(attempt() && bytes(PREVIOUS) == GENERATION && contains(PREVIOUS, "second generation"));
+#ifndef DENEB_STORAGE_SESSION
+    assert(!sem_destroy(&first_release) && !sem_destroy(&writer_done));
+#endif
     assert(acquired == released);
     assert(access("internal.log", F_OK) && access("fallback.log", F_OK));
     assert(!unlink(CURRENT) && !unlink(PREVIOUS));
