@@ -102,7 +102,9 @@ The command exits with a failure status because it could not verify the save.
 
 A bounded queue keeps card I/O off the serial loop. Each record needs a
 fresh storage lease. An unavailable card, full queue or write failure can
-drop records. There is no internal fallback. On shutdown the service waits
+drop records. The writer reports queue drops on stderr when it resumes.
+If the queue fails to start, the next command or status update after one
+minute retries startup. There is no internal fallback. On shutdown the service waits
 up to 200 ms for the writer to finish. A slow card can leave queued records
 unwritten when the process exits.
 
