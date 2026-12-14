@@ -317,18 +317,22 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
 
 void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
 {
-    enum { PRINT_JOBS_BODY_CAP = 32768, PRINT_JOBS_FILE_CAP = 16384 };
+    (void)req;
+#if defined(DENEB_WEB_PAIR_PATH) && !defined(DENEB_IMAGE_ADMIN)
+    /* The status-only image has no trusted HTTPS request marker. */
+    resp->status_code = 403;
+    api_http_set_body_str(resp, "{\"message\":\"Print history unavailable\"}");
+    return;
+#elif defined(DENEB_WEB_PAIR_PATH)
     /* Route auth also permits unconfigured systems. Keep saved records
      * private until setup explicitly selects a password or Open Access. */
-#ifdef DENEB_WEB_PAIR_PATH
     if (!req->image_https || !api_auth_is_setup_complete()) {
         resp->status_code = 403;
         api_http_set_body_str(resp, "{\"message\":\"Print history unavailable\"}");
         return;
     }
-#else
-    (void)req;
 #endif
+    enum { PRINT_JOBS_BODY_CAP = 32768, PRINT_JOBS_FILE_CAP = 16384 };
     char *buf = malloc(PRINT_JOBS_BODY_CAP);
     char *file_buf = malloc(PRINT_JOBS_FILE_CAP);
     if (!buf || !file_buf) {
