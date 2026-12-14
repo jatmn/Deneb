@@ -21,7 +21,7 @@ extern const screen_ops_t screen_print;
 static unsigned inspections;
 static bool fail_worker;
 /* Exclude normal timeout as a reason for the blocked scan to exit. */
-static atomic_bool freeze_deadline, scan_reaped;
+static atomic_bool freeze_deadline, scan_reaped, delay_reap;
 int __real_clock_gettime(clockid_t, struct timespec *);
 int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 {
@@ -35,6 +35,8 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 pid_t __real_waitpid(pid_t, int *, int);
 pid_t __wrap_waitpid(pid_t pid, int *status, int options)
 {
+    if (options == WNOHANG && atomic_load(&delay_reap))
+        return 0;
     int result;
     pid_t child = __real_waitpid(pid, &result, options);
     if (child > 0) {
@@ -228,6 +230,21 @@ static void finish_scan(void)
     assert(!has_text(root(), locale_get("update.scanning")));
 }
 
+static void finish_delayed_scan(void)
+{
+    finish_scan();
+    assert(has_text(root(), locale_get("usb.waiting")));
+    screen_print.refresh();
+    assert(has_text(root(), locale_get("usb.waiting")));
+    atomic_store(&delay_reap, false);
+    for (int i = 0; i < 500 && has_text(root(), locale_get("usb.waiting")); ++i) {
+        usleep(2000);
+        screen_print.refresh();
+    }
+    assert(!has_text(root(), locale_get("usb.waiting")));
+    assert(has_text(root(), locale_get("update.incomplete")));
+}
+
 static void check_usb_review(void)
 {
     /* The preview reads the USB fixture without preparing a microSD card.
@@ -269,6 +286,22 @@ static void check_usb_review(void)
     finish_scan();
     assert(has_text(root(), locale_get("update.incomplete")));
     assert(!unlink("hold-scan") && !unlink("reading"));
+    /* Keep waitpid pending past the worker's cleanup budget. No tap
+     * should be needed to clear the waiting notice after the child exits. */
+    atomic_store(&delay_reap, true);
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_delayed_scan();
+    atomic_store(&delay_reap, true);
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(has_text(root(), locale_get("usb.waiting")));
+    usb_state = USB_CLOSED;
+    screen_print.refresh();
+    assert(has_text(root(), locale_get("preview.no_usb")));
+    atomic_store(&delay_reap, false);
+    screen_print.refresh();
+    assert(has_text(root(), locale_get("preview.no_usb")));
+    usb_state = USB_OPEN;
     assert(!close(open("wrong-directory", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
@@ -333,6 +366,10 @@ static void check_usb_review(void)
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(root(), "test.gcode"));
     assert(!unlink("hold-file") && !unlink("reading-file"));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    atomic_store(&delay_reap, true);
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    finish_delayed_scan();
+    assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "test.gcode"));
     assert(!close(open("wrong-file", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     finish_scan();

@@ -465,7 +465,7 @@ static void stop_btn_cb(lv_event_t *e)
 }
 #endif
 
-static void draw_file_list(const char *empty_key);
+static void draw_file_list(const char *notice);
 
 #ifdef DENEB_RAM_PREVIEW
 struct listing {
@@ -620,6 +620,17 @@ static void refresh_usb(void)
                        !scan.ok ? "update.incomplete" : file_count ? NULL : "print.no_files");
     } else if (usb_media_id(-1) != listed_drive) {
         populate_file_list();
+    } else if (scan.pending && usb_child_finished(&scan.pending)) {
+        /* The worker has exited. Reap a delayed child without starting
+         * another read on a potentially failing drive. */
+        if (listed_drive != scan.drive)
+            return;
+        if (scan.name[0]) {
+            lv_label_set_text(status_msg, locale_get("update.incomplete"));
+        } else {
+            lv_obj_clean(file_list);
+            draw_file_list("update.incomplete");
+        }
     }
 }
 #endif
