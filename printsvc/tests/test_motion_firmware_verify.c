@@ -303,6 +303,8 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     const bool stock = mode >= SIM_STOCK_REFRESH && mode <= SIM_STOCK_BAD_PADDING;
     if (!stock)
         memset(flash, 0xaa, sizeof(flash));
+    else if (mode == SIM_STOCK_REFRESH)
+        memset(flash + 71816, 0, 120);  /* Observed stock tail for the first refresh. */
     uint8_t seq = 1;
 
     const bool failed_entry = mode == SIM_PTY_PROBE_ENTER_LOST ||
@@ -511,7 +513,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         deneb_sha256_hex(digest, hex);
         assert(!strcmp(hex, "76f7ae033620434e99989a02cf73962fa08104a31404522115e60c1131aa6e82"));
         for (size_t i = 71816; i < expected_pages * 256; ++i)
-            assert(flash[i] == 0xff);
+            assert(flash[i] == (stock ? 0x00 : 0xff));
         assert(flash[expected_pages * 256] == 0xaa);
     } else if (mode == SIM_WRITE_OK_FULL) {
         assert(flash[0x00000] == 0xff);
@@ -1048,6 +1050,9 @@ int main(int argc, char **argv)
                         SIM_SESSION_READ_OK, "Expected the pinned stock application\n", 3, true);
         run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, true,
                      SIM_STOCK_REFRESH, "Controller serial device is busy\n", 11);
+        /* The unrestricted writer just seeded erased-value padding. */
+        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_PADDING_BEFORE, "Flash mismatch at byte 0x11888\n", 10);
         run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_REFRESH, success, 0);
         run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,

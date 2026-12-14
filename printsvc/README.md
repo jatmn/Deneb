@@ -172,8 +172,10 @@ locks and pulsing reset. It accepts exactly one operation.
 
 Both write operations keep the UART locked across a second reset,
 sign on again and recheck the signature. They verify all 71,936
-bytes including the final 120 bytes of erased-value padding before
-requesting application restart. A failed UART settings restore turns
+bytes before requesting application restart. The last 120 bytes are
+outside the HEX data. This profile requires and writes the zero padding
+[observed on the stock controller](../docs/evidence/AVR_STOCK_PROGRAM_2026-12-13.md).
+A failed UART settings restore turns
 an otherwise successful operation into exit 15. Check the UART before
 restarting the service. Do not repeat a write on this basis.
 The supervisor must first verify that the installed system is stock

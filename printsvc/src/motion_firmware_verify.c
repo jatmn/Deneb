@@ -918,6 +918,18 @@ static verify_result_t invalidate_firmware_cache(const peer_t *peer,
 
 #endif
 
+static uint8_t programmed_byte(const firmware_image_t *image, uint32_t address)
+{
+    if (image_has_byte(image, address))
+        return image->bytes[address];
+#ifdef DENEB_AVR_PROGRAM_STOCK
+    /* The pinned HEX is dense. The stock controller had 120 trailing zeros. */
+    return 0x00;
+#else
+    return 0xff;
+#endif
+}
+
 /* Compare every byte in the programmed span, including final padding. */
 static verify_result_t verify_flash_pages(const peer_t *peer, uint8_t *sequence,
                                           const firmware_image_t *image)
@@ -931,7 +943,7 @@ static verify_result_t verify_flash_pages(const peer_t *peer, uint8_t *sequence,
 
         for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
             uint32_t a = page + i;
-            uint8_t expected = image_has_byte(image, a) ? image->bytes[a] : 0xff;
+            uint8_t expected = programmed_byte(image, a);
             if (reply[2 + i] != expected) {
                 fprintf(stderr, "Flash mismatch at byte 0x%05lx\n", (unsigned long)a);
                 return VERIFY_MISMATCH;
@@ -973,7 +985,7 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
 
     /*
      * Program sequentially from page 0 through the highest populated page,
-     * padding unpopulated bytes with 0xFF (erased flash). Sequential page
+     * using the same padding as the verification pass. Sequential page
      * programming keeps ATmega2560 STK500v2 bootloaders that auto-erase on
      * write aligned with the target page address while staying strictly below
      * the 8 KiB bootloader boundary (APPLICATION_BYTES = 0x3e000).
@@ -995,8 +1007,7 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
         request[9] = 0xff;
         for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
             uint32_t a = page + i;
-            request[PROGRAM_HEADER_BYTES + i] =
-                image_has_byte(image, a) ? image->bytes[a] : 0xff;
+            request[PROGRAM_HEADER_BYTES + i] = programmed_byte(image, a);
         }
         *flash_mutated = true;
         result = exchange(peer, sequence, request, sizeof(request), reply, 2);

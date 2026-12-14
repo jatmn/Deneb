@@ -162,7 +162,9 @@ work around this restriction.
 The matching-image operation is confined to supervised hardware
 acceptance. Rewriting matching pages consumes flash endurance and
 has no routine update purpose. Never use recovery to override a
-failed preflight.
+failed preflight. The stock profile uses 120 zero bytes at the end
+of the last application page. Discard older programmer images that
+use erased-value padding. They would restore a different page.
 
 **Hardware writes remain blocked.** The [host simulation](../docs/evidence/AVR_STOCK_PROGRAM_2026-12-13.md)
 assumes a responsive bootloader. Require a known-good recovery path,
