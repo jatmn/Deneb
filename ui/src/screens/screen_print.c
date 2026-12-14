@@ -18,8 +18,9 @@
 #include <spawn.h>
 #include <sys/socket.h>
 static unsigned long long listed_drive;
-static bool scanning, discard_scan, retry_listing;
+static bool scanning, discard_scan, retry_listing, retry_review;
 static bool start_scan(const char *name);
+static bool listing_blocked(void);
 static void populate_usb_list(unsigned long long drive);
 #endif
 #include "misc/cache/instance/lv_image_cache.h"
@@ -249,6 +250,9 @@ static void file_click_cb(lv_event_t *e)
     if (!file_entries || idx < 0 || idx >= file_count)
         return;
 
+#ifdef DENEB_RAM_PREVIEW
+    retry_review = false;
+#endif
     selected_idx = idx;
     const char *filepath = file_entries[idx].path;
     const char *filename = file_entries[idx].name;
@@ -444,6 +448,13 @@ static void refresh_review(void)
     if (refresh_drive(&drive) && drive != listed_drive)
         screen_mgr_pop();
 }
+
+static void request_review(void)
+{
+    retry_review = listing_blocked();
+    lv_label_set_text(status_msg, locale_get(retry_review ? "usb.waiting" :
+                      start_scan(selected_name) ? "update.scanning" : "update.incomplete"));
+}
 #endif
 
 static const screen_ops_t screen_review = {
@@ -473,8 +484,7 @@ static void review_cb(lv_event_t *e)
         lv_label_set_text(status_msg, locale_get("print.select_first"));
 #ifdef DENEB_RAM_PREVIEW
     else
-        lv_label_set_text(status_msg, locale_get(start_scan(selected_name) ?
-                          "update.scanning" : "update.incomplete"));
+        request_review();
 #else
     else if (!backend_print_start_allowed())
         lv_label_set_text(status_msg, locale_get("material.busy"));
@@ -719,6 +729,10 @@ static void refresh_usb(void)
                        file_count ? NULL : "print.no_files");
     } else if (drive != listed_drive || (!listed_drive && retry_listing)) {
         populate_usb_list(drive);
+    } else if (retry_review) {
+        /* Only a tap requests this retry. The same drive and selection
+         * must still be current when the old reader exits. */
+        request_review();
     } else if (scan.pending && !listing_blocked()) {
         /* Coalesce refresh requests while the old read drains. Do not
          * retry a failed drive on a timer without an operator request. */
@@ -772,6 +786,7 @@ static void populate_file_list(void)
      * Never offer local prints or prepare storage in the RAM preview. */
     file_count = 0;
     file_entries = NULL;
+    retry_review = false;
     lv_label_set_text(status_msg, "");
     if (scanning) {
         cancel_scan();
@@ -947,6 +962,7 @@ static void print_destroy(void)
     listed_drive = 0;
     missed_lookup = false;
     retry_listing = false;
+    retry_review = false;
     if (scanning)
         cancel_scan();
 #endif
