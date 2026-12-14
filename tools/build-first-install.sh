@@ -5,9 +5,28 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-image-update.sh
 source "$here/check-image-update.sh"
-[[ $# == 4 && $1 == --verify-only ]] ||
-    fail 'usage: build-first-install.sh --verify-only SIGNED_UPDATE TRUSTED_PUBLIC_KEY NEW_DIRECTORY'
+
+digest() { sha256sum < "$1" | cut -c1-64; }
+
+# Bind the detached signature to this archive format and purpose. Cover all
+# bytes including tar headers and padding, without parsing any input member.
+archive_record() {
+    printf 'Deneb first-install verify-only v1\nsha256=%s\n' "$1"
+}
+
+verify_archive_signature() {
+    local dir=$1
+    [[ $(stat -c %s "$dir/archive.sig") == 64 ]] || fail 'invalid archive signature size'
+    openssl pkeyutl -verify -keyform DER -pubin -inkey "$dir/key" -rawin \
+        -in "$dir/record" -sigfile "$dir/archive.sig" >/dev/null 2>&1 ||
+        fail 'invalid archive signature'
+}
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
+[[ ${1-} == --verify-only && ( $# == 4 || ( $# == 6 && $5 == --sign-archive ) ) ]] ||
+    fail 'usage: build-first-install.sh --verify-only SIGNED_UPDATE TRUSTED_PUBLIC_KEY NEW_DIRECTORY [--sign-archive TEST_PRIVATE_KEY]'
 umask 077
+unset TAR_OPTIONS
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 verify_signed_update "$2" "$3" "$scratch"
@@ -16,7 +35,6 @@ verify_signed_update "$2" "$3" "$scratch"
 # CRC covers all preceding bytes, including the original printer metadata.
 # shellcheck source=tools/fwtool-trailer.sh
 source "$here/fwtool-trailer.sh"
-digest() { sha256sum < "$1" | cut -c1-64; }
 (
     cd "$scratch"
     mv payload firmware.bin
@@ -39,9 +57,21 @@ digest() { sha256sum < "$1" | cut -c1-64; }
         fail 'unexpected package members'
 )
 name=Deneb_verify_only.img
+archive_sha=$(digest "$scratch/package")
+if (( $# == 6 )); then
+    [[ -f $6 && ! -L $6 && $6 != - ]] || fail 'expected a regular signing key'
+    archive_record "$archive_sha" > "$scratch/record"
+    openssl pkeyutl -sign -rawin -inkey "$6" -in "$scratch/record" -out "$scratch/archive.sig"
+    # Use the exact public key that authenticated the inner update.
+    verify_archive_signature "$scratch"
+fi
 mkdir -- "$4"
 cp -- "$scratch/package" "$4/.package"
-printf '%s  %s\n' "$(digest "$scratch/package")" "$name" > "$4/SHA256SUMS"
+printf '%s  %s\n' "$archive_sha" "$name" > "$4/SHA256SUMS"
+if (( $# == 6 )); then
+    cp -- "$scratch/archive.sig" "$4/$name.sig"
+    printf '%s  %s.sig\n' "$(digest "$scratch/archive.sig")" "$name" >> "$4/SHA256SUMS"
+fi
 cmp "$scratch/package" "$4/.package"
 mv -- "$4/.package" "$4/$name"
 (cd -- "$4" && sha256sum -c SHA256SUMS)

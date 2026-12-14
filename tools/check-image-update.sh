@@ -48,6 +48,12 @@ metadata() {
           os:$os,controller:$controller,controller_sha256:$digest}'
 }
 
+read_update_key() {
+    openssl pkey -pubin -in "$1" -outform DER -out "$2"
+    [[ $(stat -c %s "$2") == 44 && $(od -An -N12 -tx1 "$2" | tr -d ' \n') == 302a300506032b6570032100 ]] ||
+        fail 'expected Ed25519 key'
+}
+
 # Use the same authenticated snapshot for first-install wrapping and updates.
 verify_signed_update() {
     local tmp=$3 size hex length
@@ -64,9 +70,7 @@ verify_signed_update() {
     # parsing any supplied board, version, layout or filesystem information.
     head -c -64 "$tmp/update" > "$tmp/signed"
     tail -c 64 "$tmp/update" > "$tmp/signature"
-    openssl pkey -pubin -in "$2" -outform DER -out "$tmp/key"
-    [[ $(stat -c %s "$tmp/key") == 44 && $(od -An -N12 -tx1 "$tmp/key" | tr -d ' \n') == 302a300506032b6570032100 ]] ||
-        fail 'expected Ed25519 key'
+    read_update_key "$2" "$tmp/key"
     openssl pkeyutl -verify -keyform DER -pubin -inkey "$tmp/key" -rawin -in "$tmp/signed" \
         -sigfile "$tmp/signature" >/dev/null 2>&1 ||
         fail 'invalid signature or unsigned image (including raw OpenWrt and legacy packages)'
