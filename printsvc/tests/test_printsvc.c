@@ -3606,7 +3606,11 @@ static void test_frame_light_helpers(void)
                                                  sizeof(command)) == 0);
     assert(strstr(command, "deneb.frame_light.enabled='1'") != NULL);
     assert(strstr(command, "deneb.frame_light.brightness='100'") != NULL);
+#ifdef DENEB_IMAGE_STORAGE
+    assert(!strstr(command, "ultimaker") && strstr(command, "&& uci -q commit deneb"));
+#else
     assert(strstr(command, "ultimaker.option.framelight='100'") != NULL);
+#endif
 
     state.enabled = 0;
     state.brightness = 37;
@@ -3614,7 +3618,11 @@ static void test_frame_light_helpers(void)
                                                  sizeof(command)) == 0);
     assert(strstr(command, "deneb.frame_light.enabled='0'") != NULL);
     assert(strstr(command, "deneb.frame_light.brightness='37'") != NULL);
+#ifdef DENEB_IMAGE_STORAGE
+    assert(!strstr(command, "ultimaker") && strstr(command, "&& uci -q commit deneb"));
+#else
     assert(strstr(command, "ultimaker.option.framelight='0'") != NULL);
+#endif
     assert(deneb_frame_light_format_save_command(&state, command, 8) != 0);
 }
 
@@ -4206,7 +4214,11 @@ static void test_print_profile_helpers(void)
     assert(deneb_print_profile_material_label_from_guid("unknown") == NULL);
     assert(deneb_print_profile_material_assignment(
                material->guid, command, sizeof(command)) == 0);
+#ifdef DENEB_IMAGE_STORAGE
+    assert(!strcmp(command, "deneb.system.material_guid=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+#else
     assert(!strcmp(command, "ultimaker.option.material_guid=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+#endif
     assert(deneb_print_profile_material_assignment(material->guid, command, strlen(command)) < 0);
 
     assert(deneb_print_profile_nozzle_choice_count() == 4);
@@ -4772,7 +4784,7 @@ static void test_nondefault_nozzle_registration(void)
     snprintf(path, sizeof(path), "%s/test.gcode", dir);
     FILE *f = fopen(uci, "w");
     assert(f);
-    fputs("#!/bin/sh\n[ \"$3\" = ultimaker.option.nozzle_size ] && echo 0.6\n", f);
+    fputs("#!/bin/sh\n[ \"$3\" = " DENEB_PROFILE_SECTION "nozzle_size ] && echo 0.6\n", f);
     assert(fclose(f) == 0 && chmod(uci, 0700) == 0);
     assert(setenv("PATH", dir, 1) == 0);
 
@@ -6224,6 +6236,11 @@ static void test_repeated_jobs_release_terminal_state(int sample, int mixed)
         assert(!svc.job_active);
         assert(!svc.finish_cleanup_pending);
         assert(!svc.abort_cleanup_pending);
+#ifdef DENEB_IMAGE_STORAGE
+        /* The IPC loop polls again after motion cleanup releases the job. */
+        assert(deneb_print_service_poll_job(&svc) == 0);
+        assert(svc.storage.lock < 0 && svc.storage.volume < 0);
+#endif
         assert(svc.job_stream.fd == -1);
         assert(svc.job_stream.path[0] == '\0');
         assert(svc.job_stream.read_len == 0);

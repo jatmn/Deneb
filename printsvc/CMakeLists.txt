@@ -208,11 +208,6 @@ endif()
 add_executable(deneb-printsvc-tests
     tests/test_printsvc.c
 )
-if(DENEB_IMAGE_STORAGE AND BUILD_HOST_STUB)
-    # These legacy path tests use a custom log. The SD writer cannot take
-    # a host path and has separate lease and rotation coverage below.
-    target_sources(deneb-printsvc-tests PRIVATE src/diagnostics_log.c)
-endif()
 # Test setup as well as checks use assert(), even in a Release host build.
 target_compile_options(deneb-printsvc-tests PRIVATE -UNDEBUG)
 target_link_libraries(deneb-printsvc-tests PRIVATE
@@ -342,6 +337,24 @@ if(BUILD_HOST_STUB)
     set_tests_properties(deneb-motion-firmware-verify-tests PROPERTIES TIMEOUT 45)
 endif()
 
+set(cli_test_binary deneb-printsvc)
+if(DENEB_IMAGE_STORAGE AND BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
+    # The legacy suite writes to arbitrary scratch paths. Keep that behavior
+    # confined to fixtures. Card-bound records have dedicated image tests.
+    add_library(deneb-path-fixtures OBJECT src/diagnostics_log.c
+        ../common/print/print_history.c ../common/print/material_catalog.c)
+    target_include_directories(deneb-path-fixtures PRIVATE src ../common/print)
+    target_sources(deneb-printsvc-tests PRIVATE $<TARGET_OBJECTS:deneb-path-fixtures>)
+    add_executable(deneb-cli-fixture src/main.c src/ipc_zmq.c)
+    target_compile_definitions(deneb-cli-fixture PRIVATE DENEB_PRINTSVC_HOST_STUB)
+    target_link_libraries(deneb-cli-fixture PRIVATE deneb-printsvc-core m pthread)
+    set(cli_test_binary deneb-cli-fixture)
+    foreach(fixture IN ITEMS deneb-printsvc-tests deneb-reviewed-job-tests deneb-cli-fixture)
+        target_sources(${fixture} PRIVATE tests/job_storage_fixture.c)
+        target_link_options(${fixture} PRIVATE -Wl,--wrap=deneb_sd_acquire)
+    endforeach()
+endif()
+
 find_program(SH_EXECUTABLE sh)
 if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
     # Keep this offline diagnostic out of the image and controller service.
@@ -370,7 +383,7 @@ if(SH_EXECUTABLE)
         NAME deneb-printsvc-cli-selftest
         COMMAND "${SH_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/../tools/deneb-printsvc-cli-selftest.sh"
-                "$<TARGET_FILE:deneb-printsvc>"
+                "$<TARGET_FILE:${cli_test_binary}>"
     )
     # Both binaries exercise the lifecycle code that clears the active
     # thumbnail in /tmp.
@@ -384,7 +397,7 @@ if(SH_EXECUTABLE)
         NAME deneb-printsvc-staged-install-selftest
         COMMAND "${SH_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/../tools/deneb-printsvc-staged-install-selftest.sh"
-                "$<TARGET_FILE:deneb-printsvc>"
+                "$<TARGET_FILE:${cli_test_binary}>"
     )
     set_tests_properties(deneb-printsvc-staged-install-selftest
         PROPERTIES RESOURCE_LOCK "deneb-active-thumbnail;deneb-printsvc-rss")

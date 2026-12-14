@@ -340,6 +340,26 @@ int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *rec
     return rc;
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+static bool current_catalog(const deneb_sd_lease_t *lease, int dir)
+{
+    struct stat opened, named;
+    return deneb_sd_lease_current(lease) && !fstat(dir, &opened) &&
+           !fstatat(lease->volume, DENEB_MATERIAL_CATALOG_NAME, &named, AT_SYMLINK_NOFOLLOW) &&
+           opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
+}
+
+static bool valid_destination(int dir, const char *name)
+{
+    struct stat st;
+    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW))
+        return errno == ENOENT;
+    deneb_material_record_t record;
+    return S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+           !deneb_material_catalog_read(dir, name, &record);
+}
+#endif
+
 static int store_at(int root, const char *catalog_dir, const char *path,
                     char *guid, size_t guid_sz, int *version,
                     const deneb_sd_lease_t *lease)
@@ -381,15 +401,18 @@ static int store_at(int root, const char *catalog_dir, const char *path,
 #endif
         if (!close(fd) && ok) {
 #ifdef DENEB_IMAGE_STORAGE
-            if (deneb_sd_lease_current(lease) && !renameat(dir, temp, dir, name) &&
-                !fsync(dir) && !fsync(root))
-                rc = 0;
+            if (current_catalog(lease, dir) && valid_destination(dir, name))
+                rc = renameat(dir, temp, dir, name);
 #else
             rc = renameat(dir, temp, dir, name);
 #endif
         }
         if (rc)
             unlinkat(dir, temp, 0);
+#ifdef DENEB_IMAGE_STORAGE
+        else if (fsync(dir) || fsync(root) || !current_catalog(lease, dir))
+            rc = -1;
+#endif
     }
     close(dir);
     return rc;

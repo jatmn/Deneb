@@ -35,13 +35,14 @@ static void load_saved_light_state(void)
     deneb_frame_light_read_saved_state(&saved_light);
 }
 
-static void save_light_state(void)
+static int save_light_state(void)
 {
     char cmd[320];
 
     if (deneb_frame_light_format_save_command(&saved_light, cmd,
                                               sizeof(cmd)) == 0)
-        system(cmd);
+        return system(cmd);
+    return -1;
 }
 
 static int apply_light_pwm(int brightness)
@@ -92,8 +93,10 @@ static void light_cb(lv_event_t *e)
     output_brightness = deneb_frame_light_output_brightness(&next_light);
     if (apply_light_pwm(output_brightness) == 0) {
         saved_light = next_light;
-        save_light_state();
-        update_status_label();
+        if (save_light_state() != 0)
+            lv_label_set_text(status_label, locale_get("settings.save_failed"));
+        else
+            update_status_label();
     } else if (status_label) {
         lv_label_set_text(status_label, locale_get("settings.save_failed"));
     }
@@ -116,8 +119,10 @@ static void brightness_slider_release_cb(lv_event_t *e)
         return;
     }
 
-    save_light_state();
-    update_status_label();
+    if (save_light_state() != 0)
+        lv_label_set_text(status_label, locale_get("settings.save_failed"));
+    else
+        update_status_label();
 }
 
 static lv_obj_t *frame_create(void)

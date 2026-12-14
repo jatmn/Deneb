@@ -9,13 +9,15 @@
 #include <string.h>
 
 static unsigned inspections;
+static deneb_sd_state_t media = DENEB_SD_MISSING;
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
 {
     assert(!check_empty);
-    if (++inspections == 1) return DENEB_SD_MISSING;
-    if (info)
-        *info = (deneb_sd_info_t){.sectors = 8192 * 2048, .partitions = 2};
-    return DENEB_SD_FIRST_USE;
+    ++inspections;
+    /* A mounted partition on an unaccepted card must not appear ready. */
+    if (info && media != DENEB_SD_MISSING)
+        *info = (deneb_sd_info_t){.sectors = 8192 * 2048, .partitions = 2, .data_partition = 2};
+    return media;
 }
 
 /* Only link the destinations that a preview menu may offer. */
@@ -48,13 +50,6 @@ void net_read_command(char *dst, size_t size, const char *cmd)
 int deneb_ssh_running(void) { return 0; }
 int deneb_web_pages_enabled(void) { return 0; }
 bool deneb_web_pages_set(bool enabled) { (void)enabled; assert(0); return false; }
-bool deneb_sd_preview(deneb_sd_state_t state, const deneb_sd_info_t *info, deneb_sd_layout_t *out)
-{
-    (void)state;
-    (void)info;
-    *out = (deneb_sd_layout_t){0};
-    return false;
-}
 extern const screen_ops_t screen_admin;
 extern const screen_ops_t screen_temp;
 LEAF(about);
@@ -170,6 +165,17 @@ static void check_usb_review(void)
     screen_mgr_pop();
 }
 
+static void wait_for_storage(lv_obj_t *web, const char *message)
+{
+    for (int i = 0; i < 500 && lv_obj_has_state(web, LV_STATE_DISABLED); ++i) {
+        usleep(2000);
+        screen_admin.refresh();
+    }
+    assert(!lv_obj_has_state(web, LV_STATE_DISABLED));
+    assert(has_text(root(), message));
+    assert(!has_text(root(), locale_get("admin.erase")));
+}
+
 int main(void)
 {
     char tmp[] = "./preview-XXXXXX";
@@ -186,10 +192,14 @@ int main(void)
     assert(deneb_setup_begin());
     step("until reboot", -1);
     step("No microSD", -2);
+    media = DENEB_SD_FIRST_USE;
     step("disabled", -1);
     step("8192 MiB, 2 partition", -1);
+    media = DENEB_SD_READY;
+    step("trusted network", -2);
+    step("microSD ready on partition 2", -1);
     step("trusted network", -1);
-    assert(setup_complete() && !deneb_setup_active() && inspections == 2);
+    assert(setup_complete() && !deneb_setup_active() && inspections == 3);
     assert(!strcmp(screen_mgr_current_name(), "status"));
     screen_mgr_pop();
     check_usb_review();
@@ -224,15 +234,22 @@ int main(void)
     assert(has_text(root(), locale_get("reset.disabled")));
     assert(lv_obj_has_state(lv_obj_get_child(root(), -1), LV_STATE_DISABLED));
     select_row(4, -2, "menu.settings");
+    media = DENEB_SD_FIRST_USE;
     select_row(9, 3, "settings.admin");
     lv_obj_t *ssh = lv_obj_get_child(root(), 1);
     lv_obj_t *web = lv_obj_get_child(root(), 3);
     assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));
-    for (int i = 0; i < 500 && lv_obj_has_state(web, LV_STATE_DISABLED); ++i) {
-        usleep(2000);
-        screen_admin.refresh();
-    }
-    assert(!lv_obj_has_state(web, LV_STATE_DISABLED));
+    wait_for_storage(web, locale_get("admin.card_idle"));
+    media = DENEB_SD_READY;
+    select_row(7, -1, "settings.admin");
+    wait_for_storage(web, "microSD ready on partition 2");
+    media = DENEB_SD_CHANGED;
+    select_row(7, -1, "settings.admin");
+    assert(!has_text(root(), "microSD ready on partition 2"));
+    wait_for_storage(web, locale_get("admin.card_idle"));
+    media = DENEB_SD_MISSING;
+    select_row(7, -1, "settings.admin");
+    wait_for_storage(web, locale_get("admin.card_missing"));
     assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(ssh, 0)), "SSH disabled"));
     locale_deinit();

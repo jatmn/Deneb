@@ -623,7 +623,8 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
         return -1;
     if (build_entry_json(entry, entry_json, sizeof(entry_json)) != 0)
         return -1;
-    int name_len = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+    int name_len = lease ? snprintf(tmp_path, sizeof(tmp_path), ".%s.%ld.tmp", path, (long)getpid()) :
+                           snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
     if (name_len < 0 || (size_t)name_len >= sizeof(tmp_path))
         return -1;
 
@@ -641,14 +642,15 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
         if (fstat(fileno(in), &previous) != 0)
             goto done;
         history_status_t status = inspect_history(in, budget, &layout);
-        if (status == HISTORY_IO_FAILED)
+        if (status == HISTORY_IO_FAILED || (lease && status != HISTORY_OK))
             goto done;
         if (status == HISTORY_MALFORMED)
             layout = (history_layout_t){0};
     }
 
-    /* The API owner is the sole writer. Clear its unpublished file on retry. */
-    if (unlinkat(dir, tmp_path, 0) != 0 && errno != ENOENT)
+    /* Only the legacy path owns a fixed scratch file. On reused media
+     * refuse an occupied slot without removing another file. */
+    if (!lease && unlinkat(dir, tmp_path, 0) != 0 && errno != ENOENT)
         goto done;
     int fd = openat(dir, tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, lease ? 0600 : 0664);
     if (fd < 0)
@@ -669,12 +671,13 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
 #ifdef DENEB_IMAGE_STORAGE
     written = written && !fflush(out) && !fsync(fd);
     if (fclose(out) == 0 && written && deneb_sd_lease_current(lease) &&
-        renameat(dir, tmp_path, dir, path) == 0 && !fsync(dir))
+        renameat(dir, tmp_path, dir, path) == 0)
+        result = fsync(dir) || !deneb_sd_lease_current(lease) ? -1 : 0;
 #else
     (void)lease;
     if (fclose(out) == 0 && written && rename(tmp_path, path) == 0)
-#endif
         result = 0;
+#endif
     else
         unlinkat(dir, tmp_path, 0);
 
