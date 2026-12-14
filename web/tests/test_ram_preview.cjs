@@ -53,7 +53,7 @@ esac
         for await (const chunk of response) payload += chunk;
         const version = JSON.parse(payload);
         assert.ok(version.deneb_version);
-        assert.match(version.image_platform, /^OpenWrt 25\.12\.6  \/  Linux [0-9.]+$/);
+        assert.match(version.image_platform, /^OpenWrt 25\.12\.6 {2}\/ {2}Linux [0-9.]+$/);
         for (const url of ['/api/v1/printer', '/api/v1/deneb/version', '/api/v1/deneb/locale/en', '/api/v1/deneb/events'])
             assert.equal(await request('GET', url), 200, url);
         for (const url of ['/api/v1/deneb/settings', '/api/v1/printer/status', '/cluster-api/v1/print_jobs'])
