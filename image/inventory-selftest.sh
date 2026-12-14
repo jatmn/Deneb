@@ -87,7 +87,8 @@ diff -r a b
 jq -e '(.relationships|length)==2 and .packages[1].name=="busybox" and
        .packages[1].licenseDeclared=="GPL-2.0-only" and .packages[1].licenseConcluded=="NOASSERTION" and
        .packages[2].licenseDeclared=="NOASSERTION" and (.packages[2].licenseComments|contains("MIT Zlib")) and
-       (.packages[2].comment|contains("mipsel_24kc"))' a/packages.spdx.json >/dev/null
+       .packages[1].comment=="APK architecture: mipsel_24kc" and
+       .packages[2].comment=="APK architecture: mipsel_24kc"' a/packages.spdx.json >/dev/null
 [[ $(jq -r .sha256.packages a/build.json) == "$(sha256sum < a/packages.json | cut -c1-64)" ]]
 jq '.[0].license="MIT/GPL-2.0-only"' original > query.json
 collect 0 > build/packages.json

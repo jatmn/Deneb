@@ -54,6 +54,16 @@ license conclusions. Complete source and license accounting remains
 open, including the controller source gap. The development channel
 explicitly marks installation and rollback unavailable.
 
+### Host check on 2026-12-13
+
+The OpenWrt SDK's APK 3.0.5 queried an isolated installed database offline.
+`inventory.sh --collect` returned `fixture` version `1-r1`, architecture
+`noarch` and license `MIT`. A manifest naming version `2-r1` was rejected.
+The inventory self-test passed with exact SPDX architecture comments and
+rejected changed architecture or license values under the original build
+checksum. Recomputing the checksum for each change produced a distinct
+SPDX document namespace.
+
 ## Remaining gates
 
 **BLOCKED** for an installed updater. The USB page only identifies
