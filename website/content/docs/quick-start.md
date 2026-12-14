@@ -37,8 +37,9 @@ The image is planned to contain:
   your browser warns the first time you open it. Verify the printer’s
   identity locally before entering any password. The standard RAM test leaves
   the Web UI off. A separate RAM preview has an optional, read-only
-  dashboard. Ethernet is disabled in that preview. Only local access
-  on the printer has been verified. The dashboard requires no login. In tests
+  dashboard. Only local access on the printer has been verified. A wired
+  test build can request an address over Ethernet. Access from another
+  device still needs testing. The dashboard requires no login. In tests
   of the full Web UI, choosing a password or Open Access for
   the first time requires a one-use code from the printer console. Run
   `deneb-api --pair` in a private terminal without redirecting its output.

@@ -12,16 +12,17 @@
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
-# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE [--interactive-ram|--avr-probe|--avr-program]
+# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE [--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s --rootfs DIR --manifest FILE [--interactive-ram|--avr-probe|--avr-program]\n' "$0" >&2
+    printf 'usage: %s --rootfs DIR --manifest FILE [--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]\n' "$0" >&2
     exit 2
 }
 
 preview=0
+ethernet_ram=0
 rootfs=''
 manifest=''
 
@@ -39,6 +40,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --interactive-ram)
             preview=1
+            shift
+            ;;
+        --ethernet-ram)
+            ethernet_ram=1
             shift
             ;;
         --rootfs)
@@ -60,7 +65,8 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-if (( avr_probe + avr_program + preview > 1 )); then usage; fi
+if (( avr_probe + avr_program + preview + ethernet_ram > 1 )); then usage; fi
+if (( ethernet_ram )); then preview=1; fi
 if [ -z "$rootfs" ] || [ -z "$manifest" ]; then
     usage
 fi
@@ -242,8 +248,31 @@ else
     fi
 fi
 
+script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+if (( ethernet_ram )); then
+    # OpenWrt preinit would configure the router address before netifd.
+    preinit="$rootfs/lib/preinit/00_preinit.conf"
+    if [[ ! -f $preinit || -L $preinit ]] ||
+       [[ $(grep '^[[:space:]]*pi_preinit_no_failsafe=' "$preinit") != 'pi_preinit_no_failsafe="y"' ]]; then
+        fail "wired preview requires preinit failsafe networking disabled"
+    fi
+    for config in network wireless; do
+        cmp -s "$script_dir/files/etc/config/$config" "$rootfs/etc/config/$config" ||
+            fail "wired preview requires the shipped $config configuration"
+    done
+    for program in sbin/netifd sbin/swconfig bin/busybox etc/init.d/network \
+                   lib/netifd/proto/dhcp.sh lib/netifd/dhcp.script; do
+        [[ -f $rootfs/$program && ! -L $rootfs/$program && -x $rootfs/$program ]] ||
+            fail "missing wired preview dependency $program"
+    done
+    [[ $(readlink "$rootfs/sbin/udhcpc") == ../bin/busybox ]] ||
+        fail "missing wired preview dependency sbin/udhcpc"
+    [[ $(readlink "$rootfs/etc/rc.d/S20network") == ../init.d/network ]] ||
+        fail "wired preview requires network startup"
+fi
+
 # The first explicit Web service start must create its own key.
-web_files=$(cd -- "$(dirname -- "$0")/packages/deneb-web/files" && pwd)
+web_files="$script_dir/packages/deneb-web/files"
 grep -aFq mod_redirect "$rootfs/usr/sbin/lighttpd" || fail "missing built-in Web redirect module"
 if [[ -e $rootfs/etc/deneb/tls || -L $rootfs/etc/deneb/tls ]]; then
     fail 'unexpected preinstalled Web TLS identity directory'

@@ -76,7 +76,7 @@ runs on the host with OpenSSL 3, jq and squashfs-tools. The RAM images
 omit signing, installation and factory reset. CI also builds the full
 interactive Web and touchscreen settings with host backends. The
 [policy fixture](check-image-policy-selftest.sh) checks package options
-for the two RAM profiles without installing packages.
+for the RAM profiles without installing packages.
 
 The image workflow retains a separate `deneb-development-inventory`
 artifact. Run `bash image/inventory.sh build/image build/inventory` with
@@ -253,8 +253,30 @@ still opens directly on the diagnostic screen.
 Use only a verified manual full build for a supervised printer test.
 Check the artifact name `deneb-interactive-ram`, the image suffix
 `-interactive-ram.bin`, the build revision and all checksums. Require
-`interactive_ram=1`, `stock_ram_verifier=0` and `target_build_source=built`
+`interactive_ram=1`, `ethernet_ram=0`, `stock_ram_verifier=0` and `target_build_source=built`
 in `build-metadata.txt`.
+
+### Ethernet RAM preview
+
+For a supervised LAN test, select only `ethernet_ram` in **Deneb image**
+or run `bash image/build.sh --ethernet-ram` in a fresh work directory.
+Use a full build without a target cache. Verify the revision and checksums
+of `deneb-ethernet-ram`, the `-ethernet-ram.bin` suffix and the metadata
+`ethernet_ram=1`, `interactive_ram=1`, `install_candidate=0`,
+`stock_ram_verifier=0` and `target_build_source=built`.
+
+Only this profile enables the Ethernet controller and switch. It skips
+OpenWrt's Linux preinit failsafe so the printer avoids the temporary
+router address before requesting a DHCP lease on `eth0`. Bootloader
+recovery is unchanged. Wi-Fi, SSH and the dashboard start off.
+
+Use a trusted private network with DHCP. In **Settings → Network**,
+refresh and check for an address marked **(DHCP)**. In **Settings →
+Access and storage**, switch on the Web UI. From another computer, open
+`https://PRINTER_IP/` using that address. Check live readings against
+the touchscreen, then switch the Web UI off and confirm a fresh connection
+fails. Anyone on the LAN can read the dashboard while it is on.
+This test still needs printer verification.
 
 ### Menus and storage in one RAM session
 
@@ -284,7 +306,7 @@ The full service's diagnostic writer, print history and profile imports
 have host coverage only. The RAM monitor does not run a print job.
 
 **Settings → Access and storage** can start and stop an HTTPS dashboard.
-It starts off. The board device tree disables Ethernet. The supervised
+It starts off. The regular interactive preview disables Ethernet. The supervised
 test reached the dashboard over loopback only. Anyone who can reach
 the service can view status and version information without signing in.
 Use it only on a trusted network. Its self-signed identity lasts for
@@ -454,6 +476,8 @@ bash tools/check-stock-recovery-selftest.sh
   the `0x1f30000` `firmware` and `0x80000` `user` flash partitions read-only,
   disables `ethernet` and `esw`, and adds the I2C `0x38` `edt,edt-ft5406`
   touch controller, SPI display and named GPIO exports described above).
+- `ethernet-ram.dtsi` enables only the two wired network nodes for the
+  manual Ethernet RAM preview.
 - `files/`: default rootfs overlay (`/etc/config/network`,
   `/etc/config/wireless`, `/etc/config/dropbear`, `/etc/config/system`, and
   `/etc/shadow` with the Phase 4 item 10 default `root` password `deneb`).

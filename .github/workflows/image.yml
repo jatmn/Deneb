@@ -91,6 +91,10 @@ on:
         description: "Interactive RAM preview with status-only controller and opt-in read-only HTTPS. Requires a full build."
         type: boolean
         default: false
+      ethernet_ram:
+        description: "Separate interactive RAM preview with Ethernet DHCP at boot and read-only HTTPS off until selected. Full build only."
+        type: boolean
+        default: false
       avr_program:
         description: "Step 3 supervised RAM image with manual stock controller programming. Never runs at boot. Full build only."
         type: boolean
@@ -159,13 +163,14 @@ jobs:
           ASKED_INCREMENTAL: ${{ github.event_name == 'workflow_dispatch' && inputs.incremental == true }}
           INSTALL_CANDIDATE: ${{ github.event_name == 'workflow_dispatch' && inputs.install_candidate == true }}
           INTERACTIVE_RAM: ${{ github.event_name == 'workflow_dispatch' && inputs.interactive_ram == true }}
+          ETHERNET_RAM: ${{ github.event_name == 'workflow_dispatch' && inputs.ethernet_ram == true }}
           AVR_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.avr_probe == true }}
           AVR_PROGRAM: ${{ github.event_name == 'workflow_dispatch' && inputs.avr_program == true }}
           STOCK_RAM_VERIFIER: ${{ github.event_name == 'workflow_dispatch' && inputs.stock_ram_verifier == true }}
         run: |
           set -euo pipefail
-          if [[ "$INSTALL_CANDIDATE" == true ]]; then
-            if [[ "$INTERACTIVE_RAM" == true ]]; then
+          if [[ "$INSTALL_CANDIDATE" == true || "$ETHERNET_RAM" == true ]]; then
+            if [[ "$INTERACTIVE_RAM" == true || ( "$INSTALL_CANDIDATE" == true && "$ETHERNET_RAM" == true ) ]]; then
               echo "::error::Select only one image profile."
               exit 1
             fi
@@ -205,6 +210,7 @@ jobs:
             echo "avr_program=$AVR_PROGRAM"
             echo "install_candidate=$INSTALL_CANDIDATE"
             echo "interactive_ram=$INTERACTIVE_RAM"
+            echo "ethernet_ram=$ETHERNET_RAM"
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: Run image audit self-tests
@@ -328,6 +334,7 @@ jobs:
           INCREMENTAL: ${{ steps.mode.outputs.incremental }}
           INSTALL_CANDIDATE: ${{ steps.mode.outputs.install_candidate }}
           INTERACTIVE_RAM: ${{ steps.mode.outputs.interactive_ram }}
+          ETHERNET_RAM: ${{ steps.mode.outputs.ethernet_ram }}
           AVR_PROBE: ${{ steps.mode.outputs.avr_probe }}
           AVR_PROGRAM: ${{ steps.mode.outputs.avr_program }}
           STOCK_RAM_VERIFIER: ${{ steps.mode.outputs.stock_ram_verifier }}
@@ -351,6 +358,8 @@ jobs:
           fi
           if [ "$INSTALL_CANDIDATE" = "true" ]; then
             cache_args+=(--install-candidate)
+          elif [ "$ETHERNET_RAM" = "true" ]; then
+            cache_args+=(--ethernet-ram)
           elif [ "$INTERACTIVE_RAM" = "true" ]; then
             cache_args+=(--interactive-ram)
           fi
@@ -423,7 +432,7 @@ jobs:
       - name: Upload image artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ steps.mode.outputs.install_candidate == 'true' && 'deneb-install-candidate' || steps.mode.outputs.avr_program == 'true' && 'deneb-avr-program' || steps.mode.outputs.avr_probe == 'true' && 'deneb-avr-probe' || steps.mode.outputs.interactive_ram == 'true' && 'deneb-interactive-ram' || steps.mode.outputs.stock_ram_verifier == 'true' && 'deneb-stock-ram-verifier' || 'deneb-openwrt-image' }}
+          name: ${{ steps.mode.outputs.install_candidate == 'true' && 'deneb-install-candidate' || steps.mode.outputs.avr_program == 'true' && 'deneb-avr-program' || steps.mode.outputs.avr_probe == 'true' && 'deneb-avr-probe' || steps.mode.outputs.ethernet_ram == 'true' && 'deneb-ethernet-ram' || steps.mode.outputs.interactive_ram == 'true' && 'deneb-interactive-ram' || steps.mode.outputs.stock_ram_verifier == 'true' && 'deneb-stock-ram-verifier' || 'deneb-openwrt-image' }}
           path: build/image/
           if-no-files-found: error
           retention-days: 14

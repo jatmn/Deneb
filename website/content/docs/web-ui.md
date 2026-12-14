@@ -11,8 +11,11 @@ weight: 50
 
 The standard RAM test leaves the Web service off. In the separate
 interactive RAM preview, **Settings → Access and storage** can switch
-on a read-only HTTPS dashboard. The preview disables Ethernet. On the
-test printer only the printer itself could reach the dashboard.
+on a read-only HTTPS dashboard. The tested preview disabled Ethernet,
+so only the printer itself could reach the dashboard. A separate wired
+test build requests an address over Ethernet. Check **Settings → Network**
+for the address marked **(DHCP)**. Access from another device still
+needs verification on the printer.
 Anyone who can reach it can read status and version information without
 signing in. It starts off again after reboot. There are no uploads,
 Cura routes, pairing or printer controls in that preview.
