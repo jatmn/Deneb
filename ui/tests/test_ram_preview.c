@@ -436,7 +436,7 @@ static void check_usb_review(void)
     assert(!has_text(root(), locale_get("print.pause")) && !has_text(root(), locale_get("print.stop")));
     assert(!mkdir("usb", 0700));
     FILE *file = fopen("usb/test.gcode", "wx");
-    assert(file && fputs("; test fixture\n", file) >= 0 && !fclose(file));
+    assert(file && fputs("; material_guid='12345678-abcd-1234-9876-000000000000'\n", file) >= 0 && !fclose(file));
     assert(!symlink("test.gcode", "usb/link.gcode"));
     lv_obj_t *refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
@@ -598,6 +598,10 @@ static void check_usb_review(void)
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     assert(has_text(root(), locale_get("print.requirements")));
+    char required[120];
+    snprintf(required, sizeof(required), "%s   %s   /   ?", locale_get("print_conflict.required"),
+             locale_get("material.current_unknown"));
+    assert(has_text(root(), required));
     assert(has_text(root(), locale_get("preview.read_only")));
     assert(!has_text(root(), locale_get("print.start")));
     assert(!has_text(root(), locale_get("print_conflict.continue")));

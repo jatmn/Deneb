@@ -4263,7 +4263,7 @@ static void test_print_profile_helpers(void)
         DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, value, sizeof(value));
     assert(strcmp(value, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_TYPE) == 0);
     deneb_print_profile_material_name_from_guid("custom-guid", value, sizeof(value));
-    assert(strcmp(value, "custom-guid") == 0);
+    assert(strcmp(value, "Unknown") == 0);
 }
 
 static void test_printer_identity_helpers(void)
@@ -4350,6 +4350,9 @@ static void test_pending_job_metadata(void)
     assert(strstr(json, "\"target_name\":\"Target PETG\"") != NULL);
     assert(strstr(json, "\"origin_id\":\"0.4 mm\"") != NULL);
     assert(strstr(json, "\"target_id\":\"0.6 mm\"") != NULL);
+    job.origin_material_name[0] = '\0';
+    assert(deneb_pending_job_serialize(&job, json, sizeof(json)) > 0);
+    assert(strstr(json, "\"origin_id\":\"loaded-guid\",\"origin_name\":\"Unknown\""));
 }
 
 static void test_pending_job_metadata_write_file(void)
@@ -4425,6 +4428,11 @@ static void test_pending_job_metadata_write_file(void)
     assert(prompt.has_conflict);
     assert(deneb_pending_job_file_conflict_prompt(NULL, &prompt) != 0);
     assert(deneb_pending_job_file_conflict_prompt(&loaded, NULL) != 0);
+    deneb_pending_job_file_t old = loaded;
+    strcpy(old.material.loaded, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    strcpy(old.material.target, "12345678-abcd-1234-9876-000000000000");
+    assert(!deneb_pending_job_file_conflict_prompt(&old, &prompt));
+    assert(prompt.material.required && !prompt.material.loaded[0] && !prompt.material.target[0]);
 
     deneb_pending_job_action_plan_t start, cancel;
     assert(deneb_pending_job_file_plan_action(&loaded, DENEB_PRINT_REQ_PREPARE, &start) == 0);
@@ -4895,6 +4903,7 @@ static void test_pending_job_registration_policy(void)
                "cloud-job-456", 456, &registration) == 0);
     assert(registration.job.tracker == 456);
     assert(strcmp(registration.job.material_guid, "material-123") == 0);
+    assert(!strcmp(registration.job.target_material_name, "Unknown"));
     assert(strcmp(registration.job.nozzle_id, "0.8 mm") == 0);
     assert(strcmp(registration.job.source, "Digital Factory") == 0);
     assert(strcmp(registration.job.uuid,

@@ -272,10 +272,7 @@ void deneb_print_profile_material_name_from_guid(const char *guid,
         }
     }
 
-    if (!guid || !*guid)
-        snprintf(out, out_sz, "Unknown");
-    else
-        snprintf(out, out_sz, "%s", guid);
+    snprintf(out, out_sz, "Unknown");
 }
 
 void deneb_print_profile_material_type_from_guid(const char *guid,

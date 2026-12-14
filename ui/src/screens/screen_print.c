@@ -375,7 +375,7 @@ static void review_profile(lv_obj_t *parent, const char *title, const char *guid
                  record.type, record.color, *size ? size : "?");
     else
         snprintf(line, sizeof(line), "%s   %s   /   %s", title,
-                 label ? label : *guid ? guid : "?", *size ? size : "?");
+                 label ? label : locale_get("material.current_unknown"), *size ? size : "?");
     review_line(parent, line, color);
 }
 
