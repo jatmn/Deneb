@@ -43,6 +43,7 @@ build_cache_dir=''
 incremental=0
 stock_ram_verifier=0
 interactive_ram=0
+avr_probe=0
 jobs=$(nproc 2>/dev/null || echo 1)
 clean_work=0
 verbose=0
@@ -61,6 +62,7 @@ usage: image/build.sh [OPTIONS]
                      once its checks pass
   --incremental      Start from the archive in --build-cache when it matches
                      this build, and rebuild only what changed
+  --avr-probe        Full build for supervised controller readback only
   --interactive-ram  Full build with interactive menus and a read-only Web dashboard
   --stock-ram-verifier  Build the Step 2 diagnostic in a fresh work directory
                         without --incremental or --build-cache
@@ -102,6 +104,10 @@ while [ "$#" -gt 0 ]; do
             incremental=1
             shift
             ;;
+        --avr-probe)
+            avr_probe=1
+            shift
+            ;;
         --interactive-ram)
             interactive_ram=1
             shift
@@ -132,6 +138,10 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+if (( avr_probe )) && { (( interactive_ram || stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
+    echo 'FAIL: --avr-probe needs a full build without another diagnostic profile or target cache' >&2
+    exit 1
+fi
 if (( interactive_ram )) && { (( stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
     echo 'FAIL: --interactive-ram needs a full build without a target cache or stock verifier' >&2
     exit 2
@@ -263,6 +273,10 @@ if [ "$clean_work" -eq 1 ] && [ -e "$work_dir" ]; then
     rm -rf -- "$work_dir"
 fi
 
+if [[ -e $work_dir/.deneb-avr-probe ]] || { (( avr_probe )) && [[ -d $work_dir/build_dir ]]; }; then
+    echo 'FAIL: use a fresh work directory or --clean for the AVR probe' >&2
+    exit 1
+fi
 if [[ -d $work_dir/build_dir ]] && { (( interactive_ram )) || [[ -f $work_dir/.deneb-interactive-ram ]]; }; then
     echo 'FAIL: use a fresh work directory or --clean across the interactive RAM boundary' >&2
     exit 1
@@ -397,6 +411,15 @@ sed -i -e 's/-Dwith_pcre2=[$](if .*false)/-Dwith_pcre2=false -Dwith_pcre=disable
 grep -qF -- '-Dwith_pcre=disabled' "$lighttpd_recipe"
 bash "$script_dir/stage-packages.sh" "$work_dir"
 profile_args=()
+ramboot_args=()
+if (( avr_probe )); then
+    touch "$work_dir/.deneb-avr-probe"
+    avr_recipe="$work_dir/package/deneb/deneb-avr/Makefile"
+    sed -i 's/-DDENEB_AVR_INSPECT_ONLY/-DDENEB_AVR_PROBE_ONLY/' "$avr_recipe"
+    grep -Fq -- '-DDENEB_AVR_PROBE_ONLY' "$avr_recipe"
+    profile_args+=(--avr-probe)
+    ramboot_args+=(--avr-probe)
+fi
 if (( interactive_ram )); then
     touch "$work_dir/.deneb-interactive-ram"
     sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$work_dir/package/deneb/interactive.mk"
@@ -586,6 +609,10 @@ for dts_file in "${dts_files[@]}"; do
     cp -- "$dts_file" "$work_dir/target/linux/ramips/dts/"
 done
 
+if (( avr_probe )); then
+    cat "$script_dir/avr-probe.dtsi" >> "$ramips/dts/mt7628an_ultimaker_um2-connect.dts"
+fi
+
 # 5. Download upstream sources (SHA-256 verified by OpenWrt Makefiles).
 t0=$(date +%s)
 printf '==> Downloading upstream sources (-j%s)\n' "$jobs"
@@ -675,8 +702,11 @@ printf '==> Checking image policy (SSH, root password, client-only networking)\n
 bash "$script_dir/check-image-policy.sh" "${profile_args[@]}" --rootfs "$rootfs_dir" --manifest "$manifest_file"
 
 printf '==> Checking RAM-boot image framing and compiled printer DTB\n'
-bash "$script_dir/check-ramboot.sh" --image "$ramboot_image" --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
+bash "$script_dir/check-ramboot.sh" "${ramboot_args[@]}" --image "$ramboot_image" --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
 ramboot_name=$(basename -- "$ramboot_image")
+if (( avr_probe )); then
+    ramboot_name=${ramboot_name%.bin}-avr-probe.bin
+fi
 if (( interactive_ram )); then
     ramboot_name=${ramboot_name%.bin}-interactive-ram.bin
 fi
@@ -732,6 +762,7 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'device=ultimaker_um2-connect\n'
     printf 'ramboot_image=%s\n' "$ramboot_name"
     printf 'stock_ram_verifier=%s\n' "$stock_ram_verifier"
+    printf 'avr_probe=%s\n' "$avr_probe"
     printf 'interactive_ram=%s\n' "$interactive_ram"
     printf 'ramboot_bytes=%s\n' "$(stat -c '%s' -- "$ramboot_image")"
     printf 'disabled_services=%s\n' "$disabled_services"

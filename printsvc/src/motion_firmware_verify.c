@@ -100,7 +100,11 @@ typedef enum {
     VERIFY_CACHE
 } verify_result_t;
 
-#ifndef DENEB_AVR_INSPECT_ONLY
+#if defined(DENEB_AVR_PROBE_ONLY) && defined(DENEB_AVR_INSPECT_ONLY)
+#error "Choose exactly one restricted AVR mode"
+#endif
+
+#if !defined(DENEB_AVR_INSPECT_ONLY) && !defined(DENEB_AVR_PROBE_ONLY)
 static void print_usage(const char *program)
 {
     fprintf(stderr,
@@ -440,6 +444,11 @@ static bool sleep_ms(int ms)
 
 static bool write_reset_level(char level)
 {
+#ifdef DENEB_AVR_PROBE_ONLY
+    /* The stock sysfs descriptor inverts the active-high reset signal.
+     * Our named GPIO 17 export exposes physical levels instead. */
+    level = level == '0' ? '1' : '0';
+#endif
     if (lseek(RESET_FD, 0, SEEK_SET) < 0 && errno != ESPIPE)
         return false;
     int64_t start = monotonic_ms();
@@ -769,6 +778,7 @@ static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence
     return VERIFY_MATCH;
 }
 
+#ifndef DENEB_AVR_PROBE_ONLY
 static bool validate_cache_fd(void)
 {
     int flags = fcntl(CACHE_FD, F_GETFL);
@@ -934,6 +944,8 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
     return VERIFY_MATCH;
 }
 
+#endif
+
 static verify_result_t run_controller(const peer_t *peer, const firmware_image_t *image,
                                       const verify_options_t *opts)
 {
@@ -955,9 +967,15 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
 
     result = verify_signature(peer, &sequence);
     if (result == VERIFY_MATCH) {
+#ifdef DENEB_AVR_PROBE_ONLY
+        puts("ATmega2560 signature matched");
+        fflush(stdout);
+        result = verify_flash_sparse(peer, &sequence, image);
+#else
         result = opts->write_flash
             ? program_and_verify_flash(peer, &sequence, image, opts, &flash_mutated)
             : verify_flash_sparse(peer, &sequence, image);
+#endif
     }
 
     if (in_progmode) {
@@ -991,6 +1009,17 @@ int main(int argc, char **argv)
 #ifdef DENEB_AVR_INSPECT_ONLY
     if (argc != 2 || strcmp(argv[1], "--inspect") != 0) {
         fprintf(stderr, "Usage: %s --inspect 3<IMAGE.hex (inspection only)\n", argv[0]);
+        return VERIFY_USAGE;
+    }
+#elif defined(DENEB_AVR_PROBE_ONLY)
+    verify_options_t opts = {
+        .inspect = argc == 2 && strcmp(argv[1], "--inspect") == 0,
+        .baud = 250000,
+        .baud_set = true,
+        .reset = true,
+    };
+    if (!opts.inspect && (argc != 2 || strcmp(argv[1], "--probe") != 0)) {
+        fprintf(stderr, "Usage: %s --inspect or --probe (readback only)\n", argv[0]);
         return VERIFY_USAGE;
     }
 #else
@@ -1036,14 +1065,35 @@ int main(int argc, char **argv)
         return 0;
     }
 #ifndef DENEB_AVR_INSPECT_ONLY
+#ifdef DENEB_AVR_PROBE_ONLY
+    /* Keep terminal hangup or interruption from cutting the pulse short.
+     * Defer delivery until the line is released and the UART restored. */
+    sigset_t defer, original;
+    sigemptyset(&defer);
+    sigaddset(&defer, SIGHUP);
+    sigaddset(&defer, SIGINT);
+    sigaddset(&defer, SIGQUIT);
+    sigaddset(&defer, SIGTERM);
+    if (sigprocmask(SIG_BLOCK, &defer, &original) < 0) {
+        free(image);
+        return VERIFY_RESET;
+    }
+#endif
     peer_t peer = {0};
     verify_result_t result;
+#ifndef DENEB_AVR_PROBE_ONLY
     if (opts.cache_fd && !validate_cache_fd()) {
         result = VERIFY_CACHE;
-    } else {
+    } else
+#endif
+    {
         result = open_peer(&peer, &opts);
         if (result == VERIFY_USAGE) {
+#ifdef DENEB_AVR_PROBE_ONLY
+            fputs("Probe requires a serial TTY on stdin\n", stderr);
+#else
             fprintf(stderr, "Option --baud requires a serial TTY on stdin\n");
+#endif
         } else if (result == VERIFY_MATCH && opts.reset) {
             result = pulse_reset_gpio(&peer);
         }
@@ -1051,6 +1101,9 @@ int main(int argc, char **argv)
             result = run_controller(&peer, image, &opts);
         close_peer(&peer);
     }
+#ifdef DENEB_AVR_PROBE_ONLY
+    (void)sigprocmask(SIG_SETMASK, &original, NULL);
+#endif
     free(image);
 
     static const char *const errors[] = {
@@ -1062,13 +1115,18 @@ int main(int argc, char **argv)
         [VERIFY_PROTOCOL] = "Invalid STK500v2 controller reply",
         [VERIFY_BUSY] = "Controller serial device is busy",
         [VERIFY_RESET] = "Controller reset GPIO unavailable",
+#ifndef DENEB_AVR_PROBE_ONLY
         [VERIFY_PROGRAM] = "Controller flash programming failed",
         [VERIFY_CACHE] = "Firmware cache receipt invalidation failed"
+#endif
     };
     if (result == VERIFY_MATCH) {
-        puts(opts.write_flash
-             ? "ATmega2560 application image programmed and verified by readback"
-             : "ATmega2560 application image bytes verified by readback");
+#ifndef DENEB_AVR_PROBE_ONLY
+        if (opts.write_flash)
+            puts("ATmega2560 application image programmed and verified by readback");
+        else
+#endif
+            puts("ATmega2560 application image bytes verified by readback");
     } else if (result != VERIFY_MISMATCH && result != VERIFY_USAGE) {
         fprintf(stderr, "%s\n", errors[result]);
     }

@@ -285,6 +285,24 @@ fi
 printf 'PASS: stand-in dtc rejects wrong -I/-O mode\n'
 
 expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$clean_dtb"
+expect_fail "missing AVR reset" "must export deneb-avr-reset" --avr-probe --image "$clean_img" --dtb "$clean_dtb"
+# Insert the real export using the stand-in compiler's GPIO phandle.
+sed -n '/avr-reset {/,/};/p' "$script_dir/avr-probe.dtsi" |
+    sed 's/&gpio 17 GPIO_ACTIVE_HIGH/0x07 17 0/' > "$tmp/avr-node"
+sed "/gpio-export {/r $tmp/avr-node" "$clean_dts" > "$tmp/avr.dts"
+avr_image() {
+    make_dtb "$tmp/avr.dtb" "$1"
+    make_raw_image "$tmp/avr.bin" "$tmp/avr.dtb" "$clean_kernel"
+}
+avr_args=(--image "$tmp/avr.bin" --dtb "$tmp/avr.dtb")
+avr_image "$tmp/avr.dts"
+expect_pass "released AVR reset" --avr-probe "${avr_args[@]}"
+expect_fail "AVR reset in normal image" "unexpected GPIO consumer" "${avr_args[@]}"
+for fault in '17 0/18 0' '17 0/17 1' 'output = <0>/output = <1>'; do
+    sed "/avr-reset {/,/};/s/$fault/" "$tmp/avr.dts" > "$tmp/bad-avr.dts"
+    avr_image "$tmp/bad-avr.dts"
+    expect_fail "AVR reset mutation $fault" "must be <" --avr-probe "${avr_args[@]}"
+done
 expect_pass "clean RAM-boot image with --kernel provenance check" --image "$clean_img" --kernel "$clean_kernel" --dtb "$clean_dtb"
 
 # Driver markers must stand alone in the kernel, before the appended DTB.

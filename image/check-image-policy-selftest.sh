@@ -34,6 +34,16 @@ for mode in --incremental --build-cache --stock-ram-verifier; do
     grep -Fq -- '--interactive-ram needs a full build' "$tmp/log"
 done
 
+for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram; do
+    args=("$mode")
+    if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
+    if bash "$script_dir/build.sh" --avr-probe "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
+        echo "FAIL: accepted $mode with the AVR probe" >&2
+        exit 1
+    fi
+    grep -Fq -- '--avr-probe needs a full build' "$tmp/log"
+done
+
 # Evaluate the package metadata with an empty OpenWrt make harness.
 # Changing the common profile must change the dependencies and the build.
 pkg="$tmp/package/deneb"
@@ -112,6 +122,7 @@ cc -O2 -s -o "$tmp/wpa_no_sae" "$tmp/wpa_no_sae.c"
 # Exercise the same inspect-only build as the RAM package, using only files.
 src="$script_dir/../printsvc/src/motion_firmware_verify.c"
 cc -O2 -s -DDENEB_AVR_INSPECT_ONLY -o "$tmp/inspect" "$src"
+cc -O2 -s -DDENEB_AVR_PROBE_ONLY -o "$tmp/probe" "$src"
 cc -O2 -s -o "$tmp/full" "$src"
 hex="$script_dir/../motion-controller/stock/cygnus-marlin.hex"
 "$tmp/inspect" --inspect 3<"$hex" | grep -q '^Offline HEX:'
@@ -121,6 +132,7 @@ expect_usage() {
     [[ $status == 2 ]] || { echo "FAIL: expected usage error for '$*'" >&2; exit 1; }
 }
 expect_usage
+expect_usage --probe
 expect_usage --session
 expect_usage --reset
 expect_usage --write-flash
@@ -234,6 +246,19 @@ root="$tmp/rootfs"
 seed_clean "$root"
 expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
 verifier="$root/usr/sbin/deneb-motion-firmware-verify"
+profile_args=(--avr-probe)
+expect_fail "offline verifier in probe" "missing readback-only controller probe" "$root" "$manifest"
+cp "$tmp/probe" "$verifier"
+expect_pass "manual AVR readback" "$root" "$manifest"
+"$verifier" --inspect 3<"$hex" | grep -q '^Offline HEX:'
+for forbidden in --write-flash --cache-fd --baud --reset --session --inspect; do
+    status=0
+    "$verifier" --probe "$forbidden" 3<"$hex" </dev/null 2>/dev/null || status=$?
+    [[ $status == 2 ]] || exit 1
+done
+profile_args=()
+expect_fail "probe in normal build" "unexpected controller probe" "$root" "$manifest"
+cp "$tmp/inspect" "$verifier"
 echo '--write-flash' >> "$verifier"
 expect_fail "programmer option in RAM verifier" 'controller access in RAM verifier' "$root" "$manifest"
 cp "$tmp/full" "$verifier"

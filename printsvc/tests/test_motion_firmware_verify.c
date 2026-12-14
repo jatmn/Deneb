@@ -68,6 +68,7 @@ typedef enum {
     SIM_WRITE_PROGRAM_FAIL,
     SIM_WRITE_READBACK_MISMATCH,
     SIM_WRITE_DISCONNECT_MIDWRITE,
+    SIM_PTY_PROBE,
     SIM_PTY_READ_RETRY_NOISE,
     SIM_PTY_WRITE_COMPACT,
     SIM_PTY_DISCONNECT
@@ -279,12 +280,15 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         int64_t t0 = monotonic_ms();
         read_exact(reset_read_fd, &lv1, 1);
         int64_t t1 = monotonic_ms();
-        assert(lv0 == '0' && lv1 == '1');
+        if (mode == SIM_PTY_PROBE)
+            assert(lv0 == '1' && lv1 == '0');
+        else
+            assert(lv0 == '0' && lv1 == '1');
         assert(t1 - t0 >= 15);
         reset_released_ms = t1;
     }
 
-    if (mode == SIM_PTY_READ_RETRY_NOISE) {
+    if (mode == SIM_PTY_READ_RETRY_NOISE || mode == SIM_PTY_PROBE) {
         /*
          * Verify the 150 ms settle wait after reset, then exercise both
          * timeout retry (attempt 1 dropped) and stale-sequence protocol retry
@@ -296,7 +300,8 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
             assert(monotonic_ms() - reset_released_ms >= 135);
         struct termios2 tio;
         assert(ioctl(fd, TCGETS2, &tio) == 0);
-        assert(tio.c_ispeed == 115200 && tio.c_ospeed == 115200);
+        unsigned int baud = mode == SIM_PTY_PROBE ? 250000 : 115200;
+        assert(tio.c_ispeed == baud && tio.c_ospeed == baud);
         expect_request(fd, 2, (uint8_t[]){ 0x01 }, 1);
         reply(fd, 99, (uint8_t[]){ 0x01, 0x00, 8, 'S', 'T', 'K', '5', '0', '0', '_', '2' },
               11, PEER_MATCH);
@@ -812,7 +817,7 @@ static void write_image(const char *path, const char *image, size_t size)
 
 int main(int argc, char **argv)
 {
-    assert(argc >= 2 && argc <= 4);
+    assert(argc >= 2 && argc <= 5);
     const char *binary = argv[1];
     const char *fsync_probe = (argc >= 3) ? argv[2] : NULL;
     const char *tmp = getenv("TMPDIR");
@@ -902,7 +907,7 @@ int main(int argc, char **argv)
                     SIM_SESSION_READ_OK, "Usage: ", 2, false);
     run_socket_case(binary, inspect, image_path, 1, PEER_UNUSED, false,
                     SIM_SESSION_READ_OK, "992 pages, exclusive end 0x3e000", 0, false);
-    if (argc == 4) {
+    if (argc >= 4) {
         run_socket_case(binary, inspect, argv[3], 1, PEER_UNUSED, false,
                         SIM_SESSION_READ_OK, "Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900\n", 0, true);
         run_socket_case(binary, write_args, argv[3], 0, PEER_UNUSED, true,
@@ -912,6 +917,17 @@ int main(int argc, char **argv)
 
     /* Compact multi-page image tests for session and write-flash negative paths. */
     write_image(image_path, compact_image, sizeof(compact_image) - 1);
+
+    if (argc == 5) {
+        const char *probe_args[] = { "--probe", NULL };
+        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
+                     SIM_PTY_PROBE, "ATmega2560 signature matched\n"
+                     "ATmega2560 application image bytes verified by readback\n", 0);
+        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, true,
+                     SIM_PTY_PROBE, "Controller serial device is busy\n", 11);
+        run_socket_case(argv[4], probe_args, image_path, 1, PEER_UNUSED, false,
+                        SIM_SESSION_READ_OK, "Probe requires a serial TTY on stdin\n", 2, true);
+    }
 
     const char *session_args[] = { "--session", NULL };
     run_socket_case(binary, session_args, image_path, 0, PEER_UNUSED, true,
