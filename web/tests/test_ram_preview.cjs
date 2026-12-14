@@ -48,7 +48,8 @@ esac
         for (let i = 0; i < 100 && !fs.existsSync(socketPath); i++) await delay(20);
         for (const url of ['/api/v1/printer', '/api/v1/deneb/version', '/api/v1/deneb/locale/en', '/api/v1/deneb/events'])
             assert.equal(await request('GET', url), 200, url);
-        for (const url of ['/api/v1/deneb/settings', '/api/v1/printer/status', '/cluster-api/v1/print_jobs'])
+        for (const url of ['/api/v1/deneb/settings', '/api/v1/printer/status',
+            '/cluster-api/v1/print_jobs', '/api/v1/deneb/print_jobs'])
             assert.equal(await request('GET', url), 404, url);
         for (const method of ['PUT', 'DELETE', 'POST'])
             assert.equal(await request(method, '/api/v1/print_job', {'Content-Length': 2}, '{}'), 405);

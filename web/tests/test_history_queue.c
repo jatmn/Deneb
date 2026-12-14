@@ -112,5 +112,26 @@ int main(void)
     history_queue_close();
     assert(!history_queue_pending());
     assert(fcntl(last_pin, F_GETFD) < 0);
+    /* No storage available. Each overflow must release one pin, and the
+     * warning outlives the remaining records when the card returns. */
+    int oldest[2];
+    for (int i = 0; i < 18; ++i) {
+        history_queue_begin();
+        if (i < 2)
+            oldest[i] = last_pin;
+        history_queue_finish(&job);
+        if (i >= 16)
+            assert(fcntl(oldest[i - 16], F_GETFD) < 0);
+        assert(history_queue_overflow_dropped() == (i < 16 ? 0u : (unsigned)i - 15));
+    }
+    assert(history_queue_pending() == 16 && writes == 3);
+    present = true;
+    result = 0;
+    for (int i = 0; i < 16; ++i)
+        history_queue_retry(40 + i * 5);
+    assert(!history_queue_pending() && writes == 19);
+    assert(history_queue_overflow_dropped() == 2);
+    history_queue_close();
+    assert(!history_queue_overflow_dropped());
     return 0;
 }

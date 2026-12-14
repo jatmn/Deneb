@@ -17,13 +17,15 @@ Deneb.api = {
     statusCallbacks: [],
 
     request: function(method, path, body, signal) {
+        var sentToken = this.token;
+        var page = window.location.hash;
         var opts = {
             method: method,
             headers: { 'X-Deneb-Request': '1' }
         };
         if (signal) opts.signal = signal;
-        if (this.token) {
-            opts.headers['Authorization'] = 'Bearer ' + this.token;
+        if (sentToken && path !== '/deneb/auth') {
+            opts.headers['Authorization'] = 'Bearer ' + sentToken;
         }
         if (body !== undefined && body !== null) {
             if (typeof body === 'string') {
@@ -37,7 +39,12 @@ Deneb.api = {
         return fetch(this.base + path, opts)
             .then(function(r) {
                 if (r.status === 401) {
-                    window.location.hash = '#/setup';
+                    if (path !== '/deneb/auth' && sentToken === Deneb.api.token &&
+                            page === window.location.hash && page !== '#/login') {
+                        Deneb.api.setToken(null);
+                        Deneb.api.afterLogin = page === '#/jobs' || page === '#/settings' ? page : '#/status';
+                        window.location.hash = '#/login';
+                    }
                     var unauthorized = new Error('Unauthorized');
                     unauthorized.rejected = true;
                     throw unauthorized;
@@ -90,8 +97,6 @@ Deneb.api = {
         this.disconnectSSE();
         if (!this.isTokenValid() && this.token) {
             this.setToken(null);
-            window.location.hash = '#/setup';
-            return;
         }
         var url = this.base + '/deneb/events';
         if (this.token) {

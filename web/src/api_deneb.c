@@ -318,7 +318,17 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
 void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
 {
     enum { PRINT_JOBS_BODY_CAP = 32768, PRINT_JOBS_FILE_CAP = 16384 };
+    /* Route auth also permits unconfigured systems. Keep saved records
+     * private until setup explicitly selects a password or Open Access. */
+#ifdef DENEB_WEB_PAIR_PATH
+    if (!req->image_https || !api_auth_is_setup_complete()) {
+        resp->status_code = 403;
+        api_http_set_body_str(resp, "{\"message\":\"Print history unavailable\"}");
+        return;
+    }
+#else
     (void)req;
+#endif
     char *buf = malloc(PRINT_JOBS_BODY_CAP);
     char *file_buf = malloc(PRINT_JOBS_FILE_CAP);
     if (!buf || !file_buf) {
@@ -366,6 +376,7 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
         json_bool(&w, "history_unavailable", true);
 #ifdef DENEB_IMAGE_STORAGE
     json_int(&w, "history_pending", history_queue_pending());
+    json_int(&w, "history_overflow_dropped", history_queue_overflow_dropped());
 #endif
     free(file_buf);
 

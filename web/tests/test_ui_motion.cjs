@@ -149,6 +149,12 @@ ui.updateJobsPage({history: [], history_unavailable: true, history_pending: 2});
 assert.equal(fields['jobs-history'].childNodes.length, 2);
 assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_unavailable');
 assert.equal(fields['jobs-history'].childNodes[1].getAttribute('data-i18n'), 'web.jobs.history_pending');
+ui.updateJobsPage({history: [], history_pending: 16, history_overflow_dropped: 1});
+assert.equal(fields['jobs-history'].childNodes.length, 2);
+assert.equal(fields['jobs-history'].childNodes[1].getAttribute('data-i18n'), 'web.jobs.history_dropped');
+ui.updateJobsPage({history: [], history_pending: 0, history_overflow_dropped: 1});
+assert.equal(fields['jobs-history'].childNodes.length, 1);
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_dropped');
 
 async function settings() {
     context.document.addEventListener = () => {};
@@ -340,10 +346,73 @@ async function previewNavigation() {
     assert.equal(preview.window.location.hash, '#/jobs');
     assert.deepEqual(links.filter(link => !link.removed).map(link => link.dataset.page), ['status', 'about']);
     preview.Deneb.loadAbout = () => {};
-    for (const name of ['control', 'settings', 'setup', 'about']) {
+    for (const name of ['control', 'settings', 'setup', 'login', 'about']) {
         preview.window.location.hash = '#/' + name;
         preview.Deneb.route();
     }
-    assert.deepEqual(pages, ['status', 'status', 'status', 'status', 'about']);
+    assert.deepEqual(pages, ['status', 'status', 'status', 'status', 'status', 'about']);
 }
 previewNavigation().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function jobsLogin() {
+    const location = {protocol: 'https:', hash: '#/jobs'};
+    const password = {value: 'test'};
+    const submit = {};
+    const errors = [], streams = [], stored = new Map();
+    const elements = {'login-password': password, 'login-submit': submit};
+    const client = {
+        window: {location},
+        document: {addEventListener() {}, getElementById: id => elements[id]},
+        localStorage: {
+            getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value),
+            removeItem: key => stored.delete(key)
+        },
+        EventSource: function(url) { streams.push(url); },
+        fetch: async () => ({status: 401})
+    };
+    vm.createContext(client);
+    for (const file of ['api', 'ui', 'app'])
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
+    const {Deneb: app} = client;
+    app.i18n = {t: key => key};
+    app.ui.showError = key => errors.push(key);
+    await assert.rejects(app.api.get('/deneb/print_jobs'));
+    assert.equal(location.hash, '#/login');
+    assert.match(app.ui.pages.login(), /autocomplete="current-password"/);
+    assert.doesNotMatch(app.ui.pages.login(), /Deneb\.setup/);
+    await app.signIn();
+    assert.equal(location.hash, '#/login');
+    assert.equal(password.value, '');
+    assert.equal(submit.disabled, false);
+    assert.deepEqual(errors, ['web.login.failed']);
+
+    let posts = 0;
+    const token = 'a'.repeat(63);
+    client.fetch = async (url, options) => {
+        posts++;
+        assert.equal(url, '/api/v1/deneb/auth');
+        assert.equal(options.method, 'POST');
+        assert.deepEqual(JSON.parse(options.body), {password: 'test'});
+        return {status: 200, ok: true, json: async () => ({token, expires: Date.now() / 1000 + 600})};
+    };
+    location.protocol = 'http:';
+    password.value = 'test';
+    await app.signIn();
+    assert.equal(posts, 0);
+    assert.equal(errors.at(-1), 'web.login.https');
+    location.protocol = 'https:';
+    password.value = 'test';
+    const login = app.signIn();
+    app.signIn();
+    await login;
+    assert.equal(posts, 1);
+    assert.equal(stored.get('deneb_token'), token);
+    assert.equal(location.hash, '#/jobs');
+    assert.deepEqual(streams, ['/api/v1/deneb/events?token=' + token]);
+    client.fetch = async (url, opts) => {
+        assert.equal(opts.headers.Authorization, 'Bearer ' + token);
+        return {status: 200, ok: true, json: async () => ({history: ['restored']})};
+    };
+    assert.deepEqual((await app.api.get('/deneb/print_jobs')).history, ['restored']);
+}
+jobsLogin().catch(error => { console.error(error); process.exitCode = 1; });

@@ -3,6 +3,7 @@
 #include "sd_card.h"
 #include "status_state.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -17,7 +18,7 @@ struct completion {
     int approval;
 };
 static struct completion jobs[CAPACITY];
-static unsigned first, count;
+static unsigned first, count, overflow_dropped;
 static int active = -1;
 static time_t next_retry;
 
@@ -25,6 +26,11 @@ static time_t next_retry;
 unsigned history_queue_pending(void)
 {
     return count;
+}
+
+unsigned history_queue_overflow_dropped(void)
+{
+    return overflow_dropped;
 }
 
 void history_queue_begin(void)
@@ -71,6 +77,8 @@ void history_queue_finish(const deneb_print_history_entry_t *entry)
     }
     if (count == CAPACITY) {
         fprintf(stderr, "deneb-api: history buffer full, dropped oldest completion\n");
+        if (overflow_dropped < UINT_MAX)
+            ++overflow_dropped;
         pop();
     }
     struct completion *job = &jobs[(first + count) % CAPACITY];
@@ -105,4 +113,5 @@ void history_queue_close(void)
         close(active);
     active = -1;
     next_retry = 0;
+    overflow_dropped = 0;
 }

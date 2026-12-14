@@ -202,6 +202,11 @@ touch changed
     const setup = '/api/v1/deneb/setup';
     const auth = '/api/v1/deneb/auth';
     const cluster = '/cluster-api/v1/print_jobs';
+    const jobs = '/api/v1/deneb/print_jobs';
+    const saved = [{name: 'private.gcode', state: 'completed'}];
+    fs.writeFileSync(path.join(root, 'tmp/deneb-print-history.json'), JSON.stringify(saved));
+    assert.equal((await request(false, jobs)).status, 403);
+    assert.equal((await request(true, jobs)).status, 403);
     const body = JSON.stringify({ password: randomBytes(12).toString('hex') });
     for (const url of [setup, auth, '/', '/api/v1/print_job', '/cluster-api/v2/print_jobs'])
         assert.equal((await request(false, url, 'POST', body)).status, 403, url);
@@ -323,6 +328,7 @@ touch changed
     assert.equal(await pair(open, code), 403);
     fs.chmodSync(pairFile, 0o600);
     assert.equal(await pair(open, code), 200);
+    assert.deepEqual(JSON.parse((await request(true, jobs)).data).history, saved);
     assert.equal((await wifi(fixture, {'X-Deneb-HTTPS': '1'}, false)).status, 403);
     assert.equal((await request(false, diagnostics)).status, 403);
     for (const invalid of ['none\nTest\n', 'ap\nTest\nSynthetic key', 'sae\n\nSynthetic key',
@@ -586,6 +592,15 @@ touch changed
     assert.equal((await release('check', true, {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await wifi(fixture)).status, 401);
     assert.equal((await request(true, diagnostics)).status, 401);
+    for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
+        const denied = await request(true, jobs, 'GET', '', headers);
+        assert.equal(denied.status, 401);
+        assert.doesNotMatch(denied.data, /private\.gcode/);
+    }
+    const ownerJobs = await request(true, jobs, 'GET', '', {Authorization: 'Bearer ' + token});
+    assert.equal(ownerJobs.status, 200);
+    assert.deepEqual(JSON.parse(ownerJobs.data).history, saved);
+    assert.doesNotMatch((await request(true, cluster)).data, /private\.gcode/);
     assert.equal((await wifi(fixture, {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await request(true, diagnostics, 'GET', '', {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await password('\ntest example')).status, 401);
