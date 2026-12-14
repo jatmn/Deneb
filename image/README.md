@@ -148,6 +148,14 @@ build, audits and settings rehearsal without uploading the filesystem or
 generating the RAM image inventory. This profile permits a host toolchain
 cache and requires a fresh target build.
 
+The build checks the raw kernel and compiled printer device tree separately
+in the work directory. The installed layout requires Ethernet and the
+switch, plus a fixed controller reset output on GPIO 17 that starts low
+(released). The display, touch and passive reset button checks still apply.
+All flash partitions stay read-only. The kernel and device tree stay out of
+the exported filesystem archive. Only the wired preview requires the
+extra memory sampling counters.
+
 The startup links select the full print service with microSD diagnostics,
 the touchscreen with first-run setup and saved settings, the HTTPS Web
 service and Cura discovery. The Web service starts the API. SSH and
