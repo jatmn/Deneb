@@ -55,11 +55,8 @@ typedef struct {
 
 /* One bounded, nonempty record, optionally newline-terminated. ENOENT on
  * the receipt is distinct from a corrupt or unreadable settings file. */
-static int read_field(int dir, const char *name, field_t out, bool private)
+static int read_field_fd(int fd, field_t out, bool private)
 {
-    int fd = openat(dir, name, SD_READ);
-    if (fd < 0)
-        return errno == ENOENT ? 1 : -1;
     struct stat st;
     ssize_t len = -1;
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
@@ -70,13 +67,22 @@ static int read_field(int dir, const char *name, field_t out, bool private)
         if (len > 0 && read(fd, &extra, 1) != 0)
             len = -1;
     }
-    close(fd);
     if (len <= 0 || (size_t)len == sizeof(field_t) || memchr(out, 0, len))
         return -1;
     if (out[len - 1] == '\n')
         --len;
     out[len] = 0;
     return len ? 0 : -1;
+}
+
+static int read_field(int dir, const char *name, field_t out, bool private)
+{
+    int fd = openat(dir, name, SD_READ);
+    if (fd < 0)
+        return errno == ENOENT ? 1 : -1;
+    int result = read_field_fd(fd, out, private);
+    close(fd);
+    return result;
 }
 
 static int field(int dir, const char *name, field_t out)
@@ -607,9 +613,8 @@ int deneb_sd_pin_approval(void)
         return -1;
     int fd = openat(dir, "card.cid", SD_READ);
     close(dir);
-    struct stat st;
-    if (fd >= 0 && (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
-                    st.st_uid != geteuid() || (st.st_mode & 077))) {
+    field_t saved;
+    if (fd >= 0 && (read_field_fd(fd, saved, true) || !valid_cid(saved))) {
         close(fd);
         return -1;
     }

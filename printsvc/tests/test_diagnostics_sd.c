@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,19 @@ static int acquired, released, checks, stale_at;
 static bool ready = true;
 #ifndef DENEB_STORAGE_SESSION
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int drained;
+
+int __wrap_deneb_sd_pin_approval(void)
+{
+    return open("approval", O_RDONLY | O_CLOEXEC);
+}
+
+bool __wrap_deneb_sd_approval_current(int pin)
+{
+    struct stat held, now;
+    assert(acquired == released + 1 && !fstat(pin, &held));
+    return !stat("approval", &now) && held.st_ino == now.st_ino;
+}
 #endif
 
 int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
@@ -53,9 +67,14 @@ bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 
 void __wrap_deneb_sd_release(deneb_sd_lease_t *lease)
 {
+    if (lease->volume == -1 && lease->lock == -1)
+        return; /* The idle service also closes its unused job lease. */
     assert(acquired == released + 1);
     assert(!close(lease->volume));
     ++released;
+#ifndef DENEB_STORAGE_SESSION
+    atomic_store(&drained, released);
+#endif
 }
 
 static off_t bytes(const char *path)
@@ -87,6 +106,7 @@ static unsigned prepares, syncs, fail_sync;
 static bool permit = true;
 static bool replace_log, replace_dir;
 static bool fail_write, occupy_name;
+static const char *swap_slot;
 
 ssize_t __real_write(int fd, const void *data, size_t length);
 ssize_t __wrap_write(int fd, const void *data, size_t length)
@@ -121,6 +141,10 @@ int __wrap_fsync(int fd)
     }
     if (occupy_name && syncs == 1)
         assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    if (syncs == 1 && swap_slot) {
+        assert(!rename(swap_slot, "original") || errno == ENOENT);
+        assert(!rename("replacement", swap_slot));
+    }
     if (syncs == 1 && replace_log) {
         assert(!rename(CURRENT, "old.log"));
         assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
@@ -197,6 +221,71 @@ static void session_tests(void)
     assert(!close(dir) && !unlink(CURRENT));
 }
 #else
+#define main service_main
+#include "../src/main.c"
+#undef main
+
+static bool fail_queue;
+int __real_socketpair(int, int, int, int *);
+int __wrap_socketpair(int domain, int type, int protocol, int *fds)
+{
+    return fail_queue ? -1 : __real_socketpair(domain, type, protocol, fds);
+}
+
+deneb_motion_fw_result_t __wrap_deneb_motion_firmware_ensure(
+    const char *hex, const char *cache, const char *programmer, int program)
+{
+    assert(hex && cache && programmer && !program);
+    return DENEB_MOTION_FW_CACHE_MATCH;
+}
+
+int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic_t *stop)
+{
+    assert(!svc->serial_ready && !*stop && deneb_sd_log_running() == !fail_queue);
+    if (fail_queue)
+        return -1;
+    assert(!raise(SIGTERM) && *stop && deneb_sd_log_running());
+    return 0;
+}
+
+static void service_shutdown(void)
+{
+    char *argv[] = {"deneb-printsvc", "--dry-run", NULL};
+    int saved = dup(STDERR_FILENO);
+    int err = open("startup", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(saved >= 0 && err >= 0 && dup2(err, STDERR_FILENO) >= 0 && !close(err));
+    fail_queue = true;
+    assert(service_main(2, argv) == -1 && !deneb_sd_log_running());
+    assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
+    assert(contains("startup", "diagnostics unavailable at startup") && !unlink("startup"));
+    fail_queue = false;
+    assert(!service_main(2, argv) && !deneb_sd_log_running());
+    assert(contains(CURRENT, "event=log_open") && contains(CURRENT, "event=log_close"));
+    assert(!unlink(CURRENT));
+}
+
+static void change_approval(bool first_use)
+{
+    int before = acquired;
+    if (first_use)
+        assert(!unlink("approval"));
+    assert(!pthread_mutex_lock(&gate));
+    assert(!deneb_diagnostics_log_open(NULL));
+    deneb_diag_event_t old = {.text = "previous job\n", .length = 13};
+    deneb_sd_log_enqueue(&old);
+    assert(!close(open("replacement", O_CREAT | O_EXCL | O_RDWR, 0600)));
+    assert(!rename("replacement", "approval"));
+    assert(!pthread_mutex_unlock(&gate));
+    for (unsigned i = 0; atomic_load(&drained) == before; ++i) {
+        assert(i < 1000);
+        nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
+    }
+    deneb_diagnostics_log_close();
+    assert(acquired == before + 2 && released == acquired);
+    assert(contains(CURRENT, "event=log_close") && !contains(CURRENT, "event=log_open"));
+    assert(!contains(CURRENT, "previous job") && !unlink(CURRENT));
+}
+
 static void stalled_shutdown(void)
 {
     /* The writer cannot finish log_open until after close returns. It
@@ -239,6 +328,9 @@ static bool attempt(void)
 static void session_tests(void)
 {
     assert(deneb_diagnostics_log_open("internal.log") == -1);
+    service_shutdown();
+    change_approval(true);
+    change_approval(false);
     stalled_shutdown();
     /* Stall card I/O. A blocking send would deadlock under this load. */
     assert(!pthread_mutex_lock(&gate));
@@ -297,9 +389,11 @@ static void recover_first_record(void)
 
 int main(void)
 {
+    umask(0077);
     char tmp[] = "/tmp/deneb-log-sd-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp));
     assert(!mkdir("card", 0700) && !mkdir(LOGS, 0700));
+    assert(!close(open("approval", O_CREAT | O_EXCL | O_RDWR, 0600)));
     session_tests();
     recover_first_record();
 
@@ -336,6 +430,19 @@ int main(void)
         assert(valid && fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n", valid) >= 0);
         assert(!fclose(valid));
         off_t before = bytes("retained");
+        assert(!rename("retained", slots[i]));
+        int dir = open(LOGS, O_RDONLY | O_DIRECTORY);
+        int fd = open(slots[i], O_RDONLY);
+        struct stat st;
+        assert(dir >= 0 && fd >= 0 && !fstat(fd, &st));
+        assert(deneb_sd_log_file_valid(dir, fd, &st, false));
+        st.st_uid ^= 1;
+        assert(!deneb_sd_log_file_valid(dir, fd, &st, false));
+        assert(!close(dir) && !close(fd));
+        assert(!chmod(slots[i], 0644));
+        assert(!attempt() && bytes(slots[i]) == before);
+        assert(!stat(slots[i], &st) && (st.st_mode & 0777) == 0644);
+        assert(!chmod(slots[i], 0600) && !rename(slots[i], "retained"));
         assert(!link("retained", slots[i]));
         assert(!attempt() && !unlink(slots[i]));
         assert(bytes("retained") == before && !unlink("retained"));
@@ -371,12 +478,46 @@ int main(void)
     assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     assert(!attempt() && bytes(CURRENT) == GENERATION && !bytes(PREVIOUS));
     assert(!unlink(PREVIOUS));
+#ifdef DENEB_STORAGE_SESSION
+    /* At the pre-rotation sync, swap a valid-looking file into each slot.
+     * Cover both an absent backup and one that passed the initial check. */
+    const char *targets[] = {PREVIOUS, PREVIOUS, CURRENT};
+    for (size_t i = 0; i < 3; ++i) {
+        if (i == 1) {
+            FILE *backup = fopen(PREVIOUS, "wx");
+            assert(backup && fputs(DENEB_SD_LOG_HEADER "prior\n", backup) >= 0 && !fclose(backup));
+        }
+        FILE *file = fopen("replacement", "wx");
+        assert(file && fputs(DENEB_SD_LOG_HEADER "private\n", file) >= 0 && !fclose(file));
+        off_t size = bytes("replacement");
+        swap_slot = targets[i];
+        syncs = 0;
+        assert(!attempt() && syncs == 1);
+        assert(bytes(swap_slot) == size && contains(swap_slot, "private"));
+        if (i < 2) {
+            assert(bytes(CURRENT) == GENERATION && !unlink(PREVIOUS));
+            if (i == 1)
+                assert(contains("original", "prior") && !unlink("original"));
+        } else {
+            assert(access(PREVIOUS, F_OK) && errno == ENOENT);
+            assert(bytes("original") == GENERATION && !rename("original", CURRENT));
+        }
+    }
+    swap_slot = NULL;
+#endif
     assert(attempt());
     assert(bytes(CURRENT) > 0 && bytes(CURRENT) <= GENERATION);
     assert(bytes(PREVIOUS) == GENERATION && contains(PREVIOUS, "event=log_open"));
+    /* A stable previous slot may be replaced by the next full generation. */
+    full = fopen(CURRENT, "r+");
+    assert(full && !fseek(full, 0, SEEK_END) && fputs("second generation\n", full) >= 0);
+    assert(!fseek(full, GENERATION - 1, SEEK_SET));
+    assert(fputc('\n', full) >= 0 && !fclose(full));
+    assert(attempt() && bytes(PREVIOUS) == GENERATION && contains(PREVIOUS, "second generation"));
     assert(acquired == released);
     assert(access("internal.log", F_OK) && access("fallback.log", F_OK));
     assert(!unlink(CURRENT) && !unlink(PREVIOUS));
+    assert(!unlink("approval"));
     assert(!rmdir(LOGS) && !rmdir("card") && !chdir("/") && !rmdir(tmp));
     return 0;
 }

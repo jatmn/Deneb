@@ -221,17 +221,41 @@ static int normalize_log(int fd, off_t *size)
 /* The writer holds the log directory lock through publication. */
 static char stage[sizeof("." DENEB_SD_LOG_NAME ".00.tmp")];
 
-static bool owns_stage(int fd)
+/* Pin both slots through the write, including the absence of a backup.
+ * Never authorize a replacement just because it also carries our header. */
+static int current_pin = -1, previous_pin = -1;
+
+static bool pin_slot(int dir, const char *name, int *pin)
+{
+    struct stat st;
+    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW))
+        return errno == ENOENT;
+    if (!S_ISREG(st.st_mode))
+        return false;
+    int fd = openat(dir, name, O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct stat opened;
+    bool ok = !fstat(fd, &opened) && opened.st_dev == st.st_dev &&
+              opened.st_ino == st.st_ino && deneb_sd_log_file_valid(dir, fd, &opened, false);
+    if (ok)
+        *pin = fd;
+    else
+        close(fd);
+    return ok;
+}
+
+static bool same_file(int fd, const char *name)
 {
     struct stat opened, named;
     return !fstat(fd, &opened) && opened.st_nlink == 1 &&
-           !fstatat(log_dir, stage, &named, AT_SYMLINK_NOFOLLOW) &&
+           !fstatat(log_dir, name, &named, AT_SYMLINK_NOFOLLOW) &&
            opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
 }
 
 static int publish_stage(int fd)
 {
-    if (fsync(fd) || !owns_stage(fd) ||
+    if (fsync(fd) || !same_file(fd, stage) ||
         renameat2(log_dir, stage, log_dir, DENEB_SD_LOG_NAME, RENAME_NOREPLACE))
         return -1;
     stage[0] = '\0';
@@ -282,7 +306,7 @@ static int stage_log(int flags)
 
 static void discard_stage(int fd)
 {
-    if (stage[0] && owns_stage(fd))
+    if (stage[0] && same_file(fd, stage))
         (void)unlinkat(log_dir, stage, 0);
     stage[0] = '\0';
 }
@@ -293,11 +317,18 @@ static int open_log_file(const char *path, int create, off_t *size)
     int flags = O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
 #ifdef DENEB_PRINTSVC_SD_LOG
     /* Only an exclusive create proves an empty file belongs to this write. */
-    int fd = openat(log_dir, path, flags);
+    int pin = create ? current_pin : previous_pin;
+    int fd;
     bool created = false;
-    if (fd < 0 && errno == ENOENT && create) {
+    if (pin >= 0) {
+        if (!same_file(pin, path))
+            return -1;
+        fd = fcntl(pin, F_DUPFD_CLOEXEC, 0);
+    } else if (create) {
         fd = stage_log(flags);
         created = fd >= 0 && stage[0];
+    } else {
+        return -1;
     }
 #else
     int fd = openat(log_dir, path, flags | (create ? O_CREAT : 0), 0664);
@@ -377,16 +408,42 @@ static int refresh_log(long long now)
         next_check_ms = now + DENEB_DIAG_RECHECK_MS;
         return 0;
     }
+#ifdef DENEB_PRINTSVC_SD_LOG
+    return -1;
+#else
     close_log_file();
     return open_log_location(diag_path, now);
+#endif
 }
+
+#ifdef DENEB_PRINTSVC_SD_LOG
+static bool rotation_slot(int fd, const char *name)
+{
+    struct stat st;
+    return !fstat(fd, &st) && deneb_sd_log_file_valid(log_dir, fd, &st, false) &&
+           same_file(fd, name);
+}
+#endif
 
 static int rotate_log(long long now)
 {
     char previous[PATH_MAX];
-    if (log_name(previous, sizeof(previous), diag_path, DENEB_DIAG_PREVIOUS_SUFFIX) != 0 ||
-        renameat(log_dir, diag_path, log_dir, previous) != 0)
+    if (log_name(previous, sizeof(previous), diag_path, DENEB_DIAG_PREVIOUS_SUFFIX) != 0)
         return -1;
+#ifdef DENEB_PRINTSVC_SD_LOG
+    if (fsync(diag_fd) || !rotation_slot(diag_fd, diag_path) ||
+        (previous_pin >= 0 && !rotation_slot(previous_pin, previous)) ||
+        renameat2(log_dir, diag_path, log_dir, previous,
+                  previous_pin < 0 ? RENAME_NOREPLACE : 0))
+        return -1;
+    if (previous_pin >= 0)
+        close(previous_pin);
+    previous_pin = current_pin;
+    current_pin = -1;
+#else
+    if (renameat(log_dir, diag_path, log_dir, previous) != 0)
+        return -1;
+#endif
     close_log_file();
     return open_log_location(diag_path, now);
 }
@@ -422,7 +479,10 @@ int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, 
 {
     long long now = monotonic_ms();
     log_dir = dir;
-    int rc = open_log_location(DENEB_SD_LOG_NAME, now);
+    int rc = -1;
+    if (pin_slot(dir, DENEB_SD_LOG_NAME, &current_pin) &&
+        pin_slot(dir, DENEB_SD_LOG_NAME DENEB_DIAG_PREVIOUS_SUFFIX, &previous_pin))
+        rc = open_log_location(DENEB_SD_LOG_NAME, now);
     if (!rc) {
         rc = write_event(event, now);
         bool staged = stage[0] != '\0';
@@ -446,6 +506,11 @@ int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, 
             rc = -1;
         diag_fd = -1;
     }
+    if (current_pin >= 0)
+        close(current_pin);
+    if (previous_pin >= 0)
+        close(previous_pin);
+    current_pin = previous_pin = -1;
     log_dir = AT_FDCWD;
     return rc;
 }

@@ -18,5 +18,5 @@ int main(int argc, char **argv)
 
     deneb_print_service_init(&svc);
     deneb_diagnostics_log_open(NULL);
-    return deneb_printsvc_ipc_run(&svc);
+    return deneb_printsvc_ipc_run(&svc, NULL);
 }
