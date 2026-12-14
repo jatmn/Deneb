@@ -7,6 +7,9 @@
 #include "print_profile.h"
 #include "print_state_rules.h"
 #include "material_catalog.h"
+#ifdef DENEB_RAM_PREVIEW
+#include "usb_media.h"
+#endif
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -24,7 +27,8 @@ typedef struct {
 
 /* Pin preview reads to the opened file, including the archive reader.
  * The caller must keep this descriptor open until the preview is closed. */
-static int preview_open(const char *path, print_preview_t *p, char proc[48])
+static int preview_open_on_drive(const char *path, print_preview_t *p, char proc[48],
+                                 unsigned long long drive)
 {
     memset(p, 0, sizeof(*p));
     bool ufp = deneb_print_job_file_has_extension(path, ".ufp");
@@ -33,6 +37,12 @@ static int preview_open(const char *path, print_preview_t *p, char proc[48])
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0)
         return -1;
+#ifdef DENEB_RAM_PREVIEW
+    if (!drive || usb_media_id(fd) != drive)
+        goto fail;
+#else
+    (void)drive;
+#endif
     snprintf(proc, 48, "/proc/self/fd/%d", fd);
     if (ufp) {
         struct stat st;
@@ -56,6 +66,12 @@ fail:
     return -1;
 }
 
+#ifndef DENEB_RAM_PREVIEW
+static inline int preview_open(const char *path, print_preview_t *p, char proc[48])
+{
+    return preview_open_on_drive(path, p, proc, 0);
+}
+
 static inline bool preview_current(const char *path, const print_preview_t *p)
 {
     if (!deneb_print_job_file_has_extension(path, ".gcode"))
@@ -71,6 +87,8 @@ static inline bool preview_current(const char *path, const print_preview_t *p)
         !strcmp(now.required.material_guid, p->required.material_guid) &&
         !strcmp(now.required.nozzle_size, p->required.nozzle_size);
 }
+
+#endif
 
 static unsigned char *preview_image(const char *proc)
 {

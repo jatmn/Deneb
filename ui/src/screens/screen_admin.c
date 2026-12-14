@@ -88,19 +88,22 @@ static void start(enum action action)
     lv_obj_add_state(web, LV_STATE_DISABLED);
 #ifdef DENEB_RAM_PREVIEW
     lv_obj_add_state(usb, LV_STATE_DISABLED);
-    lv_label_set_text_static(usb_message, "");
 #endif
-    lv_label_set_text_static(storage, "microSD ...");
     pthread_mutex_lock(&mutex);
     if (!running) {
         ready = false;
         pthread_t worker;
         running = !pthread_create(&worker, NULL, work, (void *)(intptr_t)action);
-        if (running)
+        if (running) {
             pthread_detach(worker);
-        else {
+            lv_label_set_text_static(storage, "microSD ...");
+#ifdef DENEB_RAM_PREVIEW
+            lv_label_set_text_static(usb_message, "");
+#endif
+        } else {
 #ifdef DENEB_RAM_PREVIEW
             if (drive != USB_UNAVAILABLE) lv_obj_remove_state(usb, LV_STATE_DISABLED);
+            else lv_label_set_text(usb_message, locale_get("usb.failed"));
 #endif
             if (had_ssh && ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
             if (had_web && pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);

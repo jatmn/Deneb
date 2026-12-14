@@ -538,7 +538,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_PRINT_JOB_USB_SCAN_DIR="usb"
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
     target_compile_options(deneb-preview-tests PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(deneb-preview-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir)
+    target_link_options(deneb-preview-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir
+        -Wl,--wrap=pthread_create)
     target_link_libraries(deneb-preview-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-preview-tests COMMAND deneb-preview-tests)
 

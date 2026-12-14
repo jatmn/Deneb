@@ -13,6 +13,9 @@
 #include "preview_menu.h"
 #ifdef DENEB_RAM_PREVIEW
 #include "usb_media.h"
+#include <pthread.h>
+#include <stdatomic.h>
+static unsigned long long listed_drive;
 #endif
 #include "misc/cache/instance/lv_image_cache.h"
 #include "print_state_rules.h"
@@ -103,21 +106,25 @@ static void update_print_runtime(void)
 }
 #endif
 
-static bool scan_print_files(const char *path)
+static int scan_print_files(const char *path, print_file_entry_t *entries,
+                            unsigned long long expected_drive)
 {
-    file_count = 0;
-    if (!file_entries) {
-        file_entries = calloc(MAX_FILES, sizeof(*file_entries));
-        if (!file_entries)
-            return false;
-    }
+    int count = 0;
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
-        return false;
+        return -1;
+#ifdef DENEB_RAM_PREVIEW
+    if (!expected_drive || usb_media_id(fd) != expected_drive) {
+        close(fd);
+        return -1;
+    }
+#else
+    (void)expected_drive;
+#endif
     DIR *dir = fdopendir(fd);
     if (!dir) {
         close(fd);
-        return false;
+        return -1;
     }
 
     bool ok = true;
@@ -131,34 +138,37 @@ static bool scan_print_files(const char *path)
         struct stat entry;
         if (deneb_print_file_is_candidate(ent->d_name) &&
             (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
-             deneb_print_job_file_has_extension(ent->d_name, ".ufp")) &&
-            strlen(ent->d_name) < MAX_FILENAME &&
-            strlen(path) + 1 + strlen(ent->d_name) < MAX_FILE_PATH) {
+             deneb_print_job_file_has_extension(ent->d_name, ".ufp"))) {
             if (fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW)) {
                 ok = false;
                 break;
             }
             if (!S_ISREG(entry.st_mode))
                 continue;
-            if (file_count == MAX_FILES) {
+            if (strlen(ent->d_name) >= MAX_FILENAME ||
+                strlen(path) + 1 + strlen(ent->d_name) >= MAX_FILE_PATH) {
+#ifdef DENEB_RAM_PREVIEW
+                ok = false;
+                break;
+#else
+                continue;
+#endif
+            }
+            if (count == MAX_FILES) {
                 ok = false;
                 break;
             }
-            snprintf(file_entries[file_count].name, MAX_FILENAME, "%s", ent->d_name);
-            snprintf(file_entries[file_count].path, MAX_FILE_PATH, "%s/%s",
+            snprintf(entries[count].name, MAX_FILENAME, "%s", ent->d_name);
+            snprintf(entries[count].path, MAX_FILE_PATH, "%s/%s",
                      path, ent->d_name);
-            file_count++;
+            count++;
 #ifndef DENEB_RAM_PREVIEW
-            if (file_count == MAX_FILES)
+            if (count == MAX_FILES)
                 break;
 #endif
         }
     }
-    if (closedir(dir) || !ok) {
-        file_count = 0;
-        return false;
-    }
-    return true;
+    return closedir(dir) || !ok ? -1 : count;
 }
 
 static void update_file_selection_styles(void)
@@ -313,7 +323,11 @@ static lv_obj_t *open_review(void)
     lv_obj_set_flex_align(page, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     review_line(page, selected_name, UI_COLOR_CYAN);
     char proc[48];
+#ifdef DENEB_RAM_PREVIEW
+    preview_fd = preview_open_on_drive(selected_path, &review, proc, listed_drive);
+#else
     preview_fd = preview_open(selected_path, &review, proc);
+#endif
     if (preview_fd < 0) {
         review_line(page, locale_get("print.changed"), UI_COLOR_WARN);
     } else if (deneb_print_job_file_has_extension(selected_path, ".ufp")) {
@@ -346,7 +360,7 @@ static void review_cb(lv_event_t *e)
 {
     (void)e;
 #ifdef DENEB_RAM_PREVIEW
-    if (usb_media_status() != USB_OPEN) {
+    if (!listed_drive || usb_media_id(-1) != listed_drive) {
         populate_file_list();
         return;
     }
@@ -399,12 +413,46 @@ static void stop_btn_cb(lv_event_t *e)
 }
 #endif
 
+static void draw_file_list(const char *empty_key);
+
 #ifdef DENEB_RAM_PREVIEW
-static enum usb_status listed_drive;
+/* A single bounded result outlives the screen. The worker owns it until
+ * done, never touches LVGL, and cannot repopulate a later visit. */
+static struct {
+    print_file_entry_t entries[MAX_FILES];
+    unsigned long long drive;
+    int count;
+    atomic_bool done;
+} scan;
+static bool scanning, discard_scan;
+
+static void *scan_usb(void *unused)
+{
+    (void)unused;
+    scan.count = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR, scan.entries, scan.drive);
+    atomic_store(&scan.done, true);
+    return NULL;
+}
+
 static void refresh_usb(void)
 {
-    if (file_list && usb_media_status() != listed_drive)
+    if (!file_list)
+        return;
+    if (scanning) {
+        if (!atomic_load(&scan.done))
+            return;
+        scanning = false;
+        if (discard_scan || usb_media_id(-1) != scan.drive) {
+            populate_file_list();
+            return;
+        }
+        lv_obj_clean(file_list);
+        file_entries = scan.entries;
+        file_count = scan.count < 0 ? 0 : scan.count;
+        draw_file_list(scan.count < 0 ? "update.incomplete" : "print.no_files");
+    } else if (usb_media_id(-1) != listed_drive) {
         populate_file_list();
+    }
 }
 #endif
 
@@ -423,11 +471,24 @@ static void populate_file_list(void)
     /* Reviewing mounted USB files does not need a writable spool or card.
      * Never offer local prints or prepare storage in the RAM preview. */
     file_count = 0;
+    file_entries = NULL;
+    if (scanning) {
+        discard_scan = true;
+        draw_file_list("update.scanning");
+        return;
+    }
+    listed_drive = usb_media_id(-1);
     const char *empty_key = "preview.no_usb";
-    listed_drive = usb_media_status();
-    if (listed_drive == USB_OPEN)
-        empty_key = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR)
-                    ? "print.no_files" : "update.incomplete";
+    if (listed_drive) {
+        pthread_t worker;
+        scan.drive = listed_drive;
+        discard_scan = false;
+        atomic_store(&scan.done, false);
+        scanning = !pthread_create(&worker, NULL, scan_usb, NULL);
+        if (scanning)
+            pthread_detach(worker);
+        empty_key = scanning ? "update.scanning" : "update.incomplete";
+    }
 #else
     const char *empty_key = "print.no_files";
 #ifdef DENEB_IMAGE_STORAGE
@@ -452,11 +513,21 @@ static void populate_file_list(void)
         return;
     }
 #endif
-    scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR);
-    if (file_count == 0)
-        scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR);
+    if (!file_entries)
+        file_entries = calloc(MAX_FILES, sizeof(*file_entries));
+    if (file_entries) {
+        file_count = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR, file_entries, 0);
+        if (file_count <= 0)
+            file_count = scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR, file_entries, 0);
+        if (file_count < 0)
+            file_count = 0;
+    }
 #endif
+    draw_file_list(empty_key);
+}
 
+static void draw_file_list(const char *empty_key)
+{
     if (file_count == 0) {
         lv_obj_t *empty = lv_label_create(file_list);
         lv_label_set_text(empty, locale_get(empty_key));
@@ -589,7 +660,9 @@ static void print_destroy(void)
     selected_name[0] = '\0';
     selected_idx = -1;
     file_count = 0;
+#ifndef DENEB_RAM_PREVIEW
     free(file_entries);
+#endif
     file_entries = NULL;
     memset(file_buttons, 0, sizeof(file_buttons));
 }

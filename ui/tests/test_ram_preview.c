@@ -10,21 +10,45 @@
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
 extern const screen_ops_t screen_print;
 static unsigned inspections;
 static bool fail_read;
+static bool fail_worker;
+static atomic_bool hold_scan, reading;
+static pthread_t gui;
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *id, const pthread_attr_t *attr,
+                          void *(*worker)(void *), void *arg)
+{
+    return fail_worker ? EAGAIN : __real_pthread_create(id, attr, worker, arg);
+}
+
 struct dirent *__real_readdir(DIR *dir);
 struct dirent *__wrap_readdir(DIR *dir)
 {
+    if (atomic_load(&hold_scan)) {
+        assert(!pthread_equal(pthread_self(), gui));
+        atomic_store(&reading, true);
+        while (atomic_load(&hold_scan))
+            usleep(1000);
+    }
     struct dirent *entry = __real_readdir(dir);
     if (!entry && fail_read)
         errno = EIO;
     return entry;
 }
-static enum usb_status usb_state = USB_CLOSED;
+static _Atomic enum usb_status usb_state = USB_CLOSED;
+static atomic_uint mount_id = 10;
+unsigned long long usb_media_id(int fd)
+{
+    (void)fd;
+    return usb_state == USB_OPEN ? atomic_load(&mount_id) : 0;
+}
 static bool usb_busy;
 static unsigned changes;
 enum usb_status usb_media_status(void) { return usb_state; }
@@ -159,6 +183,15 @@ static void check_temperatures(void)
     screen_mgr_pop();
 }
 
+static void finish_scan(void)
+{
+    for (int i = 0; i < 500 && has_text(root(), locale_get("update.scanning")); ++i) {
+        usleep(2000);
+        screen_print.refresh();
+    }
+    assert(!has_text(root(), locale_get("update.scanning")));
+}
+
 static void check_usb_review(void)
 {
     /* The preview reads the USB fixture without preparing a microSD card.
@@ -178,9 +211,27 @@ static void check_usb_review(void)
     assert(!has_text(root(), "test.gcode"));
     usb_state = USB_UNAVAILABLE;
     screen_print.refresh();
+    gui = pthread_self();
+    atomic_store(&hold_scan, true);
     usb_state = USB_OPEN;
     screen_print.refresh();
+    for (int i = 0; i < 500 && !atomic_load(&reading); ++i)
+        usleep(1000);
+    assert(atomic_load(&reading));
+    screen_print.refresh();
+    assert(has_text(root(), locale_get("update.scanning")));
+    screen_mgr_pop();
+    select_row(7, 1, "menu.print");
+    refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
+    atomic_store(&hold_scan, false);
+    finish_scan();
     assert(has_text(root(), "test.gcode"));
+    const char *long_name = "usb/abcdefghijklmnopqrstuvwxyz-abcdefghijklmnopqrstuvwxyz-too-long.gcode";
+    file = fopen(long_name, "wx");
+    assert(file && !fclose(file));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(has_text(root(), locale_get("update.incomplete")) && !unlink(long_name));
     char path[48];
     for (int i = 1; i <= 32; ++i) {
         snprintf(path, sizeof(path), "usb/test%d.gcode", i);
@@ -188,12 +239,15 @@ static void check_usb_review(void)
         assert(file && !fclose(file));
     }
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
     assert(has_text(root(), locale_get("update.incomplete")));
     assert(!unlink("usb/test32.gcode"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
     assert(lv_obj_get_child_count(lv_obj_get_child(root(), 1)) == 32);
     fail_read = true;
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
     assert(!has_text(root(), "test.gcode") && has_text(root(), locale_get("update.incomplete")));
     fail_read = false;
     for (int i = 1; i < 32; ++i) {
@@ -201,10 +255,23 @@ static void check_usb_review(void)
         assert(!unlink(path));
     }
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
     lv_obj_t *list = lv_obj_get_child(root(), 1);
     assert(lv_obj_get_child_count(list) == 1 && has_text(list, "test.gcode"));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     lv_obj_t *review = lv_obj_get_child(lv_obj_get_child(root(), 2), 0);
+    /* A different open mount with the same filename needs a fresh selection. */
+    ++mount_id;
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "menu.print"));
+    finish_scan();
+    assert(has_text(root(), locale_get("print.select_usb_file")));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    ++mount_id;
+    screen_print.refresh();
+    finish_scan();
+    assert(has_text(root(), locale_get("print.select_usb_file")));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     assert(has_text(root(), locale_get("print.requirements")));
@@ -326,6 +393,12 @@ int main(void)
     assert(changes == 0);
     lv_obj_t *usb = lv_obj_get_child(root(), 6);
     assert(has_text(usb, locale_get("usb.open")));
+    fail_worker = true;
+    lv_obj_send_event(usb, LV_EVENT_CLICKED, NULL);
+    assert(!changes && has_text(root(), locale_get("settings.save_failed")));
+    assert(has_text(root(), locale_get("usb.closed")) && has_text(root(), locale_get("admin.card_idle")));
+    assert(!lv_obj_has_state(usb, LV_STATE_DISABLED));
+    fail_worker = false;
     lv_obj_send_event(usb, LV_EVENT_CLICKED, NULL);
     wait_for_storage(web, locale_get("usb.ready"));
     assert(has_text(usb, locale_get("usb.eject")));
