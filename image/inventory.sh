@@ -3,18 +3,24 @@
 # Consume only the local build output. Never source build metadata.
 set -euo pipefail
 export LC_ALL=C
+known_id='^(MIT|Zlib|MPL-2\.0|Apache-2\.0|BSD-[23]-Clause|ISC|0BSD|OpenSSL|L?GPL-(2\.0|3\.0)-(only|or-later)|LGPL-2\.1-(only|or-later))\z'
 # Use the same projection on collection and when consuming the artifact.
 # The APK database can also contain local paths and maintainer addresses.
 project() {
-    jq -seS --rawfile manifest "$1" '
+    jq -seS --arg known "$known_id" --rawfile manifest "$1" '
         def valid($pattern): type == "string" and test($pattern);
+        # Accept a slash only between known license IDs. Other slash labels
+        # are indistinguishable from a relative path in the build tree.
+        def clean_label:
+            if valid("^[A-Za-z0-9(][A-Za-z0-9.+_()/ -]{0,255}\\z") and
+               (contains("..") | not) and
+               ((contains("/") | not) or all(split("/")[]; gsub("^ +| +$"; "") | test($known)))
+            then . else null end;
         if length != 1 or (.[0]|type) != "array" then error("invalid APK query") else .[0] end |
         map(if (.name|valid("^[A-Za-z0-9.+_-]+\\z")) and
                (.version|valid("^[A-Za-z0-9.+_~-]+\\z")) and
                (.arch|valid("^[A-Za-z0-9._-]+\\z"))
-            then {name, version, arch,
-                  license:(.license | if valid("^[A-Za-z0-9(][A-Za-z0-9.+_()/ -]{0,255}\\z")
-                                           and (contains("..") | not) then . else null end)}
+            then {name, version, arch, license:(.license | clean_label)}
             else error("invalid installed package") end) | sort_by(.name) |
         if length == 0 or length != (unique_by(.name)|length)
             then error("empty or duplicate installed packages")
@@ -77,13 +83,13 @@ jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lv
       sha256:{ramboot:$binary,manifest:$manifest,config:$config,packages:$metadata}} |
     if $candidate == "" then . else .sha256.install_candidate=$candidate end' > "$out/build.json"
 identity=$(sha "$out/build.json")
-jq -S --arg commit "$commit" --arg identity "$identity" \
+jq -S --arg known "$known_id" --arg commit "$commit" --arg identity "$identity" \
     --arg created "$created" --arg digest "$digest" '
     def package: {filesAnalyzed:false,downloadLocation:"NOASSERTION",copyrightText:"NOASSERTION",
                   licenseDeclared:"NOASSERTION",licenseConcluded:"NOASSERTION"};
     # Preserve ambiguous multi-license labels without inventing AND/OR semantics.
     def declared:
-        if . and test("^(MIT|Zlib|MPL-2\\.0|Apache-2\\.0|BSD-[23]-Clause|ISC|0BSD|OpenSSL|L?GPL-(2\\.0|3\\.0)-(only|or-later)|LGPL-2\\.1-(only|or-later))\\z")
+        if . and test($known)
         then . else "NOASSERTION" end;
     (to_entries|map(package + {name:.value.name, versionInfo:.value.version,
         SPDXID:("SPDXRef-Pkg-"+(.key|tostring)), comment:("APK architecture: "+.value.arch),
