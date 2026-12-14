@@ -1,8 +1,8 @@
 # Step 4 — first-install package and recovery scope
 
-**SOURCE + HOST · 2026-12-13.** The new package puts the Deneb Linux
-image and its updater in a single tar. No install or recovery on the
-printer is claimed here.
+**SOURCE + HOST + TARGET · 2026-12-13.** On one printer the stock
+updater accepted the staged Deneb image in test mode. This checks
+compatibility only. Installation and recovery remain unproven.
 
 ## Controller recovery decision
 
@@ -97,6 +97,33 @@ matched the workflow output byte for byte. The same emulated stock
 reader reported only `ultimaker,um2-connect` for that image and only
 `omega2p` for the 6,160,750-byte staged copy. No persistent profile
 marker is present in this build.
+
+## Target — stock image check
+
+**PASSED on one printer, verification only.** The owner confirmed
+the printer was idle without alerts, with the USB stick out. The
+installed system reported stock 1.5.3, kernel `4.14.81` and board
+`omega2p`. The ROM controller file, five updater files and all eight
+partition entries matched the checks in the package. The package
+from [the builder at `89f266c`](https://github.com/jatmn/Deneb/commit/89f266c95f0eba6763f2c263e5cb09fa36acb4e0)
+was `Deneb_verify_only.img`, 6,174,720 bytes, SHA-256
+`76ddf83632108d634bbca1d6d849ccc3b52deee48da69b9a50d262507b0af3f2`.
+
+The host served that file once over the existing Ethernet connection.
+The console runner checked its SHA-256 on the printer before extraction
+in a new private directory on RAM-backed `/tmp`. It removed the tar,
+checked the extracted entry script against the host copy and ran
+`sh /tmp/update/update.sh` with a 125-second limit. The script checked
+both input files, appended the legacy metadata in RAM and ran
+`/sbin/sysupgrade -T -n "$candidate"`. The updater returned success.
+The staged digest still matched and the script printed
+`Deneb: stock image check passed` and exited successfully.
+
+The script cleaned up the staged copy. The runner removed the extracted
+files and test metadata and confirmed removal of the package directory.
+The test bypassed both menus. It requested no flash write, reboot,
+controller operation, heating or motion. It did not compare flash before
+and after, boot the candidate or exercise settings removal.
 
 ## Remaining work
 
