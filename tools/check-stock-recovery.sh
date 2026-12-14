@@ -8,6 +8,7 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 usage() {
     echo 'usage: check-stock-recovery.sh STOCK.img [STAGED_PAYLOAD [RAM_LENGTH_HEX RAM_CRC32_HEX RAM_SHA256_HEX]]' >&2
     echo '       check-stock-recovery.sh --compare-flash STOCK.img BEFORE.bin AFTER.bin' >&2
+    echo '       check-stock-recovery.sh --compare-preboot STOCK.img BEFORE.bin PREBOOT.bin' >&2
     exit 2
 }
 
@@ -35,9 +36,14 @@ crc32() {
 # Compare saved full-chip dumps only. For UM2C_00100503, the last 179
 # application bytes overlap the writable overlay once Linux has booted.
 compare_flash() {
-    local scratch=$1 before=$2 after=$3 file label
+    local scratch=$1 before=$2 after=$3 mode=$4 file label
     local size=$((0x2000000)) firmware=$((0x50000)) user=$((0x1f80000))
-    local prefix=$((0x1440000))
+    local span=$((0x1440000)) region=prefix
+    if [[ $mode == --compare-preboot ]]; then
+        # Use the verified payload length, without rounding to an erase block.
+        span=$(stat -c %s "$scratch/payload")
+        region=payload
+    fi
     [[ ! $before -ef $after ]] || fail 'supply separate before and after dumps'
     for label in before after; do
         file=${!label}
@@ -49,24 +55,28 @@ compare_flash() {
         fail 'bootloader, environment or factory data differs'
     cmp -s -i "$user" "$scratch/before" "$scratch/after" ||
         fail 'user partition differs'
-    cmp -s -n "$prefix" -i "0:$firmware" "$scratch/payload" "$scratch/after" ||
-        fail 'restored firmware prefix differs from stock'
-    echo 'Protected regions unchanged. First 324 firmware blocks match stock. Writable overlay excluded.'
-    if cmp -s -n "$prefix" -i "$firmware" "$scratch/before" "$scratch/after"; then
-        echo 'prefix=unchanged Stock already matched. No write shown.'
+    cmp -s -n "$span" -i "0:$firmware" "$scratch/payload" "$scratch/after" ||
+        fail "restored firmware $region differs from stock"
+    if [[ $region == payload ]]; then
+        echo "Protected regions unchanged. All $span payload bytes match stock. Capture time unverified."
     else
-        [[ $? == 1 ]] || fail 'cannot compare the previous firmware prefix'
-        echo 'prefix=changed_to_stock Previous firmware prefix differed. Boot unverified.'
+        echo 'Protected regions unchanged. First 324 firmware blocks match stock. Writable overlay excluded.'
+    fi
+    if cmp -s -n "$span" -i "$firmware" "$scratch/before" "$scratch/after"; then
+        echo "$region=unchanged Stock already matched. No write shown."
+    else
+        [[ $? == 1 ]] || fail "cannot compare the previous firmware $region"
+        echo "$region=changed_to_stock Previous firmware $region differed. Boot unverified."
     fi
 }
 
 verify_archive() {
     local scratch=$1 outer_length=$2 outer_sha=$3 bytes=$4 raw_sha=$5 crc=$6
     shift 6
-    local compare=0
-    if [[ ${1-} == --compare-flash ]]; then
+    local compare=''
+    if [[ ${1-} == --compare-flash || ${1-} == --compare-preboot ]]; then
         [[ $# == 4 ]] || usage
-        compare=1
+        compare=$1
         shift
     else
         [[ $# == 1 || $# == 2 || $# == 5 ]] || usage
@@ -82,9 +92,9 @@ verify_archive() {
     [[ $bytes -le $((0x1f30000)) && $(crc32 "$payload") == "$crc" ]] ||
         fail 'payload length or CRC-32 differs'
     printf 'PASS: archive and embedded omega2.bin (%d bytes, length 0x%x, CRC-32 %s)\n' "$bytes" "$bytes" "$crc"
-    if (( compare )); then
+    if [[ -n $compare ]]; then
         echo 'File checks only. No hardware action is authorized.'
-        compare_flash "$scratch" "$2" "$3"
+        compare_flash "$scratch" "$2" "$3" "$compare"
         return
     elif (( $# >= 2 )); then
         check_file "$2" "$bytes" "$raw_sha"
