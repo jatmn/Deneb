@@ -20,7 +20,7 @@ partition without writing to it. Unplug the stick when you're done.
 
 The preview lists printable files in the root directory in pages of 32.
 Use the arrows to move between pages. Changing pages clears the selection.
-**Refresh** starts again at the first page. Adding or removing files can
+The refresh icon starts again at the first page. Adding or removing files can
 shift jobs between pages because each page reads the directory again.
 
 The preview reads through the first file on the next page to decide
@@ -95,7 +95,7 @@ cannot start a local print. Export plain G-code for local use.
 The normal Print screen also shows 32 printable files per page. It rereads
 the directory on each page, so adding or removing files can move a job
 to another page. After changing USB sticks or switching between USB and
-local storage, tap **Refresh** to start at page one.
+local storage, tap the refresh icon to start at page one.
 
 If it cannot check an individual file, it keeps the
 other files visible and warns that the scan is incomplete. If it cannot
