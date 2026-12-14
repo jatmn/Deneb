@@ -25,6 +25,7 @@ static unsigned inspections;
 static bool fail_worker;
 /* Exclude normal timeout as a reason for the blocked scan to exit. */
 static atomic_bool freeze_deadline, delay_reap;
+static _Atomic(pid_t) stalled_pid;
 static int wait_error;
 static sem_t scan_reaped;
 int __real_clock_gettime(clockid_t, struct timespec *);
@@ -45,7 +46,7 @@ pid_t __wrap_waitpid(pid_t pid, int *status, int options)
         wait_error = 0;
         return -1;
     }
-    if (options == WNOHANG && atomic_load(&delay_reap))
+    if (options == WNOHANG && (atomic_load(&delay_reap) || pid == atomic_load(&stalled_pid)))
         return 0;
     int result;
     pid_t child = __real_waitpid(pid, &result, options);
@@ -365,10 +366,42 @@ static void check_usb_review(void)
     usb_present = false;
     screen_print.refresh();
     assert(has_text(root(), locale_get("preview.no_usb")));
+    /* The removed disk's reader is still stuck. A new disk must work
+     * without waiting for it, and the old reader must stay tracked. */
+    pid_t first_reader = scan.pending;
+    assert(first_reader > 0);
+    atomic_store(&stalled_pid, first_reader);
     atomic_store(&delay_reap, false);
-    screen_print.refresh();
-    assert(has_text(root(), locale_get("preview.no_usb")));
+    ++mount_id;
     usb_present = true;
+    screen_print.refresh();
+    finish_scan();
+    assert(has_text(root(), "test.gcode") && retired_reader == first_reader && !scan.pending);
+    /* Stop at two readers, even if the disk changes again. Releasing
+     * the older slot should service the queued request automatically. */
+    atomic_store(&delay_reap, true);
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    pid_t second_reader = scan.pending;
+    assert(second_reader > 0 && second_reader != first_reader);
+    ++mount_id;
+    screen_print.refresh();
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(!scanning && retry_listing && has_text(root(), locale_get("usb.waiting")));
+    assert(retired_reader == first_reader && scan.pending == second_reader);
+    atomic_store(&stalled_pid, second_reader);
+    atomic_store(&delay_reap, false);
+    until = test_ms() + 5000;
+    while (!has_text(root(), "test.gcode"))
+        wait_step(until, &screen_print);
+    assert(retired_reader == second_reader && !scan.pending && !retry_listing);
+    assert(__real_waitpid(first_reader, NULL, WNOHANG) < 0 && errno == ECHILD);
+    atomic_store(&stalled_pid, 0);
+    until = test_ms() + 5000;
+    while (retired_reader)
+        wait_step(until, &screen_print);
+    assert(__real_waitpid(second_reader, NULL, WNOHANG) < 0 && errno == ECHILD);
+    assert(has_text(root(), "test.gcode"));
     assert(!close(open("wrong-directory", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
@@ -598,6 +631,13 @@ int main(int argc, char **argv)
     }
     check_failed_wait(EIO);
     check_failed_wait(ECHILD);
+    const char *names[] = {"x\xc2\xa2", "x\xe2\x82\xac", "x\xf0\x9f\x8c\x9f"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        size_t length = strlen(names[i]);
+        assert(valid_filename_encoding(names[i], length));
+        for (size_t cut = 2; cut < length; ++cut)
+            assert(!valid_filename_encoding(names[i], cut));
+    }
     char tmp[] = "./preview-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     lv_init();

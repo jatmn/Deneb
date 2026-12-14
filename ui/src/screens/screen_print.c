@@ -113,14 +113,17 @@ static void update_print_runtime(void)
 
 enum scan_notice { SCAN_COMPLETE, SCAN_PARTIAL, SCAN_LIMIT };
 
-static bool valid_filename_encoding(const char *name)
+static bool valid_filename_encoding(const char *name, size_t remaining)
 {
     const unsigned char *p = (const unsigned char *)name;
-    while (*p) {
+    while (remaining) {
+        if (!*p || (*p >= 0x80 && (size_t)utf8_trailing_bytes(*p) >= remaining))
+            return false;
         size_t n = *p < 0x80 ? 1 : utf8_character_length(p);
         if (!n)
             return false;
         p += n;
+        remaining -= n;
     }
     return true;
 }
@@ -174,7 +177,7 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
             size_t length = strlen(ent->d_name);
             size_t prefix = strlen(path);
             if (length >= MAX_FILENAME || prefix >= MAX_FILE_PATH - length - 1 ||
-                !valid_filename_encoding(ent->d_name)) {
+                !valid_filename_encoding(ent->d_name, length)) {
 #ifdef DENEB_RAM_PREVIEW
                 ok = false;
                 break;
@@ -522,8 +525,9 @@ int usb_scan_child(const char *drive, const char *name)
         return 1;
     if (name) {
         char path[MAX_FILE_PATH], proc[48];
-        if (strchr(name, '/') || strlen(name) >= MAX_FILENAME ||
-            !valid_filename_encoding(name) || !deneb_print_file_is_candidate(name) ||
+        size_t length = strlen(name);
+        if (strchr(name, '/') || length >= MAX_FILENAME ||
+            !valid_filename_encoding(name, length) || !deneb_print_file_is_candidate(name) ||
             snprintf(path, sizeof(path), "%s/%s", root, name) >= (int)sizeof(path))
             return 1;
         print_preview_t data;
@@ -557,6 +561,22 @@ static struct {
     pid_t pending;
     atomic_bool done, cancel;
 } scan;
+
+/* A killed reader can remain in kernel I/O after unplug. Keep one such
+ * PID under UI supervision while a different disk sequence is scanned.
+ * Its socket is already closed, so it cannot publish a late result. */
+static pid_t retired_reader;
+
+static bool listing_blocked(void)
+{
+    if (usb_child_finished(&scan.pending))
+        return false;
+    if (!listed_drive || listed_drive == scan.drive || !usb_child_finished(&retired_reader))
+        return true;
+    retired_reader = scan.pending;
+    scan.pending = 0;
+    return false;
+}
 
 /* Exit can race the worker's last receive. Either side may reclaim the
  * buffer, but only after the worker has finished filling it. */
@@ -640,6 +660,7 @@ static void refresh_usb(void)
 {
     if (!file_list)
         return;
+    usb_child_finished(&retired_reader);
     if (scanning) {
         if (!atomic_load(&scan.done)) {
             if (!discard_scan && usb_media_id(-1) != listed_drive)
@@ -670,7 +691,7 @@ static void refresh_usb(void)
                        file_count ? NULL : "print.no_files");
     } else if (usb_media_id(-1) != listed_drive) {
         populate_file_list();
-    } else if (scan.pending && usb_child_finished(&scan.pending)) {
+    } else if (scan.pending && !listing_blocked()) {
         /* Coalesce refresh requests while the old read drains. Do not
          * retry a failed drive on a timer without an operator request. */
         if (retry_listing) {
@@ -713,7 +734,7 @@ static void populate_file_list(void)
         return;
     }
     listed_drive = usb_media_id(-1);
-    retry_listing = listed_drive && scan.pending && !usb_child_finished(&scan.pending);
+    retry_listing = listed_drive && listing_blocked();
     if (retry_listing) {
         draw_file_list("usb.waiting");
         return;
