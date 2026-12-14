@@ -7,33 +7,47 @@ const sources = [];
 let id = 0;
 const context = {
     localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
-    window: {location: {}},
-    setTimeout(fn) { timers.set(++id, fn); return id; },
+    window: {location: {}, AbortController},
+    setTimeout(fn, ms) { timers.set(++id, {fn, ms}); return id; },
     clearTimeout(key) { timers.delete(key); },
-    EventSource: function() { this.close = () => { this.closed = true; }; sources.push(this); }
+    EventSource: function() {
+        this.close = () => { this.closed = true; };
+        this.addEventListener = (name, fn) => { this[name] = fn; };
+        sources.push(this);
+    }
 };
+function timer(ms) {
+    const pending = [...timers.values()].filter(item => item.ms === ms);
+    assert.equal(pending.length, 1, 'expected one timer at ' + ms + ' ms');
+    return pending[0];
+}
+function fire(ms) {
+    const target = timer(ms);
+    for (const [key, item] of timers) if (item === target) timers.delete(key);
+    target.fn();
+}
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../www/js/api.js'), 'utf8'), context);
 const api = context.Deneb.api;
+const originalGet = api.get;
 api.get = () => Promise.reject(new Error('REST unavailable'));
 api.connectSSE();
 const oldError = sources[0].onerror;
 oldError();
 oldError();
-assert.equal(timers.size, 1, 'only one pending reconnect');
+timer(3000);
 api.disconnectSSE();
 assert.equal(timers.size, 0, 'explicit disconnect cancels reconnect');
 oldError();
 assert.equal(timers.size, 0, 'obsolete source cannot reconnect');
 api.connectSSE();
 oldError();
-assert.equal(timers.size, 0, 'obsolete source cannot replace a new connection');
+assert.equal(timers.size, 1, 'only the active stream deadline remains');
+timer(5000);
 const active = sources.at(-1);
 active.onerror();
 assert.equal(active.closed, true, 'native retry is closed before our retry');
-const retry = [...timers.values()][0];
-timers.clear();
-retry();
+fire(3000);
 assert.equal(sources.length, 3);
 api.disconnectSSE();
 
@@ -82,7 +96,7 @@ async function testStatusFallback() {
     api.pollStatus();
     assert.equal(requests.length, 0, 'an active status stream owns display updates');
     printing.onerror();
-    assert.equal(timers.size, 1, 'reconnect remains scheduled');
+    timer(3000);
     assert.equal(requests.length, 1, 'a broken status stream starts REST fallback');
     requests.shift()({status: 'paused'});
     await Promise.resolve();
@@ -107,7 +121,54 @@ async function testStatusFallback() {
     api.disconnectSSE();
 }
 
-testStatusFallback().then(() => {
+async function testSilentLinkLoss() {
+    const updates = [], requests = [];
+    api.onStatus(data => updates.push(data));
+    api.get = originalGet;
+    context.fetch = (url, opts) => {
+        assert.equal(url, '/api/v1/printer');
+        return new Promise(resolve => requests.push({signal: opts.signal, resolve}));
+    };
+    api.connectSSE();
+    const source = sources.at(-1);
+    const initial = timer(5000);
+    source.onmessage({data: '{"status":"printing"}'});
+    const afterStatus = timer(5000);
+    assert.notEqual(afterStatus, initial);
+    source.ping();
+    assert.notEqual(timer(5000), afterStatus, 'idle heartbeats extend the stream deadline');
+    assert.equal(updates.length, 1, 'no status redraw on ping');
+    fire(5000);
+    assert.equal(source.closed, true);
+    source.onerror();
+    source.ping();
+    assert.equal(requests.length, 1, 'a stalled stream triggers one fallback');
+    assert.equal(requests[0].signal.aborted, false);
+    fire(2500);
+    assert.equal(requests[0].signal.aborted, true, 'a stalled poll releases the browser connection');
+    assert.equal(updates.at(-1).serviceUnavailable, true);
+    fire(3000);
+    const next = sources.at(-1);
+    assert.notEqual(next, source);
+    const pending = timer(5000);
+    next.ping();
+    assert.equal(timer(5000), pending, 'a heartbeat alone cannot confirm status');
+    next.onmessage({data: '{"status":"paused"}'});
+    requests[0].resolve({ok: true, json: async () => ({status: 'idle'})});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(updates.at(-1).status, 'paused', 'late fallback cannot undo recovery');
+    next.onmessage({data: '{}'});
+    next.ping();
+    assert.equal(next.closed, true, 'a missing snapshot cannot be covered up by heartbeats');
+    timer(3000);
+    api.pollStatus();
+    assert.equal(requests[1].signal.aborted, true, 'a new poll cancels the old request');
+    api.disconnectSSE();
+    assert.equal(requests[2].signal.aborted, true);
+    assert.equal(timers.size, 0, 'disconnect leaves neither poll nor stream timers');
+}
+
+testStatusFallback().then(testSilentLinkLoss).then(() => {
     console.log('SSE client lifecycle and status fallback passed');
 }).catch(error => {
     console.error(error);

@@ -177,6 +177,7 @@ function liveStatus(port, token) {
             let end;
             while ((end = pending.indexOf('\n\n')) !== -1) {
                 const event = pending.slice(0, end);
+                if (event === 'event: ping\ndata: 1') client.ping = true;
                 if (event.startsWith('data: ')) {
                     client.lastEvent = event;
                     client.events++;
@@ -473,10 +474,10 @@ async function main() {
         const baseline = [process.pid, api.pid, proxy.pid].map(countDescriptors);
 
         const clients = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port));
-        await withinDeadline('Four SSE streams did not start through lighttpd', () =>
+        await withinDeadline('Four SSE streams did not deliver initial status and ping through lighttpd', () =>
             clients.every((client) => {
                 if (client.error) throw client.error;
-                return client.events === 1 && client.lastEvent === 'data: {}';
+                return client.events === 1 && client.lastEvent === 'data: {"status":"idle"}' && client.ping;
             }));
         const active = [api.pid, proxy.pid].map(countDescriptors);
         assert.ok(active[0] >= baseline[1] + SSE_CLIENTS, 'API accepted four SSE clients');

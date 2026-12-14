@@ -405,7 +405,8 @@ async function jobsLogin() {
             getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
             removeItem: key => stored.delete(key)
         },
-        EventSource: function(url) { streams.push(url); },
+        EventSource: function(url) { this.addEventListener = () => {}; streams.push(url); },
+        setTimeout() {},
         fetch: async () => ({status: 401})
     };
     vm.createContext(client);
