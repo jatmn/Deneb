@@ -3,6 +3,7 @@
 #define main deneb_api_main
 #include "../src/main.c"
 #undef main
+#include "api_deneb.h"
 #include "background_action.h"
 #include <assert.h>
 #include <sys/statvfs.h>
@@ -201,6 +202,13 @@ int main(void)
     char tmp[] = "./upload-XXXXXX";
     int pair[2];
     assert(mkdtemp(tmp) && !chdir(tmp));
+    /* Even with storage ready, the status-only build cannot serve history. */
+    http_response_t response = {0};
+    storage = DENEB_SD_READY;
+    api_deneb_print_jobs_get(&(http_request_t){0}, &response);
+    assert(response.status_code == 403);
+    free(response.body);
+    storage = DENEB_SD_MISSING;
     start(pair);
     assert(!find_upload(pair[0]));
     expect_unavailable(pair[1]);

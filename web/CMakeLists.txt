@@ -262,12 +262,12 @@ target_compile_options(deneb-sse-tests PRIVATE -UNDEBUG -ffunction-sections -fda
 target_link_options(deneb-sse-tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(deneb-sse-tests PRIVATE pthread)
 add_test(NAME deneb-sse-tests COMMAND deneb-sse-tests)
-add_executable(deneb-storage-upload-tests tests/test_storage_upload.c src/api_http.c src/upload_spool.c
+add_executable(deneb-storage-upload-tests tests/test_storage_upload.c src/api_http.c src/api_deneb.c src/upload_spool.c
     src/api_multipart.c src/api_print_job.c ../common/print/print_job_file.c
     ../common/lodepng/lodepng.c ../common/print/background_action.c)
 target_include_directories(deneb-storage-upload-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-storage-upload-tests PRIVATE
-    DENEB_IMAGE_STORAGE DENEB_UPLOAD_TEMP_DIR="." DENEB_PRINT_JOB_LOCAL_SCAN_DIR="card")
+    DENEB_IMAGE_STORAGE DENEB_WEB_PAIR_PATH="pair" DENEB_UPLOAD_TEMP_DIR="." DENEB_PRINT_JOB_LOCAL_SCAN_DIR="card")
 target_compile_options(deneb-storage-upload-tests PRIVATE -ffunction-sections -fdata-sections)
 target_link_options(deneb-storage-upload-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route
     -Wl,--wrap=api_print_job_commit_upload -Wl,--wrap=api_print_job_release_upload
