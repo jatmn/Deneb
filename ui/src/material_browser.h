@@ -108,15 +108,27 @@ static const char *browser_row(const material_browser_t *b, unsigned i)
     return strcmp(entry->type, b->entries[b->filter[1]].type) ? NULL : entry->color;
 }
 
-static DIR *browser_pin(const deneb_material_record_t *entry, deneb_sd_lease_t *lease)
+static DIR *browser_pin(const deneb_material_record_t *entry, deneb_sd_lease_t *lease,
+                        bool *stale)
 {
     deneb_material_record_t now;
-    DIR *dir = deneb_material_catalog_pin(entry->guid, &now, lease);
+    DIR *dir = deneb_material_catalog_pin(entry->guid, &now, lease, stale);
     if (dir && (now.version != entry->version || compare_material(&now, entry))) {
-        deneb_material_catalog_finish(dir, lease);
+        *stale = deneb_material_catalog_finish(dir, lease);
         return NULL;
     }
     return dir;
+}
+
+enum { MATERIAL_UNAVAILABLE = -3, MATERIAL_STALE = -4 };
+
+static inline const char *browser_save_error_key(int result)
+{
+    if (result == MATERIAL_UNAVAILABLE)
+        return "storage.unavailable";
+    if (result == MATERIAL_STALE)
+        return "material.changed";
+    return deneb_save_error_key(result);
 }
 
 static int browser_save(const deneb_material_record_t *entry)
@@ -127,9 +139,10 @@ static int browser_save(const deneb_material_record_t *entry)
     if (deneb_print_profile_material_label_from_guid(entry->guid))
         return deneb_settings_save(DENEB_PROFILE_MATERIAL_KEY, assignment);
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    DIR *dir = browser_pin(entry, &lease);
+    bool stale;
+    DIR *dir = browser_pin(entry, &lease, &stale);
     if (!dir)
-        return -1;
+        return stale ? MATERIAL_STALE : MATERIAL_UNAVAILABLE;
     int rc = deneb_settings_save(DENEB_PROFILE_MATERIAL_KEY, assignment);
     if (!deneb_material_catalog_finish(dir, &lease) && !rc)
         return DENEB_SAVE_UNCONFIRMED;

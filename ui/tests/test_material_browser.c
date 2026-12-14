@@ -59,7 +59,8 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 static bool browser_current(const deneb_material_record_t *entry)
 {
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    DIR *dir = browser_pin(entry, &lease);
+    bool stale;
+    DIR *dir = browser_pin(entry, &lease, &stale);
     return dir && deneb_material_catalog_finish(dir, &lease);
 }
 
@@ -178,11 +179,22 @@ static void test_material_save(const deneb_material_record_t *entry)
           "esac\n"
           "test ! -f \"fail-$4\"\n", file);
     assert(!fclose(file) && !chmod("uci", 0700));
+    assert(!strcmp(browser_save_error_key(MATERIAL_UNAVAILABLE), "storage.unavailable"));
+    assert(!strcmp(browser_save_error_key(MATERIAL_STALE), "material.changed"));
+    assert(!strcmp(browser_save_error_key(-1), "settings.save_failed"));
+    assert(!strcmp(browser_save_error_key(DENEB_SAVE_UNCONFIRMED), "settings.save_unconfirmed"));
+    card_ready = false;
+    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases);
+    card_ready = maintenance = true;
+    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases);
+    maintenance = false;
+    fail_after_profile = true;
+    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases && !fail_next_read);
     int writer = open("profiles", O_DIRECTORY | O_RDONLY);
     assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
-    assert(browser_save(entry) == -1 && !leases && !close(writer));
+    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases && !close(writer));
     change_on_close = true;
-    assert(browser_save(entry) == -1 && !leases);
+    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases);
     assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
     change_on_close = false;
     card_current = true;
@@ -222,9 +234,11 @@ static void test_material_save(const deneb_material_record_t *entry)
     invalid.guid[0] = '\'';
     char assignment[128];
     assert(deneb_print_profile_material_assignment(invalid.guid, assignment, sizeof(assignment)) < 0);
-    assert(browser_save(&invalid) < 0);
+    assert(browser_save(&invalid) == -1);
+    catalog_row(id, 0, NULL);
+    assert(browser_save(entry) == MATERIAL_STALE && !leases);
     add_material("Red");
-    assert(browser_save(entry) < 0);
+    assert(browser_save(entry) == MATERIAL_STALE && !leases);
     assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("uci"));
 }

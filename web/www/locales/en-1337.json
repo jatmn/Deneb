@@ -111,6 +111,7 @@
   "web.jobs.history_unconfirmed": "Some history saves could not be confirmed. Check the microSD card.",
   "web.jobs.history_pending": "Some completed jobs are waiting to be saved.",
   "web.jobs.history_dropped": "The history queue filled up. Some completed jobs could not be saved.",
+  "web.jobs.history_approval_dropped": "Some jobs were omitted from history because Deneb could not verify the original microSD card.",
   "web.jobs.no_history": "No print history yet",
   "web.jobs.left": "left",
   "web.jobs.name": "Name",

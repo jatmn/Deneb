@@ -115,6 +115,7 @@
   "material.importing": "正在导入材料配置...",
   "material.import_incomplete_fmt": "导入未完成。已保存 %s 项。",
   "material.import_stopped_fmt": "导入已停止。已确认 %s 项，另有一项保存结果未知。请勿重试。",
+  "material.changed": "配置已更改或移除。请重新选择。",
   "jog.z_home": "Z 归零",
   "update.tap_again_fmt": "再次点击 %s 进行安装",
   "update.check_releases": "检查 Deneb 发布",

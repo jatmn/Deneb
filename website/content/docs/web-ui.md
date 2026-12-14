@@ -47,7 +47,9 @@ including refusals. It does not identify a user.
   service restarts. Deneb skips retries to avoid duplicate entries.
   **Pending** entries wait in memory for their original card and are
   lost if the service restarts. A **dropped** warning means the queue
-  filled and some completed jobs were lost from history.
+  filled and some completed jobs were lost from history. Jobs also
+  warns if Deneb could not verify the original card and left records
+  out of history. Both warnings clear when the Web service restarts.
 - **Control** offers a single 1 mm feed or retraction when the bed
   target is off and nozzle feedback matches its hot target. Confirm
   within five seconds. The control never starts heating. If the result
@@ -103,6 +105,11 @@ including refusals. It does not identify a user.
     <p>Stock Cura 5.13 does not send Deneb web-session credentials on cluster writes, so <code>/cluster-api/v1/</code> stays open on the local network.</p>
   </div>
 </div>
+
+In the development image, Cura can submit material profiles for an
+identity check. Saving a profile to the microSD card over the network
+requires HTTPS and a password-authenticated Web session. Anonymous
+uploads leave the catalog unchanged, including in Open Access.
 
 The image under development limits multipart uploads to 50 MiB including
 form data, shared across pending uploads. Its Web server can close a stalled

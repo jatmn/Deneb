@@ -111,6 +111,7 @@
   "web.jobs.history_unconfirmed": "Het opslaan van sommige afdrukken in de geschiedenis kon niet worden bevestigd. Controleer de microSD-kaart.",
   "web.jobs.history_pending": "Enkele voltooide opdrachten wachten op opslag.",
   "web.jobs.history_dropped": "De wachtrij voor de geschiedenis was vol. Sommige voltooide opdrachten konden niet worden opgeslagen.",
+  "web.jobs.history_approval_dropped": "Sommige opdrachten ontbreken in de geschiedenis omdat Deneb de oorspronkelijke microSD-kaart niet kon verifiëren.",
   "web.jobs.no_history": "Nog geen afdrukgeschiedenis",
   "web.jobs.left": "resterend",
   "web.jobs.name": "Naam",

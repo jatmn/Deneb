@@ -111,6 +111,7 @@
   "web.jobs.history_unconfirmed": "无法确认部分打印历史记录是否已保存。请检查 microSD 卡。",
   "web.jobs.history_pending": "部分已完成的任务正在等待保存。",
   "web.jobs.history_dropped": "打印历史队列已满，部分已完成的任务未能保存。",
+  "web.jobs.history_approval_dropped": "Deneb 无法验证原来的 microSD 卡，部分任务未保存到打印历史中。",
   "web.jobs.no_history": "暂无打印历史",
   "web.jobs.left": "剩余",
   "web.jobs.name": "名称",

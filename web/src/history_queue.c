@@ -21,7 +21,7 @@ struct completion {
 static struct completion jobs[CAPACITY];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static bool writing, abandoned, unconfirmed;
-static unsigned count, overflow_dropped;
+static unsigned count, overflow_dropped, approval_dropped;
 static int active = -1;
 static time_t next_retry;
 
@@ -59,6 +59,21 @@ bool history_queue_unconfirmed(void)
     return warning;
 }
 
+unsigned history_queue_approval_dropped(void)
+{
+    pthread_mutex_lock(&lock);
+    unsigned dropped = approval_dropped;
+    pthread_mutex_unlock(&lock);
+    return dropped;
+}
+
+/* Caller holds lock. Keep losses distinct from queue overflow. */
+static void record_approval_loss(void)
+{
+    if (approval_dropped < UINT_MAX)
+        ++approval_dropped;
+}
+
 void history_queue_begin(void)
 {
     if (active >= 0)
@@ -76,7 +91,7 @@ static void remove_job(unsigned index)
         memmove(&jobs[index], &jobs[index + 1], (count - index) * sizeof(*jobs));
 }
 
-static int publish(const struct completion *job)
+static int publish(const struct completion *job, bool *approval_lost)
 {
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     if (deneb_sd_acquire_ready(&lease))
@@ -85,6 +100,7 @@ static int publish(const struct completion *job)
     /* Keep maintenance excluded through publication, including the identity
      * check. The history writer itself serializes independent appenders. */
     if (!deneb_sd_approval_current(job->approval)) {
+        *approval_lost = true;
         fprintf(stderr, "deneb-api: discarded completion for a replaced card\n");
     } else {
         deneb_print_history_entry_t entry = job->entry;
@@ -103,12 +119,15 @@ static int publish(const struct completion *job)
 static void *flush_one(void *unused)
 {
     (void)unused;
-    int result = publish(&jobs[0]);
+    bool approval_lost = false;
+    int result = publish(&jobs[0], &approval_lost);
     pthread_mutex_lock(&lock);
     /* Published records can already be visible. Warn without replaying
      * them, and never carry a late result into a new API session. */
     if (result > 0 && !abandoned)
         unconfirmed = true;
+    if (approval_lost && !abandoned)
+        record_approval_loss();
     if (result >= 0 || abandoned)
         remove_job(0);
     writing = abandoned = false;
@@ -130,11 +149,13 @@ static void start_writer(void)
 
 void history_queue_finish(const deneb_print_history_entry_t *entry)
 {
+    pthread_mutex_lock(&lock);
     if (active < 0) {
+        record_approval_loss();
+        pthread_mutex_unlock(&lock);
         fprintf(stderr, "deneb-api: no storage approval at job start\n");
         return;
     }
-    pthread_mutex_lock(&lock);
     bool full = count == CAPACITY;
     if (full) {
         if (overflow_dropped < UINT_MAX)
@@ -177,6 +198,7 @@ void history_queue_close(void)
     while (count > (unsigned)writing)
         remove_job(count - 1);
     overflow_dropped = 0;
+    approval_dropped = 0;
     unconfirmed = false;
     pthread_mutex_unlock(&lock);
     if (active >= 0)

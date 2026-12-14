@@ -232,6 +232,26 @@ touch changed
     // Lighttpd must reject declared over-limit bodies before reading them
     // or forwarding a request to the application's Unix socket.
     const multipart = {'Content-Type': 'multipart/form-data; boundary=test'};
+    const uploadBody = (model, name = 'receipt.gcode') =>
+        '--test\r\nContent-Disposition: form-data; name="file"; filename="' + name + '"\r\n' +
+        'Content-Type: application/octet-stream\r\n\r\n' + model + '\r\n--test--\r\n';
+    const materials = '/cluster-api/v1/materials';
+    const guid = '301ac6b9-c885-4b11-903e-a49fbc6bd769';
+    const catalog = path.join(root, 'catalog');
+    const profile = path.join(catalog, guid + '.json');
+    const material = (tls, headers = {}, suffix = '', version = 1) =>
+        request(tls, materials + suffix, 'POST',
+            uploadBody('<GUID>' + guid + '</GUID><version>' + version + '</version>', 'test.xml'),
+            { ...multipart, ...headers });
+    const anonymous = async (tls, suffix = '', version = 1) => {
+        const checked = await material(tls, {}, suffix, version);
+        assert.equal(checked.status, 200);
+        assert.match(JSON.parse(checked.data).message, /not saved/);
+        assert.deepEqual(fs.readdirSync(path.join(root, 'tmp')).filter(n => /^deneb-(upload|gcode)-/.test(n)), []);
+    };
+    await anonymous(false);
+    assert.equal((await material(true, {Authorization: 'Bearer fake'})).status, 403);
+    assert.equal(fs.existsSync(catalog), false);
     const unrouted = '/cluster-api/v1/limits-fixture';
     for (const secure of [false, true]) {
         assert.equal((await request(secure, unrouted, 'POST', '', {
@@ -341,6 +361,9 @@ touch changed
     assert.equal((await request(null, setup, 'POST', proposed, web)).status, 403);
     assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
     assert.equal(await pair(open, code), 200);
+    await anonymous(true, '/');
+    assert.equal((await material(true, {Authorization: 'Bearer fake'})).status, 403);
+    assert.equal(fs.existsSync(catalog), false);
     // In Open Access, transport is the only barrier protecting saved history.
     const marker = {'X-Deneb-HTTPS': '1'};
     assert.deepEqual(JSON.parse((await request(null, jobs, 'GET', '', marker)).data).history, saved);
@@ -418,9 +441,6 @@ touch changed
     assert.equal(reservation.status, 200);
     const {key} = JSON.parse(reservation.data);
     assert.match(key, /^[0-9a-f]{32}$/);
-    const uploadBody = (model, name = 'receipt.gcode') =>
-        '--test\r\nContent-Disposition: form-data; name="file"; filename="' + name + '"\r\n' +
-        'Content-Type: application/octet-stream\r\n\r\n' + model + '\r\n--test--\r\n';
     const submit = (value, model, name) => request(true, '/api/v1/print_job', 'POST',
         uploadBody(model, name), { ...web, ...multipart, 'Idempotency-Key': value });
     const model = ';TIME:12\nG28\n';
@@ -622,6 +642,15 @@ touch changed
     assert.equal(login.status, 200);
     const { token } = JSON.parse(login.data);
     assert.ok(token);
+    const session = {Authorization: 'Bearer ' + token};
+    await anonymous(true, '/profile');
+    assert.equal((await material(null, session)).status, 403);
+    assert.equal((await material(true, {Authorization: 'Bearer invalid'}, '/')).status, 403);
+    assert.equal(fs.existsSync(catalog), false);
+    assert.equal((await material(true, session)).status, 200);
+    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 1});
+    await anonymous(false, '/', 2);
+    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 1});
     assert.equal((await jog('POST', 'feed')).status, 401);
     assert.equal((await release('check')).status, 401);
     assert.equal((await release('check', true, {Authorization: 'Bearer ' + token})).status, 200);

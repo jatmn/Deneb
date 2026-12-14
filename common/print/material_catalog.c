@@ -373,10 +373,14 @@ bool deneb_material_catalog_finish(DIR *entries, deneb_sd_lease_t *lease)
 }
 
 DIR *deneb_material_catalog_pin(const char *guid, deneb_material_record_t *record,
-                                deneb_sd_lease_t *lease)
+                                deneb_sd_lease_t *lease, bool *missing)
 {
+    if (missing)
+        *missing = false;
     if (!record || !deneb_material_catalog_guid_is_safe(guid))
         return NULL;
+    /* A selected profile needs its catalog. Both absent and busy media
+     * make the selection unverifiable until the catalog is accessible. */
     DIR *entries = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, lease, NULL);
     if (!entries)
         return NULL;
@@ -389,28 +393,35 @@ DIR *deneb_material_catalog_pin(const char *guid, deneb_material_record_t *recor
 #endif
     char name[70];
     snprintf(name, sizeof(name), "%s.json", guid);
-    int rc = -1;
+    bool found = false, failed = false;
     struct dirent *ent;
     for (;;) {
         errno = 0;
         ent = readdir(entries);
-        if (!ent)
+        if (!ent) {
+            failed = errno != 0;
             break;
+        }
         deneb_material_record_t candidate;
-        if (strcasecmp(name, ent->d_name) ||
-            deneb_material_catalog_read(dir, ent->d_name, &candidate))
+        if (strcasecmp(name, ent->d_name))
             continue;
-        if (rc || deneb_material_catalog_prefer(&candidate, record)) {
+        if (deneb_material_catalog_read(dir, ent->d_name, &candidate)) {
+            failed = true;
+            break;
+        }
+        if (!found || deneb_material_catalog_prefer(&candidate, record)) {
             *record = candidate;
-            rc = 0;
+            found = true;
         }
     }
-    if (errno || rc
+    if (failed || !found
 #ifdef DENEB_IMAGE_STORAGE
         || !current_catalog(lease, dir)
 #endif
     ) {
-        deneb_material_catalog_finish(entries, lease);
+        bool current = deneb_material_catalog_finish(entries, lease);
+        if (missing)
+            *missing = current && !failed && !found;
         memset(record, 0, sizeof(*record));
         return NULL;
     }
@@ -420,7 +431,7 @@ DIR *deneb_material_catalog_pin(const char *guid, deneb_material_record_t *recor
 int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record)
 {
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    DIR *entries = deneb_material_catalog_pin(guid, record, &lease);
+    DIR *entries = deneb_material_catalog_pin(guid, record, &lease, NULL);
     if (!entries)
         return -1;
     if (!deneb_material_catalog_finish(entries, &lease)) {

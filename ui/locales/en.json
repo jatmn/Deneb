@@ -240,6 +240,7 @@
   "material.importing": "Importing material profiles...",
   "material.import_incomplete_fmt": "Import incomplete. %s saved.",
   "material.import_stopped_fmt": "Import stopped. %s confirmed, one save uncertain. Do not retry.",
+  "material.changed": "Profile changed or removed. Choose again.",
   "jog.z_home": "Z Home",
   "jog.busy": "Printer busy or status unavailable",
   "jog.unconfirmed": "Move could not be confirmed.",

@@ -42,7 +42,13 @@ static void choose(lv_event_t *event)
     const deneb_material_record_t *entry = &browser->entries[i];
     int result = browser_save(entry);
     if (result) {
-        lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
+        lv_label_set_text(status_label, locale_get(browser_save_error_key(result)));
+        if (result == MATERIAL_STALE) {
+            browser_load(browser);
+            show_choices();
+        } else {
+            lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
+        }
         return;
     }
     snprintf(current_guid, sizeof(current_guid), "%s", entry->guid);
