@@ -847,7 +847,7 @@ static void draw_file_list(const char *notice)
         lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_CARD_ALT), 0);
         file_buttons[i] = btn;
     }
-    /* Don't duplicate navigation on a short final page. */
+    /* With at most two file rows the top pager stays in view. */
     if (pages && file_count > 2)
         draw_file_pages();
 }
