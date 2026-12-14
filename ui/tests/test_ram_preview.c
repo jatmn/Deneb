@@ -11,6 +11,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +22,8 @@ extern const screen_ops_t screen_print;
 static unsigned inspections;
 static bool fail_worker;
 /* Exclude normal timeout as a reason for the blocked scan to exit. */
-static atomic_bool freeze_deadline, scan_reaped, delay_reap;
+static atomic_bool freeze_deadline, delay_reap;
+static sem_t scan_reaped;
 int __real_clock_gettime(clockid_t, struct timespec *);
 int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 {
@@ -44,7 +46,7 @@ pid_t __wrap_waitpid(pid_t pid, int *status, int options)
             *status = result;
         if (atomic_load(&freeze_deadline) && child == pid && WIFSIGNALED(result) &&
             WTERMSIG(result) == SIGKILL)
-            atomic_store(&scan_reaped, true);
+            assert(!sem_post(&scan_reaped));
     }
     return child;
 }
@@ -271,6 +273,7 @@ static void check_usb_review(void)
     usb_state = USB_UNAVAILABLE;
     screen_print.refresh();
     assert(!close(open("hold-scan", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    assert(!sem_init(&scan_reaped, 0, 0));
     atomic_store(&freeze_deadline, true);
     usb_state = USB_OPEN;
     screen_print.refresh();
@@ -281,10 +284,13 @@ static void check_usb_review(void)
     assert(has_text(root(), locale_get("update.scanning")));
     screen_mgr_pop();
     /* Leaving Print must cancel and reap the scan before we reopen it. */
-    for (int i = 0; i < 1000 && !atomic_load(&scan_reaped); ++i)
-        usleep(1000);
-    assert(atomic_load(&scan_reaped));
+    struct timespec deadline;
+    assert(!clock_gettime(CLOCK_REALTIME, &deadline));
+    deadline.tv_sec += 5;
+    while (sem_timedwait(&scan_reaped, &deadline))
+        assert(errno == EINTR);
     atomic_store(&freeze_deadline, false);
+    assert(!sem_destroy(&scan_reaped));
     assert(!unlink("reading"));
     select_row(7, 1, "menu.print");
     refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);

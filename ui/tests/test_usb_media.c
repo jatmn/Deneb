@@ -77,6 +77,7 @@ static int mock_stat(const char *path, struct stat *st)
 }
 static unsigned long long sequence = 100;
 static int replace_at, rollback, stall, source_set, readonly;
+static bool utf8_set, mask_set;
 static int mock_open(const char *path, int flags)
 {
     if (!strncmp(path, "/tmp/deneb-usb-read-", sizeof("/tmp/deneb-usb-read-") - 1)) {
@@ -120,6 +121,7 @@ static long mock_syscall(long call, ...)
         assert(!strcmp(va_arg(args, const char *), "vfat"));
         assert(va_arg(args, int) == FSOPEN_CLOEXEC);
         source_set = readonly = 0;
+        utf8_set = mask_set = false;
         source_fd = partition_fd;
         assert(source_fd >= 0 && fcntl(source_fd, F_GETFD) >= 0);
         rc = open("/dev/null", O_RDONLY);
@@ -127,24 +129,32 @@ static long mock_syscall(long call, ...)
         assert(va_arg(args, int) >= 0);
         int op = va_arg(args, int);
         if (op == FSCONFIG_CMD_CREATE) {
-            assert(source_set && readonly);
+            assert(source_set && readonly && utf8_set && mask_set);
             if (stall)
                 sleep(20);
         } else {
             const char *key = va_arg(args, const char *);
             if (op == FSCONFIG_SET_FLAG) {
-                assert(!strcmp(key, "ro"));
+                assert(!readonly && !strcmp(key, "ro"));
                 readonly = 1;
             } else if (!strcmp(key, "source")) {
-                assert(op == FSCONFIG_SET_STRING);
+                assert(op == FSCONFIG_SET_STRING && !source_set);
                 char expected[48];
                 snprintf(expected, sizeof(expected), "/proc/self/fd/%d", source_fd);
                 assert(!strcmp(va_arg(args, const char *), expected));
                 source_set = 1;
+            } else if (!strcmp(key, "utf8")) {
+                assert(op == FSCONFIG_SET_STRING && !utf8_set);
+                assert(!strcmp(va_arg(args, const char *), "1"));
+                utf8_set = true;
+            } else {
+                assert(op == FSCONFIG_SET_STRING && !strcmp(key, "umask") && !mask_set);
+                assert(!strcmp(va_arg(args, const char *), "077"));
+                mask_set = true;
             }
         }
     } else if (call == SYS_fsmount) {
-        assert(source_set && fcntl(source_fd, F_GETFD) >= 0);
+        assert(source_set && readonly && utf8_set && mask_set && fcntl(source_fd, F_GETFD) >= 0);
         assert(va_arg(args, int) >= 0 && va_arg(args, int) == FSMOUNT_CLOEXEC);
         assert(va_arg(args, int) == (MOUNT_ATTR_RDONLY | MOUNT_ATTR_NODEV |
                                      MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOEXEC));
