@@ -14,7 +14,6 @@
 #ifdef DENEB_RAM_PREVIEW
 #include "usb_media.h"
 #include "usb_child.h"
-#include <spawn.h>
 #include <sys/socket.h>
 static unsigned long long listed_drive;
 static bool scanning, discard_scan, retry_listing, retry_review;
@@ -647,10 +646,9 @@ static bool send_packet(const void *data, size_t size)
 int usb_scan_child(const char *drive, const char *offset, const char *name)
 {
     char *end;
-    errno = 0;
-    unsigned long long expected = strtoull(drive, &end, 10);
     char root[MAX_FILE_PATH];
-    if (!expected || *end || errno || !usb_media_root(expected, root, sizeof(root)))
+    unsigned long long expected = usb_media_root(drive, root, sizeof(root));
+    if (!expected)
         return 1;
     errno = 0;
     unsigned long skip = strtoul(offset, &end, 10);
@@ -746,29 +744,15 @@ static bool read_result(int fd)
 
 static bool run_scan(void)
 {
-    int pair[2];
-    if (!usb_child_finished(&scan.pending) ||
-        socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair))
-        return false;
     char id[32], offset[16];
     snprintf(id, sizeof(id), "%llu", scan.drive);
     snprintf(offset, sizeof(offset), "%u", scan.offset);
     char *const args[] = {"deneb-ui", "--scan-usb", id, offset, scan.name[0] ? scan.name : NULL, NULL};
-    /* Profile reads invoke /sbin/uci through the shell. Keep the child's
-     * search path independent of the launcher and the mounted media. */
-    char *const env[] = {"PATH=/sbin:/usr/sbin:/bin:/usr/bin", NULL};
-    posix_spawn_file_actions_t actions;
-    pid_t pid = -1;
-    if (!posix_spawn_file_actions_init(&actions)) {
-        if (!posix_spawn_file_actions_adddup2(&actions, pair[1], STDOUT_FILENO) &&
-            posix_spawn(&pid, "/proc/self/exe", &actions, NULL, args, env))
-            pid = -1;
-        posix_spawn_file_actions_destroy(&actions);
-    }
-    close(pair[1]);
-    bool ok = pid > 0 && usb_child_wait(pid, &scan.pending, &scan.cancel) &&
-        read_result(pair[0]);
-    close(pair[0]);
+    int fd = usb_child_scan(args, &scan.pending, &scan.cancel);
+    if (fd < 0)
+        return false;
+    bool ok = read_result(fd);
+    close(fd);
     return ok;
 }
 

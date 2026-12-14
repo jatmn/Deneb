@@ -362,6 +362,12 @@ mount of the first partition (`/dev/sda1`) with `nosuid,nodev,noexec`.
 The mount lasts only for that operation. Unplug the stick directly when
 done. The browser detects a replacement drive and clears the old selection.
 
+**Maintenance → Update Firmware → Scan USB** uses a separate temporary
+read-only mount. It counts regular files within the size limits that carry
+the `DENEB002` marker. More than 128 root entries, a read failure or a
+drive change invalidates the count. This host-tested preview does not
+verify signatures, check board compatibility or install anything.
+
 The preview never prepares a microSD card at startup. With separate owner
 permission to write to an existing, backed-up card, the console command
 `deneb-storage-session --use-existing` tries ext4 and VFAT in partition

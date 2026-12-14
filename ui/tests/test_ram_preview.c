@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_setup.c"
-#define DENEB_USB_ROOTS "usb"
 #include "../src/screens/screen_image_update.c"
 static void thumbnail_published(void);
 #define DENEB_TEST_THUMBNAIL_PUBLISHED thumbnail_published
@@ -112,11 +111,14 @@ struct dirent *__wrap_readdir(DIR *dir)
 }
 static atomic_bool usb_present;
 static atomic_uint mount_id = 10;
-bool usb_media_root(unsigned long long expected, char *path, size_t size)
+unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 {
-    assert(expected == atomic_load(&mount_id) && size >= sizeof("usb"));
+    unsigned expected = atomic_load(&mount_id);
+    char id[32];
+    snprintf(id, sizeof(id), "%u", expected);
+    assert(!strcmp(id, drive) && size >= sizeof("usb"));
     memcpy(path, "usb", sizeof("usb"));
-    return true;
+    return expected;
 }
 static bool miss_identity;
 bool usb_media_lookup(unsigned long long *drive)
@@ -126,8 +128,16 @@ bool usb_media_lookup(unsigned long long *drive)
     *drive = usb_present ? atomic_load(&mount_id) : 0;
     return !miss_identity;
 }
+bool usb_media_on_mount(int fd)
+{
+    struct stat st;
+    assert(!fstat(fd, &st) && S_ISREG(st.st_mode));
+    return access("wrong-file", F_OK) != 0;
+}
+static unsigned live_checks;
 unsigned long long usb_media_id(int fd)
 {
+    ++live_checks;
     assert(fd >= 0);
     struct stat st;
     if (fd >= 0) {
@@ -137,7 +147,8 @@ unsigned long long usb_media_id(int fd)
             assert(!close(open("reading-file", O_CREAT | O_WRONLY, 0600)));
             sleep(20);
         }
-        if (!access(S_ISDIR(st.st_mode) ? "wrong-directory" : "wrong-file", F_OK))
+        if (!access(S_ISDIR(st.st_mode) ? "wrong-directory" : "wrong-file", F_OK) ||
+            (live_checks == 2 && !access("swap-during-scan", F_OK)))
             return atomic_load(&mount_id) + 1;
     }
     return usb_present ? atomic_load(&mount_id) : 0;
@@ -933,6 +944,16 @@ static void check_thumbnail_exit(void)
     assert(!close(pair[0]) && !close(pair[1]));
 }
 
+static void check_update_scan(lv_obj_t *scan, const char *expected)
+{
+    lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    long long deadline = test_ms() + 5000;
+    while (lv_obj_has_state(scan, LV_STATE_DISABLED))
+        wait_step(deadline, &screen_update);
+    assert(has_text(root(), expected));
+    assert(has_text(root(), locale_get("update.disabled")));
+}
+
 static void check_update_info(void)
 {
     assert(!mkdir("usb", 0700));
@@ -945,15 +966,66 @@ static void check_update_info(void)
     assert(lv_obj_get_child_count(root()) == 4);
     lv_obj_t *scan = lv_obj_get_child(root(), -1);
     assert(has_text(scan, locale_get("update.rescan")));
+    /* A directory at the old path does not establish a mounted stick. */
+    usb_present = false;
+    check_update_scan(scan, locale_get("preview.no_usb"));
+    usb_present = true;
+    miss_identity = true;
     lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_has_state(scan, LV_STATE_DISABLED));
+    assert(has_text(root(), locale_get("update.scanning")));
+    miss_identity = false;
     long long deadline = test_ms() + 5000;
     while (lv_obj_has_state(scan, LV_STATE_DISABLED))
         wait_step(deadline, &screen_update);
-    assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
     assert(has_text(root(), "Unverified USB candidates  1"));
-    assert(has_text(root(), locale_get("update.disabled")));
+    miss_identity = true;
+    screen_update.refresh();
+    assert(has_text(root(), "Unverified USB candidates  1"));
+    miss_identity = false;
+    ++mount_id;
+    screen_update.refresh();
+    assert(has_text(root(), locale_get("update.incomplete")));
+    miss_identity = true;
+    check_update_scan(scan, locale_get("update.incomplete"));
+    miss_identity = false;
+    const char *faults[] = {"wrong-directory", "wrong-file", "fail-read", "swap-during-scan"};
+    for (size_t i = 0; i < sizeof(faults) / sizeof(*faults); ++i) {
+        assert(!close(open(faults[i], O_WRONLY | O_CREAT | O_EXCL, 0600)));
+        check_update_scan(scan, locale_get("update.incomplete"));
+        assert(!unlink(faults[i]));
+    }
+    /* Fill the directory to the limit. The child must still perform only
+     * two live identity checks while checking every candidate's mount. */
+    char path[32];
+    for (int i = 1; i < UPDATE_LIMIT; ++i) {
+        snprintf(path, sizeof(path), "usb/candidate%d", i);
+        fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        assert(fd >= 0 && write(fd, image, sizeof(image)) == sizeof(image) && !close(fd));
+    }
+    check_update_scan(scan, "Unverified USB candidates  128");
+    for (int i = 1; i < UPDATE_LIMIT; ++i) {
+        snprintf(path, sizeof(path), "usb/candidate%d", i);
+        assert(!unlink(path));
+    }
+    usb_present = false;
+    screen_update.refresh();
+    assert(has_text(root(), locale_get("preview.no_usb")));
     assert(lv_obj_get_child_count(root()) == 4 && has_text(scan, locale_get("update.rescan")));
+
+    /* Back must cancel the update reader even if readdir is blocked. */
+    usb_present = true;
+    assert(!sem_init(&scan_reaped, 0, 0));
+    atomic_store(&freeze_deadline, true);
+    assert(!close(open("hold-scan", O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    wait_for_marker("reading");
     screen_mgr_pop();
+    wait_for_signal(&scan_reaped);
+    atomic_store(&freeze_deadline, false);
+    assert(!sem_destroy(&scan_reaped));
+    assert(!unlink("hold-scan") && !unlink("reading"));
+    usb_present = false;
     assert(!unlink("usb/test.bin") && !rmdir("usb"));
 }
 
@@ -969,6 +1041,14 @@ static void wait_for_storage(lv_obj_t *web, const char *message)
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "--scan-usb-updates")) {
+        usb_present = true;
+        mount_id = (unsigned)strtoul(argv[2], NULL, 10);
+        int rc = usb_update_child(argv[2]);
+        /* Only re-read sysfs for the directory before and after scanning. */
+        assert(rc || live_checks == 2);
+        return rc;
+    }
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb")) {
         /* Check the real spawn environment before substituting the fixture. */
         assert(getenv("PATH") && !strcmp(getenv("PATH"), "/sbin:/usr/sbin:/bin:/usr/bin"));
