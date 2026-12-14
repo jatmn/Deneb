@@ -4,6 +4,7 @@
 
 #include <assert.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -92,6 +93,13 @@ int main(int argc, char **argv)
         assert(locale_set(languages[i].code) == 0);
         assert(strcmp(locale_current(), languages[i].code) == 0);
         assert(strcmp(locale_get(key), languages[i].home) == 0);
+        const char *local = locale_get("print.local_incomplete");
+        const char *usb = locale_get("update.incomplete");
+        assert(*local && strcmp(local, "print.local_incomplete"));
+        assert(*usb && strcmp(usb, "update.incomplete") && strcmp(local, usb));
+        bool english = !strcmp(languages[i].code, "en");
+        assert((!strcmp(local, "Local file scan incomplete")) == english);
+        assert((!strcmp(usb, "USB scan incomplete")) == english);
         assert(strcmp(locale_get("print_conflict.required"), "File requires") == 0);
     }
 
