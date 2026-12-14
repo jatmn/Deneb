@@ -5,6 +5,7 @@
 #include "sd_card.h"
 
 #include <assert.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -240,6 +241,56 @@ static bool attempt(void)
     return session_main(2, args) == 0;
 }
 
+static void expect_probe_failure(const char *expected)
+{
+    assert(!fflush(stdout));
+    int saved = dup(STDOUT_FILENO);
+    FILE *result = tmpfile();
+    assert(saved >= 0 && result && dup2(fileno(result), STDOUT_FILENO) == STDOUT_FILENO);
+    assert(session_main(2, args) == 1 && !fflush(stdout));
+    assert(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO && !close(saved));
+    rewind(result);
+    char line[160];
+    assert(fgets(line, sizeof(line), result));
+    const char *status = strstr(line, "log_probe=");
+    assert(status && !strcmp(status, expected));
+    assert(!fclose(result));
+}
+
+static unsigned descriptor_count(void)
+{
+    DIR *dir = opendir("/proc/self/fd");
+    assert(dir);
+    unsigned count = 0;
+    errno = 0;
+    while (readdir(dir))
+        ++count;
+    assert(!errno && !closedir(dir));
+    return count;
+}
+
+static void failed_open_tests(void)
+{
+    FILE *file = fopen(CURRENT, "wx");
+    assert(file && fputs(DENEB_SD_LOG_HEADER, file) >= 0);
+    assert(!fseek(file, 4096, SEEK_SET) && fputc('\n', file) >= 0 && !fclose(file));
+    assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    unsigned before = descriptor_count();
+    /* The first pin succeeds but the empty previous file is refused. */
+    for (int i = 0; i < 8; ++i)
+        assert(deneb_sd_log_probe() < 0);
+    assert(descriptor_count() == before);
+    file = fopen(PREVIOUS, "w");
+    assert(file && fputs(DENEB_SD_LOG_HEADER "previous\n", file) >= 0 && !fclose(file));
+    /* Both pins succeed before the log opener fails reading the tail. */
+    for (int i = 0; i < 8; ++i) {
+        fail_tail_read = true;
+        assert(deneb_sd_log_probe() < 0 && !fail_tail_read);
+    }
+    assert(descriptor_count() == before && acquired == released);
+    assert(!unlink(CURRENT) && !unlink(PREVIOUS));
+}
+
 static void session_tests(void)
 {
     assert(session_main(1, args) == 2 && session_main(3, args) == 2);
@@ -248,6 +299,7 @@ static void session_tests(void)
     permit = false;
     assert(!attempt() && !acquired);
     permit = true;
+    failed_open_tests();
     /* No empty live file after an interrupted first append. A name taken
      * during the sync belongs to someone else, even when it is empty. */
     fail_write = true;
@@ -258,27 +310,44 @@ static void session_tests(void)
     occupy_name = false;
     const char *orphan = LOGS "/." DENEB_SD_LOG_NAME ".00.tmp";
     assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    const off_t probe_size = sizeof("event=storage_probe component=deneb-printsvc\n") - 1;
     for (unsigned i = 1; i <= 3; i++) {
         syncs = 0;
         fail_sync = i;
-        assert(!attempt() && syncs == i);
-        if (i == 1)
-            assert(access(CURRENT, F_OK));
+        expect_probe_failure(i == 1 ? "log_probe=failed\n" : "log_probe=unconfirmed\n");
+        assert(syncs == i);
+        if (i == 1) {
+            assert(access(CURRENT, F_OK) && errno == ENOENT);
+        } else {
+            assert(contains(CURRENT, "event=storage_probe"));
+            assert(bytes(CURRENT) == (off_t)sizeof(DENEB_SD_LOG_HEADER) - 1 + probe_size);
+            if (i == 2)
+                assert(!unlink(CURRENT));
+        }
     }
     assert(!bytes(orphan) && !unlink(orphan));
+    /* A direct append is already visible before even its first sync. */
+    off_t length = bytes(CURRENT);
+    syncs = 0;
+    fail_sync = 1;
+    expect_probe_failure("log_probe=unconfirmed\n");
+    assert(syncs == 1 && bytes(CURRENT) == length + probe_size);
     fail_sync = 0;
     syncs = 0;
     replace_log = true;
-    assert(!attempt() && !bytes(CURRENT) && !unlink("old.log"));
+    expect_probe_failure("log_probe=unconfirmed\n");
+    assert(!bytes(CURRENT) && !unlink("old.log"));
     replace_log = false;
     assert(!attempt() && !bytes(CURRENT) && !unlink(CURRENT));
     syncs = 0;
     replace_dir = true;
-    assert(!attempt() && access(CURRENT, F_OK));
+    expect_probe_failure("log_probe=unconfirmed\n");
+    assert(access(CURRENT, F_OK));
     assert(!rmdir(LOGS) && !rename("old-dir", LOGS));
     replace_dir = false;
     stale_at = checks + 2;
-    assert(!attempt() && !ready);
+    expect_probe_failure("log_probe=unconfirmed\n");
+    assert(!ready);
     ready = true;
     syncs = 0;
     assert(attempt() && syncs == 3 && contains(CURRENT, "event=storage_probe"));
@@ -292,7 +361,8 @@ static void session_tests(void)
     event.length = strlen(event.text);
     syncs = 0;
     fail_sync = 2;
-    assert(deneb_diagnostics_write_sd_record(dir, &event, false) < 0 && syncs == 2);
+    assert(deneb_diagnostics_write_sd_record(dir, &event, false) == DENEB_SD_LOG_UNCONFIRMED);
+    assert(syncs == 2);
     assert(contains(CURRENT, "event=log_open"));
     fail_sync = syncs = 0;
     assert(!deneb_diagnostics_write_sd_record(dir, &event, false) && !syncs);

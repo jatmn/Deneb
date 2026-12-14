@@ -374,7 +374,7 @@ static int publish_stage(int fd)
         renameat2(log_dir, stage, log_dir, DENEB_SD_LOG_NAME, RENAME_NOREPLACE))
         return -1;
     stage[0] = '\0';
-    return fsync(log_dir);
+    return fsync(log_dir) ? DENEB_SD_LOG_UNCONFIRMED : 0;
 }
 
 /* Recover a complete first record stranded before rename. Empty, partial
@@ -620,9 +620,10 @@ int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, 
     if (!rc) {
         rc = write_event(event, now);
         bool staged = stage[0] != '\0';
-        if (staged && (rc || !event->length || publish_stage(diag_fd))) {
-            discard_stage(diag_fd);
-            rc = -1;
+        if (staged) {
+            rc = (rc || !event->length) ? -1 : publish_stage(diag_fd);
+            if (rc < 0)
+                discard_stage(diag_fd);
         }
         if (!rc && verify_write) {
             char tail[sizeof(event->text)];
@@ -634,12 +635,13 @@ int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, 
                 written.st_dev != named.st_dev || written.st_ino != named.st_ino ||
                 read_log(diag_fd, tail, event->length, diag_bytes - (off_t)event->length) ||
                 memcmp(tail, event->text, event->length))
-                rc = -1;
+                rc = DENEB_SD_LOG_UNCONFIRMED;
         }
-        if (diag_fd >= 0 && close(diag_fd))
-            rc = -1;
-        diag_fd = -1;
     }
+    /* A later pin or open can fail after earlier pins succeeded. */
+    if (diag_fd >= 0 && close(diag_fd) && !rc)
+        rc = DENEB_SD_LOG_UNCONFIRMED;
+    diag_fd = -1;
     if (current_pin >= 0)
         close(current_pin);
     if (previous_pin >= 0)
