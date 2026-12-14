@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MPL-2.0
+/* Step 3 only. Physical high asserts controller reset. Start released. */
+/ {
+	gpio-export {
+		avr-reset {
+			gpio-export,name = "deneb-avr-reset";
+			gpios = <&gpio 17 GPIO_ACTIVE_HIGH>;
+			gpio-export,output = <0>;
+		};
+	};
+};

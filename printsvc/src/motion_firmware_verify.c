@@ -100,7 +100,11 @@ typedef enum {
     VERIFY_CACHE
 } verify_result_t;
 
-#ifndef DENEB_AVR_INSPECT_ONLY
+#if defined(DENEB_AVR_PROBE_ONLY) && defined(DENEB_AVR_INSPECT_ONLY)
+#error "Choose exactly one restricted AVR mode"
+#endif
+
+#if !defined(DENEB_AVR_INSPECT_ONLY) && !defined(DENEB_AVR_PROBE_ONLY)
 static void print_usage(const char *program)
 {
     fprintf(stderr,
@@ -440,6 +444,11 @@ static bool sleep_ms(int ms)
 
 static bool write_reset_level(char level)
 {
+#ifdef DENEB_AVR_PROBE_ONLY
+    /* The stock sysfs descriptor inverts the active-high reset signal.
+     * Our named GPIO 17 export exposes physical levels instead. */
+    level = level == '0' ? '1' : '0';
+#endif
     if (lseek(RESET_FD, 0, SEEK_SET) < 0 && errno != ESPIPE)
         return false;
     int64_t start = monotonic_ms();
@@ -633,8 +642,12 @@ static verify_result_t exchange_frame(const peer_t *peer, uint8_t *sequence,
     if (expected_reply_size != 0) {
         if (claimed_size < expected_reply_size)
             return VERIFY_TRUNCATED;
-        if (reply[expected_reply_size - 1] != STK_OK)
+        if (reply[expected_reply_size - 1] != STK_OK) {
+            /* The complete, checksum-valid response consumed this sequence.
+             * Use a fresh one for LEAVE, just as for a leading error. */
+            ++*sequence;
             return VERIFY_PROTOCOL;
+        }
     }
     if (actual_reply_size)
         *actual_reply_size = claimed_size;
@@ -731,6 +744,19 @@ static verify_result_t load_word_address(const peer_t *peer, uint8_t *sequence, 
     return exchange(peer, sequence, address, sizeof(address), reply, 2);
 }
 
+static verify_result_t read_flash_page(const peer_t *peer, uint8_t *sequence,
+                                       uint32_t page, uint8_t *reply)
+{
+    verify_result_t result = load_word_address(peer, sequence, page);
+    if (result != VERIFY_MATCH)
+        return result;
+    const uint8_t request[] = {
+        STK_READ_FLASH, (uint8_t)(FLASH_PAGE_BYTES >> 8),
+        (uint8_t)(FLASH_PAGE_BYTES & 0xff), 0x20
+    };
+    return exchange(peer, sequence, request, sizeof(request), reply, FLASH_PAGE_BYTES + 3);
+}
+
 static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence,
                                            const firmware_image_t *image)
 {
@@ -743,24 +769,13 @@ static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence
             ++start;
         if (start == end)
             continue;
-        while (!image_has_byte(image, end - 1))
-            --end;
-
-        /* The bootloader reads complete words. Compare only bytes in the HEX. */
-        start &= ~1u;
-        end = (end + 1) & ~1u;
-        verify_result_t result = load_word_address(peer, sequence, start);
-        if (result != VERIFY_MATCH)
-            return result;
-        uint32_t count = end - start;
-        const uint8_t read_flash[] = {
-            STK_READ_FLASH, (uint8_t)(count >> 8), (uint8_t)count, 0x20
-        };
-        result = exchange(peer, sequence, read_flash, sizeof(read_flash), reply, count + 3);
+        /* The Connect returned a bad trailing status on the short final
+         * read. Read a whole aligned page but compare only the HEX bytes. */
+        verify_result_t result = read_flash_page(peer, sequence, page, reply);
         if (result != VERIFY_MATCH)
             return result;
         for (uint32_t a = start; a < end; ++a) {
-            if (image_has_byte(image, a) && reply[2 + a - start] != image->bytes[a]) {
+            if (image_has_byte(image, a) && reply[2 + a - page] != image->bytes[a]) {
                 fprintf(stderr, "Flash mismatch at byte 0x%05lx\n", (unsigned long)a);
                 return VERIFY_MISMATCH;
             }
@@ -769,6 +784,7 @@ static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence
     return VERIFY_MATCH;
 }
 
+#ifndef DENEB_AVR_PROBE_ONLY
 static bool validate_cache_fd(void)
 {
     int flags = fcntl(CACHE_FD, F_GETFL);
@@ -909,16 +925,7 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
 
     /* Mandatory full readback verification across every programmed page. */
     for (uint32_t page = 0; page <= max_page; page += FLASH_PAGE_BYTES) {
-        verify_result_t result = load_word_address(peer, sequence, page);
-        if (result != VERIFY_MATCH)
-            return result;
-
-        const uint8_t read_flash[] = {
-            STK_READ_FLASH, (uint8_t)(FLASH_PAGE_BYTES >> 8),
-            (uint8_t)(FLASH_PAGE_BYTES & 0xff), 0x20
-        };
-        result = exchange(peer, sequence, read_flash, sizeof(read_flash),
-                          reply, FLASH_PAGE_BYTES + 3);
+        verify_result_t result = read_flash_page(peer, sequence, page, reply);
         if (result != VERIFY_MATCH)
             return result;
 
@@ -934,12 +941,13 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
     return VERIFY_MATCH;
 }
 
+#endif
+
 static verify_result_t run_controller(const peer_t *peer, const firmware_image_t *image,
                                       const verify_options_t *opts)
 {
     uint8_t sequence = 1;
     bool use_session = opts->session || opts->write_flash || peer->is_tty;
-    bool in_progmode = false;
     bool flash_mutated = false;
     verify_result_t result = VERIFY_MATCH;
 
@@ -947,20 +955,32 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
         result = sign_on(peer, &sequence);
         if (result != VERIFY_MATCH)
             return result;
+        /* ENTER can take effect even when its reply is lost or corrupt.
+         * Fall through to LEAVE without issuing any reads in that case. */
+        uint8_t enter_sequence = sequence;
         result = enter_progmode(peer, &sequence);
-        if (result != VERIFY_MATCH)
-            return result;
-        in_progmode = true;
+        if (result == VERIFY_PROTOCOL && sequence == enter_sequence) {
+            if (peer->is_tty)
+                (void)ioctl(peer->fd, TCFLSH, TCIFLUSH);
+            ++sequence;
+        }
     }
 
-    result = verify_signature(peer, &sequence);
+    if (result == VERIFY_MATCH)
+        result = verify_signature(peer, &sequence);
     if (result == VERIFY_MATCH) {
+#ifdef DENEB_AVR_PROBE_ONLY
+        puts("ATmega2560 signature matched");
+        fflush(stdout);
+        result = verify_flash_sparse(peer, &sequence, image);
+#else
         result = opts->write_flash
             ? program_and_verify_flash(peer, &sequence, image, opts, &flash_mutated)
             : verify_flash_sparse(peer, &sequence, image);
+#endif
     }
 
-    if (in_progmode) {
+    if (use_session) {
         if (result == VERIFY_MATCH) {
             result = leave_progmode(peer, &sequence);
         } else if (!flash_mutated &&
@@ -991,6 +1011,17 @@ int main(int argc, char **argv)
 #ifdef DENEB_AVR_INSPECT_ONLY
     if (argc != 2 || strcmp(argv[1], "--inspect") != 0) {
         fprintf(stderr, "Usage: %s --inspect 3<IMAGE.hex (inspection only)\n", argv[0]);
+        return VERIFY_USAGE;
+    }
+#elif defined(DENEB_AVR_PROBE_ONLY)
+    verify_options_t opts = {
+        .inspect = argc == 2 && strcmp(argv[1], "--inspect") == 0,
+        .baud = 250000,
+        .baud_set = true,
+        .reset = true,
+    };
+    if (!opts.inspect && (argc != 2 || strcmp(argv[1], "--probe") != 0)) {
+        fprintf(stderr, "Usage: %s --inspect or --probe (readback only)\n", argv[0]);
         return VERIFY_USAGE;
     }
 #else
@@ -1036,14 +1067,39 @@ int main(int argc, char **argv)
         return 0;
     }
 #ifndef DENEB_AVR_INSPECT_ONLY
+#ifdef DENEB_AVR_PROBE_ONLY
+    /* Defer termination and job control for the entire UART session.
+     * Release reset, finish readback and LEAVE, then restore the serial
+     * settings and drop both locks before delivering pending signals. */
+    sigset_t defer, original;
+    sigemptyset(&defer);
+    sigaddset(&defer, SIGHUP);
+    sigaddset(&defer, SIGINT);
+    sigaddset(&defer, SIGQUIT);
+    sigaddset(&defer, SIGTERM);
+    sigaddset(&defer, SIGTSTP);
+    sigaddset(&defer, SIGTTIN);
+    sigaddset(&defer, SIGTTOU);
+    if (sigprocmask(SIG_BLOCK, &defer, &original) < 0) {
+        free(image);
+        return VERIFY_RESET;
+    }
+#endif
     peer_t peer = {0};
     verify_result_t result;
+#ifndef DENEB_AVR_PROBE_ONLY
     if (opts.cache_fd && !validate_cache_fd()) {
         result = VERIFY_CACHE;
-    } else {
+    } else
+#endif
+    {
         result = open_peer(&peer, &opts);
         if (result == VERIFY_USAGE) {
+#ifdef DENEB_AVR_PROBE_ONLY
+            fputs("Probe requires a serial TTY on stdin\n", stderr);
+#else
             fprintf(stderr, "Option --baud requires a serial TTY on stdin\n");
+#endif
         } else if (result == VERIFY_MATCH && opts.reset) {
             result = pulse_reset_gpio(&peer);
         }
@@ -1051,6 +1107,9 @@ int main(int argc, char **argv)
             result = run_controller(&peer, image, &opts);
         close_peer(&peer);
     }
+#ifdef DENEB_AVR_PROBE_ONLY
+    (void)sigprocmask(SIG_SETMASK, &original, NULL);
+#endif
     free(image);
 
     static const char *const errors[] = {
@@ -1062,13 +1121,18 @@ int main(int argc, char **argv)
         [VERIFY_PROTOCOL] = "Invalid STK500v2 controller reply",
         [VERIFY_BUSY] = "Controller serial device is busy",
         [VERIFY_RESET] = "Controller reset GPIO unavailable",
+#ifndef DENEB_AVR_PROBE_ONLY
         [VERIFY_PROGRAM] = "Controller flash programming failed",
         [VERIFY_CACHE] = "Firmware cache receipt invalidation failed"
+#endif
     };
     if (result == VERIFY_MATCH) {
-        puts(opts.write_flash
-             ? "ATmega2560 application image programmed and verified by readback"
-             : "ATmega2560 application image bytes verified by readback");
+#ifndef DENEB_AVR_PROBE_ONLY
+        if (opts.write_flash)
+            puts("ATmega2560 application image programmed and verified by readback");
+        else
+#endif
+            puts("ATmega2560 application image bytes verified by readback");
     } else if (result != VERIFY_MISMATCH && result != VERIFY_USAGE) {
         fprintf(stderr, "%s\n", errors[result]);
     }

@@ -19,12 +19,12 @@
 #   - GPIO 19 starts high, GPIO 38 is input only, and the buzzer on GPIO 18
 #     has no consumer. PWM stays disabled.
 #
-# usage: image/check-ramboot.sh --image FILE --dtb FILE [--kernel FILE] [--dtc BIN]
+# usage: image/check-ramboot.sh --image FILE --dtb FILE [--kernel FILE] [--dtc BIN] [--avr-probe]
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s --image FILE --dtb FILE [--kernel FILE] [--dtc BIN]\n' "$0" >&2
+    printf 'usage: %s --image FILE --dtb FILE [--kernel FILE] [--dtc BIN] [--avr-probe]\n' "$0" >&2
     exit 2
 }
 
@@ -33,8 +33,13 @@ dtb_file=''
 kernel_file=''
 dtc_bin='dtc'
 
+avr_probe=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --avr-probe)
+            avr_probe=1
+            shift
+            ;;
         --image)
             [ "$#" -ge 2 ] || usage
             image_file=$2
@@ -241,7 +246,7 @@ if ! "$dtc_bin" -I dtb -O dts -- "$dtb_file" > "$dts_file"; then
 elif [ ! -s "$dts_file" ]; then
     fail "dtc produced empty DTS output for $dtb_file"
 else
-    dts_issues=$(awk '
+    dts_issues=$(awk -v avr_probe="$avr_probe" '
         function trim(s) {
             sub(/^[[:space:]]+/, "", s)
             sub(/[[:space:]]+$/, "", s)
@@ -553,6 +558,11 @@ else
             check_cells(gpio_node, "#gpio-cells", "2")
             check_export(light, "deneb-backlight", 19)
             check_cells(light, "gpio-export,output", "1")
+            if (avr_probe) {
+                avr = exports "/avr-reset"
+                check_export(avr, "deneb-avr-reset", 17)
+                check_cells(avr, "gpio-export,output", "0")
+            }
             check_export(button, "deneb-reset", 38)
             if ((button SUBSEP "gpio-export,output") in props)
                 print "reset button must be input only"
@@ -572,7 +582,7 @@ else
                     print mux " must select gpio"
             }
 
-            # Five GPIO descriptors and one direct GPIO interrupt (touch).
+            # Only the explicit probe adds a controller reset descriptor.
             # The pinned tree uses simple interrupt specifiers throughout.
             check_cells("/leds/system", "gpios", gc[1] " 44 1")
             for (p in props) {
@@ -584,6 +594,7 @@ else
                     print pair[1] " unexpected " pair[2]
                 if (pair[2] !~ /(^|-)gpios?$/) continue
                 if (pair[1] == panel && pair[2] ~ /^(dc|reset)-gpios$/) continue
+                if (avr_probe && pair[1] == avr && pair[2] == "gpios") continue
                 if (pair[2] == "gpios" && (pair[1] == light || pair[1] == button || pair[1] == "/leds/system")) continue
                 print pair[1] " unexpected GPIO consumer " pair[2]
             }

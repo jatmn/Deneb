@@ -68,6 +68,11 @@ typedef enum {
     SIM_WRITE_PROGRAM_FAIL,
     SIM_WRITE_READBACK_MISMATCH,
     SIM_WRITE_DISCONNECT_MIDWRITE,
+    SIM_PTY_PROBE,
+    SIM_PTY_PROBE_ENTER_LOST,
+    SIM_PTY_PROBE_ENTER_CORRUPT,
+    SIM_PTY_PROBE_BAD_TAIL,
+    SIM_PTY_PROBE_BROKEN_PIPE,
     SIM_PTY_READ_RETRY_NOISE,
     SIM_PTY_WRITE_COMPACT,
     SIM_PTY_DISCONNECT
@@ -153,9 +158,11 @@ static void reply(int fd, uint8_t sequence, const uint8_t *data, size_t len,
     write_exact(fd, frame, send_size);
 }
 
-static void expect_flash_read(int fd, uint8_t sequence, uint32_t word,
-                              const uint8_t *payload, size_t count, bool slow_reply)
+static void expect_page_reply(int fd, uint8_t sequence, uint32_t word,
+                              const uint8_t *payload, size_t count, bool slow_reply,
+                              uint8_t trailing_status)
 {
+    assert(count == 256 && word % 128 == 0 && word < 0x1f000);
     const uint8_t address[] = { 0x06, 0x80, (uint8_t)(word >> 16),
                                 (uint8_t)(word >> 8), (uint8_t)word };
     expect_request(fd, sequence, address, sizeof(address));
@@ -171,7 +178,14 @@ static void expect_flash_read(int fd, uint8_t sequence, uint32_t word,
     uint8_t response[256 + 3] = { 0x14, 0 };
     assert(count <= 256);
     memcpy(response + 2, payload, count);
+    response[2 + count] = trailing_status;
     reply(fd, (uint8_t)(sequence + 1), response, count + 3, PEER_MATCH);
+}
+
+static void expect_flash_read(int fd, uint8_t sequence, uint32_t word,
+                              const uint8_t *payload, size_t count, bool slow_reply)
+{
+    expect_page_reply(fd, sequence, word, payload, count, slow_reply, 0);
 }
 
 static void simulate_controller(int fd, peer_case_t scenario)
@@ -194,15 +208,15 @@ static void simulate_controller(int fd, peer_case_t scenario)
             return;
     }
 
-    /* Include arbitrary bytes outside the records in the transported words. */
-    uint8_t low[] = { 0x95, 0xaa, 0x11, 0x22, 0x00, 0xff };
+    /* Include arbitrary bytes outside the records in the returned pages. */
+    uint8_t low[256] = { 0x95, 0xaa, 0x11, 0x22, 0x00, 0xff };
     expect_flash_read(fd, 4, 0, low, sizeof(low), scenario == PEER_MATCH);
     uint8_t page[256] = { [0] = 0x42, [255] = 0xf0 };
     expect_flash_read(fd, 6, 0x0080, page, sizeof(page), false);
-    expect_flash_read(fd, 8, 0x0810, (uint8_t[]){ 0x55, 0x31 }, 2, false);
-    expect_flash_read(fd, 10, 0x10000, (uint8_t[]){ 0x81, 0x56 }, 2, false);
+    expect_flash_read(fd, 8, 0x0800, (uint8_t[256]){ [32] = 0x55, 0x31 }, 256, false);
+    expect_flash_read(fd, 10, 0x10000, (uint8_t[256]){ 0x81, 0x56 }, 256, false);
     uint8_t last_byte = scenario == PEER_MISMATCH ? 0x7a : 0x79;
-    expect_flash_read(fd, 12, 0x1efff, (uint8_t[]){ 0x0c, last_byte }, 2, false);
+    expect_flash_read(fd, 12, 0x1ef80, (uint8_t[256]){ [254] = 0x0c, last_byte }, 256, false);
 }
 
 static void expect_sign_on(int fd, uint8_t *seq, const char *sig, bool with_noise)
@@ -222,10 +236,15 @@ static void expect_sign_on(int fd, uint8_t *seq, const char *sig, bool with_nois
     ++*seq;
 }
 
-static void expect_enter_progmode(int fd, uint8_t *seq)
+static void expect_enter_request(int fd, uint8_t seq)
 {
     const uint8_t req[] = { 0x10, 200, 100, 25, 32, 0, 0x53, 3, 0xac, 0x53, 0x00, 0x00 };
-    expect_request(fd, *seq, req, sizeof(req));
+    expect_request(fd, seq, req, sizeof(req));
+}
+
+static void expect_enter_progmode(int fd, uint8_t *seq)
+{
+    expect_enter_request(fd, *seq);
     reply(fd, *seq, (uint8_t[]){ 0x10, 0x00 }, 2, PEER_MATCH);
     ++*seq;
 }
@@ -272,6 +291,12 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     memset(flash, 0xaa, sizeof(flash));
     uint8_t seq = 1;
 
+    const bool failed_entry = mode == SIM_PTY_PROBE_ENTER_LOST ||
+                              mode == SIM_PTY_PROBE_ENTER_CORRUPT;
+    const bool probe = mode == SIM_PTY_PROBE || failed_entry ||
+                       mode == SIM_PTY_PROBE_BROKEN_PIPE || mode == SIM_PTY_PROBE_BAD_TAIL;
+    if (probe)
+        assert(reset_read_fd >= 0);
     int64_t reset_released_ms = -1;
     if (reset_read_fd >= 0) {
         uint8_t lv0 = 0, lv1 = 0;
@@ -279,12 +304,16 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         int64_t t0 = monotonic_ms();
         read_exact(reset_read_fd, &lv1, 1);
         int64_t t1 = monotonic_ms();
-        assert(lv0 == '0' && lv1 == '1');
-        assert(t1 - t0 >= 15);
+        if (probe)
+            assert(lv0 == '1' && lv1 == '0');
+        else
+            assert(lv0 == '0' && lv1 == '1');
+        /* 20 ms pulse with allowance for scheduling on a shared runner. */
+        assert(t1 - t0 >= 15 && t1 - t0 <= 100);
         reset_released_ms = t1;
     }
 
-    if (mode == SIM_PTY_READ_RETRY_NOISE) {
+    if (mode == SIM_PTY_READ_RETRY_NOISE || probe) {
         /*
          * Verify the 150 ms settle wait after reset, then exercise both
          * timeout retry (attempt 1 dropped) and stale-sequence protocol retry
@@ -296,19 +325,29 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
             assert(monotonic_ms() - reset_released_ms >= 135);
         struct termios2 tio;
         assert(ioctl(fd, TCGETS2, &tio) == 0);
-        assert(tio.c_ispeed == 115200 && tio.c_ospeed == 115200);
+        unsigned int baud = probe ? 250000 : 115200;
+        assert(tio.c_ispeed == baud && tio.c_ospeed == baud);
         expect_request(fd, 2, (uint8_t[]){ 0x01 }, 1);
         reply(fd, 99, (uint8_t[]){ 0x01, 0x00, 8, 'S', 'T', 'K', '5', '0', '0', '_', '2' },
               11, PEER_MATCH);
         seq = 3;
         expect_sign_on(fd, &seq, "STK500_2", true);
+        if (failed_entry) {
+            expect_enter_request(fd, seq);
+            if (mode == SIM_PTY_PROBE_ENTER_CORRUPT)
+                reply(fd, seq, (uint8_t[]){ 0x10, 0x00 }, 2, PEER_CHECKSUM);
+            ++seq;
+            expect_leave_progmode(fd, &seq, 0x00);
+            return;
+        }
         expect_enter_progmode(fd, &seq);
         expect_signature_reads(fd, &seq, false);
-        uint8_t p0[4] = { 0x11, 0x22, 0x33, 0x44 };
+        uint8_t p0[256] = { 0x11, 0x22, 0x33, 0x44 };
         expect_flash_read(fd, seq, 0, p0, sizeof(p0), false);
         seq = (uint8_t)(seq + 2);
-        uint8_t p2[4] = { 0xee, 0x55, 0xaa, 0xdd };
-        expect_flash_read(fd, seq, 0x0100, p2, sizeof(p2), false);
+        uint8_t p2[256] = { 0xee, 0x55, 0xaa, 0xdd, [255] = 0xfe };
+        expect_page_reply(fd, seq, 0x0100, p2, sizeof(p2), false,
+                          mode == SIM_PTY_PROBE_BAD_TAIL ? 0x20 : 0);
         seq = (uint8_t)(seq + 2);
         expect_leave_progmode(fd, &seq, 0x00);
         return;
@@ -353,10 +392,10 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     }
 
     if (mode == SIM_SESSION_READ_OK || mode == SIM_SESSION_BAD_LEAVE) {
-        uint8_t p0[4] = { 0x11, 0x22, 0x33, 0x44 };
+        uint8_t p0[256] = { 0x11, 0x22, 0x33, 0x44 };
         expect_flash_read(fd, seq, 0, p0, sizeof(p0), false);
         seq = (uint8_t)(seq + 2);
-        uint8_t p2[4] = { 0xee, 0x55, 0xaa, 0xdd };
+        uint8_t p2[256] = { 0xee, 0x55, 0xaa, 0xdd };
         expect_flash_read(fd, seq, 0x0100, p2, sizeof(p2), false);
         seq = (uint8_t)(seq + 2);
         expect_leave_progmode(fd, &seq, mode == SIM_SESSION_BAD_LEAVE ? 0xc0 : 0x00);
@@ -749,6 +788,8 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     char sync_byte = 0;
     assert(read(ready_pipe[0], &sync_byte, 1) == 0);
     assert(close(ready_pipe[0]) == 0);
+    if (sim_mode == SIM_PTY_PROBE_BROKEN_PIPE)
+        assert(close(output[0]) == 0);
 
     if (!hold_printsvc_lock && slave_open_flags == O_RDWR) {
         simulate_bootloader(master, sim_mode, attach_reset ? reset_pipe[0] : -1,
@@ -759,7 +800,13 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         }
     }
 
-    collect_child(child, output[0], expected, exit_code, true);
+    if (sim_mode == SIM_PTY_PROBE_BROKEN_PIPE) {
+        int status;
+        assert(waitpid(child, &status, 0) == child);
+        assert(WIFEXITED(status) && WEXITSTATUS(status) == exit_code);
+    } else {
+        collect_child(child, output[0], expected, exit_code, true);
+    }
 
     /* Verify original TTY termios2 settings were restored before exit. */
     if (!hold_printsvc_lock && master >= 0) {
@@ -812,7 +859,7 @@ static void write_image(const char *path, const char *image, size_t size)
 
 int main(int argc, char **argv)
 {
-    assert(argc >= 2 && argc <= 4);
+    assert(argc >= 2 && argc <= 5);
     const char *binary = argv[1];
     const char *fsync_probe = (argc >= 3) ? argv[2] : NULL;
     const char *tmp = getenv("TMPDIR");
@@ -902,7 +949,7 @@ int main(int argc, char **argv)
                     SIM_SESSION_READ_OK, "Usage: ", 2, false);
     run_socket_case(binary, inspect, image_path, 1, PEER_UNUSED, false,
                     SIM_SESSION_READ_OK, "992 pages, exclusive end 0x3e000", 0, false);
-    if (argc == 4) {
+    if (argc >= 4) {
         run_socket_case(binary, inspect, argv[3], 1, PEER_UNUSED, false,
                         SIM_SESSION_READ_OK, "Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900\n", 0, true);
         run_socket_case(binary, write_args, argv[3], 0, PEER_UNUSED, true,
@@ -912,6 +959,26 @@ int main(int argc, char **argv)
 
     /* Compact multi-page image tests for session and write-flash negative paths. */
     write_image(image_path, compact_image, sizeof(compact_image) - 1);
+
+    if (argc == 5) {
+        const char *probe_args[] = { "--probe", NULL };
+        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
+                     SIM_PTY_PROBE, "ATmega2560 signature matched\n"
+                     "ATmega2560 application image bytes verified by readback\n", 0);
+        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, true,
+                     SIM_PTY_PROBE, "Controller serial device is busy\n", 11);
+        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
+                     SIM_PTY_PROBE_ENTER_LOST, "Controller reply timed out\n", 6);
+        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
+                     SIM_PTY_PROBE_ENTER_CORRUPT, "Invalid STK500v2 controller reply\n", 9);
+        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
+                     SIM_PTY_PROBE_BROKEN_PIPE, NULL, 0);
+        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
+                     SIM_PTY_PROBE_BAD_TAIL, "ATmega2560 signature matched\n"
+                     "Invalid STK500v2 controller reply\n", 9);
+        run_socket_case(argv[4], probe_args, image_path, 1, PEER_UNUSED, false,
+                        SIM_SESSION_READ_OK, "Probe requires a serial TTY on stdin\n", 2, true);
+    }
 
     const char *session_args[] = { "--session", NULL };
     run_socket_case(binary, session_args, image_path, 0, PEER_UNUSED, true,
@@ -1070,10 +1137,10 @@ int main(int argc, char **argv)
         assert(deneb_serial_open(&blocked, slave_name, 250000) != 0);
         expect_enter_progmode(master, &seq);
         expect_signature_reads(master, &seq, false);
-        uint8_t p0[4] = { 0x11, 0x22, 0x33, 0x44 };
+        uint8_t p0[256] = { 0x11, 0x22, 0x33, 0x44 };
         expect_flash_read(master, seq, 0, p0, sizeof(p0), false);
         seq = (uint8_t)(seq + 2);
-        uint8_t p2[4] = { 0xee, 0x55, 0xaa, 0xdd };
+        uint8_t p2[256] = { 0xee, 0x55, 0xaa, 0xdd };
         expect_flash_read(master, seq, 0x0100, p2, sizeof(p2), false);
         seq = (uint8_t)(seq + 2);
         expect_leave_progmode(master, &seq, 0x00);
@@ -1189,10 +1256,10 @@ int main(int argc, char **argv)
         assert(deneb_serial_open(&blocked, slave_name, 250000) != 0);
         expect_enter_progmode(master, &seq);
         expect_signature_reads(master, &seq, false);
-        uint8_t p0[4] = { 0x11, 0x22, 0x33, 0x44 };
+        uint8_t p0[256] = { 0x11, 0x22, 0x33, 0x44 };
         expect_flash_read(master, seq, 0, p0, sizeof(p0), false);
         seq = (uint8_t)(seq + 2);
-        uint8_t p2[4] = { 0xee, 0x55, 0xaa, 0xdd };
+        uint8_t p2[256] = { 0xee, 0x55, 0xaa, 0xdd };
         expect_flash_read(master, seq, 0x0100, p2, sizeof(p2), false);
         seq = (uint8_t)(seq + 2);
         expect_leave_progmode(master, &seq, 0x00);

@@ -92,7 +92,7 @@ For garbled replies or a repeating packet, see
 [Unreliable USB serial adapters](#unreliable-usb-serial-adapters).
 
 Step 3 adds `deneb-avr`, a separate native verifier in `/usr/sbin`.
-The RAM build accepts only `--inspect` and has no startup action or
+The default RAM verifier accepts only `--inspect` and has no startup action or
 controller access. Its [offline test](../docs/evidence/AVR_APPLICATION_REHEARSAL_2026-12-11.md)
 needs only the carried file. Physical programming remains unproven.
 
@@ -100,6 +100,37 @@ The [storage inventory](../docs/evidence/OPENWRT_SD_STORAGE_2026-12-11.md)
 can confirm partition enumeration. Expect `no-writable-volume` for an
 otherwise eligible partitioned card because this RAM image does not
 mount it. Writable storage remains unproven.
+
+## Step 3 controller readback
+
+The separate **Deneb image** manual workflow input `avr_probe` builds
+`deneb-avr-probe`. Use a full build with both other diagnostics off.
+Locally, use `image/build.sh --avr-probe` in a fresh work directory
+without a target cache. Check the artifact checksums, the
+`-avr-probe.bin` suffix and the metadata fields `avr_probe=1` and
+`target_build_source=built`.
+
+**Get owner approval before booting this profile.** It drives GPIO 17
+low at boot to keep the controller out of reset. The
+[stock source](../docs/evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#pins)
+describes a physically active-high line. The named export
+`/sys/class/gpio/deneb-avr-reset` exposes physical levels with fixed
+direction. The normal image has no such export. No verifier runs at boot.
+
+Follow the [supervised RAM procedure](#during-a-supervised-ram-boot).
+With the printer idle and no alerts, confirm fresh controller readings
+and zero heater targets. Confirm the named export has `active_low=0`
+and `value=0`. Check the carried HEX with `--inspect`. Obtain explicit
+permission for one reset pulse. Stop the status service, confirm it
+released the UART and use the [probe descriptor contract](../printsvc/README.md#motion-controller-verification-and-programming).
+The probe defers Ctrl-C, Ctrl-Z, hangup and termination through readback
+and serial cleanup. If the reply to the command to enter programming
+mode is missing or malformed, it skips readback and attempts to leave
+the session while the link is available.
+
+Stop on any fault. Check that reset returned low and the serial lock
+was released. Restart the status service and confirm fresh readings
+before recording a successful session. No step authorizes programming.
 
 ## Interactive RAM preview
 

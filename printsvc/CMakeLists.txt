@@ -278,16 +278,19 @@ if(BUILD_HOST_STUB)
     )
     target_link_libraries(deneb-motion-firmware-verify-fsync-probe PRIVATE -Wl,--wrap=fsync)
 
+    add_executable(deneb-avr-probe src/motion_firmware_verify.c)
+    target_compile_definitions(deneb-avr-probe PRIVATE DENEB_AVR_PROBE_ONLY)
     add_executable(deneb-motion-firmware-verify-tests tests/test_motion_firmware_verify.c)
     target_link_libraries(deneb-motion-firmware-verify-tests PRIVATE deneb-printsvc-core)
     add_dependencies(deneb-motion-firmware-verify-tests
         deneb-motion-firmware-verify
-        deneb-motion-firmware-verify-fsync-probe)
+        deneb-motion-firmware-verify-fsync-probe deneb-avr-probe)
     add_test(NAME deneb-motion-firmware-verify-tests
         COMMAND deneb-motion-firmware-verify-tests
                 "$<TARGET_FILE:deneb-motion-firmware-verify>"
                 "$<TARGET_FILE:deneb-motion-firmware-verify-fsync-probe>"
-                "${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex")
+                "${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex"
+                "$<TARGET_FILE:deneb-avr-probe>")
     set_tests_properties(deneb-motion-firmware-verify-tests PROPERTIES TIMEOUT 15)
 endif()
 

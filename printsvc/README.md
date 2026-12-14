@@ -146,6 +146,17 @@ caller owns file and device selection through inherited descriptors:
 application span without opening a peer or touching the reset line. See
 [the application rehearsal](../docs/evidence/AVR_APPLICATION_REHEARSAL_2026-12-11.md).
 
+The [Step 3 RAM diagnostic](../image/README.md#step-3-controller-readback)
+builds the same source with `DENEB_AVR_PROBE_ONLY`. Only `--inspect` and
+`--probe` are available. The latter takes a read-write `/dev/ttyS1` on
+stdin, the carried HEX on fd 3 and the writable
+`/sys/class/gpio/deneb-avr-reset/value` on fd 4. The supervisor must
+verify those bindings. The probe validates the HEX and locks the TTY
+at 250000 baud before pulsing GPIO 17 high for 20 ms and releasing it
+low. It reports the ATmega2560 signature separately before comparing
+each byte specified in the HEX. It cannot program flash or update a
+receipt. The remaining options below apply to the unrestricted tool.
+
 Default invocation (`deneb-motion-firmware-verify 3<IMAGE.hex`) is strictly
 read-only and sends no write or erase commands. Over a connected local stream
 socket without `--session` or `--write-flash`, it runs the read-only signature
@@ -187,8 +198,11 @@ accepts data (00), EOF (01), extended segment address (02), and extended linear
 address (04) records. It rejects invalid lengths or checksums, overlapping data,
 and records that wrap around their 16-bit offset window. Allowed application byte
 addresses run from `0x00000` to `0x3dfff`, reserving the maximum 8 KiB boot area.
-Read-only readback uses whole words within populated 256-byte pages and compares
-only bytes supplied by the image, including explicit `0xff` bytes. A success
+Read-only readback skips empty pages and requests all 256 bytes of each
+populated page, including the last one. The controller returned an invalid
+trailing status on a [short final read](../docs/evidence/AVR_RAM_PROBE_2026-12-13.md).
+Both status bytes must indicate success. Only bytes supplied by the image
+are compared, including explicit `0xff` bytes. A success
 therefore attests to the listed application bytes and the expected ATmega2560
 signature. The normal service's local image digest and cached programming
 receipt remain separate from fresh readback and programming.
