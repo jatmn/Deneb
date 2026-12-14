@@ -4,8 +4,10 @@
 #include "print_profile.h"
 #include "system_language.h"
 #include "frame_light.h"
+#include "settings_store.h"
 
 #include <assert.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
@@ -41,6 +43,20 @@ int backend_send_gcode(const char *gcode)
 }
 
 static mode_t fail_sync;
+static bool delay_exit;
+static pid_t delayed;
+int __real_kill(pid_t pid, int sig);
+int __wrap_kill(pid_t pid, int sig)
+{
+    /* Model an outstanding commit still in kernel I/O after SIGKILL. */
+    if (delay_exit && sig == SIGKILL) {
+        if (pid > 0)
+            delayed = pid;
+        return 0;
+    }
+    return __real_kill(pid, sig);
+}
+
 int __real_fsync(int fd);
 int __wrap_fsync(int fd)
 {
@@ -96,6 +112,10 @@ static void create_uci(void)
           "    if [ -e stall-commit ]; then exec /bin/sleep 20; fi\n"
           "    test ! -e fail-commit\n"
           "    while IFS='=' read -r key value; do\n"
+          "        i=0\n"
+          "        while [ -e delay ] && [ \"$i\" -lt 250 ]; do\n"
+          "            /bin/sleep 0.02; i=$((i+1))\n"
+          "        done\n"
           "        echo \"$value\" > \"$key\"\n"
           "    done < \"$delta\"\n"
           "    if [ -e stall-after-commit ]; then exec /bin/sleep 20; fi ;;\n"
@@ -104,16 +124,40 @@ static void create_uci(void)
     assert(!fclose(f) && !chmod("uci", 0700) && !setenv("PATH", ".", 1));
 }
 
-static void check_restart(void)
+static void fresh_process(const char *mode)
 {
     pid_t child = fork();
     assert(child >= 0);
     if (!child) {
-        execl("/proc/self/exe", "deneb-setup-tests", "--restart", (char *)NULL);
+        execl("/proc/self/exe", "deneb-setup-tests", mode, (char *)NULL);
         _exit(1);
     }
     int status;
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static void test_delayed_commit(void)
+{
+    FILE *flag = fopen("delay", "wx");
+    assert(flag && !fclose(flag));
+    delay_exit = true;
+    alarm(4);
+    assert(deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
+           DENEB_SAVE_UNCONFIRMED);
+    delay_exit = false;
+    assert(delayed > 0 && waitpid(delayed, NULL, WNOHANG) == 0);
+    assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0);
+    fresh_process("--busy");
+    assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
+    assert(!unlink("delay"));
+    int status;
+    assert(waitpid(delayed, &status, 0) == delayed && WIFEXITED(status) && !WEXITSTATUS(status));
+    alarm(0);
+    assert(!unlink("deneb.system.language"));
+    int idle = deneb_background_action_exclusive(DENEB_SETUP_LOCK);
+    assert(idle >= 0 && !close(idle));
+    fresh_process("--available");
+    assert(!unlink("deneb.system.nozzle_size"));
 }
 
 static lv_obj_t *blank(void)
@@ -316,7 +360,7 @@ static void test_setup(void)
     assert(access(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY, F_OK) < 0 && errno == ENOENT);
     assert(access(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY, F_OK) < 0 && errno == ENOENT);
     choose_light(true);
-    check_restart();
+    fresh_process("--restart");
     assert(!unlink(".uci/deneb") && !rmdir(".uci"));
     assert(!unlink("deneb.frame_light") && !unlink(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
     assert(!unlink(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY));
@@ -390,6 +434,11 @@ static void test_invalid_marker(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && (!strcmp(argv[1], "--busy") || !strcmp(argv[1], "--available"))) {
+        int rc = deneb_settings_save("deneb.system.nozzle_size", "deneb.system.nozzle_size=0.6");
+        assert(rc == (!strcmp(argv[1], "--busy") ? -1 : 0));
+        return 0;
+    }
     if (argc > 1) {
         assert(argc == 2 && !strcmp(argv[1], "--restart") && setup_complete());
         char language[16], nozzle[16];
@@ -404,6 +453,7 @@ int main(int argc, char **argv)
     char tmp[] = "./setup-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     create_uci();
+    test_delayed_commit();
     lv_init();
     deneb_fonts_init();
     assert(!locale_init("en"));
@@ -419,7 +469,7 @@ int main(int argc, char **argv)
     test_continue_once();
     locale_deinit();
     lv_deinit();
-    assert(!unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
+    assert(!unlink("deneb-settings.lock") && !unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
     assert(!chdir("..") && !rmdir(tmp));
     return 0;
 }

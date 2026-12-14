@@ -7,6 +7,7 @@
 #include "print_state_rules.h"
 #include "settings_store.h"
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -50,9 +51,15 @@ static void browser_load(material_browser_t *b)
     if (!dir)
         return;
     int fd = dirfd(dir);
-    struct dirent *ent;
+    bool failed = false;
     unsigned scanned = 0;
-    while ((ent = readdir(dir))) {
+    for (;;) {
+        errno = 0;
+        struct dirent *ent = readdir(dir);
+        if (!ent) {
+            failed = errno != 0;
+            break;
+        }
         if (++scanned > 512) { b->limited = true; break; }
         deneb_material_record_t item;
         if (ent->d_name[0] == '.' || deneb_material_catalog_read(fd, ent->d_name, &item) ||
@@ -71,7 +78,7 @@ static void browser_load(material_browser_t *b)
             b->limited = true;
         }
     }
-    if (!deneb_material_catalog_finish(dir, &lease)) {
+    if (!deneb_material_catalog_finish(dir, &lease) || failed) {
         b->count = builtins;
         b->limited = false;
         return;

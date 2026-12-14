@@ -104,6 +104,7 @@
   "material.move_finished": "材料移动完成",
   "material.set_fmt": "材料已设置：%s",
   "material.importing": "正在导入材料配置...",
+  "material.import_stopped_fmt": "导入已停止。已确认 %s 项，另有一项保存结果未知。请勿重试。",
   "jog.z_home": "Z 归零",
   "update.tap_again_fmt": "再次点击 %s 进行安装",
   "update.check_releases": "检查 Deneb 发布",

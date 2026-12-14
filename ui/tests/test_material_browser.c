@@ -11,6 +11,24 @@ static const char id[] = "11111111-0000-0000-0000-000000000001";
 static bool card_ready, card_current, change_on_close;
 static unsigned leases;
 
+/* Inject an enumeration error only after a complete imported row. */
+static bool fail_after_profile, fail_next_read;
+struct dirent *__real_readdir(DIR *dir);
+struct dirent *__wrap_readdir(DIR *dir)
+{
+    if (fail_next_read) {
+        fail_next_read = false;
+        errno = EIO;
+        return NULL;
+    }
+    struct dirent *entry = __real_readdir(dir);
+    if (fail_after_profile && entry && strstr(entry->d_name, id)) {
+        fail_after_profile = false;
+        fail_next_read = true;
+    }
+    return entry;
+}
+
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     if (!card_ready)
@@ -259,6 +277,15 @@ int main(void)
     free(stock);
     change_on_close = false;
     card_current = true;
+    fail_after_profile = true;
+    browser_load(&b);
+    assert(!fail_after_profile && !fail_next_read && !leases && !b.limited);
+    assert(b.count == deneb_print_profile_material_choice_count());
+    fail_after_profile = true;
+    assert(!deneb_material_catalog_build_response("[{}]", "profiles", &stock, &length));
+    assert(!fail_after_profile && !fail_next_read && !leases);
+    assert(length == 4 && !strcmp(stock, "[{}]"));
+    free(stock);
     browser_load(&b);
     assert(b.count == deneb_print_profile_material_choice_count() + 1);
     unsigned last = b.count - 1;

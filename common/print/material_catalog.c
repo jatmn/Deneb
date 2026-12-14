@@ -173,6 +173,13 @@ static int displayable(const char *s)
     return 1;
 }
 
+/* Labels go directly into JSON strings. Keep quotes, escapes and control
+ * bytes out of every field, both on publication and on readback. */
+static bool safe_labels(const deneb_material_record_t *record)
+{
+    return displayable(record->brand) && displayable(record->type) && displayable(record->color);
+}
+
 static int parse_material_fd(int fd, char *guid, size_t guid_sz,
                              int *version, deneb_material_record_t *record)
 {
@@ -235,8 +242,7 @@ static int parse_material_fd(int fd, char *guid, size_t guid_sz,
     }
 
 done:
-    if (extra[0].done != 1 || extra[1].done != 1 || extra[2].done != 1 ||
-        !displayable(record->brand) || !displayable(record->type) || !displayable(record->color))
+    if (extra[0].done != 1 || extra[1].done != 1 || extra[2].done != 1)
         record->brand[0] = '\0';
     return result;
 }
@@ -299,7 +305,7 @@ int deneb_material_catalog_read(int directory, const char *name, deneb_material_
     int n = 0;
     if (sscanf(data + end, ",\"brand\":\"%39[^\"]\",\"type\":\"%39[^\"]\",\"color\":\"%39[^\"]\"}%n",
                record->brand, record->type, record->color, &n) != 3 || !n || data[end+n] ||
-        !displayable(record->brand) || !displayable(record->type) || !displayable(record->color))
+        !safe_labels(record))
         return -1;
     return 0;
 }
@@ -499,7 +505,7 @@ static int store_at(int root, const char *catalog_dir, const char *path,
         snprintf(name, sizeof(name), "%s.json", stored_guid);
     }
 #endif
-    int n = record.brand[0] ?
+    int n = safe_labels(&record) ?
         snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\",\"type\":\"%s\",\"color\":\"%s\"}",
                  stored_guid, *version, record.brand, record.type, record.color) :
         snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d}", stored_guid, *version);
@@ -675,8 +681,14 @@ int deneb_material_catalog_build_response(const char *stock_json,
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     DIR *dir = deneb_material_catalog_open(catalog_dir, &lease);
     if (dir) {
-        struct dirent *ent;
-        while ((ent = readdir(dir))) {
+        for (;;) {
+            errno = 0;
+            struct dirent *ent = readdir(dir);
+            if (!ent) {
+                if (errno)
+                    count = 0;
+                break;
+            }
             deneb_material_record_t saved;
             if (ent->d_name[0] == '.' || !strstr(ent->d_name, ".json") ||
                 deneb_material_catalog_read(dirfd(dir), ent->d_name, &saved) ||
