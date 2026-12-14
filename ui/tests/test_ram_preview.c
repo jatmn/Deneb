@@ -76,7 +76,7 @@ struct dirent *__wrap_readdir(DIR *dir)
         errno = EIO;
     return entry;
 }
-static _Atomic enum usb_status usb_state = USB_CLOSED;
+static atomic_bool usb_present;
 static atomic_uint mount_id = 10;
 bool usb_media_root(unsigned long long expected, char *path, size_t size)
 {
@@ -97,19 +97,7 @@ unsigned long long usb_media_id(int fd)
         if (!access(S_ISDIR(st.st_mode) ? "wrong-directory" : "wrong-file", F_OK))
             return atomic_load(&mount_id) + 1;
     }
-    return usb_state == USB_OPEN ? atomic_load(&mount_id) : 0;
-}
-static bool usb_busy;
-static unsigned changes;
-enum usb_status usb_media_status(void) { return usb_state; }
-bool usb_media_set(bool open_drive)
-{
-    ++changes;
-    assert(open_drive ? usb_state == USB_CLOSED : usb_state == USB_OPEN || usb_state == USB_STALE);
-    if (usb_busy)
-        return false;
-    usb_state = open_drive ? USB_OPEN : USB_CLOSED;
-    return true;
+    return usb_present ? atomic_load(&mount_id) : 0;
 }
 static deneb_sd_state_t media = DENEB_SD_MISSING;
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
@@ -453,12 +441,10 @@ static void check_usb_review(void)
     lv_obj_t *refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     assert(!has_text(root(), "test.gcode"));
-    usb_state = USB_UNAVAILABLE;
-    screen_print.refresh();
     assert(!close(open("hold-scan", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     assert(!sem_init(&scan_reaped, 0, 0));
     atomic_store(&freeze_deadline, true);
-    usb_state = USB_OPEN;
+    usb_present = true;
     screen_print.refresh();
     wait_for_marker("reading");
     screen_print.refresh();
@@ -494,13 +480,13 @@ static void check_usb_review(void)
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(has_text(root(), locale_get("usb.waiting")));
-    usb_state = USB_CLOSED;
+    usb_present = false;
     screen_print.refresh();
     assert(has_text(root(), locale_get("preview.no_usb")));
     atomic_store(&delay_reap, false);
     screen_print.refresh();
     assert(has_text(root(), locale_get("preview.no_usb")));
-    usb_state = USB_OPEN;
+    usb_present = true;
     assert(!close(open("wrong-directory", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
@@ -573,7 +559,7 @@ static void check_usb_review(void)
     assert(lv_obj_get_child_count(list) == 1 && has_text(list, "test.gcode"));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     lv_obj_t *review = lv_obj_get_child(lv_obj_get_child(root(), 2), 0);
-    /* A different open mount with the same filename needs a fresh selection. */
+    /* A replacement drive with the same filename needs a fresh selection. */
     ++mount_id;
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     assert(!strcmp(screen_mgr_current_name(), "menu.print"));
@@ -615,12 +601,11 @@ static void check_usb_review(void)
     assert(has_text(root(), locale_get("preview.read_only")));
     assert(!has_text(root(), locale_get("print.start")));
     assert(!has_text(root(), locale_get("print_conflict.continue")));
-    screen_mgr_pop();
-    usb_state = USB_STALE;
-    screen_print.refresh();
+    usb_present = false;
+    screen_review.refresh();
+    assert(!strcmp(screen_mgr_current_name(), "menu.print"));
     assert(!has_text(root(), "test.gcode"));
     assert(!unlink("usb/link.gcode") && !unlink("usb/test.gcode") && !rmdir("usb"));
-    usb_state = USB_CLOSED;
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     assert(has_text(root(), locale_get("preview.no_usb")) && !has_text(root(), "test.gcode"));
     screen_mgr_pop();
@@ -725,7 +710,7 @@ int main(int argc, char **argv)
 {
     if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--scan-usb")) {
         assert(!setenv("PATH", "/nonexistent", 1));
-        usb_state = USB_OPEN;
+        usb_present = true;
         mount_id = (unsigned)strtoul(argv[2], NULL, 10);
         return usb_scan_child(argv[2], argv[3]);
     }
@@ -734,7 +719,7 @@ int main(int argc, char **argv)
     lv_init();
     deneb_fonts_init();
     assert(!locale_init("en"));
-    assert(!strcmp(locale_get("usb.waiting"), "USB timed out. Keep it connected and refresh."));
+    assert(!strcmp(locale_get("usb.waiting"), "USB timed out. Tap Refresh to retry."));
     static uint16_t buffer[320 * 40];
     lv_display_t *display = lv_display_create(320, 240);
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
@@ -793,49 +778,24 @@ int main(int argc, char **argv)
     lv_obj_t *web = lv_obj_get_child(root(), 3);
     assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));
     wait_for_storage(web, locale_get("admin.card_idle"));
-    assert(changes == 0);
-    lv_obj_t *usb = lv_obj_get_child(root(), 6);
-    assert(has_text(usb, locale_get("usb.open")));
+    /* A failed refresh leaves the previous card result visible. */
     fail_worker = true;
-    lv_obj_send_event(usb, LV_EVENT_CLICKED, NULL);
-    assert(!changes && has_text(root(), locale_get("settings.save_failed")));
-    assert(has_text(root(), locale_get("usb.closed")) && has_text(root(), locale_get("admin.card_idle")));
-    assert(!lv_obj_has_state(usb, LV_STATE_DISABLED));
+    select_row(7, -1, "settings.admin");
+    assert(has_text(root(), locale_get("settings.save_failed")));
+    assert(has_text(root(), locale_get("admin.card_idle")));
+    assert(!lv_obj_has_state(web, LV_STATE_DISABLED));
     fail_worker = false;
-    lv_obj_send_event(usb, LV_EVENT_CLICKED, NULL);
-    wait_for_storage(web, locale_get("usb.ready"));
-    assert(has_text(usb, locale_get("usb.eject")));
-    usb_busy = true;
-    lv_obj_send_event(usb, LV_EVENT_CLICKED, NULL);
-    wait_for_storage(web, locale_get("usb.failed"));
-    assert(has_text(usb, locale_get("usb.eject")));
-    usb_busy = false;
-    lv_obj_send_event(usb, LV_EVENT_CLICKED, NULL);
-    wait_for_storage(web, locale_get("usb.closed"));
-    assert(changes == 3 && usb_state == USB_CLOSED);
-    usb_state = USB_UNAVAILABLE;
-    select_row(9, -1, "settings.admin");
-    /* Refresh must correct an enabled button even without start's guard. */
-    lv_obj_remove_state(usb, LV_STATE_DISABLED);
-    wait_for_storage(web, locale_get("usb.failed"));
-    assert(lv_obj_has_state(usb, LV_STATE_DISABLED));
-    usb_state = USB_DRAINING;
-    select_row(9, -1, "settings.admin");
-    wait_for_storage(web, locale_get("usb.waiting"));
-    assert(lv_obj_has_state(usb, LV_STATE_DISABLED));
-    usb_state = USB_CLOSED;
     media = DENEB_SD_READY;
-    select_row(9, -1, "settings.admin");
+    select_row(7, -1, "settings.admin");
     wait_for_storage(web, "microSD ready on partition 2");
-    assert(!lv_obj_has_state(usb, LV_STATE_DISABLED));
     media = DENEB_SD_CHANGED;
-    select_row(9, -1, "settings.admin");
+    select_row(7, -1, "settings.admin");
     assert(!has_text(root(), "microSD ready on partition 2"));
     wait_for_storage(web, locale_get("storage.changed"));
     assert(!has_text(root(), locale_get("admin.card_idle")));
     assert(!has_text(root(), locale_get("storage.replace")));
     media = DENEB_SD_MISSING;
-    select_row(9, -1, "settings.admin");
+    select_row(7, -1, "settings.admin");
     wait_for_storage(web, locale_get("admin.card_missing"));
     assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(ssh, 0)), "SSH disabled"));

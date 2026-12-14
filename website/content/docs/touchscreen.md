@@ -14,9 +14,9 @@ preview opens setup and lets you explore the menus, review USB files,
 and check microSD and network status. It cannot start a
 print, move the printer or heat it. Settings last until the next reboot.
 
-In the interactive preview, wait for Deneb to start before inserting a
-trusted FAT stick. Choose **Settings → Access and storage → Open USB
-read-only**, then **Print from USB** to review files on its first partition.
+In the interactive preview, wait for Deneb to start, insert a trusted FAT
+stick and choose **Print from USB**. Deneb automatically reads the first
+partition without writing to it. Unplug the stick when you're done.
 
 The preview lists up to 32 printable files in the root directory. It
 checks each filename, including the 33rd, for valid UTF-8 and a length
@@ -26,11 +26,9 @@ the list and shows **USB scan incomplete**. If the 33rd file passes,
 the preview keeps the first 32 visible and shows **Showing only the first 32 files**.
 It stops there without checking later entries.
 
-Leave the review and choose **Eject USB** under **Access and storage**.
-Wait for **USB closed** before unplugging. If the drive is busy, close the
-file and retry. If a USB operation times out, leave the stick in and tap
-**Refresh**. Linux can finish unmounting after the timeout. If you were
-ejecting the drive and **Eject USB** becomes available again, tap it to retry.
+When you swap sticks, the browser refreshes the list and clears the old
+selection. Choose a file on the new stick to review it. If a scan times
+out, tap **Refresh** to retry.
 
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen
