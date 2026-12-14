@@ -24,7 +24,7 @@ done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Invalid combinations must fail before any build, even with an empty cache.
-for profile in --installed-rootfs --interactive-ram --ethernet-ram --install-candidate; do
+for profile in --installed-rootfs --installed-layout --interactive-ram --ethernet-ram --install-candidate; do
     for mode in --incremental --build-cache --stock-ram-verifier; do
         args=("$mode")
         if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
@@ -35,7 +35,7 @@ for profile in --installed-rootfs --interactive-ram --ethernet-ram --install-can
         grep -Fq -- "$profile needs a full build" "$tmp/log"
     done
 done
-for mode in --installed-rootfs --interactive-ram --install-candidate; do
+for mode in --installed-rootfs --installed-layout --interactive-ram --install-candidate; do
     if bash "$script_dir/build.sh" --ethernet-ram "$mode" --jobs 0 >"$tmp/log" 2>&1; then
         echo "FAIL: accepted $mode with --ethernet-ram" >&2
         exit 1
@@ -43,7 +43,7 @@ for mode in --installed-rootfs --interactive-ram --install-candidate; do
     grep -Fq 'select only one image profile' "$tmp/log"
 done
 
-for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram --ethernet-ram --installed-rootfs --avr-probe; do
+for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram --ethernet-ram --installed-rootfs --installed-layout --avr-probe; do
     args=("$mode")
     if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
     if bash "$script_dir/build.sh" --avr-program "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then

@@ -91,6 +91,10 @@ on:
         description: "Build and audit installed services without a bootable image or artifact upload. Full build only."
         type: boolean
         default: false
+      installed_layout:
+        description: "Rehearse the installed kernel and services in the firmware partition. Full build only. No artifact upload."
+        type: boolean
+        default: false
       install_candidate:
         description: "Step 4 read-only SquashFS candidate and interactive RAM companion. Full build only."
         type: boolean
@@ -170,6 +174,7 @@ jobs:
           USE_CACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.use_cache != false }}
           ASKED_INCREMENTAL: ${{ github.event_name == 'workflow_dispatch' && inputs.incremental == true }}
           INSTALLED_ROOTFS: ${{ github.event_name == 'workflow_dispatch' && inputs.installed_rootfs == true }}
+          INSTALLED_LAYOUT: ${{ github.event_name == 'workflow_dispatch' && inputs.installed_layout == true }}
           INSTALL_CANDIDATE: ${{ github.event_name == 'workflow_dispatch' && inputs.install_candidate == true }}
           INTERACTIVE_RAM: ${{ github.event_name == 'workflow_dispatch' && inputs.interactive_ram == true }}
           ETHERNET_RAM: ${{ github.event_name == 'workflow_dispatch' && inputs.ethernet_ram == true }}
@@ -184,6 +189,14 @@ jobs:
               exit 1
             fi
             INTERACTIVE_RAM=true
+          fi
+          if [[ "$INSTALLED_LAYOUT" == true ]]; then
+            if [[ "$INSTALLED_ROOTFS" == true ]]; then
+              echo "::error::Select only one installed profile."
+              exit 1
+            fi
+            # Share the filesystem profile's cache and upload exclusions.
+            INSTALLED_ROOTFS=true
           fi
           if [[ "$INSTALLED_ROOTFS" == true && ( "$AVR_PROGRAM" == true || "$AVR_PROBE" == true || "$ASKED_INCREMENTAL" == true || "$STOCK_RAM_VERIFIER" == true || "$INTERACTIVE_RAM" == true ) ]]; then
             echo "::error::The installed filesystem requires a full build with no other profile."
@@ -222,6 +235,7 @@ jobs:
             echo "avr_probe=$AVR_PROBE"
             echo "avr_program=$AVR_PROGRAM"
             echo "installed_rootfs=$INSTALLED_ROOTFS"
+            echo "installed_layout=$INSTALLED_LAYOUT"
             echo "install_candidate=$INSTALL_CANDIDATE"
             echo "interactive_ram=$INTERACTIVE_RAM"
             echo "ethernet_ram=$ETHERNET_RAM"
@@ -347,6 +361,7 @@ jobs:
           USE_CACHE: ${{ steps.mode.outputs.cache }}
           INCREMENTAL: ${{ steps.mode.outputs.incremental }}
           INSTALLED_ROOTFS: ${{ steps.mode.outputs.installed_rootfs }}
+          INSTALLED_LAYOUT: ${{ steps.mode.outputs.installed_layout }}
           INSTALL_CANDIDATE: ${{ steps.mode.outputs.install_candidate }}
           INTERACTIVE_RAM: ${{ steps.mode.outputs.interactive_ram }}
           ETHERNET_RAM: ${{ steps.mode.outputs.ethernet_ram }}
@@ -371,7 +386,9 @@ jobs:
           if [ "$STOCK_RAM_VERIFIER" = "true" ]; then
             cache_args+=(--stock-ram-verifier)
           fi
-          if [ "$INSTALLED_ROOTFS" = "true" ]; then
+          if [ "$INSTALLED_LAYOUT" = "true" ]; then
+            cache_args+=(--installed-layout)
+          elif [ "$INSTALLED_ROOTFS" = "true" ]; then
             cache_args+=(--installed-rootfs)
           elif [ "$INSTALL_CANDIDATE" = "true" ]; then
             cache_args+=(--install-candidate)

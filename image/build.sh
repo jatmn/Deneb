@@ -46,6 +46,7 @@ interactive_ram=0
 ethernet_ram=0
 install_candidate=0
 installed_rootfs=0
+installed_layout=0
 avr_probe=0
 avr_program=0
 jobs=$(nproc 2>/dev/null || echo 1)
@@ -70,6 +71,7 @@ usage: image/build.sh [OPTIONS]
   --avr-program      Full build for supervised stock controller programming
   --install-candidate  Full interactive preview plus a read-only SquashFS candidate
   --installed-rootfs  Build the installed services as a filesystem archive only
+  --installed-layout  Check the full system in the firmware partition, without exporting it
   --interactive-ram  Full build with interactive menus and a read-only Web dashboard
   --ethernet-ram     Separate interactive RAM preview with wired DHCP at boot
   --stock-ram-verifier  Build the Step 2 diagnostic in a fresh work directory
@@ -128,6 +130,10 @@ while [ "$#" -gt 0 ]; do
             installed_rootfs=1
             shift
             ;;
+        --installed-layout)
+            installed_layout=1
+            shift
+            ;;
         --interactive-ram)
             interactive_ram=1
             shift
@@ -163,11 +169,12 @@ while [ "$#" -gt 0 ]; do
 done
 
 # Reuse all interactive preview restrictions, including the fresh tree
-# and target-cache exclusion. Only the wired preview enables Ethernet.
-if (( interactive_ram + install_candidate + ethernet_ram + installed_rootfs > 1 )); then
+# and target-cache exclusion.
+if (( interactive_ram + install_candidate + ethernet_ram + installed_rootfs + installed_layout > 1 )); then
     echo 'FAIL: select only one image profile' >&2
     exit 2
 fi
+if (( installed_layout )); then installed_rootfs=1; fi
 if (( install_candidate || ethernet_ram )); then
     interactive_ram=1
 fi
@@ -182,6 +189,7 @@ fi
 if (( interactive_ram || installed_rootfs )) && { (( stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
     profile=--interactive-ram
     if (( installed_rootfs )); then profile=--installed-rootfs; fi
+    if (( installed_layout )); then profile=--installed-layout; fi
     if (( ethernet_ram )); then profile=--ethernet-ram; fi
     if (( install_candidate )); then profile=--install-candidate; fi
     echo "FAIL: $profile needs a full build without a target cache or stock verifier" >&2
@@ -539,7 +547,7 @@ fi
 
 cp "$script_dir/config.seed" "$work_dir/.config"
 if (( installed_rootfs )); then
-    # Build the real services without making a boot or sysupgrade image.
+    # Both installed profiles export the filesystem archive only.
     sed -i -e 's/^CONFIG_TARGET_ROOTFS_INITRAMFS=y$/# CONFIG_TARGET_ROOTFS_INITRAMFS is not set/' \
         -e 's/^CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA=y$/CONFIG_TARGET_ROOTFS_TARGZ=y/' "$work_dir/.config"
 fi
@@ -552,7 +560,7 @@ if (( ethernet_ram )); then
     # The supervised service sampler reads private memory from smaps_rollup.
     printf 'CONFIG_KERNEL_PROC_PAGE_MONITOR=y\n' >> "$work_dir/.config"
 fi
-if (( install_candidate )); then
+if (( install_candidate || installed_layout )); then
     sed -i 's/^# CONFIG_TARGET_ROOTFS_SQUASHFS is not set$/CONFIG_TARGET_ROOTFS_SQUASHFS=y/' "$work_dir/.config"
 fi
 (cd "$work_dir" && make defconfig)
@@ -595,7 +603,7 @@ if (( interactive_ram || installed_rootfs )); then
     require_config_y CONFIG_PACKAGE_kmod-fs-vfat
     require_config_y CONFIG_PACKAGE_kmod-usb-storage
 fi
-if (( install_candidate )); then
+if (( install_candidate || installed_layout )); then
     require_config_y CONFIG_TARGET_ROOTFS_SQUASHFS
 else
     forbid_config_y CONFIG_TARGET_ROOTFS_SQUASHFS
@@ -852,9 +860,10 @@ if (( installed_rootfs )); then
         exit 1
     fi
     tar -tzf "$archive" >/dev/null
-    # Check the board and drivers in place. Never join or export these files.
+    # Check the board and drivers in place before inspecting any combined output.
+    kernel_bin="${archive%/*}/vmlinux"
     bash "$script_dir/check-ramboot.sh" --installed-components \
-        --kernel "${archive%/*}/vmlinux" --dtb "$dtb_file" --dtc "$dtc_bin"
+        --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
 else
     if [ "${#images[@]}" -ne 1 ]; then
         printf 'FAIL: expected 1 ultimaker_um2-connect initramfs RAM-boot image in %s, found %d\n' \
@@ -889,15 +898,15 @@ else
         echo "FAIL: kernel does not match the requested stock RAM verifier mode" >&2
         exit 1
     fi
-    if (( install_candidate )); then
-        shopt -s nullglob
-        candidates=("$target_bin_dir"/*ultimaker_um2-connect-squashfs-sysupgrade.bin)
-        shopt -u nullglob
-        [[ ${#candidates[@]} == 1 ]] || { echo 'FAIL: expected one printer SquashFS image' >&2; exit 1; }
-        # Verify the actual compressed kernel against this build and the DTB
-        # already audited in the sibling RAM image. Never execute the payload.
-        bash "$repo_root/tools/check-install-candidate.sh" "${candidates[0]}" "${kernel_bin%-initramfs}" "$dtb_file"
-    fi
+fi
+if (( install_candidate || installed_layout )); then
+    shopt -s nullglob
+    candidates=("$target_bin_dir"/*ultimaker_um2-connect-squashfs-sysupgrade.bin)
+    shopt -u nullglob
+    [[ ${#candidates[@]} == 1 ]] || { echo 'FAIL: expected one printer SquashFS image' >&2; exit 1; }
+    check_args=("${candidates[0]}" "${kernel_bin%-initramfs}" "$dtb_file")
+    if (( installed_layout )); then check_args+=("$rootfs_dir"); fi
+    bash "$repo_root/tools/check-install-candidate.sh" "${check_args[@]}"
 fi
 
 # Image/Manifest queries TARGET_DIR_ORIG before rootfs cleanup. Reconcile
@@ -943,6 +952,9 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'device=ultimaker_um2-connect\n'
     if (( installed_rootfs )); then
         printf 'installed_rootfs=deneb-installed-rootfs.tar.gz\n'
+        if (( installed_layout )); then
+            printf 'installed_layout_bytes=%s\n' "$(stat -c %s -- "${candidates[0]}")"
+        fi
     else
         printf 'ramboot_image=%s\n' "$ramboot_name"
         printf 'ramboot_bytes=%s\n' "$(stat -c '%s' -- "$ramboot_image")"

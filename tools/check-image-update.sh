@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Offline format and version rehearsal. Read one embedded file. Never mount, apply or execute an update.
+# Offline format and version rehearsal. Never mount, apply or execute an update.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-install-layout.sh
@@ -27,15 +27,17 @@ decision() {
 # The package date follows PKG_VERSION of deneb-controller-firmware. Controller
 # bytes are pinned independently of the package and the signing key.
 controller_digest=84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5
-verify_controller() {
-    local image=$1 scratch=$2 offset
+read_squashfs_member() (
+    local image=$1 member=$2 offset
     offset=$(word 12)
-    (
-        ulimit -v 262144
-        timeout -k 2 15 unsquashfs -processors 1 -data-queue 4 -frag-queue 4 \
-            -no-wildcards -offset "$((64 + offset))" -cat "$image" \
-            usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
-    ) | head -c 262145 > "$scratch/controller" || fail 'cannot read controller file'
+    ulimit -v 262144
+    timeout -k 2 15 unsquashfs -processors 1 -data-queue 4 -frag-queue 4 \
+        -no-wildcards -offset "$((64 + offset))" -cat "$image" "$member"
+)
+verify_controller() {
+    local scratch=$2
+    read_squashfs_member "$1" usr/share/deneb/motion-controller/stock/cygnus-marlin.hex |
+        head -c 262145 > "$scratch/controller" || fail 'cannot read controller file'
     [[ $(sha256sum < "$scratch/controller" | cut -c1-64) == "$controller_digest" ]] ||
         fail 'unexpected controller content'
 }

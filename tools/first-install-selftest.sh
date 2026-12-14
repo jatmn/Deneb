@@ -20,10 +20,24 @@ be32 "0x$(crc32 header)" | dd of=header bs=1 seek=4 conv=notrunc status=none
 path=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
 mkdir -p "root/$(dirname "$path")"
 cp "$here/../motion-controller/stock/cygnus-marlin.hex" "root/$path"
+mkdir -p root/{usr/bin,usr/sbin,etc/init.d}
+for member in usr/bin/deneb-{printsvc,storage-status,ui,api,mdns,dfsvc} usr/sbin/deneb-motion-firmware-verify \
+              etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc}; do
+    printf 'fixture %s\n' "$member" > "root/$member"
+    chmod 755 "root/$member"
+done
 mksquashfs root fs -noappend -no-progress -processors 1 >/dev/null
 cat header kernel fs info > image
 seal
 bash "$here/check-install-candidate.sh" image raw tree
+bash "$here/check-install-candidate.sh" image raw tree root
+for member in usr/bin/deneb-printsvc etc/init.d/deneb-web usr/sbin/deneb-motion-firmware-verify; do
+    cp -p "root/$member" saved
+    printf 'changed\n' >> "root/$member"
+    if bash "$here/check-install-candidate.sh" image raw tree root >log 2>&1; then fail "accepted changed $member"; fi
+    grep -Fq "installed payload mismatch: $member" log
+    mv saved "root/$member"
+done
 if bash "$here/check-install-candidate.sh" image raw raw >log 2>&1; then fail 'wrong DTB'; fi
 grep -q 'unexpected kernel or DTB' log
 openssl genpkey -algorithm ED25519 -out private

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Compare local build products only. The companion RAM audit checks this DTB.
+# Compare local build products only. The board audit checks this DTB.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-image-update.sh
 source "$here/check-image-update.sh"
-[[ $# == 3 ]] || fail 'usage: check-install-candidate.sh SYSUPGRADE RAW_KERNEL AUDITED_DTB'
-for file in "$@"; do
+[[ $# == 3 || $# == 4 ]] || fail 'usage: check-install-candidate.sh SYSUPGRADE RAW_KERNEL AUDITED_DTB [INSTALLED_ROOTFS]'
+for file in "$1" "$2" "$3"; do
     [[ -f $file && -s $file && ! -L $file ]] || fail 'missing regular build product'
 done
 umask 077
@@ -19,3 +19,18 @@ cat -- "$2" "$3" > "$tmp/expected"
 timeout 30 xz --memlimit-decompress=64MiB --format=lzma -dc "$tmp/kernel" |
     cmp - "$tmp/expected" || fail 'unexpected kernel or DTB'
 echo 'PASS: printer SquashFS contains the pinned controller file and matches the kernel and audited DTB'
+
+if [[ $# == 4 ]]; then
+    # Read just the service binaries and startup scripts from the exact
+    # checked snapshot. Never extract paths, mount it or run a member.
+    [[ -d $4 && ! -L $4 ]] || fail 'expected audited installed root directory'
+    for member in usr/bin/deneb-{printsvc,storage-status,ui,api,mdns,dfsvc} usr/sbin/deneb-motion-firmware-verify \
+                  etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc}; do
+        [[ -f $4/$member && ! -L $4/$member && -x $4/$member ]] || fail "missing installed $member"
+        read_squashfs_member "$tmp/image" "$member" |
+            cmp -s - "$4/$member" || fail "installed payload mismatch: $member"
+    done
+    size=$(stat -c %s "$tmp/image")
+    printf 'PASS: installed services match, %d of %d firmware bytes used (%d bytes left before partition end)\n' \
+        "$size" "$((0x1f30000))" "$((0x1f30000 - size))"
+fi
