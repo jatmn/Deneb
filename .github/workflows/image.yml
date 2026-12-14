@@ -33,6 +33,7 @@ on:
       - "motion-controller/stock/**"
       - "tools/check-install-candidate.sh"
       - "tools/check-image-update.sh"
+      - "tools/check-image-update-selftest.sh"
       - "tools/check-install-layout.sh"
       - "tools/check-stock-recovery.sh"
       - "tools/sample-image-services.sh"
@@ -63,6 +64,7 @@ on:
       - "motion-controller/stock/**"
       - "tools/check-install-candidate.sh"
       - "tools/check-image-update.sh"
+      - "tools/check-image-update-selftest.sh"
       - "tools/check-install-layout.sh"
       - "tools/check-stock-recovery.sh"
       - "tools/sample-image-services.sh"
@@ -373,6 +375,11 @@ jobs:
             --output-dir build/image \
             --dl-dir "$RUNNER_TEMP/openwrt-dl" \
             "${cache_args[@]}"
+
+      - name: Rehearse settings restore with the built OpenWrt selector
+        run: |
+          bash tools/check-image-update-selftest.sh --rootfs \
+            "$RUNNER_TEMP/openwrt-build/build_dir/target-mipsel_24kc_musl/root-ramips"
 
       # image/build.sh writes a new archive right after the toolchain stage,
       # when it had none or ignored the restored one. It is saved even when a

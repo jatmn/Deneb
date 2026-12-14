@@ -125,6 +125,26 @@ can confirm partition enumeration. Expect `no-writable-volume` for an
 otherwise eligible partitioned card because this RAM image does not
 mount it. Writable storage remains unproven.
 
+## Settings during an in-place update
+
+OpenWrt's normal settings backup includes UCI configuration, Dropbear
+keys and the system password file. The [Deneb settings list](files/lib/upgrade/keep.d/deneb)
+adds the setup marker, card receipt, Web sign-in settings, TLS identity,
+Web visibility link and enabled SSH startup links. Keep these archives
+private. Card files remain on the card.
+
+The [host rehearsal](../tools/check-image-update-selftest.sh) restores
+synthetic settings with SSH both on and off. It uses the current Web
+switch code to read and change both saved visibility states. A release
+that moves either Web directory must migrate the saved links.
+
+Image CI also runs the built OpenWrt `list_static_conffiles` function
+against the fixture using the image's base and Deneb settings lists.
+The test checks the function's digest before redirecting its inputs.
+Review changes to that function when updating OpenWrt. A real upgrade,
+settings migration across versions and card retention still need printer
+tests. First installation and factory reset do not use this backup.
+
 ## Step 4 first-install development
 
 The manual `install_candidate` workflow input (locally

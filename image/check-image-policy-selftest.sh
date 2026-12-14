@@ -192,6 +192,10 @@ seed_clean() {
     local dir=$1
     rm -rf "$dir"
     mkdir -p "$dir/etc/config" "$dir/etc/rc.d" "$dir/usr/sbin"
+    mkdir -p "$dir/lib/upgrade/keep.d"
+    cp "$script_dir/files/lib/upgrade/keep.d/deneb" "$dir/lib/upgrade/keep.d/"
+    printf '%s\n' /etc/config/ /etc/dropbear/ > "$dir/lib/upgrade/keep.d/base-files"
+    echo /etc/shadow > "$dir/lib/upgrade/keep.d/base-files-essential"
     cp "$tmp/wpa_clean" "$dir/usr/sbin/wpa_supplicant"
     cp "$tmp/wpa_clean" "$dir/usr/sbin/dropbear"
     cp "$script_dir/files/etc/config/dropbear" "$dir/etc/config/dropbear"
@@ -334,6 +338,12 @@ root="$tmp/rootfs"
 
 seed_clean "$root"
 expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
+echo /home/3D/ >> "$root/lib/upgrade/keep.d/deneb"
+expect_fail "changed backup paths" "changed Deneb upgrade settings list" "$root" "$manifest"
+seed_clean "$root"
+rm "$root/lib/upgrade/keep.d/base-files-essential"
+expect_fail "no password retention" "upgrade selection missing /etc/shadow" "$root" "$manifest"
+seed_clean "$root"
 for helper in ubus jsonfilter; do
     grep -v "^$helper " "$manifest" > "$tmp/missing-helper.manifest"
     expect_fail "missing $helper" "required package missing from manifest: $helper" "$root" "$tmp/missing-helper.manifest"

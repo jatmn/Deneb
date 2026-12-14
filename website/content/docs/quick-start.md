@@ -88,9 +88,10 @@ What to expect from that install:
 - **The printer joins your network as a client.** It uses Ethernet or Wi-Fi
   and gets its address from your router. Deneb runs no access point and no
   setup portal.
-- **Later Deneb versions install from USB too.** The updater compares the new
-  image with what is on the printer and updates what is older. An update
-  keeps your settings, your passwords, and everything on the SD card.
+- **Later Deneb versions will also install from USB.** The plan is to
+  update only what is older and keep your settings, passwords and SD card
+  contents. A computer test restored sample settings with SSH both on
+  and off. An upgrade on the printer still needs testing.
 
 ## Recovery and the way back
 
