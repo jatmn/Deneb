@@ -1871,10 +1871,13 @@ static void test_serial_transport_buffers_partial_lines(void)
     assert(deneb_serial_read_line(&serial, line, 3) == 2);
     assert(strcmp(line, "T:") == 0);
     assert(deneb_serial_read_line(&serial, line, sizeof(line)) == 0);
-    assert(write(pipefd[1], "!\n", 2) == 2);
+    const char replies[] = "!\n MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"today\"\0junk\nok\n";
+    assert(write(pipefd[1], replies, sizeof(replies) - 1) == sizeof(replies) - 1);
     close(pipefd[1]);
     assert(deneb_serial_read_line(&serial, line, sizeof(line)) == 9);
     assert(strcmp(line, "trailing!") == 0);
+    assert(deneb_serial_read_line(&serial, line, sizeof(line)) < 0 && !line[0]);
+    assert(deneb_serial_read_line(&serial, line, sizeof(line)) == 2 && !strcmp(line, "ok"));
     assert(deneb_serial_read_line(&serial, line, sizeof(line)) == 0);
     assert(line[0] == '\0');
     deneb_serial_close(&serial);
@@ -7229,10 +7232,29 @@ static void test_status_parser(void)
     assert(deneb_status_parse_marlin_line(&status, "X:2Y:3Z:4E:") == DENEB_PARSE_NO_MATCH);
     assert(status.position_report_count == 2 && status.x == 1.25f);
 
-    assert(deneb_status_parse_marlin_line(&status, "FIRMWARE_NAME:Marlin 1.1.0 SOURCE_CODE_URL:https://example.invalid") == DENEB_PARSE_VERSION);
+    assert(deneb_status_parse_marlin_line(&status, "ok FIRMWARE_NAME:Marlin 1.1.0 SOURCE_CODE_URL:https://example.invalid") == DENEB_PARSE_VERSION);
     assert(strcmp(status.firmware, "Marlin 1.1.0") == 0);
 
-    assert(deneb_status_parse_marlin_line(&status, "MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Apr 30 2020 12:57:04\"") == DENEB_PARSE_VERSION);
+    const char *invalid[] = {
+        "unrelated MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"today\"",
+        "MACHINE_TYPE:E\xff PCB_ID:4 BUILD:\"today\"",
+        "MACHINE_TYPE:E2 PCB_ID:-4 BUILD:\"today\"",
+        "MACHINE_TYPE:E2 PCB_ID:2147483648 BUILD:\"today\"",
+        "MACHINE_TYPE:E2 PCB_ID:4444444444444444444444444 BUILD:\"today\"",
+        "MACHINE_TYPE:E2 PCB_ID:4BUILD:\"today\"",
+        "MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"today",
+        "MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"   \"",
+        "MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"today\" junk",
+        "MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"01234567890123456789012345678901"
+        "23456789012345678901234567890123\"",
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        assert(deneb_status_parse_marlin_line(&status, invalid[i]) == DENEB_PARSE_NO_MATCH);
+        assert(!status.pcb_id_valid && status.pcb_id == 0 && !status.machine_type[0]);
+        assert(strcmp(status.firmware, "Marlin 1.1.0") == 0);
+    }
+    assert(deneb_status_parse_marlin_line(&status, "echo: MACHINE_TYPE: E2 PCB_ID:\t4 BUILD: \"Apr 30 2020 12:57:04\"") == DENEB_PARSE_VERSION);
+    assert(deneb_status_parse_marlin_line(&status, "FIRMWARE_NAME:Marlin") == DENEB_PARSE_VERSION);
     assert(strcmp(status.machine_type, "E2") == 0);
     assert(status.pcb_id == 4);
     assert(status.pcb_id_valid);
@@ -7506,7 +7528,8 @@ static void test_service_firmware_probe_retries_until_bounded(void)
     svc.serial.fd = serial_fd;
     svc.serial_ready = 1;
     svc.firmware_probe_pending = 1;
-    snprintf(svc.status.firmware, sizeof(svc.status.firmware), "Apr 30 2020");
+    assert(deneb_status_parse_marlin_line(&svc.status,
+        " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Apr 30 2020\"") == DENEB_PARSE_VERSION);
 
     assert(deneb_print_service_poll_motion(&svc) == 0);
     assert(!svc.firmware_probe_pending);
