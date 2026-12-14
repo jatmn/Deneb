@@ -12,12 +12,12 @@
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
-# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE [--interactive-ram] [--avr-probe]
+# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE [--interactive-ram|--avr-probe|--avr-program]
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s --rootfs DIR --manifest FILE [--interactive-ram] [--avr-probe]\n' "$0" >&2
+    printf 'usage: %s --rootfs DIR --manifest FILE [--interactive-ram|--avr-probe|--avr-program]\n' "$0" >&2
     exit 2
 }
 
@@ -26,8 +26,13 @@ rootfs=''
 manifest=''
 
 avr_probe=0
+avr_program=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --avr-program)
+            avr_program=1
+            shift
+            ;;
         --avr-probe)
             avr_probe=1
             shift
@@ -55,7 +60,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-if (( avr_probe && preview )); then usage; fi
+if (( avr_probe + avr_program + preview > 1 )); then usage; fi
 if [ -z "$rootfs" ] || [ -z "$manifest" ]; then
     usage
 fi
@@ -284,7 +289,15 @@ done
 # the installed path in its database and in a one-line package inventory.
 verifier="$rootfs/usr/sbin/deneb-motion-firmware-verify"
 [[ -f $verifier && ! -L $verifier ]] || fail "expected regular controller verifier"
-if (( avr_probe )); then
+if (( avr_program )); then
+    for marker in '--inspect | --probe | --program-stock | --recover-stock' \
+        '76f7ae033620434e99989a02cf73962fa08104a31404522115e60c1131aa6e82' \
+        '/dev/ttyS1' '/sys/class/gpio/deneb-avr-reset/value'; do
+        grep -aFq -- "$marker" "$verifier" || fail "missing pinned stock programmer"
+    done
+elif grep -aFq -e '--program-stock' -e '--recover-stock' "$verifier" || [[ $? != 1 ]]; then
+    fail "unexpected stock controller programmer"
+elif (( avr_probe )); then
     grep -aFq -- '--probe (readback only)' "$verifier" || fail "missing readback-only controller probe"
 else
     grep -aFq -- '--inspect 3<IMAGE.hex (inspection only)' "$verifier" || fail "missing inspection-only controller verifier"

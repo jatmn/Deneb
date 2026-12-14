@@ -34,9 +34,15 @@ for mode in --incremental --build-cache --stock-ram-verifier; do
     grep -Fq -- '--interactive-ram needs a full build' "$tmp/log"
 done
 
-for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram; do
+for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram --avr-probe; do
     args=("$mode")
     if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
+    if bash "$script_dir/build.sh" --avr-program "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
+        echo "FAIL: accepted $mode with the AVR programmer" >&2
+        exit 1
+    fi
+    grep -Fq -- '--avr-program needs a full build' "$tmp/log"
+    if [[ $mode == --avr-probe ]]; then continue; fi
     if bash "$script_dir/build.sh" --avr-probe "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
         echo "FAIL: accepted $mode with the AVR probe" >&2
         exit 1
@@ -123,6 +129,8 @@ cc -O2 -s -o "$tmp/wpa_no_sae" "$tmp/wpa_no_sae.c"
 src="$script_dir/../printsvc/src/motion_firmware_verify.c"
 cc -O2 -s -DDENEB_AVR_INSPECT_ONLY -o "$tmp/inspect" "$src"
 cc -O2 -s -DDENEB_AVR_PROBE_ONLY -o "$tmp/probe" "$src"
+common="$script_dir/../common/print"
+cc -O2 -s -DDENEB_AVR_PROGRAM_STOCK -I"$common" -o "$tmp/program" "$src" "$common/sha256.c"
 cc -O2 -s -o "$tmp/full" "$src"
 hex="$script_dir/../motion-controller/stock/cygnus-marlin.hex"
 "$tmp/inspect" --inspect 3<"$hex" | grep -q '^Offline HEX:'
@@ -251,7 +259,7 @@ expect_fail "offline verifier in probe" "missing readback-only controller probe"
 cp "$tmp/probe" "$verifier"
 expect_pass "manual AVR readback" "$root" "$manifest"
 "$verifier" --inspect 3<"$hex" | grep -q '^Offline HEX:'
-for forbidden in --write-flash --cache-fd --baud --reset --session --inspect; do
+for forbidden in --write-flash --cache-fd --baud --reset --session --inspect --program-stock --recover-stock; do
     status=0
     "$verifier" --probe "$forbidden" 3<"$hex" </dev/null 2>"$tmp/probe.err" || status=$?
     if [[ $status != 2 || $(<"$tmp/probe.err") != "Usage: $verifier --inspect or --probe (readback only)" ]]; then
@@ -259,6 +267,27 @@ for forbidden in --write-flash --cache-fd --baud --reset --session --inspect; do
         exit 1
     fi
 done
+profile_args=(--avr-program)
+expect_fail "probe in programmer build" "missing pinned stock programmer" "$root" "$manifest"
+cp "$tmp/program" "$verifier"
+expect_pass "supervised stock programmer" "$root" "$manifest"
+"$verifier" --inspect 3<"$hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900$'
+for op in --program-stock --recover-stock; do
+    status=0
+    "$verifier" "$op" 3<"$hex" 4>/dev/null </dev/null 2>"$tmp/program.err" || status=$?
+    [[ $status == 4 && $(<"$tmp/program.err") == 'Expected controller UART and reset descriptors' ]] || exit 1
+    status=0
+    "$verifier" "$op" --probe 3<"$hex" </dev/null 2>"$tmp/program.err" || status=$?
+    [[ $status == 2 && $(<"$tmp/program.err") == "Usage: $verifier --inspect | --probe | --program-stock | --recover-stock" ]] || exit 1
+done
+profile_args=(--avr-probe)
+expect_fail "programmer in probe image" "unexpected stock controller programmer" "$root" "$manifest"
+profile_args=()
+expect_fail "programmer in default image" "unexpected stock controller programmer" "$root" "$manifest"
+profile_args=(--avr-program)
+echo '--write-flash' >> "$verifier"
+expect_fail "unrestricted programmer option" "controller access in RAM verifier" "$root" "$manifest"
+cp "$tmp/probe" "$verifier"
 profile_args=()
 expect_fail "probe in normal build" "unexpected controller probe" "$root" "$manifest"
 cp "$tmp/inspect" "$verifier"
