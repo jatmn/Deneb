@@ -28,14 +28,13 @@ bool deneb_sd_log_file_valid(int dir, int fd, const struct stat *st, bool create
         return false;
     if (!st->st_size)
         return created;
-    char buf[128];
-    ssize_t n = pread(fd, buf, sizeof(buf) - 1, 0);
-    if (n <= 0)
-        return false;
-    buf[n] = 0;
-    buf[strcspn(buf, "\n")] = 0;
-    return (!strncmp(buf, "ts=\"", 4) || !strncmp(buf, "event=", 6)) &&
-           strstr(buf, " component=deneb-printsvc");
+    /* A component name can also occur in unrelated exported records. */
+    char header[sizeof(DENEB_SD_LOG_HEADER) - 1];
+    ssize_t n;
+    do {
+        n = pread(fd, header, sizeof(header), 0);
+    } while (n < 0 && errno == EINTR);
+    return n == (ssize_t)sizeof(header) && !memcmp(header, DENEB_SD_LOG_HEADER, sizeof(header));
 }
 
 static bool valid_slot(int dir, const char *name)

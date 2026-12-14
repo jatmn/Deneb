@@ -16,6 +16,7 @@ typedef struct {
 #include <sys/stat.h>
 
 #define DENEB_SD_LOG_NAME "deneb-printsvc.log"
+#define DENEB_SD_LOG_HEADER "# Deneb printsvc microSD diagnostics v1\n"
 
 /* The service thread only queues records. The writer owns the lease,
  * directory and rotation state until it has closed the event's files. */
