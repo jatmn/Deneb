@@ -129,6 +129,14 @@ static void history_tests(const deneb_print_history_entry_t *entry)
 {
     char out[1024];
     assert(!unlink(HISTORY));
+    assert(deneb_print_history_read_default_array_or_empty(NULL, 3) == DENEB_HISTORY_INVALID_BUFFER);
+    for (size_t n = 0; n < sizeof("[]"); ++n) {
+        memset(out, 'x', sizeof(out));
+        assert(deneb_print_history_read_default_array_or_empty(out, n) == DENEB_HISTORY_INVALID_BUFFER);
+        assert(out[n] == 'x' && (!n || !out[0]));
+    }
+    assert(!deneb_print_history_read_default_array_or_empty(out, sizeof("[]")));
+    assert(!strcmp(out, "[]") && out[sizeof("[]")] == 'x');
     /* The process stopped after quarantining the old file. Neither
      * that file nor the unpublished replacement may be consumed. */
     assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
@@ -181,6 +189,12 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1));
     deneb_print_history_read_default_array_or_empty(out, sizeof(out));
     assert(!strcmp(out, "[]"));
+    /* Exchange the oversized source just before the quarantine check. */
+    change = SWAP_FILE;
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    assert(change == NORMAL && !readers);
+    check_file(HISTORY, "[]");
+    assert(!unlink(HISTORY) && !rename("saved", HISTORY));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
     find_one(CORRUPT "*");
     struct stat st;

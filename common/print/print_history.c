@@ -470,6 +470,8 @@ static FILE *open_history(int dir, const char *name, struct stat *snapshot)
         return NULL;
     }
 #ifdef DENEB_IMAGE_STORAGE
+    /* Readers skip oversized input. Writers keep its open descriptor and
+     * identity so a replacement cannot be mistaken for the damaged file. */
     if (!snapshot && st.st_size > DENEB_PRINT_HISTORY_MAX_BYTES) {
         close(fd);
         errno = EFBIG;
@@ -543,10 +545,10 @@ static int find_history_slot(int dir, bool malformed, history_slot_t *slot)
 int deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
 {
     if (!out || out_sz == 0)
-        return 0;
+        return DENEB_HISTORY_INVALID_BUFFER;
     out[0] = '\0';
     if (out_sz < sizeof("[]"))
-        return 0;
+        return DENEB_HISTORY_INVALID_BUFFER;
 
     int flags = 0;
     size_t capacity = out_sz - 1;
@@ -696,7 +698,7 @@ static int publish_history(const deneb_sd_lease_t *lease, const char *temp,
                            const char *quarantine)
 {
     int dir = lease->volume;
-    if (!deneb_sd_lease_current(lease) || !named_file(dir, temp, staged) ||
+    if ((quarantine && !original) || !deneb_sd_lease_current(lease) || !named_file(dir, temp, staged) ||
         (original && !named_file(dir, DENEB_HISTORY_NAME, original)))
         return -1;
     if (quarantine) {

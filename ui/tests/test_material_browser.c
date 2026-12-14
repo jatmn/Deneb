@@ -8,7 +8,7 @@
 #include <sys/stat.h>
 
 static const char id[] = "11111111-0000-0000-0000-000000000001";
-static bool card_ready, card_current, change_on_close;
+static bool card_ready, card_current, change_on_close, maintenance;
 static unsigned leases;
 
 /* Inject an enumeration error only after a complete imported row. */
@@ -31,8 +31,10 @@ struct dirent *__wrap_readdir(DIR *dir)
 
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
+    if (maintenance)
+        return DENEB_SD_LEASE_UNAVAILABLE;
     if (!card_ready)
-        return -1;
+        return DENEB_SD_LEASE_ABSENT;
     lease->volume = open(".", O_RDONLY | O_DIRECTORY);
     assert(lease->volume >= 0);
     ++leases;
@@ -267,7 +269,15 @@ int main(void)
     assert(!strcmp(stock, "[]") && !leases);
     free(stock);
     stock = NULL;
-    card_ready = change_on_close = true;
+    card_ready = maintenance = true;
+    browser_load(&b);
+    assert(b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    assert(deneb_material_catalog_build_response("[]", "profiles", &stock, &length) < 0);
+    assert(!stock && !leases);
+    maintenance = false;
+    browser_load(&b);
+    assert(!b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count() + 1);
+    change_on_close = true;
     browser_load(&b);
     assert(b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
     card_current = true;

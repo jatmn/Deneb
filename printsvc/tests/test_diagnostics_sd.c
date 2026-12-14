@@ -26,6 +26,13 @@
  * and readback operations use ordinary files under the temporary root. */
 static int acquired, released, checks, stale_at;
 static bool ready = true;
+bool __wrap_deneb_sd_log_partition_current(const deneb_sd_lease_t *lease, int logs)
+{
+    /* This fixture uses one filesystem. test_sd_card covers split media. */
+    (void)lease;
+    (void)logs;
+    abort();
+}
 #ifndef DENEB_STORAGE_SESSION
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
 static sem_t first_release, writer_done;
@@ -146,6 +153,7 @@ static bool replace_log, replace_dir;
 static bool fail_write, occupy_name;
 static const char *swap_slot;
 static bool fail_tail_read;
+static bool replace_after_read, replace_after_write;
 static bool interrupt_copy;
 static bool occupy_backup;
 static unsigned fail_move;
@@ -184,7 +192,13 @@ ssize_t __wrap_pread(int fd, void *data, size_t length, off_t offset)
         errno = EIO;
         return -1;
     }
-    return __real_pread(fd, data, length, offset);
+    ssize_t n = __real_pread(fd, data, length, offset);
+    if (replace_after_read && n > (ssize_t)sizeof(DENEB_SD_LOG_HEADER)) {
+        replace_after_read = false;
+        assert(!rename(CURRENT, "old.log"));
+        assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    }
+    return n;
 }
 
 ssize_t __real_write(int fd, const void *data, size_t length);
@@ -194,7 +208,13 @@ ssize_t __wrap_write(int fd, const void *data, size_t length)
         errno = ENOSPC;
         return -1;
     }
-    return __real_write(fd, data, length);
+    ssize_t n = __real_write(fd, data, length);
+    if (replace_after_write && n > 0) {
+        replace_after_write = false;
+        assert(!rename(CURRENT, "old.log"));
+        assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    }
+    return n;
 }
 
 deneb_sd_state_t deneb_sd_prepare(void)
@@ -366,6 +386,17 @@ static void session_tests(void)
     assert(contains(CURRENT, "event=log_open"));
     fail_sync = syncs = 0;
     assert(!deneb_diagnostics_write_sd_record(dir, &event, false) && !syncs);
+    /* Replace the live name after normalization reads the last line, and
+     * again during the append. The replacement must never receive data. */
+    length = bytes(CURRENT);
+    replace_after_read = true;
+    assert(deneb_diagnostics_write_sd_record(dir, &event, false) < 0);
+    assert(!replace_after_read && !bytes(CURRENT) && bytes("old.log") == length);
+    assert(!unlink(CURRENT) && !rename("old.log", CURRENT));
+    replace_after_write = true;
+    assert(deneb_diagnostics_write_sd_record(dir, &event, false) == DENEB_SD_LOG_UNCONFIRMED);
+    assert(!replace_after_write && !bytes(CURRENT) && bytes("old.log") == length + (off_t)event.length);
+    assert(!unlink("old.log"));
     assert(!close(dir) && !unlink(CURRENT));
 }
 #else
@@ -529,6 +560,24 @@ static void recover_first_record(void)
     assert(dir >= 0 && !flock(dir, LOCK_EX | LOCK_NB));
     assert(!attempt() && access(CURRENT, F_OK) && contains(path, "recovered=yes"));
     assert(!close(dir));
+#ifdef DENEB_STORAGE_SESSION
+    /* A pre-rename failure keeps the stage. A failure syncing the rename
+     * leaves only the recovered record, without appending the new probe. */
+    unsigned before = descriptor_count();
+    off_t length = bytes(path);
+    syncs = 0;
+    fail_sync = 1;
+    expect_probe_failure("log_probe=failed\n");
+    assert(syncs == 1 && access(CURRENT, F_OK) && bytes(path) == length);
+    syncs = 0;
+    fail_sync = 2;
+    expect_probe_failure("log_probe=unconfirmed\n");
+    assert(syncs == 2 && access(path, F_OK) && errno == ENOENT);
+    assert(bytes(CURRENT) == length && contains(CURRENT, "recovered=yes"));
+    assert(!contains(CURRENT, "event=storage_probe") && descriptor_count() == before);
+    fail_sync = 0;
+    assert(!rename(CURRENT, path));
+#endif
     assert(attempt() && contains(CURRENT, "recovered=yes"));
     assert(access(path, F_OK) && errno == ENOENT);
     assert(!unlink(CURRENT));

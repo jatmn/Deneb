@@ -393,6 +393,13 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
     /* History */
     int history_flags = deneb_print_history_read_default_array_or_empty(
         file_buf, DENEB_PRINT_HISTORY_MAX_BYTES + 1);
+    if (history_flags < 0) {
+        free(buf);
+        free(file_buf);
+        resp->status_code = 500;
+        api_http_set_body_str(resp, "{\"message\":\"Print history unavailable\"}");
+        return;
+    }
     json_raw(&w, "history", file_buf);
     if (history_flags & DENEB_HISTORY_BLOCKED)
         json_bool(&w, "history_blocked", true);

@@ -328,8 +328,14 @@ DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease, bool
     if (!path || !lease)
         return NULL;
 #ifdef DENEB_IMAGE_STORAGE
-    if (strcmp(path, DENEB_MATERIAL_CATALOG_DIR) || deneb_sd_acquire_ready(lease))
+    if (strcmp(path, DENEB_MATERIAL_CATALOG_DIR))
         return NULL;
+    int result = deneb_sd_acquire_ready(lease);
+    if (result) {
+        if (failed)
+            *failed = result != DENEB_SD_LEASE_ABSENT;
+        return NULL;
+    }
     int fd = openat(lease->volume, DENEB_MATERIAL_CATALOG_NAME,
                     O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
 #else

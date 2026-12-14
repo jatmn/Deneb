@@ -280,6 +280,8 @@ static void check_scan(void)
 static void check_inventory(void)
 {
     assert(deneb_sd_inspect(NULL, false) == DENEB_SD_MISSING);
+    deneb_sd_lease_t background = DENEB_SD_LEASE_INIT;
+    assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_ABSENT);
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     assert(!mkdir("./sys/devices", 0700));
     assert(!mkdir("./sys/devices/mmcblk0", 0700));
@@ -291,6 +293,8 @@ static void check_inventory(void)
     put(SD_SYS "/ro", "0\n");
     identity(CID, 'a');
     assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
+    assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_UNAVAILABLE);
+    assert(background.lock == -1 && background.volume == -1);
     put(SD_SYS "/device/type", "SD\n");
     put(SD_SYS "/size", "7812499\n");
     assert(deneb_sd_prepare() == DENEB_SD_TOO_SMALL);
@@ -351,7 +355,7 @@ static void check_inventory(void)
 static void check_acceptance(void)
 {
     deneb_sd_lease_t background = DENEB_SD_LEASE_INIT;
-    assert(deneb_sd_acquire_ready(&background) < 0);
+    assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_ABSENT);
     assert(background.volume == -1 && background.lock == -1);
     assert(access(SD_RECEIPT, F_OK) < 0);
     swap_during_write = 1;
@@ -389,7 +393,7 @@ static void check_acceptance(void)
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     identity(CID, 'b');
     assert(deneb_sd_prepare() == DENEB_SD_CHANGED);
-    assert(deneb_sd_acquire_ready(&background) < 0);
+    assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_ABSENT);
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     identity(CID, 'a');
     assert(deneb_sd_prepare() == DENEB_SD_READY);
@@ -534,6 +538,8 @@ static void check_maintenance(void)
     int maintenance = open(SD_LOCK, O_RDWR);
     assert(maintenance >= 0 && !flock(maintenance, LOCK_EX | LOCK_NB));
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
+    assert(deneb_sd_acquire_ready(&upload) == DENEB_SD_LEASE_UNAVAILABLE);
+    assert(upload.lock == -1 && upload.volume == -1);
     assert(!close(maintenance));
     mounted = 0;
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
@@ -706,6 +712,23 @@ static void check_format(void)
     assert(!execute_layout(token, false, format_fixture, &model));
     assert(model.calls == 5 && access(SD_DATA "/keep", F_OK));
     assert(!deneb_sd_acquire(&lease));
+    int log_dir = openat(lease.volume, "deneb-logs", O_RDONLY | O_DIRECTORY);
+    assert(log_dir >= 0 && deneb_sd_log_partition_current(&lease, log_dir));
+    assert(!deneb_sd_log_partition_current(&lease, lease.volume));
+    logs = makedev(8, 1);
+    assert(!deneb_sd_log_partition_current(&lease, log_dir));
+    logs = makedev(179, 1);
+    put(P1 "/size", "2097151");
+    assert(!deneb_sd_log_partition_current(&lease, log_dir));
+    put(P1 "/size", "2097152");
+    put(P2 "/start", "2099201");
+    assert(!deneb_sd_log_partition_current(&lease, log_dir));
+    put(P2 "/start", "2099200");
+    identity(CID, 'b');
+    assert(!deneb_sd_log_partition_current(&lease, log_dir));
+    identity(CID, 'e');
+    assert(deneb_sd_log_partition_current(&lease, log_dir));
+    assert(!close(log_dir));
     deneb_sd_release(&lease);
     field_t saved;
     assert(!receipt_field(saved) && saved[0] == 'e');

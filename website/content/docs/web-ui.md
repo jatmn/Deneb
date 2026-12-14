@@ -36,7 +36,12 @@ including refusals. It does not identify a user.
   Sign in with the printer password unless you chose Open Access.
   Anyone on the trusted network can read history in Open Access.
   If history is **unavailable**, check the accepted microSD card.
-  A **blocked** save means you should check for leftover history files.
+  If saves are **blocked**, back up the card before moving any files.
+  An interrupted repair can leave `deneb-print-history.json.corrupt-*`
+  files with no `deneb-print-history.json`. Saves resume when you restore
+  a valid history file or move all those quarantine files off the card.
+  If all temporary slots are full, move a leftover
+  `.deneb-print-history.json.*.tmp` file off the card to free a slot.
   **Unconfirmed** means Deneb wrote a record but could not verify that it
   was saved. Check the microSD card. The warning lasts until the Web
   service restarts. Deneb skips retries to avoid duplicate entries.

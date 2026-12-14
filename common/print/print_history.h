@@ -24,7 +24,9 @@ typedef struct {
     long long finished_at;
 } deneb_print_history_entry_t;
 
-/* The array may be empty even when saved records exist. Report why. */
+/* Negative means no JSON could be returned. Otherwise the buffer holds
+ * an array and the result contains any applicable warning flags. */
+#define DENEB_HISTORY_INVALID_BUFFER (-1)
 #define DENEB_HISTORY_BLOCKED 1
 #define DENEB_HISTORY_UNAVAILABLE 2
 int deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz);
