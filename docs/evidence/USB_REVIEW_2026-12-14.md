@@ -21,9 +21,13 @@ readback.
 
 ## Bootloader checks
 
-**HOST** · Before the boot, simulated serial tests covered adapter replay,
-altered lengths and CRCs, and missing or changed USB stop messages and
-prompts. The runner rejected the altered fields and incomplete stop replies.
+**HOST** · Before this boot (attempt 27), the private pseudo-terminal
+bench passed the adapter replay case. The runner rejected an altered
+length, an altered CRC and replies with a missing or changed USB stop
+message or prompt. The [earlier bench record](STOCK_RAM_COUNTS_2026-12-13.md#host--decoding-and-replay)
+describes the decoding method and the separate attempt 20 test run.
+The [public stop-reply tests](../../image/stock-ram/selftest.sh) check
+the calibrated pattern. The attempt 27 runner and captures stay private.
 
 **TARGET** · The owner approved kernel entry with USB potentially still
 active. One process held the port through reboot and Linux startup. It
