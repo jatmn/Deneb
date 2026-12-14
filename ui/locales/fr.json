@@ -1,4 +1,8 @@
 {
+  "usb.waiting": "Délai USB dépassé. Touchez la flèche circulaire.",
+  "usb.review_timeout": "Délai USB dépassé. Touchez Vérifier.",
+  "usb.review_pending": "En attente de la clé USB pour réessayer...",
+  "print.review": "Vérifier",
   "settings.admin": "Accès et stockage",
   "admin.ssh": "Réseau de confiance uniquement. Changez le mot de passe root public (deneb) avant d’activer SSH.",
   "admin.unknown": "Résultat inconnu. Vérifiez les réglages avant de réessayer.",
@@ -21,7 +25,7 @@
   "preview.locked": "Désactivé dans l'aperçu RAM",
   "preview.read_only": "Aperçu RAM - Lecture seule",
   "preview.card_info_fmt": "%s, partitions : %s",
-  "preview.no_usb": "Aucun disque USB monté",
+  "preview.no_usb": "Insérez une clé USB FAT fiable",
   "preview.fault": "Erreur - dernières températures",
   "status.idle": "Inactif",
   "status.printing": "Impression",

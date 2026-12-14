@@ -1,4 +1,7 @@
 {
+  "usb.waiting": "USB timed out. Tap the refresh icon.",
+  "usb.review_timeout": "USB timed out. Tap Review print.",
+  "usb.review_pending": "Waiting for USB to retry review...",
   "settings.admin": "Access and storage",
   "release.check": "Check for update",
   "release.info": "Contact deneb3d.dev once. No firmware is installed.",
@@ -30,7 +33,7 @@
   "preview.locked": "Disabled in RAM preview",
   "preview.read_only": "RAM preview - Read only",
   "preview.card_info_fmt": "%s, %s partition(s)",
-  "preview.no_usb": "No USB drive mounted",
+  "preview.no_usb": "Insert a trusted FAT USB drive",
   "preview.fault": "Error - last reported temperatures",
   "status.remote": "LAN request",
   "status.idle": "Idle",

@@ -1,4 +1,8 @@
 {
+  "usb.waiting": "USB-Zeitlimit. Auf den Kreispfeil tippen.",
+  "usb.review_timeout": "USB-Zeitlimit. Auf Druck prüfen tippen.",
+  "usb.review_pending": "Warte auf USB für erneute Prüfung...",
+  "print.review": "Druck prüfen",
   "settings.admin": "Zugriff und Speicher",
   "admin.ssh": "Nur in vertrauten Netzen verwenden. Vor SSH das öffentliche root-Passwort (deneb) ändern.",
   "admin.unknown": "Ergebnis unklar. Vor erneutem Versuch Einstellungen prüfen.",
@@ -21,7 +25,7 @@
   "preview.locked": "In RAM-Vorschau deaktiviert",
   "preview.read_only": "RAM-Vorschau - Nur lesen",
   "preview.card_info_fmt": "%s, Partitionen: %s",
-  "preview.no_usb": "Kein USB-Laufwerk eingebunden",
+  "preview.no_usb": "Vertrauten FAT-USB-Stick einstecken",
   "preview.fault": "Fehler - letzte Temperaturwerte",
   "status.idle": "Leerlauf",
   "status.printing": "Drucken",

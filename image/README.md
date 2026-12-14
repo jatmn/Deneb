@@ -240,11 +240,11 @@ service restart. They live in RAM until reboot. Temperature and Network
 show readings. Printing, heating, motion, pairing, frame lighting, network
 edits, SSH, imports, factory reset and update installation remain disabled.
 
-**Print from USB** reviews files on an already mounted drive. Insertion
-alone does not mount it. For a supervised check, identify the trusted FAT
-partition on the Linux console, mount it read-only at `/mnt/sda1` with
-`nosuid,nodev,noexec`, and refresh the list. Leave the screen and unmount
-the drive before removal. No print command is available.
+After the RAM screen appears, insert one trusted FAT drive and choose
+**Print from USB**. Each scan or file review uses a private read-only
+mount of the first partition (`/dev/sda1`) with `nosuid,nodev,noexec`.
+The mount lasts only for that operation. Unplug the stick directly when
+done. The browser detects a replacement drive and clears the old selection.
 
 The preview never prepares a microSD card at startup. With separate owner
 permission to write to an existing, backed-up card, the console command

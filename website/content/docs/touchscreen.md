@@ -10,9 +10,34 @@ weight: 40
 ---
 
 The default RAM diagnostic opens the status screen. The separate interactive
-preview opens setup and lets you explore the menus, review files on a
-mounted USB drive, and check microSD and network status. It cannot start a
+preview opens setup and lets you explore the menus, review USB files,
+and check microSD and network status. It cannot start a
 print, move the printer or heat it. Settings last until the next reboot.
+
+In the interactive preview, wait for Deneb to start, insert a trusted FAT
+stick and choose **Print from USB**. Deneb automatically reads the first
+partition without writing to it. Unplug the stick when you're done.
+
+The preview lists up to 32 printable files in the root directory. It
+checks each filename, including the 33rd, for valid UTF-8 and a length
+of at most 63 bytes including the extension. If a name fails either
+check or the preview cannot read the directory or check a file, it hides
+the list and shows **USB scan incomplete**. If the 33rd file passes,
+the preview keeps the first 32 visible and shows **Showing only the first 32 files**.
+It stops there without checking later entries.
+
+When you swap sticks, the browser refreshes the list and clears the old
+selection. Choose a file on the new stick to review it.
+
+If the file list times out, tap the refresh icon. If a file review times
+out, tap **Review print** once more and leave the same file selected.
+If **Waiting for USB to retry review...** appears, Deneb will retry
+when the previous read finishes. Tapping the refresh icon, choosing
+another file or leaving the screen cancels the queued retry.
+
+If the wait continues, unplug and reinsert the stick. Deneb
+can scan it again while one earlier read is still stuck. If two reads
+stall, the next scan waits for one to finish.
 
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen
@@ -61,9 +86,10 @@ color. Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.
 
-The normal Print screen shows the first 32 printable files and warns
-when there are more. If a USB scan fails, it shows an error and keeps
-local jobs out of the list.
+The normal Print screen also shows the first 32 printable files and warns
+when there are more. If it cannot check an individual file, it keeps the
+other files visible and warns that the scan is incomplete. If it cannot
+read the directory, it hides the list. Neither error switches to local jobs.
 
 Tap a fault for details. If the link drops during a print, check the
 printer before taking action. Reconnection alone cannot confirm whether

@@ -1,4 +1,8 @@
 {
+  "usb.waiting": "USB t1m3d 0ut. T4p th3 r3fr3sh 1c0n.",
+  "usb.review_timeout": "USB t1m3d 0ut. T4p R3v13w pr1nt.",
+  "usb.review_pending": "W41t1ng f0r USB t0 r3try r3v13w...",
+  "print.review": "R3v13w pr1nt",
   "settings.admin": "Access and storage",
   "admin.ssh": "Use a trusted network. Change the public root password (deneb) before enabling SSH.",
   "admin.unknown": "R3sult unkn0wn. Ch3ck s3tt1ngs b3f0r3 r3try.",
@@ -21,7 +25,7 @@
   "preview.locked": "Di54bl3d in RAM pr3vi3w",
   "preview.read_only": "RAM pr3vi3w - R34d only",
   "preview.card_info_fmt": "%s, %s p4rt1t10n(s)",
-  "preview.no_usb": "N0 USB dr1v3 m0unt3d",
+  "preview.no_usb": "1ns3rt 4 trust3d FAT USB dr1v3",
   "preview.fault": "3rr0r - l4st r3p0rt3d t3mp5",
   "status.idle": "1dl3",
   "status.printing": "Pr1nt1ng",

@@ -354,6 +354,7 @@ if(DENEB_RAM_PREVIEW)
         message(FATAL_ERROR "RAM preview requires the monitor and interactive image settings")
     endif()
     target_compile_definitions(deneb-ui PRIVATE DENEB_RAM_PREVIEW)
+    target_sources(deneb-ui PRIVATE src/usb_media.c)
 endif()
 if(DENEB_IMAGE_ADMIN)
     if((DENEB_STATUS_ONLY AND NOT DENEB_RAM_PREVIEW) OR NOT DENEB_IMAGE_STORAGE OR NOT DENEB_IMAGE_BOOT)
@@ -516,11 +517,16 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 
+    add_executable(deneb-usb-tests tests/test_usb_media.c)
+    target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_link_libraries(deneb-usb-tests PRIVATE pthread)
+    add_test(NAME deneb-usb-tests COMMAND deneb-usb-tests)
+
     add_executable(deneb-preview-tests tests/test_ram_preview.c tests/no_material_card.c src/screens/screen_admin.c
         src/wifi_setup.c src/eth_setup.c
         src/screens/screen_home.c src/screens/screen_settings.c src/screens/screen_maintenance.c
         src/screens/screen_material.c src/screens/screen_network.c src/screens/screen_temp.c
-        src/screens/screen_print.c src/screens/screen_image_reset.c
+        src/screens/screen_image_reset.c
         src/assets/ic_nozzle_16.c src/assets/ic_bed_16.c
         ../common/print/print_job_file.c ../common/print/print_job_review.c
         ../common/print/sha256.c ../common/print/print_profile.c
@@ -535,7 +541,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_PRINT_JOB_USB_SCAN_DIR="usb"
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
     target_compile_options(deneb-preview-tests PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(deneb-preview-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir)
+    target_link_options(deneb-preview-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir
+        -Wl,--wrap=pthread_create -Wl,--wrap=clock_gettime -Wl,--wrap=waitpid)
     target_link_libraries(deneb-preview-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-preview-tests COMMAND deneb-preview-tests)
 

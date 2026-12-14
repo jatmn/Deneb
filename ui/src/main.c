@@ -27,6 +27,9 @@
 #include "sd_card.h"
 #endif
 #include "backend_comm.h"
+#ifdef DENEB_RAM_PREVIEW
+#include "usb_media.h"
+#endif
 #if defined(DENEB_IMAGE_BOOT) && (!defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW))
 #include "screens/screen_setup.h"
 #endif
@@ -321,9 +324,17 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 
 int main(int argc, char *argv[])
 {
+#ifdef DENEB_RAM_PREVIEW
+    if (argc == 2 && !strcmp(argv[1], "--usb-identity"))
+        return usb_identity_child();
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--scan-usb"))
+        return usb_scan_child(argv[2], argv[3]);
+#endif
     const char *lang = NULL;
     const char *screenshot_dir = NULL;
+#ifdef BACKEND_COMM_STUB
     const char *screenshot_screen = NULL;
+#endif
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--lang") == 0 && i + 1 < argc) {

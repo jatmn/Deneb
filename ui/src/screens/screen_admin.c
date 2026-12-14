@@ -68,15 +68,15 @@ static void start(enum action action)
     bool had_web = !lv_obj_has_state(web, LV_STATE_DISABLED);
     lv_obj_add_state(ssh, LV_STATE_DISABLED);
     lv_obj_add_state(web, LV_STATE_DISABLED);
-    lv_label_set_text_static(storage, "microSD ...");
     pthread_mutex_lock(&mutex);
     if (!running) {
         ready = false;
         pthread_t worker;
         running = !pthread_create(&worker, NULL, work, (void *)(intptr_t)action);
-        if (running)
+        if (running) {
             pthread_detach(worker);
-        else {
+            lv_label_set_text_static(storage, "microSD ...");
+        } else {
             if (had_ssh && ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
             if (had_web && pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
             lv_label_set_text(warning, locale_get("settings.save_failed"));

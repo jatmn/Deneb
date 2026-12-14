@@ -1,4 +1,8 @@
 {
+  "usb.waiting": "USB timed out. Tap the refresh arrow.",
+  "usb.review_timeout": "USB timed out. Tap Inspect print.",
+  "usb.review_pending": "Stand by for USB to try again...",
+  "print.review": "Inspect print",
   "settings.admin": "Access and storage",
   "admin.ssh": "Use a trusted network. Change the public root password (deneb) before enabling SSH.",
   "admin.unknown": "Outcome unknown. Check yer settings before tryin’ again.",
@@ -21,7 +25,7 @@
   "preview.locked": "Off duty in RAM preview",
   "preview.read_only": "RAM preview - Look only",
   "preview.card_info_fmt": "%s, %s partition(s)",
-  "preview.no_usb": "No USB drive mounted",
+  "preview.no_usb": "Plug in yer trusted FAT USB drive",
   "preview.fault": "Trouble - last temperatures",
   "menu.maintenance": "Shipwright Work",
   "status.idle": "Adrift",
