@@ -7,8 +7,8 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <pthread.h>
-#include <semaphore.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -24,7 +24,17 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <unistd.h>
+
+static pid_t held_pid, second_pid;
+static pid_t mock_waitpid(pid_t pid, int *status, int options)
+{
+    if (pid > 0 && (pid == held_pid || pid == second_pid) && options == WNOHANG)
+        return 0;
+    return waitpid(pid, status, options);
+}
+#define waitpid mock_waitpid
 #include "../src/usb_child.h"
+#undef waitpid
 
 #ifndef STATX_MNT_ID_UNIQUE
 #define STATX_MNT_ID_UNIQUE 0x00004000U
@@ -36,19 +46,7 @@
 static const char *sys_path = "/sys/devices/platform/usb1/1-1/host0/target0/block/sda/sda1";
 static const char *mount_table = ROOT;
 static const char *sequence_text = "100\n";
-static sem_t entered, resume;
-static bool stall_identity;
-static pthread_t ui_thread;
-
-static void wait_signal(sem_t *signal)
-{
-    long long until = usb_milliseconds() + 5000;
-    while (sem_trywait(signal)) {
-        assert(errno == EAGAIN || errno == EINTR);
-        assert(usb_milliseconds() < until);
-        usleep(1000);
-    }
-}
+static bool identity_fixture;
 static unsigned long long sequence = 100;
 static int partition_fd = -1, source_fd = -1;
 static int usb_file, partition_file, alternate_mount = -1;
@@ -73,10 +71,13 @@ static FILE *mock_info(const char *path, const char *mode)
         data = mount_table;
     else {
         assert(!strcmp(path, "/sys/block/sda/diskseq"));
-        if (stall_identity) {
-            assert(!pthread_equal(ui_thread, pthread_self()));
-            assert(!sem_post(&entered));
-            wait_signal(&resume);
+        if (identity_fixture) {
+            if (!access("absent", F_OK))
+                return NULL;
+            if (!access("replacement", F_OK))
+                data = "101\n";
+            if (!access("stall", F_OK))
+                assert(!raise(SIGSTOP));
         }
     }
     return data ? fmemopen((void *)data, strlen(data), "r") : NULL;
@@ -200,39 +201,89 @@ static long mock_syscall(long call, ...)
 #include "../src/usb_media.c"
 #undef open
 
-static void check_identity_timeout(void)
+static void expect_identity(unsigned long long expected)
 {
-    ui_thread = pthread_self();
-    assert(!sem_init(&entered, 0, 0) && !sem_init(&resume, 0, 0));
-    stall_identity = true;
-    unsigned long long current = 100;
-    assert(!usb_media_lookup(&current) && !current);
-    wait_signal(&entered);
-    current = 100;
-    assert(atomic_load(&checking_disk) && !usb_media_lookup(&current) && !current);
-    /* The worker already captured 100. Its delayed answer must not
-     * identify a replacement disk, even if the socket number is reused. */
-    sequence_text = "101\n";
-    stall_identity = false;
-    assert(!sem_post(&resume));
+    unsigned long long current;
     long long until = usb_milliseconds() + 5000;
     while (!usb_media_lookup(&current)) {
-        assert(usb_milliseconds() < until);
-        usleep(1000);
+        assert(!current && usb_milliseconds() < until);
+        usleep(10000);
     }
-    assert(current == 101 && partition_fd == -1);
-    sequence_text = NULL;
-    while (!usb_media_lookup(&current)) {
-        assert(usb_milliseconds() < until);
-        usleep(1000);
-    }
-    assert(!current);
-    assert(!sem_destroy(&entered) && !sem_destroy(&resume));
-    sequence_text = "100\n";
+    assert(current == expected);
 }
 
-int main(void)
+static pid_t pause_lookup(void)
 {
+    assert(!close(open("stall", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    unsigned long long current = 100;
+    assert(!usb_media_lookup(&current) && !current && late_reply && identity_pid > 0);
+    long long until = usb_milliseconds() + 5000;
+    int status;
+    pid_t pid;
+    while (!(pid = waitpid(identity_pid, &status, WNOHANG | WUNTRACED))) {
+        assert(usb_milliseconds() < until);
+        usleep(1000);
+    }
+    assert(pid == identity_pid && WIFSTOPPED(status));
+    assert(!unlink("stall"));
+    return pid;
+}
+
+static void check_identity_timeout(void)
+{
+    alarm(30);
+    char dir[] = "./identity-XXXXXX";
+    assert(mkdtemp(dir) && !chdir(dir));
+    expect_identity(100);
+
+    /* Release a stale answer after replacement. The next lookup must
+     * discard that packet and ask for a fresh sequence on the same socket. */
+    pid_t pid = pause_lookup();
+    assert(!close(open("replacement", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    assert(!kill(pid, SIGCONT));
+    struct pollfd reply = {.fd = identity_fd, .events = POLLIN};
+    assert(poll(&reply, 1, 5000) == 1 && (reply.revents & POLLIN));
+    expect_identity(101);
+    assert(identity_pid == pid);
+
+    /* A second stall never resumes. Keep its PID pending to model a
+     * killed task in kernel I/O while the new helper detects a new disk. */
+    held_pid = pause_lookup();
+    assert(!unlink("replacement"));
+    expect_identity(100);
+    assert(identity_pid != held_pid && retired_identity == held_pid);
+    siginfo_t info = {0};
+    assert(!waitid(P_PID, held_pid, &info, WEXITED | WNOWAIT));
+    assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
+    /* With both slots occupied, never spawn a third helper. Freeing
+     * either slot must allow a new lookup while the other stays held. */
+    second_pid = pause_lookup();
+    unsigned long long current = 100;
+    assert(!usb_media_lookup(&current) && !current && identity_fd < 0);
+    assert(identity_pid == second_pid && retired_identity == held_pid);
+    assert(!waitid(P_PID, second_pid, &info, WEXITED | WNOWAIT));
+    assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
+    held_pid = 0;
+    expect_identity(100);
+    assert(retired_identity == second_pid && identity_pid != second_pid);
+    second_pid = 0;
+    assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    expect_identity(0);
+    assert(!retired_identity && !unlink("absent"));
+    assert(!close(identity_fd));
+    int status;
+    assert(waitpid(identity_pid, &status, 0) == identity_pid);
+    assert(WIFEXITED(status) && !WEXITSTATUS(status));
+    assert(!chdir("..") && !rmdir(dir));
+    alarm(0);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "--usb-identity")) {
+        identity_fixture = true;
+        return usb_identity_child();
+    }
     check_identity_timeout();
     char path[128];
     FILE *device = tmpfile(), *other = tmpfile();

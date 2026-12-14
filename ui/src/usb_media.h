@@ -4,9 +4,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* A completed lookup returns true, with zero for an absent drive.
+/* UI thread only. A completed lookup returns true, with zero for an absent drive.
  * A missed reply returns false and clears the output. */
 bool usb_media_lookup(unsigned long long *drive);
+int usb_identity_child(void);
 
 /* Scanner only. Verify a descriptor against the child's private mount. */
 unsigned long long usb_media_id(int fd);

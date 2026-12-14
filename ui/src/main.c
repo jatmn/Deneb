@@ -326,6 +326,8 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 int main(int argc, char *argv[])
 {
 #ifdef DENEB_RAM_PREVIEW
+    if (argc == 2 && !strcmp(argv[1], "--usb-identity"))
+        return usb_identity_child();
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb"))
         return usb_scan_child(argv[2], argv[3], argv[4]);
 #endif
