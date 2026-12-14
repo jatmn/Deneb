@@ -204,10 +204,12 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
 #else
         /* Only clear serial_poll_error once the transport closes or delivers
          * real data; a hung-up fd returning 0-byte EOF must stay backed off. */
-        int motion_rc = deneb_print_service_poll_motion(svc);
-        if (!svc->serial_ready || motion_rc > 0)
-            serial_poll_error = 0;
-        poll_job_burst(svc);
+        if (svc->status.error.code != DENEB_ERROR_FIRMWARE_UNVERIFIED) {
+            int motion_rc = deneb_print_service_poll_motion(svc);
+            if (!svc->serial_ready || motion_rc > 0)
+                serial_poll_error = 0;
+            poll_job_burst(svc);
+        }
 #endif
         {
             long long now_ms = monotonic_ms();

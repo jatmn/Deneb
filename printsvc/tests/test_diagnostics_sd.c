@@ -472,22 +472,55 @@ int __wrap_socketpair(int domain, int type, int protocol, int *fds)
     return fail_queue ? -1 : __real_socketpair(domain, type, protocol, fds);
 }
 
-static unsigned receipt_checks;
+static unsigned receipt_checks, motion_opens, status_runs;
+static const char *blocked_reason;
+deneb_motion_fw_result_t __real_deneb_motion_firmware_check_cache(
+    const char *, const char *, char [65]);
 deneb_motion_fw_result_t __wrap_deneb_motion_firmware_check_cache(
     const char *hex, const char *cache, char digest[65])
 {
     assert(!strcmp(hex, "/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"));
     assert(!strcmp(cache, "/etc/deneb/motion-controller-firmware.sha256") && digest);
-    return ++receipt_checks == 1 ? DENEB_MOTION_FW_PROGRAM_REQUIRED : DENEB_MOTION_FW_CACHE_MATCH;
+    ++receipt_checks;
+    return __real_deneb_motion_firmware_check_cache("controller.hex", "receipt", digest);
+}
+
+int __wrap_deneb_print_service_open_motion(deneb_print_service_t *svc)
+{
+    assert(!blocked_reason && !svc->status.fault && !svc->serial_ready);
+    ++motion_opens;
+    return 0;
 }
 
 int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic_t *stop)
 {
     assert(!svc->serial_ready && !*stop && deneb_sd_log_running() == !fail_queue);
+    ++status_runs;
+    if (blocked_reason) {
+        char frame[1536], reply[256];
+        assert(!motion_opens && svc->status.fault && svc->status.state == DENEB_PRINT_STATE_ERROR);
+        assert(deneb_status_serialize_frame(&svc->status, frame, sizeof(frame)) > 0);
+        assert(strstr(frame, "\"denebErrorKey\":\"controller_unverified\"") &&
+               strstr(frame, blocked_reason) && strstr(frame, "\"headMissing\":true") &&
+               strstr(frame, "\"bedMissing\":true"));
+        assert(deneb_printsvc_ipc_handle_frame(svc, "ABORT<{}", reply, sizeof(reply)) < 0);
+        assert(strstr(reply, blocked_reason) && svc->status.fault);
+        assert(deneb_printsvc_ipc_handle_frame(svc, "JOB<{}", reply, sizeof(reply)) < 0);
+        assert(strstr(reply, blocked_reason) && !svc->job_active);
+    } else {
+        assert(!svc->status.fault && svc->status.state == DENEB_PRINT_STATE_IDLE);
+    }
     if (fail_queue)
         return -1;
     assert(!raise(SIGTERM) && *stop && deneb_sd_log_running());
     return 0;
+}
+
+static void check_blocked_start(char **argv)
+{
+    unsigned before = status_runs;
+    assert(service_main(1, argv) == -1 && !deneb_sd_log_running());
+    assert(!motion_opens && status_runs == before + 1 && receipt_checks == status_runs);
 }
 
 static void service_shutdown(void)
@@ -499,10 +532,33 @@ static void service_shutdown(void)
     assert(saved >= 0 && err >= 0 && dup2(err, STDERR_FILENO) >= 0 && !close(err));
     fail_queue = true;
     assert(service_main(3, program) == 2 && !receipt_checks && !starts);
-    assert(service_main(2, argv) == -1 && !deneb_sd_log_running());
-    assert(receipt_checks == 1);
+    blocked_reason = "Controller firmware verification unavailable";
+    check_blocked_start(argv);
     assert(!fflush(stderr) && contains("startup", "diagnostics unavailable at startup"));
-    assert(contains("startup", "no matching motion firmware receipt"));
+    assert(contains("startup", blocked_reason));
+    FILE *hex = fopen("controller.hex", "wx");
+    assert(hex && fputs("fixture", hex) >= 0 && !fclose(hex));
+    blocked_reason = "No matching controller firmware receipt";
+    check_blocked_start(argv);
+    assert(!fflush(stderr) && contains("startup", blocked_reason));
+    assert(!mkdir("receipt", 0700));
+    check_blocked_start(argv);
+    assert(!rmdir("receipt") && !mkfifo("receipt", 0600));
+    check_blocked_start(argv);
+    assert(!unlink("receipt"));
+    char digest[65];
+    assert(!deneb_motion_firmware_hash_file("controller.hex", digest));
+    FILE *receipt = fopen("receipt", "wx");
+    assert(receipt && fprintf(receipt, "%064d\n", 0) == 65 && !fclose(receipt));
+    check_blocked_start(argv);
+    receipt = fopen("receipt", "w");
+    assert(receipt && fprintf(receipt, "%s\nextra", digest) == 70 && !fclose(receipt));
+    check_blocked_start(argv);
+    assert(!truncate("receipt", 65) && !rename("receipt", "actual") && !symlink("actual", "receipt"));
+    check_blocked_start(argv);
+    assert(!unlink("receipt") && !rename("actual", "receipt"));
+    blocked_reason = NULL;
+    assert(service_main(1, argv) == -1 && motion_opens == 1 && !deneb_sd_log_running());
     fail_queue = false;
     ready = false;
     assert(!deneb_diagnostics_log_open(NULL));
@@ -511,6 +567,7 @@ static void service_shutdown(void)
     assert(!contains("startup", "microSD diagnostics writable"));
     ready = true;
     assert(!service_main(2, argv) && !deneb_sd_log_running());
+    assert(motion_opens == 1 && !unlink("receipt") && !unlink("controller.hex"));
     wait_for(&writer_done);
     assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     assert(contains("startup", "microSD diagnostics writable") && !unlink("startup"));

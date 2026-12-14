@@ -12,6 +12,9 @@ include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/cmake.mk
 include $(TOPDIR)/package/deneb/interactive.mk
 
+# config.seed selects lighttpd explicitly. Selecting it again with
+# +lighttpd creates a recursive Kconfig dependency via LIGHTTPD_SSL
+# and the TLS module selection in the pinned OpenWrt feed.
 define Package/deneb-web
   SECTION:=net
   CATEGORY:=Network

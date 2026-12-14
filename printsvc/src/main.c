@@ -152,20 +152,30 @@ int main(int argc, char **argv)
     char digest[65];
     deneb_motion_fw_result_t fw = deneb_motion_firmware_check_cache(
         DENEB_MOTION_FW_HEX, DENEB_MOTION_FW_CACHE, digest);
+    if (fw != DENEB_MOTION_FW_CACHE_MATCH) {
+        /* Stay available to report the fault. Never open the UART or
+         * accept commands while the installed receipt is unconfirmed. */
+        const char *detail = fw == DENEB_MOTION_FW_PROGRAM_REQUIRED
+            ? "No matching controller firmware receipt"
+            : "Controller firmware verification unavailable";
+        fprintf(stderr, "deneb-printsvc: %s. Motion disabled.\n", detail);
+        svc.status.fault = true;
+        svc.status.state = DENEB_PRINT_STATE_ERROR;
+        svc.status.error = deneb_error_make(DENEB_ERROR_FIRMWARE_UNVERIFIED, detail);
+        if (!stopping)
+            rc = deneb_printsvc_ipc_run(&svc, &stopping);
+        goto out;
+    }
 #else
     deneb_motion_fw_result_t fw = deneb_motion_firmware_ensure(
         DENEB_MOTION_FW_HEX, DENEB_MOTION_FW_CACHE, DENEB_MOTION_FW_PROGRAMMER,
         allow_programming);
-#endif
     if (fw == DENEB_MOTION_FW_ERROR) {
         fprintf(stderr, "deneb-printsvc: motion firmware verification unavailable\n");
     } else if (fw == DENEB_MOTION_FW_PROGRAM_REQUIRED) {
-#ifdef DENEB_IMAGE_STORAGE
-        fprintf(stderr, "deneb-printsvc: no matching motion firmware receipt\n");
-#else
         fprintf(stderr, "deneb-printsvc: motion firmware programming required but not enabled\n");
-#endif
     }
+#endif
     if (stopping)
         goto out;
     if (!dry_run && deneb_print_service_open_motion(&svc) != 0) {

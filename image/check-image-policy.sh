@@ -330,6 +330,31 @@ if (( preview )); then
 elif [[ -e $session || -L $session ]]; then
     fail "unexpected manual storage helper"
 fi
+# On installed systems, start the print service before its clients,
+# and advertise only after starting the Web stack. Compare two-digit
+# priorities independently of the script/link consistency checks.
+previous_start=20
+for service in lighttpd deneb-api deneb-dfsvc deneb-printsvc deneb-ui deneb-web deneb-mdns; do
+    [ -x "$rootfs/etc/init.d/$service" ] || fail "missing init script for $service"
+    shopt -s nullglob
+    links=("$rootfs"/etc/rc.d/S*"$service")
+    shopt -u nullglob
+    if [[ $service == deneb-ui || $service == deneb-printsvc ||
+          ( $installed == 1 && ( $service == deneb-web || $service == deneb-mdns ) ) ]]; then
+        if [[ ${#links[@]} != 1 || $(readlink -- "${links[0]}") != "../init.d/$service" ]]; then
+            fail "expected a single startup link for $service"
+        elif (( installed )); then
+            start=$(sed -n 's/^START=\([0-9][0-9]\)$/\1/p' "$rootfs/etc/init.d/$service")
+            [[ -n $start && ${links[0]} == "$rootfs/etc/rc.d/S$start$service" ]] ||
+                fail "incorrect startup order for $service"
+            (( 10#$start > 10#$previous_start )) || fail "out-of-order installed service: $service"
+            previous_start=$start
+        fi
+    else
+        [[ ${#links[@]} == 0 ]] || fail "unexpected startup link for $service"
+    fi
+done
+
 if [[ ! -x $rootfs/usr/libexec/deneb-web-certificate ]] ||
     ! cmp -s "$web_files/deneb-web-certificate" "$rootfs/usr/libexec/deneb-web-certificate" ||
     ! cmp -s "$web_files/deneb-web.init" "$rootfs/etc/init.d/deneb-web" ||
@@ -375,24 +400,6 @@ if (( installed )); then
     done
 fi
 
-for service in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui deneb-printsvc; do
-    [ -x "$rootfs/etc/init.d/$service" ] || fail "missing init script for $service"
-    shopt -s nullglob
-    links=("$rootfs"/etc/rc.d/S*"$service")
-    shopt -u nullglob
-    if [[ $service == deneb-ui || $service == deneb-printsvc ||
-          ( $installed == 1 && ( $service == deneb-web || $service == deneb-mdns ) ) ]]; then
-        if [[ ${#links[@]} != 1 || $(readlink -- "${links[0]}") != "../init.d/$service" ]]; then
-            fail "expected a single startup link for $service"
-        elif (( installed )); then
-            start=$(sed -n 's/^START=\([0-9][0-9]\)$/\1/p' "$rootfs/etc/init.d/$service")
-            [[ -n $start && ${links[0]} == "$rootfs/etc/rc.d/S$start$service" ]] ||
-                fail "incorrect startup order for $service"
-        fi
-    else
-        [[ ${#links[@]} == 0 ]] || fail "unexpected startup link for $service"
-    fi
-done
 # The verifier is an explicit maintenance tool only. Check literal startup
 # references and direct links without following symlinks outside the rootfs.
 # Scan interpreter inputs outside the hook directories too. APK records

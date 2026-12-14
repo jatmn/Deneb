@@ -332,7 +332,10 @@ cp "$script_dir"/../printsvc/macros/*.gcode "$installed$macrodir/"
     etc/deneb/marlindriver/gcode/*.gcode > lib/apk/packages/deneb-printsvc.list)
 expect_pass "installed service filesystem" "$installed" "$imf"
 mv "$installed/etc/rc.d/S98deneb-web" "$installed/etc/rc.d/S91deneb-web"
-expect_fail "Web before print service" "incorrect startup order for deneb-web" "$installed" "$imf"
+expect_fail "Web startup link disagrees with script" "incorrect startup order for deneb-web" "$installed" "$imf"
+sed -i 's/^START=98$/START=91/' "$installed/etc/init.d/deneb-web"
+expect_fail "Web before print service" "out-of-order installed service: deneb-web" "$installed" "$imf"
+sed -i 's/^START=91$/START=98/' "$installed/etc/init.d/deneb-web"
 mv "$installed/etc/rc.d/S91deneb-web" "$installed/etc/rc.d/S98deneb-web"
 for state in setup-v1.complete card.cid web-auth.conf motion-controller-firmware.sha256; do
     touch "$installed/etc/deneb/$state"

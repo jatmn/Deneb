@@ -35,6 +35,8 @@ const char *deneb_error_code_key(deneb_error_code_t code)
     switch (code) {
         case DENEB_ERROR_MARLIN_FAULT:
             return "marlin_fault";
+        case DENEB_ERROR_FIRMWARE_UNVERIFIED:
+            return "controller_unverified";
         case DENEB_ERROR_THERMAL:
             return "thermal_fault";
         case DENEB_ERROR_ENDSTOP:
@@ -66,6 +68,7 @@ const char *deneb_error_code_category(deneb_error_code_t code)
             return "storage";
         case DENEB_ERROR_COMMAND:
             return "command";
+        case DENEB_ERROR_FIRMWARE_UNVERIFIED:
         case DENEB_ERROR_MARLIN_FAULT:
             return "firmware";
         case DENEB_ERROR_UNKNOWN:
