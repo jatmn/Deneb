@@ -152,8 +152,6 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"material.finish_move", "Finish Material Move"},
     {"material.stop", "Stop"},
     {"material.brand", "Choose brand"},
-    {"material.type", "Choose type"},
-    {"material.color", "Choose color"},
     {"material.limit", "Choose brand (limited list)"},
     {"material.memory", "Low memory. Only built-in materials are shown."},
     {"print.changed", "File or settings changed. Refresh and review."},
