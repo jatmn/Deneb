@@ -93,8 +93,11 @@ Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.
 
-The normal Print screen also shows 32 printable files per page. Use
-**Refresh** after changing USB sticks or switching between USB and local storage.
+The normal Print screen also shows 32 printable files per page. It rereads
+the directory on each page, so adding or removing files can move a job
+to another page. After changing USB sticks or switching between USB and
+local storage, tap **Refresh** to start at page one.
+
 If it cannot check an individual file, it keeps the
 other files visible and warns that the scan is incomplete. If it cannot
 read the directory, it hides the list. Neither error switches to local jobs.
