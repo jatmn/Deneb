@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define LOGS "card/deneb-logs"
@@ -154,6 +155,34 @@ static void session_tests(void)
     assert(!unlink(CURRENT));
 }
 #else
+static void stalled_shutdown(void)
+{
+    /* The writer cannot finish log_open until after close returns. It
+     * still owns its queue and must drain it before a new writer starts. */
+    int before = acquired;
+    assert(!pthread_mutex_lock(&gate));
+    assert(!deneb_diagnostics_log_open(NULL));
+    struct timespec start, stop;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+    deneb_diagnostics_log_close();
+    assert(!clock_gettime(CLOCK_MONOTONIC, &stop));
+    long long elapsed = (stop.tv_sec - start.tv_sec) * 1000LL +
+                        (stop.tv_nsec - start.tv_nsec) / 1000000;
+    assert(elapsed < 1500);
+    assert(!deneb_sd_log_running());
+    assert(deneb_diagnostics_log_open(NULL) == -1);
+    assert(!pthread_mutex_unlock(&gate));
+
+    for (unsigned i = 0; deneb_diagnostics_log_open(NULL); ++i) {
+        assert(i < 1000);
+        nanosleep(&(struct timespec){ .tv_nsec = 1000000 }, NULL);
+    }
+    deneb_diagnostics_log_close();
+    assert(acquired == before + 4 && acquired == released);
+    assert(contains(CURRENT, "event=log_close"));
+    assert(!unlink(CURRENT));
+}
+
 static bool attempt(void)
 {
     deneb_status_t status = {0};
@@ -168,6 +197,7 @@ static bool attempt(void)
 static void session_tests(void)
 {
     assert(deneb_diagnostics_log_open("internal.log") == -1);
+    stalled_shutdown();
     /* Stall card I/O. A blocking send would deadlock under this load. */
     assert(!pthread_mutex_lock(&gate));
     assert(!deneb_diagnostics_log_open(NULL));

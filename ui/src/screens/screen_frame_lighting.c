@@ -8,6 +8,7 @@
 #include "locale.h"
 #include "backend_comm.h"
 #include "frame_light.h"
+#include "settings_store.h"
 #include "gcode_command.h"
 #include "ui_theme.h"
 #include "lvgl.h"
@@ -37,12 +38,23 @@ static void load_saved_light_state(void)
 
 static int save_light_state(void)
 {
+#ifdef DENEB_IMAGE_BOOT
+    char enabled[64], brightness[64];
+    int value = deneb_frame_light_clamp_brightness(saved_light.brightness);
+    snprintf(enabled, sizeof(enabled), DENEB_FRAME_LIGHT_ENABLED_UCI_KEY "=%d",
+             saved_light.enabled ? 1 : 0);
+    snprintf(brightness, sizeof(brightness), DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY "=%d",
+             value ? value : DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS);
+    char *const changes[] = {"deneb.frame_light=frame_light", enabled, brightness, NULL};
+    return deneb_settings_save_group(changes);
+#else
     char cmd[320];
 
     if (deneb_frame_light_format_save_command(&saved_light, cmd,
                                               sizeof(cmd)) == 0)
         return system(cmd);
     return -1;
+#endif
 }
 
 static int apply_light_pwm(int brightness)

@@ -310,20 +310,61 @@ int deneb_material_catalog_prefer(const deneb_material_record_t *candidate,
            candidate->version > current->version : strcmp(candidate->guid, current->guid) < 0;
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+static bool current_catalog(const deneb_sd_lease_t *lease, int dir);
+#endif
+
+DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease)
+{
+    if (!path || !lease)
+        return NULL;
+#ifdef DENEB_IMAGE_STORAGE
+    if (strcmp(path, DENEB_MATERIAL_CATALOG_DIR) || deneb_sd_acquire_ready(lease))
+        return NULL;
+    int fd = openat(lease->volume, DENEB_MATERIAL_CATALOG_NAME,
+                    O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
+#else
+    int fd = open(path, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
+#endif
+    DIR *entries = NULL;
+    if (fd >= 0) {
+#ifdef DENEB_IMAGE_STORAGE
+        if (current_catalog(lease, fd))
+#endif
+            entries = fdopendir(fd);
+        if (!entries)
+            close(fd);
+    }
+#ifdef DENEB_IMAGE_STORAGE
+    if (!entries)
+        deneb_sd_release(lease);
+#endif
+    return entries;
+}
+
+bool deneb_material_catalog_finish(DIR *entries, deneb_sd_lease_t *lease)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    bool current = current_catalog(lease, dirfd(entries));
+    deneb_sd_release(lease);
+#else
+    (void)lease;
+    bool current = true;
+#endif
+    return closedir(entries) == 0 && current;
+}
+
 int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record)
 {
     if (!record || !deneb_material_catalog_guid_is_safe(guid))
         return -1;
-    int dir = open(DENEB_MATERIAL_CATALOG_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    if (dir < 0)
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    DIR *entries = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, &lease);
+    if (!entries)
         return -1;
+    int dir = dirfd(entries);
     char name[70];
     snprintf(name, sizeof(name), "%s.json", guid);
-    DIR *entries = fdopendir(dir);
-    if (!entries) {
-        close(dir);
-        return -1;
-    }
     int rc = -1;
     struct dirent *ent;
     while ((ent = readdir(entries))) {
@@ -336,15 +377,19 @@ int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *rec
             rc = 0;
         }
     }
-    closedir(entries);
+    if (!deneb_material_catalog_finish(entries, &lease)) {
+        memset(record, 0, sizeof(*record));
+        return -1;
+    }
     return rc;
 }
 
 #ifdef DENEB_IMAGE_STORAGE
 static bool current_catalog(const deneb_sd_lease_t *lease, int dir)
 {
-    struct stat opened, named;
+    struct stat opened, named, volume;
     return deneb_sd_lease_current(lease) && !fstat(dir, &opened) &&
+           !fstat(lease->volume, &volume) && opened.st_dev == volume.st_dev &&
            !fstatat(lease->volume, DENEB_MATERIAL_CATALOG_NAME, &named, AT_SYMLINK_NOFOLLOW) &&
            opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
 }
@@ -391,8 +436,13 @@ static int store_at(int root, const char *catalog_dir, const char *path,
                  guid, *version, record.brand, record.type, record.color) :
         snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d}", guid, *version);
     char temp[40];
-    snprintf(temp, sizeof(temp), ".import-%ld", (long)getpid());
-    int fd = openat(dir, temp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0644);
+    int fd = -1;
+    for (unsigned i = 0; i < 64; ++i) {
+        snprintf(temp, sizeof(temp), ".import-%ld-%u", (long)getpid(), i);
+        fd = openat(dir, temp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0644);
+        if (fd >= 0 || errno != EEXIST)
+            break;
+    }
     int rc = -1;
     if (fd >= 0) {
         int ok = n > 0 && (size_t)n < sizeof(data) && write(fd, data, n) == n;
@@ -552,10 +602,8 @@ int deneb_material_catalog_build_response(const char *stock_json,
 
     catalog_row_t *rows = NULL;
     size_t count = 0, capacity = 0;
-    int fd = catalog_dir ? open(catalog_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) : -1;
-    DIR *dir = fd < 0 ? NULL : fdopendir(fd);
-    if (fd >= 0 && !dir)
-        close(fd);
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    DIR *dir = deneb_material_catalog_open(catalog_dir, &lease);
     if (dir) {
         struct dirent *ent;
         while ((ent = readdir(dir))) {
@@ -576,7 +624,8 @@ int deneb_material_catalog_build_response(const char *stock_json,
             memcpy(rows[count].guid, saved.guid, sizeof(saved.guid));
             rows[count++].version = saved.version;
         }
-        closedir(dir);
+        if (!deneb_material_catalog_finish(dir, &lease))
+            count = 0;
         dir = NULL;
     }
     if (count > 1)
@@ -609,7 +658,7 @@ int deneb_material_catalog_build_response(const char *stock_json,
     return 0;
 failed:
     if (dir)
-        closedir(dir);
+        deneb_material_catalog_finish(dir, &lease);
     free(rows);
     return -1;
 }

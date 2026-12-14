@@ -350,6 +350,10 @@ static void check_acceptance(void)
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     struct stat st;
     assert(!stat(SD_RECEIPT, &st) && st.st_size == 32 && !(st.st_mode & 077));
+    int pin = deneb_sd_pin_approval();
+    assert(pin >= 0 && deneb_sd_approval_current(pin));
+    assert(!unlink(SD_RECEIPT) && deneb_sd_prepare() == DENEB_SD_READY);
+    assert(!deneb_sd_approval_current(pin) && !close(pin));
     assert(!deneb_sd_acquire_ready(&background));
     assert(deneb_sd_lease_current(&background));
     identity(CID, 'b');

@@ -9,7 +9,12 @@ artifact: "deneb-ui (LVGL)"
 weight: 40
 ---
 
-The current RAM test image opens only the status screen. If the controller
+The default RAM diagnostic opens the status screen. The separate interactive
+preview opens setup and lets you explore the menus, review files on a
+mounted USB drive, and check microSD and network status. It cannot start a
+print, move the printer or heat it. Settings last until the next reboot.
+
+The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen
 shows **Offline** and hides both temperatures until fresh readings arrive.
 If the controller reports a fault, the screen shows **Error** and labels

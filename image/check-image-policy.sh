@@ -261,8 +261,8 @@ if (( preview )); then
     if [[ ! -x $session || -L $session ]] || ! grep -aFq -- '--use-existing' "$session"; then
         fail "missing manual storage helper"
     fi
-    for module in kmod-fs-ext4 kmod-fs-vfat kmod-usb-storage; do
-        grep -q "^$module " "$manifest" || fail "missing storage module $module"
+    for module in kmod-fs-ext4 kmod-fs-vfat kmod-usb-storage ubus jsonfilter; do
+        grep -q "^$module " "$manifest" || fail "missing preview dependency $module"
     done
     web_conf=preview.conf
     ui_notice='RAM preview - no control'

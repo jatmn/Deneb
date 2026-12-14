@@ -597,3 +597,33 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     return lease->lock >= 0 && lease->volume >= 0 &&
            deneb_sd_inspect(NULL, false) == DENEB_SD_READY && same_volume(lease->volume);
 }
+
+/* Receipts are replaced atomically on explicit approval. Hold the inode
+ * across an outage so a retry can never migrate to a newly approved card. */
+int deneb_sd_pin_approval(void)
+{
+    int dir = settings_dir();
+    if (dir < 0)
+        return -1;
+    int fd = openat(dir, "card.cid", SD_READ);
+    close(dir);
+    struct stat st;
+    if (fd >= 0 && (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+                    st.st_uid != geteuid() || (st.st_mode & 077))) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+bool deneb_sd_approval_current(int pin)
+{
+    int current = deneb_sd_pin_approval();
+    if (current < 0)
+        return false;
+    struct stat a, b;
+    bool same = !fstat(pin, &a) && !fstat(current, &b) &&
+                a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    close(current);
+    return same;
+}

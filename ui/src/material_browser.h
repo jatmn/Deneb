@@ -44,13 +44,12 @@ static void browser_load(material_browser_t *b)
         snprintf(entry->type, sizeof(entry->type), "%s", choice->type);
         snprintf(entry->color, sizeof(entry->color), "%s", choice->color);
     }
-    int fd = open(DENEB_MATERIAL_CATALOG_DIR, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) return;
-    DIR *dir = fdopendir(fd);
-    if (!dir) {
-        close(fd);
+    unsigned builtins = b->count;
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    DIR *dir = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, &lease);
+    if (!dir)
         return;
-    }
+    int fd = dirfd(dir);
     struct dirent *ent;
     unsigned scanned = 0;
     while ((ent = readdir(dir))) {
@@ -72,7 +71,11 @@ static void browser_load(material_browser_t *b)
             b->limited = true;
         }
     }
-    closedir(dir);
+    if (!deneb_material_catalog_finish(dir, &lease)) {
+        b->count = builtins;
+        b->limited = false;
+        return;
+    }
     /* A winning identity-only version must hide any older labels. */
     unsigned visible = 0;
     for (unsigned i = 0; i < b->count; i++)

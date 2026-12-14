@@ -65,4 +65,8 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease);
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease);
 void deneb_sd_release(deneb_sd_lease_t *lease);
 
+/* The caller closes the pin. Check it under a ready lease before retry. */
+int deneb_sd_pin_approval(void);
+bool deneb_sd_approval_current(int pin);
+
 #endif

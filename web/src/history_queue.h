@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#ifndef DENEB_HISTORY_QUEUE_H
+#define DENEB_HISTORY_QUEUE_H
+
+#include "print_history.h"
+#include <time.h>
+
+/* Owned by the status subscriber. The queue is volatile, bounded and only
+ * replays completions against the receipt pinned for the original print. */
+void history_queue_begin(void);
+void history_queue_finish(const deneb_print_history_entry_t *entry);
+void history_queue_retry(time_t now);
+void history_queue_close(void);
+
+#endif

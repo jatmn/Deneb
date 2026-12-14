@@ -5,11 +5,43 @@
 
 #include <assert.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+#define HISTORY "card/" DENEB_HISTORY_NAME
+#define CORRUPT HISTORY ".corrupt-"
+#define STAGE "card/." DENEB_HISTORY_NAME "."
+static enum { NORMAL, SWAP_FILE, ADD_FILE, SWAP_STAGE, BLOCK_BACKUP,
+              OTHER_WRITER, LOSE_AFTER_RENAME } change;
+static char changed_path[128];
+
+static void write_file(const char *path, const char *text)
+{
+    FILE *file = fopen(path, "wx");
+    assert(file && fputs(text, file) >= 0 && !fclose(file));
+}
+
+static void check_file(const char *path, const char *text)
+{
+    char buf[64];
+    FILE *file = fopen(path, "r");
+    assert(file && fgets(buf, sizeof(buf), file) && !strcmp(buf, text));
+    assert(fgetc(file) == EOF && !ferror(file) && !fclose(file));
+}
+
+static void find_one(const char *pattern)
+{
+    glob_t found;
+    assert(!glob(pattern, GLOB_NOSORT, NULL, &found) && found.gl_pathc == 1);
+    int n = snprintf(changed_path, sizeof(changed_path), "%s", found.gl_pathv[0]);
+    assert(n > 0 && (size_t)n < sizeof(changed_path));
+    globfree(&found);
+}
 
 /* Deliberately put the lease and the unmounted fallback on different paths. */
 static bool ready, removed, swap_directory;
@@ -36,6 +68,38 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 {
     assert(lease->volume >= 0 && readers == 1);
+    int action = change;
+    change = NORMAL;
+    if (action == OTHER_WRITER) {
+        /* This point is after the parent's read, before its publication. */
+        pid_t child = fork();
+        assert(child >= 0);
+        if (!child) {
+            assert(!close(lease->volume));
+            readers = 0;
+            deneb_print_history_entry_t other = {.name = "other.gcode"};
+            _exit(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &other) < 0 ? 0 : 1);
+        }
+        int status;
+        assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+    } else if (action == SWAP_FILE || action == ADD_FILE) {
+        if (action == SWAP_FILE)
+            assert(!rename(HISTORY, "saved"));
+        write_file(HISTORY, "[]");
+    } else if (action == SWAP_STAGE || action == BLOCK_BACKUP) {
+        find_one(STAGE "*.tmp");
+        if (action == SWAP_STAGE) {
+            assert(!unlink(changed_path));
+        } else {
+            unsigned long long suffix;
+            assert(sscanf(changed_path, STAGE "%16llx.tmp", &suffix) == 1);
+            snprintf(changed_path, sizeof(changed_path), CORRUPT "%016llx", suffix);
+        }
+        write_file(changed_path, "occupied");
+    } else if (action == LOSE_AFTER_RENAME) {
+        removed = true;
+        return true;
+    }
     if (swap_directory) {
         assert(!rename("card/" DENEB_MATERIAL_CATALOG_NAME, "old"));
         assert(!mkdir("card/" DENEB_MATERIAL_CATALOG_NAME, 0700));
@@ -46,7 +110,60 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 
 #define GUID "11111111-0000-0000-0000-000000000001"
 #define RECORD "card/" DENEB_MATERIAL_CATALOG_NAME "/" GUID ".json"
-#define HISTORY "card/" DENEB_HISTORY_NAME
+
+static void history_tests(const deneb_print_history_entry_t *entry)
+{
+    char out[1024];
+    assert(!unlink(HISTORY));
+    change = ADD_FILE;
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    check_file(HISTORY, "[]");
+    change = SWAP_FILE;
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    check_file("saved", "[]");
+    check_file(HISTORY, "[]");
+    assert(!unlink("saved"));
+    change = SWAP_STAGE;
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    check_file(changed_path, "occupied");
+    check_file(HISTORY, "[]");
+    /* A stale scratch name left by another attempt must not block us. */
+    change = OTHER_WRITER;
+    assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
+    check_file(changed_path, "occupied");
+    assert(!unlink(changed_path) && !unlink(HISTORY));
+
+    write_file(HISTORY, "unrelated");
+    change = BLOCK_BACKUP;
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    check_file(changed_path, "occupied");
+    check_file(HISTORY, "unrelated");
+    assert(!unlink(changed_path));
+    assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
+    find_one(CORRUPT "*");
+    check_file(changed_path, "unrelated");
+    assert(!unlink(changed_path));
+    deneb_print_history_read_default_array_or_empty(out, sizeof(out));
+    assert(strstr(out, entry->name));
+
+    assert(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1));
+    deneb_print_history_read_default_array_or_empty(out, sizeof(out));
+    assert(!strcmp(out, "[]"));
+    assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
+    find_one(CORRUPT "*");
+    struct stat st;
+    assert(!stat(changed_path, &st) && st.st_size == DENEB_PRINT_HISTORY_MAX_BYTES + 1);
+    assert(!unlink(changed_path) && !unlink(HISTORY));
+
+    change = LOSE_AFTER_RENAME;
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) == DENEB_HISTORY_UNCERTAIN);
+    removed = false;
+    deneb_print_history_read_default_array_or_empty(out, sizeof(out));
+    assert(strstr(out, entry->name));
+    assert(!link(HISTORY, "alias"));
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    assert(!unlink("alias") && !readers);
+}
 
 static int save_profile(int version)
 {
@@ -103,11 +220,7 @@ int main(void)
     assert(!symlink("../flash", "card/" DENEB_MATERIAL_CATALOG_NAME));
     assert(save_profile(3));
     assert(!unlink("card/" DENEB_MATERIAL_CATALOG_NAME));
-    file = fopen(HISTORY, "w");
-    assert(file && fputs("unrelated", file) >= 0 && !fclose(file));
-    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
-    file = fopen(HISTORY, "r");
-    assert(file && fgets(out, sizeof(out), file) && !strcmp(out, "unrelated") && !fclose(file));
+    history_tests(&entry);
     assert(!unlink(HISTORY) && !mkfifo(HISTORY, 0600));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     assert(!unlink(HISTORY) && !symlink("../flash/target", HISTORY));

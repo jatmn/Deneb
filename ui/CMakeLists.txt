@@ -488,6 +488,10 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/release_check.c
         src/screens/screen_language.c
         src/screens/screen_nozzle_size.c
+        src/screens/screen_frame_lighting.c
+        ../common/print/frame_light.c
+        ../common/print/gcode_command.c
+        ../common/print/print_string.c
         ../common/print/print_profile.c
         ../common/print/system_language.c
         src/app_fonts.c
@@ -500,6 +504,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_include_directories(deneb-setup-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-setup-tests PRIVATE
         DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE DENEB_SETTINGS_UCI="./uci"
+        DENEB_SETTINGS_TMPDIR="." DENEB_SETTINGS_TIMEOUT_MS=350
         DENEB_RESET_INPUT="reset-input"
         DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=500
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
@@ -508,7 +513,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 
-    add_executable(deneb-preview-tests tests/test_ram_preview.c src/screens/screen_admin.c
+    add_executable(deneb-preview-tests tests/test_ram_preview.c tests/no_material_card.c src/screens/screen_admin.c
         src/wifi_setup.c src/eth_setup.c
         src/screens/screen_home.c src/screens/screen_settings.c src/screens/screen_maintenance.c
         src/screens/screen_material.c src/screens/screen_network.c src/screens/screen_temp.c
@@ -579,7 +584,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-screen-presentation-tests
         ../common/print/print_job_review.c ../common/print/sha256.c
-        tests/test_screen_presentation.c
+        tests/test_screen_presentation.c tests/no_material_card.c
         src/locale.c
         src/screen_mgr.c
         src/screens/screen_language.c

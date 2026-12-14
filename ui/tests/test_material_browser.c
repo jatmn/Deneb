@@ -7,7 +7,7 @@
 #include <sys/stat.h>
 
 static const char id[] = "11111111-0000-0000-0000-000000000001";
-static bool card_ready, card_current;
+static bool card_ready, card_current, change_on_close;
 static unsigned leases;
 
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
@@ -23,7 +23,9 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 {
     assert(leases && lease->volume >= 0);
-    return card_current;
+    bool ok = card_current;
+    if (change_on_close) card_current = false;
+    return ok;
 }
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
@@ -197,6 +199,27 @@ int main(void)
     assert(!unlink("sample.gcode") && !unlink("archive.ufp"));
     add_material("Blue");
     material_browser_t b;
+    deneb_material_record_t rejected;
+    char *stock = NULL;
+    size_t length;
+    card_ready = false;
+    browser_load(&b);
+    assert(!leases && b.count == deneb_print_profile_material_choice_count());
+    assert(deneb_material_catalog_lookup(id, &rejected));
+    assert(!deneb_material_catalog_build_response("[]", "profiles", &stock, &length));
+    assert(!strcmp(stock, "[]") && !leases);
+    free(stock);
+    card_ready = change_on_close = true;
+    browser_load(&b);
+    assert(!leases && b.count == deneb_print_profile_material_choice_count());
+    card_current = true;
+    assert(deneb_material_catalog_lookup(id, &rejected) && !leases);
+    card_current = true;
+    assert(!deneb_material_catalog_build_response("[]", "profiles", &stock, &length));
+    assert(!strcmp(stock, "[]") && !leases);
+    free(stock);
+    change_on_close = false;
+    card_current = true;
     browser_load(&b);
     assert(b.count == deneb_print_profile_material_choice_count() + 1);
     unsigned last = b.count - 1;

@@ -6,8 +6,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #if !defined(DENEB_IMAGE_STORAGE) || defined(DENEB_PRINTSVC_STATUS_ONLY)
@@ -96,7 +98,7 @@ int deneb_sd_log_probe(void)
  * recovery of interrupted records. The queue holds whole records only.
  * Drop new diagnostics under backpressure, never spill onto flash. */
 static int queue[2] = { -1, -1 };
-static pthread_t writer;
+static atomic_int writer_active;
 
 static void *run_writer(void *unused)
 {
@@ -107,23 +109,38 @@ static void *run_writer(void *unused)
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0)
-            return NULL;
+            break;
         event.length = (size_t)n;
         (void)store_event(&event, false);
     }
+    close(queue[1]);
+    /* Last access to shared writer state. Only now can start reuse it. */
+    atomic_store(&writer_active, 0);
+    return NULL;
 }
 
 int deneb_sd_log_start(void)
 {
-    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, queue))
+    pthread_attr_t attr;
+    pthread_t writer;
+    if (queue[0] >= 0 || atomic_load(&writer_active) || pthread_attr_init(&attr))
         return -1;
+    if (pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) ||
+        socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, queue)) {
+        pthread_attr_destroy(&attr);
+        return -1;
+    }
     int bytes = 8192;
-    if (!setsockopt(queue[0], SOL_SOCKET, SO_SNDBUF, &bytes, sizeof(bytes)) &&
-        !pthread_create(&writer, NULL, run_writer, NULL))
+    atomic_store(&writer_active, 1);
+    int failed = setsockopt(queue[0], SOL_SOCKET, SO_SNDBUF, &bytes, sizeof(bytes)) ||
+                 pthread_create(&writer, &attr, run_writer, NULL);
+    pthread_attr_destroy(&attr);
+    if (!failed)
         return 0;
     close(queue[0]);
     close(queue[1]);
     queue[0] = queue[1] = -1;
+    atomic_store(&writer_active, 0);
     return -1;
 }
 
@@ -140,8 +157,10 @@ void deneb_sd_log_enqueue(const deneb_diag_event_t *event)
 void deneb_sd_log_stop(void)
 {
     close(queue[0]);
-    pthread_join(writer, NULL);
-    close(queue[1]);
-    queue[0] = queue[1] = -1;
+    queue[0] = -1;
+    /* Allow 200 ms of sleeps, but never join a writer stuck in card I/O.
+     * It owns the receiver and lease until it finishes or the process exits. */
+    for (unsigned i = 0; i < 50 && atomic_load(&writer_active); ++i)
+        nanosleep(&(struct timespec){ .tv_nsec = 4000000 }, NULL);
 }
 #endif

@@ -3,6 +3,7 @@
 #include "../src/screens/screen_setup.c"
 #include "print_profile.h"
 #include "system_language.h"
+#include "frame_light.h"
 
 #include <assert.h>
 #include <stdlib.h>
@@ -29,6 +30,15 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 }
 
 extern const screen_ops_t screen_nozzle_size;
+extern const screen_ops_t screen_frame_lighting;
+
+static unsigned light_calls;
+int backend_send_gcode(const char *gcode)
+{
+    assert(!strncmp(gcode, "M142 w", 6));
+    ++light_calls;
+    return 0;
+}
 
 static mode_t fail_sync;
 int __real_fsync(int fd);
@@ -59,21 +69,28 @@ static void create_uci(void)
     assert(f);
     fputs("#!/bin/sh\nset -eu\n"
           "if [ \"$1\" = -q ]; then shift; fi\n"
+          "if [ \"$1\" = -t ]; then\n"
+          "    case $2 in ./deneb-settings-??????) ;; *) exit 2 ;; esac\n"
+          "    test -d \"$2\"\n"
+          "    delta=\"$2/deneb\"\n"
+          "    shift 2\n"
+          "fi\n"
           "test \"$#\" = 2\n"
           "case $1:$2 in\n"
-          "  set:deneb.system.language=nl|set:deneb.system.nozzle_size=0.6)\n"
+          "  set:deneb.system.language=nl|set:deneb.system.nozzle_size=0.6|"
+          "set:deneb.frame_light=frame_light|set:deneb.frame_light.enabled=?|"
+          "set:deneb.frame_light.brightness=*)\n"
+          "    echo \"$2\" >> \"$delta\"\n"
+          "    if [ -e stall-set ]; then exec /bin/sleep 20; fi\n"
           "    test ! -e fail-set\n"
-          "    echo \"$2\" > pending ;;\n"
+          "    case $2 in deneb.frame_light.brightness=*) test ! -e fail-light ;; esac ;;\n"
           "  commit:deneb)\n"
+          "    if [ -e stall-commit ]; then exec /bin/sleep 20; fi\n"
           "    test ! -e fail-commit\n"
-          "    read -r pair < pending\n"
-          "    echo \"${pair#*=}\" > \"${pair%%=*}\"\n"
-          "    /bin/rm pending ;;\n"
-          "  revert:deneb.system.*)\n"
-          "    read -r pair < pending\n"
-          "    test \"${pair%%=*}\" = \"$2\"\n"
-          "    /bin/rm pending ;;\n"
-          "  get:deneb.system.*) /bin/cat \"$2\" ;;\n"
+          "    while IFS='=' read -r key value; do\n"
+          "        echo \"$value\" > \"$key\"\n"
+          "    done < \"$delta\" ;;\n"
+          "  get:deneb.system.*|get:deneb.frame_light.*) /bin/cat \"$2\" ;;\n"
           "  *) exit 2 ;;\nesac\n", f);
     assert(!fclose(f) && !chmod("uci", 0700) && !setenv("PATH", ".", 1));
 }
@@ -148,6 +165,22 @@ static void test_boot(void)
     assert(flush_count > 0 && screen_mgr_depth() == 1);
 }
 
+static void choose_light(bool success)
+{
+    screen_mgr_push(&screen_frame_lighting);
+    lv_obj_t *page_root = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(page_root, 0), 1);
+    lv_obj_t *on_button = lv_obj_get_child(lv_obj_get_child(page_root, 1), 0);
+    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(page_root, 2), 0);
+    unsigned before = light_calls;
+    lv_slider_set_value(slider, 63, LV_ANIM_OFF);
+    lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_send_event(on_button, LV_EVENT_CLICKED, NULL);
+    assert(light_calls == before + 1);
+    assert((strcmp(lv_label_get_text(label), "Save failed") != 0) == success);
+    screen_mgr_pop();
+}
+
 static void test_setup(void)
 {
     check_message("microSD");
@@ -158,14 +191,16 @@ static void test_setup(void)
     assert(locked >= 0 && !flock(locked, LOCK_EX | LOCK_NB));
     lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
     assert(!strcmp(locale_current(), "en") && !close(locked));
-    const char *failures[] = {"fail-set", "fail-commit"};
-    for (size_t i = 0; i < 2; ++i) {
+    const char *failures[] = {"fail-set", "fail-commit", "stall-set", "stall-commit"};
+    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
         FILE *fail = fopen(failures[i], "wx");
         assert(fail && !fclose(fail));
+        alarm(3);
         lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
+        alarm(0);
         assert(!strcmp(locale_current(), "en"));
         assert(!strcmp(lv_label_get_text(lv_obj_get_child(languages, -1)), "Save failed"));
-        assert(access("pending", F_OK) < 0 && errno == ENOENT);
+        assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
         assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
         assert(!unlink(failures[i]));
     }
@@ -226,20 +261,40 @@ static void test_setup(void)
     assert(screen_mgr_depth() == 2 && !strcmp(screen_mgr_current_name(), "status"));
     assert(!deneb_setup_begin()); /* next startup */
     assert(save_setup()); /* idempotent */
+
+    /* Fail after staging both frame-light options, then commit a different
+     * preference. Neither operation may publish the failed transaction. */
+    FILE *partial = fopen("fail-light", "wx");
+    assert(partial && !fclose(partial));
+    choose_light(false);
+    assert(!unlink("fail-light"));
+    FILE *fail = fopen("fail-commit", "wx");
+    assert(fail && !fclose(fail));
+    choose_light(false);
     screen_mgr_push(&screen_nozzle_size);
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_t *button = lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2);
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
-    FILE *fail = fopen("fail-commit", "wx");
-    assert(fail && !fclose(fail));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
     assert(!strcmp(lv_label_get_text(label), "Save failed"));
-    assert(access("pending", F_OK) < 0 && errno == ENOENT);
+    assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("fail-commit"));
+    assert(!mkdir(".uci", 0700));
+    FILE *shared = fopen(".uci/deneb", "wx");
+    assert(shared && fputs("another writer", shared) >= 0 && !fclose(shared));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(lv_label_get_text(label), "Save failed"));
+    assert(!unlink(".uci/deneb") && !rmdir(".uci"));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
     assert(!strcmp(lv_label_get_text(label), "0.6 mm"));
     screen_mgr_pop();
+    assert(access("deneb.frame_light", F_OK) < 0 && errno == ENOENT);
+    assert(access(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY, F_OK) < 0 && errno == ENOENT);
+    assert(access(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY, F_OK) < 0 && errno == ENOENT);
+    choose_light(true);
     check_restart();
+    assert(!unlink("deneb.frame_light") && !unlink(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
+    assert(!unlink(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY));
     assert(!unlink("deneb.system.nozzle_size") && !unlink("deneb.system.language"));
     assert(!unlink("uci"));
     test_image_maintenance();
@@ -316,6 +371,9 @@ int main(int argc, char **argv)
         deneb_system_language_read(language, sizeof(language));
         deneb_print_profile_read_loaded_nozzle_size(nozzle, sizeof(nozzle));
         assert(!strcmp(language, "nl") && !strcmp(nozzle, "0.6"));
+        deneb_frame_light_state_t light;
+        assert(!deneb_frame_light_read_saved_state(&light));
+        assert(light.enabled && light.brightness == 63);
         return 0;
     }
     char tmp[] = "./setup-XXXXXX";

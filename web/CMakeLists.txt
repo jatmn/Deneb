@@ -122,7 +122,7 @@ target_include_directories(deneb-api PRIVATE ${DENEB_API_INCLUDE_DIRS})
 
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 if(DENEB_IMAGE_STORAGE)
-    target_sources(deneb-api PRIVATE src/upload_spool.c ../common/print/sd_card.c ../common/print/background_action.c)
+    target_sources(deneb-api PRIVATE src/history_queue.c src/upload_spool.c ../common/print/sd_card.c ../common/print/background_action.c)
     target_compile_definitions(deneb-api PRIVATE DENEB_IMAGE_STORAGE
         DENEB_WEB_PAIR_PATH="/var/run/deneb-web-pair")
 endif()
@@ -229,6 +229,11 @@ add_executable(deneb-receipt-tests tests/test_upload_receipt.c src/upload_receip
 target_include_directories(deneb-receipt-tests PRIVATE src)
 target_compile_options(deneb-receipt-tests PRIVATE -UNDEBUG)
 add_test(NAME deneb-receipt-tests COMMAND deneb-receipt-tests)
+add_executable(deneb-history-queue-tests tests/test_history_queue.c src/history_queue.c)
+target_include_directories(deneb-history-queue-tests PRIVATE src ../common/print)
+target_compile_definitions(deneb-history-queue-tests PRIVATE DENEB_IMAGE_STORAGE)
+target_compile_options(deneb-history-queue-tests PRIVATE -UNDEBUG)
+add_test(NAME deneb-history-queue-tests COMMAND deneb-history-queue-tests)
 add_executable(deneb-card-records-tests tests/test_card_records.c
     ../common/print/print_history.c ../common/print/material_catalog.c)
 target_include_directories(deneb-card-records-tests PRIVATE ../common/print)

@@ -3,6 +3,13 @@
 #define DENEB_MATERIAL_CATALOG_H
 
 #include <stddef.h>
+#include <dirent.h>
+#include "sd_card.h"
+
+/* Keep the lease through enumeration. Discard imported rows if close
+ * cannot verify that the same accepted catalog is still mounted. */
+DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease);
+bool deneb_material_catalog_finish(DIR *entries, deneb_sd_lease_t *lease);
 
 #ifndef DENEB_MATERIAL_CATALOG_NAME
 #define DENEB_MATERIAL_CATALOG_NAME "deneb-materials"

@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#include "history_queue.h"
+#include "sd_card.h"
+
+#include <assert.h>
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
+
+static bool present, changed, held;
+static int writes, result, last_pin;
+int deneb_sd_pin_approval(void)
+{
+    last_pin = open("/dev/null", O_RDONLY);
+    assert(last_pin >= 0);
+    return last_pin;
+}
+bool deneb_sd_approval_current(int pin)
+{
+    assert(held && fcntl(pin, F_GETFD) >= 0);
+    return !changed;
+}
+int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    assert(!held && lease);
+    held = present;
+    return held ? 0 : -1;
+}
+void deneb_sd_release(deneb_sd_lease_t *lease)
+{
+    assert(held && lease);
+    held = false;
+}
+int deneb_print_history_append_entry(const char *path, const deneb_print_history_entry_t *entry)
+{
+    assert(held && !strcmp(path, DENEB_PRINT_HISTORY_PATH));
+    assert(!strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
+    assert(entry->started_at == 10 && entry->finished_at == 15);
+    ++writes;
+    return result;
+}
+
+int main(void)
+{
+    char name[16] = "fixture";
+    deneb_print_history_entry_t job = {.name=name, .state="completed", .uuid="A",
+        .source="USB", .started_at=10, .finished_at=15};
+    history_queue_begin();
+    history_queue_finish(&job);
+    assert(!writes);
+    name[0] = 'X';
+    history_queue_retry(10);
+    present = true;
+    result = -1;
+    history_queue_retry(11);
+    assert(!writes);
+    history_queue_retry(15);
+    assert(writes == 1 && !held);
+    result = 0;
+    history_queue_retry(20);
+    history_queue_retry(25);
+    assert(writes == 2 && fcntl(last_pin, F_GETFD) < 0);
+    name[0] = 'f';
+    result = DENEB_HISTORY_UNCERTAIN;
+    history_queue_begin();
+    history_queue_finish(&job);
+    history_queue_retry(30);
+    assert(writes == 3 && !held);
+    history_queue_begin();
+    changed = true;
+    history_queue_finish(&job);
+    assert(writes == 3 && fcntl(last_pin, F_GETFD) < 0);
+    present = changed = false;
+    history_queue_begin();
+    history_queue_finish(&job);
+    history_queue_close();
+    assert(fcntl(last_pin, F_GETFD) < 0);
+    return 0;
+}
