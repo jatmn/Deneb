@@ -17,12 +17,13 @@ Anyone who can reach it can read status and version information without
 signing in. It starts off again after reboot. There are no uploads,
 Cura routes, pairing or printer controls in that preview.
 
-If the live connection goes silent for five seconds, the dashboard
-requests the current status once and retries the live connection after
-three seconds. If the status request fails or takes longer than 2.5
-seconds, the dashboard hides the stale readings and shows connection
-help. Background tabs can delay these checks. Check the touchscreen
-if you need to confirm what the printer is doing.
+**Connection recovery has passed computer tests and still needs testing
+on the printer.** After five seconds of silence, the dashboard requests
+the current status once and schedules a live connection retry for three
+seconds later. If the status request fails or takes longer than 2.5
+seconds, the dashboard hides stale readings and shows connection help.
+Background tabs can delay these checks. Check the touchscreen if you
+need to confirm what the printer is doing.
 
 The following controls belong to the full interactive development build.
 They have computer tests and still need verification on the printer.
