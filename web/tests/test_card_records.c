@@ -129,6 +129,17 @@ static void history_tests(const deneb_print_history_entry_t *entry)
 {
     char out[1024];
     assert(!unlink(HISTORY));
+    /* The process stopped after quarantining the old file. Neither
+     * that file nor the unpublished replacement may be consumed. */
+    assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    write_file(CORRUPT "000000000000003f", "old history");
+    write_file(STAGE "000000000000003f.tmp", "partial");
+    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_BLOCKED);
+    assert(!strcmp(out, "[]"));
+    check_file(CORRUPT "000000000000003f", "old history");
+    check_file(STAGE "000000000000003f.tmp", "partial");
+    assert(!unlink(CORRUPT "000000000000003f") && !unlink(STAGE "000000000000003f.tmp"));
+    assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     change = ADD_FILE;
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     check_file(HISTORY, "[]");
@@ -232,14 +243,14 @@ int __wrap_fsync(int fd)
 
 static int save_profile(int version)
 {
-    FILE *file = fopen("upload", "w");
+    FILE *file = fopen("upload", "wx");
     assert(file);
     fprintf(file, "<GUID>" GUID "</GUID><version>%d</version>", version);
     assert(!fclose(file));
     char guid[64];
     int saved = 0;
     int rc = deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &saved);
-    assert(access("upload", F_OK) && !readers);
+    assert(access("upload", F_OK) && errno == ENOENT && !readers);
     assert(rc < 0 || (saved == version && !strcmp(guid, GUID)));
     return rc;
 }
@@ -261,6 +272,7 @@ static void profile_label_tests(void)
         char guid[64];
         int version;
         assert(!deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &version));
+        assert(access("upload", F_OK) && errno == ENOENT && !readers);
         check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":2}");
     }
 }
@@ -277,7 +289,7 @@ static void profile_quota_tests(void)
     assert(!save_profile(1)); /* Last free entry. */
     write_file("upload", "<GUID>bbbbbbbb-0000-0000-0000-000000000001</GUID><version>1</version>");
     assert(deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &version) < 0);
-    assert(access("upload", F_OK) && !readers);
+    assert(access("upload", F_OK) && errno == ENOENT && !readers);
     assert(!save_profile(2)); /* Existing entries still accept updates. */
     assert(save_profile(1) < 0);
     for (unsigned i = 0; i < 255; ++i) {
@@ -363,7 +375,8 @@ int main(void)
     char tmp[] = "/tmp/deneb-records-XXXXXX", out[1024];
     assert(mkdtemp(tmp) && !chdir(tmp));
     assert(!mkdir("card", 0700) && !mkdir("flash", 0700));
-    deneb_print_history_entry_t entry = {.name = "first.gcode", .state = "finished"};
+    deneb_print_history_entry_t entry = {.name = "first.gcode", .state = "finished",
+        .started_at = 1, .finished_at = 61};
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     assert(save_profile(1));
     deneb_print_history_read_default_array_or_empty(out, sizeof(out));
@@ -381,6 +394,8 @@ int main(void)
     removed = false;
     deneb_print_history_read_default_array_or_empty(out, sizeof(out));
     assert(strstr(out, "first.gcode") && !strstr(out, "next.gcode"));
+    assert(strstr(out, "\"started_at\":\"1970-01-01T00:00:01Z\""));
+    assert(strstr(out, "\"finished_at\":\"1970-01-01T00:01:01Z\""));
     FILE *file = fopen(RECORD, "r");
     assert(file && fgets(out, sizeof(out), file) && strstr(out, "\"version\":1"));
     assert(!fclose(file));

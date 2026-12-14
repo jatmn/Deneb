@@ -20,7 +20,7 @@ struct completion {
 };
 static struct completion jobs[CAPACITY];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static bool writing, abandoned;
+static bool writing, abandoned, unconfirmed;
 static unsigned count, overflow_dropped;
 static int active = -1;
 static time_t next_retry;
@@ -51,6 +51,14 @@ unsigned history_queue_overflow_dropped(void)
     return dropped;
 }
 
+bool history_queue_unconfirmed(void)
+{
+    pthread_mutex_lock(&lock);
+    bool warning = unconfirmed;
+    pthread_mutex_unlock(&lock);
+    return warning;
+}
+
 void history_queue_begin(void)
 {
     if (active >= 0)
@@ -68,12 +76,12 @@ static void remove_job(unsigned index)
         memmove(&jobs[index], &jobs[index + 1], (count - index) * sizeof(*jobs));
 }
 
-static bool publish(const struct completion *job)
+static int publish(const struct completion *job)
 {
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     if (deneb_sd_acquire_ready(&lease))
-        return false;
-    bool done = true;
+        return -1;
+    int result = 0;
     /* Keep maintenance excluded through publication, including the identity
      * check. The history writer itself serializes independent appenders. */
     if (!deneb_sd_approval_current(job->approval)) {
@@ -84,21 +92,24 @@ static bool publish(const struct completion *job)
         entry.uuid = job->uuid;
         entry.source = job->source;
         entry.state = job->state;
-        int rc = deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry);
-        done = rc >= 0;
-        if (rc > 0)
+        result = deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry);
+        if (result > 0)
             fprintf(stderr, "deneb-api: history published but sync unconfirmed\n");
     }
     deneb_sd_release(&lease);
-    return done;
+    return result;
 }
 
 static void *flush_one(void *unused)
 {
     (void)unused;
-    bool done = publish(&jobs[0]);
+    int result = publish(&jobs[0]);
     pthread_mutex_lock(&lock);
-    if (done || abandoned)
+    /* Published records can already be visible. Warn without replaying
+     * them, and never carry a late result into a new API session. */
+    if (result > 0 && !abandoned)
+        unconfirmed = true;
+    if (result >= 0 || abandoned)
         remove_job(0);
     writing = abandoned = false;
     pthread_mutex_unlock(&lock);
@@ -166,6 +177,7 @@ void history_queue_close(void)
     while (count > (unsigned)writing)
         remove_job(count - 1);
     overflow_dropped = 0;
+    unconfirmed = false;
     pthread_mutex_unlock(&lock);
     if (active >= 0)
         close(active);

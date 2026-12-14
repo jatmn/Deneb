@@ -108,6 +108,7 @@
   "web.jobs.no_pending": "Geen wachtende taken",
   "web.jobs.history_blocked": "Geschiedenis niet opgeslagen. Controleer oude bestanden op de microSD-kaart.",
   "web.jobs.history_unavailable": "Printgeschiedenis niet beschikbaar. Controleer de microSD-kaart.",
+  "web.jobs.history_unconfirmed": "Het opslaan van sommige afdrukken in de geschiedenis kon niet worden bevestigd. Controleer de microSD-kaart.",
   "web.jobs.history_pending": "Enkele voltooide opdrachten wachten op opslag.",
   "web.jobs.history_dropped": "De wachtrij voor de geschiedenis was vol. Sommige voltooide opdrachten konden niet worden opgeslagen.",
   "web.jobs.no_history": "Nog geen afdrukgeschiedenis",

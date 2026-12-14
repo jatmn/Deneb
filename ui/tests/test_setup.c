@@ -35,9 +35,11 @@ extern const screen_ops_t screen_nozzle_size;
 extern const screen_ops_t screen_frame_lighting;
 
 static unsigned light_calls;
+static char light_command[32];
 int backend_send_gcode(const char *gcode)
 {
-    assert(!strncmp(gcode, "M142 w", 6));
+    assert(gcode && strlen(gcode) < sizeof(light_command));
+    memcpy(light_command, gcode, strlen(gcode) + 1);
     ++light_calls;
     return 0;
 }
@@ -250,6 +252,7 @@ static void choose_light(bool success)
     lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_send_event(on_button, LV_EVENT_CLICKED, NULL);
     assert(light_calls == before + 1);
+    assert(!strcmp(light_command, "M142 w161")); /* 63% of 255, rounded */
     assert(!strcmp(lv_label_get_text(label), success ? "Saved: on at 63%" : "Save failed"));
     screen_mgr_pop();
 }

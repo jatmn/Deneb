@@ -155,6 +155,12 @@ assert.equal(fields['jobs-history'].childNodes[1].getAttribute('data-i18n'), 'we
 ui.updateJobsPage({history: [], history_pending: 0, history_overflow_dropped: 1});
 assert.equal(fields['jobs-history'].childNodes.length, 1);
 assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_dropped');
+ui.updateJobsPage({history: [], history_unconfirmed: true});
+assert.equal(fields['jobs-history'].childNodes.length, 1);
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_unconfirmed');
+ui.updateJobsPage({history: [{name: 'saved.gcode'}], history_unconfirmed: true});
+assert.equal(fields['jobs-history'].childNodes.length, 2);
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_unconfirmed');
 
 async function settings() {
     context.document.addEventListener = () => {};
