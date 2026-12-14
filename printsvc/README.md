@@ -96,14 +96,21 @@ identity.
 The packaged image runs the status-only monitor and keeps volatile logs.
 The optional full service built with `DENEB_IMAGE_STORAGE=ON` writes
 `deneb-logs/deneb-printsvc.log` on the accepted microSD volume.
-A bounded queue keeps card I/O off the serial
-loop. Each record needs a fresh storage lease. An unavailable card, full
-queue or write failure can drop records. There is no internal fallback.
-Both SD log generations must start with `# Deneb printsvc microSD diagnostics v1`.
-If either name holds an older or unrelated file without this marker, logging
-stops to protect it. With the printer off, back up the file and move it out
-of the way before reusing the card. If all 16 staging slots are occupied
-by incomplete or unrecognized files, logging cannot start a new generation.
+A bounded queue keeps card I/O off the serial loop. Each record needs a
+fresh storage lease. An unavailable card, full queue or write failure can
+drop records. There is no internal fallback. On shutdown the service waits
+up to 200 ms for the writer to finish. A slow card can leave queued records
+unwritten when the process exits.
+
+Both the current and previous SD logs must be regular files with one link,
+owned by the service user, with mode `0600` (owner read and write only).
+Each must start with `# Deneb printsvc microSD diagnostics v1`. If either
+file fails these checks, logging stops to protect it. With the printer off,
+back up the affected file and move it out of `deneb-logs` before reusing
+the card.
+
+If incomplete or unrecognized files occupy all 16 staging slots, logging
+cannot start a new generation.
 With the printer off, back up and move at least one hidden file named
 `.deneb-printsvc.log.00.tmp` through `.deneb-printsvc.log.0f.tmp` out of
 `deneb-logs`. Deneb leaves these files intact if it cannot recover a record.
