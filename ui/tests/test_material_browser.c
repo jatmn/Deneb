@@ -10,6 +10,19 @@
 static const char id[] = "11111111-0000-0000-0000-000000000001";
 static bool card_ready, card_current, change_on_close, maintenance, read_only;
 static unsigned leases;
+static size_t catalog_peak, fail_size;
+
+void *__real_realloc(void *, size_t);
+void *__wrap_realloc(void *old, size_t bytes)
+{
+    if (bytes == fail_size && fail_size) {
+        fail_size = 0;
+        return NULL;
+    }
+    if (bytes > catalog_peak)
+        catalog_peak = bytes;
+    return __real_realloc(old, bytes);
+}
 
 /* Inject an enumeration error only after a complete imported row. */
 static bool fail_after_profile, fail_next_read;
@@ -153,9 +166,22 @@ static void test_full_catalog(void)
         catalog_row(guid, 1, "Sample");
     }
     material_browser_t b = {0};
+    /* Refuse the first allocation and a later growth after 32 imports. */
+    for (unsigned n = 32; n <= 64; n += 32) {
+        fail_size = (DENEB_PRINT_PROFILE_BUILTIN_COUNT + n) * sizeof(*b.entries);
+        browser_load(&b);
+        assert(!fail_size && b.low_memory && !b.limited && !b.unavailable && !leases);
+        assert(b.entries == b.builtins && b.count == deneb_print_profile_material_choice_count());
+        for (unsigned i = 0; i < b.count; ++i)
+            assert(!strcmp(b.entries[i].guid, deneb_print_profile_material_choice(i)->guid));
+    }
+    catalog_peak = 0;
     browser_load(&b);
-    assert(!b.limited && !b.unavailable && !leases);
+    assert(!b.low_memory && !b.limited && !b.unavailable && !leases);
     assert(b.count == deneb_print_profile_material_choice_count() + DENEB_MATERIAL_CARD_LIMIT);
+    assert(catalog_peak == b.count * sizeof(*b.entries));
+    printf("Full material catalog: %zu bytes requested, %zu bytes static browser\n",
+           catalog_peak, sizeof(b));
     material_page_t brands = browser_page(&b);
     assert(brands.pages == 1 && brands.count == 2);
     b.filter[b.depth++] = brands.rows[1];

@@ -16,20 +16,22 @@
 #include <strings.h>
 #include <unistd.h>
 
-/* Start zeroed. Allocate only while the picker is open. */
+/* Keep built-ins usable even if the card catalog cannot fit in memory. */
 typedef struct {
+    deneb_material_record_t builtins[DENEB_PRINT_PROFILE_BUILTIN_COUNT];
     deneb_material_record_t *entries;
     unsigned count;
     unsigned depth;
     unsigned filter[2];
     unsigned page[3];
-    bool limited, unavailable;
+    bool limited, unavailable, low_memory;
 } material_browser_t;
 
 static void browser_clear(material_browser_t *b)
 {
-    free(b->entries);
-    *b = (material_browser_t){0};
+    if (b->entries != b->builtins)
+        free(b->entries);
+    memset(b, 0, sizeof(*b));
 }
 
 static int compare_material(const void *a, const void *b)
@@ -45,11 +47,7 @@ static void browser_load(material_browser_t *b)
 {
     browser_clear(b);
     unsigned capacity = deneb_print_profile_material_choice_count();
-    b->entries = calloc(capacity, sizeof(*b->entries));
-    if (!b->entries) {
-        b->unavailable = true;
-        return;
-    }
+    b->entries = b->builtins;
     for (unsigned i = 0; i < capacity; i++) {
         const deneb_print_profile_material_choice_t *choice = deneb_print_profile_material_choice(i);
         deneb_material_record_t *entry = &b->entries[b->count++];
@@ -96,21 +94,28 @@ static void browser_load(material_browser_t *b)
                 unsigned next = capacity + 32;
                 if (next > builtins + DENEB_MATERIAL_CARD_LIMIT)
                     next = builtins + DENEB_MATERIAL_CARD_LIMIT;
-                deneb_material_record_t *entries = realloc(b->entries, next * sizeof(*entries));
+                bool first = b->entries == b->builtins;
+                deneb_material_record_t *entries = realloc(first ? NULL : b->entries,
+                                                            next * sizeof(*entries));
                 if (!entries) {
-                    b->limited = true;
-                    continue;
+                    b->low_memory = true;
+                    break;
                 }
+                if (first)
+                    memcpy(entries, b->builtins, sizeof(b->builtins));
                 b->entries = entries;
                 capacity = next;
             }
             b->entries[b->count++] = item;
         }
     }
-    if (!deneb_material_catalog_finish(dir, &lease) || failed) {
+    b->unavailable = !deneb_material_catalog_finish(dir, &lease) || failed;
+    if (b->unavailable || b->low_memory) {
+        if (b->entries != b->builtins)
+            free(b->entries);
+        b->entries = b->builtins;
         b->count = builtins;
         b->limited = false;
-        b->unavailable = true;
         return;
     }
     /* A winning identity-only version must hide any older labels. */

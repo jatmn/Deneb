@@ -160,6 +160,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"material.type", "Choose type"},
     {"material.color", "Choose color"},
     {"material.limit", "Choose brand (limited list)"},
+    {"material.memory", "Low memory. Only built-in materials are shown."},
     {"print.changed", "File or settings changed. Refresh and review."},
     {"print.requirements", "Material / nozzle (mm)"},
     {"print.archive", "Preview only. Export G-code for USB."},
