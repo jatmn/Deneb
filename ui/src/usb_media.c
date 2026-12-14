@@ -170,15 +170,17 @@ static enum usb_status inspect(FILE *file, struct attachment *drive)
 {
     enum usb_status found = USB_CLOSED;
     bool root = false, occupied = false;
-    char line[4096];
-    while (fgets(line, sizeof(line), file)) {
-        if (!strchr(line, '\n'))
-            return USB_UNAVAILABLE;
+    char *line = NULL;
+    size_t capacity = 0;
+    ssize_t length;
+    while ((length = getline(&line, &capacity, file)) >= 0) {
+        if (!length || line[length - 1] != '\n' || memchr(line, '\0', length))
+            goto unavailable;
         char *save, *fields[6];
         for (int i = 0; i < 6; ++i) {
             fields[i] = strtok_r(i ? NULL : line, " ", &save);
             if (!fields[i])
-                return USB_UNAVAILABLE;
+                goto unavailable;
         }
         bool disk = !strcmp(fields[2], "8:1");
         bool target = private_path(fields[4], READ_PREFIX);
@@ -193,14 +195,21 @@ static enum usb_status inspect(FILE *file, struct attachment *drive)
             strcmp(fields[3], "/") ||
             !protected_mount(fields[5]) || !separator || strncmp(separator, "- vfat ", 7) ||
             !recognized(fields[0], fields[4], drive))
-            return USB_UNAVAILABLE;
+            goto unavailable;
         if (target)
             memcpy(drive->root, fields[4], sizeof(drive->root));
         else
             memcpy(drive->parked, fields[4], sizeof(drive->parked));
         found = target ? USB_OPEN : USB_STALE;
     }
-    return !root || ferror(file) || (occupied && found == USB_CLOSED) ? USB_UNAVAILABLE : found;
+    if (!root || !feof(file) || ferror(file) || (occupied && found == USB_CLOSED))
+        goto unavailable;
+    free(line);
+    return found;
+
+unavailable:
+    free(line);
+    return USB_UNAVAILABLE;
 }
 
 static enum usb_status mounted_state(struct attachment *drive)

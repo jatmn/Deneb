@@ -110,10 +110,19 @@ static int mock_open(const char *path, int flags)
     assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
     return partition_fd = fcntl(partition_file, F_DUPFD_CLOEXEC, 0);
 }
+static int substitute_fd = -1;
 static int mock_fstat(int fd, struct stat *st)
 {
     assert(fd >= 0);
-    return same_object(fd, partition_file) ? mock_stat("/dev/sda1", st) : fstat(fd, st);
+    if (!same_object(fd, partition_file))
+        return fstat(fd, st);
+    int rc = mock_stat("/dev/sda1", st);
+    /* Reuse the validated descriptor number before BLKGETDISKSEQ. */
+    if (substitute_fd >= 0) {
+        assert(dup2(substitute_fd, fd) == fd);
+        substitute_fd = -1;
+    }
+    return rc;
 }
 static unsigned long long unique_id = 101;
 static int mock_ioctl(int fd, unsigned long request, unsigned long long *out)
@@ -349,13 +358,11 @@ int main(void)
     unsigned long long disk_sequence = 0;
     int partition = pin_partition(&disk_sequence);
     assert(partition >= 0 && partition == partition_fd && disk_sequence == sequence);
-    disk_sequence = 0;
-    assert(mock_ioctl(fileno(other), BLKGETDISKSEQ, &disk_sequence) == -1 &&
-           errno == ENOTTY && !disk_sequence);
-    assert(dup2(fileno(other), partition) == partition);
-    assert(mock_ioctl(partition, BLKGETDISKSEQ, &disk_sequence) == -1 &&
-           errno == ENOTTY && !disk_sequence);
     assert(!close(partition));
+    substitute_fd = fileno(other);
+    disk_sequence = 0;
+    assert(pin_partition(&disk_sequence) == -1 && substitute_fd == -1 && !disk_sequence);
+    assert(fcntl(partition_fd, F_GETFD) == -1 && errno == EBADF);
     assert(!usb_media_set(false));
     const char *valid = sys_path;
     sys_path = "/sys/devices/platform/mmc/block/sda/sda1";
@@ -399,6 +406,17 @@ int main(void)
     assert(!usb_media_set(true) && opened == 2 && rollback == 2);
     replace_at = 0;
     assert(usb_media_set(true) && usb_media_status() == USB_OPEN);
+    char table[9000];
+    int n = snprintf(table, sizeof(table), "3 1 0:2 / /other rw - overlay overlay rw,lowerdir=/%08000d\n%s",
+                     1, active_mount);
+    assert(n > 4096 && (size_t)n < sizeof(table));
+    kernel->table = table;
+    assert(usb_media_status() == USB_OPEN && usb_media_id(-1) == unique_id);
+    const char conflict[] = "4 1 8:1 / /other ro - vfat /dev/sda1 ro\n";
+    assert(sizeof(conflict) <= sizeof(table) - n);
+    memcpy(table + n, conflict, sizeof(conflict));
+    assert(usb_media_status() == USB_UNAVAILABLE);
+    kernel->table = active_mount;
     char root[128];
     assert(usb_media_root(unique_id, root, sizeof(root)) && !strcmp(root, active));
     assert(!usb_media_root(unique_id + 1, root, sizeof(root)));
