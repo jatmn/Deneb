@@ -282,6 +282,34 @@ Deneb.bedDown = function() {
     });
 };
 
+/* Sign in without changing credentials or replaying a denied action. */
+Deneb.signIn = function() {
+    var password = document.getElementById('login-password');
+    var submit = document.getElementById('login-submit');
+    if (!password || !submit || submit.disabled || !password.value) return;
+    if (window.location.protocol !== 'https:') {
+        Deneb.ui.showError(Deneb.i18n.t('web.login.https', 'Use HTTPS to sign in.'));
+        return;
+    }
+    submit.disabled = true;
+    var body = {password: password.value};
+    password.value = '';
+    return Deneb.api.post('/deneb/auth', body).then(function(data) {
+        if (submit !== document.getElementById('login-submit')) return;
+        if (!data || typeof data.token !== 'string' || !data.token ||
+                !Number.isFinite(data.expires) || data.expires <= Date.now() / 1000) throw Error();
+        Deneb.api.setToken(data.token, data.expires);
+        Deneb.api.connectSSE();
+        window.location.hash = Deneb.api.afterLogin || '#/status';
+        Deneb.api.afterLogin = null;
+    }).catch(function() {
+        if (submit === document.getElementById('login-submit'))
+            Deneb.ui.showError(Deneb.i18n.t('web.login.failed', 'Sign-in failed. Check your password and connection.'));
+    }).finally(function() {
+        submit.disabled = false;
+    });
+};
+
 Deneb.saveAccess = function(body, done) {
     if (Deneb.savingAccess) return;
     Deneb.savingAccess = true;

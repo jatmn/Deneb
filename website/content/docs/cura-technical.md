@@ -109,7 +109,7 @@ profile directly.
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/materials` | List available material profiles |
-| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/materials` | Sync material profile data |
+| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/materials` | Check material identity. Saving to microSD requires an HTTPS session token from password sign-in. |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/printers` | Single-printer status snapshot for Cura Monitor |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs` | Active and pending cluster print jobs |
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs` | Stream `.ufp` upload and register print job |

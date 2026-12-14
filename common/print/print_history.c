@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "print_history.h"
+#include "sd_card.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -9,6 +10,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef DENEB_IMAGE_STORAGE
+#include <sys/file.h>
+#endif
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -457,29 +461,157 @@ static int copy_retained_history(FILE *file, const history_layout_t *layout,
     return next;
 }
 
-void deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
+static FILE *open_history(int dir, const char *name, struct stat *snapshot)
+{
+    int fd = openat(dir, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+    if (fd < 0)
+        return NULL;
+    struct stat st;
+#ifdef DENEB_IMAGE_STORAGE
+    struct stat volume;
+#endif
+    /* A reader can pin the old file just before atomic publication unlinks
+     * it. Writers still need the named, single-link source for replacement. */
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink > 1
+        || (snapshot && st.st_nlink == 0)
+#ifdef DENEB_IMAGE_STORAGE
+        || fstat(dir, &volume) || st.st_dev != volume.st_dev
+#endif
+    ) {
+        close(fd);
+        errno = EINVAL;
+        return NULL;
+    }
+#ifdef DENEB_IMAGE_STORAGE
+    /* Readers skip oversized input. Writers keep its open descriptor and
+     * identity so a replacement cannot be mistaken for the damaged file. */
+    if (!snapshot && st.st_size > DENEB_PRINT_HISTORY_MAX_BYTES) {
+        close(fd);
+        errno = EFBIG;
+        return NULL;
+    }
+#endif
+    if (snapshot)
+        *snapshot = st;
+    FILE *in = fdopen(fd, "rb");
+    if (!in) {
+        close(fd);
+        errno = EIO;
+    }
+    return in;
+}
+
+#ifdef DENEB_IMAGE_STORAGE
+/* Bound crash debris to 64 slots. A damaged history file needs a free
+ * quarantine name as well. Never remove an existing file by name alone. */
+typedef struct {
+    char temp[sizeof("." DENEB_HISTORY_NAME "..tmp") + 16];
+    char quarantine[sizeof(DENEB_HISTORY_NAME ".corrupt-") + 16];
+} history_slot_t;
+
+#define HISTORY_SLOTS 64
+
+static void quarantine_name(history_slot_t *slot, unsigned i)
+{
+    snprintf(slot->quarantine, sizeof(slot->quarantine), DENEB_HISTORY_NAME ".corrupt-%016x", i);
+}
+
+/* A repair may have stopped after moving the old file aside. Do not
+ * restore unreadable data or assume an abandoned stage is complete. */
+static int missing_history_flags(int dir)
+{
+    history_slot_t slot;
+    struct stat st;
+    for (unsigned i = 0; i < HISTORY_SLOTS; ++i) {
+        quarantine_name(&slot, i);
+        if (!fstatat(dir, slot.quarantine, &st, AT_SYMLINK_NOFOLLOW))
+            return DENEB_HISTORY_BLOCKED;
+        if (errno != ENOENT)
+            return DENEB_HISTORY_UNAVAILABLE;
+    }
+    return 0;
+}
+
+/* 0 available, 1 exhausted, -1 could not inspect this volume. */
+static int find_history_slot(int dir, bool malformed, history_slot_t *slot)
+{
+    struct stat st;
+    for (unsigned i = 0; i < HISTORY_SLOTS; ++i) {
+        snprintf(slot->temp, sizeof(slot->temp), "." DENEB_HISTORY_NAME ".%016x.tmp", i);
+        if (!fstatat(dir, slot->temp, &st, AT_SYMLINK_NOFOLLOW))
+            continue;
+        if (errno != ENOENT)
+            return -1;
+        if (malformed) {
+            quarantine_name(slot, i);
+            if (!fstatat(dir, slot->quarantine, &st, AT_SYMLINK_NOFOLLOW))
+                continue;
+            if (errno != ENOENT)
+                return -1;
+        }
+        return 0;
+    }
+    return 1;
+}
+#endif
+
+int deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
 {
     if (!out || out_sz == 0)
-        return;
+        return DENEB_HISTORY_INVALID_BUFFER;
     out[0] = '\0';
     if (out_sz < sizeof("[]"))
-        return;
+        return DENEB_HISTORY_INVALID_BUFFER;
 
+    int flags = 0;
     size_t capacity = out_sz - 1;
     if (capacity > DENEB_PRINT_HISTORY_MAX_BYTES)
         capacity = DENEB_PRINT_HISTORY_MAX_BYTES;
     history_output_t result = { .buffer = out + 1, .capacity = capacity - 2 };
-    FILE *in = fopen(DENEB_PRINT_HISTORY_PATH, "rb");
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    bool ready = !deneb_sd_acquire_ready(&lease);
+    FILE *in = ready ? open_history(lease.volume, DENEB_HISTORY_NAME, NULL) : NULL;
+    bool malformed = ready && !in && errno == EFBIG;
+    if (!ready || (!in && errno != ENOENT))
+        flags = DENEB_HISTORY_UNAVAILABLE;
+    else if (!in)
+        flags = missing_history_flags(lease.volume);
+#else
+    FILE *in = open_history(AT_FDCWD, DENEB_PRINT_HISTORY_PATH, NULL);
+    if (!in && errno != ENOENT)
+        flags = DENEB_HISTORY_UNAVAILABLE;
+#endif
     if (in) {
         history_layout_t layout;
-        if (inspect_history(in, result.capacity, &layout) != HISTORY_OK ||
-            copy_retained_history(in, &layout, &result) != 0)
+        history_status_t status = inspect_history(in, result.capacity, &layout);
+#ifdef DENEB_IMAGE_STORAGE
+        malformed = status == HISTORY_MALFORMED;
+#endif
+        if (status != HISTORY_OK ||
+            copy_retained_history(in, &layout, &result) != 0) {
             result.length = 0;
+            flags = DENEB_HISTORY_UNAVAILABLE;
+        }
         fclose(in);
     }
+#ifdef DENEB_IMAGE_STORAGE
+    if (ready) {
+        history_slot_t slot;
+        int state = find_history_slot(lease.volume, malformed, &slot);
+        if (state)
+            flags |= state > 0 ? DENEB_HISTORY_BLOCKED : DENEB_HISTORY_UNAVAILABLE;
+        if (!deneb_sd_lease_current(&lease)) {
+            result.length = 0;
+            flags = DENEB_HISTORY_UNAVAILABLE;
+        }
+    }
+    deneb_sd_release(&lease);
+#endif
     out[0] = '[';
     out[result.length + 1] = ']';
     out[result.length + 2] = '\0';
+    return flags;
 }
 
 static void format_utc_time(long long unix_time, char *out, size_t out_sz)
@@ -493,11 +625,10 @@ static void format_utc_time(long long unix_time, char *out, size_t out_sz)
     if (unix_time <= 0)
         return;
 
-    if (!gmtime_r(&t, &utc))
+    if ((long long)t != unix_time || !gmtime_r(&t, &utc) || utc.tm_year > 9999 - 1900)
         return;
-    snprintf(out, out_sz, "%04d-%02d-%02dT%02d:%02d:%02dZ",
-             utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
-             utc.tm_hour, utc.tm_min, utc.tm_sec);
+    if (!strftime(out, out_sz, "%Y-%m-%dT%H:%M:%SZ", &utc))
+        out[0] = '\0';
 }
 
 static size_t utf8_character_length(const unsigned char *text)
@@ -578,66 +709,163 @@ static int build_entry_json(const deneb_print_history_entry_t *entry,
     return n >= 0 && (size_t)n < out_sz ? 0 : -1;
 }
 
-int deneb_print_history_append_entry(const char *path,
-                                     const deneb_print_history_entry_t *entry)
+#ifdef DENEB_IMAGE_STORAGE
+static bool named_file(int dir, const char *name, const struct stat *expected)
+{
+    struct stat st;
+    return !fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode) &&
+           st.st_nlink == 1 && st.st_dev == expected->st_dev && st.st_ino == expected->st_ino &&
+           st.st_size == expected->st_size;
+}
+
+/* Hold the source and scratch descriptors through publication. A missing
+ * original must still be absent when the new file takes its name. */
+static int publish_history(const deneb_sd_lease_t *lease, const char *temp,
+                           const struct stat *staged, const struct stat *original,
+                           const char *quarantine)
+{
+    int dir = lease->volume;
+    if ((quarantine && !original) || !deneb_sd_lease_current(lease) || !named_file(dir, temp, staged) ||
+        (original && !named_file(dir, DENEB_HISTORY_NAME, original)))
+        return -1;
+    if (quarantine) {
+        if (renameat2(dir, DENEB_HISTORY_NAME, dir, quarantine, RENAME_NOREPLACE))
+            return -1;
+        fprintf(stderr, "deneb-api: moved invalid print history to %s\n", quarantine);
+        if (fsync(dir) || !deneb_sd_lease_current(lease) ||
+            !named_file(dir, quarantine, original) || !named_file(dir, temp, staged))
+            return -1;
+    }
+    unsigned flags = original && !quarantine ? 0 : RENAME_NOREPLACE;
+    if (renameat2(dir, temp, dir, DENEB_HISTORY_NAME, flags))
+        return -1;
+    if (fsync(dir) || !deneb_sd_lease_current(lease) || !named_file(dir, DENEB_HISTORY_NAME, staged))
+        return DENEB_HISTORY_UNCERTAIN;
+    return 0;
+}
+#endif
+
+static int append_at(int dir, const char *path, const deneb_print_history_entry_t *entry,
+                     const deneb_sd_lease_t *lease)
 {
     char entry_json[1024];
-    char tmp_path[320];
 
     if (!path || !*path || !entry)
         return -1;
     if (build_entry_json(entry, entry_json, sizeof(entry_json)) != 0)
         return -1;
+#ifdef DENEB_IMAGE_STORAGE
+    bool malformed = false;
+    history_slot_t slot;
+    const char *tmp_path = slot.temp;
+#else
+    char tmp_path[320];
     int name_len = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
     if (name_len < 0 || (size_t)name_len >= sizeof(tmp_path))
         return -1;
+#endif
 
-    FILE *in = fopen(path, "rb");
+    struct stat previous = {0};
+    FILE *in = open_history(dir, path, &previous);
     if (!in && errno != ENOENT)
         return -1;
 
     int result = -1;
     history_layout_t layout = {0};
-    struct stat previous;
     /* Reserve the new record, outer brackets, whitespace and the comma. */
     size_t budget = DENEB_PRINT_HISTORY_MAX_BYTES - strlen(entry_json) -
                     (sizeof("[\n,\n\n]\n") - 1);
     if (in) {
-        if (fstat(fileno(in), &previous) != 0)
-            goto done;
-        history_status_t status = inspect_history(in, budget, &layout);
+        history_status_t status = lease && previous.st_size > DENEB_PRINT_HISTORY_MAX_BYTES
+                                ? HISTORY_MALFORMED : inspect_history(in, budget, &layout);
         if (status == HISTORY_IO_FAILED)
             goto done;
-        if (status == HISTORY_MALFORMED)
+        if (status == HISTORY_MALFORMED) {
+#ifdef DENEB_IMAGE_STORAGE
+            malformed = true;
+#endif
             layout = (history_layout_t){0};
+        }
     }
 
-    /* The API owner is the sole writer. Clear its unpublished file on retry. */
-    if (unlink(tmp_path) != 0 && errno != ENOENT)
+#ifdef DENEB_IMAGE_STORAGE
+    /* Keep an interrupted repair visible until the owner has recovered
+     * the history or removed the quarantine. Leave this entry queued. */
+    if (!in && missing_history_flags(dir))
         goto done;
-    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0664);
+    int state = find_history_slot(dir, malformed, &slot);
+    if (state) {
+        if (state > 0)
+            fprintf(stderr, "deneb-api: no free history scratch slot, inspect card\n");
+        else
+            perror("deneb-api: cannot inspect history scratch space");
+        goto done;
+    }
+    int fd = openat(dir, tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+#else
+    if (unlinkat(dir, tmp_path, 0) != 0 && errno != ENOENT)
+        goto done;
+    int fd = openat(dir, tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0664);
+#endif
     if (fd < 0)
         goto done;
     FILE *out = fdopen(fd, "wb");
     if (!out) {
+#ifdef DENEB_IMAGE_STORAGE
+        struct stat empty;
+        if (!fstat(fd, &empty) && named_file(dir, tmp_path, &empty))
+#endif
+            unlinkat(dir, tmp_path, 0);
         close(fd);
-        unlink(tmp_path);
         goto done;
     }
 
     history_output_t output = { .file = out, .capacity = budget };
-    int written = (!in || fchmod(fd, previous.st_mode & 0775) == 0) &&
+    int written = (lease || !in || fchmod(fd, previous.st_mode & 0775) == 0) &&
                   fputs("[\n", out) != EOF &&
                   copy_retained_history(in, &layout, &output) == 0 &&
                   (!output.length || fputs(",\n", out) != EOF) &&
                   fputs(entry_json, out) != EOF && fputs("\n]\n", out) != EOF;
+#ifdef DENEB_IMAGE_STORAGE
+    struct stat staged;
+    written = written && !fflush(out) && !fsync(fd);
+    if (!fstat(fd, &staged)) {
+        if (written)
+            result = publish_history(lease, tmp_path, &staged, in ? &previous : NULL,
+                                     malformed ? slot.quarantine : NULL);
+        if (result < 0 && named_file(dir, tmp_path, &staged))
+            unlinkat(dir, tmp_path, 0);
+    }
+    if (fclose(out) && result == 0)
+        result = DENEB_HISTORY_UNCERTAIN;
+#else
+    (void)lease;
     if (fclose(out) == 0 && written && rename(tmp_path, path) == 0)
         result = 0;
     else
-        unlink(tmp_path);
+        unlinkat(dir, tmp_path, 0);
+#endif
 
 done:
     if (in)
         fclose(in);
     return result;
+}
+
+int deneb_print_history_append_entry(const char *path,
+                                     const deneb_print_history_entry_t *entry)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    if (!path || strcmp(path, DENEB_PRINT_HISTORY_PATH) || deneb_sd_acquire_ready(&lease))
+        return -1;
+    /* Lock the volume directory, which survives replacing the history inode.
+     * Each API process has its own descriptor. Never block its request loop. */
+    int result = flock(lease.volume, LOCK_EX | LOCK_NB) ? -1 :
+                 append_at(lease.volume, DENEB_HISTORY_NAME, entry, &lease);
+    deneb_sd_release(&lease);
+    return result;
+#else
+    return append_at(AT_FDCWD, path, entry, NULL);
+#endif
 }

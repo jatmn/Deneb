@@ -1,11 +1,70 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#define DENEB_MATERIAL_UCI "./uci"
 #include "material_browser.h"
 #include "print_preview.h"
+#include "sd_card.h"
 #include <assert.h>
+#include <errno.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 
 static const char id[] = "11111111-0000-0000-0000-000000000001";
+static bool card_ready, card_current, change_on_close, maintenance, read_only;
+static unsigned leases;
+
+/* Inject an enumeration error only after a complete imported row. */
+static bool fail_after_profile, fail_next_read;
+struct dirent *__real_readdir(DIR *dir);
+struct dirent *__wrap_readdir(DIR *dir)
+{
+    if (fail_next_read) {
+        fail_next_read = false;
+        errno = EIO;
+        return NULL;
+    }
+    struct dirent *entry = __real_readdir(dir);
+    if (fail_after_profile && entry && strstr(entry->d_name, id)) {
+        fail_after_profile = false;
+        fail_next_read = true;
+    }
+    return entry;
+}
+
+int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    if (maintenance)
+        return DENEB_SD_LEASE_UNAVAILABLE;
+    if (read_only)
+        return DENEB_SD_LEASE_READ_ONLY;
+    if (!card_ready)
+        return DENEB_SD_LEASE_ABSENT;
+    lease->volume = open(".", O_RDONLY | O_DIRECTORY);
+    assert(lease->volume >= 0);
+    ++leases;
+    return 0;
+}
+
+bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
+{
+    assert(leases && lease->volume >= 0);
+    bool ok = card_current && access("card-lost", F_OK) != 0;
+    if (change_on_close) card_current = false;
+    return ok;
+}
+
+void deneb_sd_release(deneb_sd_lease_t *lease)
+{
+    assert(leases && !close(lease->volume));
+    --leases;
+    lease->volume = -1;
+}
+
+static bool browser_current(const deneb_material_record_t *entry)
+{
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    bool stale;
+    DIR *dir = browser_pin(entry, &lease, &stale);
+    return dir && deneb_material_catalog_finish(dir, &lease);
+}
 
 static void add_material(const char *color)
 {
@@ -16,8 +75,17 @@ static void add_material(const char *color)
     assert(!fclose(file));
     char guid[64];
     int version;
+    if (!card_ready) {
+        assert(deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version) < 0);
+        assert(!leases && access("profiles", F_OK) < 0 && errno == ENOENT);
+        card_ready = true;
+        /* A card change before publication leaves neither record nor staging file. */
+        assert(deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version) < 0);
+        assert(!leases && !rmdir("profiles"));
+        card_current = true;
+    }
     assert(!deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version));
-    assert(!strcmp(guid, id) && version == 1);
+    assert(!leases && !strcmp(guid, id) && version == 1);
 }
 
 static void catalog_row(const char *guid, int version, const char *brand)
@@ -98,25 +166,67 @@ static void test_material_save(const deneb_material_record_t *entry)
 {
     FILE *file = fopen("uci", "wx");
     assert(file);
-    fputs("#!/bin/sh\n"
-          "[ \"$#\" = 3 ] && [ \"$1\" = -q ] || exit 2\n"
-          "printf '%s %s\\n' \"$2\" \"$3\" >> uci.log\n"
-          "[ ! -f \"fail-$2\" ]\n", file);
+    fputs("#!/bin/sh\nset -eu\n"
+          "[ \"$#\" = 5 ] && [ \"$1\" = -q ] && [ -d \"$3\" ] || exit 2\n"
+          "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
+          "case \"$2:$4\" in\n"
+          "  -P:set)\n"
+          "    test ! -e \"$3/deneb\"\n"
+          "    echo \"$3\" > last_dir\n"
+          "    echo \"$5\" > \"$3/deneb\"\n"
+          "    if [ -e stall-set ]; then exec /bin/sleep 20; fi ;;\n"
+          "  -p:commit) test -s \"$3/deneb\"\n"
+          "    if [ -f lose-card ]; then : > card-lost; fi ;;\n"
+          "  *) exit 2 ;;\n"
+          "esac\n"
+          "test ! -f \"fail-$4\"\n", file);
     assert(!fclose(file) && !chmod("uci", 0700));
-    const char *failures[] = {"fail-set", "fail-commit", NULL};
-    for (size_t i = 0; i < 3; ++i) {
+    assert(!strcmp(browser_save_error_key(MATERIAL_UNAVAILABLE), "storage.unavailable"));
+    assert(!strcmp(browser_save_error_key(MATERIAL_STALE), "material.changed"));
+    assert(!strcmp(browser_save_error_key(-1), "settings.save_failed"));
+    assert(!strcmp(browser_save_error_key(DENEB_SAVE_UNCONFIRMED), "settings.save_unconfirmed"));
+    card_ready = false;
+    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases);
+    card_ready = maintenance = true;
+    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases);
+    maintenance = false;
+    fail_after_profile = true;
+    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases && !fail_next_read);
+    int writer = open("profiles", O_DIRECTORY | O_RDONLY);
+    assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
+    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases && !close(writer));
+    change_on_close = true;
+    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases);
+    assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
+    change_on_close = false;
+    card_current = true;
+    file = fopen("lose-card", "wx");
+    assert(file && !fclose(file));
+    assert(browser_save(entry) == DENEB_SAVE_UNCONFIRMED && !leases);
+    assert(!unlink("lose-card") && !unlink("card-lost") && !unlink("last_dir") && !unlink("uci.log"));
+    const char *failures[] = {"fail-set", "stall-set", "fail-commit", NULL};
+    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
         if (failures[i]) {
             file = fopen(failures[i], "wx");
             assert(file && !fclose(file));
         }
+        alarm(5);
         assert((browser_save(entry) == 0) == (failures[i] == NULL));
+        assert(!leases);
+        alarm(0);
+        file = fopen("last_dir", "r");
+        char delta[128];
+        assert(file && fgets(delta, sizeof(delta), file) && !fclose(file));
+        delta[strcspn(delta, "\n")] = '\0';
+        assert(*delta && access(delta, F_OK) < 0 && errno == ENOENT);
+        assert(!unlink("last_dir"));
         file = fopen("uci.log", "r");
         assert(file);
         char actual[256] = {0}, expected[256];
         size_t n = fread(actual, 1, sizeof(actual), file);
         assert(n < sizeof(actual) && feof(file) && !fclose(file));
-        snprintf(expected, sizeof(expected), "set deneb.system.material_guid=%s\n%s%s", id,
-                 i ? "commit deneb\n" : "", i == 1 ? "revert deneb.system.material_guid\n" : "");
+        snprintf(expected, sizeof(expected), "-P set deneb.system.material_guid=%s\n%s", id,
+                 (!failures[i] || !strcmp(failures[i], "fail-commit")) ? "-p commit deneb\n" : "");
         assert(!strcmp(actual, expected));
         assert(!unlink("uci.log"));
         if (failures[i])
@@ -126,9 +236,11 @@ static void test_material_save(const deneb_material_record_t *entry)
     invalid.guid[0] = '\'';
     char assignment[128];
     assert(deneb_print_profile_material_assignment(invalid.guid, assignment, sizeof(assignment)) < 0);
-    assert(browser_save(&invalid) < 0);
+    assert(browser_save(&invalid) == -1);
+    catalog_row(id, 0, NULL);
+    assert(browser_save(entry) == MATERIAL_STALE && !leases);
     add_material("Red");
-    assert(browser_save(entry) < 0);
+    assert(browser_save(entry) == MATERIAL_STALE && !leases);
     assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("uci"));
 }
@@ -162,8 +274,48 @@ int main(void)
     assert(!unlink("sample.gcode") && !unlink("archive.ufp"));
     add_material("Blue");
     material_browser_t b;
+    deneb_material_record_t rejected;
+    char *stock = NULL;
+    size_t length;
+    card_ready = false;
     browser_load(&b);
-    assert(b.count == deneb_print_profile_material_choice_count() + 1);
+    assert(!b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    assert(deneb_material_catalog_lookup(id, &rejected));
+    assert(!deneb_material_catalog_build_response("[]", "profiles", &stock, &length));
+    assert(!strcmp(stock, "[]") && !leases);
+    free(stock);
+    stock = NULL;
+    card_ready = maintenance = true;
+    browser_load(&b);
+    assert(b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    assert(deneb_material_catalog_build_response("[]", "profiles", &stock, &length) < 0);
+    assert(!stock && !leases);
+    maintenance = false;
+    read_only = true;
+    browser_load(&b);
+    assert(b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    read_only = false;
+    browser_load(&b);
+    assert(!b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count() + 1);
+    change_on_close = true;
+    browser_load(&b);
+    assert(b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    card_current = true;
+    assert(deneb_material_catalog_lookup(id, &rejected) && !leases);
+    card_current = true;
+    assert(deneb_material_catalog_build_response("[]", "profiles", &stock, &length) < 0);
+    assert(!stock && !leases);
+    change_on_close = false;
+    card_current = true;
+    fail_after_profile = true;
+    browser_load(&b);
+    assert(b.unavailable && !fail_after_profile && !fail_next_read && !leases && !b.limited);
+    assert(b.count == deneb_print_profile_material_choice_count());
+    fail_after_profile = true;
+    assert(deneb_material_catalog_build_response("[{}]", "profiles", &stock, &length) < 0);
+    assert(!stock && !fail_after_profile && !fail_next_read && !leases);
+    browser_load(&b);
+    assert(!b.unavailable && b.count == deneb_print_profile_material_choice_count() + 1);
     unsigned last = b.count - 1;
     assert(!strcmp(browser_row(&b, 0), "Generic"));
     assert(!browser_row(&b, 1));

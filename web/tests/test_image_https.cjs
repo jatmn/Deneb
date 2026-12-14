@@ -164,6 +164,7 @@ touch changed
     assert.notEqual(broken.status, 0, 'lighttpd accepted an unusable TLS identity');
 
     const owner = await start(api, [], () => fs.existsSync(socket));
+    assert.equal(fs.statSync(socket).mode & 0o777, 0o600);
     const proxy = await start(lighttpd, ['-D', '-f', 'test.conf'], log => log.includes('server started'));
     const base = descriptors(owner);
     const proxyBase = descriptors(proxy);
@@ -171,6 +172,8 @@ touch changed
     function request(secure, url, method = 'GET', body = '', headers = {}, trusted = true, hold = false) {
         return new Promise((resolve, reject) => {
             const req = (secure ? https : http).request({
+                // null exercises the API directly, without proxy headers.
+                socketPath: secure === null ? socket : undefined,
                 host: '127.0.0.1', port: secure ? tlsPort : port,
                 path: url, method, servername: 'deneb.local', agent: false,
                 ca: trusted ? identity.toString() : undefined,
@@ -202,6 +205,11 @@ touch changed
     const setup = '/api/v1/deneb/setup';
     const auth = '/api/v1/deneb/auth';
     const cluster = '/cluster-api/v1/print_jobs';
+    const jobs = '/api/v1/deneb/print_jobs';
+    const saved = [{name: 'private.gcode', state: 'completed'}];
+    fs.writeFileSync(path.join(root, 'tmp/deneb-print-history.json'), JSON.stringify(saved));
+    assert.equal((await request(false, jobs)).status, 403);
+    assert.equal((await request(true, jobs)).status, 403);
     const body = JSON.stringify({ password: randomBytes(12).toString('hex') });
     for (const url of [setup, auth, '/', '/api/v1/print_job', '/cluster-api/v2/print_jobs'])
         assert.equal((await request(false, url, 'POST', body)).status, 403, url);
@@ -213,10 +221,37 @@ touch changed
     assert.equal((await request(false, '/api/v1/deneb/events')).status, 403);
     assert.equal((await request(false, cluster, 'GET', '', { Authorization: 'Bearer test' })).status, 403);
     assert.equal((await request(false, cluster)).data, '[]');
+    // This route reaches the API over HTTP. The raw parser rejects '0'
+    // before routing, so only the proxy can turn this into a valid request.
+    const invalidMarker = {'x-deneb-https': '0'};
+    assert.equal((await request(null, cluster, 'GET', '', invalidMarker)).status, 400);
+    const stripped = await request(false, cluster, 'GET', '', invalidMarker);
+    assert.equal(stripped.status, 200);
+    assert.equal(stripped.data, '[]');
 
     // Lighttpd must reject declared over-limit bodies before reading them
     // or forwarding a request to the application's Unix socket.
     const multipart = {'Content-Type': 'multipart/form-data; boundary=test'};
+    const uploadBody = (model, name = 'receipt.gcode') =>
+        '--test\r\nContent-Disposition: form-data; name="file"; filename="' + name + '"\r\n' +
+        'Content-Type: application/octet-stream\r\n\r\n' + model + '\r\n--test--\r\n';
+    const materials = '/cluster-api/v1/materials';
+    const guid = '301ac6b9-c885-4b11-903e-a49fbc6bd769';
+    const catalog = path.join(root, 'catalog');
+    const profile = path.join(catalog, guid + '.json');
+    const material = (tls, headers = {}, suffix = '', version = 1) =>
+        request(tls, materials + suffix, 'POST',
+            uploadBody('<GUID>' + guid + '</GUID><version>' + version + '</version>', 'test.xml'),
+            { ...multipart, ...headers });
+    const anonymous = async (tls, suffix = '', version = 1) => {
+        const checked = await material(tls, {}, suffix, version);
+        assert.equal(checked.status, 200);
+        assert.match(JSON.parse(checked.data).message, /not saved/);
+        assert.deepEqual(fs.readdirSync(path.join(root, 'tmp')).filter(n => /^deneb-(upload|gcode)-/.test(n)), []);
+    };
+    await anonymous(false);
+    assert.equal((await material(true, {Authorization: 'Bearer fake'})).status, 403);
+    assert.equal(fs.existsSync(catalog), false);
     const unrouted = '/cluster-api/v1/limits-fixture';
     for (const secure of [false, true]) {
         assert.equal((await request(secure, unrouted, 'POST', '', {
@@ -322,7 +357,35 @@ touch changed
     fs.chmodSync(pairFile, 0o644);
     assert.equal(await pair(open, code), 403);
     fs.chmodSync(pairFile, 0o600);
+    const proposed = JSON.stringify({...JSON.parse(body), pairing_code: code});
+    assert.equal((await request(null, setup, 'POST', proposed, web)).status, 403);
+    assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
     assert.equal(await pair(open, code), 200);
+    await anonymous(true, '/');
+    assert.equal((await material(true, {Authorization: 'Bearer fake'})).status, 403);
+    assert.equal(fs.existsSync(catalog), false);
+    // In Open Access, transport is the only barrier protecting saved history.
+    const marker = {'X-Deneb-HTTPS': '1'};
+    assert.deepEqual(JSON.parse((await request(null, jobs, 'GET', '', marker)).data).history, saved);
+    for (const [secure, headers] of [[null, {}], [false, marker], [false, {'x-deneb-https': '1'}]]) {
+        const denied = await request(secure, jobs, 'GET', '', headers);
+        assert.equal(denied.status, 403);
+        assert.doesNotMatch(denied.data, /private\.gcode/);
+    }
+    assert.equal((await request(null, jobs, 'GET', '', {'X-Deneb-HTTPS': ['1', '1']})).status, 400);
+    assert.deepEqual(JSON.parse((await request(true, jobs, 'GET', '', {'X-Deneb-HTTPS': '0'})).data).history, saved);
+    assert.deepEqual(JSON.parse((await request(true, jobs)).data).history, saved);
+    const historyFile = path.join(root, 'tmp/deneb-print-history.json');
+    fs.unlinkSync(historyFile);
+    const empty = JSON.parse((await request(true, jobs)).data);
+    assert.deepEqual(empty.history, []);
+    assert.equal(empty.history_unavailable, undefined);
+    fs.mkdirSync(historyFile);
+    const unreadable = JSON.parse((await request(true, jobs)).data);
+    assert.deepEqual(unreadable.history, []);
+    assert.equal(unreadable.history_unavailable, true);
+    fs.rmdirSync(historyFile);
+    fs.writeFileSync(historyFile, JSON.stringify(saved));
     assert.equal((await wifi(fixture, {'X-Deneb-HTTPS': '1'}, false)).status, 403);
     assert.equal((await request(false, diagnostics)).status, 403);
     for (const invalid of ['none\nTest\n', 'ap\nTest\nSynthetic key', 'sae\n\nSynthetic key',
@@ -378,9 +441,6 @@ touch changed
     assert.equal(reservation.status, 200);
     const {key} = JSON.parse(reservation.data);
     assert.match(key, /^[0-9a-f]{32}$/);
-    const uploadBody = (model, name = 'receipt.gcode') =>
-        '--test\r\nContent-Disposition: form-data; name="file"; filename="' + name + '"\r\n' +
-        'Content-Type: application/octet-stream\r\n\r\n' + model + '\r\n--test--\r\n';
     const submit = (value, model, name) => request(true, '/api/v1/print_job', 'POST',
         uploadBody(model, name), { ...web, ...multipart, 'Idempotency-Key': value });
     const model = ';TIME:12\nG28\n';
@@ -577,15 +637,34 @@ touch changed
     assert.equal(await pair(JSON.parse(body), issue()), 200);
     assert.equal(await pair(open, issue()), 401);
     assert.equal((await request(false, auth, 'POST', body)).status, 403);
+    assert.equal((await request(null, auth, 'POST', body, web)).status, 403);
     const login = await request(true, auth, 'POST', body, web);
     assert.equal(login.status, 200);
     const { token } = JSON.parse(login.data);
     assert.ok(token);
+    const session = {Authorization: 'Bearer ' + token};
+    await anonymous(true, '/profile');
+    assert.equal((await material(null, session)).status, 403);
+    assert.equal((await material(true, {Authorization: 'Bearer invalid'}, '/')).status, 403);
+    assert.equal(fs.existsSync(catalog), false);
+    assert.equal((await material(true, session)).status, 200);
+    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 1});
+    await anonymous(false, '/', 2);
+    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 1});
     assert.equal((await jog('POST', 'feed')).status, 401);
     assert.equal((await release('check')).status, 401);
     assert.equal((await release('check', true, {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await wifi(fixture)).status, 401);
     assert.equal((await request(true, diagnostics)).status, 401);
+    for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
+        const denied = await request(true, jobs, 'GET', '', headers);
+        assert.equal(denied.status, 401);
+        assert.doesNotMatch(denied.data, /private\.gcode/);
+    }
+    const ownerJobs = await request(true, jobs, 'GET', '', {Authorization: 'Bearer ' + token});
+    assert.equal(ownerJobs.status, 200);
+    assert.deepEqual(JSON.parse(ownerJobs.data).history, saved);
+    assert.doesNotMatch((await request(true, cluster)).data, /private\.gcode/);
     assert.equal((await wifi(fixture, {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await request(true, diagnostics, 'GET', '', {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await password('\ntest example')).status, 401);

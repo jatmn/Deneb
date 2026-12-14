@@ -3,6 +3,7 @@
 #define main deneb_api_main
 #include "../src/main.c"
 #undef main
+#include "api_deneb.h"
 #include "background_action.h"
 #include <assert.h>
 #include <sys/statvfs.h>
@@ -17,8 +18,14 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
 }
 
 static deneb_sd_state_t storage = DENEB_SD_MISSING;
+static unsigned enroll_attempts, ready_attempts;
 
-int deneb_sd_acquire(deneb_sd_lease_t *lease)
+int api_cluster_material_session(const http_request_t *req)
+{
+    return !strcmp(req->authorization, "Bearer fixture");
+}
+
+static int acquire(deneb_sd_lease_t *lease)
 {
     if (storage != DENEB_SD_READY)
         return -1;
@@ -26,9 +33,22 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease)
     return lease->lock < 0 ? -1 : 0;
 }
 
+int deneb_sd_acquire(deneb_sd_lease_t *lease)
+{
+    ++enroll_attempts;
+    return acquire(lease);
+}
+
+int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    ++ready_attempts;
+    return acquire(lease);
+}
+
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
-    assert(!close(lease->lock));
+    if (lease->lock >= 0)
+        assert(!close(lease->lock));
 }
 
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
@@ -201,6 +221,31 @@ int main(void)
     char tmp[] = "./upload-XXXXXX";
     int pair[2];
     assert(mkdtemp(tmp) && !chdir(tmp));
+    /* Even with storage ready, the status-only build cannot serve history. */
+    http_response_t response = {0};
+    storage = DENEB_SD_READY;
+    api_deneb_print_jobs_get(&(http_request_t){0}, &response);
+    assert(response.status_code == 403);
+    free(response.body);
+    storage = DENEB_SD_MISSING;
+    const char *paths[] = {CLUSTER_MATERIALS_PATH, CLUSTER_MATERIALS_PATH "/",
+                           CLUSTER_MATERIALS_PATH "/profile"};
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+        http_request_t req = {.method = "POST", .is_multipart = 1, .content_length = 32};
+        snprintf(req.path, sizeof(req.path), "%s", paths[i]);
+        assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+        assert(!start_upload(pair[0], &req, "partial", 7));
+        upload_t *upload = find_upload(pair[0]);
+        assert(upload && upload->request->storage.lock == -1 && upload->request->storage.volume == -1);
+        release_upload(upload);
+        strcpy(req.authorization, "Bearer invalid");
+        assert(start_upload(pair[0], &req, "partial", 7) == -3);
+        assert(ready_attempts == i && !find_upload(pair[0]));
+        strcpy(req.authorization, "Bearer fixture");
+        assert(start_upload(pair[0], &req, "partial", 7) == -2);
+        assert(!close(pair[0]) && !close(pair[1]));
+        assert(!enroll_attempts && ready_attempts == i + 1);
+    }
     start(pair);
     assert(!find_upload(pair[0]));
     expect_unavailable(pair[1]);

@@ -40,8 +40,15 @@ static void choose(lv_event_t *event)
         return;
     }
     const deneb_material_record_t *entry = &browser->entries[i];
-    if (browser_save(entry)) {
-        lv_label_set_text(status_label, locale_get("settings.save_failed"));
+    int result = browser_save(entry);
+    if (result) {
+        lv_label_set_text(status_label, locale_get(browser_save_error_key(result)));
+        if (result == MATERIAL_STALE) {
+            browser_load(browser);
+            show_choices();
+        } else {
+            lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
+        }
         return;
     }
     snprintf(current_guid, sizeof(current_guid), "%s", entry->guid);
@@ -72,6 +79,13 @@ static void show_choices(void)
                               locale_get(depth == 1 ? "material.type" : "material.color"));
     } else {
         lv_label_set_text(filter_label, locale_get(browser->limited ? "material.limit" : "material.brand"));
+        if (browser->unavailable) {
+            lv_obj_t *warning = lv_label_create(material_list);
+            lv_obj_set_width(warning, 300);
+            lv_obj_set_style_text_font(warning, &deneb_font_12, 0);
+            lv_obj_set_style_text_color(warning, lv_color_hex(UI_COLOR_WARN), 0);
+            lv_label_set_text(warning, locale_get("storage.unavailable"));
+        }
     }
     for (unsigned i = 0; i < browser->count; ++i) {
         const char *text = browser_row(browser, i);
@@ -111,9 +125,17 @@ static void import_material_cb(lv_event_t *e)
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_release(&lease);
 #endif
-    if (rc < 0)
-        lv_label_set_text(status_label, locale_get("settings.save_failed"));
-    else
+    if (rc != 0) {
+        bool uncertain = rc == DENEB_MATERIAL_UNCONFIRMED;
+        const char *key = uncertain ? "material.import_stopped_fmt" : "material.import_incomplete_fmt";
+        char count[16], message[160];
+        snprintf(count, sizeof(count), "%d", imported);
+        if (locale_format_s(message, sizeof(message), key, count))
+            lv_label_set_text_fmt(status_label, "%s (%d)", locale_get(uncertain ?
+                                  "settings.save_unconfirmed" : "settings.save_failed"), imported);
+        else
+            lv_label_set_text(status_label, message);
+    } else
         lv_label_set_text_fmt(status_label, "%s: %d", locale_get("material.import"), imported);
     browser_load(browser);
     show_choices();

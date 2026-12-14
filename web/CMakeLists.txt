@@ -122,7 +122,7 @@ target_include_directories(deneb-api PRIVATE ${DENEB_API_INCLUDE_DIRS})
 
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 if(DENEB_IMAGE_STORAGE)
-    target_sources(deneb-api PRIVATE src/upload_spool.c ../common/print/sd_card.c ../common/print/background_action.c)
+    target_sources(deneb-api PRIVATE src/history_queue.c src/upload_spool.c ../common/print/sd_card.c ../common/print/background_action.c)
     target_compile_definitions(deneb-api PRIVATE DENEB_IMAGE_STORAGE
         DENEB_WEB_PAIR_PATH="/var/run/deneb-web-pair")
 endif()
@@ -229,6 +229,24 @@ add_executable(deneb-receipt-tests tests/test_upload_receipt.c src/upload_receip
 target_include_directories(deneb-receipt-tests PRIVATE src)
 target_compile_options(deneb-receipt-tests PRIVATE -UNDEBUG)
 add_test(NAME deneb-receipt-tests COMMAND deneb-receipt-tests)
+add_executable(deneb-history-queue-tests tests/test_history_queue.c src/history_queue.c)
+target_include_directories(deneb-history-queue-tests PRIVATE src ../common/print)
+target_compile_definitions(deneb-history-queue-tests PRIVATE DENEB_IMAGE_STORAGE)
+target_compile_options(deneb-history-queue-tests PRIVATE -UNDEBUG)
+target_link_libraries(deneb-history-queue-tests PRIVATE pthread)
+add_test(NAME deneb-history-queue-tests COMMAND deneb-history-queue-tests)
+set_tests_properties(deneb-history-queue-tests PROPERTIES TIMEOUT 10)
+add_executable(deneb-card-records-tests tests/test_card_records.c
+    src/api_cluster.c src/api_http.c src/api_multipart.c
+    ../common/print/print_history.c ../common/print/material_catalog.c)
+target_include_directories(deneb-card-records-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
+target_compile_definitions(deneb-card-records-tests PRIVATE DENEB_IMAGE_STORAGE
+    DENEB_PRINT_HISTORY_PATH="flash/deneb-print-history.json"
+    DENEB_MATERIAL_CATALOG_DIR="flash/deneb-materials")
+target_compile_options(deneb-card-records-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+target_link_options(deneb-card-records-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatat -Wl,--wrap=fsync)
+add_test(NAME deneb-card-records-tests COMMAND deneb-card-records-tests)
+set_tests_properties(deneb-card-records-tests PROPERTIES TIMEOUT 10)
 add_executable(deneb-activity-tests tests/test_remote_activity.c)
 target_include_directories(deneb-activity-tests PRIVATE ../common/print)
 target_compile_options(deneb-activity-tests PRIVATE -UNDEBUG)
@@ -247,12 +265,12 @@ target_compile_options(deneb-sse-tests PRIVATE -UNDEBUG -ffunction-sections -fda
 target_link_options(deneb-sse-tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(deneb-sse-tests PRIVATE pthread)
 add_test(NAME deneb-sse-tests COMMAND deneb-sse-tests)
-add_executable(deneb-storage-upload-tests tests/test_storage_upload.c src/api_http.c src/upload_spool.c
+add_executable(deneb-storage-upload-tests tests/test_storage_upload.c src/api_http.c src/api_deneb.c src/upload_spool.c
     src/api_multipart.c src/api_print_job.c ../common/print/print_job_file.c
     ../common/lodepng/lodepng.c ../common/print/background_action.c)
 target_include_directories(deneb-storage-upload-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-storage-upload-tests PRIVATE
-    DENEB_IMAGE_STORAGE DENEB_UPLOAD_TEMP_DIR="." DENEB_PRINT_JOB_LOCAL_SCAN_DIR="card")
+    DENEB_IMAGE_STORAGE DENEB_WEB_PAIR_PATH="pair" DENEB_UPLOAD_TEMP_DIR="." DENEB_PRINT_JOB_LOCAL_SCAN_DIR="card")
 target_compile_options(deneb-storage-upload-tests PRIVATE -ffunction-sections -fdata-sections)
 target_link_options(deneb-storage-upload-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route
     -Wl,--wrap=api_print_job_commit_upload -Wl,--wrap=api_print_job_release_upload
@@ -276,7 +294,7 @@ if(NODE_EXECUTABLE)
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_ui_motion.cjs")
     if(BUILD_HOST_STUB)
         add_executable(deneb-preview-api-fixture ${DENEB_API_SOURCES}
-            src/upload_spool.c src/api_admin.c src/upload_receipt.c
+            src/upload_spool.c src/api_admin.c src/upload_receipt.c src/history_queue.c
             ../common/print/admin_settings.c ../common/print/release_check.c
             ../common/print/sd_card.c ../common/print/background_action.c)
         target_compile_definitions(deneb-preview-api-fixture PRIVATE
@@ -329,6 +347,7 @@ if(NODE_EXECUTABLE)
             DENEB_UPLOAD_TEMP_DIR="tmp"
             DENEB_PRINT_JOB_SPOOL_DIR="spool"
             DENEB_PRINT_HISTORY_PATH="tmp/deneb-print-history.json"
+            DENEB_MATERIAL_CATALOG_DIR="catalog"
             DENEB_PENDING_JOB_PATH="tmp/deneb-cluster-print-job.json"
             DENEB_ACTIVE_THUMB_PATH="deneb-active-thumb.rgb565")
         target_link_libraries(deneb-api-upload-fixture PRIVATE m pthread crypt)
@@ -377,6 +396,16 @@ endif()
 find_path(ZMQ_TEST_INCLUDE_DIR zmq.h)
 find_library(ZMQ_TEST_LIBRARY zmq)
 if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
+    # Exercise the actual subscriber's history decisions on startup and restart.
+    target_compile_definitions(deneb-history-queue-tests PRIVATE TEST_HISTORY_STATUS)
+    target_sources(deneb-history-queue-tests PRIVATE ../common/print/status_state.c
+        ../common/print/print_state_rules.c ../common/print/print_timing_rules.c
+        ../common/print/print_string.c)
+    target_include_directories(deneb-history-queue-tests PRIVATE "${ZMQ_TEST_INCLUDE_DIR}")
+    target_compile_options(deneb-history-queue-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(deneb-history-queue-tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(deneb-history-queue-tests PRIVATE "${ZMQ_TEST_LIBRARY}")
+
     foreach(client ui web)
         add_executable(deneb-${client}-rpc-tests tests/test_backend_rpc.c
             ../common/print/command_format.c ../common/print/json_field.c

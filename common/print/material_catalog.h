@@ -3,9 +3,26 @@
 #define DENEB_MATERIAL_CATALOG_H
 
 #include <stddef.h>
+#include <dirent.h>
+#include "sd_card.h"
 
+typedef enum {
+    DENEB_CATALOG_ERROR = -1,
+    DENEB_CATALOG_OK = 0,
+    DENEB_CATALOG_READ_ONLY = 1
+} deneb_catalog_status_t;
+
+/* An absent card or missing directory is a normal built-in-only view.
+ * Hold the lease through enumeration and reject results if finish fails. */
+DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease,
+                                 deneb_catalog_status_t *status);
+bool deneb_material_catalog_finish(DIR *entries, deneb_sd_lease_t *lease);
+
+#ifndef DENEB_MATERIAL_CATALOG_NAME
+#define DENEB_MATERIAL_CATALOG_NAME "deneb-materials"
+#endif
 #ifndef DENEB_MATERIAL_CATALOG_DIR
-#define DENEB_MATERIAL_CATALOG_DIR "/home/3D/deneb-materials"
+#define DENEB_MATERIAL_CATALOG_DIR "/home/3D/" DENEB_MATERIAL_CATALOG_NAME
 #endif
 #define DENEB_MATERIAL_IMPORT_USB_ROOT "/mnt/sda1"
 #define DENEB_MATERIAL_IMPORT_MAX_DEPTH 4
@@ -23,6 +40,11 @@ int deneb_material_catalog_read(int directory, const char *name,
 /* Rank two entries for the same case-insensitive GUID. */
 int deneb_material_catalog_prefer(const deneb_material_record_t *candidate,
                                   const deneb_material_record_t *current);
+/* Retain the approved catalog through a selection commit. Release a
+ * successful lookup with deneb_material_catalog_finish and check its result.
+ * Only a complete search of a current catalog can confirm a missing GUID. */
+DIR *deneb_material_catalog_pin(const char *guid, deneb_material_record_t *record,
+                                deneb_sd_lease_t *lease, bool *missing);
 int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record);
 
 int deneb_material_catalog_file_is_candidate(const char *name);
@@ -34,6 +56,10 @@ int deneb_material_catalog_parse_fd(int fd, char *guid, size_t guid_sz, int *ver
 int deneb_material_catalog_parse_file(const char *path,
                                       char *guid, size_t guid_sz,
                                       int *version);
+/* Stores and tree imports return 0 on success and negative on refusal.
+ * A positive result means rename succeeded but persistence or card approval
+ * could not be confirmed. Do not replay the upload. */
+#define DENEB_MATERIAL_UNCONFIRMED 1
 int deneb_material_catalog_store_file(const char *path,
                                       const char *catalog_dir,
                                       char *guid, size_t guid_sz,
@@ -50,6 +76,7 @@ int deneb_material_catalog_import_tree(const char *root,
                                        const char *catalog_dir,
                                        int max_depth,
                                        int *imported);
+/* Both OK and READ_ONLY return an owned array. READ_ONLY includes only stock. */
 int deneb_material_catalog_build_response(const char *stock_json,
                                           const char *catalog_dir,
                                           char **out,

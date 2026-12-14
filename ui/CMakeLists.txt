@@ -263,6 +263,7 @@ set(DENEB_SOURCES
     src/screens/screen_set_material.c
     src/screens/screen_settings.c
     src/screens/screen_language.c
+    src/settings_store.c
     src/screens/screen_network.c
     src/screens/screen_diagnostics.c
     src/screens/screen_level.c
@@ -380,14 +381,16 @@ endif()
 if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
     add_executable(deneb-material-browser-tests
+        src/settings_store.c
         ../common/print/print_job_review.c ../common/print/sha256.c
         tests/test_material_browser.c ../common/print/material_catalog.c ../common/print/print_job_file.c
         ../common/print/print_profile.c ../common/print/print_state_rules.c)
     target_include_directories(deneb-material-browser-tests PRIVATE src ../common/print ../common/lodepng)
     target_compile_definitions(deneb-material-browser-tests PRIVATE
-        DENEB_IMAGE_STORAGE DENEB_MATERIAL_CATALOG_DIR="profiles")
+        DENEB_IMAGE_STORAGE DENEB_MATERIAL_CATALOG_DIR="profiles"
+        DENEB_MATERIAL_CATALOG_NAME="profiles" DENEB_SETTINGS_UCI="./uci")
     target_compile_options(deneb-material-browser-tests PRIVATE -UNDEBUG -ffunction-sections)
-    target_link_options(deneb-material-browser-tests PRIVATE -Wl,--gc-sections)
+    target_link_options(deneb-material-browser-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir)
     add_test(NAME deneb-material-browser-tests COMMAND deneb-material-browser-tests)
 
     add_executable(deneb-touchscreen-motion-tests
@@ -556,7 +559,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-screen-presentation-tests
         ../common/print/print_job_review.c ../common/print/sha256.c
-        tests/test_screen_presentation.c
+        tests/test_screen_presentation.c tests/no_material_card.c
         src/locale.c
         src/screen_mgr.c
         src/screens/screen_language.c

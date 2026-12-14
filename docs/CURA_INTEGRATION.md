@@ -46,8 +46,13 @@ profile directly.
 Deneb implements the core cluster endpoints Cura 5.13 polls for monitor,
 upload, and basic print-job actions:
 
-- `GET /cluster-api/v1/materials`
-- `POST /cluster-api/v1/materials`
+- `GET /cluster-api/v1/materials` returns built-ins with
+  `X-Deneb-Material-Catalog: stock-only` on a write-protected card. A busy
+  card or a failed catalog read returns HTTP 503.
+- `POST /cluster-api/v1/materials` checks the GUID and version for Cura.
+  On the image, saving a profile to the accepted microSD card requires
+  HTTPS and a Bearer token from password sign-in. Anonymous requests,
+  including Open Access, validate the identity only.
 - `GET /cluster-api/v1/printers`
 - `GET /cluster-api/v1/print_jobs`
 - `POST /cluster-api/v1/print_jobs`
