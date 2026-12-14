@@ -96,6 +96,11 @@ The service returned to idle with the line number and removed the
 matching record and start claim. A new start kept its record and claim
 even with the same UUID, path and tracker as the rejected job.
 
+Immediate uploads with an unterminated UUID or path failed before
+publishing a queue record or returning a start claim. A 255-byte path
+with a terminator in the final slot matched the dispatch proof and
+cleared the same record.
+
 The touchscreen and web RPC fixtures checked the tracker and 128-bit
 random value on Continue. The service refused a changed value, a
 different path and a consumed request. With the submitting thread's

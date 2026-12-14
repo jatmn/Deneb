@@ -242,12 +242,40 @@ static int confirm_idle(void)
     return svc.job_active || svc.job_check ? -1 : 0;
 }
 
+static void check_upload_fields(const deneb_pending_job_t *upload)
+{
+    int fd;
+    deneb_start_attempt_t attempt;
+    deneb_pending_job_t job = *upload;
+    memset(job.uuid, 'a', sizeof(job.uuid));
+    assert(deneb_pending_job_publish_start(&job, &fd, &attempt) == -1);
+    assert(fd == -1 && !attempt.high && !attempt.low);
+    assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
+
+    job = *upload;
+    memset(job.path, 'a', sizeof(job.path));
+    assert(deneb_pending_job_publish_start(&job, &fd, &attempt) == -1);
+    assert(fd == -1 && !attempt.high && !attempt.low);
+    assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
+
+    /* The longest terminated path must match through dispatch and cleanup. */
+    memcpy(job.path + sizeof(job.path) - sizeof(".gcode"), ".gcode", sizeof(".gcode"));
+    assert(!deneb_pending_job_publish_start(&job, &fd, &attempt));
+    deneb_pending_job_key_t key = {.tracker = job.tracker, .attempt = attempt};
+    memcpy(key.uuid, job.uuid, sizeof(key.uuid));
+    memcpy(key.path, job.path, sizeof(key.path));
+    assert(!deneb_pending_job_file_consume_start(&key));
+    assert(!close(fd) && !deneb_pending_job_file_clear_key(&key));
+    assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
+}
+
 static void check_queued_upload(void)
 {
     deneb_pending_job_t upload;
     deneb_pending_job_init(&upload, "sample.gcode");
     strcpy(upload.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
     upload.tracker = 42;
+    check_upload_fields(&upload);
     deneb_start_attempt_t attempt;
     long_fixture("G11\n");
 

@@ -103,7 +103,9 @@ int deneb_pending_job_serialize(const deneb_pending_job_t *job,
     int has_changes;
     int n;
 
-    if (!job || !out || out_sz == 0 || !job->path[0])
+    if (!job || !out || out_sz == 0 || !job->path[0] ||
+        !memchr(job->path, '\0', sizeof(job->path)) ||
+        !memchr(job->uuid, '\0', sizeof(job->uuid)))
         return -1;
 
     format_pending_created_at(job, created_at, sizeof(created_at));
@@ -237,15 +239,9 @@ static int publish_job(const deneb_pending_job_t *job, const char *path,
     /* Take the same start claim as Continue before releasing the queue
      * lock. A lost reply must not allow a second start from another client. */
     if (result == 0 && start_lock) {
-        deneb_pending_job_action_plan_t start = {
-            .kind = DENEB_PENDING_JOB_ACTION_START,
-            .tracker = job->tracker
-        };
-        strcpy(start.uuid, job->uuid);
-        strcpy(start.path, job->path);
-        if (deneb_pending_job_file_claim(fd, &start) == 0) {
+        if (deneb_pending_job_file_claim_start(fd, job->tracker, job->uuid,
+                                               job->path, attempt) == 0) {
             *start_lock = fd;
-            *attempt = start.attempt;
             return 0;
         }
         result = DENEB_COMMAND_UNCONFIRMED;

@@ -548,33 +548,54 @@ static int set_slot(int fd, size_t slot, unsigned value)
         ? 0 : -1;
 }
 
-int deneb_pending_job_file_claim(int fd, deneb_pending_job_action_plan_t *plan)
+static int check_claim(int fd, int job_tracker, int start)
 {
-    if (!plan || plan->tracker < 0)
+    if (job_tracker < 0)
         return -1;
     unsigned claims[SLOT_COUNT] = {0};
     ssize_t n = pread(fd, claims, sizeof(claims), 0);
     if (n < 0 || n % sizeof(unsigned) != 0)
         return -1;
 
-    unsigned tracker = (unsigned)plan->tracker + 1;
-    int start = plan->kind == DENEB_PENDING_JOB_ACTION_START;
+    unsigned tracker = (unsigned)job_tracker + 1;
     if (claims[CANCEL_SLOT] == tracker || claims[STOP_SLOT] == tracker ||
         (start && claims[START_SLOT] == tracker))
         return 1;
 
-    if (start) {
-        deneb_start_attempt_t attempt;
-        uint8_t digest[32];
-        if (getrandom(&attempt, sizeof(attempt), GRND_NONBLOCK) != sizeof(attempt) ||
-            !attempt.high)
-            return -1;
-        start_digest(attempt, plan->tracker, plan->uuid, plan->path, digest);
-        if (pwrite(fd, digest, sizeof(digest), ATTEMPT_OFFSET) != sizeof(digest))
-            return -1;
-        plan->attempt = attempt;
-    }
-    return set_slot(fd, start ? START_SLOT : CANCEL_SLOT, tracker);
+    return 0;
+}
+
+int deneb_pending_job_file_claim_start(int fd, int tracker, const char *uuid,
+                                       const char *path, deneb_start_attempt_t *out)
+{
+    if (!uuid || !path || !out)
+        return -1;
+    int rc = check_claim(fd, tracker, 1);
+    if (rc)
+        return rc;
+
+    deneb_start_attempt_t attempt;
+    uint8_t digest[32];
+    if (getrandom(&attempt, sizeof(attempt), GRND_NONBLOCK) != sizeof(attempt) ||
+        !attempt.high)
+        return -1;
+    start_digest(attempt, tracker, uuid, path, digest);
+    if (pwrite(fd, digest, sizeof(digest), ATTEMPT_OFFSET) != sizeof(digest) ||
+        set_slot(fd, START_SLOT, (unsigned)tracker + 1))
+        return -1;
+    *out = attempt;
+    return 0;
+}
+
+int deneb_pending_job_file_claim(int fd, deneb_pending_job_action_plan_t *plan)
+{
+    if (!plan)
+        return -1;
+    if (plan->kind == DENEB_PENDING_JOB_ACTION_START)
+        return deneb_pending_job_file_claim_start(fd, plan->tracker, plan->uuid,
+                                                  plan->path, &plan->attempt);
+    int rc = check_claim(fd, plan->tracker, 0);
+    return rc ? rc : set_slot(fd, CANCEL_SLOT, (unsigned)plan->tracker + 1);
 }
 
 void deneb_pending_job_file_release_claim(int fd, const deneb_pending_job_action_plan_t *plan)
