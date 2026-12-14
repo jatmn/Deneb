@@ -145,7 +145,10 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
                 (zmq_pollitem_t){NULL, svc->serial.fd, ZMQ_POLLIN, 0};
         }
 
+        /* The next file check slice is already runnable. Poll messages
+         * and serial between slices without adding 10 ms per 16 KiB. */
         if (last_status_publish_ms == 0 ||
+            (svc->job_active && svc->job_stream.check.pending) ||
             (svc->serial_ready &&
              svc->serial.rx_pending_pos < svc->serial.rx_pending_len)) {
             timeout = 0;
