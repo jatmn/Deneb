@@ -808,9 +808,10 @@ static void load_file_page(unsigned offset, bool refresh)
         return;
     }
     listed_drive = drive;
-    retry_listing = deferred || (listed_drive && listing_blocked());
+    bool blocked = listed_drive && listing_blocked();
+    retry_listing = deferred || blocked;
     if (retry_listing) {
-        draw_file_list(deferred ? "update.scanning" : "usb.waiting");
+        draw_file_list(blocked ? "usb.waiting" : "update.scanning");
         return;
     }
     const char *empty_key = "preview.no_usb";

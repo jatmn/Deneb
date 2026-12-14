@@ -666,15 +666,21 @@ static void check_usb_review(void)
     assert(file_count == MAX_FILES && more_files && has_text(overflow, "Page 1"));
     for (int i = 0; i < MAX_FILES; ++i)
         assert(!strcmp(first[i].name, file_entries[i].name));
-    /* Queue Next behind a timed-out file review. Reaping that child
-     * must preserve the queued offset, even if the last job disappears. */
+    /* A late identity reply on Next must not hide the timed-out reader.
+     * Reaping it preserves the offset even if the last job disappears. */
     lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
     atomic_store(&delay_reap, true);
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), 2), 0), LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(scan.pending && has_text(root(), locale_get("usb.waiting")));
+    miss_identity = true;
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
-    assert(retry_listing && file_offset == MAX_FILES);
+    assert(retry_listing && !scanning && file_offset == MAX_FILES);
+    assert(has_text(overflow, locale_get("usb.waiting")));
+    assert(!has_text(overflow, locale_get("update.scanning")));
+    miss_identity = false;
+    screen_print.refresh();
+    assert(scan.pending && !scanning && has_text(overflow, locale_get("usb.waiting")));
     assert(!unlink("usb/extra.gcode"));
     atomic_store(&delay_reap, false);
     until = test_ms() + 5000;
