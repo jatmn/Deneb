@@ -97,7 +97,6 @@ jobs:
               website/*|assets/branding/*|docs/touchscreen-screens/*) return 0 ;;
               .github/workflows/website.yml) return 0 ;;
               tools/check-publication-boundary.sh|tools/check-markdown-links.sh) return 0 ;;
-              website/scripts/check-site-links.sh|website/scripts/check-site-links-selftest.sh) return 0 ;;
             esac
             return 1
           }
@@ -243,6 +242,9 @@ jobs:
       - name: Confirm shellcheck and image selftest tools
         run: |
           packages=()
+          if ! command -v xz >/dev/null; then
+            packages+=(xz-utils)
+          fi
           if ! command -v unsquashfs >/dev/null || ! command -v mksquashfs >/dev/null; then
             packages+=(squashfs-tools)
           fi
@@ -272,14 +274,15 @@ jobs:
         shell: bash
         run: |
           # Every tracked shell script, found by name or shebang: syntax plus
-          # shellcheck warnings. The list below keeps full-severity checks.
+          # ShellCheck warnings. The list below keeps full-severity checks.
           bash tools/check-shell-scripts.sh --selftest
           bash tools/check-shell-scripts.sh
           shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-mbedtls.sh tools/setup-mbedtls-selftest.sh tools/setup-lvgl.sh tools/setup-lvgl-selftest.sh tools/build-get-started.sh tools/build-update-release.sh tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
           shellcheck tools/check-stock-recovery.sh tools/check-stock-recovery-selftest.sh
           sh tools/write-package-checksum-selftest.sh
           bash tools/check-stock-recovery-selftest.sh
-          shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh
+          shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/fwtool-trailer.sh tools/check-install-candidate.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh tools/build-first-install.sh tools/first-install-selftest.sh packages/first-install/update.sh
+          bash tools/first-install-selftest.sh
           bash tools/rehearse-install-selftest.sh
           bash tools/check-image-update-selftest.sh
           shellcheck image/inventory.sh image/inventory-selftest.sh

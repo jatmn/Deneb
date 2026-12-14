@@ -27,14 +27,23 @@ packages=$(field openwrt_packages_feed_commit)
 lvgl=$(field lvgl_commit)
 created=$(git -C "$root" show -s --format=%ct "$commit")
 created=$(date -u -d "@$created" +%FT%TZ)
+candidate=''
+if grep -qx 'install_candidate=1' build-metadata.txt; then
+    [[ -f deneb-squashfs.candidate && -s deneb-squashfs.candidate && ! -L deneb-squashfs.candidate ]]
+    candidate=$(sha deneb-squashfs.candidate)
+elif [[ -e deneb-squashfs.candidate || -L deneb-squashfs.candidate ]]; then
+    echo "unexpected install candidate" >&2
+    exit 1
+fi
 digest=$(sha "$binary")
 manifest_digest=$(sha "$manifest")
 config_digest=$(sha openwrt.config)
 jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lvgl "$lvgl" \
-    --arg binary "$digest" --arg manifest "$manifest_digest" --arg config "$config_digest" \
+    --arg candidate "$candidate" --arg binary "$digest" --arg manifest "$manifest_digest" --arg config "$config_digest" \
     '{channel:"development",installable:false,rollback:"blocked",board:"ultimaker,um2-connect",
       revisions:{deneb:$deneb,openwrt:$os,packages:$feed,lvgl:$lvgl},
-      sha256:{ramboot:$binary,manifest:$manifest,config:$config}}' > "$out/build.json"
+      sha256:{ramboot:$binary,manifest:$manifest,config:$config}} |
+    if $candidate == "" then . else .sha256.install_candidate=$candidate end' > "$out/build.json"
 identity=$(sha "$out/build.json")
 jq -Rsn --rawfile manifest "$manifest" --arg commit "$commit" --arg identity "$identity" \
     --arg created "$created" --arg digest "$digest" '

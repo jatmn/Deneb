@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# Generate our own synthetic update. No device access, no downloaded members.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=tools/rehearse-install-selftest.sh
+source "$here/rehearse-install-selftest.sh"
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+fixture ultimaker_um2-connect
+printf 'test kernel' > raw
+printf 'test tree' > tree
+cat raw tree | xz --format=lzma -c > kernel
+be32 "$(stat -c %s kernel)" | dd of=header bs=1 seek=12 conv=notrunc status=none
+be32 "0x$(crc32 kernel)" | dd of=header bs=1 seek=24 conv=notrunc status=none
+head -c4 /dev/zero | dd of=header bs=1 seek=4 conv=notrunc status=none
+be32 "0x$(crc32 header)" | dd of=header bs=1 seek=4 conv=notrunc status=none
+path=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
+mkdir -p "root/$(dirname "$path")"
+cp "$here/../motion-controller/stock/cygnus-marlin.hex" "root/$path"
+mksquashfs root fs -noappend -no-progress -processors 1 >/dev/null
+cat header kernel fs info > image
+seal
+bash "$here/check-install-candidate.sh" image raw tree
+if bash "$here/check-install-candidate.sh" image raw raw >log 2>&1; then fail 'wrong DTB'; fi
+grep -q 'unexpected kernel or DTB' log
+openssl genpkey -algorithm ED25519 -out private
+openssl pkey -in private -pubout -out public
+build() { bash "$here/build-first-install.sh" "$1" "$2" public "$3"; }
+if build --verify-only image unsigned >log 2>&1; then fail 'accepted unsigned input'; fi
+grep -q 'invalid signature' log
+[[ ! -e unsigned ]]
+bash "$here/prepare-image-update.sh" image private 1.2.3 2022.4.4 signed
+if build --install signed/test.deneb refused >log 2>&1; then fail 'accepted install'; fi
+grep -q 'usage:' log
+[[ ! -e refused ]]
+build --verify-only signed/test.deneb verify
+(cd verify && sha256sum --check SHA256SUMS)
+mkdir verify/extracted
+tar -xf verify/Deneb_verify_only.img -C verify/extracted
+cmp image verify/extracted/firmware.bin
+script=verify/extracted/update.sh
+test -x "$script"
+sh -n "$script"
+if grep -Eq "@[A-Z_]+@" "$script"; then fail "unexpanded placeholder"; fi
+grep -Fxq 'mode=verify-only' verify/extracted/manifest.txt
+cat > expected-call <<'CALL'
+/sbin/sysupgrade -T -n "$candidate" || fail 'stock image check'
+CALL
+grep 'sysupgrade' "$script" | grep -v '^check ' | diff -u expected-call -
+
+# The old fwtool reads the outer information record. Its CRC includes the
+# unmodified inner printer image. Normal Deneb updates must reject this alias.
+cat image verify/extracted/legacy.info > legacy
+(
+    image=legacy
+    size=$(stat -c %s legacy)
+    [[ $(word "$((size-4))") == "$(stat -c %s verify/extracted/legacy.info)" ]]
+    head -c -16 legacy > body
+    (( (16#$(crc32 body) ^ 0xffffffff) == $(word "$((size-12))") ))
+    [[ $(hex_at "$((size-16))" 4) == 46577830 && $(hex_at "$((size-8))" 4) == 01000000 ]]
+    tail -c +9 verify/extracted/legacy.info | head -c -16 |
+        jq -e '.supported_devices == ["omega2p"]' >/dev/null
+)
+if bash "$here/check-install-layout.sh" legacy >log 2>&1; then fail 'accepted legacy image'; fi
+grep -q 'printer profile required' log
+
+# Exercise only the generated, local entry points with all absolute device
+# paths redirected into a fixture. Never invoke a host sysupgrade.
+mkdir -p mock/{proc,tmp/sysinfo,sbin}
+export MOCK_ROOT="$work/mock"
+cat > mock/proc/mtd <<'MTD'
+dev:    size   erasesize  name
+mtd0: 00030000 00010000 "u-boot"
+mtd1: 00010000 00010000 "u-boot-env"
+mtd2: 00010000 00010000 "factory"
+mtd3: 01f30000 00010000 "firmware"
+mtd4: 0018df66 00010000 "kernel"
+mtd5: 01da209a 00010000 "rootfs"
+mtd6: 00af0000 00010000 "rootfs_data"
+mtd7: 00080000 00010000 "user"
+MTD
+printf 'tmpfs /tmp tmpfs rw 0 0\n' > mock/proc/mounts
+echo omega2p > mock/tmp/sysinfo/board_name
+cat >mock/sbin/sysupgrade <<'MOCK'
+#!/bin/sh
+set -eu
+echo called >> "$MOCK_ROOT/calls"
+test "$#" = 3 && test "$1" = -T && test "$2" = -n || exit 2
+cmp "$3" "$MOCK_ROOT/../legacy"
+test ! -e "$MOCK_ROOT/refuse"
+MOCK
+chmod +x mock/sbin/sysupgrade
+# Independent stock 1.5.3 values confirmed on the printer. Check the complete
+# generated list before substituting fixture hashes for the private stock tools.
+cat > pins <<'PINS'
+check /rom/home/atmel_programmer/cygnus-marlin.hex 84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5
+check /sbin/sysupgrade 05f4b0e89b081012e324684623cde4561d7ea5c90c2cf52c47a11d6643f2c4b2
+check /lib/upgrade/fwtool.sh 70e9c330e937b2c78f3b7779bff3b261ff12574daf707e61af4c29bad3f51b63
+check /lib/upgrade/platform.sh 7ee56c2ae8c4a964fe96e7c61e6e14c18074f0639ccdc8fab4fe7f53b2c987d6
+check /lib/upgrade/common.sh 188b89e80b93b014afb5a9a09d144ca4b9c6fbb63c32e9396aafe6d604950f95
+check /usr/bin/fwtool 0d066546a38bbdb7903fe5a5dee0d11b2971fb0d10c1f9d501eed239776b1423
+PINS
+grep '^check /' "$script" | diff -u pins -
+while read -r _ file pin; do
+    mkdir -p "mock$(dirname "$file")"
+    case "$file" in
+        /rom/*) cp "root/$path" "mock$file" ;;
+        /sbin/sysupgrade) ;; # Recorder above
+        *) printf 'fixture %s\n' "$file" > "mock$file" ;;
+    esac
+    printf 's/%s/%s/g\n' "$pin" "$(sha256sum < "mock$file" | cut -c1-64)" >> fixture.sed
+done < pins
+# Redirect every check and the invocation itself. Keep the actual kernel
+# comparison and supply a fixture value in place of the host's uname.
+cat >> fixture.sed <<'SED'
+s/$(uname -r)/$MOCK_KERNEL/
+s|/tmp/|$MOCK_ROOT/tmp/|g
+s|/proc/|$MOCK_ROOT/proc/|g
+s@^check /\([^ ]*\) @check "$MOCK_ROOT/\1" @
+s@^/sbin/sysupgrade @"$MOCK_ROOT/sbin/sysupgrade" @
+SED
+sed -f fixture.sed "$script" > exercise
+if grep -Eq '(^|[[:space:]])/sbin/sysupgrade' exercise; then fail 'unmocked sysupgrade'; fi
+cp -R verify/extracted mock/tmp/update
+refuse() {
+    : > mock/calls
+    if sh exercise >log 2>&1; then fail "accepted $1"; fi
+    grep -Fq "$1" log
+    [[ $(cat mock/calls) == "${2:-}" ]]
+}
+export MOCK_KERNEL=4.14.81
+sh exercise
+[[ $(cat mock/calls) == called ]]
+MOCK_KERNEL=6.12.112 refuse 'unsupported kernel'
+while read -r _ file _; do
+    mv "mock$file" backup
+    refuse "$file must be a regular file"
+    printf 'altered\n' > "mock$file"
+    refuse "$file digest"
+    mv backup "mock$file"
+done < pins
+echo generic > mock/tmp/sysinfo/board_name
+refuse 'unsupported starting system'
+echo omega2p > mock/tmp/sysinfo/board_name
+sed -i s/01f30000/01fb0000/ mock/proc/mtd
+refuse 'unexpected flash layout'
+sed -i s/01fb0000/01f30000/ mock/proc/mtd
+for file in firmware.bin legacy.info; do
+    printf X >> "mock/tmp/update/$file"
+    refuse "$file digest"
+    cp "verify/extracted/$file" mock/tmp/update/
+done
+touch mock/refuse
+refuse 'stock image check' called
+echo 'PASS: signed verification package, stock prerequisites, test-only handoff and refusals'

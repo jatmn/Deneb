@@ -101,6 +101,43 @@ can confirm partition enumeration. Expect `no-writable-volume` for an
 otherwise eligible partitioned card because this RAM image does not
 mount it. Writable storage remains unproven.
 
+## Step 4 first-install development
+
+The manual `install_candidate` workflow input (locally
+`bash image/build.sh --install-candidate`) selects a full interactive
+preview build. Use a fresh work directory and no other diagnostics or
+target cache. It adds `deneb-squashfs.candidate` to the RAM output.
+The candidate uses the same read-only device tree, status service and
+restricted menus. CI verifies its uImage, compressed kernel, exact
+appended tree, SquashFS framing, controller HEX, metadata and size.
+The development inventory includes both hashes.
+
+**Do not install this preview.** It has no persistent setup. CI does
+not create an installer. Use a private directory outside Git for the
+following host checks, with OpenSSL 3 and a verified local build.
+A test key exercises the format only. Never distribute it or trust a
+key received alongside an unknown package.
+
+```sh
+bash tools/first-install-selftest.sh
+bash tools/prepare-image-update.sh "$candidate" "$test_private_key" 0.0.1 2022.4.4 "$signed_dir"
+bash tools/build-first-install.sh --verify-only "$signed_dir/test.deneb" "$test_public_key" "$new_dir"
+```
+
+The builder accepts only `--verify-only`. Its tar uses the installed
+stock system's test mode. Keep it out of both menus. Stock stops
+services before running the package. For a supervised console test,
+check the whole archive against the trusted host SHA-256 before
+extraction and verify the entry script before running it. Never put
+either raw payload on recovery media.
+
+The [measured legacy Deneb overlay](../docs/evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md#inputs)
+uses the stock 1.5.3 kernel (Linux 4.14.81). Other kernels are outside
+this compatibility test. Neither old screen authenticates the entry
+script. A future installer needs an independent way to authenticate
+the package before execution and the signed image before writing, plus
+the [recovery and hardware conditions](../docs/evidence/FIRST_INSTALL_2026-12-13.md#remaining-work).
+
 ## Step 3 controller readback
 
 The separate **Deneb image** manual workflow input `avr_probe` builds
@@ -432,7 +469,7 @@ Deneb or installed into the target image):
 ```sh
 sudo apt-get install --no-install-recommends \
   binutils build-essential file gawk gettext git libncurses-dev libssl-dev \
-  python3-setuptools rsync unzip wget xz-utils zlib1g-dev zstd
+  python3-setuptools rsync unzip wget xz-utils zlib1g-dev zstd jq squashfs-tools
 ```
 
 Run the build from the repository root:

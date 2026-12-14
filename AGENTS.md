@@ -120,6 +120,8 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
   record. Never edited or regenerated.
 - `packages/ssh-bootstrap/`: the retired get-started package. Not the place
   for image packages.
+- `packages/first-install/`: verification-only script template for the
+  stock console. It stays outside the OpenWrt image.
 - `website/`: public landing page and operator guides for deneb3d.dev (Hugo +
   Hextra). Not a printer runtime.
 - `tools/`: build, audit, fixture, and device scripts.
@@ -244,8 +246,9 @@ sh tools/ssh-bootstrap-patch-selftest.sh
 sh tools/png-to-rgb565-selftest.sh
 shellcheck tools/render-deneb-mark.sh
 sha256sum --strict --check assets/branding/deneb-mark.sha256
-shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh
+shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/fwtool-trailer.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh tools/check-install-candidate.sh tools/build-first-install.sh tools/first-install-selftest.sh packages/first-install/update.sh
 bash tools/rehearse-install-selftest.sh
+bash tools/first-install-selftest.sh
 bash tools/check-image-update-selftest.sh
 shellcheck image/inventory.sh image/inventory-selftest.sh
 bash image/inventory-selftest.sh

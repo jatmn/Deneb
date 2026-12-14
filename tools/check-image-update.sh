@@ -48,45 +48,51 @@ metadata() {
           os:$os,controller:$controller,controller_sha256:$digest}'
 }
 
+# Use the same authenticated snapshot for first-install wrapping and updates.
+verify_signed_update() {
+    local tmp=$3 size hex length
+    [[ -f $1 && ! -L $1 ]] || fail 'expected a regular update file'
+    head -c $((0x1f30000 + 1)) -- "$1" > "$tmp/update"
+    size=$(stat -c %s "$tmp/update")
+    ((size > 80 && size <= 0x1f30000)) || fail 'invalid update size'
+    if ((size == 21263973)) &&
+        [[ $(sha256sum < "$tmp/update" | cut -c1-64) == 774632587fc8b434f78efdde01f040483d1eb4616ddb38bcf3f216e322c939c7 ]]; then
+        fail 'UltiMaker stock archive identified. Return to stock requires separate confirmation.'
+    fi
+    [[ -f $2 && ! -L $2 ]] || fail 'missing trusted public key'
+    # Sign the complete payload, metadata, length and magic. Authenticate before
+    # parsing any supplied board, version, layout or filesystem information.
+    head -c -64 "$tmp/update" > "$tmp/signed"
+    tail -c 64 "$tmp/update" > "$tmp/signature"
+    openssl pkey -pubin -in "$2" -outform DER -out "$tmp/key"
+    [[ $(stat -c %s "$tmp/key") == 44 && $(od -An -N12 -tx1 "$tmp/key" | tr -d ' \n') == 302a300506032b6570032100 ]] ||
+        fail 'expected Ed25519 key'
+    openssl pkeyutl -verify -keyform DER -pubin -inkey "$tmp/key" -rawin -in "$tmp/signed" \
+        -sigfile "$tmp/signature" >/dev/null 2>&1 ||
+        fail 'invalid signature or unsigned image (including raw OpenWrt and legacy packages)'
+    [[ $(tail -c 8 "$tmp/signed" | od -An -tx1 | tr -d ' \n') == 44454e4542303032 ]] ||
+        fail 'unsupported format'
+    hex=$(tail -c 16 "$tmp/signed" | head -c 8 | od -An -tx1 | tr -d ' \n')
+    [[ $hex =~ ^(3[0-9]){8}$ ]] || fail 'invalid metadata length'
+    length=$(tail -c 16 "$tmp/signed" | head -c 8)
+    length=$((10#$length))
+    ((length > 0 && length <= 4096 && length < size - 80)) || fail 'invalid metadata extent'
+    head -c "$((size - 80 - length))" "$tmp/signed" > "$tmp/payload"
+    tail -c "$((length + 16))" "$tmp/signed" | head -c "$length" > "$tmp/metadata"
+    os_version=$(jq -er '.os | strings' "$tmp/metadata")
+    controller_version=$(jq -er '.controller | strings' "$tmp/metadata")
+    metadata "$os_version" "$controller_version" > "$tmp/expected"
+    cmp -s "$tmp/expected" "$tmp/metadata" || fail 'invalid update metadata'
+    verify_layout "$tmp/payload" "$tmp"
+    verify_controller "$tmp/payload" "$tmp"
+}
+
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 [[ $# == 4 ]] || fail 'usage: check-image-update.sh FILE PUBLIC_KEY INSTALLED_OS INSTALLED_CONTROLLER'
-[[ -f $1 && ! -L $1 ]] || fail 'expected a regular update file'
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-head -c $((0x1f30000 + 1)) -- "$1" > "$tmp/update"
-size=$(stat -c %s "$tmp/update")
-((size > 80 && size <= 0x1f30000)) || fail 'invalid update size'
-if ((size == 21263973)) &&
-    [[ $(sha256sum < "$tmp/update" | cut -c1-64) == 774632587fc8b434f78efdde01f040483d1eb4616ddb38bcf3f216e322c939c7 ]]; then
-    fail 'UltiMaker stock archive identified. Return to stock requires separate confirmation.'
-fi
-[[ -f $2 && ! -L $2 ]] || fail 'missing trusted public key'
-# Sign the complete payload, metadata, length and magic. Authenticate before
-# parsing any supplied board, version, layout or filesystem information.
-head -c -64 "$tmp/update" > "$tmp/signed"
-tail -c 64 "$tmp/update" > "$tmp/signature"
-openssl pkey -pubin -in "$2" -outform DER -out "$tmp/key"
-[[ $(stat -c %s "$tmp/key") == 44 && $(od -An -N12 -tx1 "$tmp/key" | tr -d ' \n') == 302a300506032b6570032100 ]] ||
-    fail 'expected Ed25519 key'
-openssl pkeyutl -verify -keyform DER -pubin -inkey "$tmp/key" -rawin -in "$tmp/signed" \
-    -sigfile "$tmp/signature" >/dev/null 2>&1 ||
-    fail 'invalid signature or unsigned image (including raw OpenWrt and legacy packages)'
-[[ $(tail -c 8 "$tmp/signed" | od -An -tx1 | tr -d ' \n') == 44454e4542303032 ]] ||
-    fail 'unsupported format'
-hex=$(tail -c 16 "$tmp/signed" | head -c 8 | od -An -tx1 | tr -d ' \n')
-[[ $hex =~ ^(3[0-9]){8}$ ]] || fail 'invalid metadata length'
-length=$(tail -c 16 "$tmp/signed" | head -c 8)
-length=$((10#$length))
-((length > 0 && length <= 4096 && length < size - 80)) || fail 'invalid metadata extent'
-head -c "$((size - 80 - length))" "$tmp/signed" > "$tmp/payload"
-tail -c "$((length + 16))" "$tmp/signed" | head -c "$length" > "$tmp/metadata"
-os_version=$(jq -er '.os | strings' "$tmp/metadata")
-controller_version=$(jq -er '.controller | strings' "$tmp/metadata")
-metadata "$os_version" "$controller_version" > "$tmp/expected"
-cmp -s "$tmp/expected" "$tmp/metadata" || fail 'invalid update metadata'
-verify_layout "$tmp/payload" "$tmp"
-verify_controller "$tmp/payload" "$tmp"
+verify_signed_update "$1" "$2" "$tmp"
 os=$(decision "$3" "$os_version")
 controller=$(decision "$4" "$controller_version")
 printf 'HOST only. OS=%s controller=%s. No update applied.\n' "$os" "$controller"
