@@ -29,6 +29,8 @@ bool deneb_sd_log_file_valid(int dir, int fd, const struct stat *st, bool create
 /* A positive result means the record may already be visible. Never
  * automatically retry a probe when sync or verification failed. */
 #define DENEB_SD_LOG_UNCONFIRMED 1
+/* An older staged record was published. The new event was never written. */
+#define DENEB_SD_LOG_RECOVERY_UNCONFIRMED 2
 int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, bool verify_write);
 #ifdef DENEB_STORAGE_SESSION
 int deneb_sd_log_probe(void);
