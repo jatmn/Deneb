@@ -538,7 +538,7 @@ int deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
     if (out_sz < sizeof("[]"))
         return 0;
 
-    int blocked = 0;
+    int flags = 0;
     size_t capacity = out_sz - 1;
     if (capacity > DENEB_PRINT_HISTORY_MAX_BYTES)
         capacity = DENEB_PRINT_HISTORY_MAX_BYTES;
@@ -548,6 +548,8 @@ int deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
     bool ready = !deneb_sd_acquire_ready(&lease);
     FILE *in = ready ? open_history(lease.volume, DENEB_HISTORY_NAME, NULL) : NULL;
     bool malformed = ready && !in && errno == EFBIG;
+    if (!ready || (!in && errno != ENOENT))
+        flags = DENEB_HISTORY_UNAVAILABLE;
 #else
     FILE *in = open_history(AT_FDCWD, DENEB_PRINT_HISTORY_PATH, NULL);
 #endif
@@ -558,17 +560,21 @@ int deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
         malformed = status == HISTORY_MALFORMED;
 #endif
         if (status != HISTORY_OK ||
-            copy_retained_history(in, &layout, &result) != 0)
+            copy_retained_history(in, &layout, &result) != 0) {
             result.length = 0;
+            flags = DENEB_HISTORY_UNAVAILABLE;
+        }
         fclose(in);
     }
 #ifdef DENEB_IMAGE_STORAGE
     if (ready) {
         history_slot_t slot;
-        blocked = find_history_slot(lease.volume, malformed, &slot) == 1;
+        int state = find_history_slot(lease.volume, malformed, &slot);
+        if (state)
+            flags |= state > 0 ? DENEB_HISTORY_BLOCKED : DENEB_HISTORY_UNAVAILABLE;
         if (!deneb_sd_lease_current(&lease)) {
             result.length = 0;
-            blocked = 0;
+            flags = DENEB_HISTORY_UNAVAILABLE;
         }
     }
     deneb_sd_release(&lease);
@@ -576,7 +582,7 @@ int deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
     out[0] = '[';
     out[result.length + 1] = ']';
     out[result.length + 2] = '\0';
-    return blocked;
+    return flags;
 }
 
 static void format_utc_time(long long unix_time, char *out, size_t out_sz)
@@ -759,6 +765,8 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
     if (state) {
         if (state > 0)
             fprintf(stderr, "deneb-api: no free history scratch slot, inspect card\n");
+        else
+            perror("deneb-api: cannot inspect history scratch space");
         goto done;
     }
     int fd = openat(dir, tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);

@@ -282,8 +282,17 @@ static int normalize_log(int fd, off_t *size)
 static int open_log_file(const char *path, int create, off_t *size)
 {
     int flags = O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
-    int fd = openat(log_dir, path, flags | (create ? O_CREAT : 0),
-                    log_dir == AT_FDCWD ? 0664 : 0600);
+#ifdef DENEB_PRINTSVC_SD_LOG
+    /* Only an exclusive create proves an empty file belongs to this write. */
+    int fd = openat(log_dir, path, flags);
+    bool created = false;
+    if (fd < 0 && errno == ENOENT && create) {
+        fd = openat(log_dir, path, flags | O_CREAT | O_EXCL, 0600);
+        created = fd >= 0;
+    }
+#else
+    int fd = openat(log_dir, path, flags | (create ? O_CREAT : 0), 0664);
+#endif
     if (fd < 0)
         return -1;
 
@@ -291,7 +300,7 @@ static int open_log_file(const char *path, int create, off_t *size)
     /* Linux pwrite appends despite its offset when O_APPEND is set. */
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
 #ifdef DENEB_PRINTSVC_SD_LOG
-        !deneb_sd_log_file_valid(log_dir, fd, &st) ||
+        !deneb_sd_log_file_valid(log_dir, fd, &st, created) ||
 #endif
         normalize_log(fd, &st.st_size) != 0 ||
         (create && fcntl(fd, F_SETFL, O_APPEND | O_NONBLOCK) != 0)) {
@@ -396,7 +405,8 @@ int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, 
             char tail[sizeof(event->text)];
             struct stat written, named;
             if (fsync(diag_fd) || fsync(dir) || fstat(diag_fd, &written) ||
-                !deneb_sd_log_file_valid(dir, diag_fd, &written) || written.st_size != diag_bytes ||
+                !deneb_sd_log_file_valid(dir, diag_fd, &written, false) ||
+                written.st_size != diag_bytes ||
                 fstatat(dir, DENEB_SD_LOG_NAME, &named, AT_SYMLINK_NOFOLLOW) ||
                 written.st_dev != named.st_dev || written.st_ino != named.st_ino ||
                 read_log(diag_fd, tail, event->length, diag_bytes - (off_t)event->length) ||

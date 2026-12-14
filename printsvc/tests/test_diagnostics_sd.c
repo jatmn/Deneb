@@ -142,6 +142,7 @@ static void session_tests(void)
     replace_log = true;
     assert(!attempt() && !bytes(CURRENT) && !unlink("old.log"));
     replace_log = false;
+    assert(!attempt() && !bytes(CURRENT) && !unlink(CURRENT));
     syncs = 0;
     replace_dir = true;
     assert(!attempt() && access(CURRENT, F_OK));
@@ -239,6 +240,10 @@ int main(void)
     assert(other && fputs("not a log", other) >= 0 && !fclose(other));
     const char *slots[] = {CURRENT, PREVIOUS};
     for (size_t i = 0; i < 2; ++i) {
+        /* A reserved name alone cannot establish ownership on reused media. */
+        assert(!close(open(slots[i], O_WRONLY | O_CREAT | O_EXCL, 0600)));
+        assert(!attempt() && !bytes(slots[i]) && !unlink(slots[i]));
+        assert(access(CURRENT, F_OK));
         assert(!symlink("../../unrelated", slots[i]));
         assert(!attempt() && !unlink(slots[i]));
         /* A valid record still must not authorize writing a second name. */
@@ -262,6 +267,9 @@ int main(void)
     assert(full && fputs("event=log_open component=deneb-printsvc\n", full) >= 0);
     assert(!fseek(full, GENERATION - 1, SEEK_SET));
     assert(fputc('\n', full) >= 0 && !fclose(full));
+    assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    assert(!attempt() && bytes(CURRENT) == GENERATION && !bytes(PREVIOUS));
+    assert(!unlink(PREVIOUS));
     assert(attempt());
     assert(bytes(CURRENT) > 0 && bytes(CURRENT) <= GENERATION);
     assert(bytes(PREVIOUS) == GENERATION && contains(PREVIOUS, "event=log_open"));

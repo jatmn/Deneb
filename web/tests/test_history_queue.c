@@ -47,7 +47,7 @@ int main(void)
         .source="USB", .started_at=10, .finished_at=15};
     history_queue_begin();
     history_queue_finish(&job);
-    assert(!writes);
+    assert(!writes && history_queue_pending() == 1);
     name[0] = 'X';
     history_queue_retry(10);
     present = true;
@@ -55,11 +55,11 @@ int main(void)
     history_queue_retry(11);
     assert(!writes);
     history_queue_retry(15);
-    assert(writes == 1 && !held);
+    assert(writes == 1 && !held && history_queue_pending() == 1);
     result = 0;
     history_queue_retry(20);
     history_queue_retry(25);
-    assert(writes == 2 && fcntl(last_pin, F_GETFD) < 0);
+    assert(writes == 2 && fcntl(last_pin, F_GETFD) < 0 && !history_queue_pending());
     name[0] = 'f';
     result = DENEB_HISTORY_UNCERTAIN;
     history_queue_begin();
@@ -74,6 +74,7 @@ int main(void)
     history_queue_begin();
     history_queue_finish(&job);
     history_queue_close();
+    assert(!history_queue_pending());
     assert(fcntl(last_pin, F_GETFD) < 0);
     return 0;
 }

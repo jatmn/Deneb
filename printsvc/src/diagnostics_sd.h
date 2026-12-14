@@ -24,7 +24,7 @@ bool deneb_sd_log_running(void);
 void deneb_sd_log_enqueue(const deneb_diag_event_t *event);
 void deneb_sd_log_stop(void);
 
-bool deneb_sd_log_file_valid(int dir, int fd, const struct stat *st);
+bool deneb_sd_log_file_valid(int dir, int fd, const struct stat *st, bool created);
 int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, bool verify_write);
 #ifdef DENEB_STORAGE_SESSION
 int deneb_sd_log_probe(void);

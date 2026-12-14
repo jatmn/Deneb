@@ -246,7 +246,9 @@ int main(void)
     media = DENEB_SD_CHANGED;
     select_row(7, -1, "settings.admin");
     assert(!has_text(root(), "microSD ready on partition 2"));
-    wait_for_storage(web, locale_get("admin.card_idle"));
+    wait_for_storage(web, locale_get("storage.changed"));
+    assert(!has_text(root(), locale_get("admin.card_idle")));
+    assert(!has_text(root(), locale_get("storage.replace")));
     media = DENEB_SD_MISSING;
     select_row(7, -1, "settings.admin");
     wait_for_storage(web, locale_get("admin.card_missing"));

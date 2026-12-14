@@ -241,6 +241,7 @@ target_compile_definitions(deneb-card-records-tests PRIVATE DENEB_IMAGE_STORAGE
     DENEB_PRINT_HISTORY_PATH="flash/deneb-print-history.json"
     DENEB_MATERIAL_CATALOG_DIR="flash/deneb-materials")
 target_compile_options(deneb-card-records-tests PRIVATE -UNDEBUG)
+target_link_options(deneb-card-records-tests PRIVATE -Wl,--wrap=fstatat)
 add_test(NAME deneb-card-records-tests COMMAND deneb-card-records-tests)
 set_tests_properties(deneb-card-records-tests PROPERTIES TIMEOUT 10)
 add_executable(deneb-activity-tests tests/test_remote_activity.c)
@@ -290,7 +291,7 @@ if(NODE_EXECUTABLE)
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_ui_motion.cjs")
     if(BUILD_HOST_STUB)
         add_executable(deneb-preview-api-fixture ${DENEB_API_SOURCES}
-            src/upload_spool.c src/api_admin.c src/upload_receipt.c
+            src/upload_spool.c src/api_admin.c src/upload_receipt.c src/history_queue.c
             ../common/print/admin_settings.c ../common/print/release_check.c
             ../common/print/sd_card.c ../common/print/background_action.c)
         target_compile_definitions(deneb-preview-api-fixture PRIVATE

@@ -145,6 +145,10 @@ ui.updateJobsPage({history: [], history_blocked: true});
 assert.match(fields['jobs-history'].firstChild.textContent, /microSD/);
 ui.updateJobsPage({history: [], history_blocked: false});
 assert.doesNotMatch(fields['jobs-history'].firstChild.textContent, /microSD/);
+ui.updateJobsPage({history: [], history_unavailable: true, history_pending: 2});
+assert.equal(fields['jobs-history'].childNodes.length, 2);
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_unavailable');
+assert.equal(fields['jobs-history'].childNodes[1].getAttribute('data-i18n'), 'web.jobs.history_pending');
 
 async function settings() {
     context.document.addEventListener = () => {};

@@ -4,6 +4,7 @@
 #include "status_state.h"
 
 #include <stdio.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -17,9 +18,16 @@ struct completion {
     int approval;
 };
 static struct completion jobs[CAPACITY];
-static unsigned first, count;
+static unsigned first;
+static atomic_uint count;
 static int active = -1;
 static time_t next_retry;
+
+/* The request thread can inspect the count, never the queued entries. */
+unsigned history_queue_pending(void)
+{
+    return atomic_load(&count);
+}
 
 void history_queue_begin(void)
 {

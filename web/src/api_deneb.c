@@ -11,6 +11,9 @@
 #include "json_writer.h"
 #include "pending_job_file.h"
 #include "print_history.h"
+#ifdef DENEB_IMAGE_STORAGE
+#include "history_queue.h"
+#endif
 #include "print_job_summary.h"
 #include "system_language.h"
 
@@ -354,11 +357,16 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
     json_raw(&w, "pending", file_buf);
 
     /* History */
-    int blocked = deneb_print_history_read_default_array_or_empty(
+    int history_flags = deneb_print_history_read_default_array_or_empty(
         file_buf, DENEB_PRINT_HISTORY_MAX_BYTES + 1);
     json_raw(&w, "history", file_buf);
-    if (blocked)
+    if (history_flags & DENEB_HISTORY_BLOCKED)
         json_bool(&w, "history_blocked", true);
+    if (history_flags & DENEB_HISTORY_UNAVAILABLE)
+        json_bool(&w, "history_unavailable", true);
+#ifdef DENEB_IMAGE_STORAGE
+    json_int(&w, "history_pending", history_queue_pending());
+#endif
     free(file_buf);
 
     json_obj_close(&w);

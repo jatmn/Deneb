@@ -24,7 +24,9 @@ typedef struct {
     long long finished_at;
 } deneb_print_history_entry_t;
 
-/* Returns nonzero only when this card lacks a free history scratch slot. */
+/* The array may be empty even when saved records exist. Report why. */
+#define DENEB_HISTORY_BLOCKED 1
+#define DENEB_HISTORY_UNAVAILABLE 2
 int deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz);
 /* 0 committed, negative before publication (safe to retry). The image
  * returns a positive result when published but not confirmed durable.

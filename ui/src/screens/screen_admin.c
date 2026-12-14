@@ -4,6 +4,7 @@
 #include "ui_theme.h"
 #include "admin_settings.h"
 #include "sd_card.h"
+#include "storage_prompt.h"
 
 #include <pthread.h>
 #include <stdint.h>
@@ -116,6 +117,8 @@ static void refresh(void)
                       locale_get("admin.unknown") : "");
     if (state.card == DENEB_SD_READY && state.partition)
         lv_label_set_text_fmt(storage, "%s %u", locale_get("admin.card_ready"), state.partition);
+    else if (state.card == DENEB_SD_CHANGED)
+        lv_label_set_text(storage, storage_prompt(state.card));
     else
         lv_label_set_text(storage, locale_get(state.card == DENEB_SD_MISSING ?
                                               "admin.card_missing" : "admin.card_idle"));

@@ -243,6 +243,13 @@ Deneb.ui = {
             if (data.history_blocked) {
                 history.appendChild(this.createJobsEmpty('web.jobs.history_blocked',
                     'History could not be saved. Check the microSD card for leftover history files.'));
+            } else if (data.history_unavailable) {
+                history.appendChild(this.createJobsEmpty('web.jobs.history_unavailable',
+                    'Print history is unavailable. Check the microSD card.'));
+            }
+            if (data.history_pending) {
+                history.appendChild(this.createJobsEmpty('web.jobs.history_pending',
+                    'Some completed jobs are waiting to be saved.'));
             }
             if (hist.length > 0) {
                 for (var i = hist.length - 1; i >= 0; i--) {
@@ -257,7 +264,7 @@ Deneb.ui = {
                         job.state || ''
                     ));
                 }
-            } else if (!data.history_blocked) {
+            } else if (!data.history_blocked && !data.history_unavailable && !data.history_pending) {
                 history.appendChild(this.createJobsEmpty('web.jobs.no_history', 'No print history yet'));
             }
         }

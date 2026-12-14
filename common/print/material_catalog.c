@@ -11,6 +11,7 @@
 #include <string.h>
 #include <strings.h>
 #include <stdint.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -394,14 +395,36 @@ static bool current_catalog(const deneb_sd_lease_t *lease, int dir)
            opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
 }
 
-static bool valid_destination(int dir, const char *name)
+/* A GUID is case-insensitive even on ext4. Check all spellings under
+ * the writer lock. Equal versions may refresh the display labels. */
+static bool valid_destination(int dir, const char *name, int version)
 {
-    struct stat st;
-    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW))
-        return errno == ENOENT;
-    deneb_material_record_t record;
-    return S_ISREG(st.st_mode) && st.st_nlink == 1 &&
-           !deneb_material_catalog_read(dir, name, &record);
+    int fd = openat(dir, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    DIR *entries = fdopendir(fd);
+    if (!entries) {
+        close(fd);
+        return false;
+    }
+    bool valid = false;
+    for (;;) {
+        errno = 0;
+        struct dirent *ent = readdir(entries);
+        if (!ent) {
+            valid = !errno;
+            break;
+        }
+        if (strcasecmp(name, ent->d_name))
+            continue;
+        struct stat st;
+        deneb_material_record_t record;
+        if (fstatat(dir, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
+            !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+            deneb_material_catalog_read(dir, ent->d_name, &record) || record.version > version)
+            break;
+    }
+    return !closedir(entries) && valid;
 }
 #endif
 
@@ -451,7 +474,10 @@ static int store_at(int root, const char *catalog_dir, const char *path,
 #endif
         if (!close(fd) && ok) {
 #ifdef DENEB_IMAGE_STORAGE
-            if (current_catalog(lease, dir) && valid_destination(dir, name))
+            /* USB import and Web upload are separate processes. Hold this
+             * directory lock from version comparison through publication. */
+            if (!flock(dir, LOCK_EX | LOCK_NB) && valid_destination(dir, name, *version) &&
+                current_catalog(lease, dir))
                 rc = renameat(dir, temp, dir, name);
 #else
             rc = renameat(dir, temp, dir, name);

@@ -18,14 +18,14 @@
 
 /* Check the descriptor that will be changed, even if a name was replaced
  * after the initial directory check. Keep unrelated files on reused media. */
-bool deneb_sd_log_file_valid(int dir, int fd, const struct stat *st)
+bool deneb_sd_log_file_valid(int dir, int fd, const struct stat *st, bool created)
 {
     struct stat parent;
     if (!S_ISREG(st->st_mode) || st->st_nlink != 1 ||
         fstat(dir, &parent) || st->st_dev != parent.st_dev)
         return false;
     if (!st->st_size)
-        return true;
+        return created;
     char buf[128];
     ssize_t n = pread(fd, buf, sizeof(buf) - 1, 0);
     if (n <= 0)
@@ -48,7 +48,7 @@ static bool valid_slot(int dir, const char *name)
         return false;
     struct stat opened;
     bool ok = !fstat(fd, &opened) && opened.st_dev == st.st_dev &&
-              opened.st_ino == st.st_ino && deneb_sd_log_file_valid(dir, fd, &opened);
+              opened.st_ino == st.st_ino && deneb_sd_log_file_valid(dir, fd, &opened, false);
     close(fd);
     return ok;
 }

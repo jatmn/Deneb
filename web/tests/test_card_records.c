@@ -4,11 +4,13 @@
 #include "sd_card.h"
 
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -16,6 +18,17 @@
 #define HISTORY "card/" DENEB_HISTORY_NAME
 #define CORRUPT HISTORY ".corrupt-"
 #define STAGE "card/." DENEB_HISTORY_NAME "."
+static bool stat_error;
+int __real_fstatat(int dir, const char *path, struct stat *st, int flags);
+int __wrap_fstatat(int dir, const char *path, struct stat *st, int flags)
+{
+    if (stat_error && !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp")) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_fstatat(dir, path, st, flags);
+}
+
 static enum { NORMAL, SWAP_FILE, ADD_FILE, SWAP_STAGE, BLOCK_BACKUP,
               OTHER_WRITER, LOSE_AFTER_RENAME } change;
 static char changed_path[128];
@@ -108,7 +121,8 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     return !removed;
 }
 
-#define GUID "11111111-0000-0000-0000-000000000001"
+#define GUID "a1111111-0000-0000-0000-000000000001"
+#define ALIAS_GUID "A1111111-0000-0000-0000-000000000001"
 #define RECORD "card/" DENEB_MATERIAL_CATALOG_NAME "/" GUID ".json"
 
 static void history_tests(const deneb_print_history_entry_t *entry)
@@ -163,6 +177,11 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!link(HISTORY, "alias"));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     assert(!unlink("alias") && !readers);
+    stat_error = true;
+    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
+    assert(strstr(out, entry->name));
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    stat_error = false;
     /* Simulate repeated interrupted writes without assuming ownership of
      * any file the operator already has on the card. */
     for (unsigned i = 0; i < 64; ++i) {
@@ -173,7 +192,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(strstr(out, entry->name));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     removed = true;
-    assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
     removed = false;
     for (unsigned i = 0; i < 64; ++i) {
         snprintf(changed_path, sizeof(changed_path), STAGE "%016x.tmp", i);
@@ -189,14 +208,15 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(!unlink(HISTORY));
     write_file(HISTORY, "malformed");
-    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    int both = DENEB_HISTORY_BLOCKED | DENEB_HISTORY_UNAVAILABLE;
+    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == both);
     assert(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1));
-    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == both);
     for (unsigned i = 0; i < 64; ++i) {
         snprintf(changed_path, sizeof(changed_path), CORRUPT "%016x", i);
         assert(!unlink(changed_path));
     }
-    assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
 }
 
 static int save_profile(int version)
@@ -211,6 +231,22 @@ static int save_profile(int version)
     assert(access("upload", F_OK) && !readers);
     assert(rc || (saved == version && !strcmp(guid, GUID)));
     return rc;
+}
+
+static void profile_version_tests(void)
+{
+    const char *alias = "card/" DENEB_MATERIAL_CATALOG_NAME "/" ALIAS_GUID ".json";
+    int dir = open("card/" DENEB_MATERIAL_CATALOG_NAME, O_RDONLY | O_DIRECTORY);
+    assert(dir >= 0 && !flock(dir, LOCK_EX | LOCK_NB));
+    assert(save_profile(2) < 0 && !close(dir));
+    assert(!save_profile(2));
+    assert(!save_profile(2)); /* equal-version retry */
+    assert(save_profile(1) < 0);
+    write_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":7}");
+    assert(save_profile(3) < 0);
+    assert(!unlink(alias));
+    deneb_material_record_t saved;
+    assert(!deneb_material_catalog_lookup(GUID, &saved) && saved.version == 2);
 }
 
 int main(void)
@@ -240,7 +276,7 @@ int main(void)
     assert(file && fgets(out, sizeof(out), file) && strstr(out, "\"version\":1"));
     assert(!fclose(file));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
-    assert(!save_profile(2));
+    profile_version_tests();
     swap_directory = true;
     assert(save_profile(3) && !swap_directory);
     assert(!rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));

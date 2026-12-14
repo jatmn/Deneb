@@ -178,7 +178,7 @@ static void choose_light(bool success)
     lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_send_event(on_button, LV_EVENT_CLICKED, NULL);
     assert(light_calls == before + 1);
-    assert((strcmp(lv_label_get_text(label), "Save failed") != 0) == success);
+    assert(!strcmp(lv_label_get_text(label), success ? "Saved: on at 63%" : "Save failed"));
     screen_mgr_pop();
 }
 
