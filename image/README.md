@@ -169,8 +169,9 @@ bash tools/build-first-install.sh --verify-only "$signed_dir/test.deneb" "$test_
 bash tools/check-first-install.sh "$new_dir/Deneb_verify_only.img" "$signed_dir/test.deneb" "$test_public_key"
 ```
 
-Use the [offline archive check](../tools/check-first-install.sh) again on
-the copy intended for a supervised test. Supply a trusted checkout of
+The [offline archive check](../tools/check-first-install.sh) is a manual step.
+Before a supervised test, run it on the intended copy and stop if it fails.
+Supply a trusted checkout of
 the builder revision, the signed reference update and an independently
 trusted public key. The check rebuilds the verification package and
 compares every byte without extracting the supplied archive. It ignores
