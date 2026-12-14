@@ -4,6 +4,12 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/rehearse-install-selftest.sh
 source "$here/rehearse-install-selftest.sh"
+rootfs=
+if (( $# )); then
+    [[ $# == 2 && $1 == --rootfs ]] || fail 'usage: check-image-update-selftest.sh [--rootfs DIR]'
+    rootfs=$(realpath -e -- "$2")
+    [[ -d $rootfs && $rootfs != / ]] || fail 'expected an image root directory'
+fi
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
@@ -81,9 +87,27 @@ boot=(etc/rc.d/K50dropbear etc/rc.d/S19dropbear)
 printf '/%s\n' "${deneb[@]}" "${boot[@]}" www/deneb | sort > expected
 sed '/^[[:space:]]*$/d; /^#/d' "$keep" | sort > actual
 diff -u expected actual || fail 'unexpected update settings selection'
-# The image-policy audit checks these three upstream selections in the rootfs.
-mapfile -t paths < <(sed 's,^/,,' actual)
-paths+=(etc/config etc/dropbear etc/shadow)
+repo="$here/.."
+cc -DDENEB_ADMIN_ROOT='"."' -I"$repo/common/print" "$repo/web/tests/admin_pages_fixture.c" \
+    "$repo/common/print/"{admin_settings,background_action}.c -o pages
+
+if [[ -n $rootfs ]]; then
+    # Run only the reviewed list_static_conffiles function from the built
+    # sysupgrade. Pin the function before redirecting its inputs into old/.
+    sed -n '/^list_static_conffiles() {$/,/^}$/p' "$rootfs/sbin/sysupgrade" > selector
+    echo '4e12848e721644cd588c2c2e128c323c0adfd051dcd3ae03745d38d697dec1c0  selector' |
+        sha256sum -c - || fail 'review the changed OpenWrt settings selector'
+    sed -i 's@/etc/sysupgrade.conf /lib/upgrade/keep.d/\*@./etc/sysupgrade.conf ./lib/upgrade/keep.d/*@' selector
+    mkdir -p old/{etc,lib/upgrade/keep.d}
+    for list in etc/sysupgrade.conf lib/upgrade/keep.d/{base-files,base-files-essential,deneb}; do
+        # Only relative fixture paths may reach find.
+        awk '/^#/ || /^[[:space:]]*$/ { print; next }
+             !/^\/[a-zA-Z0-9_./-]+$/ || /\.\./ { exit 1 }
+             { print substr($0, 2) }' "$rootfs/$list" > "old/$list"
+    done
+    [[ -s $rootfs/usr/share/deneb/www/index.html && -d $rootfs/usr/share/deneb/empty ]] ||
+        fail 'missing Web visibility target, migrate saved links before changing the layout'
+fi
 mkdir -p old/{etc/{config,deneb/tls,dropbear,rc.d},www,usr/share/deneb/empty,home/3D}
 for path in "${files[@]}"; do printf 'saved %s\n' "$path" > "old/$path"; done
 : > old/etc/deneb/setup-v1.complete
@@ -91,23 +115,26 @@ for path in "${boot[@]}"; do ln -s ../init.d/dropbear "old/$path"; done
 ln -s ../usr/share/deneb/empty old/www/deneb
 touch old/etc/deneb/{lighttpd.conf,card.cid.tmp} old/home/3D/unrelated old/usr/share/deneb/empty/page
 
-# As in sysupgrade, select files and symlinks, then pass relative names
-# to tar. Skip absent settings. Never carry over a previous release's Web
-# files or transient data.
+# The offline test rehearses the expected archive. Image CI also requires
+# the installed OpenWrt selector to produce exactly that set of paths.
 for new in ssh-on ssh-off; do
     if [[ $new == ssh-off ]]; then
         for path in "${boot[@]}"; do rm "old/$path"; done
         ln -sfn ../usr/share/deneb/www old/www/deneb
         echo "option enable '0'" > old/etc/config/dropbear
+        toggle=off
     else
         echo "option enable '1'" > old/etc/config/dropbear
+        toggle=on
     fi
-    (
-        cd old
-        for path in "${paths[@]}"; do
-            if [[ -L $path || -e $path ]]; then find "$path" \( -type f -o -type l \); fi
-        done
-    ) | sort -u > selected
+    paths=("${files[@]}" www/deneb)
+    if [[ $new == ssh-on ]]; then paths+=("${boot[@]}"); fi
+    printf '%s\n' "${paths[@]}" | sort > selected
+    if [[ -n $rootfs ]]; then
+        # OpenWrt sorts the output even when some optional paths are absent.
+        (cd old && sh -c '. ../selector; list_static_conffiles "" | sort -u') > from-image
+        diff -u selected from-image || fail 'installed settings selection differs'
+    fi
     tar czf settings.tgz -C old -T selected
     mkdir -p "$new"/{www,etc/config,usr/share/deneb/www,usr/share/deneb/empty}
     ln -s ../usr/share/deneb/www "$new/www/deneb"
@@ -126,5 +153,10 @@ for new in ssh-on ssh-off; do
         fi
     done
     (cd "$new" && find . \( -type f -o -type l \) -printf '%P\n' | sort) | diff -u selected -
+    # Read the old target using the new release's actual visibility code,
+    # then switch it to the opposite state and read it again.
+    mkdir "$new/tmp"
+    (cd "$new" && test -d www/deneb && ../pages "$toggle" && test -d www/deneb) ||
+        fail 'restored Web visibility cannot be read or changed'
 done
 echo 'PASS: settings, setup, card receipt, service links and Web visibility survive a host archive round trip'
