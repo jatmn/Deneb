@@ -8,6 +8,22 @@
 #include <stdlib.h>
 
 extern const screen_ops_t screen_about;
+static unsigned read_calls;
+static int fragment;
+ssize_t __real_read(int fd, void *data, size_t length);
+ssize_t __wrap_read(int fd, void *data, size_t length)
+{
+    if (fragment) {
+        if (++read_calls == 1) {
+            errno = EINTR;
+            return -1;
+        }
+        if (length > 3)
+            length = 3;
+    }
+    return __real_read(fd, data, length);
+}
+
 void deneb_printer_identity_display_id(char *out, size_t size)
 {
     snprintf(out, size, "Fixture");
@@ -29,7 +45,11 @@ static void check(const char *content, const char *prefix)
     assert(!strcmp(lv_label_get_text(revision), DENEB_VERSION));
     assert(lv_obj_get_x2(name) < lv_obj_get_x(revision));
     const char *platform = lv_label_get_text(lv_obj_get_child(card, 1));
-    assert(!strncmp(platform, prefix, strlen(prefix)));
+    struct utsname os;
+    char kernel[25], expected[80];
+    assert(!uname(&os) && sscanf(os.release, "%24[0-9.]", kernel) == 1);
+    snprintf(expected, sizeof(expected), "%s%s", prefix, kernel);
+    assert(!strcmp(platform, expected));
     assert(!strstr(platform, "Stock") && !strstr(platform, "extra"));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(card, 3)),
                    locale_get("about.description")));
@@ -48,8 +68,11 @@ int main(void)
     assert(!locale_init("en"));
     lv_display_t *display = lv_display_create(320, 240);
     assert(display);
+    fragment = 1;
     check("DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\nDISTRIB_EXTRA='extra'\n",
           "OpenWrt 25.12.6  /  Linux ");
+    fragment = 0;
+    assert(read_calls > 2);
     check("DISTRIB_RELEASE='25.12.6' extra\n", "OpenWrt  /  Linux ");
     check(NULL, "OpenWrt  /  Linux ");
     FILE *fr = fopen("fr.json", "wx");

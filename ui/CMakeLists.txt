@@ -429,6 +429,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-about-tests PRIVATE DENEB_IMAGE_BOOT DENEB_RAM_PREVIEW
         DENEB_OS_RELEASE="openwrt_release" LOCALE_DIR=".")
     target_link_libraries(deneb-about-tests PRIVATE deneb-lvgl m pthread)
+    target_link_options(deneb-about-tests PRIVATE -Wl,--wrap=read)
     add_test(NAME deneb-about-tests COMMAND deneb-about-tests)
 
     add_executable(deneb-locale-tests tests/test_locale.c src/locale.c)

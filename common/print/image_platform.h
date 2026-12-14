@@ -2,6 +2,7 @@
 #ifndef DENEB_IMAGE_PLATFORM_H
 #define DENEB_IMAGE_PLATFORM_H
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -13,6 +14,21 @@
 #define DENEB_OS_RELEASE "/etc/openwrt_release"
 #endif
 
+/* The caller reserves one extra byte to detect growth after fstat. */
+static inline int deneb_read_release(int fd, char *data, size_t length)
+{
+    size_t used = 0;
+    while (used <= length) {
+        ssize_t n = read(fd, data + used, length + 1 - used);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return n == 0 && used == length;
+        used += (size_t)n;
+    }
+    return 0;
+}
+
 /* Show only the distribution release and kernel version. Do not execute
  * release files or include hostnames, build users or kernel build strings. */
 static inline void deneb_image_platform(char *out, size_t size)
@@ -23,7 +39,7 @@ static inline void deneb_image_platform(char *out, size_t size)
         struct stat st;
         char data[1024];
         if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
-            st.st_size < (off_t)sizeof(data) && read(fd, data, sizeof(data)) == st.st_size &&
+            st.st_size < (off_t)sizeof(data) && deneb_read_release(fd, data, st.st_size) &&
             !memchr(data, 0, st.st_size)) {
             data[st.st_size] = 0;
             const char prefix[] = "DISTRIB_RELEASE='";
