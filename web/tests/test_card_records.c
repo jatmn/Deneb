@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "material_catalog.h"
+#include "api_cluster.h"
+#include "api_cluster_materials.h"
 #include "print_history.h"
 #include "sd_card.h"
 
@@ -58,9 +60,12 @@ static void find_one(const char *pattern)
 
 /* Deliberately put the lease and the unmounted fallback on different paths. */
 static bool ready, removed, swap_directory;
+static int lease_error;
 static int readers;
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
+    if (lease_error)
+        return lease_error;
     if (!ready)
         return -1;
     lease->volume = open("card", O_RDONLY | O_DIRECTORY);
@@ -276,6 +281,32 @@ static int save_profile(int version)
     return rc;
 }
 
+static void catalog_response_tests(void)
+{
+    const http_request_t req = { .method = "GET" };
+    const int results[] = { DENEB_SD_LEASE_READ_ONLY, DENEB_SD_LEASE_UNAVAILABLE, 0 };
+    for (size_t i = 0; i < sizeof(results) / sizeof(results[0]); ++i) {
+        lease_error = results[i];
+        http_response_t resp;
+        api_http_response_init(&resp);
+        api_cluster_materials_get(&req, &resp);
+        char headers[1024];
+        assert(!readers && api_http_serialize_headers(&resp, headers, sizeof(headers)) > 0);
+        assert(resp.body && resp.body_len == strlen(resp.body));
+        if (lease_error == DENEB_SD_LEASE_READ_ONLY) {
+            assert(resp.status_code == 200 && !strcmp(resp.body, DENEB_CLUSTER_MATERIALS_JSON));
+            assert(strstr(headers, "\r\nX-Deneb-Material-Catalog: stock-only\r\n"));
+        } else {
+            assert(!strstr(headers, "X-Deneb-Material-Catalog:"));
+            if (lease_error)
+                assert(resp.status_code == 503 && !strstr(resp.body, GUID));
+            else
+                assert(resp.status_code == 200 && strstr(resp.body, GUID));
+        }
+        free(resp.body);
+    }
+}
+
 static void profile_label_tests(void)
 {
     const char *bad[][3] = {
@@ -406,6 +437,7 @@ int main(void)
     assert(deneb_print_history_append_entry("other", &entry));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     assert(!save_profile(1));
+    catalog_response_tests();
     entry.name = "next.gcode";
     removed = true;
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));

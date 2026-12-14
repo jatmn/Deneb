@@ -6,9 +6,16 @@
 #include <dirent.h>
 #include "sd_card.h"
 
-/* No ready card or no catalog yet is a normal built-in-only view.
+typedef enum {
+    DENEB_CATALOG_ERROR = -1,
+    DENEB_CATALOG_OK = 0,
+    DENEB_CATALOG_READ_ONLY = 1
+} deneb_catalog_status_t;
+
+/* An absent card or missing directory is a normal built-in-only view.
  * Hold the lease through enumeration and reject results if finish fails. */
-DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease, bool *failed);
+DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease,
+                                 deneb_catalog_status_t *status);
 bool deneb_material_catalog_finish(DIR *entries, deneb_sd_lease_t *lease);
 
 #ifndef DENEB_MATERIAL_CATALOG_NAME
@@ -69,6 +76,7 @@ int deneb_material_catalog_import_tree(const char *root,
                                        const char *catalog_dir,
                                        int max_depth,
                                        int *imported);
+/* Both OK and READ_ONLY return an owned array. READ_ONLY includes only stock. */
 int deneb_material_catalog_build_response(const char *stock_json,
                                           const char *catalog_dir,
                                           char **out,

@@ -424,12 +424,14 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
         "Connection: %s\r\n"
         "Cache-Control: no-store\r\n"
         "X-Content-Type-Options: nosniff\r\n"
+        "%s"
         "%s%s%s"
         "\r\n",
         resp->status_code, status_text,
         resp->content_type[0] ? resp->content_type : "application/json",
         resp->body_len,
         resp->keep_alive ? "keep-alive" : "close",
+        resp->catalog_read_only ? "X-Deneb-Material-Catalog: stock-only\r\n" : "",
         challenge_prefix, resp->auth_challenge, challenge_end);
     }
 

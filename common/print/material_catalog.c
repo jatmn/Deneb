@@ -321,10 +321,11 @@ int deneb_material_catalog_prefer(const deneb_material_record_t *candidate,
 static bool current_catalog(const deneb_sd_lease_t *lease, int dir);
 #endif
 
-DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease, bool *failed)
+DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease,
+                                 deneb_catalog_status_t *status)
 {
-    if (failed)
-        *failed = false;
+    if (status)
+        *status = DENEB_CATALOG_ERROR;
     if (!path || !lease)
         return NULL;
 #ifdef DENEB_IMAGE_STORAGE
@@ -332,8 +333,10 @@ DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease, bool
         return NULL;
     int result = deneb_sd_acquire_ready(lease);
     if (result) {
-        if (failed)
-            *failed = result != DENEB_SD_LEASE_ABSENT;
+        if (status && result == DENEB_SD_LEASE_ABSENT)
+            *status = DENEB_CATALOG_OK;
+        if (status && result == DENEB_SD_LEASE_READ_ONLY)
+            *status = DENEB_CATALOG_READ_ONLY;
         return NULL;
     }
     int fd = openat(lease->volume, DENEB_MATERIAL_CATALOG_NAME,
@@ -351,8 +354,8 @@ DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease, bool
         if (!entries)
             close(fd);
     }
-    if (failed)
-        *failed = !entries && !missing;
+    if (status && (entries || missing))
+        *status = DENEB_CATALOG_OK;
 #ifdef DENEB_IMAGE_STORAGE
     if (!entries)
         deneb_sd_release(lease);
@@ -720,9 +723,9 @@ int deneb_material_catalog_build_response(const char *stock_json,
     catalog_row_t *rows = NULL;
     size_t count = 0, capacity = 0;
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    bool failed_open;
-    DIR *dir = deneb_material_catalog_open(catalog_dir, &lease, &failed_open);
-    if (failed_open)
+    deneb_catalog_status_t status;
+    DIR *dir = deneb_material_catalog_open(catalog_dir, &lease, &status);
+    if (status == DENEB_CATALOG_ERROR)
         goto failed;
     if (dir) {
         for (;;) {
@@ -782,7 +785,7 @@ int deneb_material_catalog_build_response(const char *stock_json,
     free(rows);
     *out = body;
     *out_len = pos;
-    return 0;
+    return status;
 failed:
     if (dir)
         deneb_material_catalog_finish(dir, &lease);
