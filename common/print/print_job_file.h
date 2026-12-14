@@ -5,7 +5,9 @@
 #include <stddef.h>
 #include <stdatomic.h>
 
+#ifndef DENEB_PRINT_JOB_USB_SCAN_DIR
 #define DENEB_PRINT_JOB_USB_SCAN_DIR "/mnt/sda1"
+#endif
 #define DENEB_METADATA_SCAN_LIMIT 131072
 #ifndef DENEB_PRINT_JOB_LOCAL_SCAN_DIR
 #define DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/home/3D"
@@ -91,6 +93,8 @@ size_t deneb_print_job_file_ufp_model_size(const char *ufp_path);
 deneb_ufp_model_result_t deneb_print_job_file_extract_ufp_model_gcode(
     const char *ufp_path, const char *gcode_path, size_t model_size,
     const atomic_bool *cancelled);
+/* Caller frees the 116 x 116 RGB565 thumbnail. NULL if unavailable. */
+unsigned char *deneb_print_job_file_read_ufp_thumbnail(const char *ufp_path);
 int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
                                                const char *out_path);
 void deneb_print_job_file_clear_active_thumbnail(void);

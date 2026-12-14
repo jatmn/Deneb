@@ -46,8 +46,15 @@ profile directly.
 Deneb implements the core cluster endpoints Cura 5.13 polls for monitor,
 upload, and basic print-job actions:
 
-- `GET /cluster-api/v1/materials`
-- `POST /cluster-api/v1/materials`
+- `GET /cluster-api/v1/materials` returns built-ins with
+  `X-Deneb-Material-Catalog: stock-only` on a write-protected card. A missing
+  card leaves built-ins available. An unapproved, busy or unusable card
+  or a failed catalog read returns HTTP 503.
+- `POST /cluster-api/v1/materials` accepts stock Cura uploads without a
+  Web session, including over HTTP on a password-protected printer. The
+  full image saves the validated profile to an already approved microSD
+  card. A missing, changed or read-only card returns HTTP 503. Providing
+  an invalid Bearer token still fails. The RAM preview stays read-only.
 - `GET /cluster-api/v1/printers`
 - `GET /cluster-api/v1/print_jobs`
 - `POST /cluster-api/v1/print_jobs`
@@ -63,7 +70,7 @@ The UM API v1-shaped web endpoints also include:
 - `GET /api/v1/print_job`
 - `GET /api/v1/materials`
 
-Cluster upload/control is intentionally unauthenticated for stock Cura
+Cluster material uploads, print-job uploads and job control remain unauthenticated for stock Cura
 compatibility because current Cura does not send Deneb web-session credentials
 on these cluster write requests. The Deneb web UI and UM API v1 write endpoints
 remain protected by Open Access or Deneb auth.

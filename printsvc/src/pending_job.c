@@ -145,7 +145,7 @@ int deneb_pending_job_serialize(const deneb_pending_job_t *job,
                  "\"origin_id\":\"%s\",\"origin_name\":\"%s\",\"target_id\":\"%s\","
                  "\"target_name\":\"%s\"}",
                  origin_guid,
-                 origin_material_name[0] ? origin_material_name : origin_guid,
+                 origin_material_name[0] ? origin_material_name : "Unknown",
                  target_guid,
                  target_material_name[0] ? target_material_name : material);
     }

@@ -140,6 +140,39 @@ assert.equal(fields['jobs-current'].firstChild.className, 'jobs-empty');
 writes = 0;
 ui.updateStatus(idle);
 assert.equal(writes, 0);
+fields['jobs-history'] = element();
+ui.updateJobsPage({history: [], history_blocked: true});
+assert.match(fields['jobs-history'].firstChild.textContent, /microSD/);
+ui.updateJobsPage({history: [], history_blocked: false});
+assert.doesNotMatch(fields['jobs-history'].firstChild.textContent, /microSD/);
+ui.updateJobsPage({history: [], history_unavailable: true, history_pending: 2});
+assert.equal(fields['jobs-history'].childNodes.length, 2);
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_unavailable');
+assert.equal(fields['jobs-history'].childNodes[1].getAttribute('data-i18n'), 'web.jobs.history_pending');
+ui.updateJobsPage({history: [], history_pending: 16, history_overflow_dropped: 1});
+assert.equal(fields['jobs-history'].childNodes.length, 2);
+assert.equal(fields['jobs-history'].childNodes[1].getAttribute('data-i18n'), 'web.jobs.history_dropped');
+ui.updateJobsPage({history: [], history_pending: 0, history_overflow_dropped: 1});
+assert.equal(fields['jobs-history'].childNodes.length, 1);
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_dropped');
+ui.updateJobsPage({history: [], history_unconfirmed: true});
+assert.equal(fields['jobs-history'].childNodes.length, 1);
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_unconfirmed');
+ui.updateJobsPage({history: [{name: 'saved.gcode'}], history_unconfirmed: true});
+assert.equal(fields['jobs-history'].childNodes.length, 2);
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_unconfirmed');
+
+ui.updateJobsPage({history: [], history_blocked: true, history_unavailable: true,
+    history_approval_dropped: 1, history_overflow_dropped: 2, history_pending: 1, history_unconfirmed: true});
+assert.deepEqual(fields['jobs-history'].childNodes.map(node => node.getAttribute('data-i18n')), [
+    'web.jobs.history_blocked', 'web.jobs.history_unavailable', 'web.jobs.history_unconfirmed',
+    'web.jobs.history_pending', 'web.jobs.history_dropped', 'web.jobs.history_approval_dropped'
+]);
+ui.updateJobsPage({history: [], history_approval_dropped: 1});
+assert.equal(fields['jobs-history'].childNodes.length, 1);
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_approval_dropped');
+ui.updateJobsPage({history: [], history_approval_dropped: 0});
+assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');
 
 async function settings() {
     context.document.addEventListener = () => {};
@@ -331,10 +364,99 @@ async function previewNavigation() {
     assert.equal(preview.window.location.hash, '#/jobs');
     assert.deepEqual(links.filter(link => !link.removed).map(link => link.dataset.page), ['status', 'about']);
     preview.Deneb.loadAbout = () => {};
-    for (const name of ['control', 'settings', 'setup', 'about']) {
+    for (const name of ['control', 'settings', 'setup', 'login', 'about']) {
         preview.window.location.hash = '#/' + name;
         preview.Deneb.route();
     }
-    assert.deepEqual(pages, ['status', 'status', 'status', 'status', 'about']);
+    assert.deepEqual(pages, ['status', 'status', 'status', 'status', 'status', 'about']);
 }
 previewNavigation().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function jobsLogin() {
+    const location = {protocol: 'https:', hash: '#/jobs'};
+    const password = {value: 'test'};
+    const submit = {};
+    const errors = [], streams = [], stored = new Map();
+    const elements = {'login-password': password, 'login-submit': submit};
+    const client = {
+        window: {location},
+        document: {addEventListener() {}, getElementById: id => elements[id]},
+        localStorage: {
+            getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
+            removeItem: key => stored.delete(key)
+        },
+        EventSource: function(url) { streams.push(url); },
+        fetch: async () => ({status: 401})
+    };
+    vm.createContext(client);
+    for (const file of ['api', 'ui', 'app'])
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
+    const {Deneb: app} = client;
+    app.i18n = {t: key => key};
+    app.ui.showError = key => errors.push(key);
+    assert.equal(app.api.token, null);
+    const stalePage = app.api.get('/deneb/print_jobs');
+    location.hash = '#/about';
+    await assert.rejects(stalePage);
+    assert.equal(location.hash, '#/about');
+    location.hash = '#/jobs';
+    const staleSession = app.api.get('/deneb/print_jobs');
+    app.api.setToken('replacement');
+    await assert.rejects(staleSession);
+    assert.equal(app.api.token, 'replacement');
+    assert.equal(location.hash, '#/jobs');
+    app.api.setToken(null);
+    await assert.rejects(app.api.post('/deneb/auth', {password: 'bad'}));
+    assert.equal(location.hash, '#/jobs');
+    const requests = [];
+    client.fetch = async (url, options) => {
+        requests.push({url, options});
+        return {status: 401};
+    };
+    app.ui.showPage = () => {};
+    app.ui.updateJobsPage = () => {};
+    app.route();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, '/api/v1/deneb/print_jobs');
+    assert.equal(requests[0].options.credentials, 'omit');
+    assert.equal(requests[0].options.headers.Authorization, undefined);
+    assert.equal(location.hash, '#/login');
+    assert.match(app.ui.pages.login(), /autocomplete="current-password"/);
+    assert.doesNotMatch(app.ui.pages.login(), /Deneb\.setup/);
+    await app.signIn();
+    assert.equal(location.hash, '#/login');
+    assert.equal(password.value, '');
+    assert.equal(submit.disabled, false);
+    assert.deepEqual(errors, ['web.login.failed']);
+
+    let posts = 0;
+    const token = 'a'.repeat(63);
+    client.fetch = async (url, options) => {
+        posts++;
+        assert.equal(url, '/api/v1/deneb/auth');
+        assert.equal(options.method, 'POST');
+        assert.deepEqual(JSON.parse(options.body), {password: 'test'});
+        return {status: 200, ok: true, json: async () => ({token, expires: Date.now() / 1000 + 600})};
+    };
+    location.protocol = 'http:';
+    password.value = 'test';
+    await app.signIn();
+    assert.equal(posts, 0);
+    assert.equal(errors.at(-1), 'web.login.https');
+    location.protocol = 'https:';
+    password.value = 'test';
+    const login = app.signIn();
+    app.signIn();
+    await login;
+    assert.equal(posts, 1);
+    assert.equal(stored.get('deneb_token'), token);
+    assert.equal(location.hash, '#/jobs');
+    assert.deepEqual(streams, ['/api/v1/deneb/events?token=' + token]);
+    client.fetch = async (url, opts) => {
+        assert.equal(opts.headers.Authorization, 'Bearer ' + token);
+        return {status: 200, ok: true, json: async () => ({history: ['restored']})};
+    };
+    assert.deepEqual((await app.api.get('/deneb/print_jobs')).history, ['restored']);
+}
+jobsLogin().catch(error => { console.error(error); process.exitCode = 1; });

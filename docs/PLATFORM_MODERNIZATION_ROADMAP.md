@@ -792,7 +792,9 @@ Phase 3 item 6 is step 4.
 
    Authentication for network control is not a condition for the first
    release (owner decision, 2026-12-10). It stays a feature of Phase 6,
-   Part B.
+   Part B. Stock Cura must be able to save material profiles without a
+   Deneb session, including when the Web UI has a password (owner decision,
+   2026-12-14). These uploads may use only an already approved microSD card.
 10. Give the image SSH as a standard feature (owner decision, 2026-12-10):
     - SSH is off after an install and after a factory reset;
     - the owner of the printer switches it on and off from the touchscreen
@@ -1013,6 +1015,12 @@ Dropped on purpose, and not parity gaps:
 Add a row to this table only with the owner's decision.
 
 ### Part B - Deneb's own features
+
+Use the [touchscreen catalog](TOUCHSCREEN_SCREEN_CATALOG.md) from the
+stock-based Deneb app as a second checklist alongside stock parity. Restore
+each menu, setting and action in the image or record its replacement or the
+owner's decision to retire it. A disabled preview row shows where a control
+belongs. It does not count as a working feature.
 
 Features Deneb adds that UltiMaker firmware did not have. "Built" means the
 code exists and has the proof recorded in

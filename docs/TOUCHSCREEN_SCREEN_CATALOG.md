@@ -9,7 +9,8 @@ data, not live printer photos.
 
 The Home screen uses the capture slug `status` and the filename `status.png`.
 See [capture provenance](evidence/TOUCHSCREEN_CAPTURES_2026-12-13.md) for
-the source revisions of the 21 images.
+the original 21 images. The Set Material brand and color views now use the
+interactive RAM preview with sample profiles.
 
 ## Regenerate
 
@@ -33,6 +34,23 @@ One screen by slug after a host build:
 ```sh
 shots=$(mktemp -d)
 build/ci-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen status
+sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
+rm -rf "$shots"
+```
+
+Regenerate both Set Material views with the interactive preview layout.
+The host renderer uses sample profiles and reads no card or user settings
+for these views.
+
+```sh
+cmake -S ui -B build/preview-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release \
+    -DDENEB_STATUS_ONLY=ON -DDENEB_IMAGE_ADMIN=ON -DDENEB_IMAGE_BOOT=ON \
+    -DDENEB_IMAGE_STORAGE=ON -DDENEB_RAM_PREVIEW=ON
+cmake --build build/preview-ui --parallel --target deneb-ui
+shots=$(mktemp -d)
+for slug in set-material set-material-color; do
+    build/preview-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen "$slug"
+done
 sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
 rm -rf "$shots"
 ```

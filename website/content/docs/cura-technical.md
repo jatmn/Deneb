@@ -108,8 +108,8 @@ profile directly.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/materials` | List available material profiles |
-| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/materials` | Sync material profile data |
+| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/materials` | List built-in and available saved profiles. A write-protected microSD card shows only built-ins. |
+| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/materials` | Save a validated material profile to the approved microSD card on the full development image. |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/printers` | Single-printer status snapshot for Cura Monitor |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs` | Active and pending cluster print jobs |
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs` | Stream `.ufp` upload and register print job |
@@ -130,8 +130,26 @@ profile directly.
 
 <div class="deneb-callout deneb-callout-warn">
   <p class="deneb-callout-title">Authentication boundary</p>
-  <p>Cluster upload/control is intentionally unauthenticated for stock Cura compatibility because current Cura does not send Deneb web-session credentials on these cluster write requests. The Deneb web UI and UM API v1 write endpoints remain protected by Open Access or Deneb auth.</p>
+  <p>Stock Cura sends print jobs and job controls without Deneb credentials. The Deneb Web UI and UM API v1 write endpoints follow the printer's access settings.</p>
+  <p>Stock Cura can save material profiles over HTTP without signing in. Anyone who can reach the printer can add or update profiles, even with a Web UI password. Use a trusted local network. Uploads cannot approve a card. The RAM preview stays read-only.</p>
 </div>
+
+Uploads require an approved writable card. A missing, changed or
+write-protected card returns HTTP 503 on upload.
+
+When listing profiles on a write-protected card, the development image returns
+`X-Deneb-Material-Catalog: stock-only`. Saved profiles stay on the card
+and reappear once Deneb can use the approved volume again. A missing card
+also leaves built-ins available. If an inserted card is awaiting approval,
+too small, busy or lacks a usable volume, the request returns HTTP 503.
+Catalog read errors also return HTTP 503.
+
+An interrupted import can leave a hidden `.import-<pid>-<slot>` file in
+`deneb-materials`. Deneb keeps these files because the name alone cannot
+prove who created them. They use card space but do not count toward the
+256-entry catalog limit. If all 64 temporary names for a process are in
+use, imports fail. With the printer off, back up the card before removing
+any files you have identified as abandoned imports.
 
 ## Upload And Start Flow
 

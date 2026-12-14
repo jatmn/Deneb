@@ -581,6 +581,11 @@ int deneb_pending_job_file_conflict_prompt(
         prompt->nozzle.required = 1;
     } else {
         prompt->material = job->material;
+        /* Older pending jobs used the Cura ID as the display name. */
+        if (deneb_print_is_cluster_guid(prompt->material.loaded))
+            prompt->material.loaded[0] = '\0';
+        if (deneb_print_is_cluster_guid(prompt->material.target))
+            prompt->material.target[0] = '\0';
         prompt->nozzle = job->nozzle;
     }
     prompt->is_pending = deneb_pending_job_file_is_pending(job);

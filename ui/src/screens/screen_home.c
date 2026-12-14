@@ -8,12 +8,12 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "ui_theme.h"
+#include "preview_menu.h"
 #include "lvgl.h"
 
 extern const screen_ops_t screen_status;
 extern const screen_ops_t screen_print;
 extern const screen_ops_t screen_material;
-extern const screen_ops_t screen_set_material;
 extern const screen_ops_t screen_maintenance;
 extern const screen_ops_t screen_jog;
 extern const screen_ops_t screen_temp;
@@ -46,16 +46,15 @@ static lv_obj_t *home_create(void)
 
     create_menu_item(home_screen, LV_SYMBOL_HOME, UI_COLOR_CYAN,
                      locale_get("menu.status"), &screen_status);
-#ifdef DENEB_RAM_PREVIEW
-    create_menu_item(home_screen, LV_SYMBOL_LOOP, UI_COLOR_CYAN,
-                     locale_get("menu.material"), &screen_set_material);
-#else
     create_menu_item(home_screen, LV_SYMBOL_SD_CARD, UI_COLOR_OK,
                      locale_get("menu.print"), &screen_print);
     create_menu_item(home_screen, LV_SYMBOL_LOOP, UI_COLOR_CYAN,
                      locale_get("menu.material"), &screen_material);
     create_menu_item(home_screen, LV_SYMBOL_CHARGE, UI_COLOR_GOLD,
                      locale_get("menu.temp"), &screen_temp);
+#ifdef DENEB_RAM_PREVIEW
+    preview_locked_row(home_screen, LV_SYMBOL_GPS, "menu.jog");
+#else
     create_menu_item(home_screen, LV_SYMBOL_GPS, UI_COLOR_CYAN,
                      locale_get("menu.jog"), &screen_jog);
 #endif

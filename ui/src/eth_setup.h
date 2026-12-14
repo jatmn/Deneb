@@ -3,7 +3,8 @@
  *
  * Ethernet setup via USB import.
  * Reads eth.txt from a USB drive and configures the wired Ethernet interface
- * (network.wan / eth0) via UCI.
+ * (eth0) via UCI. Deneb images use network.lan and legacy systems use
+ * network.wan.
  *
  * No external library dependencies — uses system() for UCI calls.
  */
@@ -56,7 +57,7 @@ eth_result_t eth_setup_parse(const char *path, eth_config_t *cfg);
 
 /**
  * Apply a parsed Ethernet configuration via UCI and restart networking.
- * Sets network.wan to static or dhcp.
+ * Sets the wired interface to static or DHCP.
  */
 eth_result_t eth_setup_apply(const eth_config_t *cfg);
 

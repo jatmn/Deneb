@@ -21,6 +21,18 @@ unchanged timestamps failed the digest check before the changed command
 reached the streamer. The tests also covered a rejected special rewrite,
 an indented display message, a malformed first line and empty jobs.
 
+With `b00d077` combined with `main` at `985cc53`, both configurations
+passed all 24 tests. The print-service, reviewed-job and storage tests
+also passed with AddressSanitizer and UndefinedBehaviorSanitizer. The
+ZeroMQ service linked on the host and the OpenWrt MIPS build linked.
+
+The reviewed-job test used a stand-in decoder to hold a thumbnail while
+the job check was pending. Stop discarded the staged image. A successful
+retry published the expected pixels, and a rejected job left no active
+image. The no-thumbnail case used the real decoder on a G-code fixture
+named `sample.ufp`. These checks cover publication and cleanup, not
+decoding a real archive on the printer.
+
 Admission uses one worker. Once preparation starts, stream reads are
 synchronous. The blocked-read test covers Stop during admission only.
 

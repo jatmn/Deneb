@@ -1179,9 +1179,7 @@ static int unfilter_png_scanline(unsigned char *row, const unsigned char *prev,
     return 0;
 }
 
-static int write_png_thumbnail_rgb565(unsigned char **png_data_ptr,
-                                      size_t png_size,
-                                      const char *target_path)
+static unsigned char *decode_png_thumbnail(unsigned char **png_data_ptr, size_t png_size)
 {
     static const unsigned char bg_r = 10;
     static const unsigned char bg_g = 10;
@@ -1198,11 +1196,9 @@ static int write_png_thumbnail_rgb565(unsigned char **png_data_ptr,
     unsigned x;
     unsigned y;
     unsigned short bg_color = rgb_to_rgb565(bg_r, bg_g, bg_b);
-    int rc = -1;
 
-    if (!png_data_ptr || !*png_data_ptr || png_size == 0 ||
-        !target_path || !*target_path)
-        return -1;
+    if (!png_data_ptr || !*png_data_ptr || png_size == 0)
+        return NULL;
 
     if (inflate_png_scanlines(*png_data_ptr, png_size, &raw, &layout) < 0)
         goto done;
@@ -1252,8 +1248,11 @@ static int write_png_thumbnail_rgb565(unsigned char **png_data_ptr,
         unsigned char *scanline = raw + (size_t)src_y * (stride + 1U);
         unsigned char *row = scanline + 1U;
 
-        if (unfilter_png_scanline(row, prev, stride, bpp, scanline[0]) < 0)
+        if (unfilter_png_scanline(row, prev, stride, bpp, scanline[0]) < 0) {
+            free(rgb565);
+            rgb565 = NULL;
             goto done;
+        }
         prev = row;
 
         /* A source row may be skipped or sampled more than once. */
@@ -1277,12 +1276,9 @@ static int write_png_thumbnail_rgb565(unsigned char **png_data_ptr,
         }
     }
 
-    rc = write_all_bytes(target_path, rgb565, DENEB_THUMB_RGB565_BYTES);
-
 done:
-    free(rgb565);
     free(raw);
-    return rc;
+    return rgb565;
 }
 
 deneb_ufp_model_result_t deneb_print_job_file_extract_ufp_model_gcode(
@@ -1301,8 +1297,7 @@ deneb_ufp_model_result_t deneb_print_job_file_extract_ufp_model_gcode(
     return extract_ufp_member(ufp_path, "/3D/model.gcode", gcode_path, model_size, cancelled);
 }
 
-int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
-                                               const char *out_path)
+unsigned char *deneb_print_job_file_read_ufp_thumbnail(const char *ufp_path)
 {
     deneb_ufp_thumb_candidate_t candidates[DENEB_UFP_THUMB_MAX_CANDIDATES];
     unsigned char *best_data = NULL;
@@ -1311,22 +1306,21 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
     int best_ready = 0;
     size_t candidate_count;
     size_t i;
-    const char *target_path = out_path ? out_path : DENEB_ACTIVE_THUMB_PATH;
 
-    if (!ufp_path || !*ufp_path || !target_path || !*target_path) {
+    if (!ufp_path || !*ufp_path) {
         errno = EINVAL;
-        return -1;
+        return NULL;
     }
 
     FILE *f = fopen(ufp_path, "rbe");
     if (!f)
-        return -1;
+        return NULL;
 
     candidate_count = list_ufp_thumbnail_members_file(
         f, candidates, DENEB_UFP_THUMB_MAX_CANDIDATES);
     if (candidate_count == 0) {
         fclose(f);
-        return -1;
+        return NULL;
     }
 
     for (i = 0; i < candidate_count; i++) {
@@ -1359,15 +1353,28 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
 
     if (!best_ready) {
         free(best_data);
-        return -1;
+        return NULL;
     }
 
-    if (write_png_thumbnail_rgb565(&best_data, best_size, target_path) < 0) {
-        free(best_data);
+    unsigned char *pixels = decode_png_thumbnail(&best_data, best_size);
+    free(best_data);
+    return pixels;
+}
+
+int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
+                                               const char *out_path)
+{
+    if (out_path && !*out_path) {
+        errno = EINVAL;
         return -1;
     }
-    free(best_data);
-    return 0;
+    unsigned char *pixels = deneb_print_job_file_read_ufp_thumbnail(ufp_path);
+    if (!pixels)
+        return -1;
+    int rc = write_all_bytes(out_path ? out_path : DENEB_ACTIVE_THUMB_PATH,
+                             pixels, DENEB_THUMB_RGB565_BYTES);
+    free(pixels);
+    return rc;
 }
 
 void deneb_print_job_file_clear_active_thumbnail(void)

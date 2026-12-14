@@ -21,6 +21,9 @@ static const deneb_print_profile_material_choice_t material_choices[] = {
     {"Generic TPU 95A", "1d52b2be-a3a2-41de-a8b1-3bcdb5618695", "TPU 95A", "Generic"},
 };
 
+_Static_assert(sizeof(material_choices) / sizeof(material_choices[0]) ==
+               DENEB_PRINT_PROFILE_BUILTIN_COUNT, "Update the built-in material count");
+
 static const deneb_print_profile_nozzle_choice_t nozzle_choices[] = {
     {"0.25", "0.25 mm"},
     {"0.4", "0.4 mm"},
@@ -236,15 +239,19 @@ void deneb_print_profile_read_loaded_nozzle_id(char *out, size_t out_sz)
     deneb_print_profile_normalize_nozzle_id(nozzle, out, out_sz);
 }
 
+static bool imported_material(const char *guid, deneb_material_record_t *out)
+{
+    return deneb_print_is_cluster_guid(guid) &&
+           !deneb_material_catalog_lookup(guid, out) && out->brand[0];
+}
+
 /* The same identity and labels are used for printer status, active jobs
  * and the Digital Factory fallback when the local status API is down. */
 void deneb_print_profile_material_details(const char *guid, deneb_material_record_t *out)
 {
     if (!out)
         return;
-    if (!deneb_print_profile_material_label_from_guid(guid) &&
-        deneb_print_is_cluster_guid(guid) &&
-        !deneb_material_catalog_lookup(guid, out) && out->brand[0])
+    if (!deneb_print_profile_material_label_from_guid(guid) && imported_material(guid, out))
         return;
     memset(out, 0, sizeof(*out));
     snprintf(out->guid, sizeof(out->guid), "%s", guid ? guid : "");
@@ -269,10 +276,12 @@ void deneb_print_profile_material_name_from_guid(const char *guid,
         }
     }
 
-    if (!guid || !*guid)
-        snprintf(out, out_sz, "Unknown");
+    /* Pending job names also supply the material type for registration. */
+    deneb_material_record_t record;
+    if (imported_material(guid, &record) && !deneb_print_is_cluster_guid(record.type))
+        snprintf(out, out_sz, "%s", record.type);
     else
-        snprintf(out, out_sz, "%s", guid);
+        snprintf(out, out_sz, "Unknown");
 }
 
 void deneb_print_profile_material_type_from_guid(const char *guid,

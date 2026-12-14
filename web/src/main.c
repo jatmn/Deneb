@@ -29,6 +29,7 @@
 #endif
 
 #include "api_http.h"
+#include "api_cluster.h"
 #include "api_multipart.h"
 #include "api_print_job.h"
 #include "backend_zmq.h"
@@ -85,6 +86,7 @@ typedef struct {
     char path[HTTP_MAX_PATH];
     char authorization[HTTP_HEADER_VALUE_SIZE];
 #ifdef DENEB_IMAGE_ADMIN
+    int image_https;
     char upload_key[UPLOAD_KEY_LEN + 1];
 #endif
     char upload_path[sizeof(UPLOAD_FILE_TEMPLATE)];
@@ -284,13 +286,25 @@ static int create_listen_socket_at(const char *path)
         return -1;
     }
 
+#ifdef DENEB_IMAGE_ADMIN
+    /* lighttpd and the API share an owner. Only that owner may assert
+     * X-Deneb-HTTPS. Set permissions before accepting any connections. */
+    const mode_t mode = 0600;
+#else
+    const mode_t mode = 0660;
+#endif
+    if (chmod(path, mode) < 0) {
+        perror("chmod");
+        close(fd);
+        unlink(path);
+        return -1;
+    }
     if (listen(fd, 8) < 0) {
         perror("listen");
         close(fd);
         return -1;
     }
 
-    chmod(path, 0660);
     set_nonblocking(fd);
     return fd;
 }
@@ -789,6 +803,9 @@ static int route_completed_upload(upload_t *upload, http_response_t *resp)
              saved->multipart_boundary);
     req.content_length = saved->content_length;
     req.upload_size = saved->upload_size;
+#ifdef DENEB_IMAGE_ADMIN
+    req.image_https = saved->image_https;
+#endif
     if (saved->authorization[0]) {
         snprintf(req.authorization, sizeof(req.authorization), "%s",
                  saved->authorization);
@@ -863,6 +880,14 @@ static void append_upload(upload_t *upload, const char *data, size_t len)
 
 static int start_upload(int fd, const http_request_t *req, const char *data, size_t len)
 {
+#if defined(DENEB_IMAGE_STORAGE) || defined(DENEB_IMAGE_ADMIN)
+    /* Mirror the router's exact and slash-prefixed material routes. */
+    const size_t base = sizeof(CLUSTER_MATERIALS_PATH) - 1;
+    bool material = !strncmp(req->path, CLUSTER_MATERIALS_PATH, base) &&
+                    (req->path[base] == '\0' || req->path[base] == '/');
+    if (material && req->authorization[0] && !api_cluster_material_session(req))
+        return -3;
+#endif
     upload_t *upload = NULL;
     /* The receive files share /tmp, which may be RAM-backed on the printer. */
     int available = HTTP_MAX_CONTENT_LENGTH;
@@ -880,6 +905,7 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
         return -1;
     snprintf(saved->path, sizeof(saved->path), "%s", req->path);
 #ifdef DENEB_IMAGE_ADMIN
+    saved->image_https = req->image_https;
     snprintf(saved->upload_key, sizeof(saved->upload_key), "%s", req->upload_key);
 #endif
     const char *authorization = api_http_authorization(req);
@@ -893,7 +919,11 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     saved->body_prefix_len = req->content_length < HTTP_MAX_BODY ?
         req->content_length : HTTP_MAX_BODY - 1;
 #ifdef DENEB_IMAGE_STORAGE
-    if (deneb_sd_acquire(&saved->storage) < 0) {
+    /* Stock Cura uploads without a Web session. A profile upload can
+     * use an approved volume but must never enroll a card. */
+    saved->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
+    if (material ? deneb_sd_acquire_ready(&saved->storage) < 0
+                 : deneb_sd_acquire(&saved->storage) < 0) {
         free(saved);
         return -2;
     }
@@ -1002,11 +1032,15 @@ static void handle_client(int fd)
             free(fragment);
             return;
         }
+        if (result == -3) {
+            resp.status_code = 403;
+            api_http_set_body_str(&resp, "{\"message\":\"Invalid material upload credentials\"}");
+        }
 #ifdef DENEB_IMAGE_STORAGE
-        if (result == -2)
+        else if (result == -2)
             set_storage_unavailable(&resp);
-        else
 #endif
+        else
             set_upload_failed(&resp);
     } else {
         backend_zmq_poll();

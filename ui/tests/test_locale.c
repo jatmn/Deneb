@@ -4,6 +4,7 @@
 
 #include <assert.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,14 +74,14 @@ static void test_overlay(void)
 
 int main(int argc, char **argv)
 {
-    static const struct { const char *code; const char *home; } languages[] = {
-        {"en", "Home"},
-        {"de", "Startseite"},
-        {"en-1337", "H0m3"},
-        {"en-pirate", "Home Port"},
-        {"fr", "Accueil"},
-        {"nl", "Startpagina"},
-        {"zh-Hans", "主页"},
+    static const struct { const char *code, *home, *page; } languages[] = {
+        {"en", "Home", "Page"},
+        {"de", "Startseite", "Seite"},
+        {"en-1337", "H0m3", "P4g3"},
+        {"en-pirate", "Home Port", "Chart"},
+        {"fr", "Accueil", "Page"},
+        {"nl", "Startpagina", "Pagina"},
+        {"zh-Hans", "主页", "#"},
     };
     const char key[] = "menu.status";
     assert(locale_get(key) == key);
@@ -90,8 +91,30 @@ int main(int argc, char **argv)
     assert(chdir(argv[1]) == 0);
     for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); i++) {
         assert(locale_set(languages[i].code) == 0);
+        char material[128];
+        assert(locale_format_s(material, sizeof(material), "material.set_fmt", "Sample PLA") == 0);
+        assert(strstr(material, "Sample PLA"));
         assert(strcmp(locale_current(), languages[i].code) == 0);
         assert(strcmp(locale_get(key), languages[i].home) == 0);
+        const char *local = locale_get("print.local_incomplete");
+        const char *usb = locale_get("update.incomplete");
+        assert(*local && strcmp(local, "print.local_incomplete"));
+        assert(*usb && strcmp(usb, "update.incomplete") && strcmp(local, usb));
+        bool english = !strcmp(languages[i].code, "en");
+        const char *timeout = locale_get("usb.review_timeout");
+        const char *pending = locale_get("usb.review_pending");
+        assert(strstr(timeout, locale_get("print.review")) && strcmp(timeout, locale_get("usb.waiting")));
+        assert(*pending && strcmp(pending, timeout) && strcmp(pending, "usb.review_pending"));
+        assert((!strcmp(timeout, "USB timed out. Tap Review print.")) == english);
+        assert((!strcmp(pending, "Waiting for USB to retry review...")) == english);
+        const char *light = locale_get("frame_lighting.unknown");
+        const char *save = locale_get("frame_lighting.save_unknown");
+        assert(*light && *save && strcmp(light, save));
+        assert((!strcmp(light, "Light unknown. Choose On or Off.")) == english);
+        assert((!strcmp(save, "Save unconfirmed. Choose On or Off.")) == english);
+        assert(strcmp(locale_get("print.page"), languages[i].page) == 0);
+        assert((!strcmp(local, "Local file scan incomplete")) == english);
+        assert((!strcmp(usb, "USB scan incomplete")) == english);
         assert(strcmp(locale_get("print_conflict.required"), "File requires") == 0);
     }
 

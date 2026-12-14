@@ -400,11 +400,17 @@ void wifi_setup_get_status(char *buf, int size)
         return;
     }
 
-    /* Check if actually connected (has IP on apcli0) */
+    /* The Deneb image uses a netifd station with a dynamic device name. */
     char ip[64] = {0};
+#ifdef DENEB_IMAGE_BOOT
+    net_read_command(ip, sizeof(ip),
+                     "ubus -t 1 call network.interface.wwan status 2>/dev/null | "
+                     "jsonfilter -e '@[\"ipv4-address\"][0].address' 2>/dev/null");
+#else
     net_read_command(ip, sizeof(ip),
                      "ip -4 addr show apcli0 2>/dev/null | "
                      "grep -o 'inet [^ ]*' | cut -d' ' -f2 | cut -d/ -f1");
+#endif
 
     if (ip[0] != '\0')
         locale_format_ss(buf, size, "network.wifi_connected_fmt",

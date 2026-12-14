@@ -566,6 +566,8 @@ jobs:
             cmake -S ui -B build/interactive -DBACKEND_COMM_STUB=ON -DDENEB_IMAGE_BOOT=ON \
               -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
             cmake --build build/interactive --target deneb-ui --parallel
+            cmake -S ui -B build/interactive -DDENEB_RAM_PREVIEW=ON -DDENEB_STATUS_ONLY=ON
+            cmake --build build/interactive --target deneb-ui --parallel
           else
             cmake -S web -B build/interactive -DBUILD_HOST_STUB=ON \
               -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
@@ -575,7 +577,10 @@ jobs:
       - name: Build native Digital Factory service
         if: matrix.component == 'web-dfsvc'
         run: |
-          cmake -S dfsvc -B build/ci-dfsvc -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
+          cmake -S dfsvc -B build/ci-dfsvc -DDENEB_IMAGE_STORAGE=OFF -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
+          cmake --build build/ci-dfsvc --parallel
+          ctest --test-dir build/ci-dfsvc --output-on-failure --no-tests=error
+          cmake -S dfsvc -B build/ci-dfsvc -DDENEB_IMAGE_STORAGE=ON
           cmake --build build/ci-dfsvc --parallel
           ctest --test-dir build/ci-dfsvc --output-on-failure --no-tests=error
 

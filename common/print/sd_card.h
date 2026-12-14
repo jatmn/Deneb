@@ -60,7 +60,12 @@ typedef struct {
 
 #define DENEB_SD_LEASE_INIT { -1, -1 }
 int deneb_sd_acquire(deneb_sd_lease_t *lease);
-/* For background readers and writers. Never enroll media or mount it. */
+/* For background readers and writers. Never enroll media or mount it.
+ * Only a missing card is absent. An inserted card without a usable,
+ * approved volume is unavailable. Write protection has its own result. */
+#define DENEB_SD_LEASE_ABSENT (-1)
+#define DENEB_SD_LEASE_UNAVAILABLE (-2)
+#define DENEB_SD_LEASE_READ_ONLY (-3)
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease);
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease);
 /* For a separate log mount, require Deneb's exact two-partition layout. */
