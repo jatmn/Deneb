@@ -21,6 +21,11 @@
 #define DENEB_DIAG_HEARTBEAT_ACTIVE_MS 60000LL
 #define DENEB_DIAG_MAX_LOG_BYTES (1024L * 1024L)
 #define DENEB_DIAG_GENERATION_BYTES (DENEB_DIAG_MAX_LOG_BYTES / 2)
+#ifdef DENEB_PRINTSVC_SD_LOG
+#define LOG_PREFIX_BYTES ((off_t)(sizeof(DENEB_SD_LOG_HEADER) - 1))
+#else
+#define LOG_PREFIX_BYTES ((off_t)0)
+#endif
 #define DENEB_DIAG_RECHECK_MS 60000LL
 
 typedef struct {
@@ -141,7 +146,7 @@ static int find_log_start(int fd, off_t *start, off_t end)
 static int move_log_tail(int fd, off_t start, off_t end, int *moved)
 {
     char buf[2048];
-    off_t target = 0;
+    off_t target = LOG_PREFIX_BYTES;
     while (start < end) {
         size_t count = end - start < (off_t)sizeof(buf) ?
             (size_t)(end - start) : sizeof(buf);
@@ -176,12 +181,14 @@ static int truncate_log(int fd, off_t original, off_t length)
 static int clip_log(int fd, off_t *size, int *moved)
 {
     int oversized = *size > DENEB_DIAG_GENERATION_BYTES;
-    off_t start = oversized ? *size - DENEB_DIAG_GENERATION_BYTES : 0;
+    /* Existing SD generations have already passed the ownership check.
+     * Keep that header in place and budget it against the retained tail. */
+    off_t start = oversized ? *size - (DENEB_DIAG_GENERATION_BYTES - LOG_PREFIX_BYTES) : 0;
     off_t end = *size;
     if (find_log_end(fd, start, &end) != 0 ||
         (oversized && find_log_start(fd, &start, end) != 0))
         return -1;
-    off_t length = end - start;
+    off_t length = oversized ? LOG_PREFIX_BYTES + (end - start) : end;
     if (length == *size)
         return 0;
     if ((oversized && move_log_tail(fd, start, end, moved) != 0) ||
@@ -203,11 +210,10 @@ static int normalize_log(int fd, off_t *size)
         if (clip_log(fd, size, &moved) == 0)
             return 0;
     }
-    /* An oversized file may hold partly moved records. Emptying it needs no
-     * new blocks and keeps the location within its budget. */
-    if (*size <= DENEB_DIAG_GENERATION_BYTES || ftruncate(fd, 0) != 0)
+    /* Drop partly moved records without losing the SD ownership marker. */
+    if (*size <= DENEB_DIAG_GENERATION_BYTES || ftruncate(fd, LOG_PREFIX_BYTES) != 0)
         return -1;
-    *size = 0;
+    *size = LOG_PREFIX_BYTES;
     return 0;
 }
 
@@ -238,7 +244,7 @@ static bool recoverable_stage(int fd)
 {
     struct stat st;
     deneb_diag_event_t record;
-    const off_t offset = sizeof(DENEB_SD_LOG_HEADER) - 1;
+    const off_t offset = LOG_PREFIX_BYTES;
     if (fstat(fd, &st) || st.st_size <= offset || st.st_size - offset >= (off_t)sizeof(record.text) ||
         !deneb_sd_log_file_valid(log_dir, fd, &st, false))
         return false;
@@ -304,9 +310,6 @@ static int open_log_file(const char *path, int create, off_t *size)
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
 #ifdef DENEB_PRINTSVC_SD_LOG
         !deneb_sd_log_file_valid(log_dir, fd, &st, created) ||
-        /* Tail compaction would discard the ownership header. The SD
-         * writer rotates before this limit, so refuse oversized files. */
-        st.st_size > DENEB_DIAG_GENERATION_BYTES ||
 #endif
         normalize_log(fd, &st.st_size) != 0 ||
         (create && fcntl(fd, F_SETFL, O_APPEND | O_NONBLOCK) != 0)) {
