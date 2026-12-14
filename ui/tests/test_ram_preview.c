@@ -12,11 +12,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool fail_read;
+static bool fail_read, remove_candidate;
 struct dirent *__real_readdir(DIR *dir);
 struct dirent *__wrap_readdir(DIR *dir)
 {
     struct dirent *entry = __real_readdir(dir);
+    if (entry && remove_candidate && !strcmp(entry->d_name, "gone.gcode")) {
+        assert(!unlinkat(dirfd(dir), entry->d_name, 0));
+        remove_candidate = false;
+    }
     if (!entry && fail_read)
         errno = EIO;
     return entry;
@@ -164,6 +168,11 @@ static void check_usb_review(void)
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     assert(has_text(root(), locale_get("update.incomplete")) && !has_text(root(), "test.gcode"));
     fail_read = false;
+    assert(!close(open("usb/gone.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    remove_candidate = true;
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(!remove_candidate && has_text(root(), locale_get("update.incomplete")));
+    assert(!has_text(root(), "test.gcode"));
     char path[48];
     for (int i = 1; i <= 32; ++i) {
         snprintf(path, sizeof(path), "usb/test%d.gcode", i);

@@ -3,7 +3,7 @@
 #include "../src/screens/screen_print.c"
 #include <assert.h>
 
-static bool fail_read;
+static bool fail_read, remove_candidate;
 struct dirent *__real_readdir(DIR *dir);
 struct dirent *__wrap_readdir(DIR *dir)
 {
@@ -12,7 +12,12 @@ struct dirent *__wrap_readdir(DIR *dir)
         errno = EIO;
         return NULL;
     }
-    return __real_readdir(dir);
+    struct dirent *entry = __real_readdir(dir);
+    if (entry && remove_candidate && !strcmp(entry->d_name, "gone.gcode")) {
+        assert(!unlinkat(dirfd(dir), entry->d_name, 0));
+        remove_candidate = false;
+    }
+    return entry;
 }
 
 static void check_file_sources(void)
@@ -30,6 +35,17 @@ static void check_file_sources(void)
     assert(file_count == 1);
     fail_read = true;
     assert(!strcmp(scan_device_files(), "update.incomplete") && !file_count && !fail_read);
+    for (int count = 0; count <= 1; ++count) {
+        if (count)
+            assert(!close(open("usb/keep.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
+        assert(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
+        remove_candidate = true;
+        const char *notice = scan_device_files();
+        assert(notice && !strcmp(notice, "update.incomplete") && !remove_candidate);
+        assert(file_count == count);
+        if (count)
+            assert(!strcmp(file_entries[0].name, "keep.gcode") && !unlink("usb/keep.gcode"));
+    }
     char name[48];
     for (int i = 0; i <= MAX_FILES; ++i) {
         snprintf(name, sizeof(name), "usb/job%d.gcode", i);

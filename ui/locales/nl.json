@@ -38,6 +38,7 @@
   "print.no_files": "Geen afdrukbare bestanden gevonden",
   "print.local_incomplete": "Lokale scan onvolledig",
   "print.limit": "Alleen de eerste 32 bestanden zichtbaar",
+  "storage.unavailable": "Opslag niet beschikbaar. Controleer de kaart en wacht tot het onderhoud klaar is.",
   "print.start": "Start Afdruk",
   "print.pause": "Pauze",
   "print.resume": "Hervatten",

@@ -552,6 +552,8 @@ int deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
         flags = DENEB_HISTORY_UNAVAILABLE;
 #else
     FILE *in = open_history(AT_FDCWD, DENEB_PRINT_HISTORY_PATH, NULL);
+    if (!in && errno != ENOENT)
+        flags = DENEB_HISTORY_UNAVAILABLE;
 #endif
     if (in) {
         history_layout_t layout;

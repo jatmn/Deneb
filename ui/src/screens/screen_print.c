@@ -100,7 +100,7 @@ static void update_print_runtime(void)
 }
 #endif
 
-enum scan_result { SCAN_UNAVAILABLE, SCAN_INCOMPLETE, SCAN_LIMIT, SCAN_OK };
+enum scan_result { SCAN_UNAVAILABLE, SCAN_INCOMPLETE, SCAN_PARTIAL, SCAN_LIMIT, SCAN_OK };
 
 static enum scan_result scan_print_files(const char *path)
 {
@@ -131,12 +131,23 @@ static enum scan_result scan_print_files(const char *path)
         struct stat entry;
         if (deneb_print_file_is_candidate(ent->d_name) &&
             (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
-             deneb_print_job_file_has_extension(ent->d_name, ".ufp")) &&
-            strlen(ent->d_name) < MAX_FILENAME &&
-            strlen(path) + 1 + strlen(ent->d_name) < MAX_FILE_PATH &&
-            !fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW) && S_ISREG(entry.st_mode)) {
+             deneb_print_job_file_has_extension(ent->d_name, ".ufp"))) {
+            if (fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW) ||
+                strlen(ent->d_name) >= MAX_FILENAME ||
+                strlen(path) + 1 + strlen(ent->d_name) >= MAX_FILE_PATH) {
+#ifdef DENEB_RAM_PREVIEW
+                result = SCAN_INCOMPLETE;
+                break;
+#else
+                result = SCAN_PARTIAL;
+                continue;
+#endif
+            }
+            if (!S_ISREG(entry.st_mode))
+                continue;
             if (file_count == MAX_FILES) {
-                result = SCAN_LIMIT;
+                if (result == SCAN_OK)
+                    result = SCAN_LIMIT;
                 break;
             }
             snprintf(file_entries[file_count].name, MAX_FILENAME, "%s", ent->d_name);
@@ -156,11 +167,11 @@ static enum scan_result scan_print_files(const char *path)
 static const char *scan_device_files(void)
 {
     enum scan_result result = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR);
-    if (result == SCAN_INCOMPLETE)
+    if (result == SCAN_INCOMPLETE || result == SCAN_PARTIAL)
         return "update.incomplete";
     if (!file_count)
         result = scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR);
-    if (result == SCAN_INCOMPLETE)
+    if (result == SCAN_INCOMPLETE || result == SCAN_PARTIAL)
         return "print.local_incomplete";
     if (result == SCAN_LIMIT)
         return "print.limit";
