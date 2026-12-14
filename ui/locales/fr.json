@@ -96,6 +96,7 @@
   "material.importing": "Import des profils matériau...",
   "material.import_incomplete_fmt": "Import incomplet. %s enregistrés.",
   "material.import_stopped_fmt": "Import interrompu. %s confirmés, un enregistrement incertain. Ne réessayez pas.",
+  "material.changed": "Profil modifié ou supprimé. Choisissez à nouveau.",
   "jog.z_home": "Origine Z",
   "update.tap_again_fmt": "Touchez encore %s pour installer",
   "update.check_releases": "Vérifier les releases Deneb",

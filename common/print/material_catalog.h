@@ -34,9 +34,10 @@ int deneb_material_catalog_read(int directory, const char *name,
 int deneb_material_catalog_prefer(const deneb_material_record_t *candidate,
                                   const deneb_material_record_t *current);
 /* Retain the approved catalog through a selection commit. Release a
- * successful lookup with deneb_material_catalog_finish and check its result. */
+ * successful lookup with deneb_material_catalog_finish and check its result.
+ * Only a complete search of a current catalog can confirm a missing GUID. */
 DIR *deneb_material_catalog_pin(const char *guid, deneb_material_record_t *record,
-                                deneb_sd_lease_t *lease);
+                                deneb_sd_lease_t *lease, bool *missing);
 int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record);
 
 int deneb_material_catalog_file_is_candidate(const char *name);
