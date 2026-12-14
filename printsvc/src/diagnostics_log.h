@@ -5,6 +5,8 @@
 #include "command.h"
 #include "status.h"
 
+/* In the full SD image, success means the queue has started. The writer
+ * reports the first card write result and availability changes on stderr. */
 int deneb_diagnostics_log_open(const char *path);
 void deneb_diagnostics_log_close(void);
 void deneb_diagnostics_log_status(const deneb_status_t *status, int force);

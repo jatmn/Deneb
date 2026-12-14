@@ -108,8 +108,8 @@ profile directly.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/materials` | List available material profiles |
-| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/materials` | Sync material profile data |
+| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/materials` | List built-in and available saved profiles. A write-protected microSD card shows only built-ins. |
+| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/materials` | Save a validated material profile to the approved microSD card on the full development image. |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/printers` | Single-printer status snapshot for Cura Monitor |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs` | Active and pending cluster print jobs |
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs` | Stream `.ufp` upload and register print job |
@@ -130,8 +130,26 @@ profile directly.
 
 <div class="deneb-callout deneb-callout-warn">
   <p class="deneb-callout-title">Authentication boundary</p>
-  <p>Cluster upload/control is intentionally unauthenticated for stock Cura compatibility because current Cura does not send Deneb web-session credentials on these cluster write requests. The Deneb web UI and UM API v1 write endpoints remain protected by Open Access or Deneb auth.</p>
+  <p>Stock Cura sends print jobs and job controls without Deneb credentials. The Deneb Web UI and UM API v1 write endpoints follow the printer's access settings.</p>
+  <p>Stock Cura can save material profiles over HTTP without signing in. Anyone who can reach the printer can add or update profiles, even with a Web UI password. Use a trusted local network. Uploads cannot approve a card. The RAM preview stays read-only.</p>
 </div>
+
+Uploads require an approved writable card. A missing, changed or
+write-protected card returns HTTP 503 on upload.
+
+When listing profiles on a write-protected card, the development image returns
+`X-Deneb-Material-Catalog: stock-only`. Saved profiles stay on the card
+and reappear once Deneb can use the approved volume again. A missing card
+also leaves built-ins available. If an inserted card is awaiting approval,
+too small, busy or lacks a usable volume, the request returns HTTP 503.
+Catalog read errors also return HTTP 503.
+
+An interrupted import can leave a hidden `.import-<pid>-<slot>` file in
+`deneb-materials`. Deneb keeps these files because the name alone cannot
+prove who created them. They use card space but do not count toward the
+256-entry catalog limit. If all 64 temporary names for a process are in
+use, imports fail. With the printer off, back up the card before removing
+any files you have identified as abandoned imports.
 
 ## Upload And Start Flow
 
@@ -157,6 +175,13 @@ conflicts waiting for user confirmation, and starts no-conflict jobs with a
 native `JOB` command. The native `deneb-printsvc` milestone still owns the final
 driver-side replacement and live validation of this flow.
 
+In the full print service under development, Cura can report a successful
+upload while Deneb is still checking the file. If the file fails the
+check, the printer returns to idle and removes that job from the queue.
+Check the reported error, correct the file and upload it again. The print
+service also clears completed jobs even if the Web UI misses the end of
+the print.
+
 ### When a job still appears pending after Continue or Cancel
 
 If the print service accepts **Continue** or **Cancel** but the cluster API
@@ -173,9 +198,14 @@ already have acted. Check its actual state before making another choice.
 The touchscreen and API block a second **Continue** for the same job,
 even when the printer appears idle. You can still cancel a started job.
 A sent **Cancel** blocks both commands even if its reply is lost. An
-explicit refusal allows a new attempt. The safeguard
-survives a client restart while the queue and lock file remain. Clearing
-the queue or registering a new job resets it.
+explicit refusal because a previous check is still stopping leaves
+**Continue** available once that check exits. A file that fails validation
+must be corrected and uploaded again.
+
+If the print service itself restarts during a print, a queued entry may
+remain even after the service reports idle. Deneb keeps the claim to
+avoid starting the job twice. Check the printer and the job outcome
+before using the same recovery steps as for an unconfirmed **Continue**.
 
 If **Continue** is unconfirmed and no print starts, **Cancel** can fail
 because there is no active print to cancel. The touchscreen cannot clear

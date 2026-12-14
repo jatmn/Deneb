@@ -4,7 +4,9 @@
 
 #include "config.h"
 
+#include "start_attempt.h"
 #include <stddef.h>
+#include <stdint.h>
 
 typedef enum {
     DENEB_COMMAND_UNKNOWN = 0,
@@ -26,6 +28,8 @@ typedef struct {
     char review[65];
     char source[32];
     char uuid[64];
+    int tracker;
+    deneb_start_attempt_t attempt;
     char cloud_job_id[96];
     char macro[128];
     float bed_target;

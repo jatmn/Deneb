@@ -63,6 +63,14 @@ $(info $(CMAKE_OPTIONS))
 all: ;
 MAKE
 for profile in OFF ON; do
+    metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
+        recipe="$script_dir/packages/deneb-printsvc/Makefile" component=printsvc)
+    [[ $metadata == *"-DDENEB_STORAGE_SESSION=$profile"* && $metadata == *-DDENEB_PRINTSVC_STATUS_ONLY=ON* ]]
+    if [[ $profile == ON ]]; then
+        [[ $metadata == *+kmod-fs-ext4* && $metadata == *+kmod-fs-vfat* && $metadata == *+kmod-usb-storage* ]]
+    else
+        [[ $metadata != *+kmod-fs-* && $metadata != *+kmod-usb-storage* ]]
+    fi
     for app in ui web dfsvc; do
         metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
             recipe="$script_dir/packages/deneb-$app/Makefile" component="$app")
@@ -153,6 +161,8 @@ expect_usage --baud 115200
 manifest="$tmp/clean.manifest"
 cat > "$manifest" <<'EOF'
 base-files - 1
+ubus - 1
+jsonfilter - 1
 lighttpd - 1
 lighttpd-mod-proxy - 1
 lighttpd-mod-mbedtls - 1
@@ -240,6 +250,7 @@ expect_fail() {
 profile_args=(--interactive-ram)
 preview="$tmp/preview"
 seed_clean "$preview"
+mkdir -p "$preview/home/3D"
 expect_fail "diagnostic image as preview" "missing interactive setup" "$preview" "$manifest"
 sed -i 's/Deneb RAM test - status only/RAM preview - no control/' "$preview/usr/bin/deneb-ui"
 echo 'setup-v1.complete' >> "$preview/usr/bin/deneb-ui"
@@ -247,7 +258,27 @@ echo 'Read-only RAM preview' >> "$preview/usr/bin/deneb-api"
 echo 'data-ram-preview' >> "$preview/www/deneb/index.html"
 expect_fail "full HTTPS config on preview" "changed HTTPS service" "$preview" "$manifest"
 cp "$script_dir/packages/deneb-web/files/preview.conf" "$preview/etc/deneb/lighttpd.conf"
-expect_pass "interactive RAM with status-only controller" "$preview" "$manifest"
+expect_fail "no storage helper" "missing manual storage helper" "$preview" "$manifest"
+echo '--use-existing' > "$preview/usr/bin/deneb-storage-session"
+chmod +x "$preview/usr/bin/deneb-storage-session"
+expect_fail "no filesystem drivers" "missing preview dependency" "$preview" "$manifest"
+cp "$manifest" "$tmp/interactive.manifest"
+printf '%s\n' 'kmod-fs-ext4 - 1' 'kmod-fs-vfat - 1' 'kmod-usb-storage - 1' >> "$tmp/interactive.manifest"
+inventory="$preview/lib/apk/packages/deneb-printsvc.list"
+printf '%s\n' /etc/init.d/deneb-printsvc /usr/bin/deneb-{printsvc,storage-session,storage-status} > "$inventory"
+expect_pass "interactive RAM with status-only controller" "$preview" "$tmp/interactive.manifest"
+touch "$preview/home/3D/unrelated"
+expect_fail "nonempty storage target" "occupied storage mount point" "$preview" "$tmp/interactive.manifest"
+rm "$preview/home/3D/unrelated"
+echo 'deneb-storage-session --use-existing' >> "$inventory"
+expect_fail "command in service inventory" "invalid print service inventory" "$preview" "$tmp/interactive.manifest"
+rm "$inventory"
+ln -s /usr/bin/deneb-storage-session "$preview/etc/rc.d/S50storage"
+expect_fail "storage helper startup link" "storage session in startup link" "$preview" "$tmp/interactive.manifest"
+rm "$preview/etc/rc.d/S50storage"
+echo 'deneb-storage-session --use-existing' > "$preview/etc/rc.local"
+expect_fail "automatic storage mount" "storage session in startup file" "$preview" "$tmp/interactive.manifest"
+rm "$preview/etc/rc.local"
 cp "$tmp/wpa_clean" "$preview/usr/bin/deneb-printsvc"
 expect_fail "control service on preview" "missing status-only RAM monitor" "$preview" "$manifest"
 profile_args=()
@@ -255,6 +286,13 @@ root="$tmp/rootfs"
 
 seed_clean "$root"
 expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
+for helper in ubus jsonfilter; do
+    grep -v "^$helper " "$manifest" > "$tmp/missing-helper.manifest"
+    expect_fail "missing $helper" "required package missing from manifest: $helper" "$root" "$tmp/missing-helper.manifest"
+done
+cp "$preview/usr/bin/deneb-storage-session" "$root/usr/bin/"
+expect_fail "storage helper outside preview" "unexpected manual storage helper" "$root" "$manifest"
+rm "$root/usr/bin/deneb-storage-session"
 verifier="$root/usr/sbin/deneb-motion-firmware-verify"
 profile_args=(--avr-probe)
 expect_fail "offline verifier in probe" "missing readback-only controller probe" "$root" "$manifest"

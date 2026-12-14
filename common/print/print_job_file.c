@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdbool.h>
@@ -279,8 +280,36 @@ static int metadata_extract_float(const char *buf, size_t search_limit,
     return -1;
 }
 
+/* Keep the offset private and the blocking read a cancellation point. */
+static ssize_t read_at(int fd, off_t offset, void *buf, size_t size)
+{
+    size_t done = 0;
+    while (done < size) {
+        ssize_t n = pread(fd, (unsigned char *)buf + done, size - done, offset + (off_t)done);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            return -1;
+        if (!n)
+            break;
+        done += (size_t)n;
+    }
+    return (ssize_t)done;
+}
+
 int deneb_print_job_file_metadata_load(const char *path,
                                        deneb_print_job_file_metadata_t *meta)
+{
+    if (!path || !meta)
+        return -1;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    int result = deneb_print_job_file_metadata_fd(fd, meta);
+    return close(fd) ? -1 : result;
+}
+
+int deneb_print_job_file_metadata_fd(int fd, deneb_print_job_file_metadata_t *meta)
 {
     enum {
         META_MAX_SCAN_BYTES = DENEB_METADATA_SCAN_LIMIT,
@@ -292,7 +321,6 @@ int deneb_print_job_file_metadata_load(const char *path,
         "PRINT.MAX.X", "PRINT.MAX.Y", "PRINT.MAX.Z"
     };
     char buf[META_CHUNK_BYTES + 1];
-    FILE *f;
     size_t carry = 0;
     size_t total_read = 0;
     int found = 0;
@@ -308,11 +336,7 @@ int deneb_print_job_file_metadata_load(const char *path,
     int bounds_invalid = 0;
     float bounds[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
-    if (!path || !meta)
-        return -1;
-
-    f = fopen(path, "rbe");
-    if (!f)
+    if (fd < 0 || !meta)
         return -1;
 
     have_material_fallback = meta->material_guid[0] != '\0';
@@ -324,7 +348,10 @@ int deneb_print_job_file_metadata_load(const char *path,
         if (want > remaining)
             want = remaining;
 
-        size_t got = fread(buf + carry, 1, want, f);
+        ssize_t count = read_at(fd, total_read, buf + carry, want);
+        if (count < 0)
+            return -1;
+        size_t got = (size_t)count;
         total_read += got;
         size_t len = carry + got;
         if (len == 0)
@@ -334,8 +361,11 @@ int deneb_print_job_file_metadata_load(const char *path,
         int has_nul = memchr(buf + carry, '\0', got) != NULL;
         int at_eof = (got < want) || has_nul;
         if (!at_eof && total_read >= META_MAX_SCAN_BYTES) {
-            int peek = fgetc(f);
-            if (peek == EOF || peek == '\0' || peek == ',' || peek == ';' ||
+            unsigned char peek;
+            ssize_t n = read_at(fd, total_read, &peek, 1);
+            if (n < 0)
+                return -1;
+            if (!n || peek == '\0' || peek == ',' || peek == ';' ||
                 peek == '"' || peek == '\'' || isspace((unsigned char)peek))
                 at_eof = 1;
         }
@@ -447,10 +477,6 @@ int deneb_print_job_file_metadata_load(const char *path,
         carry = next_carry;
         memmove(buf, buf + len - carry, carry);
     }
-
-    int read_error = ferror(f);
-    if (fclose(f) != 0 || read_error)
-        return -1;
 
     if (bounds_field_mask != 0 || bounds_invalid) {
         meta->has_bounds = 1;
@@ -756,11 +782,19 @@ static int inflate_zip_deflate(const unsigned char *compressed,
     return 0;
 }
 
-static int read_file_at(FILE *f, uint32_t offset, void *buf, size_t size)
+static int read_file_at(int fd, off_t offset, void *buf, size_t size)
 {
-    if (fseek(f, (long)offset, SEEK_SET) < 0)
-        return -1;
-    return fread(buf, 1, size, f) == size ? 0 : -1;
+    return read_at(fd, offset, buf, size) == (ssize_t)size ? 0 : -1;
+}
+
+/* The admission worker can be cancelled inside any archive read. */
+static int read_allocated(int fd, off_t offset, void *buf, size_t size)
+{
+    int rc;
+    pthread_cleanup_push(free, buf);
+    rc = read_file_at(fd, offset, buf, size);
+    pthread_cleanup_pop(0);
+    return rc;
 }
 
 static int scan_eocd(const unsigned char *buf, size_t size, uint32_t *cd_offset)
@@ -779,25 +813,21 @@ static int scan_eocd(const unsigned char *buf, size_t size, uint32_t *cd_offset)
     return -1;
 }
 
-static int find_zip_central_directory(FILE *f, uint32_t *cd_offset)
+static int find_zip_central_directory(int fd, uint32_t *cd_offset)
 {
     unsigned char small_tail[512];
-    long file_size;
+    struct stat info;
     size_t tail_size;
     unsigned char *tail;
     int found = -1;
 
-    if (!f || !cd_offset || fseek(f, 0, SEEK_END) < 0)
+    if (!cd_offset || fstat(fd, &info) || info.st_size < 22)
         return -1;
-
-    file_size = ftell(f);
-    if (file_size < 22)
-        return -1;
+    off_t file_size = info.st_size;
 
     /* Most ZIP/UFP archives have no trailing comment; avoid malloc(66000). */
     tail_size = (size_t)(file_size < (long)sizeof(small_tail) ? file_size : (long)sizeof(small_tail));
-    if (fseek(f, file_size - (long)tail_size, SEEK_SET) == 0 &&
-        fread(small_tail, 1, tail_size, f) == tail_size &&
+    if (!read_file_at(fd, file_size - (off_t)tail_size, small_tail, tail_size) &&
         scan_eocd(small_tail, tail_size, cd_offset) == 0)
         return 0;
     if (file_size <= (long)sizeof(small_tail))
@@ -808,8 +838,7 @@ static int find_zip_central_directory(FILE *f, uint32_t *cd_offset)
     if (!tail)
         return -1;
 
-    if (fseek(f, file_size - (long)tail_size, SEEK_SET) == 0 &&
-        fread(tail, 1, tail_size, f) == tail_size)
+    if (!read_allocated(fd, file_size - (off_t)tail_size, tail, tail_size))
         found = scan_eocd(tail, tail_size, cd_offset);
 
     free(tail);
@@ -818,8 +847,8 @@ static int find_zip_central_directory(FILE *f, uint32_t *cd_offset)
 
 size_t deneb_print_job_file_ufp_model_size(const char *ufp_path)
 {
-    FILE *file = ufp_path ? fopen(ufp_path, "rb") : NULL;
-    if (!file)
+    int file = ufp_path ? open(ufp_path, O_RDONLY | O_CLOEXEC) : -1;
+    if (file < 0)
         return 0;
     uint32_t offset;
     size_t result = 0;
@@ -848,7 +877,7 @@ size_t deneb_print_job_file_ufp_model_size(const char *ufp_path)
         offset += len + read_le16(hdr + 30) + read_le16(hdr + 32);
     }
 done:
-    fclose(file);
+    close(file);
     return result;
 }
 
@@ -863,17 +892,17 @@ static bool ufp_thumbnail_sizes_valid(uint16_t method, uint32_t compressed_size,
 }
 
 static size_t list_ufp_thumbnail_members_file(
-    FILE *f,
+    int fd,
     deneb_ufp_thumb_candidate_t candidates[],
     size_t max_candidates)
 {
     uint32_t offset;
     size_t count = 0;
 
-    if (!f || !candidates || max_candidates == 0)
+    if (fd < 0 || !candidates || max_candidates == 0)
         return 0;
 
-    if (find_zip_central_directory(f, &offset) < 0)
+    if (find_zip_central_directory(fd, &offset) < 0)
         return 0;
 
     for (size_t scanned = 0;
@@ -890,7 +919,7 @@ static size_t list_ufp_thumbnail_members_file(
         uint32_t local_header_offset;
         long next_offset;
 
-        if (read_file_at(f, offset, hdr, sizeof(hdr)) < 0 ||
+        if (read_file_at(fd, offset, hdr, sizeof(hdr)) < 0 ||
             read_le32(hdr) != 0x02014b50U)
             break;
 
@@ -905,7 +934,7 @@ static size_t list_ufp_thumbnail_members_file(
                       comment_len;
 
         if (name_len > 0 && name_len < sizeof(name) &&
-            read_file_at(f, offset + 46U, name, name_len) == 0) {
+            read_file_at(fd, offset + 46U, name, name_len) == 0) {
             name[name_len] = '\0';
 
             if ((method == 0 || method == 8) &&
@@ -930,7 +959,7 @@ static size_t list_ufp_thumbnail_members_file(
     return count;
 }
 
-static int extract_zip_candidate_file(FILE *f,
+static int extract_zip_candidate_file(int fd,
                                       const deneb_ufp_thumb_candidate_t *candidate,
                                       unsigned char **out,
                                       size_t *out_size)
@@ -944,14 +973,14 @@ static int extract_zip_candidate_file(FILE *f,
     size_t inflated_size = 0;
     int rc = -1;
 
-    if (!f || !candidate || !out || !out_size)
+    if (fd < 0 || !candidate || !out || !out_size)
         return -1;
 
     const uint32_t compressed_size = candidate->compressed_size;
     *out = NULL;
     *out_size = 0;
 
-    if (read_file_at(f, candidate->local_header_offset, local,
+    if (read_file_at(fd, candidate->local_header_offset, local,
                      sizeof(local)) < 0 ||
         read_le32(local) != 0x04034b50U)
         goto done;
@@ -966,7 +995,7 @@ static int extract_zip_candidate_file(FILE *f,
     if (!compressed)
         goto done;
 
-    if (read_file_at(f, data_offset, compressed, compressed_size) < 0) {
+    if (read_allocated(fd, data_offset, compressed, compressed_size) < 0) {
         free(compressed);
         goto done;
     }
@@ -1179,9 +1208,7 @@ static int unfilter_png_scanline(unsigned char *row, const unsigned char *prev,
     return 0;
 }
 
-static int write_png_thumbnail_rgb565(unsigned char **png_data_ptr,
-                                      size_t png_size,
-                                      const char *target_path)
+static unsigned char *decode_png_thumbnail(unsigned char **png_data_ptr, size_t png_size)
 {
     static const unsigned char bg_r = 10;
     static const unsigned char bg_g = 10;
@@ -1198,11 +1225,9 @@ static int write_png_thumbnail_rgb565(unsigned char **png_data_ptr,
     unsigned x;
     unsigned y;
     unsigned short bg_color = rgb_to_rgb565(bg_r, bg_g, bg_b);
-    int rc = -1;
 
-    if (!png_data_ptr || !*png_data_ptr || png_size == 0 ||
-        !target_path || !*target_path)
-        return -1;
+    if (!png_data_ptr || !*png_data_ptr || png_size == 0)
+        return NULL;
 
     if (inflate_png_scanlines(*png_data_ptr, png_size, &raw, &layout) < 0)
         goto done;
@@ -1252,8 +1277,11 @@ static int write_png_thumbnail_rgb565(unsigned char **png_data_ptr,
         unsigned char *scanline = raw + (size_t)src_y * (stride + 1U);
         unsigned char *row = scanline + 1U;
 
-        if (unfilter_png_scanline(row, prev, stride, bpp, scanline[0]) < 0)
+        if (unfilter_png_scanline(row, prev, stride, bpp, scanline[0]) < 0) {
+            free(rgb565);
+            rgb565 = NULL;
             goto done;
+        }
         prev = row;
 
         /* A source row may be skipped or sampled more than once. */
@@ -1277,12 +1305,9 @@ static int write_png_thumbnail_rgb565(unsigned char **png_data_ptr,
         }
     }
 
-    rc = write_all_bytes(target_path, rgb565, DENEB_THUMB_RGB565_BYTES);
-
 done:
-    free(rgb565);
     free(raw);
-    return rc;
+    return rgb565;
 }
 
 deneb_ufp_model_result_t deneb_print_job_file_extract_ufp_model_gcode(
@@ -1301,8 +1326,18 @@ deneb_ufp_model_result_t deneb_print_job_file_extract_ufp_model_gcode(
     return extract_ufp_member(ufp_path, "/3D/model.gcode", gcode_path, model_size, cancelled);
 }
 
-int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
-                                               const char *out_path)
+static int read_candidate(int fd, const deneb_ufp_thumb_candidate_t *candidate,
+                          unsigned char *best, unsigned char **data, size_t *size)
+{
+    int rc;
+    /* Cancellation during a later read must also free the best image so far. */
+    pthread_cleanup_push(free, best);
+    rc = extract_zip_candidate_file(fd, candidate, data, size);
+    pthread_cleanup_pop(0);
+    return rc;
+}
+
+static unsigned char *read_thumbnail_fd(int fd)
 {
     deneb_ufp_thumb_candidate_t candidates[DENEB_UFP_THUMB_MAX_CANDIDATES];
     unsigned char *best_data = NULL;
@@ -1311,23 +1346,9 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
     int best_ready = 0;
     size_t candidate_count;
     size_t i;
-    const char *target_path = out_path ? out_path : DENEB_ACTIVE_THUMB_PATH;
-
-    if (!ufp_path || !*ufp_path || !target_path || !*target_path) {
-        errno = EINVAL;
-        return -1;
-    }
-
-    FILE *f = fopen(ufp_path, "rbe");
-    if (!f)
-        return -1;
 
     candidate_count = list_ufp_thumbnail_members_file(
-        f, candidates, DENEB_UFP_THUMB_MAX_CANDIDATES);
-    if (candidate_count == 0) {
-        fclose(f);
-        return -1;
-    }
+        fd, candidates, DENEB_UFP_THUMB_MAX_CANDIDATES);
 
     for (i = 0; i < candidate_count; i++) {
         unsigned char *data = NULL;
@@ -1335,8 +1356,7 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
         deneb_png_layout_t layout;
         unsigned score;
 
-        if (extract_zip_candidate_file(f, &candidates[i], &data,
-                                       &data_size) != 0 ||
+        if (read_candidate(fd, &candidates[i], best_data, &data, &data_size) ||
             read_png_layout(data, data_size, &layout) != 0) {
             free(data);
             continue;
@@ -1355,19 +1375,63 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
         }
         free(data);
     }
-    fclose(f);
-
     if (!best_ready) {
         free(best_data);
-        return -1;
+        return NULL;
     }
 
-    if (write_png_thumbnail_rgb565(&best_data, best_size, target_path) < 0) {
-        free(best_data);
+    unsigned char *pixels = decode_png_thumbnail(&best_data, best_size);
+    free(best_data);
+    return pixels;
+}
+
+unsigned char *deneb_print_job_file_read_ufp_thumbnail(const char *ufp_path)
+{
+    if (!ufp_path || !*ufp_path) {
+        errno = EINVAL;
+        return NULL;
+    }
+    int fd = open(ufp_path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return NULL;
+    unsigned char *pixels = read_thumbnail_fd(fd);
+    close(fd);
+    return pixels;
+}
+
+int deneb_print_job_file_extract_ufp_thumbnail_fd(int source, int output)
+{
+    unsigned char *pixels = read_thumbnail_fd(source);
+    if (!pixels)
+        return -1;
+    size_t done = 0;
+    pthread_cleanup_push(free, pixels);
+    while (done < DENEB_THUMB_RGB565_BYTES) {
+        ssize_t n = write(output, pixels + done, DENEB_THUMB_RGB565_BYTES - done);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        done += (size_t)n;
+    }
+    pthread_cleanup_pop(1);
+    return done == DENEB_THUMB_RGB565_BYTES ? 0 : -1;
+}
+
+int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
+                                               const char *out_path)
+{
+    if (out_path && !*out_path) {
+        errno = EINVAL;
         return -1;
     }
-    free(best_data);
-    return 0;
+    unsigned char *pixels = deneb_print_job_file_read_ufp_thumbnail(ufp_path);
+    if (!pixels)
+        return -1;
+    int rc = write_all_bytes(out_path ? out_path : DENEB_ACTIVE_THUMB_PATH,
+                             pixels, DENEB_THUMB_RGB565_BYTES);
+    free(pixels);
+    return rc;
 }
 
 void deneb_print_job_file_clear_active_thumbnail(void)

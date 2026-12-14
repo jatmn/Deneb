@@ -5,26 +5,34 @@
 #include "material_catalog.h"
 #include "print_profile.h"
 #include "print_state_rules.h"
+#include "settings_store.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <spawn.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
-/* Keep bounded screen-local storage even on a card with many profiles. */
+/* Keep built-ins usable even if the card catalog cannot fit in memory. */
 typedef struct {
-    deneb_material_record_t entries[64];
+    deneb_material_record_t builtins[DENEB_PRINT_PROFILE_BUILTIN_COUNT];
+    deneb_material_record_t *entries;
     unsigned count;
     unsigned depth;
     unsigned filter[2];
-    bool limited;
+    unsigned page[3];
+    bool limited, unavailable, low_memory;
 } material_browser_t;
+
+static void browser_clear(material_browser_t *b)
+{
+    if (b->entries != b->builtins)
+        free(b->entries);
+    memset(b, 0, sizeof(*b));
+}
 
 static int compare_material(const void *a, const void *b)
 {
@@ -37,8 +45,10 @@ static int compare_material(const void *a, const void *b)
 
 static void browser_load(material_browser_t *b)
 {
-    memset(b, 0, sizeof(*b));
-    for (size_t i = 0; i < deneb_print_profile_material_choice_count() && b->count < 64; i++) {
+    browser_clear(b);
+    unsigned capacity = deneb_print_profile_material_choice_count();
+    b->entries = b->builtins;
+    for (unsigned i = 0; i < capacity; i++) {
         const deneb_print_profile_material_choice_t *choice = deneb_print_profile_material_choice(i);
         deneb_material_record_t *entry = &b->entries[b->count++];
         snprintf(entry->guid, sizeof(entry->guid), "%s", choice->guid);
@@ -46,16 +56,23 @@ static void browser_load(material_browser_t *b)
         snprintf(entry->type, sizeof(entry->type), "%s", choice->type);
         snprintf(entry->color, sizeof(entry->color), "%s", choice->color);
     }
-    int fd = open(DENEB_MATERIAL_CATALOG_DIR, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) return;
-    DIR *dir = fdopendir(fd);
-    if (!dir) {
-        close(fd);
+    unsigned builtins = b->count;
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    deneb_catalog_status_t status;
+    DIR *dir = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, &lease, &status);
+    b->unavailable = status != DENEB_CATALOG_OK;
+    if (!dir)
         return;
-    }
-    struct dirent *ent;
+    int fd = dirfd(dir);
+    bool failed = false;
     unsigned scanned = 0;
-    while ((ent = readdir(dir))) {
+    for (;;) {
+        errno = 0;
+        struct dirent *ent = readdir(dir);
+        if (!ent) {
+            failed = errno != 0;
+            break;
+        }
         if (++scanned > 512) { b->limited = true; break; }
         deneb_material_record_t item;
         if (ent->d_name[0] == '.' || deneb_material_catalog_read(fd, ent->d_name, &item) ||
@@ -68,13 +85,39 @@ static void browser_load(material_browser_t *b)
         if (i < b->count) {
             if (deneb_material_catalog_prefer(&item, &b->entries[i]))
                 b->entries[i] = item;
-        } else if (b->count < 64) {
-            b->entries[b->count++] = item;
         } else {
-            b->limited = true;
+            if (b->count == capacity) {
+                if (b->limited || capacity == builtins + DENEB_MATERIAL_CARD_LIMIT) {
+                    b->limited = true;
+                    continue;
+                }
+                unsigned next = capacity + 32;
+                if (next > builtins + DENEB_MATERIAL_CARD_LIMIT)
+                    next = builtins + DENEB_MATERIAL_CARD_LIMIT;
+                bool first = b->entries == b->builtins;
+                deneb_material_record_t *entries = realloc(first ? NULL : b->entries,
+                                                            next * sizeof(*entries));
+                if (!entries) {
+                    b->low_memory = true;
+                    break;
+                }
+                if (first)
+                    memcpy(entries, b->builtins, sizeof(b->builtins));
+                b->entries = entries;
+                capacity = next;
+            }
+            b->entries[b->count++] = item;
         }
     }
-    closedir(dir);
+    b->unavailable = !deneb_material_catalog_finish(dir, &lease) || failed;
+    if (b->unavailable || b->low_memory) {
+        if (b->entries != b->builtins)
+            free(b->entries);
+        b->entries = b->builtins;
+        b->count = builtins;
+        b->limited = false;
+        return;
+    }
     /* A winning identity-only version must hide any older labels. */
     unsigned visible = 0;
     for (unsigned i = 0; i < b->count; i++)
@@ -99,43 +142,71 @@ static const char *browser_row(const material_browser_t *b, unsigned i)
     return strcmp(entry->type, b->entries[b->filter[1]].type) ? NULL : entry->color;
 }
 
-static bool browser_current(const deneb_material_record_t *entry)
+/* Page the visible choices, not the backing records. Multiple profiles
+ * with the same brand and type form one row at the first two levels. */
+enum { MATERIAL_PAGE_SIZE = 16 };
+typedef struct {
+    unsigned rows[MATERIAL_PAGE_SIZE];
+    unsigned count, pages;
+} material_page_t;
+
+static material_page_t browser_page(const material_browser_t *b)
+{
+    material_page_t result = {0};
+    unsigned first = b->page[b->depth] * MATERIAL_PAGE_SIZE;
+    unsigned visible = 0;
+    for (unsigned i = 0; i < b->count; ++i) {
+        if (!browser_row(b, i))
+            continue;
+        if (visible++ >= first && result.count < MATERIAL_PAGE_SIZE)
+            result.rows[result.count++] = i;
+    }
+    result.pages = (visible + MATERIAL_PAGE_SIZE - 1) / MATERIAL_PAGE_SIZE;
+    return result;
+}
+
+static DIR *browser_pin(const deneb_material_record_t *entry, deneb_sd_lease_t *lease,
+                        bool *stale)
 {
     deneb_material_record_t now;
-    if (deneb_print_profile_material_label_from_guid(entry->guid))
-        return true;
-    return !deneb_material_catalog_lookup(entry->guid, &now) &&
-           now.version == entry->version && !compare_material(&now, entry);
+    DIR *dir = deneb_material_catalog_pin(entry->guid, &now, lease, stale);
+    if (dir && (now.version != entry->version || compare_material(&now, entry))) {
+        *stale = deneb_material_catalog_finish(dir, lease);
+        return NULL;
+    }
+    return dir;
 }
 
-#ifndef DENEB_MATERIAL_UCI
-#define DENEB_MATERIAL_UCI "/sbin/uci"
-#endif
+enum { MATERIAL_UNAVAILABLE = -3, MATERIAL_STALE = -4, MATERIAL_SAVED_CARD_LOST = 1 };
 
-/* Pass the validated assignment as one argument, without a shell or PATH lookup. */
-static int browser_uci(char *operation, char *argument)
+static inline const char *browser_save_error_key(int result)
 {
-    char *const args[] = {DENEB_MATERIAL_UCI, "-q", operation, argument, NULL};
-    char *const env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
-    pid_t child;
-    if (posix_spawn(&child, DENEB_MATERIAL_UCI, NULL, NULL, args, env))
-        return -1;
-    int status;
-    while (waitpid(child, &status, 0) < 0)
-        if (errno != EINTR)
-            return -1;
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+    if (result == MATERIAL_UNAVAILABLE)
+        return "storage.unavailable";
+    if (result == MATERIAL_STALE)
+        return "material.changed";
+    return deneb_save_error_key(result);
 }
 
-static int browser_save(const deneb_material_record_t *entry)
+static int browser_save(const deneb_material_record_t *entry, deneb_material_guid_t current_guid)
 {
     char assignment[sizeof(DENEB_PROFILE_MATERIAL_KEY "=") + 36];
-    if (deneb_print_profile_material_assignment(entry->guid, assignment, sizeof(assignment)) ||
-        !browser_current(entry) || browser_uci("set", assignment))
+    if (deneb_print_profile_material_assignment(entry->guid, assignment, sizeof(assignment)))
         return -1;
-    if (!browser_uci("commit", DENEB_PROFILE_CONFIG))
-        return 0;
-    browser_uci("revert", DENEB_PROFILE_MATERIAL_KEY);
-    return -1;
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    DIR *dir = NULL;
+    if (!deneb_print_profile_material_label_from_guid(entry->guid)) {
+        bool stale;
+        dir = browser_pin(entry, &lease, &stale);
+        if (!dir)
+            return stale ? MATERIAL_STALE : MATERIAL_UNAVAILABLE;
+    }
+    int rc = deneb_settings_save(DENEB_PROFILE_MATERIAL_KEY, assignment);
+    bool current = !dir || deneb_material_catalog_finish(dir, &lease);
+    if (rc)
+        return rc;
+    /* Losing access to the profile cannot undo a confirmed UCI commit. */
+    snprintf(current_guid, sizeof(deneb_material_guid_t), "%s", entry->guid);
+    return current ? 0 : MATERIAL_SAVED_CARD_LOST;
 }
 #endif

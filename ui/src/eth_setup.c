@@ -17,6 +17,13 @@
 /* Use shared helpers from net_utils. */
 #define parse_config_line net_parse_key_value_line
 
+/* Both platforms use eth0, but name the UCI interface differently. */
+#ifdef DENEB_IMAGE_BOOT
+#define ETHERNET_SECTION "network.lan"
+#else
+#define ETHERNET_SECTION "network.wan"
+#endif
+
 /* ------------------------------------------------------------------ */
 /* Find eth.txt on USB                                                 */
 /* ------------------------------------------------------------------ */
@@ -97,6 +104,15 @@ eth_result_t eth_setup_parse(const char *path, eth_config_t *cfg)
 /* Apply config via UCI                                                */
 /* ------------------------------------------------------------------ */
 
+static void stage_dhcp(void)
+{
+    system("uci set " ETHERNET_SECTION ".proto='dhcp'");
+    system("uci delete " ETHERNET_SECTION ".ipaddr 2>/dev/null");
+    system("uci delete " ETHERNET_SECTION ".netmask 2>/dev/null");
+    system("uci delete " ETHERNET_SECTION ".gateway 2>/dev/null");
+    system("uci delete " ETHERNET_SECTION ".dns 2>/dev/null");
+}
+
 eth_result_t eth_setup_apply(const eth_config_t *cfg)
 {
     int rc;
@@ -106,45 +122,39 @@ eth_result_t eth_setup_apply(const eth_config_t *cfg)
 
     if (cfg->ip_address[0] != '\0') {
         /* Static IP configuration */
-        system("uci set network.wan.proto='static'");
-        system("uci delete network.wan.gateway 2>/dev/null");
-        system("uci delete network.wan.dns 2>/dev/null");
+        system("uci set " ETHERNET_SECTION ".proto='static'");
+        system("uci delete " ETHERNET_SECTION ".gateway 2>/dev/null");
+        system("uci delete " ETHERNET_SECTION ".dns 2>/dev/null");
 
-        net_uci_option("set", "network.wan.ipaddr", cfg->ip_address);
+        net_uci_option("set", ETHERNET_SECTION ".ipaddr", cfg->ip_address);
 
         if (cfg->netmask[0] != '\0') {
-            net_uci_option("set", "network.wan.netmask", cfg->netmask);
+            net_uci_option("set", ETHERNET_SECTION ".netmask", cfg->netmask);
         } else {
-            system("uci set network.wan.netmask='255.255.255.0'");
+            system("uci set " ETHERNET_SECTION ".netmask='255.255.255.0'");
         }
 
         if (cfg->gateway[0] != '\0') {
-            net_uci_option("set", "network.wan.gateway", cfg->gateway);
+            net_uci_option("set", ETHERNET_SECTION ".gateway", cfg->gateway);
         }
 
         if (cfg->dns[0] != '\0') {
-            system("uci delete network.wan.dns 2>/dev/null");
             char dns_copy[ETH_SETUP_MAX_DNS];
             strncpy(dns_copy, cfg->dns, sizeof(dns_copy) - 1);
             dns_copy[sizeof(dns_copy) - 1] = '\0';
             char *tok = strtok(dns_copy, " ,;");
             while (tok) {
-                net_uci_option("add_list", "network.wan.dns", tok);
+                net_uci_option("add_list", ETHERNET_SECTION ".dns", tok);
                 tok = strtok(NULL, " ,;");
             }
         }
     } else {
-        /* DHCP (default) */
-        system("uci set network.wan.proto='dhcp'");
-        system("uci delete network.wan.ipaddr 2>/dev/null");
-        system("uci delete network.wan.netmask 2>/dev/null");
-        system("uci delete network.wan.gateway 2>/dev/null");
-        system("uci delete network.wan.dns 2>/dev/null");
+        stage_dhcp();
     }
 
     /* Set hostname */
     if (cfg->hostname[0] != '\0') {
-        net_uci_option("set", "network.wan.hostname", cfg->hostname);
+        net_uci_option("set", ETHERNET_SECTION ".hostname", cfg->hostname);
         net_uci_option("set", "system.@system[0].hostname", cfg->hostname);
     }
 
@@ -223,7 +233,7 @@ bool eth_setup_is_static(void)
 {
     char buf[32] = {0};
     net_read_command(buf, sizeof(buf),
-                     "uci -q get network.wan.proto 2>/dev/null");
+                     "uci -q get " ETHERNET_SECTION ".proto 2>/dev/null");
     return strcmp(buf, "static") == 0;
 }
 
@@ -240,12 +250,8 @@ void eth_setup_get_status(char *buf, int size)
                      "ip -4 addr show eth0 2>/dev/null | "
                      "grep -o 'inet [^ ]*' | cut -d' ' -f2 | cut -d/ -f1");
 
-    char proto[32] = {0};
-    net_read_command(proto, sizeof(proto),
-                     "uci -q get network.wan.proto 2>/dev/null");
-
     if (ip[0] != '\0') {
-        if (strcmp(proto, "static") == 0)
+        if (eth_setup_is_static())
             locale_format_s(buf, size, "network.eth_status_static_fmt", ip);
         else
             locale_format_s(buf, size, "network.eth_status_dhcp_fmt", ip);
@@ -260,12 +266,8 @@ void eth_setup_get_status(char *buf, int size)
 
 eth_result_t eth_setup_clear(void)
 {
-    system("uci set network.wan.proto='dhcp'");
-    system("uci delete network.wan.ipaddr 2>/dev/null");
-    system("uci delete network.wan.netmask 2>/dev/null");
-    system("uci delete network.wan.gateway 2>/dev/null");
-    system("uci delete network.wan.dns 2>/dev/null");
-    system("uci delete network.wan.hostname 2>/dev/null");
+    stage_dhcp();
+    system("uci delete " ETHERNET_SECTION ".hostname 2>/dev/null");
 
     int rc = system("uci commit");
     system("/etc/init.d/network restart >/dev/null 2>&1");

@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "command_format.h"
+#include "job_check.h"
 #include "service_command.h"
 #include "service_context.h"
 #include "service.h"
@@ -6,6 +8,8 @@
 #include "job_control.h"
 #include "motion_sender.h"
 #include "pause_resume_control.h"
+
+#include <stdio.h>
 
 /* Match the nominal cadence of four IPC waits at 250 ms idle or 10 ms active. */
 #define DENEB_PRINTSVC_IDLE_STATUS_PROBE_MS 1000
@@ -36,6 +40,7 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
             }
         }
     }
+    deneb_job_check_cancel(svc);
     if (svc->job_stream.fd >= 0)
         deneb_gcode_stream_close(&svc->job_stream);
     svc->job_active = 0;
@@ -60,9 +65,10 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
     return 1;
 }
 
-static int status_has_firmware(const deneb_print_service_t *svc)
+static int status_has_identity(const deneb_print_service_t *svc)
 {
-    return svc && svc->status.firmware[0] != '\0';
+    return svc->status.pcb_id_valid && svc->status.machine_type[0] &&
+           svc->status.firmware[0];
 }
 
 int deneb_print_service_has_active_work(const deneb_print_service_t *svc)
@@ -172,6 +178,9 @@ int deneb_print_service_open_motion(deneb_print_service_t *svc)
     if (deneb_motion_runtime_open(&runtime) != 0)
         return -1;
 
+    svc->status.firmware[0] = svc->status.machine_type[0] = '\0';
+    svc->status.pcb_id = 0;
+    svc->status.pcb_id_valid = false;
     svc->startup_status_probe_pending = 1;
     svc->firmware_probe_pending = 1;
     svc->firmware_probe_ticks = 0;
@@ -200,7 +209,7 @@ int deneb_print_service_poll_motion(deneb_print_service_t *svc)
         return -1;
     deneb_job_control_poll_finish_cleanup(svc);
     deneb_gcode_control_refresh_manual_status(svc);
-    if (status_has_firmware(svc))
+    if (status_has_identity(svc))
         svc->firmware_probe_pending = 0;
     if (svc->serial_ready &&
         svc->startup_status_probe_pending &&
@@ -218,12 +227,9 @@ int deneb_print_service_poll_motion(deneb_print_service_t *svc)
     if (svc->serial_ready &&
         svc->firmware_probe_pending &&
         !svc->startup_status_probe_pending &&
-        !svc->job_active &&
-        !svc->abort_cleanup_pending &&
-        !svc->finish_cleanup_pending &&
+        !deneb_print_service_has_active_work(svc) &&
         deneb_flow_inflight(&svc->flow) == 0) {
-        if (status_has_firmware(svc) ||
-            svc->firmware_probe_attempts >=
+        if (svc->firmware_probe_attempts >=
                 DENEB_PRINTSVC_FIRMWARE_PROBE_MAX_ATTEMPTS) {
             svc->firmware_probe_pending = 0;
         } else if (++svc->firmware_probe_ticks >=
@@ -279,6 +285,8 @@ static int poll_job(deneb_print_service_t *svc)
         return -1;
     if (svc->abort_requested)
         return deneb_job_control_abort(svc, abort_reply, sizeof(abort_reply));
+    if (svc->job_check)
+        return deneb_job_control_poll_check(svc);
     if (deneb_pause_resume_control_busy(svc))
         return 0;
     if (svc->gcode_queue_active)
@@ -290,6 +298,18 @@ static int poll_job(deneb_print_service_t *svc)
 int deneb_print_service_poll_job(deneb_print_service_t *svc)
 {
     int result = poll_job(svc);
+    /* Retire the queued start on rejection, completion or Stop. The
+     * sender may still own the lock, so retry on subsequent idle polls. */
+    if (svc && svc->upload.attempt.high && !svc->job_active &&
+        !svc->finish_cleanup_pending && !svc->abort_cleanup_pending) {
+        int rc = deneb_pending_job_file_clear_key(&svc->upload);
+        if (rc == -1 && !svc->upload_cleanup_warned) {
+            fprintf(stderr, "deneb-printsvc: could not clear queued upload, retrying\n");
+            svc->upload_cleanup_warned = 1;
+        }
+        if (rc == 0 || rc == DENEB_COMMAND_STALE)
+            svc->upload = (deneb_pending_job_key_t){0};
+    }
 #ifdef DENEB_IMAGE_STORAGE
     if (svc && svc->storage.lock >= 0 && !deneb_print_service_has_active_work(svc))
         deneb_sd_release(&svc->storage);

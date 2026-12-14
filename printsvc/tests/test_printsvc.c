@@ -20,6 +20,7 @@
 #include "json_file.h"
 #include "json_string.h"
 #include "job_control.h"
+#include "job_check.h"
 #include "job_lifecycle.h"
 #include "job_streamer.h"
 #include "background_action.h"
@@ -96,6 +97,21 @@ long long __wrap_deneb_service_context_monotonic_ms(void)
 static void write_build_volume_fixture(const char *path,
                                        const char *bounds_metadata);
 
+/* These synchronous controller fixtures start at the admission decision.
+ * Let a delayed host worker finish. test_reviewed_job covers the live
+ * service polls, including Stop while a storage read is blocked. */
+int __real_deneb_job_check_begin(deneb_print_service_t *, const deneb_command_t *, deneb_job_check_result_t *);
+int __wrap_deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd,
+                                 deneb_job_check_result_t *result)
+{
+    int rc = __real_deneb_job_check_begin(svc, cmd, result);
+    while (rc > 0) {
+        usleep(1000);
+        rc = deneb_job_check_poll(svc, result);
+    }
+    return rc;
+}
+
 static unsigned int gcode_stream_close_calls;
 void __real_deneb_gcode_stream_close(deneb_gcode_stream_t *stream);
 
@@ -168,9 +184,11 @@ static void test_command_format_round_trip(void)
     assert(cmd.type == DENEB_COMMAND_MACRO);
     assert(strcmp(cmd.macro, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD) == 0);
 
-    assert(deneb_command_format_job("/home/3D/cube.gcode", "Cura", "uuid-1",
-                                    "cloud-job-1", 60.0f, 210.0f,
-                                    frame, sizeof(frame)) > 0);
+    deneb_print_job_start_plan_t start_plan = {
+        .path = "/home/3D/cube.gcode", .source = "Cura", .uuid = "uuid-1",
+        .cloud_job_id = "cloud-job-1", .bed_target = 60.0f, .nozzle_target = 210.0f
+    };
+    assert(deneb_command_format_job(&start_plan, frame, sizeof(frame)) > 0);
     assert(deneb_command_parse(frame, &cmd) == 0);
     assert(cmd.type == DENEB_COMMAND_JOB);
     assert(strcmp(cmd.file, "/home/3D/cube.gcode") == 0);
@@ -179,6 +197,23 @@ static void test_command_format_round_trip(void)
     assert(strcmp(cmd.cloud_job_id, "cloud-job-1") == 0);
     assert(cmd.bed_target == 60.0f);
     assert(cmd.head_target == 210.0f);
+    assert(!cmd.attempt.high);
+    start_plan.uuid = "86ab818f-15e4-42e8-9dc7-16e18d2c2880";
+    start_plan.tracker = 123;
+    start_plan.attempt = (deneb_start_attempt_t){UINT64_C(0x123456789abcdef0), 42};
+    assert(deneb_command_format_job(&start_plan, frame, sizeof(frame)) > 0);
+    assert(!deneb_command_parse(frame, &cmd));
+    assert(cmd.tracker == start_plan.tracker && cmd.attempt.high == start_plan.attempt.high &&
+           cmd.attempt.low == start_plan.attempt.low);
+    char *stamp = strstr(frame, "0000007b123456789abcdef0000000000000002a");
+    assert(stamp);
+    stamp[0] = '8';
+    assert(deneb_command_parse(frame, &cmd) < 0);
+    memset(stamp, '0', 40);
+    assert(deneb_command_parse(frame, &cmd) < 0);
+    stamp[8] = '1';
+    stamp[39] = 'x';
+    assert(deneb_command_parse(frame, &cmd) < 0);
     assert(deneb_command_extract_job_path("{\"path\":\"/home/3D/path.gcode\"}",
                                           path, sizeof(path)) == 0);
     assert(strcmp(path, "/home/3D/path.gcode") == 0);
@@ -1855,10 +1890,13 @@ static void test_serial_transport_buffers_partial_lines(void)
     assert(deneb_serial_read_line(&serial, line, 3) == 2);
     assert(strcmp(line, "T:") == 0);
     assert(deneb_serial_read_line(&serial, line, sizeof(line)) == 0);
-    assert(write(pipefd[1], "!\n", 2) == 2);
+    const char replies[] = "!\n MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"today\"\0junk\nok\n";
+    assert(write(pipefd[1], replies, sizeof(replies) - 1) == sizeof(replies) - 1);
     close(pipefd[1]);
     assert(deneb_serial_read_line(&serial, line, sizeof(line)) == 9);
     assert(strcmp(line, "trailing!") == 0);
+    assert(deneb_serial_read_line(&serial, line, sizeof(line)) < 0 && !line[0]);
+    assert(deneb_serial_read_line(&serial, line, sizeof(line)) == 2 && !strcmp(line, "ok"));
     assert(deneb_serial_read_line(&serial, line, sizeof(line)) == 0);
     assert(line[0] == '\0');
     deneb_serial_close(&serial);
@@ -3606,7 +3644,11 @@ static void test_frame_light_helpers(void)
                                                  sizeof(command)) == 0);
     assert(strstr(command, "deneb.frame_light.enabled='1'") != NULL);
     assert(strstr(command, "deneb.frame_light.brightness='100'") != NULL);
+#ifdef DENEB_IMAGE_STORAGE
+    assert(!strstr(command, "ultimaker") && strstr(command, "&& uci -q commit deneb"));
+#else
     assert(strstr(command, "ultimaker.option.framelight='100'") != NULL);
+#endif
 
     state.enabled = 0;
     state.brightness = 37;
@@ -3614,7 +3656,11 @@ static void test_frame_light_helpers(void)
                                                  sizeof(command)) == 0);
     assert(strstr(command, "deneb.frame_light.enabled='0'") != NULL);
     assert(strstr(command, "deneb.frame_light.brightness='37'") != NULL);
+#ifdef DENEB_IMAGE_STORAGE
+    assert(!strstr(command, "ultimaker") && strstr(command, "&& uci -q commit deneb"));
+#else
     assert(strstr(command, "ultimaker.option.framelight='0'") != NULL);
+#endif
     assert(deneb_frame_light_format_save_command(&state, command, 8) != 0);
 }
 
@@ -4206,7 +4252,11 @@ static void test_print_profile_helpers(void)
     assert(deneb_print_profile_material_label_from_guid("unknown") == NULL);
     assert(deneb_print_profile_material_assignment(
                material->guid, command, sizeof(command)) == 0);
+#ifdef DENEB_IMAGE_STORAGE
+    assert(!strcmp(command, "deneb.system.material_guid=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+#else
     assert(!strcmp(command, "ultimaker.option.material_guid=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+#endif
     assert(deneb_print_profile_material_assignment(material->guid, command, strlen(command)) < 0);
 
     assert(deneb_print_profile_nozzle_choice_count() == 4);
@@ -4248,7 +4298,7 @@ static void test_print_profile_helpers(void)
         DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, value, sizeof(value));
     assert(strcmp(value, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_TYPE) == 0);
     deneb_print_profile_material_name_from_guid("custom-guid", value, sizeof(value));
-    assert(strcmp(value, "custom-guid") == 0);
+    assert(strcmp(value, "Unknown") == 0);
 }
 
 static void test_printer_identity_helpers(void)
@@ -4335,6 +4385,9 @@ static void test_pending_job_metadata(void)
     assert(strstr(json, "\"target_name\":\"Target PETG\"") != NULL);
     assert(strstr(json, "\"origin_id\":\"0.4 mm\"") != NULL);
     assert(strstr(json, "\"target_id\":\"0.6 mm\"") != NULL);
+    job.origin_material_name[0] = '\0';
+    assert(deneb_pending_job_serialize(&job, json, sizeof(json)) > 0);
+    assert(strstr(json, "\"origin_id\":\"loaded-guid\",\"origin_name\":\"Unknown\""));
 }
 
 static void test_pending_job_metadata_write_file(void)
@@ -4410,6 +4463,11 @@ static void test_pending_job_metadata_write_file(void)
     assert(prompt.has_conflict);
     assert(deneb_pending_job_file_conflict_prompt(NULL, &prompt) != 0);
     assert(deneb_pending_job_file_conflict_prompt(&loaded, NULL) != 0);
+    deneb_pending_job_file_t old = loaded;
+    strcpy(old.material.loaded, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    strcpy(old.material.target, "12345678-abcd-1234-9876-000000000000");
+    assert(!deneb_pending_job_file_conflict_prompt(&old, &prompt));
+    assert(prompt.material.required && !prompt.material.loaded[0] && !prompt.material.target[0]);
 
     deneb_pending_job_action_plan_t start, cancel;
     assert(deneb_pending_job_file_plan_action(&loaded, DENEB_PRINT_REQ_PREPARE, &start) == 0);
@@ -4469,6 +4527,8 @@ typedef struct {
     char job_source[32];
     char job_uuid[64];
     char job_cloud_job_id[96];
+    int tracker;
+    deneb_start_attempt_t attempt;
     float bed_target;
     float nozzle_target;
 } pending_dispatch_fake_t;
@@ -4542,6 +4602,8 @@ static int pending_dispatch_fake_job(void *ctx,
     snprintf(fake->job_uuid, sizeof(fake->job_uuid), "%s", plan->uuid);
     snprintf(fake->job_cloud_job_id, sizeof(fake->job_cloud_job_id), "%s",
              plan->cloud_job_id);
+    fake->tracker = plan->tracker;
+    fake->attempt = plan->attempt;
     fake->bed_target = plan->bed_target;
     fake->nozzle_target = plan->nozzle_target;
     return 0;
@@ -4772,7 +4834,7 @@ static void test_nondefault_nozzle_registration(void)
     snprintf(path, sizeof(path), "%s/test.gcode", dir);
     FILE *f = fopen(uci, "w");
     assert(f);
-    fputs("#!/bin/sh\n[ \"$3\" = ultimaker.option.nozzle_size ] && echo 0.6\n", f);
+    fputs("#!/bin/sh\n[ \"$3\" = " DENEB_PROFILE_SECTION "nozzle_size ] && echo 0.6\n", f);
     assert(fclose(f) == 0 && chmod(uci, 0700) == 0);
     assert(setenv("PATH", dir, 1) == 0);
 
@@ -4844,6 +4906,9 @@ static void test_pending_job_registration_policy(void)
     assert(strcmp(fake.job_path, plain_path) == 0);
     assert(strcmp(fake.job_source, DENEB_PRINT_DEFAULT_JOB_SOURCE) == 0);
     assert(fake.job_uuid[0] != '\0');
+    assert(fake.tracker == 123 && fake.attempt.high &&
+           fake.attempt.high == registration.attempt.high &&
+           fake.attempt.low == registration.attempt.low);
     assert(fake.job_cloud_job_id[0] == '\0');
     assert(fake.bed_target == 0.0f);
     assert(fake.nozzle_target == 0.0f);
@@ -4880,6 +4945,7 @@ static void test_pending_job_registration_policy(void)
                "cloud-job-456", 456, &registration) == 0);
     assert(registration.job.tracker == 456);
     assert(strcmp(registration.job.material_guid, "material-123") == 0);
+    assert(!strcmp(registration.job.target_material_name, "Unknown"));
     assert(strcmp(registration.job.nozzle_id, "0.8 mm") == 0);
     assert(strcmp(registration.job.source, "Digital Factory") == 0);
     assert(strcmp(registration.job.uuid,
@@ -6041,6 +6107,7 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.job_queue_depth == 1);
     assert(svc.status.job_line_number == 2);
     assert(svc.status.planner_starvation_count == 1);
+    deneb_print_service_close(&svc);
     remove(job_path);
 }
 
@@ -6224,6 +6291,11 @@ static void test_repeated_jobs_release_terminal_state(int sample, int mixed)
         assert(!svc.job_active);
         assert(!svc.finish_cleanup_pending);
         assert(!svc.abort_cleanup_pending);
+#ifdef DENEB_IMAGE_STORAGE
+        /* The IPC loop polls again after motion cleanup releases the job. */
+        assert(deneb_print_service_poll_job(&svc) == 0);
+        assert(svc.storage.lock < 0 && svc.storage.volume < 0);
+#endif
         assert(svc.job_stream.fd == -1);
         assert(svc.job_stream.path[0] == '\0');
         assert(svc.job_stream.read_len == 0);
@@ -7195,10 +7267,29 @@ static void test_status_parser(void)
     assert(deneb_status_parse_marlin_line(&status, "X:2Y:3Z:4E:") == DENEB_PARSE_NO_MATCH);
     assert(status.position_report_count == 2 && status.x == 1.25f);
 
-    assert(deneb_status_parse_marlin_line(&status, "FIRMWARE_NAME:Marlin 1.1.0 SOURCE_CODE_URL:https://example.invalid") == DENEB_PARSE_VERSION);
+    assert(deneb_status_parse_marlin_line(&status, "ok FIRMWARE_NAME:Marlin 1.1.0 SOURCE_CODE_URL:https://example.invalid") == DENEB_PARSE_VERSION);
     assert(strcmp(status.firmware, "Marlin 1.1.0") == 0);
 
-    assert(deneb_status_parse_marlin_line(&status, "MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Apr 30 2020 12:57:04\"") == DENEB_PARSE_VERSION);
+    const char *invalid[] = {
+        "unrelated MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"today\"",
+        "MACHINE_TYPE:E\xff PCB_ID:4 BUILD:\"today\"",
+        "MACHINE_TYPE:E2 PCB_ID:-4 BUILD:\"today\"",
+        "MACHINE_TYPE:E2 PCB_ID:2147483648 BUILD:\"today\"",
+        "MACHINE_TYPE:E2 PCB_ID:4444444444444444444444444 BUILD:\"today\"",
+        "MACHINE_TYPE:E2 PCB_ID:4BUILD:\"today\"",
+        "MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"today",
+        "MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"   \"",
+        "MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"today\" junk",
+        "MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"01234567890123456789012345678901"
+        "23456789012345678901234567890123\"",
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        assert(deneb_status_parse_marlin_line(&status, invalid[i]) == DENEB_PARSE_NO_MATCH);
+        assert(!status.pcb_id_valid && status.pcb_id == 0 && !status.machine_type[0]);
+        assert(strcmp(status.firmware, "Marlin 1.1.0") == 0);
+    }
+    assert(deneb_status_parse_marlin_line(&status, "echo: MACHINE_TYPE: E2 PCB_ID:\t4 BUILD: \"Apr 30 2020 12:57:04\"") == DENEB_PARSE_VERSION);
+    assert(deneb_status_parse_marlin_line(&status, "FIRMWARE_NAME:Marlin") == DENEB_PARSE_VERSION);
     assert(strcmp(status.machine_type, "E2") == 0);
     assert(status.pcb_id == 4);
     assert(status.pcb_id_valid);
@@ -7472,7 +7563,8 @@ static void test_service_firmware_probe_retries_until_bounded(void)
     svc.serial.fd = serial_fd;
     svc.serial_ready = 1;
     svc.firmware_probe_pending = 1;
-    snprintf(svc.status.firmware, sizeof(svc.status.firmware), "Apr 30 2020");
+    assert(deneb_status_parse_marlin_line(&svc.status,
+        " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Apr 30 2020\"") == DENEB_PARSE_VERSION);
 
     assert(deneb_print_service_poll_motion(&svc) == 0);
     assert(!svc.firmware_probe_pending);
@@ -7674,7 +7766,6 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
     snprintf(frame, sizeof(frame),
              "JOB<{\"file\":\"%s\",\"bedTset\":45,\"headTset\":180}", path);
     assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) == 0);
-    assert(unlink(path) == 0);
     assert(svc.heater_wait.active);
 
     test_monotonic_ms = 1000;
@@ -7719,6 +7810,7 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
 
     close(wire[1]);
     deneb_print_service_close(&svc);
+    assert(unlink(path) == 0);
     test_monotonic_ms = -1;
 }
 

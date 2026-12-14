@@ -32,6 +32,24 @@ including refusals. It does not identify a user.
   into a cloud account. The RAM monitor omits this control.
 - **Jobs** shows transfer progress. You can cancel while the browser
   is sending. Check job status before trying again after an interruption.
+  To see saved history, finish Web setup and open Jobs over HTTPS.
+  Sign in with the printer password unless you chose Open Access.
+  Anyone on the trusted network can read history in Open Access.
+  If history is **unavailable**, check the accepted microSD card.
+  If saves are **blocked**, back up the card before moving any files.
+  An interrupted repair can leave `deneb-print-history.json.corrupt-*`
+  files with no `deneb-print-history.json`. Saves resume when you restore
+  a valid history file or move all those quarantine files off the card.
+  If all temporary slots are full, move a leftover
+  `.deneb-print-history.json.*.tmp` file off the card to free a slot.
+  **Unconfirmed** means Deneb wrote a record but could not verify that it
+  was saved. Check the microSD card. The warning lasts until the Web
+  service restarts. Deneb skips retries to avoid duplicate entries.
+  **Pending** entries wait in memory for their original card and are
+  lost if the service restarts. A **dropped** warning means the queue
+  filled and some completed jobs were lost from history. Jobs also
+  warns if Deneb could not verify the original card and left records
+  out of history. Both warnings clear when the Web service restarts.
 - **Control** offers a single 1 mm feed or retraction when the bed
   target is off and nozzle feedback matches its hot target. Confirm
   within five seconds. The control never starts heating. If the result
@@ -87,6 +105,11 @@ including refusals. It does not identify a user.
     <p>Stock Cura 5.13 does not send Deneb web-session credentials on cluster writes, so <code>/cluster-api/v1/</code> stays open on the local network.</p>
   </div>
 </div>
+
+On the full development image, anyone who can reach the Cura API can add
+or update material profiles on the approved microSD card without signing
+in. A Web UI password does not restrict these uploads. Use a trusted local
+network. The RAM preview stays read-only.
 
 The image under development limits multipart uploads to 50 MiB including
 form data, shared across pending uploads. Its Web server can close a stalled

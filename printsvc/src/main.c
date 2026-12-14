@@ -2,12 +2,24 @@
 #include "ipc_zmq.h"
 #include "config.h"
 #include "diagnostics_log.h"
+#include "job_control.h"
 #include "motion_firmware.h"
 #include "print_control.h"
 #include "service.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
+
+static volatile sig_atomic_t stopping;
+
+#ifdef DENEB_IMAGE_STORAGE
+static void request_stop(int sig)
+{
+    (void)sig;
+    stopping = 1;
+}
+#endif
 
 static int smoke_test(void)
 {
@@ -60,12 +72,23 @@ static int local_job_smoke(const char *path)
     deneb_print_service_init(&svc);
     if (deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) != 0)
         goto out;
-    if (!svc.job_active)
+    /* A pending reservation proves neither file protection nor admission.
+     * Poll only the check, never preparation or the controller. */
+    for (int i = 0; svc.job_check && i < 3000; ++i) {
+        if (deneb_job_control_poll_check(&svc) < 0) {
+            fprintf(stderr, "local job rejected: %s\n", svc.status.error.detail);
+            goto out;
+        }
+        if (svc.job_check)
+            nanosleep(&(struct timespec){.tv_nsec = 10000000}, NULL);
+    }
+    if (svc.job_check || !svc.job_active || !deneb_gcode_stream_protected(&svc.job_stream))
         goto out;
     if (strcmp(svc.status.file, path) != 0)
         goto out;
     if (strcmp(svc.status.source, "USB") != 0)
         goto out;
+    printf("job_protection=%s\n", svc.job_stream.sealed ? "sealed-copy" : "read-lease");
     local_job_smoke_emit("local-job-accepted", &svc.status);
 
     if (deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply,
@@ -104,8 +127,21 @@ int main(int argc, char **argv)
         }
     }
 
+#ifdef DENEB_IMAGE_STORAGE
+    /* Only set a flag in signal context. Drain the queue on the main thread. */
+    struct sigaction action = {.sa_handler = request_stop};
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGTERM, &action, NULL) || sigaction(SIGINT, &action, NULL)) {
+        perror("deneb-printsvc: shutdown handler");
+        return 1;
+    }
+#endif
+    int rc = 0;
     deneb_print_service_init(&svc);
-    deneb_diagnostics_log_open(NULL);
+    if (deneb_diagnostics_log_open(NULL))
+        fputs("deneb-printsvc: diagnostics unavailable at startup\n", stderr);
+    if (stopping)
+        goto out;
     deneb_motion_fw_result_t fw = deneb_motion_firmware_ensure(
         DENEB_MOTION_FW_HEX, DENEB_MOTION_FW_CACHE, DENEB_MOTION_FW_PROGRAMMER,
         allow_programming);
@@ -114,14 +150,20 @@ int main(int argc, char **argv)
     } else if (fw == DENEB_MOTION_FW_PROGRAM_REQUIRED) {
         fprintf(stderr, "deneb-printsvc: motion firmware programming required but not enabled\n");
     }
+    if (stopping)
+        goto out;
     if (!dry_run && deneb_print_service_open_motion(&svc) != 0) {
         fprintf(stderr, "deneb-printsvc: motion serial unavailable\n");
-        deneb_print_service_close(&svc);
-        return 1;
+        rc = 1;
+        goto out;
     }
     if (dry_run) {
         fprintf(stderr, "deneb-printsvc: dry-run mode; motion serial disabled\n");
     }
 
-    return deneb_printsvc_ipc_run(&svc);
+    rc = deneb_printsvc_ipc_run(&svc, &stopping);
+out:
+    deneb_print_service_close(&svc);
+    deneb_diagnostics_log_close();
+    return rc;
 }

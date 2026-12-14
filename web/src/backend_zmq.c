@@ -20,6 +20,7 @@
 #include "pending_job_file.h"
 #include "print_backend_route.h"
 #include "print_history.h"
+#include "history_queue.h"
 #include "print_job_file.h"
 #include "print_state_rules.h"
 #include "status_state.h"
@@ -45,9 +46,7 @@ static int pending_dispatch_job(void *ctx,
     (void)ctx;
     if (!plan)
         return -1;
-    return backend_zmq_send_job(plan->path, plan->source, plan->uuid,
-                                plan->cloud_job_id, plan->bed_target,
-                                plan->nozzle_target);
+    return backend_zmq_send_job(plan);
 }
 
 int backend_zmq_send_pending_instruction(const char *uuid, const char *instruction)
@@ -224,13 +223,9 @@ int backend_zmq_send_command(const char *cmd, const char *args)
 int backend_zmq_send_gcode(const char *gcode) { (void)gcode; return 0; }
 int backend_zmq_send_gcodes(const char *const *gcodes, size_t count) { (void)gcodes; (void)count; return 0; }
 int backend_zmq_send_macro(const char *macro) { (void)macro; return 0; }
-int backend_zmq_send_job(const char *path, const char *source,
-                         const char *uuid, const char *cloud_job_id,
-                         float bed_target,
-                         float head_target)
+int backend_zmq_send_job(const deneb_print_job_start_plan_t *plan)
 {
-    (void)path; (void)source; (void)uuid; (void)cloud_job_id;
-    (void)bed_target; (void)head_target;
+    (void)plan;
 #ifdef DENEB_TEST_TRACE_PENDING
     return trace_command("JOB");
 #else
@@ -309,6 +304,8 @@ static void log_status_transition(const printer_state_t *curr)
     deneb_status_transition_t transition;
 
     if (!had_previous_status) {
+        /* A job already in progress may have started on a different card.
+         * Only an observed idle-to-printing transition can pin approval. */
         previous_state = *curr;
         had_previous_status = 1;
         return;
@@ -338,11 +335,12 @@ static void log_status_transition(const printer_state_t *curr)
 
         append_print_history(&previous_state, transition.completion_label);
         deneb_print_preheat_tracker_init(&preheat_tracker);
-        if (deneb_pending_job_file_clear_default() == 0)
-            fprintf(stderr, "deneb-api: removed pending job metadata after print end\n");
     }
 
     if (transition.print_started) {
+#ifdef DENEB_IMAGE_STORAGE
+        history_queue_begin();
+#endif
         fprintf(stderr, "deneb-api: print started (filename=%s, req=%s)\n",
                 curr->filename[0] ? curr->filename : "(unknown)",
                 curr->current_req[0] ? curr->current_req : "unknown");
@@ -382,8 +380,12 @@ static void append_print_history(const printer_state_t *prev,
     entry.progress = prev->progress;
     entry.started_at = (long long)current_print_start_time;
     entry.finished_at = (long long)time(NULL);
+#ifdef DENEB_IMAGE_STORAGE
+    history_queue_finish(&entry);
+#else
     if (deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry) != 0)
         fprintf(stderr, "deneb-api: failed to save completed print history\n");
+#endif
     current_print_start_time = 0;
 }
 
@@ -588,6 +590,9 @@ bool backend_zmq_poll(void)
 {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
+#ifdef DENEB_IMAGE_STORAGE
+    history_queue_retry(now.tv_sec);
+#endif
     if (deneb_status_state_expire(&state, (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000)))
         ++status_revision;
     if (!status_sock) return false;
@@ -851,22 +856,17 @@ int backend_zmq_send_macro(const char *macro)
     return backend_zmq_send_frame(buf, (size_t)len);
 }
 
-int backend_zmq_send_job(const char *path, const char *source,
-                         const char *uuid, const char *cloud_job_id,
-                         float bed_target,
-                         float head_target)
+int backend_zmq_send_job(const deneb_print_job_start_plan_t *plan)
 {
     char buf[4096];
-    int len = deneb_command_format_job(path, source, uuid, cloud_job_id,
-                                       bed_target, head_target, buf,
-                                       sizeof(buf));
+    int len = deneb_command_format_job(plan, buf, sizeof(buf));
     if (len < 0) {
         fprintf(stderr, "backend_zmq: job payload too large\n");
         return -1;
     }
     int rc = backend_zmq_send_frame(buf, (size_t)len);
     if (rc == 0)
-        retain_backend_filename(path);
+        retain_backend_filename(plan->path);
     return rc;
 }
 
@@ -887,6 +887,11 @@ int backend_zmq_abort(void)
 
 void backend_zmq_deinit(void)
 {
+#ifdef DENEB_IMAGE_STORAGE
+    history_queue_close();
+#endif
+    had_previous_status = 0;
+    current_print_start_time = 0;
     if (status_sock) { zmq_close(status_sock); status_sock = NULL; }
     if (rpc_sock) { zmq_close(rpc_sock); rpc_sock = NULL; }
     if (zmq_ctx) { zmq_ctx_term(zmq_ctx); zmq_ctx = NULL; }

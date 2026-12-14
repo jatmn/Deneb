@@ -15,6 +15,28 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 #undef mbedtls_ssl_write
 #include <assert.h>
 
+#ifdef DENEB_IMAGE_STORAGE
+#include "sd_card.h"
+#include <fcntl.h>
+static bool approved = true;
+int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    if (!approved)
+        return -1;
+    lease->volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    return lease->volume < 0 ? -1 : 0;
+}
+bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
+{
+    return approved && lease->volume >= 0;
+}
+void deneb_sd_release(deneb_sd_lease_t *lease)
+{
+    assert(!close(lease->volume));
+    lease->volume = -1;
+}
+#endif
+
 #define PRINTERS "/cluster-api/v1/printers"
 #define JOBS "/cluster-api/v1/print_jobs"
 #define STATUS "/api/v1/printer/status"
@@ -223,6 +245,10 @@ static void test_profile_fallback(void)
     assert(strstr(out, "\"guid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\""));
     assert(strstr(out, "\"material\":\"PETG\"") && strstr(out, "\"brand\":\"Fixture\""));
     assert(strstr(out, "\"color\":\"Amber\"") && strstr(out, "\"print_core_id\":\"0.6 mm\""));
+    approved = false;
+    assert(build_status_response(out, sizeof(out)));
+    assert(!strstr(out, "Fixture") && !strstr(out, "Amber"));
+    approved = true;
 #else
     assert(strstr(out, "\"guid\":\"60636bb4-518f-42e7-8237-fe77b194ebe0\""));
     assert(strstr(out, "\"material\":\"ABS\"") && strstr(out, "\"print_core_id\":\"0.25 mm\""));

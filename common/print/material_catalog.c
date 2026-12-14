@@ -1,15 +1,18 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "material_catalog.h"
+#include "sd_card.h"
 
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <stdint.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -171,6 +174,13 @@ static int displayable(const char *s)
     return 1;
 }
 
+/* Labels go directly into JSON strings. Keep quotes, escapes and control
+ * bytes out of every field, both on publication and on readback. */
+static bool safe_labels(const deneb_material_record_t *record)
+{
+    return displayable(record->brand) && displayable(record->type) && displayable(record->color);
+}
+
 static int parse_material_fd(int fd, char *guid, size_t guid_sz,
                              int *version, deneb_material_record_t *record)
 {
@@ -233,8 +243,7 @@ static int parse_material_fd(int fd, char *guid, size_t guid_sz,
     }
 
 done:
-    if (extra[0].done != 1 || extra[1].done != 1 || extra[2].done != 1 ||
-        !displayable(record->brand) || !displayable(record->type) || !displayable(record->color))
+    if (extra[0].done != 1 || extra[1].done != 1 || extra[2].done != 1)
         record->brand[0] = '\0';
     return result;
 }
@@ -297,7 +306,7 @@ int deneb_material_catalog_read(int directory, const char *name, deneb_material_
     int n = 0;
     if (sscanf(data + end, ",\"brand\":\"%39[^\"]\",\"type\":\"%39[^\"]\",\"color\":\"%39[^\"]\"}%n",
                record->brand, record->type, record->color, &n) != 3 || !n || data[end+n] ||
-        !displayable(record->brand) || !displayable(record->type) || !displayable(record->color))
+        !safe_labels(record))
         return -1;
     return 0;
 }
@@ -309,40 +318,211 @@ int deneb_material_catalog_prefer(const deneb_material_record_t *candidate,
            candidate->version > current->version : strcmp(candidate->guid, current->guid) < 0;
 }
 
-int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record)
+#ifdef DENEB_IMAGE_STORAGE
+static bool current_catalog(const deneb_sd_lease_t *lease, int dir);
+#endif
+
+DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease,
+                                 deneb_catalog_status_t *status)
 {
-    if (!record || !deneb_material_catalog_guid_is_safe(guid))
-        return -1;
-    int dir = open(DENEB_MATERIAL_CATALOG_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    if (dir < 0)
-        return -1;
-    char name[70];
-    snprintf(name, sizeof(name), "%s.json", guid);
-    DIR *entries = fdopendir(dir);
-    if (!entries) {
-        close(dir);
-        return -1;
+    if (status)
+        *status = DENEB_CATALOG_ERROR;
+    if (!path || !lease)
+        return NULL;
+#ifdef DENEB_IMAGE_STORAGE
+    if (strcmp(path, DENEB_MATERIAL_CATALOG_DIR))
+        return NULL;
+    int result = deneb_sd_acquire_ready(lease);
+    if (result) {
+        if (status && result == DENEB_SD_LEASE_ABSENT)
+            *status = DENEB_CATALOG_OK;
+        if (status && result == DENEB_SD_LEASE_READ_ONLY)
+            *status = DENEB_CATALOG_READ_ONLY;
+        return NULL;
     }
-    int rc = -1;
-    struct dirent *ent;
-    while ((ent = readdir(entries))) {
-        deneb_material_record_t candidate;
-        if (strcasecmp(name, ent->d_name) ||
-            deneb_material_catalog_read(dir, ent->d_name, &candidate))
-            continue;
-        if (rc || deneb_material_catalog_prefer(&candidate, record)) {
-            *record = candidate;
-            rc = 0;
-        }
+    int fd = openat(lease->volume, DENEB_MATERIAL_CATALOG_NAME,
+                    O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
+#else
+    int fd = open(path, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
+#endif
+    bool missing = fd < 0 && errno == ENOENT;
+    DIR *entries = NULL;
+    if (fd >= 0) {
+#ifdef DENEB_IMAGE_STORAGE
+        if (current_catalog(lease, fd))
+#endif
+            entries = fdopendir(fd);
+        if (!entries)
+            close(fd);
     }
-    closedir(entries);
-    return rc;
+    if (status && (entries || missing))
+        *status = DENEB_CATALOG_OK;
+#ifdef DENEB_IMAGE_STORAGE
+    if (!entries)
+        deneb_sd_release(lease);
+#endif
+    return entries;
 }
 
-int deneb_material_catalog_store_file(const char *path,
-                                      const char *catalog_dir,
-                                      char *guid, size_t guid_sz,
-                                      int *version)
+bool deneb_material_catalog_finish(DIR *entries, deneb_sd_lease_t *lease)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    bool current = current_catalog(lease, dirfd(entries));
+    deneb_sd_release(lease);
+#else
+    (void)lease;
+    bool current = true;
+#endif
+    return closedir(entries) == 0 && current;
+}
+
+DIR *deneb_material_catalog_pin(const char *guid, deneb_material_record_t *record,
+                                deneb_sd_lease_t *lease, bool *missing)
+{
+    if (missing)
+        *missing = false;
+    if (!record || !deneb_material_catalog_guid_is_safe(guid))
+        return NULL;
+    /* A selected profile needs its catalog. Both absent and busy media
+     * make the selection unverifiable until the catalog is accessible. */
+    DIR *entries = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, lease, NULL);
+    if (!entries)
+        return NULL;
+    int dir = dirfd(entries);
+#ifdef DENEB_IMAGE_STORAGE
+    if (flock(dir, LOCK_SH | LOCK_NB)) {
+        deneb_material_catalog_finish(entries, lease);
+        return NULL;
+    }
+#endif
+    char name[70];
+    snprintf(name, sizeof(name), "%s.json", guid);
+    bool found = false, failed = false;
+    struct dirent *ent;
+    for (;;) {
+        errno = 0;
+        ent = readdir(entries);
+        if (!ent) {
+            failed = errno != 0;
+            break;
+        }
+        deneb_material_record_t candidate;
+        if (strcasecmp(name, ent->d_name))
+            continue;
+        if (deneb_material_catalog_read(dir, ent->d_name, &candidate)) {
+            failed = true;
+            break;
+        }
+        if (!found || deneb_material_catalog_prefer(&candidate, record)) {
+            *record = candidate;
+            found = true;
+        }
+    }
+    if (failed || !found
+#ifdef DENEB_IMAGE_STORAGE
+        || !current_catalog(lease, dir)
+#endif
+    ) {
+        bool current = deneb_material_catalog_finish(entries, lease);
+        if (missing)
+            *missing = current && !failed && !found;
+        memset(record, 0, sizeof(*record));
+        return NULL;
+    }
+    return entries;
+}
+
+int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record)
+{
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    DIR *entries = deneb_material_catalog_pin(guid, record, &lease, NULL);
+    if (!entries)
+        return -1;
+    if (!deneb_material_catalog_finish(entries, &lease)) {
+        memset(record, 0, sizeof(*record));
+        return -1;
+    }
+    return 0;
+}
+
+enum { IMPORT_SLOTS = 64 };
+
+#ifdef DENEB_IMAGE_STORAGE
+static bool current_catalog(const deneb_sd_lease_t *lease, int dir)
+{
+    struct stat opened, named, volume;
+    return deneb_sd_lease_current(lease) && !fstat(dir, &opened) &&
+           !fstat(lease->volume, &volume) && opened.st_dev == volume.st_dev &&
+           !fstatat(lease->volume, DENEB_MATERIAL_CATALOG_NAME, &named, AT_SYMLINK_NOFOLLOW) &&
+           opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
+}
+
+/* Interrupted imports can survive a reboot. Ignore only the scratch names
+ * produced by store_at and leave the contents of reused media alone. */
+static bool import_scratch_name(const char *name)
+{
+    static const char prefix[] = ".import-";
+    if (strncmp(name, prefix, sizeof(prefix) - 1))
+        return false;
+    const char *pid = name + sizeof(prefix) - 1;
+    if (*pid < '1' || *pid > '9')
+        return false;
+    char *end;
+    if (strtoul(pid, &end, 10) > INT_MAX || *end != '-')
+        return false;
+    const char *slot = end + 1;
+    if (*slot < '0' || *slot > '9' || (*slot == '0' && slot[1]))
+        return false;
+    return strtoul(slot, &end, 10) < IMPORT_SLOTS && !*end;
+}
+
+/* Update the same spelling that readers select, including when an older
+ * installation already has aliases. Keep the filename and JSON in sync. */
+static bool select_destination(int dir, const char *name, int version,
+                               deneb_material_record_t *current)
+{
+    int fd = openat(dir, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    DIR *entries = fdopendir(fd);
+    if (!entries) {
+        close(fd);
+        return false;
+    }
+    /* Cura saves and USB imports share the same lock and quota.
+     * Count aliases and unrelated entries but exclude scratch files. */
+    unsigned used = 0;
+    bool valid = false;
+    for (;;) {
+        errno = 0;
+        struct dirent *ent = readdir(entries);
+        if (!ent) {
+            valid = !errno && (used < DENEB_MATERIAL_CARD_LIMIT || current->guid[0]);
+            break;
+        }
+        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..") ||
+            import_scratch_name(ent->d_name))
+            continue;
+        if (used < DENEB_MATERIAL_CARD_LIMIT)
+            ++used;
+        if (strcasecmp(name, ent->d_name))
+            continue;
+        struct stat st;
+        deneb_material_record_t record;
+        if (fstatat(dir, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
+            !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+            deneb_material_catalog_read(dir, ent->d_name, &record) || record.version > version)
+            break;
+        if (!current->guid[0] || deneb_material_catalog_prefer(&record, current))
+            *current = record;
+    }
+    return !closedir(entries) && valid;
+}
+#endif
+
+static int store_at(int root, const char *catalog_dir, const char *path,
+                    char *guid, size_t guid_sz, int *version,
+                    const deneb_sd_lease_t *lease)
 {
     char name[70], data[320];
     deneb_material_record_t record = {0};
@@ -352,30 +532,86 @@ int deneb_material_catalog_store_file(const char *path,
     if (parse_material(path, guid, guid_sz, version, &record) < 0)
         return -1;
 
-    if (mkdir(catalog_dir, 0755) < 0 && errno != EEXIST)
+    if (mkdirat(root, catalog_dir, 0755) < 0 && errno != EEXIST)
         return -1;
 
-    int dir = open(catalog_dir, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
+    int dir = openat(root, catalog_dir, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
     if (dir < 0)
         return -1;
+    if (lease) {
+        struct stat volume, folder;
+        if (fstat(root, &volume) || fstat(dir, &folder) || volume.st_dev != folder.st_dev) {
+            close(dir);
+            return -1;
+        }
+    }
+    const char *stored_guid = guid;
     snprintf(name, sizeof(name), "%s.json", guid);
-    int n = record.brand[0] ?
+#ifdef DENEB_IMAGE_STORAGE
+    /* USB import and Web upload are separate processes. Keep the lock
+     * from case-insensitive version selection through publication. */
+    deneb_material_record_t current = {0};
+    if (flock(dir, LOCK_EX | LOCK_NB) || !select_destination(dir, name, *version, &current)) {
+        close(dir);
+        return -1;
+    }
+    if (current.guid[0]) {
+        stored_guid = current.guid;
+        snprintf(name, sizeof(name), "%s.json", stored_guid);
+    }
+#endif
+    int n = safe_labels(&record) ?
         snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\",\"type\":\"%s\",\"color\":\"%s\"}",
-                 guid, *version, record.brand, record.type, record.color) :
-        snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d}", guid, *version);
+                 stored_guid, *version, record.brand, record.type, record.color) :
+        snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d}", stored_guid, *version);
     char temp[40];
-    snprintf(temp, sizeof(temp), ".import-%ld", (long)getpid());
-    int fd = openat(dir, temp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0644);
+    int fd = -1;
+    for (unsigned i = 0; i < IMPORT_SLOTS; ++i) {
+        snprintf(temp, sizeof(temp), ".import-%ld-%u", (long)getpid(), i);
+        fd = openat(dir, temp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0644);
+        if (fd >= 0 || errno != EEXIST)
+            break;
+    }
     int rc = -1;
     if (fd >= 0) {
         int ok = n > 0 && (size_t)n < sizeof(data) && write(fd, data, n) == n;
-        if (!close(fd) && ok)
+#ifdef DENEB_IMAGE_STORAGE
+        ok = ok && !fsync(fd);
+#endif
+        if (!close(fd) && ok) {
+#ifdef DENEB_IMAGE_STORAGE
+            if (current_catalog(lease, dir))
+                rc = renameat(dir, temp, dir, name);
+#else
             rc = renameat(dir, temp, dir, name);
+#endif
+        }
         if (rc)
             unlinkat(dir, temp, 0);
+#ifdef DENEB_IMAGE_STORAGE
+        else if (fsync(dir) || fsync(root) || !current_catalog(lease, dir))
+            rc = DENEB_MATERIAL_UNCONFIRMED;
+#endif
     }
     close(dir);
     return rc;
+}
+
+int deneb_material_catalog_store_file(const char *path, const char *catalog_dir,
+                                      char *guid, size_t guid_sz, int *version)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    if (!catalog_dir || strcmp(catalog_dir, DENEB_MATERIAL_CATALOG_DIR) ||
+        deneb_sd_acquire_ready(&lease))
+        return -1;
+    int rc = store_at(lease.volume, DENEB_MATERIAL_CATALOG_NAME, path, guid,
+                      guid_sz, version, &lease);
+    deneb_sd_release(&lease);
+    return rc;
+#else
+    return store_at(AT_FDCWD, catalog_dir, path, guid, guid_sz, version, NULL);
+#endif
 }
 
 int deneb_material_catalog_store_uploaded_file_to_dir(const char *path,
@@ -409,7 +645,7 @@ int deneb_material_catalog_import_tree(const char *root,
                                        int *imported)
 {
     DIR *dir;
-    struct dirent *ent;
+    int result = 0;
 
     if (!root || !catalog_dir || !imported || max_depth < 0)
         return -1;
@@ -418,7 +654,14 @@ int deneb_material_catalog_import_tree(const char *root,
     if (!dir)
         return -1;
 
-    while ((ent = readdir(dir)) != NULL) {
+    for (;;) {
+        errno = 0;
+        struct dirent *ent = readdir(dir);
+        if (!ent) {
+            if (errno)
+                result = -1;
+            break;
+        }
         char path[512];
         struct stat st;
 
@@ -426,31 +669,36 @@ int deneb_material_catalog_import_tree(const char *root,
             continue;
 
         if (snprintf(path, sizeof(path), "%s/%s", root, ent->d_name) >=
-            (int)sizeof(path))
+            (int)sizeof(path) || lstat(path, &st) < 0) {
+            result = -1;
             continue;
-        if (lstat(path, &st) < 0)
-            continue;
+        }
 
-        if (S_ISDIR(st.st_mode)) {
-            if (max_depth > 0) {
-                deneb_material_catalog_import_tree(path, catalog_dir,
-                                                   max_depth - 1, imported);
-            }
+        int rc = 0;
+        if (S_ISDIR(st.st_mode) && max_depth > 0) {
+            rc = deneb_material_catalog_import_tree(path, catalog_dir,
+                                                    max_depth - 1, imported);
         } else if (S_ISREG(st.st_mode) &&
                    deneb_material_catalog_file_is_candidate(ent->d_name)) {
             char guid[64];
             int version = 0;
 
-            if (deneb_material_catalog_store_file(path, catalog_dir,
-                                                  guid, sizeof(guid),
-                                                  &version) == 0) {
+            rc = deneb_material_catalog_store_file(path, catalog_dir,
+                                                   guid, sizeof(guid), &version);
+            if (!rc)
                 (*imported)++;
-            }
         }
+        if (rc == DENEB_MATERIAL_UNCONFIRMED) {
+            closedir(dir);
+            return rc;
+        }
+        /* Keep independent profiles importable, but never let a later
+         * successful save mask a refusal in this directory or a child. */
+        if (rc < 0)
+            result = -1;
     }
 
-    closedir(dir);
-    return 0;
+    return closedir(dir) ? -1 : result;
 }
 
 /* The generated built-in array has one compact object per GUID. Retain
@@ -495,13 +743,20 @@ int deneb_material_catalog_build_response(const char *stock_json,
 
     catalog_row_t *rows = NULL;
     size_t count = 0, capacity = 0;
-    int fd = catalog_dir ? open(catalog_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) : -1;
-    DIR *dir = fd < 0 ? NULL : fdopendir(fd);
-    if (fd >= 0 && !dir)
-        close(fd);
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    deneb_catalog_status_t status;
+    DIR *dir = deneb_material_catalog_open(catalog_dir, &lease, &status);
+    if (status == DENEB_CATALOG_ERROR)
+        goto failed;
     if (dir) {
-        struct dirent *ent;
-        while ((ent = readdir(dir))) {
+        for (;;) {
+            errno = 0;
+            struct dirent *ent = readdir(dir);
+            if (!ent) {
+                if (errno)
+                    goto failed;
+                break;
+            }
             deneb_material_record_t saved;
             if (ent->d_name[0] == '.' || !strstr(ent->d_name, ".json") ||
                 deneb_material_catalog_read(dirfd(dir), ent->d_name, &saved) ||
@@ -519,8 +774,10 @@ int deneb_material_catalog_build_response(const char *stock_json,
             memcpy(rows[count].guid, saved.guid, sizeof(saved.guid));
             rows[count++].version = saved.version;
         }
-        closedir(dir);
+        bool current = deneb_material_catalog_finish(dir, &lease);
         dir = NULL;
+        if (!current)
+            goto failed;
     }
     if (count > 1)
         qsort(rows, count, sizeof(*rows), compare_rows);
@@ -549,10 +806,10 @@ int deneb_material_catalog_build_response(const char *stock_json,
     free(rows);
     *out = body;
     *out_len = pos;
-    return 0;
+    return status;
 failed:
     if (dir)
-        closedir(dir);
+        deneb_material_catalog_finish(dir, &lease);
     free(rows);
     return -1;
 }

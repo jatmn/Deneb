@@ -9,7 +9,9 @@
 #include "ui_theme.h"
 #include "lvgl.h"
 #include "system_language.h"
+#include "settings_store.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,29 +21,38 @@ static int show_saved_message = 0;
 
 extern const screen_ops_t screen_language;
 
-static int valid_lang_code(const char *lang)
+static int persist_lang_code(const char *lang)
 {
-    return deneb_system_language_code_is_valid(lang);
-}
-
-static void persist_lang_code(const char *lang)
-{
+#ifdef DENEB_IMAGE_BOOT
+    char assignment[64];
+    int n = snprintf(assignment, sizeof(assignment), "deneb.system.language=%s", lang);
+    if (n < 0 || (size_t)n >= sizeof(assignment))
+        return -1;
+    return deneb_settings_save("deneb.system.language", assignment);
+#else
     char cmd[128];
 
     if (deneb_system_language_format_save_command(lang, cmd,
                                                   sizeof(cmd)) != 0)
-        return;
-    system(cmd);
+        return -1;
+    return system(cmd);
+#endif
 }
 
 static void lang_btn_cb(lv_event_t *e)
 {
     const char *lang = (const char *)lv_event_get_user_data(e);
 
-    if (!valid_lang_code(lang))
+    if (!deneb_system_language_code_is_valid(lang))
         return;
 
-    persist_lang_code(lang);
+    int result = persist_lang_code(lang);
+    if (result != 0) {
+        lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
+        lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_WARN), 0);
+        lv_obj_scroll_to_view(status_label, LV_ANIM_OFF);
+        return;
+    }
     locale_set(lang);
     show_saved_message = 1;
     screen_mgr_rebuild_stack();

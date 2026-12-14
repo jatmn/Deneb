@@ -530,6 +530,11 @@ require_config_y CONFIG_TARGET_ramips
 require_config_y CONFIG_TARGET_ramips_mt76x8
 require_config_y CONFIG_TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect
 require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
+if (( interactive_ram )); then
+    require_config_y CONFIG_PACKAGE_kmod-fs-ext4
+    require_config_y CONFIG_PACKAGE_kmod-fs-vfat
+    require_config_y CONFIG_PACKAGE_kmod-usb-storage
+fi
 if (( install_candidate )); then
     require_config_y CONFIG_TARGET_ROOTFS_SQUASHFS
 else

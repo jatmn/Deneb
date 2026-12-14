@@ -38,7 +38,8 @@ function start(binary, args, cwd, mode) {
 
 function getJobs(socketPath) {
     return new Promise((resolve, reject) => {
-        const req = http.get({ socketPath, path: '/api/v1/deneb/print_jobs', agent: false }, (res) => {
+        const req = http.get({ socketPath, path: '/api/v1/deneb/print_jobs',
+            headers: { 'X-Deneb-HTTPS': '1' }, agent: false }, (res) => {
             const chunks = [];
             res.on('data', (chunk) => chunks.push(chunk));
             res.on('error', reject);
@@ -81,6 +82,7 @@ async function main() {
     const socket = path.join(root, 'api.sock');
     try {
         fs.mkdirSync(directory);
+        fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
         const limit = Number(execFileSync(writerBinary, ['limit'], { cwd: root, encoding: 'utf8' }));
         start(apiBinary, [], root, 'normal');
         await withinDeadline('API socket did not start', () => fs.existsSync(socket));

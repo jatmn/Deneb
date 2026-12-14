@@ -3,6 +3,14 @@
 #define DENEB_PRINT_JOB_REVIEW_H
 
 #include "print_job_file.h"
+#include "sha256.h"
+#include <sys/stat.h>
+
+/* Both the preview and admission hash this identity followed by the
+ * metadata window and its one lookahead byte. */
+#define DENEB_REVIEW_BYTES (DENEB_METADATA_SCAN_LIMIT + 1U)
+int deneb_print_job_review_init(deneb_sha256_t *sha, const struct stat *identity);
+int deneb_print_job_identity_current(int fd, const struct stat *original);
 
 /* Leaves the stream offset unchanged. The token covers file identity and
  * the bounded review window, not G-code beyond the metadata scanner. */

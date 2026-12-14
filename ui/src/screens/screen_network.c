@@ -11,6 +11,7 @@
 #include "eth_setup.h"
 #include "net_utils.h"
 #include "ui_theme.h"
+#include "preview_menu.h"
 #include "lvgl.h"
 
 #include <stdio.h>
@@ -21,10 +22,11 @@
 #include <unistd.h>
 
 static lv_obj_t *network_screen = NULL;
-static lv_obj_t *status_label = NULL;
 static lv_obj_t *hostname_label = NULL;
 static lv_obj_t *wifi_status_label = NULL;
 static lv_obj_t *eth_status_label = NULL;
+#ifndef DENEB_RAM_PREVIEW
+static lv_obj_t *status_label = NULL;
 static lv_obj_t *wifi_switch = NULL;
 static lv_obj_t *import_wifi_btn = NULL;
 static lv_obj_t *import_eth_btn = NULL;
@@ -39,6 +41,7 @@ static const char *import_result_key;
 static char import_result_argument[WIFI_SETUP_MAX_SSID];
 static bool wifi_toggle_enable;
 static wifi_result_t wifi_toggle_result;
+#endif
 #ifdef BACKEND_COMM_STUB
 static int catalog_placeholder_mode = 0;
 
@@ -48,6 +51,7 @@ void screen_network_set_catalog_placeholder_mode(int enabled)
 }
 #endif
 
+#ifndef DENEB_RAM_PREVIEW
 static void set_status_text(const char *text)
 {
     if (!status_label)
@@ -85,6 +89,7 @@ static bool network_busy(void)
 {
     return import_timer || wifi_toggle_timer;
 }
+#endif
 
 /* ------------------------------------------------------------------ */
 /* UI refresh                                                          */
@@ -120,6 +125,14 @@ static void refresh_eth_status(void)
     lv_label_set_text(eth_status_label, status);
 }
 
+#ifdef DENEB_RAM_PREVIEW
+static void refresh_connections(lv_event_t *e)
+{
+    (void)e;
+    refresh_wifi_status();
+    refresh_eth_status();
+}
+#else
 static void refresh_wifi_switch(void)
 {
     if (!wifi_switch)
@@ -344,6 +357,7 @@ static void wifi_switch_cb(lv_event_t *e)
 /* Screen create/destroy                                               */
 /* ------------------------------------------------------------------ */
 
+#endif
 static void create_status_row(lv_obj_t *parent, const char *label_text,
                               uint32_t value_color, lv_obj_t **value_out)
 {
@@ -365,6 +379,7 @@ static void create_status_row(lv_obj_t *parent, const char *label_text,
     lv_obj_set_style_text_align(*value_out, LV_TEXT_ALIGN_RIGHT, 0);
 }
 
+#ifndef DENEB_RAM_PREVIEW
 static void create_action_btn(lv_obj_t *parent, const char *icon,
                               uint32_t icon_color, const char *text,
                               lv_event_cb_t cb, lv_obj_t **btn_out)
@@ -396,6 +411,7 @@ static void create_wifi_switch(lv_obj_t *parent)
                         NULL);
     refresh_wifi_switch();
 }
+#endif
 
 static lv_obj_t *network_create(void)
 {
@@ -439,6 +455,15 @@ static lv_obj_t *network_create(void)
                       UI_COLOR_TEXT, &eth_status_label);
     refresh_eth_status();
 
+#ifdef DENEB_RAM_PREVIEW
+    preview_notice(network_screen);
+    ui_create_btn(network_screen, 300, 34, locale_get("admin.refresh"),
+                  &deneb_font_12, UI_BTN_DEFAULT, refresh_connections, NULL, NULL);
+    preview_locked_row(network_screen, LV_SYMBOL_WIFI, "network.wifi_power");
+    preview_locked_row(network_screen, LV_SYMBOL_WIFI, "network.import_wifi");
+    preview_locked_row(network_screen, LV_SYMBOL_USB, "network.import_eth");
+    preview_locked_row(network_screen, LV_SYMBOL_REFRESH, "network.reset_eth");
+#else
     create_wifi_switch(network_screen);
 
     create_action_btn(network_screen, LV_SYMBOL_WIFI, UI_COLOR_CYAN,
@@ -462,25 +487,28 @@ static lv_obj_t *network_create(void)
 
     refresh_buttons();
 
+#endif
     return network_screen;
 }
 
 static void network_destroy(void)
 {
+#ifndef DENEB_RAM_PREVIEW
     if (import_timer) {
         for (int i = 0; i < 30 &&
              atomic_load_explicit(&job_running, memory_order_acquire); i++)
             usleep(100000);
     }
-    network_screen = NULL;
     status_label = NULL;
-    hostname_label = NULL;
-    wifi_status_label = NULL;
-    eth_status_label = NULL;
     wifi_switch = NULL;
     import_wifi_btn = NULL;
     import_eth_btn = NULL;
     reset_eth_btn = NULL;
+#endif
+    network_screen = NULL;
+    hostname_label = NULL;
+    wifi_status_label = NULL;
+    eth_status_label = NULL;
 }
 
 const screen_ops_t screen_network = {

@@ -39,6 +39,9 @@ Deneb.ui = {
         case 'setup':
             html = this.pages.setup();
             break;
+        case 'login':
+            html = this.pages.login();
+            break;
         default:
             return;
         }
@@ -240,6 +243,30 @@ Deneb.ui = {
         if (history && hasJobsData) {
             var hist = data.history || [];
             history.textContent = '';
+            if (data.history_blocked) {
+                history.appendChild(this.createJobsEmpty('web.jobs.history_blocked',
+                    'History could not be saved. Check the microSD card for leftover history files.'));
+            }
+            if (data.history_unavailable) {
+                history.appendChild(this.createJobsEmpty('web.jobs.history_unavailable',
+                    'Print history is unavailable. Check the microSD card.'));
+            }
+            if (data.history_unconfirmed) {
+                history.appendChild(this.createJobsEmpty('web.jobs.history_unconfirmed',
+                    'Some history saves could not be confirmed. Check the microSD card.'));
+            }
+            if (data.history_pending) {
+                history.appendChild(this.createJobsEmpty('web.jobs.history_pending',
+                    'Some completed jobs are waiting to be saved.'));
+            }
+            if (data.history_overflow_dropped) {
+                history.appendChild(this.createJobsEmpty('web.jobs.history_dropped',
+                    'The history queue filled up. Some completed jobs could not be saved.'));
+            }
+            if (data.history_approval_dropped) {
+                history.appendChild(this.createJobsEmpty('web.jobs.history_approval_dropped',
+                    'Some jobs were omitted from history because Deneb could not verify the original microSD card.'));
+            }
             if (hist.length > 0) {
                 for (var i = hist.length - 1; i >= 0; i--) {
                     var job = hist[i];
@@ -253,7 +280,7 @@ Deneb.ui = {
                         job.state || ''
                     ));
                 }
-            } else {
+            } else if (!history.firstChild) {
                 history.appendChild(this.createJobsEmpty('web.jobs.no_history', 'No print history yet'));
             }
         }
@@ -553,6 +580,15 @@ Deneb.ui = {
                 '<dt>API</dt><dd>UltiMaker REST API v1</dd>' +
                 '<dt>License</dt><dd>MPL-2.0</dd>' +
                 '</dl></div>';
+        },
+
+        login: function() {
+            return '<form class="card setup-page" onsubmit="event.preventDefault(); Deneb.signIn()">' +
+                '<h1>Deneb</h1>' +
+                '<label for="login-password" data-i18n="web.login.password">Web password</label>' +
+                '<input type="password" class="input" id="login-password" required autocomplete="current-password">' +
+                '<button type="submit" id="login-submit" class="btn-primary btn-block" data-i18n="web.login.submit">Sign in</button>' +
+                '</form>';
         },
 
         setup: function() {

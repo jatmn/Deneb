@@ -4,6 +4,7 @@
 #include "command_format.h"
 #include "json_file.h"
 #include "print_state_rules.h"
+#include "sha256.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -14,6 +15,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/random.h>
 #include <unistd.h>
 
 void deneb_pending_job_file_init(deneb_pending_job_file_t *job)
@@ -60,9 +62,14 @@ static int read_file(const char *path, char *buf, size_t buf_sz, size_t *out_len
     if (!path || !buf || buf_sz < 2)
         return -1;
 
-    f = fopen(path, "rb");
-    if (!f)
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
         return -1;
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || !(f = fdopen(fd, "rb"))) {
+        close(fd);
+        return -1;
+    }
 
     n = fread(buf, 1, buf_sz - 1, f);
     if (ferror(f) || !feof(f)) {
@@ -467,7 +474,9 @@ int deneb_pending_job_file_lock(const char *path)
 {
     int fd = open_lock(path);
     if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        int error = errno;
         close(fd);
+        errno = error;
         return -1;
     }
     return fd;
@@ -480,28 +489,125 @@ int deneb_pending_job_file_lock(const char *path)
  * all three slots only after replacing the record. */
 enum { START_SLOT, CANCEL_SLOT, STOP_SLOT, SLOT_COUNT };
 
+/* The sender holds the queue flock through the RPC. Only the sender
+ * writes the verifier. Only the serial command loop writes the consumed
+ * digest, at a separate offset so a late receipt cannot replace a claim. */
+#define ATTEMPT_OFFSET (SLOT_COUNT * sizeof(unsigned))
+#define CONSUMED_OFFSET (ATTEMPT_OFFSET + 32)
+
+static void start_digest(deneb_start_attempt_t attempt, int tracker,
+                         const char *uuid, const char *path, uint8_t digest[32])
+{
+    deneb_sha256_t hash;
+    deneb_sha256_init(&hash);
+    deneb_sha256_update(&hash, (const uint8_t *)&attempt.high, sizeof(attempt.high));
+    deneb_sha256_update(&hash, (const uint8_t *)&attempt.low, sizeof(attempt.low));
+    deneb_sha256_update(&hash, (const uint8_t *)&tracker, sizeof(tracker));
+    deneb_sha256_update(&hash, (const uint8_t *)uuid, strlen(uuid) + 1);
+    deneb_sha256_update(&hash, (const uint8_t *)path, strlen(path) + 1);
+    deneb_sha256_final(&hash, digest);
+}
+
+static int match_start(int fd, const deneb_pending_job_key_t *key, uint8_t digest[32])
+{
+    uint8_t stored[32];
+    ssize_t n = pread(fd, stored, sizeof(stored), ATTEMPT_OFFSET);
+    if (!n)
+        return DENEB_COMMAND_STALE;
+    if (n != sizeof(stored))
+        return -1;
+    start_digest(key->attempt, key->tracker, key->uuid, key->path, digest);
+    return memcmp(stored, digest, sizeof(stored)) ? DENEB_COMMAND_STALE : 0;
+}
+
+static int consume_start(int fd, const deneb_pending_job_key_t *key)
+{
+    unsigned claims[SLOT_COUNT];
+    ssize_t n = pread(fd, claims, sizeof(claims), 0);
+    if (!n)
+        return DENEB_COMMAND_STALE;
+    if (n != sizeof(claims))
+        return -1;
+    if (claims[START_SLOT] != (unsigned)key->tracker + 1 ||
+        claims[CANCEL_SLOT] == claims[START_SLOT] || claims[STOP_SLOT] == claims[START_SLOT])
+        return DENEB_COMMAND_STALE;
+
+    uint8_t digest[32], consumed[32];
+    int rc = match_start(fd, key, digest);
+    if (rc)
+        return rc;
+    n = pread(fd, consumed, sizeof(consumed), CONSUMED_OFFSET);
+    if (n != 0 && n != sizeof(consumed))
+        return -1;
+    if (n && !memcmp(digest, consumed, sizeof(consumed)))
+        return DENEB_COMMAND_STALE;
+    return pwrite(fd, digest, sizeof(digest), CONSUMED_OFFSET) == sizeof(digest) ? 0 : -1;
+}
+
+int deneb_pending_job_file_consume_start(const deneb_pending_job_key_t *key)
+{
+    int fd = open_lock(DENEB_PENDING_JOB_PATH);
+    if (fd < 0)
+        return -1;
+    int rc = consume_start(fd, key);
+    close(fd);
+    return rc;
+}
+
 static int set_slot(int fd, size_t slot, unsigned value)
 {
     return pwrite(fd, &value, sizeof(value), slot * sizeof(value)) == sizeof(value)
         ? 0 : -1;
 }
 
-int deneb_pending_job_file_claim(int fd, const deneb_pending_job_action_plan_t *plan)
+static int check_claim(int fd, int job_tracker, int start)
 {
-    if (!plan || plan->tracker < 0)
+    if (job_tracker < 0)
         return -1;
     unsigned claims[SLOT_COUNT] = {0};
     ssize_t n = pread(fd, claims, sizeof(claims), 0);
     if (n < 0 || n % sizeof(unsigned) != 0)
         return -1;
 
-    unsigned tracker = (unsigned)plan->tracker + 1;
-    int start = plan->kind == DENEB_PENDING_JOB_ACTION_START;
+    unsigned tracker = (unsigned)job_tracker + 1;
     if (claims[CANCEL_SLOT] == tracker || claims[STOP_SLOT] == tracker ||
         (start && claims[START_SLOT] == tracker))
         return 1;
 
-    return set_slot(fd, start ? START_SLOT : CANCEL_SLOT, tracker);
+    return 0;
+}
+
+int deneb_pending_job_file_claim_start(int fd, int tracker, const char *uuid,
+                                       const char *path, deneb_start_attempt_t *out)
+{
+    if (!uuid || !path || !out)
+        return -1;
+    int rc = check_claim(fd, tracker, 1);
+    if (rc)
+        return rc;
+
+    deneb_start_attempt_t attempt;
+    uint8_t digest[32];
+    if (getrandom(&attempt, sizeof(attempt), GRND_NONBLOCK) != sizeof(attempt) ||
+        !attempt.high)
+        return -1;
+    start_digest(attempt, tracker, uuid, path, digest);
+    if (pwrite(fd, digest, sizeof(digest), ATTEMPT_OFFSET) != sizeof(digest) ||
+        set_slot(fd, START_SLOT, (unsigned)tracker + 1))
+        return -1;
+    *out = attempt;
+    return 0;
+}
+
+int deneb_pending_job_file_claim(int fd, deneb_pending_job_action_plan_t *plan)
+{
+    if (!plan)
+        return -1;
+    if (plan->kind == DENEB_PENDING_JOB_ACTION_START)
+        return deneb_pending_job_file_claim_start(fd, plan->tracker, plan->uuid,
+                                                  plan->path, &plan->attempt);
+    int rc = check_claim(fd, plan->tracker, 0);
+    return rc ? rc : set_slot(fd, CANCEL_SLOT, (unsigned)plan->tracker + 1);
 }
 
 void deneb_pending_job_file_release_claim(int fd, const deneb_pending_job_action_plan_t *plan)
@@ -581,6 +687,11 @@ int deneb_pending_job_file_conflict_prompt(
         prompt->nozzle.required = 1;
     } else {
         prompt->material = job->material;
+        /* Older pending jobs used the Cura ID as the display name. */
+        if (deneb_print_is_cluster_guid(prompt->material.loaded))
+            prompt->material.loaded[0] = '\0';
+        if (deneb_print_is_cluster_guid(prompt->material.target))
+            prompt->material.target[0] = '\0';
         prompt->nozzle = job->nozzle;
     }
     prompt->is_pending = deneb_pending_job_file_is_pending(job);
@@ -691,23 +802,25 @@ static int clear_locked(const char *path)
     return errno == ENOENT ? 0 : -1;
 }
 
-static int clear_matching(const char *path, const char *uuid, int (*confirm_idle)(void))
+static int clear_matching_locked(int fd, const char *path, const char *uuid,
+                                 int (*confirm_idle)(void), const deneb_pending_job_key_t *expected)
 {
-    int fd = deneb_pending_job_file_lock(path);
-    if (fd < 0)
-        return -1;
     if (uuid) {
         deneb_pending_job_file_t job;
         if (deneb_pending_job_file_load(path, &job) != 0 ||
             !deneb_pending_job_file_is_pending(&job)) {
             struct stat st;
             int missing = lstat(path, &st) != 0 && errno == ENOENT;
-            close(fd);
             return missing ? DENEB_COMMAND_STALE : -1;
         }
-        if (strcmp(job.uuid, uuid)) {
-            close(fd);
+        if (strcmp(job.uuid, uuid) ||
+            (expected && (job.tracker != expected->tracker || strcmp(job.path, expected->path))))
             return DENEB_COMMAND_STALE;
+        if (expected) {
+            uint8_t digest[32];
+            int rc = match_start(fd, expected, digest);
+            if (rc)
+                return rc;
         }
     }
     int result = confirm_idle ? confirm_idle() : 0;
@@ -715,20 +828,37 @@ static int clear_matching(const char *path, const char *uuid, int (*confirm_idle
         result = clear_locked(path);
     if (result == 0)
         result = ftruncate(fd, 0);
+    return result;
+}
+
+static int clear_matching(const char *path, const char *uuid, int (*confirm_idle)(void),
+                          const deneb_pending_job_key_t *expected)
+{
+    int fd = deneb_pending_job_file_lock(path);
+    if (fd < 0)
+        return expected && (errno == EWOULDBLOCK || errno == EINTR) ? 1 : -1;
+    int result = clear_matching_locked(fd, path, uuid, confirm_idle, expected);
     close(fd);
     return result;
 }
 
+int deneb_pending_job_file_rollback_locked(int fd, const char *uuid)
+{
+    if (fd < 0 || !deneb_print_is_job_uuid(uuid))
+        return -1;
+    return clear_matching_locked(fd, DENEB_PENDING_JOB_PATH, uuid, NULL, NULL);
+}
+
 int deneb_pending_job_file_clear(const char *path)
 {
-    return clear_matching(path, NULL, NULL);
+    return clear_matching(path, NULL, NULL, NULL);
 }
 
 int deneb_pending_job_file_clear_if_idle(const char *uuid, int (*confirm_idle)(void))
 {
     if (!confirm_idle || !deneb_print_is_job_uuid(uuid))
         return DENEB_COMMAND_STALE;
-    return clear_matching(DENEB_PENDING_JOB_PATH, uuid, confirm_idle);
+    return clear_matching(DENEB_PENDING_JOB_PATH, uuid, confirm_idle, NULL);
 }
 
 int deneb_pending_job_file_clear_default(void)
@@ -740,12 +870,20 @@ int deneb_pending_job_file_rollback_upload(const char *uuid)
 {
     if (!deneb_print_is_job_uuid(uuid))
         return -1;
-    return clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL);
+    return clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL, NULL);
+}
+
+int deneb_pending_job_file_clear_key(const deneb_pending_job_key_t *key)
+{
+    if (!key || !key->attempt.high || !deneb_print_is_job_uuid(key->uuid) ||
+        !key->path[0] || key->tracker < 0)
+        return -1;
+    return clear_matching(DENEB_PENDING_JOB_PATH, key->uuid, NULL, key);
 }
 
 int deneb_pending_job_file_clear_after_stop_uuid(const char *uuid)
 {
-    int rc = clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL);
+    int rc = clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL, NULL);
     if (rc == 0 || rc == DENEB_COMMAND_STALE)
         return 0;
 

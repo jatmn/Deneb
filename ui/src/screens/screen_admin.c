@@ -4,6 +4,7 @@
 #include "ui_theme.h"
 #include "admin_settings.h"
 #include "sd_card.h"
+#include "storage_prompt.h"
 
 #include <pthread.h>
 #include <stdint.h>
@@ -12,10 +13,17 @@ enum action { QUERY, SSH_ON, SSH_OFF, WEB_ON, WEB_OFF };
 struct state {
     int ssh, pages;
     bool failed;
+    deneb_sd_state_t card;
+    unsigned partition;
+#ifndef DENEB_RAM_PREVIEW
     deneb_sd_layout_t plan;
+#endif
 };
 
-static lv_obj_t *ssh, *web, *ssh_text, *web_text, *warning, *preview;
+static lv_obj_t *ssh, *web, *ssh_text, *web_text, *warning, *storage;
+#ifndef DENEB_RAM_PREVIEW
+static lv_obj_t *preview;
+#endif
 static int ssh_active, pages_active;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static struct state result;
@@ -39,11 +47,10 @@ static void *work(void *arg)
     }
     state.ssh = deneb_ssh_running();
     state.pages = deneb_web_pages_enabled();
-#ifdef DENEB_RAM_PREVIEW
     deneb_sd_info_t info = {0};
-    deneb_sd_state_t card = deneb_sd_inspect(&info, false);
-    deneb_sd_preview(card, &info, &state.plan);
-#else
+    state.card = deneb_sd_inspect(&info, false);
+    state.partition = info.data_partition;
+#ifndef DENEB_RAM_PREVIEW
     if (!deneb_sd_format_plan(&state.plan))
         state.plan = (deneb_sd_layout_t){0};
 #endif
@@ -66,9 +73,10 @@ static void start(enum action action)
         ready = false;
         pthread_t worker;
         running = !pthread_create(&worker, NULL, work, (void *)(intptr_t)action);
-        if (running)
+        if (running) {
             pthread_detach(worker);
-        else {
+            lv_label_set_text_static(storage, "microSD ...");
+        } else {
             if (had_ssh && ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
             if (had_web && pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
             lv_label_set_text(warning, locale_get("settings.save_failed"));
@@ -107,6 +115,14 @@ static void refresh(void)
     if (pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
     lv_label_set_text(warning, state.failed || ssh_active < 0 || pages_active < 0 ?
                       locale_get("admin.unknown") : "");
+    if (state.card == DENEB_SD_READY && state.partition)
+        lv_label_set_text_fmt(storage, "%s %u", locale_get("admin.card_ready"), state.partition);
+    else if (state.card == DENEB_SD_CHANGED)
+        lv_label_set_text(storage, storage_prompt(state.card));
+    else
+        lv_label_set_text(storage, locale_get(state.card == DENEB_SD_MISSING ?
+                                              "admin.card_missing" : "admin.card_idle"));
+#ifndef DENEB_RAM_PREVIEW
     if (state.plan.data_sectors) {
         lv_label_set_text_fmt(preview, "%s    %u MiB  /  %u MiB",
             locale_get("admin.preview"), (unsigned)(state.plan.data_sectors / 2048),
@@ -114,6 +130,7 @@ static void refresh(void)
     } else {
         lv_label_set_text(preview, locale_get("admin.no_preview"));
     }
+#endif
 }
 
 static void reload(lv_event_t *event)
@@ -150,9 +167,12 @@ static lv_obj_t *create(void)
 #endif
     web = ui_create_btn(page, 296, 34, "Web UI ...", &deneb_font_12, UI_BTN_DEFAULT, toggle, NULL, &web_text);
     warning = note(page, "", UI_COLOR_DANGER);
+    storage = note(page, "", UI_COLOR_TEXT);
     ui_create_btn(page, 296, 34, locale_get("admin.refresh"), &deneb_font_12, UI_BTN_DEFAULT, reload, NULL, NULL);
+#ifndef DENEB_RAM_PREVIEW
     note(page, locale_get("admin.erase"), UI_COLOR_DANGER);
     preview = note(page, "", UI_COLOR_TEXT);
+#endif
     ssh_active = pages_active = -1;
     start(QUERY);
     return page;

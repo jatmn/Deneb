@@ -8,6 +8,7 @@
 #include "heater_wait.h"
 #include "motion_policy.h"
 #include "motion_runtime.h"
+#include "pending_job_file.h"
 #include "serial_transport.h"
 #include "sd_card.h"
 #include "status.h"
@@ -19,6 +20,9 @@ typedef struct {
     deneb_serial_transport_t serial;
     deneb_flow_control_t flow;
     deneb_gcode_stream_t job_stream;
+    struct deneb_job_check *job_check;
+    deneb_pending_job_key_t upload;
+    int upload_cleanup_warned;
     deneb_heater_wait_t heater_wait;
     deneb_heater_wait_t paused_heater_wait;
     char gcode_queue[DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS][DENEB_PRINTSVC_MAX_GCODE_LINE];
@@ -44,6 +48,7 @@ typedef struct {
     size_t job_startup_index;
     int abort_requested;
     int abort_cleanup_pending;
+    bool abort_for_storage;
     deneb_motion_policy_t abort_cleanup_policy;
     size_t abort_cleanup_index;
     long long abort_cleanup_deadline_ms;

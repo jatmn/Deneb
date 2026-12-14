@@ -7,6 +7,7 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "ui_theme.h"
+#include "preview_menu.h"
 #include "lvgl.h"
 
 extern const screen_ops_t screen_temp;
@@ -38,13 +39,19 @@ static lv_obj_t *maintenance_create(void)
     lv_obj_set_flex_align(maintenance_screen, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-#ifndef DENEB_RAM_PREVIEW
+#ifdef DENEB_RAM_PREVIEW
+    create_item(maintenance_screen, LV_SYMBOL_CHARGE, UI_COLOR_GOLD,
+                locale_get("menu.temp"), &screen_temp);
+#else
     create_item(maintenance_screen, LV_SYMBOL_CHARGE, UI_COLOR_GOLD,
                 locale_get("maintenance.temperature"), &screen_temp);
 #endif
     create_item(maintenance_screen, LV_SYMBOL_DOWNLOAD, UI_COLOR_CYAN,
                 locale_get("maintenance.update_firmware"), &screen_update);
-#ifndef DENEB_RAM_PREVIEW
+#ifdef DENEB_RAM_PREVIEW
+    preview_locked_row(maintenance_screen, LV_SYMBOL_GPS, "maintenance.move_buildplate");
+    preview_locked_row(maintenance_screen, LV_SYMBOL_EDIT, "maintenance.level_buildplate");
+#else
     create_item(maintenance_screen, LV_SYMBOL_GPS, UI_COLOR_CYAN,
                 locale_get("maintenance.move_buildplate"), &screen_jog);
     create_item(maintenance_screen, LV_SYMBOL_EDIT, UI_COLOR_CYAN,

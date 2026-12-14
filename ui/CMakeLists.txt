@@ -263,6 +263,7 @@ set(DENEB_SOURCES
     src/screens/screen_set_material.c
     src/screens/screen_settings.c
     src/screens/screen_language.c
+    src/settings_store.c
     src/screens/screen_network.c
     src/screens/screen_diagnostics.c
     src/screens/screen_level.c
@@ -353,6 +354,7 @@ if(DENEB_RAM_PREVIEW)
         message(FATAL_ERROR "RAM preview requires the monitor and interactive image settings")
     endif()
     target_compile_definitions(deneb-ui PRIVATE DENEB_RAM_PREVIEW)
+    target_sources(deneb-ui PRIVATE src/usb_media.c)
 endif()
 if(DENEB_IMAGE_ADMIN)
     if((DENEB_STATUS_ONLY AND NOT DENEB_RAM_PREVIEW) OR NOT DENEB_IMAGE_STORAGE OR NOT DENEB_IMAGE_BOOT)
@@ -380,14 +382,17 @@ endif()
 if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
     add_executable(deneb-material-browser-tests
+        src/settings_store.c
         ../common/print/print_job_review.c ../common/print/sha256.c
         tests/test_material_browser.c ../common/print/material_catalog.c ../common/print/print_job_file.c
         ../common/print/print_profile.c ../common/print/print_state_rules.c)
     target_include_directories(deneb-material-browser-tests PRIVATE src ../common/print ../common/lodepng)
     target_compile_definitions(deneb-material-browser-tests PRIVATE
-        DENEB_IMAGE_STORAGE DENEB_MATERIAL_CATALOG_DIR="profiles")
-    target_compile_options(deneb-material-browser-tests PRIVATE -UNDEBUG -ffunction-sections)
-    target_link_options(deneb-material-browser-tests PRIVATE -Wl,--gc-sections)
+        DENEB_IMAGE_STORAGE DENEB_MATERIAL_CATALOG_DIR="profiles"
+        DENEB_MATERIAL_CATALOG_NAME="profiles" DENEB_SETTINGS_UCI="./uci")
+    target_compile_options(deneb-material-browser-tests PRIVATE -UNDEBUG -ffunction-sections -fno-builtin-realloc)
+    target_link_options(deneb-material-browser-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir
+        -Wl,--wrap=realloc)
     add_test(NAME deneb-material-browser-tests COMMAND deneb-material-browser-tests)
 
     add_executable(deneb-touchscreen-motion-tests
@@ -406,12 +411,15 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-touchscreen-motion-tests PRIVATE m)
     add_test(NAME deneb-touchscreen-motion-tests COMMAND deneb-touchscreen-motion-tests)
 
-    add_executable(deneb-storage-prompt-tests tests/test_storage_prompt.c src/locale.c)
+    add_executable(deneb-storage-prompt-tests tests/test_storage_prompt.c src/locale.c
+        ../common/print/print_job_file.c ../common/print/print_state_rules.c ../common/print/print_string.c)
     target_include_directories(deneb-storage-prompt-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-storage-prompt-tests PRIVATE
-        DENEB_IMAGE_STORAGE LV_DISABLE_API_MAPPING LOCALE_DIR=".")
+        DENEB_IMAGE_STORAGE LV_DISABLE_API_MAPPING LOCALE_DIR="."
+        DENEB_PRINT_JOB_USB_SCAN_DIR="usb" DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local")
     target_compile_options(deneb-storage-prompt-tests PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(deneb-storage-prompt-tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(deneb-storage-prompt-tests PRIVATE pthread)
+    target_link_options(deneb-storage-prompt-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir -Wl,--wrap=fstatat)
     add_test(NAME deneb-storage-prompt-tests COMMAND deneb-storage-prompt-tests)
 
     add_executable(deneb-ui-loop-tests tests/test_main_loop.c)
@@ -428,18 +436,21 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-locale-tests
         COMMAND deneb-locale-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
 
-    add_executable(deneb-network-locale-tests
-        tests/test_network_locale.c src/locale.c src/wifi_setup.c src/eth_setup.c
-        src/net_utils.c ../common/print/print_string.c)
-    target_include_directories(deneb-network-locale-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
-    target_compile_definitions(deneb-network-locale-tests PRIVATE LV_DISABLE_API_MAPPING LOCALE_DIR=".")
-    target_compile_options(deneb-network-locale-tests PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(deneb-network-locale-tests PRIVATE -Wl,--gc-sections
-        -Wl,--wrap=system -Wl,--wrap=net_find_usb_config -Wl,--wrap=net_read_command
-        -Wl,--wrap=locale_get -Wl,--wrap=locale_format_s -Wl,--wrap=locale_format_ss)
-    target_link_libraries(deneb-network-locale-tests PRIVATE pthread)
-    add_test(NAME deneb-network-locale-tests COMMAND deneb-network-locale-tests)
-    set_tests_properties(deneb-network-locale-tests PROPERTIES TIMEOUT 10)
+    foreach(network_test IN ITEMS deneb-network-locale-tests deneb-image-network-locale-tests)
+        add_executable(${network_test}
+            tests/test_network_locale.c src/locale.c src/wifi_setup.c src/eth_setup.c
+            src/net_utils.c ../common/print/print_string.c)
+        target_include_directories(${network_test} PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+        target_compile_definitions(${network_test} PRIVATE LV_DISABLE_API_MAPPING LOCALE_DIR=".")
+        target_compile_options(${network_test} PRIVATE -ffunction-sections -fdata-sections)
+        target_link_options(${network_test} PRIVATE -Wl,--gc-sections
+            -Wl,--wrap=system -Wl,--wrap=net_find_usb_config -Wl,--wrap=net_read_command
+            -Wl,--wrap=locale_get -Wl,--wrap=locale_format_s -Wl,--wrap=locale_format_ss)
+        target_link_libraries(${network_test} PRIVATE pthread)
+        add_test(NAME ${network_test} COMMAND ${network_test})
+        set_tests_properties(${network_test} PROPERTIES TIMEOUT 10)
+    endforeach()
+    target_compile_definitions(deneb-image-network-locale-tests PRIVATE DENEB_IMAGE_BOOT)
 
     add_executable(deneb-digital-factory-status-tests
         tests/test_digital_factory_status.c src/locale.c)
@@ -478,8 +489,15 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_executable(deneb-setup-tests
         tests/test_setup.c
         tests/test_image_maintenance.c
+        src/settings_store.c
         ../common/print/release_check.c
         src/screens/screen_language.c
+        src/screens/screen_nozzle_size.c
+        src/screens/screen_frame_lighting.c
+        ../common/print/frame_light.c
+        ../common/print/gcode_command.c
+        ../common/print/print_string.c
+        ../common/print/print_profile.c
         ../common/print/system_language.c
         src/app_fonts.c
         src/screen_mgr.c
@@ -490,21 +508,46 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/background_action.c)
     target_include_directories(deneb-setup-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-setup-tests PRIVATE
+        DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE DENEB_SETTINGS_UCI="./uci"
+        DENEB_SETTINGS_TMPDIR="." DENEB_SETTINGS_TIMEOUT_MS=350
         DENEB_RESET_INPUT="reset-input"
         DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=500
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
-    target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread -Wl,--wrap=system)
+    target_compile_options(deneb-setup-tests PRIVATE -ffunction-sections)
+    target_link_options(deneb-setup-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system
+        -Wl,--wrap=fsync -Wl,--wrap=kill -Wl,--wrap=waitpid)
+    target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 
+    add_executable(deneb-usb-tests tests/test_usb_media.c)
+    target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_link_libraries(deneb-usb-tests PRIVATE pthread)
+    add_test(NAME deneb-usb-tests COMMAND deneb-usb-tests)
+
     add_executable(deneb-preview-tests tests/test_ram_preview.c src/screens/screen_admin.c
+        src/screens/screen_set_material.c
+        src/wifi_setup.c src/eth_setup.c
         src/screens/screen_home.c src/screens/screen_settings.c src/screens/screen_maintenance.c
+        src/screens/screen_material.c src/screens/screen_network.c src/screens/screen_temp.c
+        src/screens/screen_image_reset.c
+        src/assets/ic_nozzle_16.c src/assets/ic_bed_16.c
+        ../common/print/print_job_file.c ../common/print/print_job_review.c
+        ../common/print/sha256.c ../common/print/print_profile.c
+        ../common/print/material_catalog.c ../common/print/print_state_rules.c
+        ../common/print/print_string.c ../common/print/json_field.c
         src/app_fonts.c src/screen_mgr.c src/locale.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
         ../common/print/background_action.c)
     target_include_directories(deneb-preview-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-preview-tests PRIVATE DENEB_RAM_PREVIEW DENEB_STATUS_ONLY
         DENEB_IMAGE_ADMIN DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE
+        DENEB_PRINT_JOB_USB_SCAN_DIR="usb"
+        DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
+    target_compile_options(deneb-preview-tests PRIVATE -ffunction-sections -fdata-sections -fno-builtin-realloc)
+    target_link_options(deneb-preview-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir
+        -Wl,--wrap=realloc
+        -Wl,--wrap=pthread_create -Wl,--wrap=clock_gettime -Wl,--wrap=waitpid)
     target_link_libraries(deneb-preview-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-preview-tests COMMAND deneb-preview-tests)
 
@@ -556,7 +599,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-screen-presentation-tests
         ../common/print/print_job_review.c ../common/print/sha256.c
-        tests/test_screen_presentation.c
+        tests/test_screen_presentation.c tests/no_material_card.c
         src/locale.c
         src/screen_mgr.c
         src/screens/screen_language.c

@@ -284,6 +284,7 @@ function startSocketPost(apiSocket, pathname, contentType, firstBody, restBody, 
     result.catch(() => {});
     const headers = 'POST ' + pathname + ' HTTP/1.1\r\n' +
         'Host: localhost\r\nConnection: close\r\n' +
+        (pathname === '/api/v1/deneb/auth' ? 'X-Deneb-HTTPS: 1\r\n' : '') +
         authorizations.map((value) => 'Authorization: ' + value + '\r\n').join('') +
         'Content-Type: ' + contentType + '\r\n' +
         'Content-Length: ' + (firstBody.length + restBody.length) + '\r\n\r\n';
@@ -310,18 +311,22 @@ function halfClosedUpload(apiSocket, archive, filename) {
     return startSocketUpload(apiSocket, archive, filename).finish();
 }
 
-function enableAuth(port, password, root) {
+async function enableAuth(port, password, root, apiSocket) {
     const pairing_code = execFileSync(apiBinary, ['--pair'], { cwd: root, encoding: 'utf8' }).trim();
-    return new Promise((resolve, reject) => {
+    const setup = (socketPath) => new Promise((resolve, reject) => {
         const body = JSON.stringify({ password, auth_required: true, pairing_code });
         const req = request(port, '/api/v1/deneb/setup', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Content-Length': body.length }
+            method: 'POST', socketPath,
+            headers: { 'Content-Type': 'application/json', 'Content-Length': body.length, 'X-Deneb-HTTPS': '1' }
         }, (response) => collect(response, resolve, reject));
         req.once('error', reject);
         req.setTimeout(DEADLINE_MS, () => req.destroy(new Error('Auth setup timed out')));
         req.end(body);
     });
+    // The stock HTTP proxy must strip the forged header. Only the direct
+    // fixture connection represents the installed image's HTTPS proxy.
+    assert.equal((await setup()).code, 403);
+    return setup(apiSocket);
 }
 
 function digestAuthorization(challenge, password) {
@@ -616,13 +621,14 @@ async function main() {
         assert.match(halfClosed, /Print job already queued/);
 
         const password = randomBytes(16).toString('hex');
-        const setup = await enableAuth(port, password, root);
+        const setup = await enableAuth(port, password, root, apiSocket);
         assert.equal(setup.code, 200, setup.data);
         const credentials = JSON.parse(setup.data);
         assert.equal(credentials.auth_enabled, true);
 
         const loginBody = JSON.stringify({ password });
         const split = stagedRequest(apiSocket, 'POST /api/v1/deneb/auth HTTP/1.1\r\n' +
+            'X-Deneb-HTTPS: 1\r\n' +
             'Content-Type: application/json\r\nContent-Length: ' + Buffer.byteLength(loginBody) +
             '\r\n\r\n' + loginBody.slice(0, 5));
         await assertResponsive(port, clients, advanceStatus, 'with a split login body');

@@ -534,6 +534,14 @@ jobs:
           cmake --build build/ci-printsvc --parallel
           ctest --test-dir build/ci-printsvc --output-on-failure --no-tests=error \
             --parallel "$(nproc)" --schedule-random
+          cmake -S printsvc -B build/printsvc-image -DBUILD_HOST_STUB=ON \
+            -DDENEB_IMAGE_STORAGE=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build/printsvc-image --parallel
+          ctest --test-dir build/printsvc-image --output-on-failure --no-tests=error \
+            --parallel "$(nproc)" --schedule-random
+          cmake -S printsvc -B build/storage-session -DBUILD_HOST_STUB=ON \
+            -DDENEB_PRINTSVC_STATUS_ONLY=ON -DDENEB_IMAGE_STORAGE=ON -DDENEB_STORAGE_SESSION=ON
+          cmake --build build/storage-session --target deneb-storage-session --parallel
 
       - name: Build and test host API
         if: matrix.component == 'web-dfsvc'
@@ -558,6 +566,8 @@ jobs:
             cmake -S ui -B build/interactive -DBACKEND_COMM_STUB=ON -DDENEB_IMAGE_BOOT=ON \
               -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
             cmake --build build/interactive --target deneb-ui --parallel
+            cmake -S ui -B build/interactive -DDENEB_RAM_PREVIEW=ON -DDENEB_STATUS_ONLY=ON
+            cmake --build build/interactive --target deneb-ui --parallel
           else
             cmake -S web -B build/interactive -DBUILD_HOST_STUB=ON \
               -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
@@ -567,7 +577,10 @@ jobs:
       - name: Build native Digital Factory service
         if: matrix.component == 'web-dfsvc'
         run: |
-          cmake -S dfsvc -B build/ci-dfsvc -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
+          cmake -S dfsvc -B build/ci-dfsvc -DDENEB_IMAGE_STORAGE=OFF -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
+          cmake --build build/ci-dfsvc --parallel
+          ctest --test-dir build/ci-dfsvc --output-on-failure --no-tests=error
+          cmake -S dfsvc -B build/ci-dfsvc -DDENEB_IMAGE_STORAGE=ON
           cmake --build build/ci-dfsvc --parallel
           ctest --test-dir build/ci-dfsvc --output-on-failure --no-tests=error
 

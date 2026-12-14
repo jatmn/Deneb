@@ -7,6 +7,7 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "ui_theme.h"
+#include "preview_menu.h"
 #include "lvgl.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,25 +56,28 @@ static lv_obj_t *settings_create(void)
                    locale_get("settings.language"), &screen_language);
     create_nav_btn(settings_screen, LV_SYMBOL_SETTINGS, UI_COLOR_CYAN,
                    locale_get("settings.nozzle_size"), &screen_nozzle_size);
-#ifndef DENEB_RAM_PREVIEW
     create_nav_btn(settings_screen, LV_SYMBOL_WIFI, UI_COLOR_OK,
                    locale_get("settings.network"), &screen_network);
-#endif
 #ifdef DENEB_IMAGE_ADMIN
     create_nav_btn(settings_screen, LV_SYMBOL_SETTINGS, UI_COLOR_CYAN,
                    locale_get("settings.admin"), &screen_admin);
 #endif
-#ifndef DENEB_RAM_PREVIEW
+#ifdef DENEB_RAM_PREVIEW
+    preview_locked_row(settings_screen, LV_SYMBOL_UPLOAD, "settings.digital_factory");
+    preview_locked_row(settings_screen, LV_SYMBOL_EYE_OPEN, "settings.frame_lighting");
+#else
     create_nav_btn(settings_screen, LV_SYMBOL_UPLOAD, UI_COLOR_CYAN,
                    locale_get("settings.digital_factory"), &screen_digital_factory);
     create_nav_btn(settings_screen, LV_SYMBOL_EYE_OPEN, UI_COLOR_TEXT,
                    locale_get("settings.frame_lighting"), &screen_frame_lighting);
+#endif
     create_nav_btn(settings_screen, LV_SYMBOL_WARNING, UI_COLOR_DANGER,
                    locale_get("settings.factory_reset"), &screen_factory_reset);
-#endif
     create_nav_btn(settings_screen, LV_SYMBOL_LIST, UI_COLOR_TEXT_DIM,
                    locale_get("settings.about"), &screen_about);
-#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+#ifdef DENEB_RAM_PREVIEW
+    preview_locked_row(settings_screen, LV_SYMBOL_DOWNLOAD, "release.check");
+#elif defined(DENEB_IMAGE_ADMIN)
     add_release_button(settings_screen);
 #endif
 
