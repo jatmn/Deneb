@@ -4,13 +4,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Called serially by the interactive RAM settings worker. */
-/* A stale volume still belongs to us. Only normal eject is permitted. */
-enum usb_status { USB_UNAVAILABLE, USB_CLOSED, USB_OPEN, USB_STALE, USB_DRAINING };
-enum usb_status usb_media_status(void);
-/* Zero unless the current drive is open and matches fd when supplied. */
+/* Current USB disk sequence, or zero if absent or the supplied descriptor
+ * does not belong to the scan child's private mount. */
 unsigned long long usb_media_id(int fd);
+/* One call per short-lived scanner. The root is valid only in that child. */
 bool usb_media_root(unsigned long long expected, char *path, size_t size);
-bool usb_media_set(bool open_drive);
 int usb_scan_child(const char *drive, const char *name);
 #endif

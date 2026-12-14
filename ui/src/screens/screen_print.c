@@ -418,7 +418,18 @@ static lv_obj_t *open_review(void)
     return page;
 }
 
+#ifdef DENEB_RAM_PREVIEW
+static void refresh_review(void)
+{
+    if (usb_media_id(-1) != listed_drive)
+        screen_mgr_pop();
+}
+#endif
+
 static const screen_ops_t screen_review = {
+#ifdef DENEB_RAM_PREVIEW
+    .refresh = refresh_review, .refresh_period_ms = 500,
+#endif
     .name = "print.review", .create = open_review, .destroy = close_review, .show_back = true
 };
 
@@ -494,9 +505,8 @@ struct listing {
     bool limited;
 };
 
-/* Only the child opens the USB directory. Exec gives it its own unlocked
- * media mutex. It must still verify the directory against the receipt and
- * the mount ID selected by the parent before reading any names. */
+/* Only the child opens the USB directory. Its detached mount lives for
+ * one scan or review and is never visible in the parent's mount table. */
 static bool send_packet(const void *data, size_t size)
 {
     return send(STDOUT_FILENO, data, size, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)size;
@@ -631,8 +641,11 @@ static void refresh_usb(void)
     if (!file_list)
         return;
     if (scanning) {
-        if (!atomic_load(&scan.done))
+        if (!atomic_load(&scan.done)) {
+            if (!discard_scan && usb_media_id(-1) != listed_drive)
+                populate_file_list();
             return;
+        }
         scanning = false;
         if (discard_scan || usb_media_id(-1) != scan.drive) {
             free(atomic_exchange(&scan.pixels, NULL));
