@@ -178,9 +178,12 @@ compares every byte without extracting the supplied archive. It ignores
 any checksum beside that archive. A match confirms only that specific
 copy. Compare the reported SHA-256 again after transfer.
 
-To authenticate a transferred verification package without the original
-build directory, sign the complete archive with the same test key used for
-the update. Use a new output directory.
+Use the rebuild comparison above when the signed update is available.
+It also checks the payload layout and controller pin. A second host that
+receives only the verification archive and its signature can check the
+archive bytes without the signed update. On the build host, sign the
+archive with the same test key used for the update in a new output
+directory. On the receiving host, run the second command.
 
 ```sh
 bash tools/build-first-install.sh --verify-only "$signed_dir/test.deneb" "$test_public_key" "$archive_dir" --sign-archive "$test_private_key"

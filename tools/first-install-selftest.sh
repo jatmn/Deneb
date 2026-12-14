@@ -62,6 +62,20 @@ reject_archive 'invalid signature' copy.img signed/test.deneb wrong.pub
 # Only the signed inner update's key may authenticate its wrapper. Verify
 # the detached signature independently of the builder and the signed input.
 invalid='invalid archive signature'
+if build --verify-only signed/test.deneb refused --sign-archive >log 2>&1; then
+    fail 'accepted --sign-archive without a key argument'
+fi
+grep -Fq 'usage:' log
+[[ ! -e refused ]]
+ln -s private linked.key
+cp private ./-
+for key in missing.key linked.key . -; do
+    if build --verify-only signed/test.deneb refused --sign-archive "$key" >log 2>&1; then
+        fail "accepted signing key path $key"
+    fi
+    grep -Fq 'expected a regular signing key' log
+    [[ ! -e refused ]]
+done
 if build --verify-only signed/test.deneb refused --sign-archive wrong.key >log 2>&1; then
     fail 'signed the archive with a different key'
 fi
