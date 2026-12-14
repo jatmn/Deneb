@@ -18,13 +18,15 @@ In the interactive preview, wait for Deneb to start before inserting a
 trusted FAT stick. Choose **Settings → Access and storage → Open USB
 read-only**, then **Print from USB** to review files on its first partition.
 
-The preview lists up to 32 printable files in the root directory. It
-checks each filename, including the 33rd, for valid UTF-8 and a length
-of at most 63 bytes including the extension. If a name fails either
-check or the preview cannot read the directory or check a file, it hides
-the list and shows **USB scan incomplete**. If the 33rd file passes,
-the preview keeps the first 32 visible and shows **Showing only the first 32 files**.
-It stops there without checking later entries.
+The preview lists printable files in the root directory in pages of 32.
+Use the arrows to move between pages. Changing pages clears the selection.
+**Refresh** starts again at the first page.
+
+The preview reads through the first file on the next page to decide
+whether to show a forward arrow. It checks each name it reaches for valid
+UTF-8 and a length of at most 63 bytes including the extension. If a name
+fails either check or the preview cannot read the directory or check a
+file, it hides the list and shows **USB scan incomplete**.
 
 Leave the review and choose **Eject USB** under **Access and storage**.
 Wait for **USB closed** before unplugging. If the drive is busy, close the
@@ -79,8 +81,9 @@ color. Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.
 
-The normal Print screen also shows the first 32 printable files and warns
-when there are more. If it cannot check an individual file, it keeps the
+The normal Print screen also shows 32 printable files per page. Use
+**Refresh** to pick up a change of source between USB and local storage.
+If it cannot check an individual file, it keeps the
 other files visible and warns that the scan is incomplete. If it cannot
 read the directory, it hides the list. Neither error switches to local jobs.
 

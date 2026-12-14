@@ -43,7 +43,7 @@
   "status.no_file": "未加载文件",
   "print.no_files": "未找到可打印文件",
   "print.local_incomplete": "本地文件检查未完成",
-  "print.limit": "显示前 32 个文件",
+  "print.page": "#",
   "storage.unavailable": "存储不可用。请检查存储卡并等待维护完成。",
   "print.start": "开始打印",
   "print.pause": "暂停",

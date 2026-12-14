@@ -106,8 +106,8 @@ int main(int argc, char **argv)
         assert(*light && *save && strcmp(light, save));
         assert((!strcmp(light, "Light unknown. Choose On or Off.")) == english);
         assert((!strcmp(save, "Save unconfirmed. Choose On or Off.")) == english);
-        const char *limit = locale_get("print.limit");
-        assert(strstr(limit, "32") && (!strcmp(limit, "Showing only the first 32 files")) == english);
+        const char *page = locale_get("print.page");
+        assert(*page && strcmp(page, "print.page"));
         assert((!strcmp(local, "Local file scan incomplete")) == english);
         assert((!strcmp(usb, "USB scan incomplete")) == english);
         assert(strcmp(locale_get("print_conflict.required"), "File requires") == 0);
