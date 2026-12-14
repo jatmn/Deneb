@@ -11,6 +11,9 @@
 #include "json_writer.h"
 #include "pending_job_file.h"
 #include "print_history.h"
+#ifdef DENEB_IMAGE_STORAGE
+#include "history_queue.h"
+#endif
 #include "print_job_summary.h"
 #include "system_language.h"
 
@@ -127,9 +130,27 @@ void api_deneb_print_backend_get(const http_request_t *req, http_response_t *res
     api_http_set_body_str(resp, buf);
 }
 
+/* Only the installed image's HTTPS proxy can mark a request secure.
+ * The status image has no TLS listener. Preserve stock-based builds. */
+static int require_image_https(const http_request_t *req, http_response_t *resp)
+{
+    (void)req;
+#ifdef DENEB_IMAGE_ADMIN
+    if (req->image_https)
+        return 1;
+#elif !defined(DENEB_WEB_PAIR_PATH)
+    return 1;
+#endif
+    resp->status_code = 403;
+    api_http_set_body_str(resp, "{\"message\":\"HTTPS required\"}");
+    return 0;
+}
+
 /* Setup: /api/v1/deneb/setup (POST) */
 void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
 {
+    if (!require_image_https(req, resp))
+        return;
     /*
      * Body: {"password": "...", "auth_required": true/false}
      * Or:   {"password": "..."} (defaults to auth_required: true)
@@ -199,6 +220,8 @@ void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
 /* Auth: /api/v1/deneb/auth (POST) */
 void api_deneb_auth_post(const http_request_t *req, http_response_t *resp)
 {
+    if (!require_image_https(req, resp))
+        return;
     /*
      * Body: {"password": "..."}
      * Returns: {"token": "...", "expires": ...}
@@ -314,8 +337,22 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
 
 void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
 {
-    enum { PRINT_JOBS_BODY_CAP = 32768, PRINT_JOBS_FILE_CAP = 16384 };
     (void)req;
+#if defined(DENEB_WEB_PAIR_PATH) && !defined(DENEB_IMAGE_ADMIN)
+    /* The status-only image has no trusted HTTPS request marker. */
+    resp->status_code = 403;
+    api_http_set_body_str(resp, "{\"message\":\"Print history unavailable\"}");
+    return;
+#elif defined(DENEB_WEB_PAIR_PATH)
+    /* Route auth also permits unconfigured systems. Keep saved records
+     * private until setup explicitly selects a password or Open Access. */
+    if (!req->image_https || !api_auth_is_setup_complete()) {
+        resp->status_code = 403;
+        api_http_set_body_str(resp, "{\"message\":\"Print history unavailable\"}");
+        return;
+    }
+#endif
+    enum { PRINT_JOBS_BODY_CAP = 32768, PRINT_JOBS_FILE_CAP = 16384 };
     char *buf = malloc(PRINT_JOBS_BODY_CAP);
     char *file_buf = malloc(PRINT_JOBS_FILE_CAP);
     if (!buf || !file_buf) {
@@ -354,9 +391,27 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
     json_raw(&w, "pending", file_buf);
 
     /* History */
-    deneb_print_history_read_default_array_or_empty(file_buf,
-                                                   DENEB_PRINT_HISTORY_MAX_BYTES + 1);
+    int history_flags = deneb_print_history_read_default_array_or_empty(
+        file_buf, DENEB_PRINT_HISTORY_MAX_BYTES + 1);
+    if (history_flags < 0) {
+        free(buf);
+        free(file_buf);
+        resp->status_code = 500;
+        api_http_set_body_str(resp, "{\"message\":\"Print history unavailable\"}");
+        return;
+    }
     json_raw(&w, "history", file_buf);
+    if (history_flags & DENEB_HISTORY_BLOCKED)
+        json_bool(&w, "history_blocked", true);
+    if (history_flags & DENEB_HISTORY_UNAVAILABLE)
+        json_bool(&w, "history_unavailable", true);
+#ifdef DENEB_IMAGE_STORAGE
+    json_int(&w, "history_pending", history_queue_pending());
+    json_int(&w, "history_overflow_dropped", history_queue_overflow_dropped());
+    json_int(&w, "history_approval_dropped", history_queue_approval_dropped());
+    if (history_queue_unconfirmed())
+        json_bool(&w, "history_unconfirmed", true);
+#endif
     free(file_buf);
 
     json_obj_close(&w);

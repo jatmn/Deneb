@@ -90,6 +90,9 @@ int main(int argc, char **argv)
     assert(chdir(argv[1]) == 0);
     for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); i++) {
         assert(locale_set(languages[i].code) == 0);
+        char material[128];
+        assert(locale_format_s(material, sizeof(material), "material.set_fmt", "Sample PLA") == 0);
+        assert(strstr(material, "Sample PLA"));
         assert(strcmp(locale_current(), languages[i].code) == 0);
         assert(strcmp(locale_get(key), languages[i].home) == 0);
         assert(strcmp(locale_get("print_conflict.required"), "File requires") == 0);

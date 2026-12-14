@@ -5,6 +5,7 @@
  */
 
 #include "api_cluster.h"
+#include "api_auth.h"
 #include "api_cluster_materials.h"
 #include "api_multipart.h"
 #include "api_print_job.h"
@@ -26,9 +27,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 #ifndef DENEB_CLUSTER_UCI_CONFIG_DIR
 #define DENEB_CLUSTER_UCI_CONFIG_DIR "/etc/config"
@@ -83,7 +86,7 @@ static struct {
     cluster_configuration_t snapshot;
 } configuration;
 
-static int persist_uploaded_material(const http_request_t *req);
+static int process_uploaded_material(const http_request_t *req);
 static void write_cluster_materials_response(http_response_t *resp);
 static void format_utc_time(time_t timestamp, char *dst, size_t dst_size);
 
@@ -322,7 +325,6 @@ static void json_remove_member(char *json, const char *key)
     char *start;
     const char *value_start;
     const char *end;
-    size_t remove_len;
     int consumed_comma;
 
     if (!json || !key || strlen(key) + 4 >= sizeof(pattern))
@@ -341,7 +343,6 @@ static void json_remove_member(char *json, const char *key)
             if (start > json && start[-1] == ',')
                 start--;
         }
-        remove_len = (size_t)(end - start);
         memmove(start, end, strlen(end) + 1);
     }
 }
@@ -398,21 +399,44 @@ static void write_configuration(json_writer_t *w)
     json_arr_close(w);
 }
 
+/* Check before reserving storage and again when the upload completes.
+ * In Open Access the general token validator accepts any supplied token. */
+int api_cluster_material_session(const http_request_t *req)
+{
+#ifdef DENEB_IMAGE_ADMIN
+    return req->image_https && api_auth_is_setup_complete() && !api_auth_is_disabled() &&
+           !strncasecmp(req->authorization, "Bearer ", 7) &&
+           api_auth_validate_token(req->authorization + 7);
+#else
+    (void)req;
+    return 0;
+#endif
+}
+
 void api_cluster_materials_get(const http_request_t *req, http_response_t *resp)
 {
     if (strcmp(req->method, "POST") == 0) {
-        if (persist_uploaded_material(req) < 0) {
-            resp->status_code = 400;
-            api_http_set_body_str(resp, "{\"message\":\"Material not added\"}");
+        /* Stock Cura saves profiles without a Web session. If a client
+         * supplies credentials, never silently downgrade an invalid token. */
+#if defined(DENEB_IMAGE_ADMIN) || defined(DENEB_IMAGE_STORAGE)
+        if (req->authorization[0] && !api_cluster_material_session(req)) {
+            set_json_message(resp, 403, "Invalid material upload credentials");
             return;
         }
-        api_http_set_body_str(resp, "{\"message\":\"Material accepted\"}");
+#endif
+        int rc = process_uploaded_material(req);
+        if (rc == DENEB_MATERIAL_UNCONFIRMED)
+            set_json_message(resp, 200, "Material published. Save unconfirmed. Check catalog. Do not retry.");
+        else if (rc < 0)
+            set_json_message(resp, 400, "Material not added");
+        else
+            set_json_message(resp, 200, "Material accepted");
         return;
     }
     write_cluster_materials_response(resp);
 }
 
-static int persist_uploaded_material(const http_request_t *req)
+static int process_uploaded_material(const http_request_t *req)
 {
     char material_path[256] = "";
     char filename[128] = "material.xml";
@@ -431,15 +455,17 @@ static int persist_uploaded_material(const http_request_t *req)
         return -1;
     }
 
-    if (deneb_material_catalog_store_uploaded_file(material_path,
-                                                   guid, sizeof(guid),
-                                                   &version) < 0) {
+    int rc = deneb_material_catalog_store_uploaded_file(material_path,
+                                                        guid, sizeof(guid), &version);
+    if (rc < 0) {
         fprintf(stderr, "deneb-api: material upload rejected: failed to store %s: %s\n",
                 filename, strerror(errno));
-        return -1;
+    } else if (rc == DENEB_MATERIAL_UNCONFIRMED) {
+        fprintf(stderr, "deneb-api: material published, save unconfirmed\n");
+    } else {
+        fprintf(stderr, "deneb-api: accepted material %s version %d\n", guid, version);
     }
-    fprintf(stderr, "deneb-api: accepted material %s version %d\n", guid, version);
-    return 0;
+    return rc;
 }
 
 static void write_cluster_materials_response(http_response_t *resp)
@@ -447,13 +473,14 @@ static void write_cluster_materials_response(http_response_t *resp)
     char *body = NULL;
     size_t pos = 0;
 
-    if (deneb_material_catalog_build_response(DENEB_CLUSTER_MATERIALS_JSON,
-                                              DENEB_MATERIAL_CATALOG_DIR,
-                                              &body, &pos) < 0) {
-        resp->status_code = 500;
-        api_http_set_body_str(resp, "{\"message\":\"Material catalog response too large\"}");
+    int status = deneb_material_catalog_build_response(DENEB_CLUSTER_MATERIALS_JSON,
+                                                       DENEB_MATERIAL_CATALOG_DIR,
+                                                       &body, &pos);
+    if (status < 0) {
+        set_json_message(resp, 503, "Material catalog unavailable");
         return;
     }
+    resp->catalog_read_only = status == DENEB_CATALOG_READ_ONLY;
     free(resp->body);
     resp->body = body;
     resp->body_len = pos;

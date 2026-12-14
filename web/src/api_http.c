@@ -114,14 +114,14 @@ static const api_route_t routes[] = {
     {"POST", "/api/v1/deneb/setup",                                api_deneb_setup_post,      0},
     {"POST", "/api/v1/deneb/auth",                                 api_deneb_auth_post,       0},
     {"GET",  "/api/v1/deneb/config",                               api_deneb_config_get,      0},
-    {"GET",  "/api/v1/deneb/print_jobs",                           api_deneb_print_jobs_get,  0},
+    {"GET",  "/api/v1/deneb/print_jobs",                           api_deneb_print_jobs_get,  1},
     {"GET",  "/api/v1/deneb/print_backend",                        api_deneb_print_backend_get, 0},
 
     /* Cura local cluster API endpoints */
-    {"GET",  "/cluster-api/v1/materials",                           api_cluster_materials_get, 0},
-    {"POST", "/cluster-api/v1/materials",                           api_cluster_materials_get, 0},
-    {"GET",  "/cluster-api/v1/materials/",                          api_cluster_materials_get, 0},
-    {"POST", "/cluster-api/v1/materials/",                          api_cluster_materials_get, 0},
+    {"GET",  CLUSTER_MATERIALS_PATH,                                api_cluster_materials_get, 0},
+    {"POST", CLUSTER_MATERIALS_PATH,                                api_cluster_materials_get, 0},
+    {"GET",  CLUSTER_MATERIALS_PATH "/",                            api_cluster_materials_get, 0},
+    {"POST", CLUSTER_MATERIALS_PATH "/",                            api_cluster_materials_get, 0},
     {"GET",  "/cluster-api/v1/printers",                            api_cluster_printers_get,  0},
     {"GET",  "/cluster-api/v1/print_jobs",                          api_cluster_print_jobs_get, 0},
     {"POST", "/cluster-api/v1/print_jobs",                          api_cluster_print_jobs_post, 0},
@@ -424,12 +424,14 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
         "Connection: %s\r\n"
         "Cache-Control: no-store\r\n"
         "X-Content-Type-Options: nosniff\r\n"
+        "%s"
         "%s%s%s"
         "\r\n",
         resp->status_code, status_text,
         resp->content_type[0] ? resp->content_type : "application/json",
         resp->body_len,
         resp->keep_alive ? "keep-alive" : "close",
+        resp->catalog_read_only ? "X-Deneb-Material-Catalog: stock-only\r\n" : "",
         challenge_prefix, resp->auth_challenge, challenge_end);
     }
 
