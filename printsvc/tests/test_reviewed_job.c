@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#define _GNU_SOURCE
 #include "command_format.h"
 #include "ipc_zmq.h"
 #include "job_control.h"
@@ -18,6 +19,15 @@
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate = PTHREAD_COND_INITIALIZER;
 static int block_read, entered, stalled[2], change_review;
+static int lease_error;
+int __real_deneb_gcode_stream_lease(int fd);
+int __wrap_deneb_gcode_stream_lease(int fd)
+{
+    if (!lease_error)
+        return __real_deneb_gcode_stream_lease(fd);
+    errno = lease_error;
+    return -1;
+}
 
 /* Keep the active name private to this fixture. Exercise the real rename. */
 static const char active[] = "active.rgb565";
@@ -35,27 +45,31 @@ void __wrap_deneb_print_job_file_clear_active_thumbnail(void)
 /* Only stand in for the ZIP decoder. Admission still parses real G-code. */
 static char staged[256];
 static int extracts, block_decode, no_thumbnail;
-int __real_deneb_print_job_file_extract_ufp_thumbnail(const char *, const char *);
-int __wrap_deneb_print_job_file_extract_ufp_thumbnail(const char *source, const char *target)
+int __real_deneb_print_job_file_extract_ufp_thumbnail_fd(int, int);
+int __wrap_deneb_print_job_file_extract_ufp_thumbnail_fd(int source, int output)
 {
     struct stat job, input;
-    assert(!strncmp(source, "/proc/self/fd/", 14));
-    assert(!stat("sample.ufp", &job) && !stat(source, &input));
+    assert(!stat("sample.ufp", &job) && !fstat(source, &input));
     assert(job.st_dev == input.st_dev && job.st_ino == input.st_ino);
+    char target[48];
+    snprintf(target, sizeof(target), "/proc/self/fd/%d", output);
     ssize_t n = readlink(target, staged, sizeof(staged));
     assert(n > 0 && (size_t)n < sizeof(staged));
     staged[n] = 0;
     assert(strcmp(staged, DENEB_ACTIVE_THUMB_PATH));
     if (no_thumbnail)
-        return __real_deneb_print_job_file_extract_ufp_thumbnail(source, target);
-    FILE *f = fopen(target, "wb");
-    assert(f && fputs("pixels", f) >= 0 && !fclose(f));
+        return __real_deneb_print_job_file_extract_ufp_thumbnail_fd(source, output);
+    assert(write(output, "pixels", 6) == 6);
     pthread_mutex_lock(&lock);
     ++extracts;
     pthread_cond_signal(&gate);
-    while (block_decode)
-        pthread_cond_wait(&gate, &lock);
+    int block = block_decode;
     pthread_mutex_unlock(&lock);
+    if (block) {
+        char byte;
+        read(stalled[0], &byte, 1);
+        assert(0 && "Stop should cancel the blocked thumbnail");
+    }
     return 0;
 }
 
@@ -63,7 +77,7 @@ ssize_t __real_pread(int fd, void *buf, size_t n, off_t pos);
 ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t pos)
 {
     pthread_mutex_lock(&lock);
-    if (block_read) {
+    if (block_read && n != 4096) {
         block_read = 0;
         entered = 1;
         pthread_cond_signal(&gate);
@@ -173,6 +187,7 @@ static void check_thumbnails(void)
     long_fixture("G1 X3\n");
     assert(!rename("sample.gcode", "sample.ufp"));
     block_decode = 1;
+    assert(!pipe(stalled));
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
     pthread_mutex_lock(&lock);
     while (!extracts)
@@ -183,10 +198,10 @@ static void check_thumbnails(void)
     char cancelled[sizeof(staged)];
     strcpy(cancelled, staged);
     block_decode = 0;
-    pthread_cond_signal(&gate);
     pthread_mutex_unlock(&lock);
 
     restart(job);
+    assert(!close(stalled[0]) && !close(stalled[1]));
     assert(access(cancelled, F_OK) && errno == ENOENT);
     assert(svc.job_check && access(active, F_OK) && errno == ENOENT);
     assert(!finish_check() && svc.job_active && extracts == 2);
@@ -234,8 +249,9 @@ static void check_admission(void)
         assert(fd >= 0 && deneb_print_job_review(fd, &meta, token) >= 0 && !close(fd));
         assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
         refuse(frame);
+        assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 3"));
         refuse(job);
-        assert(strstr(svc.status.error.detail, "line 3"));
+        assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 3"));
         assert(!svc.heater_wait.active && !svc.job_prepare_stage && !svc.flow.sent_count);
     }
 
@@ -250,7 +266,20 @@ static void check_admission(void)
     FILE *broken = fopen("sample.gcode", "w");
     assert(broken && fputs("G1 X2\rG1 X3\n", broken) >= 0 && !fclose(broken));
     refuse(job);
-    assert(strstr(svc.status.error.detail, "line 1"));
+    assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 1"));
+
+    /* Split the first CRLF across 64 KiB reads, then stream two commands. */
+    FILE *crlf = fopen("sample.gcode", "w");
+    assert(crlf && fprintf(crlf, ";%65534s\r\nG1 X1\r\nG1 X2\r\n", "") > 0 && !fclose(crlf));
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(!finish_check() && svc.job_active);
+    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
+    assert(!strcmp(line, "G1 X1") && svc.job_stream.line_number == 2);
+    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
+    assert(!strcmp(line, "G1 X2") && svc.job_stream.line_number == 3);
+    assert(!deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)));
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
 
     long_fixture("G11");
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
@@ -262,7 +291,7 @@ static void check_admission(void)
     assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.flow.sent_count);
     assert(!svc.status.fault && svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(!svc.heater_wait.active && !svc.job_prepare_stage);
-    assert(strstr(svc.status.error.detail, "line 3"));
+    assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 3"));
 
     fixture(1);
     int writer = open("sample.gcode", O_WRONLY | O_NONBLOCK);
@@ -366,10 +395,54 @@ static void check_admission(void)
     assert(svc.status.error.code == DENEB_ERROR_STORAGE);
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
     assert(!finish_check() && svc.status.error.code == DENEB_ERROR_NONE);
+    assert(svc.job_active && svc.status.state == DENEB_PRINT_STATE_PREPARING);
     assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
     assert(!svc.job_active && svc.status.error.code == DENEB_ERROR_NONE);
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
+}
+
+static void check_snapshot(void)
+{
+    const char *job = "JOB<{\"file\":\"sample.gcode\"}";
+    char frame[512], token[65], reply[256], line[64];
+    deneb_print_job_file_metadata_t meta;
+    long_fixture("G1 X2\n");
+    int fd = open("sample.gcode", O_RDONLY);
+    assert(fd >= 0 && deneb_print_job_review(fd, &meta, token) >= 0 && !close(fd));
+    assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
+    lease_error = EACCES;
+    refuse(frame);
+    lease_error = EAGAIN;
+    refuse(frame);
+    lease_error = EOPNOTSUPP;
+    change_review = 1; /* Alter the copy without changing the source stat. */
+    refuse(job);
+    assert(!change_review && svc.status.error.code == DENEB_ERROR_STORAGE);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!finish_check() && svc.job_active && svc.job_stream.sealed);
+    assert(pwrite(svc.job_stream.fd, "!", 1, 0) == -1 && errno == EPERM);
+    assert(ftruncate(svc.job_stream.fd, 0) == -1 && errno == EPERM);
+    long_fixture("G11\n");
+    assert(deneb_gcode_stream_current(&svc.job_stream));
+    assert(deneb_gcode_stream_protected(&svc.job_stream));
+    assert(deneb_gcode_stream_end_prepare(&svc.job_stream));
+    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
+    assert(!strcmp(line, "G1 X1"));
+    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
+    assert(!strcmp(line, "G1 X2"));
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+    refuse(job);
+    assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 3"));
+    fixture(1);
+    refuse(frame);
+    assert(!strcmp(svc.status.error.detail, "reviewed print file changed"));
+    assert(!truncate("sample.gcode", 2 * 1024 * 1024 + 1));
+    refuse(job);
+    assert(strstr(svc.status.error.detail, "require file lease support"));
+    assert(!svc.flow.sent_count);
+    lease_error = 0;
 }
 
 int main(void)
@@ -379,6 +452,7 @@ int main(void)
     deneb_print_service_init(&svc);
     check_thumbnails();
     check_admission();
+    check_snapshot();
     fixture(1);
     int fd = open("sample.gcode", O_RDONLY);
     assert(fd >= 0 && !fstat(fd, &original));

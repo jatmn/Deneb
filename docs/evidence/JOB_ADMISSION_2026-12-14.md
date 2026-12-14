@@ -41,14 +41,37 @@ remained visible in idle status after both immediate cleanup and simulated
 controller acknowledgements. A new job cleared it, and an operator Stop
 did not bring it back. The reviewed-job fixture changed a byte in the
 parser buffer while leaving the metadata read unchanged. The service
-rejected the mismatched token and accepted
-the original file, which extended past the review window.
+rejected the mismatched token and accepted the original file, which
+extended past the review window.
 
-Two fixtures held admission reads on empty pipes. Stop allowed a new
-check and released the simulated card lock without data or EOF from the
-pipe. This covers interruptible reads. Uninterruptible kernel I/O can
-still delay cleanup. Stream reads during printing remain synchronous.
-Printer filesystem lease support and timing remain untested.
+The parser admitted and streamed two commands after a comment whose
+CRLF pair crossed a 64 KiB block boundary. Refusal fixtures checked
+the complete error detail for physical lines 1, 2 and 3.
+
+The host simulated unsupported leases and used real Linux memory-file
+seals. A changed copy failed the source comparison. A reviewed job
+streamed the original commands after the source was rewritten. Writes
+and truncation of the sealed copy failed. Permission and contention
+errors, an invalid command, a stale token and a file one byte over the
+2 MiB fallback limit all blocked admission.
+
+Fixtures held metadata, command and thumbnail reads on empty pipes.
+Stop released the simulated card lock and allowed a new check without
+data or EOF from the pipe. This covers interruptible reads.
+Uninterruptible kernel I/O can still delay cleanup. Stream reads during
+printing remain synchronous.
+
+The full service's `--local-job-smoke` check waited for admission and
+rejected a prohibited command after a long comment. Both host builds
+reported `job_protection=read-lease` for a CRLF fixture over 2 MiB. This
+check polls admission only and exits before controller startup.
+
+**TARGET verification pending.** Before enabling the full service, run
+`deneb-printsvc --local-job-smoke <file.gcode>` on a valid fixture just
+over 2 MiB on each intended job filesystem. Require a successful exit,
+`job_protection=read-lease`, acceptance and return to idle. The
+status-only RAM monitor cannot provide this evidence. Printer filesystem
+support and timing remain untested.
 
 These tests cover admission under the [runtime command rules](../SLICER_COMPATIBILITY.md#job-checks-in-the-full-print-service).
 They do not establish target behavior, safe tool paths or first-layer quality.

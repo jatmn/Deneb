@@ -45,4 +45,15 @@ require_pattern \
     'phase=local-job-aborted-state .*deneb_state=idle .*native_active=false .*native_stop_allowed=false .*source=none .*rc=0' \
     "local-job aborted state is idle and not stoppable"
 
+# Large jobs reserve a slot before the parser reaches the last command.
+printf ';%32768s\nM105\n' '' >"$JOB_PATH"
+"$PRINTSVC" --local-job-smoke "$JOB_PATH" >"$OUT" 2>&1
+require_pattern '^job_protection=(read-lease|sealed-copy)$' "completed admission identifies file protection"
+printf 'G11\n' >>"$JOB_PATH"
+if "$PRINTSVC" --local-job-smoke "$JOB_PATH" >"$OUT" 2>&1; then
+    echo "FAIL: a pending reservation was mistaken for admission" >&2
+    exit 1
+fi
+require_pattern '^local job rejected: unsupported or malformed G-code on line 3$' "late refusal"
+
 echo "deneb-printsvc CLI selftest passed"

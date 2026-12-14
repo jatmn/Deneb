@@ -1,15 +1,17 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "job_check.h"
+#include "print_job_review.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 /* One reader per service process, including a cancelled reader still in
@@ -20,6 +22,8 @@ struct deneb_job_check {
     atomic_bool released, large;
     char path[256], review[65];
     deneb_gcode_stream_t stream;
+    int source_fd;
+    int stage_fd;
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_lease_t storage;
 #endif
@@ -30,6 +34,10 @@ struct deneb_job_check {
 static void dispose(void *arg)
 {
     struct deneb_job_check *check = arg;
+    if (check->stage_fd >= 0)
+        close(check->stage_fd);
+    if (check->source_fd >= 0)
+        close(check->source_fd);
     if (check->result.thumbnail[0])
         unlink(check->result.thumbnail);
     if (check->stream.fd >= 0)
@@ -43,19 +51,67 @@ static void dispose(void *arg)
 
 /* Decode from the checked descriptor off the control thread. The worker
  * never touches the active name, even if Stop races a slow decoder. */
-static void stage_thumbnail(struct deneb_job_check *check, const char *source)
+static void stage_thumbnail(struct deneb_job_check *check)
 {
     char path[] = DENEB_ACTIVE_THUMB_PATH ".XXXXXX";
-    int fd = mkostemp(path, O_CLOEXEC);
-    if (fd < 0)
+    check->stage_fd = mkostemp(path, O_CLOEXEC);
+    if (check->stage_fd < 0)
         return;
-    char target[48];
-    snprintf(target, sizeof(target), "/proc/self/fd/%d", fd);
-    int rc = deneb_print_job_file_extract_ufp_thumbnail(source, target);
-    if (close(fd) || rc)
+    memcpy(check->result.thumbnail, path, sizeof(path));
+    pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+    int rc = deneb_print_job_file_extract_ufp_thumbnail_fd(check->stream.fd, check->stage_fd);
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+    if (close(check->stage_fd) || rc) {
         unlink(path);
-    else
-        memcpy(check->result.thumbnail, path, sizeof(path));
+        check->result.thumbnail[0] = '\0';
+    }
+    check->stage_fd = -1;
+}
+
+/* Cap the fallback at the same 2 MiB budget as a maximum-size job's
+ * digest table. Never stage a second copy on flash or removable media. */
+#define SNAPSHOT_LIMIT (2U * 1024U * 1024U)
+
+static int copy_snapshot(int input, int output, off_t size)
+{
+    unsigned char buf[8192];
+    for (off_t pos = 0; pos < size;) {
+        size_t want = (size_t)(size - pos);
+        if (want > sizeof(buf))
+            want = sizeof(buf);
+        ssize_t n = pread(input, buf, want, pos);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return -1;
+        for (ssize_t done = 0; done < n;) {
+            ssize_t count = write(output, buf + done, (size_t)(n - done));
+            if (count < 0 && errno == EINTR)
+                continue;
+            if (count <= 0)
+                return -1;
+            done += count;
+        }
+        pos += n;
+    }
+    return 0;
+}
+
+static int seal_snapshot(struct deneb_job_check *check, const struct stat *original)
+{
+    int fd = memfd_create("deneb-job", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0)
+        return -1;
+    check->source_fd = check->stream.fd;
+    check->stream.fd = fd;
+    pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+    int rc = copy_snapshot(check->source_fd, fd, original->st_size);
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+    if (rc || fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) ||
+        !deneb_print_job_identity_current(check->source_fd, original))
+        return -1;
+    check->stream.sealed = 1;
+    return 0;
 }
 
 static deneb_error_t inspect(struct deneb_job_check *check)
@@ -70,22 +126,24 @@ static deneb_error_t inspect(struct deneb_job_check *check)
     struct stat original;
     if (fstat(stream->fd, &original) || !S_ISREG(original.st_mode))
         return deneb_error_make(DENEB_ERROR_STORAGE, "failed to read print job file");
-    /* Refuse existing writers and hold off new ones through preparation.
-     * SIGURG is ignored by default. Poll F_GETLEASE for break requests
-     * without installing a process-wide SIGIO handler. */
-    if (fcntl(stream->fd, F_SETSIG, SIGURG) ||
-        fcntl(stream->fd, F_SETLEASE, F_RDLCK))
-        return deneb_error_make(DENEB_ERROR_STORAGE, "cannot protect print job from changes");
     if (original.st_size > 16384)
         atomic_store(&check->large, true);
+    if (deneb_gcode_stream_lease(stream->fd)) {
+        if (errno != EOPNOTSUPP && errno != ENOSYS && errno != EINVAL)
+            return deneb_error_make(DENEB_ERROR_STORAGE, "cannot protect print job from changes");
+        if (original.st_size < 0 || original.st_size > SNAPSHOT_LIMIT)
+            return deneb_error_make(DENEB_ERROR_STORAGE, "jobs over 2 MiB require file lease support");
+        if (seal_snapshot(check, &original))
+            return deneb_error_make(DENEB_ERROR_STORAGE, "cannot seal print job snapshot");
+    }
 
     deneb_print_job_file_metadata_t meta;
     deneb_print_job_file_metadata_init(&meta);
-    char proc[48];
-    snprintf(proc, sizeof(proc), "/proc/self/fd/%d", stream->fd);
     if (check->review[0] && !deneb_print_job_file_has_extension(check->path, ".gcode"))
         return deneb_error_make(DENEB_ERROR_COMMAND, "reviewed print file changed");
-    int result = deneb_print_job_file_metadata_load(proc, &meta);
+    pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+    int result = deneb_print_job_file_metadata_fd(stream->fd, &meta);
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
     if (result < 0)
         return deneb_error_make(DENEB_ERROR_STORAGE, "failed to read print job file");
     char reason[256] = "";
@@ -95,7 +153,8 @@ static deneb_error_t inspect(struct deneb_job_check *check)
         check->result.seconds = meta.print_time_seconds;
 
     unsigned long line;
-    int rc = deneb_gcode_stream_check(stream, &original, check->review, &check->released, &line);
+    int rc = deneb_gcode_stream_check(stream, check->source_fd, &original,
+                                       check->review, &check->released, &line);
     if (rc == -2)
         return deneb_error_make(DENEB_ERROR_COMMAND, "reviewed print file changed");
     if (rc > 0)
@@ -107,7 +166,7 @@ static deneb_error_t inspect(struct deneb_job_check *check)
         return deneb_error_make(DENEB_ERROR_COMMAND, reason);
     }
     if (!atomic_load(&check->released) && deneb_print_job_file_has_extension(check->path, ".ufp")) {
-        stage_thumbnail(check, proc);
+        stage_thumbnail(check);
         if (!deneb_gcode_stream_current(stream))
             return deneb_error_make(DENEB_ERROR_STORAGE, "print job changed or unreadable");
     }
@@ -183,6 +242,8 @@ int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd
         goto failed;
     }
     check->stream.fd = -1;
+    check->source_fd = -1;
+    check->stage_fd = -1;
 #ifdef DENEB_IMAGE_STORAGE
     check->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
 #endif

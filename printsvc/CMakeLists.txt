@@ -246,7 +246,8 @@ if(BUILD_HOST_STUB)
     add_executable(deneb-reviewed-job-tests tests/test_reviewed_job.c)
     target_compile_options(deneb-reviewed-job-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-reviewed-job-tests PRIVATE deneb-printsvc-core
-        "-Wl,--wrap=deneb_print_job_file_extract_ufp_thumbnail"
+        "-Wl,--wrap=deneb_gcode_stream_lease"
+        "-Wl,--wrap=deneb_print_job_file_extract_ufp_thumbnail_fd"
         "-Wl,--wrap=deneb_print_job_file_clear_active_thumbnail" "-Wl,--wrap=rename"
         "-Wl,--wrap=fstat" "-Wl,--wrap=pread" "-Wl,--wrap=deneb_gcode_rewrite_special")
     add_test(NAME deneb-reviewed-job-tests COMMAND deneb-reviewed-job-tests)
@@ -310,6 +311,7 @@ if(BUILD_HOST_STUB)
     add_executable(deneb-storage-tests tests/test_sd_card.c
         src/job_check.c src/job_control.c src/service.c src/service_context.c)
     target_compile_definitions(deneb-storage-tests PRIVATE DENEB_IMAGE_STORAGE)
+    target_compile_options(deneb-storage-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-storage-tests PRIVATE deneb-printsvc-core
         -Wl,--wrap=deneb_print_job_file_clear_active_thumbnail -Wl,--wrap=pread)
     add_test(NAME deneb-storage-tests COMMAND deneb-storage-tests)

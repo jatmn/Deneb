@@ -141,15 +141,26 @@ admission the service recomputes that token from the identity and the
 buffers it parses. It rejects a mismatch and checks commands throughout
 the file, including those beyond the review window.
 
-The full service requires a Linux read lease on the open file through
-preparation. Close any writer before starting a job. The service checks
-the lease and file metadata before homing. A lease break detected after
-preparation starts requests the normal Stop sequence. After cleanup,
-job status retains the storage error explaining the stop. Once preparation
-finishes, the service releases the lease and verifies each 64 KiB block
-against its admission SHA-256 before parsing those bytes for printing.
-Earlier commands may already have run when it reaches a changed block.
+Close any writer before starting a job. The full service normally takes
+a Linux read lease on the job file. It checks the lease and file metadata
+before homing. A lease break during preparation requests the normal Stop
+sequence. Job status retains the storage error after cleanup. Once
+preparation finishes, the service releases the lease.
 
-Stop interrupts a cancellable admission read. If the kernel cannot
-interrupt the I/O, the reader keeps the card lock until it returns.
-Another job cannot start during that cleanup.
+If the system reports that leases are unsupported, the service can copy
+up to 2 MiB to a private RAM file. It seals the copy against writes and
+resizing before reading metadata or parsing commands. It compares the
+source identity and every block with the copy before accepting the job.
+The touchscreen token still uses the original file identity. Printing
+uses the sealed copy, so later edits to the original have no effect.
+Larger jobs require lease support. A busy writer, a permission error or
+a failed copy or seal blocks admission.
+
+On either path, the service verifies each 64 KiB block against its
+admission SHA-256 before parsing those bytes for printing. Earlier
+commands may already have run when it reaches a changed block.
+
+Stop can interrupt reads of metadata, G-code, the RAM copy and thumbnail
+data during admission. Uninterruptible kernel I/O can delay cleanup.
+The reader keeps the card lock until it exits, blocking another job
+and card maintenance.

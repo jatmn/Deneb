@@ -105,12 +105,16 @@ Use one command per line and start comments with a semicolon. The development
 job reader rejects parenthesized comments, multiple G or M commands on a
 line, and `M302` overrides of the minimum extrusion temperature. The full
 service checks the whole file before job homing or heating. Finish copying
-the file and close any editor before starting. Deneb refuses to start if
-it cannot prevent writes during preparation. If another program tries
-to write the file during preparation, Deneb stops the job and reports
-a storage error. Close the program and review the file again before
-retrying. Deneb also checks the file as it prints. Earlier commands may
-already have run when it detects a later change.
+the file and close any editor before starting. Deneb normally protects
+the file with a read lease during preparation. If another program breaks
+that lease, Deneb stops the job and reports a storage error. Close the
+program and review the file again before retrying.
+
+On storage that lacks read leases, Deneb can use a protected copy in RAM
+for jobs up to 2 MiB. Changes to the original after acceptance do not
+change that print. Larger jobs need storage with lease support. Deneb
+also checks the file as it prints. Earlier commands may already have
+run when it detects a later change.
 
 These guidelines are for profile development only. No third-party profile
 is approved for release.

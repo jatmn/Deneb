@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,18 +28,34 @@ struct deneb_verified_blocks {
     uint8_t hashes[][32];
 };
 
+int deneb_gcode_stream_lease(int fd)
+{
+    /* Poll the lease without installing a process-wide SIGIO handler. */
+    if (fcntl(fd, F_SETSIG, SIGURG))
+        return -1;
+    return fcntl(fd, F_SETLEASE, F_RDLCK);
+}
+
 int deneb_gcode_stream_protected(const deneb_gcode_stream_t *stream)
 {
-    return !stream->verified || fcntl(stream->fd, F_GETLEASE) == F_RDLCK;
+    /* Seals cannot be removed for the lifetime of the snapshot. */
+    return !stream->verified || stream->sealed || fcntl(stream->fd, F_GETLEASE) == F_RDLCK;
 }
 
 int deneb_gcode_stream_end_prepare(deneb_gcode_stream_t *stream)
 {
-    return !stream->verified || !fcntl(stream->fd, F_SETLEASE, F_UNLCK);
+    return !stream->verified || stream->sealed || !fcntl(stream->fd, F_SETLEASE, F_UNLCK);
 }
 
 int deneb_gcode_stream_current(const deneb_gcode_stream_t *stream)
 {
+    if (stream->verified && stream->sealed) {
+        /* Even a refused write can update timestamps on a sealed memfd. */
+        const struct stat *saved = &stream->verified->original;
+        struct stat now;
+        return !fstat(stream->fd, &now) && now.st_dev == saved->st_dev &&
+               now.st_ino == saved->st_ino && now.st_size == saved->st_size;
+    }
     return !stream->verified ||
            deneb_print_job_identity_current(stream->fd, &stream->verified->original);
 }
@@ -164,7 +181,7 @@ static int stream_read_line(deneb_gcode_stream_t *stream, char *line,
     }
 }
 
-int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, const struct stat *original,
+int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, int source_fd, const struct stat *original,
                               const char *review, const atomic_bool *cancel, unsigned long *error_line)
 {
     *error_line = 0;
@@ -176,6 +193,11 @@ int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, const struct stat *or
         return -1;
     stream->verified = v;
     v->original = *original;
+    /* A reviewed snapshot still uses the source identity for its token.
+     * Only the sealed file supplies bytes for admission and execution. */
+    if (stream->sealed && (fstat(stream->fd, &v->original) ||
+                           v->original.st_size != original->st_size))
+        return -1;
     v->cancel = cancel;
     deneb_sha256_t review_hash;
     if (*review) {
@@ -210,6 +232,18 @@ int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, const struct stat *or
     }
     v->offset = 0;
     v->cancel = NULL;
+    if (stream->sealed) {
+        /* Without a lease, an edit during copying can escape coarse file
+         * timestamps. Check the source again against every parsed block. */
+        trial.fd = source_fd;
+        pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+        while (v->offset < original->st_size && verified_read(&trial) > 0)
+            ;
+        pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+        if (v->offset != original->st_size || !deneb_print_job_identity_current(source_fd, original))
+            return -1;
+        v->offset = 0;
+    }
     return 0;
 }
 

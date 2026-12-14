@@ -425,11 +425,12 @@ static void check_acceptance(void)
 void __wrap_deneb_print_job_file_clear_active_thumbnail(void) {}
 
 static int admission_pipe[2], read_ready[2];
-static atomic_bool stall_job;
+static atomic_size_t stall_size;
 ssize_t __real_pread(int fd, void *buf, size_t size, off_t offset);
 ssize_t __wrap_pread(int fd, void *buf, size_t size, off_t offset)
 {
-    if (atomic_exchange(&stall_job, false)) {
+    if (size && size == atomic_load(&stall_size)) {
+        atomic_store(&stall_size, 0);
         assert(write(read_ready[1], "x", 1) == 1);
         return read(admission_pipe[0], buf, size);
     }
@@ -447,6 +448,27 @@ static int accept_small(deneb_print_service_t *svc, const deneb_command_t *cmd,
             snprintf(reply, size, "%s", svc->status.error.detail);
     }
     return rc;
+}
+
+static void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *cmd,
+                             size_t read_size)
+{
+    char reply[128], ready;
+    assert(!pipe(admission_pipe) && !pipe(read_ready));
+    atomic_store(&stall_size, read_size);
+    while (deneb_job_control_accept(svc, cmd, reply, sizeof(reply))) {
+        assert(strstr(reply, "previous file check still stopping"));
+        usleep(1000);
+    }
+    assert(svc->job_check);
+    assert(read(read_ready[0], &ready, 1) == 1 && deneb_background_action_running(SD_LOCK));
+    assert(!deneb_job_control_abort(svc, reply, sizeof(reply)));
+    /* No data or EOF arrives before cancellation releases the card. */
+    while (deneb_background_action_running(SD_LOCK))
+        usleep(1000);
+    assert(!close(admission_pipe[0]) && !close(admission_pipe[1]));
+    assert(!close(read_ready[0]) && !close(read_ready[1]));
+    assert(!svc->flow.sent_count);
 }
 
 static void check_job(void)
@@ -473,22 +495,17 @@ static void check_job(void)
      * shared card lease without sending a job or cleanup command. */
     put(cmd.file, "G1 X1\nG10\n");
     assert(accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
-    assert(strstr(reply, "line 2") && !deneb_background_action_running(SD_LOCK));
+    assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 2"));
+    assert(!deneb_background_action_running(SD_LOCK));
     FILE *job = fopen(cmd.file, "w");
     assert(job && fprintf(job, ";%32768s\nG11\n", "") > 0 && !fclose(job));
-    assert(!pipe(admission_pipe) && !pipe(read_ready));
-    atomic_store(&stall_job, true);
-    assert(!deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)));
-    assert(svc.job_check);
-    char ready;
-    assert(read(read_ready[0], &ready, 1) == 1 && deneb_background_action_running(SD_LOCK));
-    assert(!deneb_job_control_abort(&svc, reply, sizeof(reply)));
-    /* No data or EOF arrives before cancellation releases the card. */
-    while (deneb_background_action_running(SD_LOCK))
-        usleep(1000);
-    assert(!close(admission_pipe[0]) && !close(admission_pipe[1]));
-    assert(!close(read_ready[0]) && !close(read_ready[1]));
-    assert(!svc.flow.sent_count);
+    stop_during_read(&svc, &cmd, 4096); /* metadata */
+    stop_during_read(&svc, &cmd, 32768 + 6); /* full parser */
+    deneb_command_t ufp = {.type = DENEB_COMMAND_JOB, .file = "test.ufp"};
+    job = fopen(ufp.file, "w");
+    assert(job && fprintf(job, ";%70000s\nM105\n", "") > 0 && !fclose(job));
+    stop_during_read(&svc, &ufp, 66000); /* heap-backed ZIP tail */
+    assert(!unlink(ufp.file));
     while (deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply))) {
         assert(strstr(reply, "previous file check still stopping"));
         usleep(1000);
