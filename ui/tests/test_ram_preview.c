@@ -3,6 +3,8 @@
 #include "../src/screens/screen_setup.c"
 #define DENEB_USB_ROOTS "usb"
 #include "../src/screens/screen_image_update.c"
+static void thumbnail_published(void);
+#define DENEB_TEST_THUMBNAIL_PUBLISHED thumbnail_published
 #include "../src/screens/screen_print.c"
 #include "backend_comm.h"
 #include "net_utils.h"
@@ -247,6 +249,15 @@ static void wait_step(long long deadline, const screen_ops_t *screen)
         screen->refresh();
 }
 
+static void wait_for_signal(sem_t *signal)
+{
+    struct timespec deadline;
+    assert(!clock_gettime(CLOCK_REALTIME, &deadline));
+    deadline.tv_sec += 5;
+    while (sem_timedwait(signal, &deadline))
+        assert(errno == EINTR);
+}
+
 static void wait_for_marker(const char *name)
 {
     long long deadline = test_ms() + 5000;
@@ -305,11 +316,7 @@ static void check_usb_review(void)
     assert(has_text(root(), locale_get("update.scanning")));
     screen_mgr_pop();
     /* Leaving Print must cancel and reap the scan before we reopen it. */
-    struct timespec deadline;
-    assert(!clock_gettime(CLOCK_REALTIME, &deadline));
-    deadline.tv_sec += 5;
-    while (sem_timedwait(&scan_reaped, &deadline))
-        assert(errno == EINTR);
+    wait_for_signal(&scan_reaped);
     atomic_store(&freeze_deadline, false);
     assert(!unlink("reading"));
     select_row(7, 1, "menu.print");
@@ -379,17 +386,24 @@ static void check_usb_review(void)
     assert(has_text(root(), "caf\u00e9-\u661f-\U0001f31f.gcode"));
     assert(!unlink("usb/caf\u00e9-\u661f-\U0001f31f.gcode"));
     char path[48];
-    for (int i = 1; i <= 32; ++i) {
+    /* test.gcode plus 31 numbered jobs exactly fill the list. */
+    for (int i = 1; i < 32; ++i) {
         snprintf(path, sizeof(path), "usb/test%d.gcode", i);
         file = fopen(path, "wx");
         assert(file && !fclose(file));
     }
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
+    assert(lv_obj_get_child_count(lv_obj_get_child(root(), 1)) == 32);
+    assert(!has_text(root(), locale_get("print.limit")));
+    /* The extra job can appear anywhere in readdir order. */
+    assert(!close(open("usb/extra.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
     lv_obj_t *overflow = lv_obj_get_child(root(), 1);
     assert(lv_obj_get_child_count(overflow) == 33 && has_text(overflow, locale_get("print.limit")));
     assert(!has_text(overflow, locale_get("update.incomplete")));
-    assert(!unlink("usb/test32.gcode"));
+    assert(!unlink("usb/extra.gcode"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(lv_obj_get_child_count(lv_obj_get_child(root(), 1)) == 32);
@@ -463,15 +477,49 @@ static void check_usb_review(void)
     screen_mgr_pop();
 }
 
+static sem_t published, resume_worker;
+static bool pause_publication;
+
+/* Stop inside read_result after publishing the fully received buffer,
+ * before the worker tests cancellation and tries to reclaim it. */
+static void thumbnail_published(void)
+{
+    if (pause_publication) {
+        assert(!sem_post(&published));
+        wait_for_signal(&resume_worker);
+    }
+}
+
+static void *receive_thumbnail(void *arg)
+{
+    assert(read_result(*(int *)arg));
+    return NULL;
+}
+
 static void check_thumbnail_exit(void)
 {
-    /* Feed the same packets as a UFP worker, with no LVGL refresh between
-     * receipt and exit. Exercise both orders without scheduling a thread. */
     int pair[2];
     assert(!scanning && !socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
     static const unsigned char pixels[116 * 116 * 2] = {1};
     print_preview_t data = {0};
     memcpy(scan.name, "job.ufp", sizeof("job.ufp"));
+    assert(!sem_init(&published, 0, 0) && !sem_init(&resume_worker, 0, 0));
+    assert(send(pair[0], &data, sizeof(data), 0) == sizeof(data));
+    assert(send(pair[0], pixels, sizeof(pixels), 0) == sizeof(pixels));
+    scanning = pause_publication = true;
+    atomic_store(&scan.cancel, false);
+    pthread_t worker;
+    assert(!pthread_create(&worker, NULL, receive_thumbnail, &pair[1]));
+    wait_for_signal(&published);
+    assert(atomic_load(&scan.pixels) && !atomic_load(&scan.cancel));
+    print_destroy();
+    assert(!atomic_load(&scan.pixels) && atomic_load(&scan.cancel));
+    assert(!sem_post(&resume_worker) && !pthread_join(worker, NULL));
+    assert(!atomic_load(&scan.pixels));
+    scanning = pause_publication = false;
+    assert(!sem_destroy(&published) && !sem_destroy(&resume_worker));
+
+    /* Also cover completed, already cancelled and thumbnail-less results. */
     for (int pass = 0; pass < 3; ++pass) {
         assert(send(pair[0], &data, sizeof(data), 0) == sizeof(data));
         if (pass != 2)

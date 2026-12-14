@@ -18,11 +18,12 @@ In the interactive preview, wait for Deneb to start before inserting a
 trusted FAT stick. Choose **Settings → Access and storage → Open USB
 read-only**, then **Print from USB** to review files on its first partition.
 
-The preview lists the first 32 printable files it finds in the root
-directory. If it finds more, it keeps those files visible and shows
-**Showing only the first 32 files**. Each filename, including its
-extension, must fit in 63 UTF-8 bytes. If a name is too long or contains
-invalid UTF-8, or the preview cannot read the directory or check a file, it hides the
+The preview lists up to 32 printable files in the root directory. When
+it finds a 33rd printable file, it stops scanning, keeps the first 32
+visible and shows **Showing only the first 32 files**. It does not check
+later entries. Each printable filename it checks must use valid UTF-8
+and fit in 63 bytes including the extension. If a name fails either check,
+or the preview cannot read the directory or check a file, it hides the
 list and shows **USB scan incomplete**.
 
 Leave the review and choose **Eject USB** under **Access and storage**.

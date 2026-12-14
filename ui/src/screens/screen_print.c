@@ -567,6 +567,9 @@ static bool read_result(int fd)
         unsigned char *pixels = malloc(picture.data_size);
         if (pixels && recv(fd, pixels, picture.data_size, MSG_DONTWAIT | MSG_TRUNC) == (ssize_t)picture.data_size) {
             atomic_store(&scan.pixels, pixels);
+#ifdef DENEB_TEST_THUMBNAIL_PUBLISHED
+            DENEB_TEST_THUMBNAIL_PUBLISHED();
+#endif
             if (atomic_load(&scan.cancel))
                 free(atomic_exchange(&scan.pixels, NULL));
         } else {
