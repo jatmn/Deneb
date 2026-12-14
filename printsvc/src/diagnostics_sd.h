@@ -26,6 +26,9 @@ void deneb_sd_log_enqueue(const deneb_diag_event_t *event);
 void deneb_sd_log_stop(void);
 
 bool deneb_sd_log_file_valid(int dir, int fd, const struct stat *st, bool created);
+/* A positive result means the record may already be visible. Never
+ * automatically retry a probe when sync or verification failed. */
+#define DENEB_SD_LOG_UNCONFIRMED 1
 int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, bool verify_write);
 #ifdef DENEB_STORAGE_SESSION
 int deneb_sd_log_probe(void);

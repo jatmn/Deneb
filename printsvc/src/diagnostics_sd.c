@@ -80,10 +80,11 @@ static int store_event(const deneb_diag_event_t *event, bool verify_write)
          * Reject nested mounts on a different device, including flash. */
         /* The lease is shared. Serialize rotation and scratch recovery
          * with the console probe until close(dir) releases this lock. */
-        if (!flock(dir, LOCK_EX | LOCK_NB) && current_directory(&lease, dir) &&
-            !deneb_diagnostics_write_sd_record(dir, event, verify_write) &&
-            (!verify_write || (!fsync(lease.volume) && current_directory(&lease, dir))))
-            rc = 0;
+        if (!flock(dir, LOCK_EX | LOCK_NB) && current_directory(&lease, dir)) {
+            rc = deneb_diagnostics_write_sd_record(dir, event, verify_write);
+            if (!rc && verify_write && (fsync(lease.volume) || !current_directory(&lease, dir)))
+                rc = DENEB_SD_LOG_UNCONFIRMED;
+        }
         close(dir);
     }
     deneb_sd_release(&lease);
