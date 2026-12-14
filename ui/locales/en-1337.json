@@ -1,4 +1,9 @@
 {
+  "usb.open": "0p3n USB r34d-0nly",
+  "usb.eject": "3j3ct USB",
+  "usb.ready": "0p3n Pr1nt fr0m USB t0 r3v13w f1l3s.",
+  "usb.closed": "USB cl0s3d. Us3 4 trust3d FAT dr1v3.",
+  "usb.failed": "USB un4v41l4bl3 0r busy. R3fr3sh.",
   "settings.admin": "Access and storage",
   "admin.ssh": "Use a trusted network. Change the public root password (deneb) before enabling SSH.",
   "admin.unknown": "R3sult unkn0wn. Ch3ck s3tt1ngs b3f0r3 r3try.",

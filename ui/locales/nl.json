@@ -1,4 +1,9 @@
 {
+  "usb.open": "USB alleen-lezen openen",
+  "usb.eject": "USB uitwerpen",
+  "usb.ready": "Bekijk de bestanden bij Printen via USB.",
+  "usb.closed": "USB gesloten. Gebruik een vertrouwde FAT-stick.",
+  "usb.failed": "USB bezet of niet beschikbaar. Vernieuw.",
   "settings.admin": "Toegang en opslag",
   "admin.ssh": "Gebruik een vertrouwd netwerk. Wijzig het openbare rootwachtwoord (deneb) voordat u SSH inschakelt.",
   "admin.unknown": "Uitkomst onbekend. Controleer de instellingen voor je het opnieuw probeert.",

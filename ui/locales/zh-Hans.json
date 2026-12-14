@@ -1,4 +1,9 @@
 {
+  "usb.open": "开启 USB (不可更改)",
+  "usb.eject": "关闭 USB",
+  "usb.ready": "请从USB打印中选择文件。",
+  "usb.closed": "USB 已关闭。请使用可信 FAT 盘。",
+  "usb.failed": "USB 不可用。请刷新后重试。",
   "settings.admin": "访问和存储",
   "admin.ssh": "请使用可信网络。开启 SSH 前，请更改公开的 root 密码 (deneb)。",
   "admin.unknown": "结果未知。重试前请检查设置。",

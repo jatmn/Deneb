@@ -11,6 +11,9 @@
 #include "print_job_file.h"
 #include "print_preview.h"
 #include "preview_menu.h"
+#ifdef DENEB_RAM_PREVIEW
+#include "usb_media.h"
+#endif
 #include "misc/cache/instance/lv_image_cache.h"
 #include "print_state_rules.h"
 #ifdef DENEB_IMAGE_STORAGE
@@ -381,7 +384,8 @@ static void populate_file_list(void)
 #ifdef DENEB_RAM_PREVIEW
     /* Reviewing mounted USB files does not need a writable spool or card.
      * Never offer local prints or prepare storage in the RAM preview. */
-    const char *empty_key = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR)
+    file_count = 0;
+    const char *empty_key = usb_media_status() == USB_OPEN && scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR)
                                 ? "print.no_files" : "preview.no_usb";
 #else
     const char *empty_key = "print.no_files";

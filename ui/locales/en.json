@@ -1,4 +1,9 @@
 {
+  "usb.open": "Open USB read-only",
+  "usb.eject": "Eject USB",
+  "usb.ready": "Open Print from USB to review files.",
+  "usb.closed": "USB closed. Use a trusted FAT drive.",
+  "usb.failed": "USB unavailable or busy. Refresh and retry.",
   "settings.admin": "Access and storage",
   "release.check": "Check for update",
   "release.info": "Contact deneb3d.dev once. No firmware is installed.",

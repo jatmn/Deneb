@@ -354,6 +354,7 @@ if(DENEB_RAM_PREVIEW)
         message(FATAL_ERROR "RAM preview requires the monitor and interactive image settings")
     endif()
     target_compile_definitions(deneb-ui PRIVATE DENEB_RAM_PREVIEW)
+    target_sources(deneb-ui PRIVATE src/usb_media.c)
 endif()
 if(DENEB_IMAGE_ADMIN)
     if((DENEB_STATUS_ONLY AND NOT DENEB_RAM_PREVIEW) OR NOT DENEB_IMAGE_STORAGE OR NOT DENEB_IMAGE_BOOT)
@@ -512,6 +513,10 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_options(deneb-setup-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system -Wl,--wrap=fsync)
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
+
+    add_executable(deneb-usb-tests tests/test_usb_media.c)
+    target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    add_test(NAME deneb-usb-tests COMMAND deneb-usb-tests)
 
     add_executable(deneb-preview-tests tests/test_ram_preview.c tests/no_material_card.c src/screens/screen_admin.c
         src/wifi_setup.c src/eth_setup.c

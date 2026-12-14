@@ -5,12 +5,26 @@
 #include "../src/screens/screen_image_update.c"
 #include "backend_comm.h"
 #include "net_utils.h"
+#include "usb_media.h"
 
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
 static unsigned inspections;
+static enum usb_status usb_state = USB_CLOSED;
+static bool usb_busy;
+static unsigned changes;
+enum usb_status usb_media_status(void) { return usb_state; }
+bool usb_media_set(bool open_drive)
+{
+    ++changes;
+    assert(usb_state == (open_drive ? USB_CLOSED : USB_OPEN));
+    if (usb_busy)
+        return false;
+    usb_state = open_drive ? USB_OPEN : USB_CLOSED;
+    return true;
+}
 static deneb_sd_state_t media = DENEB_SD_MISSING;
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
 {
@@ -149,6 +163,9 @@ static void check_usb_review(void)
     assert(!symlink("test.gcode", "usb/link.gcode"));
     lv_obj_t *refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(!has_text(root(), "test.gcode"));
+    usb_state = USB_OPEN;
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     lv_obj_t *list = lv_obj_get_child(root(), 1);
     assert(lv_obj_get_child_count(list) == 1 && has_text(list, "test.gcode"));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
@@ -161,6 +178,7 @@ static void check_usb_review(void)
     assert(!has_text(root(), locale_get("print_conflict.continue")));
     screen_mgr_pop();
     assert(!unlink("usb/link.gcode") && !unlink("usb/test.gcode") && !rmdir("usb"));
+    usb_state = USB_CLOSED;
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     assert(has_text(root(), locale_get("preview.no_usb")) && !has_text(root(), "test.gcode"));
     screen_mgr_pop();
@@ -267,17 +285,31 @@ int main(void)
     lv_obj_t *web = lv_obj_get_child(root(), 3);
     assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));
     wait_for_storage(web, locale_get("admin.card_idle"));
+    assert(changes == 0);
+    lv_obj_t *usb = lv_obj_get_child(root(), 6);
+    assert(has_text(usb, locale_get("usb.open")));
+    lv_obj_send_event(usb, LV_EVENT_CLICKED, NULL);
+    wait_for_storage(web, locale_get("usb.ready"));
+    assert(has_text(usb, locale_get("usb.eject")));
+    usb_busy = true;
+    lv_obj_send_event(usb, LV_EVENT_CLICKED, NULL);
+    wait_for_storage(web, locale_get("usb.failed"));
+    assert(has_text(usb, locale_get("usb.eject")));
+    usb_busy = false;
+    lv_obj_send_event(usb, LV_EVENT_CLICKED, NULL);
+    wait_for_storage(web, locale_get("usb.closed"));
+    assert(changes == 3 && usb_state == USB_CLOSED);
     media = DENEB_SD_READY;
-    select_row(7, -1, "settings.admin");
+    select_row(9, -1, "settings.admin");
     wait_for_storage(web, "microSD ready on partition 2");
     media = DENEB_SD_CHANGED;
-    select_row(7, -1, "settings.admin");
+    select_row(9, -1, "settings.admin");
     assert(!has_text(root(), "microSD ready on partition 2"));
     wait_for_storage(web, locale_get("storage.changed"));
     assert(!has_text(root(), locale_get("admin.card_idle")));
     assert(!has_text(root(), locale_get("storage.replace")));
     media = DENEB_SD_MISSING;
-    select_row(7, -1, "settings.admin");
+    select_row(9, -1, "settings.admin");
     wait_for_storage(web, locale_get("admin.card_missing"));
     assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(ssh, 0)), "SSH disabled"));

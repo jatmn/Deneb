@@ -1,4 +1,9 @@
 {
+  "usb.open": "USB schreibgeschützt öffnen",
+  "usb.eject": "USB auswerfen",
+  "usb.ready": "Dateien unter „Druck von USB“ prüfen.",
+  "usb.closed": "USB getrennt. Nur vertraute FAT-Sticks nutzen.",
+  "usb.failed": "USB nicht verfügbar oder belegt. Aktualisieren.",
   "settings.admin": "Zugriff und Speicher",
   "admin.ssh": "Nur in vertrauten Netzen verwenden. Vor SSH das öffentliche root-Passwort (deneb) ändern.",
   "admin.unknown": "Ergebnis unklar. Vor erneutem Versuch Einstellungen prüfen.",

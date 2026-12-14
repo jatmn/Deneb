@@ -10,9 +10,16 @@ weight: 40
 ---
 
 The default RAM diagnostic opens the status screen. The separate interactive
-preview opens setup and lets you explore the menus, review files on a
-mounted USB drive, and check microSD and network status. It cannot start a
+preview opens setup and lets you explore the menus, review USB files,
+and check microSD and network status. It cannot start a
 print, move the printer or heat it. Settings last until the next reboot.
+
+In the interactive preview, wait for Deneb to start before inserting a
+trusted FAT32 stick. Choose **Settings → Access and storage → Open USB
+read-only**, then **Print from USB** to review files on its first partition.
+Leave the review and choose **Eject USB** under **Access and storage**.
+Wait for **USB closed** before unplugging. If the drive is busy, close the
+file and retry.
 
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen

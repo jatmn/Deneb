@@ -9,13 +9,26 @@
 #include <pthread.h>
 #include <stdint.h>
 
-enum action { QUERY, SSH_ON, SSH_OFF, WEB_ON, WEB_OFF };
+#ifdef DENEB_RAM_PREVIEW
+#include "usb_media.h"
+static lv_obj_t *usb, *usb_text, *usb_message;
+static enum usb_status drive;
+#endif
+enum action {
+    QUERY, SSH_ON, SSH_OFF, WEB_ON, WEB_OFF,
+#ifdef DENEB_RAM_PREVIEW
+    OPEN_USB, CLOSE_USB,
+#endif
+};
 struct state {
     int ssh, pages;
     bool failed;
     deneb_sd_state_t card;
     unsigned partition;
-#ifndef DENEB_RAM_PREVIEW
+#ifdef DENEB_RAM_PREVIEW
+    enum usb_status usb;
+    bool usb_failed;
+#else
     deneb_sd_layout_t plan;
 #endif
 };
@@ -38,6 +51,8 @@ static void *work(void *arg)
     case QUERY: break;
 #ifdef DENEB_RAM_PREVIEW
     case SSH_ON: case SSH_OFF: state.failed = true; break;
+    case OPEN_USB: state.usb_failed = !usb_media_set(true); break;
+    case CLOSE_USB: state.usb_failed = !usb_media_set(false); break;
 #else
     case SSH_ON: state.failed = !deneb_ssh_set(true); break;
     case SSH_OFF: state.failed = !deneb_ssh_set(false); break;
@@ -47,6 +62,9 @@ static void *work(void *arg)
     }
     state.ssh = deneb_ssh_running();
     state.pages = deneb_web_pages_enabled();
+#ifdef DENEB_RAM_PREVIEW
+    state.usb = usb_media_status();
+#endif
     deneb_sd_info_t info = {0};
     state.card = deneb_sd_inspect(&info, false);
     state.partition = info.data_partition;
@@ -68,6 +86,10 @@ static void start(enum action action)
     bool had_web = !lv_obj_has_state(web, LV_STATE_DISABLED);
     lv_obj_add_state(ssh, LV_STATE_DISABLED);
     lv_obj_add_state(web, LV_STATE_DISABLED);
+#ifdef DENEB_RAM_PREVIEW
+    lv_obj_add_state(usb, LV_STATE_DISABLED);
+    lv_label_set_text_static(usb_message, "");
+#endif
     lv_label_set_text_static(storage, "microSD ...");
     pthread_mutex_lock(&mutex);
     if (!running) {
@@ -77,6 +99,9 @@ static void start(enum action action)
         if (running)
             pthread_detach(worker);
         else {
+#ifdef DENEB_RAM_PREVIEW
+            if (drive != USB_UNAVAILABLE) lv_obj_remove_state(usb, LV_STATE_DISABLED);
+#endif
             if (had_ssh && ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
             if (had_web && pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
             lv_label_set_text(warning, locale_get("settings.save_failed"));
@@ -87,6 +112,13 @@ static void start(enum action action)
 
 static void toggle(lv_event_t *event)
 {
+#ifdef DENEB_RAM_PREVIEW
+    if (lv_event_get_target(event) == usb) {
+        if (drive != USB_UNAVAILABLE)
+            start(drive == USB_OPEN ? CLOSE_USB : OPEN_USB);
+        return;
+    }
+#endif
     if (lv_event_get_target(event) == ssh)
         start(ssh_active ? SSH_OFF : SSH_ON);
     else
@@ -109,6 +141,11 @@ static void refresh(void)
                           locale_get(pages_active ? "admin.on" : "admin.off"));
 #ifdef DENEB_RAM_PREVIEW
     lv_label_set_text(ssh_text, ssh_active == 0 ? "SSH disabled" : "Check SSH status");
+    drive = state.usb;
+    lv_label_set_text(usb_text, locale_get(drive == USB_OPEN ? "usb.eject" : "usb.open"));
+    lv_label_set_text(usb_message, locale_get(state.usb_failed || drive == USB_UNAVAILABLE
+        ? "usb.failed" : drive == USB_OPEN ? "usb.ready" : "usb.closed"));
+    if (drive != USB_UNAVAILABLE) lv_obj_remove_state(usb, LV_STATE_DISABLED);
 #else
     if (ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
 #endif
@@ -168,6 +205,11 @@ static lv_obj_t *create(void)
     web = ui_create_btn(page, 296, 34, "Web UI ...", &deneb_font_12, UI_BTN_DEFAULT, toggle, NULL, &web_text);
     warning = note(page, "", UI_COLOR_DANGER);
     storage = note(page, "", UI_COLOR_TEXT);
+#ifdef DENEB_RAM_PREVIEW
+    drive = USB_UNAVAILABLE;
+    usb = ui_create_btn(page, 296, 34, "USB ...", &deneb_font_12, UI_BTN_DEFAULT, toggle, NULL, &usb_text);
+    usb_message = note(page, "", UI_COLOR_WARN);
+#endif
     ui_create_btn(page, 296, 34, locale_get("admin.refresh"), &deneb_font_12, UI_BTN_DEFAULT, reload, NULL, NULL);
 #ifndef DENEB_RAM_PREVIEW
     note(page, locale_get("admin.erase"), UI_COLOR_DANGER);
