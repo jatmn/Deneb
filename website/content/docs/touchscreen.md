@@ -14,9 +14,9 @@ preview opens setup and lets you explore the menus, review USB files,
 and check microSD and network status. It cannot start a
 print, move the printer or heat it. Settings last until the next reboot.
 
-In the interactive preview, wait for Deneb to start before inserting a
-trusted FAT stick. Choose **Settings → Access and storage → Open USB
-read-only**, then **Print from USB** to review files on its first partition.
+In the interactive preview, wait for Deneb to start, insert a trusted FAT
+stick and choose **Print from USB**. Deneb automatically reads the first
+partition without writing to it. Unplug the stick when you're done.
 
 The preview lists printable files in the root directory in pages of 32.
 Use the arrows to move between pages. Changing pages clears the selection.
@@ -29,11 +29,9 @@ UTF-8 and a length of at most 63 bytes including the extension. If a name
 fails either check or the preview cannot read the directory or check a
 file, it hides the list and shows **USB scan incomplete**.
 
-Leave the review and choose **Eject USB** under **Access and storage**.
-Wait for **USB closed** before unplugging. If the drive is busy, close the
-file and retry. If a USB operation times out, leave the stick in and tap
-**Refresh**. Linux can finish unmounting after the timeout. If you were
-ejecting the drive and **Eject USB** becomes available again, tap it to retry.
+When you swap sticks, the browser refreshes the list and clears the old
+selection. Choose a file on the new stick to review it. If a scan times
+out, tap **Refresh** to retry.
 
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen
@@ -78,15 +76,16 @@ or the modal buttons to step through the filtered gallery.
 ## Interactive development screens
 
 In the interactive build, open **Material → Set Material** and choose
-a brand, type and color. Use the arrows to page through 16 choices at a
-time. Tap the heading to go back one level. **Refresh** reloads the
+a brand, type and color. Page arrows appear when there are more than
+16 choices. Tap the brand or material heading to go back one level.
+The refresh icon reloads the
 catalog and returns to the first page of brands without changing your
 selection. The picker supports the built-in materials and up to 256
-profiles on the approved microSD card. Only profiles with a valid
-material ID and displayable brand, type and color appear.
+profiles on the approved microSD card. Only valid profiles with
+displayable brand, type and color appear.
 If the card becomes unavailable or memory runs low, you can still
 choose a built-in material. **Unknown** means the saved profile could
-not be found. Reinsert the approved card and tap **Refresh** to look
+not be found. Reinsert the approved card and tap the refresh icon to look
 it up again.
 
 Review the material and nozzle before confirming a USB job.
@@ -205,7 +204,7 @@ These screens have computer tests only.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Set Material</h3>
-    <p>Choose a brand and type. The <a href="/images/screens/set-material-color.png">color list</a> shows the first eight characters of each saved profile ID.</p>
+    <p>Choose a brand and type, then tap a <a href="/images/screens/set-material-color.png">color</a>. A check mark shows the current choice. Numbers distinguish profiles only when all three names match.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
