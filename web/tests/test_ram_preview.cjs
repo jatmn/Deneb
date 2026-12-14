@@ -16,14 +16,15 @@ const executable = process.argv[2];
 
 // Exercise the same client used at the bench through the preview's actual
 // proxy rules and API. Use the host TLS module and a throwaway identity.
-async function dashboard(owner) {
+async function dashboard(owner, lighttpd, openssl) {
+    assert.ok(lighttpd && openssl, 'Dashboard test requires lighttpd and OpenSSL');
     const clients = require('./preview_clients.cjs');
     const listener = net.createServer();
     listener.listen(0, '127.0.0.1');
     await once(listener, 'listening');
     const port = listener.address().port;
     await new Promise(resolve => listener.close(resolve));
-    execFileSync(process.env.PREVIEW_OPENSSL, ['req', '-x509', '-nodes', '-days', '1',
+    execFileSync(openssl, ['req', '-x509', '-nodes', '-days', '1',
         '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-subj', '/CN=deneb.local',
         '-addext', 'subjectAltName=DNS:deneb.local', '-keyout', 'key', '-out', 'cert'], {cwd});
     const cert = fs.readFileSync(path.join(cwd, 'cert'), 'utf8');
@@ -36,7 +37,7 @@ async function dashboard(owner) {
         .replace('/var/run/deneb-api.sock', socketPath)
         .replace('mod_mbedtls', 'mod_openssl');
     fs.writeFileSync(path.join(cwd, 'preview.conf'), config);
-    const proxy = spawn(process.env.PREVIEW_LIGHTTPD, ['-D', '-f', 'preview.conf'], {cwd});
+    const proxy = spawn(lighttpd, ['-D', '-f', 'preview.conf'], {cwd});
     let log = '';
     proxy.stderr.on('data', chunk => { log += chunk; });
     const descriptors = child => fs.readdirSync('/proc/' + child.pid + '/fd').length;
@@ -102,7 +103,10 @@ esac
         const version = JSON.parse(payload);
         assert.ok(version.deneb_version);
         assert.match(version.image_platform, /^OpenWrt 25\.12\.6 {2}\/ {2}Linux [0-9.]+$/);
-        if (process.env.PREVIEW_LIGHTTPD) await dashboard(child);
+        if (process.argv[4] === '--dashboard') {
+            await dashboard(child, process.argv[5], process.argv[6]);
+            return;
+        }
         for (const url of ['/api/v1/printer', '/api/v1/deneb/version', '/api/v1/deneb/locale/en', '/api/v1/deneb/events'])
             assert.equal(await request('GET', url), 200, url);
         for (const url of ['/api/v1/deneb/settings', '/api/v1/printer/status',

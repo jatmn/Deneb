@@ -12,7 +12,7 @@ const run = require('./preview_clients.cjs');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-clients-'));
 function certificate() {
-    execFileSync('openssl', ['req', '-x509', '-nodes', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
+    execFileSync(process.argv[2] || 'openssl', ['req', '-x509', '-nodes', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
         '-subj', '/CN=deneb.local', '-addext', 'subjectAltName=DNS:deneb.local', '-days', '1',
         '-keyout', 'key', '-out', 'cert'], {cwd: root, stdio: 'ignore'});
     return fs.readFileSync(path.join(root, 'cert'), 'utf8');
