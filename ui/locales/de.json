@@ -97,6 +97,7 @@
   "material.move_finished": "Materialbewegung beendet",
   "material.set_fmt": "Material gesetzt: %s",
   "material.importing": "Materialprofile werden importiert...",
+  "material.import_stopped_fmt": "Import gestoppt. %s bestätigt, eine Speicherung unklar. Nicht wiederholen.",
   "jog.z_home": "Z Home",
   "update.tap_again_fmt": "Zum Installieren %s erneut antippen",
   "update.check_releases": "Deneb-Releases prüfen",

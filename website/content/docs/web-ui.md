@@ -32,6 +32,14 @@ including refusals. It does not identify a user.
   into a cloud account. The RAM monitor omits this control.
 - **Jobs** shows transfer progress. You can cancel while the browser
   is sending. Check job status before trying again after an interruption.
+  To see saved history, finish Web setup and open Jobs over HTTPS.
+  Sign in with the printer password unless you chose Open Access.
+  Anyone on the trusted network can read history in Open Access.
+  If history is **unavailable**, check the accepted microSD card.
+  A **blocked** save means you should check for leftover history files.
+  **Pending** entries wait in memory for their original card and are
+  lost if the service restarts. A **dropped** warning means the queue
+  filled and some completed jobs were lost from history.
 - **Control** offers a single 1 mm feed or retraction when the bed
   target is off and nozzle feedback matches its hot target. Confirm
   within five seconds. The control never starts heating. If the result

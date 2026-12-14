@@ -4,6 +4,7 @@
 #include "status_state.h"
 
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -18,14 +19,28 @@ struct completion {
     int approval;
 };
 static struct completion jobs[CAPACITY];
-static unsigned first, count, overflow_dropped;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static bool writing, abandoned;
+static unsigned count, overflow_dropped;
 static int active = -1;
 static time_t next_retry;
 
-/* The API main loop owns both status polling and Jobs requests. */
+/* The API loop owns active, next_retry and overflow_dropped. A detached
+ * writer owns jobs[0] during I/O and only locks to retire the result. */
 unsigned history_queue_pending(void)
 {
-    return count;
+    pthread_mutex_lock(&lock);
+    unsigned pending = count - (unsigned)abandoned;
+    pthread_mutex_unlock(&lock);
+    return pending;
+}
+
+bool history_queue_flushing(void)
+{
+    pthread_mutex_lock(&lock);
+    bool busy = writing;
+    pthread_mutex_unlock(&lock);
+    return busy;
 }
 
 unsigned history_queue_overflow_dropped(void)
@@ -40,33 +55,63 @@ void history_queue_begin(void)
     active = deneb_sd_pin_approval();
 }
 
-static void pop(void)
+/* The receipt is a read-only settings descriptor. Never move or close the
+ * writer's record before it releases its SD lease. Caller holds lock. */
+static void remove_job(unsigned index)
 {
-    close(jobs[first].approval);
-    first = (first + 1) % CAPACITY;
+    close(jobs[index].approval);
     --count;
+    if (index < count)
+        memmove(&jobs[index], &jobs[index + 1], (count - index) * sizeof(*jobs));
 }
 
-static void flush_one(void)
+static bool publish(const struct completion *job)
 {
-    struct completion *job = &jobs[first];
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     if (deneb_sd_acquire_ready(&lease))
-        return;
+        return false;
+    bool done = true;
     /* Keep maintenance excluded through publication, including the identity
      * check. The history writer itself serializes independent appenders. */
     if (!deneb_sd_approval_current(job->approval)) {
         fprintf(stderr, "deneb-api: discarded completion for a replaced card\n");
-        pop();
     } else {
-        int rc = deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &job->entry);
-        if (rc >= 0) {
-            if (rc > 0)
-                fprintf(stderr, "deneb-api: history published but sync unconfirmed\n");
-            pop();
-        }
+        deneb_print_history_entry_t entry = job->entry;
+        entry.name = job->name;
+        entry.uuid = job->uuid;
+        entry.source = job->source;
+        entry.state = job->state;
+        int rc = deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry);
+        done = rc >= 0;
+        if (rc > 0)
+            fprintf(stderr, "deneb-api: history published but sync unconfirmed\n");
     }
     deneb_sd_release(&lease);
+    return done;
+}
+
+static void *flush_one(void *unused)
+{
+    (void)unused;
+    bool done = publish(&jobs[0]);
+    pthread_mutex_lock(&lock);
+    if (done || abandoned)
+        remove_job(0);
+    writing = abandoned = false;
+    pthread_mutex_unlock(&lock);
+    return NULL;
+}
+
+/* Caller holds lock. Leave the job queued for retry on resource failure. */
+static void start_writer(void)
+{
+    pthread_t thread;
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr))
+        return;
+    if (!pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED))
+        writing = pthread_create(&thread, &attr, flush_one, NULL) == 0;
+    pthread_attr_destroy(&attr);
 }
 
 void history_queue_finish(const deneb_print_history_entry_t *entry)
@@ -75,13 +120,14 @@ void history_queue_finish(const deneb_print_history_entry_t *entry)
         fprintf(stderr, "deneb-api: no storage approval at job start\n");
         return;
     }
-    if (count == CAPACITY) {
-        fprintf(stderr, "deneb-api: history buffer full, dropped oldest completion\n");
+    pthread_mutex_lock(&lock);
+    bool full = count == CAPACITY;
+    if (full) {
         if (overflow_dropped < UINT_MAX)
             ++overflow_dropped;
-        pop();
+        remove_job(writing ? 1 : 0);
     }
-    struct completion *job = &jobs[(first + count) % CAPACITY];
+    struct completion *job = &jobs[count];
     job->approval = active;
     active = -1;
     job->entry = *entry;
@@ -89,26 +135,34 @@ void history_queue_finish(const deneb_print_history_entry_t *entry)
     snprintf(job->uuid, sizeof(job->uuid), "%s", entry->uuid);
     snprintf(job->source, sizeof(job->source), "%s", entry->source);
     snprintf(job->state, sizeof(job->state), "%s", entry->state);
-    job->entry.name = job->name;
-    job->entry.uuid = job->uuid;
-    job->entry.source = job->source;
-    job->entry.state = job->state;
+    /* Bind pointers only during publication. Waiting records can move. */
+    job->entry.name = job->entry.uuid = job->entry.source = job->entry.state = NULL;
     if (++count == 1)
-        flush_one();
+        start_writer();
+    pthread_mutex_unlock(&lock);
+    if (full)
+        fprintf(stderr, "deneb-api: history buffer full, dropped oldest waiting completion\n");
 }
 
 void history_queue_retry(time_t now)
 {
-    if (!count || now < next_retry)
-        return;
-    next_retry = now + 5;
-    flush_one();
+    pthread_mutex_lock(&lock);
+    if (count && !writing && now >= next_retry) {
+        next_retry = now + 5;
+        start_writer();
+    }
+    pthread_mutex_unlock(&lock);
 }
 
 void history_queue_close(void)
 {
-    while (count)
-        pop();
+    /* Never join a worker stalled on the card. It closes its own pin on
+     * return, even on failure. A new session cannot reuse its slot. */
+    pthread_mutex_lock(&lock);
+    abandoned = writing;
+    while (count > (unsigned)writing)
+        remove_job(count - 1);
+    pthread_mutex_unlock(&lock);
     if (active >= 0)
         close(active);
     active = -1;

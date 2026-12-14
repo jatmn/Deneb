@@ -233,7 +233,9 @@ add_executable(deneb-history-queue-tests tests/test_history_queue.c src/history_
 target_include_directories(deneb-history-queue-tests PRIVATE src ../common/print)
 target_compile_definitions(deneb-history-queue-tests PRIVATE DENEB_IMAGE_STORAGE)
 target_compile_options(deneb-history-queue-tests PRIVATE -UNDEBUG)
+target_link_libraries(deneb-history-queue-tests PRIVATE pthread)
 add_test(NAME deneb-history-queue-tests COMMAND deneb-history-queue-tests)
+set_tests_properties(deneb-history-queue-tests PROPERTIES TIMEOUT 10)
 add_executable(deneb-card-records-tests tests/test_card_records.c
     ../common/print/print_history.c ../common/print/material_catalog.c)
 target_include_directories(deneb-card-records-tests PRIVATE ../common/print)

@@ -244,6 +244,27 @@ static int save_profile(int version)
     return rc;
 }
 
+static void profile_label_tests(void)
+{
+    const char *bad[][3] = {
+        {"Bad\",\"version\":99,\"brand\":\"", "PLA", "Blue"},
+        {"Sample", "P\\LA", "Blue"},
+        {"Sample", "PLA", "B\nlue"}
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        FILE *file = fopen("upload", "wx");
+        assert(file);
+        fprintf(file, "<GUID>" GUID "</GUID><version>2</version>"
+                "<brand>%s</brand><material>%s</material><color>%s</color>",
+                bad[i][0], bad[i][1], bad[i][2]);
+        assert(!fclose(file));
+        char guid[64];
+        int version;
+        assert(!deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &version));
+        check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":2}");
+    }
+}
+
 static void profile_publication_tests(void)
 {
     fail_sync = 1; /* temporary file */
@@ -261,14 +282,20 @@ static void profile_publication_tests(void)
     check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":5}");
 
     assert(!mkdir("usb", 0700) && !mkdir("usb/sub", 0700));
-    write_file("usb/sub/profile.xml", "<GUID>" GUID "</GUID><version>6</version>");
-    fail_sync = 2;
+    /* Identical candidates make this independent of directory order.
+     * The first save is confirmed, the next is uncertain and the last is skipped. */
+    const char *xml = "<GUID>" GUID "</GUID><version>6</version>";
+    write_file("usb/sub/a.xml", xml);
+    write_file("usb/sub/b.xml", xml);
+    write_file("usb/sub/c.xml", xml);
+    fail_sync = 5;
     int count = 0;
     assert(deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1,
                                               &count) == DENEB_MATERIAL_UNCONFIRMED);
-    assert(!count && !readers && !fail_sync);
+    assert(count == 1 && !readers && !fail_sync);
     check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":6}");
-    assert(!unlink("usb/sub/profile.xml") && !rmdir("usb/sub") && !rmdir("usb"));
+    assert(!unlink("usb/sub/a.xml") && !unlink("usb/sub/b.xml") && !unlink("usb/sub/c.xml"));
+    assert(!rmdir("usb/sub") && !rmdir("usb"));
 }
 
 static void profile_version_tests(void)
@@ -330,6 +357,7 @@ int main(void)
     assert(!fclose(file));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     profile_version_tests();
+    profile_label_tests();
     profile_publication_tests();
     swap_directory = true;
     assert(save_profile(7) < 0 && !swap_directory);

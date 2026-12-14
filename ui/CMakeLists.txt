@@ -391,7 +391,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_IMAGE_STORAGE DENEB_MATERIAL_CATALOG_DIR="profiles"
         DENEB_MATERIAL_CATALOG_NAME="profiles" DENEB_SETTINGS_UCI="./uci")
     target_compile_options(deneb-material-browser-tests PRIVATE -UNDEBUG -ffunction-sections)
-    target_link_options(deneb-material-browser-tests PRIVATE -Wl,--gc-sections)
+    target_link_options(deneb-material-browser-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir)
     add_test(NAME deneb-material-browser-tests COMMAND deneb-material-browser-tests)
 
     add_executable(deneb-touchscreen-motion-tests
@@ -510,7 +510,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=500
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
     target_compile_options(deneb-setup-tests PRIVATE -ffunction-sections)
-    target_link_options(deneb-setup-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system -Wl,--wrap=fsync)
+    target_link_options(deneb-setup-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system
+        -Wl,--wrap=fsync -Wl,--wrap=kill)
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 

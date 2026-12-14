@@ -65,74 +65,6 @@ static long long monotonic_ms(void)
     return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
 }
 
-#ifndef DENEB_STORAGE_SESSION
-static deneb_diag_snapshot_t last_snapshot;
-static int have_snapshot;
-static long long last_status_ms;
-
-static void event_printf(deneb_diag_event_t *event, const char *format, ...)
-{
-    size_t space = sizeof(event->text) - event->length;
-    if (space == 0)
-        return;
-    va_list args;
-    va_start(args, format);
-    int n = vsnprintf(event->text + event->length, space, format, args);
-    va_end(args);
-    if (n < 0 || (size_t)n >= space)
-        event->length = sizeof(event->text);
-    else
-        event->length += (size_t)n;
-}
-
-static void event_char(deneb_diag_event_t *event, char c)
-{
-    if (event->length < sizeof(event->text))
-        event->text[event->length++] = c;
-}
-
-static void write_timestamp(deneb_diag_event_t *event)
-{
-    time_t now = time(NULL);
-    struct tm tm_now;
-    char buf[32];
-
-    if (localtime_r(&now, &tm_now) &&
-        strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S%z", &tm_now))
-        event_printf(event, "ts=\"%s\" ", buf);
-}
-
-static void write_quoted(deneb_diag_event_t *event, const char *key, const char *value)
-{
-    event_printf(event, "%s=\"", key);
-    for (const char *p = value ? value : ""; *p; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c == '"' || c == '\\')
-            event_char(event, '\\');
-        if (c >= 0x20)
-            event_char(event, (char)c);
-    }
-    event_printf(event, "\" ");
-}
-
-static int snapshot_changed(const deneb_diag_snapshot_t *next)
-{
-    if (!have_snapshot)
-        return 1;
-
-    return last_snapshot.state != next->state ||
-           strcmp(last_snapshot.req, next->req) != 0 ||
-           strcmp(last_snapshot.file, next->file) != 0 ||
-           strcmp(last_snapshot.firmware, next->firmware) != 0 ||
-           strcmp(last_snapshot.machine_type, next->machine_type) != 0 ||
-           last_snapshot.pcb_id != next->pcb_id ||
-           last_snapshot.pcb_id_valid != next->pcb_id_valid ||
-           last_snapshot.flow_resend != next->flow_resend ||
-           last_snapshot.flow_reject != next->flow_reject ||
-           strcmp(last_snapshot.error_detail, next->error_detail) != 0;
-}
-#endif
-
 static int append_bytes(int fd, const char *data, size_t length, size_t *written)
 {
     while (length > 0) {
@@ -502,6 +434,72 @@ int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, 
 #endif
 
 #ifndef DENEB_STORAGE_SESSION
+static deneb_diag_snapshot_t last_snapshot;
+static int have_snapshot;
+static long long last_status_ms;
+
+static void event_printf(deneb_diag_event_t *event, const char *format, ...)
+{
+    size_t space = sizeof(event->text) - event->length;
+    if (space == 0)
+        return;
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(event->text + event->length, space, format, args);
+    va_end(args);
+    if (n < 0 || (size_t)n >= space)
+        event->length = sizeof(event->text);
+    else
+        event->length += (size_t)n;
+}
+
+static void event_char(deneb_diag_event_t *event, char c)
+{
+    if (event->length < sizeof(event->text))
+        event->text[event->length++] = c;
+}
+
+static void write_timestamp(deneb_diag_event_t *event)
+{
+    time_t now = time(NULL);
+    struct tm tm_now;
+    char buf[32];
+
+    if (localtime_r(&now, &tm_now) &&
+        strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S%z", &tm_now))
+        event_printf(event, "ts=\"%s\" ", buf);
+}
+
+static void write_quoted(deneb_diag_event_t *event, const char *key, const char *value)
+{
+    event_printf(event, "%s=\"", key);
+    for (const char *p = value ? value : ""; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '"' || c == '\\')
+            event_char(event, '\\');
+        if (c >= 0x20)
+            event_char(event, (char)c);
+    }
+    event_printf(event, "\" ");
+}
+
+static int snapshot_changed(const deneb_diag_snapshot_t *next)
+{
+    if (!have_snapshot)
+        return 1;
+
+    return last_snapshot.state != next->state ||
+           strcmp(last_snapshot.req, next->req) != 0 ||
+           strcmp(last_snapshot.file, next->file) != 0 ||
+           strcmp(last_snapshot.firmware, next->firmware) != 0 ||
+           strcmp(last_snapshot.machine_type, next->machine_type) != 0 ||
+           last_snapshot.pcb_id != next->pcb_id ||
+           last_snapshot.pcb_id_valid != next->pcb_id_valid ||
+           last_snapshot.flow_resend != next->flow_resend ||
+           last_snapshot.flow_reject != next->flow_reject ||
+           strcmp(last_snapshot.error_detail, next->error_detail) != 0;
+}
+
 #ifdef DENEB_PRINTSVC_SD_LOG
 static int log_ready(long long now)
 {

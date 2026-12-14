@@ -46,7 +46,8 @@ static int64_t now_ms(void)
  * the next save, and never pile more writers behind it. */
 static pid_t outstanding;
 
-static int run_uci(char *delta, char *operation, char *argument, int64_t deadline)
+static int run_uci(char *delta, char *operation, char *argument, int64_t deadline,
+                   int writer, int maintenance)
 {
     if (outstanding) {
         pid_t reaped = waitpid(outstanding, NULL, WNOHANG);
@@ -68,6 +69,11 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
     char *const env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
     pid_t child = fork();
     if (!child) {
+        /* Only a commit can publish. Its locks must survive a timeout or
+         * UI restart until this process exits, even during kernel I/O.
+         * Keep the default UCI delta descriptor close-on-exec. */
+        if (writer >= 0 && (fcntl(writer, F_SETFD, 0) || fcntl(maintenance, F_SETFD, 0)))
+            _exit(127);
         if (setsid() >= 0)
             execve(DENEB_SETTINGS_UCI, args, env);
         _exit(127);
@@ -131,12 +137,18 @@ static int guard_shared_delta(void)
 
 static int save_group(char *const assignments[])
 {
+    int writer = -1, lock = -1;
 #ifdef DENEB_IMAGE_BOOT
-    int lock = deneb_background_action_share(DENEB_SETUP_LOCK);
+    /* An imported material already owns a shared maintenance lease. Use
+     * a separate exclusive lock to serialize settings across UI processes. */
+    lock = deneb_background_action_share(DENEB_SETUP_LOCK);
     if (lock < 0)
         return -1;
-    int shared = guard_shared_delta();
+    writer = deneb_background_action_exclusive(DENEB_SETTINGS_TMPDIR "/deneb-settings.lock");
+    int shared = writer >= 0 ? guard_shared_delta() : -1;
     if (shared < 0) {
+        if (writer >= 0)
+            close(writer);
         close(lock);
         return -1;
     }
@@ -149,9 +161,9 @@ static int save_group(char *const assignments[])
 
     int64_t deadline = start + DENEB_SETTINGS_TIMEOUT_MS;
     for (size_t i = 0; assignments[i]; ++i)
-        if (run_uci(delta, "set", assignments[i], deadline))
+        if (run_uci(delta, "set", assignments[i], deadline, -1, -1))
             goto cleanup;
-    result = run_uci(delta, "commit", DENEB_SETTINGS_PACKAGE, deadline);
+    result = run_uci(delta, "commit", DENEB_SETTINGS_PACKAGE, deadline, writer, lock);
 
 cleanup:
     /* Even a partial set, failed commit or interrupted cleanup cannot feed
@@ -165,6 +177,7 @@ cleanup:
 done:
 #ifdef DENEB_IMAGE_BOOT
     close(shared);
+    close(writer);
     close(lock);
 #endif
     return result;
