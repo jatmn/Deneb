@@ -37,6 +37,7 @@
   "status.no_file": "Keine Datei geladen",
   "print.no_files": "Keine druckbaren Dateien gefunden",
   "print.local_incomplete": "Lokaler Dateiscan unvollständig",
+  "print.limit": "Nur die ersten 32 Dateien sichtbar",
   "print.start": "Druck starten",
   "print.pause": "Pause",
   "print.resume": "Fortsetzen",

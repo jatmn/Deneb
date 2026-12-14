@@ -37,6 +37,7 @@
   "status.no_file": "Aucun fichier chargé",
   "print.no_files": "Aucun fichier imprimable trouvé",
   "print.local_incomplete": "Analyse locale incomplète",
+  "print.limit": "Seuls les 32 premiers fichiers sont affichés",
   "print.start": "Lancer l'impression",
   "print.pause": "Pause",
   "print.resume": "Reprendre",

@@ -100,7 +100,7 @@ static void update_print_runtime(void)
 }
 #endif
 
-enum scan_result { SCAN_UNAVAILABLE, SCAN_INCOMPLETE, SCAN_OK };
+enum scan_result { SCAN_UNAVAILABLE, SCAN_INCOMPLETE, SCAN_LIMIT, SCAN_OK };
 
 static enum scan_result scan_print_files(const char *path)
 {
@@ -119,12 +119,13 @@ static enum scan_result scan_print_files(const char *path)
         return SCAN_INCOMPLETE;
     }
 
-    bool ok = true;
+    enum scan_result result = SCAN_OK;
     for (;;) {
         errno = 0;
         struct dirent *ent = readdir(dir);
         if (!ent) {
-            ok = !errno;
+            if (errno)
+                result = SCAN_INCOMPLETE;
             break;
         }
         struct stat entry;
@@ -135,34 +136,39 @@ static enum scan_result scan_print_files(const char *path)
             strlen(path) + 1 + strlen(ent->d_name) < MAX_FILE_PATH &&
             !fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW) && S_ISREG(entry.st_mode)) {
             if (file_count == MAX_FILES) {
-                ok = false;
+#ifdef DENEB_RAM_PREVIEW
+                result = SCAN_INCOMPLETE;
+#else
+                result = SCAN_LIMIT;
+#endif
                 break;
             }
             snprintf(file_entries[file_count].name, MAX_FILENAME, "%s", ent->d_name);
             snprintf(file_entries[file_count].path, MAX_FILE_PATH, "%s/%s",
                      path, ent->d_name);
             file_count++;
-#ifndef DENEB_RAM_PREVIEW
-            if (file_count == MAX_FILES)
-                break;
-#endif
         }
     }
-    if (closedir(dir) || !ok) {
+    if (closedir(dir) || result == SCAN_INCOMPLETE) {
         file_count = 0;
         return SCAN_INCOMPLETE;
     }
-    return SCAN_OK;
+    return result;
 }
 
 #ifndef DENEB_RAM_PREVIEW
 static const char *scan_device_files(void)
 {
-    if (scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR) == SCAN_INCOMPLETE)
+    enum scan_result result = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR);
+    if (result == SCAN_INCOMPLETE)
         return "update.incomplete";
-    if (!file_count && scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR) == SCAN_INCOMPLETE)
+    if (!file_count)
+        result = scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR);
+    if (result == SCAN_INCOMPLETE)
         return "print.local_incomplete";
-    return "print.no_files";
+    if (result == SCAN_LIMIT)
+        return "print.limit";
+    return file_count ? NULL : "print.no_files";
 }
 #endif
 
@@ -413,8 +419,9 @@ static void populate_file_list(void)
     /* Reviewing mounted USB files does not need a writable spool or card.
      * Never offer local prints or prepare storage in the RAM preview. */
     enum scan_result scan = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR);
-    const char *empty_key = scan == SCAN_UNAVAILABLE ? "preview.no_usb" :
-                            scan == SCAN_INCOMPLETE ? "update.incomplete" : "print.no_files";
+    const char *notice = scan == SCAN_UNAVAILABLE ? "preview.no_usb" :
+                         scan == SCAN_INCOMPLETE ? "update.incomplete" :
+                         file_count ? NULL : "print.no_files";
 #else
 #ifdef DENEB_IMAGE_STORAGE
 #ifdef DENEB_STATUS_ONLY
@@ -438,18 +445,17 @@ static void populate_file_list(void)
         return;
     }
 #endif
-    const char *empty_key = scan_device_files();
+    const char *notice = scan_device_files();
 #endif
 
-    if (file_count == 0) {
+    if (notice) {
         lv_obj_t *empty = lv_label_create(file_list);
-        lv_label_set_text(empty, locale_get(empty_key));
-        lv_obj_set_style_text_color(empty, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+        lv_label_set_text(empty, locale_get(notice));
+        lv_obj_set_style_text_color(empty, lv_color_hex(file_count ? UI_COLOR_WARN : UI_COLOR_TEXT_DIM), 0);
         lv_obj_set_style_text_font(empty, &deneb_font_12, 0);
-        lv_obj_set_style_pad_top(empty, 24, 0);
+        lv_obj_set_style_pad_top(empty, file_count ? 0 : 24, 0);
         lv_obj_set_width(empty, 294);
         lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
-        return;
     }
 
     for (int i = 0; i < file_count; i++) {
