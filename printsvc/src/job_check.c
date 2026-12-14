@@ -1,13 +1,16 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#define _GNU_SOURCE
 #include "job_check.h"
 #include "print_job_review.h"
 
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* One reader per service process, including a cancelled reader still in
  * kernel I/O. No worker ever references the service or the caller's command. */
@@ -20,11 +23,13 @@ struct deneb_job_check {
     deneb_sd_lease_t storage;
 #endif
     deneb_error_t error;
-    int seconds;
+    deneb_job_check_result_t result;
 };
 
 static void dispose(struct deneb_job_check *check)
 {
+    if (check->result.thumbnail[0])
+        unlink(check->result.thumbnail);
     if (check->stream.fd >= 0)
         deneb_gcode_stream_close(&check->stream);
 #ifdef DENEB_IMAGE_STORAGE
@@ -32,6 +37,23 @@ static void dispose(struct deneb_job_check *check)
 #endif
     free(check);
     atomic_flag_clear(&occupied);
+}
+
+/* Decode from the checked descriptor off the control thread. The worker
+ * never touches the active name, even if Stop races a slow decoder. */
+static void stage_thumbnail(struct deneb_job_check *check, const char *source)
+{
+    char path[] = DENEB_ACTIVE_THUMB_PATH ".XXXXXX";
+    int fd = mkostemp(path, O_CLOEXEC);
+    if (fd < 0)
+        return;
+    char target[48];
+    snprintf(target, sizeof(target), "/proc/self/fd/%d", fd);
+    int rc = deneb_print_job_file_extract_ufp_thumbnail(source, target);
+    if (close(fd) || rc)
+        unlink(path);
+    else
+        memcpy(check->result.thumbnail, path, sizeof(path));
 }
 
 static deneb_error_t inspect(struct deneb_job_check *check)
@@ -51,6 +73,8 @@ static deneb_error_t inspect(struct deneb_job_check *check)
 
     deneb_print_job_file_metadata_t meta;
     deneb_print_job_file_metadata_init(&meta);
+    char proc[48];
+    snprintf(proc, sizeof(proc), "/proc/self/fd/%d", stream->fd);
     int result;
     if (check->review[0]) {
         char actual[65];
@@ -60,8 +84,6 @@ static deneb_error_t inspect(struct deneb_job_check *check)
             return deneb_error_make(DENEB_ERROR_COMMAND, "reviewed print file changed");
     } else {
         /* Never reopen a possibly replaced directory entry for metadata. */
-        char proc[48];
-        snprintf(proc, sizeof(proc), "/proc/self/fd/%d", stream->fd);
         result = deneb_print_job_file_metadata_load(proc, &meta);
         if (result < 0)
             return deneb_error_make(DENEB_ERROR_STORAGE, "failed to read print job file");
@@ -70,7 +92,7 @@ static deneb_error_t inspect(struct deneb_job_check *check)
     if (deneb_print_job_file_check_build_volume(&meta, reason, sizeof(reason)) < 0)
         return deneb_error_make(DENEB_ERROR_COMMAND, reason);
     if (!result && meta.print_time_seconds > 0)
-        check->seconds = meta.print_time_seconds;
+        check->result.seconds = meta.print_time_seconds;
 
     unsigned long line;
     int rc = deneb_gcode_stream_check(stream, &original, &check->released, &line);
@@ -81,6 +103,11 @@ static deneb_error_t inspect(struct deneb_job_check *check)
             return deneb_error_make(DENEB_ERROR_STORAGE, "print job changed or unreadable");
         snprintf(reason, sizeof(reason), "unsupported or malformed G-code on line %lu", line);
         return deneb_error_make(DENEB_ERROR_COMMAND, reason);
+    }
+    if (!atomic_load(&check->released) && deneb_print_job_file_has_extension(check->path, ".ufp")) {
+        stage_thumbnail(check, proc);
+        if (!deneb_gcode_stream_current(stream))
+            return deneb_error_make(DENEB_ERROR_STORAGE, "print job changed or unreadable");
     }
     return (deneb_error_t){0};
 }
@@ -104,7 +131,7 @@ void deneb_job_check_cancel(deneb_print_service_t *svc)
         dispose(check);
 }
 
-int deneb_job_check_poll(deneb_print_service_t *svc, int *seconds)
+int deneb_job_check_poll(deneb_print_service_t *svc, deneb_job_check_result_t *result)
 {
     struct deneb_job_check *check = svc->job_check;
     if (!atomic_load(&check->released))
@@ -114,7 +141,8 @@ int deneb_job_check_poll(deneb_print_service_t *svc, int *seconds)
     if (failed) {
         svc->status.error = check->error;
     } else {
-        *seconds = check->seconds;
+        *result = check->result;
+        check->result.thumbnail[0] = '\0';
         svc->job_stream = check->stream;
         check->stream.fd = -1;
 #ifdef DENEB_IMAGE_STORAGE
@@ -127,7 +155,7 @@ int deneb_job_check_poll(deneb_print_service_t *svc, int *seconds)
 }
 
 int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd,
-                          int *seconds)
+                          deneb_job_check_result_t *result)
 {
     if (atomic_flag_test_and_set(&occupied)) {
         svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE, "previous file check still stopping");
@@ -172,7 +200,7 @@ int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd
             return 1;
         nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
     }
-    return atomic_load(&check->large) ? 1 : deneb_job_check_poll(svc, seconds);
+    return atomic_load(&check->large) ? 1 : deneb_job_check_poll(svc, result);
 
 failed:
     svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE, "cannot start print file check");

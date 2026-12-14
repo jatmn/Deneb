@@ -4,6 +4,7 @@
 #include "print_job_review.h"
 
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -16,6 +17,47 @@
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate = PTHREAD_COND_INITIALIZER;
 static int block_read, entered;
+
+/* Keep the active name private to this fixture. Exercise the real rename. */
+static const char active[] = "active.rgb565";
+int __real_rename(const char *from, const char *to);
+int __wrap_rename(const char *from, const char *to)
+{
+    return __real_rename(from, !strcmp(to, DENEB_ACTIVE_THUMB_PATH) ? active : to);
+}
+
+void __wrap_deneb_print_job_file_clear_active_thumbnail(void)
+{
+    unlink(active);
+}
+
+/* Only stand in for the ZIP decoder. Admission still parses real G-code. */
+static char staged[256];
+static int extracts, block_decode, no_thumbnail;
+int __real_deneb_print_job_file_extract_ufp_thumbnail(const char *, const char *);
+int __wrap_deneb_print_job_file_extract_ufp_thumbnail(const char *source, const char *target)
+{
+    struct stat job, input;
+    assert(!strncmp(source, "/proc/self/fd/", 14));
+    assert(!stat("sample.ufp", &job) && !stat(source, &input));
+    assert(job.st_dev == input.st_dev && job.st_ino == input.st_ino);
+    ssize_t n = readlink(target, staged, sizeof(staged));
+    assert(n > 0 && (size_t)n < sizeof(staged));
+    staged[n] = 0;
+    assert(strcmp(staged, DENEB_ACTIVE_THUMB_PATH));
+    if (no_thumbnail)
+        return __real_deneb_print_job_file_extract_ufp_thumbnail(source, target);
+    FILE *f = fopen(target, "wb");
+    assert(f && fputs("pixels", f) >= 0 && !fclose(f));
+    pthread_mutex_lock(&lock);
+    ++extracts;
+    pthread_cond_signal(&gate);
+    while (block_decode)
+        pthread_cond_wait(&gate, &lock);
+    pthread_mutex_unlock(&lock);
+    return 0;
+}
+
 ssize_t __real_pread(int fd, void *buf, size_t n, off_t pos);
 ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t pos)
 {
@@ -102,6 +144,66 @@ static void restart(const char *job)
         assert(strstr(reply, "previous file check still stopping"));
         usleep(1000);
     }
+}
+
+static void check_thumbnails(void)
+{
+    const char *job = "JOB<{\"file\":\"sample.ufp\",\"uuid\":\"thumbnail\"}";
+    char reply[256], pixels[16];
+    long_fixture("G11\n");
+    assert(!rename("sample.gcode", "sample.ufp"));
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(svc.job_check && finish_check() < 0);
+    assert(!extracts && access(active, F_OK) && errno == ENOENT);
+
+    long_fixture("G1 X3\n");
+    assert(!rename("sample.gcode", "sample.ufp"));
+    block_decode = 1;
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    pthread_mutex_lock(&lock);
+    while (!extracts)
+        pthread_cond_wait(&gate, &lock);
+    assert(svc.job_check && !access(staged, F_OK));
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
+    assert(!svc.job_active && access(active, F_OK) && errno == ENOENT);
+    char cancelled[sizeof(staged)];
+    strcpy(cancelled, staged);
+    block_decode = 0;
+    pthread_cond_signal(&gate);
+    pthread_mutex_unlock(&lock);
+
+    restart(job);
+    assert(access(cancelled, F_OK) && errno == ENOENT);
+    assert(svc.job_check && access(active, F_OK) && errno == ENOENT);
+    assert(!finish_check() && svc.job_active && extracts == 2);
+    assert(access(staged, F_OK) && errno == ENOENT);
+    FILE *f = fopen(active, "rb");
+    assert(f && fread(pixels, 1, sizeof(pixels), f) == 6 && !fclose(f));
+    assert(!memcmp(pixels, "pixels", 6));
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(svc.job_check && access(active, F_OK) && errno == ENOENT);
+    svc.status.head_t_set = 175;
+    assert(finish_check() < 0 && !svc.job_active && extracts == 3);
+    assert(access(staged, F_OK) && errno == ENOENT);
+    assert(access(active, F_OK) && errno == ENOENT);
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+
+    /* A small file without an image still starts and leaves no stage. */
+    fixture(1);
+    assert(!rename("sample.gcode", "sample.ufp"));
+    no_thumbnail = 1;
+    staged[0] = 0;
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(!finish_check() && svc.job_active && svc.status.time_total == 42);
+    assert(staged[0] && access(staged, F_OK) && errno == ENOENT);
+    assert(access(active, F_OK) && errno == ENOENT);
+    no_thumbnail = 0;
+    assert(!unlink("sample.ufp"));
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
 }
 
 static void check_admission(void)
@@ -208,6 +310,7 @@ int main(void)
     char directory[] = "/tmp/deneb-reviewed-job-XXXXXX";
     assert(mkdtemp(directory) && !chdir(directory));
     deneb_print_service_init(&svc);
+    check_thumbnails();
     check_admission();
     fixture(1);
     int fd = open("sample.gcode", O_RDONLY);

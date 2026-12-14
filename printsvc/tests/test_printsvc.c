@@ -100,14 +100,14 @@ static void write_build_volume_fixture(const char *path,
 /* These synchronous controller fixtures start at the admission decision.
  * Let a delayed host worker finish. test_reviewed_job covers the live
  * service polls, including Stop while a storage read is blocked. */
-int __real_deneb_job_check_begin(deneb_print_service_t *, const deneb_command_t *, int *);
+int __real_deneb_job_check_begin(deneb_print_service_t *, const deneb_command_t *, deneb_job_check_result_t *);
 int __wrap_deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd,
-                                 int *seconds)
+                                 deneb_job_check_result_t *result)
 {
-    int rc = __real_deneb_job_check_begin(svc, cmd, seconds);
+    int rc = __real_deneb_job_check_begin(svc, cmd, result);
     while (rc > 0) {
         usleep(1000);
-        rc = deneb_job_check_poll(svc, seconds);
+        rc = deneb_job_check_poll(svc, result);
     }
     return rc;
 }

@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 static int job_control_abortable(const deneb_print_service_t *svc)
 {
@@ -48,22 +49,31 @@ static void cancel_check(deneb_print_service_t *svc)
     deneb_gcode_control_refresh_manual_status(svc);
 }
 
+static void apply_check_result(deneb_print_service_t *svc, const deneb_job_check_result_t *result)
+{
+    if (result->thumbnail[0] && rename(result->thumbnail, DENEB_ACTIVE_THUMB_PATH))
+        unlink(result->thumbnail);
+    svc->status.time_total = svc->status.time_left = svc->job_original_time_total = result->seconds;
+}
+
 int deneb_job_control_poll_check(deneb_print_service_t *svc)
 {
     if (!svc || !svc->job_active || !svc->job_check)
         return -1;
-    int seconds = 0;
-    int rc = deneb_job_check_poll(svc, &seconds);
+    deneb_job_check_result_t result = {0};
+    int rc = deneb_job_check_poll(svc, &result);
     if (rc > 0)
         return 0;
     if (rc < 0 || deneb_gcode_control_heater_targets_active(svc)) {
+        if (result.thumbnail[0])
+            unlink(result.thumbnail);
         deneb_error_t error = rc < 0 ? svc->status.error :
             deneb_error_make(DENEB_ERROR_COMMAND, "heating during print file check");
         cancel_check(svc);
         svc->status.error = error;
         return -1;
     }
-    svc->status.time_total = svc->status.time_left = svc->job_original_time_total = seconds;
+    apply_check_result(svc, &result);
     svc->status.bed_t_set = svc->heater_wait.bed_target;
     svc->status.head_t_set = svc->heater_wait.head_target;
     svc->heater_wait.active = svc->heater_wait.wait_bed || svc->heater_wait.wait_head;
@@ -74,7 +84,7 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
                              const deneb_command_t *cmd,
                              char *reply, size_t reply_sz)
 {
-    int seconds = 0;
+    deneb_job_check_result_t result = {0};
 
     if (!svc || !cmd || !reply || reply_sz == 0)
         return -1;
@@ -109,7 +119,7 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
         return -1;
     }
 #endif
-    int check = deneb_job_check_begin(svc, cmd, &seconds);
+    int check = deneb_job_check_begin(svc, cmd, &result);
     if (check < 0) {
         deneb_command_reply_error(reply, reply_sz, svc->status.error.detail);
         return -1;
@@ -143,10 +153,8 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     deneb_job_lifecycle_start(&svc->status, cmd->file, cmd->source,
                               cmd->uuid, cmd->cloud_job_id,
                               cmd->bed_target, cmd->head_target);
-    if (!check && deneb_print_job_file_has_extension(cmd->file, ".ufp"))
-        deneb_print_job_file_extract_ufp_thumbnail(cmd->file,
-                                                   DENEB_ACTIVE_THUMB_PATH);
-    svc->status.time_total = svc->status.time_left = svc->job_original_time_total = seconds;
+    if (!check)
+        apply_check_result(svc, &result);
 
     deneb_heater_wait_start(&svc->heater_wait, svc->status.bed_t_set,
                             svc->status.head_t_set, 1.0f);
