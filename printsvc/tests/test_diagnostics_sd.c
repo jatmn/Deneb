@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,10 +60,8 @@ int __wrap_pthread_create(pthread_t *id, const pthread_attr_t *attr,
 
 static void wait_for(sem_t *event)
 {
-    struct timespec deadline;
-    assert(!clock_gettime(CLOCK_REALTIME, &deadline));
-    deadline.tv_sec += 5;
-    while (sem_timedwait(event, &deadline))
+    /* CTest bounds the whole test. Synchronize on the actual event. */
+    while (sem_wait(event))
         assert(errno == EINTR);
 }
 
@@ -141,6 +140,18 @@ static bool contains(const char *path, const char *marker)
             found = true;
     assert(!ferror(file) && !fclose(file));
     return found;
+}
+
+static unsigned descriptor_count(void)
+{
+    DIR *dir = opendir("/proc/self/fd");
+    assert(dir);
+    unsigned count = 0;
+    errno = 0;
+    while (readdir(dir))
+        ++count;
+    assert(!errno && !closedir(dir));
+    return count;
 }
 
 #ifdef DENEB_STORAGE_SESSION
@@ -280,18 +291,6 @@ static void expect_probe_failure(const char *expected)
     assert(!fclose(result));
 }
 
-static unsigned descriptor_count(void)
-{
-    DIR *dir = opendir("/proc/self/fd");
-    assert(dir);
-    unsigned count = 0;
-    errno = 0;
-    while (readdir(dir))
-        ++count;
-    assert(!errno && !closedir(dir));
-    return count;
-}
-
 static void failed_open_tests(void)
 {
     FILE *file = fopen(CURRENT, "wx");
@@ -417,13 +416,39 @@ static void session_tests(void)
 
 static bool fail_queue, drop_next;
 static unsigned starts, sends;
-static time_t test_time;
+static unsigned fail_receive;
+static _Thread_local bool measure_drain;
+static _Thread_local long drain_ns;
+
+int __real_nanosleep(const struct timespec *, struct timespec *);
+int __wrap_nanosleep(const struct timespec *delay, struct timespec *left)
+{
+    if (!measure_drain)
+        return __real_nanosleep(delay, left);
+    assert(!delay->tv_sec && delay->tv_nsec > 0 && delay->tv_nsec <= 200000000 - drain_ns);
+    drain_ns += delay->tv_nsec;
+    return 0;
+}
+
+ssize_t __real_recvmsg(int, struct msghdr *, int);
+ssize_t __wrap_recvmsg(int fd, struct msghdr *msg, int flags)
+{
+    ssize_t n = __real_recvmsg(fd, msg, flags);
+    if (n > 0 && fail_receive && !--fail_receive) {
+        errno = EIO;
+        return -1;
+    }
+    return n;
+}
+
+static _Atomic time_t test_time;
 int __real_clock_gettime(clockid_t, struct timespec *);
 int __wrap_clock_gettime(clockid_t clock, struct timespec *ts)
 {
-    if (clock != CLOCK_MONOTONIC || !test_time)
+    time_t now = test_time;
+    if (clock != CLOCK_MONOTONIC || !now)
         return __real_clock_gettime(clock, ts);
-    *ts = (struct timespec){.tv_sec = test_time};
+    *ts = (struct timespec){.tv_sec = now};
     return 0;
 }
 
@@ -551,6 +576,39 @@ static void queue_recovery(void)
     test_time = 0;
 }
 
+static void receiver_recovery(void)
+{
+    unsigned descriptors = descriptor_count(), before = starts;
+    deneb_status_t status = {0};
+    test_time = 300;
+    fail_receive = 2; /* Lose the status after receiving log_open. */
+    assert(!deneb_diagnostics_log_open(NULL));
+    test_time = 355; /* An unchanged status would normally be suppressed until 415. */
+    deneb_diagnostics_log_status(&status, 0);
+    wait_for(&writer_done);
+    assert(!fail_receive && !deneb_sd_log_running());
+    assert(contains(CURRENT, "event=log_open") && !contains(CURRENT, "event=status"));
+    test_time = 359;
+    deneb_diagnostics_log_status(&status, 0);
+    assert(starts == before + 1);
+    test_time = 360;
+    deneb_diagnostics_log_status(&status, 0);
+    assert(starts == before + 2 && deneb_sd_log_running());
+    finish_writer();
+    assert(contains(CURRENT, "event=status") && !unlink(CURRENT));
+    assert(descriptor_count() == descriptors);
+
+    /* Shutdown after a receiver failure must cancel any future retry. */
+    fail_receive = 1;
+    assert(!deneb_diagnostics_log_open(NULL));
+    wait_for(&writer_done);
+    deneb_diagnostics_log_close();
+    test_time += 120;
+    deneb_diagnostics_log_status(&status, 1);
+    assert(starts == before + 3 && descriptor_count() == descriptors);
+    test_time = 0;
+}
+
 static void change_approval(bool first_use)
 {
     int before = acquired;
@@ -578,13 +636,11 @@ static void stalled_shutdown(void)
     int before = acquired;
     assert(!pthread_mutex_lock(&gate));
     assert(!deneb_diagnostics_log_open(NULL));
-    struct timespec start, stop;
-    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+    /* Count the requested sleep budget while the writer is pinned. */
+    measure_drain = true;
     deneb_diagnostics_log_close();
-    assert(!clock_gettime(CLOCK_MONOTONIC, &stop));
-    long long elapsed = (stop.tv_sec - start.tv_sec) * 1000LL +
-                        (stop.tv_nsec - start.tv_nsec) / 1000000;
-    assert(elapsed < 1500);
+    measure_drain = false;
+    assert(drain_ns == 200000000);
     assert(!deneb_sd_log_running());
     assert(deneb_diagnostics_log_open(NULL) == -1);
     assert(!pthread_mutex_unlock(&gate));
@@ -614,6 +670,7 @@ static void session_tests(void)
     assert(deneb_diagnostics_log_open("internal.log") == -1);
     service_shutdown();
     queue_recovery();
+    receiver_recovery();
     change_approval(true);
     change_approval(false);
     stalled_shutdown();

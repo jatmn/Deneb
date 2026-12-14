@@ -814,11 +814,12 @@ int deneb_diagnostics_log_open(const char *path)
         return -1;
     if (deneb_sd_log_running())
         return 0;
-    if (deneb_sd_log_start()) {
-        retry_start_ms = monotonic_ms() + DENEB_DIAG_RECHECK_MS;
+    /* Limit attempts to one per minute even if the receiver exits just
+     * after startup. Explicit close disarms automatic retries. */
+    retry_start_ms = monotonic_ms() + DENEB_DIAG_RECHECK_MS;
+    if (deneb_sd_log_start())
         return -1;
-    }
-    retry_start_ms = 0;
+    have_snapshot = 0;
     lifecycle_event("log_open", monotonic_ms());
     return 0;
 #else
@@ -847,10 +848,9 @@ void deneb_diagnostics_log_close(void)
 {
 #ifdef DENEB_PRINTSVC_SD_LOG
     retry_start_ms = 0;
-    if (deneb_sd_log_running()) {
+    if (deneb_sd_log_running())
         lifecycle_event("log_close", monotonic_ms());
-        deneb_sd_log_stop();
-    }
+    deneb_sd_log_stop();
 #else
     if (diag_fd >= 0)
         lifecycle_event("log_close", monotonic_ms());
