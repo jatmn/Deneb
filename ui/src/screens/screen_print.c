@@ -18,8 +18,9 @@
 #include <spawn.h>
 #include <sys/socket.h>
 static unsigned long long listed_drive;
-static bool scanning, discard_scan, retry_listing;
+static bool scanning, discard_scan, retry_listing, retry_review;
 static bool start_scan(const char *name);
+static bool listing_blocked(void);
 static void load_usb_page(unsigned long long drive, unsigned offset, bool deferred);
 #endif
 #include "misc/cache/instance/lv_image_cache.h"
@@ -266,6 +267,9 @@ static void file_click_cb(lv_event_t *e)
     if (!file_entries || idx < 0 || idx >= file_count)
         return;
 
+#ifdef DENEB_RAM_PREVIEW
+    retry_review = false;
+#endif
     selected_idx = idx;
     const char *filepath = file_entries[idx].path;
     const char *filename = file_entries[idx].name;
@@ -462,6 +466,13 @@ static void refresh_review(void)
     if (refresh_drive(&drive, false) && drive != listed_drive)
         screen_mgr_pop();
 }
+
+static void request_review(void)
+{
+    retry_review = listing_blocked();
+    lv_label_set_text(status_msg, locale_get(retry_review ? "usb.waiting" :
+                      start_scan(selected_name) ? "update.scanning" : "update.incomplete"));
+}
 #endif
 
 static const screen_ops_t screen_review = {
@@ -491,8 +502,7 @@ static void review_cb(lv_event_t *e)
         lv_label_set_text(status_msg, locale_get("print.select_first"));
 #ifdef DENEB_RAM_PREVIEW
     else
-        lv_label_set_text(status_msg, locale_get(start_scan(selected_name) ?
-                          "update.scanning" : "update.incomplete"));
+        request_review();
 #else
     else if (!backend_print_start_allowed())
         lv_label_set_text(status_msg, locale_get("material.busy"));
@@ -745,6 +755,8 @@ static void refresh_usb(void)
                        file_count ? NULL : "print.no_files");
     } else if (drive != listed_drive || (!listed_drive && retry_listing)) {
         load_usb_page(drive, 0, false);
+    } else if (retry_review) {
+        request_review();
     } else if (retry_listing) {
         /* This refresh already verified the disk. A second lookup here
          * could time out again and lose the requested page. */
@@ -802,6 +814,7 @@ static void load_file_page(unsigned offset, bool refresh)
      * Never offer local prints or prepare storage in the RAM preview. */
     file_count = 0;
     file_entries = NULL;
+    retry_review = false;
     if (scanning) {
         cancel_scan();
         draw_file_list("update.scanning");
@@ -1023,6 +1036,7 @@ static void print_destroy(void)
     listed_drive = 0;
     missed_lookup = false;
     retry_listing = false;
+    retry_review = false;
     if (scanning)
         cancel_scan();
 #endif

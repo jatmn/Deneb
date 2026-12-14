@@ -773,7 +773,20 @@ static void check_usb_review(void)
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     atomic_store(&delay_reap, true);
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
-    finish_delayed_scan();
+    finish_scan();
+    assert(scan.pending && !retry_review && has_text(root(), locale_get("usb.waiting")));
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    screen_print.refresh();
+    assert(retry_review && !scanning && scan.pending);
+    assert(has_text(root(), locale_get("usb.waiting")));
+    atomic_store(&delay_reap, false);
+    until = test_ms() + 5000;
+    while (retry_review)
+        wait_step(until, &screen_print);
+    finish_scan();
+    assert(!strcmp(screen_mgr_current_name(), "print.review"));
+    assert(has_text(root(), locale_get("print.requirements")));
+    screen_mgr_pop();
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "test.gcode"));
     assert(!close(open("wrong-file", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
