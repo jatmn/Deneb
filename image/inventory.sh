@@ -12,10 +12,12 @@ project() {
         # Accept a slash only between known license IDs. Other slash labels
         # are indistinguishable from a relative path in the build tree.
         def clean_label:
-            if valid("^[A-Za-z0-9(][A-Za-z0-9.+_()/ -]{0,255}\\z") and
+            if . == null or . == "" then null
+            elif valid("^[A-Za-z0-9(][A-Za-z0-9.+_()/ -]{0,255}\\z") and
                (contains("..") | not) and
-               ((contains("/") | not) or all(split("/")[]; gsub("^ +| +$"; "") | test($known)))
-            then . else null end;
+               ((contains("/") | not) or all(split("/")[]; gsub("^ +| +$"; "") |
+                   test($known) or test("^L?GPL-(2\\.0|2\\.1|3\\.0)\\+?\\z")))
+            then . else "[filtered]" end;
         if length != 1 or (.[0]|type) != "array" then error("invalid APK query") else .[0] end |
         map(if (.name|valid("^[A-Za-z0-9.+_-]+\\z")) and
                (.version|valid("^[A-Za-z0-9.+_~-]+\\z")) and

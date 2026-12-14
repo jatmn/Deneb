@@ -63,14 +63,20 @@ run compound
 jq -e '.[1].license=="MIT/GPL-2.0-only"' compound/packages.json >/dev/null
 jq -e '.packages[2].licenseDeclared=="NOASSERTION" and
        (.packages[2].licenseComments|contains("MIT/GPL-2.0-only"))' compound/packages.spdx.json >/dev/null
-for label in 'a/../b' 'src/private/path' 'MIT..Zlib' 'MIT/' 'MIT//Zlib'; do
+for label in 'GPL-2.0+/MIT' 'BSD-3-Clause/GPL-2.0+'; do
     jq --arg label "$label" '.[0].license=$label' original > query.json
-    collect 0 | jq -e '.[1].license == null' >/dev/null
+    collect 0 | jq -e --arg label "$label" '.[1].license == $label' >/dev/null
+done
+for label in 'a/../b' 'src/private/path' 'MIT..Zlib' 'MIT/' 'MIT//Zlib' 'Unrecognized/MIT'; do
+    jq --arg label "$label" '.[0].license=$label' original > query.json
+    collect 0 | jq -e '.[1].license == "[filtered]"' >/dev/null
 done
 jq 'del(.[0].license) | .[1].license="/private/src"' original > query.json
 collect 0 > build/packages.json
 run unknown
-jq -e 'all(.[]; .license == null)' unknown/packages.json >/dev/null
+jq -e '.[0].license == "[filtered]" and .[1].license == null' unknown/packages.json >/dev/null
+jq -e '.packages[1].licenseComments == "APK license field: [filtered]" and
+       .packages[2].licenseComments == "APK license field: unavailable"' unknown/packages.spdx.json >/dev/null
 jq -e 'all(.packages[]; .licenseDeclared=="NOASSERTION")' unknown/packages.spdx.json >/dev/null
 [[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace unknown/packages.spdx.json)" ]]
 jq '.[1].version="2"' a/packages.json > build/packages.json

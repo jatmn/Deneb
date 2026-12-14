@@ -85,7 +85,10 @@ queries the installed APK database offline and checks names and versions
 against the manifest. Both artifacts carry the same checksummed
 `packages.json` with architecture and package license labels. The SPDX
 inventory reports recognized single license identifiers as declared.
-Review compound labels and `NOASSERTION` entries before distribution.
+Missing labels are `null`. Unsafe text and slash-separated labels with
+unknown terms appear as `[filtered]` to keep paths out of the inventory.
+Review these packages, compound labels and `NOASSERTION` entries against
+their sources before distribution.
 
 Nothing in step 1 writes flash or publishes a release.
 
