@@ -198,8 +198,11 @@ accepts data (00), EOF (01), extended segment address (02), and extended linear
 address (04) records. It rejects invalid lengths or checksums, overlapping data,
 and records that wrap around their 16-bit offset window. Allowed application byte
 addresses run from `0x00000` to `0x3dfff`, reserving the maximum 8 KiB boot area.
-Read-only readback uses whole words within populated 256-byte pages and compares
-only bytes supplied by the image, including explicit `0xff` bytes. A success
+Read-only readback skips empty pages and requests all 256 bytes of each
+populated page, including the last one. The controller returned an invalid
+trailing status on a [short final read](../docs/evidence/AVR_RAM_PROBE_2026-12-13.md).
+Both status bytes must indicate success. Only bytes supplied by the image
+are compared, including explicit `0xff` bytes. A success
 therefore attests to the listed application bytes and the expected ATmega2560
 signature. The normal service's local image digest and cached programming
 receipt remain separate from fresh readback and programming.

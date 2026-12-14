@@ -52,7 +52,7 @@ carried HEX as the checkout. Only the status service and touchscreen
 had Deneb startup links. This build predates the changes to job control
 and session cleanup and stayed on the host.
 
-## Attempt 24 — controller identified, readback failed
+## Attempt 24 — initial readback failed
 
 **TARGET · PARTIAL · 2026-12-13.** One 2+ Connect running stock 1.5.3
 booted the [full probe build](https://github.com/jatmn/Deneb/actions/runs/49193813426)
@@ -88,8 +88,66 @@ byte mismatch was established. GPIO 17 read low again. After the
 service restarted, seven fresh readings showed advancing acknowledgements,
 27.9 °C at the nozzle, 25.1 °C at the bed and both targets off.
 
+### Locating the failed command
+
+**TARGET.** With separate permission for one more reset on the same
+RAM boot, a temporary read-only build reported the failing command,
+sequence, page and status. The supervisor checked the executable digest
+in temporary memory, repeated the idle and port checks and removed the
+helper after the run.
+
+The signature and the first 280 pages passed. The final page starts
+at byte `0x11800`. The read of 136 bytes there (command `0x14`, sequence
+55) returned a 139-byte response body with a valid frame checksum but
+trailing status `0x20`. The verifier rejected it. The attempt to leave
+the session reused sequence 55 and timed out. GPIO 17 read low and
+seven live readings resumed after the monitor restarted. This error
+was on the controller UART, after the USB transfer and Linux boot.
+
+**HOST.** The revised verifier reads full, aligned 256-byte pages,
+skips empty pages and compares only the addresses supplied in the HEX.
+It still rejects a bad trailing status and advances the sequence after
+a complete, checksum-valid error reply. The simulated peer checks the
+full request, including the last application page below the boot area.
+A separate case returns `0x20` on the final read and requires both a
+protocol error and a fresh sequence for the exit command. All 22
+Release host tests passed.
+
+### Full-page readback passed on the same boot
+
+**TARGET · PASSED for readback on one printer.** The owner separately
+approved one reset for this comparison. The RAM image remained unchanged.
+The supervisor transferred the revised verifier to temporary memory,
+checked its SHA-256 and ran it there. The executable built from
+`printsvc/src/motion_firmware_verify.c` with `DENEB_AVR_PROBE_ONLY`
+using the OpenWrt MIPS 24Kc musl toolchain. The source SHA-256 was
+`b669c81f52cfcde012d6087fe3ac25e7d3ded9e54ae0f036b1081804a68972b7`
+and the executable SHA-256 was
+`a68fa79bafff77b12012af356dbf19b9a373d4064b4e3f91c3d75ed66a33afa3`.
+
+After the same idle, reset and serial ownership checks, the verifier
+matched the signature and all 71,816 bytes specified in the HEX, then
+left the session successfully (exit 0). The last page supplied 136
+bytes to compare. Its other 120 bytes were read but excluded from the
+comparison. GPIO 17 read low, the monitor restarted and seven fresh
+readings showed increasing acknowledgements and both heater targets
+off. The supervisor removed the temporary helper. No controller
+firmware was written, and no heating or motion was requested.
+
+### Return to stock
+
+**TARGET · PASSED for the six compared regions.** With the stick out
+and reset released, the owner approved one reboot. The installed
+4.14.81 kernel on the Omega2+ answered and reported no USB storage.
+Before and after the RAM test, SHA-256 matched the baseline for
+`u-boot`, `u-boot-env`, `factory`, `kernel`, `user` and the first
+324 blocks of 65,536 bytes of `firmware` (offsets below `0x1440000`).
+The rest of that partition was outside this comparison. These are
+storage checks on the Linux board, separate from controller readback.
+
 ## Remaining work
 
-The installed application still needs a complete comparison.
 The [earlier simulated programming rehearsal](AVR_APPLICATION_REHEARSAL_2026-12-11.md)
-covers the carried application. No controller write is part of this test.
+covers the carried application. Actual programming, interruption and
+recovery remain untested. The full-page result covers the temporary
+executable. The original image still contains the short-read verifier.

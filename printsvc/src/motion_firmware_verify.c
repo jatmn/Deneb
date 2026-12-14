@@ -642,8 +642,12 @@ static verify_result_t exchange_frame(const peer_t *peer, uint8_t *sequence,
     if (expected_reply_size != 0) {
         if (claimed_size < expected_reply_size)
             return VERIFY_TRUNCATED;
-        if (reply[expected_reply_size - 1] != STK_OK)
+        if (reply[expected_reply_size - 1] != STK_OK) {
+            /* The complete, checksum-valid response consumed this sequence.
+             * Use a fresh one for LEAVE, just as for a leading error. */
+            ++*sequence;
             return VERIFY_PROTOCOL;
+        }
     }
     if (actual_reply_size)
         *actual_reply_size = claimed_size;
@@ -740,6 +744,19 @@ static verify_result_t load_word_address(const peer_t *peer, uint8_t *sequence, 
     return exchange(peer, sequence, address, sizeof(address), reply, 2);
 }
 
+static verify_result_t read_flash_page(const peer_t *peer, uint8_t *sequence,
+                                       uint32_t page, uint8_t *reply)
+{
+    verify_result_t result = load_word_address(peer, sequence, page);
+    if (result != VERIFY_MATCH)
+        return result;
+    const uint8_t request[] = {
+        STK_READ_FLASH, (uint8_t)(FLASH_PAGE_BYTES >> 8),
+        (uint8_t)(FLASH_PAGE_BYTES & 0xff), 0x20
+    };
+    return exchange(peer, sequence, request, sizeof(request), reply, FLASH_PAGE_BYTES + 3);
+}
+
 static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence,
                                            const firmware_image_t *image)
 {
@@ -752,24 +769,13 @@ static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence
             ++start;
         if (start == end)
             continue;
-        while (!image_has_byte(image, end - 1))
-            --end;
-
-        /* The bootloader reads complete words. Compare only bytes in the HEX. */
-        start &= ~1u;
-        end = (end + 1) & ~1u;
-        verify_result_t result = load_word_address(peer, sequence, start);
-        if (result != VERIFY_MATCH)
-            return result;
-        uint32_t count = end - start;
-        const uint8_t read_flash[] = {
-            STK_READ_FLASH, (uint8_t)(count >> 8), (uint8_t)count, 0x20
-        };
-        result = exchange(peer, sequence, read_flash, sizeof(read_flash), reply, count + 3);
+        /* The Connect returned a bad trailing status on the short final
+         * read. Read a whole aligned page but compare only the HEX bytes. */
+        verify_result_t result = read_flash_page(peer, sequence, page, reply);
         if (result != VERIFY_MATCH)
             return result;
         for (uint32_t a = start; a < end; ++a) {
-            if (image_has_byte(image, a) && reply[2 + a - start] != image->bytes[a]) {
+            if (image_has_byte(image, a) && reply[2 + a - page] != image->bytes[a]) {
                 fprintf(stderr, "Flash mismatch at byte 0x%05lx\n", (unsigned long)a);
                 return VERIFY_MISMATCH;
             }
@@ -919,16 +925,7 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
 
     /* Mandatory full readback verification across every programmed page. */
     for (uint32_t page = 0; page <= max_page; page += FLASH_PAGE_BYTES) {
-        verify_result_t result = load_word_address(peer, sequence, page);
-        if (result != VERIFY_MATCH)
-            return result;
-
-        const uint8_t read_flash[] = {
-            STK_READ_FLASH, (uint8_t)(FLASH_PAGE_BYTES >> 8),
-            (uint8_t)(FLASH_PAGE_BYTES & 0xff), 0x20
-        };
-        result = exchange(peer, sequence, read_flash, sizeof(read_flash),
-                          reply, FLASH_PAGE_BYTES + 3);
+        verify_result_t result = read_flash_page(peer, sequence, page, reply);
         if (result != VERIFY_MATCH)
             return result;
 
