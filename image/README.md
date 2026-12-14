@@ -249,9 +249,10 @@ the drive before removal. No print command is available.
 The preview never prepares a microSD card at startup. With separate owner
 permission to write to an existing, backed-up card, the console command
 `deneb-storage-session --use-existing` tries ext4 and VFAT in partition
-order. Mounting can replay a filesystem journal. The command can create
-`deneb-uploads` and `deneb-logs`, store a card receipt in RAM and append
-a diagnostic record with normal log rotation. It syncs and reads back
+order. Mounting can replay a filesystem journal. With no stored identity,
+the command accepts the first usable card and records its identity in RAM.
+It can create `deneb-uploads` and `deneb-logs` and append a diagnostic
+record with normal log rotation. It syncs and reads back
 the record. It cannot partition, format or approve a replacement. Look
 for `storage=ready` and `log_probe=ok`, then refresh **Access and storage**
 to see the accepted partition. Leave the card installed through shutdown.
