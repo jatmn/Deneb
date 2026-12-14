@@ -292,7 +292,9 @@ if(BUILD_HOST_STUB)
         add_test(NAME ${t} COMMAND ${t})
         set_tests_properties(${t} PROPERTIES TIMEOUT 10)
     endforeach()
-    target_link_libraries(deneb-diagnostics-sd-tests PRIVATE deneb-printsvc-core pthread)
+    target_link_libraries(deneb-diagnostics-sd-tests PRIVATE deneb-printsvc-core pthread
+        -Wl,--wrap=deneb_sd_pin_approval -Wl,--wrap=deneb_sd_approval_current
+        -Wl,--wrap=socketpair -Wl,--wrap=deneb_motion_firmware_ensure)
     target_compile_definitions(deneb-storage-session-tests PRIVATE DENEB_STORAGE_SESSION)
     target_link_libraries(deneb-storage-session-tests PRIVATE -Wl,--wrap=fsync -Wl,--wrap=write)
 
