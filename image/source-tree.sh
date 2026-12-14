@@ -6,13 +6,13 @@ export GIT_NO_REPLACE_OBJECTS=1
 root=${2:?repository required}
 commit=${3:?Deneb revision required}
 [[ $commit =~ ^[a-f0-9]{40}$ ]]
-paths=(
-    common dfsvc printsvc ui web image .gitmodules
-    assets/branding/deneb-boot-320x240.png assets/branding/deneb-splash.rgb565.sha256
-    tools/png-to-rgb565.c tools/check-{install-candidate,image-update,install-layout,stock-recovery}.sh
-    LICENSE LICENSES REUSE.toml notices THIRD_PARTY_NOTICES.md COMPLIANCE.md
-    docs/SOURCE_PROVENANCE.md motion-controller/stock/README.md
-)
+# Read data from the revision being inventoried. Never execute a script
+# selected by build metadata or apply a newer checkout's list retroactively.
+manifest=$(git -C "$root" cat-file blob "$commit:image/source-paths.txt")
+mapfile -t paths <<< "$manifest"
+for path in "${paths[@]}"; do
+    [[ $path =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$ && $path != *..* ]]
+done
 case $1 in
     status)
         git -C "$root" status --porcelain --untracked-files=all --ignore-submodules=none -- \
@@ -22,6 +22,8 @@ case $1 in
         # The build needs the stock binary. It is never a source file.
         if [[ $1 == snapshot ]]; then
             paths+=(motion-controller/stock/cygnus-marlin.hex)
+        else
+            paths+=(':!motion-controller/stock/cygnus-marlin.hex')
         fi
         git -C "$root" -c tar.umask=0022 -c core.autocrlf=false archive \
             --format=tar --prefix=deneb/ "$commit" -- "${paths[@]}" ':!ui/lib/lvgl'

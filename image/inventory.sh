@@ -3,6 +3,7 @@
 # Use only the local build output and Git objects. Never source build metadata.
 set -euo pipefail
 export LC_ALL=C
+export GIT_NO_REPLACE_OBJECTS=1
 known_id='^(MIT|Zlib|MPL-2\.0|Apache-2\.0|BSD-[23]-Clause|ISC|0BSD|OpenSSL|L?GPL-(2\.0|3\.0)-(only|or-later)|LGPL-2\.1-(only|or-later))\z'
 # Use the same projection on collection and when consuming the artifact.
 # The APK database can also contain local paths and maintainer addresses.

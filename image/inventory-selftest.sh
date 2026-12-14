@@ -34,6 +34,9 @@ for file in LICENSE THIRD_PARTY_NOTICES.md COMPLIANCE.md notices/MPL-2.0.txt \
     echo changed >> "$repo/$file"
     bash "$here/source-tree.sh" status "$repo" "$commit" | grep -Fx " M $file" >/dev/null
 done
+# A newer checkout omits a notice and a package tree from its path list.
+# The old build and inventory must still include both.
+sed -i -e '/^THIRD_PARTY_NOTICES.md$/d' -e '/^printsvc$/d' "$here/source-paths.txt"
 git -C "$repo" commit -qam newer
 [[ $(git -C "$repo" rev-parse HEAD) != "$commit" ]]
 # Materialize the build side after HEAD moved. Only the build gets the HEX
@@ -149,7 +152,7 @@ gzip -dc a/deneb-source.tar.gz > sources.tar
 [[ $(git get-tar-commit-id < sources.tar) == "$commit" ]]
 tar -tf sources.tar > members
 if grep -E 'cygnus-marlin[.]hex|/ui/lib/lvgl|^deneb/(build|dist)/' members; then exit 1; fi
-for file in image/build.sh image/config.seed image/patches/001-support-disabled-services.patch \
+for file in image/build.sh image/source-paths.txt image/config.seed image/patches/001-support-disabled-services.patch \
             image/inventory.sh image/openwrt-pin.sh image/stage-packages.sh .gitmodules \
             common/lodepng/lodepng.c ui/CMakeLists.txt printsvc/CMakeLists.txt web/CMakeLists.txt \
             dfsvc/CMakeLists.txt assets/branding/deneb-boot-320x240.png tools/png-to-rgb565.c \
