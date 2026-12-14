@@ -19,10 +19,53 @@ readback.
 | RAM image, 10,945,537 bytes | `184051d0cf5892b6cbee840e59b62a3a2b20d0111a39b1c1055329fb51ad55d6` |
 | `Preview.gcode`, comments only | `ea3973fbe1e774f770b3574edd6565ebbe27446582b2587ff835018030ad0728` |
 
-The bootloader reported the expected byte count. The first CRC-32 query
-produced no complete match. The second matched the full expected value. The runner
-recognized the USB stop reply before kernel entry. Linux 6.12.112 reported
-the expected printer board.
+## Bootloader checks
+
+**HOST** · Before the boot, simulated serial tests covered adapter replay,
+altered lengths and CRCs, and missing or changed USB stop messages and
+prompts. The runner rejected the altered fields and incomplete stop replies.
+
+**TARGET** · The owner approved kernel entry with USB potentially still
+active. One process held the port through reboot and Linux startup. It
+checked character echoes and sent no blank line after `usb start`. The
+[serial workaround](../../image/README.md#unreliable-usb-serial-adapters)
+detected no adapter replay during the loads, CRC queries or USB stop.
+The runner decoded the original replies at 115200 7N1. No complete
+plain-text count or CRC fields came through.
+
+| Check | Complete fields from the calibrated decoder |
+| --- | --- |
+| 4 KiB test load | 11 reports of `0x1000` |
+| Full image load at `0x80000000` | 11 reports of `0xa70401` (10,945,537 bytes) |
+| First CRC-32 query over that range | None |
+| Second CRC-32 query over the same range | One eight-digit field, `060b4510`, matching the host CRC-32 |
+
+No decoded value conflicted with another. Only the CRC query was repeated.
+The second reply supplied all eight digits on its own.
+
+The runner sent `usb stop` once. The text and line-ended checks missed.
+The [calibrated pattern](../../image/stock-ram/stop-reply.ere) covered
+all message and prompt combinations with both line and idle endings.
+The final 22 bytes matched the stop message and a fresh idle-ended prompt.
+The prompt matched the one after the full image load. This confirmed
+return to the command line. USB hardware shutdown remained unverified.
+
+**HOST** · An independent decode of the saved replies reproduced the
+counts, CRC and stop match above. Recomputing CRC-32 over the complete
+image gave `060b4510`. The raw capture stays private.
+
+## USB state at review
+
+**TARGET** · The stick stayed in through kernel entry. Linux 6.12.112
+reported the expected board. Before the touchscreen test, the console
+check found no USB drive in `/proc/mounts`. There was no separate mount
+sample at the instant of removal.
+
+**SOURCE** · On the tested build, each listing or review child opened a
+[detached, read-only VFAT mount](https://github.com/jatmn/Deneb/blob/04eb7521953e6bb8c593454aa42c53c7e6bfed86/ui/src/usb_media.c#L162-L197).
+The [Print screen](https://github.com/jatmn/Deneb/blob/04eb7521953e6bb8c593454aa42c53c7e6bfed86/ui/src/screens/screen_print.c#L642-L693)
+waited for the child to exit before using its result. The child's mount
+reference was gone by the time the owner saw the review.
 
 ## Return to installed firmware
 
