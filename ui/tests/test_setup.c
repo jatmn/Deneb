@@ -35,13 +35,14 @@ extern const screen_ops_t screen_nozzle_size;
 extern const screen_ops_t screen_frame_lighting;
 
 static unsigned light_calls;
-static char light_command[32];
+static unsigned reject_light_call;
+static char light_command[2][32];
 int backend_send_gcode(const char *gcode)
 {
-    assert(gcode && strlen(gcode) < sizeof(light_command));
-    memcpy(light_command, gcode, strlen(gcode) + 1);
+    assert(light_calls < 2 && gcode && strlen(gcode) < sizeof(light_command[0]));
+    memcpy(light_command[light_calls], gcode, strlen(gcode) + 1);
     ++light_calls;
-    return 0;
+    return light_calls == reject_light_call ? -1 : 0;
 }
 
 static mode_t fail_sync;
@@ -247,13 +248,60 @@ static void choose_light(bool success)
     lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(page_root, 0), 1);
     lv_obj_t *on_button = lv_obj_get_child(lv_obj_get_child(page_root, 1), 0);
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(page_root, 2), 0);
-    unsigned before = light_calls;
+    light_calls = 0;
     lv_slider_set_value(slider, 63, LV_ANIM_OFF);
     lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_send_event(on_button, LV_EVENT_CLICKED, NULL);
-    assert(light_calls == before + 1);
-    assert(!strcmp(light_command, "M142 w161")); /* 63% of 255, rounded */
+    assert(light_calls == (success ? 1u : 2u));
+    assert(!strcmp(light_command[0], "M142 w161")); /* 63% of 255, rounded */
+    if (!success)
+        assert(!strcmp(light_command[1], "M142 w0"));
+    assert(lv_slider_get_value(slider) == (success ? 63 : DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS));
     assert(!strcmp(lv_label_get_text(label), success ? "Saved: on at 63%" : "Save failed"));
+    screen_mgr_pop();
+}
+
+static void test_light_recovery(void)
+{
+    screen_mgr_push(&screen_frame_lighting);
+    lv_obj_t *page_root = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *slider_card = lv_obj_get_child(page_root, 0);
+    lv_obj_t *slider = lv_obj_get_child(slider_card, 1);
+    lv_obj_t *off = lv_obj_get_child(lv_obj_get_child(page_root, 1), 1);
+    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(page_root, 2), 0);
+    assert(lv_slider_get_value(slider) == 63);
+    FILE *fail = fopen("fail-commit", "wx");
+    assert(fail && !fclose(fail));
+    light_calls = 0;
+    lv_slider_set_value(slider, 40, LV_ANIM_OFF);
+    lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_send_event(slider, LV_EVENT_RELEASED, NULL);
+    assert(light_calls == 2 && !strcmp(light_command[0], "M142 w102"));
+    assert(!strcmp(light_command[1], "M142 w161") && lv_slider_get_value(slider) == 63);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(slider_card, 0)), "Brightness: 63%"));
+    assert(!strcmp(lv_label_get_text(label), "Save failed"));
+    light_calls = 0;
+    reject_light_call = 2;
+    lv_obj_send_event(off, LV_EVENT_CLICKED, NULL);
+    assert(light_calls == 2 && !strcmp(light_command[0], "M142 w0"));
+    assert(!strcmp(light_command[1], "M142 w161"));
+    assert(!strcmp(lv_label_get_text(label), "Save unconfirmed"));
+    reject_light_call = 0;
+    assert(!unlink("fail-commit"));
+    screen_mgr_pop();
+
+    /* A real commit whose exit status was lost must not be rolled back. */
+    screen_mgr_push(&screen_frame_lighting);
+    page_root = lv_obj_get_child(lv_screen_active(), -1);
+    off = lv_obj_get_child(lv_obj_get_child(page_root, 1), 1);
+    label = lv_obj_get_child(lv_obj_get_child(page_root, 2), 0);
+    light_calls = 0;
+    lose_status = 4; /* section, enabled, brightness, commit */
+    lv_obj_send_event(off, LV_EVENT_CLICKED, NULL);
+    assert(!lose_status && light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
+    assert(!strcmp(lv_label_get_text(label), "Save unconfirmed"));
+    deneb_frame_light_state_t saved;
+    assert(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 63);
     screen_mgr_pop();
 }
 
@@ -384,6 +432,7 @@ static void test_setup(void)
     assert(access(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY, F_OK) < 0 && errno == ENOENT);
     choose_light(true);
     fresh_process("--restart");
+    test_light_recovery();
     assert(!unlink(".uci/deneb") && !rmdir(".uci"));
     assert(!unlink("deneb.frame_light") && !unlink(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
     assert(!unlink(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY));

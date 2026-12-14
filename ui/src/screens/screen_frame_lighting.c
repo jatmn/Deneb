@@ -7,6 +7,7 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "backend_comm.h"
+#include "command_format.h"
 #include "frame_light.h"
 #include "settings_store.h"
 #include "gcode_command.h"
@@ -36,13 +37,13 @@ static void load_saved_light_state(void)
     deneb_frame_light_read_saved_state(&saved_light);
 }
 
-static int save_light_state(void)
+static int save_light_state(const deneb_frame_light_state_t *state)
 {
 #ifdef DENEB_IMAGE_BOOT
     char enabled[64], brightness[64];
-    int value = deneb_frame_light_clamp_brightness(saved_light.brightness);
+    int value = deneb_frame_light_clamp_brightness(state->brightness);
     snprintf(enabled, sizeof(enabled), DENEB_FRAME_LIGHT_ENABLED_UCI_KEY "=%d",
-             saved_light.enabled ? 1 : 0);
+             state->enabled ? 1 : 0);
     snprintf(brightness, sizeof(brightness), DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY "=%d",
              value ? value : DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS);
     char *const changes[] = {"deneb.frame_light=frame_light", enabled, brightness, NULL};
@@ -50,8 +51,7 @@ static int save_light_state(void)
 #else
     char cmd[320];
 
-    if (deneb_frame_light_format_save_command(&saved_light, cmd,
-                                              sizeof(cmd)) == 0)
+    if (deneb_frame_light_format_save_command(state, cmd, sizeof(cmd)) == 0)
         return system(cmd);
     return -1;
 #endif
@@ -74,12 +74,12 @@ static void update_toggle_buttons(void)
         ui_style_btn(off_btn, !saved_light.enabled ? UI_BTN_SELECTED : UI_BTN_DEFAULT);
 }
 
-static void update_brightness_label(void)
+static void update_brightness_label(int brightness)
 {
     if (brightness_label)
         lv_label_set_text_fmt(brightness_label,
                               locale_get("frame_lighting.brightness_fmt"),
-                              saved_light.brightness);
+                              brightness);
 }
 
 static void update_status_label(void)
@@ -95,48 +95,50 @@ static void update_status_label(void)
     update_toggle_buttons();
 }
 
+static void change_light(int enabled, bool apply)
+{
+    deneb_frame_light_state_t next = {
+        .enabled = enabled,
+        .brightness = deneb_frame_light_clamp_brightness(lv_slider_get_value(brightness_slider))
+    };
+    int previous = deneb_frame_light_output_brightness(&saved_light);
+    int output = deneb_frame_light_output_brightness(&next);
+    int command = apply ? apply_light_pwm(output) : 0;
+    int result = command ? -1 : save_light_state(&next);
+    /* A lost commit reply can mean the preference was already saved.
+     * Only undo a confirmed change after a definite save failure. */
+    if (!result || result == DENEB_SAVE_UNCONFIRMED) {
+        saved_light = next;
+    } else if (!command && apply && output != previous && apply_light_pwm(previous)) {
+        saved_light = next;
+        result = DENEB_SAVE_UNCONFIRMED;
+    } else if (command == DENEB_COMMAND_UNCONFIRMED) {
+        result = DENEB_SAVE_UNCONFIRMED;
+    }
+    lv_slider_set_value(brightness_slider, saved_light.brightness, LV_ANIM_OFF);
+    update_brightness_label(saved_light.brightness);
+    if (result) {
+        update_toggle_buttons();
+        lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
+    } else {
+        update_status_label();
+    }
+}
+
 static void light_cb(lv_event_t *e)
 {
-    int enabled = (int)(intptr_t)lv_event_get_user_data(e);
-    deneb_frame_light_state_t next_light = saved_light;
-    int output_brightness;
-
-    next_light.enabled = enabled ? 1 : 0;
-    output_brightness = deneb_frame_light_output_brightness(&next_light);
-    if (apply_light_pwm(output_brightness) == 0) {
-        saved_light = next_light;
-        int result = save_light_state();
-        if (result != 0)
-            lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
-        else
-            update_status_label();
-    } else if (status_label) {
-        lv_label_set_text(status_label, locale_get("settings.save_failed"));
-    }
+    change_light((int)(intptr_t)lv_event_get_user_data(e), true);
 }
 
 static void brightness_slider_cb(lv_event_t *e)
 {
-    saved_light.brightness = deneb_frame_light_clamp_brightness(
-        lv_slider_get_value(lv_event_get_target(e)));
-    update_brightness_label();
+    update_brightness_label(lv_slider_get_value(lv_event_get_target(e)));
 }
 
 static void brightness_slider_release_cb(lv_event_t *e)
 {
     (void)e;
-    if (saved_light.enabled &&
-        apply_light_pwm(saved_light.brightness) != 0) {
-        if (status_label)
-            lv_label_set_text(status_label, locale_get("settings.save_failed"));
-        return;
-    }
-
-    int result = save_light_state();
-    if (result != 0)
-        lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
-    else
-        update_status_label();
+    change_light(saved_light.enabled, saved_light.enabled);
 }
 
 static lv_obj_t *frame_create(void)
@@ -157,7 +159,7 @@ static lv_obj_t *frame_create(void)
     lv_obj_set_style_text_font(brightness_label, &deneb_font_14, 0);
     lv_obj_set_style_text_align(brightness_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(brightness_label, LV_ALIGN_TOP_MID, 0, 0);
-    update_brightness_label();
+    update_brightness_label(saved_light.brightness);
 
     brightness_slider = lv_slider_create(slider_card);
     lv_obj_set_size(brightness_slider, 256, 10);

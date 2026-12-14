@@ -98,7 +98,7 @@
   "material.change_started": "Ch4ng3 m473r14l: unl04d 574r73d",
   "material.moving": "M0v1ng m473r14l...",
   "material.move_finished": "M473r14l m0v3 f1n15h3d",
-  "material.set_fmt": "M473r14l 537: %5",
+  "material.set_fmt": "M473r14l 537: %s",
   "material.importing": "1mp0r71ng m473r14l pr0f1l35...",
   "material.import_incomplete_fmt": "1mp0r7 1nc0mpl373. %s 54v3d.",
   "material.import_stopped_fmt": "1mp0r7 570pp3d. %s c0nf1rm3d, 0n3 54v3 unc3r741n. D0 n07 r37ry.",

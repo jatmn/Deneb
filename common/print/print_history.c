@@ -825,6 +825,25 @@ done:
     return result;
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+static int append_ready(const deneb_sd_lease_t *lease, const deneb_print_history_entry_t *entry)
+{
+    /* The volume directory survives replacing the history inode. Each
+     * writer holds its own descriptor until the lease is released. */
+    if (flock(lease->volume, LOCK_EX | LOCK_NB))
+        return -1;
+    return append_at(lease->volume, DENEB_HISTORY_NAME, entry, lease);
+}
+
+int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
+                                      const deneb_print_history_entry_t *entry)
+{
+    if (!lease || !deneb_sd_lease_current(lease))
+        return -1;
+    return append_ready(lease, entry);
+}
+#endif
+
 int deneb_print_history_append_entry(const char *path,
                                      const deneb_print_history_entry_t *entry)
 {
@@ -832,10 +851,7 @@ int deneb_print_history_append_entry(const char *path,
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     if (!path || strcmp(path, DENEB_PRINT_HISTORY_PATH) || deneb_sd_acquire_ready(&lease))
         return -1;
-    /* Lock the volume directory, which survives replacing the history inode.
-     * Each API process has its own descriptor. Never block its request loop. */
-    int result = flock(lease.volume, LOCK_EX | LOCK_NB) ? -1 :
-                 append_at(lease.volume, DENEB_HISTORY_NAME, entry, &lease);
+    int result = append_ready(&lease, entry);
     deneb_sd_release(&lease);
     return result;
 #else

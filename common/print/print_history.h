@@ -3,6 +3,9 @@
 #define DENEB_COMMON_PRINT_HISTORY_H
 
 #include <stddef.h>
+#ifdef DENEB_IMAGE_STORAGE
+#include "sd_card.h"
+#endif
 
 #define DENEB_HISTORY_NAME "deneb-print-history.json"
 #ifndef DENEB_PRINT_HISTORY_PATH
@@ -36,5 +39,11 @@ int deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz);
 #define DENEB_HISTORY_UNCERTAIN 1
 int deneb_print_history_append_entry(const char *path,
                                      const deneb_print_history_entry_t *entry);
+#ifdef DENEB_IMAGE_STORAGE
+/* Borrow the same ready lease used to check the job's approval. Release
+ * it immediately after the append to drop the volume's writer lock. */
+int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
+                                      const deneb_print_history_entry_t *entry);
+#endif
 
 #endif

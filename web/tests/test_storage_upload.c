@@ -237,6 +237,7 @@ int main(void)
         assert(!start_upload(pair[0], &req, "partial", 7));
         upload_t *upload = find_upload(pair[0]);
         assert(upload && upload->request->storage.lock == -1 && upload->request->storage.volume == -1);
+        assert(!enroll_attempts && ready_attempts == i);
         release_upload(upload);
         strcpy(req.authorization, "Bearer invalid");
         assert(start_upload(pair[0], &req, "partial", 7) == -3);
@@ -246,6 +247,17 @@ int main(void)
         assert(!close(pair[0]) && !close(pair[1]));
         assert(!enroll_attempts && ready_attempts == i + 1);
     }
+    /* A present card must also stay untouched by an anonymous check. */
+    storage = DENEB_SD_READY;
+    http_request_t anonymous = {.method = "POST", .path = CLUSTER_MATERIALS_PATH "/",
+                                .is_multipart = 1, .content_length = 32};
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    unsigned before = ready_attempts;
+    assert(!start_upload(pair[0], &anonymous, "partial", 7));
+    assert(!enroll_attempts && ready_attempts == before && find_upload(pair[0]));
+    release_upload(find_upload(pair[0]));
+    assert(!close(pair[0]) && !close(pair[1]));
+    storage = DENEB_SD_MISSING;
     start(pair);
     assert(!find_upload(pair[0]));
     expect_unavailable(pair[1]);
