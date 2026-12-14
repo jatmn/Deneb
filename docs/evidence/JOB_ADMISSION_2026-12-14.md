@@ -66,6 +66,36 @@ rejected a prohibited command after a long comment. Both host builds
 reported `job_protection=read-lease` for a CRLF fixture over 2 MiB. This
 check polls admission only and exits before controller startup.
 
+To reproduce that separate smoke check, run the following from the
+repository root with Bash and a temporary directory on a Linux filesystem
+that supports read leases. The Release fixture simulates card approval.
+
+```bash
+set -eu
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cmake -S printsvc -B "$work/debug" -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug -DDENEB_IMAGE_STORAGE=OFF
+cmake --build "$work/debug" --target deneb-printsvc -j 4
+cmake -S printsvc -B "$work/release" -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Release -DDENEB_IMAGE_STORAGE=ON
+cmake --build "$work/release" --target deneb-cli-fixture -j 4
+job="$work/large-check.gcode"
+printf ';%2097152s\r\nM105\r\n' '' >"$job"
+test "$(wc -c <"$job")" -eq 2097161
+for cli in "$work/debug/deneb-printsvc" "$work/release/deneb-cli-fixture"; do
+    "$cli" --local-job-smoke "$job" >"$work/result"
+    cat "$work/result"
+    grep -qx 'job_protection=read-lease' "$work/result"
+    grep -q '^phase=local-job-accepted ' "$work/result"
+    grep -q '^phase=local-job-aborted-state .*deneb_state=idle ' "$work/result"
+done
+```
+
+The reviewed-job test exercised a late rejection with no status
+subscriber, both before and after the sender released the queue lock.
+The service returned to idle with the line number and removed the
+matching record and start claim. A new start kept its record and claim
+even with the same UUID, path and tracker as the rejected job.
+
 **TARGET verification pending.** Before enabling the full service, run
 `deneb-printsvc --local-job-smoke <file.gcode>` on a valid fixture just
 over 2 MiB on each intended job filesystem. Require a successful exit,

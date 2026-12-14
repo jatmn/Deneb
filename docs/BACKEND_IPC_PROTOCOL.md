@@ -88,9 +88,11 @@ and change seconds and nanoseconds, each followed by an ASCII colon,
 then the first 131,073 bytes or the entire file if shorter. This covers
 the metadata scanner's 128 KiB and its one-byte lookahead. Each side
 checks the regular file's identity before and after reading it. The
-service computes the token from the opened stream descriptor and reads
-metadata via its own `/proc/self/fd` entry. A mismatch closes the
-stream before job preparation. The token is a change detector. It
+service reads metadata directly from the checked stream descriptor with
+`pread`. It uses the leased file or its sealed RAM copy for both metadata
+and parsing. It recomputes the token from the original file identity and
+the bytes read by the parser. A mismatch closes the stream before job
+preparation. The token is a change detector. It
 does not authenticate senders, cover later bytes of large files, or
 prevent writes to the opened file after admission.
 
@@ -148,6 +150,16 @@ The Cura cluster compatibility path also stores temporary pending-job metadata
 at `/tmp/deneb-cluster-print-job.json` so Cura-started jobs remain visible while
 Deneb validates metadata, waits for conflict confirmation, prepares, and
 preheats.
+
+The `checking job file` reply reserves the job while the full service
+checks the remaining commands. If that check fails after the reply,
+the service returns to idle with the error and clears the matching queue
+record and action claims. It retries a busy dispatch lock on idle polls.
+This also works when the API misses the entire preparing interval.
+Both the service and the API check the UUID, spool path, queue tracker
+and monotonic start timestamp under the lock before removing the record.
+The timestamp in the lock file distinguishes repeat submissions within
+the same tracker second. This cleanup leaves the spool file in place.
 
 `ui/src/backend_comm.c` and `web/src/backend_zmq.c` select native
 `deneb-printsvc` directly on status `5555` and command `5556` for

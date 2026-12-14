@@ -3,7 +3,9 @@
 #include "command_format.h"
 #include "ipc_zmq.h"
 #include "job_control.h"
+#include "pending_job.h"
 #include "print_job_review.h"
+#include "print_state_rules.h"
 
 #include <assert.h>
 #include <errno.h>
@@ -163,6 +165,85 @@ static int finish_check(void)
             usleep(1000);
     }
     return result;
+}
+
+static void check_rejected_upload(void)
+{
+    deneb_pending_job_t upload;
+    deneb_pending_job_init(&upload, "sample.gcode");
+    strcpy(upload.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
+    upload.tracker = 42;
+    char frame[512], reply[256];
+    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"sample.gcode\",\"uuid\":\"%s\"}", upload.uuid);
+    long_fixture("G11\n");
+
+    /* No status subscriber. Reject once before and once after the uploader
+     * releases the dispatch lock. Reuse the same tracker to check claim reset. */
+    int fd;
+    for (int busy = 1; busy >= 0; --busy) {
+        assert(!deneb_pending_job_publish_start(&upload, &fd));
+        assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+        assert(svc.job_check && strstr(reply, "checking job file"));
+        if (!busy)
+            assert(!close(fd));
+        assert(finish_check() < 0 && !svc.job_active && !svc.flow.sent_count);
+        if (busy) {
+            assert(deneb_pending_job_file_has_pending_default());
+            assert(!close(fd));
+            deneb_print_service_poll_job(&svc);
+        }
+        assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
+        struct stat st;
+        assert(!stat(DENEB_PENDING_JOB_PATH ".lock", &st) && !st.st_size);
+        assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 3"));
+    }
+
+    /* Continue rewrites the conflict record after the RPC. The same
+     * rejection must clear that rewritten record and its original claim. */
+    deneb_pending_job_file_t current;
+    deneb_pending_job_action_plan_t start;
+    upload.print_core_change_required = 1;
+    strcpy(upload.origin_nozzle_id, "0.8 mm");
+    assert(!deneb_pending_job_write_default(&upload));
+    fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    assert(fd >= 0 && !deneb_pending_job_file_load_conflict_default(&current));
+    assert(!deneb_pending_job_file_plan_action(&current, DENEB_PRINT_REQ_PREPARE, &start));
+    assert(!deneb_pending_job_file_claim(fd, &start));
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!deneb_pending_job_file_finish_locked(DENEB_PENDING_JOB_PATH, &current, &start));
+    assert(!close(fd) && !deneb_pending_job_file_has_conflict_default());
+    assert(finish_check() < 0);
+    assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
+    upload.print_core_change_required = 0;
+
+    /* A replacement can even reuse the same UUID, filename and tracker. */
+    assert(!deneb_pending_job_publish_start(&upload, &fd));
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(finish_check() < 0 && !close(fd));
+    assert(!deneb_pending_job_publish_start(&upload, &fd) && !close(fd));
+    deneb_print_service_poll_job(&svc);
+    assert(!deneb_pending_job_file_load_pending_default(&current));
+    assert(current.tracker == upload.tracker && !strcmp(current.uuid, upload.uuid));
+    deneb_pending_job_key_t key = deneb_pending_job_file_capture(upload.uuid, NULL);
+    assert(key.tracker == upload.tracker && !strcmp(key.path, upload.path));
+    ++key.tracker;
+    assert(deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
+    --key.tracker;
+    strcpy(key.path, "other.gcode");
+    assert(deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
+    strcpy(key.path, upload.path);
+    key.uuid[0] = '9';
+    assert(deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
+    fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    assert(fd >= 0 && deneb_pending_job_file_claim(fd, &start) == 1 && !close(fd));
+
+    long_fixture("G1 X3\n");
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!finish_check() && svc.job_active && deneb_pending_job_file_has_pending_default());
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+    assert(!deneb_pending_job_file_clear_default());
+    assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
 }
 
 static void restart(const char *job)
@@ -450,6 +531,7 @@ int main(void)
     char directory[] = "/tmp/deneb-reviewed-job-XXXXXX";
     assert(mkdtemp(directory) && !chdir(directory));
     deneb_print_service_init(&svc);
+    check_rejected_upload();
     check_thumbnails();
     check_admission();
     check_snapshot();

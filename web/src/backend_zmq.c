@@ -283,6 +283,7 @@ static uint64_t status_revision = 1;
 static uint64_t serialized_revision;
 static int had_previous_status = 0;
 static printer_state_t previous_state;
+static deneb_pending_job_key_t active_upload;
 static deneb_print_preheat_tracker_t preheat_tracker;
 static time_t current_print_start_time = 0;
 static char retained_print_filename[128];
@@ -308,6 +309,12 @@ static void retain_backend_filename(const char *path)
 static void log_status_transition(const printer_state_t *curr)
 {
     deneb_status_transition_t transition;
+
+    /* A delayed idle update must not clear a replacement queued after
+     * printsvc rejected the previous upload, even if Cura reused its UUID. */
+    if (curr->is_printing && (!had_previous_status || !previous_state.is_printing ||
+                              strcmp(curr->uuid, previous_state.uuid)))
+        active_upload = deneb_pending_job_file_capture(curr->uuid, NULL);
 
     if (!had_previous_status) {
         /* A job already in progress may have started on a different card.
@@ -341,7 +348,7 @@ static void log_status_transition(const printer_state_t *curr)
 
         append_print_history(&previous_state, transition.completion_label);
         deneb_print_preheat_tracker_init(&preheat_tracker);
-        if (deneb_pending_job_file_clear_default() == 0)
+        if (active_upload.uuid[0] && deneb_pending_job_file_clear_key(&active_upload) == 0)
             fprintf(stderr, "deneb-api: removed pending job metadata after print end\n");
     }
 

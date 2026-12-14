@@ -214,6 +214,7 @@ int deneb_job_check_poll(deneb_print_service_t *svc, deneb_job_check_result_t *r
     svc->job_check = NULL;
     int failed = check->error.code != DENEB_ERROR_NONE;
     if (failed) {
+        result->upload = check->result.upload;
         svc->status.error = check->error;
     } else {
         *result = check->result;
@@ -251,6 +252,7 @@ int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd
     atomic_init(&check->large, false);
     snprintf(check->path, sizeof(check->path), "%s", cmd->file);
     snprintf(check->review, sizeof(check->review), "%s", cmd->review);
+    check->result.upload = deneb_pending_job_file_capture(cmd->uuid, cmd->file);
     if (pthread_create(&check->worker, NULL, run_check, check)) {
         dispose(check);
         goto failed;

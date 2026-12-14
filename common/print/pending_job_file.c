@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 void deneb_pending_job_file_init(deneb_pending_job_file_t *job)
@@ -60,9 +61,14 @@ static int read_file(const char *path, char *buf, size_t buf_sz, size_t *out_len
     if (!path || !buf || buf_sz < 2)
         return -1;
 
-    f = fopen(path, "rb");
-    if (!f)
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
         return -1;
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || !(f = fdopen(fd, "rb"))) {
+        close(fd);
+        return -1;
+    }
 
     n = fread(buf, 1, buf_sz - 1, f);
     if (ferror(f) || !feof(f)) {
@@ -467,7 +473,9 @@ int deneb_pending_job_file_lock(const char *path)
 {
     int fd = open_lock(path);
     if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        int error = errno;
         close(fd);
+        errno = error;
         return -1;
     }
     return fd;
@@ -479,6 +487,25 @@ int deneb_pending_job_file_lock(const char *path)
  * even when another process owns the metadata lock. Registration resets
  * all three slots only after replacing the record. */
 enum { START_SLOT, CANCEL_SLOT, STOP_SLOT, SLOT_COUNT };
+
+/* Cura may resubmit the same UUID and path within a tracker second.
+ * Keep the start timestamp after the three claim slots. It survives
+ * Continue's metadata rewrite, but publication resets it with the claims. */
+#define ATTEMPT_OFFSET (SLOT_COUNT * sizeof(unsigned))
+
+static uint64_t start_attempt(int fd, int tracker)
+{
+    struct {
+        unsigned slots[SLOT_COUNT];
+        unsigned char stamp[sizeof(uint64_t)];
+    } claim;
+    if (pread(fd, &claim, sizeof(claim), 0) != sizeof(claim) ||
+        claim.slots[START_SLOT] != (unsigned)tracker + 1)
+        return 0;
+    uint64_t attempt;
+    memcpy(&attempt, claim.stamp, sizeof(attempt));
+    return attempt;
+}
 
 static int set_slot(int fd, size_t slot, unsigned value)
 {
@@ -501,6 +528,14 @@ int deneb_pending_job_file_claim(int fd, const deneb_pending_job_action_plan_t *
         (start && claims[START_SLOT] == tracker))
         return 1;
 
+    if (start) {
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now))
+            return -1;
+        uint64_t attempt = (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+        if (pwrite(fd, &attempt, sizeof(attempt), ATTEMPT_OFFSET) != sizeof(attempt))
+            return -1;
+    }
     return set_slot(fd, start ? START_SLOT : CANCEL_SLOT, tracker);
 }
 
@@ -696,11 +731,12 @@ static int clear_locked(const char *path)
     return errno == ENOENT ? 0 : -1;
 }
 
-static int clear_matching(const char *path, const char *uuid, int (*confirm_idle)(void))
+static int clear_matching(const char *path, const char *uuid, int (*confirm_idle)(void),
+                          const deneb_pending_job_key_t *expected)
 {
     int fd = deneb_pending_job_file_lock(path);
     if (fd < 0)
-        return -1;
+        return expected && (errno == EWOULDBLOCK || errno == EINTR) ? 1 : -1;
     if (uuid) {
         deneb_pending_job_file_t job;
         if (deneb_pending_job_file_load(path, &job) != 0 ||
@@ -710,7 +746,9 @@ static int clear_matching(const char *path, const char *uuid, int (*confirm_idle
             close(fd);
             return missing ? DENEB_COMMAND_STALE : -1;
         }
-        if (strcmp(job.uuid, uuid)) {
+        if (strcmp(job.uuid, uuid) ||
+            (expected && (job.tracker != expected->tracker || strcmp(job.path, expected->path) ||
+                          start_attempt(fd, job.tracker) != expected->attempt))) {
             close(fd);
             return DENEB_COMMAND_STALE;
         }
@@ -726,14 +764,14 @@ static int clear_matching(const char *path, const char *uuid, int (*confirm_idle
 
 int deneb_pending_job_file_clear(const char *path)
 {
-    return clear_matching(path, NULL, NULL);
+    return clear_matching(path, NULL, NULL, NULL);
 }
 
 int deneb_pending_job_file_clear_if_idle(const char *uuid, int (*confirm_idle)(void))
 {
     if (!confirm_idle || !deneb_print_is_job_uuid(uuid))
         return DENEB_COMMAND_STALE;
-    return clear_matching(DENEB_PENDING_JOB_PATH, uuid, confirm_idle);
+    return clear_matching(DENEB_PENDING_JOB_PATH, uuid, confirm_idle, NULL);
 }
 
 int deneb_pending_job_file_clear_default(void)
@@ -745,12 +783,41 @@ int deneb_pending_job_file_rollback_upload(const char *uuid)
 {
     if (!deneb_print_is_job_uuid(uuid))
         return -1;
-    return clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL);
+    return clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL, NULL);
+}
+
+deneb_pending_job_key_t deneb_pending_job_file_capture(const char *uuid, const char *path)
+{
+    deneb_pending_job_key_t key = {0};
+    deneb_pending_job_file_t job;
+    if (!deneb_print_is_job_uuid(uuid) || deneb_pending_job_file_load_pending_default(&job) ||
+        strcmp(uuid, job.uuid) || !job.path[0] || strlen(job.path) >= sizeof(key.path) ||
+        (path && strcmp(path, job.path)))
+        return key;
+    int fd = open_lock(DENEB_PENDING_JOB_PATH);
+    if (fd < 0)
+        return key;
+    key.attempt = start_attempt(fd, job.tracker);
+    close(fd);
+    if (key.attempt) {
+        strcpy(key.uuid, job.uuid);
+        strcpy(key.path, job.path);
+        key.tracker = job.tracker;
+    }
+    return key;
+}
+
+int deneb_pending_job_file_clear_key(const deneb_pending_job_key_t *key)
+{
+    if (!key || !key->attempt || !deneb_print_is_job_uuid(key->uuid) ||
+        !key->path[0] || key->tracker < 0)
+        return -1;
+    return clear_matching(DENEB_PENDING_JOB_PATH, key->uuid, NULL, key);
 }
 
 int deneb_pending_job_file_clear_after_stop_uuid(const char *uuid)
 {
-    int rc = clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL);
+    int rc = clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL, NULL);
     if (rc == 0 || rc == DENEB_COMMAND_STALE)
         return 0;
 

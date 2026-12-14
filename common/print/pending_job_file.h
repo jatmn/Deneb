@@ -3,6 +3,7 @@
 #define DENEB_COMMON_PENDING_JOB_FILE_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifndef DENEB_PENDING_JOB_PATH
 #define DENEB_PENDING_JOB_PATH "/tmp/deneb-cluster-print-job.json"
@@ -25,6 +26,14 @@ typedef struct {
     deneb_pending_change_t nozzle;
     int invalid_changes;
 } deneb_pending_job_file_t;
+
+/* Continue can rewrite the record while retaining this upload identity. */
+typedef struct {
+    char path[256];
+    char uuid[64];
+    int tracker;
+    uint64_t attempt;
+} deneb_pending_job_key_t;
 
 typedef enum {
     DENEB_PENDING_JOB_ABSENT,
@@ -134,6 +143,12 @@ int deneb_pending_job_file_same_path(const char *pending_path,
 int deneb_pending_job_file_clear(const char *path);
 int deneb_pending_job_file_clear_default(void);
 int deneb_pending_job_file_rollback_upload(const char *uuid);
+/* The dispatcher supplies the exact path. Status subscribers only have
+ * the UUID and a display name, so pass NULL for path. Empty UUID on miss. */
+deneb_pending_job_key_t deneb_pending_job_file_capture(const char *uuid, const char *path);
+/* Returns 1 for a busy lock, 0 if cleared, DENEB_COMMAND_STALE for a
+ * missing or replaced job and -1 on error. */
+int deneb_pending_job_file_clear_key(const deneb_pending_job_key_t *key);
 /* Run the service check after validating the UUID, under the queue lock.
  * Only an explicit idle confirmation permits removal. */
 int deneb_pending_job_file_clear_if_idle(const char *uuid, int (*confirm_idle)(void));

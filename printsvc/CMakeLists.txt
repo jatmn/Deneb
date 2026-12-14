@@ -243,7 +243,9 @@ if(BUILD_HOST_STUB)
     set_tests_properties(deneb-level-control-tests PROPERTIES
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/macros" TIMEOUT 5)
 
-    add_executable(deneb-reviewed-job-tests tests/test_reviewed_job.c)
+    add_executable(deneb-reviewed-job-tests tests/test_reviewed_job.c
+        src/pending_job.c ../common/print/pending_job_file.c)
+    target_compile_definitions(deneb-reviewed-job-tests PRIVATE DENEB_PENDING_JOB_PATH="pending.json")
     target_compile_options(deneb-reviewed-job-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-reviewed-job-tests PRIVATE deneb-printsvc-core
         "-Wl,--wrap=deneb_gcode_stream_lease"

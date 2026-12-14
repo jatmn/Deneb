@@ -69,6 +69,8 @@ int deneb_job_control_poll_check(deneb_print_service_t *svc)
             unlink(result.thumbnail);
         deneb_error_t error = rc < 0 ? svc->status.error :
             deneb_error_make(DENEB_ERROR_COMMAND, "heating during print file check");
+        if (result.upload.uuid[0])
+            svc->rejected_upload = result.upload;
         cancel_check(svc);
         svc->status.error = error;
         return -1;

@@ -7,6 +7,7 @@
 
 typedef struct {
     int seconds;
+    deneb_pending_job_key_t upload;
     /* On success the caller must publish or discard this optional stage. */
     char thumbnail[sizeof(DENEB_ACTIVE_THUMB_PATH ".XXXXXX")];
 } deneb_job_check_result_t;

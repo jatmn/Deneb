@@ -175,6 +175,11 @@ conflicts waiting for user confirmation, and starts no-conflict jobs with a
 native `JOB` command. The native `deneb-printsvc` milestone still owns the final
 driver-side replacement and live validation of this flow.
 
+In the full print service under development, Cura can report a successful
+upload while Deneb is still checking the file. If a later line fails the
+check, the printer returns to idle and removes that job from the queue.
+Check the reported error, correct the file and upload it again.
+
 ### When a job still appears pending after Continue or Cancel
 
 If the print service accepts **Continue** or **Cancel** but the cluster API
