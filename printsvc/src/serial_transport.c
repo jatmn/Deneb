@@ -149,6 +149,12 @@ int deneb_serial_read_line(deneb_serial_transport_t *transport,
             continue;
         if (ch == '\n') {
             size_t copy_len = transport->rx_len;
+            /* Consume the whole invalid frame. Its prefix must never be
+             * mistaken for a controller reply by a C string parser. */
+            if (memchr(transport->rx_buf, '\0', copy_len)) {
+                transport->rx_len = 0;
+                return -1;
+            }
             if (copy_len >= line_sz)
                 copy_len = line_sz - 1;
             memcpy(line, transport->rx_buf, copy_len);

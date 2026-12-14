@@ -4,6 +4,8 @@
 #include "print_control.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -225,31 +227,74 @@ static void copy_until_marker(const char *src, const char *marker,
     out[len] = '\0';
 }
 
-static int parse_version_line(const char *line, deneb_status_t *status)
+static const char *after_label(const char *line, const char *label)
 {
-    const char *firmware_name;
-    const char *machine_type;
-    char type[sizeof(status->machine_type)];
-    char build[sizeof(status->firmware)];
-    int pcb_id;
+    size_t n = strlen(label);
+    return strncmp(line, label, n) == 0 ? line + n + strspn(line + n, " \t") : NULL;
+}
 
-    machine_type = strstr(line, "MACHINE_TYPE:");
-    if (machine_type &&
-        sscanf(machine_type, "MACHINE_TYPE:%15s PCB_ID:%d BUILD:\"%63[^\"]\"",
-               type, &pcb_id, build) == 3) {
-        snprintf(status->machine_type, sizeof(status->machine_type), "%s",
-                 type);
-        status->pcb_id = pcb_id;
-        status->pcb_id_valid = true;
-        snprintf(status->firmware, sizeof(status->firmware), "%s", build);
-        return 1;
+/* Connect reports all three fields on a single line. Only publish them
+ * together, after the closing quote and the end of the report. */
+static int parse_connect_identity(const char *type, deneb_status_t *status)
+{
+    size_t n = strcspn(type, " \t");
+    if (!n || n >= sizeof(status->machine_type))
+        return 0;
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)type[i];
+        if (c > 127 || (!isalnum(c) && !strchr("-_.", c)))
+            return 0;
     }
 
-    firmware_name = strstr(line, "FIRMWARE_NAME:");
-    if (firmware_name) {
-        firmware_name += strlen("FIRMWARE_NAME:");
-        copy_until_marker(firmware_name, " SOURCE_CODE_URL:", status->firmware,
-                          sizeof(status->firmware));
+    const char *board = after_label(type + n + strspn(type + n, " \t"), "PCB_ID:");
+    if (!board || !isdigit((unsigned char)*board))
+        return 0;
+    char *end;
+    errno = 0;
+    long id = strtol(board, &end, 10);
+    if (errno || id > INT_MAX || (*end != ' ' && *end != '\t'))
+        return 0;
+
+    const char *build = after_label(end + strspn(end, " \t"), "BUILD:");
+    if (!build || *build++ != '"')
+        return 0;
+    const char *quote = strchr(build, '"');
+    if (!quote || quote[1 + strspn(quote + 1, " \t\r\n")])
+        return 0;
+    size_t len = (size_t)(quote - build);
+    if (len >= sizeof(status->firmware) || strspn(build, " ") == len)
+        return 0;
+    for (size_t i = 0; i < len; ++i)
+        if (!isprint((unsigned char)build[i]))
+            return 0;
+
+    memcpy(status->machine_type, type, n);
+    status->machine_type[n] = '\0';
+    status->pcb_id = (int)id;
+    status->pcb_id_valid = true;
+    memcpy(status->firmware, build, len);
+    status->firmware[len] = '\0';
+    return 1;
+}
+
+static int parse_version_line(const char *line, deneb_status_t *status)
+{
+    line += strspn(line, " \t");
+    const char *echo = after_label(line, "echo:");
+    if (echo)
+        line = echo;
+    const char *type = after_label(line, "MACHINE_TYPE:");
+    if (type)
+        return parse_connect_identity(type, status);
+
+    const char *firmware = strstr(line, "FIRMWARE_NAME:");
+    if (firmware) {
+        /* A generic banner cannot replace a complete Connect report. */
+        firmware += strlen("FIRMWARE_NAME:");
+        firmware += strspn(firmware, " \t");
+        if (!status->pcb_id_valid)
+            copy_until_marker(firmware, " SOURCE_CODE_URL:", status->firmware,
+                              sizeof(status->firmware));
         return 1;
     }
 
