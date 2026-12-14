@@ -919,10 +919,10 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     saved->body_prefix_len = req->content_length < HTTP_MAX_BODY ?
         req->content_length : HTTP_MAX_BODY - 1;
 #ifdef DENEB_IMAGE_STORAGE
-    /* Anonymous Cura profile checks use only the temporary upload. Even
-     * an authenticated import must never enroll a card on the network. */
+    /* Stock Cura uploads without a Web session. A profile upload can
+     * use an approved volume but must never enroll a card. */
     saved->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
-    if (material ? (authorization && deneb_sd_acquire_ready(&saved->storage) < 0)
+    if (material ? deneb_sd_acquire_ready(&saved->storage) < 0
                  : deneb_sd_acquire(&saved->storage) < 0) {
         free(saved);
         return -2;
@@ -1034,7 +1034,7 @@ static void handle_client(int fd)
         }
         if (result == -3) {
             resp.status_code = 403;
-            api_http_set_body_str(&resp, "{\"message\":\"Saving materials requires an HTTPS session\"}");
+            api_http_set_body_str(&resp, "{\"message\":\"Invalid material upload credentials\"}");
         }
 #ifdef DENEB_IMAGE_STORAGE
         else if (result == -2)
