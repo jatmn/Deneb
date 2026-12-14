@@ -103,8 +103,10 @@ must be versioned against the Deneb host and controller protocol versions.
 
 Use one command per line and start comments with a semicolon. The development
 job reader rejects parenthesized comments, multiple G or M commands on a
-line, and `M302` overrides of the minimum extrusion temperature. It checks
-each line as it reads it, so earlier commands may already have run.
+line, and `M302` overrides of the minimum extrusion temperature. The full
+service checks the whole file before job homing or heating. It checks again
+while printing. If the file changes after the first check, the printer
+may already have run earlier commands when it detects the change.
 
 These guidelines are for profile development only. No third-party profile
 is approved for release.

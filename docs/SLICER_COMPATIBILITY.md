@@ -130,8 +130,8 @@ the stream's command rules, including rejection of raw `G10`, `G11` and
 existing `G280` prime marker. Deneb's [generated sequences omit
 `G10`](evidence/GENERATED_G10_2026-12-11.md).
 
-The first scan reads up to 16 KiB. For longer jobs a successful request
-reserves the job while the service checks the rest in bounded slices.
-Stop cancels the check. A rejected line leaves the job unstarted and
-reports its physical line number. The service continues checking commands
-while streaming because the file can change after the scan.
+A successful request can reserve a job while the service is still checking
+the file. Stop cancels the check. A line rejected during admission leaves
+the job unstarted and reports its physical line number. The service checks
+again while streaming because the file can change after the scan. At that
+point earlier commands may already have run.
