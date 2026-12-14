@@ -77,8 +77,19 @@ static bool publish_marker(int dir)
                     O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0)
         return false;
-    int synced = fsync(fd);
-    return !close(fd) && !synced && !fsync(dir) && marker_status(dir) == MARKER_VALID;
+    struct stat created, current;
+    bool identified = !fstat(fd, &created);
+    bool synced = identified && !fsync(fd);
+    if (!close(fd) && synced && !fsync(dir) && marker_status(dir) == MARKER_VALID)
+        return true;
+
+    /* A failed save must not skip the wizard on a service restart.
+     * Only roll back the file we created in this trusted directory. */
+    if (identified && !fstatat(dir, SETUP_MARKER, &current, AT_SYMLINK_NOFOLLOW) &&
+        created.st_dev == current.st_dev && created.st_ino == current.st_ino &&
+        !unlinkat(dir, SETUP_MARKER, 0))
+        fsync(dir);
+    return false;
 }
 
 static bool save_setup(void)

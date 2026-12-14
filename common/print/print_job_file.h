@@ -5,7 +5,9 @@
 #include <stddef.h>
 #include <stdatomic.h>
 
+#ifndef DENEB_PRINT_JOB_USB_SCAN_DIR
 #define DENEB_PRINT_JOB_USB_SCAN_DIR "/mnt/sda1"
+#endif
 #define DENEB_METADATA_SCAN_LIMIT 131072
 #ifndef DENEB_PRINT_JOB_LOCAL_SCAN_DIR
 #define DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/home/3D"

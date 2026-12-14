@@ -10,6 +10,7 @@
 #include "backend_comm.h"
 #include "print_job_file.h"
 #include "print_preview.h"
+#include "preview_menu.h"
 #include "misc/cache/instance/lv_image_cache.h"
 #include "print_state_rules.h"
 #ifdef DENEB_IMAGE_STORAGE
@@ -26,7 +27,9 @@ static lv_obj_t *print_screen = NULL;
 static lv_obj_t *file_list = NULL;
 static lv_obj_t *status_msg = NULL;
 static lv_obj_t *preview_label = NULL;
+#ifndef DENEB_RAM_PREVIEW
 static lv_obj_t *time_left_label = NULL;
+#endif
 
 #define MAX_FILES 32
 #define MAX_FILENAME 64
@@ -47,6 +50,7 @@ typedef struct {
 static print_file_entry_t *file_entries = NULL;
 static int file_count = 0;
 
+#ifndef DENEB_RAM_PREVIEW
 static void set_label_if_changed(lv_obj_t *label, const char *text)
 {
     const char *current = lv_label_get_text(label);
@@ -93,17 +97,24 @@ static void update_print_runtime(void)
     snprintf(text, sizeof(text), "Left %s", duration);
     set_label_if_changed(time_left_label, text);
 }
+#endif
 
-static void scan_print_files(const char *path)
+static bool scan_print_files(const char *path)
 {
     file_count = 0;
     if (!file_entries) {
         file_entries = calloc(MAX_FILES, sizeof(*file_entries));
         if (!file_entries)
-            return;
+            return false;
     }
-    DIR *dir = opendir(path);
-    if (!dir) return;
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    DIR *dir = fdopendir(fd);
+    if (!dir) {
+        close(fd);
+        return false;
+    }
 
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL && file_count < MAX_FILES) {
@@ -121,6 +132,7 @@ static void scan_print_files(const char *path)
         }
     }
     closedir(dir);
+    return true;
 }
 
 static void update_file_selection_styles(void)
@@ -152,11 +164,15 @@ static void file_click_cb(lv_event_t *e)
     update_file_selection_styles();
     lv_label_set_text(preview_label, selected_name);
     lv_obj_set_style_text_color(preview_label, lv_color_hex(UI_COLOR_CYAN), 0);
+#ifdef DENEB_RAM_PREVIEW
+    lv_label_set_text(status_msg, "");
+#else
     const printer_state_t *s = backend_get_state();
     lv_label_set_text(status_msg,
                       s && s->connected ? locale_get("print.ready")
                                         : locale_get("material.busy"));
     fprintf(stderr, "touch-ui: file selected for print: %s (%s)\n", selected_name, selected_path);
+#endif
 }
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -179,6 +195,7 @@ static void use_card(lv_event_t *event)
 static int preview_fd = -1;
 static print_preview_t review;
 
+#ifndef DENEB_RAM_PREVIEW
 static void start_reviewed_job(void)
 {
 #ifdef DENEB_IMAGE_STORAGE
@@ -205,6 +222,7 @@ static void start_reviewed_job(void)
         fprintf(stderr, "touch-ui: failed to send REVIEWED_JOB command for %s\n", selected_path);
     }
 }
+#endif
 
 static lv_image_dsc_t picture = {
     .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
@@ -223,6 +241,7 @@ static void close_review(void)
     }
 }
 
+#ifndef DENEB_RAM_PREVIEW
 static void confirm_job(lv_event_t *e)
 {
     (void)e;
@@ -233,6 +252,7 @@ static void confirm_job(lv_event_t *e)
         lv_label_set_text(status_msg, locale_get("print.changed"));
     screen_mgr_pop();
 }
+#endif
 
 static void review_line(lv_obj_t *parent, const char *text, uint32_t color)
 {
@@ -282,8 +302,12 @@ static lv_obj_t *open_review(void)
                        review.required.nozzle_size, review.mismatch ? UI_COLOR_WARN : UI_COLOR_TEXT);
         if (review.mismatch)
             review_line(page, locale_get("print_conflict.title"), UI_COLOR_WARN);
+#ifdef DENEB_RAM_PREVIEW
+        preview_notice(page);
+#else
         ui_create_btn(page, 252, 36, locale_get(review.mismatch ? "print_conflict.continue" : "print.start"),
                       &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
+#endif
     }
     return page;
 }
@@ -297,8 +321,10 @@ static void review_cb(lv_event_t *e)
     (void)e;
     if (!selected_path[0])
         lv_label_set_text(status_msg, locale_get("print.select_first"));
+#ifndef DENEB_RAM_PREVIEW
     else if (!backend_print_start_allowed())
         lv_label_set_text(status_msg, locale_get("material.busy"));
+#endif
     else
         screen_mgr_push(&screen_review);
 }
@@ -309,6 +335,7 @@ static void change_material_cb(lv_event_t *e)
     screen_mgr_push(&screen_material);
 }
 
+#ifndef DENEB_RAM_PREVIEW
 static void pause_btn_cb(lv_event_t *e)
 {
     (void)e;
@@ -338,6 +365,7 @@ static void stop_btn_cb(lv_event_t *e)
     else
         lv_label_set_text(status_msg, locale_get("print.cancelled"));
 }
+#endif
 
 static void populate_file_list(void)
 {
@@ -350,6 +378,13 @@ static void populate_file_list(void)
     lv_label_set_text(preview_label, locale_get("print.select_usb_file"));
     lv_obj_set_style_text_color(preview_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
 
+#ifdef DENEB_RAM_PREVIEW
+    /* Reviewing mounted USB files does not need a writable spool or card.
+     * Never offer local prints or prepare storage in the RAM preview. */
+    const char *empty_key = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR)
+                                ? "print.no_files" : "preview.no_usb";
+#else
+    const char *empty_key = "print.no_files";
 #ifdef DENEB_IMAGE_STORAGE
 #ifdef DENEB_STATUS_ONLY
     const char *prompt = storage_prompt(deneb_sd_inspect(NULL, false));
@@ -375,10 +410,11 @@ static void populate_file_list(void)
     scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR);
     if (file_count == 0)
         scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR);
+#endif
 
     if (file_count == 0) {
         lv_obj_t *empty = lv_label_create(file_list);
-        lv_label_set_text(empty, locale_get("print.no_files"));
+        lv_label_set_text(empty, locale_get(empty_key));
         lv_obj_set_style_text_color(empty, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
         lv_obj_set_style_text_font(empty, &deneb_font_12, 0);
         lv_obj_set_style_pad_top(empty, 24, 0);
@@ -425,6 +461,10 @@ static lv_obj_t *print_create(void)
     lv_obj_set_style_text_font(preview_label, &deneb_font_12, 0);
     lv_obj_align(preview_label, LV_ALIGN_LEFT_MID, 0, 0);
 
+#ifdef DENEB_RAM_PREVIEW
+    lv_obj_set_width(sel_card, 266);
+    lv_obj_set_width(preview_label, 248);
+#else
     time_left_label = lv_label_create(top_row);
     lv_label_set_text(time_left_label, "Left --:--");
     lv_obj_set_width(time_left_label, 74);
@@ -432,6 +472,7 @@ static lv_obj_t *print_create(void)
     lv_obj_set_style_text_color(time_left_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(time_left_label, &deneb_font_12, 0);
     lv_obj_set_style_text_align(time_left_label, LV_TEXT_ALIGN_RIGHT, 0);
+#endif
 
     lv_obj_t *refresh_btn = ui_create_btn(top_row, 34, 28, LV_SYMBOL_REFRESH,
                                           &deneb_font_14, UI_BTN_DEFAULT,
@@ -449,7 +490,7 @@ static lv_obj_t *print_create(void)
     lv_obj_remove_flag(file_list, LV_OBJ_FLAG_SCROLL_MOMENTUM);
     ui_style_scrollbar(file_list);
 
-    /* Primary action row: Start Print + Material */
+    /* Primary action row: Review + Material */
     lv_obj_t *row1 = ui_create_transparent_box(print_screen, 308, 28);
     lv_obj_set_flex_flow(row1, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row1, LV_FLEX_ALIGN_SPACE_BETWEEN,
@@ -460,6 +501,9 @@ static lv_obj_t *print_create(void)
     ui_create_btn(row1, 151, 28, locale_get("menu.material"), &deneb_font_12,
                   UI_BTN_DEFAULT, change_material_cb, NULL, NULL);
 
+#ifdef DENEB_RAM_PREVIEW
+    preview_notice(print_screen);
+#else
     /* Runtime control row: Pause + Resume + Stop */
     lv_obj_t *row2 = ui_create_transparent_box(print_screen, 308, 28);
     lv_obj_set_flex_flow(row2, LV_FLEX_FLOW_ROW);
@@ -472,6 +516,7 @@ static lv_obj_t *print_create(void)
                   UI_BTN_DEFAULT, resume_btn_cb, NULL, NULL);
     ui_create_btn(row2, 100, 28, locale_get("print.stop"), &deneb_font_12,
                   UI_BTN_DANGER, stop_btn_cb, NULL, NULL);
+#endif
 
     /* Status feedback strip */
     status_msg = lv_label_create(print_screen);
@@ -492,7 +537,9 @@ static void print_destroy(void)
     file_list = NULL;
     status_msg = NULL;
     preview_label = NULL;
+#ifndef DENEB_RAM_PREVIEW
     time_left_label = NULL;
+#endif
     selected_path[0] = '\0';
     selected_name[0] = '\0';
     selected_idx = -1;
@@ -507,6 +554,8 @@ const screen_ops_t screen_print = {
     .create = print_create,
     .destroy = print_destroy,
     .show_back = true,
+#ifndef DENEB_RAM_PREVIEW
     .refresh = update_print_runtime,
     .refresh_period_ms = 500,
+#endif
 };

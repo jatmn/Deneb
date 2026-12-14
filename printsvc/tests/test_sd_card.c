@@ -335,6 +335,10 @@ static void check_inventory(void)
 
 static void check_acceptance(void)
 {
+    deneb_sd_lease_t background = DENEB_SD_LEASE_INIT;
+    assert(deneb_sd_acquire_ready(&background) < 0);
+    assert(background.volume == -1 && background.lock == -1);
+    assert(access(SD_RECEIPT, F_OK) < 0);
     swap_during_write = 1;
     assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
     assert(access(SD_RECEIPT, F_OK) < 0);
@@ -346,10 +350,18 @@ static void check_acceptance(void)
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     struct stat st;
     assert(!stat(SD_RECEIPT, &st) && st.st_size == 32 && !(st.st_mode & 077));
+    assert(!deneb_sd_acquire_ready(&background));
+    assert(deneb_sd_lease_current(&background));
+    identity(CID, 'b');
+    assert(!deneb_sd_lease_current(&background));
+    identity(CID, 'a');
+    deneb_sd_release(&background);
+    assert(!deneb_sd_lease_current(&background));
     identity(CID, 'A');
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     identity(CID, 'b');
     assert(deneb_sd_prepare() == DENEB_SD_CHANGED);
+    assert(deneb_sd_acquire_ready(&background) < 0);
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     identity(CID, 'a');
     assert(deneb_sd_prepare() == DENEB_SD_READY);

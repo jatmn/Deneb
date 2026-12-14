@@ -4,6 +4,7 @@
 #include "diagnostics_log.h"
 #include "print_control.h"
 #include "print_state_rules.h"
+#include "diagnostics_sd.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -21,12 +22,6 @@
 #define DENEB_DIAG_MAX_LOG_BYTES (1024L * 1024L)
 #define DENEB_DIAG_GENERATION_BYTES (DENEB_DIAG_MAX_LOG_BYTES / 2)
 #define DENEB_DIAG_RECHECK_MS 60000LL
-#define DENEB_DIAG_PREVIOUS_SUFFIX ".deneb-previous"
-
-typedef struct {
-    char text[2048];
-    size_t length;
-} deneb_diag_event_t;
 
 typedef struct {
     deneb_print_state_t state;
@@ -48,16 +43,18 @@ typedef struct {
     char error_detail[128];
 } deneb_diag_snapshot_t;
 
+#ifndef DENEB_PRINTSVC_SD_LOG
 static const char primary_path[] = DENEB_PRINTSVC_DIAGNOSTIC_LOG;
 static const char fallback_path[] = DENEB_PRINTSVC_DIAGNOSTIC_LOG_FALLBACK;
-static const char *diag_path;
 static char *custom_path;
+#endif
+/* Only the writer touches these. Image writes are relative to a leased
+ * log directory for the duration of one event, including any rotation. */
+static int log_dir = AT_FDCWD;
+static const char *diag_path;
 static int diag_fd = -1;
 static off_t diag_bytes;
 static long long next_check_ms;
-static deneb_diag_snapshot_t last_snapshot;
-static int have_snapshot;
-static long long last_status_ms;
 
 static long long monotonic_ms(void)
 {
@@ -67,6 +64,11 @@ static long long monotonic_ms(void)
         return 0;
     return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
 }
+
+#ifndef DENEB_STORAGE_SESSION
+static deneb_diag_snapshot_t last_snapshot;
+static int have_snapshot;
+static long long last_status_ms;
 
 static void event_printf(deneb_diag_event_t *event, const char *format, ...)
 {
@@ -129,6 +131,7 @@ static int snapshot_changed(const deneb_diag_snapshot_t *next)
            last_snapshot.flow_reject != next->flow_reject ||
            strcmp(last_snapshot.error_detail, next->error_detail) != 0;
 }
+#endif
 
 static int append_bytes(int fd, const char *data, size_t length, size_t *written)
 {
@@ -279,13 +282,17 @@ static int normalize_log(int fd, off_t *size)
 static int open_log_file(const char *path, int create, off_t *size)
 {
     int flags = O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
-    int fd = open(path, flags | (create ? O_CREAT : 0), 0664);
+    int fd = openat(log_dir, path, flags | (create ? O_CREAT : 0),
+                    log_dir == AT_FDCWD ? 0664 : 0600);
     if (fd < 0)
         return -1;
 
     struct stat st;
     /* Linux pwrite appends despite its offset when O_APPEND is set. */
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+#ifdef DENEB_PRINTSVC_SD_LOG
+        !deneb_sd_log_file_valid(log_dir, fd, &st) ||
+#endif
         normalize_log(fd, &st.st_size) != 0 ||
         (create && fcntl(fd, F_SETFL, O_APPEND | O_NONBLOCK) != 0)) {
         close(fd);
@@ -308,7 +315,8 @@ static int open_log_location(const char *path, long long now)
     struct stat st;
     if (log_name(previous, sizeof(previous), path, DENEB_DIAG_PREVIOUS_SUFFIX) != 0)
         return -1;
-    if (lstat(previous, &st) == 0 && st.st_size > DENEB_DIAG_GENERATION_BYTES) {
+    if (fstatat(log_dir, previous, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+        st.st_size > DENEB_DIAG_GENERATION_BYTES) {
         off_t size;
         int fd = open_log_file(previous, 0, &size);
         if (fd < 0)
@@ -329,7 +337,7 @@ static int refresh_log(long long now)
     struct stat named;
     if (fstat(diag_fd, &current) != 0)
         return -1;
-    if (lstat(diag_path, &named) == 0 &&
+    if (fstatat(log_dir, diag_path, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
         current.st_dev == named.st_dev && current.st_ino == named.st_ino &&
         current.st_size <= DENEB_DIAG_GENERATION_BYTES) {
         diag_bytes = current.st_size;
@@ -344,7 +352,7 @@ static int rotate_log(long long now)
 {
     char previous[PATH_MAX];
     if (log_name(previous, sizeof(previous), diag_path, DENEB_DIAG_PREVIOUS_SUFFIX) != 0 ||
-        rename(diag_path, previous) != 0)
+        renameat(log_dir, diag_path, log_dir, previous) != 0)
         return -1;
     close_log_file();
     return open_log_location(diag_path, now);
@@ -376,6 +384,49 @@ static int write_event(const deneb_diag_event_t *event, long long now)
     return 0;
 }
 
+#ifdef DENEB_PRINTSVC_SD_LOG
+int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, bool verify_write)
+{
+    long long now = monotonic_ms();
+    log_dir = dir;
+    int rc = open_log_location(DENEB_SD_LOG_NAME, now);
+    if (!rc) {
+        rc = write_event(event, now);
+        if (!rc && verify_write) {
+            char tail[sizeof(event->text)];
+            struct stat written, named;
+            if (fsync(diag_fd) || fsync(dir) || fstat(diag_fd, &written) ||
+                !deneb_sd_log_file_valid(dir, diag_fd, &written) || written.st_size != diag_bytes ||
+                fstatat(dir, DENEB_SD_LOG_NAME, &named, AT_SYMLINK_NOFOLLOW) ||
+                written.st_dev != named.st_dev || written.st_ino != named.st_ino ||
+                read_log(diag_fd, tail, event->length, diag_bytes - (off_t)event->length) ||
+                memcmp(tail, event->text, event->length))
+                rc = -1;
+        }
+        if (diag_fd >= 0 && close(diag_fd))
+            rc = -1;
+        diag_fd = -1;
+    }
+    log_dir = AT_FDCWD;
+    return rc;
+}
+#endif
+
+#ifndef DENEB_STORAGE_SESSION
+#ifdef DENEB_PRINTSVC_SD_LOG
+static int log_ready(long long now)
+{
+    (void)now;
+    return deneb_sd_log_running();
+}
+
+static void publish_event(const deneb_diag_event_t *event, long long now)
+{
+    (void)now;
+    if (event->length < sizeof(event->text))
+        deneb_sd_log_enqueue(event);
+}
+#else
 static int open_selected_log(const char *path, long long now)
 {
     if (open_log_location(path, now) == 0)
@@ -407,6 +458,7 @@ static void publish_event(const deneb_diag_event_t *event, long long now)
     close_log_file();
     next_check_ms = now + DENEB_DIAG_RECHECK_MS;
 }
+#endif
 
 static void lifecycle_event(const char *name, long long now)
 {
@@ -419,6 +471,16 @@ static void lifecycle_event(const char *name, long long now)
 
 int deneb_diagnostics_log_open(const char *path)
 {
+#ifdef DENEB_PRINTSVC_SD_LOG
+    if (path)
+        return -1;
+    if (deneb_sd_log_running())
+        return 0;
+    if (deneb_sd_log_start())
+        return -1;
+    lifecycle_event("log_open", monotonic_ms());
+    return 0;
+#else
     if (diag_fd >= 0)
         return 0;
     int is_default = !path || strcmp(path, primary_path) == 0;
@@ -437,16 +499,24 @@ int deneb_diagnostics_log_open(const char *path)
 
     lifecycle_event("log_open", now);
     return diag_fd >= 0 ? 0 : -1;
+#endif
 }
 
 void deneb_diagnostics_log_close(void)
 {
+#ifdef DENEB_PRINTSVC_SD_LOG
+    if (deneb_sd_log_running()) {
+        lifecycle_event("log_close", monotonic_ms());
+        deneb_sd_log_stop();
+    }
+#else
     if (diag_fd >= 0)
         lifecycle_event("log_close", monotonic_ms());
     close_log_file();
     free(custom_path);
     custom_path = NULL;
     diag_path = NULL;
+#endif
     have_snapshot = 0;
     last_status_ms = 0;
     memset(&last_snapshot, 0, sizeof(last_snapshot));
@@ -460,7 +530,7 @@ void deneb_diagnostics_log_status(const deneb_status_t *status, int force)
     long long heartbeat_ms;
     int changed;
 
-    if (!status || !diag_path)
+    if (!status)
         return;
     now_ms = monotonic_ms();
     if (!log_ready(now_ms))
@@ -544,7 +614,7 @@ void deneb_diagnostics_log_status(const deneb_status_t *status, int force)
 void deneb_diagnostics_log_command(const deneb_command_t *cmd, int rc,
                                    unsigned int latency_ms)
 {
-    if (!cmd || !diag_path)
+    if (!cmd)
         return;
     long long now = monotonic_ms();
     if (!log_ready(now))
@@ -562,3 +632,4 @@ void deneb_diagnostics_log_command(const deneb_command_t *cmd, int rc,
             latency_ms);
     publish_event(&event, now);
 }
+#endif /* !DENEB_STORAGE_SESSION */

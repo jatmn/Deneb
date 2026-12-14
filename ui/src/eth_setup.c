@@ -242,7 +242,11 @@ void eth_setup_get_status(char *buf, int size)
 
     char proto[32] = {0};
     net_read_command(proto, sizeof(proto),
+#ifdef DENEB_IMAGE_BOOT
+                     "uci -q get network.lan.proto 2>/dev/null");
+#else
                      "uci -q get network.wan.proto 2>/dev/null");
+#endif
 
     if (ip[0] != '\0') {
         if (strcmp(proto, "static") == 0)

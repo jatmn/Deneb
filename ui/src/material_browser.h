@@ -5,16 +5,14 @@
 #include "material_catalog.h"
 #include "print_profile.h"
 #include "print_state_rules.h"
+#include "settings_store.h"
 #include <dirent.h>
-#include <errno.h>
 #include <fcntl.h>
-#include <spawn.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 /* Keep bounded screen-local storage even on a card with many profiles. */
@@ -108,34 +106,12 @@ static bool browser_current(const deneb_material_record_t *entry)
            now.version == entry->version && !compare_material(&now, entry);
 }
 
-#ifndef DENEB_MATERIAL_UCI
-#define DENEB_MATERIAL_UCI "/sbin/uci"
-#endif
-
-/* Pass the validated assignment as one argument, without a shell or PATH lookup. */
-static int browser_uci(char *operation, char *argument)
-{
-    char *const args[] = {DENEB_MATERIAL_UCI, "-q", operation, argument, NULL};
-    char *const env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
-    pid_t child;
-    if (posix_spawn(&child, DENEB_MATERIAL_UCI, NULL, NULL, args, env))
-        return -1;
-    int status;
-    while (waitpid(child, &status, 0) < 0)
-        if (errno != EINTR)
-            return -1;
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
-}
-
 static int browser_save(const deneb_material_record_t *entry)
 {
     char assignment[sizeof(DENEB_PROFILE_MATERIAL_KEY "=") + 36];
     if (deneb_print_profile_material_assignment(entry->guid, assignment, sizeof(assignment)) ||
-        !browser_current(entry) || browser_uci("set", assignment))
+        !browser_current(entry))
         return -1;
-    if (!browser_uci("commit", DENEB_PROFILE_CONFIG))
-        return 0;
-    browser_uci("revert", DENEB_PROFILE_MATERIAL_KEY);
-    return -1;
+    return deneb_settings_save(DENEB_PROFILE_MATERIAL_KEY, assignment);
 }
 #endif

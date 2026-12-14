@@ -6,10 +6,9 @@ STOP=10
 USE_PROCD=1
 
 start_service() {
-	local lang
-	lang=$(uci -q get deneb.system.language) || lang=en
 	procd_open_instance
-	procd_set_param command /usr/bin/deneb-ui --lang "$lang"
+	# procd reuses argv on respawn. Let the UI read the current preference.
+	procd_set_param command /usr/bin/deneb-ui
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1

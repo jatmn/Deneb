@@ -1,11 +1,37 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#define DENEB_MATERIAL_UCI "./uci"
 #include "material_browser.h"
 #include "print_preview.h"
+#include "sd_card.h"
 #include <assert.h>
+#include <errno.h>
 #include <sys/stat.h>
 
 static const char id[] = "11111111-0000-0000-0000-000000000001";
+static bool card_ready, card_current;
+static unsigned leases;
+
+int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    if (!card_ready)
+        return -1;
+    lease->volume = open(".", O_RDONLY | O_DIRECTORY);
+    assert(lease->volume >= 0);
+    ++leases;
+    return 0;
+}
+
+bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
+{
+    assert(leases && lease->volume >= 0);
+    return card_current;
+}
+
+void deneb_sd_release(deneb_sd_lease_t *lease)
+{
+    assert(leases && !close(lease->volume));
+    --leases;
+    lease->volume = -1;
+}
 
 static void add_material(const char *color)
 {
@@ -16,8 +42,17 @@ static void add_material(const char *color)
     assert(!fclose(file));
     char guid[64];
     int version;
+    if (!card_ready) {
+        assert(deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version) < 0);
+        assert(!leases && access("profiles", F_OK) < 0 && errno == ENOENT);
+        card_ready = true;
+        /* A card change before publication leaves neither record nor staging file. */
+        assert(deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version) < 0);
+        assert(!leases && !rmdir("profiles"));
+        card_current = true;
+    }
     assert(!deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version));
-    assert(!strcmp(guid, id) && version == 1);
+    assert(!leases && !strcmp(guid, id) && version == 1);
 }
 
 static void catalog_row(const char *guid, int version, const char *brand)

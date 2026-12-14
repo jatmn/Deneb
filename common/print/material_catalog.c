@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "material_catalog.h"
+#include "sd_card.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -339,10 +340,9 @@ int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *rec
     return rc;
 }
 
-int deneb_material_catalog_store_file(const char *path,
-                                      const char *catalog_dir,
-                                      char *guid, size_t guid_sz,
-                                      int *version)
+static int store_at(int root, const char *catalog_dir, const char *path,
+                    char *guid, size_t guid_sz, int *version,
+                    const deneb_sd_lease_t *lease)
 {
     char name[70], data[320];
     deneb_material_record_t record = {0};
@@ -352,12 +352,19 @@ int deneb_material_catalog_store_file(const char *path,
     if (parse_material(path, guid, guid_sz, version, &record) < 0)
         return -1;
 
-    if (mkdir(catalog_dir, 0755) < 0 && errno != EEXIST)
+    if (mkdirat(root, catalog_dir, 0755) < 0 && errno != EEXIST)
         return -1;
 
-    int dir = open(catalog_dir, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
+    int dir = openat(root, catalog_dir, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
     if (dir < 0)
         return -1;
+    if (lease) {
+        struct stat volume, folder;
+        if (fstat(root, &volume) || fstat(dir, &folder) || volume.st_dev != folder.st_dev) {
+            close(dir);
+            return -1;
+        }
+    }
     snprintf(name, sizeof(name), "%s.json", guid);
     int n = record.brand[0] ?
         snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\",\"type\":\"%s\",\"color\":\"%s\"}",
@@ -369,13 +376,40 @@ int deneb_material_catalog_store_file(const char *path,
     int rc = -1;
     if (fd >= 0) {
         int ok = n > 0 && (size_t)n < sizeof(data) && write(fd, data, n) == n;
-        if (!close(fd) && ok)
+#ifdef DENEB_IMAGE_STORAGE
+        ok = ok && !fsync(fd);
+#endif
+        if (!close(fd) && ok) {
+#ifdef DENEB_IMAGE_STORAGE
+            if (deneb_sd_lease_current(lease) && !renameat(dir, temp, dir, name) &&
+                !fsync(dir) && !fsync(root))
+                rc = 0;
+#else
             rc = renameat(dir, temp, dir, name);
+#endif
+        }
         if (rc)
             unlinkat(dir, temp, 0);
     }
     close(dir);
     return rc;
+}
+
+int deneb_material_catalog_store_file(const char *path, const char *catalog_dir,
+                                      char *guid, size_t guid_sz, int *version)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    if (!catalog_dir || strcmp(catalog_dir, DENEB_MATERIAL_CATALOG_DIR) ||
+        deneb_sd_acquire_ready(&lease))
+        return -1;
+    int rc = store_at(lease.volume, DENEB_MATERIAL_CATALOG_NAME, path, guid,
+                      guid_sz, version, &lease);
+    deneb_sd_release(&lease);
+    return rc;
+#else
+    return store_at(AT_FDCWD, catalog_dir, path, guid, guid_sz, version, NULL);
+#endif
 }
 
 int deneb_material_catalog_store_uploaded_file_to_dir(const char *path,

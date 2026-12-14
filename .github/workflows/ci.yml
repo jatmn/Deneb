@@ -534,6 +534,9 @@ jobs:
           cmake --build build/ci-printsvc --parallel
           ctest --test-dir build/ci-printsvc --output-on-failure --no-tests=error \
             --parallel "$(nproc)" --schedule-random
+          cmake -S printsvc -B build/storage-session -DBUILD_HOST_STUB=ON \
+            -DDENEB_PRINTSVC_STATUS_ONLY=ON -DDENEB_IMAGE_STORAGE=ON -DDENEB_STORAGE_SESSION=ON
+          cmake --build build/storage-session --target deneb-storage-session --parallel
 
       - name: Build and test host API
         if: matrix.component == 'web-dfsvc'
@@ -557,6 +560,8 @@ jobs:
           if [ "$COMPONENT" = ui ]; then
             cmake -S ui -B build/interactive -DBACKEND_COMM_STUB=ON -DDENEB_IMAGE_BOOT=ON \
               -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
+            cmake --build build/interactive --target deneb-ui --parallel
+            cmake -S ui -B build/interactive -DDENEB_RAM_PREVIEW=ON -DDENEB_STATUS_ONLY=ON
             cmake --build build/interactive --target deneb-ui --parallel
           else
             cmake -S web -B build/interactive -DBUILD_HOST_STUB=ON \

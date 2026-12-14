@@ -13,12 +13,15 @@
 #include "material_workflow.h"
 #include "print_state_rules.h"
 #include "ui_theme.h"
+#include "preview_menu.h"
 #include "lvgl.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
 static lv_obj_t *material_screen = NULL;
+extern const screen_ops_t screen_set_material;
+#ifndef DENEB_RAM_PREVIEW
 static lv_obj_t *workflow_screen = NULL;
 static lv_obj_t *workflow_status_label = NULL;
 static lv_obj_t *workflow_temp_label = NULL;
@@ -38,7 +41,6 @@ static int workflow_cancelling = 0;
 static int workflow_move_unconfirmed = 0;
 static int workflow_stop_unconfirmed = 0;
 
-extern const screen_ops_t screen_set_material;
 extern const screen_ops_t screen_material_workflow;
 
 static int material_backend_ready(void)
@@ -310,6 +312,7 @@ static void load_change_btn_cb(lv_event_t *e)
     screen_mgr_push(&screen_material_workflow);
 }
 
+#endif
 static void set_material_btn_cb(lv_event_t *e)
 {
     (void)e;
@@ -323,6 +326,9 @@ static lv_obj_t *material_create(void)
     lv_obj_set_flex_align(material_screen, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
+#ifdef DENEB_RAM_PREVIEW
+    preview_locked_row(material_screen, LV_SYMBOL_LOOP, "material.load_change");
+#else
     lv_obj_t *info_card = ui_create_card(material_screen, 300, LV_SIZE_CONTENT, 10);
 
     lv_obj_t *info_label = lv_label_create(info_card);
@@ -336,6 +342,7 @@ static lv_obj_t *material_create(void)
     ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LOOP, UI_COLOR_CYAN,
                        locale_get("material.load_change"), &deneb_font_14,
                        true, false, load_change_btn_cb, NULL);
+#endif
     ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LIST, UI_COLOR_CYAN,
                        locale_get("material.set"), &deneb_font_14,
                        true, false, set_material_btn_cb, NULL);
@@ -355,6 +362,7 @@ const screen_ops_t screen_material = {
     .show_back = true,
 };
 
+#ifndef DENEB_RAM_PREVIEW
 static lv_obj_t *material_workflow_create(void)
 {
     deneb_material_workflow_init(&workflow_state);
@@ -485,3 +493,4 @@ const screen_ops_t screen_material_workflow = {
     .destroy = material_workflow_destroy,
     .show_back = true,
 };
+#endif

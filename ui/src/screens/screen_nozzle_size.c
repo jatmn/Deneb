@@ -9,6 +9,7 @@
 #include "ui_theme.h"
 #include "lvgl.h"
 #include "print_profile.h"
+#include "settings_store.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,16 +47,30 @@ static void update_button_highlights(void)
     }
 }
 
+static int save_size(const char *size)
+{
+#ifdef DENEB_IMAGE_BOOT
+    char normalized[16], assignment[64];
+    if (deneb_print_profile_normalize_nozzle_size(size, normalized, sizeof(normalized)) < 0)
+        return -1;
+    int n = snprintf(assignment, sizeof(assignment), DENEB_PROFILE_SECTION "nozzle_size=%s",
+                     normalized);
+    if (n < 0 || (size_t)n >= sizeof(assignment))
+        return -1;
+    return deneb_settings_save(DENEB_PROFILE_SECTION "nozzle_size", assignment);
+#else
+    char cmd[128];
+    if (deneb_print_profile_format_set_nozzle_command(size, cmd,
+                                                      sizeof(cmd)) < 0)
+        return -1;
+    return system(cmd);
+#endif
+}
+
 static void size_cb(lv_event_t *e)
 {
     const char *size = (const char *)lv_event_get_user_data(e);
-    char cmd[128];
-
-    if (deneb_print_profile_format_set_nozzle_command(size, cmd,
-                                                      sizeof(cmd)) < 0)
-        return;
-
-    if (system(cmd) == 0) {
+    if (save_size(size) == 0) {
         snprintf(selected_size, sizeof(selected_size), "%s", size);
         update_button_highlights();
         lv_label_set_text(status_label,

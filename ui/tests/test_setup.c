@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_setup.c"
+#include "print_profile.h"
+#include "system_language.h"
 
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/wait.h>
 
 void test_image_maintenance(void);
 
@@ -25,12 +28,66 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
     return media;
 }
 
-static unsigned commands;
+extern const screen_ops_t screen_nozzle_size;
+
+static mode_t fail_sync;
+int __real_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+    struct stat st;
+    assert(!fstat(fd, &st));
+    if (fail_sync && (st.st_mode & S_IFMT) == fail_sync) {
+        fail_sync = 0;
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(fd);
+}
+
 int __wrap_system(const char *command)
 {
-    assert(strstr(command, "deneb.system.language='nl'"));
-    ++commands;
-    return 0;
+    (void)command;
+    assert(0 && "image settings must not call system()");
+    return -1;
+}
+
+/* Stage and commit into separate files so a fresh process only sees
+ * settings that really reached commit. No system UCI or flash access. */
+static void create_uci(void)
+{
+    FILE *f = fopen("uci", "wx");
+    assert(f);
+    fputs("#!/bin/sh\nset -eu\n"
+          "if [ \"$1\" = -q ]; then shift; fi\n"
+          "test \"$#\" = 2\n"
+          "case $1:$2 in\n"
+          "  set:deneb.system.language=nl|set:deneb.system.nozzle_size=0.6)\n"
+          "    test ! -e fail-set\n"
+          "    echo \"$2\" > pending ;;\n"
+          "  commit:deneb)\n"
+          "    test ! -e fail-commit\n"
+          "    read -r pair < pending\n"
+          "    echo \"${pair#*=}\" > \"${pair%%=*}\"\n"
+          "    /bin/rm pending ;;\n"
+          "  revert:deneb.system.*)\n"
+          "    read -r pair < pending\n"
+          "    test \"${pair%%=*}\" = \"$2\"\n"
+          "    /bin/rm pending ;;\n"
+          "  get:deneb.system.*) /bin/cat \"$2\" ;;\n"
+          "  *) exit 2 ;;\nesac\n", f);
+    assert(!fclose(f) && !chmod("uci", 0700) && !setenv("PATH", ".", 1));
+}
+
+static void check_restart(void)
+{
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        execl("/proc/self/exe", "deneb-setup-tests", "--restart", (char *)NULL);
+        _exit(1);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
 static lv_obj_t *blank(void)
@@ -97,8 +154,23 @@ static void test_setup(void)
     click(-2, "Language");
     assert(deneb_setup_active() && !strcmp(screen_mgr_current_name(), "settings.language"));
     lv_obj_t *languages = lv_obj_get_child(lv_screen_active(), -1);
+    int locked = open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600);
+    assert(locked >= 0 && !flock(locked, LOCK_EX | LOCK_NB));
     lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
-    assert(commands == 1 && !strcmp(locale_current(), "nl"));
+    assert(!strcmp(locale_current(), "en") && !close(locked));
+    const char *failures[] = {"fail-set", "fail-commit"};
+    for (size_t i = 0; i < 2; ++i) {
+        FILE *fail = fopen(failures[i], "wx");
+        assert(fail && !fclose(fail));
+        lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
+        assert(!strcmp(locale_current(), "en"));
+        assert(!strcmp(lv_label_get_text(lv_obj_get_child(languages, -1)), "Save failed"));
+        assert(access("pending", F_OK) < 0 && errno == ENOENT);
+        assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
+        assert(!unlink(failures[i]));
+    }
+    lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(locale_current(), "nl"));
     screen_mgr_pop();
     click(-1, "Next");
     check_message("4 GB minimum");
@@ -143,11 +215,33 @@ static void test_setup(void)
     assert(!setup_complete() && deneb_setup_active());
     check_message("Try again");
     assert(!close(lock));
+    fail_sync = S_IFREG;
+    click(-1, "Try again");
+    assert(!fail_sync && !setup_complete() && deneb_setup_active());
+    fail_sync = S_IFDIR;
+    click(-1, "Try again");
+    assert(!fail_sync && !setup_complete() && deneb_setup_active());
     click(-1, "Try again");
     assert(setup_complete() && !deneb_setup_active());
     assert(screen_mgr_depth() == 2 && !strcmp(screen_mgr_current_name(), "status"));
     assert(!deneb_setup_begin()); /* next startup */
     assert(save_setup()); /* idempotent */
+    screen_mgr_push(&screen_nozzle_size);
+    lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *button = lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2);
+    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
+    FILE *fail = fopen("fail-commit", "wx");
+    assert(fail && !fclose(fail));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(lv_label_get_text(label), "Save failed"));
+    assert(access("pending", F_OK) < 0 && errno == ENOENT);
+    assert(!unlink("fail-commit"));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(lv_label_get_text(label), "0.6 mm"));
+    screen_mgr_pop();
+    check_restart();
+    assert(!unlink("deneb.system.nozzle_size") && !unlink("deneb.system.language"));
+    assert(!unlink("uci"));
     test_image_maintenance();
     assert(!setup_complete());
     assert(deneb_setup_begin() && deneb_setup_active());
@@ -214,10 +308,19 @@ static void test_invalid_marker(void)
     assert(!chmod(DENEB_SETUP_DIR, 0700));
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc > 1) {
+        assert(argc == 2 && !strcmp(argv[1], "--restart") && setup_complete());
+        char language[16], nozzle[16];
+        deneb_system_language_read(language, sizeof(language));
+        deneb_print_profile_read_loaded_nozzle_size(nozzle, sizeof(nozzle));
+        assert(!strcmp(language, "nl") && !strcmp(nozzle, "0.6"));
+        return 0;
+    }
     char tmp[] = "./setup-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
+    create_uci();
     lv_init();
     deneb_fonts_init();
     assert(!locale_init("en"));

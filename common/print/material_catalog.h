@@ -4,8 +4,11 @@
 
 #include <stddef.h>
 
+#ifndef DENEB_MATERIAL_CATALOG_NAME
+#define DENEB_MATERIAL_CATALOG_NAME "deneb-materials"
+#endif
 #ifndef DENEB_MATERIAL_CATALOG_DIR
-#define DENEB_MATERIAL_CATALOG_DIR "/home/3D/deneb-materials"
+#define DENEB_MATERIAL_CATALOG_DIR "/home/3D/" DENEB_MATERIAL_CATALOG_NAME
 #endif
 #define DENEB_MATERIAL_IMPORT_USB_ROOT "/mnt/sda1"
 #define DENEB_MATERIAL_IMPORT_MAX_DEPTH 4

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_setup.c"
+#include "backend_comm.h"
+#include "net_utils.h"
 
 #include <assert.h>
 #include <stdlib.h>
@@ -11,7 +13,8 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
 {
     assert(!check_empty);
     if (++inspections == 1) return DENEB_SD_MISSING;
-    *info = (deneb_sd_info_t){.sectors = 8192 * 2048, .partitions = 2};
+    if (info)
+        *info = (deneb_sd_info_t){.sectors = 8192 * 2048, .partitions = 2};
     return DENEB_SD_FIRST_USE;
 }
 
@@ -22,6 +25,26 @@ LEAF(status);
 LEAF(language);
 LEAF(set_material);
 LEAF(nozzle_size);
+static printer_state_t temperatures;
+const printer_state_t *backend_get_state(void) { return &temperatures; }
+int backend_has_active_print_context(void) { return 0; }
+int backend_manual_action_allowed(void) { assert(0); return 0; }
+int backend_is_stop_print_inflight(void) { assert(0); return 0; }
+static bool link_up;
+void net_read_command(char *dst, size_t size, const char *cmd)
+{
+    const char *result = "";
+    if (strstr(cmd, "get system.@system[0].hostname")) result = "Host";
+    else if (strstr(cmd, "get wireless.sta.ssid")) result = "Fixture";
+    else if (strstr(cmd, "get wireless.radio0.disabled") ||
+             strstr(cmd, "get wireless.sta.disabled")) result = "0";
+    else if (strstr(cmd, "call network.interface.wwan status") &&
+             strstr(cmd, "[\"ipv4-address\"][0].address")) result = link_up ? "radio" : "";
+    else if (strstr(cmd, "addr show eth0")) result = link_up ? "wire" : "";
+    else if (strstr(cmd, "get network.lan.proto")) result = "static";
+    else assert(0);
+    snprintf(dst, size, "%s", result);
+}
 int deneb_ssh_running(void) { return 0; }
 int deneb_web_pages_enabled(void) { return 0; }
 bool deneb_web_pages_set(bool enabled) { (void)enabled; assert(0); return false; }
@@ -33,6 +56,7 @@ bool deneb_sd_preview(deneb_sd_state_t state, const deneb_sd_info_t *info, deneb
     return false;
 }
 extern const screen_ops_t screen_admin;
+extern const screen_ops_t screen_temp;
 LEAF(about);
 LEAF(update);
 LEAF(diagnostics);
@@ -69,6 +93,83 @@ static void select_row(unsigned rows, int row, const char *name)
     assert(!strcmp(screen_mgr_current_name(), name));
 }
 
+static bool has_text(lv_obj_t *obj, const char *text)
+{
+    if (lv_obj_check_type(obj, &lv_label_class) && !strcmp(lv_label_get_text(obj), text))
+        return true;
+    for (unsigned i = 0; i < lv_obj_get_child_count(obj); ++i)
+        if (has_text(lv_obj_get_child(obj, i), text))
+            return true;
+    return false;
+}
+
+static void locked(int row, const char *key)
+{
+    lv_obj_t *button = lv_obj_get_child(root(), row);
+    assert(lv_obj_has_state(button, LV_STATE_DISABLED));
+    assert(has_text(button, locale_get(key)));
+    assert(has_text(button, locale_get("preview.locked")));
+    const char *name = screen_mgr_current_name();
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), name));
+}
+
+static void check_temperatures(void)
+{
+    temperatures = (printer_state_t){.connected = true, .nozzle_temp_cur = 27, .bed_temp_cur = 22};
+    select_row(7, 3, "menu.temp");
+    assert(has_text(root(), "27\u00b0C") && has_text(root(), "22\u00b0C"));
+    assert(has_text(root(), locale_get("preview.read_only")));
+    assert(!has_text(root(), locale_get("temp.set")) && !has_text(root(), locale_get("temp.cooldown")));
+    temperatures.nozzle_temp_missing = true;
+    screen_temp.refresh();
+    assert(!has_text(root(), "27\u00b0C") && has_text(root(), "22\u00b0C"));
+    temperatures.has_error = true;
+    screen_temp.refresh();
+    assert(has_text(root(), locale_get("preview.fault")) && has_text(root(), "22\u00b0C"));
+    snprintf(temperatures.error_key, sizeof(temperatures.error_key), "controller_unavailable");
+    screen_temp.refresh();
+    assert(!has_text(root(), "22\u00b0C") && has_text(root(), locale_get("status.lost")));
+    temperatures.has_error = false;
+    temperatures.connected = false;
+    screen_temp.refresh();
+    assert(!has_text(root(), "22\u00b0C") && has_text(root(), locale_get("status.lost")));
+    screen_mgr_pop();
+}
+
+static void check_usb_review(void)
+{
+    /* The preview reads the USB fixture without preparing a microSD card.
+     * Profile reads use their fallback values, never the host's UCI. */
+    assert(!setenv("PATH", "/nonexistent", 1));
+    select_row(7, 1, "menu.print");
+    assert(has_text(root(), locale_get("preview.no_usb")));
+    assert(has_text(root(), locale_get("preview.read_only")));
+    assert(has_text(root(), locale_get("print.review")));
+    assert(!has_text(root(), locale_get("print.pause")) && !has_text(root(), locale_get("print.stop")));
+    assert(!mkdir("usb", 0700));
+    FILE *file = fopen("usb/test.gcode", "wx");
+    assert(file && fputs("; test fixture\n", file) >= 0 && !fclose(file));
+    assert(!symlink("test.gcode", "usb/link.gcode"));
+    lv_obj_t *refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *list = lv_obj_get_child(root(), 1);
+    assert(lv_obj_get_child_count(list) == 1 && has_text(list, "test.gcode"));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    lv_obj_t *review = lv_obj_get_child(lv_obj_get_child(root(), 2), 0);
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "print.review"));
+    assert(has_text(root(), locale_get("print.requirements")));
+    assert(has_text(root(), locale_get("preview.read_only")));
+    assert(!has_text(root(), locale_get("print.start")));
+    assert(!has_text(root(), locale_get("print_conflict.continue")));
+    screen_mgr_pop();
+    assert(!unlink("usb/link.gcode") && !unlink("usb/test.gcode") && !rmdir("usb"));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(has_text(root(), locale_get("preview.no_usb")) && !has_text(root(), "test.gcode"));
+    screen_mgr_pop();
+}
+
 int main(void)
 {
     char tmp[] = "./preview-XXXXXX";
@@ -91,14 +192,39 @@ int main(void)
     assert(setup_complete() && !deneb_setup_active() && inspections == 2);
     assert(!strcmp(screen_mgr_current_name(), "status"));
     screen_mgr_pop();
-    select_row(4, 1, "set_material");
+    check_usb_review();
+    select_row(7, 2, "menu.material");
+    locked(0, "material.load_change");
+    select_row(2, 1, "set_material");
     screen_mgr_pop();
-    select_row(4, 2, "menu.maintenance");
-    select_row(2, 1, "diagnostics");
+    screen_mgr_pop();
+    check_temperatures();
+    locked(4, "menu.jog");
+    select_row(7, 5, "menu.maintenance");
+    locked(2, "maintenance.move_buildplate");
+    locked(3, "maintenance.level_buildplate");
+    select_row(5, 4, "diagnostics");
     screen_mgr_pop();
     screen_mgr_pop();
-    select_row(4, 3, "menu.settings");
-    select_row(4, 2, "settings.admin");
+    select_row(7, 6, "menu.settings");
+    select_row(9, 2, "settings.network");
+    assert(has_text(root(), "Connecting to Fixture...") && has_text(root(), "not connected"));
+    link_up = true;
+    select_row(7, 2, "settings.network");
+    assert(has_text(root(), "Connected to Fixture (radio)") && has_text(root(), "wire (static)"));
+    locked(3, "network.wifi_power");
+    locked(4, "network.import_wifi");
+    locked(5, "network.import_eth");
+    locked(6, "network.reset_eth");
+    screen_mgr_pop();
+    locked(4, "settings.digital_factory");
+    locked(5, "settings.frame_lighting");
+    locked(8, "release.check");
+    select_row(9, 6, "settings.factory_reset");
+    assert(has_text(root(), locale_get("reset.disabled")));
+    assert(lv_obj_has_state(lv_obj_get_child(root(), -1), LV_STATE_DISABLED));
+    select_row(4, -2, "menu.settings");
+    select_row(9, 3, "settings.admin");
     lv_obj_t *ssh = lv_obj_get_child(root(), 1);
     lv_obj_t *web = lv_obj_get_child(root(), 3);
     assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));

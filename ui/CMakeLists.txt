@@ -263,6 +263,7 @@ set(DENEB_SOURCES
     src/screens/screen_set_material.c
     src/screens/screen_settings.c
     src/screens/screen_language.c
+    src/settings_store.c
     src/screens/screen_network.c
     src/screens/screen_diagnostics.c
     src/screens/screen_level.c
@@ -380,12 +381,14 @@ endif()
 if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
     add_executable(deneb-material-browser-tests
+        src/settings_store.c
         ../common/print/print_job_review.c ../common/print/sha256.c
         tests/test_material_browser.c ../common/print/material_catalog.c ../common/print/print_job_file.c
         ../common/print/print_profile.c ../common/print/print_state_rules.c)
     target_include_directories(deneb-material-browser-tests PRIVATE src ../common/print ../common/lodepng)
     target_compile_definitions(deneb-material-browser-tests PRIVATE
-        DENEB_IMAGE_STORAGE DENEB_MATERIAL_CATALOG_DIR="profiles")
+        DENEB_IMAGE_STORAGE DENEB_MATERIAL_CATALOG_DIR="profiles"
+        DENEB_MATERIAL_CATALOG_NAME="profiles" DENEB_SETTINGS_UCI="./uci")
     target_compile_options(deneb-material-browser-tests PRIVATE -UNDEBUG -ffunction-sections)
     target_link_options(deneb-material-browser-tests PRIVATE -Wl,--gc-sections)
     add_test(NAME deneb-material-browser-tests COMMAND deneb-material-browser-tests)
@@ -478,8 +481,11 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_executable(deneb-setup-tests
         tests/test_setup.c
         tests/test_image_maintenance.c
+        src/settings_store.c
         ../common/print/release_check.c
         src/screens/screen_language.c
+        src/screens/screen_nozzle_size.c
+        ../common/print/print_profile.c
         ../common/print/system_language.c
         src/app_fonts.c
         src/screen_mgr.c
@@ -490,21 +496,35 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/background_action.c)
     target_include_directories(deneb-setup-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-setup-tests PRIVATE
+        DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE DENEB_SETTINGS_UCI="./uci"
         DENEB_RESET_INPUT="reset-input"
         DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=500
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
-    target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread -Wl,--wrap=system)
+    target_compile_options(deneb-setup-tests PRIVATE -ffunction-sections)
+    target_link_options(deneb-setup-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system -Wl,--wrap=fsync)
+    target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 
     add_executable(deneb-preview-tests tests/test_ram_preview.c src/screens/screen_admin.c
+        src/wifi_setup.c src/eth_setup.c
         src/screens/screen_home.c src/screens/screen_settings.c src/screens/screen_maintenance.c
+        src/screens/screen_material.c src/screens/screen_network.c src/screens/screen_temp.c
+        src/screens/screen_print.c src/screens/screen_image_reset.c
+        src/assets/ic_nozzle_16.c src/assets/ic_bed_16.c
+        ../common/print/print_job_file.c ../common/print/print_job_review.c
+        ../common/print/sha256.c ../common/print/print_profile.c
+        ../common/print/material_catalog.c ../common/print/print_state_rules.c
+        ../common/print/print_string.c ../common/print/json_field.c
         src/app_fonts.c src/screen_mgr.c src/locale.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
         ../common/print/background_action.c)
     target_include_directories(deneb-preview-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-preview-tests PRIVATE DENEB_RAM_PREVIEW DENEB_STATUS_ONLY
         DENEB_IMAGE_ADMIN DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE
+        DENEB_PRINT_JOB_USB_SCAN_DIR="usb"
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
+    target_compile_options(deneb-preview-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(deneb-preview-tests PRIVATE -Wl,--gc-sections)
     target_link_libraries(deneb-preview-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-preview-tests COMMAND deneb-preview-tests)
 

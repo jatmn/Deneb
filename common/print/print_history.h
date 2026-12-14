@@ -4,8 +4,9 @@
 
 #include <stddef.h>
 
+#define DENEB_HISTORY_NAME "deneb-print-history.json"
 #ifndef DENEB_PRINT_HISTORY_PATH
-#define DENEB_PRINT_HISTORY_PATH "/home/3D/deneb-print-history.json"
+#define DENEB_PRINT_HISTORY_PATH "/home/3D/" DENEB_HISTORY_NAME
 #endif
 
 /* Leave room in the jobs response for the current job and 16 KiB of pending jobs. */

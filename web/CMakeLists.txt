@@ -229,6 +229,15 @@ add_executable(deneb-receipt-tests tests/test_upload_receipt.c src/upload_receip
 target_include_directories(deneb-receipt-tests PRIVATE src)
 target_compile_options(deneb-receipt-tests PRIVATE -UNDEBUG)
 add_test(NAME deneb-receipt-tests COMMAND deneb-receipt-tests)
+add_executable(deneb-card-records-tests tests/test_card_records.c
+    ../common/print/print_history.c ../common/print/material_catalog.c)
+target_include_directories(deneb-card-records-tests PRIVATE ../common/print)
+target_compile_definitions(deneb-card-records-tests PRIVATE DENEB_IMAGE_STORAGE
+    DENEB_PRINT_HISTORY_PATH="flash/deneb-print-history.json"
+    DENEB_MATERIAL_CATALOG_DIR="flash/deneb-materials")
+target_compile_options(deneb-card-records-tests PRIVATE -UNDEBUG)
+add_test(NAME deneb-card-records-tests COMMAND deneb-card-records-tests)
+set_tests_properties(deneb-card-records-tests PROPERTIES TIMEOUT 10)
 add_executable(deneb-activity-tests tests/test_remote_activity.c)
 target_include_directories(deneb-activity-tests PRIVATE ../common/print)
 target_compile_options(deneb-activity-tests PRIVATE -UNDEBUG)

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "print_history.h"
+#include "sd_card.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -457,6 +458,29 @@ static int copy_retained_history(FILE *file, const history_layout_t *layout,
     return next;
 }
 
+static FILE *open_history(int dir, const char *name)
+{
+    int fd = openat(dir, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+    if (fd < 0)
+        return NULL;
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1
+#ifdef DENEB_IMAGE_STORAGE
+        || st.st_size > DENEB_PRINT_HISTORY_MAX_BYTES
+#endif
+    ) {
+        close(fd);
+        errno = EINVAL;
+        return NULL;
+    }
+    FILE *in = fdopen(fd, "rb");
+    if (!in) {
+        close(fd);
+        errno = EIO;
+    }
+    return in;
+}
+
 void deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
 {
     if (!out || out_sz == 0)
@@ -469,7 +493,13 @@ void deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
     if (capacity > DENEB_PRINT_HISTORY_MAX_BYTES)
         capacity = DENEB_PRINT_HISTORY_MAX_BYTES;
     history_output_t result = { .buffer = out + 1, .capacity = capacity - 2 };
-    FILE *in = fopen(DENEB_PRINT_HISTORY_PATH, "rb");
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    FILE *in = deneb_sd_acquire_ready(&lease) ? NULL :
+               open_history(lease.volume, DENEB_HISTORY_NAME);
+#else
+    FILE *in = open_history(AT_FDCWD, DENEB_PRINT_HISTORY_PATH);
+#endif
     if (in) {
         history_layout_t layout;
         if (inspect_history(in, result.capacity, &layout) != HISTORY_OK ||
@@ -477,6 +507,11 @@ void deneb_print_history_read_default_array_or_empty(char *out, size_t out_sz)
             result.length = 0;
         fclose(in);
     }
+#ifdef DENEB_IMAGE_STORAGE
+    if (result.length && !deneb_sd_lease_current(&lease))
+        result.length = 0;
+    deneb_sd_release(&lease);
+#endif
     out[0] = '[';
     out[result.length + 1] = ']';
     out[result.length + 2] = '\0';
@@ -578,8 +613,8 @@ static int build_entry_json(const deneb_print_history_entry_t *entry,
     return n >= 0 && (size_t)n < out_sz ? 0 : -1;
 }
 
-int deneb_print_history_append_entry(const char *path,
-                                     const deneb_print_history_entry_t *entry)
+static int append_at(int dir, const char *path, const deneb_print_history_entry_t *entry,
+                     const deneb_sd_lease_t *lease)
 {
     char entry_json[1024];
     char tmp_path[320];
@@ -592,13 +627,13 @@ int deneb_print_history_append_entry(const char *path,
     if (name_len < 0 || (size_t)name_len >= sizeof(tmp_path))
         return -1;
 
-    FILE *in = fopen(path, "rb");
+    FILE *in = open_history(dir, path);
     if (!in && errno != ENOENT)
         return -1;
 
     int result = -1;
     history_layout_t layout = {0};
-    struct stat previous;
+    struct stat previous = {0};
     /* Reserve the new record, outer brackets, whitespace and the comma. */
     size_t budget = DENEB_PRINT_HISTORY_MAX_BYTES - strlen(entry_json) -
                     (sizeof("[\n,\n\n]\n") - 1);
@@ -613,31 +648,53 @@ int deneb_print_history_append_entry(const char *path,
     }
 
     /* The API owner is the sole writer. Clear its unpublished file on retry. */
-    if (unlink(tmp_path) != 0 && errno != ENOENT)
+    if (unlinkat(dir, tmp_path, 0) != 0 && errno != ENOENT)
         goto done;
-    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0664);
+    int fd = openat(dir, tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, lease ? 0600 : 0664);
     if (fd < 0)
         goto done;
     FILE *out = fdopen(fd, "wb");
     if (!out) {
         close(fd);
-        unlink(tmp_path);
+        unlinkat(dir, tmp_path, 0);
         goto done;
     }
 
     history_output_t output = { .file = out, .capacity = budget };
-    int written = (!in || fchmod(fd, previous.st_mode & 0775) == 0) &&
+    int written = (lease || !in || fchmod(fd, previous.st_mode & 0775) == 0) &&
                   fputs("[\n", out) != EOF &&
                   copy_retained_history(in, &layout, &output) == 0 &&
                   (!output.length || fputs(",\n", out) != EOF) &&
                   fputs(entry_json, out) != EOF && fputs("\n]\n", out) != EOF;
+#ifdef DENEB_IMAGE_STORAGE
+    written = written && !fflush(out) && !fsync(fd);
+    if (fclose(out) == 0 && written && deneb_sd_lease_current(lease) &&
+        renameat(dir, tmp_path, dir, path) == 0 && !fsync(dir))
+#else
+    (void)lease;
     if (fclose(out) == 0 && written && rename(tmp_path, path) == 0)
+#endif
         result = 0;
     else
-        unlink(tmp_path);
+        unlinkat(dir, tmp_path, 0);
 
 done:
     if (in)
         fclose(in);
     return result;
+}
+
+int deneb_print_history_append_entry(const char *path,
+                                     const deneb_print_history_entry_t *entry)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    if (!path || strcmp(path, DENEB_PRINT_HISTORY_PATH) || deneb_sd_acquire_ready(&lease))
+        return -1;
+    int result = append_at(lease.volume, DENEB_HISTORY_NAME, entry, &lease);
+    deneb_sd_release(&lease);
+    return result;
+#else
+    return append_at(AT_FDCWD, path, entry, NULL);
+#endif
 }

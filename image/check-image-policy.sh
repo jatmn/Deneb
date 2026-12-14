@@ -252,7 +252,18 @@ fi
     fail 'missing Web TLS runtime'
 web_conf=lighttpd.conf
 ui_notice='Deneb RAM test - status only'
+session="$rootfs/usr/bin/deneb-storage-session"
 if (( preview )); then
+    if [[ ! -d $rootfs/home/3D || -L $rootfs/home || -L $rootfs/home/3D ]] ||
+       [[ -n $(find "$rootfs/home/3D" -mindepth 1 -print -quit) ]]; then
+        fail "missing or occupied storage mount point"
+    fi
+    if [[ ! -x $session || -L $session ]] || ! grep -aFq -- '--use-existing' "$session"; then
+        fail "missing manual storage helper"
+    fi
+    for module in kmod-fs-ext4 kmod-fs-vfat kmod-usb-storage; do
+        grep -q "^$module " "$manifest" || fail "missing storage module $module"
+    done
     web_conf=preview.conf
     ui_notice='RAM preview - no control'
     if ! grep -aFq 'Read-only RAM preview' "$rootfs/usr/bin/deneb-api" ||
@@ -260,6 +271,8 @@ if (( preview )); then
        ! grep -aFq 'setup-v1.complete' "$rootfs/usr/bin/deneb-ui"; then
         fail "missing interactive setup or read-only Web preview"
     fi
+elif [[ -e $session || -L $session ]]; then
+    fail "unexpected manual storage helper"
 fi
 if [[ ! -x $rootfs/usr/libexec/deneb-web-certificate ]] ||
     ! cmp -s "$web_files/deneb-web-certificate" "$rootfs/usr/libexec/deneb-web-certificate" ||
@@ -318,6 +331,9 @@ while IFS= read -r -d '' entry; do
     fi
     file="$rootfs/$entry"
     if [[ -L $file ]]; then
+        if [[ $(readlink -- "$file") == *deneb-storage-session* ]]; then
+            fail "storage session in startup link"
+        fi
         fail "controller verifier in startup link"
     elif [[ $entry == ./lib/apk/packages/deneb-avr.list ]]; then
         if [[ -x $file ]] || ! cmp -s -- "$file" - <<< /usr/sbin/deneb-motion-firmware-verify; then
@@ -328,9 +344,22 @@ while IFS= read -r -d '' entry; do
     elif [[ $? != 1 ]]; then
         fail "could not inspect startup file"
     fi
+    if [[ $entry == ./lib/apk/packages/deneb-printsvc.list ]]; then
+        inventory=(/etc/init.d/deneb-printsvc /usr/bin/deneb-printsvc /usr/bin/deneb-storage-status)
+        if (( preview )); then inventory+=(/usr/bin/deneb-storage-session); fi
+        if [[ -x $file ]] || ! LC_ALL=C sort "$file" | cmp -s - <(printf '%s\n' "${inventory[@]}" | LC_ALL=C sort); then
+            fail "invalid print service inventory"
+        fi
+    elif [[ $entry != ./usr/bin/deneb-storage-session ]]; then
+        if grep -aFq deneb-storage-session "$file"; then
+            fail "storage session in startup file"
+        elif [[ $? != 1 ]]; then
+            fail "could not inspect storage startup file"
+        fi
+    fi
 done < <(cd "$rootfs" && find . \
     \( -path ./lib/apk/db -o -path ./usr/sbin/deneb-motion-firmware-verify \) -prune -o \
-    \( -type l -lname '*deneb-motion-firmware-verify*' -o -type f \) -print0 && printf '\0')
+    \( -type l \( -lname '*deneb-motion-firmware-verify*' -o -lname '*deneb-storage-session*' \) -o -type f \) -print0 && printf '\0')
 [[ $scan_complete == 1 ]] || fail "incomplete startup scan"
 for bin in /usr/sbin/deneb-motion-firmware-verify /usr/sbin/lighttpd /usr/bin/deneb-{api,mdns,dfsvc,ui,printsvc}; do
     [ -x "$rootfs$bin" ] || fail "missing executable $bin"
