@@ -4,33 +4,252 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-commit=$(git -C "$here" rev-parse HEAD)
 cd "$tmp"
+# CI may have one shallow commit. Give the fixture a real parent, a
+# different current tree and a valid but unrelated commit with the same pins.
+repo="$tmp/deneb"
+original_commit=$(git -C "$here" rev-parse HEAD)
+bash "$here/source-tree.sh" snapshot "$here/.." "$original_commit" | tar -xf -
+cp "$here"/{inventory,source-tree,build,stage-packages}.sh "$repo/image/"
+here="$repo/image"
+export GIT_AUTHOR_NAME=Inventory GIT_AUTHOR_EMAIL=inventory@example.invalid
+export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
+git init -q "$repo"
+git -C "$repo" add -f .
+lvgl="$repo/ui/lib/lvgl"
+git init -q "$lvgl"
+mkdir "$lvgl/src"
+echo fixture > "$lvgl/src/module.c"
+touch "$lvgl/lvgl.h" "$lvgl/LICENCE.txt"
+git -C "$lvgl" add -f .
+git -C "$lvgl" commit -qm lvgl
+git -C "$repo" update-index --add --cacheinfo "160000,$(git -C "$lvgl" rev-parse HEAD),ui/lib/lvgl"
+git -C "$repo" commit -qm original
+commit=$(git -C "$repo" rev-parse HEAD)
+unrelated=$(git -C "$repo" commit-tree 'HEAD^{tree}' -m unrelated)
+[[ -z $(bash "$here/source-tree.sh" status "$repo" "$commit") ]]
+for file in LICENSE THIRD_PARTY_NOTICES.md COMPLIANCE.md notices/MPL-2.0.txt \
+            docs/SOURCE_PROVENANCE.md motion-controller/stock/README.md \
+            image/config.seed LICENSES/GPL-3.0-or-later.txt; do
+    echo changed >> "$repo/$file"
+    bash "$here/source-tree.sh" status "$repo" "$commit" | grep -Fx " M $file" >/dev/null
+done
+# A newer checkout omits a notice and a package tree from its path list.
+# The old build and inventory must still include both.
+sed -i -e '/^THIRD_PARTY_NOTICES.md$/d' -e '/^printsvc$/d' "$here/source-paths.txt"
+git -C "$repo" commit -qam newer
+[[ $(git -C "$repo" rev-parse HEAD) != "$commit" ]]
+# Materialize the build side after HEAD moved. Only the build gets the HEX
+# and the pinned LVGL files. Stage the packages without fetching OpenWrt.
+mkdir snapshot work work/package
+touch work/rules.mk
+bash "$here/source-tree.sh" snapshot "$repo" "$commit" | tar -xf - -C snapshot
+mkdir -p snapshot/deneb/ui/lib/lvgl
+git -C "$lvgl" archive "$(git -C "$repo" rev-parse "$commit:ui/lib/lvgl")" src '*.h' LICENCE.txt |
+    tar -xf - -C snapshot/deneb/ui/lib/lvgl
+bash snapshot/deneb/image/stage-packages.sh work "${commit:0:12}"
+[[ $(cat work/deneb-src/version) == "${commit:0:12}" ]]
+cmp "$lvgl/src/module.c" work/deneb-src/ui/lib/lvgl/src/module.c
+cmp "$repo/motion-controller/stock/cygnus-marlin.hex" work/deneb-src/motion-controller/stock/cygnus-marlin.hex
+for file in LICENSES/GPL-3.0-or-later.txt motion-controller/stock/README.md; do
+    git -C "$repo" cat-file blob "$commit:$file" | cmp "work/deneb-src/$file" -
+done
 mkdir build
-for rev in deneb openwrt openwrt_packages_feed lvgl; do
-    printf '%s_commit=%s\n' "$rev" "$commit"
-done > build/build-metadata.txt
+{
+    printf 'deneb_commit=%s\n' "$commit"
+    printf '%s\n' deneb_worktree_dirty=false install_candidate=0
+    git -C "$here" show "$commit:image/openwrt-pin.sh" |
+        sed -n -e 's/^OPENWRT_COMMIT=/openwrt_commit=/p' \
+               -e 's/^OPENWRT_PACKAGES_FEED_COMMIT=/openwrt_packages_feed_commit=/p'
+    printf 'lvgl_commit=%s\n' "$(git -C "$here" rev-parse "$commit:ui/lib/lvgl")"
+} > build/build-metadata.txt
 printf '%s\n' 'busybox - 1.1-r1' 'libstdcpp6 - 3~git' > build/test.manifest
 echo example > build/test.bin
 echo example > build/openwrt.config
+cat > apk <<'APK'
+#!/usr/bin/env bash
+set -eu
+expected=(--root installed-root --no-network --no-logfile --repositories-file /dev/null
+          query --from installed --installed --format json --fields name,version,arch,license '*')
+[[ $# == "${#expected[@]}" ]]
+for arg in "${expected[@]}"; do
+    [[ $1 == "$arg" ]]
+    shift
+done
+cat query.json
+exit "$result"
+APK
+chmod +x apk
+cat > query.json <<'JSON'
+[
+ {"name":"libstdcpp6","version":"3~git","arch":"mipsel_24kc","license":"MIT Zlib","origin":"/private/src"},
+ {"name":"busybox","version":"1.1-r1","arch":"mipsel_24kc","license":"GPL-2.0-only","maintainer":"private"}
+]
+JSON
+collect() { result="$1" bash "$here/inventory.sh" --collect ./apk installed-root build/test.manifest; }
+collect 0 > build/packages.json
+cp query.json original
+if collect 1 >/dev/null; then exit 1; fi
+for filter in '[]' '{}' '.,.' '.[0].name="bad name"' '.[0].version="bad version"' \
+              '.[1:]' '. + [.[0]]' '.[0].version="2"' '.[0].arch=null' \
+              '. + [{name:"extra",version:"1",arch:"all"}]'; do
+    jq "$filter" original > query.json
+    if collect 0 >/dev/null 2>&1; then exit 1; fi
+done
 run() { bash "$here/inventory.sh" build "$1"; }
+seal_build() {
+    (cd build && rm -f SHA256SUMS && sha256sum -- * > ../sums && mv ../sums SHA256SUMS)
+}
+reject_new() {
+    if run "$1" 2>/dev/null || [[ -e $1 || -L $1 ]] || compgen -G '.inventory.*' >/dev/null; then
+        echo "Expected rejection without output or staging files: $1" >&2
+        exit 1
+    fi
+}
+reject_new no_sums
+sed -i "s/^deneb_commit=.*/deneb_commit=$unrelated/" build/build-metadata.txt
+seal_build
+reject_new unrelated
+sed -i "s/^deneb_commit=.*/deneb_commit=$commit/" build/build-metadata.txt
+seal_build
+cp build/SHA256SUMS original.sums
+sed -i '/  packages.json$/d' build/SHA256SUMS
+reject_new no_package_checksum
+cat original.sums original.sums > build/SHA256SUMS
+reject_new duplicate_checksum
+cp original.sums build/SHA256SUMS
+for file in test.bin test.manifest openwrt.config build-metadata.txt; do
+    cp "build/$file" backup
+    echo changed >> "build/$file"
+    reject_new "stale-$file"
+    rm "build/$file"
+    ln -s ../backup "build/$file"
+    reject_new "symlink-$file"
+    rm "build/$file"
+    mv backup "build/$file"
+done
+for rev in openwrt openwrt_packages_feed lvgl; do
+    cp build/build-metadata.txt backup
+    sed -i "s/^${rev}_commit=.*/${rev}_commit=$commit/" build/build-metadata.txt
+    seal_build
+    reject_new "wrong-$rev"
+    mv backup build/build-metadata.txt
+done
+cp build/build-metadata.txt backup
+sed -i 's/deneb_worktree_dirty=false/deneb_worktree_dirty=true/' build/build-metadata.txt
+seal_build
+reject_new dirty
+cp backup build/build-metadata.txt
+echo 'deneb_commit=' >> build/build-metadata.txt
+seal_build
+reject_new duplicate_revision
+mv backup build/build-metadata.txt
+seal_build
 run a
+[[ $(jq -r .sha256.deneb_source a/build.json) == "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)" ]]
+grep -Fxq "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)  deneb-source.tar.gz" a/SHA256SUMS
+gzip -dc a/deneb-source.tar.gz > sources.tar
+[[ $(git get-tar-commit-id < sources.tar) == "$commit" ]]
+tar -tf sources.tar > members
+if grep -E 'cygnus-marlin[.]hex|/ui/lib/lvgl|^deneb/(build|dist)/' members; then exit 1; fi
+for file in image/build.sh image/source-paths.txt image/config.seed image/patches/001-support-disabled-services.patch \
+            image/inventory.sh image/openwrt-pin.sh image/stage-packages.sh .gitmodules \
+            common/lodepng/lodepng.c ui/CMakeLists.txt printsvc/CMakeLists.txt web/CMakeLists.txt \
+            dfsvc/CMakeLists.txt assets/branding/deneb-boot-320x240.png tools/png-to-rgb565.c \
+            motion-controller/stock/README.md LICENSES/GPL-3.0-or-later.txt LICENSE \
+            THIRD_PARTY_NOTICES.md COMPLIANCE.md notices/MPL-2.0.txt docs/SOURCE_PROVENANCE.md; do
+    git -C "$here" cat-file blob "$commit:$file" > expected
+    tar -xOf sources.tar "deneb/$file" | cmp expected -
+done
+tar -xOf sources.tar deneb/motion-controller/stock/README.md | cmp a/controller-notice.md -
+tar -xOf sources.tar deneb/LICENSES/GPL-3.0-or-later.txt | cmp a/LICENSES/GPL-3.0-or-later.txt -
+[[ ! -e a/build-metadata.txt && ! -L a/build-metadata.txt && ! -e a/manifest && ! -L a/manifest ]]
+for field in arch license; do
+    jq -S --arg field "$field" '.[0][$field] = (if $field == "arch" then "all" else "MIT" end)' \
+        a/packages.json > build/packages.json
+    cp original.sums build/SHA256SUMS
+    reject_new "changed-$field"
+    seal_build
+    run "rebuilt-$field"
+    [[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace "rebuilt-$field/packages.spdx.json")" ]]
+done
+jq -e '.packages[1] | .name=="busybox" and .comment=="APK architecture: all" and
+       .licenseDeclared=="GPL-2.0-only" and .licenseComments=="APK license field: GPL-2.0-only"' \
+    rebuilt-arch/packages.spdx.json >/dev/null
+jq -e '.packages[1] | .name=="busybox" and .comment=="APK architecture: mipsel_24kc" and
+       .licenseDeclared=="MIT" and .licenseComments=="APK license field: MIT"' \
+    rebuilt-license/packages.spdx.json >/dev/null
+cp a/packages.json build/
+seal_build
+ln -s absent dangling
+if run dangling 2>/dev/null; then exit 1; fi
+[[ -L dangling && $(readlink dangling) == absent ]]
+if grep -rF 'private' a/packages*.json; then exit 1; fi
+jq 'reverse' original > query.json
+collect 0 > build/packages.json
 echo 'total_seconds=100' >> build/build-metadata.txt
+seal_build
 run b
 diff -r a b
 (cd a && sha256sum --check --quiet SHA256SUMS)
-jq -e '(.relationships|length)==2 and .packages[1].name=="busybox"' a/packages.spdx.json >/dev/null
+jq -e '(.relationships|length)==2 and .packages[1].name=="busybox" and
+       .packages[1].licenseDeclared=="GPL-2.0-only" and .packages[1].licenseConcluded=="NOASSERTION" and
+       .packages[1].licenseComments=="APK license field: GPL-2.0-only" and
+       .packages[2].licenseDeclared=="NOASSERTION" and .packages[2].licenseComments=="APK license field: MIT Zlib" and
+       .packages[1].comment=="APK architecture: mipsel_24kc" and
+       .packages[2].comment=="APK architecture: mipsel_24kc"' a/packages.spdx.json >/dev/null
+[[ $(jq -r .sha256.packages a/build.json) == "$(sha256sum < a/packages.json | cut -c1-64)" ]]
+jq '.[0].license="MIT/GPL-2.0-only"' original > query.json
+collect 0 > build/packages.json
+seal_build
+run compound
+jq -e '.[1].license=="MIT/GPL-2.0-only"' compound/packages.json >/dev/null
+jq -e '.packages[2].licenseDeclared=="NOASSERTION" and
+       .packages[2].licenseComments=="APK license field: MIT/GPL-2.0-only"' compound/packages.spdx.json >/dev/null
+for label in 'GPL-2.0+/MIT' 'BSD-3-Clause/GPL-2.0+' 'LGPL-2.1/MIT' 'LGPL-2.1-only/MIT'; do
+    jq --arg label "$label" '.[0].license=$label' original > query.json
+    collect 0 | jq -e --arg label "$label" '.[1].license == $label' >/dev/null
+done
+for label in 'a/../b' 'src/private/path' 'MIT..Zlib' 'MIT/' 'MIT//Zlib' 'Unrecognized/MIT' \
+             'GPL-2.1/MIT' 'GPL-2.1-only/MIT' 'GPL-2.1-or-later/MIT'; do
+    jq --arg label "$label" '.[0].license=$label' original > query.json
+    collect 0 | jq -e '.[1].license == "[filtered]"' >/dev/null
+done
+jq 'del(.[0].license) | .[1].license="/private/src"' original > query.json
+collect 0 > build/packages.json
+seal_build
+run unknown
+jq -e '.[0].license == "[filtered]" and .[1].license == null' unknown/packages.json >/dev/null
+jq -e '.packages[1].licenseComments == "APK license field: [filtered]" and
+       .packages[2].licenseComments == "APK license field: unavailable"' unknown/packages.spdx.json >/dev/null
+jq -e 'all(.packages[]; .licenseDeclared=="NOASSERTION")' unknown/packages.spdx.json >/dev/null
+[[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace unknown/packages.spdx.json)" ]]
+jq '.[1].version="2"' a/packages.json > build/packages.json
+seal_build
+reject_new stale
+cp a/packages.json build/
+seal_build
+run stale
+if run stale 2>/dev/null; then exit 1; fi
+diff -r a stale
 echo candidate > build/deneb-squashfs.candidate
-if run unexpected 2>/dev/null; then exit 1; fi
-echo 'install_candidate=1' >> build/build-metadata.txt
+seal_build
+reject_new unexpected
+sed -i 's/^install_candidate=0$/install_candidate=1/' build/build-metadata.txt
+seal_build
 run candidate
 [[ $(jq -r .sha256.install_candidate candidate/build.json) == "$(sha256sum < build/deneb-squashfs.candidate | cut -c1-64)" ]]
+echo change >> build/deneb-squashfs.candidate
+reject_new stale_candidate
 rm build/deneb-squashfs.candidate
-if run missing 2>/dev/null; then exit 1; fi
-sed -i '/^install_candidate=/d' build/build-metadata.txt
+seal_build
+reject_new missing
+sed -i 's/^install_candidate=1$/install_candidate=0/' build/build-metadata.txt
 echo x >> build/test.bin
+seal_build
 run c
 ! cmp -s a/build.json c/build.json || exit 1
 echo 'busybox - 1.2-r1' >> build/test.manifest
-if run d 2>/dev/null; then exit 1; fi
-echo 'PASS: reproducible inventory, content binding and duplicate rejection'
+seal_build
+reject_new d
+echo 'PASS: installed packages, license projection, pinned Deneb sources, reproducibility and content binding'

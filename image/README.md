@@ -80,7 +80,29 @@ for the two RAM profiles without installing packages.
 
 The image workflow retains a separate `deneb-development-inventory`
 artifact. Run `bash image/inventory.sh build/image build/inventory` with
-a new output directory to generate it from a clean local build.
+a new output directory to generate it from a clean local build. The build
+queries the installed APK database offline and checks names and versions
+against the manifest. Both artifacts carry the same checksummed
+`packages.json` with architecture and package license labels. The SPDX
+inventory reports recognized single license identifiers as declared.
+Missing labels are `null`. Unsafe text and slash-separated labels with
+unknown terms appear as `[filtered]` to keep paths out of the inventory.
+Review these packages, compound labels and `NOASSERTION` entries against
+their sources before distribution.
+
+The inventory also includes `deneb-source.tar.gz` with Deneb's application
+sources, patches, image recipe and notices from the recorded Git commit.
+Clean builds export those inputs to a private directory at startup and
+add the pinned LVGL sources and stock controller HEX for the build only.
+Local builds with changes to these inputs use the checkout and carry a
+`-dirty` revision, which the inventory rejects.
+Run the tool in a checkout containing that commit in its history. It checks
+the build checksums and matches the OpenWrt, packages feed and LVGL pins
+against that revision. The archive digest is in `build.json` and
+`SHA256SUMS`. Keep the matching build artifact for the resolved
+`openwrt.config` and profile flags. The archive omits upstream downloads,
+LVGL and the stock controller binary. The controller source gap remains
+open, and the archive alone cannot rebuild the image.
 
 Nothing in step 1 writes flash or publishes a release.
 

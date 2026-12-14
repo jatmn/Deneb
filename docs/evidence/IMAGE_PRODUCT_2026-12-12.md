@@ -40,8 +40,10 @@ directory and a new output directory. The image workflow keeps that
 directory in a separate short-lived artifact. It includes an SPDX 2.3
 package inventory, the license texts in this repository, source revision
 links, controller notice and checksums. The build identifier is the SHA-256
-of `build.json`. It binds the source revisions, configuration, manifest
-and RAM image, excluding machine paths and timing. The SPDX creation
+of `build.json`. It binds the source revisions, Deneb source archive, configuration, manifest,
+RAM image, optional install candidate and projected installed-package
+metadata in `packages.json`, including architecture and license labels.
+Machine paths and timing are excluded. The SPDX creation
 timestamp uses the source commit time for reproducibility.
 
 The [self-test](../../image/inventory-selftest.sh) passed with different
@@ -51,6 +53,27 @@ image. This is package-level metadata. The manifest supplies no package
 license conclusions. Complete source and license accounting remains
 open, including the controller source gap. The development channel
 explicitly marks installation and rollback unavailable.
+
+### Host check on 2026-12-13
+
+The OpenWrt SDK's APK 3.0.5 queried an isolated installed database offline.
+`inventory.sh --collect` returned `fixture` version `1-r1`, architecture
+`noarch` and license `MIT`. A manifest naming version `2-r1` was rejected.
+The inventory self-test passed with exact SPDX architecture comments and
+rejected changed architecture or license values under the original build
+checksum. Recomputing the checksum for each change produced a distinct
+SPDX document namespace.
+
+### Host check on 2026-12-14
+
+The inventory self-test staged Deneb files in a temporary Git repository
+with a small LVGL fixture. After advancing the checkout it compared the
+package inputs and archived application, recipe, patch, artwork and notice
+files with the earlier revision. A commit outside that history was refused.
+Reordering packages and changing
+build time produced identical archives. The tool rejected stale checksums,
+dirty build metadata and conflicting OpenWrt, feed and LVGL revisions.
+The archive excludes the controller HEX, LVGL and upstream downloads.
 
 ## Remaining gates
 
