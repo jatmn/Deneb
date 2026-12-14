@@ -1,10 +1,12 @@
 # Deneb Debian/Linux Build Environment
 
-This file describes how to build the Deneb programs and the `.deneb` update
-package. That package belongs to the retired two-file install. It is kept
-only so developers can load test code onto a printer, and its output is not a
-release. The recipe that builds the Deneb firmware image does not exist yet;
-see [Project Status](PROJECT_STATUS.md).
+For the **Deneb firmware image**, follow [Building locally on Linux](../image/README.md#building-locally-on-linux).
+Its Debian install command includes `jq` for the installed package inventory
+and the other OpenWrt build tools.
+
+The instructions below build the Deneb programs and the `.deneb` test
+package for the retired two-file install. Its output is for development
+only.
 
 Deneb builds run on Debian or another Debian-compatible Linux host. The target uses Linux/POSIX APIs and a MIPS little-endian musl cross-compiler. There is no Windows build path: Deneb carries no PowerShell wrappers and MSVC cannot build it.
 
