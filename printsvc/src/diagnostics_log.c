@@ -423,7 +423,7 @@ static int stage_log(int flags, int *opened)
             }
             close(fd);
             stage[0] = '\0';
-            return rc;
+            return rc == DENEB_SD_LOG_UNCONFIRMED ? DENEB_SD_LOG_RECOVERY_UNCONFIRMED : rc;
         }
         close(fd);
     }
@@ -773,20 +773,17 @@ static int log_ready(long long now)
     return 0;
 }
 
-static bool publish_event(const deneb_diag_event_t *event, long long now)
+static void publish_event(const deneb_diag_event_t *event, long long now)
 {
-    if (event->length >= sizeof(event->text))
-        return false;
-    if (write_event(event, now) == 0)
-        return true;
+    if (event->length >= sizeof(event->text) || write_event(event, now) == 0)
+        return;
     int try_fallback = diag_path == primary_path;
     close_log_file();
     if (try_fallback && open_log_location(fallback_path, now) == 0 &&
         write_event(event, now) == 0)
-        return true;
+        return;
     close_log_file();
     next_check_ms = now + DENEB_DIAG_RECHECK_MS;
-    return false;
 }
 #endif /* DENEB_PRINTSVC_SD_LOG */
 
@@ -938,8 +935,12 @@ void deneb_diagnostics_log_status(const deneb_status_t *status, int force)
                  status->error.key : DENEB_PRINT_NONE_VALUE);
     write_quoted(&event, "native.errorDetail", status->error.detail);
     event_char(&event, '\n');
+#ifdef DENEB_PRINTSVC_SD_LOG
     if (!publish_event(&event, now_ms))
         return;
+#else
+    publish_event(&event, now_ms);
+#endif
 
     last_snapshot = next;
     have_snapshot = 1;

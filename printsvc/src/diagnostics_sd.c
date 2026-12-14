@@ -104,7 +104,7 @@ int deneb_sd_log_probe(void)
  * Drop new diagnostics under backpressure, never spill onto flash. */
 static int queue[2] = { -1, -1 };
 static atomic_int writer_active;
-static atomic_uint dropped;
+static atomic_uint rejected_attempts;
 
 static void *run_writer(void *unused)
 {
@@ -120,10 +120,10 @@ static void *run_writer(void *unused)
             continue;
         /* Report backpressure from the writer, including on shutdown.
          * The serial loop must never wait for stderr to drain. */
-        unsigned lost = atomic_exchange(&dropped, 0);
-        if (lost)
-            fprintf(stderr, "deneb-printsvc: diagnostics queue dropped %u record%s\n",
-                    lost, lost == 1 ? "" : "s");
+        unsigned rejected = atomic_exchange(&rejected_attempts, 0);
+        if (rejected)
+            fprintf(stderr, "deneb-printsvc: diagnostics queue rejected %u send attempt%s\n",
+                    rejected, rejected == 1 ? "" : "s");
         if (n <= 0)
             break;
         if ((size_t)n <= sizeof(session) || (packet.msg_flags & MSG_TRUNC) ||
@@ -188,7 +188,7 @@ bool deneb_sd_log_enqueue(const deneb_diag_event_t *event)
     if (sendmsg(queue[0], &packet, MSG_DONTWAIT | MSG_NOSIGNAL) ==
         (ssize_t)(sizeof(session) + event->length))
         return true;
-    atomic_fetch_add(&dropped, 1);
+    atomic_fetch_add(&rejected_attempts, 1);
     return false;
 }
 

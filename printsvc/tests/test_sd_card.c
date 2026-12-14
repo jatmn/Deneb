@@ -384,7 +384,7 @@ static void check_acceptance(void)
     assert(!deneb_sd_approval_current(pin) && !close(pin));
     put(SD_SYS "/ro", "1");
     assert(deneb_sd_inspect(NULL, false) == DENEB_SD_READ_ONLY);
-    assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_UNAVAILABLE);
+    assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_READ_ONLY);
     assert(background.volume == -1 && background.lock == -1);
     put(SD_SYS "/ro", "0");
     assert(!deneb_sd_acquire_ready(&background));

@@ -8,7 +8,7 @@
 #include <sys/stat.h>
 
 static const char id[] = "11111111-0000-0000-0000-000000000001";
-static bool card_ready, card_current, change_on_close, maintenance;
+static bool card_ready, card_current, change_on_close, maintenance, read_only;
 static unsigned leases;
 
 /* Inject an enumeration error only after a complete imported row. */
@@ -33,6 +33,8 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     if (maintenance)
         return DENEB_SD_LEASE_UNAVAILABLE;
+    if (read_only)
+        return DENEB_SD_LEASE_READ_ONLY;
     if (!card_ready)
         return DENEB_SD_LEASE_ABSENT;
     lease->volume = open(".", O_RDONLY | O_DIRECTORY);
@@ -289,6 +291,10 @@ int main(void)
     assert(deneb_material_catalog_build_response("[]", "profiles", &stock, &length) < 0);
     assert(!stock && !leases);
     maintenance = false;
+    read_only = true;
+    browser_load(&b);
+    assert(b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    read_only = false;
     browser_load(&b);
     assert(!b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count() + 1);
     change_on_close = true;

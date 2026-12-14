@@ -483,12 +483,14 @@ static void write_cluster_materials_response(http_response_t *resp)
     char *body = NULL;
     size_t pos = 0;
 
-    if (deneb_material_catalog_build_response(DENEB_CLUSTER_MATERIALS_JSON,
-                                              DENEB_MATERIAL_CATALOG_DIR,
-                                              &body, &pos) < 0) {
+    int status = deneb_material_catalog_build_response(DENEB_CLUSTER_MATERIALS_JSON,
+                                                       DENEB_MATERIAL_CATALOG_DIR,
+                                                       &body, &pos);
+    if (status < 0) {
         set_json_message(resp, 503, "Material catalog unavailable");
         return;
     }
+    resp->catalog_read_only = status == DENEB_CATALOG_READ_ONLY;
     free(resp->body);
     resp->body = body;
     resp->body_len = pos;

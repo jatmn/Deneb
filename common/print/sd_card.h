@@ -64,6 +64,7 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease);
  * A busy lock, read-only card or failed inspection must not look like an empty catalog. */
 #define DENEB_SD_LEASE_ABSENT (-1)
 #define DENEB_SD_LEASE_UNAVAILABLE (-2)
+#define DENEB_SD_LEASE_READ_ONLY (-3)
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease);
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease);
 /* For a separate log mount, require Deneb's exact two-partition layout. */

@@ -47,7 +47,9 @@ static void browser_load(material_browser_t *b)
     }
     unsigned builtins = b->count;
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    DIR *dir = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, &lease, &b->unavailable);
+    deneb_catalog_status_t status;
+    DIR *dir = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, &lease, &status);
+    b->unavailable = status != DENEB_CATALOG_OK;
     if (!dir)
         return;
     int fd = dirfd(dir);
