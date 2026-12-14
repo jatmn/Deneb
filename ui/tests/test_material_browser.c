@@ -164,6 +164,7 @@ static void test_catalog_guid_limit(void)
 
 static void test_material_save(const deneb_material_record_t *entry)
 {
+    deneb_material_guid_t selected = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     FILE *file = fopen("uci", "wx");
     assert(file);
     fputs("#!/bin/sh\nset -eu\n"
@@ -176,7 +177,8 @@ static void test_material_save(const deneb_material_record_t *entry)
           "    echo \"$5\" > \"$3/deneb\"\n"
           "    if [ -e stall-set ]; then exec /bin/sleep 20; fi ;;\n"
           "  -p:commit) test -s \"$3/deneb\"\n"
-          "    if [ -f lose-card ]; then : > card-lost; fi ;;\n"
+          "    if [ -f lose-card ]; then : > card-lost; fi\n"
+          "    if [ -e stall-commit ]; then exec /bin/sleep 20; fi ;;\n"
           "  *) exit 2 ;;\n"
           "esac\n"
           "test ! -f \"fail-$4\"\n", file);
@@ -186,32 +188,41 @@ static void test_material_save(const deneb_material_record_t *entry)
     assert(!strcmp(browser_save_error_key(-1), "settings.save_failed"));
     assert(!strcmp(browser_save_error_key(DENEB_SAVE_UNCONFIRMED), "settings.save_unconfirmed"));
     card_ready = false;
-    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases);
+    assert(browser_save(entry, selected) == MATERIAL_UNAVAILABLE && !leases);
     card_ready = maintenance = true;
-    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases);
+    assert(browser_save(entry, selected) == MATERIAL_UNAVAILABLE && !leases);
     maintenance = false;
     fail_after_profile = true;
-    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases && !fail_next_read);
+    assert(browser_save(entry, selected) == MATERIAL_UNAVAILABLE && !leases && !fail_next_read);
     int writer = open("profiles", O_DIRECTORY | O_RDONLY);
     assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
-    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases && !close(writer));
+    assert(browser_save(entry, selected) == MATERIAL_UNAVAILABLE && !leases && !close(writer));
     change_on_close = true;
-    assert(browser_save(entry) == MATERIAL_UNAVAILABLE && !leases);
+    assert(browser_save(entry, selected) == MATERIAL_UNAVAILABLE && !leases);
     assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
     change_on_close = false;
     card_current = true;
+    assert(!strcmp(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     file = fopen("lose-card", "wx");
     assert(file && !fclose(file));
-    assert(browser_save(entry) == DENEB_SAVE_UNCONFIRMED && !leases);
+    assert(browser_save(entry, selected) == MATERIAL_SAVED_CARD_LOST && !leases);
+    assert(!strcmp(selected, entry->guid));
     assert(!unlink("lose-card") && !unlink("card-lost") && !unlink("last_dir") && !unlink("uci.log"));
-    const char *failures[] = {"fail-set", "stall-set", "fail-commit", NULL};
+    const char *failures[] = {"fail-set", "stall-set", "fail-commit", "stall-commit", NULL};
+    snprintf(selected, sizeof(selected), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
         if (failures[i]) {
             file = fopen(failures[i], "wx");
             assert(file && !fclose(file));
         }
         alarm(5);
-        assert((browser_save(entry) == 0) == (failures[i] == NULL));
+        int result = browser_save(entry, selected);
+        if (failures[i]) {
+            assert(result == (!strcmp(failures[i], "stall-commit") ? DENEB_SAVE_UNCONFIRMED : -1));
+            assert(!strcmp(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+        } else {
+            assert(!result && !strcmp(selected, entry->guid));
+        }
         assert(!leases);
         alarm(0);
         file = fopen("last_dir", "r");
@@ -226,7 +237,7 @@ static void test_material_save(const deneb_material_record_t *entry)
         size_t n = fread(actual, 1, sizeof(actual), file);
         assert(n < sizeof(actual) && feof(file) && !fclose(file));
         snprintf(expected, sizeof(expected), "-P set deneb.system.material_guid=%s\n%s", id,
-                 (!failures[i] || !strcmp(failures[i], "fail-commit")) ? "-p commit deneb\n" : "");
+                 (!failures[i] || strstr(failures[i], "-commit")) ? "-p commit deneb\n" : "");
         assert(!strcmp(actual, expected));
         assert(!unlink("uci.log"));
         if (failures[i])
@@ -236,11 +247,11 @@ static void test_material_save(const deneb_material_record_t *entry)
     invalid.guid[0] = '\'';
     char assignment[128];
     assert(deneb_print_profile_material_assignment(invalid.guid, assignment, sizeof(assignment)) < 0);
-    assert(browser_save(&invalid) == -1);
+    assert(browser_save(&invalid, selected) == -1);
     catalog_row(id, 0, NULL);
-    assert(browser_save(entry) == MATERIAL_STALE && !leases);
+    assert(browser_save(entry, selected) == MATERIAL_STALE && !leases);
     add_material("Red");
-    assert(browser_save(entry) == MATERIAL_STALE && !leases);
+    assert(browser_save(entry, selected) == MATERIAL_STALE && !leases);
     assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("uci"));
 }

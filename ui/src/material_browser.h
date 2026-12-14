@@ -122,7 +122,7 @@ static DIR *browser_pin(const deneb_material_record_t *entry, deneb_sd_lease_t *
     return dir;
 }
 
-enum { MATERIAL_UNAVAILABLE = -3, MATERIAL_STALE = -4 };
+enum { MATERIAL_UNAVAILABLE = -3, MATERIAL_STALE = -4, MATERIAL_SAVED_CARD_LOST = 1 };
 
 static inline const char *browser_save_error_key(int result)
 {
@@ -133,21 +133,25 @@ static inline const char *browser_save_error_key(int result)
     return deneb_save_error_key(result);
 }
 
-static int browser_save(const deneb_material_record_t *entry)
+static int browser_save(const deneb_material_record_t *entry, deneb_material_guid_t current_guid)
 {
     char assignment[sizeof(DENEB_PROFILE_MATERIAL_KEY "=") + 36];
     if (deneb_print_profile_material_assignment(entry->guid, assignment, sizeof(assignment)))
         return -1;
-    if (deneb_print_profile_material_label_from_guid(entry->guid))
-        return deneb_settings_save(DENEB_PROFILE_MATERIAL_KEY, assignment);
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    bool stale;
-    DIR *dir = browser_pin(entry, &lease, &stale);
-    if (!dir)
-        return stale ? MATERIAL_STALE : MATERIAL_UNAVAILABLE;
+    DIR *dir = NULL;
+    if (!deneb_print_profile_material_label_from_guid(entry->guid)) {
+        bool stale;
+        dir = browser_pin(entry, &lease, &stale);
+        if (!dir)
+            return stale ? MATERIAL_STALE : MATERIAL_UNAVAILABLE;
+    }
     int rc = deneb_settings_save(DENEB_PROFILE_MATERIAL_KEY, assignment);
-    if (!deneb_material_catalog_finish(dir, &lease) && !rc)
-        return DENEB_SAVE_UNCONFIRMED;
-    return rc;
+    bool current = !dir || deneb_material_catalog_finish(dir, &lease);
+    if (rc)
+        return rc;
+    /* Losing access to the profile cannot undo a confirmed UCI commit. */
+    snprintf(current_guid, sizeof(deneb_material_guid_t), "%s", entry->guid);
+    return current ? 0 : MATERIAL_SAVED_CARD_LOST;
 }
 #endif

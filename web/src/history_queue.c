@@ -101,18 +101,19 @@ static int publish(const struct completion *job, bool *approval_lost)
      * check. The history writer itself serializes independent appenders. */
     if (!deneb_sd_approval_current(job->approval)) {
         *approval_lost = true;
-        fprintf(stderr, "deneb-api: discarded completion for a replaced card\n");
     } else {
         deneb_print_history_entry_t entry = job->entry;
         entry.name = job->name;
         entry.uuid = job->uuid;
         entry.source = job->source;
         entry.state = job->state;
-        result = deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry);
-        if (result > 0)
-            fprintf(stderr, "deneb-api: history published but sync unconfirmed\n");
+        result = deneb_print_history_append_leased(&lease, &entry);
     }
     deneb_sd_release(&lease);
+    if (*approval_lost)
+        fprintf(stderr, "deneb-api: discarded completion for a replaced card\n");
+    else if (result > 0)
+        fprintf(stderr, "deneb-api: history published but sync unconfirmed\n");
     return result;
 }
 

@@ -23,7 +23,7 @@
 static lv_obj_t *screen = NULL;
 static lv_obj_t *status_label = NULL;
 static lv_obj_t *material_list = NULL;
-static char current_guid[64];
+static deneb_material_guid_t current_guid;
 
 static material_browser_t *browser;
 static lv_obj_t *filter_label;
@@ -40,8 +40,8 @@ static void choose(lv_event_t *event)
         return;
     }
     const deneb_material_record_t *entry = &browser->entries[i];
-    int result = browser_save(entry);
-    if (result) {
+    int result = browser_save(entry, current_guid);
+    if (result < 0) {
         lv_label_set_text(status_label, locale_get(browser_save_error_key(result)));
         if (result == MATERIAL_STALE) {
             browser_load(browser);
@@ -51,8 +51,15 @@ static void choose(lv_event_t *event)
         }
         return;
     }
-    snprintf(current_guid, sizeof(current_guid), "%s", entry->guid);
-    lv_label_set_text_fmt(status_label, "%s / %s / %s", entry->brand, entry->type, entry->color);
+    if (result == MATERIAL_SAVED_CARD_LOST) {
+        char profile[128], saved[192];
+        snprintf(profile, sizeof(profile), "%s / %s / %s", entry->brand, entry->type, entry->color);
+        bool formatted = !locale_format_s(saved, sizeof(saved), "material.set_fmt", profile);
+        lv_label_set_text_fmt(status_label, "%s\n%s", formatted ? saved : profile,
+                              locale_get("storage.unavailable"));
+    } else {
+        lv_label_set_text_fmt(status_label, "%s / %s / %s", entry->brand, entry->type, entry->color);
+    }
     show_choices();
 }
 
