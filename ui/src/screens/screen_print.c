@@ -155,6 +155,17 @@ static enum scan_result scan_print_files(const char *path)
     return SCAN_OK;
 }
 
+#ifndef DENEB_RAM_PREVIEW
+static const char *scan_device_files(void)
+{
+    if (scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR) == SCAN_INCOMPLETE)
+        return "update.incomplete";
+    if (!file_count && scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR) == SCAN_INCOMPLETE)
+        return "print.local_incomplete";
+    return "print.no_files";
+}
+#endif
+
 static void update_file_selection_styles(void)
 {
     for (int i = 0; i < file_count; i++) {
@@ -405,7 +416,6 @@ static void populate_file_list(void)
     const char *empty_key = scan == SCAN_UNAVAILABLE ? "preview.no_usb" :
                             scan == SCAN_INCOMPLETE ? "update.incomplete" : "print.no_files";
 #else
-    const char *empty_key = "print.no_files";
 #ifdef DENEB_IMAGE_STORAGE
 #ifdef DENEB_STATUS_ONLY
     const char *prompt = storage_prompt(deneb_sd_inspect(NULL, false));
@@ -428,9 +438,7 @@ static void populate_file_list(void)
         return;
     }
 #endif
-    scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR);
-    if (file_count == 0)
-        scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR);
+    const char *empty_key = scan_device_files();
 #endif
 
     if (file_count == 0) {

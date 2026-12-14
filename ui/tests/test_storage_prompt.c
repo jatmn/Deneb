@@ -3,8 +3,45 @@
 #include "../src/screens/screen_print.c"
 #include <assert.h>
 
+static bool fail_read;
+struct dirent *__real_readdir(DIR *dir);
+struct dirent *__wrap_readdir(DIR *dir)
+{
+    if (fail_read) {
+        fail_read = false;
+        errno = EIO;
+        return NULL;
+    }
+    return __real_readdir(dir);
+}
+
+static void check_file_sources(void)
+{
+    char tmp[] = "/tmp/deneb-print-list-XXXXXX";
+    int cwd = open(".", O_RDONLY | O_DIRECTORY);
+    assert(cwd >= 0 && mkdtemp(tmp) && !chdir(tmp));
+    assert(!mkdir("local", 0700));
+    FILE *file = fopen("local/saved.gcode", "wx");
+    assert(file && !fclose(file));
+    scan_device_files();
+    assert(file_count == 1 && !strcmp(file_entries[0].name, "saved.gcode"));
+    assert(!mkdir("usb", 0700));
+    scan_device_files();
+    assert(file_count == 1);
+    fail_read = true;
+    assert(!strcmp(scan_device_files(), "update.incomplete") && !file_count && !fail_read);
+    assert(!rmdir("usb"));
+    fail_read = true;
+    assert(!strcmp(scan_device_files(), "print.local_incomplete") && !file_count && !fail_read);
+    assert(!unlink("local/saved.gcode") && !rmdir("local"));
+    assert(!fchdir(cwd) && !close(cwd) && !rmdir(tmp));
+    free(file_entries);
+    file_entries = NULL;
+}
+
 int main(void)
 {
+    check_file_sources();
     assert(locale_init("en") == 0);
     assert(!storage_prompt(DENEB_SD_READY));
     for (int state = DENEB_SD_UNKNOWN; state < DENEB_SD_READY; ++state) {

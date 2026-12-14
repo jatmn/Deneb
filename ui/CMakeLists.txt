@@ -409,12 +409,14 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-touchscreen-motion-tests PRIVATE m)
     add_test(NAME deneb-touchscreen-motion-tests COMMAND deneb-touchscreen-motion-tests)
 
-    add_executable(deneb-storage-prompt-tests tests/test_storage_prompt.c src/locale.c)
+    add_executable(deneb-storage-prompt-tests tests/test_storage_prompt.c src/locale.c
+        ../common/print/print_job_file.c ../common/print/print_state_rules.c ../common/print/print_string.c)
     target_include_directories(deneb-storage-prompt-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-storage-prompt-tests PRIVATE
-        DENEB_IMAGE_STORAGE LV_DISABLE_API_MAPPING LOCALE_DIR=".")
+        DENEB_IMAGE_STORAGE LV_DISABLE_API_MAPPING LOCALE_DIR="."
+        DENEB_PRINT_JOB_USB_SCAN_DIR="usb" DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local")
     target_compile_options(deneb-storage-prompt-tests PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(deneb-storage-prompt-tests PRIVATE -Wl,--gc-sections)
+    target_link_options(deneb-storage-prompt-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir)
     add_test(NAME deneb-storage-prompt-tests COMMAND deneb-storage-prompt-tests)
 
     add_executable(deneb-ui-loop-tests tests/test_main_loop.c)
