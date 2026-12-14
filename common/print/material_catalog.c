@@ -355,20 +355,30 @@ bool deneb_material_catalog_finish(DIR *entries, deneb_sd_lease_t *lease)
     return closedir(entries) == 0 && current;
 }
 
-int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record)
+DIR *deneb_material_catalog_pin(const char *guid, deneb_material_record_t *record,
+                                deneb_sd_lease_t *lease)
 {
     if (!record || !deneb_material_catalog_guid_is_safe(guid))
-        return -1;
-    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    DIR *entries = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, &lease);
+        return NULL;
+    DIR *entries = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, lease);
     if (!entries)
-        return -1;
+        return NULL;
     int dir = dirfd(entries);
+#ifdef DENEB_IMAGE_STORAGE
+    if (flock(dir, LOCK_SH | LOCK_NB)) {
+        deneb_material_catalog_finish(entries, lease);
+        return NULL;
+    }
+#endif
     char name[70];
     snprintf(name, sizeof(name), "%s.json", guid);
     int rc = -1;
     struct dirent *ent;
-    while ((ent = readdir(entries))) {
+    for (;;) {
+        errno = 0;
+        ent = readdir(entries);
+        if (!ent)
+            break;
         deneb_material_record_t candidate;
         if (strcasecmp(name, ent->d_name) ||
             deneb_material_catalog_read(dir, ent->d_name, &candidate))
@@ -378,11 +388,29 @@ int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *rec
             rc = 0;
         }
     }
+    if (errno || rc
+#ifdef DENEB_IMAGE_STORAGE
+        || !current_catalog(lease, dir)
+#endif
+    ) {
+        deneb_material_catalog_finish(entries, lease);
+        memset(record, 0, sizeof(*record));
+        return NULL;
+    }
+    return entries;
+}
+
+int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record)
+{
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    DIR *entries = deneb_material_catalog_pin(guid, record, &lease);
+    if (!entries)
+        return -1;
     if (!deneb_material_catalog_finish(entries, &lease)) {
         memset(record, 0, sizeof(*record));
         return -1;
     }
-    return rc;
+    return 0;
 }
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -501,7 +529,7 @@ static int store_at(int root, const char *catalog_dir, const char *path,
             unlinkat(dir, temp, 0);
 #ifdef DENEB_IMAGE_STORAGE
         else if (fsync(dir) || fsync(root) || !current_catalog(lease, dir))
-            rc = -1;
+            rc = DENEB_MATERIAL_UNCONFIRMED;
 #endif
     }
     close(dir);
@@ -578,21 +606,23 @@ int deneb_material_catalog_import_tree(const char *root,
         if (lstat(path, &st) < 0)
             continue;
 
-        if (S_ISDIR(st.st_mode)) {
-            if (max_depth > 0) {
-                deneb_material_catalog_import_tree(path, catalog_dir,
-                                                   max_depth - 1, imported);
-            }
+        int rc = 0;
+        if (S_ISDIR(st.st_mode) && max_depth > 0) {
+            rc = deneb_material_catalog_import_tree(path, catalog_dir,
+                                                    max_depth - 1, imported);
         } else if (S_ISREG(st.st_mode) &&
                    deneb_material_catalog_file_is_candidate(ent->d_name)) {
             char guid[64];
             int version = 0;
 
-            if (deneb_material_catalog_store_file(path, catalog_dir,
-                                                  guid, sizeof(guid),
-                                                  &version) == 0) {
+            rc = deneb_material_catalog_store_file(path, catalog_dir,
+                                                   guid, sizeof(guid), &version);
+            if (!rc)
                 (*imported)++;
-            }
+        }
+        if (rc == DENEB_MATERIAL_UNCONFIRMED) {
+            closedir(dir);
+            return rc;
         }
     }
 

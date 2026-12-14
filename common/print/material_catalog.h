@@ -33,6 +33,10 @@ int deneb_material_catalog_read(int directory, const char *name,
 /* Rank two entries for the same case-insensitive GUID. */
 int deneb_material_catalog_prefer(const deneb_material_record_t *candidate,
                                   const deneb_material_record_t *current);
+/* Retain the approved catalog through a selection commit. Release a
+ * successful lookup with deneb_material_catalog_finish and check its result. */
+DIR *deneb_material_catalog_pin(const char *guid, deneb_material_record_t *record,
+                                deneb_sd_lease_t *lease);
 int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *record);
 
 int deneb_material_catalog_file_is_candidate(const char *name);
@@ -44,6 +48,10 @@ int deneb_material_catalog_parse_fd(int fd, char *guid, size_t guid_sz, int *ver
 int deneb_material_catalog_parse_file(const char *path,
                                       char *guid, size_t guid_sz,
                                       int *version);
+/* Stores and tree imports return 0 on success and negative on refusal.
+ * A positive result means rename succeeded but persistence or card approval
+ * could not be confirmed. Do not replay the upload. */
+#define DENEB_MATERIAL_UNCONFIRMED 1
 int deneb_material_catalog_store_file(const char *path,
                                       const char *catalog_dir,
                                       char *guid, size_t guid_sz,

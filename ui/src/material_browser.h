@@ -100,21 +100,31 @@ static const char *browser_row(const material_browser_t *b, unsigned i)
     return strcmp(entry->type, b->entries[b->filter[1]].type) ? NULL : entry->color;
 }
 
-static bool browser_current(const deneb_material_record_t *entry)
+static DIR *browser_pin(const deneb_material_record_t *entry, deneb_sd_lease_t *lease)
 {
     deneb_material_record_t now;
-    if (deneb_print_profile_material_label_from_guid(entry->guid))
-        return true;
-    return !deneb_material_catalog_lookup(entry->guid, &now) &&
-           now.version == entry->version && !compare_material(&now, entry);
+    DIR *dir = deneb_material_catalog_pin(entry->guid, &now, lease);
+    if (dir && (now.version != entry->version || compare_material(&now, entry))) {
+        deneb_material_catalog_finish(dir, lease);
+        return NULL;
+    }
+    return dir;
 }
 
 static int browser_save(const deneb_material_record_t *entry)
 {
     char assignment[sizeof(DENEB_PROFILE_MATERIAL_KEY "=") + 36];
-    if (deneb_print_profile_material_assignment(entry->guid, assignment, sizeof(assignment)) ||
-        !browser_current(entry))
+    if (deneb_print_profile_material_assignment(entry->guid, assignment, sizeof(assignment)))
         return -1;
-    return deneb_settings_save(DENEB_PROFILE_MATERIAL_KEY, assignment);
+    if (deneb_print_profile_material_label_from_guid(entry->guid))
+        return deneb_settings_save(DENEB_PROFILE_MATERIAL_KEY, assignment);
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    DIR *dir = browser_pin(entry, &lease);
+    if (!dir)
+        return -1;
+    int rc = deneb_settings_save(DENEB_PROFILE_MATERIAL_KEY, assignment);
+    if (!deneb_material_catalog_finish(dir, &lease) && !rc)
+        return DENEB_SAVE_UNCONFIRMED;
+    return rc;
 }
 #endif

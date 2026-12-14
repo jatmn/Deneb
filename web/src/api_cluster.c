@@ -401,12 +401,13 @@ static void write_configuration(json_writer_t *w)
 void api_cluster_materials_get(const http_request_t *req, http_response_t *resp)
 {
     if (strcmp(req->method, "POST") == 0) {
-        if (persist_uploaded_material(req) < 0) {
-            resp->status_code = 400;
-            api_http_set_body_str(resp, "{\"message\":\"Material not added\"}");
-            return;
-        }
-        api_http_set_body_str(resp, "{\"message\":\"Material accepted\"}");
+        int rc = persist_uploaded_material(req);
+        if (rc == DENEB_MATERIAL_UNCONFIRMED)
+            set_json_message(resp, 200, "Material published. Save unconfirmed. Check catalog. Do not retry.");
+        else if (rc < 0)
+            set_json_message(resp, 400, "Material not added");
+        else
+            set_json_message(resp, 200, "Material accepted");
         return;
     }
     write_cluster_materials_response(resp);
@@ -431,15 +432,17 @@ static int persist_uploaded_material(const http_request_t *req)
         return -1;
     }
 
-    if (deneb_material_catalog_store_uploaded_file(material_path,
-                                                   guid, sizeof(guid),
-                                                   &version) < 0) {
+    int rc = deneb_material_catalog_store_uploaded_file(material_path,
+                                                        guid, sizeof(guid), &version);
+    if (rc < 0) {
         fprintf(stderr, "deneb-api: material upload rejected: failed to store %s: %s\n",
                 filename, strerror(errno));
-        return -1;
+    } else if (rc == DENEB_MATERIAL_UNCONFIRMED) {
+        fprintf(stderr, "deneb-api: material published, save unconfirmed\n");
+    } else {
+        fprintf(stderr, "deneb-api: accepted material %s version %d\n", guid, version);
     }
-    fprintf(stderr, "deneb-api: accepted material %s version %d\n", guid, version);
-    return 0;
+    return rc;
 }
 
 static void write_cluster_materials_response(http_response_t *resp)

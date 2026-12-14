@@ -219,6 +219,17 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
 }
 
+static int fail_sync;
+int __real_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+    if (fail_sync && !--fail_sync) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(fd);
+}
+
 static int save_profile(int version)
 {
     FILE *file = fopen("upload", "w");
@@ -229,8 +240,35 @@ static int save_profile(int version)
     int saved = 0;
     int rc = deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &saved);
     assert(access("upload", F_OK) && !readers);
-    assert(rc || (saved == version && !strcmp(guid, GUID)));
+    assert(rc < 0 || (saved == version && !strcmp(guid, GUID)));
     return rc;
+}
+
+static void profile_publication_tests(void)
+{
+    fail_sync = 1; /* temporary file */
+    assert(save_profile(3) < 0 && !fail_sync);
+    check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":2}");
+    fail_sync = 2; /* catalog directory */
+    assert(save_profile(3) == DENEB_MATERIAL_UNCONFIRMED && !fail_sync);
+    check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":3}");
+    fail_sync = 3; /* card root */
+    assert(save_profile(4) == DENEB_MATERIAL_UNCONFIRMED && !fail_sync);
+    check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":4}");
+    change = LOSE_AFTER_RENAME;
+    assert(save_profile(5) == DENEB_MATERIAL_UNCONFIRMED && removed);
+    removed = false;
+    check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":5}");
+
+    assert(!mkdir("usb", 0700) && !mkdir("usb/sub", 0700));
+    write_file("usb/sub/profile.xml", "<GUID>" GUID "</GUID><version>6</version>");
+    fail_sync = 2;
+    int count = 0;
+    assert(deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1,
+                                              &count) == DENEB_MATERIAL_UNCONFIRMED);
+    assert(!count && !readers && !fail_sync);
+    check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":6}");
+    assert(!unlink("usb/sub/profile.xml") && !rmdir("usb/sub") && !rmdir("usb"));
 }
 
 static void profile_version_tests(void)
@@ -292,8 +330,9 @@ int main(void)
     assert(!fclose(file));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     profile_version_tests();
+    profile_publication_tests();
     swap_directory = true;
-    assert(save_profile(3) && !swap_directory);
+    assert(save_profile(7) < 0 && !swap_directory);
     assert(!rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));
     assert(!rename("old", "card/" DENEB_MATERIAL_CATALOG_NAME));
     file = fopen(RECORD, "w");

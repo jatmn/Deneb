@@ -112,7 +112,9 @@ static void import_material_cb(lv_event_t *e)
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_release(&lease);
 #endif
-    if (rc < 0)
+    if (rc == DENEB_MATERIAL_UNCONFIRMED)
+        lv_label_set_text(status_label, locale_get("settings.save_unconfirmed"));
+    else if (rc < 0)
         lv_label_set_text(status_label, locale_get("settings.save_failed"));
     else
         lv_label_set_text_fmt(status_label, "%s: %d", locale_get("material.import"), imported);

@@ -4,6 +4,7 @@
 #include "sd_card.h"
 #include <assert.h>
 #include <errno.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 
 static const char id[] = "11111111-0000-0000-0000-000000000001";
@@ -23,7 +24,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 {
     assert(leases && lease->volume >= 0);
-    bool ok = card_current;
+    bool ok = card_current && access("card-lost", F_OK) != 0;
     if (change_on_close) card_current = false;
     return ok;
 }
@@ -33,6 +34,13 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
     assert(leases && !close(lease->volume));
     --leases;
     lease->volume = -1;
+}
+
+static bool browser_current(const deneb_material_record_t *entry)
+{
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    DIR *dir = browser_pin(entry, &lease);
+    return dir && deneb_material_catalog_finish(dir, &lease);
 }
 
 static void add_material(const char *color)
@@ -144,11 +152,24 @@ static void test_material_save(const deneb_material_record_t *entry)
           "    echo \"$3\" > last_dir\n"
           "    echo \"$5\" > \"$3/deneb\"\n"
           "    if [ -e stall-set ]; then exec /bin/sleep 20; fi ;;\n"
-          "  -p:commit) test -s \"$3/deneb\" ;;\n"
+          "  -p:commit) test -s \"$3/deneb\"\n"
+          "    if [ -f lose-card ]; then : > card-lost; fi ;;\n"
           "  *) exit 2 ;;\n"
           "esac\n"
           "test ! -f \"fail-$4\"\n", file);
     assert(!fclose(file) && !chmod("uci", 0700));
+    int writer = open("profiles", O_DIRECTORY | O_RDONLY);
+    assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
+    assert(browser_save(entry) == -1 && !leases && !close(writer));
+    change_on_close = true;
+    assert(browser_save(entry) == -1 && !leases);
+    assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
+    change_on_close = false;
+    card_current = true;
+    file = fopen("lose-card", "wx");
+    assert(file && !fclose(file));
+    assert(browser_save(entry) == DENEB_SAVE_UNCONFIRMED && !leases);
+    assert(!unlink("lose-card") && !unlink("card-lost") && !unlink("last_dir") && !unlink("uci.log"));
     const char *failures[] = {"fail-set", "stall-set", "fail-commit", NULL};
     for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
         if (failures[i]) {
@@ -157,6 +178,7 @@ static void test_material_save(const deneb_material_record_t *entry)
         }
         alarm(5);
         assert((browser_save(entry) == 0) == (failures[i] == NULL));
+        assert(!leases);
         alarm(0);
         file = fopen("last_dir", "r");
         char delta[128];
