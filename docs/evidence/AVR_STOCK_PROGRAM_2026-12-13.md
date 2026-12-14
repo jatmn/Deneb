@@ -181,6 +181,17 @@ This backup covers controller flash only. It excludes EEPROM, fuses
 and lock bits. The [earlier probe](AVR_RAM_PROBE_2026-12-13.md)
 compared only bytes specified by the application HEX.
 
+### Return to stock
+
+**TARGET · PASSED for the six Linux flash comparisons.** With the
+stick out and reset released, the owner approved one return reboot.
+The installed 4.14.81 system answered and reported no USB storage.
+Before and after the RAM boot, SHA-256 matched the baseline for
+`u-boot`, `u-boot-env`, `factory`, `kernel`, `user` and the first
+324 blocks of 65,536 bytes of `firmware` (offsets below `0x1440000`).
+The comparison excluded the rest of that partition, including the
+writable overlay. It did not test controller recovery.
+
 ## HOST — replay with the measured layout
 
 In the same isolated emulator, the old `ab2c528` peer refused a refresh
