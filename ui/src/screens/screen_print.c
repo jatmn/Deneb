@@ -19,6 +19,7 @@
 #include "ui_theme.h"
 #include "lvgl.h"
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,25 +100,33 @@ static void update_print_runtime(void)
 }
 #endif
 
-static bool scan_print_files(const char *path)
+enum scan_result { SCAN_UNAVAILABLE, SCAN_INCOMPLETE, SCAN_OK };
+
+static enum scan_result scan_print_files(const char *path)
 {
     file_count = 0;
     if (!file_entries) {
         file_entries = calloc(MAX_FILES, sizeof(*file_entries));
         if (!file_entries)
-            return false;
+            return SCAN_INCOMPLETE;
     }
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
-        return false;
+        return errno == ENOENT ? SCAN_UNAVAILABLE : SCAN_INCOMPLETE;
     DIR *dir = fdopendir(fd);
     if (!dir) {
         close(fd);
-        return false;
+        return SCAN_INCOMPLETE;
     }
 
-    struct dirent *ent;
-    while ((ent = readdir(dir)) != NULL && file_count < MAX_FILES) {
+    bool ok = true;
+    for (;;) {
+        errno = 0;
+        struct dirent *ent = readdir(dir);
+        if (!ent) {
+            ok = !errno;
+            break;
+        }
         struct stat entry;
         if (deneb_print_file_is_candidate(ent->d_name) &&
             (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
@@ -125,14 +134,25 @@ static bool scan_print_files(const char *path)
             strlen(ent->d_name) < MAX_FILENAME &&
             strlen(path) + 1 + strlen(ent->d_name) < MAX_FILE_PATH &&
             !fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW) && S_ISREG(entry.st_mode)) {
+            if (file_count == MAX_FILES) {
+                ok = false;
+                break;
+            }
             snprintf(file_entries[file_count].name, MAX_FILENAME, "%s", ent->d_name);
             snprintf(file_entries[file_count].path, MAX_FILE_PATH, "%s/%s",
                      path, ent->d_name);
             file_count++;
+#ifndef DENEB_RAM_PREVIEW
+            if (file_count == MAX_FILES)
+                break;
+#endif
         }
     }
-    closedir(dir);
-    return true;
+    if (closedir(dir) || !ok) {
+        file_count = 0;
+        return SCAN_INCOMPLETE;
+    }
+    return SCAN_OK;
 }
 
 static void update_file_selection_styles(void)
@@ -381,8 +401,9 @@ static void populate_file_list(void)
 #ifdef DENEB_RAM_PREVIEW
     /* Reviewing mounted USB files does not need a writable spool or card.
      * Never offer local prints or prepare storage in the RAM preview. */
-    const char *empty_key = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR)
-                                ? "print.no_files" : "preview.no_usb";
+    enum scan_result scan = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR);
+    const char *empty_key = scan == SCAN_UNAVAILABLE ? "preview.no_usb" :
+                            scan == SCAN_INCOMPLETE ? "update.incomplete" : "print.no_files";
 #else
     const char *empty_key = "print.no_files";
 #ifdef DENEB_IMAGE_STORAGE
