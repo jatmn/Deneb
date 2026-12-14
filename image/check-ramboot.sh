@@ -19,17 +19,19 @@
 #   - GPIO 19 starts high, GPIO 38 is input only, and the buzzer on GPIO 18
 #     has no consumer. PWM stays disabled.
 #
-# usage: image/check-ramboot.sh --image FILE --dtb FILE [--kernel FILE] [--dtc BIN] [--avr-probe|--ethernet-ram]
+# For downloaded images, --embedded-dtb checks the board policy without a
+# separate reference DTB. The build always supplies both reference files.
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s --image FILE --dtb FILE [--kernel FILE] [--dtc BIN] [--avr-probe|--ethernet-ram]\n' "$0" >&2
+    printf 'usage: %s --image FILE (--dtb FILE|--embedded-dtb) [--kernel FILE] [--dtc BIN] [--avr-probe|--ethernet-ram]\n' "$0" >&2
     exit 2
 }
 
 image_file=''
 dtb_file=''
+embedded=0
 kernel_file=''
 dtc_bin='dtc'
 
@@ -51,9 +53,14 @@ while [ "$#" -gt 0 ]; do
             shift 2
             ;;
         --dtb)
-            [ "$#" -ge 2 ] || usage
+            [[ $# -ge 2 && -n $2 && -z $dtb_file && $embedded == 0 ]] || usage
             dtb_file=$2
             shift 2
+            ;;
+        --embedded-dtb)
+            [[ -z $dtb_file && $embedded == 0 ]] || usage
+            embedded=1
+            shift
             ;;
         --kernel)
             [ "$#" -ge 2 ] || usage
@@ -75,7 +82,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if (( avr_probe && ethernet_ram )); then usage; fi
-if [ -z "$image_file" ] || [ -z "$dtb_file" ] || [ -z "$dtc_bin" ]; then
+if [[ -z $image_file || ( -z $dtb_file && $embedded == 0 ) || -z $dtc_bin ]]; then
     usage
 fi
 
@@ -90,7 +97,7 @@ if [ ! -f "$image_file" ] || [ ! -s "$image_file" ]; then
     printf 'FAIL: missing or empty RAM-boot image: %s\n' "$image_file" >&2
     exit 1
 fi
-if [ ! -f "$dtb_file" ] || [ ! -s "$dtb_file" ]; then
+if [[ $embedded == 0 && ( ! -f $dtb_file || ! -s $dtb_file ) ]]; then
     printf 'FAIL: missing or empty compiled DTB: %s\n' "$dtb_file" >&2
     exit 1
 fi
@@ -126,8 +133,30 @@ read_hex_bytes() {
 }
 
 # 1. Verify DTB header and RAM-boot image framing.
-dtb_size=$(stat -c '%s' -- "$dtb_file")
-image_size=$(stat -c '%s' -- "$image_file")
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+image_size=$(stat -Lc '%s' -- "$image_file")
+if (( embedded )); then
+    # The kernel itself can contain FDT magic. Inspect only the last
+    # 64 KiB at aligned offsets. The big-endian length immediately after
+    # the magic must span the entire remainder, including any DTB padding.
+    skip=$((image_size > 65536 ? (image_size - 65536 + 3) / 4 * 4 : 0))
+    if ! length=$(od -An -v -tu4 --endian=big -w4 -j "$skip" -N 65536 -- "$image_file" |
+        awk -v magic="$((0xd00dfeed))" -v remaining="$((image_size - skip))" '
+            previous == magic && $1 >= 40 && $1 <= remaining + 4 {
+                headers++
+                if ($1 == remaining + 4) size=$1
+            }
+            { previous=$1; remaining-=4 }
+            END { if (headers != 1 || !size) exit 1; print size }
+        '); then
+        echo 'FAIL: expected one aligned trailing DTB of at most 64 KiB' >&2
+        exit 1
+    fi
+    dtb_file="$scratch/embedded.dtb"
+    tail -c "$length" -- "$image_file" > "$dtb_file"
+fi
+dtb_size=$(stat -Lc '%s' -- "$dtb_file")
 
 if [ "$dtb_size" -lt 40 ]; then
     fail "DTB is too small to hold an FDT header ($dtb_size bytes)"
@@ -249,8 +278,7 @@ else
 fi
 
 # 2. Decompile DTB and verify printer device-tree invariants.
-dts_file=$(mktemp)
-trap 'rm -f "$dts_file"' EXIT
+dts_file="$scratch/decoded.dts"
 
 if ! "$dtc_bin" -I dtb -O dts -- "$dtb_file" > "$dts_file"; then
     fail "dtc failed to decompile $dtb_file"
@@ -630,5 +658,8 @@ if [ "$failures" -ne 0 ]; then
     exit 1
 fi
 
+if (( embedded )); then
+    echo 'Embedded DTB only. No comparison against a separately compiled DTB.'
+fi
 printf 'PASS: RAM-boot image and DTB checks passed (%s, %s bytes, appended DTB %s bytes)\n' \
     "$image_file" "$image_size" "$dtb_size"

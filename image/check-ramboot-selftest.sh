@@ -286,6 +286,37 @@ fi
 printf 'PASS: stand-in dtc rejects wrong -I/-O mode\n'
 
 expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$clean_dtb"
+expect_fail "no DTB source selected" "usage:" --image "$clean_img"
+expect_fail "both DTB sources" "usage:" --image "$clean_img" --dtb "$clean_dtb" --embedded-dtb
+expect_fail "reference after embedded DTB" "usage:" --image "$clean_img" --embedded-dtb --dtb "$clean_dtb"
+expect_pass "downloaded image" --image "$clean_img" --embedded-dtb
+grep -Fq 'No comparison against a separately compiled DTB' "$tmp/out.log"
+expect_pass "download with reference kernel" --image "$clean_img" --embedded-dtb --kernel "$clean_kernel"
+expect_fail "kernel without DTB" "aligned trailing DTB" --image "$clean_kernel" --embedded-dtb
+
+# Kernel constants may contain FDT magic. Do not treat a magic word alone
+# as a second tree, or accept two plausible headers pointing to the end.
+download="$tmp/download.bin"
+{ cat "$clean_kernel"; write_be32 "$((0xd00dfeed))"; write_be32 0; cat "$clean_dtb"; } > "$download"
+expect_pass "incidental kernel magic" --image "$download" --embedded-dtb
+{ cat "$clean_kernel"; write_be32 "$((0xd00dfeed))"; write_be32 "$(($(stat -c %s "$clean_dtb") + 40))"
+  head -c 32 /dev/zero; cat "$clean_dtb"; } > "$download"
+expect_fail "ambiguous embedded DTB" "aligned trailing DTB" --image "$download" --embedded-dtb
+head -c -1 "$clean_img" > "$download"
+expect_fail "truncated download" "aligned trailing DTB" --image "$download" --embedded-dtb
+{ cat "$clean_img"; printf x; } > "$download"
+expect_fail "extra byte after DTB" "aligned trailing DTB" --image "$download" --embedded-dtb
+for size in 65536 65537; do
+    cp "$clean_dts" "$tmp/padded.dts"
+    printf '%*s' "$((size - 40 - $(stat -c %s "$clean_dts")))" '' >> "$tmp/padded.dts"
+    make_dtb "$tmp/padded.dtb" "$tmp/padded.dts"
+    make_raw_image "$download" "$tmp/padded.dtb" "$clean_kernel"
+    if (( size == 65536 )); then
+        expect_pass "64 KiB embedded DTB" --image "$download" --embedded-dtb
+    else
+        expect_fail "oversized embedded DTB" "aligned trailing DTB" --image "$download" --embedded-dtb
+    fi
+done
 expect_fail "missing AVR reset" "must export deneb-avr-reset" --avr-probe --image "$clean_img" --dtb "$clean_dtb"
 # Insert the real export using the stand-in compiler's GPIO phandle.
 sed -n '/avr-reset {/,/};/p' "$script_dir/avr-probe.dtsi" |
@@ -347,6 +378,7 @@ expect_fail "truncated kernel payload (< 1032 bytes)" "smaller than MIPS CONFIG_
 unaligned_img="$tmp/unaligned.bin"
 { cat "$clean_kernel"; printf '\x00'; cat "$clean_dtb"; } > "$unaligned_img"
 expect_fail "unaligned kernel payload size" "not 4-byte aligned" --image "$unaligned_img" --dtb "$clean_dtb"
+expect_fail "unaligned embedded DTB" "aligned trailing DTB" --image "$unaligned_img" --embedded-dtb
 
 bad_opcode_kernel="$tmp/bad-opcode.kernel"
 bad_opcode_img="$tmp/bad-opcode.bin"
@@ -396,6 +428,7 @@ test_dts_mutation() {
     make_dtb "$dtb_mut" "$dts_mut"
     make_raw_image "$img_mut" "$dtb_mut" "$clean_kernel"
     expect_fail "$label" "$pattern" --image "$img_mut" --dtb "$dtb_mut"
+    expect_fail "download with $label" "$pattern" --image "$img_mut" --embedded-dtb
 }
 
 mut="$tmp/mut.dts"
@@ -427,6 +460,8 @@ sed '/ethernet@10100000 {/,/};/s/disabled/okay/; /esw@10110000 {/,/};/s/disabled
 make_dtb "$tmp/wired.dtb" "$tmp/wired.dts"
 make_raw_image "$tmp/wired.bin" "$tmp/wired.dtb" "$clean_kernel"
 expect_pass "wired RAM preview" "${wired_args[@]}"
+expect_pass "downloaded wired preview" --ethernet-ram --image "$tmp/wired.bin" --embedded-dtb
+expect_fail "downloaded wired preview as default" "is not disabled" --image "$tmp/wired.bin" --embedded-dtb
 expect_fail "wired preview as default" "is not disabled" --image "$tmp/wired.bin" --dtb "$tmp/wired.dtb"
 expect_fail "wired preview with AVR probe" "usage:" --avr-probe "${wired_args[@]}"
 for marker in ralink,rt5350-eth ralink,rt3050-esw smaps_rollup; do
