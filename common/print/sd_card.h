@@ -61,7 +61,8 @@ typedef struct {
 #define DENEB_SD_LEASE_INIT { -1, -1 }
 int deneb_sd_acquire(deneb_sd_lease_t *lease);
 /* For background readers and writers. Never enroll media or mount it.
- * A busy lock, read-only card or failed inspection must not look like an empty catalog. */
+ * Only a missing card is absent. An inserted card without a usable,
+ * approved volume is unavailable. Write protection has its own result. */
 #define DENEB_SD_LEASE_ABSENT (-1)
 #define DENEB_SD_LEASE_UNAVAILABLE (-2)
 #define DENEB_SD_LEASE_READ_ONLY (-3)

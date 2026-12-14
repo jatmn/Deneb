@@ -61,9 +61,10 @@ static void find_one(const char *pattern)
 /* Deliberately put the lease and the unmounted fallback on different paths. */
 static bool ready, removed, swap_directory;
 static int lease_error;
-static int readers;
+static int readers, acquisitions;
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
+    ++acquisitions;
     if (lease_error)
         return lease_error;
     if (!ready)
@@ -86,6 +87,10 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 {
     assert(lease->volume >= 0 && readers == 1);
+    struct stat pinned, current;
+    if (fstat(lease->volume, &pinned) || stat("card", &current) ||
+        pinned.st_dev != current.st_dev || pinned.st_ino != current.st_ino)
+        return false;
     int action = change;
     change = NORMAL;
     if (action == OTHER_WRITER) {
@@ -129,6 +134,35 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 #define GUID "a1111111-0000-0000-0000-000000000001"
 #define ALIAS_GUID "A1111111-0000-0000-0000-000000000001"
 #define RECORD "card/" DENEB_MATERIAL_CATALOG_NAME "/" GUID ".json"
+
+static void leased_history_tests(const deneb_print_history_entry_t *entry)
+{
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    assert(!deneb_sd_acquire_ready(&lease));
+    int acquired = acquisitions;
+    int pin = lease.volume;
+    int rival = open("card", O_RDONLY | O_DIRECTORY);
+    assert(rival >= 0 && !flock(rival, LOCK_EX | LOCK_NB));
+    assert(deneb_print_history_append_leased(&lease, entry) < 0);
+    assert(access(HISTORY, F_OK) && errno == ENOENT);
+    assert(!flock(rival, LOCK_UN));
+
+    /* A replacement after approval must not receive this job. */
+    assert(!rename("card", "original") && !mkdir("card", 0700));
+    assert(deneb_print_history_append_leased(&lease, entry) < 0);
+    assert(access(HISTORY, F_OK) && errno == ENOENT);
+    assert(access("original/" DENEB_HISTORY_NAME, F_OK) && errno == ENOENT);
+    assert(!rmdir("card") && !rename("original", "card"));
+
+    /* Only the original lease is available. Its lock lasts until release. */
+    assert(!deneb_print_history_append_leased(&lease, entry));
+    assert(acquisitions == acquired);
+    assert(lease.volume == pin && readers == 1 && fcntl(pin, F_GETFD) >= 0);
+    assert(flock(rival, LOCK_EX | LOCK_NB) < 0 && errno == EWOULDBLOCK);
+    deneb_sd_release(&lease);
+    assert(!readers && !flock(rival, LOCK_EX | LOCK_NB) && !close(rival));
+    assert(!unlink(HISTORY));
+}
 
 static void history_tests(const deneb_print_history_entry_t *entry)
 {
@@ -435,6 +469,7 @@ int main(void)
     assert(!strcmp(out, "[]") && !readers);
     ready = true;
     assert(deneb_print_history_append_entry("other", &entry));
+    leased_history_tests(&entry);
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     assert(!save_profile(1));
     catalog_response_tests();

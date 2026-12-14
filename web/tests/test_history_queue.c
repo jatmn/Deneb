@@ -17,7 +17,9 @@
 int deneb_pending_job_file_clear_default(void) { return 0; }
 #endif
 
-static bool present, held;
+static bool present;
+static deneb_sd_lease_t *held;
+static int approved_volume = -1;
 static FILE *receipt;
 static const char *expected_uuid = "A";
 static int writes, result, last_pin, pins;
@@ -52,8 +54,10 @@ bool deneb_sd_approval_current(int pin)
 {
     struct stat pinned, current;
     assert(held && !fstat(pin, &pinned) && !fstat(fileno(receipt), &current));
-    if (pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino)
+    if (pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino) {
+        approved_volume = held->volume;
         return true;
+    }
     /* Allow shutdown to race a failed approval check deterministically. */
     assert(!pthread_mutex_lock(&card_gate));
     assert(!pthread_mutex_unlock(&card_gate));
@@ -62,17 +66,24 @@ bool deneb_sd_approval_current(int pin)
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     assert(!held && lease);
-    held = present;
-    return held ? 0 : -1;
+    if (!present)
+        return -1;
+    held = lease;
+    lease->volume = open(".", O_RDONLY | O_DIRECTORY);
+    assert(lease->volume >= 0);
+    return 0;
 }
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
-    assert(held && lease);
-    held = false;
+    assert(held == lease && !close(lease->volume));
+    held = NULL;
+    approved_volume = -1;
 }
-int deneb_print_history_append_entry(const char *path, const deneb_print_history_entry_t *entry)
+int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
+                                      const deneb_print_history_entry_t *entry)
 {
-    assert(held && !strcmp(path, DENEB_PRINT_HISTORY_PATH));
+    assert(held == lease && approved_volume >= 0 && lease->volume == approved_volume);
+    assert(fcntl(approved_volume, F_GETFD) >= 0);
     atomic_store(&appending, true);
     assert(!pthread_mutex_lock(&card_gate));
     assert(!pthread_mutex_unlock(&card_gate));

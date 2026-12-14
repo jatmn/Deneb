@@ -136,8 +136,10 @@ profile directly.
 
 When the card is write-protected, the development image returns
 `X-Deneb-Material-Catalog: stock-only`. Saved profiles stay on the card
-and reappear once Deneb can use the approved volume again. A busy card or
-failed catalog read returns HTTP 503.
+and reappear once Deneb can use the approved volume again. A missing card
+also leaves built-ins available. If an inserted card is awaiting approval,
+too small, busy or lacks a usable volume, the request returns HTTP 503.
+Catalog read errors also return HTTP 503.
 
 ## Upload And Start Flow
 

@@ -881,8 +881,10 @@ static void append_upload(upload_t *upload, const char *data, size_t len)
 static int start_upload(int fd, const http_request_t *req, const char *data, size_t len)
 {
 #if defined(DENEB_IMAGE_STORAGE) || defined(DENEB_IMAGE_ADMIN)
-    bool material = !strcmp(req->path, CLUSTER_MATERIALS_PATH) ||
-                    !strncmp(req->path, CLUSTER_MATERIALS_PATH "/", sizeof(CLUSTER_MATERIALS_PATH));
+    /* Mirror the router's exact and slash-prefixed material routes. */
+    const size_t base = sizeof(CLUSTER_MATERIALS_PATH) - 1;
+    bool material = !strncmp(req->path, CLUSTER_MATERIALS_PATH, base) &&
+                    (req->path[base] == '\0' || req->path[base] == '/');
     if (material && req->authorization[0] && !api_cluster_material_session(req))
         return -3;
 #endif
