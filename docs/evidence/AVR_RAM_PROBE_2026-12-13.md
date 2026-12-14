@@ -145,6 +145,15 @@ Before and after the RAM test, SHA-256 matched the baseline for
 The rest of that partition was outside this comparison. These are
 storage checks on the Linux board, separate from controller readback.
 
+## Scope of the UART result
+
+The target runs above predate the UART cleanup change at `ab2c528`.
+The read-only profile can now return exit 15 instead of success if
+the saved UART settings or flags cannot be restored. The
+[host test](AVR_STOCK_PROGRAM_2026-12-13.md) injects a restore failure
+in the programmer build, which uses the same cleanup path. The
+printer test did not exercise this change.
+
 ## Remaining work
 
 The [earlier simulated programming rehearsal](AVR_APPLICATION_REHEARSAL_2026-12-11.md)

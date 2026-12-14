@@ -78,6 +78,42 @@ and padding. The sentinel byte at `0x11900` and the 1,964 loaded bootloader
 bytes matched their initial values. This does not establish that the
 physical controller has the same bootloader or erase behavior.
 
+### Private harness and commands
+
+The passing runs used the host peer from `ab2c528`. The table identifies
+the private harness revision and stock inputs by SHA-256. The first
+failing run used the earlier peer and diagnostic tracing. The harness
+does not ship in this repository, so these are records of the local
+experiment. Only the CTest peer cases above run from a public checkout.
+
+| Input | SHA-256 |
+| --- | --- |
+| Harness `test.c` for the passing runs | `efe48b79edc8bd4af9e45b7e090a75640039cd2fbed9809449ec3b244101f3ae` |
+| Container launcher `run` | `3ba12f2eef059ff487b0c76b69ea9f4996c0ee9b26977326e7138420894d31d4` |
+| Stock bootloader HEX | `6d55e8f32ac6c193eb4f51f23df1022ab4bc062f8a929c4d99b341a9d1f300b0` |
+| Stock bootloader flat binary `loader` | `b3a3865d25bde5e0d0eb97143c824626583267d41b15cc84eeea3836473b56d5` |
+
+The working directory was private. `boot` names the stock loader HEX
+identified above, `image.hex` is a copy of the carried application and
+`peer` is a copy of the Release `deneb-avr-program-test-peer`.
+The `sys` directory contains the extracted Debian amd64
+`libsimavr-dev` and `libsimavr2` packages (`1.6+dfsg-3+b3`) with their
+runtime libraries. The following commands show the build and both
+invocations with the launcher expanded.
+
+```sh
+objcopy -I ihex -O binary --gap-fill=0xff "$boot" loader
+objcopy -I ihex -O binary image.hex app
+cc -O2 -Isys/usr/include/simavr test.c -Lsys/usr/lib/x86_64-linux-gnu -lsimavr -lutil -o simulate
+for mode in --recover-stock --program-stock; do
+    timeout 85 docker run --rm --network none --pull=never --cap-drop ALL \
+        --read-only --security-opt=no-new-privileges --user 1000:20 \
+        --pids-limit 8 --memory 128m -v "$PWD":/sim:ro -w /sim \
+        -e LD_LIBRARY_PATH=/sim/sys/usr/lib/x86_64-linux-gnu \
+        debian:trixie-slim ./simulate "$mode"
+done
+```
+
 ## TARGET — remaining work
 
 **BLOCKED for writes.** The [read-only test](AVR_RAM_PROBE_2026-12-13.md)
