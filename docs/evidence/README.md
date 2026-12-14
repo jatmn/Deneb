@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [STOCK_RAM_MATCH_2026-12-13.md](STOCK_RAM_MATCH_2026-12-13.md) | Step 2 RAM read passed on one printer. The stock application length, CRC-32 and SHA-256 matched in one boot. Flash recovery remains untested |
 | [STOCK_RAM_HANDOFF_2026-12-13.md](STOCK_RAM_HANDOFF_2026-12-13.md) | Step 2 diagnostic booted after one authorized reconnect. The kernel rejected the length handoff. The separate count and checksum checks have host evidence only |
 | [STOCK_RAM_COUNTS_2026-12-13.md](STOCK_RAM_COUNTS_2026-12-13.md) | Step 2 on one printer. Repeated counts and the Deneb CRC matched. The host rejected the USB stop reply before the stock memory check |
 | [STOCK_RAM_SERIAL_2026-12-13.md](STOCK_RAM_SERIAL_2026-12-13.md) | Step 2 stopped before the first RAM checksum request. Host replay covers the damaged second-load reply |
