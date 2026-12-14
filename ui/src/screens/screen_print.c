@@ -442,7 +442,7 @@ static lv_obj_t *open_review(void)
 #ifdef DENEB_RAM_PREVIEW
 static void refresh_review(void)
 {
-    if (usb_media_id(-1) != listed_drive)
+    if (usb_media_current() != listed_drive)
         screen_mgr_pop();
 }
 #endif
@@ -460,7 +460,7 @@ static void review_cb(lv_event_t *e)
 #ifdef DENEB_RAM_PREVIEW
     if (scanning)
         return;
-    unsigned long long drive = usb_media_id(-1);
+    unsigned long long drive = usb_media_current();
     if (!listed_drive || drive != listed_drive) {
         populate_file_list();
         return;
@@ -687,7 +687,7 @@ static void refresh_usb(void)
     if (!file_list)
         return;
     usb_child_finished(&retired_reader);
-    unsigned long long drive = usb_media_id(-1);
+    unsigned long long drive = usb_media_current();
     if (scanning) {
         if (!atomic_load(&scan.done)) {
             if (!discard_scan && drive != listed_drive)
@@ -761,7 +761,7 @@ static void load_file_page(unsigned offset, bool refresh)
         draw_file_list("update.scanning");
         return;
     }
-    unsigned long long drive = usb_media_id(-1);
+    unsigned long long drive = usb_media_current();
     if (refresh || drive != listed_drive)
         file_offset = 0;
     listed_drive = drive;

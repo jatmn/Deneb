@@ -7,6 +7,8 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
+#include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -33,6 +35,18 @@
 static const char *sys_path = "/sys/devices/platform/usb1/1-1/host0/target0/block/sda/sda1";
 static const char *mount_table = ROOT;
 static const char *sequence_text = "100\n";
+static sem_t entered, resume;
+static bool stall_identity;
+static pthread_t ui_thread;
+
+static void wait_signal(sem_t *signal)
+{
+    struct timespec until;
+    assert(!clock_gettime(CLOCK_REALTIME, &until));
+    until.tv_sec += 5;
+    while (sem_timedwait(signal, &until))
+        assert(errno == EINTR);
+}
 static unsigned long long sequence = 100;
 static int partition_fd = -1, source_fd = -1;
 static int usb_file, partition_file, alternate_mount = -1;
@@ -55,8 +69,14 @@ static FILE *mock_info(const char *path, const char *mode)
     const char *data = sequence_text;
     if (!strcmp(path, "/proc/self/mountinfo"))
         data = mount_table;
-    else
+    else {
         assert(!strcmp(path, "/sys/block/sda/diskseq"));
+        if (stall_identity) {
+            assert(!pthread_equal(ui_thread, pthread_self()));
+            assert(!sem_post(&entered));
+            wait_signal(&resume);
+        }
+    }
     return data ? fmemopen((void *)data, strlen(data), "r") : NULL;
 }
 static char *mock_path(const char *path, char *out)
@@ -178,24 +198,49 @@ static long mock_syscall(long call, ...)
 #include "../src/usb_media.c"
 #undef open
 
+static void check_identity_timeout(void)
+{
+    ui_thread = pthread_self();
+    assert(!sem_init(&entered, 0, 0) && !sem_init(&resume, 0, 0));
+    stall_identity = true;
+    assert(!usb_media_current());
+    wait_signal(&entered);
+    assert(atomic_load(&checking_disk) && !usb_media_current());
+    /* The worker already captured 100. Its delayed answer must not
+     * identify a replacement disk, even if the socket number is reused. */
+    sequence_text = "101\n";
+    stall_identity = false;
+    assert(!sem_post(&resume));
+    unsigned long long current;
+    time_t until = time(NULL) + 5;
+    while (!(current = usb_media_current())) {
+        assert(time(NULL) < until);
+        usleep(1000);
+    }
+    assert(current == 101 && partition_fd == -1);
+    assert(!sem_destroy(&entered) && !sem_destroy(&resume));
+    sequence_text = "100\n";
+}
+
 int main(void)
 {
+    check_identity_timeout();
     char path[128];
     FILE *device = tmpfile(), *other = tmpfile();
     assert(device && other);
     partition_file = fileno(device);
     usb_file = open(".", O_RDONLY | O_DIRECTORY);
     assert(usb_file >= 0);
-    assert(usb_media_id(-1) == 100 && !usb_media_id(usb_file));
+    assert(disk_sequence() == 100 && !usb_media_id(-1) && !usb_media_id(usb_file));
     assert(partition_fd == -1);
     const char *good = sys_path;
     sys_path = "/sys/devices/platform/host0/target0/block/sda/sda1";
-    assert(!usb_media_id(-1) && !usb_media_root(100, path, sizeof(path)));
+    assert(!disk_sequence() && !usb_media_root(100, path, sizeof(path)));
     sys_path = good;
     const char *bad[] = {NULL, "0\n", "-1\n", "1\n2\n", "1x\n", "18446744073709551616\n"};
     for (size_t i = 0; i < sizeof(bad)/sizeof(bad[0]); ++i) {
         sequence_text = bad[i];
-        assert(!usb_media_id(-1));
+        assert(!disk_sequence());
     }
     sequence_text = "100\n";
     mount_table = MOUNTED;
@@ -217,7 +262,7 @@ int main(void)
     assert(!usb_media_root(100, path, sizeof(path)));
     swap_disk = false;
     sequence = 101;
-    assert(usb_media_id(-1) == 101);
+    assert(disk_sequence() == 101);
     assert(!usb_media_root(101, path, 3));
     assert(usb_media_root(101, path, sizeof(path)));
     int fd = open(path, O_DIRECTORY | O_NOFOLLOW | O_RDONLY);
@@ -229,8 +274,8 @@ int main(void)
     assert(!close(alternate_mount));
     assert(!usb_media_root(101, path, sizeof(path)));
     sequence_text = NULL;
-    assert(!usb_media_id(fd) && !usb_media_id(-1));
+    assert(!usb_media_id(fd) && !disk_sequence());
     sequence_text = "102\n";
-    assert(!usb_media_id(fd) && usb_media_id(-1) == 102);
+    assert(!usb_media_id(fd) && disk_sequence() == 102);
     assert(!close(fd) && !close(usb_file) && !fclose(device) && !fclose(other));
 }

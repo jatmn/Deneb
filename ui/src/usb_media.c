@@ -8,6 +8,7 @@
 #include "usb_media.h"
 
 #if defined(BACKEND_COMM_STUB) && !defined(DENEB_USB_FIXTURE)
+unsigned long long usb_media_current(void) { return 0; }
 unsigned long long usb_media_id(int fd) { (void)fd; return 0; }
 bool usb_media_root(unsigned long long expected, char *path, size_t size)
 {
@@ -19,6 +20,11 @@ bool usb_media_root(unsigned long long expected, char *path, size_t size)
 #include <errno.h>
 #include <limits.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
 #include <stdio.h>
@@ -59,8 +65,7 @@ static bool usb_partition(void)
 #define AT_EMPTY_PATH 0x1000
 #endif
 
-/* The touchscreen consults sysfs only. Opening a block device or reading
- * the filesystem belongs to the time-limited scan child. */
+/* Only the identity worker and scan child may walk sysfs. */
 static unsigned long long disk_sequence(void)
 {
     if (!usb_partition())
@@ -80,6 +85,46 @@ static unsigned long long disk_sequence(void)
     return sequence;
 }
 
+/* A sysfs read can outlive the screen. Allow one lookup at a time and
+ * give each request a private reply socket so late results are discarded. */
+static atomic_bool checking_disk;
+
+static void *check_disk(void *arg)
+{
+    int fd = (intptr_t)arg;
+    unsigned long long sequence = disk_sequence();
+    atomic_store(&checking_disk, false);
+    send(fd, &sequence, sizeof(sequence), MSG_NOSIGNAL);
+    close(fd);
+    return NULL;
+}
+
+unsigned long long usb_media_current(void)
+{
+    if (atomic_exchange(&checking_disk, true))
+        return 0;
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair)) {
+        atomic_store(&checking_disk, false);
+        return 0;
+    }
+    pthread_t worker;
+    if (pthread_create(&worker, NULL, check_disk, (void *)(intptr_t)pair[1])) {
+        close(pair[0]);
+        close(pair[1]);
+        atomic_store(&checking_disk, false);
+        return 0;
+    }
+    pthread_detach(worker);
+    struct pollfd reply = {.fd = pair[0], .events = POLLIN};
+    unsigned long long sequence;
+    if (poll(&reply, 1, 10) != 1 ||
+        recv(pair[0], &sequence, sizeof(sequence), MSG_TRUNC) != sizeof(sequence))
+        sequence = 0;
+    close(pair[0]);
+    return sequence;
+}
+
 static unsigned long long mount_number(int fd)
 {
     struct statx st = {0};
@@ -95,8 +140,10 @@ static unsigned long long scan_mount, scan_disk;
 
 unsigned long long usb_media_id(int fd)
 {
+    if (fd < 0 || !scan_mount)
+        return 0;
     unsigned long long sequence = disk_sequence();
-    if (fd >= 0 && (!scan_mount || sequence != scan_disk || mount_number(fd) != scan_mount))
+    if (sequence != scan_disk || mount_number(fd) != scan_mount)
         return 0;
     return sequence;
 }

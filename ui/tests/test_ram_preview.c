@@ -118,8 +118,13 @@ bool usb_media_root(unsigned long long expected, char *path, size_t size)
     memcpy(path, "usb", sizeof("usb"));
     return true;
 }
+unsigned long long usb_media_current(void)
+{
+    return usb_present ? atomic_load(&mount_id) : 0;
+}
 unsigned long long usb_media_id(int fd)
 {
+    assert(fd >= 0);
     struct stat st;
     if (fd >= 0) {
         if (fstat(fd, &st))
