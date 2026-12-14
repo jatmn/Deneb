@@ -82,6 +82,7 @@ typedef enum {
     SIM_STOCK_BAD_IDENTITY,
     SIM_STOCK_SECOND_IDENTITY,
     SIM_STOCK_RECOVERY,
+    SIM_STOCK_UART_FAILURE,
     SIM_STOCK_PADDING_BEFORE,
     SIM_STOCK_BAD_PADDING
 } sim_mode_t;
@@ -793,6 +794,10 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
             setenv("DENEB_TEST_FAIL_DIR_FSYNC", fail_dir_fsync, 1);
         else
             unsetenv("DENEB_TEST_FAIL_DIR_FSYNC");
+        if (sim_mode == SIM_STOCK_UART_FAILURE)
+            assert(setenv("DENEB_TEST_FAIL_UART_RESTORE", "1", 1) == 0);
+        else
+            unsetenv("DENEB_TEST_FAIL_UART_RESTORE");
         int slave = open(slave_name, slave_open_flags | O_NOCTTY);
         if (slave < 0 ||
             dup2(slave, STDIN_FILENO) < 0 ||
@@ -872,7 +877,10 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         assert(slave_check >= 0);
         struct termios2 tio;
         assert(ioctl(slave_check, TCGETS2, &tio) == 0);
-        assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
+        if (sim_mode == SIM_STOCK_UART_FAILURE)
+            assert(tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
+        else
+            assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
         assert(close(slave_check) == 0);
     }
 
@@ -1036,6 +1044,8 @@ int main(int argc, char **argv)
                      SIM_STOCK_BAD_IDENTITY, "Unexpected controller signature\n", 5);
         run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_RECOVERY, success, 0);
+        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_UART_FAILURE, "Controller UART settings restoration failed\n", 15);
         run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_SECOND_IDENTITY, "Unexpected controller signature\n", 5);
         run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,

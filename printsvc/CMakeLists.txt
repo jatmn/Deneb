@@ -282,7 +282,9 @@ if(BUILD_HOST_STUB)
     target_compile_definitions(deneb-avr-probe PRIVATE DENEB_AVR_PROBE_ONLY)
     # Test only. Bind the reset and serial device checks to the inherited
     # pipe and pseudo-terminal, without opening a physical port.
-    add_executable(deneb-avr-program-test-peer src/motion_firmware_verify.c ../common/print/sha256.c)
+    add_executable(deneb-avr-program-test-peer src/motion_firmware_verify.c
+        ../common/print/sha256.c tests/wrap_avr_ioctl.c)
+    target_link_libraries(deneb-avr-program-test-peer PRIVATE -Wl,--wrap=ioctl)
     target_include_directories(deneb-avr-program-test-peer PRIVATE ../common/print)
     target_compile_definitions(deneb-avr-program-test-peer PRIVATE DENEB_AVR_PROGRAM_STOCK
         DENEB_AVR_UART_PATH="/proc/self/fd/0" DENEB_AVR_RESET_PATH="/proc/self/fd/4")

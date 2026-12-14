@@ -38,13 +38,15 @@ same flash across sessions.
 | Ordinary refresh after that interruption | Mismatch at byte `0x08c00` before any write |
 | Recovery with a wrong signature | Refused before writing |
 | Recovery with the expected signature | Restarted at page zero and verified all 281 pages |
+| UART driver refuses to restore the saved speed after verification | Exit 15 and no success message |
 | Signature changes between write and verification | Refused the second session without a leave request |
 | Fault in the first padding byte during recovery | Mismatch at `0x11888` with no leave request. The subsequent ordinary refresh refused it before writing |
 
 The parsed application covers 71,816 consecutive bytes. Its SHA-256
 is `76f7ae033620434e99989a02cf73962fa08104a31404522115e60c1131aa6e82`.
 The final page includes 120 additional bytes set to `0xff`. The
-ordinary pre-write and both post-write comparisons include the padding. The simulated peer checked the
+ordinary pre-write and both post-write comparisons include the padding.
+The simulated peer checked the
 address and size of each write and the first untouched byte at
 `0x11900`. The controller bootloader begins at `0x3e000`.
 

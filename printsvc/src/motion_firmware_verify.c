@@ -101,7 +101,8 @@ typedef enum {
     VERIFY_BUSY,
     VERIFY_RESET,
     VERIFY_PROGRAM,
-    VERIFY_CACHE
+    VERIFY_CACHE,
+    VERIFY_RESTORE
 } verify_result_t;
 
 #if defined(DENEB_AVR_PROBE_ONLY) + defined(DENEB_AVR_INSPECT_ONLY) + defined(DENEB_AVR_PROGRAM_STOCK) > 1
@@ -381,14 +382,17 @@ static void unlock_posix(int fd)
     } while (rc < 0 && errno == EINTR);
 }
 
-static void close_peer(peer_t *peer)
+static bool close_peer(peer_t *peer)
 {
+    bool restored = true;
     if (peer->flags_saved) {
-        (void)fcntl(peer->fd, F_SETFL, peer->saved_flags);
+        if (fcntl(peer->fd, F_SETFL, peer->saved_flags) < 0)
+            restored = false;
         peer->flags_saved = false;
     }
     if (peer->tio_saved) {
-        (void)ioctl(peer->fd, TCSETS2, &peer->saved_tio);
+        if (ioctl(peer->fd, TCSETS2, &peer->saved_tio) < 0)
+            restored = false;
         peer->tio_saved = false;
     }
     if (peer->locked) {
@@ -399,6 +403,7 @@ static void close_peer(peer_t *peer)
         unlock_posix(peer->fd);
         peer->posix_locked = false;
     }
+    return restored;
 }
 
 static verify_result_t open_peer(peer_t *peer, const verify_options_t *opts)
@@ -434,25 +439,21 @@ static verify_result_t open_peer(peer_t *peer, const verify_options_t *opts)
     } while (lock_rc < 0 && errno == EINTR);
     if (lock_rc < 0) {
         int err = errno;
-        close_peer(peer);
         return (err == EWOULDBLOCK || err == EAGAIN) ? VERIFY_BUSY : VERIFY_PEER;
     }
     peer->locked = true;
 
     if (!configure_tty(peer, opts->baud)) {
-        close_peer(peer);
         return VERIFY_PEER;
     }
 
     /* Re-read status flags under both locks so a prior holder's O_NONBLOCK restore cannot race. */
     flags = fcntl(STDIN_FILENO, F_GETFL);
     if (flags < 0) {
-        close_peer(peer);
         return VERIFY_PEER;
     }
     if (!(flags & O_NONBLOCK)) {
         if (fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0) {
-            close_peer(peer);
             return VERIFY_PEER;
         }
         peer->saved_flags = flags;
@@ -1209,7 +1210,10 @@ int main(int argc, char **argv)
         }
         if (result == VERIFY_MATCH)
             result = run_controller(&peer, image, &opts);
-        close_peer(&peer);
+        /* Always release both locks. Preserve an earlier protocol failure
+         * and never report success when UART cleanup failed. */
+        if (!close_peer(&peer) && result == VERIFY_MATCH)
+            result = VERIFY_RESTORE;
     }
 #ifdef DENEB_AVR_RAM_SESSION
     (void)sigprocmask(SIG_SETMASK, &original, NULL);
@@ -1225,6 +1229,7 @@ int main(int argc, char **argv)
         [VERIFY_PROTOCOL] = "Invalid STK500v2 controller reply",
         [VERIFY_BUSY] = "Controller serial device is busy",
         [VERIFY_RESET] = "Controller reset GPIO unavailable",
+        [VERIFY_RESTORE] = "Controller UART settings restoration failed",
 #ifndef DENEB_AVR_PROBE_ONLY
         [VERIFY_PROGRAM] = "Controller flash programming failed",
 #ifndef DENEB_AVR_PROGRAM_STOCK

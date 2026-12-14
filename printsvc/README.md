@@ -172,8 +172,10 @@ locks and pulsing reset. It accepts exactly one operation.
 
 Both write operations keep the UART locked across a second reset,
 sign on again and recheck the signature. They verify all 71,936
-bytes including the final 120
-bytes of erased-value padding before requesting application restart.
+bytes including the final 120 bytes of erased-value padding before
+requesting application restart. A failed UART settings restore turns
+an otherwise successful operation into exit 15. Check the UART before
+restarting the service. Do not repeat a write on this basis.
 Neither uses a receipt or explicitly launches the application on a
 failed write session. Neither repairs a missing bootloader.
 
