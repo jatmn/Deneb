@@ -11,10 +11,16 @@
 #include <sys/sysmacros.h>
 #include <string.h>
 #include <errno.h>
+#include <linux/fs.h>
+#include <linux/mount.h>
+#include <sys/syscall.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <stdarg.h>
 #include <unistd.h>
 
 #define ROOT "1 0 0:1 / / rw - rootfs rootfs rw\n"
-#define MOUNTED ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /dev/sda1 ro\n"
+#define MOUNTED ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /proc/self/fd/7 ro\n"
 static const char *mounts = ROOT;
 static const char *sys_path = "/sys/devices/platform/usb1/1-1/host0/target0/block/sda/sda1";
 static unsigned opened, closed;
@@ -51,14 +57,78 @@ static DIR *mock_dir(const char *path)
     assert(!strcmp(path, "/mnt/sda1"));
     return opendir(".");
 }
-static int mock_mount(const char *src, const char *dst, const char *fs, unsigned long flags, const void *opts)
+static unsigned long long sequence = 100;
+static int replace_at, rollback, stall, source_set, readonly;
+static int mock_open(const char *path, int flags)
 {
-    assert(!strcmp(src, "/dev/sda1") && !strcmp(dst, "/mnt/sda1") && !strcmp(fs, "vfat"));
-    assert(flags == (MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC));
-    assert(!strcmp(opts, "utf8=1,umask=077"));
-    ++opened;
-    mounts = MOUNTED;
+    assert(!strcmp(path, "/dev/sda1"));
+    assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
+    return open("/dev/null", O_RDONLY);
+}
+static int mock_fstat(int fd, struct stat *st)
+{
+    assert(fd >= 0);
+    return mock_stat("/dev/sda1", st);
+}
+static int mock_ioctl(int fd, unsigned long request, unsigned long long *out)
+{
+    assert(fd >= 0 && request == BLKGETDISKSEQ);
+    *out = sequence;
     return 0;
+}
+static long mock_syscall(long call, ...)
+{
+    va_list args;
+    va_start(args, call);
+    int rc = 0;
+    if (call == SYS_fsopen) {
+        assert(!strcmp(va_arg(args, const char *), "vfat"));
+        assert(va_arg(args, int) == FSOPEN_CLOEXEC);
+        source_set = readonly = 0;
+        rc = open("/dev/null", O_RDONLY);
+    } else if (call == SYS_fsconfig) {
+        assert(va_arg(args, int) >= 0);
+        int op = va_arg(args, int);
+        if (op == FSCONFIG_CMD_CREATE) {
+            assert(source_set && readonly);
+            if (stall)
+                sleep(20);
+        } else {
+            const char *key = va_arg(args, const char *);
+            if (op == FSCONFIG_SET_FLAG) {
+                assert(!strcmp(key, "ro"));
+                readonly = 1;
+            } else if (!strcmp(key, "source")) {
+                assert(op == FSCONFIG_SET_STRING);
+                assert(!strncmp(va_arg(args, const char *), "/proc/self/fd/", 14));
+                source_set = 1;
+            }
+        }
+    } else if (call == SYS_fsmount) {
+        assert(va_arg(args, int) >= 0 && va_arg(args, int) == FSMOUNT_CLOEXEC);
+        assert(va_arg(args, int) == (MOUNT_ATTR_RDONLY | MOUNT_ATTR_NODEV |
+                                     MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOEXEC));
+        if (replace_at == 1)
+            ++sequence;
+        rc = open("/dev/null", O_RDONLY);
+    } else if (call == SYS_move_mount) {
+        assert(va_arg(args, int) >= 0 && !strcmp(va_arg(args, const char *), ""));
+        assert(va_arg(args, int) == AT_FDCWD);
+        assert(!strcmp(va_arg(args, const char *), "/mnt/sda1"));
+        assert(va_arg(args, int) == MOVE_MOUNT_F_EMPTY_PATH);
+        if (replace_at == 2)
+            ++sequence;
+        mounts = replace_at == 3 ? "bad" : MOUNTED;
+        ++opened;
+    } else {
+        assert(call == SYS_umount2);
+        assert(!strncmp(va_arg(args, const char *), "/proc/self/fd/", 14));
+        assert(va_arg(args, int) == MNT_DETACH);
+        mounts = ROOT;
+        ++rollback;
+    }
+    va_end(args);
+    return rc;
 }
 static int mock_unmount(const char *dst, int flags)
 {
@@ -75,7 +145,11 @@ static int mock_unmount(const char *dst, int flags)
 #define lstat mock_stat
 #define mkdir mock_mkdir
 #define opendir mock_dir
-#define mount mock_mount
+#define open mock_open
+#define fstat mock_fstat
+#define ioctl mock_ioctl
+#define syscall mock_syscall
+#define DENEB_USB_TIMEOUT_MS 100
 #define umount2 mock_unmount
 #include "../src/usb_media.c"
 
@@ -87,15 +161,18 @@ int main(void)
     const char *valid = sys_path;
     sys_path = "/sys/devices/platform/mmc/block/sda/sda1";
     assert(!usb_media_set(true));
+    mounts = MOUNTED;
+    assert(usb_media_status() == USB_UNAVAILABLE && !usb_media_set(false));
+    mounts = ROOT;
     sys_path = valid;
     assert(!mkdirat(AT_FDCWD, "occupied", 0700));
     assert(!usb_media_set(true) && !rmdir("occupied"));
     const char *conflicts[] = {
         ROOT "2 1 8:1 / /mnt/sda1 rw,nodev,noexec,nosuid - vfat /dev/sda1 rw\n",
-        ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,nosuid - vfat /dev/sda1 ro\n",
-        ROOT "2 1 8:1 / /other ro,nodev,noexec,nosuid - vfat /dev/sda1 ro\n",
+        ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,nosuid - vfat /proc/self/fd/7 ro\n",
+        ROOT "2 1 8:1 / /other ro,nodev,noexec,nosuid - vfat /proc/self/fd/7 ro\n",
         ROOT "2 1 8:2 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /dev/sda2 ro\n",
-        MOUNTED MOUNTED, "incomplete"
+        MOUNTED MOUNTED, "incomplete", ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /proc/self/fd/7 ro"
     };
     for (size_t i = 0; i < sizeof(conflicts)/sizeof(*conflicts); ++i) {
         mounts = conflicts[i];
@@ -104,12 +181,25 @@ int main(void)
     }
     assert(!opened && !closed);
     mounts = ROOT;
+    stall = 1;
+    alarm(3);
+    assert(!usb_media_set(true) && !opened && !outstanding);
+    assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
+    alarm(0);
+    stall = 0;
+    replace_at = 1;
+    assert(!usb_media_set(true) && !opened && !rollback);
+    replace_at = 2;
+    assert(!usb_media_set(true) && opened == 1 && rollback == 1);
+    replace_at = 3;
+    assert(!usb_media_set(true) && opened == 2 && rollback == 2);
+    replace_at = 0;
     assert(usb_media_set(true) && usb_media_status() == USB_OPEN);
     assert(!usb_media_set(true));
     busy = 1;
     assert(!usb_media_set(false) && usb_media_status() == USB_OPEN);
     busy = 0;
     assert(usb_media_set(false) && usb_media_status() == USB_CLOSED);
-    assert(opened == 1 && closed == 2);
+    assert(opened == 3 && closed == 2);
     assert(!chdir("..") && !rmdir(tmp));
 }

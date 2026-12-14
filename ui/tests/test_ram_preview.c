@@ -8,10 +8,21 @@
 #include "usb_media.h"
 
 #include <assert.h>
+#include <dirent.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
 static unsigned inspections;
+static bool fail_read;
+struct dirent *__real_readdir(DIR *dir);
+struct dirent *__wrap_readdir(DIR *dir)
+{
+    struct dirent *entry = __real_readdir(dir);
+    if (!entry && fail_read)
+        errno = EIO;
+    return entry;
+}
 static enum usb_status usb_state = USB_CLOSED;
 static bool usb_busy;
 static unsigned changes;
@@ -165,6 +176,10 @@ static void check_usb_review(void)
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     assert(!has_text(root(), "test.gcode"));
     usb_state = USB_OPEN;
+    fail_read = true;
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(!has_text(root(), "test.gcode") && has_text(root(), locale_get("update.incomplete")));
+    fail_read = false;
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     lv_obj_t *list = lv_obj_get_child(root(), 1);
     assert(lv_obj_get_child_count(list) == 1 && has_text(list, "test.gcode"));

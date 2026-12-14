@@ -22,6 +22,7 @@
 #include "ui_theme.h"
 #include "lvgl.h"
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -119,22 +120,36 @@ static bool scan_print_files(const char *path)
         return false;
     }
 
-    struct dirent *ent;
-    while ((ent = readdir(dir)) != NULL && file_count < MAX_FILES) {
+    bool ok = true;
+    while (file_count < MAX_FILES) {
+        errno = 0;
+        struct dirent *ent = readdir(dir);
+        if (!ent) {
+            ok = !errno;
+            break;
+        }
         struct stat entry;
         if (deneb_print_file_is_candidate(ent->d_name) &&
             (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
              deneb_print_job_file_has_extension(ent->d_name, ".ufp")) &&
             strlen(ent->d_name) < MAX_FILENAME &&
-            strlen(path) + 1 + strlen(ent->d_name) < MAX_FILE_PATH &&
-            !fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW) && S_ISREG(entry.st_mode)) {
+            strlen(path) + 1 + strlen(ent->d_name) < MAX_FILE_PATH) {
+            if (fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW)) {
+                ok = false;
+                break;
+            }
+            if (!S_ISREG(entry.st_mode))
+                continue;
             snprintf(file_entries[file_count].name, MAX_FILENAME, "%s", ent->d_name);
             snprintf(file_entries[file_count].path, MAX_FILE_PATH, "%s/%s",
                      path, ent->d_name);
             file_count++;
         }
     }
-    closedir(dir);
+    if (closedir(dir) || !ok) {
+        file_count = 0;
+        return false;
+    }
     return true;
 }
 
@@ -385,8 +400,10 @@ static void populate_file_list(void)
     /* Reviewing mounted USB files does not need a writable spool or card.
      * Never offer local prints or prepare storage in the RAM preview. */
     file_count = 0;
-    const char *empty_key = usb_media_status() == USB_OPEN && scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR)
-                                ? "print.no_files" : "preview.no_usb";
+    const char *empty_key = "preview.no_usb";
+    if (usb_media_status() == USB_OPEN)
+        empty_key = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR)
+                    ? "print.no_files" : "update.incomplete";
 #else
     const char *empty_key = "print.no_files";
 #ifdef DENEB_IMAGE_STORAGE
