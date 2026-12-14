@@ -5,7 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
-| [AVR_RAM_PROBE_2026-12-13.md](AVR_RAM_PROBE_2026-12-13.md) | Step 3 readback profile. Simulated serial ownership, reset and controller replies |
+| [AVR_RAM_PROBE_2026-12-13.md](AVR_RAM_PROBE_2026-12-13.md) | Step 3 partial. The controller signature matched and status resumed. An invalid reply left the firmware comparison unresolved |
 | [STOCK_USB_RECOVERY_2026-12-13.md](STOCK_USB_RECOVERY_2026-12-13.md) | Step 2 partial. After automatic USB recovery on one legacy Deneb install, Linux reported UltiMaker 1.5.3 and stock services started. The final 179 bytes differed from the file after startup |
 | [STOCK_RAM_MATCH_2026-12-13.md](STOCK_RAM_MATCH_2026-12-13.md) | Step 2 RAM read passed on one printer. The stock application length, CRC-32 and SHA-256 matched in one boot. This RAM test did not exercise flash recovery |
 | [STOCK_RAM_HANDOFF_2026-12-13.md](STOCK_RAM_HANDOFF_2026-12-13.md) | Step 2 diagnostic booted after one authorized reconnect. The kernel rejected the length handoff. The separate count and checksum checks have host evidence only |

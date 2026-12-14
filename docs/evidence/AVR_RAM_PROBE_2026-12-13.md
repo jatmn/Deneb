@@ -50,11 +50,46 @@ and CRC-32 `c6d07a38`. Its appended device tree passed the probe audit.
 The embedded filesystem contained the readback verifier and the same
 carried HEX as the checkout. Only the status service and touchscreen
 had Deneb startup links. This build predates the changes to job control
-and session cleanup. Use a fresh full build for the printer.
+and session cleanup and stayed on the host.
+
+## Attempt 24 — controller identified, readback failed
+
+**TARGET · PARTIAL · 2026-12-13.** One 2+ Connect running stock 1.5.3
+booted the [full probe build](https://github.com/jatmn/Deneb/actions/runs/49193813426)
+at `823f64ffcd9c5c7bd9c8e8d16f36c4f0e3121c85`. The only changes through
+`8101bd5` were to the host test and this record. The build metadata
+reported a fresh target and `avr_probe=1`. The archive checksum, all
+four inner checksums, the compiled device tree and startup service
+checks passed. The RAM image was 10,555,289 bytes with CRC-32
+`bfd102c4` and SHA-256
+`0b25bec1c73bd35595e6c369cdd87dfb62b1c427aae97f67e75719c03541596f`.
+The digest matched in temporary storage and on the read-only USB stick.
+
+One process held the console from the approved reboot into Linux.
+The [serial workaround](../../image/README.md#unreliable-usb-serial-adapters)
+recovered 12 matching length reports for the 4 KiB read, seven for
+the full image and the exact CRC on the first query. The USB stop
+message and idle prompt matched a calibrated combination. This established
+command return only. The owner had approved kernel entry with USB
+potentially still active. Linux confirmed the stick was unmounted.
+
+The status service owned the controller port. The reset export reported
+`active_low=0` and `value=0`. Offline inspection counted 71,816 application
+bytes across 281 pages. After the owner removed the stick and approved
+one controller reset, seven readings showed advancing acknowledgements
+and zero heater targets. The supervisor stopped the service and checked
+that no process held the port before running `--probe`.
+
+The probe requested one 20 ms reset pulse. The physical pulse width
+was not measured. The three signature bytes matched the ATmega2560.
+The verifier then reported an invalid STK500v2 reply (exit 9). It did
+not identify the command or page, so neither a firmware match nor a
+byte mismatch was established. GPIO 17 read low again. After the
+service restarted, seven fresh readings showed advancing acknowledgements,
+27.9 °C at the nozzle, 25.1 °C at the bed and both targets off.
 
 ## Remaining work
 
-These tests cannot establish physical reset behaviour, controller identity,
-the installed application content or the resumption of live status.
+The installed application still needs a complete comparison.
 The [earlier simulated programming rehearsal](AVR_APPLICATION_REHEARSAL_2026-12-11.md)
 covers the carried application. No controller write is part of this test.
