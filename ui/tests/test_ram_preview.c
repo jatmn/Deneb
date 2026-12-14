@@ -524,11 +524,20 @@ static void check_usb_review(void)
     atomic_store(&delay_reap, true);
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     finish_scan();
-    assert(scan.pending && !retry_review && has_text(root(), locale_get("usb.waiting")));
+    assert(scan.pending && !retry_review && has_text(root(), "USB timed out. Tap Review print."));
+    assert(!has_text(root(), locale_get("usb.waiting")));
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     screen_print.refresh();
     assert(retry_review && !scanning && scan.pending);
-    assert(has_text(root(), locale_get("usb.waiting")));
+    assert(has_text(root(), "Waiting for USB to retry review..."));
+    /* Refresh cancels the request even when the drive reply is late. */
+    miss_identity = true;
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    miss_identity = false;
+    screen_print.refresh();
+    assert(!retry_review && !scanning && scan.pending && selected_idx == 0);
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    assert(retry_review && !scanning && scan.pending);
     atomic_store(&delay_reap, false);
     until = test_ms() + 5000;
     while (retry_review)

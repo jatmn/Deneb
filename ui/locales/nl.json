@@ -1,5 +1,8 @@
 {
   "usb.waiting": "USB-time-out. Tik op de ronde pijl.",
+  "usb.review_timeout": "USB-time-out. Tik op Print bekijken.",
+  "usb.review_pending": "Wachten op USB om opnieuw te proberen...",
+  "print.review": "Print bekijken",
   "settings.admin": "Toegang en opslag",
   "admin.ssh": "Gebruik een vertrouwd netwerk. Wijzig het openbare rootwachtwoord (deneb) voordat u SSH inschakelt.",
   "admin.unknown": "Uitkomst onbekend. Controleer de instellingen voor je het opnieuw probeert.",

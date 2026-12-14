@@ -31,10 +31,11 @@ selection. Choose a file on the new stick to review it.
 
 If the file list times out, tap the refresh icon. If a file review times
 out, tap **Review print** once more and leave the same file selected.
-Deneb opens the review when the previous read finishes. Refreshing the
-list, choosing another file or leaving the screen cancels that retry.
+If **Waiting for USB to retry review...** appears, Deneb will retry
+when the previous read finishes. Tapping the refresh icon, choosing
+another file or leaving the screen cancels the queued retry.
 
-If the timeout stays on screen, unplug and reinsert the stick. Deneb
+If the wait continues, unplug and reinsert the stick. Deneb
 can scan it again while one earlier read is still stuck. If two reads
 stall, the next scan waits for one to finish.
 

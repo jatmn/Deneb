@@ -1,5 +1,8 @@
 {
   "usb.waiting": "USB-Zeitlimit. Auf den Kreispfeil tippen.",
+  "usb.review_timeout": "USB-Zeitlimit. Auf Druck prüfen tippen.",
+  "usb.review_pending": "Warte auf USB für erneute Prüfung...",
+  "print.review": "Druck prüfen",
   "settings.admin": "Zugriff und Speicher",
   "admin.ssh": "Nur in vertrauten Netzen verwenden. Vor SSH das öffentliche root-Passwort (deneb) ändern.",
   "admin.unknown": "Ergebnis unklar. Vor erneutem Versuch Einstellungen prüfen.",

@@ -1,5 +1,8 @@
 {
   "usb.waiting": "Délai USB dépassé. Touchez la flèche circulaire.",
+  "usb.review_timeout": "Délai USB dépassé. Touchez Vérifier.",
+  "usb.review_pending": "En attente de la clé USB pour réessayer...",
+  "print.review": "Vérifier",
   "settings.admin": "Accès et stockage",
   "admin.ssh": "Réseau de confiance uniquement. Changez le mot de passe root public (deneb) avant d’activer SSH.",
   "admin.unknown": "Résultat inconnu. Vérifiez les réglages avant de réessayer.",
