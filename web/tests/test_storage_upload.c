@@ -234,29 +234,30 @@ int main(void)
         http_request_t req = {.method = "POST", .is_multipart = 1, .content_length = 32};
         snprintf(req.path, sizeof(req.path), "%s", paths[i]);
         assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+        const deneb_sd_state_t unavailable[] = {DENEB_SD_MISSING, DENEB_SD_CHANGED, DENEB_SD_READ_ONLY};
+        for (size_t j = 0; j < sizeof(unavailable) / sizeof(unavailable[0]); ++j) {
+            storage = unavailable[j];
+            unsigned before = ready_attempts;
+            assert(start_upload(pair[0], &req, "partial", 7) == -2);
+            assert(!enroll_attempts && ready_attempts == before + 1 && !find_upload(pair[0]));
+        }
+        storage = DENEB_SD_READY;
+        unsigned before = ready_attempts;
         assert(!start_upload(pair[0], &req, "partial", 7));
         upload_t *upload = find_upload(pair[0]);
-        assert(upload && upload->request->storage.lock == -1 && upload->request->storage.volume == -1);
-        assert(!enroll_attempts && ready_attempts == i);
+        assert(upload && upload->request->storage.lock >= 0 && deneb_background_action_running("lock"));
+        assert(!enroll_attempts && ready_attempts == before + 1);
         release_upload(upload);
+        assert(!deneb_background_action_running("lock"));
         strcpy(req.authorization, "Bearer invalid");
         assert(start_upload(pair[0], &req, "partial", 7) == -3);
-        assert(ready_attempts == i && !find_upload(pair[0]));
+        assert(ready_attempts == before + 1 && !find_upload(pair[0]));
+        storage = DENEB_SD_MISSING;
         strcpy(req.authorization, "Bearer fixture");
         assert(start_upload(pair[0], &req, "partial", 7) == -2);
         assert(!close(pair[0]) && !close(pair[1]));
-        assert(!enroll_attempts && ready_attempts == i + 1);
+        assert(!enroll_attempts && ready_attempts == before + 2);
     }
-    /* A present card must also stay untouched by an anonymous check. */
-    storage = DENEB_SD_READY;
-    http_request_t anonymous = {.method = "POST", .path = CLUSTER_MATERIALS_PATH "/",
-                                .is_multipart = 1, .content_length = 32};
-    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
-    unsigned before = ready_attempts;
-    assert(!start_upload(pair[0], &anonymous, "partial", 7));
-    assert(!enroll_attempts && ready_attempts == before && find_upload(pair[0]));
-    release_upload(find_upload(pair[0]));
-    assert(!close(pair[0]) && !close(pair[1]));
     storage = DENEB_SD_MISSING;
     start(pair);
     assert(!find_upload(pair[0]));

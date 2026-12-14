@@ -86,7 +86,7 @@ static struct {
     cluster_configuration_t snapshot;
 } configuration;
 
-static int process_uploaded_material(const http_request_t *req, bool save);
+static int process_uploaded_material(const http_request_t *req);
 static void write_cluster_materials_response(http_response_t *resp);
 static void format_utc_time(time_t timestamp, char *dst, size_t dst_size);
 
@@ -416,24 +416,19 @@ int api_cluster_material_session(const http_request_t *req)
 void api_cluster_materials_get(const http_request_t *req, http_response_t *resp)
 {
     if (strcmp(req->method, "POST") == 0) {
-        /* Cura does not send Deneb credentials. Check its material identity
-         * without changing the owner's catalog, even in Open Access. */
+        /* Stock Cura saves profiles without a Web session. If a client
+         * supplies credentials, never silently downgrade an invalid token. */
 #if defined(DENEB_IMAGE_ADMIN) || defined(DENEB_IMAGE_STORAGE)
-        bool save = api_cluster_material_session(req);
-#else
-        bool save = true;
-#endif
-        if (!save && req->authorization[0]) {
-            set_json_message(resp, 403, "Saving materials requires an HTTPS session");
+        if (req->authorization[0] && !api_cluster_material_session(req)) {
+            set_json_message(resp, 403, "Invalid material upload credentials");
             return;
         }
-        int rc = process_uploaded_material(req, save);
+#endif
+        int rc = process_uploaded_material(req);
         if (rc == DENEB_MATERIAL_UNCONFIRMED)
             set_json_message(resp, 200, "Material published. Save unconfirmed. Check catalog. Do not retry.");
         else if (rc < 0)
             set_json_message(resp, 400, "Material not added");
-        else if (!save)
-            set_json_message(resp, 200, "Material identity checked. Profile not saved.");
         else
             set_json_message(resp, 200, "Material accepted");
         return;
@@ -441,7 +436,7 @@ void api_cluster_materials_get(const http_request_t *req, http_response_t *resp)
     write_cluster_materials_response(resp);
 }
 
-static int process_uploaded_material(const http_request_t *req, bool save)
+static int process_uploaded_material(const http_request_t *req)
 {
     char material_path[256] = "";
     char filename[128] = "material.xml";
@@ -460,11 +455,6 @@ static int process_uploaded_material(const http_request_t *req, bool save)
         return -1;
     }
 
-    if (!save) {
-        int checked = deneb_material_catalog_parse_file(material_path, guid, sizeof(guid), &version);
-        unlink(material_path);
-        return checked;
-    }
     int rc = deneb_material_catalog_store_uploaded_file(material_path,
                                                         guid, sizeof(guid), &version);
     if (rc < 0) {
