@@ -16,7 +16,13 @@ echo example > build/openwrt.config
 cat > apk <<'APK'
 #!/usr/bin/env bash
 set -eu
-[[ $* == '--root installed-root --no-network --no-logfile --repositories-file /dev/null query --from installed --installed --format json --fields name,version,arch,license *' ]]
+expected=(--root installed-root --no-network --no-logfile --repositories-file /dev/null
+          query --from installed --installed --format json --fields name,version,arch,license '*')
+[[ $# == "${#expected[@]}" ]]
+for arg in "${expected[@]}"; do
+    [[ $1 == "$arg" ]]
+    shift
+done
 cat query.json
 exit "$result"
 APK
@@ -31,7 +37,8 @@ collect() { result="$1" bash "$here/inventory.sh" --collect ./apk installed-root
 collect 0 > build/packages.json
 cp query.json original
 if collect 1 >/dev/null; then exit 1; fi
-for filter in '.[1:]' '. + [.[0]]' '.[0].version="2"' '.[0].arch=null' \
+for filter in '[]' '{}' '.,.' '.[0].name="bad name"' '.[0].version="bad version"' \
+              '.[1:]' '. + [.[0]]' '.[0].version="2"' '.[0].arch=null' \
               '. + [{name:"extra",version:"1",arch:"all"}]'; do
     jq "$filter" original > query.json
     if collect 0 >/dev/null 2>&1; then exit 1; fi
@@ -50,6 +57,12 @@ jq -e '(.relationships|length)==2 and .packages[1].name=="busybox" and
        .packages[2].licenseDeclared=="NOASSERTION" and (.packages[2].licenseComments|contains("MIT Zlib")) and
        (.packages[2].comment|contains("mipsel_24kc"))' a/packages.spdx.json >/dev/null
 [[ $(jq -r .sha256.packages a/build.json) == "$(sha256sum < a/packages.json | cut -c1-64)" ]]
+jq '.[0].license="MIT/GPL-2.0-only"' original > query.json
+collect 0 > build/packages.json
+run compound
+jq -e '.[1].license=="MIT/GPL-2.0-only"' compound/packages.json >/dev/null
+jq -e '.packages[2].licenseDeclared=="NOASSERTION" and
+       (.packages[2].licenseComments|contains("MIT/GPL-2.0-only"))' compound/packages.spdx.json >/dev/null
 jq 'del(.[0].license) | .[1].license="/private/src"' original > query.json
 collect 0 > build/packages.json
 run unknown
@@ -58,7 +71,11 @@ jq -e 'all(.packages[]; .licenseDeclared=="NOASSERTION")' unknown/packages.spdx.
 [[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace unknown/packages.spdx.json)" ]]
 jq '.[1].version="2"' a/packages.json > build/packages.json
 if run stale 2>/dev/null; then exit 1; fi
+[[ ! -e stale ]]
 cp a/packages.json build/
+run stale
+if run stale 2>/dev/null; then exit 1; fi
+diff -r a stale
 echo candidate > build/deneb-squashfs.candidate
 if run unexpected 2>/dev/null; then exit 1; fi
 echo 'install_candidate=1' >> build/build-metadata.txt
@@ -66,6 +83,7 @@ run candidate
 [[ $(jq -r .sha256.install_candidate candidate/build.json) == "$(sha256sum < build/deneb-squashfs.candidate | cut -c1-64)" ]]
 rm build/deneb-squashfs.candidate
 if run missing 2>/dev/null; then exit 1; fi
+[[ ! -e missing ]] && ! compgen -G '.inventory.*' >/dev/null || exit 1
 sed -i '/^install_candidate=/d' build/build-metadata.txt
 echo x >> build/test.bin
 run c

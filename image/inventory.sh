@@ -13,7 +13,8 @@ project() {
                (.version|valid("^[A-Za-z0-9.+_~-]+\\z")) and
                (.arch|valid("^[A-Za-z0-9._-]+\\z"))
             then {name, version, arch,
-                  license:(.license | if valid("^[A-Za-z0-9.+_() -]{1,256}\\z") then . else null end)}
+                  license:(.license | if valid("^[A-Za-z0-9(][A-Za-z0-9.+_()/ -]{0,255}\\z")
+                                           and (contains("..") | not) then . else null end)}
             else error("invalid installed package") end) | sort_by(.name) |
         if length == 0 or length != (unique_by(.name)|length)
             then error("empty or duplicate installed packages")
@@ -29,8 +30,11 @@ if [[ $# == 4 && $1 == --collect ]]; then
 fi
 [[ $# == 2 ]] || { echo 'usage: inventory.sh BUILD_DIRECTORY NEW_DIRECTORY' >&2; exit 1; }
 root=$(cd "$(dirname "$0")/.." && pwd)
-mkdir -- "$2"
-out=$(realpath "$2")
+parent=$(realpath -e -- "$(dirname -- "$2")")
+destination="$parent/$(basename -- "$2")"
+[[ ! -e $destination && ! -L $destination ]] || { echo "inventory destination exists" >&2; exit 1; }
+out=$(mktemp -d -- "$parent/.inventory.XXXXXXXX")
+trap 'rm -rf -- "$out"' EXIT
 cd -- "$1"
 field() {
     local value
@@ -109,3 +113,8 @@ EOF2
 cp -- "$root/motion-controller/stock/README.md" "$out/controller-notice.md"
 cp -R -- "$root/LICENSES" "$out/"
 (cd "$out" && sha256sum -- build.json packages.json packages.spdx.json SOURCES.txt controller-notice.md LICENSES/* > SHA256SUMS)
+# Publish on the same filesystem. A concurrent producer must not be
+# overwritten, even if its destination was absent at the first check.
+mv -nT -- "$out" "$destination"
+[[ ! -e $out ]]
+trap - EXIT
