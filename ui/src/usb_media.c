@@ -82,6 +82,7 @@ static bool protected_mount(char *options)
 /* Retain the identity of our mount and of the disk it came from. The
  * source text in mountinfo can be a device path or an fd path. */
 static pid_t outstanding;
+static char pending_eject[sizeof(PARK_TEMPLATE)];
 static pthread_mutex_t media_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool current(unsigned long long expected);
 
@@ -216,6 +217,21 @@ static enum usb_status mounted_state(struct attachment *drive)
     return found == USB_OPEN && !current(drive->saved.sequence) ? USB_STALE : found;
 }
 
+/* A timed-out unmount can finish in the kernel before the child exits.
+ * Keep its receipt until a fresh mount table confirms the outcome. */
+static enum usb_status operation_state(struct attachment *drive)
+{
+    if (!usb_child_finished(&outstanding))
+        return USB_DRAINING;
+    enum usb_status state = mounted_state(drive);
+    if (pending_eject[0] && state == USB_CLOSED) {
+        rmdir(pending_eject);
+        unlink(DENEB_USB_RECEIPT);
+        pending_eject[0] = '\0';
+    }
+    return state;
+}
+
 /* The UI may open the file browser while the settings worker is still
  * checking the mount. Never expose it before the final device check. */
 enum usb_status usb_media_status(void)
@@ -224,7 +240,7 @@ enum usb_status usb_media_status(void)
      * identity check must not leave its controls permanently disabled. */
     if (pthread_mutex_lock(&media_lock))
         return USB_UNAVAILABLE;
-    enum usb_status status = usb_child_finished(&outstanding) ? mounted_state(NULL) : USB_DRAINING;
+    enum usb_status status = operation_state(NULL);
     pthread_mutex_unlock(&media_lock);
     return status;
 }
@@ -235,7 +251,7 @@ unsigned long long usb_media_id(int fd)
         return 0;
     struct attachment drive;
     unsigned long long id = 0;
-    if (mounted_state(&drive) == USB_OPEN &&
+    if (!outstanding && mounted_state(&drive) == USB_OPEN &&
         (fd < 0 || mount_number(fd, "", STATX_MNT_ID_UNIQUE) == drive.saved.unique) &&
         mount_number(AT_FDCWD, drive.root, STATX_MNT_ID_UNIQUE) == drive.saved.unique)
         id = drive.saved.unique;
@@ -381,18 +397,25 @@ static bool park_drive(struct attachment *drive)
 static bool change_mount(bool open_drive)
 {
     struct attachment drive;
-    enum usb_status before = mounted_state(&drive);
+    enum usb_status before = operation_state(&drive);
     if (!open_drive) {
         if ((before != USB_OPEN && before != USB_STALE) ||
-            (!drive.parked[0] && !park_drive(&drive)) ||
-            mount_number(AT_FDCWD, drive.parked, STATX_MNT_ID_UNIQUE) != drive.saved.unique ||
-            umount2(drive.parked, UMOUNT_NOFOLLOW))
+            (!drive.parked[0] && !park_drive(&drive)))
             return false;
-        rmdir(drive.parked);
-        unlink(DENEB_USB_RECEIPT);
-        return mounted_state(NULL) == USB_CLOSED;
+        /* Normal unmount can wait on device I/O. Check the parked
+         * mount's unique ID in the child immediately before unmount. */
+        pid_t pid = fork();
+        if (!pid)
+            _exit(mount_number(AT_FDCWD, drive.parked, STATX_MNT_ID_UNIQUE) != drive.saved.unique ||
+                  umount2(drive.parked, UMOUNT_NOFOLLOW) ? 1 : 0);
+        if (pid < 0)
+            return false;
+        memcpy(pending_eject, drive.parked, sizeof(pending_eject));
+        if (!usb_child_wait(pid, &outstanding, NULL))
+            return false;
+        return operation_state(NULL) == USB_CLOSED;
     }
-    if (!usb_child_finished(&outstanding) || before != USB_CLOSED || !usb_partition())
+    if (before != USB_CLOSED || !usb_partition())
         return false;
     unsigned long long sequence;
     int fd = pin_partition(&sequence);

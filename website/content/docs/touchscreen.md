@@ -17,15 +17,19 @@ print, move the printer or heat it. Settings last until the next reboot.
 In the interactive preview, wait for Deneb to start before inserting a
 trusted FAT stick. Choose **Settings → Access and storage → Open USB
 read-only**, then **Print from USB** to review files on its first partition.
-Keep at most 32 printable files in the root directory. Each filename,
-including its extension, must fit in 63 UTF-8 bytes. The preview shows
-**USB scan incomplete** and hides the list if either limit is exceeded
-or the directory cannot be read.
+
+The preview lists the first 32 printable files it finds in the root
+directory. If it finds more, it keeps those files visible and shows
+**Showing only the first 32 files**. Each filename, including its
+extension, must fit in 63 UTF-8 bytes. If the preview encounters a longer
+name, cannot read the directory or cannot check a file, it hides the
+list and shows **USB scan incomplete**.
+
 Leave the review and choose **Eject USB** under **Access and storage**.
 Wait for **USB closed** before unplugging. If the drive is busy, close the
-file and retry. If a timed-out USB operation is still waiting for the
-device, leave the stick in and tap **Refresh** to check again. Linux
-can defer cancellation until the device returns.
+file and retry. If a USB operation times out, leave the stick in and tap
+**Refresh**. Linux can finish unmounting after the timeout. If you were
+ejecting the drive and **Eject USB** becomes available again, tap it to retry.
 
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen
@@ -74,9 +78,10 @@ color. Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.
 
-The normal Print screen shows the first 32 printable files and warns
-when there are more. If a USB scan fails, it shows an error and keeps
-local jobs out of the list.
+The normal Print screen also shows the first 32 printable files and warns
+when there are more. If it cannot check an individual file, it keeps the
+other files visible and warns that the scan is incomplete. If it cannot
+read the directory, it hides the list. Neither error switches to local jobs.
 
 Tap a fault for details. If the link drops during a print, check the
 printer before taking action. Reconnection alone cannot confirm whether

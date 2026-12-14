@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/sysmacros.h>
 #include <string.h>
@@ -32,10 +33,16 @@
 
 #define ROOT "1 0 0:1 / / rw - rootfs rootfs rw\n"
 #define MOUNTED ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /proc/self/fd/7 ro\n"
-static const char *mounts = ROOT;
+
 static const char *sys_path = "/sys/devices/platform/usb1/1-1/host0/target0/block/sda/sda1";
-static unsigned opened, closed;
+/* The forked eject worker and parent observe one mount namespace. */
+static struct {
+    const char *table;
+    unsigned unmounts;
+} *kernel;
+static unsigned opened;
 static int busy;
+static bool stall_eject, stall_after_eject;
 static int fail_move;
 static unsigned parks;
 static char parked[128], parked_mount[256];
@@ -44,20 +51,25 @@ static int partition_fd = -1, source_fd = -1, destination_fd = -1;
 static int pinned = -1;
 /* The mount, its eject pin and a file on the drive share one fixture inode.
  * Descriptor numbers can be reused, so compare the backing object. */
-static int usb_file;
-static bool on_usb(int fd)
+static int usb_file, partition_file;
+static bool same_object(int fd, int reference)
 {
     struct stat expected, actual;
-    assert(!fstat(usb_file, &expected));
+    assert(!fstat(reference, &expected));
     return !fstat(fd, &actual) && actual.st_dev == expected.st_dev &&
            actual.st_ino == expected.st_ino;
+}
+
+static bool on_usb(int fd)
+{
+    return same_object(fd, usb_file);
 }
 
 static bool replaced_pin, replaced_park;
 static FILE *mock_info(const char *path, const char *mode)
 {
     assert(!strcmp(path, "/proc/self/mountinfo") && !strcmp(mode, "re"));
-    return fmemopen((void *)mounts, strlen(mounts), "r");
+    return fmemopen((void *)kernel->table, strlen(kernel->table), "r");
 }
 static char *mock_path(const char *path, char *out)
 {
@@ -96,19 +108,21 @@ static int mock_open(const char *path, int flags)
     }
     assert(!strcmp(path, "/dev/sda1"));
     assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
-    return partition_fd = open("/dev/null", O_RDONLY);
+    return partition_fd = fcntl(partition_file, F_DUPFD_CLOEXEC, 0);
 }
 static int mock_fstat(int fd, struct stat *st)
 {
     assert(fd >= 0);
-    if (!fstat(fd, st) && S_ISREG(st->st_mode))
-        return 0;
-    return mock_stat("/dev/sda1", st);
+    return same_object(fd, partition_file) ? mock_stat("/dev/sda1", st) : fstat(fd, st);
 }
 static unsigned long long unique_id = 101;
 static int mock_ioctl(int fd, unsigned long request, unsigned long long *out)
 {
-    assert(fd >= 0 && request == BLKGETDISKSEQ);
+    assert(request == BLKGETDISKSEQ);
+    if (fd != partition_fd || !same_object(fd, partition_file)) {
+        errno = ENOTTY;
+        return -1;
+    }
     *out = sequence;
     return 0;
 }
@@ -208,7 +222,7 @@ static long mock_syscall(long call, ...)
             int n = snprintf(parked_mount, sizeof(parked_mount),
                 ROOT "2 1 8:1 / %s ro,nodev,noexec,nosuid - vfat /dev/sda1 ro\n", parked);
             assert(n > 0 && (size_t)n < sizeof(parked_mount));
-            mounts = parked_mount;
+            kernel->table = parked_mount;
             return 0;
         }
         struct stat opened_target, named_target;
@@ -229,13 +243,13 @@ static long mock_syscall(long call, ...)
             replace_at == 4 ? "3 1 8:2 / /mnt/sda1 rw - ext4 /dev/sda2 rw\n" : "",
             active, replace_at == 4 ? "/dev/sda1" : "/proc/self/fd/7");
         assert(n > 0 && (size_t)n < sizeof(active_mount));
-        mounts = replace_at == 3 ? "bad" : active_mount;
+        kernel->table = replace_at == 3 ? "bad" : active_mount;
         ++opened;
     } else {
         assert(call == SYS_umount2);
         assert(!strncmp(va_arg(args, const char *), "/proc/self/fd/", 14));
         assert(va_arg(args, int) == MNT_DETACH);
-        mounts = ROOT;
+        kernel->table = ROOT;
         ++rollback;
     }
     va_end(args);
@@ -243,15 +257,19 @@ static long mock_syscall(long call, ...)
 }
 static int mock_unmount(const char *dst, int flags)
 {
-    assert(mounts == parked_mount && !replaced_park);
+    assert(kernel->table == parked_mount && !replaced_park);
     assert(!strcmp(dst, parked) && flags == UMOUNT_NOFOLLOW);
     assert(fcntl(pinned, F_GETFD) < 0 && errno == EBADF);
-    ++closed;
+    ++kernel->unmounts;
+    if (stall_eject)
+        pause();
     if (busy) {
         errno = EBUSY;
         return -1;
     }
-    mounts = ROOT;
+    kernel->table = ROOT;
+    if (stall_after_eject)
+        pause();
     return 0;
 }
 /* Signal only after observing contention on the actual status lock. */
@@ -292,20 +310,59 @@ static void *check_open(void *unused)
     return NULL;
 }
 
+/* Each caller has an alarm bounding the wait, including a stalled child
+ * that takes longer to reap than the worker's cleanup budget. */
+static enum usb_status refresh_after_exit(void)
+{
+    enum usb_status state;
+    while ((state = usb_media_status()) == USB_DRAINING)
+        usleep(1000);
+    return state;
+}
+
+static void check_pending_operation(enum usb_status expected)
+{
+    assert(!outstanding);
+    outstanding = fork();
+    assert(outstanding >= 0);
+    if (!outstanding) {
+        pause();
+        _exit(1);
+    }
+    assert(usb_media_status() == USB_DRAINING && !usb_media_set(true) && !usb_media_set(false));
+    assert(!kill(outstanding, SIGKILL));
+    assert(refresh_after_exit() == expected && !outstanding);
+}
+
 int main(void)
 {
     char tmp[] = "media-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp));
-    FILE *job = tmpfile(), *other = tmpfile();
-    assert(job && other);
+    kernel = mmap(NULL, sizeof(*kernel), PROT_READ | PROT_WRITE,
+                  MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    assert(kernel != MAP_FAILED);
+    kernel->table = ROOT;
+    FILE *job = tmpfile(), *other = tmpfile(), *device = tmpfile();
+    assert(job && other && device);
+    partition_file = fileno(device);
     usb_file = fileno(job);
+    unsigned long long disk_sequence = 0;
+    int partition = pin_partition(&disk_sequence);
+    assert(partition >= 0 && partition == partition_fd && disk_sequence == sequence);
+    disk_sequence = 0;
+    assert(mock_ioctl(fileno(other), BLKGETDISKSEQ, &disk_sequence) == -1 &&
+           errno == ENOTTY && !disk_sequence);
+    assert(dup2(fileno(other), partition) == partition);
+    assert(mock_ioctl(partition, BLKGETDISKSEQ, &disk_sequence) == -1 &&
+           errno == ENOTTY && !disk_sequence);
+    assert(!close(partition));
     assert(!usb_media_set(false));
     const char *valid = sys_path;
     sys_path = "/sys/devices/platform/mmc/block/sda/sda1";
     assert(!usb_media_set(true));
-    mounts = MOUNTED;
+    kernel->table = MOUNTED;
     assert(usb_media_status() == USB_UNAVAILABLE && !usb_media_set(false));
-    mounts = ROOT;
+    kernel->table = ROOT;
     sys_path = valid;
     const char *conflicts[] = {
         ROOT "2 1 8:1 / /mnt/sda1 rw,nodev,noexec,nosuid - vfat /dev/sda1 rw\n",
@@ -315,31 +372,19 @@ int main(void)
         MOUNTED MOUNTED, "incomplete", ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /proc/self/fd/7 ro"
     };
     for (size_t i = 0; i < sizeof(conflicts)/sizeof(*conflicts); ++i) {
-        mounts = conflicts[i];
+        kernel->table = conflicts[i];
         assert(usb_media_status() == USB_UNAVAILABLE);
         assert(!usb_media_set(false) && !usb_media_set(true));
     }
-    assert(!opened && !closed);
-    mounts = ROOT;
+    assert(!opened && !kernel->unmounts);
+    kernel->table = ROOT;
     stall = 1;
     alarm(3);
-    assert(!usb_media_set(true) && !opened && !outstanding);
+    assert(!usb_media_set(true) && !opened && refresh_after_exit() == USB_CLOSED);
     assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
+    check_pending_operation(USB_CLOSED);
     alarm(0);
     stall = 0;
-    /* Simulate a child that has not yet left a kernel wait. Only
-     * refresh may clear the condition, and only after it exits. */
-    outstanding = fork();
-    assert(outstanding >= 0);
-    if (!outstanding) {
-        pause();
-        _exit(1);
-    }
-    assert(usb_media_status() == USB_DRAINING && !usb_media_set(true));
-    assert(!kill(outstanding, SIGKILL));
-    for (int i = 0; i < 500 && usb_media_status() == USB_DRAINING; ++i)
-        usleep(1000);
-    assert(!outstanding && usb_media_status() == USB_CLOSED);
     fail_move = 1;
     assert(!usb_media_set(true) && !opened && !rollback);
     assert(access(DENEB_USB_RECEIPT, F_OK) < 0 && errno == ENOENT);
@@ -379,32 +424,32 @@ int main(void)
     assert(!usb_media_set(true));
     replaced_pin = true;
     assert(!usb_media_set(false) && usb_media_status() == USB_OPEN);
-    assert(!parks && !closed);
+    assert(!parks && !kernel->unmounts);
     replaced_pin = false;
     fail_move = 1;
     assert(!usb_media_set(false) && usb_media_status() == USB_OPEN);
-    assert(!parks && !closed && access(parked, F_OK) && errno == ENOENT);
+    assert(!parks && !kernel->unmounts && access(parked, F_OK) && errno == ENOENT);
     fail_move = 0;
     busy = 1;
     assert(!usb_media_set(false) && usb_media_status() == USB_STALE);
     assert(!usb_media_id(-1) && !usb_media_id(usb_file));
-    assert(parks == 1 && closed == 1 && !usb_media_set(true));
+    assert(parks == 1 && kernel->unmounts == 1 && !usb_media_set(true));
     busy = 0;
     assert(usb_media_set(false) && usb_media_status() == USB_CLOSED);
-    assert(opened == 3 && closed == 2 && parks == 1 && access(parked, F_OK));
+    assert(opened == 3 && kernel->unmounts == 2 && parks == 1 && access(parked, F_OK));
     assert(!usb_media_id(-1));
     assert(usb_media_set(true));
     replaced_park = true;
     assert(!usb_media_set(false) && usb_media_status() == USB_UNAVAILABLE);
-    assert(parks == 2 && closed == 2 && !usb_media_set(false));
+    assert(parks == 2 && kernel->unmounts == 2 && !usb_media_set(false));
     replaced_park = false;
     assert(usb_media_status() == USB_STALE && usb_media_set(false));
-    assert(parks == 2 && closed == 3);
+    assert(parks == 2 && kernel->unmounts == 3);
     replace_at = 4;
     assert(usb_media_set(true) && usb_media_status() == USB_OPEN);
     /* Another actor claimed /mnt/sda1 at publish time. Neither the
      * preview nor its subsequent eject can use the shared path. */
-    assert(strstr(mounts, " /mnt/sda1 rw ") && usb_media_root(unique_id, root, sizeof(root)));
+    assert(strstr(kernel->table, " /mnt/sda1 rw ") && usb_media_root(unique_id, root, sizeof(root)));
     assert(!strcmp(root, active) && strcmp(root, "/mnt/sda1"));
     ++unique_id;
     assert(usb_media_status() == USB_UNAVAILABLE && !usb_media_set(false) && !usb_media_id(usb_file));
@@ -415,13 +460,35 @@ int main(void)
     ++sequence;
     assert(usb_media_status() == USB_STALE && !usb_media_set(true) && !usb_media_id(-1));
     assert(usb_media_set(false) && usb_media_status() == USB_CLOSED);
+    /* A stuck eject keeps its parked identity and retries without
+     * moving the drive again. A late success needs no second eject. */
+    alarm(4);
+    assert(usb_media_set(true));
+    unsigned prior = parks, attempts = kernel->unmounts;
+    stall_eject = true;
+    assert(!usb_media_set(false) && kernel->unmounts == attempts + 1);
+    assert(refresh_after_exit() == USB_STALE && !access(DENEB_USB_RECEIPT, F_OK));
+    assert(!usb_media_set(true) && !usb_media_id(-1));
+    stall_eject = false;
+    check_pending_operation(USB_STALE);
+    assert(usb_media_set(false) && parks == prior + 1 && kernel->unmounts == attempts + 2);
+    assert(usb_media_status() == USB_CLOSED && access(parked, F_OK));
+    assert(usb_media_set(true));
+    stall_after_eject = true;
+    assert(!usb_media_set(false) && kernel->unmounts == attempts + 3);
+    assert(refresh_after_exit() == USB_CLOSED && access(parked, F_OK));
+    assert(access(DENEB_USB_RECEIPT, F_OK) && errno == ENOENT);
+    assert(!usb_media_set(false) && kernel->unmounts == attempts + 3);
+    stall_after_eject = false;
+    alarm(0);
     assert(usb_media_set(true));
     sys_path = "";
     assert(usb_media_status() == USB_STALE);
-    mounts = ROOT "3 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /dev/sda1 ro\n";
+    kernel->table = ROOT "3 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /dev/sda1 ro\n";
     assert(usb_media_status() == USB_UNAVAILABLE && !usb_media_set(false));
-    mounts = active_mount;
+    kernel->table = active_mount;
     assert(usb_media_set(false) && usb_media_status() == USB_CLOSED);
-    assert(!fclose(job) && !fclose(other));
+    assert(!fclose(job) && !fclose(other) && !fclose(device));
+    assert(!munmap(kernel, sizeof(*kernel)));
     assert(!chdir("..") && !rmdir(tmp));
 }
