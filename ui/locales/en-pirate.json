@@ -4,6 +4,7 @@
   "usb.ready": "See yer files in Print from USB.",
   "usb.closed": "USB closed. Use a trusted FAT drive.",
   "usb.failed": "USB unavailable or busy. Refresh and retry.",
+  "usb.waiting": "USB timed out. Keep it aboard and refresh.",
   "settings.admin": "Access and storage",
   "admin.ssh": "Use a trusted network. Change the public root password (deneb) before enabling SSH.",
   "admin.unknown": "Outcome unknown. Check yer settings before tryin’ again.",

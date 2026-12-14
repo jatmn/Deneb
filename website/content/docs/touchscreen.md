@@ -17,11 +17,15 @@ print, move the printer or heat it. Settings last until the next reboot.
 In the interactive preview, wait for Deneb to start before inserting a
 trusted FAT stick. Choose **Settings → Access and storage → Open USB
 read-only**, then **Print from USB** to review files on its first partition.
-Keep at most 32 printable files in the root directory. The preview reports
-an incomplete scan if there are more or if reading the directory fails.
+Keep at most 32 printable files in the root directory. Each filename,
+including its extension, must fit in 63 UTF-8 bytes. The preview shows
+**USB scan incomplete** and hides the list if either limit is exceeded
+or the directory cannot be read.
 Leave the review and choose **Eject USB** under **Access and storage**.
 Wait for **USB closed** before unplugging. If the drive is busy, close the
-file and retry.
+file and retry. If a timed-out USB operation is still waiting for the
+device, leave the stick in and tap **Refresh** to check again. Linux
+can defer cancellation until the device returns.
 
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen

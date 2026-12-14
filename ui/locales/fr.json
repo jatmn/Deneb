@@ -4,6 +4,7 @@
   "usb.ready": "Voir les fichiers dans Imprimer depuis USB.",
   "usb.closed": "USB fermé. Utilisez une clé FAT fiable.",
   "usb.failed": "USB indisponible ou occupé. Actualisez.",
+  "usb.waiting": "Délai USB dépassé. Laissez la clé branchée et actualisez.",
   "settings.admin": "Accès et stockage",
   "admin.ssh": "Réseau de confiance uniquement. Changez le mot de passe root public (deneb) avant d’activer SSH.",
   "admin.unknown": "Résultat inconnu. Vérifiez les réglages avant de réessayer.",

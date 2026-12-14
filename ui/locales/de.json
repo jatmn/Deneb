@@ -4,6 +4,7 @@
   "usb.ready": "Dateien unter „Druck von USB“ prüfen.",
   "usb.closed": "USB getrennt. Nur vertraute FAT-Sticks nutzen.",
   "usb.failed": "USB nicht verfügbar oder belegt. Aktualisieren.",
+  "usb.waiting": "USB-Zeitlimit. Angeschlossen lassen und aktualisieren.",
   "settings.admin": "Zugriff und Speicher",
   "admin.ssh": "Nur in vertrauten Netzen verwenden. Vor SSH das öffentliche root-Passwort (deneb) ändern.",
   "admin.unknown": "Ergebnis unklar. Vor erneutem Versuch Einstellungen prüfen.",

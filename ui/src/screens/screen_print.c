@@ -13,8 +13,10 @@
 #include "preview_menu.h"
 #ifdef DENEB_RAM_PREVIEW
 #include "usb_media.h"
+#include "usb_child.h"
 #include <pthread.h>
-#include <stdatomic.h>
+#include <spawn.h>
+#include <sys/socket.h>
 static unsigned long long listed_drive;
 #endif
 #include "misc/cache/instance/lv_image_cache.h"
@@ -145,8 +147,9 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
             }
             if (!S_ISREG(entry.st_mode))
                 continue;
-            if (strlen(ent->d_name) >= MAX_FILENAME ||
-                strlen(path) + 1 + strlen(ent->d_name) >= MAX_FILE_PATH) {
+            size_t length = strlen(ent->d_name);
+            size_t prefix = strlen(path);
+            if (length >= MAX_FILENAME || prefix >= MAX_FILE_PATH - length - 1) {
 #ifdef DENEB_RAM_PREVIEW
                 ok = false;
                 break;
@@ -158,9 +161,10 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
                 ok = false;
                 break;
             }
-            snprintf(entries[count].name, MAX_FILENAME, "%s", ent->d_name);
-            snprintf(entries[count].path, MAX_FILE_PATH, "%s/%s",
-                     path, ent->d_name);
+            memcpy(entries[count].name, ent->d_name, length + 1);
+            memcpy(entries[count].path, path, prefix);
+            entries[count].path[prefix] = '/';
+            memcpy(entries[count].path + prefix + 1, ent->d_name, length + 1);
             count++;
 #ifndef DENEB_RAM_PREVIEW
             if (count == MAX_FILES)
@@ -416,20 +420,68 @@ static void stop_btn_cb(lv_event_t *e)
 static void draw_file_list(const char *empty_key);
 
 #ifdef DENEB_RAM_PREVIEW
-/* A single bounded result outlives the screen. The worker owns it until
- * done, never touches LVGL, and cannot repopulate a later visit. */
-static struct {
+struct listing {
     print_file_entry_t entries[MAX_FILES];
-    unsigned long long drive;
     int count;
-    atomic_bool done;
+};
+
+/* Only the child opens the USB directory. Exec gives it its own unlocked
+ * media mutex. It must still verify the directory against the receipt and
+ * the mount ID selected by the parent before reading any names. */
+int usb_scan_child(const char *drive)
+{
+    char *end;
+    errno = 0;
+    unsigned long long expected = strtoull(drive, &end, 10);
+    if (!expected || *end || errno)
+        return 1;
+    struct listing result = {0};
+    result.count = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR, result.entries, expected);
+    return result.count < 0 || send(STDOUT_FILENO, &result, sizeof(result),
+                                    MSG_NOSIGNAL | MSG_DONTWAIT) != sizeof(result);
+}
+
+/* One worker supervises one scan. Closing the screen cancels it even if
+ * readdir is still waiting. No worker ever holds an LVGL reference. */
+static struct {
+    struct listing result;
+    unsigned long long drive;
+    pid_t pending;
+    atomic_bool done, cancel;
 } scan;
 static bool scanning, discard_scan;
+
+static bool run_scan(void)
+{
+    int pair[2];
+    if (!usb_child_finished(&scan.pending) ||
+        socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair))
+        return false;
+    char id[32];
+    snprintf(id, sizeof(id), "%llu", scan.drive);
+    char *const args[] = {"deneb-ui", "--scan-usb", id, NULL};
+    char *const env[] = {NULL};
+    posix_spawn_file_actions_t actions;
+    pid_t pid = -1;
+    if (!posix_spawn_file_actions_init(&actions)) {
+        if (!posix_spawn_file_actions_adddup2(&actions, pair[1], STDOUT_FILENO) &&
+            posix_spawn(&pid, "/proc/self/exe", &actions, NULL, args, env))
+            pid = -1;
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(pair[1]);
+    bool ok = pid > 0 && usb_child_wait(pid, &scan.pending, &scan.cancel) &&
+        recv(pair[0], &scan.result, sizeof(scan.result), MSG_DONTWAIT | MSG_TRUNC) ==
+            sizeof(scan.result) && scan.result.count >= 0 && scan.result.count <= MAX_FILES;
+    close(pair[0]);
+    return ok;
+}
 
 static void *scan_usb(void *unused)
 {
     (void)unused;
-    scan.count = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR, scan.entries, scan.drive);
+    if (!run_scan())
+        scan.result.count = -1;
     atomic_store(&scan.done, true);
     return NULL;
 }
@@ -447,9 +499,10 @@ static void refresh_usb(void)
             return;
         }
         lv_obj_clean(file_list);
-        file_entries = scan.entries;
-        file_count = scan.count < 0 ? 0 : scan.count;
-        draw_file_list(scan.count < 0 ? "update.incomplete" : "print.no_files");
+        file_entries = scan.result.entries;
+        file_count = scan.result.count < 0 ? 0 : scan.result.count;
+        draw_file_list(scan.pending ? "usb.waiting" :
+                       scan.result.count < 0 ? "update.incomplete" : "print.no_files");
     } else if (usb_media_id(-1) != listed_drive) {
         populate_file_list();
     }
@@ -474,6 +527,7 @@ static void populate_file_list(void)
     file_entries = NULL;
     if (scanning) {
         discard_scan = true;
+        atomic_store(&scan.cancel, true);
         draw_file_list("update.scanning");
         return;
     }
@@ -483,6 +537,7 @@ static void populate_file_list(void)
         pthread_t worker;
         scan.drive = listed_drive;
         discard_scan = false;
+        atomic_store(&scan.cancel, false);
         atomic_store(&scan.done, false);
         scanning = !pthread_create(&worker, NULL, scan_usb, NULL);
         if (scanning)
@@ -649,6 +704,10 @@ static lv_obj_t *print_create(void)
 
 static void print_destroy(void)
 {
+#ifdef DENEB_RAM_PREVIEW
+    if (scanning)
+        atomic_store(&scan.cancel, true);
+#endif
     print_screen = NULL;
     file_list = NULL;
     status_msg = NULL;

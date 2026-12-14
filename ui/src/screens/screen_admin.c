@@ -13,6 +13,10 @@
 #include "usb_media.h"
 static lv_obj_t *usb, *usb_text, *usb_message;
 static enum usb_status drive;
+static bool usb_available(void)
+{
+    return drive != USB_UNAVAILABLE && drive != USB_DRAINING;
+}
 #endif
 enum action {
     QUERY, SSH_ON, SSH_OFF, WEB_ON, WEB_OFF,
@@ -102,7 +106,7 @@ static void start(enum action action)
 #endif
         } else {
 #ifdef DENEB_RAM_PREVIEW
-            if (drive != USB_UNAVAILABLE) lv_obj_remove_state(usb, LV_STATE_DISABLED);
+            if (usb_available()) lv_obj_remove_state(usb, LV_STATE_DISABLED);
             else lv_label_set_text(usb_message, locale_get("usb.failed"));
 #endif
             if (had_ssh && ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
@@ -117,7 +121,7 @@ static void toggle(lv_event_t *event)
 {
 #ifdef DENEB_RAM_PREVIEW
     if (lv_event_get_target(event) == usb) {
-        if (drive != USB_UNAVAILABLE)
+        if (usb_available())
             start(drive == USB_CLOSED ? OPEN_USB : CLOSE_USB);
         return;
     }
@@ -146,9 +150,10 @@ static void refresh(void)
     lv_label_set_text(ssh_text, ssh_active == 0 ? "SSH disabled" : "Check SSH status");
     drive = state.usb;
     lv_label_set_text(usb_text, locale_get(drive == USB_OPEN || drive == USB_STALE ? "usb.eject" : "usb.open"));
-    lv_label_set_text(usb_message, locale_get(state.usb_failed || drive == USB_UNAVAILABLE || drive == USB_STALE
+    lv_label_set_text(usb_message, locale_get(drive == USB_DRAINING ? "usb.waiting" :
+        state.usb_failed || drive == USB_UNAVAILABLE || drive == USB_STALE
         ? "usb.failed" : drive == USB_OPEN ? "usb.ready" : "usb.closed"));
-    if (drive != USB_UNAVAILABLE) lv_obj_remove_state(usb, LV_STATE_DISABLED);
+    if (usb_available()) lv_obj_remove_state(usb, LV_STATE_DISABLED);
 #else
     if (ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
 #endif

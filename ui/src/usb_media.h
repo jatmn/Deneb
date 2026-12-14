@@ -5,9 +5,10 @@
 
 /* Called serially by the interactive RAM settings worker. */
 /* A stale volume still belongs to us. Only normal eject is permitted. */
-enum usb_status { USB_UNAVAILABLE, USB_CLOSED, USB_OPEN, USB_STALE };
+enum usb_status { USB_UNAVAILABLE, USB_CLOSED, USB_OPEN, USB_STALE, USB_DRAINING };
 enum usb_status usb_media_status(void);
 /* Zero unless the current drive is open and matches fd when supplied. */
 unsigned long long usb_media_id(int fd);
 bool usb_media_set(bool open_drive);
+int usb_scan_child(const char *drive);
 #endif

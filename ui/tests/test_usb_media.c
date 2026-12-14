@@ -221,6 +221,13 @@ static int mock_unmount(const char *dst, int flags)
 #define umount2 mock_unmount
 #include "../src/usb_media.c"
 
+static void *check_open(void *unused)
+{
+    (void)unused;
+    assert(usb_media_status() == USB_OPEN);
+    return NULL;
+}
+
 int main(void)
 {
     char tmp[] = "media-XXXXXX";
@@ -255,6 +262,19 @@ int main(void)
     assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
     alarm(0);
     stall = 0;
+    /* Simulate a child that has not yet left a kernel wait. Only
+     * refresh may clear the condition, and only after it exits. */
+    outstanding = fork();
+    assert(outstanding >= 0);
+    if (!outstanding) {
+        pause();
+        _exit(1);
+    }
+    assert(usb_media_status() == USB_DRAINING && !usb_media_set(true));
+    assert(!kill(outstanding, SIGKILL));
+    for (int i = 0; i < 500 && usb_media_status() == USB_DRAINING; ++i)
+        usleep(1000);
+    assert(!outstanding && usb_media_status() == USB_CLOSED);
     fail_move = 1;
     assert(!usb_media_set(true) && !opened && !rollback);
     assert(access(DENEB_USB_RECEIPT, F_OK) < 0 && errno == ENOENT);
@@ -271,7 +291,11 @@ int main(void)
     assert(!usb_media_id(12345));
     assert(!pthread_mutex_lock(&media_lock));
     assert(!usb_media_id(42));
+    pthread_t checker;
+    assert(!pthread_create(&checker, NULL, check_open, NULL));
+    usleep(10000);
     assert(!pthread_mutex_unlock(&media_lock));
+    assert(!pthread_join(checker, NULL));
     assert(!usb_media_set(true));
     replaced_pin = true;
     assert(!usb_media_set(false) && usb_media_status() == USB_OPEN);

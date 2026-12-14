@@ -13,6 +13,7 @@ unsigned long long usb_media_id(int fd) { (void)fd; return 0; }
 bool usb_media_set(bool open_drive) { (void)open_drive; return false; }
 #else
 #include "print_job_file.h"
+#include "usb_child.h"
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
@@ -75,6 +76,7 @@ static bool protected_mount(char *options)
 
 /* Retain the identity of our mount and of the disk it came from. The
  * source text in mountinfo can be a device path or an fd path. */
+static pid_t outstanding;
 static pthread_mutex_t media_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool current(unsigned long long expected);
 
@@ -208,9 +210,11 @@ static enum usb_status mounted_state(struct attachment *drive)
  * checking the mount. Never expose it before the final device check. */
 enum usb_status usb_media_status(void)
 {
-    if (pthread_mutex_trylock(&media_lock))
+    /* Only the settings worker waits for the lock. A simultaneous file
+     * identity check must not leave its controls permanently disabled. */
+    if (pthread_mutex_lock(&media_lock))
         return USB_UNAVAILABLE;
-    enum usb_status status = mounted_state(NULL);
+    enum usb_status status = usb_child_finished(&outstanding) ? mounted_state(NULL) : USB_DRAINING;
     pthread_mutex_unlock(&media_lock);
     return status;
 }
@@ -253,27 +257,10 @@ static bool empty_target(void)
 
 /* Creating the VFAT superblock can block on a bad stick. The child can
  * only prepare a detached filesystem. It can never publish a late mount. */
-#ifndef DENEB_USB_TIMEOUT_MS
-#define DENEB_USB_TIMEOUT_MS 4000
-#endif
-static pid_t outstanding;
-
-static long long milliseconds(void)
-{
-    struct timespec t;
-    if (clock_gettime(CLOCK_MONOTONIC, &t))
-        return -1;
-    return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
-}
-
 static bool create_filesystem(int fs, int block)
 {
-    if (outstanding) {
-        pid_t child = waitpid(outstanding, NULL, WNOHANG);
-        if (child != outstanding && !(child < 0 && errno == ECHILD))
-            return false;
-        outstanding = 0;
-    }
+    if (!usb_child_finished(&outstanding))
+        return false;
     char path[48];
     snprintf(path, sizeof(path), "/proc/self/fd/%d", block);
     if (syscall(SYS_fsconfig, fs, FSCONFIG_SET_FLAG, "ro", NULL, 0) ||
@@ -281,34 +268,10 @@ static bool create_filesystem(int fs, int block)
         syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "utf8", "1", 0) ||
         syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "umask", "077", 0))
         return false;
-    long long start = milliseconds();
-    if (start < 0)
-        return false;
     pid_t pid = fork();
     if (!pid)
         _exit(syscall(SYS_fsconfig, fs, FSCONFIG_CMD_CREATE, NULL, NULL, 0) ? 1 : 0);
-    if (pid < 0)
-        return false;
-    for (;;) {
-        int status;
-        pid_t reaped = waitpid(pid, &status, WNOHANG);
-        if (reaped == pid)
-            return WIFEXITED(status) && !WEXITSTATUS(status);
-        if (reaped < 0 && errno != EINTR)
-            return false;
-        long long now = milliseconds();
-        if (now < start || now - start >= DENEB_USB_TIMEOUT_MS)
-            break;
-        usleep(10000);
-    }
-    kill(pid, SIGKILL);
-    for (int i = 0; i < 10; ++i) {
-        if (waitpid(pid, NULL, WNOHANG) == pid)
-            return false;
-        usleep(5000);
-    }
-    outstanding = pid;
-    return false;
+    return pid > 0 && usb_child_wait(pid, &outstanding, NULL);
 }
 
 /* Reopening the device node must give the same Linux disk sequence.
@@ -412,7 +375,7 @@ static bool change_mount(bool open_drive)
         unlink(DENEB_USB_RECEIPT);
         return mounted_state(NULL) == USB_CLOSED;
     }
-    if (before != USB_CLOSED || !usb_partition() || !empty_target())
+    if (!usb_child_finished(&outstanding) || before != USB_CLOSED || !usb_partition() || !empty_target())
         return false;
     unsigned long long sequence;
     int fd = pin_partition(&sequence);

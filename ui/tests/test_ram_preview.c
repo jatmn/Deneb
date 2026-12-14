@@ -17,10 +17,8 @@
 
 extern const screen_ops_t screen_print;
 static unsigned inspections;
-static bool fail_read;
+static bool wrong_file_mount;
 static bool fail_worker;
-static atomic_bool hold_scan, reading;
-static pthread_t gui;
 int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
 int __wrap_pthread_create(pthread_t *id, const pthread_attr_t *attr,
                           void *(*worker)(void *), void *arg)
@@ -31,12 +29,12 @@ int __wrap_pthread_create(pthread_t *id, const pthread_attr_t *attr,
 struct dirent *__real_readdir(DIR *dir);
 struct dirent *__wrap_readdir(DIR *dir)
 {
-    if (atomic_load(&hold_scan)) {
-        assert(!pthread_equal(pthread_self(), gui));
-        atomic_store(&reading, true);
-        while (atomic_load(&hold_scan))
-            usleep(1000);
+    if (!access("hold-scan", F_OK)) {
+        assert(!close(open("reading", O_WRONLY | O_CREAT, 0600)));
+        sleep(20);
     }
+    bool fail_read = !access("fail-read", F_OK);
+    errno = 0;
     struct dirent *entry = __real_readdir(dir);
     if (!entry && fail_read)
         errno = EIO;
@@ -46,7 +44,9 @@ static _Atomic enum usb_status usb_state = USB_CLOSED;
 static atomic_uint mount_id = 10;
 unsigned long long usb_media_id(int fd)
 {
-    (void)fd;
+    struct stat st;
+    if (fd >= 0 && (fstat(fd, &st) || (wrong_file_mount && S_ISREG(st.st_mode))))
+        return 0;
     return usb_state == USB_OPEN ? atomic_load(&mount_id) : 0;
 }
 static bool usb_busy;
@@ -211,19 +211,24 @@ static void check_usb_review(void)
     assert(!has_text(root(), "test.gcode"));
     usb_state = USB_UNAVAILABLE;
     screen_print.refresh();
-    gui = pthread_self();
-    atomic_store(&hold_scan, true);
+    assert(!close(open("hold-scan", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     usb_state = USB_OPEN;
     screen_print.refresh();
-    for (int i = 0; i < 500 && !atomic_load(&reading); ++i)
+    for (int i = 0; i < 500 && access("reading", F_OK); ++i)
         usleep(1000);
-    assert(atomic_load(&reading));
+    assert(!access("reading", F_OK));
     screen_print.refresh();
     assert(has_text(root(), locale_get("update.scanning")));
     screen_mgr_pop();
+    /* Leaving cancels even when the read never returns. */
+    assert(!unlink("reading"));
     select_row(7, 1, "menu.print");
     refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
-    atomic_store(&hold_scan, false);
+    /* An unattended scan must time out too. */
+    finish_scan();
+    assert(has_text(root(), locale_get("update.incomplete")));
+    assert(!unlink("hold-scan") && !unlink("reading"));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(has_text(root(), "test.gcode"));
     const char *long_name = "usb/abcdefghijklmnopqrstuvwxyz-abcdefghijklmnopqrstuvwxyz-too-long.gcode";
@@ -245,11 +250,11 @@ static void check_usb_review(void)
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(lv_obj_get_child_count(lv_obj_get_child(root(), 1)) == 32);
-    fail_read = true;
+    assert(!close(open("fail-read", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(!has_text(root(), "test.gcode") && has_text(root(), locale_get("update.incomplete")));
-    fail_read = false;
+    assert(!unlink("fail-read"));
     for (int i = 1; i < 32; ++i) {
         snprintf(path, sizeof(path), "usb/test%d.gcode", i);
         assert(!unlink(path));
@@ -272,6 +277,12 @@ static void check_usb_review(void)
     finish_scan();
     assert(has_text(root(), locale_get("print.select_usb_file")));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    wrong_file_mount = true;
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    assert(has_text(root(), locale_get("print.changed")));
+    assert(!has_text(root(), locale_get("print.requirements")));
+    screen_mgr_pop();
+    wrong_file_mount = false;
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     assert(has_text(root(), locale_get("print.requirements")));
@@ -325,8 +336,13 @@ static void wait_for_storage(lv_obj_t *web, const char *message)
     assert(!has_text(root(), locale_get("admin.erase")));
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "--scan-usb")) {
+        usb_state = USB_OPEN;
+        mount_id = (unsigned)strtoul(argv[2], NULL, 10);
+        return usb_scan_child(argv[2]);
+    }
     char tmp[] = "./preview-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     lv_init();
@@ -410,9 +426,15 @@ int main(void)
     lv_obj_send_event(usb, LV_EVENT_CLICKED, NULL);
     wait_for_storage(web, locale_get("usb.closed"));
     assert(changes == 3 && usb_state == USB_CLOSED);
+    usb_state = USB_DRAINING;
+    select_row(9, -1, "settings.admin");
+    wait_for_storage(web, locale_get("usb.waiting"));
+    assert(lv_obj_has_state(usb, LV_STATE_DISABLED));
+    usb_state = USB_CLOSED;
     media = DENEB_SD_READY;
     select_row(9, -1, "settings.admin");
     wait_for_storage(web, "microSD ready on partition 2");
+    assert(!lv_obj_has_state(usb, LV_STATE_DISABLED));
     media = DENEB_SD_CHANGED;
     select_row(9, -1, "settings.admin");
     assert(!has_text(root(), "microSD ready on partition 2"));

@@ -4,6 +4,7 @@
   "usb.ready": "请从USB打印中选择文件。",
   "usb.closed": "USB 已关闭。请使用可信 FAT 盘。",
   "usb.failed": "USB 不可用。请刷新后重试。",
+  "usb.waiting": "USB 超时。请保持连接并刷新。",
   "settings.admin": "访问和存储",
   "admin.ssh": "请使用可信网络。开启 SSH 前，请更改公开的 root 密码 (deneb)。",
   "admin.unknown": "结果未知。重试前请检查设置。",
