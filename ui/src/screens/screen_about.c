@@ -81,11 +81,7 @@ static lv_obj_t *about_create(void)
     ui_create_divider(hero_card, 278);
 
     lv_obj_t *desc_lbl = lv_label_create(hero_card);
-#ifdef DENEB_IMAGE_BOOT
-    lv_label_set_text(desc_lbl, "UltiMaker 2+ Connect");
-#else
     lv_label_set_text(desc_lbl, locale_get("about.description"));
-#endif
     lv_obj_set_style_text_color(desc_lbl, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(desc_lbl, &deneb_font_12, 0);
     lv_obj_set_width(desc_lbl, 278);

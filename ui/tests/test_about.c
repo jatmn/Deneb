@@ -31,6 +31,8 @@ static void check(const char *content, const char *prefix)
     const char *platform = lv_label_get_text(lv_obj_get_child(card, 1));
     assert(!strncmp(platform, prefix, strlen(prefix)));
     assert(!strstr(platform, "Stock") && !strstr(platform, "extra"));
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(card, 3)),
+                   locale_get("about.description")));
     screen_about.destroy();
     lv_obj_delete(page);
     if (content)
@@ -50,6 +52,12 @@ int main(void)
           "OpenWrt 25.12.6  /  Linux ");
     check("DISTRIB_RELEASE='25.12.6' extra\n", "OpenWrt  /  Linux ");
     check(NULL, "OpenWrt  /  Linux ");
+    FILE *fr = fopen("fr.json", "wx");
+    assert(fr && fputs("{\"about.description\":\"Description en français\"}", fr) >= 0 && !fclose(fr));
+    assert(!locale_set("fr"));
+    assert(!strcmp(locale_get("about.description"), "Description en français"));
+    check("DISTRIB_RELEASE='25.12.6'\n", "OpenWrt 25.12.6  /  Linux ");
+    assert(!unlink("fr.json"));
     locale_deinit();
     lv_deinit();
     assert(!chdir("..") && !rmdir(tmp));
