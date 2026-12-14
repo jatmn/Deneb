@@ -60,6 +60,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"usb.ready", "Open Print from USB to review files."},
     {"usb.closed", "USB closed. Use a trusted FAT drive."},
     {"usb.failed", "USB unavailable or busy. Refresh and retry."},
+    {"usb.waiting", "USB timed out. Keep it connected and refresh."},
     {"admin.preview", "Preview (data / logs)"},
     {"admin.no_preview", "Card preview unavailable"},
     {"admin.unknown", "Outcome unknown. Check settings before retrying."},

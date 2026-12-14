@@ -18,6 +18,8 @@
 #include <spawn.h>
 #include <sys/socket.h>
 static unsigned long long listed_drive;
+static bool scanning, discard_scan;
+static bool start_scan(const char *name);
 #endif
 #include "misc/cache/instance/lv_image_cache.h"
 #include "print_state_rules.h"
@@ -142,8 +144,12 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
             (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
              deneb_print_job_file_has_extension(ent->d_name, ".ufp"))) {
             if (fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW)) {
+#ifdef DENEB_RAM_PREVIEW
                 ok = false;
                 break;
+#else
+                continue;
+#endif
             }
             if (!S_ISREG(entry.st_mode))
                 continue;
@@ -188,6 +194,10 @@ static void update_file_selection_styles(void)
 
 static void file_click_cb(lv_event_t *e)
 {
+#ifdef DENEB_RAM_PREVIEW
+    if (scanning)
+        return;
+#endif
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
     if (!file_entries || idx < 0 || idx >= file_count)
         return;
@@ -232,7 +242,11 @@ static void use_card(lv_event_t *event)
 #endif
 #endif
 
+#ifndef DENEB_RAM_PREVIEW
 static int preview_fd = -1;
+#else
+static bool preview_ready;
+#endif
 static print_preview_t review;
 
 #ifndef DENEB_RAM_PREVIEW
@@ -272,8 +286,10 @@ static lv_image_dsc_t picture = {
 
 static void close_review(void)
 {
+#ifndef DENEB_RAM_PREVIEW
     if (preview_fd >= 0) close(preview_fd);
     preview_fd = -1;
+#endif
     if (picture.data) {
         lv_image_cache_drop(&picture);
         free((void *)picture.data);
@@ -326,16 +342,19 @@ static lv_obj_t *open_review(void)
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(page, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     review_line(page, selected_name, UI_COLOR_CYAN);
-    char proc[48];
 #ifdef DENEB_RAM_PREVIEW
-    preview_fd = preview_open_on_drive(selected_path, &review, proc, listed_drive);
+    bool ready = preview_ready;
 #else
+    char proc[48];
     preview_fd = preview_open(selected_path, &review, proc);
+    bool ready = preview_fd >= 0;
 #endif
-    if (preview_fd < 0) {
+    if (!ready) {
         review_line(page, locale_get("print.changed"), UI_COLOR_WARN);
     } else if (deneb_print_job_file_has_extension(selected_path, ".ufp")) {
-        picture.data = preview_image(proc);
+#ifndef DENEB_RAM_PREVIEW
+        picture.data = deneb_print_job_file_read_ufp_thumbnail(proc);
+#endif
         if (picture.data)
             lv_image_set_src(lv_image_create(page), &picture);
         review_line(page, locale_get("print.archive"), UI_COLOR_WARN);
@@ -364,6 +383,8 @@ static void review_cb(lv_event_t *e)
 {
     (void)e;
 #ifdef DENEB_RAM_PREVIEW
+    if (scanning)
+        return;
     if (!listed_drive || usb_media_id(-1) != listed_drive) {
         populate_file_list();
         return;
@@ -371,12 +392,16 @@ static void review_cb(lv_event_t *e)
 #endif
     if (!selected_path[0])
         lv_label_set_text(status_msg, locale_get("print.select_first"));
-#ifndef DENEB_RAM_PREVIEW
+#ifdef DENEB_RAM_PREVIEW
+    else
+        lv_label_set_text(status_msg, locale_get(start_scan(selected_name) ?
+                          "update.scanning" : "update.incomplete"));
+#else
     else if (!backend_print_start_allowed())
         lv_label_set_text(status_msg, locale_get("material.busy"));
-#endif
     else
         screen_mgr_push(&screen_review);
+#endif
 }
 
 static void change_material_cb(lv_event_t *e)
@@ -428,28 +453,70 @@ struct listing {
 /* Only the child opens the USB directory. Exec gives it its own unlocked
  * media mutex. It must still verify the directory against the receipt and
  * the mount ID selected by the parent before reading any names. */
-int usb_scan_child(const char *drive)
+static bool send_packet(const void *data, size_t size)
+{
+    return send(STDOUT_FILENO, data, size, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)size;
+}
+
+int usb_scan_child(const char *drive, const char *name)
 {
     char *end;
     errno = 0;
     unsigned long long expected = strtoull(drive, &end, 10);
     if (!expected || *end || errno)
         return 1;
+    if (name) {
+        char path[MAX_FILE_PATH], proc[48];
+        if (strchr(name, '/') || strlen(name) >= MAX_FILENAME ||
+            !deneb_print_file_is_candidate(name) ||
+            snprintf(path, sizeof(path), "%s/%s", DENEB_PRINT_JOB_USB_SCAN_DIR, name) >= (int)sizeof(path))
+            return 1;
+        print_preview_t data;
+        int fd = preview_open_on_drive(path, &data, proc, expected);
+        if (fd < 0)
+            return 1;
+        unsigned char *pixels = deneb_print_job_file_has_extension(name, ".ufp") ?
+            deneb_print_job_file_read_ufp_thumbnail(proc) : NULL;
+        close(fd);
+        bool ok = send_packet(&data, sizeof(data)) &&
+                  (!pixels || send_packet(pixels, picture.data_size));
+        free(pixels);
+        return !ok;
+    }
     struct listing result = {0};
     result.count = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR, result.entries, expected);
-    return result.count < 0 || send(STDOUT_FILENO, &result, sizeof(result),
-                                    MSG_NOSIGNAL | MSG_DONTWAIT) != sizeof(result);
+    return result.count < 0 || !send_packet(&result, sizeof(result));
 }
 
 /* One worker supervises one scan. Closing the screen cancels it even if
  * readdir is still waiting. No worker ever holds an LVGL reference. */
 static struct {
     struct listing result;
+    char name[MAX_FILENAME];
+    print_preview_t metadata;
+    unsigned char *pixels;
+    bool ok;
     unsigned long long drive;
     pid_t pending;
     atomic_bool done, cancel;
 } scan;
-static bool scanning, discard_scan;
+
+static bool read_result(int fd)
+{
+    if (!scan.name[0])
+        return recv(fd, &scan.result, sizeof(scan.result), MSG_DONTWAIT | MSG_TRUNC) ==
+               sizeof(scan.result) && scan.result.count >= 0 && scan.result.count <= MAX_FILES;
+    if (recv(fd, &scan.metadata, sizeof(scan.metadata), MSG_DONTWAIT | MSG_TRUNC) != sizeof(scan.metadata))
+        return false;
+    if (deneb_print_job_file_has_extension(scan.name, ".ufp")) {
+        unsigned char *pixels = malloc(picture.data_size);
+        if (pixels && recv(fd, pixels, picture.data_size, MSG_DONTWAIT | MSG_TRUNC) == (ssize_t)picture.data_size)
+            scan.pixels = pixels;
+        else
+            free(pixels);
+    }
+    return true;
+}
 
 static bool run_scan(void)
 {
@@ -459,7 +526,7 @@ static bool run_scan(void)
         return false;
     char id[32];
     snprintf(id, sizeof(id), "%llu", scan.drive);
-    char *const args[] = {"deneb-ui", "--scan-usb", id, NULL};
+    char *const args[] = {"deneb-ui", "--scan-usb", id, scan.name[0] ? scan.name : NULL, NULL};
     char *const env[] = {NULL};
     posix_spawn_file_actions_t actions;
     pid_t pid = -1;
@@ -471,8 +538,7 @@ static bool run_scan(void)
     }
     close(pair[1]);
     bool ok = pid > 0 && usb_child_wait(pid, &scan.pending, &scan.cancel) &&
-        recv(pair[0], &scan.result, sizeof(scan.result), MSG_DONTWAIT | MSG_TRUNC) ==
-            sizeof(scan.result) && scan.result.count >= 0 && scan.result.count <= MAX_FILES;
+        read_result(pair[0]);
     close(pair[0]);
     return ok;
 }
@@ -480,10 +546,23 @@ static bool run_scan(void)
 static void *scan_usb(void *unused)
 {
     (void)unused;
-    if (!run_scan())
-        scan.result.count = -1;
+    scan.ok = run_scan();
     atomic_store(&scan.done, true);
     return NULL;
+}
+
+static bool start_scan(const char *name)
+{
+    pthread_t worker;
+    scan.drive = listed_drive;
+    snprintf(scan.name, sizeof(scan.name), "%s", name ? name : "");
+    discard_scan = false;
+    atomic_store(&scan.cancel, false);
+    atomic_store(&scan.done, false);
+    scanning = !pthread_create(&worker, NULL, scan_usb, NULL);
+    if (scanning)
+        pthread_detach(worker);
+    return scanning;
 }
 
 static void refresh_usb(void)
@@ -495,14 +574,27 @@ static void refresh_usb(void)
             return;
         scanning = false;
         if (discard_scan || usb_media_id(-1) != scan.drive) {
+            free(scan.pixels);
+            scan.pixels = NULL;
             populate_file_list();
+            return;
+        }
+        if (scan.name[0]) {
+            lv_label_set_text(status_msg, scan.pending ? locale_get("usb.waiting") : "");
+            if (scan.pending)
+                return;
+            preview_ready = scan.ok;
+            review = scan.metadata;
+            picture.data = scan.pixels;
+            scan.pixels = NULL;
+            screen_mgr_push(&screen_review);
             return;
         }
         lv_obj_clean(file_list);
         file_entries = scan.result.entries;
-        file_count = scan.result.count < 0 ? 0 : scan.result.count;
+        file_count = scan.ok ? scan.result.count : 0;
         draw_file_list(scan.pending ? "usb.waiting" :
-                       scan.result.count < 0 ? "update.incomplete" : "print.no_files");
+                       !scan.ok ? "update.incomplete" : "print.no_files");
     } else if (usb_media_id(-1) != listed_drive) {
         populate_file_list();
     }
@@ -525,6 +617,7 @@ static void populate_file_list(void)
      * Never offer local prints or prepare storage in the RAM preview. */
     file_count = 0;
     file_entries = NULL;
+    lv_label_set_text(status_msg, "");
     if (scanning) {
         discard_scan = true;
         atomic_store(&scan.cancel, true);
@@ -533,17 +626,8 @@ static void populate_file_list(void)
     }
     listed_drive = usb_media_id(-1);
     const char *empty_key = "preview.no_usb";
-    if (listed_drive) {
-        pthread_t worker;
-        scan.drive = listed_drive;
-        discard_scan = false;
-        atomic_store(&scan.cancel, false);
-        atomic_store(&scan.done, false);
-        scanning = !pthread_create(&worker, NULL, scan_usb, NULL);
-        if (scanning)
-            pthread_detach(worker);
-        empty_key = scanning ? "update.scanning" : "update.incomplete";
-    }
+    if (listed_drive)
+        empty_key = start_scan(NULL) ? "update.scanning" : "update.incomplete";
 #else
     const char *empty_key = "print.no_files";
 #ifdef DENEB_IMAGE_STORAGE

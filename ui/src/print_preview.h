@@ -90,28 +90,4 @@ static inline bool preview_current(const char *path, const print_preview_t *p)
 
 #endif
 
-static unsigned char *preview_image(const char *proc)
-{
-    char dir[] = "/tmp/deneb-preview-XXXXXX";
-    if (!mkdtemp(dir))
-        return NULL;
-    char path[64];
-    snprintf(path, sizeof(path), "%s/preview", dir);
-    unsigned char *pixels = NULL;
-    if (!deneb_print_job_file_extract_ufp_thumbnail(proc, path)) {
-        const size_t bytes = 116 * 116 * 2;
-        int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (fd >= 0) {
-            pixels = malloc(bytes);
-            if (pixels && read(fd, pixels, bytes) != (ssize_t)bytes) {
-                free(pixels);
-                pixels = NULL;
-            }
-            close(fd);
-        }
-    }
-    unlink(path);
-    rmdir(dir);
-    return pixels;
-}
 #endif

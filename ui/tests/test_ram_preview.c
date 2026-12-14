@@ -17,7 +17,6 @@
 
 extern const screen_ops_t screen_print;
 static unsigned inspections;
-static bool wrong_file_mount;
 static bool fail_worker;
 int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
 int __wrap_pthread_create(pthread_t *id, const pthread_attr_t *attr,
@@ -45,8 +44,16 @@ static atomic_uint mount_id = 10;
 unsigned long long usb_media_id(int fd)
 {
     struct stat st;
-    if (fd >= 0 && (fstat(fd, &st) || (wrong_file_mount && S_ISREG(st.st_mode))))
-        return 0;
+    if (fd >= 0) {
+        if (fstat(fd, &st))
+            return 0;
+        if (S_ISREG(st.st_mode) && !access("hold-file", F_OK)) {
+            assert(!close(open("reading-file", O_CREAT | O_WRONLY, 0600)));
+            sleep(20);
+        }
+        if (!access(S_ISDIR(st.st_mode) ? "wrong-directory" : "wrong-file", F_OK))
+            return atomic_load(&mount_id) + 1;
+    }
     return usb_state == USB_OPEN ? atomic_load(&mount_id) : 0;
 }
 static bool usb_busy;
@@ -228,6 +235,11 @@ static void check_usb_review(void)
     finish_scan();
     assert(has_text(root(), locale_get("update.incomplete")));
     assert(!unlink("hold-scan") && !unlink("reading"));
+    assert(!close(open("wrong-directory", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(has_text(root(), locale_get("update.incomplete")) && !has_text(root(), "test.gcode"));
+    assert(!unlink("wrong-directory"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(has_text(root(), "test.gcode"));
@@ -277,13 +289,25 @@ static void check_usb_review(void)
     finish_scan();
     assert(has_text(root(), locale_get("print.select_usb_file")));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
-    wrong_file_mount = true;
+    assert(!close(open("hold-file", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    for (int i = 0; i < 300 && access("reading-file", F_OK); ++i)
+        usleep(1000);
+    assert(!access("reading-file", F_OK) && has_text(root(), locale_get("update.scanning")));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(root(), "test.gcode"));
+    assert(!unlink("hold-file") && !unlink("reading-file"));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    assert(!close(open("wrong-file", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    finish_scan();
     assert(has_text(root(), locale_get("print.changed")));
     assert(!has_text(root(), locale_get("print.requirements")));
     screen_mgr_pop();
-    wrong_file_mount = false;
+    assert(!unlink("wrong-file"));
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     assert(has_text(root(), locale_get("print.requirements")));
     assert(has_text(root(), locale_get("preview.read_only")));
@@ -338,16 +362,18 @@ static void wait_for_storage(lv_obj_t *web, const char *message)
 
 int main(int argc, char **argv)
 {
-    if (argc == 3 && !strcmp(argv[1], "--scan-usb")) {
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--scan-usb")) {
+        assert(!setenv("PATH", "/nonexistent", 1));
         usb_state = USB_OPEN;
         mount_id = (unsigned)strtoul(argv[2], NULL, 10);
-        return usb_scan_child(argv[2]);
+        return usb_scan_child(argv[2], argv[3]);
     }
     char tmp[] = "./preview-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     lv_init();
     deneb_fonts_init();
     assert(!locale_init("en"));
+    assert(!strcmp(locale_get("usb.waiting"), "USB timed out. Keep it connected and refresh."));
     static uint16_t buffer[320 * 40];
     lv_display_t *display = lv_display_create(320, 240);
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);

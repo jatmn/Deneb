@@ -221,10 +221,13 @@ static int mock_unmount(const char *dst, int flags)
 #define umount2 mock_unmount
 #include "../src/usb_media.c"
 
+static atomic_bool started, finished;
 static void *check_open(void *unused)
 {
     (void)unused;
+    atomic_store(&started, true);
     assert(usb_media_status() == USB_OPEN);
+    atomic_store(&finished, true);
     return NULL;
 }
 
@@ -293,9 +296,13 @@ int main(void)
     assert(!usb_media_id(42));
     pthread_t checker;
     assert(!pthread_create(&checker, NULL, check_open, NULL));
+    while (!atomic_load(&started))
+        usleep(1000);
     usleep(10000);
+    assert(!atomic_load(&finished));
     assert(!pthread_mutex_unlock(&media_lock));
     assert(!pthread_join(checker, NULL));
+    assert(atomic_load(&finished));
     assert(!usb_media_set(true));
     replaced_pin = true;
     assert(!usb_media_set(false) && usb_media_status() == USB_OPEN);
