@@ -121,7 +121,9 @@ bool usb_media_root(unsigned long long expected, char *path, size_t size)
 static bool miss_identity;
 bool usb_media_lookup(unsigned long long *drive)
 {
-    *drive = !miss_identity && usb_present ? atomic_load(&mount_id) : 0;
+    /* A failed lookup must never be used as evidence that a disk is
+     * still present, even if the output holds the last valid sequence. */
+    *drive = usb_present ? atomic_load(&mount_id) : 0;
     return !miss_identity;
 }
 unsigned long long usb_media_id(int fd)
@@ -841,6 +843,7 @@ static void check_usb_review(void)
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     screen_review.refresh();
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && !has_text(root(), "test.gcode"));
+    assert(!has_text(root(), locale_get("preview.no_usb")) && !scanning && retry_listing);
     miss_identity = false;
     screen_print.refresh();
     finish_scan();

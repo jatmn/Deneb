@@ -2,12 +2,30 @@
 #undef NDEBUG
 #include "../src/screens/screen_print.c"
 #include <assert.h>
+#include <time.h>
 
 static bool fail_read, remove_candidate;
+static atomic_bool pause_read, entered;
 static int metadata_reads, job_type = -1;
+
+static long long now_ms(void)
+{
+    struct timespec now;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
+    return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
+}
+
 int __real_fstatat(int fd, const char *name, struct stat *st, int flags);
 int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags)
 {
+    if (atomic_load(&pause_read)) {
+        long long deadline = now_ms() + 5000;
+        atomic_store(&entered, true);
+        while (atomic_load(&pause_read)) {
+            assert(now_ms() < deadline);
+            usleep(1000);
+        }
+    }
     ++metadata_reads;
     return __real_fstatat(fd, name, st, flags);
 }
@@ -29,6 +47,49 @@ struct dirent *__wrap_readdir(DIR *dir)
         remove_candidate = false;
     }
     return entry;
+}
+
+static const char *finish_page(void)
+{
+    const char *notice;
+    long long deadline = now_ms() + 5000;
+    while (!poll_device_page(&notice)) {
+        assert(now_ms() < deadline);
+        usleep(1000);
+    }
+    return notice;
+}
+
+static const char *scan_device_files(bool refresh)
+{
+    discard_device_page();
+    queue_device_page(refresh);
+    return finish_page();
+}
+
+static void check_slow_page(void)
+{
+    discard_device_page();
+    file_offset = MAX_FILES;
+    atomic_store(&pause_read, true);
+    queue_device_page(false);
+    const char *notice;
+    assert(!poll_device_page(&notice));
+    long long deadline = now_ms() + 5000;
+    while (!atomic_load(&entered)) {
+        assert(now_ms() < deadline);
+        usleep(1000);
+    }
+    /* The UI can still refresh, leave and reopen Print during fstatat.
+     * Only the new first page can be published when the read returns. */
+    assert(!poll_device_page(&notice) && !file_entries && !file_count);
+    discard_device_page();
+    file_offset = 0;
+    queue_device_page(true);
+    assert(!poll_device_page(&notice) && device_queued && device_running);
+    atomic_store(&pause_read, false);
+    assert(!finish_page() && file_count == MAX_FILES && more_files);
+    assert(!device_queued && !device_running);
 }
 
 static void check_file_sources(void)
@@ -72,6 +133,7 @@ static void check_file_sources(void)
             assert(!scan_device_files(true) && file_count == MAX_FILES && !more_files);
     }
     assert(!scan_device_files(true) && file_count == MAX_FILES && more_files);
+    check_slow_page();
     print_file_entry_t first[MAX_FILES];
     memcpy(first, file_entries, sizeof(first));
     file_offset = MAX_FILES;
@@ -120,8 +182,7 @@ static void check_file_sources(void)
     assert(!strcmp(scan_device_files(true), "print.local_incomplete") && !file_count && !fail_read);
     assert(!unlink("local/saved.gcode") && !rmdir("local"));
     assert(!fchdir(cwd) && !close(cwd) && !rmdir(tmp));
-    free(file_entries);
-    file_entries = NULL;
+    discard_device_page();
 }
 
 int main(void)
