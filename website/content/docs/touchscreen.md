@@ -74,8 +74,15 @@ or the modal buttons to step through the filtered gallery.
 
 ## Interactive development screens
 
-The interactive build groups supported materials by brand, type and
-color. Review the material and nozzle before confirming a USB job.
+In the interactive build, open **Material → Set Material** and choose
+a brand, type and color. Use the arrows to page through 16 choices at a
+time. Tap the heading to go back one level. **Refresh** reloads the
+catalog and returns to the first page of brands without changing your
+selection. The picker supports the built-in materials and up to 256
+profiles on the approved microSD card. Only profiles with a valid
+material ID and displayable brand, type and color appear.
+
+Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.
 

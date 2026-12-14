@@ -121,7 +121,7 @@ static void test_material_identity(void)
         "\",\"version\":47},{\"guid\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"version\":7}]"));
     assert(size == strlen(response));
     free(response);
-    material_browser_t b;
+    material_browser_t b = {0};
     browser_load(&b);
     assert(b.count == deneb_print_profile_material_choice_count() + 1);
     assert(!strcmp(b.entries[b.count-1].brand, "Sample") && browser_current(&b.entries[b.count-1]));
@@ -132,6 +132,7 @@ static void test_material_identity(void)
     assert(!strcmp(details.brand, "Generic") && !strcmp(details.type, "PLA"));
     catalog_row(upper, 7, "Tie");
     assert(!browser_current(&b.entries[b.count-1]));
+    browser_clear(&b);
     assert(!deneb_material_catalog_lookup(lower, &details) && !strcmp(details.brand, "Tie"));
     assert(!deneb_material_catalog_build_response("[]", "profiles", &response, &size));
     assert(!strncmp(response, "[{\"guid\"", 8) && strstr(response, upper) && !strstr(response, lower));
@@ -140,6 +141,42 @@ static void test_material_identity(void)
     catalog_row(upper, 0, NULL);
     catalog_row(builtin, 0, NULL);
     catalog_row(id, 0, NULL);
+    assert(!rmdir("profiles"));
+}
+
+static void test_full_catalog(void)
+{
+    assert(!mkdir("profiles", 0700));
+    char guid[64];
+    for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT; ++i) {
+        snprintf(guid, sizeof(guid), "%08x-0000-0000-0000-000000000001", i);
+        catalog_row(guid, 1, "Sample");
+    }
+    material_browser_t b = {0};
+    browser_load(&b);
+    assert(!b.limited && !b.unavailable && !leases);
+    assert(b.count == deneb_print_profile_material_choice_count() + DENEB_MATERIAL_CARD_LIMIT);
+    material_page_t brands = browser_page(&b);
+    assert(brands.pages == 1 && brands.count == 2);
+    b.filter[b.depth++] = brands.rows[1];
+    material_page_t types = browser_page(&b);
+    assert(types.pages == 1 && types.count == 1);
+    b.filter[b.depth++] = types.rows[0];
+    unsigned seen = 0;
+    for (;;) {
+        material_page_t colors = browser_page(&b);
+        assert(colors.count && colors.count <= MATERIAL_PAGE_SIZE);
+        for (unsigned i = 0; i < colors.count; ++i) {
+            const deneb_material_record_t *record = &b.entries[colors.rows[i]];
+            snprintf(guid, sizeof(guid), "%08x-0000-0000-0000-000000000001", seen++);
+            assert(!strcmp(record->guid, guid));
+            catalog_row(guid, 0, NULL);
+        }
+        if (++b.page[b.depth] == colors.pages)
+            break;
+    }
+    assert(seen == DENEB_MATERIAL_CARD_LIMIT);
+    browser_clear(&b);
     assert(!rmdir("profiles"));
 }
 
@@ -284,7 +321,7 @@ int main(void)
     close(fd);
     assert(!unlink("sample.gcode") && !unlink("archive.ufp"));
     add_material("Blue");
-    material_browser_t b;
+    material_browser_t b = {0};
     deneb_material_record_t rejected;
     char *stock = NULL;
     size_t length;
@@ -350,6 +387,7 @@ int main(void)
     add_material("malformed\"value");
     browser_load(&b);
     assert(b.count == deneb_print_profile_material_choice_count());
+    browser_clear(&b);
     char record[100];
     snprintf(record, sizeof(record), "profiles/%s.json", id);
     assert(!unlink(record));
@@ -358,6 +396,7 @@ int main(void)
     assert(deneb_material_catalog_lookup(id, &item));
     assert(!unlink(record) && !rmdir("profiles") && !unlink("fixture.xml"));
     test_material_identity();
+    test_full_catalog();
     test_catalog_guid_limit();
     assert(!chdir("/") && !rmdir(directory));
     return 0;

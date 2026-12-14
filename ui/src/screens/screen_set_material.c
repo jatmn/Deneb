@@ -25,26 +25,27 @@ static lv_obj_t *status_label = NULL;
 static lv_obj_t *material_list = NULL;
 static deneb_material_guid_t current_guid;
 
-static material_browser_t *browser;
-static lv_obj_t *filter_label;
+static material_browser_t browser;
+static lv_obj_t *filter_label, *previous, *next, *page_number;
 static void show_choices(void);
 
 static void choose(lv_event_t *event)
 {
     unsigned i = (unsigned)(uintptr_t)lv_event_get_user_data(event);
-    if (!browser || !browser_row(browser, i))
+    if (!browser_row(&browser, i))
         return;
-    if (browser->depth < 2) {
-        browser->filter[browser->depth++] = i;
+    if (browser.depth < 2) {
+        browser.filter[browser.depth++] = i;
+        browser.page[browser.depth] = 0;
         show_choices();
         return;
     }
-    const deneb_material_record_t *entry = &browser->entries[i];
+    const deneb_material_record_t *entry = &browser.entries[i];
     int result = browser_save(entry, current_guid);
     if (result < 0) {
         lv_label_set_text(status_label, locale_get(browser_save_error_key(result)));
         if (result == MATERIAL_STALE) {
-            browser_load(browser);
+            browser_load(&browser);
             show_choices();
         } else {
             lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
@@ -66,27 +67,38 @@ static void choose(lv_event_t *event)
 static void go_up(lv_event_t *e)
 {
     (void)e;
-    if (browser && browser->depth) {
-        --browser->depth;
+    if (browser.depth) {
+        --browser.depth;
         show_choices();
     }
 }
 
+static void turn_page(lv_event_t *event)
+{
+    lv_obj_t *button = lv_event_get_current_target_obj(event);
+    if (lv_obj_has_state(button, LV_STATE_DISABLED))
+        return;
+    unsigned *index = &browser.page[browser.depth];
+    if (button == previous)
+        --*index;
+    else
+        ++*index;
+    show_choices();
+}
+
 static void show_choices(void)
 {
-    if (!browser)
-        return;
     lv_obj_clean(material_list);
-    unsigned depth = browser->depth;
+    unsigned depth = browser.depth;
     if (depth) {
-        const char *brand = browser->entries[browser->filter[0]].brand;
-        const char *type = depth == 2 ? browser->entries[browser->filter[1]].type : "";
+        const char *brand = browser.entries[browser.filter[0]].brand;
+        const char *type = depth == 2 ? browser.entries[browser.filter[1]].type : "";
         lv_label_set_text_fmt(filter_label, LV_SYMBOL_LEFT " %s / %s%s%s", brand,
                               type, depth == 2 ? " / " : "",
                               locale_get(depth == 1 ? "material.type" : "material.color"));
     } else {
-        lv_label_set_text(filter_label, locale_get(browser->limited ? "material.limit" : "material.brand"));
-        if (browser->unavailable) {
+        lv_label_set_text(filter_label, locale_get(browser.limited ? "material.limit" : "material.brand"));
+        if (browser.unavailable) {
             lv_obj_t *warning = lv_label_create(material_list);
             lv_obj_set_width(warning, 300);
             lv_obj_set_style_text_font(warning, &deneb_font_12, 0);
@@ -94,10 +106,15 @@ static void show_choices(void)
             lv_label_set_text(warning, locale_get("storage.unavailable"));
         }
     }
-    for (unsigned i = 0; i < browser->count; ++i) {
-        const char *text = browser_row(browser, i);
-        if (!text) continue;
-        deneb_material_record_t *entry = &browser->entries[i];
+    material_page_t page = browser_page(&browser);
+    unsigned index = browser.page[depth];
+    lv_obj_set_state(previous, LV_STATE_DISABLED, !index);
+    lv_obj_set_state(next, LV_STATE_DISABLED, index + 1 >= page.pages);
+    lv_label_set_text_fmt(page_number, "%u / %u", page.pages ? index + 1 : 0, page.pages);
+    for (unsigned row = 0; row < page.count; ++row) {
+        unsigned i = page.rows[row];
+        const char *text = browser_row(&browser, i);
+        deneb_material_record_t *entry = &browser.entries[i];
         char color[64];
         if (depth == 2 && !deneb_print_profile_material_label_from_guid(entry->guid)) {
             snprintf(color, sizeof(color), "%s  ·  %.8s", text, entry->guid);
@@ -111,11 +128,26 @@ static void show_choices(void)
     lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
 }
 
+static void refresh_catalog(lv_event_t *event)
+{
+    (void)event;
+    browser_load(&browser);
+    deneb_print_profile_read_loaded_material_guid(current_guid, sizeof(current_guid));
+    lv_label_set_text(status_label, locale_get("material.current_unknown"));
+    for (unsigned i = 0; i < browser.count; ++i) {
+        const deneb_material_record_t *entry = &browser.entries[i];
+        if (!strcasecmp(current_guid, entry->guid)) {
+            lv_label_set_text_fmt(status_label, "%s / %s / %s", entry->brand, entry->type, entry->color);
+            break;
+        }
+    }
+    show_choices();
+}
+
 #ifndef DENEB_RAM_PREVIEW
 static void import_material_cb(lv_event_t *e)
 {
     (void)e;
-    if (!browser) return;
     lv_label_set_text(status_label, locale_get("material.importing"));
     int imported = 0;
 #ifdef DENEB_IMAGE_STORAGE
@@ -144,7 +176,7 @@ static void import_material_cb(lv_event_t *e)
             lv_label_set_text(status_label, message);
     } else
         lv_label_set_text_fmt(status_label, "%s: %d", locale_get("material.import"), imported);
-    browser_load(browser);
+    browser_load(&browser);
     show_choices();
 }
 
@@ -168,24 +200,27 @@ static lv_obj_t *set_material_create(void)
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
 
     ui_create_btn(screen, 300, 32, "", &deneb_font_12, UI_BTN_DEFAULT, go_up, NULL, &filter_label);
+    lv_obj_set_width(filter_label, 284);
+    lv_label_set_long_mode(filter_label, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_align(filter_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *controls = ui_create_transparent_box(screen, 300, 34);
+    lv_obj_set_flex_flow(controls, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(controls, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    previous = ui_create_btn(controls, 48, 34, LV_SYMBOL_LEFT, &deneb_font_14,
+                             UI_BTN_DEFAULT, turn_page, NULL, NULL);
+    page_number = lv_label_create(controls);
+    lv_obj_set_style_text_font(page_number, &deneb_font_12, 0);
+    lv_obj_set_style_text_color(page_number, lv_color_hex(UI_COLOR_TEXT), 0);
+    next = ui_create_btn(controls, 48, 34, LV_SYMBOL_RIGHT, &deneb_font_14,
+                         UI_BTN_DEFAULT, turn_page, NULL, NULL);
+    ui_create_btn(controls, 116, 34, locale_get("admin.refresh"), &deneb_font_12,
+                  UI_BTN_DEFAULT, refresh_catalog, NULL, NULL);
     material_list = ui_create_transparent_box(screen, 300, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(material_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_gap(material_list, 5, 0);
 
-    browser = calloc(1, sizeof(*browser));
-    if (!browser) {
-        lv_label_set_text(status_label, locale_get("settings.save_failed"));
-        return screen;
-    }
-    browser_load(browser);
-    deneb_print_profile_read_loaded_material_guid(current_guid, sizeof(current_guid));
-    lv_label_set_text(status_label, locale_get("material.current_unknown"));
-    for (unsigned i = 0; i < browser->count; ++i) {
-        const deneb_material_record_t *entry = &browser->entries[i];
-        if (!strcmp(current_guid, entry->guid))
-            lv_label_set_text_fmt(status_label, "%s / %s / %s", entry->brand, entry->type, entry->color);
-    }
-    show_choices();
+    refresh_catalog(NULL);
 
 #ifndef DENEB_RAM_PREVIEW
     ui_create_list_row(screen, 300, 36, LV_SYMBOL_DOWNLOAD, UI_COLOR_CYAN,
@@ -199,8 +234,8 @@ static lv_obj_t *set_material_create(void)
 
 static void set_material_destroy(void)
 {
-    free(browser);
-    browser = NULL;
+    browser_clear(&browser);
+    previous = next = page_number = NULL;
     filter_label = NULL;
     screen = NULL;
     status_label = NULL;

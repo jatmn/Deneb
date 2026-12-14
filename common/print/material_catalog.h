@@ -26,6 +26,7 @@ bool deneb_material_catalog_finish(DIR *entries, deneb_sd_lease_t *lease);
 #endif
 #define DENEB_MATERIAL_IMPORT_USB_ROOT "/mnt/sda1"
 #define DENEB_MATERIAL_IMPORT_MAX_DEPTH 4
+#define DENEB_MATERIAL_CARD_LIMIT 256
 
 typedef char deneb_material_guid_t[64];
 

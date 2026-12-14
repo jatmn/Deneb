@@ -127,7 +127,6 @@ static lv_obj_t *blank(void) { return ui_create_screen(0, 0, false); }
 #define LEAF(id) const screen_ops_t screen_##id = {.name = #id, .create = blank, .show_back = true}
 LEAF(status);
 LEAF(language);
-LEAF(set_material);
 LEAF(nozzle_size);
 static printer_state_t temperatures;
 const printer_state_t *backend_get_state(void) { return &temperatures; }
@@ -197,6 +196,93 @@ static bool has_text(lv_obj_t *obj, const char *text)
         if (has_text(lv_obj_get_child(obj, i), text))
             return true;
     return false;
+}
+
+/* Only the picker fixture has access to an approved catalog. */
+static bool catalog_present;
+static unsigned material_saves;
+int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    if (!catalog_present)
+        return DENEB_SD_LEASE_ABSENT;
+    lease->volume = open(".", O_RDONLY | O_DIRECTORY);
+    assert(lease->volume >= 0);
+    return 0;
+}
+
+bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
+{
+    return catalog_present && lease->volume >= 0;
+}
+
+void deneb_sd_release(deneb_sd_lease_t *lease)
+{
+    assert(lease->volume >= 0 && !close(lease->volume));
+    lease->volume = -1;
+}
+
+int deneb_settings_save(char *key, char *assignment)
+{
+    assert(!strcmp(key, DENEB_PROFILE_MATERIAL_KEY));
+    assert(!strcmp(assignment, DENEB_PROFILE_MATERIAL_KEY "=00000020-0000-0000-0000-000000000001"));
+    ++material_saves;
+    return 0;
+}
+
+static void check_material_pages(void)
+{
+    select_row(2, 1, "material.set");
+    lv_obj_t *controls = lv_obj_get_child(root(), 2);
+    lv_obj_t *back = lv_obj_get_child(controls, 0);
+    lv_obj_t *forward = lv_obj_get_child(controls, 2);
+    lv_obj_t *reload = lv_obj_get_child(controls, 3);
+    lv_obj_t *list = lv_obj_get_child(root(), 3);
+    assert(has_text(reload, locale_get("admin.refresh")) && has_text(list, "Generic"));
+    assert(!has_text(root(), locale_get("material.import")));
+    assert(lv_obj_has_state(back, LV_STATE_DISABLED) && lv_obj_has_state(forward, LV_STATE_DISABLED));
+    assert(!mkdir("profiles", 0700));
+    char path[80];
+    /* Seventeen brands plus Generic. The last has seventeen colors. */
+    for (unsigned i = 0; i <= 32; ++i) {
+        snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-000000000001.json", i);
+        FILE *file = fopen(path, "wx");
+        assert(file);
+        fprintf(file, "{\"guid\":\"%08x-0000-0000-0000-000000000001\",\"version\":1,"
+                      "\"brand\":\"Sample%02u\",\"type\":\"PETG\",\"color\":\"Blue%02u\"}",
+                i, i < 16 ? i : 16, i);
+        assert(!fclose(file));
+    }
+    catalog_present = true;
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    assert(has_text(controls, "1 / 2") && lv_obj_get_child_count(list) == 16);
+    assert(!has_text(list, "Sample16") && !lv_obj_has_state(forward, LV_STATE_DISABLED));
+    lv_obj_send_event(forward, LV_EVENT_CLICKED, NULL);
+    assert(has_text(controls, "2 / 2") && has_text(list, "Sample16"));
+    assert(lv_obj_has_state(forward, LV_STATE_DISABLED));
+    lv_obj_send_event(lv_obj_get_child(list, -1), LV_EVENT_CLICKED, NULL);
+    assert(has_text(controls, "1 / 1") && has_text(list, "PETG"));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    assert(has_text(controls, "1 / 2") && lv_obj_get_child_count(list) == 16);
+    lv_obj_send_event(forward, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_get_child_count(list) == 1 && has_text(controls, "2 / 2"));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    assert(material_saves == 1 && has_text(root(), "Sample16 / PETG / Blue32"));
+    select_row(4, 1, "material.set");
+    select_row(4, 1, "material.set");
+    assert(has_text(controls, "2 / 2") && has_text(list, "Sample16"));
+    lv_obj_send_event(back, LV_EVENT_CLICKED, NULL);
+    assert(has_text(controls, "1 / 2") && !has_text(list, "Sample16"));
+    catalog_present = false;
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    assert(material_saves == 1 && has_text(controls, "1 / 1"));
+    assert(lv_obj_get_child_count(list) == 1 && has_text(list, "Generic"));
+    assert(!has_text(root(), "Sample16 / PETG / Blue32"));
+    for (unsigned i = 0; i <= 32; ++i) {
+        snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-000000000001.json", i);
+        assert(!unlink(path));
+    }
+    assert(!rmdir("profiles"));
+    screen_mgr_pop();
 }
 
 static void locked(int row, const char *key)
@@ -609,8 +695,7 @@ int main(int argc, char **argv)
     check_thumbnail_exit();
     select_row(7, 2, "menu.material");
     locked(0, "material.load_change");
-    select_row(2, 1, "set_material");
-    screen_mgr_pop();
+    check_material_pages();
     screen_mgr_pop();
     check_temperatures();
     locked(4, "menu.jog");
