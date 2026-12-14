@@ -806,7 +806,11 @@ cp -- "$work_dir/.config" "$stage_dir/openwrt.config"
 deneb_commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)
 deneb_worktree_dirty=false
 if [ "$deneb_commit" != "unknown" ]; then
-    if [ -n "$(git -C "$repo_root" status --porcelain -- image/ common/ ui/ printsvc/ web/ dfsvc/ motion-controller/stock/ LICENSES/)" ]; then
+    source_changes=$(git -C "$repo_root" status --porcelain -- image/ common/ ui/ printsvc/ web/ dfsvc/ \
+        motion-controller/stock/ LICENSES/ assets/branding/deneb-boot-320x240.png \
+        assets/branding/deneb-splash.rgb565.sha256 tools/png-to-rgb565.c \
+        tools/check-{install-candidate,image-update,install-layout,stock-recovery}.sh)
+    if [ -n "$source_changes" ]; then
         deneb_commit="${deneb_commit}-dirty"
         deneb_worktree_dirty=true
     fi

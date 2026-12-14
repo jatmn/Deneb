@@ -90,6 +90,16 @@ unknown terms appear as `[filtered]` to keep paths out of the inventory.
 Review these packages, compound labels and `NOASSERTION` entries against
 their sources before distribution.
 
+The inventory also includes `deneb-source.tar.gz` with Deneb's application
+sources, patches, image recipe and notices from the recorded Git commit.
+Run the tool in a checkout containing that commit in its history. It checks
+the build checksums and matches the OpenWrt, packages feed and LVGL pins
+against that revision. The archive digest is in `build.json` and
+`SHA256SUMS`. Keep the matching build artifact for the resolved
+`openwrt.config` and profile flags. The archive omits upstream downloads,
+LVGL and the stock controller binary. The controller source gap remains
+open, and the archive alone cannot rebuild the image.
+
 Nothing in step 1 writes flash or publishes a release.
 
 **Keep USB storage disconnected until the bootloader

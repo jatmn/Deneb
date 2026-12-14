@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Consume only the local build output. Never source build metadata.
+# Use only the local build output and Git objects. Never source build metadata.
 set -euo pipefail
 export LC_ALL=C
 known_id='^(MIT|Zlib|MPL-2\.0|Apache-2\.0|BSD-[23]-Clause|ISC|0BSD|OpenSSL|L?GPL-(2\.0|3\.0)-(only|or-later)|LGPL-2\.1-(only|or-later))\z'
@@ -41,6 +41,7 @@ if [[ $# == 4 && $1 == --collect ]]; then
     exit
 fi
 [[ $# == 2 ]] || { echo 'usage: inventory.sh BUILD_DIRECTORY NEW_DIRECTORY' >&2; exit 1; }
+export GIT_NO_REPLACE_OBJECTS=1
 root=$(cd "$(dirname "$0")/.." && pwd)
 parent=$(realpath -e -- "$(dirname -- "$2")")
 destination="$parent/$(basename -- "$2")"
@@ -49,55 +50,87 @@ out=$(mktemp -d -- "$parent/.inventory.XXXXXXXX")
 trap 'rm -rf -- "$out"' EXIT
 cd -- "$1"
 field() {
-    local value
-    value=$(sed -n "s/^$1=//p" build-metadata.txt)
-    [[ $value =~ ^[a-f0-9]{40}$ ]] || { echo "missing or invalid $1" >&2; exit 1; }
-    printf '%s' "$value"
+    local -a values
+    local revision='^[a-f0-9]{40}$'
+    mapfile -t values < <(sed -n "s/^$1=//p" "$out/build-metadata.txt")
+    [[ ${#values[@]} == 1 && ${values[0]} =~ ${2:-$revision} ]] ||
+        { echo "missing, duplicate or invalid $1" >&2; exit 1; }
+    printf '%s' "${values[0]}"
 }
 sha() { sha256sum < "$1" | cut -c1-64; }
-set -- ./*.manifest
-[[ $# == 1 && -s $1 && ! -L $1 ]]
-manifest=$1
-[[ -f packages.json && -s packages.json && ! -L packages.json ]]
+# Read only known names. Never open a path supplied by SHA256SUMS.
+checked_hash() {
+    local name=${1#./} file=${2:-$1} digest recorded
+    [[ $name =~ ^[a-zA-Z0-9._+-]+$ && -f $file && -s $file && ! -L $file ]] || exit 1
+    digest=$(sha "$file") || exit 1
+    recorded=$(awk -v name="$name" '{f=$2; sub(/^\*?(\.\/)?/, "", f); if (f == name) print}' SHA256SUMS) || exit 1
+    if [[ $recorded != "$digest  $name" ]]; then
+        echo "missing, duplicate or mismatched build checksum for $name" >&2
+        exit 1
+    fi
+    printf '%s' "$digest"
+}
 [[ -f SHA256SUMS && ! -L SHA256SUMS ]]
-# Only the build checksum covers architecture and license. Check the same
-# private copy that feeds SPDX, without opening paths from the sums file.
-cat packages.json > "$out/packages.json"
-metadata=$(sha "$out/packages.json")
-recorded=$(awk '$2 ~ /^\*?(\.\/)?packages[.]json$/ {print}' SHA256SUMS)
-if [[ $recorded != "$metadata  packages.json" ]]; then
-    echo 'missing, duplicate or mismatched build checksum for packages.json' >&2
-    exit 1
-fi
-project "$manifest" < "$out/packages.json" > "$out/projected"
+set -- ./*.manifest
+[[ $# == 1 && -f $1 && ! -L $1 ]]
+manifest=$1
+for name in packages.json build-metadata.txt; do
+    [[ -f $name && ! -L $name ]]
+    cat "$name" > "$out/$name"
+done
+cat "$manifest" > "$out/manifest"
+checked_hash build-metadata.txt "$out/build-metadata.txt" >/dev/null
+metadata=$(checked_hash packages.json "$out/packages.json")
+manifest_digest=$(checked_hash "$manifest" "$out/manifest")
+project "$out/manifest" < "$out/packages.json" > "$out/projected"
 cmp -- "$out/packages.json" "$out/projected"
-rm -- "$out/projected"
+rm -- "$out/projected" "$out/manifest"
 set -- ./*.bin
 [[ $# == 1 && -s $1 && ! -L $1 ]]
 binary=$1
+field deneb_worktree_dirty '^false$' >/dev/null
 commit=$(field deneb_commit)
 openwrt=$(field openwrt_commit)
 packages=$(field openwrt_packages_feed_commit)
 lvgl=$(field lvgl_commit)
+git -C "$root" merge-base --is-ancestor "$commit" HEAD
+pins=$(git -C "$root" cat-file blob "$commit:image/openwrt-pin.sh")
+if [[ $(sed -n 's/^OPENWRT_COMMIT=//p' <<< "$pins") != "$openwrt" ||
+      $(sed -n 's/^OPENWRT_PACKAGES_FEED_COMMIT=//p' <<< "$pins") != "$packages" ||
+      $(git -C "$root" ls-tree "$commit" -- ui/lib/lvgl) != "160000 commit $lvgl"$'\t'ui/lib/lvgl ]]; then
+    echo 'build revisions disagree with the Deneb source pins' >&2
+    exit 1
+fi
 created=$(git -C "$root" show -s --format=%ct "$commit")
 created=$(date -u -d "@$created" +%FT%TZ)
 candidate=''
-if grep -qx 'install_candidate=1' build-metadata.txt; then
-    [[ -f deneb-squashfs.candidate && -s deneb-squashfs.candidate && ! -L deneb-squashfs.candidate ]]
-    candidate=$(sha deneb-squashfs.candidate)
+candidate_mode=$(field install_candidate '^[01]$')
+if [[ $candidate_mode == 1 ]]; then
+    candidate=$(checked_hash deneb-squashfs.candidate)
 elif [[ -e deneb-squashfs.candidate || -L deneb-squashfs.candidate ]]; then
     echo "unexpected install candidate" >&2
     exit 1
 fi
-digest=$(sha "$binary")
-manifest_digest=$(sha "$manifest")
-config_digest=$(sha openwrt.config)
+rm -- "$out/build-metadata.txt"
+digest=$(checked_hash "$binary")
+config_digest=$(checked_hash openwrt.config)
+
+# Export the tracked Deneb sources and recipe at the build revision. Gitlinks
+# carry no source bytes. Keep the stock HEX out of this source archive.
+git -C "$root" -c tar.umask=0022 -c core.autocrlf=false archive --format=tar --prefix=deneb/ "$commit" -- \
+    common dfsvc printsvc ui web image ':!ui/lib/lvgl' .gitmodules \
+    assets/branding/deneb-boot-320x240.png assets/branding/deneb-splash.rgb565.sha256 \
+    tools/png-to-rgb565.c tools/check-{install-candidate,image-update,install-layout,stock-recovery}.sh \
+    LICENSE LICENSES REUSE.toml notices THIRD_PARTY_NOTICES.md COMPLIANCE.md \
+    docs/SOURCE_PROVENANCE.md motion-controller/stock/README.md |
+    gzip -n > "$out/deneb-source.tar.gz"
+source_digest=$(sha "$out/deneb-source.tar.gz")
 jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lvgl "$lvgl" \
-    --arg metadata "$metadata" \
+    --arg metadata "$metadata" --arg source "$source_digest" \
     --arg candidate "$candidate" --arg binary "$digest" --arg manifest "$manifest_digest" --arg config "$config_digest" \
     '{channel:"development",installable:false,rollback:"blocked",board:"ultimaker,um2-connect",
       revisions:{deneb:$deneb,openwrt:$os,packages:$feed,lvgl:$lvgl},
-      sha256:{ramboot:$binary,manifest:$manifest,config:$config,packages:$metadata}} |
+      sha256:{ramboot:$binary,manifest:$manifest,config:$config,packages:$metadata,deneb_source:$source}} |
     if $candidate == "" then . else .sha256.install_candidate=$candidate end' > "$out/build.json"
 identity=$(sha "$out/build.json")
 jq -S --arg known "$known_id" --arg commit "$commit" --arg identity "$identity" \
@@ -114,7 +147,7 @@ jq -S --arg known "$known_id" --arg commit "$commit" --arg identity "$identity" 
         licenseComments:("APK license field: "+(.value.license // "unavailable"))})) as $deps |
     {spdxVersion:"SPDX-2.3", dataLicense:"CC0-1.0", SPDXID:"SPDXRef-DOCUMENT",
      name:"Deneb RAM image",documentNamespace:("https://deneb3d.dev/spdx/"+$identity),
-     creationInfo:{created:$created,creators:["Tool: deneb-inventory-2"]},
+     creationInfo:{created:$created,creators:["Tool: deneb-inventory-3"]},
      documentDescribes:["SPDXRef-Image"],
      packages:([package + {name:"Deneb",versionInfo:$commit,SPDXID:"SPDXRef-Image",
         checksums:[{algorithm:"SHA256",checksumValue:$digest}]}]+$deps),
@@ -122,6 +155,10 @@ jq -S --arg known "$known_id" --arg commit "$commit" --arg identity "$identity" 
                                  relatedSpdxElement:.SPDXID}]}' "$out/packages.json" > "$out/packages.spdx.json"
 cat > "$out/SOURCES.txt" <<EOF2
 Developer RAM build $identity
+deneb-source.tar.gz contains the Deneb application sources, image recipe,
+patches and notices at the revision below. Use the matching build artifact
+for openwrt.config and the build profile in build-metadata.txt.
+The archive excludes LVGL, upstream package downloads and the stock HEX.
 Deneb sources and license inventory https://github.com/jatmn/Deneb/tree/$commit
 OpenWrt https://github.com/openwrt/openwrt/tree/$openwrt
 Packages https://github.com/openwrt/packages/tree/$packages
@@ -133,9 +170,13 @@ The stock controller source is incomplete upstream. See the enclosed notice.
 No release or complete corresponding-source offer is available for this build.
 Do not install. Recovery and rollback remain unproven.
 EOF2
-cp -- "$root/motion-controller/stock/README.md" "$out/controller-notice.md"
-cp -R -- "$root/LICENSES" "$out/"
-(cd "$out" && sha256sum -- build.json packages.json packages.spdx.json SOURCES.txt controller-notice.md LICENSES/* > SHA256SUMS)
+git -C "$root" cat-file blob "$commit:motion-controller/stock/README.md" > "$out/controller-notice.md"
+mkdir "$out/LICENSES"
+git -C "$root" ls-tree -r --name-only "$commit" -- LICENSES | while IFS= read -r name; do
+    [[ $name =~ ^LICENSES/[A-Za-z0-9.+_-]+\.txt$ ]]
+    git -C "$root" cat-file blob "$commit:$name" > "$out/$name"
+done
+(cd "$out" && sha256sum -- build.json deneb-source.tar.gz packages.json packages.spdx.json SOURCES.txt controller-notice.md LICENSES/* > SHA256SUMS)
 # Publish on the same filesystem. A concurrent producer must not be
 # overwritten, even if its destination was absent at the first check.
 mv -nT -- "$out" "$destination"

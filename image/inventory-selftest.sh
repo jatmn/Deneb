@@ -7,9 +7,14 @@ trap 'rm -rf -- "$tmp"' EXIT
 commit=$(git -C "$here" rev-parse HEAD)
 cd "$tmp"
 mkdir build
-for rev in deneb openwrt openwrt_packages_feed lvgl; do
-    printf '%s_commit=%s\n' "$rev" "$commit"
-done > build/build-metadata.txt
+{
+    printf 'deneb_commit=%s\n' "$commit"
+    printf '%s\n' deneb_worktree_dirty=false install_candidate=0
+    git -C "$here" show "$commit:image/openwrt-pin.sh" |
+        sed -n -e 's/^OPENWRT_COMMIT=/openwrt_commit=/p' \
+               -e 's/^OPENWRT_PACKAGES_FEED_COMMIT=/openwrt_packages_feed_commit=/p'
+    printf 'lvgl_commit=%s\n' "$(git -C "$here" rev-parse "$commit:ui/lib/lvgl")"
+} > build/build-metadata.txt
 printf '%s\n' 'busybox - 1.1-r1' 'libstdcpp6 - 3~git' > build/test.manifest
 echo example > build/test.bin
 echo example > build/openwrt.config
@@ -61,7 +66,51 @@ reject_new no_package_checksum
 cat original.sums original.sums > build/SHA256SUMS
 reject_new duplicate_checksum
 cp original.sums build/SHA256SUMS
+for file in test.bin test.manifest openwrt.config build-metadata.txt; do
+    cp "build/$file" backup
+    echo changed >> "build/$file"
+    reject_new "stale-$file"
+    rm "build/$file"
+    ln -s ../backup "build/$file"
+    reject_new "symlink-$file"
+    rm "build/$file"
+    mv backup "build/$file"
+done
+for rev in openwrt openwrt_packages_feed lvgl; do
+    cp build/build-metadata.txt backup
+    sed -i "s/^${rev}_commit=.*/${rev}_commit=$commit/" build/build-metadata.txt
+    seal_build
+    reject_new "wrong-$rev"
+    mv backup build/build-metadata.txt
+done
+cp build/build-metadata.txt backup
+sed -i 's/deneb_worktree_dirty=false/deneb_worktree_dirty=true/' build/build-metadata.txt
+seal_build
+reject_new dirty
+cp backup build/build-metadata.txt
+echo 'deneb_commit=' >> build/build-metadata.txt
+seal_build
+reject_new duplicate_revision
+mv backup build/build-metadata.txt
+seal_build
 run a
+[[ $(jq -r .sha256.deneb_source a/build.json) == "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)" ]]
+grep -Fxq "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)  deneb-source.tar.gz" a/SHA256SUMS
+gzip -dc a/deneb-source.tar.gz > sources.tar
+[[ $(git get-tar-commit-id < sources.tar) == "$commit" ]]
+tar -tf sources.tar > members
+if grep -E 'cygnus-marlin[.]hex|/ui/lib/lvgl|^deneb/(build|dist)/' members; then exit 1; fi
+for file in image/build.sh image/config.seed image/patches/001-support-disabled-services.patch \
+            image/inventory.sh image/openwrt-pin.sh image/stage-packages.sh .gitmodules \
+            common/lodepng/lodepng.c ui/CMakeLists.txt printsvc/CMakeLists.txt web/CMakeLists.txt \
+            dfsvc/CMakeLists.txt assets/branding/deneb-boot-320x240.png tools/png-to-rgb565.c \
+            motion-controller/stock/README.md LICENSES/GPL-3.0-or-later.txt; do
+    git -C "$here" cat-file blob "$commit:$file" > expected
+    tar -xOf sources.tar "deneb/$file" | cmp expected -
+done
+tar -xOf sources.tar deneb/motion-controller/stock/README.md | cmp a/controller-notice.md -
+tar -xOf sources.tar deneb/LICENSES/GPL-3.0-or-later.txt | cmp a/LICENSES/GPL-3.0-or-later.txt -
+[[ ! -e a/build-metadata.txt && ! -L a/build-metadata.txt && ! -e a/manifest && ! -L a/manifest ]]
 for field in arch license; do
     jq -S --arg field "$field" '.[0][$field] = (if $field == "arch" then "all" else "MIT" end)' \
         a/packages.json > build/packages.json
@@ -133,14 +182,16 @@ diff -r a stale
 echo candidate > build/deneb-squashfs.candidate
 seal_build
 reject_new unexpected
-echo 'install_candidate=1' >> build/build-metadata.txt
+sed -i 's/^install_candidate=0$/install_candidate=1/' build/build-metadata.txt
 seal_build
 run candidate
 [[ $(jq -r .sha256.install_candidate candidate/build.json) == "$(sha256sum < build/deneb-squashfs.candidate | cut -c1-64)" ]]
+echo change >> build/deneb-squashfs.candidate
+reject_new stale_candidate
 rm build/deneb-squashfs.candidate
 seal_build
 reject_new missing
-sed -i '/^install_candidate=/d' build/build-metadata.txt
+sed -i 's/^install_candidate=1$/install_candidate=0/' build/build-metadata.txt
 echo x >> build/test.bin
 seal_build
 run c
@@ -148,4 +199,4 @@ run c
 echo 'busybox - 1.2-r1' >> build/test.manifest
 seal_build
 reject_new d
-echo 'PASS: installed package reconciliation, license projection, reproducibility and content binding'
+echo 'PASS: installed packages, license projection, pinned Deneb sources, reproducibility and content binding'

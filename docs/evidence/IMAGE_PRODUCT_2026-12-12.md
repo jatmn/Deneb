@@ -40,7 +40,7 @@ directory and a new output directory. The image workflow keeps that
 directory in a separate short-lived artifact. It includes an SPDX 2.3
 package inventory, the license texts in this repository, source revision
 links, controller notice and checksums. The build identifier is the SHA-256
-of `build.json`. It binds the source revisions, configuration, manifest,
+of `build.json`. It binds the source revisions, Deneb source archive, configuration, manifest,
 RAM image, optional install candidate and projected installed-package
 metadata in `packages.json`, including architecture and license labels.
 Machine paths and timing are excluded. The SPDX creation
@@ -63,6 +63,15 @@ The inventory self-test passed with exact SPDX architecture comments and
 rejected changed architecture or license values under the original build
 checksum. Recomputing the checksum for each change produced a distinct
 SPDX document namespace.
+
+### Host check on 2026-12-14
+
+The inventory self-test used synthetic build files and a real Deneb Git
+revision. It compared archived application, recipe, patch, artwork and
+notice files with the committed bytes. Reordering packages and changing
+build time produced identical archives. The tool rejected stale checksums,
+dirty build metadata and conflicting OpenWrt, feed and LVGL revisions.
+The archive excludes the controller HEX, LVGL and upstream downloads.
 
 ## Remaining gates
 
