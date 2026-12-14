@@ -625,6 +625,25 @@ bash tools/check-stock-recovery-selftest.sh
   for display, touch and GPIO driver strings in the kernel before the DTB.
   Only a target test can prove binding, output and input behaviour.
 
+## Checking a downloaded RAM image
+
+Check the workflow revision, artifact digest, file checksums and profile
+flags first. To inspect the actual board settings in a downloaded Ethernet
+RAM preview, install Debian's `device-tree-compiler` on the host and run
+this from the repository root with `image` set to the downloaded `.bin`.
+
+```sh
+bash image/check-ramboot.sh --image "$image" --embedded-dtb --ethernet-ram
+```
+
+Omit `--ethernet-ram` for the ordinary interactive preview. The checker
+looks for one aligned device tree in the last 64 KiB whose declared size
+ends exactly at the end of the file. It checks the kernel and board
+settings, including the Ethernet nodes and read-only flash partitions.
+This cannot authenticate the download or prove the printer will boot.
+The build still compares both parts against the separate kernel and
+device tree compiled by OpenWrt.
+
 ## Building locally on Linux
 
 Run `git submodule update --init ui/lib/lvgl` first. Local builds include
