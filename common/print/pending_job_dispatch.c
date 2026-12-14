@@ -19,6 +19,8 @@ static int dispatch_start(const deneb_pending_job_action_plan_t *pending_plan,
             pending_plan->cloud_job_id, 0.0f, 0.0f, &start_plan) < 0)
         return -1;
 
+    start_plan.tracker = pending_plan->tracker;
+    start_plan.attempt = pending_plan->attempt;
     return ops->send_job(ops->ctx, &start_plan);
 }
 

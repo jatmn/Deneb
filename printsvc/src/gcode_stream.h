@@ -4,10 +4,13 @@
 
 #include "gcode_rewrite.h"
 
+#include <stdatomic.h>
 #include <stddef.h>
+#include <sys/stat.h>
 
 typedef struct {
     int fd;
+    int sealed;
     char path[256];
     char read_buf[512];
     size_t read_pos;
@@ -22,9 +25,18 @@ typedef struct {
     int last_layer_zero;
     int last_time_elapsed_valid;
     float last_time_elapsed;
+    struct deneb_verified_blocks *verified;
 } deneb_gcode_stream_t;
 
 int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path);
+int deneb_gcode_stream_lease(int fd);
+/* 0 checked, 1 no executable commands, -1 failed, -2 review mismatch.
+ * Close the stream on any failure. A nonzero error line identifies bad input. */
+int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, int source_fd, const struct stat *original,
+                              const char *review, const atomic_bool *cancel, unsigned long *error_line);
+int deneb_gcode_stream_protected(const deneb_gcode_stream_t *stream);
+int deneb_gcode_stream_end_prepare(deneb_gcode_stream_t *stream);
+int deneb_gcode_stream_current(const deneb_gcode_stream_t *stream);
 int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t line_sz);
 int deneb_gcode_stream_last_wait(const deneb_gcode_stream_t *stream,
                                  int *wait_for_bed,

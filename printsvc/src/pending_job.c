@@ -103,7 +103,9 @@ int deneb_pending_job_serialize(const deneb_pending_job_t *job,
     int has_changes;
     int n;
 
-    if (!job || !out || out_sz == 0 || !job->path[0])
+    if (!job || !out || out_sz == 0 || !job->path[0] ||
+        !memchr(job->path, '\0', sizeof(job->path)) ||
+        !memchr(job->uuid, '\0', sizeof(job->uuid)))
         return -1;
 
     format_pending_created_at(job, created_at, sizeof(created_at));
@@ -220,7 +222,7 @@ int deneb_pending_job_serialize(const deneb_pending_job_t *job,
 }
 
 static int publish_job(const deneb_pending_job_t *job, const char *path,
-                       int *start_lock)
+                       int *start_lock, deneb_start_attempt_t *attempt)
 {
     if (!job)
         return -1;
@@ -237,11 +239,8 @@ static int publish_job(const deneb_pending_job_t *job, const char *path,
     /* Take the same start claim as Continue before releasing the queue
      * lock. A lost reply must not allow a second start from another client. */
     if (result == 0 && start_lock) {
-        deneb_pending_job_action_plan_t start = {
-            .kind = DENEB_PENDING_JOB_ACTION_START,
-            .tracker = job->tracker
-        };
-        if (deneb_pending_job_file_claim(fd, &start) == 0) {
+        if (deneb_pending_job_file_claim_start(fd, job->tracker, job->uuid,
+                                               job->path, attempt) == 0) {
             *start_lock = fd;
             return 0;
         }
@@ -253,15 +252,17 @@ static int publish_job(const deneb_pending_job_t *job, const char *path,
 
 int deneb_pending_job_write_file(const deneb_pending_job_t *job, const char *path)
 {
-    return publish_job(job, path, NULL);
+    return publish_job(job, path, NULL, NULL);
 }
 
-int deneb_pending_job_publish_start(const deneb_pending_job_t *job, int *start_lock)
+int deneb_pending_job_publish_start(const deneb_pending_job_t *job, int *start_lock,
+                                    deneb_start_attempt_t *attempt)
 {
-    if (!start_lock)
+    if (!start_lock || !attempt)
         return -1;
     *start_lock = -1;
-    return publish_job(job, DENEB_PENDING_JOB_PATH, start_lock);
+    *attempt = (deneb_start_attempt_t){0};
+    return publish_job(job, DENEB_PENDING_JOB_PATH, start_lock, attempt);
 }
 
 int deneb_pending_job_write_default(const deneb_pending_job_t *job)

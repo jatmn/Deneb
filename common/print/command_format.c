@@ -102,11 +102,14 @@ int deneb_command_format_reviewed_job(const char *path, const char *review,
     return (int)pos;
 }
 
-int deneb_command_format_job(const char *path, const char *source,
-                             const char *uuid, const char *cloud_job_id,
-                             float bed_target,
-                             float head_target, char *out, size_t out_sz)
+int deneb_command_format_job(const deneb_print_job_start_plan_t *plan,
+                             char *out, size_t out_sz)
 {
+    if (!plan)
+        return -1;
+    const char *path = plan->path, *source = plan->source;
+    const char *uuid = plan->uuid, *cloud_job_id = plan->cloud_job_id;
+    float bed_target = plan->bed_target, head_target = plan->nozzle_target;
     size_t pos = 0;
     char tmp[96];
 
@@ -137,6 +140,16 @@ int deneb_command_format_job(const char *path, const char *source,
         if (append(out, out_sz, &pos, ",\"cloud_job_id\":\"") != 0 ||
             append_escaped(out, out_sz, &pos, cloud_job_id) != 0 ||
             append(out, out_sz, &pos, "\"") != 0)
+            return -1;
+    }
+
+    if (plan->attempt.high) {
+        if (plan->tracker < 0 || !deneb_print_is_job_uuid(uuid))
+            return -1;
+        snprintf(tmp, sizeof(tmp), ",\"deneb_start\":\"%08x%016llx%016llx\"",
+                 (unsigned)plan->tracker, (unsigned long long)plan->attempt.high,
+                 (unsigned long long)plan->attempt.low);
+        if (append(out, out_sz, &pos, tmp))
             return -1;
     }
 

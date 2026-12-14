@@ -175,6 +175,13 @@ conflicts waiting for user confirmation, and starts no-conflict jobs with a
 native `JOB` command. The native `deneb-printsvc` milestone still owns the final
 driver-side replacement and live validation of this flow.
 
+In the full print service under development, Cura can report a successful
+upload while Deneb is still checking the file. If the file fails the
+check, the printer returns to idle and removes that job from the queue.
+Check the reported error, correct the file and upload it again. The print
+service also clears completed jobs even if the Web UI misses the end of
+the print.
+
 ### When a job still appears pending after Continue or Cancel
 
 If the print service accepts **Continue** or **Cancel** but the cluster API
@@ -191,9 +198,14 @@ already have acted. Check its actual state before making another choice.
 The touchscreen and API block a second **Continue** for the same job,
 even when the printer appears idle. You can still cancel a started job.
 A sent **Cancel** blocks both commands even if its reply is lost. An
-explicit refusal allows a new attempt. The safeguard
-survives a client restart while the queue and lock file remain. Clearing
-the queue or registering a new job resets it.
+explicit refusal because a previous check is still stopping leaves
+**Continue** available once that check exits. A file that fails validation
+must be corrected and uploaded again.
+
+If the print service itself restarts during a print, a queued entry may
+remain even after the service reports idle. Deneb keeps the claim to
+avoid starting the job twice. Check the printer and the job outcome
+before using the same recovery steps as for an unconfirmed **Continue**.
 
 If **Continue** is unconfirmed and no print starts, **Cancel** can fail
 because there is no active print to cancel. The touchscreen cannot clear

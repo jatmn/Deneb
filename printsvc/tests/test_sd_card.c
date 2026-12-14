@@ -424,18 +424,65 @@ static void check_acceptance(void)
 /* The fixture never touches the system thumbnail. */
 void __wrap_deneb_print_job_file_clear_active_thumbnail(void) {}
 
+static int admission_pipe[2], read_ready[2];
+static atomic_size_t stall_size;
+ssize_t __real_pread(int fd, void *buf, size_t size, off_t offset);
+ssize_t __wrap_pread(int fd, void *buf, size_t size, off_t offset)
+{
+    if (size && size == atomic_load(&stall_size)) {
+        atomic_store(&stall_size, 0);
+        assert(write(read_ready[1], "x", 1) == 1);
+        return read(admission_pipe[0], buf, size);
+    }
+    return __real_pread(fd, buf, size, offset);
+}
+
+static int accept_small(deneb_print_service_t *svc, const deneb_command_t *cmd,
+                        char *reply, size_t size)
+{
+    int rc = deneb_job_control_accept(svc, cmd, reply, size);
+    while (svc->job_check) {
+        usleep(1000);
+        rc = deneb_print_service_poll_job(svc);
+        if (rc < 0)
+            snprintf(reply, size, "%s", svc->status.error.detail);
+    }
+    return rc;
+}
+
+static void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *cmd,
+                             size_t read_size)
+{
+    char reply[128], ready;
+    assert(!pipe(admission_pipe) && !pipe(read_ready));
+    atomic_store(&stall_size, read_size);
+    while (deneb_job_control_accept(svc, cmd, reply, sizeof(reply))) {
+        assert(strstr(reply, "previous file check still stopping"));
+        usleep(1000);
+    }
+    assert(svc->job_check);
+    assert(read(read_ready[0], &ready, 1) == 1 && deneb_background_action_running(SD_LOCK));
+    assert(!deneb_job_control_abort(svc, reply, sizeof(reply)));
+    /* No data or EOF arrives before cancellation releases the card. */
+    while (deneb_background_action_running(SD_LOCK))
+        usleep(1000);
+    assert(!close(admission_pipe[0]) && !close(admission_pipe[1]));
+    assert(!close(read_ready[0]) && !close(read_ready[1]));
+    assert(!svc->flow.sent_count);
+}
+
 static void check_job(void)
 {
     deneb_print_service_t svc;
     deneb_print_service_init(&svc);
     char reply[128];
     deneb_command_t cmd = {.type = DENEB_COMMAND_JOB, .file = "test.gcode"};
-    assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
+    assert(accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(!deneb_background_action_running(SD_LOCK)); /* open failure */
 
     /* Linux opens a directory read-only, then fails the metadata read. */
     assert(!mkdir(cmd.file, 0700));
-    assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
+    assert(accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(strstr(reply, "failed to read print job file"));
     assert(svc.status.error.code == DENEB_ERROR_STORAGE);
     assert(!svc.job_active && !svc.job_prepare_stage && !svc.heater_wait.active);
@@ -444,20 +491,46 @@ static void check_job(void)
     assert(!deneb_background_action_running(SD_LOCK));
     assert(!rmdir(cmd.file));
 
+    /* Admission refusal and Stop during a longer scan both release the
+     * shared card lease without sending a job or cleanup command. */
+    put(cmd.file, "G1 X1\nG10\n");
+    assert(accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
+    assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 2"));
+    assert(!deneb_background_action_running(SD_LOCK));
+    FILE *job = fopen(cmd.file, "w");
+    assert(job && fprintf(job, ";%32768s\nG11\n", "") > 0 && !fclose(job));
+    stop_during_read(&svc, &cmd, 4096); /* metadata */
+    stop_during_read(&svc, &cmd, 32768 + 6); /* full parser */
+    deneb_command_t ufp = {.type = DENEB_COMMAND_JOB, .file = "test.ufp"};
+    job = fopen(ufp.file, "w");
+    assert(job && fprintf(job, ";%70000s\nM105\n", "") > 0 && !fclose(job));
+    stop_during_read(&svc, &ufp, 66000); /* heap-backed ZIP tail */
+    assert(!unlink(ufp.file));
+    while (deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply))) {
+        assert(strstr(reply, "previous file check still stopping"));
+        usleep(1000);
+    }
+    while (svc.job_check) {
+        deneb_print_service_poll_job(&svc);
+        usleep(1000);
+    }
+    assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.flow.sent_count);
+    assert(!deneb_background_action_running(SD_LOCK));
+
     /* An ordinary readable job without optional metadata is still valid. */
-    put(cmd.file, "; fixture\n");
+    put(cmd.file, "; fixture\nG1 X1\n");
     identity(CID, 'b');
-    assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
+    assert(accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(!svc.job_active && strstr(reply, "storage unavailable"));
     identity(CID, 'a');
-    assert(!deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)));
+    assert(!accept_small(&svc, &cmd, reply, sizeof(reply)));
     assert(svc.job_active && deneb_background_action_running(SD_LOCK));
     svc.status.fault = 1;
     assert(deneb_print_service_poll_job(&svc) < 0);
     assert(!deneb_background_action_running(SD_LOCK));
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
-    assert(!deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)));
+    assert(!accept_small(&svc, &cmd, reply, sizeof(reply)));
     deneb_print_service_close(&svc);
     assert(!deneb_background_action_running(SD_LOCK));
 }

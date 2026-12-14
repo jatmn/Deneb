@@ -2,7 +2,9 @@
 #ifndef DENEB_COMMON_PRINT_JOB_FILE_H
 #define DENEB_COMMON_PRINT_JOB_FILE_H
 
+#include "start_attempt.h"
 #include <stddef.h>
+#include <stdint.h>
 #include <stdatomic.h>
 
 #ifndef DENEB_PRINT_JOB_USB_SCAN_DIR
@@ -49,6 +51,8 @@ typedef struct {
     const char *cloud_job_id;
     float bed_target;
     float nozzle_target;
+    int tracker;
+    deneb_start_attempt_t attempt;
 } deneb_print_job_start_plan_t;
 
 typedef struct {
@@ -82,6 +86,8 @@ int deneb_print_job_file_metadata_extract_value(const char *buf,
  * negative on an argument or I/O error. Initialize meta before loading. */
 int deneb_print_job_file_metadata_load(const char *path,
                                        deneb_print_job_file_metadata_t *meta);
+/* Borrow the checked descriptor without moving its offset. */
+int deneb_print_job_file_metadata_fd(int fd, deneb_print_job_file_metadata_t *meta);
 int deneb_print_job_file_has_extension(const char *name, const char *extension);
 int deneb_print_job_file_replace_extension(const char *name,
                                            const char *extension,
@@ -97,6 +103,8 @@ deneb_ufp_model_result_t deneb_print_job_file_extract_ufp_model_gcode(
 unsigned char *deneb_print_job_file_read_ufp_thumbnail(const char *ufp_path);
 int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
                                                const char *out_path);
+/* Borrow both descriptors. The output is an empty private stage. */
+int deneb_print_job_file_extract_ufp_thumbnail_fd(int source, int output);
 void deneb_print_job_file_clear_active_thumbnail(void);
 int deneb_print_job_file_sanitize_name(const char *name, char *out,
                                        size_t out_sz);

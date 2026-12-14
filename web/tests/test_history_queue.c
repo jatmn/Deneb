@@ -13,8 +13,6 @@
 
 #ifdef TEST_HISTORY_STATUS
 #include "../src/backend_zmq.c"
-
-int deneb_pending_job_file_clear_default(void) { return 0; }
 #endif
 
 static bool present;
@@ -98,7 +96,8 @@ int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
 #ifdef TEST_HISTORY_STATUS
 static void already_printing(void)
 {
-    printer_state_t printing = {.is_printing = true, .filename = "fixture"};
+    printer_state_t printing = {.is_printing = true, .filename = "fixture",
+                                .uuid = "982cb02c-b934-499a-b670-5af4b5a9ac02"};
     printer_state_t idle = {0};
     /* An approved replacement could be present when the subscriber starts. */
     present = true;

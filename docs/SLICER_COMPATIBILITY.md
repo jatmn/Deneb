@@ -122,11 +122,45 @@ fixtures prove the combined behavior.
 - Publish the Deneb version, controller-firmware version, slicer version, and
   profile hash used for each accepted profile.
 
-## Known source discrepancy
+## Job checks in the full print service
 
-Current native prime, abort, pause, and resume paths (`printsvc/src/job_streamer.c`,
-`gcode_rewrite.c`, and `motion_policy.c`) emit `G10`, while public Connect
-source removed `G10` and `G11`. Existing Cura happy-path target evidence does
-not prove those individual commands behaved as intended. Resolve that
-discrepancy before publishing third-party profiles or treating the command
-table as a final allowlist.
+The service scans the open G-code file before job homing or heating. It uses
+the stream's command rules, including rejection of raw `G10`, `G11` and
+`M302`. This is a narrower check than the offline tool. It allows the
+existing `G280` prime marker. Deneb's [generated sequences omit
+`G10`](evidence/GENERATED_G10_2026-12-11.md).
+
+A successful request can reserve a job while the service is still checking
+the file. Stop cancels the check. A line rejected during admission leaves
+the job unstarted and reports its physical line number. The service also
+rejects files with no executable commands.
+
+When you review a G-code file, the touchscreen creates a token from the
+file identity and the first 128 KiB plus one lookahead byte. During
+admission the service recomputes that token from the identity and the
+buffers it parses. It rejects a mismatch and checks commands throughout
+the file, including those beyond the review window.
+
+Close any writer before starting a job. The full service normally takes
+a Linux read lease on the job file. It checks the lease and file metadata
+before homing. A lease break during preparation requests the normal Stop
+sequence. Job status retains the storage error after cleanup. Once
+preparation finishes, the service releases the lease.
+
+If the system reports that leases are unsupported, the service can copy
+up to 2 MiB to a private RAM file. It seals the copy against writes and
+resizing before reading metadata or parsing commands. It compares the
+source identity and every block with the copy before accepting the job.
+The touchscreen token still uses the original file identity. Printing
+uses the sealed copy, so later edits to the original have no effect.
+Larger jobs require lease support. A busy writer, a permission error or
+a failed copy or seal blocks admission.
+
+On either path, the service verifies each 64 KiB block against its
+admission SHA-256 before parsing those bytes for printing. Earlier
+commands may already have run when it reaches a changed block.
+
+Stop can interrupt reads of metadata, G-code, the RAM copy and thumbnail
+data during admission. Uninterruptible kernel I/O can delay cleanup.
+The reader keeps the card lock until it exits, blocking another job
+and card maintenance.

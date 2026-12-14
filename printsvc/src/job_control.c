@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "job_check.h"
 #include "job_control.h"
 
+#include "command_format.h"
 #include "command_reply.h"
 #include "error_map.h"
 #include "gcode_control.h"
@@ -9,7 +11,6 @@
 #include "motion_send_error.h"
 #include "motion_sender.h"
 #include "print_job_file.h"
-#include "print_job_review.h"
 #include "print_state_rules.h"
 #include "service_context.h"
 
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 static int job_control_abortable(const deneb_print_service_t *svc)
 {
@@ -31,11 +33,59 @@ static int job_control_abortable(const deneb_print_service_t *svc)
            svc->status.state == DENEB_PRINT_STATE_ABORTING;
 }
 
+/* No job commands have been sent. Preserve independently observed targets. */
+static void cancel_check(deneb_print_service_t *svc)
+{
+    float bed = svc->status.bed_t_set, head = svc->status.head_t_set;
+    deneb_job_check_cancel(svc);
+    deneb_gcode_stream_close(&svc->job_stream);
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_release(&svc->storage);
+#endif
+    svc->job_active = svc->job_prepare_stage = svc->abort_requested = 0;
+    deneb_heater_wait_init(&svc->heater_wait);
+    deneb_job_lifecycle_abort(&svc->status);
+    svc->status.bed_t_set = bed;
+    svc->status.head_t_set = head;
+    deneb_gcode_control_refresh_manual_status(svc);
+}
+
+static void apply_check_result(deneb_print_service_t *svc, const deneb_job_check_result_t *result)
+{
+    if (result->thumbnail[0] && rename(result->thumbnail, DENEB_ACTIVE_THUMB_PATH))
+        unlink(result->thumbnail);
+    svc->status.time_total = svc->status.time_left = svc->job_original_time_total = result->seconds;
+}
+
+int deneb_job_control_poll_check(deneb_print_service_t *svc)
+{
+    if (!svc || !svc->job_active || !svc->job_check)
+        return -1;
+    deneb_job_check_result_t result = {0};
+    int rc = deneb_job_check_poll(svc, &result);
+    if (rc > 0)
+        return 0;
+    if (rc < 0 || deneb_gcode_control_heater_targets_active(svc)) {
+        if (result.thumbnail[0])
+            unlink(result.thumbnail);
+        deneb_error_t error = rc < 0 ? svc->status.error :
+            deneb_error_make(DENEB_ERROR_COMMAND, "heating during print file check");
+        cancel_check(svc);
+        svc->status.error = error;
+        return -1;
+    }
+    apply_check_result(svc, &result);
+    svc->status.bed_t_set = svc->heater_wait.bed_target;
+    svc->status.head_t_set = svc->heater_wait.head_target;
+    svc->heater_wait.active = svc->heater_wait.wait_bed || svc->heater_wait.wait_head;
+    return 0;
+}
+
 int deneb_job_control_accept(deneb_print_service_t *svc,
                              const deneb_command_t *cmd,
                              char *reply, size_t reply_sz)
 {
-    deneb_print_job_file_metadata_t meta;
+    deneb_job_check_result_t result = {0};
 
     if (!svc || !cmd || !reply || reply_sz == 0)
         return -1;
@@ -65,49 +115,32 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     }
 
 #ifdef DENEB_IMAGE_STORAGE
-    if (svc->storage.lock >= 0 || deneb_sd_acquire(&svc->storage) < 0) {
+    if (svc->storage.lock >= 0) {
         deneb_command_reply_error(reply, reply_sz, "storage unavailable or maintenance active");
         return -1;
     }
 #endif
-    if (deneb_gcode_stream_open(&svc->job_stream, cmd->file) != 0) {
-#ifdef DENEB_IMAGE_STORAGE
-        deneb_sd_release(&svc->storage);
-#endif
-        svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE,
-                                             "failed to open job file");
-        deneb_command_reply_error(reply, reply_sz, "failed to open job file");
-        return -1;
-    }
-
-    deneb_print_job_file_metadata_init(&meta);
-    int metadata_result;
-    if (cmd->review[0]) {
-        char actual[65];
-        metadata_result = deneb_print_job_review(svc->job_stream.fd, &meta, actual);
-        if (metadata_result < 0 || strcmp(cmd->review, actual) ||
-            !deneb_print_job_file_has_extension(cmd->file, ".gcode")) {
-            deneb_gcode_stream_close(&svc->job_stream);
-#ifdef DENEB_IMAGE_STORAGE
-            deneb_sd_release(&svc->storage);
-#endif
-            deneb_command_reply_error(reply, reply_sz, "reviewed print file changed");
+    deneb_pending_job_key_t upload = {.tracker = cmd->tracker, .attempt = cmd->attempt};
+    if (cmd->attempt.high) {
+        snprintf(upload.uuid, sizeof(upload.uuid), "%s", cmd->uuid);
+        snprintf(upload.path, sizeof(upload.path), "%s", cmd->file);
+        int rc = deneb_pending_job_file_consume_start(&upload);
+        if (rc) {
+            deneb_command_reply_error(reply, reply_sz, rc == DENEB_COMMAND_STALE ?
+                                      "invalid or expired queue start" :
+                                      "queue storage unavailable");
             return -1;
         }
-    } else {
-        metadata_result = deneb_print_job_file_metadata_load(cmd->file, &meta);
     }
-    char bv_error[256] = "";
-    if (metadata_result < 0 ||
-        deneb_print_job_file_check_build_volume(&meta, bv_error, sizeof(bv_error)) < 0) {
-        deneb_gcode_stream_close(&svc->job_stream);
-#ifdef DENEB_IMAGE_STORAGE
-        deneb_sd_release(&svc->storage);
-#endif
-        const char *reason = metadata_result < 0 ? "failed to read print job file" : bv_error;
-        if (metadata_result < 0)
-            svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE, reason);
-        deneb_command_reply_error(reply, reply_sz, reason);
+    int check = deneb_job_check_begin(svc, cmd, &result);
+    /* Retire real file rejections even when they beat the RPC reply.
+     * Failure to launch a worker leaves Continue available for retry. */
+    if (cmd->attempt.high && check != DENEB_JOB_CHECK_REFUSED) {
+        svc->upload = upload;
+        svc->upload_cleanup_warned = 0;
+    }
+    if (check < 0) {
+        deneb_command_reply_error(reply, reply_sz, svc->status.error.detail);
         return -1;
     }
 
@@ -139,20 +172,31 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     deneb_job_lifecycle_start(&svc->status, cmd->file, cmd->source,
                               cmd->uuid, cmd->cloud_job_id,
                               cmd->bed_target, cmd->head_target);
-    if (deneb_print_job_file_has_extension(cmd->file, ".ufp"))
-        deneb_print_job_file_extract_ufp_thumbnail(cmd->file,
-                                                   DENEB_ACTIVE_THUMB_PATH);
-    if (metadata_result == 0 && meta.print_time_seconds > 0) {
-        svc->status.time_total = meta.print_time_seconds;
-        svc->status.time_left = meta.print_time_seconds;
-        svc->job_original_time_total = meta.print_time_seconds;
-    }
+    if (!check)
+        apply_check_result(svc, &result);
 
     deneb_heater_wait_start(&svc->heater_wait, svc->status.bed_t_set,
                             svc->status.head_t_set, 1.0f);
+    if (check) {
+        /* Large files reserve the job while the service checks the tail.
+         * Do not report or act on the requested targets until it passes. */
+        svc->heater_wait.active = 0;
+        svc->status.bed_t_set = svc->status.head_t_set = 0;
+    }
 
-    deneb_command_reply_ok(reply, reply_sz, "job accepted");
+    deneb_command_reply_ok(reply, reply_sz, check ? "checking job file" : "job accepted");
     return 0;
+}
+
+static void finish_abort(deneb_print_service_t *svc)
+{
+    /* Successful cleanup returns to idle. Keep the reason for an automatic
+     * Stop, but never carry an old error through an operator's Stop. */
+    deneb_error_t reason = svc->status.error;
+    deneb_job_lifecycle_abort(&svc->status);
+    if (svc->abort_for_storage)
+        svc->status.error = reason;
+    svc->abort_for_storage = false;
 }
 
 int deneb_job_control_abort(deneb_print_service_t *svc,
@@ -177,6 +221,11 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
         deneb_command_reply_error(reply, reply_sz, "no active print to abort");
         return -1;
     }
+    if (svc->job_check && !deneb_gcode_control_heater_targets_active(svc)) {
+        cancel_check(svc);
+        deneb_command_reply_ok(reply, reply_sz, "abort accepted");
+        return 0;
+    }
 
     if (!svc->job_active && !svc->serial_ready) {
         deneb_job_lifecycle_error(&svc->status, deneb_error_make(
@@ -186,6 +235,8 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
         return -1;
     }
 
+    svc->abort_for_storage = svc->job_active && svc->abort_requested &&
+                             svc->status.error.code == DENEB_ERROR_STORAGE;
     if (svc->job_active) {
         deneb_motion_policy_abort(&abort_policy);
     } else {
@@ -209,6 +260,7 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
         svc->pause_probe_deadline_ms < svc->abort_cleanup_deadline_ms)
         svc->abort_cleanup_deadline_ms = svc->pause_probe_deadline_ms;
     if (svc->job_active) {
+        deneb_job_check_cancel(svc);
         deneb_gcode_stream_close(&svc->job_stream);
         svc->job_active = 0;
     }
@@ -251,7 +303,7 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
         svc->abort_cleanup_pending = 0;
         svc->abort_cleanup_index = 0;
         svc->job_stream.line_number = 0;
-        deneb_job_lifecycle_abort(&svc->status);
+        finish_abort(svc);
         svc->job_started_at = 0;
         svc->job_elapsed_seconds = 0;
         svc->job_progress_started = 0;
@@ -334,7 +386,7 @@ int deneb_job_control_poll_abort_cleanup(deneb_print_service_t *svc)
     svc->heater_wait.active = 0;
     deneb_flow_clear_inflight(&svc->flow);
     svc->job_stream.line_number = 0;
-    deneb_job_lifecycle_abort(&svc->status);
+    finish_abort(svc);
     if (svc->status.manual_state == DENEB_MANUAL_CANCELLING)
         svc->status.manual_state = DENEB_MANUAL_CANCELLED;
     svc->job_started_at = 0;

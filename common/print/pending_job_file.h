@@ -2,7 +2,9 @@
 #ifndef DENEB_COMMON_PENDING_JOB_FILE_H
 #define DENEB_COMMON_PENDING_JOB_FILE_H
 
+#include "start_attempt.h"
 #include <stddef.h>
+#include <stdint.h>
 
 #ifndef DENEB_PENDING_JOB_PATH
 #define DENEB_PENDING_JOB_PATH "/tmp/deneb-cluster-print-job.json"
@@ -26,6 +28,14 @@ typedef struct {
     int invalid_changes;
 } deneb_pending_job_file_t;
 
+/* Continue can rewrite the record while retaining this upload identity. */
+typedef struct {
+    char path[256];
+    char uuid[64];
+    int tracker;
+    deneb_start_attempt_t attempt;
+} deneb_pending_job_key_t;
+
 typedef enum {
     DENEB_PENDING_JOB_ABSENT,
     DENEB_PENDING_JOB_TRACKED,
@@ -46,6 +56,7 @@ typedef struct {
     char uuid[64];
     char cloud_job_id[96];
     int tracker;
+    deneb_start_attempt_t attempt;
     int mark_handled_after_success;
     int clear_after_success;
 } deneb_pending_job_action_plan_t;
@@ -100,7 +111,9 @@ int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,
 /* The caller owns the metadata lock through claim, RPC and completion.
  * Claim returns one for an existing guard, negative on error. A guard
  * alone cannot tell us whether the previous action was accepted. */
-int deneb_pending_job_file_claim(int fd, const deneb_pending_job_action_plan_t *plan);
+int deneb_pending_job_file_claim_start(int fd, int tracker, const char *uuid,
+                                       const char *path, deneb_start_attempt_t *out);
+int deneb_pending_job_file_claim(int fd, deneb_pending_job_action_plan_t *plan);
 void deneb_pending_job_file_release_claim(int fd, const deneb_pending_job_action_plan_t *plan);
 int deneb_pending_job_file_finish_locked(
     const char *path, const deneb_pending_job_file_t *expected,
@@ -134,6 +147,15 @@ int deneb_pending_job_file_same_path(const char *pending_path,
 int deneb_pending_job_file_clear(const char *path);
 int deneb_pending_job_file_clear_default(void);
 int deneb_pending_job_file_rollback_upload(const char *uuid);
+/* Caller still holds the lock acquired when publishing this upload. */
+int deneb_pending_job_file_rollback_locked(int fd, const char *uuid);
+/* Only the single print service consumes a start, before checking its file.
+ * Returns 0 on success, DENEB_COMMAND_STALE for an absent, mismatched or
+ * consumed claim, and -1 if the claim could not be read or recorded. */
+int deneb_pending_job_file_consume_start(const deneb_pending_job_key_t *key);
+/* Returns 1 for a busy lock, 0 if cleared, DENEB_COMMAND_STALE for a
+ * missing or replaced job and -1 on error. */
+int deneb_pending_job_file_clear_key(const deneb_pending_job_key_t *key);
 /* Run the service check after validating the UUID, under the queue lock.
  * Only an explicit idle confirmation permits removal. */
 int deneb_pending_job_file_clear_if_idle(const char *uuid, int (*confirm_idle)(void));

@@ -2,7 +2,9 @@
 #ifndef DENEB_PRINTSVC_PENDING_JOB_H
 #define DENEB_PRINTSVC_PENDING_JOB_H
 
+#include "start_attempt.h"
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct {
     char path[256];
@@ -35,7 +37,8 @@ int deneb_pending_job_serialize(const deneb_pending_job_t *job,
 int deneb_pending_job_write_file(const deneb_pending_job_t *job,
                                  const char *path);
 /* On success the caller holds the queue lock through dispatch. */
-int deneb_pending_job_publish_start(const deneb_pending_job_t *job, int *start_lock);
+int deneb_pending_job_publish_start(const deneb_pending_job_t *job, int *start_lock,
+                                    deneb_start_attempt_t *attempt);
 int deneb_pending_job_write_default(const deneb_pending_job_t *job);
 
 #endif

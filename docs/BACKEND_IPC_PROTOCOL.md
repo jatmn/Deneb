@@ -79,8 +79,25 @@ reply uses the same stale status. Neither refusal changes the job.
 
 The touchscreen uses `REVIEWED_JOB` for local files. The service sets
 the USB source and default job UUID. It requires the exact shared frame
-format and never retries this as an ordinary `JOB`. Queued jobs retain
-their existing `JOB` format.
+format and never retries this as an ordinary `JOB`.
+
+For a queued `JOB`, the uploader or Continue dispatcher includes
+`deneb_start` as 40 lowercase hex digits. The first eight encode the
+nonnegative queue tracker. The final 32 encode a fresh 128-bit random
+value with a nonzero high word. If the kernel cannot supply randomness,
+the sender does not dispatch. Upgrade the service and both senders
+together. The earlier 24-digit development format is rejected.
+
+The sender holds the queue lock through dispatch. It stores a SHA-256
+digest binding the random value to the tracker, UUID and spool path in
+the lock file. The local RPC carries the random value. Keep it private.
+The single service command loop checks the live start claim and digest,
+then records the consumed digest separately before launching a worker.
+A missing, cancelled, mismatched or replayed claim returns
+`invalid or expired queue start`. A failure to open, read or update
+the claim returns `queue storage unavailable`. Both refusals occur
+before the file check starts. An ordinary `JOB` without this field
+has no authority to clear a queue record.
 
 The [review token](../common/print/print_job_review.c) is SHA-256 over
 the decimal device, inode, size, modification seconds and nanoseconds,
@@ -88,9 +105,11 @@ and change seconds and nanoseconds, each followed by an ASCII colon,
 then the first 131,073 bytes or the entire file if shorter. This covers
 the metadata scanner's 128 KiB and its one-byte lookahead. Each side
 checks the regular file's identity before and after reading it. The
-service computes the token from the opened stream descriptor and reads
-metadata via its own `/proc/self/fd` entry. A mismatch closes the
-stream before job preparation. The token is a change detector. It
+service reads metadata directly from the checked stream descriptor with
+`pread`. It uses the leased file or its sealed RAM copy for both metadata
+and parsing. It recomputes the token from the original file identity and
+the bytes read by the parser. A mismatch closes the stream before job
+preparation. The token is a change detector. It
 does not authenticate senders, cover later bytes of large files, or
 prevent writes to the opened file after admission.
 
@@ -148,6 +167,26 @@ The Cura cluster compatibility path also stores temporary pending-job metadata
 at `/tmp/deneb-cluster-print-job.json` so Cura-started jobs remain visible while
 Deneb validates metadata, waits for conflict confirmation, prepares, and
 preheats.
+
+The `checking job file` reply reserves the job while the full service
+checks the remaining commands. If the worker cannot start, Continue
+releases its claim so the operator can try again. Once the worker starts,
+even a file rejection before the reply counts as a checked job. On
+rejection, completion or Stop the service clears the record and action
+claims only if the UUID, spool path, tracker and dispatch digest still
+match under the queue lock. Idle polls retry lock contention and I/O
+errors until cleanup succeeds or the record is absent or replaced.
+
+The API status subscriber records history and never removes queue entries.
+Restarting the subscriber or missing an idle interval does not affect
+cleanup. If the print service itself restarts, its in-memory cleanup key
+is lost. The surviving claim blocks automatic retries. Use the
+[operator recovery procedure](../website/content/docs/cura-technical.md#when-a-job-still-appears-pending-after-continue-or-cancel)
+after verifying the outcome and confirming idle.
+
+The uploader can roll back an immediate refusal under its original
+dispatch lock. A late rejection leaves the spool file in place. The
+cluster Stop endpoint still matches the UUID for its own cleanup.
 
 `ui/src/backend_comm.c` and `web/src/backend_zmq.c` select native
 `deneb-printsvc` directly on status `5555` and command `5556` for

@@ -678,9 +678,7 @@ static int pending_dispatch_job(void *ctx,
     if (!plan)
         return -1;
     char msg[1024];
-    int len = deneb_command_format_job(plan->path, plan->source, plan->uuid, NULL,
-                                       plan->bed_target, plan->nozzle_target,
-                                       msg, sizeof(msg));
+    int len = deneb_command_format_job(plan, msg, sizeof(msg));
     return send_job_frame(plan->path, msg, len, sizeof(msg));
 }
 
