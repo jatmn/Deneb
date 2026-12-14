@@ -262,10 +262,12 @@ a complete replacement image with an independently tested recovery path.
    The first write to the printer's flash is the recovery proof of step 2.
    It uses the stock bootloader's own USB recovery to write UltiMaker's
    firmware file, so the way back is the first thing that is tried. That
-   route has not run on a printer
-   ([PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress), row 2). It is not
-   known-good before this write; the write is what has to prove it. If
-   that proof fails, no later step writes flash until it passes. A failed
+   route [restored stock firmware on one working printer with the legacy
+   Deneb overlay](evidence/STOCK_USB_RECOVERY_2026-12-13.md). Recovery
+   from an interrupted install and return from the new image still need
+   proof ([PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress), row 2).
+   The first-write exception does not extend to another write. If
+   recovery fails, no later step writes flash until it passes. A failed
    write can still leave the printer unusable until it is repaired; these
    conditions lower that risk and do not remove it.
 

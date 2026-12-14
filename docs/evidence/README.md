@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [STOCK_USB_RECOVERY_2026-12-13.md](STOCK_USB_RECOVERY_2026-12-13.md) | Step 2 automatic USB recovery from the legacy Deneb overlay to UltiMaker 1.5.3 on one working printer. The writable overlay was rebuilt |
 | [STOCK_RAM_MATCH_2026-12-13.md](STOCK_RAM_MATCH_2026-12-13.md) | Step 2 RAM read passed on one printer. The stock application length, CRC-32 and SHA-256 matched in one boot. Flash recovery remains untested |
 | [STOCK_RAM_HANDOFF_2026-12-13.md](STOCK_RAM_HANDOFF_2026-12-13.md) | Step 2 diagnostic booted after one authorized reconnect. The kernel rejected the length handoff. The separate count and checksum checks have host evidence only |
 | [STOCK_RAM_COUNTS_2026-12-13.md](STOCK_RAM_COUNTS_2026-12-13.md) | Step 2 on one printer. Repeated counts and the Deneb CRC matched. The host rejected the USB stop reply before the stock memory check |

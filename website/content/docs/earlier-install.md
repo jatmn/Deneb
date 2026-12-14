@@ -51,7 +51,7 @@ Which route you have depends on what the touchscreen shows.
   <div class="deneb-compare-card is-warn">
     <span class="deneb-compare-kicker">A .deneb package installed</span>
     <h3>The Deneb touchscreen is running</h3>
-    <p>Its <strong>Maintenance &gt; Update Firmware</strong> screen lists <code>.deneb</code> packages only and cannot install an <code>.img</code> file. Deneb has no tested route back from this state. Ask UltiMaker support how to recover the printer.</p>
+    <p>Its <strong>Maintenance &gt; Update Firmware</strong> screen lists <code>.deneb</code> packages only and cannot install an <code>.img</code> file. Ask UltiMaker support how to recover the printer.</p>
   </div>
 </div>
 
@@ -60,10 +60,11 @@ The official image and its checksum are linked in
 
 **Do not start the printer with reset held and USB storage connected.**
 On the test printer, the menu can time out and start USB recovery
-automatically, risking a firmware overwrite. The
-[reset-button recovery route](/docs/quick-start/#recovery-and-the-way-back)
-is still unproven. Verifying it is step 2 of the
-[image work](/docs/quick-start/#progress).
+automatically, risking a firmware overwrite. One supervised
+[reset-button recovery](/docs/quick-start/#recovery-and-the-way-back)
+restored UltiMaker 1.5.3 from the earlier Deneb install. The
+printer rebuilt its writable settings area. Settings may be lost.
+There is no supported self-service procedure yet.
 
 Factory reset on the Deneb touchscreen resets local settings. It does not put
 UltiMaker's firmware back.
