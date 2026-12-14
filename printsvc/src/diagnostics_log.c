@@ -280,10 +280,39 @@ static int normalize_log(int fd, off_t *size)
 }
 
 #ifdef DENEB_PRINTSVC_SD_LOG
-/* The single card writer only publishes a new generation after its first
- * complete record is durable. A crash can occupy one scratch slot, never
- * the live log name. Skip existing files, including empty ones. */
+/* The writer holds the log directory lock through publication. */
 static char stage[sizeof("." DENEB_SD_LOG_NAME ".00.tmp")];
+
+static bool owns_stage(int fd)
+{
+    struct stat opened, named;
+    return !fstat(fd, &opened) && opened.st_nlink == 1 &&
+           !fstatat(log_dir, stage, &named, AT_SYMLINK_NOFOLLOW) &&
+           opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
+}
+
+static int publish_stage(int fd)
+{
+    if (fsync(fd) || !owns_stage(fd) ||
+        renameat2(log_dir, stage, log_dir, DENEB_SD_LOG_NAME, RENAME_NOREPLACE))
+        return -1;
+    stage[0] = '\0';
+    return fsync(log_dir);
+}
+
+/* Recover a complete first record stranded before rename. Empty, partial
+ * and unrelated files cannot establish ownership and stay untouched. */
+static bool recoverable_stage(int fd)
+{
+    struct stat st;
+    deneb_diag_event_t record;
+    if (fstat(fd, &st) || st.st_size <= 0 || st.st_size >= (off_t)sizeof(record.text) ||
+        !deneb_sd_log_file_valid(log_dir, fd, &st, false) ||
+        read_log(fd, record.text, (size_t)st.st_size, 0))
+        return false;
+    return !memchr(record.text, '\0', (size_t)st.st_size) &&
+           memchr(record.text, '\n', (size_t)st.st_size) == record.text + st.st_size - 1;
+}
 
 static int stage_log(int flags)
 {
@@ -294,17 +323,22 @@ static int stage_log(int flags)
             return fd;
         if (errno != EEXIST)
             break;
+        struct stat st;
+        if (fstatat(log_dir, stage, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode))
+            continue;
+        fd = openat(log_dir, stage, flags);
+        if (fd < 0)
+            continue;
+        if (recoverable_stage(fd)) {
+            if (!publish_stage(fd))
+                return fd;
+            close(fd);
+            break;
+        }
+        close(fd);
     }
     stage[0] = '\0';
     return -1;
-}
-
-static bool owns_stage(int fd)
-{
-    struct stat opened, named;
-    return !fstat(fd, &opened) && opened.st_nlink == 1 &&
-           !fstatat(log_dir, stage, &named, AT_SYMLINK_NOFOLLOW) &&
-           opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
 }
 
 static void discard_stage(int fd)
@@ -324,7 +358,7 @@ static int open_log_file(const char *path, int create, off_t *size)
     bool created = false;
     if (fd < 0 && errno == ENOENT && create) {
         fd = stage_log(flags);
-        created = fd >= 0;
+        created = fd >= 0 && stage[0];
     }
 #else
     int fd = openat(log_dir, path, flags | (create ? O_CREAT : 0), 0664);
@@ -442,18 +476,14 @@ int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, 
     if (!rc) {
         rc = write_event(event, now);
         bool staged = stage[0] != '\0';
-        if (staged) {
-            if (rc || !event->length || fsync(diag_fd) || !owns_stage(diag_fd) ||
-                renameat2(dir, stage, dir, DENEB_SD_LOG_NAME, RENAME_NOREPLACE)) {
-                discard_stage(diag_fd);
-                rc = -1;
-            }
-            stage[0] = '\0';
+        if (staged && (rc || !event->length || publish_stage(diag_fd))) {
+            discard_stage(diag_fd);
+            rc = -1;
         }
         if (!rc && verify_write) {
             char tail[sizeof(event->text)];
             struct stat written, named;
-            if ((!staged && fsync(diag_fd)) || fsync(dir) || fstat(diag_fd, &written) ||
+            if ((!staged && (fsync(diag_fd) || fsync(dir))) || fstat(diag_fd, &written) ||
                 !deneb_sd_log_file_valid(dir, diag_fd, &written, false) ||
                 written.st_size != diag_bytes ||
                 fstatat(dir, DENEB_SD_LOG_NAME, &named, AT_SYMLINK_NOFOLLOW) ||

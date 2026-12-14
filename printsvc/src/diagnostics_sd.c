@@ -9,6 +9,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -74,7 +75,9 @@ static int store_event(const deneb_diag_event_t *event, bool verify_write)
     if (dir >= 0) {
         /* Only the manager's existing-card layout is mounted on hardware.
          * Reject nested mounts on a different device, including flash. */
-        if (current_directory(&lease, dir) &&
+        /* The lease is shared. Serialize rotation and scratch recovery
+         * with the console probe until close(dir) releases this lock. */
+        if (!flock(dir, LOCK_EX | LOCK_NB) && current_directory(&lease, dir) &&
             valid_slot(dir, DENEB_SD_LOG_NAME) &&
             valid_slot(dir, DENEB_SD_LOG_NAME DENEB_DIAG_PREVIOUS_SUFFIX) &&
             !deneb_diagnostics_write_sd_record(dir, event, verify_write) &&

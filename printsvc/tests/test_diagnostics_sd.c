@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -180,6 +181,20 @@ static void session_tests(void)
     syncs = 0;
     assert(attempt() && syncs == 3 && contains(CURRENT, "event=storage_probe"));
     assert(!unlink(CURRENT));
+
+    /* The production writer syncs the directory at publish, even without
+     * probe readback. A failed directory sync must leave the live file. */
+    int dir = open(LOGS, O_RDONLY | O_DIRECTORY);
+    assert(dir >= 0 && !flock(dir, LOCK_EX | LOCK_NB));
+    deneb_diag_event_t event = { .text = "event=log_open component=deneb-printsvc\n" };
+    event.length = strlen(event.text);
+    syncs = 0;
+    fail_sync = 2;
+    assert(deneb_diagnostics_write_sd_record(dir, &event, false) < 0 && syncs == 2);
+    assert(contains(CURRENT, "event=log_open"));
+    fail_sync = syncs = 0;
+    assert(!deneb_diagnostics_write_sd_record(dir, &event, false) && !syncs);
+    assert(!close(dir) && !unlink(CURRENT));
 }
 #else
 static void stalled_shutdown(void)
@@ -244,12 +259,47 @@ static void session_tests(void)
 }
 #endif
 
+static void recover_first_record(void)
+{
+    /* Fill every slot, including a partial Deneb record and a symlink.
+     * Only a complete, single-link first record may be published. */
+    char path[128];
+    for (unsigned i = 0; i < 16; ++i) {
+        snprintf(path, sizeof(path), LOGS "/." DENEB_SD_LOG_NAME ".%02x.tmp", i);
+        if (i == 0) {
+            assert(!symlink("missing", path));
+            continue;
+        }
+        FILE *file = fopen(path, "wx");
+        assert(file);
+        if (i == 1 || i == 15)
+            assert(fputs("event=log_open component=deneb-printsvc", file) >= 0);
+        if (i == 15)
+            assert(fputs(" recovered=yes\n", file) >= 0);
+        assert(!fclose(file));
+    }
+    int dir = open(LOGS, O_RDONLY | O_DIRECTORY);
+    assert(dir >= 0 && !flock(dir, LOCK_EX | LOCK_NB));
+    assert(!attempt() && access(CURRENT, F_OK) && contains(path, "recovered=yes"));
+    assert(!close(dir));
+    assert(attempt() && contains(CURRENT, "recovered=yes"));
+    assert(access(path, F_OK) && errno == ENOENT);
+    assert(!unlink(CURRENT));
+    for (unsigned i = 0; i < 15; ++i) {
+        snprintf(path, sizeof(path), LOGS "/." DENEB_SD_LOG_NAME ".%02x.tmp", i);
+        if (i == 1)
+            assert(contains(path, "component=deneb-printsvc"));
+        assert(!unlink(path));
+    }
+}
+
 int main(void)
 {
     char tmp[] = "/tmp/deneb-log-sd-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp));
     assert(!mkdir("card", 0700) && !mkdir(LOGS, 0700));
     session_tests();
+    recover_first_record();
 
     ready = false;
     assert(!attempt() && access(CURRENT, F_OK));
