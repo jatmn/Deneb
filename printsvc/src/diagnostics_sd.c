@@ -109,7 +109,7 @@ static void *run_writer(void *unused)
 {
     (void)unused;
     deneb_diag_event_t event;
-    bool failed = false;
+    bool reported = false, failed = false;
     for (;;) {
         unsigned session;
         struct iovec parts[] = {{&session, sizeof(session)}, {event.text, sizeof(event.text)}};
@@ -124,9 +124,13 @@ static void *run_writer(void *unused)
             continue;
         event.length = (size_t)n - sizeof(session);
         bool unavailable = store_event(&event, false) != 0;
-        if (unavailable && !failed)
-            fputs("deneb-printsvc: cannot save diagnostics, check microSD and log files\n", stderr);
-        failed = unavailable;
+        if (!reported || failed != unavailable) {
+            fputs(unavailable ?
+                  "deneb-printsvc: cannot save diagnostics, check microSD and log files\n" :
+                  "deneb-printsvc: microSD diagnostics writable\n", stderr);
+            reported = true;
+            failed = unavailable;
+        }
     }
     if (approval >= 0)
         close(approval);
