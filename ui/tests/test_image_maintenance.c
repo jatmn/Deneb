@@ -101,6 +101,7 @@ static void check_usb(void)
 {
     assert(count_candidates() == 0);
     assert(!mkdir("usb", 0700));
+    assert(count_candidates() == 0);
     char image[100] = "test";
     memcpy(image + sizeof(image) - 72, "DENEB002", 8);
     write_fixture("usb/omega2.bin", image, sizeof(image));
@@ -139,6 +140,8 @@ static void check_usb(void)
     screen_mgr_pop();
     char path[32];
     for (int i = 0; i < 129; i++) {
+        if (i == 128)
+            assert(count_candidates() == 0);
         snprintf(path, sizeof(path), "usb/%d", i);
         write_fixture(path, "", 0);
     }

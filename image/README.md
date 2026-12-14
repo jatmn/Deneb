@@ -100,7 +100,12 @@ Run the tool in a checkout containing that commit in its history. The
 checkout's `image/source-tree.sh` must match the build revision byte for
 byte. If it has changed, use a checkout of the build revision. The tool checks
 the build checksums and matches the OpenWrt, packages feed and LVGL pins
-against that revision. The archive digest is in `build.json` and
+against that revision. It checks the RAM profile against the image name,
+byte count and target build source. The resolved configuration must select
+the printer and initramfs. Only an install-candidate build may include
+SquashFS and it must include the corresponding candidate and checksum.
+These checks catch mixed build outputs. They do not authenticate an image.
+The archive digest is in `build.json` and
 `SHA256SUMS`. Keep the matching build artifact for the resolved
 `openwrt.config` and profile flags. The archive omits upstream downloads,
 LVGL and the stock controller binary. The controller source gap remains
@@ -396,6 +401,12 @@ mount of the first partition (`/dev/sda1`) with `nosuid,nodev,noexec`.
 The mount lasts only for that operation. Unplug the stick directly when
 done. The browser detects a replacement drive and clears the old selection.
 
+**Maintenance → Update Firmware → Scan USB** uses a separate temporary
+read-only mount. It counts regular files within the size limits that carry
+the `DENEB002` marker. More than 128 root entries, a read failure or a
+drive change invalidates the count. This host-tested preview does not
+verify signatures, check board compatibility or install anything.
+
 The preview never prepares a microSD card at startup. With separate owner
 permission to write to an existing, backed-up card, the console command
 `deneb-storage-session --use-existing` tries ext4 and VFAT in partition
@@ -457,6 +468,21 @@ Exit zero means the file checks passed. Record the final line.
 normal reboot. Even `prefix=changed_to_stock` needs
 separate [boot and functional evidence](../docs/evidence/STOCK_USB_RECOVERY_2026-12-13.md#target--what-changed).
 Keep the dumps private. This command accepts saved files only.
+
+For a readback captured **before Linux first starts** after recovery, check
+the entire payload instead. Use this mode only when the capture timing is
+known independently.
+
+```sh
+bash tools/check-stock-recovery.sh --compare-preboot STOCK.img BEFORE.bin PREBOOT.bin
+```
+
+This checks all 21,233,843 stock bytes, including the last 179 that Linux
+may later change, and the same protected regions. It excludes unused space
+after the payload inside the firmware partition. `payload=unchanged` gives
+no evidence of a write. `payload=changed_to_stock` means the earlier dump
+differed and the later payload matches. Neither result proves a successful
+boot or supplies the missing preboot capture from the earlier test.
 
 ## Unreliable USB serial adapters
 
@@ -647,6 +673,25 @@ bash tools/check-stock-recovery-selftest.sh
   default pin mux, GPIO consumers, fixed exports and disabled PWM. It looks
   for display, touch and GPIO driver strings in the kernel before the DTB.
   Only a target test can prove binding, output and input behaviour.
+
+## Checking a downloaded RAM image
+
+Check the workflow revision, artifact digest, file checksums and profile
+flags first. To inspect the actual board settings in a downloaded Ethernet
+RAM preview, install Debian's `device-tree-compiler` on the host and run
+this from the repository root with `image` set to the downloaded `.bin`.
+
+```sh
+bash image/check-ramboot.sh --image "$image" --embedded-dtb --ethernet-ram
+```
+
+Omit `--ethernet-ram` for the ordinary interactive preview. The checker
+looks for one aligned device tree in the last 64 KiB whose declared size
+ends exactly at the end of the file. It checks the kernel and board
+settings, including the Ethernet nodes and read-only flash partitions.
+This cannot authenticate the download or prove the printer will boot.
+The build still compares both parts against the separate kernel and
+device tree compiled by OpenWrt.
 
 ## Building locally on Linux
 

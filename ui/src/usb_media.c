@@ -11,10 +11,11 @@
 int usb_identity_child(void) { return 1; }
 bool usb_media_lookup(unsigned long long *drive) { *drive = 0; return true; }
 unsigned long long usb_media_id(int fd) { (void)fd; return 0; }
-bool usb_media_root(unsigned long long expected, char *path, size_t size)
+bool usb_media_on_mount(int fd) { (void)fd; return false; }
+unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 {
-    (void)expected; (void)path; (void)size;
-    return false;
+    (void)drive; (void)path; (void)size;
+    return 0;
 }
 #else
 #include "print_job_file.h"
@@ -196,14 +197,14 @@ static unsigned long long mount_number(int fd)
  * descriptors must belong to the detached mount it just created. */
 static unsigned long long scan_mount, scan_disk;
 
+bool usb_media_on_mount(int fd)
+{
+    return fd >= 0 && scan_mount && mount_number(fd) == scan_mount;
+}
+
 unsigned long long usb_media_id(int fd)
 {
-    if (fd < 0 || !scan_mount)
-        return 0;
-    unsigned long long sequence = disk_sequence();
-    if (sequence != scan_disk || mount_number(fd) != scan_mount)
-        return 0;
-    return sequence;
+    return usb_media_on_mount(fd) && disk_sequence() == scan_disk ? scan_disk : 0;
 }
 
 static bool partition_free(void)
@@ -264,18 +265,23 @@ static int pin_partition(unsigned long long *sequence)
     return fd;
 }
 
-/* One child scans one page or reviews one file. Keep the mount detached
+/* One child scans a directory or reviews one file. Keep the mount detached
  * throughout. Exiting the child drops its last reference, including on
  * cancellation, timeout or unplug. No mount is published to the system. */
-bool usb_media_root(unsigned long long expected, char *path, size_t size)
+unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 {
-    if (!expected || scan_mount || !path || !size ||
+    if (!drive || *drive < '1' || *drive > '9' || scan_mount || !path || !size)
+        return 0;
+    char *end;
+    errno = 0;
+    unsigned long long expected = strtoull(drive, &end, 10);
+    if (errno || *end || !expected ||
         disk_sequence() != expected || !partition_free())
-        return false;
+        return 0;
     unsigned long long sequence;
     int block = pin_partition(&sequence);
     if (block < 0)
-        return false;
+        return 0;
     int volume = -1;
     if (sequence == expected) {
         int fs = syscall(SYS_fsopen, "vfat", FSOPEN_CLOEXEC);
@@ -288,16 +294,16 @@ bool usb_media_root(unsigned long long expected, char *path, size_t size)
     }
     close(block);
     if (volume < 0)
-        return false;
+        return 0;
     unsigned long long mount = mount_number(volume);
     /* The final dot lets the directory open retain O_NOFOLLOW. */
     int n = snprintf(path, size, "/proc/self/fd/%d/.", volume);
     if (!mount || n < 0 || (size_t)n >= size || disk_sequence() != expected || !partition_free()) {
         close(volume);
-        return false;
+        return 0;
     }
     scan_disk = sequence;
     scan_mount = mount;
-    return true;
+    return scan_disk;
 }
 #endif
