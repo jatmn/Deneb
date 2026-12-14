@@ -917,6 +917,29 @@ static verify_result_t invalidate_firmware_cache(const peer_t *peer,
 
 #endif
 
+/* Compare every byte in the programmed span, including final padding. */
+static verify_result_t verify_flash_pages(const peer_t *peer, uint8_t *sequence,
+                                          const firmware_image_t *image)
+{
+    const uint32_t max_page = last_page(image);
+    uint8_t reply[RESPONSE_BYTES + 1];
+    for (uint32_t page = 0; page <= max_page; page += FLASH_PAGE_BYTES) {
+        verify_result_t result = read_flash_page(peer, sequence, page, reply);
+        if (result != VERIFY_MATCH)
+            return result;
+
+        for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
+            uint32_t a = page + i;
+            uint8_t expected = image_has_byte(image, a) ? image->bytes[a] : 0xff;
+            if (reply[2 + i] != expected) {
+                fprintf(stderr, "Flash mismatch at byte 0x%05lx\n", (unsigned long)a);
+                return VERIFY_MISMATCH;
+            }
+        }
+    }
+    return VERIFY_MATCH;
+}
+
 static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *sequence,
                                                 const firmware_image_t *image,
                                                 const verify_options_t *opts,
@@ -929,7 +952,7 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
      * refreshes an identified, matching application. A separately requested
      * restore must also work after interruption left a partial image. */
     if (!opts->recover) {
-        verify_result_t before = verify_flash_sparse(peer, sequence, image);
+        verify_result_t before = verify_flash_pages(peer, sequence, image);
         if (before != VERIFY_MATCH)
             return before;
     }
@@ -980,22 +1003,23 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
             return result;
     }
 
-    /* Mandatory full readback verification across every programmed page. */
-    for (uint32_t page = 0; page <= max_page; page += FLASH_PAGE_BYTES) {
-        verify_result_t result = read_flash_page(peer, sequence, page, reply);
-        if (result != VERIFY_MATCH)
-            return result;
-
-        for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
-            uint32_t a = page + i;
-            uint8_t expected = image_has_byte(image, a) ? image->bytes[a] : 0xff;
-            if (reply[2 + i] != expected) {
-                fprintf(stderr, "Flash mismatch at byte 0x%05lx\n", (unsigned long)a);
-                return VERIFY_MISMATCH;
-            }
-        }
-    }
-    return VERIFY_MATCH;
+#ifdef DENEB_AVR_PROGRAM_STOCK
+    /* With the stock loader in emulation, a read immediately after the
+     * final write ended in 0xff instead of STK_OK. Keep both locks and
+     * start a fresh session without sending LEAVE or relaxing framing.
+     * The owner must authorize both reset pulses before programming. */
+    verify_result_t result = pulse_reset_gpio(peer);
+    *sequence = 1;
+    if (result == VERIFY_MATCH)
+        result = sign_on(peer, sequence);
+    if (result == VERIFY_MATCH)
+        result = enter_progmode(peer, sequence);
+    if (result == VERIFY_MATCH)
+        result = verify_signature(peer, sequence);
+    if (result != VERIFY_MATCH)
+        return result;
+#endif
+    return verify_flash_pages(peer, sequence, image);
 }
 
 #endif

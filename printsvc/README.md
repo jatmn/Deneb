@@ -165,12 +165,14 @@ locks and pulsing reset. It accepts exactly one operation.
 
 - `--inspect` validates the file offline.
 - `--probe` checks the controller signature and application without writing.
-- `--program-stock` requires a matching signature and application before
-  programming all 281 pages from page zero.
+- `--program-stock` requires a matching signature, application and padding
+  before programming all 281 pages from page zero.
 - `--recover-stock` requires the same signature and pinned input but
   permits a damaged application. Recovery never runs automatically.
 
-Both write operations verify all 71,936 bytes including the final 120
+Both write operations keep the UART locked across a second reset,
+sign on again and recheck the signature. They verify all 71,936
+bytes including the final 120
 bytes of erased-value padding before requesting application restart.
 Neither uses a receipt or explicitly launches the application on a
 failed write session. Neither repairs a missing bootloader.

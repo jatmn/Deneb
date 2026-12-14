@@ -38,15 +38,41 @@ same flash across sessions.
 | Ordinary refresh after that interruption | Mismatch at byte `0x08c00` before any write |
 | Recovery with a wrong signature | Refused before writing |
 | Recovery with the expected signature | Restarted at page zero and verified all 281 pages |
-| Fault in the first padding byte during recovery | Mismatch at `0x11888` with no leave request |
+| Signature changes between write and verification | Refused the second session without a leave request |
+| Fault in the first padding byte during recovery | Mismatch at `0x11888` with no leave request. The subsequent ordinary refresh refused it before writing |
 
 The parsed application covers 71,816 consecutive bytes. Its SHA-256
 is `76f7ae033620434e99989a02cf73962fa08104a31404522115e60c1131aa6e82`.
 The final page includes 120 additional bytes set to `0xff`. The
-pre-write comparison covers only the application. The post-write
-comparison includes the padding. The simulated peer checked the
+ordinary pre-write and both post-write comparisons include the padding. The simulated peer checked the
 address and size of each write and the first untouched byte at
 `0x11900`. The controller bootloader begins at `0x3e000`.
+
+## HOST — stock bootloader emulation
+
+In an isolated host test, Debian simavr 1.6 ran the ATmega2560
+[bootloader from the stock image](CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#source-the-stock-firmware-image)
+at `0x3e000` with a simulated 16 MHz clock and UART 2. The private
+harness connected that UART to the test executable by pseudo-terminal,
+translated reset edges into emulator resets and masked RAMPZ to two
+address bits for the emulated 256 KiB flash. Without that workaround
+the emulator crashed on an out-of-range address. The stock binary and
+harness are outside the repository. This check is separate from CTest.
+
+**FAILED** at `0fba1d8`. Both write modes received the final write
+acknowledgement. The next full-page read returned a valid frame with
+trailing status `0xff`. The tool rejected it. The emulator memory
+already matched the application.
+
+**PASSED in emulation** after starting a fresh session for verification.
+The tool retained the serial locks, pulsed reset a second time without
+sending a leave command, signed on and checked the signature again.
+It still required both success bytes on every page read. Refresh began
+with the stock application and recovery began with the entire 71,936-byte
+span set to zero. Both runs finished with matching application bytes
+and padding. The sentinel byte at `0x11900` and the 1,964 loaded bootloader
+bytes matched their initial values. This does not establish that the
+physical controller has the same bootloader or erase behavior.
 
 ## TARGET — remaining work
 

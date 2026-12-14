@@ -151,7 +151,9 @@ can refresh or restore the carried application in this image.
 assumes a responsive bootloader. Require a known-good recovery path,
 verified backups and restoration files and explicit owner authorization
 for the operation under [Phase 0 item 4](../docs/PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline).
-A reset or RAM boot approval does not authorize a write. On a failed
+A write requires authorization for two 20 ms reset pulses, one before
+programming and one for readback. No leave command separates the two
+sessions. A reset or RAM boot approval does not authorize a write. On a failed
 write, keep power connected, stop and preserve the session for review.
 Do not restart the status service or retry automatically.
 

@@ -80,7 +80,9 @@ typedef enum {
     SIM_STOCK_INTERRUPTION,
     SIM_STOCK_MISMATCH,
     SIM_STOCK_BAD_IDENTITY,
+    SIM_STOCK_SECOND_IDENTITY,
     SIM_STOCK_RECOVERY,
+    SIM_STOCK_PADDING_BEFORE,
     SIM_STOCK_BAD_PADDING
 } sim_mode_t;
 
@@ -426,11 +428,12 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     if (mode == SIM_WRITE_CARRIED || stock)
         expected_pages = 281;
     if (mode == SIM_STOCK_REFRESH || mode == SIM_STOCK_INTERRUPTION ||
-        mode == SIM_STOCK_MISMATCH) {
+        mode == SIM_STOCK_MISMATCH || mode == SIM_STOCK_PADDING_BEFORE) {
         for (uint32_t page = 0; page < expected_pages; ++page) {
             expect_flash_read(fd, seq, page * 128, flash + page * 256, 256, false);
             seq = (uint8_t)(seq + 2);
-            if (mode == SIM_STOCK_MISMATCH && page == 140)
+            if ((mode == SIM_STOCK_MISMATCH && page == 140) ||
+                (mode == SIM_STOCK_PADDING_BEFORE && page == 280))
                 return;
         }
     }
@@ -516,8 +519,26 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     if (mode == SIM_WRITE_READBACK_MISMATCH)
         flash[0x202] ^= 0x01;
 
-    if (mode == SIM_STOCK_BAD_PADDING)
-        flash[71816] ^= 1;
+    if (stock) {
+        /* No LEAVE between writing and the independent readback session. */
+        uint8_t level;
+        read_exact(reset_read_fd, &level, 1);
+        assert(level == '1');
+        int64_t high = monotonic_ms();
+        read_exact(reset_read_fd, &level, 1);
+        assert(level == '0');
+        int64_t released = monotonic_ms();
+        assert(released - high >= 15 && released - high <= 100);
+        seq = 1;
+        expect_sign_on(fd, &seq, "AVRISP_2", false);
+        assert(monotonic_ms() - released >= 135);
+        expect_enter_progmode(fd, &seq);
+        expect_signature_reads(fd, &seq, mode == SIM_STOCK_SECOND_IDENTITY);
+        if (mode == SIM_STOCK_SECOND_IDENTITY)
+            return;
+        if (mode == SIM_STOCK_BAD_PADDING)
+            flash[71816] ^= 1;
+    }
 
     /* Serve mandatory post-write readback verification. */
     for (uint32_t page = 0; page < expected_pages; ++page) {
@@ -1016,7 +1037,11 @@ int main(int argc, char **argv)
         run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_RECOVERY, success, 0);
         run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_SECOND_IDENTITY, "Unexpected controller signature\n", 5);
+        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_BAD_PADDING, "Flash mismatch at byte 0x11888\n", 10);
+        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_PADDING_BEFORE, "Flash mismatch at byte 0x11888\n", 10);
     }
     if (argc >= 5) {
         const char *probe_args[] = { "--probe", NULL };
