@@ -73,31 +73,17 @@ static bool same_card(const format_card_t *a, const format_card_t *b)
            !strcmp(a->cid, b->cid) && !strcmp(a->saved, b->saved);
 }
 
-static bool partition_matches(const char *path, uint64_t start, uint64_t sectors,
-                              const char *mountpoint)
-{
-    int dir = open(path, SD_READ | O_DIRECTORY);
-    if (dir < 0)
-        return false;
-    field_t text;
-    uint64_t n;
-    dev_t dev;
-    bool ok = !field(dir, "start", text) && decimal(text, &n) && n == start &&
-              !field(dir, "size", text) && decimal(text, &n) && n == sectors &&
-              !field(dir, "ro", text) && !strcmp(text, "0") &&
-              read_dev(dir, &dev) && writable_directory(mountpoint, dev, false);
-    close(dir);
-    return ok;
-}
-
 static bool accept_layout(const format_card_t *card)
 {
-    const deneb_sd_layout_t *layout = &card->layout;
-    if (card->info.partitions != 2 || card->info.data_partition != 2 ||
-        !partition_matches(SD_SYS "/mmcblk0p1", layout->log_start, layout->log_sectors,
-                           SD_DATA "/deneb-logs") ||
-        !partition_matches(SD_SYS "/mmcblk0p2", layout->data_start, layout->data_sectors,
-                           SD_DATA) || access(SD_SPOOL, F_OK))
+    int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
+    if (volume < 0)
+        return false;
+    int logs = openat(volume, "deneb-logs", SD_READ | O_DIRECTORY);
+    bool valid = logs >= 0 && matches_layout(&card->info, &card->layout, volume, logs);
+    if (logs >= 0)
+        close(logs);
+    close(volume);
+    if (!valid || access(SD_SPOOL, F_OK))
         return false;
     if (!card->saved[0] || !strcmp(card->saved, card->cid))
         return accept_first(card->cid) == DENEB_SD_READY;

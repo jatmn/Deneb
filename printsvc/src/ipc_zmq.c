@@ -12,10 +12,10 @@
 
 #ifdef DENEB_PRINTSVC_HOST_STUB
 
-int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
+int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic_t *stop)
 {
     char frame[1536];
-    (void)svc;
+    (void)stop;
     deneb_status_serialize_frame(&svc->status, frame, sizeof(frame));
     printf("%s\n", frame);
     return 0;
@@ -94,7 +94,7 @@ static void poll_job_burst(deneb_print_service_t *svc)
 }
 #endif
 
-int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
+int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic_t *stop)
 {
     void *ctx = NULL;
     void *pub = NULL;
@@ -133,7 +133,7 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
     deneb_status_monitor_t monitor = {0};
 #endif
 
-    for (;;) {
+    while (!stop || !*stop) {
         zmq_pollitem_t items[2];
         int item_count = 1;
         int timeout;
@@ -177,6 +177,8 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
         }
 
         int rc = zmq_poll(items, item_count, timeout);
+        if (stop && *stop)
+            break;
         if (item_count > 1 && rc > 0 && (items[1].revents & ZMQ_POLLERR))
             serial_poll_error = 1;
 
@@ -225,6 +227,7 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc)
             }
         }
     }
+    rc = 0;
 
 fail:
     if (rep)

@@ -124,10 +124,15 @@ static int fixture_stat(int fd, struct stat *st)
 
 /* Every mount syscall is substituted at compile time. Moving the fixture
  * tree into an empty directory simulates publication of a detached mount. */
+static bool fat_only, fat, masked, dirs_masked;
 static int fixture_SYS_fsopen(const char *type, unsigned flags)
 {
     assert(flags == FSOPEN_CLOEXEC && deneb_background_action_running(SD_LOCK));
     assert(!strcmp(type, "ext4") || !strcmp(type, "vfat"));
+    fat = !strcmp(type, "vfat");
+    masked = dirs_masked = false;
+    if (fat_only && !fat)
+        return -1;
     return open(".", O_DIRECTORY | O_RDONLY);
 }
 
@@ -135,7 +140,17 @@ static int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *va
 {
     assert(fd >= 0 && aux == 0);
     if (cmd == FSCONFIG_CMD_CREATE) {
-        assert(!key && !value);
+        assert(!key && !value && masked == fat && dirs_masked == fat);
+        return 0;
+    }
+    if (cmd == FSCONFIG_SET_STRING && !strcmp(key, "fmask")) {
+        assert(fat && !masked && !strcmp(value, "0177"));
+        masked = true;
+        return 0;
+    }
+    if (cmd == FSCONFIG_SET_STRING && !strcmp(key, "dmask")) {
+        assert(fat && !dirs_masked && !strcmp(value, "0077"));
+        dirs_masked = true;
         return 0;
     }
     assert(cmd == FSCONFIG_SET_STRING && !strcmp(key, "source"));
@@ -335,6 +350,10 @@ static void check_inventory(void)
 
 static void check_acceptance(void)
 {
+    deneb_sd_lease_t background = DENEB_SD_LEASE_INIT;
+    assert(deneb_sd_acquire_ready(&background) < 0);
+    assert(background.volume == -1 && background.lock == -1);
+    assert(access(SD_RECEIPT, F_OK) < 0);
     swap_during_write = 1;
     assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
     assert(access(SD_RECEIPT, F_OK) < 0);
@@ -346,10 +365,31 @@ static void check_acceptance(void)
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     struct stat st;
     assert(!stat(SD_RECEIPT, &st) && st.st_size == 32 && !(st.st_mode & 077));
+    int pin = deneb_sd_pin_approval();
+    assert(pin >= 0 && deneb_sd_approval_current(pin));
+    const char *invalid[] = {"", "bad", "00000000000000000000000000000000",
+                             "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+                             "aaaaaaaaxaaaaaaaaaaaaaaaaaaaaaaa", "a\nb"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        put(SD_RECEIPT, invalid[i]);
+        assert(deneb_sd_pin_approval() < 0 && !deneb_sd_approval_current(pin));
+    }
+    identity(SD_RECEIPT, 'a');
+    assert(deneb_sd_approval_current(pin));
+    assert(!unlink(SD_RECEIPT) && deneb_sd_prepare() == DENEB_SD_READY);
+    assert(!deneb_sd_approval_current(pin) && !close(pin));
+    assert(!deneb_sd_acquire_ready(&background));
+    assert(deneb_sd_lease_current(&background));
+    identity(CID, 'b');
+    assert(!deneb_sd_lease_current(&background));
+    identity(CID, 'a');
+    deneb_sd_release(&background);
+    assert(!deneb_sd_lease_current(&background));
     identity(CID, 'A');
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     identity(CID, 'b');
     assert(deneb_sd_prepare() == DENEB_SD_CHANGED);
+    assert(deneb_sd_acquire_ready(&background) < 0);
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     identity(CID, 'a');
     assert(deneb_sd_prepare() == DENEB_SD_READY);
@@ -577,7 +617,10 @@ static void check_mount(void)
     assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
     assert(!mounted && !unlink(stale));
     token = deneb_sd_offer_replacement();
+    fat_only = true;
     assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_READY);
+    assert(fat && masked && dirs_masked);
+    fat_only = false;
     assert(tried[0] == 5 && tried[1] == 2 && mounted == makedev(179, 2));
     assert(!access(SD_SPOOL, F_OK) && !access(SD_DATA "/deneb-logs", F_OK));
     field_t saved;
@@ -680,6 +723,23 @@ static void check_format(void)
     assert(!execute_layout(token, false, format_fixture, &model));
     assert(model.calls == 5 && access(SD_DATA "/keep", F_OK));
     assert(!deneb_sd_acquire(&lease));
+    int log_dir = openat(lease.volume, "deneb-logs", O_RDONLY | O_DIRECTORY);
+    assert(log_dir >= 0 && deneb_sd_log_partition_current(&lease, log_dir));
+    assert(!deneb_sd_log_partition_current(&lease, lease.volume));
+    logs = makedev(8, 1);
+    assert(!deneb_sd_log_partition_current(&lease, log_dir));
+    logs = makedev(179, 1);
+    put(P1 "/size", "2097151");
+    assert(!deneb_sd_log_partition_current(&lease, log_dir));
+    put(P1 "/size", "2097152");
+    put(P2 "/start", "2099201");
+    assert(!deneb_sd_log_partition_current(&lease, log_dir));
+    put(P2 "/start", "2099200");
+    identity(CID, 'b');
+    assert(!deneb_sd_log_partition_current(&lease, log_dir));
+    identity(CID, 'e');
+    assert(deneb_sd_log_partition_current(&lease, log_dir));
+    assert(!close(log_dir));
     deneb_sd_release(&lease);
     field_t saved;
     assert(!receipt_field(saved) && saved[0] == 'e');
