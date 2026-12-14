@@ -109,6 +109,10 @@ int main(int argc, char **argv)
         assert((!strcmp(pending, "Waiting for USB to retry review...")) == english);
         const char *light = locale_get("frame_lighting.unknown");
         const char *save = locale_get("frame_lighting.save_unknown");
+        const char *setting = locale_get("frame_lighting.setting_fmt");
+        assert(strstr(setting, "%s") && strstr(setting, "%d%%"));
+        assert(strcmp(setting, locale_get("frame_lighting.status_fmt")));
+        assert((!strcmp(setting, "Setting: %s at %d%%")) == english);
         assert(*light && *save && strcmp(light, save));
         assert((!strcmp(light, "Light unknown. Choose On or Off.")) == english);
         assert((!strcmp(save, "Save unconfirmed. Choose On or Off.")) == english);

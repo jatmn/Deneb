@@ -190,6 +190,7 @@
   "level.step4": "调平步骤 4",
   "level.finish": "完成调平",
   "frame_lighting.on": "框架灯开",
+  "frame_lighting.setting_fmt": "设置：%s，亮度 %d%%",
   "frame_lighting.off": "框架灯关",
   "factory_reset.warning": "恢复出厂设置会清除本地打印机设置并重启。",
   "factory_reset.started": "恢复出厂设置已开始",

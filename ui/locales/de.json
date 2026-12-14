@@ -190,6 +190,7 @@
   "level.step4": "Nivellierung Schritt 4",
   "level.finish": "Nivellierung beenden",
   "frame_lighting.on": "Rahmenlicht an",
+  "frame_lighting.setting_fmt": "Einstellung: %s bei %d%%",
   "frame_lighting.off": "Rahmenlicht aus",
   "factory_reset.warning": "Werkseinstellungen löschen lokale Druckereinstellungen und starten neu.",
   "factory_reset.started": "Zurücksetzen gestartet",

@@ -190,6 +190,7 @@
   "level.step4": "Nivelleren stap 4",
   "level.finish": "Nivelleren afronden",
   "frame_lighting.on": "Frameverlichting aan",
+  "frame_lighting.setting_fmt": "Instelling: %s op %d%%",
   "frame_lighting.off": "Frameverlichting uit",
   "factory_reset.warning": "Fabrieksreset wist lokale printerinstellingen en herstart.",
   "factory_reset.started": "Fabrieksreset gestart",

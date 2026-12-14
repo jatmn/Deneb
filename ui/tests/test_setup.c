@@ -221,7 +221,9 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 
 int fb_driver_init(void)
 {
-    lv_tick_set_cb(NULL); /* Advance startup timers without sleeping. */
+    /* Replace main's monotonic clock with manual ticks so the child can
+     * advance the production startup timers without sleeping. */
+    lv_tick_set_cb(NULL);
     static uint16_t buffer[320 * 40];
     lv_display_t *display = lv_display_create(320, 240);
     assert(display);
@@ -346,12 +348,12 @@ void backend_poll(void)
         assert(deneb_setup_active() && screen_mgr_depth() == 1);
         check_message(locale_get("setup.intro"));
     } else if (!strcmp(restart_mode, "--finished")) {
-        check_restored_settings("0.4 mm", "M142 w0", 100, "Saved: off at 100%");
+        check_restored_settings("0.4 mm", "M142 w0", 100, "Setting: off at 100%");
     } else if (!strcmp(restart_mode, "--restart")) {
-        check_restored_settings("0.6 mm", "M142 w161", 63, "Saved: on at 63%");
+        check_restored_settings("0.6 mm", "M142 w161", 63, "Setting: on at 63%");
     } else {
         assert(!strcmp(restart_mode, "--restart-off"));
-        check_restored_settings("0.6 mm", "M142 w0", 47, "Saved: off at 47%");
+        check_restored_settings("0.6 mm", "M142 w0", 47, "Setting: off at 47%");
     }
     restart_mode = NULL;
     signal_handler(SIGTERM);
