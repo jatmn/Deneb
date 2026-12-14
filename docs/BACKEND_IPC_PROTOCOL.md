@@ -156,10 +156,14 @@ checks the remaining commands. If that check fails after the reply,
 the service returns to idle with the error and clears the matching queue
 record and action claims. It retries a busy dispatch lock on idle polls.
 This also works when the API misses the entire preparing interval.
-Both the service and the API check the UUID, spool path, queue tracker
-and monotonic start timestamp under the lock before removing the record.
-The timestamp in the lock file distinguishes repeat submissions within
-the same tracker second. This cleanup leaves the spool file in place.
+The service leaves the spool file in place after a late rejection.
+
+Before removing the rejected job's record, the service checks the UUID,
+spool path, queue tracker and monotonic start timestamp under the queue
+lock. The timestamp distinguishes repeat submissions within the same
+tracker second. The API checks the same four fields when it observes
+the end of a print. It matches only the UUID when rolling back a refused
+upload or clearing the queue after a successful cluster Stop.
 
 `ui/src/backend_comm.c` and `web/src/backend_zmq.c` select native
 `deneb-printsvc` directly on status `5555` and command `5556` for
