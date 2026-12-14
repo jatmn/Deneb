@@ -326,8 +326,9 @@ The checker verifies the archive, compares the bootloader, environment,
 factory data and user partition across both dumps, and checks the first
 324 firmware blocks of 64 KiB in the later dump against stock. It excludes
 the writable overlay, including the final 179 bytes of the stock payload.
-If the prefix already matched in the earlier dump, these bytes cannot
-distinguish a restore from a normal reboot. Even a changed prefix needs
+Exit zero means the file checks passed. Record the final line.
+`prefix=unchanged` means these bytes cannot distinguish a restore from a
+normal reboot. Even `prefix=changed_to_stock` needs
 separate [boot and functional evidence](../docs/evidence/STOCK_USB_RECOVERY_2026-12-13.md#target--what-changed).
 Keep the dumps private. This command accepts saved files only.
 

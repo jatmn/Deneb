@@ -51,13 +51,13 @@ compare_flash() {
         fail 'user partition differs'
     cmp -s -n "$prefix" -i "0:$firmware" "$scratch/payload" "$scratch/after" ||
         fail 'restored firmware prefix differs from stock'
+    echo 'Protected regions unchanged. First 324 firmware blocks match stock. Writable overlay excluded.'
     if cmp -s -n "$prefix" -i "$firmware" "$scratch/before" "$scratch/after"; then
-        echo 'The stock prefix already matched before recovery. These bytes cannot demonstrate a write.'
+        echo 'prefix=unchanged Stock already matched. No write shown.'
     else
         [[ $? == 1 ]] || fail 'cannot compare the previous firmware prefix'
-        echo 'The previous firmware prefix differed from stock.'
+        echo 'prefix=changed_to_stock Previous firmware prefix differed. Boot unverified.'
     fi
-    echo 'PASS: protected regions unchanged and first 324 firmware blocks match stock. Writable overlay excluded.'
 }
 
 verify_archive() {
@@ -83,7 +83,9 @@ verify_archive() {
         fail 'payload length or CRC-32 differs'
     printf 'PASS: archive and embedded omega2.bin (%d bytes, length 0x%x, CRC-32 %s)\n' "$bytes" "$bytes" "$crc"
     if (( compare )); then
+        echo 'File checks only. No hardware action is authorized.'
         compare_flash "$scratch" "$2" "$3"
+        return
     elif (( $# >= 2 )); then
         check_file "$2" "$bytes" "$raw_sha"
         echo 'PASS: staged file matches embedded recovery payload'

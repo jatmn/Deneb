@@ -79,11 +79,11 @@ dd if=omega2.bin of=after.bin bs=65536 seek=5 conv=notrunc status=none
 put_byte after.bin $((0x1490000)) O
 put_byte after.bin $((0x1f80000 - 1)) V
 verify_archive "${flash[@]}" > log
-grep -Fq 'previous firmware prefix differed' log
+[[ $(tail -n1 log) == 'prefix=changed_to_stock Previous firmware prefix differed. Boot unverified.' ]]
 cp after.bin before.bin
 put_byte before.bin $((0x1490000)) B
 verify_archive "${flash[@]}" > log
-grep -Fq 'already matched' log
+[[ $(tail -n1 log) == 'prefix=unchanged Stock already matched. No write shown.' ]]
 
 reject_dump() {
     if ( compare_flash "$tmp" before.bin after.bin ) 2>error; then fail "accepted $1"; fi
