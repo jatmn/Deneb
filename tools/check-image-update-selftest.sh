@@ -103,7 +103,8 @@ if [[ -n $rootfs ]]; then
         # Only relative fixture paths may reach find.
         awk '/^#/ || /^[[:space:]]*$/ { print; next }
              !/^\/[a-zA-Z0-9_./-]+$/ || /\.\./ { exit 1 }
-             { print substr($0, 2) }' "$rootfs/$list" > "old/$list"
+             { print substr($0, 2) }' "$rootfs/$list" > "old/$list" ||
+            fail "unreadable file or unsupported path in installed settings list /$list"
     done
     [[ -s $rootfs/usr/share/deneb/www/index.html && -d $rootfs/usr/share/deneb/empty ]] ||
         fail 'missing Web visibility target, migrate saved links before changing the layout'
