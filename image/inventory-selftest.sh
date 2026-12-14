@@ -71,6 +71,12 @@ for field in arch license; do
     run "rebuilt-$field"
     [[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace "rebuilt-$field/packages.spdx.json")" ]]
 done
+jq -e '.packages[1] | .name=="busybox" and .comment=="APK architecture: all" and
+       .licenseDeclared=="GPL-2.0-only" and .licenseComments=="APK license field: GPL-2.0-only"' \
+    rebuilt-arch/packages.spdx.json >/dev/null
+jq -e '.packages[1] | .name=="busybox" and .comment=="APK architecture: mipsel_24kc" and
+       .licenseDeclared=="MIT" and .licenseComments=="APK license field: MIT"' \
+    rebuilt-license/packages.spdx.json >/dev/null
 cp a/packages.json build/
 seal_build
 ln -s absent dangling
