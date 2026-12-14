@@ -72,23 +72,29 @@ checked_hash() {
     printf '%s' "$digest"
 }
 [[ -f SHA256SUMS && ! -L SHA256SUMS ]]
+shopt -s nullglob dotglob
 set -- ./*.manifest
-[[ $# == 1 && -f $1 && ! -L $1 ]]
+[[ $# == 1 && $1 == *ultimaker_um2-connect*.manifest && -f $1 && ! -L $1 ]] ||
+    { echo 'expected one printer manifest' >&2; exit 1; }
 manifest=$1
-for name in packages.json build-metadata.txt; do
+for name in packages.json build-metadata.txt openwrt.config; do
     [[ -f $name && ! -L $name ]]
     cat "$name" > "$out/$name"
 done
 cat "$manifest" > "$out/manifest"
 checked_hash build-metadata.txt "$out/build-metadata.txt" >/dev/null
+config_digest=$(checked_hash openwrt.config "$out/openwrt.config")
 metadata=$(checked_hash packages.json "$out/packages.json")
 manifest_digest=$(checked_hash "$manifest" "$out/manifest")
 project "$out/manifest" < "$out/packages.json" > "$out/projected"
 cmp -- "$out/packages.json" "$out/projected"
 rm -- "$out/projected" "$out/manifest"
 set -- ./*.bin
-[[ $# == 1 && -s $1 && ! -L $1 ]]
+[[ $# == 1 && -f $1 && -s $1 && ! -L $1 ]] ||
+    { echo 'expected one RAM image' >&2; exit 1; }
 binary=$1
+candidates=(./*.candidate)
+shopt -u dotglob nullglob
 field deneb_worktree_dirty '^false$' >/dev/null
 commit=$(field deneb_commit)
 openwrt=$(field openwrt_commit)
@@ -104,17 +110,64 @@ if [[ $(sed -n 's/^OPENWRT_COMMIT=//p' <<< "$pins") != "$openwrt" ||
 fi
 created=$(git -C "$root" show -s --format=%ct "$commit")
 created=$(date -u -d "@$created" +%FT%TZ)
-candidate=''
+# Match build.sh's effective flags. The candidate shares the interactive
+# RAM name, while the wired preview has its own suffix.
+field device '^ultimaker_um2-connect$' >/dev/null
+ram_name=$(field ramboot_image '^[a-zA-Z0-9._+-]+[.]bin$')
+ram_bytes=$(field ramboot_bytes '^[1-9][0-9]*$')
+target_source=$(field target_build_source '^(built|build-cache|work-dir)$')
+stock=$(field stock_ram_verifier '^[01]$')
+probe=$(field avr_probe '^[01]$')
+program=$(field avr_program '^[01]$')
+interactive=$(field interactive_ram '^[01]$')
 candidate_mode=$(field install_candidate '^[01]$')
-if [[ $candidate_mode == 1 ]]; then
-    candidate=$(checked_hash deneb-squashfs.candidate)
-elif [[ -e deneb-squashfs.candidate || -L deneb-squashfs.candidate ]]; then
-    echo "unexpected install candidate" >&2
+ethernet_recipe=$(git -C "$root" ls-tree "$commit" -- image/ethernet-ram.dtsi)
+if [[ -n $ethernet_recipe ]]; then
+    ethernet=$(field ethernet_ram '^[01]$')
+else
+    # Builds before the wired preview did not write this field.
+    ethernet=0
+    if grep -q '^ethernet_ram=' "$out/build-metadata.txt"; then exit 1; fi
+fi
+suffix=$(bash "$root/image/ram-profile.sh" "$stock" "$probe" "$program" \
+    "$interactive" "$ethernet" "$candidate_mode")
+if [[ -n $suffix && $target_source != built ]]; then
+    echo 'selected RAM profile requires a full build' >&2
     exit 1
 fi
-rm -- "$out/build-metadata.txt"
+if [[ $binary != "./$ram_name" || $ram_name != *ultimaker_um2-connect-initramfs-ramboot"$suffix".bin ||
+      $ram_bytes != "$(stat -c %s -- "$binary")" ]]; then
+    echo 'RAM image name or size disagrees with build metadata' >&2
+    exit 1
+fi
+for option in TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect TARGET_ROOTFS_INITRAMFS; do
+    grep -Fxq "CONFIG_${option}=y" "$out/openwrt.config" ||
+        { echo "missing $option in the resolved build configuration" >&2; exit 1; }
+done
+squashfs=$(awk '/^CONFIG_TARGET_ROOTFS_SQUASHFS=y$/ {n++} END {print n+0}' "$out/openwrt.config")
+if [[ $squashfs != "$candidate_mode" || ${#candidates[@]} != "$candidate_mode" ]]; then
+    echo 'install candidate disagrees with profile or configuration' >&2
+    exit 1
+fi
+# checked_hash verifies each required entry. Also reject leftover records
+# for another profile, even when its files are no longer present.
+if ! awk -v mode="$candidate_mode" '
+    $2 ~ /[.]bin$/ {images++}
+    $2 ~ /[.]manifest$/ {manifests++}
+    $2 ~ /[.]candidate$/ {candidates++}
+    END {exit !(images == 1 && manifests == 1 && candidates+0 == mode)}
+' SHA256SUMS; then
+    echo 'unexpected image, manifest or candidate checksums' >&2
+    exit 1
+fi
+candidate=''
+if [[ $candidate_mode == 1 ]]; then
+    [[ ${candidates[0]} == ./deneb-squashfs.candidate ]] ||
+        { echo 'unexpected install candidate name' >&2; exit 1; }
+    candidate=$(checked_hash deneb-squashfs.candidate)
+fi
+rm -- "$out/build-metadata.txt" "$out/openwrt.config"
 digest=$(checked_hash "$binary")
-config_digest=$(checked_hash openwrt.config)
 
 # Export the tracked Deneb sources and recipe at the build revision. Gitlinks
 # carry no source bytes. Keep the stock HEX out of this source archive.

@@ -29,7 +29,7 @@ cd "$tmp"
 repo="$tmp/deneb"
 original_commit=$(git -C "$here" rev-parse HEAD)
 bash "$here/source-tree.sh" snapshot "$here/.." "$original_commit" | tar -xf -
-cp "$here"/{inventory,source-tree,build,stage-packages}.sh "$repo/image/"
+cp "$here"/{inventory,source-tree,build,stage-packages,ram-profile}.sh "$repo/image/"
 here="$repo/image"
 export GIT_AUTHOR_NAME=Inventory GIT_AUTHOR_EMAIL=inventory@example.invalid
 export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
@@ -43,6 +43,10 @@ touch "$lvgl/lvgl.h" "$lvgl/LICENCE.txt"
 git -C "$lvgl" add -f .
 git -C "$lvgl" commit -qm lvgl
 git -C "$repo" update-index --add --cacheinfo "160000,$(git -C "$lvgl" rev-parse HEAD),ui/lib/lvgl"
+git -C "$repo" rm -q --cached image/ethernet-ram.dtsi
+git -C "$repo" commit -qm before-ethernet
+before_ethernet=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" add -f image/ethernet-ram.dtsi
 git -C "$repo" commit -qm original
 commit=$(git -C "$repo" rev-parse HEAD)
 unrelated=$(git -C "$repo" commit-tree 'HEAD^{tree}' -m unrelated)
@@ -114,17 +118,33 @@ for file in LICENSES/GPL-3.0-or-later.txt motion-controller/stock/README.md; do
     git -C "$repo" cat-file blob "$commit:$file" | cmp "work/deneb-src/$file" -
 done
 mkdir build
+stem=openwrt-ramips-mt76x8-ultimaker_um2-connect
+manifest=$stem.manifest
 {
     printf 'deneb_commit=%s\n' "$commit"
-    printf '%s\n' deneb_worktree_dirty=false install_candidate=0
+    printf '%s\n' deneb_worktree_dirty=false device=ultimaker_um2-connect target_build_source=built
+    printf '%s\n' stock_ram_verifier=0 avr_probe=0 avr_program=0 interactive_ram=0 ethernet_ram=0 install_candidate=0
     git -C "$here" show "$commit:image/openwrt-pin.sh" |
         sed -n -e 's/^OPENWRT_COMMIT=/openwrt_commit=/p' \
                -e 's/^OPENWRT_PACKAGES_FEED_COMMIT=/openwrt_packages_feed_commit=/p'
     printf 'lvgl_commit=%s\n' "$(git -C "$here" rev-parse "$commit:ui/lib/lvgl")"
-} > build/build-metadata.txt
-printf '%s\n' 'busybox - 1.1-r1' 'libstdcpp6 - 3~git' > build/test.manifest
-echo example > build/test.bin
-echo example > build/openwrt.config
+} > metadata
+profile() {
+    local flag
+    rm -f build/*.bin
+    ram="$stem-initramfs-ramboot$1.bin"
+    shift
+    echo example > "build/$ram"
+    cp metadata build/build-metadata.txt
+    printf 'ramboot_image=%s\nramboot_bytes=%s\n' "$ram" "$(stat -c %s "build/$ram")" >> build/build-metadata.txt
+    for flag in "$@"; do
+        sed -i "s/^${flag}=0$/${flag}=1/" build/build-metadata.txt
+    done
+}
+profile ''
+printf '%s\n' 'busybox - 1.1-r1' 'libstdcpp6 - 3~git' > "build/$manifest"
+printf '%s\n' CONFIG_TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect=y \
+    CONFIG_TARGET_ROOTFS_INITRAMFS=y > build/openwrt.config
 cat > apk <<'APK'
 #!/usr/bin/env bash
 set -eu
@@ -145,7 +165,7 @@ cat > query.json <<'JSON'
  {"name":"busybox","version":"1.1-r1","arch":"mipsel_24kc","license":"GPL-2.0-only","maintainer":"private"}
 ]
 JSON
-collect() { result="$1" bash "$here/inventory.sh" --collect ./apk installed-root build/test.manifest; }
+collect() { result="$1" bash "$here/inventory.sh" --collect ./apk installed-root "build/$manifest"; }
 collect 0 > build/packages.json
 cp query.json original
 if collect 1 >/dev/null; then exit 1; fi
@@ -162,6 +182,11 @@ seal_build() {
 reject_new() {
     if run "$1" 2>rejection.log || [[ -e $1 || -L $1 ]] || compgen -G '.inventory.*' >/dev/null; then
         echo "Expected rejection without output or staging files: $1" >&2
+        exit 1
+    fi
+    if [[ $# == 2 ]] && ! grep -Fxq -- "$2" rejection.log; then
+        echo "Wrong rejection for $1, expected: $2" >&2
+        cat rejection.log >&2
         exit 1
     fi
 }
@@ -185,10 +210,11 @@ reject_new no_package_checksum
 cat original.sums original.sums > build/SHA256SUMS
 reject_new duplicate_checksum
 cp original.sums build/SHA256SUMS
-for file in test.bin test.manifest openwrt.config build-metadata.txt; do
+for file in "$ram" "$manifest" openwrt.config build-metadata.txt; do
     cp "build/$file" backup
-    echo changed >> "build/$file"
-    reject_new "stale-$file"
+    # Change a byte without changing the size so the hash must detect it.
+    printf X | dd of="build/$file" conv=notrunc status=none
+    reject_new "stale-$file" "missing, duplicate or mismatched build checksum for $file"
     rm "build/$file"
     ln -s ../backup "build/$file"
     reject_new "symlink-$file"
@@ -221,7 +247,7 @@ gzip -dc a/deneb-source.tar.gz > sources.tar
 tar -tf sources.tar > members
 if grep -E 'cygnus-marlin[.]hex|/ui/lib/lvgl|^deneb/(build|dist)/' members; then exit 1; fi
 for file in image/build.sh image/source-paths.txt image/config.seed image/patches/001-support-disabled-services.patch \
-            image/inventory.sh image/openwrt-pin.sh image/stage-packages.sh .gitmodules \
+            image/inventory.sh image/ram-profile.sh image/openwrt-pin.sh image/stage-packages.sh .gitmodules \
             common/lodepng/lodepng.c ui/CMakeLists.txt printsvc/CMakeLists.txt web/CMakeLists.txt \
             dfsvc/CMakeLists.txt assets/branding/deneb-boot-320x240.png tools/png-to-rgb565.c \
             tools/sample-image-services.sh motion-controller/stock/README.md LICENSES/GPL-3.0-or-later.txt LICENSE \
@@ -232,6 +258,7 @@ done
 tar -xOf sources.tar deneb/motion-controller/stock/README.md | cmp a/controller-notice.md -
 tar -xOf sources.tar deneb/LICENSES/GPL-3.0-or-later.txt | cmp a/LICENSES/GPL-3.0-or-later.txt -
 [[ ! -e a/build-metadata.txt && ! -L a/build-metadata.txt && ! -e a/manifest && ! -L a/manifest ]]
+[[ ! -e a/openwrt.config && ! -L a/openwrt.config ]]
 for field in arch license; do
     jq -S --arg field "$field" '.[0][$field] = (if $field == "arch" then "all" else "MIT" end)' \
         a/packages.json > build/packages.json
@@ -300,24 +327,119 @@ seal_build
 run stale
 if run stale 2>/dev/null; then exit 1; fi
 diff -r a stale
-echo candidate > build/deneb-squashfs.candidate
+# Recompute all checksums so these failures exercise profile consistency.
+reject_profile() {
+    seal_build
+    reject_new "$1" "$2"
+}
+flags_error='inconsistent RAM profile flags'
+image_error='RAM image name or size disagrees with build metadata'
+candidate_error='install candidate disagrees with profile or configuration'
+for key in ethernet_ram avr_probe device; do
+    profile ''
+    if [[ $key == ethernet_ram ]]; then
+        sed -i '/^ethernet_ram=/d' build/build-metadata.txt
+    else
+        sed -i "s/^$key=.*/$key=2/" build/build-metadata.txt
+    fi
+    reject_profile "invalid_$key" "missing, duplicate or invalid $key"
+done
+profile ''
+sed -i 's/^ramboot_image=.*/ramboot_image=other.bin/' build/build-metadata.txt
+reject_profile wrong_name "$image_error"
+profile ''
+sed -i 's/^ramboot_bytes=.*/ramboot_bytes=1/' build/build-metadata.txt
+reject_profile wrong_size "$image_error"
+profile ''
+cp build/openwrt.config original.config
+sed -i '/DEVICE_/d' build/openwrt.config
+reject_profile missing_device 'missing TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect in the resolved build configuration'
+sed '/ROOTFS_INITRAMFS/d' original.config > build/openwrt.config
+reject_profile missing_initramfs 'missing TARGET_ROOTFS_INITRAMFS in the resolved build configuration'
+mv original.config build/openwrt.config
+echo interactive_ram=0 >> build/build-metadata.txt
+reject_profile duplicate_flag 'missing, duplicate or invalid interactive_ram'
+profile ''
+sed -i -e '/^ethernet_ram=/d' -e "s/^deneb_commit=.*/deneb_commit=$before_ethernet/" build/build-metadata.txt
 seal_build
-reject_new unexpected
-sed -i 's/^install_candidate=0$/install_candidate=1/' build/build-metadata.txt
+run before-ethernet
+for source in work-dir build-cache; do
+    profile ''
+    sed -i "s/^target_build_source=.*/target_build_source=$source/" build/build-metadata.txt
+    seal_build
+    run "$source"
+    diff -r a "$source"
+done
+profile -stock-verifier stock_ram_verifier
+seal_build
+run verifier
+profile -avr-probe avr_probe
+seal_build
+run probe
+profile -avr-program avr_program
+seal_build
+run program
+profile -interactive-ram interactive_ram
+seal_build
+run interactive
+profile -ethernet-ram interactive_ram ethernet_ram
+seal_build
+run ethernet
+sed -i 's/^target_build_source=.*/target_build_source=build-cache/' build/build-metadata.txt
+reject_profile cached_preview 'selected RAM profile requires a full build'
+profile -avr-program avr_program avr_probe
+reject_profile both_avr "$flags_error"
+profile -stock-verifier stock_ram_verifier interactive_ram
+reject_profile stock_interactive "$flags_error"
+profile -interactive-ram interactive_ram avr_probe
+reject_profile avr_interactive "$flags_error"
+profile -ethernet-ram ethernet_ram
+reject_profile wired_without_interactive "$flags_error"
+profile -interactive-ram interactive_ram ethernet_ram
+reject_profile wrong_suffix "$image_error"
+profile -avr-probe
+reject_profile unexpected_suffix "$image_error"
+profile ''
+mv "build/$manifest" build/other.manifest
+reject_profile wrong_manifest 'expected one printer manifest'
+mv build/other.manifest "build/$manifest"
+cp "build/$ram" build/other.bin
+reject_profile extra_ram 'expected one RAM image'
+rm build/other.bin
+echo candidate > build/deneb-squashfs.candidate
+reject_profile unexpected "$candidate_error"
+mv build/deneb-squashfs.candidate saved-candidate
+reject_new leftover_candidate_checksum 'unexpected image, manifest or candidate checksums'
+mv saved-candidate build/deneb-squashfs.candidate
+profile -interactive-ram interactive_ram install_candidate
+reject_profile missing_squashfs "$candidate_error"
+echo CONFIG_TARGET_ROOTFS_SQUASHFS=y >> build/openwrt.config
+profile '' install_candidate
+reject_profile candidate_without_interactive "$flags_error"
+profile -ethernet-ram interactive_ram ethernet_ram install_candidate
+reject_profile wired_candidate "$flags_error"
+profile -interactive-ram interactive_ram install_candidate
+cp build/deneb-squashfs.candidate build/other.candidate
+reject_profile extra_candidate "$candidate_error"
+rm build/deneb-squashfs.candidate
+reject_profile misnamed_candidate 'unexpected install candidate name'
+mv build/other.candidate build/deneb-squashfs.candidate
 seal_build
 run candidate
 [[ $(jq -r .sha256.install_candidate candidate/build.json) == "$(sha256sum < build/deneb-squashfs.candidate | cut -c1-64)" ]]
 echo change >> build/deneb-squashfs.candidate
-reject_new stale_candidate
+reject_new stale_candidate 'missing, duplicate or mismatched build checksum for deneb-squashfs.candidate'
 rm build/deneb-squashfs.candidate
 seal_build
-reject_new missing
-sed -i 's/^install_candidate=1$/install_candidate=0/' build/build-metadata.txt
-echo x >> build/test.bin
+reject_new missing "$candidate_error"
+profile ''
+reject_profile unexpected_squashfs "$candidate_error"
+sed -i '/^CONFIG_TARGET_ROOTFS_SQUASHFS=/d' build/openwrt.config
+echo changed > "build/$ram"
 seal_build
 run c
 ! cmp -s a/build.json c/build.json || exit 1
-echo 'busybox - 1.2-r1' >> build/test.manifest
+echo 'busybox - 1.2-r1' >> "build/$manifest"
 seal_build
 reject_new d
-echo 'PASS: installed packages, license projection, pinned Deneb sources, reproducibility and content binding'
+echo 'PASS: installed packages, license projection, pinned Deneb sources, reproducibility, profiles and content binding'
