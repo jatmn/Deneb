@@ -43,6 +43,7 @@ build_cache_dir=''
 incremental=0
 stock_ram_verifier=0
 interactive_ram=0
+install_candidate=0
 avr_probe=0
 avr_program=0
 jobs=$(nproc 2>/dev/null || echo 1)
@@ -65,6 +66,7 @@ usage: image/build.sh [OPTIONS]
                      this build, and rebuild only what changed
   --avr-probe        Full build for supervised controller readback only
   --avr-program      Full build for supervised stock controller programming
+  --install-candidate  Full interactive preview plus a read-only SquashFS candidate
   --interactive-ram  Full build with interactive menus and a read-only Web dashboard
   --stock-ram-verifier  Build the Step 2 diagnostic in a fresh work directory
                         without --incremental or --build-cache
@@ -114,6 +116,10 @@ while [ "$#" -gt 0 ]; do
             avr_probe=1
             shift
             ;;
+        --install-candidate)
+            install_candidate=1
+            shift
+            ;;
         --interactive-ram)
             interactive_ram=1
             shift
@@ -144,6 +150,15 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+# Reuse all interactive preview restrictions, including the fresh tree
+# and target-cache exclusion. Neither kernel permits writes to firmware.
+if (( install_candidate )); then
+    if (( interactive_ram )); then
+        echo 'FAIL: select only one image profile' >&2
+        exit 2
+    fi
+    interactive_ram=1
+fi
 if (( avr_program )) && { (( avr_probe || interactive_ram || stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
     echo 'FAIL: --avr-program needs a full build without another diagnostic profile or target cache' >&2
     exit 1
@@ -458,6 +473,9 @@ if [ -n "$dl_dir" ]; then
 fi
 
 cp "$script_dir/config.seed" "$work_dir/.config"
+if (( install_candidate )); then
+    sed -i 's/^# CONFIG_TARGET_ROOTFS_SQUASHFS is not set$/CONFIG_TARGET_ROOTFS_SQUASHFS=y/' "$work_dir/.config"
+fi
 (cd "$work_dir" && make defconfig)
 
 # Verify seed invariants survived defconfig before spending time compiling.
@@ -478,6 +496,11 @@ require_config_y CONFIG_TARGET_ramips
 require_config_y CONFIG_TARGET_ramips_mt76x8
 require_config_y CONFIG_TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect
 require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
+if (( install_candidate )); then
+    require_config_y CONFIG_TARGET_ROOTFS_SQUASHFS
+else
+    forbid_config_y CONFIG_TARGET_ROOTFS_SQUASHFS
+fi
 require_config_y CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA
 require_config_y CONFIG_PACKAGE_dropbear
 require_config_y CONFIG_LIGHTTPD_CRYPTOLIB_MBEDTLS
@@ -491,7 +514,6 @@ done
 require_config_y CONFIG_AUTOREMOVE
 
 for forbidden_sym in \
-    CONFIG_TARGET_ROOTFS_SQUASHFS \
     CONFIG_PACKAGE_dnsmasq \
     CONFIG_PACKAGE_dnsmasq-full \
     CONFIG_PACKAGE_odhcpd \
@@ -742,6 +764,15 @@ if [ "$marker_status" -ne "$((1 - stock_ram_verifier))" ]; then
     echo "FAIL: kernel does not match the requested stock RAM verifier mode" >&2
     exit 1
 fi
+if (( install_candidate )); then
+    shopt -s nullglob
+    candidates=("$target_bin_dir"/*ultimaker_um2-connect-squashfs-sysupgrade.bin)
+    shopt -u nullglob
+    [[ ${#candidates[@]} == 1 ]] || { echo 'FAIL: expected one printer SquashFS image' >&2; exit 1; }
+    # Verify the actual compressed kernel against this build and the DTB
+    # already audited in the sibling RAM image. Never execute the payload.
+    bash "$repo_root/tools/check-install-candidate.sh" "${candidates[0]}" "${kernel_bin%-initramfs}" "$dtb_file"
+fi
 record_stage checks "$t0"
 
 # 7b. Write the build tree archive. Only a build that built the kernel and
@@ -759,6 +790,9 @@ fi
 # 8. Stage artifacts, verify checksums, then swap staged directory into output_dir.
 stage_dir=$(mktemp -d "$(dirname -- "$output_dir")/.image-stage.XXXXXX")
 cp -- "$ramboot_image" "$stage_dir/$ramboot_name"
+if (( install_candidate )); then
+    cp -- "${candidates[0]}" "$stage_dir/deneb-squashfs.candidate"
+fi
 cp -- "$manifest_file" "$stage_dir/"
 cp -- "$work_dir/.config" "$stage_dir/openwrt.config"
 
@@ -783,6 +817,7 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'stock_ram_verifier=%s\n' "$stock_ram_verifier"
     printf 'avr_probe=%s\n' "$avr_probe"
     printf 'avr_program=%s\n' "$avr_program"
+    printf 'install_candidate=%s\n' "$install_candidate"
     printf 'interactive_ram=%s\n' "$interactive_ram"
     printf 'ramboot_bytes=%s\n' "$(stat -c '%s' -- "$ramboot_image")"
     printf 'disabled_services=%s\n' "$disabled_services"

@@ -279,7 +279,7 @@ jobs:
           shellcheck tools/check-stock-recovery.sh tools/check-stock-recovery-selftest.sh
           sh tools/write-package-checksum-selftest.sh
           bash tools/check-stock-recovery-selftest.sh
-          shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh
+          shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/check-install-candidate.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh
           bash tools/rehearse-install-selftest.sh
           bash tools/check-image-update-selftest.sh
           shellcheck image/inventory.sh image/inventory-selftest.sh
