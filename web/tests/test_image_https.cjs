@@ -221,8 +221,13 @@ touch changed
     assert.equal((await request(false, '/api/v1/deneb/events')).status, 403);
     assert.equal((await request(false, cluster, 'GET', '', { Authorization: 'Bearer test' })).status, 403);
     assert.equal((await request(false, cluster)).data, '[]');
-    // An invalid marker would be rejected by the API if lighttpd forwarded it.
-    assert.equal((await request(false, cluster, 'GET', '', {'x-deneb-https': '0'})).data, '[]');
+    // This route reaches the API over HTTP. The raw parser rejects '0'
+    // before routing, so only the proxy can turn this into a valid request.
+    const invalidMarker = {'x-deneb-https': '0'};
+    assert.equal((await request(null, cluster, 'GET', '', invalidMarker)).status, 400);
+    const stripped = await request(false, cluster, 'GET', '', invalidMarker);
+    assert.equal(stripped.status, 200);
+    assert.equal(stripped.data, '[]');
 
     // Lighttpd must reject declared over-limit bodies before reading them
     // or forwarding a request to the application's Unix socket.
@@ -337,14 +342,27 @@ touch changed
     assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
     assert.equal(await pair(open, code), 200);
     // In Open Access, transport is the only barrier protecting saved history.
-    for (const secure of [null, false]) {
-        const denied = await request(secure, jobs, 'GET', '', secure === null ? {} : {'x-deneb-https': '1'});
+    const marker = {'X-Deneb-HTTPS': '1'};
+    assert.deepEqual(JSON.parse((await request(null, jobs, 'GET', '', marker)).data).history, saved);
+    for (const [secure, headers] of [[null, {}], [false, marker], [false, {'x-deneb-https': '1'}]]) {
+        const denied = await request(secure, jobs, 'GET', '', headers);
         assert.equal(denied.status, 403);
         assert.doesNotMatch(denied.data, /private\.gcode/);
     }
     assert.equal((await request(null, jobs, 'GET', '', {'X-Deneb-HTTPS': ['1', '1']})).status, 400);
     assert.deepEqual(JSON.parse((await request(true, jobs, 'GET', '', {'X-Deneb-HTTPS': '0'})).data).history, saved);
     assert.deepEqual(JSON.parse((await request(true, jobs)).data).history, saved);
+    const historyFile = path.join(root, 'tmp/deneb-print-history.json');
+    fs.unlinkSync(historyFile);
+    const empty = JSON.parse((await request(true, jobs)).data);
+    assert.deepEqual(empty.history, []);
+    assert.equal(empty.history_unavailable, undefined);
+    fs.mkdirSync(historyFile);
+    const unreadable = JSON.parse((await request(true, jobs)).data);
+    assert.deepEqual(unreadable.history, []);
+    assert.equal(unreadable.history_unavailable, true);
+    fs.rmdirSync(historyFile);
+    fs.writeFileSync(historyFile, JSON.stringify(saved));
     assert.equal((await wifi(fixture, {'X-Deneb-HTTPS': '1'}, false)).status, 403);
     assert.equal((await request(false, diagnostics)).status, 403);
     for (const invalid of ['none\nTest\n', 'ap\nTest\nSynthetic key', 'sae\n\nSynthetic key',

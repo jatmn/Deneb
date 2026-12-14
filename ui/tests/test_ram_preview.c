@@ -68,6 +68,8 @@ struct dirent *__wrap_readdir(DIR *dir)
     bool fail_read = !access("fail-read", F_OK);
     errno = 0;
     struct dirent *entry = __real_readdir(dir);
+    if (entry && !strcmp(entry->d_name, "gone.gcode"))
+        assert(!unlinkat(dirfd(dir), entry->d_name, 0));
     if (!entry && fail_read)
         errno = EIO;
     return entry;
@@ -331,6 +333,11 @@ static void check_usb_review(void)
     finish_scan();
     assert(has_text(root(), locale_get("update.incomplete")) && !has_text(root(), "test.gcode"));
     assert(!unlink("wrong-directory"));
+    assert(!close(open("usb/gone.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(access("usb/gone.gcode", F_OK) && errno == ENOENT);
+    assert(has_text(root(), locale_get("update.incomplete")) && !has_text(root(), "test.gcode"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(has_text(root(), "test.gcode"));

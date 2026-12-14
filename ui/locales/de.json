@@ -44,6 +44,7 @@
   "print.no_files": "Keine druckbaren Dateien gefunden",
   "print.local_incomplete": "Lokaler Dateiscan unvollständig",
   "print.limit": "Nur die ersten 32 Dateien sichtbar",
+  "storage.unavailable": "Speicher nicht verfügbar. Karte prüfen und Ende der Wartung abwarten.",
   "print.start": "Druck starten",
   "print.pause": "Pause",
   "print.resume": "Fortsetzen",

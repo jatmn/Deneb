@@ -110,9 +110,12 @@ static void update_print_runtime(void)
 }
 #endif
 
+enum scan_notice { SCAN_COMPLETE, SCAN_PARTIAL, SCAN_LIMIT };
+
 static int scan_print_files(const char *path, print_file_entry_t *entries,
-                            unsigned long long expected_drive, bool *limited)
+                            unsigned long long expected_drive, enum scan_notice *notice)
 {
+    *notice = SCAN_COMPLETE;
     int count = 0;
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
@@ -149,6 +152,7 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
 #else
                 /* Keep other jobs visible if one candidate disappears.
                  * Normal printing revalidates the selected file on review. */
+                *notice = SCAN_PARTIAL;
                 continue;
 #endif
             }
@@ -161,11 +165,13 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
                 ok = false;
                 break;
 #else
+                *notice = SCAN_PARTIAL;
                 continue;
 #endif
             }
             if (count == MAX_FILES) {
-                *limited = true;
+                if (*notice == SCAN_COMPLETE)
+                    *notice = SCAN_LIMIT;
                 break;
             }
             memcpy(entries[count].name, ent->d_name, length + 1);
@@ -186,16 +192,19 @@ static const char *scan_device_files(void)
         file_entries = calloc(MAX_FILES, sizeof(*file_entries));
     if (!file_entries)
         return "update.incomplete";
-    bool limited = false;
-    int count = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR, file_entries, 0, &limited);
+    enum scan_notice notice;
+    int count = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR, file_entries, 0, &notice);
     if (count < 0)
         return "update.incomplete";
-    if (!count)
-        count = scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR, file_entries, 0, &limited);
+    bool local = !count && notice == SCAN_COMPLETE;
+    if (local)
+        count = scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR, file_entries, 0, &notice);
     if (count < 0)
         return "print.local_incomplete";
     file_count = count;
-    if (limited)
+    if (notice == SCAN_PARTIAL)
+        return local ? "print.local_incomplete" : "update.incomplete";
+    if (notice == SCAN_LIMIT)
         return "print.limit";
     return file_count ? NULL : "print.no_files";
 }
@@ -506,7 +515,9 @@ int usb_scan_child(const char *drive, const char *name)
         return !ok;
     }
     struct listing result = {0};
-    result.count = scan_print_files(root, result.entries, expected, &result.limited);
+    enum scan_notice notice;
+    result.count = scan_print_files(root, result.entries, expected, &notice);
+    result.limited = notice == SCAN_LIMIT;
     return result.count < 0 || !send_packet(&result, sizeof(result));
 }
 
