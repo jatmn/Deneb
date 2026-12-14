@@ -298,7 +298,8 @@ if(BUILD_HOST_STUB)
     set_tests_properties(deneb-diagnostics-sd-tests PROPERTIES TIMEOUT 30)
     target_compile_definitions(deneb-storage-session-tests PRIVATE DENEB_STORAGE_SESSION)
     target_link_libraries(deneb-storage-session-tests PRIVATE
-        -Wl,--wrap=fsync -Wl,--wrap=write -Wl,--wrap=pread -Wl,--wrap=pwrite)
+        -Wl,--wrap=fsync -Wl,--wrap=write -Wl,--wrap=pread -Wl,--wrap=pwrite
+        -Wl,--wrap=renameat2)
 
     add_executable(deneb-storage-tests tests/test_sd_card.c
         src/job_control.c src/service.c src/service_context.c)
