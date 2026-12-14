@@ -147,6 +147,23 @@ alert, serial ownership and reset checks apply. Only the
 [restricted programmer](../printsvc/README.md#motion-controller-verification-and-programming)
 can refresh or restore the carried application in this image.
 
+Use this profile only on the supervised stock UltiMaker installation.
+Before leaving the **installed system**, the operator must confirm
+the stock version, mounted writable overlay and stock print service.
+Verify that neither a file nor a symlink exists at
+`/etc/deneb/motion-controller-firmware.sha256`. Check parent directories
+for symlinks and fail closed on any lookup error other than absence.
+Record that result for this boot. If a receipt exists, the operating
+system is uncertain or the check was missed, **do not program**. A
+legacy Deneb installation is ineligible. The RAM root cannot check
+or clear an installed receipt. Never mount the installed flash to
+work around this restriction.
+
+The matching-image operation is confined to supervised hardware
+acceptance. Rewriting matching pages consumes flash endurance and
+has no routine update purpose. Never use recovery to override a
+failed preflight.
+
 **Hardware writes remain blocked.** The [host simulation](../docs/evidence/AVR_STOCK_PROGRAM_2026-12-13.md)
 assumes a responsive bootloader. Require a known-good recovery path,
 verified backups and restoration files and explicit owner authorization
@@ -155,7 +172,12 @@ A write requires authorization for two 20 ms reset pulses, one before
 programming and one for readback. No leave command separates the two
 sessions. A reset or RAM boot approval does not authorize a write. On a failed
 write, keep power connected, stop and preserve the session for review.
-Do not restart the status service or retry automatically.
+Do not restart the status service or retry automatically. After an
+interrupted write, require separately approved recovery and a complete
+readback before returning to normal use. A cached hash cannot establish
+success. If the installed system might have a stale receipt, keep the
+printer out of service until the installed state is repaired under
+separate authorization and verified against actual controller readback.
 
 ## Interactive RAM preview
 

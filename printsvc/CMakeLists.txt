@@ -300,7 +300,7 @@ if(BUILD_HOST_STUB)
                 "${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex"
                 "$<TARGET_FILE:deneb-avr-probe>"
                 "$<TARGET_FILE:deneb-avr-program-test-peer>")
-    set_tests_properties(deneb-motion-firmware-verify-tests PROPERTIES TIMEOUT 30)
+    set_tests_properties(deneb-motion-firmware-verify-tests PROPERTIES TIMEOUT 45)
 endif()
 
 find_program(SH_EXECUTABLE sh)

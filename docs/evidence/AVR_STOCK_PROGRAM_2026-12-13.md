@@ -2,7 +2,7 @@
 
 **SOURCE + HOST · 2026-12-13.** A simulated ATmega2560 accepted the
 carried application. A second session lost the reply to a page write
-and left one byte damaged. The ordinary refresh refused the changed
+and left one erased page. The ordinary refresh refused the changed
 application. A separate recovery session restored it over the same
 simulated bootloader. No physical controller was programmed.
 
@@ -34,10 +34,12 @@ same flash across sessions.
 | --- | --- |
 | Status service owns the UART | Busy, no reset |
 | Matching application | Active-high reset, 250000 baud, signature check, 281 page reads, 281 writes and 281 readbacks before leaving programming mode |
-| Missing acknowledgement on page 140, counting from zero | Timeout with no retry or leave request |
+| Timeout on the first pre-write read | No write or leave request |
+| Missing acknowledgement after erasing page 140, counting from zero | Timeout with no retry or leave request |
 | Ordinary refresh after that interruption | Mismatch at byte `0x08c00` before any write |
 | Recovery with a wrong signature | Refused before writing |
-| Recovery with the expected signature | Restarted at page zero and verified all 281 pages |
+| Interrupted recovery | Half of page 80 programmed, page 140 still erased, no retry or leave request |
+| New recovery with the expected signature | Restarted at page zero and verified all 281 pages |
 | UART driver refuses to restore the saved speed after verification | Exit 15 and no success message |
 | Signature changes between write and verification | Refused the second session without a leave request |
 | Fault in the first padding byte during recovery | Mismatch at `0x11888` with no leave request. The subsequent ordinary refresh refused it before writing |

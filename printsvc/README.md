@@ -176,8 +176,12 @@ bytes including the final 120 bytes of erased-value padding before
 requesting application restart. A failed UART settings restore turns
 an otherwise successful operation into exit 15. Check the UART before
 restarting the service. Do not repeat a write on this basis.
-Neither uses a receipt or explicitly launches the application on a
-failed write session. Neither repairs a missing bootloader.
+The supervisor must first verify that the installed system is stock
+and that its firmware receipt is absent, following the
+[installed-system preflight](../image/README.md#step-3-stock-application-programmer).
+RAM cannot invalidate a receipt on installed flash. Either write could
+leave it stale. Neither operation requests application startup after a
+programming or readback failure or repairs a missing bootloader.
 
 The remaining options below apply to the unrestricted tool.
 

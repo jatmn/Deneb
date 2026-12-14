@@ -77,7 +77,9 @@ typedef enum {
     SIM_PTY_WRITE_COMPACT,
     SIM_PTY_DISCONNECT,
     SIM_STOCK_REFRESH,
+    SIM_STOCK_PRECHECK_TIMEOUT,
     SIM_STOCK_INTERRUPTION,
+    SIM_STOCK_RECOVERY_INTERRUPTION,
     SIM_STOCK_MISMATCH,
     SIM_STOCK_BAD_IDENTITY,
     SIM_STOCK_SECOND_IDENTITY,
@@ -428,6 +430,12 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     uint32_t expected_pages = (mode == SIM_WRITE_OK_FULL) ? (0x3e000u / 256u) : 3u;
     if (mode == SIM_WRITE_CARRIED || stock)
         expected_pages = 281;
+    if (mode == SIM_STOCK_PRECHECK_TIMEOUT) {
+        expect_request(fd, seq, (uint8_t[]){ 0x06, 0x80, 0, 0, 0 }, 5);
+        reply(fd, seq, (uint8_t[]){ 0x06, 0 }, 2, PEER_MATCH);
+        expect_request(fd, (uint8_t)(seq + 1), (uint8_t[]){ 0x14, 1, 0, 0x20 }, 4);
+        return;
+    }
     if (mode == SIM_STOCK_REFRESH || mode == SIM_STOCK_INTERRUPTION ||
         mode == SIM_STOCK_MISMATCH || mode == SIM_STOCK_PADDING_BEFORE) {
         for (uint32_t page = 0; page < expected_pages; ++page) {
@@ -476,8 +484,14 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         }
 
         if (mode == SIM_STOCK_INTERRUPTION && page == 140) {
-            /* A torn page and no acknowledgement. No retry or LEAVE. */
-            flash[current_byte_addr] ^= 1;
+            /* Power loss after erase, before the first word was restored. */
+            memset(flash + current_byte_addr, 0xff, 256);
+            return;
+        }
+        if (mode == SIM_STOCK_RECOVERY_INTERRUPTION && page == 80) {
+            /* Lose the reply with a half-restored page and page 140 still blank. */
+            memset(flash + current_byte_addr, 0xff, 256);
+            memcpy(flash + current_byte_addr, body + 10, 128);
             return;
         }
         memcpy(flash + current_byte_addr, body + 10, 256);
@@ -1037,11 +1051,15 @@ int main(int argc, char **argv)
         run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_REFRESH, success, 0);
         run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_PRECHECK_TIMEOUT, "Controller reply timed out\n", 6);
+        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_INTERRUPTION, "Controller reply timed out\n", 6);
         run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_MISMATCH, "Flash mismatch at byte 0x08c00\n", 10);
         run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_BAD_IDENTITY, "Unexpected controller signature\n", 5);
+        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
+                     SIM_STOCK_RECOVERY_INTERRUPTION, "Controller reply timed out\n", 6);
         run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_RECOVERY, success, 0);
         run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
