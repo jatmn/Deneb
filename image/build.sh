@@ -795,6 +795,11 @@ if (( install_candidate )); then
 fi
 cp -- "$manifest_file" "$stage_dir/"
 cp -- "$work_dir/.config" "$stage_dir/openwrt.config"
+# Image/Manifest queries TARGET_DIR_ORIG before rootfs cleanup. Use that
+# same installed database, never the (larger) directory of built packages.
+bash "$script_dir/inventory.sh" --collect "$work_dir/staging_dir/host/bin/apk" \
+    "$work_dir/build_dir/target-mipsel_24kc_musl/root.orig-ramips" "$manifest_file" \
+    > "$stage_dir/packages.json"
 
 deneb_commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)
 deneb_worktree_dirty=false

@@ -13,13 +13,52 @@ done > build/build-metadata.txt
 printf '%s\n' 'busybox - 1.1-r1' 'libstdcpp6 - 3~git' > build/test.manifest
 echo example > build/test.bin
 echo example > build/openwrt.config
+cat > apk <<'APK'
+#!/usr/bin/env bash
+set -eu
+[[ $* == '--root installed-root --no-network --no-logfile --repositories-file /dev/null query --from installed --installed --format json --fields name,version,arch,license *' ]]
+cat query.json
+exit "$result"
+APK
+chmod +x apk
+cat > query.json <<'JSON'
+[
+ {"name":"libstdcpp6","version":"3~git","arch":"mipsel_24kc","license":"MIT Zlib","origin":"/private/src"},
+ {"name":"busybox","version":"1.1-r1","arch":"mipsel_24kc","license":"GPL-2.0-only","maintainer":"private"}
+]
+JSON
+collect() { result="$1" bash "$here/inventory.sh" --collect ./apk installed-root build/test.manifest; }
+collect 0 > build/packages.json
+cp query.json original
+if collect 1 >/dev/null; then exit 1; fi
+for filter in '.[1:]' '. + [.[0]]' '.[0].version="2"' '.[0].arch=null' \
+              '. + [{name:"extra",version:"1",arch:"all"}]'; do
+    jq "$filter" original > query.json
+    if collect 0 >/dev/null 2>&1; then exit 1; fi
+done
 run() { bash "$here/inventory.sh" build "$1"; }
 run a
+if grep -rF 'private' a/packages*.json; then exit 1; fi
+jq 'reverse' original > query.json
+collect 0 > build/packages.json
 echo 'total_seconds=100' >> build/build-metadata.txt
 run b
 diff -r a b
 (cd a && sha256sum --check --quiet SHA256SUMS)
-jq -e '(.relationships|length)==2 and .packages[1].name=="busybox"' a/packages.spdx.json >/dev/null
+jq -e '(.relationships|length)==2 and .packages[1].name=="busybox" and
+       .packages[1].licenseDeclared=="GPL-2.0-only" and .packages[1].licenseConcluded=="NOASSERTION" and
+       .packages[2].licenseDeclared=="NOASSERTION" and (.packages[2].licenseComments|contains("MIT Zlib")) and
+       (.packages[2].comment|contains("mipsel_24kc"))' a/packages.spdx.json >/dev/null
+[[ $(jq -r .sha256.packages a/build.json) == "$(sha256sum < a/packages.json | cut -c1-64)" ]]
+jq 'del(.[0].license) | .[1].license="/private/src"' original > query.json
+collect 0 > build/packages.json
+run unknown
+jq -e 'all(.[]; .license == null)' unknown/packages.json >/dev/null
+jq -e 'all(.packages[]; .licenseDeclared=="NOASSERTION")' unknown/packages.spdx.json >/dev/null
+[[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace unknown/packages.spdx.json)" ]]
+jq '.[1].version="2"' a/packages.json > build/packages.json
+if run stale 2>/dev/null; then exit 1; fi
+cp a/packages.json build/
 echo candidate > build/deneb-squashfs.candidate
 if run unexpected 2>/dev/null; then exit 1; fi
 echo 'install_candidate=1' >> build/build-metadata.txt
@@ -33,4 +72,4 @@ run c
 ! cmp -s a/build.json c/build.json || exit 1
 echo 'busybox - 1.2-r1' >> build/test.manifest
 if run d 2>/dev/null; then exit 1; fi
-echo 'PASS: reproducible inventory, content binding and duplicate rejection'
+echo 'PASS: installed package reconciliation, license projection, reproducibility and content binding'
