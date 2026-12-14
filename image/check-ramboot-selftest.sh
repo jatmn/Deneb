@@ -286,6 +286,10 @@ fi
 printf 'PASS: stand-in dtc rejects wrong -I/-O mode\n'
 
 expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$clean_dtb"
+expect_pass "last reference DTB wins" --image "$clean_img" --dtb "$tmp/absent" --dtb "$clean_dtb"
+expect_pass "empty reference replaced" --image "$clean_img" --dtb '' --dtb "$clean_dtb"
+expect_fail "empty final reference" "usage:" --image "$clean_img" --dtb "$clean_dtb" --dtb ''
+expect_fail "empty reference with embedded DTB" "usage:" --image "$clean_img" --dtb '' --embedded-dtb
 expect_fail "no DTB source selected" "usage:" --image "$clean_img"
 expect_fail "both DTB sources" "usage:" --image "$clean_img" --dtb "$clean_dtb" --embedded-dtb
 expect_fail "reference after embedded DTB" "usage:" --image "$clean_img" --embedded-dtb --dtb "$clean_dtb"
@@ -297,8 +301,10 @@ expect_fail "kernel without DTB" "aligned trailing DTB" --image "$clean_kernel" 
 # Kernel constants may contain FDT magic. Do not treat a magic word alone
 # as a second tree, or accept two plausible headers pointing to the end.
 download="$tmp/download.bin"
-{ cat "$clean_kernel"; write_be32 "$((0xd00dfeed))"; write_be32 0; cat "$clean_dtb"; } > "$download"
-expect_pass "incidental kernel magic" --image "$download" --embedded-dtb
+for length in 0 40; do
+    { cat "$clean_kernel"; write_be32 "$((0xd00dfeed))"; write_be32 "$length"; cat "$clean_dtb"; } > "$download"
+    expect_pass "incidental kernel magic with length $length" --image "$download" --embedded-dtb
+done
 { cat "$clean_kernel"; write_be32 "$((0xd00dfeed))"; write_be32 "$(($(stat -c %s "$clean_dtb") + 40))"
   head -c 32 /dev/zero; cat "$clean_dtb"; } > "$download"
 expect_fail "ambiguous embedded DTB" "aligned trailing DTB" --image "$download" --embedded-dtb

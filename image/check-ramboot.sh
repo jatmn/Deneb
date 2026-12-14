@@ -31,7 +31,7 @@ usage() {
 
 image_file=''
 dtb_file=''
-embedded=0
+dtb_mode=''
 kernel_file=''
 dtc_bin='dtc'
 
@@ -53,13 +53,14 @@ while [ "$#" -gt 0 ]; do
             shift 2
             ;;
         --dtb)
-            [[ $# -ge 2 && -n $2 && -z $dtb_file && $embedded == 0 ]] || usage
+            [[ $# -ge 2 && $dtb_mode != embedded ]] || usage
+            dtb_mode=reference
             dtb_file=$2
             shift 2
             ;;
         --embedded-dtb)
-            [[ -z $dtb_file && $embedded == 0 ]] || usage
-            embedded=1
+            [[ -z $dtb_mode ]] || usage
+            dtb_mode=embedded
             shift
             ;;
         --kernel)
@@ -82,7 +83,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if (( avr_probe && ethernet_ram )); then usage; fi
-if [[ -z $image_file || ( -z $dtb_file && $embedded == 0 ) || -z $dtc_bin ]]; then
+if [[ -z $image_file || ( -z $dtb_file && $dtb_mode != embedded ) || -z $dtc_bin ]]; then
     usage
 fi
 
@@ -97,7 +98,7 @@ if [ ! -f "$image_file" ] || [ ! -s "$image_file" ]; then
     printf 'FAIL: missing or empty RAM-boot image: %s\n' "$image_file" >&2
     exit 1
 fi
-if [[ $embedded == 0 && ( ! -f $dtb_file || ! -s $dtb_file ) ]]; then
+if [[ $dtb_mode == reference && ( ! -f $dtb_file || ! -s $dtb_file ) ]]; then
     printf 'FAIL: missing or empty compiled DTB: %s\n' "$dtb_file" >&2
     exit 1
 fi
@@ -136,19 +137,19 @@ read_hex_bytes() {
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 image_size=$(stat -Lc '%s' -- "$image_file")
-if (( embedded )); then
+if [[ $dtb_mode == embedded ]]; then
     # The kernel itself can contain FDT magic. Inspect only the last
     # 64 KiB at aligned offsets. The big-endian length immediately after
     # the magic must span the entire remainder, including any DTB padding.
     skip=$((image_size > 65536 ? (image_size - 65536 + 3) / 4 * 4 : 0))
     if ! length=$(od -An -v -tu4 --endian=big -w4 -j "$skip" -N 65536 -- "$image_file" |
         awk -v magic="$((0xd00dfeed))" -v remaining="$((image_size - skip))" '
-            previous == magic && $1 >= 40 && $1 <= remaining + 4 {
+            previous == magic && $1 >= 40 && $1 == remaining + 4 {
                 headers++
-                if ($1 == remaining + 4) size=$1
+                size=$1
             }
             { previous=$1; remaining-=4 }
-            END { if (headers != 1 || !size) exit 1; print size }
+            END { if (headers != 1) exit 1; print size }
         '); then
         echo 'FAIL: expected one aligned trailing DTB of at most 64 KiB' >&2
         exit 1
@@ -658,7 +659,7 @@ if [ "$failures" -ne 0 ]; then
     exit 1
 fi
 
-if (( embedded )); then
+if [[ $dtb_mode == embedded ]]; then
     echo 'Embedded DTB only. No comparison against a separately compiled DTB.'
 fi
 printf 'PASS: RAM-boot image and DTB checks passed (%s, %s bytes, appended DTB %s bytes)\n' \
