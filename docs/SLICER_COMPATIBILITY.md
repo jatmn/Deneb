@@ -132,6 +132,10 @@ existing `G280` prime marker. Deneb's [generated sequences omit
 
 A successful request can reserve a job while the service is still checking
 the file. Stop cancels the check. A line rejected during admission leaves
-the job unstarted and reports its physical line number. The service checks
-again while streaming because the file can change after the scan. At that
-point earlier commands may already have run.
+the job unstarted and reports its physical line number. The service also
+rejects files with no executable commands.
+
+The service checks file metadata before homing and verifies each 64 KiB
+block against its admission SHA-256 before parsing the bytes for printing.
+If a file changes after admission, earlier commands may already have run
+when the service reaches a changed block.
