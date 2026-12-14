@@ -824,11 +824,17 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
     if (fd < 0)
         goto done;
 #ifdef DENEB_IMAGE_STORAGE
-    struct stat created;
-    if (fstat(fd, &created)) {
-        /* No writes yet. Only clean up if we can establish ownership. */
-        if (!fstatat(fd, "", &created, AT_EMPTY_PATH))
+    /* Record the empty slot reserved by O_EXCL under the volume lock.
+     * If the descriptor check fails, recheck that identity before cleanup. */
+    struct stat reserved, created;
+    bool empty = !fstatat(dir, tmp_path, &reserved, AT_SYMLINK_NOFOLLOW) &&
+                 S_ISREG(reserved.st_mode) && reserved.st_nlink == 1 && !reserved.st_size;
+    bool identified = !fstat(fd, &created);
+    if (!identified || !empty || !same_regular_file(&reserved, &created)) {
+        if (identified)
             discard_scratch(dir, tmp_path, &created);
+        else if (empty && named_file(dir, tmp_path, &reserved))
+            unlinkat(dir, tmp_path, 0);
         close(fd);
         goto done;
     }
