@@ -199,10 +199,23 @@ static bool has_text(lv_obj_t *obj, const char *text)
 }
 
 /* Only the picker fixture has access to an approved catalog. */
-static bool catalog_present;
+static bool catalog_present, catalog_busy, fail_growth;
 static unsigned material_saves;
+
+void *__real_realloc(void *, size_t);
+void *__wrap_realloc(void *old, size_t bytes)
+{
+    if (fail_growth && bytes == (DENEB_PRINT_PROFILE_BUILTIN_COUNT + 32) * sizeof(deneb_material_record_t)) {
+        fail_growth = false;
+        return NULL;
+    }
+    return __real_realloc(old, bytes);
+}
+
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
+    if (catalog_busy)
+        return DENEB_SD_LEASE_UNAVAILABLE;
     if (!catalog_present)
         return DENEB_SD_LEASE_ABSENT;
     lease->volume = open(".", O_RDONLY | O_DIRECTORY);
@@ -225,13 +238,25 @@ int deneb_settings_save(char *key, char *assignment)
 {
     assert(!strcmp(key, DENEB_PROFILE_MATERIAL_KEY));
     assert(!strcmp(assignment, DENEB_PROFILE_MATERIAL_KEY "=00000020-0000-0000-0000-000000000001"));
+    FILE *file = fopen("selected-guid", "wx");
+    assert(file && fprintf(file, "%s\n", strchr(assignment, '=') + 1) > 0 && !fclose(file));
     ++material_saves;
     return 0;
 }
 
 static void check_material_pages(void)
 {
+    const char *path_env = getenv("PATH");
+    char *old_path = strdup(path_env ? path_env : "/nonexistent");
+    FILE *uci = fopen("uci", "wx");
+    assert(old_path && uci);
+    fputs("#!/bin/sh\n[ \"$*\" = '-q get " DENEB_PROFILE_MATERIAL_KEY "' ] || exit 2\n"
+          "[ -f selected-guid ] || exit 1\n"
+          "IFS= read -r guid < selected-guid && printf '%s\\n' \"$guid\"\n", uci);
+    assert(!fclose(uci) && !chmod("uci", 0700) && !setenv("PATH", ".", 1));
     select_row(2, 1, "material.set");
+    lv_obj_t *heading = lv_obj_get_child(lv_obj_get_child(root(), 1), 0);
+    assert(lv_label_get_long_mode(heading) == LV_LABEL_LONG_MODE_DOTS);
     lv_obj_t *controls = lv_obj_get_child(root(), 2);
     lv_obj_t *back = lv_obj_get_child(controls, 0);
     lv_obj_t *forward = lv_obj_get_child(controls, 2);
@@ -253,6 +278,10 @@ static void check_material_pages(void)
         assert(!fclose(file));
     }
     catalog_present = true;
+    fail_growth = true;
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    assert(!fail_growth && has_text(list, "Generic") && has_text(list, locale_get("material.memory")));
+    assert(!has_text(root(), locale_get("material.limit")) && !has_text(list, locale_get("storage.unavailable")));
     lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
     assert(has_text(controls, "1 / 2") && lv_obj_get_child_count(list) == 16);
     assert(!has_text(list, "Sample16") && !lv_obj_has_state(forward, LV_STATE_DISABLED));
@@ -265,6 +294,7 @@ static void check_material_pages(void)
     assert(has_text(controls, "1 / 2") && lv_obj_get_child_count(list) == 16);
     lv_obj_send_event(forward, LV_EVENT_CLICKED, NULL);
     assert(lv_obj_get_child_count(list) == 1 && has_text(controls, "2 / 2"));
+    assert(has_text(list, "Blue32  /  00000020"));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     assert(material_saves == 1 && has_text(root(), "Sample16 / PETG / Blue32"));
     select_row(4, 1, "material.set");
@@ -272,11 +302,32 @@ static void check_material_pages(void)
     assert(has_text(controls, "2 / 2") && has_text(list, "Sample16"));
     lv_obj_send_event(back, LV_EVENT_CLICKED, NULL);
     assert(has_text(controls, "1 / 2") && !has_text(list, "Sample16"));
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    assert(has_text(root(), "Sample16 / PETG / Blue32") && has_text(controls, "1 / 2"));
     catalog_present = false;
     lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
     assert(material_saves == 1 && has_text(controls, "1 / 1"));
     assert(lv_obj_get_child_count(list) == 1 && has_text(list, "Generic"));
     assert(!has_text(root(), "Sample16 / PETG / Blue32"));
+    assert(has_text(root(), locale_get("material.current_unknown")));
+    deneb_material_guid_t saved;
+    deneb_print_profile_read_loaded_material_guid(saved, sizeof(saved));
+    assert(!strcmp(saved, "00000020-0000-0000-0000-000000000001"));
+    catalog_present = catalog_busy = true;
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    const char *warning = locale_get("storage.unavailable");
+    assert(has_text(list, warning) && has_text(list, "Generic"));
+    lv_obj_send_event(lv_obj_get_child(list, 1), LV_EVENT_CLICKED, NULL);
+    assert(has_text(list, warning) && has_text(list, "PLA"));
+    lv_obj_send_event(lv_obj_get_child(list, 1), LV_EVENT_CLICKED, NULL);
+    assert(has_text(list, warning) && has_text(list, "Generic"));
+    catalog_busy = false;
+    lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
+    assert(material_saves == 1 && has_text(root(), "Sample16 / PETG / Blue32"));
+    assert(!has_text(list, warning) && !has_text(list, locale_get("material.memory")));
+    catalog_present = false;
+    assert(!setenv("PATH", old_path, 1) && !unlink("uci") && !unlink("selected-guid"));
+    free(old_path);
     for (unsigned i = 0; i <= 32; ++i) {
         snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-000000000001.json", i);
         assert(!unlink(path));

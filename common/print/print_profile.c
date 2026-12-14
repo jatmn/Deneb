@@ -21,6 +21,9 @@ static const deneb_print_profile_material_choice_t material_choices[] = {
     {"Generic TPU 95A", "1d52b2be-a3a2-41de-a8b1-3bcdb5618695", "TPU 95A", "Generic"},
 };
 
+_Static_assert(sizeof(material_choices) / sizeof(material_choices[0]) ==
+               DENEB_PRINT_PROFILE_BUILTIN_COUNT, "Update the built-in material count");
+
 static const deneb_print_profile_nozzle_choice_t nozzle_choices[] = {
     {"0.25", "0.25 mm"},
     {"0.4", "0.4 mm"},

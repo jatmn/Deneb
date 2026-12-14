@@ -81,6 +81,10 @@ catalog and returns to the first page of brands without changing your
 selection. The picker supports the built-in materials and up to 256
 profiles on the approved microSD card. Only profiles with a valid
 material ID and displayable brand, type and color appear.
+If the card becomes unavailable or memory runs low, you can still
+choose a built-in material. **Unknown** means the saved profile could
+not be found. Reinsert the approved card and tap **Refresh** to look
+it up again.
 
 Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
@@ -184,7 +188,7 @@ These screens have computer tests only.
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/set-material.png" data-title="Set Material" data-caption="Pick the installed material profile from the catalog.">
+  <a class="deneb-zoom" href="/images/screens/set-material.png" data-title="Set Material" data-caption="Choose a brand, then a material type and color.">
     <div class="deneb-bezel">
       <img src="/images/screens/set-material.png" width="320" height="240" alt="Set Material screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -194,7 +198,7 @@ These screens have computer tests only.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Set Material</h3>
-    <p>Pick the installed material profile from the catalog.</p>
+    <p>Choose a brand and type. The <a href="/images/screens/set-material-color.png">color list</a> shows the first eight characters of each saved profile ID.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
