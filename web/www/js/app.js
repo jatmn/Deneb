@@ -94,7 +94,9 @@ Deneb.route = function() {
 Deneb.loadAbout = function() {
     Deneb.api.get('/deneb/version').then(function(data) {
         var el = document.getElementById('about-version');
-        if (el) el.textContent = data.deneb_version || '--';
+        if (el) el.textContent = (Deneb.ramPreview ? 'Deneb RAM  ' : '') + (data.deneb_version || '--');
+        var platform = document.getElementById('about-platform');
+        if (platform) platform.textContent = data.image_platform || '';
     });
 };
 

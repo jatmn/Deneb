@@ -28,6 +28,7 @@ async function test() {
     let child;
     try {
         fs.mkdirSync(path.join(cwd, 'tmp'));
+        fs.writeFileSync(path.join(cwd, 'openwrt_release'), "DISTRIB_RELEASE='25.12.6'\n");
         fs.mkdirSync(path.join(cwd, 'etc/init.d'), {recursive: true});
         fs.writeFileSync(path.join(cwd, 'etc/init.d/deneb-web'), `#!/bin/sh
 set -eu
@@ -46,6 +47,13 @@ esac
         assert.equal(spawnSync(executable, ['--pair'], {cwd}).status, 2);
         child = spawn(executable, [], {cwd, stdio: 'inherit'});
         for (let i = 0; i < 100 && !fs.existsSync(socketPath); i++) await delay(20);
+        const response = await new Promise((resolve, reject) =>
+            http.get({socketPath, path:'/api/v1/deneb/version', agent:false}, resolve).on('error', reject));
+        let payload = '';
+        for await (const chunk of response) payload += chunk;
+        const version = JSON.parse(payload);
+        assert.ok(version.deneb_version);
+        assert.match(version.image_platform, /^OpenWrt 25\.12\.6  \/  Linux [0-9.]+$/);
         for (const url of ['/api/v1/printer', '/api/v1/deneb/version', '/api/v1/deneb/locale/en', '/api/v1/deneb/events'])
             assert.equal(await request('GET', url), 200, url);
         for (const url of ['/api/v1/deneb/settings', '/api/v1/printer/status', '/cluster-api/v1/print_jobs'])

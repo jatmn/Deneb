@@ -1,0 +1,56 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#undef NDEBUG
+#include "app_fonts.h"
+#include "image_platform.h"
+#include "locale.h"
+#include "screen_mgr.h"
+#include <assert.h>
+#include <stdlib.h>
+
+extern const screen_ops_t screen_about;
+void deneb_printer_identity_display_id(char *out, size_t size)
+{
+    snprintf(out, size, "Fixture");
+}
+
+static void check(const char *content, const char *prefix)
+{
+    if (content) {
+        FILE *f = fopen(DENEB_OS_RELEASE, "wx");
+        assert(f && fputs(content, f) >= 0 && !fclose(f));
+    }
+    lv_obj_t *page = screen_about.create();
+    lv_obj_update_layout(page);
+    lv_obj_t *card = lv_obj_get_child(page, 0);
+    lv_obj_t *title = lv_obj_get_child(card, 0);
+    lv_obj_t *name = lv_obj_get_child(title, 0);
+    lv_obj_t *revision = lv_obj_get_child(title, 1);
+    assert(!strcmp(lv_label_get_text(name), "Deneb RAM"));
+    assert(!strcmp(lv_label_get_text(revision), DENEB_VERSION));
+    assert(lv_obj_get_x2(name) < lv_obj_get_x(revision));
+    const char *platform = lv_label_get_text(lv_obj_get_child(card, 1));
+    assert(!strncmp(platform, prefix, strlen(prefix)));
+    assert(!strstr(platform, "Stock") && !strstr(platform, "extra"));
+    screen_about.destroy();
+    lv_obj_delete(page);
+    if (content)
+        assert(!unlink(DENEB_OS_RELEASE));
+}
+
+int main(void)
+{
+    char tmp[] = "about-XXXXXX";
+    assert(mkdtemp(tmp) && !chdir(tmp));
+    lv_init();
+    deneb_fonts_init();
+    assert(!locale_init("en"));
+    lv_display_t *display = lv_display_create(320, 240);
+    assert(display);
+    check("DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\nDISTRIB_EXTRA='extra'\n",
+          "OpenWrt 25.12.6  /  Linux ");
+    check("DISTRIB_RELEASE='25.12.6' extra\n", "OpenWrt  /  Linux ");
+    check(NULL, "OpenWrt  /  Linux ");
+    locale_deinit();
+    lv_deinit();
+    assert(!chdir("..") && !rmdir(tmp));
+}
