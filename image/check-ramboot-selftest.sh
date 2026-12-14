@@ -8,7 +8,7 @@
 # MIPS entry instruction/target/delay-slot, an unaligned or truncated kernel
 # payload, a --kernel mismatch, a corrupted trailing DTB, a bad FDT header, a
 # wrong board compatible, a present /keys node, a writable firmware or user
-# partition, a wrong firmware size, an enabled ethernet or esw node, a present
+# partition, a wrong firmware size, Ethernet outside the wired profile, a present
 # spidev@1 node, a broken touchscreen@38 or display@1 node, and missing
 # GPIO safeguards or built-in driver strings each fail the check.
 #
@@ -86,6 +86,7 @@ make_raw_kernel() {
         printf '\0fb_ili9341\0ilitek,ili9341\0\0'
         printf 'deneb-splash-v2\0'
         printf '\0i2c-mt7621\0edt,edt-ft5406\0edt_ft5x06\0evdev\0gpio-export\0'
+        printf 'ralink,rt5350-eth\0ralink,rt3050-esw\0smaps_rollup\0\0\0\0'
     } > "$out"
 }
 
@@ -419,6 +420,26 @@ test_dts_mutation "enabled ethernet node" "/ethernet@10100000 is not disabled" "
 
 awk '/esw@10110000/ { in_e=1 } in_e && /status = "disabled";/ { sub("disabled", "okay"); in_e=0 } { print }' "$clean_dts" > "$mut"
 test_dts_mutation "enabled esw node" "/esw@10110000 is not disabled" "$mut"
+
+# Require both nodes and both kernel drivers, only in the wired profile.
+wired_args=(--ethernet-ram --image "$tmp/wired.bin" --dtb "$tmp/wired.dtb")
+sed '/ethernet@10100000 {/,/};/s/disabled/okay/; /esw@10110000 {/,/};/s/disabled/okay/' "$clean_dts" > "$tmp/wired.dts"
+make_dtb "$tmp/wired.dtb" "$tmp/wired.dts"
+make_raw_image "$tmp/wired.bin" "$tmp/wired.dtb" "$clean_kernel"
+expect_pass "wired RAM preview" "${wired_args[@]}"
+expect_fail "wired preview as default" "is not disabled" --image "$tmp/wired.bin" --dtb "$tmp/wired.dtb"
+expect_fail "wired preview with AVR probe" "usage:" --avr-probe "${wired_args[@]}"
+for marker in ralink,rt5350-eth ralink,rt3050-esw smaps_rollup; do
+    LC_ALL=C sed "s/$marker/$(printf '%*s' "${#marker}" '')/" "$clean_kernel" > "$tmp/missing.kernel"
+    make_raw_image "$tmp/wired.bin" "$tmp/wired.dtb" "$tmp/missing.kernel"
+    expect_fail "wired preview without $marker" "lacks built-in driver marker $marker" "${wired_args[@]}"
+done
+for node in ethernet@10100000 esw@10110000; do
+    sed "/$node {/,/};/s/okay/disabled/" "$tmp/wired.dts" > "$mut"
+    make_dtb "$tmp/wired.dtb" "$mut"
+    make_raw_image "$tmp/wired.bin" "$tmp/wired.dtb" "$clean_kernel"
+    expect_fail "wired preview with disabled $node" "/$node is not okay" "${wired_args[@]}"
+done
 
 awk '/spi@b00 \{/ { print; print "\t\t\tspidev@1 { compatible = \"linux,spidev\"; reg = <0x01>; };"; next } { print }' "$clean_dts" > "$mut"
 test_dts_mutation "present spidev@1 node" "spidev@1 node present" "$mut"

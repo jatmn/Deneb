@@ -224,7 +224,7 @@ for file in image/build.sh image/source-paths.txt image/config.seed image/patche
             image/inventory.sh image/openwrt-pin.sh image/stage-packages.sh .gitmodules \
             common/lodepng/lodepng.c ui/CMakeLists.txt printsvc/CMakeLists.txt web/CMakeLists.txt \
             dfsvc/CMakeLists.txt assets/branding/deneb-boot-320x240.png tools/png-to-rgb565.c \
-            motion-controller/stock/README.md LICENSES/GPL-3.0-or-later.txt LICENSE \
+            tools/sample-image-services.sh motion-controller/stock/README.md LICENSES/GPL-3.0-or-later.txt LICENSE \
             THIRD_PARTY_NOTICES.md COMPLIANCE.md notices/MPL-2.0.txt docs/SOURCE_PROVENANCE.md; do
     git -C "$here" cat-file blob "$commit:$file" > expected
     tar -xOf sources.tar "deneb/$file" | cmp expected -

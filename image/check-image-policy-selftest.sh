@@ -24,17 +24,26 @@ done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Invalid combinations must fail before any build, even with an empty cache.
-for mode in --incremental --build-cache --stock-ram-verifier; do
-    args=("$mode")
-    if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
-    if bash "$script_dir/build.sh" --interactive-ram "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
-        echo "FAIL: accepted $mode with the interactive preview" >&2
+for profile in --interactive-ram --ethernet-ram --install-candidate; do
+    for mode in --incremental --build-cache --stock-ram-verifier; do
+        args=("$mode")
+        if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
+        if bash "$script_dir/build.sh" "$profile" "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
+            echo "FAIL: accepted $mode with $profile" >&2
+            exit 1
+        fi
+        grep -Fq -- "$profile needs a full build" "$tmp/log"
+    done
+done
+for mode in --interactive-ram --install-candidate; do
+    if bash "$script_dir/build.sh" --ethernet-ram "$mode" --jobs 0 >"$tmp/log" 2>&1; then
+        echo "FAIL: accepted $mode with --ethernet-ram" >&2
         exit 1
     fi
-    grep -Fq -- '--interactive-ram needs a full build' "$tmp/log"
+    grep -Fq 'select only one image profile' "$tmp/log"
 done
 
-for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram --avr-probe; do
+for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram --ethernet-ram --avr-probe; do
     args=("$mode")
     if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
     if bash "$script_dir/build.sh" --avr-program "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
@@ -267,6 +276,45 @@ printf '%s\n' 'kmod-fs-ext4 - 1' 'kmod-fs-vfat - 1' 'kmod-usb-storage - 1' >> "$
 inventory="$preview/lib/apk/packages/deneb-printsvc.list"
 printf '%s\n' /etc/init.d/deneb-printsvc /usr/bin/deneb-{printsvc,storage-session,storage-status} > "$inventory"
 expect_pass "interactive RAM with status-only controller" "$preview" "$tmp/interactive.manifest"
+install -m0755 "$script_dir/../tools/sample-image-services.sh" "$preview/usr/bin/deneb-sample-services"
+expect_fail "sampler outside wired preview" "unexpected manual service sampler" "$preview" "$tmp/interactive.manifest"
+profile_args=(--ethernet-ram)
+wired="$tmp/wired"
+cp -a "$preview" "$wired"
+rm "$preview/usr/bin/deneb-sample-services"
+mkdir -p "$wired"/{bin,sbin,lib/preinit,lib/netifd/proto}
+for program in bin/busybox sbin/netifd sbin/swconfig etc/init.d/network \
+               lib/netifd/proto/dhcp.sh lib/netifd/dhcp.script; do
+    cp "$tmp/wpa_clean" "$wired/$program"
+done
+ln -s ../bin/busybox "$wired/sbin/udhcpc"
+ln -s ../init.d/network "$wired/etc/rc.d/S20network"
+preinit="$wired/lib/preinit/00_preinit.conf"
+echo 'pi_preinit_no_failsafe=""' > "$preinit"
+expect_fail "wired preinit router address" "preinit failsafe networking" "$wired" "$tmp/interactive.manifest"
+echo 'pi_preinit_no_failsafe="y"' > "$preinit"
+expect_pass "wired preview with DHCP after preinit" "$wired" "$tmp/interactive.manifest"
+echo '# changed' >> "$wired/usr/bin/deneb-sample-services"
+expect_fail "changed sampler" "missing or changed manual service sampler" "$wired" "$tmp/interactive.manifest"
+sed -i '$d' "$wired/usr/bin/deneb-sample-services"
+echo '  pi_preinit_no_failsafe=""' >> "$preinit"
+expect_fail "overridden preinit policy" "preinit failsafe networking" "$wired" "$tmp/interactive.manifest"
+sed -i '$d' "$preinit"
+for config in network wireless; do
+    sed -i -e "s/option enable_vlan '0'/option enable_vlan '1'/" \
+        -e "s/option disabled '1'/option disabled '0'/" "$wired/etc/config/$config"
+    expect_fail "changed wired preview $config" "shipped $config configuration" "$wired" "$tmp/interactive.manifest"
+    cp "$script_dir/files/etc/config/$config" "$wired/etc/config/$config"
+done
+rm "$wired/etc/rc.d/S20network"
+expect_fail "no wired startup" "requires network startup" "$wired" "$tmp/interactive.manifest"
+ln -s ../init.d/network "$wired/etc/rc.d/S20network"
+chmod -x "$wired/lib/netifd/dhcp.script"
+expect_fail "broken DHCP lease handler" "dependency lib/netifd/dhcp.script" "$wired" "$tmp/interactive.manifest"
+chmod +x "$wired/lib/netifd/dhcp.script"
+rm "$wired/sbin/udhcpc"
+expect_fail "missing DHCP client" "dependency sbin/udhcpc" "$wired" "$tmp/interactive.manifest"
+profile_args=(--interactive-ram)
 touch "$preview/home/3D/unrelated"
 expect_fail "nonempty storage target" "occupied storage mount point" "$preview" "$tmp/interactive.manifest"
 rm "$preview/home/3D/unrelated"

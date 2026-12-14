@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MPL-2.0
+/* Only the manual Ethernet RAM preview enables the module's wired port. */
+&ethernet {
+	status = "okay";
+};
+
+&esw {
+	status = "okay";
+};

@@ -43,6 +43,7 @@ build_cache_dir=''
 incremental=0
 stock_ram_verifier=0
 interactive_ram=0
+ethernet_ram=0
 install_candidate=0
 avr_probe=0
 avr_program=0
@@ -68,6 +69,7 @@ usage: image/build.sh [OPTIONS]
   --avr-program      Full build for supervised stock controller programming
   --install-candidate  Full interactive preview plus a read-only SquashFS candidate
   --interactive-ram  Full build with interactive menus and a read-only Web dashboard
+  --ethernet-ram     Separate interactive RAM preview with wired DHCP at boot
   --stock-ram-verifier  Build the Step 2 diagnostic in a fresh work directory
                         without --incremental or --build-cache
   --jobs N           Parallel make jobs (default: nproc)
@@ -124,6 +126,10 @@ while [ "$#" -gt 0 ]; do
             interactive_ram=1
             shift
             ;;
+        --ethernet-ram)
+            ethernet_ram=1
+            shift
+            ;;
         --stock-ram-verifier)
             stock_ram_verifier=1
             shift
@@ -151,12 +157,12 @@ while [ "$#" -gt 0 ]; do
 done
 
 # Reuse all interactive preview restrictions, including the fresh tree
-# and target-cache exclusion. Neither kernel permits writes to firmware.
-if (( install_candidate )); then
-    if (( interactive_ram )); then
-        echo 'FAIL: select only one image profile' >&2
-        exit 2
-    fi
+# and target-cache exclusion. Only the wired preview enables Ethernet.
+if (( interactive_ram + install_candidate + ethernet_ram > 1 )); then
+    echo 'FAIL: select only one image profile' >&2
+    exit 2
+fi
+if (( install_candidate || ethernet_ram )); then
     interactive_ram=1
 fi
 if (( avr_program )) && { (( avr_probe || interactive_ram || stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
@@ -168,7 +174,10 @@ if (( avr_probe )) && { (( interactive_ram || stock_ram_verifier || incremental 
     exit 1
 fi
 if (( interactive_ram )) && { (( stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
-    echo 'FAIL: --interactive-ram needs a full build without a target cache or stock verifier' >&2
+    profile=--interactive-ram
+    if (( ethernet_ram )); then profile=--ethernet-ram; fi
+    if (( install_candidate )); then profile=--install-candidate; fi
+    echo "FAIL: $profile needs a full build without a target cache or stock verifier" >&2
     exit 2
 fi
 if [ "$stock_ram_verifier" -eq 1 ] && { [ "$incremental" -eq 1 ] || [ -n "$build_cache_dir" ]; }; then
@@ -491,7 +500,12 @@ if (( interactive_ram )); then
     touch "$work_dir/.deneb-interactive-ram"
     sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$work_dir/package/deneb/interactive.mk"
     grep -Fxq 'DENEB_RAM_PREVIEW:=ON' "$work_dir/package/deneb/interactive.mk"
-    profile_args+=(--interactive-ram)
+    if (( ethernet_ram )); then
+        profile_args+=(--ethernet-ram)
+        ramboot_args+=(--ethernet-ram)
+    else
+        profile_args+=(--interactive-ram)
+    fi
 fi
 record_stage feeds "$t0"
 
@@ -508,6 +522,13 @@ if [ -n "$dl_dir" ]; then
 fi
 
 cp "$script_dir/config.seed" "$work_dir/.config"
+if (( ethernet_ram )); then
+    # Skip OpenWrt's temporary router address before netifd starts DHCP.
+    # This affects Linux preinit only. Bootloader recovery is unchanged.
+    printf '\nCONFIG_PREINITOPT=y\nCONFIG_TARGET_PREINIT_DISABLE_FAILSAFE=y\n' >> "$work_dir/.config"
+    # The supervised service sampler reads private memory from smaps_rollup.
+    printf 'CONFIG_KERNEL_PROC_PAGE_MONITOR=y\n' >> "$work_dir/.config"
+fi
 if (( install_candidate )); then
     sed -i 's/^# CONFIG_TARGET_ROOTFS_SQUASHFS is not set$/CONFIG_TARGET_ROOTFS_SQUASHFS=y/' "$work_dir/.config"
 fi
@@ -531,6 +552,13 @@ require_config_y CONFIG_TARGET_ramips
 require_config_y CONFIG_TARGET_ramips_mt76x8
 require_config_y CONFIG_TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect
 require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
+if (( ethernet_ram )); then
+    require_config_y CONFIG_TARGET_PREINIT_DISABLE_FAILSAFE
+    require_config_y CONFIG_KERNEL_PROC_PAGE_MONITOR
+    require_config_y CONFIG_PACKAGE_netifd
+    require_config_y CONFIG_PACKAGE_swconfig
+    require_config_y CONFIG_BUSYBOX_DEFAULT_UDHCPC
+fi
 if (( interactive_ram )); then
     require_config_y CONFIG_PACKAGE_kmod-fs-ext4
     require_config_y CONFIG_PACKAGE_kmod-fs-vfat
@@ -579,6 +607,9 @@ done
 rm -rf "$work_dir/files"
 cp -a "$script_dir/files" "$work_dir/files"
 chmod 0600 "$work_dir/files/etc/shadow" "$work_dir/files/etc/config/wireless"
+if (( ethernet_ram )); then
+    install -Dm0755 "$repo_root/tools/sample-image-services.sh" "$work_dir/files/usr/bin/deneb-sample-services"
+fi
 record_stage configure "$t0"
 
 # 4a. Start from a finished build tree (--build-cache with --incremental).
@@ -690,6 +721,8 @@ done
 
 if (( avr_probe || avr_program )); then
     cat "$script_dir/avr-probe.dtsi" >> "$ramips/dts/mt7628an_ultimaker_um2-connect.dts"
+elif (( ethernet_ram )); then
+    cat "$script_dir/ethernet-ram.dtsi" >> "$ramips/dts/mt7628an_ultimaker_um2-connect.dts"
 fi
 
 # 5. Download upstream sources (SHA-256 verified by OpenWrt Makefiles).
@@ -779,6 +812,18 @@ bash "$script_dir/check-no-python.sh" --rootfs "$rootfs_dir" --manifest "$manife
 
 printf '==> Checking image policy (SSH, root password, client-only networking)\n'
 bash "$script_dir/check-image-policy.sh" "${profile_args[@]}" --rootfs "$rootfs_dir" --manifest "$manifest_file"
+if (( ethernet_ram )); then
+    # The pinned hooks honor pi_preinit_no_failsafe for both the temporary
+    # address and Linux failsafe entry. Reject a board or package override.
+    for hook in 10_indicate_preinit 30_failsafe_wait 40_run_failsafe_hook; do
+        installed="$rootfs_dir/lib/preinit/$hook"
+        if [[ ! -f $installed || -L $installed ]] ||
+           ! cmp -s "$work_dir/package/base-files/files/lib/preinit/$hook" "$installed"; then
+            echo "FAIL: unexpected wired preinit hook $hook" >&2
+            exit 1
+        fi
+    done
+fi
 
 printf '==> Checking RAM-boot image framing and compiled printer DTB\n'
 bash "$script_dir/check-ramboot.sh" "${ramboot_args[@]}" --image "$ramboot_image" --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
@@ -788,7 +833,9 @@ if (( avr_program )); then
 elif (( avr_probe )); then
     ramboot_name=${ramboot_name%.bin}-avr-probe.bin
 fi
-if (( interactive_ram )); then
+if (( ethernet_ram )); then
+    ramboot_name=${ramboot_name%.bin}-ethernet-ram.bin
+elif (( interactive_ram )); then
     ramboot_name=${ramboot_name%.bin}-interactive-ram.bin
 fi
 if [ "$stock_ram_verifier" -eq 1 ]; then
@@ -857,6 +904,7 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'avr_program=%s\n' "$avr_program"
     printf 'install_candidate=%s\n' "$install_candidate"
     printf 'interactive_ram=%s\n' "$interactive_ram"
+    printf 'ethernet_ram=%s\n' "$ethernet_ram"
     printf 'ramboot_bytes=%s\n' "$(stat -c '%s' -- "$ramboot_image")"
     printf 'disabled_services=%s\n' "$disabled_services"
     printf 'lvgl_commit=%s\n' "$lvgl_commit"

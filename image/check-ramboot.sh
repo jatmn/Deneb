@@ -14,17 +14,17 @@
 #   - The compiled DTB identifies the UltiMaker 2+ Connect, removes the
 #     upstream GPIO 38 reset key and 40 MHz spidev@1 node, marks every flash
 #     partition (including 0x1f30000 firmware and 0x80000 user) read-only,
-#     disables ethernet and esw, and describes the FT5422 touch controller at
+#     enables Ethernet and esw only for --ethernet-ram, and describes the FT5422 at
 #     I2C 0x38 (edt,edt-ft5406, GPIO 16 falling edge, raw 240x320).
 #   - GPIO 19 starts high, GPIO 38 is input only, and the buzzer on GPIO 18
 #     has no consumer. PWM stays disabled.
 #
-# usage: image/check-ramboot.sh --image FILE --dtb FILE [--kernel FILE] [--dtc BIN] [--avr-probe]
+# usage: image/check-ramboot.sh --image FILE --dtb FILE [--kernel FILE] [--dtc BIN] [--avr-probe|--ethernet-ram]
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s --image FILE --dtb FILE [--kernel FILE] [--dtc BIN] [--avr-probe]\n' "$0" >&2
+    printf 'usage: %s --image FILE --dtb FILE [--kernel FILE] [--dtc BIN] [--avr-probe|--ethernet-ram]\n' "$0" >&2
     exit 2
 }
 
@@ -34,8 +34,13 @@ kernel_file=''
 dtc_bin='dtc'
 
 avr_probe=0
+ethernet_ram=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --ethernet-ram)
+            ethernet_ram=1
+            shift
+            ;;
         --avr-probe)
             avr_probe=1
             shift
@@ -69,6 +74,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+if (( avr_probe && ethernet_ram )); then usage; fi
 if [ -z "$image_file" ] || [ -z "$dtb_file" ] || [ -z "$dtc_bin" ]; then
     usage
 fi
@@ -210,10 +216,15 @@ else
     fi
 
     # Search only the kernel. The DTB itself contains OF match strings.
-    if ! head -c "$kernel_size" -- "$image_file" | LC_ALL=C strings -a | awk '
+    if ! head -c "$kernel_size" -- "$image_file" | LC_ALL=C strings -a | awk -v wired="$ethernet_ram" '
         BEGIN {
             n = split("fb_ili9341 ilitek,ili9341 deneb-splash-v2 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export", names)
             for (i = 1; i <= n; i++) missing[names[i]] = 1
+            if (wired) {
+                missing["ralink,rt5350-eth"] = 1
+                missing["ralink,rt3050-esw"] = 1
+                missing["smaps_rollup"] = 1
+            }
         }
         $0 in missing { delete missing[$0] }
         END {
@@ -224,7 +235,7 @@ else
             exit failed
         }
     '; then
-        fail "cannot verify built-in display, touch and GPIO drivers"
+        fail "cannot verify required kernel features for this profile"
     fi
 
     if [ -n "$kernel_file" ]; then
@@ -246,7 +257,7 @@ if ! "$dtc_bin" -I dtb -O dts -- "$dtb_file" > "$dts_file"; then
 elif [ ! -s "$dts_file" ]; then
     fail "dtc produced empty DTS output for $dtb_file"
 else
-    dts_issues=$(awk -v avr_probe="$avr_probe" '
+    dts_issues=$(awk -v avr_probe="$avr_probe" -v wired="$ethernet_ram" '
         function trim(s) {
             sub(/^[[:space:]]+/, "", s)
             sub(/[[:space:]]+$/, "", s)
@@ -458,12 +469,15 @@ else
                 }
             }
 
-            # 4. Ethernet and switch disabled
-            if (!("/ethernet@10100000" in nodes) || first_string(props["/ethernet@10100000" SUBSEP "status"]) != "disabled") {
-                print "/ethernet@10100000 is not disabled"
-            }
-            if (!("/esw@10110000" in nodes) || first_string(props["/esw@10110000" SUBSEP "status"]) != "disabled") {
-                print "/esw@10110000 is not disabled"
+            # 4. The wired preview requires both nodes. Other images disable both.
+            net_status = wired ? "okay" : "disabled"
+            net_driver["/ethernet@10100000"] = "ralink,rt5350-eth"
+            net_driver["/esw@10110000"] = "ralink,rt3050-esw"
+            for (p in net_driver) {
+                if (!(p in nodes) || first_string(props[p SUBSEP "status"]) != net_status)
+                    print p " is not " net_status
+                if (wired && first_string(props[p SUBSEP "compatible"]) != net_driver[p])
+                    print p " has the wrong driver"
             }
 
             # 5. No spidev@1 node on SPI0 CS1

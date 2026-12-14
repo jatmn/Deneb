@@ -165,6 +165,7 @@ int backend_has_active_print_context(void) { return 0; }
 int backend_manual_action_allowed(void) { assert(0); return 0; }
 int backend_is_stop_print_inflight(void) { assert(0); return 0; }
 static bool link_up;
+static bool wired_dhcp;
 void net_read_command(char *dst, size_t size, const char *cmd)
 {
     const char *result = "";
@@ -174,8 +175,8 @@ void net_read_command(char *dst, size_t size, const char *cmd)
              strstr(cmd, "get wireless.sta.disabled")) result = "0";
     else if (strstr(cmd, "call network.interface.wwan status") &&
              strstr(cmd, "[\"ipv4-address\"][0].address")) result = link_up ? "radio" : "";
-    else if (strstr(cmd, "addr show eth0")) result = link_up ? "wire" : "";
-    else if (strstr(cmd, "get network.lan.proto")) result = "static";
+    else if (strstr(cmd, "addr show eth0")) result = link_up ? "192.0.2.42" : "";
+    else if (strstr(cmd, "get network.lan.proto")) result = wired_dhcp ? "dhcp" : "static";
     else assert(0);
     snprintf(dst, size, "%s", result);
 }
@@ -1030,7 +1031,13 @@ int main(int argc, char **argv)
     assert(has_text(root(), "Connecting to Fixture...") && has_text(root(), "not connected"));
     link_up = true;
     select_row(7, 2, "settings.network");
-    assert(has_text(root(), "Connected to Fixture (radio)") && has_text(root(), "wire (static)"));
+    assert(has_text(root(), "Connected to Fixture (radio)") && has_text(root(), "192.0.2.42 (static)"));
+    wired_dhcp = true;
+    select_row(7, 2, "settings.network");
+    assert(has_text(root(), "192.0.2.42 (DHCP)"));
+    link_up = false;
+    select_row(7, 2, "settings.network");
+    assert(!has_text(root(), "192.0.2.42") && has_text(root(), "not connected"));
     locked(3, "network.wifi_power");
     locked(4, "network.import_wifi");
     locked(5, "network.import_eth");
