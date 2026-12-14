@@ -4,6 +4,8 @@
 
 #include <assert.h>
 #include <fcntl.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -15,6 +17,17 @@ int deneb_pending_job_file_clear_default(void) { return 0; }
 
 static bool present, changed, held;
 static int writes, result, last_pin, pins;
+static pthread_mutex_t card_gate = PTHREAD_MUTEX_INITIALIZER;
+static atomic_bool appending;
+
+static void wait_writer(void)
+{
+    for (int i = 0; history_queue_flushing(); ++i) {
+        assert(i < 2000);
+        nanosleep(&(struct timespec){ .tv_nsec = 1000000 }, NULL);
+    }
+}
+
 int deneb_sd_pin_approval(void)
 {
     ++pins;
@@ -41,6 +54,10 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 int deneb_print_history_append_entry(const char *path, const deneb_print_history_entry_t *entry)
 {
     assert(held && !strcmp(path, DENEB_PRINT_HISTORY_PATH));
+    atomic_store(&appending, true);
+    assert(!pthread_mutex_lock(&card_gate));
+    assert(!pthread_mutex_unlock(&card_gate));
+    atomic_store(&appending, false);
     assert(!strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
     assert(entry->started_at == 10 && entry->finished_at == 15);
     ++writes;
@@ -73,6 +90,45 @@ static void already_printing(void)
 }
 #endif
 
+static void stalled_writer(deneb_print_history_entry_t *job)
+{
+    /* A synchronous append, a second writer, or waiting on the writer
+     * during shutdown would deadlock this test or trip the lease checks. */
+    assert(!pthread_mutex_lock(&card_gate));
+    int before = writes;
+    history_queue_begin();
+    int pin = last_pin;
+    history_queue_finish(job);
+    for (int i = 0; !atomic_load(&appending); ++i) {
+        assert(i < 2000);
+        nanosleep(&(struct timespec){ .tv_nsec = 1000000 }, NULL);
+    }
+    assert(history_queue_flushing() && history_queue_pending() == 1);
+    for (int i = 0; i < 16; ++i) {
+        history_queue_retry(200 + i * 5);
+        history_queue_begin();
+        history_queue_finish(job);
+    }
+    assert(history_queue_pending() == 16 && history_queue_overflow_dropped() == 1);
+    assert(fcntl(pin, F_GETFD) >= 0);
+    history_queue_close();
+    assert(!history_queue_pending() && history_queue_flushing());
+    assert(fcntl(last_pin, F_GETFD) < 0 && fcntl(pin, F_GETFD) >= 0);
+    /* A restarted subscriber cannot displace a stalled writer. */
+    history_queue_begin();
+    history_queue_finish(job);
+    history_queue_retry(400);
+    assert(history_queue_pending() == 1);
+    assert(!pthread_mutex_unlock(&card_gate));
+    wait_writer();
+    assert(writes == before + 1 && !held && fcntl(pin, F_GETFD) < 0);
+    assert(history_queue_pending() == 1);
+    history_queue_retry(405);
+    wait_writer();
+    assert(writes == before + 2 && !held && !history_queue_pending());
+    history_queue_close();
+}
+
 int main(void)
 {
 #ifdef TEST_HISTORY_STATUS
@@ -83,33 +139,42 @@ int main(void)
         .source="USB", .started_at=10, .finished_at=15};
     history_queue_begin();
     history_queue_finish(&job);
+    wait_writer();
     assert(!writes && history_queue_pending() == 1);
     name[0] = 'X';
     history_queue_retry(10);
+    wait_writer();
     present = true;
     result = -1;
     history_queue_retry(11);
     assert(!writes);
     history_queue_retry(15);
+    wait_writer();
     assert(writes == 1 && !held && history_queue_pending() == 1);
     result = 0;
     history_queue_retry(20);
+    wait_writer();
     history_queue_retry(25);
+    wait_writer();
     assert(writes == 2 && fcntl(last_pin, F_GETFD) < 0 && !history_queue_pending());
     name[0] = 'f';
     result = DENEB_HISTORY_UNCERTAIN;
     history_queue_begin();
     history_queue_finish(&job);
+    wait_writer();
     history_queue_retry(30);
+    wait_writer();
     assert(writes == 3 && !held);
     history_queue_begin();
     changed = true;
     history_queue_finish(&job);
+    wait_writer();
     assert(writes == 3 && fcntl(last_pin, F_GETFD) < 0);
     present = changed = false;
     history_queue_begin();
     history_queue_finish(&job);
     history_queue_close();
+    wait_writer();
     assert(!history_queue_pending());
     assert(fcntl(last_pin, F_GETFD) < 0);
     /* No storage available. Each overflow must release one pin, and the
@@ -120,6 +185,7 @@ int main(void)
         if (i < 2)
             oldest[i] = last_pin;
         history_queue_finish(&job);
+        wait_writer();
         if (i >= 16)
             assert(fcntl(oldest[i - 16], F_GETFD) < 0);
         assert(history_queue_overflow_dropped() == (i < 16 ? 0u : (unsigned)i - 15));
@@ -127,11 +193,14 @@ int main(void)
     assert(history_queue_pending() == 16 && writes == 3);
     present = true;
     result = 0;
-    for (int i = 0; i < 16; ++i)
+    for (int i = 0; i < 16; ++i) {
         history_queue_retry(40 + i * 5);
+        wait_writer();
+    }
     assert(!history_queue_pending() && writes == 19);
     assert(history_queue_overflow_dropped() == 2);
     history_queue_close();
     assert(!history_queue_overflow_dropped());
+    stalled_writer(&job);
     return 0;
 }
