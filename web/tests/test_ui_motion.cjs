@@ -363,6 +363,26 @@ async function previewNavigation() {
     await Promise.resolve();
     assert.equal(preview.window.location.hash, '#/jobs');
     assert.deepEqual(links.filter(link => !link.removed).map(link => link.dataset.page), ['status', 'about']);
+    const labels = {'about-version': {}, 'about-platform': {}};
+    preview.document.getElementById = id => labels[id];
+    let version = {deneb_version: 'abc123', image_platform: 'OpenWrt test / Linux 6'};
+    preview.Deneb.api.get = async url => {
+        assert.equal(url, '/deneb/version');
+        return version;
+    };
+    preview.window.location.hash = '#/about';
+    preview.Deneb.route();
+    await Promise.resolve();
+    assert.equal(pages.pop(), 'about');
+    assert.equal(labels['about-version'].textContent, 'Deneb RAM  abc123');
+    assert.equal(labels['about-platform'].textContent, 'OpenWrt test / Linux 6');
+    assert.match(ui.pages.about(), /id="about-platform"/);
+    version = {};
+    preview.Deneb.loadAbout();
+    await Promise.resolve();
+    assert.equal(labels['about-version'].textContent, 'Deneb RAM  --');
+    assert.equal(labels['about-platform'].textContent, '');
+
     preview.Deneb.loadAbout = () => {};
     for (const name of ['control', 'settings', 'setup', 'login', 'about']) {
         preview.window.location.hash = '#/' + name;
