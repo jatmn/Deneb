@@ -52,6 +52,7 @@ printf '%s\n' 'add_executable(deneb-mdns main.c)' >> "$repo/web/CMakeLists.txt"
 make_project "$repo/printsvc" deneb-printsvc
 make_project "$repo/dfsvc" deneb-dfsvc
 make_project "$repo/ui" deneb-ui
+printf '%s\n' 'option(DENEB_RAM_PREVIEW "Source-built image preview" OFF)' >> "$repo/ui/CMakeLists.txt"
 for component in web ui; do
     mkdir -p "$repo/$component/cmake"
     cat > "$repo/$component/cmake/mipsel-musl-toolchain.cmake" <<'EOF'
@@ -92,8 +93,11 @@ test_reuse() {
     # across CMake versions that write different cache layouts.
     sed -i '/^CMAKE_C_COMPILER:FILEPATH=/d' \
         "$repo/web/$name/CMakeCache.txt" "$lighttpd_root/build-musl-static/CMakeCache.txt"
+    sed -i 's/^DENEB_RAM_PREVIEW:BOOL=OFF$/DENEB_RAM_PREVIEW:BOOL=ON/' "$repo/ui/$name/CMakeCache.txt"
+    grep -Fxq 'DENEB_RAM_PREVIEW:BOOL=ON' "$repo/ui/$name/CMakeCache.txt"
     release --build-directory "$name" --web-build-directory "$name" --lighttpd-root "$lighttpd_root"
     expect_result 47 'Reached fixture packager'
+    grep -Fxq 'DENEB_RAM_PREVIEW:BOOL=OFF' "$repo/ui/$name/CMakeCache.txt"
     printf 'Cold and warm compiler checks passed with %s.\n' "$generator"
 }
 

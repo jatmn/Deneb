@@ -135,7 +135,8 @@ fi
 
 configure_component "$repo_root/dfsvc" "$repo_root/dfsvc/$build_directory" "$repo_root/ui/cmake/mipsel-musl-toolchain.cmake" "-DZMQ_STATIC_PATH=$zmq_lib" "-DMBEDTLS_ROOT=$mbedtls_root"
 mips_release_build "$toolchain_root" "$repo_root/dfsvc/$build_directory" "" deneb-dfsvc
-configure_component "$repo_root/ui" "$repo_root/ui/$build_directory" "$repo_root/ui/cmake/mipsel-musl-toolchain.cmake" "-DZMQ_LIBRARY=$zmq_lib"
+# Never inherit the source-built image's USB preview from a reused CMake cache.
+configure_component "$repo_root/ui" "$repo_root/ui/$build_directory" "$repo_root/ui/cmake/mipsel-musl-toolchain.cmake" "-DZMQ_LIBRARY=$zmq_lib" -DDENEB_RAM_PREVIEW:BOOL=OFF
 mips_release_build "$toolchain_root" "$repo_root/ui/$build_directory" "" deneb-ui
 
 package_env=("DENEB_RELEASE_CHANNEL=$release_channel" "STRIP=$toolchain_root/bin/$MIPS_TOOLCHAIN_TARGET-strip"
