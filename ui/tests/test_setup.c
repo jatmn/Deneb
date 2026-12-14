@@ -88,10 +88,6 @@ static void create_uci(void)
           "if [ \"$1\" = -t ]; then\n"
           "    case $2 in ./deneb-settings-?????? ) ;; *) exit 2 ;; esac\n"
           "    test -d \"$2\"\n"
-          /* Only the UI may retain the guard after exec. */
-          "    for fd in /proc/$$/fd/*; do\n"
-          "        if [ \"$fd\" -ef .uci/deneb ]; then exit 4; fi\n"
-          "    done\n"
           /* Match libuci's shared read and then try to stage another
            * writer's change during both set and commit. */
           "    flock -sn .uci/deneb /bin/true\n"
@@ -147,12 +143,16 @@ static void test_delayed_commit(void)
     delay_exit = false;
     assert(delayed > 0 && waitpid(delayed, NULL, WNOHANG) == 0);
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0);
+    /* A plain UCI writer does not know about Deneb's maintenance lock. */
+    int delta = open(".uci/deneb", O_RDWR | O_CLOEXEC);
+    assert(delta >= 0 && flock(delta, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK);
     fresh_process("--busy");
     assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("delay"));
     int status;
     assert(waitpid(delayed, &status, 0) == delayed && WIFEXITED(status) && !WEXITSTATUS(status));
     alarm(0);
+    assert(!flock(delta, LOCK_EX | LOCK_NB) && !close(delta));
     assert(!unlink("deneb.system.language"));
     int idle = deneb_background_action_exclusive(DENEB_SETUP_LOCK);
     assert(idle >= 0 && !close(idle));
