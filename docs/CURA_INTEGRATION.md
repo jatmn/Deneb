@@ -68,7 +68,7 @@ The UM API v1-shaped web endpoints also include:
 - `GET /api/v1/print_job`
 - `GET /api/v1/materials`
 
-Cluster upload/control is intentionally unauthenticated for stock Cura
+Cluster print-job upload and control remain unauthenticated for stock Cura
 compatibility because current Cura does not send Deneb web-session credentials
 on these cluster write requests. The Deneb web UI and UM API v1 write endpoints
 remain protected by Open Access or Deneb auth.
