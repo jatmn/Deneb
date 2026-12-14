@@ -116,9 +116,11 @@ bool usb_media_root(unsigned long long expected, char *path, size_t size)
     memcpy(path, "usb", sizeof("usb"));
     return true;
 }
-unsigned long long usb_media_current(void)
+static bool miss_identity;
+bool usb_media_lookup(unsigned long long *drive)
 {
-    return usb_present ? atomic_load(&mount_id) : 0;
+    *drive = !miss_identity && usb_present ? atomic_load(&mount_id) : 0;
+    return !miss_identity;
 }
 unsigned long long usb_media_id(int fd)
 {
@@ -335,6 +337,10 @@ static void check_usb_review(void)
     usb_present = true;
     screen_print.refresh();
     wait_for_marker("reading");
+    miss_identity = true;
+    screen_print.refresh();
+    assert(scanning && !discard_scan && !atomic_load(&scan.cancel));
+    miss_identity = false;
     screen_print.refresh();
     assert(has_text(root(), locale_get("update.scanning")));
     screen_mgr_pop();
@@ -515,12 +521,37 @@ static void check_usb_review(void)
     screen_mgr_pop();
     assert(!unlink("wrong-file"));
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    until = test_ms() + 5000;
+    while (!atomic_load(&scan.done))
+        wait_step(until, NULL);
+    miss_identity = true;
+    screen_print.refresh();
+    assert(scanning && !strcmp(screen_mgr_current_name(), "menu.print"));
+    miss_identity = false;
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     assert(has_text(root(), locale_get("print.requirements")));
     assert(has_text(root(), locale_get("preview.read_only")));
     assert(!has_text(root(), locale_get("print.start")));
     assert(!has_text(root(), locale_get("print_conflict.continue")));
+    miss_identity = true;
+    screen_review.refresh();
+    assert(!strcmp(screen_mgr_current_name(), "print.review"));
+    miss_identity = false;
+    screen_review.refresh();
+    assert(!strcmp(screen_mgr_current_name(), "print.review"));
+    miss_identity = true;
+    screen_review.refresh();
+    assert(!strcmp(screen_mgr_current_name(), "print.review"));
+    screen_review.refresh();
+    assert(!strcmp(screen_mgr_current_name(), "menu.print") && !has_text(root(), "test.gcode"));
+    miss_identity = false;
+    screen_print.refresh();
+    finish_scan();
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(!strcmp(screen_mgr_current_name(), "print.review"));
     usb_present = false;
     screen_review.refresh();
     assert(!strcmp(screen_mgr_current_name(), "menu.print"));

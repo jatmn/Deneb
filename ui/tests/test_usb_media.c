@@ -203,7 +203,8 @@ static void check_identity_timeout(void)
     ui_thread = pthread_self();
     assert(!sem_init(&entered, 0, 0) && !sem_init(&resume, 0, 0));
     stall_identity = true;
-    assert(!usb_media_current());
+    unsigned long long current = 100;
+    assert(!usb_media_lookup(&current) && !current);
     wait_signal(&entered);
     assert(atomic_load(&checking_disk) && !usb_media_current());
     /* The worker already captured 100. Its delayed answer must not
@@ -211,13 +212,18 @@ static void check_identity_timeout(void)
     sequence_text = "101\n";
     stall_identity = false;
     assert(!sem_post(&resume));
-    unsigned long long current;
     time_t until = time(NULL) + 5;
-    while (!(current = usb_media_current())) {
+    while (!usb_media_lookup(&current)) {
         assert(time(NULL) < until);
         usleep(1000);
     }
     assert(current == 101 && partition_fd == -1);
+    sequence_text = NULL;
+    while (!usb_media_lookup(&current)) {
+        assert(time(NULL) < until);
+        usleep(1000);
+    }
+    assert(!current);
     assert(!sem_destroy(&entered) && !sem_destroy(&resume));
     sequence_text = "100\n";
 }

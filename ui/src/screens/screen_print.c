@@ -422,9 +422,25 @@ static lv_obj_t *open_review(void)
 }
 
 #ifdef DENEB_RAM_PREVIEW
+/* A single missed UI poll can be scheduling delay. Keep the current screen
+ * for one tick without accepting a scan result. Two misses clear it. */
+static bool missed_lookup;
+
+static bool refresh_drive(unsigned long long *drive)
+{
+    if (usb_media_lookup(drive)) {
+        missed_lookup = false;
+        return true;
+    }
+    bool repeated = missed_lookup;
+    missed_lookup = true;
+    return repeated;
+}
+
 static void refresh_review(void)
 {
-    if (usb_media_current() != listed_drive)
+    unsigned long long drive;
+    if (refresh_drive(&drive) && drive != listed_drive)
         screen_mgr_pop();
 }
 #endif
@@ -661,7 +677,9 @@ static void refresh_usb(void)
     if (!file_list)
         return;
     usb_child_finished(&retired_reader);
-    unsigned long long drive = usb_media_current();
+    unsigned long long drive;
+    if (!refresh_drive(&drive))
+        return;
     if (scanning) {
         if (!atomic_load(&scan.done)) {
             if (!discard_scan && drive != listed_drive)
@@ -734,6 +752,7 @@ static void populate_file_list(void)
         draw_file_list("update.scanning");
         return;
     }
+    missed_lookup = false;
     listed_drive = usb_media_current();
     retry_listing = listed_drive && listing_blocked();
     if (retry_listing) {
