@@ -106,10 +106,10 @@ including refusals. It does not identify a user.
   </div>
 </div>
 
-In the development image, Cura can submit material profiles for an
-identity check. Saving a profile to the microSD card over the network
-requires HTTPS and a password-authenticated Web session. Anonymous
-uploads leave the catalog unchanged, including in Open Access.
+On the full development image, anyone who can reach the Cura API can add
+or update material profiles on the approved microSD card without signing
+in. A Web UI password does not restrict these uploads. Use a trusted local
+network. The RAM preview stays read-only.
 
 The image under development limits multipart uploads to 50 MiB including
 form data, shared across pending uploads. Its Web server can close a stalled

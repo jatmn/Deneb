@@ -20,11 +20,21 @@
 #define HISTORY "card/" DENEB_HISTORY_NAME
 #define CORRUPT HISTORY ".corrupt-"
 #define STAGE "card/." DENEB_HISTORY_NAME "."
-static bool stat_error;
+static bool stat_error, fail_stage_lookup, saw_lookup_error, fail_at_creation;
+static int failed_stage = -1;
 int __real_fstatat(int dir, const char *path, struct stat *st, int flags);
 int __wrap_fstatat(int dir, const char *path, struct stat *st, int flags)
 {
-    if (stat_error && !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp")) {
+    /* Optionally fail the name lookup too, but only once the slot exists. */
+    if (fail_stage_lookup && (fail_at_creation || failed_stage >= 0) &&
+        !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp") &&
+        !__real_fstatat(dir, path, st, flags)) {
+        saw_lookup_error = true;
+        errno = EIO;
+        return -1;
+    }
+    if ((dir >= 0 && dir == failed_stage && !*path) ||
+        (stat_error && !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp"))) {
         errno = EIO;
         return -1;
     }
@@ -34,8 +44,8 @@ int __wrap_fstatat(int dir, const char *path, struct stat *st, int flags)
 static enum { NORMAL, SWAP_FILE, ADD_FILE, SWAP_STAGE, BLOCK_BACKUP,
               OTHER_WRITER, LOSE_AFTER_RENAME } change;
 static char changed_path[128];
-static bool fail_stage_stat, replace_stage;
-static int synced_stage = -1;
+static bool fail_stage_stat;
+static const char *scratch_replacement;
 
 static void write_file(const char *path, const char *text)
 {
@@ -47,7 +57,9 @@ static void check_file(const char *path, const char *text)
 {
     char buf[64];
     FILE *file = fopen(path, "r");
-    assert(file && fgets(buf, sizeof(buf), file) && !strcmp(buf, text));
+    size_t len = strlen(text);
+    assert(file && len <= sizeof(buf) && fread(buf, 1, len, file) == len);
+    assert(!memcmp(buf, text, len));
     assert(fgetc(file) == EOF && !ferror(file) && !fclose(file));
 }
 
@@ -63,14 +75,16 @@ static void find_one(const char *pattern)
 int __real_fstat(int fd, struct stat *st);
 int __wrap_fstat(int fd, struct stat *st)
 {
-    if (fd == synced_stage && fd >= 0) {
-        synced_stage = -1;
-        fail_stage_stat = false;
-        if (replace_stage) {
+    if (fail_at_creation && fail_stage_stat && fd >= 0 &&
+        (fcntl(fd, F_GETFL) & O_ACCMODE) == O_WRONLY)
+        failed_stage = fd;
+    if (fd == failed_stage && fd >= 0) {
+        if (fail_stage_stat && scratch_replacement) {
             find_one(STAGE "*.tmp");
             assert(!unlink(changed_path));
-            write_file(changed_path, "unrelated");
+            write_file(changed_path, scratch_replacement);
         }
+        fail_stage_stat = false;
         errno = EIO;
         return -1;
     }
@@ -183,6 +197,29 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
     assert(!unlink(HISTORY));
 }
 
+static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
+{
+    const char *const replacements[] = { NULL, "", "unrelated" };
+    for (int creation = 0; creation < 2; ++creation) {
+        fail_at_creation = creation;
+        for (size_t i = 0; i < sizeof(replacements) / sizeof(replacements[0]); ++i) {
+            scratch_replacement = replacements[i];
+            fail_stage_stat = true;
+            saw_lookup_error = false;
+            assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+            failed_stage = -1;
+            assert(saw_lookup_error == fail_stage_lookup);
+            assert(!fail_stage_stat && access(HISTORY, F_OK) && errno == ENOENT);
+            if (scratch_replacement) {
+                check_file(changed_path, scratch_replacement);
+                assert(!unlink(changed_path));
+            }
+            assert(access(STAGE "0000000000000000.tmp", F_OK) && errno == ENOENT);
+        }
+    }
+    scratch_replacement = NULL;
+}
+
 static void history_tests(const deneb_print_history_entry_t *entry)
 {
     char out[1024];
@@ -213,19 +250,10 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(strstr(out, entry->name));
     check_file(STAGE "000000000000003f.tmp", "partial");
     assert(!unlink(STAGE "000000000000003f.tmp") && !unlink(HISTORY));
-    /* A post-sync error must only remove the scratch file we opened. */
-    for (int swap = 0; swap < 2; ++swap) {
-        replace_stage = swap;
-        fail_stage_stat = true;
-        assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-        assert(!fail_stage_stat && access(HISTORY, F_OK) && errno == ENOENT);
-        if (swap) {
-            check_file(changed_path, "unrelated");
-            assert(!unlink(changed_path));
-        }
-        assert(access(STAGE "0000000000000000.tmp", F_OK) && errno == ENOENT);
-    }
-    replace_stage = false;
+    scratch_failure_tests(entry);
+    fail_stage_lookup = true;
+    scratch_failure_tests(entry);
+    fail_stage_lookup = false;
     change = ADD_FILE;
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     check_file(HISTORY, "[]");
@@ -331,8 +359,8 @@ int __wrap_fsync(int fd)
         return -1;
     }
     int rc = __real_fsync(fd);
-    if (!rc && fail_stage_stat)
-        synced_stage = fd;
+    if (!rc && fail_stage_stat && !fail_at_creation)
+        failed_stage = fd;
     return rc;
 }
 
