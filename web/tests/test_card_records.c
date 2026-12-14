@@ -244,9 +244,24 @@ static void profile_version_tests(void)
     assert(save_profile(1) < 0);
     write_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":7}");
     assert(save_profile(3) < 0);
+    assert(!save_profile(8));
+    check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":8}");
     assert(!unlink(alias));
     deneb_material_record_t saved;
     assert(!deneb_material_catalog_lookup(GUID, &saved) && saved.version == 2);
+
+    /* With only the other spelling present, equal and newer uploads must
+     * refresh its labels without creating a second physical record. */
+    assert(!unlink(RECORD));
+    write_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":1,"
+                      "\"brand\":\"First\",\"type\":\"PLA\",\"color\":\"Blue\"}");
+    assert(!save_profile(1) && access(RECORD, F_OK) && errno == ENOENT);
+    assert(!deneb_material_catalog_lookup(GUID, &saved));
+    assert(!strcmp(saved.guid, ALIAS_GUID) && saved.version == 1 && !saved.brand[0]);
+    assert(!save_profile(2) && access(RECORD, F_OK) && errno == ENOENT);
+    assert(save_profile(1) < 0);
+    check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":2}");
+    assert(!unlink(alias) && !save_profile(2));
 }
 
 int main(void)

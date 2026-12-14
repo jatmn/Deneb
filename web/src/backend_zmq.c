@@ -310,9 +310,8 @@ static void log_status_transition(const printer_state_t *curr)
     deneb_status_transition_t transition;
 
     if (!had_previous_status) {
-#ifdef DENEB_IMAGE_STORAGE
-        history_queue_begin();
-#endif
+        /* A job already in progress may have started on a different card.
+         * Only an observed idle-to-printing transition can pin approval. */
         previous_state = *curr;
         had_previous_status = 1;
         return;
@@ -904,6 +903,8 @@ void backend_zmq_deinit(void)
 #ifdef DENEB_IMAGE_STORAGE
     history_queue_close();
 #endif
+    had_previous_status = 0;
+    current_print_start_time = 0;
     if (status_sock) { zmq_close(status_sock); status_sock = NULL; }
     if (rpc_sock) { zmq_close(rpc_sock); rpc_sock = NULL; }
     if (zmq_ctx) { zmq_ctx_term(zmq_ctx); zmq_ctx = NULL; }

@@ -392,6 +392,16 @@ endif()
 find_path(ZMQ_TEST_INCLUDE_DIR zmq.h)
 find_library(ZMQ_TEST_LIBRARY zmq)
 if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
+    # Exercise the actual subscriber's history decisions on startup and restart.
+    target_compile_definitions(deneb-history-queue-tests PRIVATE TEST_HISTORY_STATUS)
+    target_sources(deneb-history-queue-tests PRIVATE ../common/print/status_state.c
+        ../common/print/print_state_rules.c ../common/print/print_timing_rules.c
+        ../common/print/print_string.c)
+    target_include_directories(deneb-history-queue-tests PRIVATE "${ZMQ_TEST_INCLUDE_DIR}")
+    target_compile_options(deneb-history-queue-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(deneb-history-queue-tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(deneb-history-queue-tests PRIVATE "${ZMQ_TEST_LIBRARY}")
+
     foreach(client ui web)
         add_executable(deneb-${client}-rpc-tests tests/test_backend_rpc.c
             ../common/print/command_format.c ../common/print/json_field.c

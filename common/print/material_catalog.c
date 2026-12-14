@@ -395,9 +395,10 @@ static bool current_catalog(const deneb_sd_lease_t *lease, int dir)
            opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
 }
 
-/* A GUID is case-insensitive even on ext4. Check all spellings under
- * the writer lock. Equal versions may refresh the display labels. */
-static bool valid_destination(int dir, const char *name, int version)
+/* Update the same spelling that readers select, including when an older
+ * installation already has aliases. Keep the filename and JSON in sync. */
+static bool select_destination(int dir, const char *name, int version,
+                               deneb_material_record_t *current)
 {
     int fd = openat(dir, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
     if (fd < 0)
@@ -423,6 +424,8 @@ static bool valid_destination(int dir, const char *name, int version)
             !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
             deneb_material_catalog_read(dir, ent->d_name, &record) || record.version > version)
             break;
+        if (!current->guid[0] || deneb_material_catalog_prefer(&record, current))
+            *current = record;
     }
     return !closedir(entries) && valid;
 }
@@ -453,11 +456,25 @@ static int store_at(int root, const char *catalog_dir, const char *path,
             return -1;
         }
     }
+    const char *stored_guid = guid;
     snprintf(name, sizeof(name), "%s.json", guid);
+#ifdef DENEB_IMAGE_STORAGE
+    /* USB import and Web upload are separate processes. Keep the lock
+     * from case-insensitive version selection through publication. */
+    deneb_material_record_t current = {0};
+    if (flock(dir, LOCK_EX | LOCK_NB) || !select_destination(dir, name, *version, &current)) {
+        close(dir);
+        return -1;
+    }
+    if (current.guid[0]) {
+        stored_guid = current.guid;
+        snprintf(name, sizeof(name), "%s.json", stored_guid);
+    }
+#endif
     int n = record.brand[0] ?
         snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\",\"type\":\"%s\",\"color\":\"%s\"}",
-                 guid, *version, record.brand, record.type, record.color) :
-        snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d}", guid, *version);
+                 stored_guid, *version, record.brand, record.type, record.color) :
+        snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d}", stored_guid, *version);
     char temp[40];
     int fd = -1;
     for (unsigned i = 0; i < 64; ++i) {
@@ -474,10 +491,7 @@ static int store_at(int root, const char *catalog_dir, const char *path,
 #endif
         if (!close(fd) && ok) {
 #ifdef DENEB_IMAGE_STORAGE
-            /* USB import and Web upload are separate processes. Hold this
-             * directory lock from version comparison through publication. */
-            if (!flock(dir, LOCK_EX | LOCK_NB) && valid_destination(dir, name, *version) &&
-                current_catalog(lease, dir))
+            if (current_catalog(lease, dir))
                 rc = renameat(dir, temp, dir, name);
 #else
             rc = renameat(dir, temp, dir, name);

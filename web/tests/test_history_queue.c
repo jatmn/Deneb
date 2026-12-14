@@ -7,10 +7,17 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifdef TEST_HISTORY_STATUS
+#include "../src/backend_zmq.c"
+
+int deneb_pending_job_file_clear_default(void) { return 0; }
+#endif
+
 static bool present, changed, held;
-static int writes, result, last_pin;
+static int writes, result, last_pin, pins;
 int deneb_sd_pin_approval(void)
 {
+    ++pins;
     last_pin = open("/dev/null", O_RDONLY);
     assert(last_pin >= 0);
     return last_pin;
@@ -40,8 +47,37 @@ int deneb_print_history_append_entry(const char *path, const deneb_print_history
     return result;
 }
 
+#ifdef TEST_HISTORY_STATUS
+static void already_printing(void)
+{
+    printer_state_t printing = {.is_printing = true, .filename = "fixture"};
+    printer_state_t idle = {0};
+    /* An approved replacement could be present when the subscriber starts. */
+    present = true;
+    for (int i = 0; i < 2; ++i) {
+        log_status_transition(&printing);
+        log_status_transition(&printing);
+        assert(!pins);
+        log_status_transition(&idle);
+        assert(!pins && !writes && !history_queue_pending());
+        backend_zmq_deinit();
+    }
+    /* Only a subsequently observed start can pin the current approval. */
+    log_status_transition(&idle);
+    assert(!pins);
+    log_status_transition(&printing);
+    assert(pins == 1);
+    backend_zmq_deinit();
+    assert(fcntl(last_pin, F_GETFD) < 0);
+    present = false;
+}
+#endif
+
 int main(void)
 {
+#ifdef TEST_HISTORY_STATUS
+    already_printing();
+#endif
     char name[16] = "fixture";
     deneb_print_history_entry_t job = {.name=name, .state="completed", .uuid="A",
         .source="USB", .started_at=10, .finished_at=15};
