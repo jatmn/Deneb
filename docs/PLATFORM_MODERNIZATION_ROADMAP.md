@@ -792,7 +792,9 @@ Phase 3 item 6 is step 4.
 
    Authentication for network control is not a condition for the first
    release (owner decision, 2026-12-10). It stays a feature of Phase 6,
-   Part B.
+   Part B. Stock Cura must be able to save material profiles without a
+   Deneb session, including when the Web UI has a password (owner decision,
+   2026-12-14). These uploads may use only an already approved microSD card.
 10. Give the image SSH as a standard feature (owner decision, 2026-12-10):
     - SSH is off after an install and after a factory reset;
     - the owner of the printer switches it on and off from the touchscreen

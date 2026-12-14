@@ -243,15 +243,16 @@ touch changed
         request(tls, materials + suffix, 'POST',
             uploadBody('<GUID>' + guid + '</GUID><version>' + version + '</version>', 'test.xml'),
             { ...multipart, ...headers });
-    const anonymous = async (tls, suffix = '', version = 1) => {
-        const checked = await material(tls, {}, suffix, version);
-        assert.equal(checked.status, 200);
-        assert.match(JSON.parse(checked.data).message, /not saved/);
+    const curaSave = async (tls, suffix, version) => {
+        const result = await material(tls, {}, suffix, version);
+        assert.equal(result.status, 200);
+        assert.equal(JSON.parse(result.data).message, 'Material accepted');
+        assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version});
         assert.deepEqual(fs.readdirSync(path.join(root, 'tmp')).filter(n => /^deneb-(upload|gcode)-/.test(n)), []);
     };
-    await anonymous(false);
-    assert.equal((await material(true, {Authorization: 'Bearer fake'})).status, 403);
-    assert.equal(fs.existsSync(catalog), false);
+    await curaSave(false, '', 1);
+    assert.equal((await material(true, {Authorization: 'Bearer fake'}, '', 2)).status, 403);
+    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 1});
     const unrouted = '/cluster-api/v1/limits-fixture';
     for (const secure of [false, true]) {
         assert.equal((await request(secure, unrouted, 'POST', '', {
@@ -361,9 +362,9 @@ touch changed
     assert.equal((await request(null, setup, 'POST', proposed, web)).status, 403);
     assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
     assert.equal(await pair(open, code), 200);
-    await anonymous(true, '/');
-    assert.equal((await material(true, {Authorization: 'Bearer fake'})).status, 403);
-    assert.equal(fs.existsSync(catalog), false);
+    await curaSave(false, '/', 2);
+    assert.equal((await material(true, {Authorization: 'Bearer fake'}, '', 3)).status, 403);
+    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 2});
     // In Open Access, transport is the only barrier protecting saved history.
     const marker = {'X-Deneb-HTTPS': '1'};
     assert.deepEqual(JSON.parse((await request(null, jobs, 'GET', '', marker)).data).history, saved);
@@ -643,14 +644,15 @@ touch changed
     const { token } = JSON.parse(login.data);
     assert.ok(token);
     const session = {Authorization: 'Bearer ' + token};
-    await anonymous(true, '/profile');
-    assert.equal((await material(null, session)).status, 403);
-    assert.equal((await material(true, {Authorization: 'Bearer invalid'}, '/')).status, 403);
-    assert.equal(fs.existsSync(catalog), false);
-    assert.equal((await material(true, session)).status, 200);
-    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 1});
-    await anonymous(false, '/', 2);
-    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 1});
+    // Stock Cura sends no Deneb credentials, even with a Web UI password.
+    await curaSave(false, '', 3);
+    await curaSave(false, '/', 4);
+    await curaSave(true, '/profile', 5);
+    assert.equal((await material(null, session, '', 6)).status, 403);
+    assert.equal((await material(true, {Authorization: 'Bearer invalid'}, '/', 6)).status, 403);
+    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 5});
+    assert.equal((await material(true, session, '', 6)).status, 200);
+    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 6});
     assert.equal((await jog('POST', 'feed')).status, 401);
     assert.equal((await release('check')).status, 401);
     assert.equal((await release('check', true, {Authorization: 'Bearer ' + token})).status, 200);
