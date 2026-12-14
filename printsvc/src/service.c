@@ -60,9 +60,10 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
     return 1;
 }
 
-static int status_has_firmware(const deneb_print_service_t *svc)
+static int status_has_identity(const deneb_print_service_t *svc)
 {
-    return svc && svc->status.firmware[0] != '\0';
+    return svc->status.pcb_id_valid && svc->status.machine_type[0] &&
+           svc->status.firmware[0];
 }
 
 int deneb_print_service_has_active_work(const deneb_print_service_t *svc)
@@ -172,6 +173,9 @@ int deneb_print_service_open_motion(deneb_print_service_t *svc)
     if (deneb_motion_runtime_open(&runtime) != 0)
         return -1;
 
+    svc->status.firmware[0] = svc->status.machine_type[0] = '\0';
+    svc->status.pcb_id = 0;
+    svc->status.pcb_id_valid = false;
     svc->startup_status_probe_pending = 1;
     svc->firmware_probe_pending = 1;
     svc->firmware_probe_ticks = 0;
@@ -200,7 +204,7 @@ int deneb_print_service_poll_motion(deneb_print_service_t *svc)
         return -1;
     deneb_job_control_poll_finish_cleanup(svc);
     deneb_gcode_control_refresh_manual_status(svc);
-    if (status_has_firmware(svc))
+    if (status_has_identity(svc))
         svc->firmware_probe_pending = 0;
     if (svc->serial_ready &&
         svc->startup_status_probe_pending &&
@@ -218,12 +222,9 @@ int deneb_print_service_poll_motion(deneb_print_service_t *svc)
     if (svc->serial_ready &&
         svc->firmware_probe_pending &&
         !svc->startup_status_probe_pending &&
-        !svc->job_active &&
-        !svc->abort_cleanup_pending &&
-        !svc->finish_cleanup_pending &&
+        !deneb_print_service_has_active_work(svc) &&
         deneb_flow_inflight(&svc->flow) == 0) {
-        if (status_has_firmware(svc) ||
-            svc->firmware_probe_attempts >=
+        if (svc->firmware_probe_attempts >=
                 DENEB_PRINTSVC_FIRMWARE_PROBE_MAX_ATTEMPTS) {
             svc->firmware_probe_pending = 0;
         } else if (++svc->firmware_probe_ticks >=

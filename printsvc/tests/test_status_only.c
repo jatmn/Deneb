@@ -143,9 +143,55 @@ static void test_reconnect(void)
     close(peer);
 }
 
+static void test_controller_identity(void)
+{
+    deneb_print_service_t svc;
+    deneb_print_service_init(&svc);
+    int peer = prepare_link();
+    assert(deneb_print_service_open_motion(&svc) == 0);
+    assert(deneb_print_service_poll_motion(&svc) == 0);
+    unsigned char startup[30];
+    assert(recv(peer, startup, sizeof(startup), MSG_WAITALL) == sizeof(startup));
+    report(peer, "FIRMWARE_NAME:Marlin\nok\nok\nok\n");
+    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(!strcmp(svc.status.firmware, "Marlin") && !svc.status.pcb_id_valid);
+    assert(svc.firmware_probe_pending);
+    svc.firmware_probe_ticks = 19;
+    svc.gcode_queue_active = 1;
+    assert(deneb_print_service_poll_motion(&svc) == 0);
+    expect_quiet(peer);
+    svc.gcode_queue_active = 0;
+    assert(deneb_print_service_poll_motion(&svc) == 0);
+    unsigned char request[10];
+    assert(recv(peer, request, sizeof(request), MSG_WAITALL) == sizeof(request));
+    assert(memcmp(request + 4, "M115", 4) == 0);
+    report(peer, " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan  1");
+    assert(deneb_print_service_poll_motion(&svc) == 0);
+    assert(!svc.status.pcb_id_valid && svc.firmware_probe_pending);
+    report(peer, " 2000 00:00:00\"\r\nok\n");
+    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(!svc.firmware_probe_pending);
+    char json[1536], retained[256] = "";
+    deneb_backend_status_state_t screen = {0};
+    assert(deneb_status_serialize_payload(&svc.status, json, sizeof(json)) > 0);
+    assert(deneb_status_state_apply_json(&screen, NULL, json, retained, sizeof(retained),
+                                         NULL, 0) == 0);
+    assert(screen.pcb_id_valid && screen.pcb_id == 4);
+    assert(!strcmp(screen.machine_type, "E2"));
+    assert(!strcmp(screen.firmware, "Jan  1 2000 00:00:00"));
+    deneb_print_service_close(&svc);
+    close(peer);
+    peer = prepare_link();
+    assert(deneb_print_service_open_motion(&svc) == 0);
+    assert(!svc.status.pcb_id_valid && !svc.status.machine_type[0] && !svc.status.firmware[0]);
+    deneb_print_service_close(&svc);
+    close(peer);
+}
+
 int main(void)
 {
     test_reconnect();
+    test_controller_identity();
     deneb_print_service_t svc;
     char reply[128];
     int wire[2];
