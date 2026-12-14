@@ -2,6 +2,7 @@
 #include "job_check.h"
 #include "job_control.h"
 
+#include "command_format.h"
 #include "command_reply.h"
 #include "error_map.h"
 #include "gcode_control.h"
@@ -123,8 +124,11 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     if (cmd->attempt.high) {
         snprintf(upload.uuid, sizeof(upload.uuid), "%s", cmd->uuid);
         snprintf(upload.path, sizeof(upload.path), "%s", cmd->file);
-        if (deneb_pending_job_file_consume_start(&upload)) {
-            deneb_command_reply_error(reply, reply_sz, "invalid or expired queue start");
+        int rc = deneb_pending_job_file_consume_start(&upload);
+        if (rc) {
+            deneb_command_reply_error(reply, reply_sz, rc == DENEB_COMMAND_STALE ?
+                                      "invalid or expired queue start" :
+                                      "queue storage unavailable");
             return -1;
         }
     }

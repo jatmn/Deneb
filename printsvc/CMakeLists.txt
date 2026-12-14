@@ -252,7 +252,8 @@ if(BUILD_HOST_STUB)
         "-Wl,--wrap=deneb_gcode_stream_lease"
         "-Wl,--wrap=deneb_print_job_file_extract_ufp_thumbnail_fd"
         "-Wl,--wrap=deneb_print_job_file_clear_active_thumbnail" "-Wl,--wrap=rename"
-        "-Wl,--wrap=fstat" "-Wl,--wrap=pread" "-Wl,--wrap=deneb_gcode_rewrite_special")
+        "-Wl,--wrap=fstat" "-Wl,--wrap=pread" "-Wl,--wrap=pwrite"
+        "-Wl,--wrap=deneb_gcode_rewrite_special")
     add_test(NAME deneb-reviewed-job-tests COMMAND deneb-reviewed-job-tests)
     set_tests_properties(deneb-reviewed-job-tests PROPERTIES TIMEOUT 5)
 

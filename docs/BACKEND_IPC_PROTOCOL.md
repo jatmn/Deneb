@@ -93,8 +93,11 @@ digest binding the random value to the tracker, UUID and spool path in
 the lock file. The local RPC carries the random value. Keep it private.
 The single service command loop checks the live start claim and digest,
 then records the consumed digest separately before launching a worker.
-A replay, a cancelled claim or a mismatch is refused. An ordinary `JOB`
-without this field has no authority to clear a queue record.
+A missing, cancelled, mismatched or replayed claim returns
+`invalid or expired queue start`. A failure to open, read or update
+the claim returns `queue storage unavailable`. Both refusals occur
+before the file check starts. An ordinary `JOB` without this field
+has no authority to clear a queue record.
 
 The [review token](../common/print/print_job_review.c) is SHA-256 over
 the decimal device, inode, size, modification seconds and nanoseconds,

@@ -107,6 +107,11 @@ different path and a consumed request. With the submitting thread's
 clock frozen, a same-UUID replacement kept its own claim. The tests also
 covered an immediate file rejection, upload rollback and claim release.
 
+Injected I/O errors on the verifier read, consumed digest read and
+consumed digest write each returned `queue storage unavailable` before
+the worker started. The same claim still passed verification afterward.
+A mismatched or replayed request returned `invalid or expired queue start`.
+
 A cancelled reader held in cleanup and a failed worker launch both left
 Continue retryable. Two simulated completions exercised a busy queue
 lock and a transient digest read error. Each record cleared on the next

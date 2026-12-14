@@ -520,24 +520,36 @@ static int match_start(int fd, const deneb_pending_job_key_t *key, uint8_t diges
     return memcmp(stored, digest, sizeof(stored)) ? DENEB_COMMAND_STALE : 0;
 }
 
+static int consume_start(int fd, const deneb_pending_job_key_t *key)
+{
+    unsigned claims[SLOT_COUNT];
+    ssize_t n = pread(fd, claims, sizeof(claims), 0);
+    if (!n)
+        return DENEB_COMMAND_STALE;
+    if (n != sizeof(claims))
+        return -1;
+    if (claims[START_SLOT] != (unsigned)key->tracker + 1 ||
+        claims[CANCEL_SLOT] == claims[START_SLOT] || claims[STOP_SLOT] == claims[START_SLOT])
+        return DENEB_COMMAND_STALE;
+
+    uint8_t digest[32], consumed[32];
+    int rc = match_start(fd, key, digest);
+    if (rc)
+        return rc;
+    n = pread(fd, consumed, sizeof(consumed), CONSUMED_OFFSET);
+    if (n != 0 && n != sizeof(consumed))
+        return -1;
+    if (n && !memcmp(digest, consumed, sizeof(consumed)))
+        return DENEB_COMMAND_STALE;
+    return pwrite(fd, digest, sizeof(digest), CONSUMED_OFFSET) == sizeof(digest) ? 0 : -1;
+}
+
 int deneb_pending_job_file_consume_start(const deneb_pending_job_key_t *key)
 {
     int fd = open_lock(DENEB_PENDING_JOB_PATH);
     if (fd < 0)
         return -1;
-
-    unsigned claims[SLOT_COUNT];
-    uint8_t digest[32], consumed[32];
-    int rc = -1;
-    if (pread(fd, claims, sizeof(claims), 0) == sizeof(claims) &&
-        claims[START_SLOT] == (unsigned)key->tracker + 1 &&
-        claims[CANCEL_SLOT] != claims[START_SLOT] && claims[STOP_SLOT] != claims[START_SLOT] &&
-        !match_start(fd, key, digest)) {
-        ssize_t n = pread(fd, consumed, sizeof(consumed), CONSUMED_OFFSET);
-        if ((!n || (n == sizeof(consumed) && memcmp(digest, consumed, sizeof(consumed)))) &&
-            pwrite(fd, digest, sizeof(consumed), CONSUMED_OFFSET) == sizeof(consumed))
-            rc = 0;
-    }
+    int rc = consume_start(fd, key);
     close(fd);
     return rc;
 }

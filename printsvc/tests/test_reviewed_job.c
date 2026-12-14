@@ -20,7 +20,7 @@
 
 /* Hold only the submitting thread's short admission deadline. The real
  * worker still reads and parses the job, and CTest bounds the fixture. */
-static _Thread_local int hold_deadline, fail_start, fail_digest_read;
+static _Thread_local int hold_deadline, fail_start, fail_digest_read, fail_digest_write;
 int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
 int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
                           void *(*fn)(void *), void *arg)
@@ -107,12 +107,22 @@ int __wrap_deneb_print_job_file_extract_ufp_thumbnail_fd(int source, int output)
     return 0;
 }
 
+ssize_t __real_pwrite(int fd, const void *buf, size_t n, off_t pos);
+ssize_t __wrap_pwrite(int fd, const void *buf, size_t n, off_t pos)
+{
+    if (fail_digest_write && n == 32) {
+        fail_digest_write = 0;
+        errno = EIO;
+        return -1;
+    }
+    return __real_pwrite(fd, buf, n, pos);
+}
+
 ssize_t __real_pread(int fd, void *buf, size_t n, off_t pos);
 ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t pos)
 {
     pthread_mutex_lock(&lock);
-    if (fail_digest_read && n == 32) {
-        fail_digest_read = 0;
+    if (fail_digest_read && n == 32 && --fail_digest_read == 0) {
         pthread_mutex_unlock(&lock);
         errno = EIO;
         return -1;
@@ -310,6 +320,16 @@ static void check_queued_upload(void)
     assert(fd >= 0 && !deneb_pending_job_file_load_conflict_default(&current));
     assert(!deneb_pending_job_file_plan_action(&current, DENEB_PRINT_REQ_PREPARE, &start));
     assert(!deneb_pending_job_file_claim(fd, &start));
+    /* A failed verifier read, receipt read or receipt write must neither
+     * consume a valid dispatch nor report that its identity expired. */
+    for (int read_number = 1; read_number <= 2; ++read_number) {
+        fail_digest_read = read_number;
+        dispatch_upload(&upload, start.attempt, "queue storage unavailable");
+        assert(!fail_digest_read);
+    }
+    fail_digest_write = 1;
+    dispatch_upload(&upload, start.attempt, "queue storage unavailable");
+    assert(!fail_digest_write);
     deneb_start_attempt_t wrong = start.attempt;
     wrong.low ^= 1;
     dispatch_upload(&upload, wrong, "invalid or expired queue start");

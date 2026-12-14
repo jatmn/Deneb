@@ -149,7 +149,9 @@ int deneb_pending_job_file_clear_default(void);
 int deneb_pending_job_file_rollback_upload(const char *uuid);
 /* Caller still holds the lock acquired when publishing this upload. */
 int deneb_pending_job_file_rollback_locked(int fd, const char *uuid);
-/* Only the single print service consumes a start, before checking its file. */
+/* Only the single print service consumes a start, before checking its file.
+ * Returns 0 on success, DENEB_COMMAND_STALE for an absent, mismatched or
+ * consumed claim, and -1 if the claim could not be read or recorded. */
 int deneb_pending_job_file_consume_start(const deneb_pending_job_key_t *key);
 /* Returns 1 for a busy lock, 0 if cleared, DENEB_COMMAND_STALE for a
  * missing or replaced job and -1 on error. */
