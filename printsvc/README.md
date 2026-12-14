@@ -146,6 +146,17 @@ caller owns file and device selection through inherited descriptors:
 application span without opening a peer or touching the reset line. See
 [the application rehearsal](../docs/evidence/AVR_APPLICATION_REHEARSAL_2026-12-11.md).
 
+The [Step 3 RAM diagnostic](../image/README.md#step-3-controller-readback)
+builds the same source with `DENEB_AVR_PROBE_ONLY`. Only `--inspect` and
+`--probe` are available. The latter takes a read-write `/dev/ttyS1` on
+stdin, the carried HEX on fd 3 and the writable
+`/sys/class/gpio/deneb-avr-reset/value` on fd 4. The supervisor must
+verify those bindings. The probe validates the HEX and locks the TTY
+at 250000 baud before pulsing GPIO 17 high for 20 ms and releasing it
+low. It reports the ATmega2560 signature separately before comparing
+each byte specified in the HEX. It cannot program flash or update a
+receipt. The remaining options below apply to the unrestricted tool.
+
 Default invocation (`deneb-motion-firmware-verify 3<IMAGE.hex`) is strictly
 read-only and sends no write or erase commands. Over a connected local stream
 socket without `--session` or `--write-flash`, it runs the read-only signature
