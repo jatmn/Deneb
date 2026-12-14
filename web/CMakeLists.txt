@@ -361,6 +361,19 @@ if(NODE_EXECUTABLE)
 
         find_program(LIGHTTPD_EXECUTABLE lighttpd)
         find_program(OPENSSL_EXECUTABLE openssl)
+        if(OPENSSL_EXECUTABLE)
+            add_test(NAME deneb-preview-client-tests COMMAND "${NODE_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/tests/test_preview_clients.cjs" "${OPENSSL_EXECUTABLE}")
+            set_tests_properties(deneb-preview-client-tests PROPERTIES TIMEOUT 20)
+        endif()
+        add_test(NAME deneb-preview-dashboard-tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/tests/test_ram_preview.cjs" $<TARGET_FILE:deneb-preview-api-fixture>
+            $<TARGET_FILE:deneb-preview-pages-fixture> --dashboard "${LIGHTTPD_EXECUTABLE}" "${OPENSSL_EXECUTABLE}")
+        set_tests_properties(deneb-preview-dashboard-tests PROPERTIES TIMEOUT 20)
+        if(NOT LIGHTTPD_EXECUTABLE OR NOT OPENSSL_EXECUTABLE)
+            message(STATUS "Preview dashboard test disabled (requires lighttpd and OpenSSL)")
+            set_tests_properties(deneb-preview-dashboard-tests PROPERTIES DISABLED TRUE)
+        endif()
         if(LIGHTTPD_EXECUTABLE AND OPENSSL_EXECUTABLE)
             add_executable(deneb-admin-pages-fixture tests/admin_pages_fixture.c
                 ../common/print/admin_settings.c ../common/print/background_action.c)
