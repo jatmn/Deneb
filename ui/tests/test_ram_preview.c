@@ -348,17 +348,19 @@ static void check_usb_review(void)
     }
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
-    assert(has_text(root(), locale_get("update.incomplete")));
     lv_obj_t *overflow = lv_obj_get_child(root(), 1);
-    assert(lv_obj_get_child_count(overflow) == 1 && has_text(overflow, locale_get("update.incomplete")));
+    assert(lv_obj_get_child_count(overflow) == 33 && has_text(overflow, locale_get("print.limit")));
+    assert(!has_text(overflow, locale_get("update.incomplete")));
     assert(!unlink("usb/test32.gcode"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(lv_obj_get_child_count(lv_obj_get_child(root(), 1)) == 32);
+    assert(!has_text(root(), locale_get("print.limit")));
     assert(!close(open("fail-read", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(!has_text(root(), "test.gcode") && has_text(root(), locale_get("update.incomplete")));
+    assert(lv_obj_get_child_count(lv_obj_get_child(root(), 1)) == 1);
     assert(!unlink("fail-read"));
     for (int i = 1; i < 32; ++i) {
         snprintf(path, sizeof(path), "usb/test%d.gcode", i);

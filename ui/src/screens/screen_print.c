@@ -143,7 +143,7 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
              deneb_print_job_file_has_extension(ent->d_name, ".ufp"))) {
             if (fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW)) {
 #ifdef DENEB_RAM_PREVIEW
-                /* The preview promises a complete listing for this mount. */
+                /* Never present an unreadable directory as a verified list. */
                 ok = false;
                 break;
 #else
@@ -165,10 +165,7 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
 #endif
             }
             if (count == MAX_FILES) {
-                if (limited)
-                    *limited = true;
-                else
-                    ok = false;
+                *limited = true;
                 break;
             }
             memcpy(entries[count].name, ent->d_name, length + 1);
@@ -471,6 +468,7 @@ static void draw_file_list(const char *notice);
 struct listing {
     print_file_entry_t entries[MAX_FILES];
     int count;
+    bool limited;
 };
 
 /* Only the child opens the USB directory. Exec gives it its own unlocked
@@ -508,7 +506,7 @@ int usb_scan_child(const char *drive, const char *name)
         return !ok;
     }
     struct listing result = {0};
-    result.count = scan_print_files(root, result.entries, expected, NULL);
+    result.count = scan_print_files(root, result.entries, expected, &result.limited);
     return result.count < 0 || !send_packet(&result, sizeof(result));
 }
 
@@ -618,7 +616,8 @@ static void refresh_usb(void)
         file_entries = scan.result.entries;
         file_count = scan.ok ? scan.result.count : 0;
         draw_file_list(scan.pending ? "usb.waiting" :
-                       !scan.ok ? "update.incomplete" : file_count ? NULL : "print.no_files");
+                       !scan.ok ? "update.incomplete" : scan.result.limited ? "print.limit" :
+                       file_count ? NULL : "print.no_files");
     } else if (usb_media_id(-1) != listed_drive) {
         populate_file_list();
     } else if (scan.pending && usb_child_finished(&scan.pending)) {
