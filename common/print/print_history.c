@@ -787,6 +787,10 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
     }
 
 #ifdef DENEB_IMAGE_STORAGE
+    /* Keep an interrupted repair visible until the owner has recovered
+     * the history or removed the quarantine. Leave this entry queued. */
+    if (!in && missing_history_flags(dir))
+        goto done;
     int state = find_history_slot(dir, malformed, &slot);
     if (state) {
         if (state > 0)

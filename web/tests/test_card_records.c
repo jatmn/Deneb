@@ -136,10 +136,17 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     write_file(STAGE "000000000000003f.tmp", "partial");
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_BLOCKED);
     assert(!strcmp(out, "[]"));
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    assert(access(HISTORY, F_OK) && errno == ENOENT);
+    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_BLOCKED);
     check_file(CORRUPT "000000000000003f", "old history");
     check_file(STAGE "000000000000003f.tmp", "partial");
-    assert(!unlink(CORRUPT "000000000000003f") && !unlink(STAGE "000000000000003f.tmp"));
+    assert(!unlink(CORRUPT "000000000000003f"));
+    assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
     assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    assert(strstr(out, entry->name));
+    check_file(STAGE "000000000000003f.tmp", "partial");
+    assert(!unlink(STAGE "000000000000003f.tmp") && !unlink(HISTORY));
     change = ADD_FILE;
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     check_file(HISTORY, "[]");
