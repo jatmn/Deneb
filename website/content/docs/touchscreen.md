@@ -401,7 +401,7 @@ These screens have computer tests only.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>About Deneb</h3>
-    <p>Deneb version, stock base, repository, printer ID, and certifications.</p>
+    <p>Image builds show the Deneb revision, OpenWrt release and running Linux version. The interactive preview says Deneb RAM. The older overlay shown here lists its stock base.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

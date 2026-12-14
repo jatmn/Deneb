@@ -16,6 +16,9 @@
 #endif
 #include "print_job_summary.h"
 #include "system_language.h"
+#ifdef DENEB_IMAGE_STORAGE
+#include "image_platform.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,11 +95,16 @@ void api_deneb_events_get(const http_request_t *req, http_response_t *resp)
 void api_deneb_version_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    char buf[256];
+    char buf[512];
     json_writer_t w;
     json_init(&w, buf, sizeof(buf));
     json_obj_open(&w);
     json_str(&w, "deneb_version", DENEB_VERSION);
+#ifdef DENEB_IMAGE_STORAGE
+    char platform[80];
+    deneb_image_platform(platform, sizeof(platform));
+    json_str(&w, "image_platform", platform);
+#endif
     json_str(&w, "api_version", "1.0.0");
     json_str(&w, "printer_type", "Ultimaker 2+ Connect");
     json_bool(&w, "setup_complete", api_auth_is_setup_complete());
