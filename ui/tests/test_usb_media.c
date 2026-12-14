@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #undef NDEBUG
 #include <assert.h>
 #include <dirent.h>
@@ -13,6 +16,7 @@
 #include <errno.h>
 #include <linux/fs.h>
 #include <linux/mount.h>
+#include <linux/stat.h>
 #include <sys/syscall.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
@@ -111,6 +115,11 @@ static long mock_syscall(long call, ...)
         if (replace_at == 1)
             ++sequence;
         rc = open("/dev/null", O_RDONLY);
+    } else if (call == SYS_statx) {
+        assert(va_arg(args, int) >= 0 && !strcmp(va_arg(args, const char *), ""));
+        assert(va_arg(args, int) == AT_EMPTY_PATH);
+        assert(va_arg(args, unsigned) == STATX_MNT_ID);
+        *va_arg(args, struct statx *) = (struct statx){.stx_mask=STATX_MNT_ID, .stx_mnt_id=2};
     } else if (call == SYS_move_mount) {
         assert(va_arg(args, int) >= 0 && !strcmp(va_arg(args, const char *), ""));
         assert(va_arg(args, int) == AT_FDCWD);
@@ -118,7 +127,8 @@ static long mock_syscall(long call, ...)
         assert(va_arg(args, int) == MOVE_MOUNT_F_EMPTY_PATH);
         if (replace_at == 2)
             ++sequence;
-        mounts = replace_at == 3 ? "bad" : MOUNTED;
+        mounts = replace_at == 3 ? "bad" : replace_at == 4 ?
+            ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /dev/sda1 ro\n" : MOUNTED;
         ++opened;
     } else {
         assert(call == SYS_umount2);
@@ -201,5 +211,17 @@ int main(void)
     busy = 0;
     assert(usb_media_set(false) && usb_media_status() == USB_CLOSED);
     assert(opened == 3 && closed == 2);
+    replace_at = 4;
+    assert(usb_media_set(true) && usb_media_status() == USB_OPEN);
+    ++sequence;
+    assert(usb_media_status() == USB_STALE && !usb_media_set(true));
+    assert(usb_media_set(false) && usb_media_status() == USB_CLOSED);
+    assert(usb_media_set(true));
+    sys_path = "";
+    assert(usb_media_status() == USB_STALE);
+    mounts = ROOT "3 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /dev/sda1 ro\n";
+    assert(usb_media_status() == USB_UNAVAILABLE && !usb_media_set(false));
+    mounts = MOUNTED;
+    assert(usb_media_set(false) && usb_media_status() == USB_CLOSED);
     assert(!chdir("..") && !rmdir(tmp));
 }

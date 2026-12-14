@@ -121,7 +121,7 @@ static bool scan_print_files(const char *path)
     }
 
     bool ok = true;
-    while (file_count < MAX_FILES) {
+    for (;;) {
         errno = 0;
         struct dirent *ent = readdir(dir);
         if (!ent) {
@@ -140,10 +140,18 @@ static bool scan_print_files(const char *path)
             }
             if (!S_ISREG(entry.st_mode))
                 continue;
+            if (file_count == MAX_FILES) {
+                ok = false;
+                break;
+            }
             snprintf(file_entries[file_count].name, MAX_FILENAME, "%s", ent->d_name);
             snprintf(file_entries[file_count].path, MAX_FILE_PATH, "%s/%s",
                      path, ent->d_name);
             file_count++;
+#ifndef DENEB_RAM_PREVIEW
+            if (file_count == MAX_FILES)
+                break;
+#endif
         }
     }
     if (closedir(dir) || !ok) {
@@ -337,6 +345,12 @@ static const screen_ops_t screen_review = {
 static void review_cb(lv_event_t *e)
 {
     (void)e;
+#ifdef DENEB_RAM_PREVIEW
+    if (usb_media_status() != USB_OPEN) {
+        populate_file_list();
+        return;
+    }
+#endif
     if (!selected_path[0])
         lv_label_set_text(status_msg, locale_get("print.select_first"));
 #ifndef DENEB_RAM_PREVIEW
@@ -385,6 +399,15 @@ static void stop_btn_cb(lv_event_t *e)
 }
 #endif
 
+#ifdef DENEB_RAM_PREVIEW
+static enum usb_status listed_drive;
+static void refresh_usb(void)
+{
+    if (file_list && usb_media_status() != listed_drive)
+        populate_file_list();
+}
+#endif
+
 static void populate_file_list(void)
 {
     lv_obj_clean(file_list);
@@ -401,7 +424,8 @@ static void populate_file_list(void)
      * Never offer local prints or prepare storage in the RAM preview. */
     file_count = 0;
     const char *empty_key = "preview.no_usb";
-    if (usb_media_status() == USB_OPEN)
+    listed_drive = usb_media_status();
+    if (listed_drive == USB_OPEN)
         empty_key = scan_print_files(DENEB_PRINT_JOB_USB_SCAN_DIR)
                     ? "print.no_files" : "update.incomplete";
 #else
@@ -575,7 +599,10 @@ const screen_ops_t screen_print = {
     .create = print_create,
     .destroy = print_destroy,
     .show_back = true,
-#ifndef DENEB_RAM_PREVIEW
+#ifdef DENEB_RAM_PREVIEW
+    .refresh = refresh_usb,
+    .refresh_period_ms = 1000,
+#else
     .refresh = update_print_runtime,
     .refresh_period_ms = 500,
 #endif

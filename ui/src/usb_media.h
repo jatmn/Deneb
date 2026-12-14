@@ -4,7 +4,8 @@
 #include <stdbool.h>
 
 /* Called serially by the interactive RAM settings worker. */
-enum usb_status { USB_UNAVAILABLE, USB_CLOSED, USB_OPEN };
+/* A stale volume still belongs to us. Only normal eject is permitted. */
+enum usb_status { USB_UNAVAILABLE, USB_CLOSED, USB_OPEN, USB_STALE };
 enum usb_status usb_media_status(void);
 bool usb_media_set(bool open_drive);
 #endif

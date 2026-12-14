@@ -516,6 +516,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-usb-tests tests/test_usb_media.c)
     target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_link_libraries(deneb-usb-tests PRIVATE pthread)
     add_test(NAME deneb-usb-tests COMMAND deneb-usb-tests)
 
     add_executable(deneb-preview-tests tests/test_ram_preview.c tests/no_material_card.c src/screens/screen_admin.c

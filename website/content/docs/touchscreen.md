@@ -17,6 +17,8 @@ print, move the printer or heat it. Settings last until the next reboot.
 In the interactive preview, wait for Deneb to start before inserting a
 trusted FAT stick. Choose **Settings → Access and storage → Open USB
 read-only**, then **Print from USB** to review files on its first partition.
+Keep at most 32 printable files in the root directory. The preview reports
+an incomplete scan if there are more or if reading the directory fails.
 Leave the review and choose **Eject USB** under **Access and storage**.
 Wait for **USB closed** before unplugging. If the drive is busy, close the
 file and retry.

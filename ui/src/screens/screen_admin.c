@@ -115,7 +115,7 @@ static void toggle(lv_event_t *event)
 #ifdef DENEB_RAM_PREVIEW
     if (lv_event_get_target(event) == usb) {
         if (drive != USB_UNAVAILABLE)
-            start(drive == USB_OPEN ? CLOSE_USB : OPEN_USB);
+            start(drive == USB_CLOSED ? OPEN_USB : CLOSE_USB);
         return;
     }
 #endif
@@ -142,8 +142,8 @@ static void refresh(void)
 #ifdef DENEB_RAM_PREVIEW
     lv_label_set_text(ssh_text, ssh_active == 0 ? "SSH disabled" : "Check SSH status");
     drive = state.usb;
-    lv_label_set_text(usb_text, locale_get(drive == USB_OPEN ? "usb.eject" : "usb.open"));
-    lv_label_set_text(usb_message, locale_get(state.usb_failed || drive == USB_UNAVAILABLE
+    lv_label_set_text(usb_text, locale_get(drive == USB_OPEN || drive == USB_STALE ? "usb.eject" : "usb.open"));
+    lv_label_set_text(usb_message, locale_get(state.usb_failed || drive == USB_UNAVAILABLE || drive == USB_STALE
         ? "usb.failed" : drive == USB_OPEN ? "usb.ready" : "usb.closed"));
     if (drive != USB_UNAVAILABLE) lv_obj_remove_state(usb, LV_STATE_DISABLED);
 #else

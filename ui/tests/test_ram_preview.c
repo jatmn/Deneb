@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+extern const screen_ops_t screen_print;
 static unsigned inspections;
 static bool fail_read;
 struct dirent *__real_readdir(DIR *dir);
@@ -30,7 +31,7 @@ enum usb_status usb_media_status(void) { return usb_state; }
 bool usb_media_set(bool open_drive)
 {
     ++changes;
-    assert(usb_state == (open_drive ? USB_CLOSED : USB_OPEN));
+    assert(open_drive ? usb_state == USB_CLOSED : usb_state == USB_OPEN || usb_state == USB_STALE);
     if (usb_busy)
         return false;
     usb_state = open_drive ? USB_OPEN : USB_CLOSED;
@@ -175,11 +176,30 @@ static void check_usb_review(void)
     lv_obj_t *refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     assert(!has_text(root(), "test.gcode"));
+    usb_state = USB_UNAVAILABLE;
+    screen_print.refresh();
     usb_state = USB_OPEN;
+    screen_print.refresh();
+    assert(has_text(root(), "test.gcode"));
+    char path[48];
+    for (int i = 1; i <= 32; ++i) {
+        snprintf(path, sizeof(path), "usb/test%d.gcode", i);
+        file = fopen(path, "wx");
+        assert(file && !fclose(file));
+    }
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(has_text(root(), locale_get("update.incomplete")));
+    assert(!unlink("usb/test32.gcode"));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_get_child_count(lv_obj_get_child(root(), 1)) == 32);
     fail_read = true;
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     assert(!has_text(root(), "test.gcode") && has_text(root(), locale_get("update.incomplete")));
     fail_read = false;
+    for (int i = 1; i < 32; ++i) {
+        snprintf(path, sizeof(path), "usb/test%d.gcode", i);
+        assert(!unlink(path));
+    }
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     lv_obj_t *list = lv_obj_get_child(root(), 1);
     assert(lv_obj_get_child_count(list) == 1 && has_text(list, "test.gcode"));
@@ -192,6 +212,9 @@ static void check_usb_review(void)
     assert(!has_text(root(), locale_get("print.start")));
     assert(!has_text(root(), locale_get("print_conflict.continue")));
     screen_mgr_pop();
+    usb_state = USB_STALE;
+    screen_print.refresh();
+    assert(!has_text(root(), "test.gcode"));
     assert(!unlink("usb/link.gcode") && !unlink("usb/test.gcode") && !rmdir("usb"));
     usb_state = USB_CLOSED;
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);

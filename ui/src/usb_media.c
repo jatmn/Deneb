@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "usb_media.h"
 
 #if defined(BACKEND_COMM_STUB) && !defined(DENEB_USB_FIXTURE)
@@ -11,7 +14,7 @@ bool usb_media_set(bool open_drive) { (void)open_drive; return false; }
 #include <limits.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <stdatomic.h>
+#include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -22,6 +25,7 @@ bool usb_media_set(bool open_drive) { (void)open_drive; return false; }
 #include <sys/mount.h>
 #include <linux/fs.h>
 #include <linux/mount.h>
+#include <linux/stat.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
@@ -63,6 +67,12 @@ static bool protected_mount(char *options)
     return flags == FLAGS;
 }
 
+/* Retain the identity of our mount and of the disk it came from. The
+ * source text in mountinfo can be a device path or an fd path. */
+static pthread_mutex_t media_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned long long mount_id, disk_sequence;
+static bool current(unsigned long long expected);
+
 /* Reject a different mount at the destination or this partition mounted
  * elsewhere. A busy drive stays mounted until normal unmount succeeds. */
 static enum usb_status inspect(FILE *file)
@@ -85,8 +95,12 @@ static enum usb_status inspect(FILE *file)
             root = true;
         if (!disk && !target)
             continue;
+        char id[32];
+        snprintf(id, sizeof(id), "%llu", mount_id);
+        const char *separator = strstr(save, "- ");
         if (found != USB_CLOSED || !disk || !target || strcmp(fields[3], "/") ||
-            !protected_mount(fields[5]) || !strstr(save, "- vfat /proc/self/fd/"))
+            !mount_id || strcmp(fields[0], id) || !protected_mount(fields[5]) ||
+            !separator || strncmp(separator, "- vfat ", 7))
             return USB_UNAVAILABLE;
         found = USB_OPEN;
     }
@@ -100,16 +114,18 @@ static enum usb_status mounted_state(void)
         return USB_UNAVAILABLE;
     enum usb_status found = inspect(file);
     fclose(file);
-    return found == USB_OPEN && !usb_partition() ? USB_UNAVAILABLE : found;
+    return found == USB_OPEN && !current(disk_sequence) ? USB_STALE : found;
 }
 
 /* The UI may open the file browser while the settings worker is still
  * checking the mount. Never expose it before the final device check. */
-static atomic_bool attaching;
 enum usb_status usb_media_status(void)
 {
+    if (pthread_mutex_trylock(&media_lock))
+        return USB_UNAVAILABLE;
     enum usb_status status = mounted_state();
-    return atomic_load(&attaching) ? USB_UNAVAILABLE : status;
+    pthread_mutex_unlock(&media_lock);
+    return status;
 }
 
 static bool empty_target(void)
@@ -233,9 +249,14 @@ static bool attach(int block, unsigned long long sequence)
     if (volume < 0)
         return false;
     bool ok = false;
-    if (current(sequence) && mounted_state() == USB_CLOSED && empty_target() &&
+    struct statx st = {0};
+    if (!syscall(SYS_statx, volume, "", AT_EMPTY_PATH, STATX_MNT_ID, &st) &&
+        (st.stx_mask & STATX_MNT_ID) && st.stx_mnt_id &&
+        current(sequence) && mounted_state() == USB_CLOSED && empty_target() &&
         !syscall(SYS_move_mount, volume, "", AT_FDCWD, TARGET, MOVE_MOUNT_F_EMPTY_PATH)) {
-        ok = current(sequence) && mounted_state() == USB_OPEN;
+        mount_id = st.stx_mnt_id;
+        disk_sequence = sequence;
+        ok = mounted_state() == USB_OPEN;
         if (!ok) {
             /* This mount has never been offered to the operator. Undo
              * just our own attachment, even if the target was replaced. */
@@ -243,28 +264,40 @@ static bool attach(int block, unsigned long long sequence)
             snprintf(path, sizeof(path), "/proc/self/fd/%d", volume);
             if (syscall(SYS_umount2, path, MNT_DETACH))
                 fprintf(stderr, "deneb-ui: USB rollback failed\n");
+            else
+                mount_id = 0;
         }
     }
     close(volume);
     return ok;
 }
 
-bool usb_media_set(bool open_drive)
+static bool change_mount(bool open_drive)
 {
-    enum usb_status before = usb_media_status();
-    if (!open_drive)
-        return before == USB_OPEN && !umount2(TARGET, UMOUNT_NOFOLLOW) &&
-               usb_media_status() == USB_CLOSED;
+    enum usb_status before = mounted_state();
+    if (!open_drive) {
+        if ((before != USB_OPEN && before != USB_STALE) || umount2(TARGET, UMOUNT_NOFOLLOW))
+            return false;
+        mount_id = 0;
+        return mounted_state() == USB_CLOSED;
+    }
     if (before != USB_CLOSED || !usb_partition() || !empty_target())
         return false;
     unsigned long long sequence;
     int fd = pin_partition(&sequence);
     if (fd < 0)
         return false;
-    atomic_store(&attaching, true);
     bool ok = attach(fd, sequence);
-    atomic_store(&attaching, false);
     close(fd);
+    return ok;
+}
+
+bool usb_media_set(bool open_drive)
+{
+    if (pthread_mutex_trylock(&media_lock))
+        return false;
+    bool ok = change_mount(open_drive);
+    pthread_mutex_unlock(&media_lock);
     return ok;
 }
 #endif
