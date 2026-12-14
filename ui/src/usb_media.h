@@ -9,5 +9,5 @@
 unsigned long long usb_media_id(int fd);
 /* One call per short-lived scanner. The root is valid only in that child. */
 bool usb_media_root(unsigned long long expected, char *path, size_t size);
-int usb_scan_child(const char *drive, const char *name);
+int usb_scan_child(const char *drive, const char *offset, const char *name);
 #endif

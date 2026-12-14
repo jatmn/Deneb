@@ -18,13 +18,16 @@ In the interactive preview, wait for Deneb to start, insert a trusted FAT
 stick and choose **Print from USB**. Deneb automatically reads the first
 partition without writing to it. Unplug the stick when you're done.
 
-The preview lists up to 32 printable files in the root directory. It
-checks each filename, including the 33rd, for valid UTF-8 and a length
-of at most 63 bytes including the extension. If a name fails either
-check or the preview cannot read the directory or check a file, it hides
-the list and shows **USB scan incomplete**. If the 33rd file passes,
-the preview keeps the first 32 visible and shows **Showing only the first 32 files**.
-It stops there without checking later entries.
+The preview lists printable files in the root directory in pages of 32.
+Use the arrows to move between pages. Changing pages clears the selection.
+The refresh icon starts again at the first page. Adding or removing files can
+shift jobs between pages because each page reads the directory again.
+
+The preview reads through the first file on the next page to decide
+whether to enable the forward arrow. It checks each name it reaches for valid
+UTF-8 and a length of at most 63 bytes including the extension. If a name
+fails either check or the preview cannot read the directory or check a
+file, it hides the list and shows **USB scan incomplete**.
 
 When you swap sticks, the browser refreshes the list and clears the old
 selection. Choose a file on the new stick to review it. If a scan times
@@ -89,8 +92,12 @@ Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.
 
-The normal Print screen also shows the first 32 printable files and warns
-when there are more. If it cannot check an individual file, it keeps the
+The normal Print screen also shows 32 printable files per page. It rereads
+the directory on each page, so adding or removing files can move a job
+to another page. After changing USB sticks or switching between USB and
+local storage, tap the refresh icon to start at page one.
+
+If it cannot check an individual file, it keeps the
 other files visible and warns that the scan is incomplete. If it cannot
 read the directory, it hides the list. Neither error switches to local jobs.
 
