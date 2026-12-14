@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -444,6 +445,8 @@ int deneb_material_catalog_lookup(const char *guid, deneb_material_record_t *rec
     return 0;
 }
 
+enum { IMPORT_SLOTS = 64 };
+
 #ifdef DENEB_IMAGE_STORAGE
 static bool current_catalog(const deneb_sd_lease_t *lease, int dir)
 {
@@ -452,6 +455,25 @@ static bool current_catalog(const deneb_sd_lease_t *lease, int dir)
            !fstat(lease->volume, &volume) && opened.st_dev == volume.st_dev &&
            !fstatat(lease->volume, DENEB_MATERIAL_CATALOG_NAME, &named, AT_SYMLINK_NOFOLLOW) &&
            opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
+}
+
+/* Interrupted imports can survive a reboot. Ignore only the scratch names
+ * produced by store_at and leave the contents of reused media alone. */
+static bool import_scratch_name(const char *name)
+{
+    static const char prefix[] = ".import-";
+    if (strncmp(name, prefix, sizeof(prefix) - 1))
+        return false;
+    const char *pid = name + sizeof(prefix) - 1;
+    if (*pid < '1' || *pid > '9')
+        return false;
+    char *end;
+    if (strtoul(pid, &end, 10) > INT_MAX || *end != '-')
+        return false;
+    const char *slot = end + 1;
+    if (*slot < '0' || *slot > '9' || (*slot == '0' && slot[1]))
+        return false;
+    return strtoul(slot, &end, 10) < IMPORT_SLOTS && !*end;
 }
 
 /* Update the same spelling that readers select, including when an older
@@ -467,9 +489,8 @@ static bool select_destination(int dir, const char *name, int version,
         close(fd);
         return false;
     }
-    /* Cura uploads are unauthenticated. Bound their persistent cost while
-     * holding the same directory lock as USB import. Count every entry
-     * except . and .., including aliases and interrupted import files. */
+    /* Authenticated saves and USB imports share the same lock and quota.
+     * Count aliases and unrelated entries but exclude scratch files. */
     enum { MAX_CARD_PROFILES = 256 };
     unsigned used = 0;
     bool valid = false;
@@ -480,7 +501,8 @@ static bool select_destination(int dir, const char *name, int version,
             valid = !errno && (used < MAX_CARD_PROFILES || current->guid[0]);
             break;
         }
-        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
+        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..") ||
+            import_scratch_name(ent->d_name))
             continue;
         if (used < MAX_CARD_PROFILES)
             ++used;
@@ -545,7 +567,7 @@ static int store_at(int root, const char *catalog_dir, const char *path,
         snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d}", stored_guid, *version);
     char temp[40];
     int fd = -1;
-    for (unsigned i = 0; i < 64; ++i) {
+    for (unsigned i = 0; i < IMPORT_SLOTS; ++i) {
         snprintf(temp, sizeof(temp), ".import-%ld-%u", (long)getpid(), i);
         fd = openat(dir, temp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0644);
         if (fd >= 0 || errno != EEXIST)
