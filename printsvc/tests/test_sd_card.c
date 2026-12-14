@@ -393,6 +393,23 @@ static void check_job(void)
     assert(!deneb_background_action_running(SD_LOCK));
     assert(!rmdir(cmd.file));
 
+    /* Admission refusal and Stop during a longer scan both release the
+     * shared card lease without sending a job or cleanup command. */
+    put(cmd.file, "G1 X1\nG10\n");
+    assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
+    assert(strstr(reply, "line 2") && !deneb_background_action_running(SD_LOCK));
+    FILE *job = fopen(cmd.file, "w");
+    assert(job && fprintf(job, ";%32768s\nG11\n", "") > 0 && !fclose(job));
+    assert(!deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)));
+    assert(svc.job_stream.check.pending && deneb_background_action_running(SD_LOCK));
+    assert(!deneb_job_control_abort(&svc, reply, sizeof(reply)));
+    assert(!deneb_background_action_running(SD_LOCK) && !svc.flow.sent_count);
+    assert(!deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)));
+    for (int i = 0; i < 10 && svc.job_active; ++i)
+        deneb_print_service_poll_job(&svc);
+    assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.flow.sent_count);
+    assert(!deneb_background_action_running(SD_LOCK));
+
     /* An ordinary readable job without optional metadata is still valid. */
     put(cmd.file, "; fixture\n");
     identity(CID, 'b');

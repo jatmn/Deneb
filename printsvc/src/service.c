@@ -279,6 +279,8 @@ static int poll_job(deneb_print_service_t *svc)
         return -1;
     if (svc->abort_requested)
         return deneb_job_control_abort(svc, abort_reply, sizeof(abort_reply));
+    if (svc->job_stream.check.pending)
+        return deneb_job_control_poll_check(svc);
     if (deneb_pause_resume_control_busy(svc))
         return 0;
     if (svc->gcode_queue_active)

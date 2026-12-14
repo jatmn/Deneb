@@ -31,6 +31,52 @@ static int job_control_abortable(const deneb_print_service_t *svc)
            svc->status.state == DENEB_PRINT_STATE_ABORTING;
 }
 
+static deneb_error_t check_error(const deneb_gcode_stream_t *stream, int rc)
+{
+    if (rc == -1)
+        return deneb_error_make(DENEB_ERROR_STORAGE, "print job changed or unreadable");
+    char detail[96];
+    snprintf(detail, sizeof(detail), "unsupported or malformed G-code on line %lu",
+             stream->check.number);
+    return deneb_error_make(DENEB_ERROR_COMMAND, detail);
+}
+
+/* No job commands have been sent. Preserve independently observed targets. */
+static void cancel_check(deneb_print_service_t *svc)
+{
+    float bed = svc->status.bed_t_set, head = svc->status.head_t_set;
+    deneb_gcode_stream_close(&svc->job_stream);
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_release(&svc->storage);
+#endif
+    svc->job_active = svc->job_prepare_stage = svc->abort_requested = 0;
+    deneb_heater_wait_init(&svc->heater_wait);
+    deneb_job_lifecycle_abort(&svc->status);
+    svc->status.bed_t_set = bed;
+    svc->status.head_t_set = head;
+    deneb_gcode_control_refresh_manual_status(svc);
+}
+
+int deneb_job_control_poll_check(deneb_print_service_t *svc)
+{
+    if (!svc || !svc->job_active || !svc->job_stream.check.pending)
+        return -1;
+    int rc = deneb_gcode_stream_check(&svc->job_stream);
+    if (rc > 0)
+        return 0;
+    if (rc < 0 || deneb_gcode_control_heater_targets_active(svc)) {
+        deneb_error_t error = rc < 0 ? check_error(&svc->job_stream, rc) :
+            deneb_error_make(DENEB_ERROR_COMMAND, "heating during print file check");
+        cancel_check(svc);
+        svc->status.error = error;
+        return -1;
+    }
+    svc->status.bed_t_set = svc->heater_wait.bed_target;
+    svc->status.head_t_set = svc->heater_wait.head_target;
+    svc->heater_wait.active = svc->heater_wait.wait_bed || svc->heater_wait.wait_head;
+    return 0;
+}
+
 int deneb_job_control_accept(deneb_print_service_t *svc,
                              const deneb_command_t *cmd,
                              char *reply, size_t reply_sz)
@@ -111,6 +157,17 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
         return -1;
     }
 
+    int check = deneb_gcode_stream_check(&svc->job_stream);
+    if (check < 0) {
+        svc->status.error = check_error(&svc->job_stream, check);
+        deneb_gcode_stream_close(&svc->job_stream);
+#ifdef DENEB_IMAGE_STORAGE
+        deneb_sd_release(&svc->storage);
+#endif
+        deneb_command_reply_error(reply, reply_sz, svc->status.error.detail);
+        return -1;
+    }
+
     svc->abort_requested = 0;
     svc->abort_cleanup_pending = 0;
     svc->pause_policy_index = 0;
@@ -150,8 +207,14 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
 
     deneb_heater_wait_start(&svc->heater_wait, svc->status.bed_t_set,
                             svc->status.head_t_set, 1.0f);
+    if (check) {
+        /* Large files reserve the job while the service checks the tail.
+         * Do not report or act on the requested targets until it passes. */
+        svc->heater_wait.active = 0;
+        svc->status.bed_t_set = svc->status.head_t_set = 0;
+    }
 
-    deneb_command_reply_ok(reply, reply_sz, "job accepted");
+    deneb_command_reply_ok(reply, reply_sz, check ? "checking job file" : "job accepted");
     return 0;
 }
 
@@ -176,6 +239,11 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
         svc->abort_requested = 0;
         deneb_command_reply_error(reply, reply_sz, "no active print to abort");
         return -1;
+    }
+    if (svc->job_stream.check.pending && !deneb_gcode_control_heater_targets_active(svc)) {
+        cancel_check(svc);
+        deneb_command_reply_ok(reply, reply_sz, "abort accepted");
+        return 0;
     }
 
     if (!svc->job_active && !svc->serial_ready) {
