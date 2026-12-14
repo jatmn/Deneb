@@ -56,6 +56,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"admin.card_idle", "microSD not in use"},
     {"admin.card_missing", "No microSD card detected"},
     {"usb.waiting", "USB timed out. Tap the refresh icon."},
+    {"usb.review_timeout", "USB timed out. Tap Review print."},
+    {"usb.review_pending", "Waiting for USB to retry review..."},
     {"admin.preview", "Preview (data / logs)"},
     {"admin.no_preview", "Card preview unavailable"},
     {"admin.unknown", "Outcome unknown. Check settings before retrying."},

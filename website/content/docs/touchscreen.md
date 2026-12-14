@@ -30,11 +30,17 @@ fails either check or the preview cannot read the directory or check a
 file, it hides the list and shows **USB scan incomplete**.
 
 When you swap sticks, the browser refreshes the list and clears the old
-selection. Choose a file on the new stick to review it. If a scan times
-out, tap the refresh icon to retry. If the timeout stays on screen,
-unplug and reinsert the stick. Deneb can scan it again while one earlier
-read is still stuck. If two reads stall, the next scan waits for one to
-finish.
+selection. Choose a file on the new stick to review it.
+
+If the file list times out, tap the refresh icon. If a file review times
+out, tap **Review print** once more and leave the same file selected.
+If **Waiting for USB to retry review...** appears, Deneb will retry
+when the previous read finishes. Tapping the refresh icon, choosing
+another file or leaving the screen cancels the queued retry.
+
+If the wait continues, unplug and reinsert the stick. Deneb
+can scan it again while one earlier read is still stuck. If two reads
+stall, the next scan waits for one to finish.
 
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen

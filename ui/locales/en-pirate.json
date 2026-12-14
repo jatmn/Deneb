@@ -1,5 +1,8 @@
 {
   "usb.waiting": "USB timed out. Tap the refresh arrow.",
+  "usb.review_timeout": "USB timed out. Tap Inspect print.",
+  "usb.review_pending": "Stand by for USB to try again...",
+  "print.review": "Inspect print",
   "settings.admin": "Access and storage",
   "admin.ssh": "Use a trusted network. Change the public root password (deneb) before enabling SSH.",
   "admin.unknown": "Outcome unknown. Check yer settings before tryin’ again.",

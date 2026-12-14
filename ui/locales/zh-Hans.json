@@ -1,5 +1,8 @@
 {
   "usb.waiting": "USB 超时。请点刷新图标重试。",
+  "usb.review_timeout": "USB 超时。请点预览打印。",
+  "usb.review_pending": "正在等待 USB 重新预览...",
+  "print.review": "预览打印",
   "settings.admin": "访问和存储",
   "admin.ssh": "请使用可信网络。开启 SSH 前，请更改公开的 root 密码 (deneb)。",
   "admin.unknown": "结果未知。重试前请检查设置。",

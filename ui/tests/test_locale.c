@@ -101,6 +101,12 @@ int main(int argc, char **argv)
         assert(*local && strcmp(local, "print.local_incomplete"));
         assert(*usb && strcmp(usb, "update.incomplete") && strcmp(local, usb));
         bool english = !strcmp(languages[i].code, "en");
+        const char *timeout = locale_get("usb.review_timeout");
+        const char *pending = locale_get("usb.review_pending");
+        assert(strstr(timeout, locale_get("print.review")) && strcmp(timeout, locale_get("usb.waiting")));
+        assert(*pending && strcmp(pending, timeout) && strcmp(pending, "usb.review_pending"));
+        assert((!strcmp(timeout, "USB timed out. Tap Review print.")) == english);
+        assert((!strcmp(pending, "Waiting for USB to retry review...")) == english);
         const char *light = locale_get("frame_lighting.unknown");
         const char *save = locale_get("frame_lighting.save_unknown");
         assert(*light && *save && strcmp(light, save));

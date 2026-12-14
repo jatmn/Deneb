@@ -551,7 +551,7 @@ static bool listing_identity(unsigned long long *drive, bool page_change)
 static void request_review(void)
 {
     retry_review = listing_blocked();
-    lv_label_set_text(status_msg, locale_get(retry_review ? "usb.waiting" :
+    lv_label_set_text(status_msg, locale_get(retry_review ? "usb.review_pending" :
                       start_scan(selected_name) ? "update.scanning" : "update.incomplete"));
 }
 #endif
@@ -816,7 +816,7 @@ static void refresh_usb(void)
             return;
         }
         if (scan.name[0]) {
-            lv_label_set_text(status_msg, scan.pending ? locale_get("usb.waiting") : "");
+            lv_label_set_text(status_msg, scan.pending ? locale_get("usb.review_timeout") : "");
             if (scan.pending)
                 return;
             preview_ready = scan.ok;
@@ -847,9 +847,8 @@ static void refresh_usb(void)
     } else if (scan.pending && usb_child_finished(&scan.pending)) {
         if (listed_drive != scan.drive)
             return;
-        if (scan.name[0]) {
-            lv_label_set_text(status_msg, locale_get("update.incomplete"));
-        } else {
+        /* A timed-out review remains retryable after its reader exits. */
+        if (!scan.name[0]) {
             lv_obj_clean(file_list);
             draw_file_list("update.incomplete");
         }
@@ -1015,6 +1014,10 @@ static void draw_file_list(const char *notice)
 static void refresh_btn_cb(lv_event_t *e)
 {
     (void)e;
+#ifdef DENEB_RAM_PREVIEW
+    /* Honor the tap even if the drive lookup misses its deadline. */
+    retry_review = false;
+#endif
     if (file_list)
         populate_file_list();
 }

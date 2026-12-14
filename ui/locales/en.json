@@ -1,5 +1,7 @@
 {
   "usb.waiting": "USB timed out. Tap the refresh icon.",
+  "usb.review_timeout": "USB timed out. Tap Review print.",
+  "usb.review_pending": "Waiting for USB to retry review...",
   "settings.admin": "Access and storage",
   "release.check": "Check for update",
   "release.info": "Contact deneb3d.dev once. No firmware is installed.",
