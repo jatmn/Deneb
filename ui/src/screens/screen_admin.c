@@ -153,7 +153,7 @@ static void refresh(void)
     lv_label_set_text(usb_message, locale_get(drive == USB_DRAINING ? "usb.waiting" :
         state.usb_failed || drive == USB_UNAVAILABLE || drive == USB_STALE
         ? "usb.failed" : drive == USB_OPEN ? "usb.ready" : "usb.closed"));
-    if (usb_available()) lv_obj_remove_state(usb, LV_STATE_DISABLED);
+    lv_obj_set_state(usb, LV_STATE_DISABLED, !usb_available());
 #else
     if (ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
 #endif

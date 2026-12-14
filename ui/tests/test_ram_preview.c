@@ -486,6 +486,12 @@ int main(int argc, char **argv)
     lv_obj_send_event(usb, LV_EVENT_CLICKED, NULL);
     wait_for_storage(web, locale_get("usb.closed"));
     assert(changes == 3 && usb_state == USB_CLOSED);
+    usb_state = USB_UNAVAILABLE;
+    select_row(9, -1, "settings.admin");
+    /* Refresh must correct an enabled button even without start's guard. */
+    lv_obj_remove_state(usb, LV_STATE_DISABLED);
+    wait_for_storage(web, locale_get("usb.failed"));
+    assert(lv_obj_has_state(usb, LV_STATE_DISABLED));
     usb_state = USB_DRAINING;
     select_row(9, -1, "settings.admin");
     wait_for_storage(web, locale_get("usb.waiting"));
