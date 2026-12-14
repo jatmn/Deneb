@@ -178,6 +178,22 @@ compares every byte without extracting the supplied archive. It ignores
 any checksum beside that archive. A match confirms only that specific
 copy. Compare the reported SHA-256 again after transfer.
 
+To authenticate a transferred verification package without the original
+build directory, sign the complete archive with the same test key used for
+the update. Use a new output directory.
+
+```sh
+bash tools/build-first-install.sh --verify-only "$signed_dir/test.deneb" "$test_public_key" "$archive_dir" --sign-archive "$test_private_key"
+bash tools/check-first-install.sh --signature "$archive_dir/Deneb_verify_only.img" "$archive_dir/Deneb_verify_only.img.sig" "$test_public_key"
+```
+
+The detached Ed25519 signature covers a verification-only label and the
+SHA-256 of every archive byte, including the entry script and tar headers.
+Use an independently trusted public key. The checker reads the archive as
+bytes without extracting it. This authenticates the copy on the host.
+Neither printer menu performs this check. Keep the private key off the
+printer and out of the package.
+
 The builder accepts only `--verify-only`. Its tar uses the installed
 stock system's test mode. Keep it out of both menus. Stock stops
 services before running the package. For a supervised console test,

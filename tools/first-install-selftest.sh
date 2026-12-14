@@ -28,7 +28,7 @@ if bash "$here/check-install-candidate.sh" image raw raw >log 2>&1; then fail 'w
 grep -q 'unexpected kernel or DTB' log
 openssl genpkey -algorithm ED25519 -out private
 openssl pkey -in private -pubout -out public
-build() { bash "$here/build-first-install.sh" "$1" "$2" public "$3"; }
+build() { bash "$here/build-first-install.sh" "$1" "$2" public "${@:3}"; }
 if build --verify-only image unsigned >log 2>&1; then fail 'accepted unsigned input'; fi
 grep -q 'invalid signature' log
 [[ ! -e unsigned ]]
@@ -55,10 +55,42 @@ reject_archive 'regular files' link.img signed/test.deneb public
 ln signed/test.deneb alias.img
 reject_archive 'separate files' alias.img signed/test.deneb public
 reject_archive 'invalid signature' copy.img image public
-openssl genpkey -algorithm ED25519 | openssl pkey -pubout -out wrong.pub
+openssl genpkey -algorithm ED25519 -out wrong.key
+openssl pkey -in wrong.key -pubout -out wrong.pub
 reject_archive 'invalid signature' copy.img signed/test.deneb wrong.pub
+
+# Only the signed inner update's key may authenticate its wrapper. Verify
+# the detached signature independently of the builder and the signed input.
+invalid='invalid archive signature'
+if build --verify-only signed/test.deneb refused --sign-archive wrong.key >log 2>&1; then
+    fail 'signed the archive with a different key'
+fi
+grep -Fq "$invalid" log
+[[ ! -e refused ]]
+build --verify-only signed/test.deneb detached --sign-archive private
+sig=detached/Deneb_verify_only.img.sig
+cmp "$archive" "${sig%.sig}"
+(cd detached && sha256sum --check SHA256SUMS)
+sha=$(sha256sum < copy.img | cut -c1-64)
+printf 'Deneb first-install verify-only v1\nsha256=%s\n' "$sha" > record
+openssl pkeyutl -verify -pubin -inkey public -rawin -in record -sigfile "$sig"
+compare --signature copy.img "$sig" public >log
+grep -Fq "signature matches ($(stat -c %s copy.img) bytes, SHA-256 $sha)" log
+reject_archive "$invalid" --signature copy.img "$sig" wrong.pub
+reject_archive 'regular files' --signature copy.img missing.sig public
+head -c 63 "$sig" > short.sig
+reject_archive "$invalid size" --signature copy.img short.sig public
+{ cat "$sig"; printf x; } > long.sig
+reject_archive "$invalid size" --signature copy.img long.sig public
+head -c 64 /dev/zero > bad.sig
+reject_archive "$invalid" --signature copy.img bad.sig public
+truncate -s $((0x2000000 + 1)) oversized.img
+reject_archive 'invalid archive size' --signature oversized.img "$sig" public
+openssl genpkey -algorithm X25519 | openssl pkey -pubout -out exchange.pub
+reject_archive 'expected Ed25519 key' --signature copy.img "$sig" exchange.pub
 truncate -s 4097 wrong.pub
 reject_archive 'oversized public key' copy.img signed/test.deneb wrong.pub
+reject_archive 'oversized public key' --signature copy.img "$sig" wrong.pub
 differs='archive differs'
 bash "$here/prepare-image-update.sh" image private 1.2.4 2022.4.4 newer >/dev/null
 reject_archive "$differs" copy.img newer/test.deneb public
@@ -67,6 +99,7 @@ reject_archive "$differs" altered.img signed/test.deneb public
 cp "$archive" altered.img
 printf X >> altered.img
 reject_archive "$differs" altered.img signed/test.deneb public
+reject_archive "$invalid" --signature altered.img "$sig" public
 
 mkdir verify/extracted
 tar -xf verify/Deneb_verify_only.img -C verify/extracted
@@ -88,6 +121,7 @@ for member in update.sh firmware.bin; do
     cp "$archive" altered.img
     printf X | dd of=altered.img bs=1 seek="$offset" conv=notrunc status=none
     reject_archive "$differs" altered.img signed/test.deneb public
+    reject_archive "$invalid" --signature altered.img "$sig" public
 done
 
 # The old fwtool reads the outer information record. Its CRC includes the
