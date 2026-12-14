@@ -21,6 +21,7 @@
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <unistd.h>
 
 #define ROOT "1 0 0:1 / / rw - rootfs rootfs rw\n"
@@ -30,6 +31,10 @@ static const char *sys_path = "/sys/devices/platform/usb1/1-1/host0/target0/bloc
 static unsigned opened, closed;
 static int busy;
 static int fail_move;
+static unsigned parks;
+static char parked[128], parked_mount[256];
+static int pinned = -1;
+static bool replaced_pin, replaced_park;
 static FILE *mock_info(const char *path, const char *mode)
 {
     assert(!strcmp(path, "/proc/self/mountinfo") && !strcmp(mode, "re"));
@@ -66,6 +71,13 @@ static unsigned long long sequence = 100;
 static int replace_at, rollback, stall, source_set, readonly;
 static int mock_open(const char *path, int flags)
 {
+    if (!strncmp(path, "/tmp/deneb-usb-eject-", sizeof("/tmp/deneb-usb-eject-") - 1)) {
+        assert(flags == (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        assert(snprintf(parked, sizeof(parked), "%s", path) < (int)sizeof(parked));
+        struct stat st;
+        assert(!stat(path, &st) && S_ISDIR(st.st_mode) && !(st.st_mode & 077));
+        return open(path, flags);
+    }
     assert(!strcmp(path, "/dev/sda1"));
     assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
     return open("/dev/null", O_RDONLY);
@@ -119,20 +131,46 @@ static long mock_syscall(long call, ...)
         if (replace_at == 1)
             ++sequence;
         rc = open("/dev/null", O_RDONLY);
+    } else if (call == SYS_open_tree) {
+        assert(va_arg(args, int) == AT_FDCWD);
+        assert(!strcmp(va_arg(args, const char *), "/mnt/sda1"));
+        assert(va_arg(args, int) == (OPEN_TREE_CLOEXEC | AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT));
+        rc = pinned = open("/dev/null", O_RDONLY | O_CLOEXEC);
     } else if (call == SYS_statx) {
         int fd = va_arg(args, int);
         const char *path = va_arg(args, const char *);
         int flags = va_arg(args, int);
         unsigned mask = va_arg(args, unsigned);
         if (fd == AT_FDCWD)
-            assert(!strcmp(path, "/mnt/sda1") && flags == (AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT));
+            assert((!strcmp(path, "/mnt/sda1") || !strcmp(path, parked)) &&
+                   flags == (AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT));
         else
             assert(fd >= 0 && !*path && flags == AT_EMPTY_PATH);
+        bool replaced = fd == 12345 || (fd == pinned && replaced_pin) ||
+                        (fd == AT_FDCWD && !strcmp(path, parked) && replaced_park);
         *va_arg(args, struct statx *) = (struct statx){.stx_mask=mask,
-            .stx_mnt_id=mask == STATX_MNT_ID ? 2 : unique_id};
+            .stx_mnt_id=mask == STATX_MNT_ID ? 2 : unique_id + replaced};
     } else if (call == SYS_move_mount) {
-        assert(va_arg(args, int) >= 0 && !strcmp(va_arg(args, const char *), ""));
-        assert(va_arg(args, int) == AT_FDCWD);
+        int source = va_arg(args, int);
+        assert(source >= 0 && !strcmp(va_arg(args, const char *), ""));
+        int target = va_arg(args, int);
+        if (target != AT_FDCWD) {
+            assert(source == pinned && !replaced_pin && fcntl(source, F_GETFD) >= 0);
+            struct stat opened_dir, named;
+            assert(!fstat(target, &opened_dir) && !stat(parked, &named));
+            assert(opened_dir.st_dev == named.st_dev && opened_dir.st_ino == named.st_ino);
+            assert(!strcmp(va_arg(args, const char *), ""));
+            assert(va_arg(args, int) == (MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH));
+            va_end(args);
+            if (fail_move)
+                return -1;
+            ++parks;
+            int n = snprintf(parked_mount, sizeof(parked_mount),
+                ROOT "2 1 8:1 / %s ro,nodev,noexec,nosuid - vfat /dev/sda1 ro\n", parked);
+            assert(n > 0 && (size_t)n < sizeof(parked_mount));
+            mounts = parked_mount;
+            return 0;
+        }
         assert(!strcmp(va_arg(args, const char *), "/mnt/sda1"));
         assert(va_arg(args, int) == MOVE_MOUNT_F_EMPTY_PATH);
         if (fail_move) {
@@ -157,10 +195,14 @@ static long mock_syscall(long call, ...)
 }
 static int mock_unmount(const char *dst, int flags)
 {
-    assert(!strcmp(dst, "/mnt/sda1") && flags == UMOUNT_NOFOLLOW);
+    assert(mounts == parked_mount && !replaced_park);
+    assert(!strcmp(dst, parked) && flags == UMOUNT_NOFOLLOW);
+    assert(fcntl(pinned, F_GETFD) < 0 && errno == EBADF);
     ++closed;
-    if (busy)
+    if (busy) {
+        errno = EBUSY;
         return -1;
+    }
     mounts = ROOT;
     return 0;
 }
@@ -225,22 +267,45 @@ int main(void)
     assert(!usb_media_set(true) && opened == 2 && rollback == 2);
     replace_at = 0;
     assert(usb_media_set(true) && usb_media_status() == USB_OPEN);
+    assert(usb_media_id(-1) == unique_id && usb_media_id(42) == unique_id);
+    assert(!usb_media_id(12345));
+    assert(!pthread_mutex_lock(&media_lock));
+    assert(!usb_media_id(42));
+    assert(!pthread_mutex_unlock(&media_lock));
     assert(!usb_media_set(true));
-    busy = 1;
+    replaced_pin = true;
     assert(!usb_media_set(false) && usb_media_status() == USB_OPEN);
+    assert(!parks && !closed);
+    replaced_pin = false;
+    fail_move = 1;
+    assert(!usb_media_set(false) && usb_media_status() == USB_OPEN);
+    assert(!parks && !closed && access(parked, F_OK) && errno == ENOENT);
+    fail_move = 0;
+    busy = 1;
+    assert(!usb_media_set(false) && usb_media_status() == USB_STALE);
+    assert(!usb_media_id(-1) && !usb_media_id(42));
+    assert(parks == 1 && closed == 1 && !usb_media_set(true));
     busy = 0;
     assert(usb_media_set(false) && usb_media_status() == USB_CLOSED);
-    assert(opened == 3 && closed == 2);
+    assert(opened == 3 && closed == 2 && parks == 1 && access(parked, F_OK));
+    assert(!usb_media_id(-1));
+    assert(usb_media_set(true));
+    replaced_park = true;
+    assert(!usb_media_set(false) && usb_media_status() == USB_UNAVAILABLE);
+    assert(parks == 2 && closed == 2 && !usb_media_set(false));
+    replaced_park = false;
+    assert(usb_media_status() == USB_STALE && usb_media_set(false));
+    assert(parks == 2 && closed == 3);
     replace_at = 4;
     assert(usb_media_set(true) && usb_media_status() == USB_OPEN);
     ++unique_id;
-    assert(usb_media_status() == USB_UNAVAILABLE && !usb_media_set(false));
+    assert(usb_media_status() == USB_UNAVAILABLE && !usb_media_set(false) && !usb_media_id(42));
     --unique_id;
     assert(!rename(DENEB_USB_RECEIPT, "saved"));
     assert(usb_media_status() == USB_UNAVAILABLE);
     assert(!rename("saved", DENEB_USB_RECEIPT) && usb_media_status() == USB_OPEN);
     ++sequence;
-    assert(usb_media_status() == USB_STALE && !usb_media_set(true));
+    assert(usb_media_status() == USB_STALE && !usb_media_set(true) && !usb_media_id(-1));
     assert(usb_media_set(false) && usb_media_status() == USB_CLOSED);
     assert(usb_media_set(true));
     sys_path = "";

@@ -9,6 +9,7 @@
 
 #if defined(BACKEND_COMM_STUB) && !defined(DENEB_USB_FIXTURE)
 enum usb_status usb_media_status(void) { return USB_UNAVAILABLE; }
+unsigned long long usb_media_id(int fd) { (void)fd; return 0; }
 bool usb_media_set(bool open_drive) { (void)open_drive; return false; }
 #else
 #include "print_job_file.h"
@@ -36,6 +37,8 @@ bool usb_media_set(bool open_drive) { (void)open_drive; return false; }
 #define DEVICE "/dev/sda1"
 #define TARGET DENEB_PRINT_JOB_USB_SCAN_DIR
 #define FLAGS (MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC)
+#define PARK_PREFIX "/tmp/deneb-usb-eject-"
+#define PARK_TEMPLATE PARK_PREFIX "XXXXXX"
 
 /* Only the fixed first partition on a USB disk. Never probe the internal
  * flash, the card, or a filesystem selected by a filename on the medium. */
@@ -94,10 +97,14 @@ struct identity {
     unsigned long long id, unique, sequence;
 };
 
-static unsigned long long mount_number(int fd, unsigned mask)
+struct attachment {
+    struct identity saved;
+    char parked[sizeof(PARK_TEMPLATE)];
+};
+
+static unsigned long long mount_number(int fd, const char *path, unsigned mask)
 {
     struct statx st = {0};
-    const char *path = fd == AT_FDCWD ? TARGET : "";
     int flags = fd == AT_FDCWD ? AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT : AT_EMPTY_PATH;
     return !syscall(SYS_statx, fd, path, flags, mask, &st) && (st.stx_mask & mask)
            ? st.stx_mnt_id : 0;
@@ -105,8 +112,8 @@ static unsigned long long mount_number(int fd, unsigned mask)
 
 static bool remember(int volume, unsigned long long sequence)
 {
-    struct identity saved = {mount_number(volume, STATX_MNT_ID),
-                             mount_number(volume, STATX_MNT_ID_UNIQUE), sequence};
+    struct identity saved = {mount_number(volume, "", STATX_MNT_ID),
+                             mount_number(volume, "", STATX_MNT_ID_UNIQUE), sequence};
     if (!saved.id || !saved.unique)
         return false;
     char tmp[] = DENEB_USB_RECEIPT ".XXXXXX";
@@ -121,7 +128,7 @@ static bool remember(int volume, unsigned long long sequence)
     return true;
 }
 
-static bool recognized(const char *id, unsigned long long *sequence)
+static bool recognized(const char *id, const char *path, struct attachment *drive)
 {
     int fd = openat(AT_FDCWD, DENEB_USB_RECEIPT, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0)
@@ -132,17 +139,25 @@ static bool recognized(const char *id, unsigned long long *sequence)
               !(st.st_mode & 077) && st.st_nlink == 1 && st.st_size == sizeof(saved) &&
               read(fd, &saved, sizeof(saved)) == sizeof(saved);
     close(fd);
-    if (!ok || !saved.unique || mount_number(AT_FDCWD, STATX_MNT_ID_UNIQUE) != saved.unique)
+    if (!ok || !saved.unique || mount_number(AT_FDCWD, path, STATX_MNT_ID_UNIQUE) != saved.unique)
         return false;
     char text[32];
     snprintf(text, sizeof(text), "%llu", saved.id);
-    *sequence = saved.sequence;
+    drive->saved = saved;
     return !strcmp(id, text);
+}
+
+static bool parking_path(const char *path)
+{
+    const char alphabet[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    return !strncmp(path, PARK_PREFIX, sizeof(PARK_PREFIX) - 1) &&
+           strlen(path) == sizeof(PARK_TEMPLATE) - 1 &&
+           strspn(path + sizeof(PARK_PREFIX) - 1, alphabet) == 6;
 }
 
 /* Reject a different mount at the destination or this partition mounted
  * elsewhere. A busy drive stays mounted until normal unmount succeeds. */
-static enum usb_status inspect(FILE *file, unsigned long long *sequence)
+static enum usb_status inspect(FILE *file, struct attachment *drive)
 {
     enum usb_status found = USB_CLOSED;
     bool root = false;
@@ -163,24 +178,30 @@ static enum usb_status inspect(FILE *file, unsigned long long *sequence)
         if (!disk && !target)
             continue;
         const char *separator = strstr(save, "- ");
-        if (found != USB_CLOSED || !disk || !target || strcmp(fields[3], "/") ||
+        if (found != USB_CLOSED || !disk || (!target && !parking_path(fields[4])) ||
+            strcmp(fields[3], "/") ||
             !protected_mount(fields[5]) || !separator || strncmp(separator, "- vfat ", 7) ||
-            !recognized(fields[0], sequence))
+            !recognized(fields[0], fields[4], drive))
             return USB_UNAVAILABLE;
-        found = USB_OPEN;
+        if (!target)
+            memcpy(drive->parked, fields[4], sizeof(drive->parked));
+        found = target ? USB_OPEN : USB_STALE;
     }
     return !root || ferror(file) ? USB_UNAVAILABLE : found;
 }
 
-static enum usb_status mounted_state(void)
+static enum usb_status mounted_state(struct attachment *drive)
 {
+    struct attachment local;
+    if (!drive)
+        drive = &local;
+    *drive = (struct attachment){0};
     FILE *file = fopen("/proc/self/mountinfo", "re");
     if (!file)
         return USB_UNAVAILABLE;
-    unsigned long long disk_sequence = 0;
-    enum usb_status found = inspect(file, &disk_sequence);
+    enum usb_status found = inspect(file, drive);
     fclose(file);
-    return found == USB_OPEN && !current(disk_sequence) ? USB_STALE : found;
+    return found == USB_OPEN && !current(drive->saved.sequence) ? USB_STALE : found;
 }
 
 /* The UI may open the file browser while the settings worker is still
@@ -189,9 +210,23 @@ enum usb_status usb_media_status(void)
 {
     if (pthread_mutex_trylock(&media_lock))
         return USB_UNAVAILABLE;
-    enum usb_status status = mounted_state();
+    enum usb_status status = mounted_state(NULL);
     pthread_mutex_unlock(&media_lock);
     return status;
+}
+
+unsigned long long usb_media_id(int fd)
+{
+    if (pthread_mutex_trylock(&media_lock))
+        return 0;
+    struct attachment drive;
+    unsigned long long id = 0;
+    if (mounted_state(&drive) == USB_OPEN &&
+        (fd < 0 || mount_number(fd, "", STATX_MNT_ID_UNIQUE) == drive.saved.unique) &&
+        mount_number(AT_FDCWD, TARGET, STATX_MNT_ID_UNIQUE) == drive.saved.unique)
+        id = drive.saved.unique;
+    pthread_mutex_unlock(&media_lock);
+    return id;
 }
 
 static bool empty_target(void)
@@ -315,11 +350,11 @@ static bool attach(int block, unsigned long long sequence)
     if (volume < 0)
         return false;
     bool ok = false;
-    if (current(sequence) && mounted_state() == USB_CLOSED && empty_target() &&
+    if (current(sequence) && mounted_state(NULL) == USB_CLOSED && empty_target() &&
         remember(volume, sequence)) {
         if (syscall(SYS_move_mount, volume, "", AT_FDCWD, TARGET, MOVE_MOUNT_F_EMPTY_PATH)) {
             unlink(DENEB_USB_RECEIPT);
-        } else if (mounted_state() == USB_OPEN) {
+        } else if (mounted_state(NULL) == USB_OPEN) {
             ok = true;
         } else {
             /* This mount has never been offered to the operator. Undo
@@ -336,14 +371,46 @@ static bool attach(int block, unsigned long long sequence)
     return ok;
 }
 
+/* A normal umount by /proc/self/fd would see our own pin as a busy
+ * reference. Move only that pinned mount, never the public pathname, to
+ * a fresh private directory. Close the pin before testing for real users.
+ * mountinfo and the receipt allow retry after EBUSY or a UI restart. */
+static bool park_drive(struct attachment *drive)
+{
+    int volume = syscall(SYS_open_tree, AT_FDCWD, TARGET,
+                         OPEN_TREE_CLOEXEC | AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT);
+    if (volume < 0)
+        return false;
+    bool moved = false;
+    memcpy(drive->parked, PARK_TEMPLATE, sizeof(drive->parked));
+    if (mount_number(volume, "", STATX_MNT_ID_UNIQUE) == drive->saved.unique &&
+        mkdtemp(drive->parked)) {
+        int destination = open(drive->parked, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (destination >= 0) {
+            moved = !syscall(SYS_move_mount, volume, "", destination, "",
+                             MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH);
+            close(destination);
+        }
+        if (!moved)
+            rmdir(drive->parked);
+    }
+    close(volume);
+    return moved;
+}
+
 static bool change_mount(bool open_drive)
 {
-    enum usb_status before = mounted_state();
+    struct attachment drive;
+    enum usb_status before = mounted_state(&drive);
     if (!open_drive) {
-        if ((before != USB_OPEN && before != USB_STALE) || umount2(TARGET, UMOUNT_NOFOLLOW))
+        if ((before != USB_OPEN && before != USB_STALE) ||
+            (!drive.parked[0] && !park_drive(&drive)) ||
+            mount_number(AT_FDCWD, drive.parked, STATX_MNT_ID_UNIQUE) != drive.saved.unique ||
+            umount2(drive.parked, UMOUNT_NOFOLLOW))
             return false;
+        rmdir(drive.parked);
         unlink(DENEB_USB_RECEIPT);
-        return mounted_state() == USB_CLOSED;
+        return mounted_state(NULL) == USB_CLOSED;
     }
     if (before != USB_CLOSED || !usb_partition() || !empty_target())
         return false;
