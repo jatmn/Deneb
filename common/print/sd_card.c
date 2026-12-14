@@ -623,7 +623,7 @@ static int acquire_volume(deneb_sd_lease_t *lease, bool enroll)
         state = deneb_sd_inspect(NULL, false);
     if (state != DENEB_SD_READY || lease->volume < 0 || !same_volume(lease->volume)) {
         deneb_sd_release(lease);
-        return state == DENEB_SD_READY || state == DENEB_SD_UNKNOWN
+        return state == DENEB_SD_READY || state == DENEB_SD_UNKNOWN || state == DENEB_SD_READ_ONLY
                    ? DENEB_SD_LEASE_UNAVAILABLE : DENEB_SD_LEASE_ABSENT;
     }
     return 0;

@@ -382,6 +382,11 @@ static void check_acceptance(void)
     assert(deneb_sd_approval_current(pin));
     assert(!unlink(SD_RECEIPT) && deneb_sd_prepare() == DENEB_SD_READY);
     assert(!deneb_sd_approval_current(pin) && !close(pin));
+    put(SD_SYS "/ro", "1");
+    assert(deneb_sd_inspect(NULL, false) == DENEB_SD_READ_ONLY);
+    assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_UNAVAILABLE);
+    assert(background.volume == -1 && background.lock == -1);
+    put(SD_SYS "/ro", "0");
     assert(!deneb_sd_acquire_ready(&background));
     assert(deneb_sd_lease_current(&background));
     identity(CID, 'b');
