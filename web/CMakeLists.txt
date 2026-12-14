@@ -362,6 +362,11 @@ if(NODE_EXECUTABLE)
         find_program(LIGHTTPD_EXECUTABLE lighttpd)
         find_program(OPENSSL_EXECUTABLE openssl)
         if(LIGHTTPD_EXECUTABLE AND OPENSSL_EXECUTABLE)
+            set_tests_properties(deneb-preview-api-tests PROPERTIES
+                ENVIRONMENT "PREVIEW_LIGHTTPD=${LIGHTTPD_EXECUTABLE};PREVIEW_OPENSSL=${OPENSSL_EXECUTABLE}")
+            add_test(NAME deneb-preview-client-tests COMMAND "${NODE_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/tests/test_preview_clients.cjs")
+            set_tests_properties(deneb-preview-client-tests PROPERTIES TIMEOUT 20)
             add_executable(deneb-admin-pages-fixture tests/admin_pages_fixture.c
                 ../common/print/admin_settings.c ../common/print/background_action.c)
             target_include_directories(deneb-admin-pages-fixture PRIVATE ../common/print)

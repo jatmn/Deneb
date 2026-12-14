@@ -300,16 +300,43 @@ the touchscreen, then switch the Web UI off and confirm a fresh connection
 fails. Anyone on the LAN can read the dashboard while it is on.
 This test still needs printer verification.
 
-The wired build also includes a manual [service sampler](../tools/sample-image-services.sh)
+#### Checking four live connections
+
+The wired build includes a manual [service sampler](../tools/sample-image-services.sh)
 and enables the kernel's `smaps_rollup` counters. It adds no background
-process. With the dashboard on and before opening a browser, use
-`deneb-sample-services idle lighttpd,deneb-api,deneb-printsvc` at the
-console. Repeat with `sse1` and `sse4` for one and four live clients, then
-`drain` after closing them. The preview leaves discovery off, so omit
-`deneb-mdns` from the expected services. Compare memory, descriptors
-and sockets with the idle sample for the same process start times.
-Discard incomplete samples and repeat any window with a service restart.
-See the [measurement procedure](../docs/evidence/IMAGE_WORKFLOWS_2026-12-12.md#collecting-the-missing-evidence).
+process. For a supervised test, keep the printer idle with no alerts,
+turn the dashboard on and close all browser tabs connected to it.
+
+1. On the trusted printer console, print only the public certificate.
+   Save the complete block as `public-cert.pem` on the host. Never copy the
+   combined file. The certificate changes each RAM boot.
+
+   ```sh
+   awk 'NR == 1 && $0 != "-----BEGIN CERTIFICATE-----" { exit 1 }
+        /^-----END CERTIFICATE-----$/ { print; exit }
+        NR > 1 && !/^[A-Za-z0-9+\/=]+$/ { exit 1 }
+        { print }' /etc/deneb/tls/server.pem
+   ```
+2. Run `deneb-sample-services idle lighttpd,deneb-api,deneb-printsvc` on the
+   console. Discovery and cloud services stay off. Save only the sampler's
+   output lines, in order, in a host file called `window`.
+3. On the host, run
+   `node web/tests/preview_clients.cjs https://PRINTER_IP public-cert.pem`
+   with the numeric DHCP address. The [client](../web/tests/preview_clients.cjs)
+   verifies the certificate for `deneb.local`. It checks idle readings and
+   stream updates, and requests status before and after each 30-second
+   sampling window. At each prompt repeat the console command, replacing
+   `idle` with `sse1` and then `sse4`. Append each sample to `window`.
+4. After the client reports success, allow connections to close, then
+   append one `drain` sample. Run
+   `sh tools/compare-image-services.sh window` on the host. Switch off
+   the dashboard and confirm a fresh connection fails.
+
+Discard the run if any step fails. The [comparison](../tools/compare-image-services.sh)
+checks for stable service owners, the expected connections and a return to
+idle descriptor and socket counts. It reports memory and CPU changes for
+comparison across repeated runs. One window cannot establish a memory
+plateau. See the [measurement procedure](../docs/evidence/IMAGE_WORKFLOWS_2026-12-12.md#collecting-the-missing-evidence).
 
 ### Menus and storage in one RAM session
 

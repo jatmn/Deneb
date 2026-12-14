@@ -116,7 +116,11 @@ bool backend_zmq_poll(void) { return false; }
 const printer_state_t *backend_zmq_get_state(void) { return &state; }
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
-    static const char event[] = "data: {\"status\":\"idle\"}\n\n";
+    static const char event[] = "data: {\"status\":\"idle\""
+#ifdef DENEB_RAM_PREVIEW
+        ",\"connected\":true,\"has_error\":false,\"nozzle_temp_cur\":0,\"bed_temp_cur\":0"
+#endif
+        "}\n\n";
     *len = sizeof(event) - 1;
     *revision = 1;
     return event;
