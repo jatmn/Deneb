@@ -51,6 +51,10 @@ add_executable(deneb-dfsvc
     ${PROFILE_SOURCES}
     ../common/print/print_string.c
     ../common/lodepng/lodepng.c)
+if(DENEB_IMAGE_STORAGE)
+    target_sources(deneb-dfsvc PRIVATE
+        ../common/print/sd_card.c ../common/print/background_action.c)
+endif()
 
 set_source_files_properties(
     ../common/lodepng/lodepng.c
@@ -123,7 +127,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(deneb-df-ingestion-tests PROPERTIES TIMEOUT 10)
     target_sources(deneb-df-response-tests PRIVATE ${PROFILE_SOURCES})
     target_compile_definitions(deneb-df-response-tests PRIVATE
-        DENEB_MATERIAL_CATALOG_DIR="profiles")
+        DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles")
     add_test(NAME deneb-df-response-tests COMMAND deneb-df-response-tests)
     set_tests_properties(deneb-df-response-tests PROPERTIES TIMEOUT 10)
 endif()
