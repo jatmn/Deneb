@@ -230,7 +230,7 @@ static void copy_until_marker(const char *src, const char *marker,
 static const char *after_label(const char *line, const char *label)
 {
     size_t n = strlen(label);
-    return strncmp(line, label, n) == 0 ? line + n : NULL;
+    return strncmp(line, label, n) == 0 ? line + n + strspn(line + n, " \t") : NULL;
 }
 
 /* Connect reports all three fields on a single line. Only publish them
@@ -240,9 +240,11 @@ static int parse_connect_identity(const char *type, deneb_status_t *status)
     size_t n = strcspn(type, " \t");
     if (!n || n >= sizeof(status->machine_type))
         return 0;
-    for (size_t i = 0; i < n; ++i)
-        if (!isalnum((unsigned char)type[i]) && !strchr("-_.", type[i]))
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)type[i];
+        if (c > 127 || (!isalnum(c) && !strchr("-_.", c)))
             return 0;
+    }
 
     const char *board = after_label(type + n + strspn(type + n, " \t"), "PCB_ID:");
     if (!board || !isdigit((unsigned char)*board))
@@ -253,8 +255,8 @@ static int parse_connect_identity(const char *type, deneb_status_t *status)
     if (errno || id > INT_MAX || (*end != ' ' && *end != '\t'))
         return 0;
 
-    const char *build = after_label(end + strspn(end, " \t"), "BUILD:\"");
-    if (!build)
+    const char *build = after_label(end + strspn(end, " \t"), "BUILD:");
+    if (!build || *build++ != '"')
         return 0;
     const char *quote = strchr(build, '"');
     if (!quote || quote[1 + strspn(quote + 1, " \t\r\n")])
@@ -278,13 +280,18 @@ static int parse_connect_identity(const char *type, deneb_status_t *status)
 static int parse_version_line(const char *line, deneb_status_t *status)
 {
     line += strspn(line, " \t");
+    const char *echo = after_label(line, "echo:");
+    if (echo)
+        line = echo;
     const char *type = after_label(line, "MACHINE_TYPE:");
     if (type)
         return parse_connect_identity(type, status);
 
-    const char *firmware = after_label(line, "FIRMWARE_NAME:");
+    const char *firmware = strstr(line, "FIRMWARE_NAME:");
     if (firmware) {
         /* A generic banner cannot replace a complete Connect report. */
+        firmware += strlen("FIRMWARE_NAME:");
+        firmware += strspn(firmware, " \t");
         if (!status->pcb_id_valid)
             copy_until_marker(firmware, " SOURCE_CODE_URL:", status->firmware,
                               sizeof(status->firmware));

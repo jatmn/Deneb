@@ -167,7 +167,7 @@ static void test_controller_identity(void)
     assert(memcmp(request + 4, "M115", 4) == 0);
     report(peer, " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan  1");
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    assert(!svc.status.pcb_id_valid && svc.firmware_probe_pending);
+    assert(!svc.status.pcb_id_valid && svc.status.pcb_id == 0 && svc.firmware_probe_pending);
     report(peer, " 2000 00:00:00\"\r\nok\n");
     assert(deneb_print_service_poll_motion(&svc) > 0);
     assert(!svc.firmware_probe_pending);
@@ -183,7 +183,8 @@ static void test_controller_identity(void)
     close(peer);
     peer = prepare_link();
     assert(deneb_print_service_open_motion(&svc) == 0);
-    assert(!svc.status.pcb_id_valid && !svc.status.machine_type[0] && !svc.status.firmware[0]);
+    assert(!svc.status.pcb_id_valid && svc.status.pcb_id == 0);
+    assert(!svc.status.machine_type[0] && !svc.status.firmware[0]);
     deneb_print_service_close(&svc);
     close(peer);
 }
