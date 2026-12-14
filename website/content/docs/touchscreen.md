@@ -23,7 +23,7 @@ Use the arrows to move between pages. Changing pages clears the selection.
 **Refresh** starts again at the first page.
 
 The preview reads through the first file on the next page to decide
-whether to show a forward arrow. It checks each name it reaches for valid
+whether to enable the forward arrow. It checks each name it reaches for valid
 UTF-8 and a length of at most 63 bytes including the extension. If a name
 fails either check or the preview cannot read the directory or check a
 file, it hides the list and shows **USB scan incomplete**.
