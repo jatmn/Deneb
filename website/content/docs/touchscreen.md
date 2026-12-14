@@ -75,15 +75,16 @@ or the modal buttons to step through the filtered gallery.
 ## Interactive development screens
 
 In the interactive build, open **Material → Set Material** and choose
-a brand, type and color. Use the arrows to page through 16 choices at a
-time. Tap the heading to go back one level. **Refresh** reloads the
+a brand, type and color. Page arrows appear when there are more than
+16 choices. Tap the brand or material heading to go back one level.
+The refresh icon reloads the
 catalog and returns to the first page of brands without changing your
 selection. The picker supports the built-in materials and up to 256
-profiles on the approved microSD card. Only profiles with a valid
-material ID and displayable brand, type and color appear.
+profiles on the approved microSD card. Only valid profiles with
+displayable brand, type and color appear.
 If the card becomes unavailable or memory runs low, you can still
 choose a built-in material. **Unknown** means the saved profile could
-not be found. Reinsert the approved card and tap **Refresh** to look
+not be found. Reinsert the approved card and tap the refresh icon to look
 it up again.
 
 Review the material and nozzle before confirming a USB job.
@@ -198,7 +199,7 @@ These screens have computer tests only.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Set Material</h3>
-    <p>Choose a brand and type. The <a href="/images/screens/set-material-color.png">color list</a> shows the first eight characters of each saved profile ID.</p>
+    <p>Choose a brand and type, then tap a <a href="/images/screens/set-material-color.png">color</a>. A check mark shows the current choice. Numbers distinguish profiles only when all three names match.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
