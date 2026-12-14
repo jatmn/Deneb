@@ -7,6 +7,7 @@ export LC_ALL=C
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 usage() {
     echo 'usage: check-stock-recovery.sh STOCK.img [STAGED_PAYLOAD [RAM_LENGTH_HEX RAM_CRC32_HEX RAM_SHA256_HEX]]' >&2
+    echo '       check-stock-recovery.sh --compare-flash STOCK.img BEFORE.bin AFTER.bin' >&2
     exit 2
 }
 
@@ -31,22 +32,59 @@ crc32() {
         awk '{print $4 $3 $2 $1}'
 }
 
+# Compare saved full-chip dumps only. For UM2C_00100503, the last 179
+# application bytes overlap the writable overlay once Linux has booted.
+compare_flash() {
+    local scratch=$1 before=$2 after=$3 file label
+    local size=$((0x2000000)) firmware=$((0x50000)) user=$((0x1f80000))
+    local prefix=$((0x1440000))
+    [[ ! $before -ef $after ]] || fail 'supply separate before and after dumps'
+    for label in before after; do
+        file=${!label}
+        [[ -f $file && ! -L $file ]] || fail "expected a regular $label dump"
+        head -c "$((size + 1))" < "$file" > "$scratch/$label" || fail "cannot copy $label dump"
+        [[ $(stat -c %s "$scratch/$label") == "$size" ]] || fail "expected a 32 MiB $label dump"
+    done
+    cmp -s -n "$firmware" "$scratch/before" "$scratch/after" ||
+        fail 'bootloader, environment or factory data differs'
+    cmp -s -i "$user" "$scratch/before" "$scratch/after" ||
+        fail 'user partition differs'
+    cmp -s -n "$prefix" -i "0:$firmware" "$scratch/payload" "$scratch/after" ||
+        fail 'restored firmware prefix differs from stock'
+    if cmp -s -n "$prefix" -i "$firmware" "$scratch/before" "$scratch/after"; then
+        echo 'The stock prefix already matched before recovery. These bytes cannot demonstrate a write.'
+    else
+        [[ $? == 1 ]] || fail 'cannot compare the previous firmware prefix'
+        echo 'The previous firmware prefix differed from stock.'
+    fi
+    echo 'PASS: protected regions unchanged and first 324 firmware blocks match stock. Writable overlay excluded.'
+}
+
 verify_archive() {
     local scratch=$1 outer_length=$2 outer_sha=$3 bytes=$4 raw_sha=$5 crc=$6
     shift 6
-    [[ $# == 1 || $# == 2 || $# == 5 ]] || usage
+    local compare=0
+    if [[ ${1-} == --compare-flash ]]; then
+        [[ $# == 4 ]] || usage
+        compare=1
+        shift
+    else
+        [[ $# == 1 || $# == 2 || $# == 5 ]] || usage
+    fi
     local archive=$1 payload="$scratch/payload"
     # Copy a bounded snapshot first. The bytes that passed the digest
     # must be exactly the bytes the tar reader sees.
     [[ -f $archive && ! -L $archive ]] || fail 'expected a regular archive'
-    head -c "$((outer_length + 1))" -- "$archive" > "$scratch/archive"
+    head -c "$((outer_length + 1))" < "$archive" > "$scratch/archive"
     check_file "$scratch/archive" "$outer_length" "$outer_sha"
     tar --extract --gzip --to-stdout --file="$scratch/archive" -- ./omega2.bin > "$payload"
     check_file "$payload" "$bytes" "$raw_sha"
     [[ $bytes -le $((0x1f30000)) && $(crc32 "$payload") == "$crc" ]] ||
         fail 'payload length or CRC-32 differs'
     printf 'PASS: archive and embedded omega2.bin (%d bytes, length 0x%x, CRC-32 %s)\n' "$bytes" "$bytes" "$crc"
-    if (( $# >= 2 )); then
+    if (( compare )); then
+        compare_flash "$scratch" "$2" "$3"
+    elif (( $# >= 2 )); then
         check_file "$2" "$bytes" "$raw_sha"
         echo 'PASS: staged file matches embedded recovery payload'
     fi
