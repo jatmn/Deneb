@@ -1,5 +1,5 @@
 {
-  "usb.waiting": "USB-Zeitlimit. Zum Wiederholen aktualisieren.",
+  "usb.waiting": "USB-Zeitlimit. Auf den Kreispfeil tippen.",
   "settings.admin": "Zugriff und Speicher",
   "admin.ssh": "Nur in vertrauten Netzen verwenden. Vor SSH das öffentliche root-Passwort (deneb) ändern.",
   "admin.unknown": "Ergebnis unklar. Vor erneutem Versuch Einstellungen prüfen.",

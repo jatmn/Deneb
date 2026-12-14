@@ -1,5 +1,5 @@
 {
-  "usb.waiting": "Délai USB dépassé. Actualisez pour réessayer.",
+  "usb.waiting": "Délai USB dépassé. Touchez la flèche circulaire.",
   "settings.admin": "Accès et stockage",
   "admin.ssh": "Réseau de confiance uniquement. Changez le mot de passe root public (deneb) avant d’activer SSH.",
   "admin.unknown": "Résultat inconnu. Vérifiez les réglages avant de réessayer.",
