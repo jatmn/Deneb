@@ -8,6 +8,7 @@
 #include "usb_media.h"
 
 #if defined(BACKEND_COMM_STUB) && !defined(DENEB_USB_FIXTURE)
+int usb_identity_child(void) { return 1; }
 bool usb_media_lookup(unsigned long long *drive) { *drive = 0; return true; }
 unsigned long long usb_media_id(int fd) { (void)fd; return 0; }
 bool usb_media_root(unsigned long long expected, char *path, size_t size)
@@ -17,13 +18,12 @@ bool usb_media_root(unsigned long long expected, char *path, size_t size)
 }
 #else
 #include "print_job_file.h"
+#include "usb_child.h"
 #include <errno.h>
 #include <limits.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <pthread.h>
-#include <stdatomic.h>
-#include <stdint.h>
+#include <spawn.h>
 #include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
@@ -85,46 +85,102 @@ static unsigned long long disk_sequence(void)
     return sequence;
 }
 
-/* A sysfs read can outlive the screen. Allow one lookup at a time and
- * give each request a private reply socket so late results are discarded. */
-static atomic_bool checking_disk;
-
-static void *check_disk(void *arg)
+/* Reuse one helper across refresh ticks. It never opens the block device
+ * or mounts a volume. Closing the UI's socket ends its request loop. */
+int usb_identity_child(void)
 {
-    int fd = (intptr_t)arg;
-    unsigned long long sequence = disk_sequence();
-    atomic_store(&checking_disk, false);
-    send(fd, &sequence, sizeof(sequence), MSG_NOSIGNAL);
-    close(fd);
-    return NULL;
+    char request;
+    while (recv(STDIN_FILENO, &request, 1, 0) == 1) {
+        alarm(2);
+        unsigned long long sequence = disk_sequence();
+        alarm(0);
+        if (send(STDIN_FILENO, &sequence, sizeof(sequence), MSG_NOSIGNAL) != sizeof(sequence))
+            return 1;
+    }
+    return 0;
+}
+
+static int identity_fd = -1;
+static pid_t identity_pid, retired_identity;
+static bool late_reply;
+
+static bool start_identity(void)
+{
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair))
+        return false;
+    char *const args[] = {"deneb-ui", "--usb-identity", NULL};
+    char *const env[] = {NULL};
+    posix_spawn_file_actions_t actions;
+    pid_t pid;
+    bool ok = false;
+    if (!posix_spawn_file_actions_init(&actions)) {
+        ok = !posix_spawn_file_actions_adddup2(&actions, pair[1], STDIN_FILENO) &&
+            !posix_spawn(&pid, "/proc/self/exe", &actions, NULL, args, env);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(pair[1]);
+    if (!ok) {
+        close(pair[0]);
+        return false;
+    }
+    identity_pid = pid;
+    identity_fd = pair[0];
+    return true;
+}
+
+static void stop_identity(void)
+{
+    close(identity_fd);
+    identity_fd = -1;
+    late_reply = false;
+    usb_child_finished(&identity_pid);
+}
+
+static bool receive_identity(unsigned long long *sequence)
+{
+    return recv(identity_fd, sequence, sizeof(*sequence), MSG_DONTWAIT | MSG_TRUNC) == sizeof(*sequence);
 }
 
 bool usb_media_lookup(unsigned long long *drive)
 {
     *drive = 0;
-    if (atomic_exchange(&checking_disk, true))
-        return false;
-    int pair[2];
-    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair)) {
-        atomic_store(&checking_disk, false);
-        return false;
-    }
-    pthread_t worker;
-    if (pthread_create(&worker, NULL, check_disk, (void *)(intptr_t)pair[1])) {
-        close(pair[0]);
-        close(pair[1]);
-        atomic_store(&checking_disk, false);
-        return false;
-    }
-    pthread_detach(worker);
-    struct pollfd reply = {.fd = pair[0], .events = POLLIN};
+    usb_child_finished(&retired_identity);
     unsigned long long sequence;
-    bool received = poll(&reply, 1, 10) == 1 &&
-        recv(pair[0], &sequence, sizeof(sequence), MSG_TRUNC) == sizeof(sequence);
-    close(pair[0]);
-    if (received)
-        *drive = sequence;
-    return received;
+    /* Never reuse a previous tick's answer. If it hasn't arrived by the
+     * next request, abandon the socket and supervise a replacement. */
+    if (late_reply) {
+        late_reply = false;
+        if (!receive_identity(&sequence))
+            stop_identity();
+    }
+    if (identity_fd < 0) {
+        /* A killed task may remain in kernel I/O. Reserve one spare slot
+         * so a single such task cannot block detection of another stick. */
+        if (!usb_child_finished(&identity_pid)) {
+            if (retired_identity)
+                return false;
+            retired_identity = identity_pid;
+            identity_pid = 0;
+        }
+        if (!start_identity())
+            return false;
+    }
+    if (send(identity_fd, "?", 1, MSG_DONTWAIT | MSG_NOSIGNAL) != 1) {
+        stop_identity();
+        return false;
+    }
+    struct pollfd reply = {.fd = identity_fd, .events = POLLIN};
+    if (poll(&reply, 1, 10) != 1) {
+        late_reply = true;
+        return false;
+    }
+    if (!receive_identity(&sequence)) {
+        stop_identity();
+        return false;
+    }
+    *drive = sequence;
+    return true;
 }
 
 static unsigned long long mount_number(int fd)
