@@ -63,6 +63,8 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease);
 /* For background readers and writers. Never enroll media or mount it. */
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease);
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease);
+/* For a separate log mount, require Deneb's exact two-partition layout. */
+bool deneb_sd_log_partition_current(const deneb_sd_lease_t *lease, int logs);
 void deneb_sd_release(deneb_sd_lease_t *lease);
 
 /* The caller closes the pin. Check it under a ready lease before retry. */

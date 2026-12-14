@@ -392,7 +392,9 @@ static bool recoverable_stage(int fd)
            memchr(record.text, '\n', length) == record.text + length - 1;
 }
 
-static int stage_log(int flags)
+/* Recovery can publish a record before the directory sync fails. Return
+ * that status separately and only hand out a descriptor on success. */
+static int stage_log(int flags, int *opened)
 {
     static bool warned;
     unsigned i;
@@ -401,7 +403,8 @@ static int stage_log(int flags)
         int fd = openat(log_dir, stage, flags | O_CREAT | O_EXCL, 0600);
         if (fd >= 0) {
             warned = false;
-            return fd;
+            *opened = fd;
+            return 0;
         }
         if (errno != EEXIST)
             break;
@@ -412,12 +415,15 @@ static int stage_log(int flags)
         if (fd < 0)
             continue;
         if (recoverable_stage(fd)) {
-            if (!publish_stage(fd)) {
+            int rc = publish_stage(fd);
+            if (!rc) {
                 warned = false;
-                return fd;
+                *opened = fd;
+                return 0;
             }
             close(fd);
-            break;
+            stage[0] = '\0';
+            return rc;
         }
         close(fd);
     }
@@ -449,7 +455,7 @@ static int normalize_log(int fd, off_t *size)
 }
 #endif
 
-static int open_log_file(const char *path, int create, off_t *size)
+static int open_log_file(const char *path, int create, off_t *size, int *opened)
 {
     int flags = O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
 #ifdef DENEB_PRINTSVC_SD_LOG
@@ -470,8 +476,10 @@ static int open_log_file(const char *path, int create, off_t *size)
         }
         fd = fcntl(*pin, F_DUPFD_CLOEXEC, 0);
     } else if (create) {
-        fd = stage_log(flags);
-        created = fd >= 0 && stage[0];
+        int rc = stage_log(flags, &fd);
+        if (rc)
+            return rc;
+        created = stage[0] != '\0';
     } else {
         return -1;
     }
@@ -508,7 +516,8 @@ static int open_log_file(const char *path, int create, off_t *size)
         *size = (off_t)written;
     }
 #endif
-    return fd;
+    *opened = fd;
+    return 0;
 }
 
 static void close_log_file(void)
@@ -527,14 +536,14 @@ static int open_log_location(const char *path, long long now)
     if (fstatat(log_dir, previous, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
         st.st_size > DENEB_DIAG_GENERATION_BYTES) {
         off_t size;
-        int fd = open_log_file(previous, 0, &size);
-        if (fd < 0)
+        int fd;
+        if (open_log_file(previous, 0, &size, &fd))
             return -1;
         close(fd);
     }
-    diag_fd = open_log_file(path, 1, &diag_bytes);
-    if (diag_fd < 0)
-        return -1;
+    int rc = open_log_file(path, 1, &diag_bytes, &diag_fd);
+    if (rc)
+        return rc;
     diag_path = path;
     next_check_ms = now + DENEB_DIAG_RECHECK_MS;
     return 0;
@@ -593,6 +602,11 @@ static int write_event(const deneb_diag_event_t *event, long long now)
             return -1;
 #endif
     }
+#ifdef DENEB_PRINTSVC_SD_LOG
+    /* A pinned descriptor can outlive its name even within one event. */
+    if (!same_file(diag_fd, stage[0] ? stage : diag_path))
+        return -1;
+#endif
     size_t written = 0;
     if (append_bytes(diag_fd, event->text, event->length, &written) != 0) {
         struct stat st;
@@ -625,6 +639,8 @@ int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, 
             if (rc < 0)
                 discard_stage(diag_fd);
         }
+        if (!rc && !verify_write && !same_file(diag_fd, diag_path))
+            rc = DENEB_SD_LOG_UNCONFIRMED;
         if (!rc && verify_write) {
             char tail[sizeof(event->text)];
             struct stat written, named;
@@ -638,10 +654,10 @@ int deneb_diagnostics_write_sd_record(int dir, const deneb_diag_event_t *event, 
                 rc = DENEB_SD_LOG_UNCONFIRMED;
         }
     }
-    /* A later pin or open can fail after earlier pins succeeded. */
     if (diag_fd >= 0 && close(diag_fd) && !rc)
         rc = DENEB_SD_LOG_UNCONFIRMED;
     diag_fd = -1;
+    /* A later pin or open can fail after earlier pins succeeded. */
     if (current_pin >= 0)
         close(current_pin);
     if (previous_pin >= 0)
