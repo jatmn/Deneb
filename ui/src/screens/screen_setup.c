@@ -77,8 +77,19 @@ static bool publish_marker(int dir)
                     O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0)
         return false;
-    int synced = fsync(fd);
-    return !close(fd) && !synced && !fsync(dir) && marker_status(dir) == MARKER_VALID;
+    struct stat created, current;
+    bool identified = !fstat(fd, &created);
+    bool synced = identified && !fsync(fd);
+    if (!close(fd) && synced && !fsync(dir) && marker_status(dir) == MARKER_VALID)
+        return true;
+
+    /* A failed save must not skip the wizard on a service restart.
+     * Only roll back the file we created in this trusted directory. */
+    if (identified && !fstatat(dir, SETUP_MARKER, &current, AT_SYMLINK_NOFOLLOW) &&
+        created.st_dev == current.st_dev && created.st_ino == current.st_ino &&
+        !unlinkat(dir, SETUP_MARKER, 0))
+        fsync(dir);
+    return false;
 }
 
 static bool save_setup(void)
@@ -164,7 +175,7 @@ static lv_obj_t *setup_create(void)
     bool warn = false;
 
 #ifdef DENEB_RAM_PREVIEW
-    char storage[144];
+    char storage[192];
     message = "RAM preview. Try the menus and language. Settings last until reboot. Printing, motion and heating are disabled.";
 #else
     card_offer = 0;
@@ -175,11 +186,18 @@ static lv_obj_t *setup_create(void)
         deneb_sd_info_t info = {0};
         deneb_sd_state_t state = deneb_sd_inspect(&info, false);
         if (info.sectors) {
-            snprintf(storage, sizeof(storage), "microSD: %u MiB, %u partition(s).\nRead-only inspection. No mount or changes.",
-                     (unsigned)(info.sectors / 2048), info.partitions);
+            char size[24], count[12], details[96];
+            snprintf(size, sizeof(size), "%u MiB", (unsigned)(info.sectors / 2048));
+            snprintf(count, sizeof(count), "%u", info.partitions);
+            locale_format_ss(details, sizeof(details), "preview.card_info_fmt", size, count);
+            if (state == DENEB_SD_READY && info.data_partition)
+                snprintf(storage, sizeof(storage), "%s\n%s %u", details,
+                         locale_get("admin.card_ready"), info.data_partition);
+            else
+                snprintf(storage, sizeof(storage), "%s\n%s", details, locale_get("admin.card_idle"));
             message = storage;
         } else {
-            message = state == DENEB_SD_MISSING ? "No microSD card detected." : "Card information unavailable.";
+            message = locale_get(state == DENEB_SD_MISSING ? "admin.card_missing" : "admin.no_preview");
             warn = true;
         }
 #else

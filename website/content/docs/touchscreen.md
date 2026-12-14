@@ -9,7 +9,12 @@ artifact: "deneb-ui (LVGL)"
 weight: 40
 ---
 
-The current RAM test image opens only the status screen. If the controller
+The default RAM diagnostic opens the status screen. The separate interactive
+preview opens setup and lets you explore the menus, review files on a
+mounted USB drive, and check microSD and network status. It cannot start a
+print, move the printer or heat it. Settings last until the next reboot.
+
+The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen
 shows **Offline** and hides both temperatures until fresh readings arrive.
 If the controller reports a fault, the screen shows **Error** and labels
@@ -55,6 +60,10 @@ The interactive build groups supported materials by brand, type and
 color. Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.
+
+The normal Print screen shows the first 32 printable files and warns
+when there are more. If a USB scan fails, it shows an error and keeps
+local jobs out of the list.
 
 Tap a fault for details. If the link drops during a print, check the
 printer before taking action. Reconnection alone cannot confirm whether
@@ -327,7 +336,7 @@ These screens have computer tests only.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Frame Lighting</h3>
-    <p>Turn the frame light on or off and drag brightness.</p>
+    <p>Drag to adjust brightness. If the light or save is unconfirmed, neither button is highlighted. Check the lamp, then choose On or Off to apply the slider value.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

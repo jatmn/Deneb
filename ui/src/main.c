@@ -22,6 +22,7 @@
 #include "drivers/touch_driver.h"
 #include "screen_mgr.h"
 #include "locale.h"
+#include "system_language.h"
 #if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
 #include "sd_card.h"
 #endif
@@ -320,7 +321,7 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 
 int main(int argc, char *argv[])
 {
-    const char *lang = "en";
+    const char *lang = NULL;
     const char *screenshot_dir = NULL;
     const char *screenshot_screen = NULL;
 
@@ -338,6 +339,16 @@ int main(int argc, char *argv[])
             return 0;
         }
     }
+
+#ifdef DENEB_IMAGE_BOOT
+    char saved_language[16];
+    if (!lang && !screenshot_dir) {
+        deneb_system_language_read(saved_language, sizeof(saved_language));
+        lang = saved_language;
+    }
+#endif
+    if (!lang)
+        lang = DENEB_SYSTEM_LANGUAGE_DEFAULT;
 
 #if !defined(_WIN32)
     openlog("deneb-ui", LOG_PID, LOG_DAEMON);

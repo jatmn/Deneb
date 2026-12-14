@@ -17,6 +17,17 @@ static int label_token;
 static int switch_token;
 static char shown[128];
 
+#ifdef DENEB_IMAGE_BOOT
+#define EXPECTED_ETH "network.lan"
+#define WRONG_ETH "network.wan"
+#else
+#define EXPECTED_ETH "network.wan"
+#define WRONG_ETH "network.lan"
+#endif
+
+static bool testing_reset;
+static bool ethernet_static;
+
 static void hold_worker(void)
 {
     assert(!pthread_equal(pthread_self(), ui_thread));
@@ -43,13 +54,25 @@ net_usb_config_result_t __wrap_net_find_usb_config(const char *filename,
 int __wrap_system(const char *command)
 {
     assert(command);
-    hold_worker();
+    if (!testing_reset)
+        hold_worker();
+    if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='static'"))
+        ethernet_static = true;
+    if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='dhcp'"))
+        ethernet_static = false;
+    FILE *file = fopen("uci-calls", "a");
+    assert(file && fprintf(file, "%s\n", command) > 0 && !fclose(file));
     return 0;
 }
 
 void __wrap_net_read_command(char *buf, size_t size, const char *command)
 {
-    snprintf(buf, size, "%s", strstr(command, "wireless.sta.ssid") ? "Fixture Wi-Fi" : "");
+    const char *value = "";
+    assert(!strstr(command, WRONG_ETH "."));
+    if (strstr(command, "wireless.sta.ssid")) value = "Fixture Wi-Fi";
+    if (strstr(command, "addr show eth0")) value = "wire";
+    if (strstr(command, "get " EXPECTED_ETH ".proto")) value = ethernet_static ? "static" : "dhcp";
+    snprintf(buf, size, "%s", value);
 }
 
 const char *__real_locale_get(const char *key);
@@ -117,6 +140,7 @@ static void expect_uci_call(const char *call)
     char line[256];
     bool found = false;
     while (fgets(line, sizeof(line), file)) {
+        assert(!strstr(line, WRONG_ETH "."));
         if (strcmp(line, call) == 0)
             found = true;
     }
@@ -164,7 +188,8 @@ int main(void)
     write_file("uci", "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$#\" \"$1\" \"$2\" >> uci-calls\n");
     assert(chmod("uci", 0700) == 0 && setenv("PATH", ".", 1) == 0);
     write_file("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
-    write_file("eth.txt", "ip=192.0.2.80\ndns=192.0.2.53, 192.0.2.54\n");
+    write_file("eth.txt", "ip=192.0.2.80\ndns=192.0.2.53, 192.0.2.54\n"
+                          "gateway=192.0.2.1\nnetmask=255.255.255.0\nhostname=fixture\n");
     write_file("fixture.json",
         "{\"network.wifi_configured_fmt\":\"New Wi-Fi %s\","
         "\"network.eth_static_fmt\":\"New Ethernet %s\","
@@ -182,9 +207,35 @@ int main(void)
     expect_uci_call("2|set|wireless.radio0.country=CA\n");
     expect_uci_call("2|set|wireless.sta.ssid=Fixture Network\n");
     expect_uci_call("2|set|wireless.sta.key=Bob's $guest key\n");
-    expect_uci_call("2|set|network.wan.ipaddr=192.0.2.80\n");
-    expect_uci_call("2|add_list|network.wan.dns=192.0.2.53\n");
-    expect_uci_call("2|add_list|network.wan.dns=192.0.2.54\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".ipaddr=192.0.2.80\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".netmask=255.255.255.0\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".gateway=192.0.2.1\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".hostname=fixture\n");
+    expect_uci_call("2|add_list|" EXPECTED_ETH ".dns=192.0.2.53\n");
+    expect_uci_call("2|add_list|" EXPECTED_ETH ".dns=192.0.2.54\n");
+    char status[80];
+    assert(eth_setup_is_static());
+    eth_setup_get_status(status, sizeof(status));
+    assert(!strcmp(status, "wire (static)"));
+
+    assert(!unlink("uci-calls"));
+    testing_reset = true;
+    reset_eth_cb(NULL);
+    testing_reset = false;
+    assert(!eth_setup_is_static());
+    eth_setup_get_status(status, sizeof(status));
+    assert(!strcmp(status, "wire (DHCP)"));
+    expect_uci_call("uci delete " EXPECTED_ETH ".hostname 2>/dev/null\n");
+    expect_uci_call("uci delete " EXPECTED_ETH ".ipaddr 2>/dev/null\n");
+
+    assert(!unlink("uci-calls"));
+    write_file("eth.txt", "hostname=fixture\n");
+    start(import_eth_cb);
+    finish("Ethernet set to DHCP");
+    expect_uci_call("uci set " EXPECTED_ETH ".proto='dhcp'\n");
+    expect_uci_call("uci delete " EXPECTED_ETH ".netmask 2>/dev/null\n");
+    expect_uci_call("uci delete " EXPECTED_ETH ".gateway 2>/dev/null\n");
+    expect_uci_call("uci delete " EXPECTED_ETH ".dns 2>/dev/null\n");
 
     worker_usb_result = NET_USB_CONFIG_NO_FILE;
     start(import_wifi_cb);

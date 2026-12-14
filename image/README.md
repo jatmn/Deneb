@@ -232,11 +232,32 @@ Check the artifact name `deneb-interactive-ram`, the image suffix
 `interactive_ram=1`, `stock_ram_verifier=0` and `target_build_source=built`
 in `build-metadata.txt`.
 
-Setup offers language selection, read-only card information and a network
-notice. Finish opens Home with live readings and **Run checks**. Use the
-back arrow for the menu. Material, nozzle and language choices last only
-until reboot. The preview never mounts or prepares a card. Printer control,
-SSH, Wi-Fi edits and USB imports are unavailable.
+### Menus and storage in one RAM session
+
+Finish setup, then use the back arrow on Home to browse the Deneb menus.
+Language, nozzle, material and setup completion survive a touchscreen
+service restart. They live in RAM until reboot. Temperature and Network
+show readings. Printing, heating, motion, pairing, frame lighting, network
+edits, SSH, imports, factory reset and update installation remain disabled.
+
+**Print from USB** reviews files on an already mounted drive. Insertion
+alone does not mount it. For a supervised check, identify the trusted FAT
+partition on the Linux console, mount it read-only at `/mnt/sda1` with
+`nosuid,nodev,noexec`, and refresh the list. Leave the screen and unmount
+the drive before removal. No print command is available.
+
+The preview never prepares a microSD card at startup. With separate owner
+permission to write to an existing, backed-up card, the console command
+`deneb-storage-session --use-existing` tries ext4 and VFAT in partition
+order. Mounting can replay a filesystem journal. With no stored identity,
+the command accepts the first usable card and records its identity in RAM.
+It can create `deneb-uploads` and `deneb-logs` and append a diagnostic
+record with normal log rotation. It syncs and reads back
+the record. It cannot partition, format or approve a replacement. Look
+for `storage=ready` and `log_probe=ok`, then refresh **Access and storage**
+to see the accepted partition. Leave the card installed through shutdown.
+The full service's diagnostic writer, print history and profile imports
+have host coverage only. The RAM monitor does not run a print job.
 
 **Settings → Access and storage** can start and stop an HTTPS dashboard.
 It starts off. The board device tree disables Ethernet. The supervised

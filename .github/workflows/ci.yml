@@ -566,6 +566,8 @@ jobs:
             cmake -S ui -B build/interactive -DBACKEND_COMM_STUB=ON -DDENEB_IMAGE_BOOT=ON \
               -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
             cmake --build build/interactive --target deneb-ui --parallel
+            cmake -S ui -B build/interactive -DDENEB_RAM_PREVIEW=ON -DDENEB_STATUS_ONLY=ON
+            cmake --build build/interactive --target deneb-ui --parallel
           else
             cmake -S web -B build/interactive -DBUILD_HOST_STUB=ON \
               -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug

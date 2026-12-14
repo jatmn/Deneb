@@ -1,11 +1,18 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_setup.c"
+#include "print_profile.h"
+#include "system_language.h"
+#include "frame_light.h"
+#include "command_format.h"
+#include "settings_store.h"
 
 #include <assert.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/wait.h>
 
 void test_image_maintenance(void);
 
@@ -25,12 +32,160 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
     return media;
 }
 
-static unsigned commands;
+extern const screen_ops_t screen_nozzle_size;
+extern const screen_ops_t screen_frame_lighting;
+void frame_lighting_schedule_saved_apply(void);
+
+static unsigned light_calls;
+static unsigned reject_light_call;
+static unsigned lost_light_call;
+static char light_command[2][32];
+int backend_send_gcode(const char *gcode)
+{
+    assert(light_calls < 2 && gcode && strlen(gcode) < sizeof(light_command[0]));
+    memcpy(light_command[light_calls], gcode, strlen(gcode) + 1);
+    ++light_calls;
+    if (light_calls == lost_light_call)
+        return DENEB_COMMAND_UNCONFIRMED;
+    return light_calls == reject_light_call ? -1 : 0;
+}
+
+static mode_t fail_sync;
+static bool delay_exit;
+static pid_t delayed;
+static int lose_status;
+pid_t __real_waitpid(pid_t, int *, int);
+pid_t __wrap_waitpid(pid_t pid, int *status, int options)
+{
+    pid_t result = __real_waitpid(pid, status, options);
+    if (lose_status && result > 0 && !--lose_status) {
+        assert(WIFEXITED(*status) && !WEXITSTATUS(*status));
+        errno = ECHILD;
+        return -1;
+    }
+    return result;
+}
+
+int __real_kill(pid_t pid, int sig);
+int __wrap_kill(pid_t pid, int sig)
+{
+    /* Model an outstanding commit still in kernel I/O after SIGKILL. */
+    if (delay_exit && sig == SIGKILL) {
+        if (pid > 0)
+            delayed = pid;
+        return 0;
+    }
+    return __real_kill(pid, sig);
+}
+
+int __real_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+    struct stat st;
+    assert(!fstat(fd, &st));
+    if (fail_sync && (st.st_mode & S_IFMT) == fail_sync) {
+        fail_sync = 0;
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(fd);
+}
+
 int __wrap_system(const char *command)
 {
-    assert(strstr(command, "deneb.system.language='nl'"));
-    ++commands;
-    return 0;
+    (void)command;
+    assert(0 && "image settings must not call system()");
+    return -1;
+}
+
+/* Stage and commit into separate files so a fresh process only sees
+ * settings that really reached commit. No system UCI or flash access. */
+static void create_uci(void)
+{
+    FILE *f = fopen("uci", "wx");
+    assert(f);
+    fputs("#!/bin/sh\nset -eu\n"
+          "if [ \"$1\" = -q ]; then shift; fi\n"
+          "if [ \"$1\" = -t ]; then\n"
+          "    case $2 in ./deneb-settings-?????? ) ;; *) exit 2 ;; esac\n"
+          "    test -d \"$2\"\n"
+          /* Only commit inherits the guard. A separate flock below
+           * tests the lock itself, which the parent also holds. */
+          "    guard=no\n"
+          "    for fd in /proc/$$/fd/*; do\n"
+          "        if [ \"$fd\" -ef .uci/deneb ]; then guard=yes; fi\n"
+          "    done\n"
+          "    case $3:$guard in set:no|commit:yes) ;; *) exit 4 ;; esac\n"
+          /* Match libuci's shared read and then try to stage another
+           * writer's change during both set and commit. */
+          "    flock -sn .uci/deneb /bin/true\n"
+          "    if flock -xn -E 88 .uci/deneb /bin/true; then exit 3; else test \"$?\" = 88; fi\n"
+          "    delta=\"$2/deneb\"\n"
+          "    shift 2\n"
+          "fi\n"
+          "test \"$#\" = 2\n"
+          "case $1:$2 in\n"
+          "  set:deneb.system.language=nl|set:deneb.system.nozzle_size=0.6|"
+          "set:deneb.frame_light=frame_light|set:deneb.frame_light.enabled=?|"
+          "set:deneb.frame_light.brightness=*)\n"
+          "    echo \"$2\" >> \"$delta\"\n"
+          "    if [ -e stall-set ]; then exec /bin/sleep 20; fi\n"
+          "    test ! -e fail-set\n"
+          "    case $2 in deneb.frame_light.brightness=*) test ! -e fail-light ;; esac ;;\n"
+          "  commit:deneb)\n"
+          "    if [ -e stall-commit ]; then exec /bin/sleep 20; fi\n"
+          "    test ! -e fail-commit\n"
+          "    while IFS='=' read -r key value; do\n"
+          "        i=0\n"
+          "        while [ -e delay ] && [ \"$i\" -lt 250 ]; do\n"
+          "            /bin/sleep 0.02; i=$((i+1))\n"
+          "        done\n"
+          "        echo \"$value\" > \"$key\"\n"
+          "    done < \"$delta\"\n"
+          "    if [ -e stall-after-commit ]; then exec /bin/sleep 20; fi ;;\n"
+          "  get:deneb.system.*|get:deneb.frame_light.*) /bin/cat \"$2\" ;;\n"
+          "  *) exit 2 ;;\nesac\n", f);
+    assert(!fclose(f) && !chmod("uci", 0700) && !setenv("PATH", ".", 1));
+}
+
+static void fresh_process(const char *mode)
+{
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        execl("/proc/self/exe", "deneb-setup-tests", mode, (char *)NULL);
+        _exit(1);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static void test_delayed_commit(void)
+{
+    FILE *flag = fopen("delay", "wx");
+    assert(flag && !fclose(flag));
+    delay_exit = true;
+    alarm(4);
+    assert(deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
+           DENEB_SAVE_UNCONFIRMED);
+    delay_exit = false;
+    assert(delayed > 0 && waitpid(delayed, NULL, WNOHANG) == 0);
+    assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0);
+    /* A plain UCI writer does not know about Deneb's maintenance lock. */
+    int delta = open(".uci/deneb", O_RDWR | O_CLOEXEC);
+    assert(delta >= 0 && flock(delta, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK);
+    fresh_process("--busy");
+    assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
+    assert(!unlink("delay"));
+    int status;
+    assert(waitpid(delayed, &status, 0) == delayed && WIFEXITED(status) && !WEXITSTATUS(status));
+    alarm(0);
+    assert(!flock(delta, LOCK_EX | LOCK_NB) && !close(delta));
+    assert(!unlink("deneb.system.language"));
+    int idle = deneb_background_action_exclusive(DENEB_SETUP_LOCK);
+    assert(idle >= 0 && !close(idle));
+    fresh_process("--available");
+    assert(!unlink("deneb.system.nozzle_size"));
 }
 
 static lv_obj_t *blank(void)
@@ -91,14 +246,172 @@ static void test_boot(void)
     assert(flush_count > 0 && screen_mgr_depth() == 1);
 }
 
+static void choose_light(bool success)
+{
+    screen_mgr_push(&screen_frame_lighting);
+    lv_obj_t *page_root = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(page_root, 0), 1);
+    lv_obj_t *on_button = lv_obj_get_child(lv_obj_get_child(page_root, 1), 0);
+    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(page_root, 2), 0);
+    light_calls = 0;
+    lv_slider_set_value(slider, 63, LV_ANIM_OFF);
+    lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_send_event(on_button, LV_EVENT_CLICKED, NULL);
+    assert(light_calls == (success ? 1u : 2u));
+    assert(!strcmp(light_command[0], "M142 w161")); /* 63% of 255, rounded */
+    if (!success)
+        assert(!strcmp(light_command[1], "M142 w0"));
+    assert(lv_slider_get_value(slider) == (success ? 63 : DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS));
+    assert(!strcmp(lv_label_get_text(label), success ? "Saved: on at 63%" : "Save failed"));
+    screen_mgr_pop();
+}
+
+static void check_light_warning(lv_obj_t *page, const char *text)
+{
+    lv_obj_t *actions = lv_obj_get_child(page, 1);
+    for (int i = 0; i < 2; ++i)
+        assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(actions, i), 0),
+                           lv_color_hex(UI_COLOR_BTN)));
+    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(page, 2), 0);
+    assert(!strcmp(lv_label_get_text(label), text));
+}
+
+static void advance_light_startup(void)
+{
+    for (int i = 0; i < 7; ++i) {
+        lv_tick_inc(1000);
+        lv_timer_handler();
+    }
+}
+
+static void test_lost_light_command(void)
+{
+    screen_mgr_push(&screen_frame_lighting);
+    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *off = lv_obj_get_child(lv_obj_get_child(page, 1), 1);
+    light_calls = 0;
+    lost_light_call = 1;
+    frame_lighting_schedule_saved_apply();
+    lv_obj_send_event(off, LV_EVENT_CLICKED, NULL);
+    advance_light_startup();
+    assert(light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
+    check_light_warning(page, "Light unknown. Choose On or Off.");
+    screen_mgr_pop();
+    screen_mgr_push(&screen_frame_lighting);
+    page = lv_obj_get_child(lv_screen_active(), -1);
+    check_light_warning(page, "Light unknown. Choose On or Off.");
+    lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
+    lv_slider_set_value(slider, 40, LV_ANIM_OFF);
+    lv_obj_send_event(slider, LV_EVENT_RELEASED, NULL);
+    deneb_frame_light_state_t saved;
+    assert(light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
+    assert(saved.enabled && saved.brightness == 63);
+    lost_light_call = 0;
+    lv_slider_set_value(slider, 63, LV_ANIM_OFF);
+    lv_obj_t *on = lv_obj_get_child(lv_obj_get_child(page, 1), 0);
+    lv_obj_send_event(on, LV_EVENT_CLICKED, NULL);
+    assert(light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
+    assert(lv_color_eq(lv_obj_get_style_bg_color(on, 0), lv_color_hex(UI_COLOR_PRIMARY)));
+
+    /* A missing reply to startup restoration must also end its timer. */
+    light_calls = 0;
+    lost_light_call = 1;
+    frame_lighting_schedule_saved_apply();
+    advance_light_startup();
+    assert(light_calls == 1 && !strcmp(light_command[0], "M142 w161"));
+    check_light_warning(page, "Light unknown. Choose On or Off.");
+    lost_light_call = 0;
+    lv_obj_send_event(on, LV_EVENT_CLICKED, NULL);
+    assert(light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
+    assert(lv_color_eq(lv_obj_get_style_bg_color(on, 0), lv_color_hex(UI_COLOR_PRIMARY)));
+    screen_mgr_pop();
+}
+
+static void test_light_recovery(void)
+{
+    screen_mgr_push(&screen_frame_lighting);
+    lv_obj_t *page_root = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *slider_card = lv_obj_get_child(page_root, 0);
+    lv_obj_t *slider = lv_obj_get_child(slider_card, 1);
+    lv_obj_t *off = lv_obj_get_child(lv_obj_get_child(page_root, 1), 1);
+    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(page_root, 2), 0);
+    assert(lv_slider_get_value(slider) == 63);
+    FILE *fail = fopen("fail-commit", "wx");
+    assert(fail && !fclose(fail));
+    light_calls = 0;
+    lv_slider_set_value(slider, 40, LV_ANIM_OFF);
+    lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_send_event(slider, LV_EVENT_RELEASED, NULL);
+    assert(light_calls == 2 && !strcmp(light_command[0], "M142 w102"));
+    assert(!strcmp(light_command[1], "M142 w161") && lv_slider_get_value(slider) == 63);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(slider_card, 0)), "Brightness: 63%"));
+    assert(!strcmp(lv_label_get_text(label), "Save failed"));
+    light_calls = 0;
+    reject_light_call = 2;
+    lv_obj_send_event(off, LV_EVENT_CLICKED, NULL);
+    assert(light_calls == 2 && !strcmp(light_command[0], "M142 w0"));
+    assert(!strcmp(light_command[1], "M142 w161"));
+    check_light_warning(page_root, "Light unknown. Choose On or Off.");
+    reject_light_call = 0;
+    assert(!unlink("fail-commit"));
+    light_calls = 0;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(page_root, 1), 0), LV_EVENT_CLICKED, NULL);
+    assert(light_calls == 1 && !strcmp(light_command[0], "M142 w161"));
+    assert(!strcmp(lv_label_get_text(label), "Saved: on at 63%"));
+    screen_mgr_pop();
+
+    /* A real commit whose exit status was lost must not be rolled back. */
+    screen_mgr_push(&screen_frame_lighting);
+    page_root = lv_obj_get_child(lv_screen_active(), -1);
+    slider = lv_obj_get_child(lv_obj_get_child(page_root, 0), 1);
+    off = lv_obj_get_child(lv_obj_get_child(page_root, 1), 1);
+    lv_slider_set_value(slider, 47, LV_ANIM_OFF);
+    light_calls = 0;
+    lose_status = 4; /* section, enabled, brightness, commit */
+    lv_obj_send_event(off, LV_EVENT_CLICKED, NULL);
+    assert(!lose_status && light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
+    check_light_warning(page_root, "Save unconfirmed. Choose On or Off.");
+    assert(lv_slider_get_value(slider) == 63);
+    deneb_frame_light_state_t saved;
+    assert(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 47);
+    screen_mgr_pop();
+}
+
 static void test_setup(void)
 {
     check_message("microSD");
     click(-2, "Language");
     assert(deneb_setup_active() && !strcmp(screen_mgr_current_name(), "settings.language"));
     lv_obj_t *languages = lv_obj_get_child(lv_screen_active(), -1);
+    int locked = open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600);
+    assert(locked >= 0 && !flock(locked, LOCK_EX | LOCK_NB));
     lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
-    assert(commands == 1 && !strcmp(locale_current(), "nl"));
+    assert(!strcmp(locale_current(), "en") && !close(locked));
+    const char *failures[] = {"fail-set", "fail-commit", "stall-set", "stall-commit"};
+    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
+        FILE *fail = fopen(failures[i], "wx");
+        assert(fail && !fclose(fail));
+        alarm(3);
+        lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
+        alarm(0);
+        assert(!strcmp(locale_current(), "en"));
+        const char *message = !strcmp(failures[i], "stall-commit") ? "Save unconfirmed" : "Save failed";
+        assert(!strcmp(lv_label_get_text(lv_obj_get_child(languages, -1)), message));
+        assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
+        assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
+        assert(!unlink(failures[i]));
+    }
+    /* Commit can reach storage before the command stops responding. */
+    FILE *late = fopen("stall-after-commit", "wx");
+    assert(late && !fclose(late));
+    alarm(3);
+    lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
+    alarm(0);
+    assert(!strcmp(locale_current(), "en") && !access("deneb.system.language", F_OK));
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(languages, -1)), "Save unconfirmed"));
+    assert(!unlink("stall-after-commit"));
+    lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(locale_current(), "nl"));
     screen_mgr_pop();
     click(-1, "Next");
     check_message("4 GB minimum");
@@ -143,11 +456,61 @@ static void test_setup(void)
     assert(!setup_complete() && deneb_setup_active());
     check_message("Try again");
     assert(!close(lock));
+    fail_sync = S_IFREG;
+    click(-1, "Try again");
+    assert(!fail_sync && !setup_complete() && deneb_setup_active());
+    fail_sync = S_IFDIR;
+    click(-1, "Try again");
+    assert(!fail_sync && !setup_complete() && deneb_setup_active());
     click(-1, "Try again");
     assert(setup_complete() && !deneb_setup_active());
     assert(screen_mgr_depth() == 2 && !strcmp(screen_mgr_current_name(), "status"));
     assert(!deneb_setup_begin()); /* next startup */
     assert(save_setup()); /* idempotent */
+
+    /* Fail after staging both frame-light options, then commit a different
+     * preference. Neither operation may publish the failed transaction. */
+    FILE *partial = fopen("fail-light", "wx");
+    assert(partial && !fclose(partial));
+    choose_light(false);
+    assert(!unlink("fail-light"));
+    FILE *fail = fopen("fail-commit", "wx");
+    assert(fail && !fclose(fail));
+    choose_light(false);
+    screen_mgr_push(&screen_nozzle_size);
+    lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *button = lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2);
+    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(lv_label_get_text(label), "Save failed"));
+    assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
+    assert(!unlink("fail-commit"));
+    int writer = open(".uci/deneb", O_RDWR | O_CLOEXEC);
+    assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(lv_label_get_text(label), "Save failed"));
+    assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
+    assert(!close(writer));
+    FILE *shared = fopen(".uci/deneb", "w");
+    assert(shared && fputs("another writer", shared) >= 0 && !fclose(shared));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(lv_label_get_text(label), "Save failed"));
+    assert(!unlink(".uci/deneb") && !rmdir(".uci"));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(lv_label_get_text(label), "0.6 mm"));
+    screen_mgr_pop();
+    assert(access("deneb.frame_light", F_OK) < 0 && errno == ENOENT);
+    assert(access(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY, F_OK) < 0 && errno == ENOENT);
+    assert(access(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY, F_OK) < 0 && errno == ENOENT);
+    choose_light(true);
+    fresh_process("--restart");
+    test_lost_light_command();
+    test_light_recovery();
+    assert(!unlink(".uci/deneb") && !rmdir(".uci"));
+    assert(!unlink("deneb.frame_light") && !unlink(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
+    assert(!unlink(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY));
+    assert(!unlink("deneb.system.nozzle_size") && !unlink("deneb.system.language"));
+    assert(!unlink("uci"));
     test_image_maintenance();
     assert(!setup_complete());
     assert(deneb_setup_begin() && deneb_setup_active());
@@ -214,10 +577,33 @@ static void test_invalid_marker(void)
     assert(!chmod(DENEB_SETUP_DIR, 0700));
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc == 2 && (!strcmp(argv[1], "--busy") || !strcmp(argv[1], "--available"))) {
+        int rc = deneb_settings_save("deneb.system.nozzle_size", "deneb.system.nozzle_size=0.6");
+        assert(rc == (!strcmp(argv[1], "--busy") ? -1 : 0));
+        return 0;
+    }
+    if (argc > 1) {
+        assert(argc == 2 && !strcmp(argv[1], "--restart") && setup_complete());
+        char language[16], nozzle[16];
+        deneb_system_language_read(language, sizeof(language));
+        deneb_print_profile_read_loaded_nozzle_size(nozzle, sizeof(nozzle));
+        assert(!strcmp(language, "nl") && !strcmp(nozzle, "0.6"));
+        deneb_frame_light_state_t light;
+        assert(!deneb_frame_light_read_saved_state(&light));
+        assert(light.enabled && light.brightness == 63);
+        return 0;
+    }
     char tmp[] = "./setup-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
+    create_uci();
+    /* Collect the commit elsewhere after a successful set and commit. */
+    lose_status = 2;
+    assert(deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
+           DENEB_SAVE_UNCONFIRMED);
+    assert(!lose_status && !unlink("deneb.system.language"));
+    test_delayed_commit();
     lv_init();
     deneb_fonts_init();
     assert(!locale_init("en"));
@@ -233,7 +619,7 @@ int main(void)
     test_continue_once();
     locale_deinit();
     lv_deinit();
-    assert(!unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
+    assert(!unlink("deneb-settings.lock") && !unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
     assert(!chdir("..") && !rmdir(tmp));
     return 0;
 }

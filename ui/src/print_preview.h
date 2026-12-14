@@ -56,7 +56,7 @@ fail:
     return -1;
 }
 
-static bool preview_current(const char *path, const print_preview_t *p)
+static inline bool preview_current(const char *path, const print_preview_t *p)
 {
     if (!deneb_print_job_file_has_extension(path, ".gcode"))
         return false;

@@ -1016,6 +1016,12 @@ Add a row to this table only with the owner's decision.
 
 ### Part B - Deneb's own features
 
+Use the [touchscreen catalog](TOUCHSCREEN_SCREEN_CATALOG.md) from the
+stock-based Deneb app as a second checklist alongside stock parity. Restore
+each menu, setting and action in the image or record its replacement or the
+owner's decision to retire it. A disabled preview row shows where a control
+belongs. It does not count as a working feature.
+
 Features Deneb adds that UltiMaker firmware did not have. "Built" means the
 code exists and has the proof recorded in
 [PROJECT_STATUS.md](PROJECT_STATUS.md); none of them is proven on the image

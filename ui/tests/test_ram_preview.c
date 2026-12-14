@@ -1,18 +1,41 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_setup.c"
+#define DENEB_USB_ROOTS "usb"
+#include "../src/screens/screen_image_update.c"
+#include "backend_comm.h"
+#include "net_utils.h"
 
 #include <assert.h>
+#include <dirent.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
+static bool fail_read, remove_candidate;
+struct dirent *__real_readdir(DIR *dir);
+struct dirent *__wrap_readdir(DIR *dir)
+{
+    struct dirent *entry = __real_readdir(dir);
+    if (entry && remove_candidate && !strcmp(entry->d_name, "gone.gcode")) {
+        assert(!unlinkat(dirfd(dir), entry->d_name, 0));
+        remove_candidate = false;
+    }
+    if (!entry && fail_read)
+        errno = EIO;
+    return entry;
+}
+
 static unsigned inspections;
+static deneb_sd_state_t media = DENEB_SD_MISSING;
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
 {
     assert(!check_empty);
-    if (++inspections == 1) return DENEB_SD_MISSING;
-    *info = (deneb_sd_info_t){.sectors = 8192 * 2048, .partitions = 2};
-    return DENEB_SD_FIRST_USE;
+    ++inspections;
+    /* A mounted partition on an unaccepted card must not appear ready. */
+    if (info && media != DENEB_SD_MISSING)
+        *info = (deneb_sd_info_t){.sectors = 8192 * 2048, .partitions = 2, .data_partition = 2};
+    return media;
 }
 
 /* Only link the destinations that a preview menu may offer. */
@@ -22,19 +45,32 @@ LEAF(status);
 LEAF(language);
 LEAF(set_material);
 LEAF(nozzle_size);
+static printer_state_t temperatures;
+const printer_state_t *backend_get_state(void) { return &temperatures; }
+int backend_has_active_print_context(void) { return 0; }
+int backend_manual_action_allowed(void) { assert(0); return 0; }
+int backend_is_stop_print_inflight(void) { assert(0); return 0; }
+static bool link_up;
+void net_read_command(char *dst, size_t size, const char *cmd)
+{
+    const char *result = "";
+    if (strstr(cmd, "get system.@system[0].hostname")) result = "Host";
+    else if (strstr(cmd, "get wireless.sta.ssid")) result = "Fixture";
+    else if (strstr(cmd, "get wireless.radio0.disabled") ||
+             strstr(cmd, "get wireless.sta.disabled")) result = "0";
+    else if (strstr(cmd, "call network.interface.wwan status") &&
+             strstr(cmd, "[\"ipv4-address\"][0].address")) result = link_up ? "radio" : "";
+    else if (strstr(cmd, "addr show eth0")) result = link_up ? "wire" : "";
+    else if (strstr(cmd, "get network.lan.proto")) result = "static";
+    else assert(0);
+    snprintf(dst, size, "%s", result);
+}
 int deneb_ssh_running(void) { return 0; }
 int deneb_web_pages_enabled(void) { return 0; }
 bool deneb_web_pages_set(bool enabled) { (void)enabled; assert(0); return false; }
-bool deneb_sd_preview(deneb_sd_state_t state, const deneb_sd_info_t *info, deneb_sd_layout_t *out)
-{
-    (void)state;
-    (void)info;
-    *out = (deneb_sd_layout_t){0};
-    return false;
-}
 extern const screen_ops_t screen_admin;
+extern const screen_ops_t screen_temp;
 LEAF(about);
-LEAF(update);
 LEAF(diagnostics);
 
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
@@ -69,6 +105,140 @@ static void select_row(unsigned rows, int row, const char *name)
     assert(!strcmp(screen_mgr_current_name(), name));
 }
 
+static bool has_text(lv_obj_t *obj, const char *text)
+{
+    if (lv_obj_check_type(obj, &lv_label_class) && !strcmp(lv_label_get_text(obj), text))
+        return true;
+    for (unsigned i = 0; i < lv_obj_get_child_count(obj); ++i)
+        if (has_text(lv_obj_get_child(obj, i), text))
+            return true;
+    return false;
+}
+
+static void locked(int row, const char *key)
+{
+    lv_obj_t *button = lv_obj_get_child(root(), row);
+    assert(lv_obj_has_state(button, LV_STATE_DISABLED));
+    assert(has_text(button, locale_get(key)));
+    assert(has_text(button, locale_get("preview.locked")));
+    const char *name = screen_mgr_current_name();
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), name));
+}
+
+static void check_temperatures(void)
+{
+    temperatures = (printer_state_t){.connected = true, .nozzle_temp_cur = 27, .bed_temp_cur = 22};
+    select_row(7, 3, "menu.temp");
+    assert(has_text(root(), "27\u00b0C") && has_text(root(), "22\u00b0C"));
+    assert(has_text(root(), locale_get("preview.read_only")));
+    assert(!has_text(root(), locale_get("temp.set")) && !has_text(root(), locale_get("temp.cooldown")));
+    temperatures.nozzle_temp_missing = true;
+    screen_temp.refresh();
+    assert(!has_text(root(), "27\u00b0C") && has_text(root(), "22\u00b0C"));
+    temperatures.has_error = true;
+    screen_temp.refresh();
+    assert(has_text(root(), locale_get("preview.fault")) && has_text(root(), "22\u00b0C"));
+    snprintf(temperatures.error_key, sizeof(temperatures.error_key), "controller_unavailable");
+    screen_temp.refresh();
+    assert(!has_text(root(), "22\u00b0C") && has_text(root(), locale_get("status.lost")));
+    temperatures.has_error = false;
+    temperatures.connected = false;
+    screen_temp.refresh();
+    assert(!has_text(root(), "22\u00b0C") && has_text(root(), locale_get("status.lost")));
+    screen_mgr_pop();
+}
+
+static void check_usb_review(void)
+{
+    /* The preview reads the USB fixture without preparing a microSD card.
+     * Profile reads use their fallback values, never the host's UCI. */
+    assert(!setenv("PATH", "/nonexistent", 1));
+    select_row(7, 1, "menu.print");
+    assert(has_text(root(), locale_get("preview.no_usb")));
+    assert(has_text(root(), locale_get("preview.read_only")));
+    assert(has_text(root(), locale_get("print.review")));
+    assert(!has_text(root(), locale_get("print.pause")) && !has_text(root(), locale_get("print.stop")));
+    assert(!mkdir("usb", 0700));
+    FILE *file = fopen("usb/test.gcode", "wx");
+    assert(file && fputs("; test fixture\n", file) >= 0 && !fclose(file));
+    assert(!symlink("test.gcode", "usb/link.gcode"));
+    lv_obj_t *refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
+    fail_read = true;
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(has_text(root(), locale_get("update.incomplete")) && !has_text(root(), "test.gcode"));
+    fail_read = false;
+    assert(!close(open("usb/gone.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    remove_candidate = true;
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(!remove_candidate && has_text(root(), locale_get("update.incomplete")));
+    assert(!has_text(root(), "test.gcode"));
+    char path[48];
+    for (int i = 1; i <= 32; ++i) {
+        snprintf(path, sizeof(path), "usb/test%d.gcode", i);
+        assert(!close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    }
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *limited = lv_obj_get_child(root(), 1);
+    assert(lv_obj_get_child_count(limited) == 33 && has_text(limited, locale_get("print.limit")));
+    for (int i = 1; i <= 32; ++i) {
+        snprintf(path, sizeof(path), "usb/test%d.gcode", i);
+        assert(!unlink(path));
+    }
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *list = lv_obj_get_child(root(), 1);
+    assert(lv_obj_get_child_count(list) == 1 && has_text(list, "test.gcode"));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    lv_obj_t *review = lv_obj_get_child(lv_obj_get_child(root(), 2), 0);
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "print.review"));
+    assert(has_text(root(), locale_get("print.requirements")));
+    assert(has_text(root(), locale_get("preview.read_only")));
+    assert(!has_text(root(), locale_get("print.start")));
+    assert(!has_text(root(), locale_get("print_conflict.continue")));
+    screen_mgr_pop();
+    assert(!unlink("usb/link.gcode") && !unlink("usb/test.gcode") && !rmdir("usb"));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(has_text(root(), locale_get("preview.no_usb")) && !has_text(root(), "test.gcode"));
+    screen_mgr_pop();
+}
+
+static void check_update_info(void)
+{
+    assert(!mkdir("usb", 0700));
+    char image[100] = "preview";
+    memcpy(image + sizeof(image) - 72, "DENEB002", 8);
+    int fd = open("usb/test.bin", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0 && write(fd, image, sizeof(image)) == sizeof(image) && !close(fd));
+    select_row(5, 1, "maintenance.update_firmware");
+    assert(has_text(root(), locale_get("update.disabled")));
+    assert(lv_obj_get_child_count(root()) == 4);
+    lv_obj_t *scan = lv_obj_get_child(root(), -1);
+    assert(has_text(scan, locale_get("update.rescan")));
+    lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    for (int i = 0; i < 500 && lv_obj_has_state(scan, LV_STATE_DISABLED); ++i) {
+        usleep(2000);
+        screen_update.refresh();
+    }
+    assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
+    assert(has_text(root(), "Unverified USB candidates  1"));
+    assert(has_text(root(), locale_get("update.disabled")));
+    assert(lv_obj_get_child_count(root()) == 4 && has_text(scan, locale_get("update.rescan")));
+    screen_mgr_pop();
+    assert(!unlink("usb/test.bin") && !rmdir("usb"));
+}
+
+static void wait_for_storage(lv_obj_t *web, const char *message)
+{
+    for (int i = 0; i < 500 && lv_obj_has_state(web, LV_STATE_DISABLED); ++i) {
+        usleep(2000);
+        screen_admin.refresh();
+    }
+    assert(!lv_obj_has_state(web, LV_STATE_DISABLED));
+    assert(has_text(root(), message));
+    assert(!has_text(root(), locale_get("admin.erase")));
+}
+
 int main(void)
 {
     char tmp[] = "./preview-XXXXXX";
@@ -85,28 +255,67 @@ int main(void)
     assert(deneb_setup_begin());
     step("until reboot", -1);
     step("No microSD", -2);
+    media = DENEB_SD_FIRST_USE;
     step("disabled", -1);
     step("8192 MiB, 2 partition", -1);
+    media = DENEB_SD_READY;
+    step("trusted network", -2);
+    step("microSD ready on partition 2", -1);
     step("trusted network", -1);
-    assert(setup_complete() && !deneb_setup_active() && inspections == 2);
+    assert(setup_complete() && !deneb_setup_active() && inspections == 3);
     assert(!strcmp(screen_mgr_current_name(), "status"));
     screen_mgr_pop();
-    select_row(4, 1, "set_material");
+    check_usb_review();
+    select_row(7, 2, "menu.material");
+    locked(0, "material.load_change");
+    select_row(2, 1, "set_material");
     screen_mgr_pop();
-    select_row(4, 2, "menu.maintenance");
-    select_row(2, 1, "diagnostics");
+    screen_mgr_pop();
+    check_temperatures();
+    locked(4, "menu.jog");
+    select_row(7, 5, "menu.maintenance");
+    check_update_info();
+    locked(2, "maintenance.move_buildplate");
+    locked(3, "maintenance.level_buildplate");
+    select_row(5, 4, "diagnostics");
     screen_mgr_pop();
     screen_mgr_pop();
-    select_row(4, 3, "menu.settings");
-    select_row(4, 2, "settings.admin");
+    select_row(7, 6, "menu.settings");
+    select_row(9, 2, "settings.network");
+    assert(has_text(root(), "Connecting to Fixture...") && has_text(root(), "not connected"));
+    link_up = true;
+    select_row(7, 2, "settings.network");
+    assert(has_text(root(), "Connected to Fixture (radio)") && has_text(root(), "wire (static)"));
+    locked(3, "network.wifi_power");
+    locked(4, "network.import_wifi");
+    locked(5, "network.import_eth");
+    locked(6, "network.reset_eth");
+    screen_mgr_pop();
+    locked(4, "settings.digital_factory");
+    locked(5, "settings.frame_lighting");
+    locked(8, "release.check");
+    select_row(9, 6, "settings.factory_reset");
+    assert(has_text(root(), locale_get("reset.disabled")));
+    assert(lv_obj_has_state(lv_obj_get_child(root(), -1), LV_STATE_DISABLED));
+    select_row(4, -2, "menu.settings");
+    media = DENEB_SD_FIRST_USE;
+    select_row(9, 3, "settings.admin");
     lv_obj_t *ssh = lv_obj_get_child(root(), 1);
     lv_obj_t *web = lv_obj_get_child(root(), 3);
     assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));
-    for (int i = 0; i < 500 && lv_obj_has_state(web, LV_STATE_DISABLED); ++i) {
-        usleep(2000);
-        screen_admin.refresh();
-    }
-    assert(!lv_obj_has_state(web, LV_STATE_DISABLED));
+    wait_for_storage(web, locale_get("admin.card_idle"));
+    media = DENEB_SD_READY;
+    select_row(7, -1, "settings.admin");
+    wait_for_storage(web, "microSD ready on partition 2");
+    media = DENEB_SD_CHANGED;
+    select_row(7, -1, "settings.admin");
+    assert(!has_text(root(), "microSD ready on partition 2"));
+    wait_for_storage(web, locale_get("storage.changed"));
+    assert(!has_text(root(), locale_get("admin.card_idle")));
+    assert(!has_text(root(), locale_get("storage.replace")));
+    media = DENEB_SD_MISSING;
+    select_row(7, -1, "settings.admin");
+    wait_for_storage(web, locale_get("admin.card_missing"));
     assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(ssh, 0)), "SSH disabled"));
     locale_deinit();
