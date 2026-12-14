@@ -24,7 +24,7 @@ done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Invalid combinations must fail before any build, even with an empty cache.
-for profile in --interactive-ram --ethernet-ram; do
+for profile in --interactive-ram --ethernet-ram --install-candidate; do
     for mode in --incremental --build-cache --stock-ram-verifier; do
         args=("$mode")
         if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
@@ -32,7 +32,7 @@ for profile in --interactive-ram --ethernet-ram; do
             echo "FAIL: accepted $mode with $profile" >&2
             exit 1
         fi
-        grep -Fq -- '--interactive-ram needs a full build' "$tmp/log"
+        grep -Fq -- "$profile needs a full build" "$tmp/log"
     done
 done
 for mode in --interactive-ram --install-candidate; do

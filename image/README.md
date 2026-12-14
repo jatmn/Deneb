@@ -265,10 +265,12 @@ of `deneb-ethernet-ram`, the `-ethernet-ram.bin` suffix and the metadata
 `ethernet_ram=1`, `interactive_ram=1`, `install_candidate=0`,
 `stock_ram_verifier=0` and `target_build_source=built`.
 
-Only this profile enables the Ethernet controller and switch. It skips
-OpenWrt's Linux preinit failsafe so the printer avoids the temporary
-router address before requesting a DHCP lease on `eth0`. Bootloader
-recovery is unchanged. Wi-Fi, SSH and the dashboard start off.
+Only this profile enables the Ethernet controller and switch. It disables
+OpenWrt's Linux preinit failsafe to avoid assigning a temporary router
+address before requesting a DHCP lease on `eth0`. The Linux failsafe
+key and button cannot enter a recovery shell on this build. The startup
+delay can still occur. Bootloader USB recovery is unchanged. Wi-Fi, SSH
+and the dashboard start off.
 
 Use a trusted private network with DHCP. In **Settings → Network**,
 refresh and check for an address marked **(DHCP)**. In **Settings →

@@ -174,7 +174,10 @@ if (( avr_probe )) && { (( interactive_ram || stock_ram_verifier || incremental 
     exit 1
 fi
 if (( interactive_ram )) && { (( stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
-    echo 'FAIL: --interactive-ram needs a full build without a target cache or stock verifier' >&2
+    profile=--interactive-ram
+    if (( ethernet_ram )); then profile=--ethernet-ram; fi
+    if (( install_candidate )); then profile=--install-candidate; fi
+    echo "FAIL: $profile needs a full build without a target cache or stock verifier" >&2
     exit 2
 fi
 if [ "$stock_ram_verifier" -eq 1 ] && { [ "$incremental" -eq 1 ] || [ -n "$build_cache_dir" ]; }; then
@@ -809,6 +812,18 @@ bash "$script_dir/check-no-python.sh" --rootfs "$rootfs_dir" --manifest "$manife
 
 printf '==> Checking image policy (SSH, root password, client-only networking)\n'
 bash "$script_dir/check-image-policy.sh" "${profile_args[@]}" --rootfs "$rootfs_dir" --manifest "$manifest_file"
+if (( ethernet_ram )); then
+    # The pinned hooks honor pi_preinit_no_failsafe for both the temporary
+    # address and Linux failsafe entry. Reject a board or package override.
+    for hook in 10_indicate_preinit 30_failsafe_wait 40_run_failsafe_hook; do
+        installed="$rootfs_dir/lib/preinit/$hook"
+        if [[ ! -f $installed || -L $installed ]] ||
+           ! cmp -s "$work_dir/package/base-files/files/lib/preinit/$hook" "$installed"; then
+            echo "FAIL: unexpected wired preinit hook $hook" >&2
+            exit 1
+        fi
+    done
+fi
 
 printf '==> Checking RAM-boot image framing and compiled printer DTB\n'
 bash "$script_dir/check-ramboot.sh" "${ramboot_args[@]}" --image "$ramboot_image" --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
