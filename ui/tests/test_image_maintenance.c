@@ -300,13 +300,72 @@ static void check_refusals(void)
     attempt_refused();
 }
 
+static void check_reset_locked(const char *message)
+{
+    assert(!dialog.card && dialog.lock >= 0);
+    assert(lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
+    assert(lv_obj_has_state(dialog.cancel, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(dialog.status), locale_get(message)));
+    int depth = screen_mgr_depth();
+    enum reset_step attempted = next_step;
+    tap(dialog.confirm);
+    tap(dialog.cancel);
+    assert(screen_mgr_depth() == depth && next_step == attempted);
+    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
+    assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
+}
+
 static void simulate_power_cycle(void)
 {
-    assert(dialog.lock >= 0 && deneb_background_action_share(DENEB_SETUP_LOCK) < 0);
-    tap(dialog.confirm);
+    screen_mgr_pop();
+    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     assert(!close(dialog.lock));
     dialog.lock = -1;
+    assert(!deneb_background_action_running(DENEB_SETUP_LOCK));
+}
+
+static void check_interrupted_reset(int step)
+{
+    fail_at = step;
+    screen_mgr_push(&screen_factory_reset);
+    tap(dialog.confirm);
+    assert((int)next_step == step + 1);
+    check_reset_locked("reset.incomplete");
+
+    /* Neither another button hold nor rebuilding the prompt may rearm it. */
     screen_mgr_pop();
+    int depth = screen_mgr_depth();
+    hold_and_release();
+    assert(screen_mgr_depth() == depth);
+    screen_mgr_push(&screen_factory_reset);
+    check_reset_locked("reset.incomplete");
+    assert((int)next_step == step + 1);
+
+    /* Only steps strictly before the failed operation took effect. */
+    assert(ssh == (step <= SSH_OFF) && controller == (step > PRINTER_DEFAULTS));
+    assert(defaults == (step > LINUX_DEFAULTS));
+    assert(default_password == (step > SSH_DEFAULT_PASSWORD));
+    assert(web_enabled == (step > WEB_DEFAULTS));
+    for (int i = PRINT_FILES; i <= DENEB_LOGS; ++i) {
+        if (i < step)
+            assert(access(names[i], F_OK) < 0 && errno == ENOENT);
+        else
+            assert(!access(names[i], F_OK));
+    }
+    if (step > REQUIRE_SETUP)
+        assert(access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK) < 0 && errno == ENOENT);
+    else
+        assert(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK));
+    simulate_power_cycle();
+
+    /* Restore the synthetic starting state for an independent trial. */
+    ssh = true;
+    controller = defaults = default_password = web_enabled = false;
+    next_step = SSH_OFF;
+    for (int i = PRINT_FILES; i <= DENEB_LOGS && i < step; ++i)
+        write_fixture(names[i], "test", 4);
+    if (step > REQUIRE_SETUP)
+        write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
 }
 
 void test_image_maintenance(void)
@@ -319,19 +378,14 @@ void test_image_maintenance(void)
     for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
         write_fixture(names[i], "test", 4);
 
-    fail_at = PRINTER_DEFAULTS;
-    screen_mgr_push(&screen_factory_reset);
-    tap(dialog.confirm);
-    assert(!ssh && !controller && !defaults);
-    assert(!access(names[PRINT_FILES], F_OK) && !access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK));
-    simulate_power_cycle();
-    assert(next_step == PRINT_FILES);
+    for (int step = SSH_OFF; step <= RESTART; ++step)
+        check_interrupted_reset(step);
 
-    next_step = SSH_OFF;
     fail_at = -1;
     hold_and_release();
     assert(dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
     tap(dialog.confirm);
+    check_reset_locked("reset.restarting");
     simulate_power_cycle();
     assert(next_step == RESTART + 1);
     for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
