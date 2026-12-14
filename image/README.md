@@ -348,6 +348,25 @@ two results only if the SHA-256 matches the pinned stock application.
 The diagnostic cannot tell how many bytes the bootloader transferred.
 The host must obtain that count independently during the same run.
 
+### Compare saved recovery dumps
+
+With two private 32 MiB whole-chip dumps in flash order and the stock
+`UM2C_00100503` archive, run this offline on the Linux host.
+
+```sh
+bash tools/check-stock-recovery.sh --compare-flash STOCK.img BEFORE.bin AFTER.bin
+```
+
+The checker verifies the archive, compares the bootloader, environment,
+factory data and user partition across both dumps, and checks the first
+324 firmware blocks of 64 KiB in the later dump against stock. It excludes
+the writable overlay, including the final 179 bytes of the stock payload.
+Exit zero means the file checks passed. Record the final line.
+`prefix=unchanged` means these bytes cannot distinguish a restore from a
+normal reboot. Even `prefix=changed_to_stock` needs
+separate [boot and functional evidence](../docs/evidence/STOCK_USB_RECOVERY_2026-12-13.md#target--what-changed).
+Keep the dumps private. This command accepts saved files only.
+
 ## Unreliable USB serial adapters
 
 These workarounds apply to supervised RAM tests on the 2+ Connect.

@@ -61,3 +61,56 @@ reject check_ram 14400b3 458213e "$sha" 14400b3 458213e4 "$sha"
 reject check_ram 14400b3 458213e5 "$sha" 14400b3 458213e4 "$sha"
 reject check_ram 14400b3 '458213e4extra' "$sha" 14400b3 458213e4 "$sha"
 echo 'PASS: recovery file and exact CRC-32 and SHA-256 checks'
+
+# A synthetic stock payload, with markers on both sides of the overlay
+# boundary. Never use or retain any printer data in this test.
+cd "$tmp"
+put_byte() { printf %s "$3" | dd of="$1" bs=1 seek="$2" conv=notrunc status=none; }
+truncate -s 21233843 omega2.bin
+put_byte omega2.bin 21233663 K
+put_byte omega2.bin 21233664 T
+tar -czf stock.img ./omega2.bin
+outer=$(sha256sum < stock.img)
+raw=$(sha256sum < omega2.bin)
+stock=("$tmp" "$(stat -c %s stock.img)" "${outer%% *}" 21233843 "${raw%% *}" "$(crc32 omega2.bin)")
+flash=("${stock[@]}" --compare-flash stock.img before.bin after.bin)
+truncate -s 33554432 before.bin after.bin
+dd if=omega2.bin of=after.bin bs=65536 seek=5 conv=notrunc status=none
+put_byte after.bin $((0x1490000)) O
+put_byte after.bin $((0x1f80000 - 1)) V
+verify_archive "${flash[@]}" > log
+[[ $(tail -n1 log) == 'prefix=changed_to_stock Previous firmware prefix differed. Boot unverified.' ]]
+cp after.bin before.bin
+put_byte before.bin $((0x1490000)) B
+verify_archive "${flash[@]}" > log
+[[ $(tail -n1 log) == 'prefix=unchanged Stock already matched. No write shown.' ]]
+
+reject_dump() {
+    if ( compare_flash "$tmp" before.bin after.bin ) 2>error; then fail "accepted $1"; fi
+    grep -Fq "$1" error || { cat error >&2; fail "expected $1"; }
+}
+for offset in 0 0x30000 0x4ffff 0x50000 0x148ffff 0x1f80000 0x1ffffff; do
+    cp before.bin after.bin
+    put_byte after.bin "$((offset))" X
+    if ((offset < 0x50000)); then
+        reject_dump 'bootloader, environment or factory data differs'
+    elif ((offset < 0x1490000)); then
+        reject_dump 'restored firmware prefix differs'
+    else
+        reject_dump 'user partition differs'
+    fi
+done
+truncate -s 33554431 after.bin
+reject_dump '32 MiB after dump'
+truncate -s 33554433 after.bin
+reject_dump '32 MiB after dump'
+rm after.bin
+ln -s abc after.bin
+reject_dump 'regular after dump'
+reject compare_flash "$tmp" before.bin before.bin
+ln before.bin same.bin
+reject compare_flash "$tmp" before.bin same.bin
+truncate -s 0 short.bin
+reject compare_flash "$tmp" short.bin before.bin
+reject verify_archive "${stock[@]}" --compare-flash stock.img before.bin
+echo 'PASS: offline protected regions, restored stock prefix and overlay boundary'
