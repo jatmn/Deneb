@@ -575,7 +575,7 @@ Deneb.ui = {
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.about.title">About Deneb</div>' +
                 '<dl class="about-info">' +
-                '<dt>Version</dt><dd id="about-version">--</dd>' +
+                '<dt>Version</dt><dd><span id="about-version">--</span><div id="about-platform"></div></dd>' +
                 '<dt>Printer</dt><dd>Ultimaker 2+ Connect</dd>' +
                 '<dt>API</dt><dd>UltiMaker REST API v1</dd>' +
                 '<dt>License</dt><dd>MPL-2.0</dd>' +

@@ -301,6 +301,7 @@ if(NODE_EXECUTABLE)
             ../common/print/sd_card.c ../common/print/background_action.c)
         target_compile_definitions(deneb-preview-api-fixture PRIVATE
             BACKEND_ZMQ_STUB DENEB_RAM_PREVIEW DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE
+            DENEB_OS_RELEASE="openwrt_release"
             DENEB_ADMIN_ROOT="/dev/null" DENEB_SD_ROOT="/dev/null" DENEB_RELEASE_CLIENT="/dev/null"
             DENEB_WEB_PAIR_PATH="pair" DENEB_API_SOCKET_PATH="preview.sock"
             DENEB_API_AUTH_CONFIG_PATH="web-auth.conf" DENEB_ACTIVITY_PATH="tmp/activity"

@@ -430,6 +430,16 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_options(deneb-ui-loop-tests PRIVATE -Wl,--gc-sections)
     add_test(NAME deneb-ui-loop-tests COMMAND deneb-ui-loop-tests)
 
+    add_executable(deneb-about-tests tests/test_about.c src/screens/screen_about.c
+        src/app_fonts.c src/locale.c src/fonts/deneb_font_i18n_12.c
+        src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
+    target_include_directories(deneb-about-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-about-tests PRIVATE DENEB_IMAGE_BOOT DENEB_RAM_PREVIEW
+        DENEB_OS_RELEASE="openwrt_release" LOCALE_DIR=".")
+    target_link_libraries(deneb-about-tests PRIVATE deneb-lvgl m pthread)
+    target_link_options(deneb-about-tests PRIVATE -Wl,--wrap=read)
+    add_test(NAME deneb-about-tests COMMAND deneb-about-tests)
+
     add_executable(deneb-locale-tests tests/test_locale.c src/locale.c)
     target_include_directories(deneb-locale-tests PRIVATE src)
     target_compile_definitions(deneb-locale-tests PRIVATE LOCALE_DIR=".")

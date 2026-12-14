@@ -9,6 +9,9 @@
 #include "ui_theme.h"
 #include "lvgl.h"
 #include "printer_identity.h"
+#ifdef DENEB_IMAGE_BOOT
+#include "image_platform.h"
+#endif
 
 static lv_obj_t *about_screen = NULL;
 
@@ -41,18 +44,35 @@ static lv_obj_t *about_create(void)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *name_lbl = lv_label_create(top_line);
+#ifdef DENEB_RAM_PREVIEW
+    lv_label_set_text(name_lbl, "Deneb RAM");
+#else
     lv_label_set_text(name_lbl, "Deneb");
+#endif
     lv_obj_set_style_text_color(name_lbl, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(name_lbl, &deneb_font_16, 0);
 
     lv_obj_t *ver_lbl = lv_label_create(top_line);
+#ifdef DENEB_IMAGE_BOOT
+    lv_obj_set_width(ver_lbl, 154);
+    lv_label_set_long_mode(ver_lbl, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_align(ver_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_text(ver_lbl, DENEB_VERSION);
+#else
     lv_label_set_text_fmt(ver_lbl, "v%s", DENEB_VERSION);
+#endif
     lv_obj_set_style_text_color(ver_lbl, lv_color_hex(UI_COLOR_CYAN), 0);
     lv_obj_set_style_text_font(ver_lbl, &deneb_font_12, 0);
 
     lv_obj_t *base_lbl = lv_label_create(hero_card);
+#ifdef DENEB_IMAGE_BOOT
+    char platform[80];
+    deneb_image_platform(platform, sizeof(platform));
+    lv_label_set_text(base_lbl, platform);
+#else
     lv_label_set_text_fmt(base_lbl, locale_get("about.stock_base_fmt"),
                           DENEB_STOCK_BASE_VERSION);
+#endif
     lv_obj_set_width(base_lbl, 278);
     lv_label_set_long_mode(base_lbl, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(base_lbl, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
