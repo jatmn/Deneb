@@ -1,7 +1,7 @@
 # Step 4 — first-install package and recovery scope
 
 **SOURCE + HOST + TARGET · 2026-12-13.** On one printer the stock
-updater accepted the staged Deneb image in test mode. This checks
+console check returned success for the staged Deneb image. This checks
 compatibility only. Installation and recovery remain unproven.
 
 ## Controller recovery decision
@@ -38,6 +38,9 @@ The files were inspected privately. No extracted code is shipped.
   stopped. Use the verification package from the console.
 - [Legacy Deneb](../../ui/src/screens/screen_update.c) lists `.deneb`,
   extracts in the same directory and runs the entry point directly.
+  The [measured overlay](OPENWRT_6.12_TARGET_PROBE_2026-12-09.md#inputs)
+  retained stock Linux 4.14.81. The kernel check covers that starting
+  point. Linux 6.12 was a RAM boot, outside this test's scope.
   The [new builder](../../tools/build-first-install.sh) follows the
   [get-started builder](../../tools/build-get-started.sh) for tar layout,
   executable entry point and external checksum. Neither the bootstrap
@@ -64,12 +67,13 @@ The files were inspected privately. No extracted code is shipped.
 
 Run `bash tools/first-install-selftest.sh` from the repository root.
 The test generates its own key and small artificial image. It checks
-the kernel and device tree comparison, both package modes, refusal
-of a signed preview or wrong installation profile, the
-legacy trailer and its CRC, refusal of a generic map, altered inputs
-and failure of the stock check. It substitutes a recorder for the
-upgrade command. Only the install variant requests a second call with
-settings preservation disabled. The test does not boot the fixture.
+the kernel and device tree comparison, the legacy trailer and its CRC,
+refusal of a different kernel, generic map or altered input, and failure
+of the stock check. It compares all six prerequisite paths and digests
+against the measured values before redirecting checks to local files.
+Each missing or altered prerequisite must stop the script before the
+recorder sees a call. The only accepted invocation uses test mode.
+The builder refuses `--install`, including for a signed input.
 
 Separately, Debian QEMU user mode 10.0.13 executed the stock MIPS
 `fwtool` with its libraries inside a read-only container with no network,
@@ -95,8 +99,7 @@ version `0.0.1` and controller package version `2022.4.4`. Two builds
 of the verification-only package gave identical bytes. The inner image
 matched the workflow output byte for byte. The same emulated stock
 reader reported only `ultimaker,um2-connect` for that image and only
-`omega2p` for the 6,160,750-byte staged copy. No persistent profile
-marker is present in this build.
+`omega2p` for the 6,160,750-byte staged copy.
 
 ## Target — stock image check
 
@@ -108,6 +111,9 @@ partition entries matched the checks in the package. The package
 from [the builder at `89f266c`](https://github.com/jatmn/Deneb/commit/89f266c95f0eba6763f2c263e5cb09fa36acb4e0)
 was `Deneb_verify_only.img`, 6,174,720 bytes, SHA-256
 `76ddf83632108d634bbca1d6d849ccc3b52deee48da69b9a50d262507b0af3f2`.
+After removing the separate install mode, the host rebuilt the package
+from the same signed input. Byte comparison against the tested archive
+passed. The printer check ran once.
 
 The host served that file once over the existing Ethernet connection.
 The console runner checked its SHA-256 on the printer before extraction
@@ -127,7 +133,13 @@ and after, boot the candidate or exercise settings removal.
 
 ## Remaining work
 
-**BLOCKED for installation.** The candidate uses the read-only preview
+**BLOCKED for installation.** The builder produces only the verification
+package. A future write path needs a verifier and trusted key outside
+the replaceable archive. Authenticate the package before running any
+member and verify the Deneb signature on the image before writing.
+The stock test alone cannot establish authenticity.
+
+The candidate uses the read-only preview
 device tree and status-only controller service. It cannot establish
 persistent setup or the full product workflow. Resolve the controller
 recovery gap, flash-reset behavior, storage, frame light and fan

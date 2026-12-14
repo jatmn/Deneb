@@ -7,6 +7,7 @@ original Deneb work. It is an engineering inventory, not legal advice.
 
 | Path or component | Source | Revision/version | License | Treatment |
 | --- | --- | --- | --- | --- |
+| jq | Distribution package of [jq](https://github.com/jqlang/jq) | Build host version | MIT | Parses image metadata and writes the build inventory on the host. No jq binary is bundled in the verification package |
 | squashfs-tools | Distribution package of Squashfs-tools | Build host version | GPL-2.0-or-later | The update and first-install checks use mksquashfs and unsquashfs on the host. Neither utility enters the image |
 | Original Deneb files | This repository | Current tree | MPL-2.0 | Default declared by `REUSE.toml` |
 | Cura integration plugin | Deneb adapter for UltiMaker Cura | Tested with Cura 5.13 | LGPL-3.0-or-later | Separate override; no Cura source is copied |

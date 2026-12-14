@@ -124,23 +124,19 @@ bash tools/prepare-image-update.sh "$candidate" "$test_private_key" 0.0.1 2022.4
 bash tools/build-first-install.sh --verify-only "$signed_dir/test.deneb" "$test_public_key" "$new_dir"
 ```
 
-The verification tar contains no write invocation. It uses the installed
-stock system's test mode. Keep it out of the stock menu, which stops
-services before running the package. The separate `--install` mode
-can replace Linux and discard settings. It refuses this preview, even
-when signed. It requires the exact line `ultimaker,um2-connect-v1` in
-`/etc/deneb/first-install` inside the signed filesystem. Only the host
-test fixture includes that marker. Reserve it for a future persistent
-profile after the
-[recovery and hardware conditions](../docs/evidence/FIRST_INSTALL_2026-12-13.md#remaining-work)
-are met. Never put either raw payload on recovery media. A RAM boot or
-a verification approval gives no permission to install.
+The builder accepts only `--verify-only`. Its tar uses the installed
+stock system's test mode. Keep it out of both menus. Stock stops
+services before running the package. For a supervised console test,
+check the whole archive against the trusted host SHA-256 before
+extraction and verify the entry script before running it. Never put
+either raw payload on recovery media.
 
-The same tar uses the `.img` suffix for stock and `.deneb` for the
-legacy Deneb menu. Check the whole file against its trusted host
-SHA-256 before use, including after renaming. The old screens cannot
-authenticate the entry script. The raw signed input is a different
-format and cannot be selected directly in either legacy screen.
+The [measured legacy Deneb overlay](../docs/evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md#inputs)
+uses the stock 1.5.3 kernel (Linux 4.14.81). Other kernels are outside
+this compatibility test. Neither old screen authenticates the entry
+script. A future installer needs an independent way to authenticate
+the package before execution and the signed image before writing, plus
+the [recovery and hardware conditions](../docs/evidence/FIRST_INSTALL_2026-12-13.md#remaining-work).
 
 ## Step 3 controller readback
 

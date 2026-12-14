@@ -5,13 +5,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-install-layout.sh
 source "$here/check-install-layout.sh"
 
-be32() {
-    local n=$1 shift byte
-    for shift in 24 16 8 0; do
-        printf -v byte '%03o' "$((n >> shift & 255))"
-        printf '%b' "\\$byte"
-    done
-}
+# shellcheck source=tools/fwtool-trailer.sh
+source "$here/fwtool-trailer.sh"
 fixture() {
     local board=$1 crc
     printf 'fake' > kernel
@@ -34,11 +29,7 @@ fixture() {
     cat info >> image
     seal
 }
-seal() {
-    local crc
-    crc=$(crc32 image)
-    { printf FWx0; be32 "$((16#$crc ^ 0xffffffff))"; be32 0x01000000; be32 "$(($(stat -c %s info) + 16))"; } >> image
-}
+seal() { append_fwtool_trailer image info image; }
 reject() {
     if bash "$here/rehearse-install.sh" image > log 2>&1; then fail "accepted $1"; fi
     grep -Fq "$1" log || { cat log >&2; fail "expected $1"; }
