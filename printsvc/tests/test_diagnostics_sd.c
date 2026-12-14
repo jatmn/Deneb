@@ -150,7 +150,7 @@ static bool contains(const char *path, const char *marker)
 
 static unsigned prepares, syncs, fail_sync;
 static bool permit = true;
-static bool replace_log, replace_dir;
+static bool replace_log, replace_dir, expose_dir;
 static bool fail_write, occupy_name;
 static const char *swap_slot;
 static bool fail_tail_read;
@@ -241,6 +241,8 @@ int __wrap_fsync(int fd)
     }
     if (occupy_name && syncs == 1)
         assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    if (expose_dir && syncs == 1)
+        assert(!chmod(LOGS, 0770));
     if (syncs == 1 && swap_slot) {
         assert(!rename(swap_slot, "original") || errno == ENOENT);
         assert(!rename("replacement", swap_slot));
@@ -330,6 +332,14 @@ static void session_tests(void)
     assert(!attempt() && !bytes(CURRENT) && !unlink(CURRENT));
     occupy_name = false;
     const char *orphan = LOGS "/." DENEB_SD_LOG_NAME ".00.tmp";
+    /* If the directory becomes shared after staging, neither publish
+     * nor unlink by name. Leave the staged bytes for recovery. */
+    syncs = 0;
+    expose_dir = true;
+    assert(!attempt() && syncs == 1 && access(CURRENT, F_OK) && errno == ENOENT);
+    expose_dir = false;
+    assert(contains(orphan, "event=storage_probe"));
+    assert(!chmod(LOGS, 0700) && !unlink(orphan));
     assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     const off_t probe_size = sizeof("event=storage_probe component=deneb-printsvc\n") - 1;
     for (unsigned i = 1; i <= 3; i++) {
@@ -707,6 +717,9 @@ int main(void)
     assert(!attempt() && !symlink("..", LOGS));
     assert(!attempt() && access(DENEB_SD_LOG_NAME, F_OK));
     assert(!unlink(LOGS) && !mkdir(LOGS, 0700));
+    assert(!chmod(LOGS, 0770) && !attempt() && access(CURRENT, F_OK) && errno == ENOENT);
+    assert(!chmod(LOGS, 0702) && !attempt() && access(CURRENT, F_OK) && errno == ENOENT);
+    assert(!chmod(LOGS, 0700));
 
     FILE *other = fopen("unrelated", "w");
     assert(other && fputs("not a log", other) >= 0 && !fclose(other));
@@ -726,8 +739,9 @@ int main(void)
         assert(!symlink("../../unrelated", slots[i]));
         assert(!attempt() && !unlink(slots[i]));
         /* A valid record still must not authorize writing a second name. */
+        static const char original[] = DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n";
         FILE *valid = fopen("retained", "w");
-        assert(valid && fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n", valid) >= 0);
+        assert(valid && fputs(original, valid) >= 0);
         assert(!fclose(valid));
         off_t before = bytes("retained");
         assert(!rename("retained", slots[i]));
@@ -742,6 +756,10 @@ int main(void)
         assert(!chmod(slots[i], 0644));
         assert(!attempt() && bytes(slots[i]) == before);
         assert(!stat(slots[i], &st) && (st.st_mode & 0777) == 0644);
+        char after[sizeof(original)];
+        fd = open(slots[i], O_RDONLY | O_NOFOLLOW);
+        assert(fd >= 0 && read(fd, after, sizeof(after)) == (ssize_t)sizeof(original) - 1);
+        assert(!memcmp(after, original, sizeof(original) - 1) && !close(fd));
         assert(!chmod(slots[i], 0600) && !rename(slots[i], "retained"));
         assert(!link("retained", slots[i]));
         assert(!attempt() && !unlink(slots[i]));
