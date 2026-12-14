@@ -710,20 +710,25 @@ static int build_entry_json(const deneb_print_history_entry_t *entry,
 }
 
 #ifdef DENEB_IMAGE_STORAGE
+static bool same_regular_file(const struct stat *st, const struct stat *expected)
+{
+    return S_ISREG(st->st_mode) && st->st_nlink == 1 &&
+           st->st_dev == expected->st_dev && st->st_ino == expected->st_ino;
+}
+
 static bool named_file(int dir, const char *name, const struct stat *expected)
 {
     struct stat st;
-    return !fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode) &&
-           st.st_nlink == 1 && st.st_dev == expected->st_dev && st.st_ino == expected->st_ino &&
-           st.st_size == expected->st_size;
+    return !fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) &&
+           same_regular_file(&st, expected) && st.st_size == expected->st_size;
 }
 
-/* Check ownership under the volume lock even if the publication stat
- * failed. Leave the slot alone if we cannot identify the file. */
-static void discard_scratch(int dir, const char *name, int fd)
+/* The descriptor stays open, so its inode cannot be recycled. A partial
+ * write can change the length and leave further descriptor stats failing. */
+static void discard_scratch(int dir, const char *name, const struct stat *created)
 {
-    struct stat held;
-    if (!fstatat(fd, "", &held, AT_EMPTY_PATH) && named_file(dir, name, &held))
+    struct stat st;
+    if (!fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) && same_regular_file(&st, created))
         unlinkat(dir, name, 0);
 }
 
@@ -818,10 +823,20 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
 #endif
     if (fd < 0)
         goto done;
+#ifdef DENEB_IMAGE_STORAGE
+    struct stat created;
+    if (fstat(fd, &created)) {
+        /* No writes yet. Only clean up if we can establish ownership. */
+        if (!fstatat(fd, "", &created, AT_EMPTY_PATH))
+            discard_scratch(dir, tmp_path, &created);
+        close(fd);
+        goto done;
+    }
+#endif
     FILE *out = fdopen(fd, "wb");
     if (!out) {
 #ifdef DENEB_IMAGE_STORAGE
-        discard_scratch(dir, tmp_path, fd);
+        discard_scratch(dir, tmp_path, &created);
 #else
         unlinkat(dir, tmp_path, 0);
 #endif
@@ -842,7 +857,7 @@ static int append_at(int dir, const char *path, const deneb_print_history_entry_
         result = publish_history(lease, tmp_path, &staged, in ? &previous : NULL,
                                  malformed ? slot.quarantine : NULL);
     if (result < 0)
-        discard_scratch(dir, tmp_path, fd);
+        discard_scratch(dir, tmp_path, &created);
     if (fclose(out) && result == 0)
         result = DENEB_HISTORY_UNCERTAIN;
 #else

@@ -141,6 +141,13 @@ also leaves built-ins available. If an inserted card is awaiting approval,
 too small, busy or lacks a usable volume, the request returns HTTP 503.
 Catalog read errors also return HTTP 503.
 
+An interrupted import can leave a hidden `.import-<pid>-<slot>` file in
+`deneb-materials`. Deneb keeps these files because the name alone cannot
+prove who created them. They use card space but do not count toward the
+256-entry catalog limit. If all 64 temporary names for a process are in
+use, imports fail. With the printer off, back up the card before removing
+any files you have identified as abandoned imports.
+
 ## Upload And Start Flow
 
 For Cura cluster uploads, Deneb streams the multipart upload through `deneb-api`

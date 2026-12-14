@@ -21,10 +21,14 @@
 #define CORRUPT HISTORY ".corrupt-"
 #define STAGE "card/." DENEB_HISTORY_NAME "."
 static bool stat_error;
+static int synced_stage = -1;
 int __real_fstatat(int dir, const char *path, struct stat *st, int flags);
 int __wrap_fstatat(int dir, const char *path, struct stat *st, int flags)
 {
-    if (stat_error && !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp")) {
+    /* After sync, both descriptor-based forms fail for the life of the
+     * scratch descriptor. Directory lookups still work. */
+    if ((dir >= 0 && dir == synced_stage && !*path) ||
+        (stat_error && !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp"))) {
         errno = EIO;
         return -1;
     }
@@ -35,7 +39,6 @@ static enum { NORMAL, SWAP_FILE, ADD_FILE, SWAP_STAGE, BLOCK_BACKUP,
               OTHER_WRITER, LOSE_AFTER_RENAME } change;
 static char changed_path[128];
 static bool fail_stage_stat, replace_stage;
-static int synced_stage = -1;
 
 static void write_file(const char *path, const char *text)
 {
@@ -64,13 +67,12 @@ int __real_fstat(int fd, struct stat *st);
 int __wrap_fstat(int fd, struct stat *st)
 {
     if (fd == synced_stage && fd >= 0) {
-        synced_stage = -1;
-        fail_stage_stat = false;
-        if (replace_stage) {
+        if (fail_stage_stat && replace_stage) {
             find_one(STAGE "*.tmp");
             assert(!unlink(changed_path));
             write_file(changed_path, "unrelated");
         }
+        fail_stage_stat = false;
         errno = EIO;
         return -1;
     }
@@ -218,6 +220,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
         replace_stage = swap;
         fail_stage_stat = true;
         assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+        synced_stage = -1;
         assert(!fail_stage_stat && access(HISTORY, F_OK) && errno == ENOENT);
         if (swap) {
             check_file(changed_path, "unrelated");
