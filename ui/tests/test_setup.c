@@ -1,5 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
+/* Exercise the installed UI entry point on respawn, including the startup
+ * branches that the screenshot backend omits. Drivers and IPC stay local. */
+#undef BACKEND_COMM_STUB
+#define main deneb_main
+#include "../src/main.c"
+#undef main
 #include "../src/screens/screen_setup.c"
 #include "print_profile.h"
 #include "system_language.h"
@@ -31,10 +37,6 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
     media = DENEB_SD_READY;
     return media;
 }
-
-extern const screen_ops_t screen_nozzle_size;
-extern const screen_ops_t screen_frame_lighting;
-void frame_lighting_schedule_saved_apply(void);
 
 static unsigned light_calls;
 static unsigned reject_light_call;
@@ -195,12 +197,38 @@ static lv_obj_t *blank(void)
 
 const screen_ops_t screen_home = {.name = "home", .create = blank};
 const screen_ops_t screen_status = {.name = "status", .create = blank, .show_back = true};
+const screen_ops_t screen_print_conflict = {0};
+int print_conflict_has_pending(void) { return 0; }
+
+int touch_driver_init(void) { return 0; }
+void touch_driver_deinit(void) {}
+int touch_driver_get_fd(void) { return -1; }
+void touch_driver_service_events(void) { assert(0); }
+int backend_init(void) { return 0; }
+void backend_deinit(void) {}
+int backend_get_status_fd(void) { return -1; }
+bool backend_status_readable(void) { return false; }
+uint32_t backend_status_expiry_wait_ms(uint32_t now) { (void)now; return 0; }
+void fb_driver_present(void) {}
+void fb_driver_deinit(void) {}
 
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     assert(area && pixels);
     ++flush_count;
     lv_display_flush_ready(display);
+}
+
+int fb_driver_init(void)
+{
+    lv_tick_set_cb(NULL); /* Advance startup timers without sleeping. */
+    static uint16_t buffer[320 * 40];
+    lv_display_t *display = lv_display_create(320, 240);
+    assert(display);
+    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_buffers(display, buffer, NULL, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(display, flush);
+    return 0;
 }
 
 static lv_obj_t *setup_page(void)
@@ -282,6 +310,51 @@ static void advance_light_startup(void)
         lv_tick_inc(1000);
         lv_timer_handler();
     }
+}
+
+static void check_restored_settings(const char *nozzle_size, const char *command,
+                                    int brightness, const char *status)
+{
+    assert(!deneb_setup_active() && screen_mgr_depth() == 2);
+    assert(!strcmp(screen_mgr_current_name(), "status"));
+    assert(!light_calls);
+    advance_light_startup();
+    assert(light_calls == 1 && !strcmp(light_command[0], command));
+
+    screen_mgr_push(&screen_nozzle_size);
+    lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
+    assert(!strcmp(lv_label_get_text(label), nozzle_size));
+    screen_mgr_pop();
+    screen_mgr_push(&screen_frame_lighting);
+    lv_obj_t *light = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(light, 0), 1);
+    assert(lv_slider_get_value(slider) == brightness);
+    label = lv_obj_get_child(lv_obj_get_child(light, 2), 0);
+    assert(!strcmp(lv_label_get_text(label), status));
+    screen_mgr_pop();
+}
+
+/* Inspect the first screen before any user action. The child has no copy of
+ * the parent's locale, navigation stack or last confirmed light setting. */
+static const char *restart_mode;
+void backend_poll(void)
+{
+    bool defaults = !strcmp(restart_mode, "--defaults");
+    assert(!strcmp(locale_current(), defaults ? "en" : "nl"));
+    if (defaults || !strcmp(restart_mode, "--unfinished")) {
+        assert(deneb_setup_active() && screen_mgr_depth() == 1);
+        check_message(locale_get("setup.intro"));
+    } else if (!strcmp(restart_mode, "--finished")) {
+        check_restored_settings("0.4 mm", "M142 w0", 100, "Saved: off at 100%");
+    } else if (!strcmp(restart_mode, "--restart")) {
+        check_restored_settings("0.6 mm", "M142 w161", 63, "Saved: on at 63%");
+    } else {
+        assert(!strcmp(restart_mode, "--restart-off"));
+        check_restored_settings("0.6 mm", "M142 w0", 47, "Saved: off at 47%");
+    }
+    restart_mode = NULL;
+    signal_handler(SIGTERM);
 }
 
 static void test_lost_light_command(void)
@@ -462,10 +535,11 @@ static void test_setup(void)
     fail_sync = S_IFDIR;
     click(-1, "Try again");
     assert(!fail_sync && !setup_complete() && deneb_setup_active());
+    fresh_process("--unfinished"); /* Keep the language, repeat setup. */
     click(-1, "Try again");
     assert(setup_complete() && !deneb_setup_active());
     assert(screen_mgr_depth() == 2 && !strcmp(screen_mgr_current_name(), "status"));
-    assert(!deneb_setup_begin()); /* next startup */
+    fresh_process("--finished"); /* No nozzle or frame-light preference yet. */
     assert(save_setup()); /* idempotent */
 
     /* Fail after staging both frame-light options, then commit a different
@@ -506,13 +580,14 @@ static void test_setup(void)
     fresh_process("--restart");
     test_lost_light_command();
     test_light_recovery();
+    fresh_process("--restart-off"); /* The commit succeeded but its reply was lost. */
     assert(!unlink(".uci/deneb") && !rmdir(".uci"));
     assert(!unlink("deneb.frame_light") && !unlink(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
     assert(!unlink(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY));
     assert(!unlink("deneb.system.nozzle_size") && !unlink("deneb.system.language"));
-    assert(!unlink("uci"));
     test_image_maintenance();
     assert(!setup_complete());
+    fresh_process("--defaults");
     assert(deneb_setup_begin() && deneb_setup_active());
     check_message("microSD");
     click(-1, "Next");
@@ -533,6 +608,7 @@ static void test_continue_once(void)
     assert(!chmod(DENEB_SETUP_DIR, 0700));
     assert(!deneb_setup_active() && !setup_complete());
     assert(!strcmp(screen_mgr_current_name(), "status"));
+    fresh_process("--defaults");
 }
 
 static void test_invalid_marker(void)
@@ -585,14 +661,11 @@ int main(int argc, char **argv)
         return 0;
     }
     if (argc > 1) {
-        assert(argc == 2 && !strcmp(argv[1], "--restart") && setup_complete());
-        char language[16], nozzle[16];
-        deneb_system_language_read(language, sizeof(language));
-        deneb_print_profile_read_loaded_nozzle_size(nozzle, sizeof(nozzle));
-        assert(!strcmp(language, "nl") && !strcmp(nozzle, "0.6"));
-        deneb_frame_light_state_t light;
-        assert(!deneb_frame_light_read_saved_state(&light));
-        assert(light.enabled && light.brightness == 63);
+        assert(argc == 2);
+        restart_mode = argv[1];
+        char *args[] = {"deneb-ui", NULL}; /* procd respawns without --lang. */
+        alarm(3);
+        assert(!deneb_main(1, args) && !restart_mode);
         return 0;
     }
     char tmp[] = "./setup-XXXXXX";
@@ -607,16 +680,12 @@ int main(int argc, char **argv)
     lv_init();
     deneb_fonts_init();
     assert(!locale_init("en"));
-    static uint16_t buffer[320 * 40];
-    lv_display_t *display = lv_display_create(320, 240);
-    assert(display);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, buffer, NULL, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush);
+    assert(!fb_driver_init());
     test_boot();
     test_setup();
     test_invalid_marker();
     test_continue_once();
+    assert(!unlink("uci"));
     locale_deinit();
     lv_deinit();
     assert(!unlink("deneb-settings.lock") && !unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
