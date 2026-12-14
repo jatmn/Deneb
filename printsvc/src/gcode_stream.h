@@ -28,10 +28,12 @@ typedef struct {
 } deneb_gcode_stream_t;
 
 int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path);
-/* 0 checked, 1 no executable commands, -1 failed. A nonzero error line distinguishes
- * malformed input from an I/O or identity failure. */
+/* 0 checked, 1 no executable commands, -1 failed, -2 review mismatch.
+ * Close the stream on any failure. A nonzero error line identifies bad input. */
 int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, const struct stat *original,
-                              const atomic_bool *cancel, unsigned long *error_line);
+                              const char *review, const atomic_bool *cancel, unsigned long *error_line);
+int deneb_gcode_stream_protected(const deneb_gcode_stream_t *stream);
+int deneb_gcode_stream_end_prepare(deneb_gcode_stream_t *stream);
 int deneb_gcode_stream_current(const deneb_gcode_stream_t *stream);
 int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t line_sz);
 int deneb_gcode_stream_last_wait(const deneb_gcode_stream_t *stream,

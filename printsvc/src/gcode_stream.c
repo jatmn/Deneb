@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#define _GNU_SOURCE
 #include "config.h"
 #include "gcode_stream.h"
+#include "print_job_review.h"
 #include "sha256.h"
 
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,23 +21,26 @@ struct deneb_verified_blocks {
     struct stat original;
     off_t offset;
     const atomic_bool *cancel;
+    deneb_sha256_t *review;
     int io_error;
     uint8_t block[BLOCK_SIZE];
     uint8_t hashes[][32];
 };
 
+int deneb_gcode_stream_protected(const deneb_gcode_stream_t *stream)
+{
+    return !stream->verified || fcntl(stream->fd, F_GETLEASE) == F_RDLCK;
+}
+
+int deneb_gcode_stream_end_prepare(deneb_gcode_stream_t *stream)
+{
+    return !stream->verified || !fcntl(stream->fd, F_SETLEASE, F_UNLCK);
+}
+
 int deneb_gcode_stream_current(const deneb_gcode_stream_t *stream)
 {
-    if (!stream->verified)
-        return 1;
-    const struct stat *s = &stream->verified->original;
-    struct stat now;
-    return !fstat(stream->fd, &now) && s->st_dev == now.st_dev &&
-           s->st_ino == now.st_ino && s->st_size == now.st_size &&
-           s->st_mtim.tv_sec == now.st_mtim.tv_sec &&
-           s->st_mtim.tv_nsec == now.st_mtim.tv_nsec &&
-           s->st_ctim.tv_sec == now.st_ctim.tv_sec &&
-           s->st_ctim.tv_nsec == now.st_ctim.tv_nsec;
+    return !stream->verified ||
+           deneb_print_job_identity_current(stream->fd, &stream->verified->original);
 }
 
 static ssize_t verified_read(deneb_gcode_stream_t *stream)
@@ -47,12 +53,22 @@ static ssize_t verified_read(deneb_gcode_stream_t *stream)
     for (size_t got = 0; got < want;) {
         if (v->cancel && atomic_load(v->cancel))
             return -1;
+        /* Only the admission worker can be cancelled. Its stream owns
+         * the allocation before entering this cancellation point. */
+        if (v->cancel)
+            pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
         ssize_t n = pread(stream->fd, v->block + got, want - got, v->offset + (off_t)got);
+        if (v->cancel)
+            pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0)
             return -1;
         got += (size_t)n;
+    }
+    if (v->review && v->offset < DENEB_REVIEW_BYTES) {
+        size_t left = DENEB_REVIEW_BYTES - (size_t)v->offset;
+        deneb_sha256_update(v->review, v->block, want < left ? want : left);
     }
     deneb_sha256_t sha;
     uint8_t digest[32];
@@ -149,7 +165,7 @@ static int stream_read_line(deneb_gcode_stream_t *stream, char *line,
 }
 
 int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, const struct stat *original,
-                              const atomic_bool *cancel, unsigned long *error_line)
+                              const char *review, const atomic_bool *cancel, unsigned long *error_line)
 {
     *error_line = 0;
     if (original->st_size < 0 || (uintmax_t)original->st_size > UINT32_MAX)
@@ -158,28 +174,42 @@ int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, const struct stat *or
     struct deneb_verified_blocks *v = calloc(1, sizeof(*v) + blocks * sizeof(v->hashes[0]));
     if (!v)
         return -1;
+    stream->verified = v;
     v->original = *original;
     v->cancel = cancel;
+    deneb_sha256_t review_hash;
+    if (*review) {
+        if (deneb_print_job_review_init(&review_hash, original))
+            return -2;
+        v->review = &review_hash;
+    }
     /* Use the actual parser, including whitespace, special rewrites and
      * their pending commands, without advancing the live stream. */
     deneb_gcode_stream_t trial = {.fd = stream->fd, .verified = v};
     char line[DENEB_PRINTSVC_MAX_GCODE_LINE];
     int rc = deneb_gcode_stream_next(&trial, line, sizeof(line));
     if (!rc) {
-        free(v);
+        v->review = NULL;
         return 1;
     }
     while (rc > 0)
         rc = deneb_gcode_stream_next(&trial, line, sizeof(line));
+    v->review = NULL;
     if (rc < 0) {
         if (!v->io_error)
             *error_line = trial.line_number;
-        free(v);
         return -1;
+    }
+    if (*review) {
+        uint8_t digest[32];
+        char actual[65];
+        deneb_sha256_final(&review_hash, digest);
+        deneb_sha256_hex(digest, actual);
+        if (strcmp(actual, review))
+            return -2;
     }
     v->offset = 0;
     v->cancel = NULL;
-    stream->verified = v;
     return 0;
 }
 

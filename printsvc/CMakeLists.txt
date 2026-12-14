@@ -311,7 +311,7 @@ if(BUILD_HOST_STUB)
         src/job_check.c src/job_control.c src/service.c src/service_context.c)
     target_compile_definitions(deneb-storage-tests PRIVATE DENEB_IMAGE_STORAGE)
     target_link_libraries(deneb-storage-tests PRIVATE deneb-printsvc-core
-        -Wl,--wrap=deneb_print_job_file_clear_active_thumbnail)
+        -Wl,--wrap=deneb_print_job_file_clear_active_thumbnail -Wl,--wrap=pread)
     add_test(NAME deneb-storage-tests COMMAND deneb-storage-tests)
     set_tests_properties(deneb-storage-tests PROPERTIES TIMEOUT 30)
 

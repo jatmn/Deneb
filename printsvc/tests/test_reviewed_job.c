@@ -16,7 +16,7 @@
 /* Hold a real preflight read until the service has processed Stop. */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate = PTHREAD_COND_INITIALIZER;
-static int block_read, entered;
+static int block_read, entered, stalled[2], change_review;
 
 /* Keep the active name private to this fixture. Exercise the real rename. */
 static const char active[] = "active.rgb565";
@@ -63,13 +63,22 @@ ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t pos)
 {
     pthread_mutex_lock(&lock);
     if (block_read) {
+        block_read = 0;
         entered = 1;
         pthread_cond_signal(&gate);
-        while (block_read)
-            pthread_cond_wait(&gate, &lock);
+        pthread_mutex_unlock(&lock);
+        /* No writer supplies data. Stop must interrupt this read. */
+        return read(stalled[0], buf, n);
     }
     pthread_mutex_unlock(&lock);
-    return __real_pread(fd, buf, n, pos);
+    ssize_t got = __real_pread(fd, buf, n, pos);
+    if (change_review && !pos && n > 4096 && got >= 8) {
+        /* Only alter the parser's read, leaving the preview and metadata
+         * intact. The changed bytes are still syntactically valid. */
+        ((char *)buf)[7] = '3';
+        change_review = 0;
+    }
+    return got;
 }
 
 /* A future rewrite refusal must be caught even when the opcode is legal. */
@@ -81,11 +90,15 @@ int __wrap_deneb_gcode_rewrite_special(const char *line, deneb_gcode_rewrite_t *
 
 /* Simulate a filesystem whose timestamp granularity misses an edit. */
 static struct stat original;
-static int mask_times;
+static int mask_times, contend_after_stat;
 int __real_fstat(int fd, struct stat *s);
 int __wrap_fstat(int fd, struct stat *s)
 {
     int rc = __real_fstat(fd, s);
+    if (!rc && contend_after_stat) {
+        contend_after_stat = 0;
+        assert(open("sample.gcode", O_WRONLY | O_NONBLOCK) < 0 && errno == EAGAIN);
+    }
     if (!rc && mask_times) {
         s->st_mtim = original.st_mtim;
         s->st_ctim = original.st_ctim;
@@ -251,6 +264,11 @@ static void check_admission(void)
     assert(strstr(svc.status.error.detail, "line 3"));
 
     fixture(1);
+    int writer = open("sample.gcode", O_WRONLY | O_NONBLOCK);
+    assert(writer >= 0);
+    refuse(job);
+    assert(!svc.flow.sent_count && !close(writer));
+    assert(!pipe(stalled));
     pthread_mutex_lock(&lock);
     block_read = 1;
     pthread_mutex_unlock(&lock);
@@ -264,14 +282,19 @@ static void check_admission(void)
     assert(!svc.job_active && !svc.abort_cleanup_pending && !svc.flow.sent_count);
     assert(svc.job_stream.fd < 0 && svc.status.state == DENEB_PRINT_STATE_IDLE);
 
-    refuse(job); /* A stuck worker cannot stack another reader. */
-    assert(strstr(svc.status.error.detail, "still stopping"));
-    pthread_mutex_lock(&lock);
-    block_read = 0;
-    pthread_cond_signal(&gate);
-    pthread_mutex_unlock(&lock);
+    /* A fresh check can start while the pipe is still open and empty. */
     restart(job);
     assert(!finish_check());
+    assert(!close(stalled[0]) && !close(stalled[1]));
+    contend_after_stat = 1;
+    assert(deneb_print_service_poll_job(&svc) < 0);
+    assert(!contend_after_stat && !svc.job_active && !svc.flow.sent_count && svc.job_stream.fd < 0);
+    assert(!truncate("sample.gcode", 5));
+
+    /* Losing the lease must fail closed even without a competing open. */
+    fixture(1);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(!finish_check() && deneb_gcode_stream_end_prepare(&svc.job_stream));
     assert(!truncate("sample.gcode", 5));
     assert(deneb_print_service_poll_job(&svc) < 0);
     assert(!svc.job_active && !svc.flow.sent_count && svc.job_stream.fd < 0);
@@ -283,6 +306,8 @@ static void check_admission(void)
     mask_times = 1;
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
     assert(!finish_check());
+    /* Once preparation ends, streamed block hashes guard later edits. */
+    assert(deneb_gcode_stream_end_prepare(&svc.job_stream));
     int changed = open("sample.gcode", O_WRONLY);
     assert(changed >= 0 && pwrite(changed, "9", 1, original.st_size - 2) == 1);
     assert(!close(changed));
@@ -301,6 +326,11 @@ static void check_admission(void)
     assert(svc.heater_wait.active && svc.status.bed_t_set == 40 && svc.status.head_t_set == 175);
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
     assert(!strcmp(line, "G1 X1"));
+    /* A writer after the first preparation command takes the Stop path. */
+    assert(open("sample.gcode", O_WRONLY | O_NONBLOCK) < 0 && errno == EAGAIN);
+    assert(deneb_print_service_poll_job(&svc) < 0 && svc.abort_requested);
+    assert(!deneb_print_service_poll_job(&svc));
+    assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.heater_wait.active);
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
 }
@@ -334,6 +364,22 @@ int main(void)
     assert(!unlink("sample.gcode") && !close(fd));
 
     mask_times = 0;
+    /* The token ends at the metadata lookahead even for longer jobs. */
+    FILE *large = fopen("sample.gcode", "w");
+    assert(large && fprintf(large, "G1 X1\n;%*s\n", (int)DENEB_REVIEW_BYTES, "") > 0);
+    assert(!fclose(large));
+    fd = open("sample.gcode", O_RDONLY);
+    assert(fd >= 0 && deneb_print_job_review(fd, &meta, token) >= 0 && !close(fd));
+    assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
+    change_review = 1;
+    refuse(frame);
+    assert(!change_review && strstr(svc.status.error.detail, "reviewed print file changed"));
+    assert(!svc.flow.sent_count && !svc.heater_wait.active);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!finish_check() && svc.job_active);
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+
     fixture(3);
     fd = open("sample.gcode", O_RDONLY);
     assert(fd >= 0 && !deneb_print_job_review(fd, &meta, token));

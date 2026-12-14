@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "job_check.h"
-#include "print_job_review.h"
 
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -16,6 +16,7 @@
  * kernel I/O. No worker ever references the service or the caller's command. */
 static atomic_flag occupied = ATOMIC_FLAG_INIT;
 struct deneb_job_check {
+    pthread_t worker;
     atomic_bool released, large;
     char path[256], review[65];
     deneb_gcode_stream_t stream;
@@ -26,8 +27,9 @@ struct deneb_job_check {
     deneb_job_check_result_t result;
 };
 
-static void dispose(struct deneb_job_check *check)
+static void dispose(void *arg)
 {
+    struct deneb_job_check *check = arg;
     if (check->result.thumbnail[0])
         unlink(check->result.thumbnail);
     if (check->stream.fd >= 0)
@@ -68,6 +70,12 @@ static deneb_error_t inspect(struct deneb_job_check *check)
     struct stat original;
     if (fstat(stream->fd, &original) || !S_ISREG(original.st_mode))
         return deneb_error_make(DENEB_ERROR_STORAGE, "failed to read print job file");
+    /* Refuse existing writers and hold off new ones through preparation.
+     * SIGURG is ignored by default. Poll F_GETLEASE for break requests
+     * without installing a process-wide SIGIO handler. */
+    if (fcntl(stream->fd, F_SETSIG, SIGURG) ||
+        fcntl(stream->fd, F_SETLEASE, F_RDLCK))
+        return deneb_error_make(DENEB_ERROR_STORAGE, "cannot protect print job from changes");
     if (original.st_size > 16384)
         atomic_store(&check->large, true);
 
@@ -75,19 +83,11 @@ static deneb_error_t inspect(struct deneb_job_check *check)
     deneb_print_job_file_metadata_init(&meta);
     char proc[48];
     snprintf(proc, sizeof(proc), "/proc/self/fd/%d", stream->fd);
-    int result;
-    if (check->review[0]) {
-        char actual[65];
-        result = deneb_print_job_review(stream->fd, &meta, actual);
-        if (result < 0 || strcmp(check->review, actual) ||
-            !deneb_print_job_file_has_extension(check->path, ".gcode"))
-            return deneb_error_make(DENEB_ERROR_COMMAND, "reviewed print file changed");
-    } else {
-        /* Never reopen a possibly replaced directory entry for metadata. */
-        result = deneb_print_job_file_metadata_load(proc, &meta);
-        if (result < 0)
-            return deneb_error_make(DENEB_ERROR_STORAGE, "failed to read print job file");
-    }
+    if (check->review[0] && !deneb_print_job_file_has_extension(check->path, ".gcode"))
+        return deneb_error_make(DENEB_ERROR_COMMAND, "reviewed print file changed");
+    int result = deneb_print_job_file_metadata_load(proc, &meta);
+    if (result < 0)
+        return deneb_error_make(DENEB_ERROR_STORAGE, "failed to read print job file");
     char reason[256] = "";
     if (deneb_print_job_file_check_build_volume(&meta, reason, sizeof(reason)) < 0)
         return deneb_error_make(DENEB_ERROR_COMMAND, reason);
@@ -95,7 +95,9 @@ static deneb_error_t inspect(struct deneb_job_check *check)
         check->result.seconds = meta.print_time_seconds;
 
     unsigned long line;
-    int rc = deneb_gcode_stream_check(stream, &original, &check->released, &line);
+    int rc = deneb_gcode_stream_check(stream, &original, check->review, &check->released, &line);
+    if (rc == -2)
+        return deneb_error_make(DENEB_ERROR_COMMAND, "reviewed print file changed");
     if (rc > 0)
         return deneb_error_make(DENEB_ERROR_COMMAND, "print job has no commands");
     if (rc < 0) {
@@ -109,13 +111,18 @@ static deneb_error_t inspect(struct deneb_job_check *check)
         if (!deneb_gcode_stream_current(stream))
             return deneb_error_make(DENEB_ERROR_STORAGE, "print job changed or unreadable");
     }
+    if (!deneb_gcode_stream_protected(stream))
+        return deneb_error_make(DENEB_ERROR_STORAGE, "print job write requested");
     return (deneb_error_t){0};
 }
 
 static void *run_check(void *arg)
 {
     struct deneb_job_check *check = arg;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+    pthread_cleanup_push(dispose, check);
     check->error = inspect(check);
+    pthread_cleanup_pop(0);
     /* Last owner disposes. The exchange publishes all fields to poll, or
      * observes cancellation and cleans up after the blocked read returns. */
     if (atomic_exchange(&check->released, true))
@@ -127,8 +134,16 @@ void deneb_job_check_cancel(deneb_print_service_t *svc)
 {
     struct deneb_job_check *check = svc->job_check;
     svc->job_check = NULL;
-    if (check && atomic_exchange(&check->released, true))
+    if (!check)
+        return;
+    /* Keep the thread ID joinable until after cancellation. Once the
+     * service releases ownership the worker may immediately free check. */
+    pthread_t worker = check->worker;
+    if (atomic_exchange(&check->released, true))
         dispose(check);
+    else
+        pthread_cancel(worker);
+    pthread_detach(worker);
 }
 
 int deneb_job_check_poll(deneb_print_service_t *svc, deneb_job_check_result_t *result)
@@ -136,6 +151,7 @@ int deneb_job_check_poll(deneb_print_service_t *svc, deneb_job_check_result_t *r
     struct deneb_job_check *check = svc->job_check;
     if (!atomic_load(&check->released))
         return 1;
+    pthread_detach(check->worker);
     svc->job_check = NULL;
     int failed = check->error.code != DENEB_ERROR_NONE;
     if (failed) {
@@ -174,16 +190,7 @@ int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd
     atomic_init(&check->large, false);
     snprintf(check->path, sizeof(check->path), "%s", cmd->file);
     snprintf(check->review, sizeof(check->review), "%s", cmd->review);
-    pthread_attr_t attr;
-    pthread_t thread;
-    int rc = pthread_attr_init(&attr);
-    if (!rc) {
-        rc = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-        if (!rc)
-            rc = pthread_create(&thread, &attr, run_check, check);
-        pthread_attr_destroy(&attr);
-    }
-    if (rc) {
+    if (pthread_create(&check->worker, NULL, run_check, check)) {
         dispose(check);
         goto failed;
     }

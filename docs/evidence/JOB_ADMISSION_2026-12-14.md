@@ -33,8 +33,19 @@ image. The no-thumbnail case used the real decoder on a G-code fixture
 named `sample.ufp`. These checks cover publication and cleanup, not
 decoding a real archive on the printer.
 
-Admission uses one worker. Once preparation starts, stream reads are
-synchronous. The blocked-read test covers Stop during admission only.
+The follow-up host tests refused a file with an open writer. They also
+attempted a nonblocking write open immediately after the pre-home stat.
+The open returned `EAGAIN` and no job command was sent. A write request
+after the first preparation command triggered Stop. The reviewed-job
+fixture changed a byte in the parser buffer while leaving the metadata
+read unchanged. The service rejected the mismatched token and accepted
+the original file, which extended past the review window.
+
+Two fixtures held admission reads on empty pipes. Stop allowed a new
+check and released the simulated card lock without data or EOF from the
+pipe. This covers interruptible reads. Uninterruptible kernel I/O can
+still delay cleanup. Stream reads during printing remain synchronous.
+Printer filesystem lease support and timing remain untested.
 
 These tests cover admission under the [runtime command rules](../SLICER_COMPATIBILITY.md#job-checks-in-the-full-print-service).
 They do not establish target behavior, safe tool paths or first-layer quality.

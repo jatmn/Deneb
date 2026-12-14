@@ -424,6 +424,18 @@ static void check_acceptance(void)
 /* The fixture never touches the system thumbnail. */
 void __wrap_deneb_print_job_file_clear_active_thumbnail(void) {}
 
+static int admission_pipe[2], read_ready[2];
+static atomic_bool stall_job;
+ssize_t __real_pread(int fd, void *buf, size_t size, off_t offset);
+ssize_t __wrap_pread(int fd, void *buf, size_t size, off_t offset)
+{
+    if (atomic_exchange(&stall_job, false)) {
+        assert(write(read_ready[1], "x", 1) == 1);
+        return read(admission_pipe[0], buf, size);
+    }
+    return __real_pread(fd, buf, size, offset);
+}
+
 static int accept_small(deneb_print_service_t *svc, const deneb_command_t *cmd,
                         char *reply, size_t size)
 {
@@ -464,14 +476,18 @@ static void check_job(void)
     assert(strstr(reply, "line 2") && !deneb_background_action_running(SD_LOCK));
     FILE *job = fopen(cmd.file, "w");
     assert(job && fprintf(job, ";%32768s\nG11\n", "") > 0 && !fclose(job));
+    assert(!pipe(admission_pipe) && !pipe(read_ready));
+    atomic_store(&stall_job, true);
     assert(!deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)));
     assert(svc.job_check);
-    while (!deneb_background_action_running(SD_LOCK))
-        usleep(1000);
+    char ready;
+    assert(read(read_ready[0], &ready, 1) == 1 && deneb_background_action_running(SD_LOCK));
     assert(!deneb_job_control_abort(&svc, reply, sizeof(reply)));
-    /* The cancelled worker keeps its lease until its final read returns. */
+    /* No data or EOF arrives before cancellation releases the card. */
     while (deneb_background_action_running(SD_LOCK))
         usleep(1000);
+    assert(!close(admission_pipe[0]) && !close(admission_pipe[1]));
+    assert(!close(read_ready[0]) && !close(read_ready[1]));
     assert(!svc.flow.sent_count);
     while (deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply))) {
         assert(strstr(reply, "previous file check still stopping"));

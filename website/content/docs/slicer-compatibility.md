@@ -104,9 +104,11 @@ must be versioned against the Deneb host and controller protocol versions.
 Use one command per line and start comments with a semicolon. The development
 job reader rejects parenthesized comments, multiple G or M commands on a
 line, and `M302` overrides of the minimum extrusion temperature. The full
-service checks the whole file before job homing or heating. It checks again
-while printing. If the file changes after the first check, the printer
-may already have run earlier commands when it detects the change.
+service checks the whole file before job homing or heating. Finish copying
+the file and close any editor before starting. Deneb refuses to start if
+it cannot prevent writes during preparation. It checks the file again
+as it prints. Earlier commands may already have run when it detects a
+later change.
 
 These guidelines are for profile development only. No third-party profile
 is approved for release.
@@ -152,5 +154,6 @@ fixtures prove the combined behavior.
 <div class="deneb-callout deneb-callout-warn">
   <p class="deneb-callout-title">Keep firmware retraction off</p>
   <p>The full print service under development checks the file before job homing or heating. It rejects <code>G10</code> and <code>G11</code> and omits them from its own sequences. A large job can appear as Preparing while Deneb checks the remaining lines. Stop cancels the check.</p>
+  <p>If storage stops responding, Stop cancels the job. You may need to wait for the last read to finish before starting another job or using card maintenance.</p>
   <p>Host tests cover this check. Priming and first-layer behavior still need printer testing. The check cannot establish that a tool path or temperature is safe.</p>
 </div>
