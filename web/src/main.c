@@ -344,7 +344,9 @@ static void sse_push_status(uint64_t now_ms)
         return;
     sse_last_push_ms = now_ms;
 
-    static const char keepalive[] = ":\n\n";
+    /* EventSource hides comments. A named event lets the dashboard detect
+     * a silent link loss without sending or rendering another snapshot. */
+    static const char keepalive[] = "event: ping\ndata: 1\n\n";
     size_t event_len;
     uint64_t revision;
     const char *event = backend_zmq_get_status_event(&event_len, &revision);
@@ -352,18 +354,18 @@ static void sse_push_status(uint64_t now_ms)
     for (int i = 0; i < sse_client_count; i++) {
         int fd = sse_clients[i].fd;
         bool changed = event && revision != sse_clients[i].revision;
-        if (!changed && now_ms - sse_clients[i].last_write_ms < SSE_KEEPALIVE_MS)
+        if (event && !changed && now_ms - sse_clients[i].last_write_ms < SSE_KEEPALIVE_MS)
             continue;
 
         const char *data = changed ? event : keepalive;
         size_t len = changed ? event_len : sizeof(keepalive) - 1;
-        if (write(fd, data, len) == (ssize_t)len) {
+        if (event && write(fd, data, len) == (ssize_t)len) {
             if (changed)
                 sse_clients[i].revision = revision;
             sse_clients[i].last_write_ms = now_ms;
         } else {
-            /* A slow reader must reconnect rather than receive a truncated
-             * event or retain a slot indefinitely. No per-client buffers. */
+            /* A missing snapshot or blocked write requires a reconnect.
+             * A ping must never keep an unsendable status looking live. */
             epoll_ctl(epoll_fd, EPOLL_CTL_DEL, fd, NULL);
             close(fd);
             sse_remove_client(fd);

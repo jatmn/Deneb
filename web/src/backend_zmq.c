@@ -116,7 +116,7 @@ bool backend_zmq_poll(void) { return false; }
 const printer_state_t *backend_zmq_get_state(void) { return &state; }
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
-    static const char event[] = "data: {}\n\n";
+    static const char event[] = "data: {\"status\":\"idle\"}\n\n";
     *len = sizeof(event) - 1;
     *revision = 1;
     return event;

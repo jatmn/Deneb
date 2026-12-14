@@ -298,7 +298,12 @@ The browser no longer downloads the other touchscreen strings.
 
 ## Deneb Extensions
 
-- `GET /api/v1/deneb/events` — SSE stream (1 Hz status updates)
+- `GET /api/v1/deneb/events` — SSE stream. Changed status is sent at
+  most four times a second. After 500 ms without a change the server
+  sends a named `ping` event instead of a comment. This adds 18 bytes
+  per idle heartbeat, up to 144 bytes per second across four clients.
+  A ping extends the browser's five-second deadline only after the
+  first valid status. A missing server snapshot closes the stream.
 - `GET /api/v1/deneb/locale/{lang}` — browser labels (`web.*` and `status.heating`).
 - `GET /api/v1/deneb/version` — Deneb version info
 - `POST /api/v1/deneb/setup` — First-connect setup

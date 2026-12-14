@@ -10,10 +10,9 @@ Deneb.api = {
     token: localStorage.getItem('deneb_token'),
     tokenExpiry: parseInt(localStorage.getItem('deneb_token_expiry') || '0', 10),
     sseSource: null,
-    sseRetry: null,
+    sseTimer: null,
     sseHasSnapshot: false,
-    statusSequence: 0,
-    lastStatusSequence: 0,
+    statusPoll: null,
     statusCallbacks: [],
 
     request: function(method, path, body, signal) {
@@ -64,7 +63,7 @@ Deneb.api = {
             });
     },
 
-    get: function(path) { return this.request('GET', path); },
+    get: function(path, signal) { return this.request('GET', path, null, signal); },
     post: function(path, body, signal) { return this.request('POST', path, body, signal); },
     put: function(path, body) { return this.request('PUT', path, body); },
 
@@ -108,34 +107,49 @@ Deneb.api = {
         var self = this;
         var source = new EventSource(url);
         this.sseSource = source;
-        source.onmessage = function(e) {
-            if (self.sseSource !== source) return;
-            try {
-                var data = JSON.parse(e.data);
-                self.sseHasSnapshot = true;
-                self.lastStatusSequence = ++self.statusSequence;
-                for (var i = 0; i < self.statusCallbacks.length; i++) {
-                    self.statusCallbacks[i](data);
-                }
-            } catch(err) {}
-        };
-        source.onerror = function() {
+        function reconnect() {
             if (self.sseSource !== source) return;
             self.disconnectSSE();
             self.pollStatus();
-            self.sseRetry = setTimeout(function() {
-                self.sseRetry = null;
+            self.sseTimer = setTimeout(function() {
+                self.sseTimer = null;
                 self.connectSSE();
             }, 3000);
+        }
+        /* The API sends a status change or a ping every 500 ms. Ethernet
+         * can go silent without the browser receiving an error. */
+        function armDeadline() {
+            if (self.sseTimer !== null) clearTimeout(self.sseTimer);
+            self.sseTimer = setTimeout(reconnect, 5000);
+        }
+        armDeadline();
+        source.onerror = reconnect;
+        source.addEventListener('ping', function() {
+            if (self.sseSource === source && self.sseHasSnapshot) armDeadline();
+        });
+        source.onmessage = function(e) {
+            if (self.sseSource !== source) return;
+            var data;
+            try {
+                data = JSON.parse(e.data);
+            } catch(err) {
+                return reconnect();
+            }
+            if (!data || typeof data.status !== 'string') return reconnect();
+            armDeadline();
+            self.cancelStatusPoll();
+            self.sseHasSnapshot = true;
+            for (var i = 0; i < self.statusCallbacks.length; i++) {
+                self.statusCallbacks[i](data);
+            }
         };
     },
 
     disconnectSSE: function() {
-        /* Retire outstanding fallback polls with the stream that requested them. */
-        this.lastStatusSequence = ++this.statusSequence;
-        if (this.sseRetry !== null) {
-            clearTimeout(this.sseRetry);
-            this.sseRetry = null;
+        this.cancelStatusPoll();
+        if (this.sseTimer !== null) {
+            clearTimeout(this.sseTimer);
+            this.sseTimer = null;
         }
         if (this.sseSource) {
             this.sseSource.close();
@@ -160,14 +174,24 @@ Deneb.api = {
         }
     },
 
-    /* Poll status via GET when SSE is not available */
+    cancelStatusPoll: function() {
+        var poll = this.statusPoll;
+        if (!poll) return;
+        this.statusPoll = null;
+        clearTimeout(poll.timer);
+        poll.controller.abort();
+    },
+
+    /* Retire a stuck GET before the next stream attempt. */
     pollStatus: function() {
         if (this.sseHasSnapshot) return;
+        this.cancelStatusPoll();
         var self = this;
-        var sequence = ++this.statusSequence;
+        var poll = this.statusPoll = {controller: new window.AbortController()};
         function show(data) {
-            if (sequence < self.lastStatusSequence) return;
-            self.lastStatusSequence = sequence;
+            if (self.statusPoll !== poll) return;
+            clearTimeout(poll.timer);
+            self.statusPoll = null;
             for (var i = 0; i < self.statusCallbacks.length; i++) {
                 self.statusCallbacks[i](data);
             }
@@ -175,7 +199,11 @@ Deneb.api = {
         function unavailable() {
             show({status: 'offline', connected: false, serviceUnavailable: true});
         }
-        return this.get('/printer').then(function(data) {
+        poll.timer = setTimeout(function() {
+            poll.controller.abort();
+            unavailable();
+        }, 2500);
+        return this.get('/printer', poll.controller.signal).then(function(data) {
             if (!data || typeof data.status !== 'string') return unavailable();
             show(data);
         }, unavailable);

@@ -170,6 +170,7 @@ static void test_http_wait(void)
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
     snapshot_requests++;
+    if (!status_event[0]) return NULL;
     *len = strlen(status_event);
     *revision = status_revision;
     return status_event;
@@ -240,7 +241,7 @@ int main(void)
     now += SSE_KEEPALIVE_MS;
     sse_push_status(now);
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
-        assert_event(peers[i][1], ":\n\n");
+        assert_event(peers[i][1], "event: ping\ndata: 1\n\n");
 
     ++status_revision;
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
@@ -262,6 +263,16 @@ int main(void)
     assert(sse_client_count == 0);
     assert(fcntl(slow[0], F_GETFD) == -1 && errno == EBADF);
     close(slow[1]);
+
+    /* A failed snapshot cannot extend a dashboard's last good reading. */
+    int stale[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, stale) == 0);
+    sse_register_client(stale[0], status_revision);
+    status_event[0] = '\0';
+    sse_push_status(now + SSE_PUSH_INTERVAL_MS + SSE_KEEPALIVE_MS);
+    assert(sse_client_count == 0);
+    assert(recv(stale[1], fill, 1, MSG_DONTWAIT) == 0);
+    close(stale[1]);
 
     char path[108], lock[116];
     snprintf(path, sizeof(path), "%s/api-%ld.sock", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (long)getpid());
