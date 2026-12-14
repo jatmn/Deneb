@@ -238,12 +238,13 @@ static bool recoverable_stage(int fd)
 {
     struct stat st;
     deneb_diag_event_t record;
-    if (fstat(fd, &st) || st.st_size <= 0 || st.st_size >= (off_t)sizeof(record.text) ||
-        !deneb_sd_log_file_valid(log_dir, fd, &st, false) ||
-        read_log(fd, record.text, (size_t)st.st_size, 0))
+    const off_t offset = sizeof(DENEB_SD_LOG_HEADER) - 1;
+    if (fstat(fd, &st) || st.st_size <= offset || st.st_size - offset >= (off_t)sizeof(record.text) ||
+        !deneb_sd_log_file_valid(log_dir, fd, &st, false))
         return false;
-    return !memchr(record.text, '\0', (size_t)st.st_size) &&
-           memchr(record.text, '\n', (size_t)st.st_size) == record.text + st.st_size - 1;
+    size_t length = (size_t)(st.st_size - offset);
+    return !read_log(fd, record.text, length, offset) && !memchr(record.text, '\0', length) &&
+           memchr(record.text, '\n', length) == record.text + length - 1;
 }
 
 static int stage_log(int flags)
@@ -303,6 +304,9 @@ static int open_log_file(const char *path, int create, off_t *size)
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
 #ifdef DENEB_PRINTSVC_SD_LOG
         !deneb_sd_log_file_valid(log_dir, fd, &st, created) ||
+        /* Tail compaction would discard the ownership header. The SD
+         * writer rotates before this limit, so refuse oversized files. */
+        st.st_size > DENEB_DIAG_GENERATION_BYTES ||
 #endif
         normalize_log(fd, &st.st_size) != 0 ||
         (create && fcntl(fd, F_SETFL, O_APPEND | O_NONBLOCK) != 0)) {
@@ -314,6 +318,17 @@ static int open_log_file(const char *path, int create, off_t *size)
         return -1;
     }
     *size = st.st_size;
+#ifdef DENEB_PRINTSVC_SD_LOG
+    if (created) {
+        size_t written = 0;
+        if (append_bytes(fd, DENEB_SD_LOG_HEADER, sizeof(DENEB_SD_LOG_HEADER) - 1, &written)) {
+            discard_stage(fd);
+            close(fd);
+            return -1;
+        }
+        *size = (off_t)written;
+    }
+#endif
     return fd;
 }
 

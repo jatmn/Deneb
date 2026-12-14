@@ -44,6 +44,7 @@
   "status.no_file": "No treasure map loaded",
   "print.no_files": "No scrolls found in the hold",
   "print.local_incomplete": "Hold search unfinished",
+  "print.limit": "Only the first 32 scrolls on deck",
   "print.start": "Set Sail!",
   "print.pause": "Drop Anchor",
   "print.resume": "Hoist the Colors",

@@ -30,6 +30,21 @@ static void check_file_sources(void)
     assert(file_count == 1);
     fail_read = true;
     assert(!strcmp(scan_device_files(), "update.incomplete") && !file_count && !fail_read);
+    char name[48];
+    for (int i = 0; i <= MAX_FILES; ++i) {
+        snprintf(name, sizeof(name), "usb/job%d.gcode", i);
+        file = fopen(name, "wx");
+        assert(file && !fclose(file));
+        if (i + 1 == MAX_FILES)
+            assert(!scan_device_files() && file_count == MAX_FILES);
+    }
+    assert(!strcmp(scan_device_files(), "print.limit") && file_count == MAX_FILES);
+    for (int i = 0; i < file_count; ++i)
+        assert(!strncmp(file_entries[i].path, "usb/job", 7));
+    for (int i = 0; i <= MAX_FILES; ++i) {
+        snprintf(name, sizeof(name), "usb/job%d.gcode", i);
+        assert(!unlink(name));
+    }
     assert(!rmdir("usb"));
     fail_read = true;
     assert(!strcmp(scan_device_files(), "print.local_incomplete") && !file_count && !fail_read);

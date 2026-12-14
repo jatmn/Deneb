@@ -273,7 +273,9 @@ static void recover_first_record(void)
         FILE *file = fopen(path, "wx");
         assert(file);
         if (i == 1 || i == 15)
-            assert(fputs("event=log_open component=deneb-printsvc", file) >= 0);
+            assert(fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc", file) >= 0);
+        if (i == 2)
+            assert(fputs("event=log_open component=deneb-printsvc\n", file) >= 0);
         if (i == 15)
             assert(fputs(" recovered=yes\n", file) >= 0);
         assert(!fclose(file));
@@ -320,11 +322,18 @@ int main(void)
         assert(!close(open(slots[i], O_WRONLY | O_CREAT | O_EXCL, 0600)));
         assert(!attempt() && !bytes(slots[i]) && !unlink(slots[i]));
         assert(access(CURRENT, F_OK));
+        /* An exported log line can match the old component filter. */
+        static const char unrelated[] = "event=log_open component=deneb-printsvc\nprivate notes";
+        FILE *other_log = fopen(slots[i], "wx");
+        assert(other_log && fputs(unrelated, other_log) >= 0 && !fclose(other_log));
+        assert(!attempt() && bytes(slots[i]) == sizeof(unrelated) - 1);
+        assert(contains(slots[i], "private notes") && !unlink(slots[i]));
+        assert(access(CURRENT, F_OK));
         assert(!symlink("../../unrelated", slots[i]));
         assert(!attempt() && !unlink(slots[i]));
         /* A valid record still must not authorize writing a second name. */
         FILE *valid = fopen("retained", "w");
-        assert(valid && fputs("event=log_open component=deneb-printsvc\n", valid) >= 0);
+        assert(valid && fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n", valid) >= 0);
         assert(!fclose(valid));
         off_t before = bytes("retained");
         assert(!link("retained", slots[i]));
@@ -340,7 +349,7 @@ int main(void)
 
     /* A full current file rotates on the next event, even after restart. */
     FILE *full = fopen(CURRENT, "w");
-    assert(full && fputs("event=log_open component=deneb-printsvc\n", full) >= 0);
+    assert(full && fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n", full) >= 0);
     assert(!fseek(full, GENERATION - 1, SEEK_SET));
     assert(fputc('\n', full) >= 0 && !fclose(full));
     assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));

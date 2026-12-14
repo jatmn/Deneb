@@ -98,6 +98,8 @@ int main(int argc, char **argv)
         assert(*local && strcmp(local, "print.local_incomplete"));
         assert(*usb && strcmp(usb, "update.incomplete") && strcmp(local, usb));
         bool english = !strcmp(languages[i].code, "en");
+        const char *limit = locale_get("print.limit");
+        assert(strstr(limit, "32") && (!strcmp(limit, "Showing only the first 32 files")) == english);
         assert((!strcmp(local, "Local file scan incomplete")) == english);
         assert((!strcmp(usb, "USB scan incomplete")) == english);
         assert(strcmp(locale_get("print_conflict.required"), "File requires") == 0);

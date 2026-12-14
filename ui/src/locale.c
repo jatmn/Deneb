@@ -109,6 +109,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"status.no_file", "No file loaded"},
     {"print.no_files", "No printable files found"},
     {"print.local_incomplete", "Local file scan incomplete"},
+    {"print.limit", "Showing only the first 32 files"},
     {"storage.install", "Switch off and install a microSD card.\n4 GB minimum, 8 GB recommended."},
     {"storage.changed", "Card changed. No data erased. Switch off and reinstall the accepted microSD card."},
     {"storage.empty", "Blank card verified. This test image cannot prepare it. Switch off and fit another card.\n4 GB minimum, 8 GB recommended."},

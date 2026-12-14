@@ -74,6 +74,10 @@ color. Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.
 
+The normal Print screen shows the first 32 printable files and warns
+when there are more. If a USB scan fails, it shows an error and keeps
+local jobs out of the list.
+
 Tap a fault for details. If the link drops during a print, check the
 printer before taking action. Reconnection alone cannot confirm whether
 a print finished. The LAN request badge shows recent control attempts
