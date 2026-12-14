@@ -23,6 +23,16 @@ static void check_rejected_locale_path(const char *lang, const char *filename)
     assert(unlink(filename) == 0);
 }
 
+static void check_light_format(const char *format, bool has_state)
+{
+    const char *percent = strchr(format, '%');
+    if (has_state) {
+        assert(percent && !strncmp(percent, "%s", 2));
+        percent = strchr(percent + 2, '%');
+    }
+    assert(percent && !strcmp(percent, "%d%%"));
+}
+
 static void test_overlay(void)
 {
     char directory[] = "./deneb-locale-XXXXXX";
@@ -109,6 +119,16 @@ int main(int argc, char **argv)
         assert((!strcmp(pending, "Waiting for USB to retry review...")) == english);
         const char *light = locale_get("frame_lighting.unknown");
         const char *save = locale_get("frame_lighting.save_unknown");
+        const char *setting = locale_get("frame_lighting.setting_fmt");
+        const char *saved = locale_get("frame_lighting.status_fmt");
+        const char *brightness = locale_get("frame_lighting.brightness_fmt");
+        check_light_format(setting, true);
+        check_light_format(saved, true);
+        check_light_format(brightness, false);
+        assert(strcmp(setting, saved));
+        assert((!strcmp(setting, "Setting: %s at %d%%")) == english);
+        assert((!strcmp(saved, "Saved: %s at %d%%")) == english);
+        assert((!strcmp(brightness, "Brightness: %d%%")) == english);
         assert(*light && *save && strcmp(light, save));
         assert((!strcmp(light, "Light unknown. Choose On or Off.")) == english);
         assert((!strcmp(save, "Save unconfirmed. Choose On or Off.")) == english);

@@ -157,6 +157,7 @@
   "level.step4": "Level Step 4",
   "level.finish": "Finish Leveling",
   "frame_lighting.on": "Frame Light On",
+  "frame_lighting.setting_fmt": "Setting: %s at %d%%",
   "frame_lighting.off": "Frame Light Off",
   "frame_lighting.brightness_fmt": "Brightness: %d%%",
   "frame_lighting.status_fmt": "Saved: %s at %d%%",

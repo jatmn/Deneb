@@ -85,7 +85,7 @@ static void update_brightness_label(int brightness)
                               brightness);
 }
 
-static void update_status_label(int result)
+static void update_status_label(int result, bool just_saved)
 {
     if (!status_label)
         return;
@@ -97,7 +97,8 @@ static void update_status_label(int result)
         return;
     }
     lv_label_set_text_fmt(status_label,
-                          locale_get("frame_lighting.status_fmt"),
+                          locale_get(just_saved ? "frame_lighting.status_fmt"
+                                                : "frame_lighting.setting_fmt"),
                           saved_light.enabled ? locale_get("diagnostics.on")
                                         : locale_get("diagnostics.off"),
                           saved_light.brightness);
@@ -135,7 +136,7 @@ static void change_light(int enabled, bool apply)
     }
     lv_slider_set_value(brightness_slider, saved_light.brightness, LV_ANIM_OFF);
     update_brightness_label(saved_light.brightness);
-    update_status_label(result);
+    update_status_label(result, result == 0);
 }
 
 static void light_cb(lv_event_t *e)
@@ -207,7 +208,7 @@ static lv_obj_t *frame_create(void)
     lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
     lv_obj_center(status_label);
-    update_status_label(0);
+    update_status_label(0, false);
 
     return frame_screen;
 }
@@ -241,7 +242,7 @@ static void startup_apply_timer_cb(lv_timer_t *timer)
     int result = apply_light_pwm(deneb_frame_light_output_brightness(&saved_light));
     if (result == DENEB_COMMAND_UNCONFIRMED) {
         light_warning = "frame_lighting.unknown";
-        update_status_label(0);
+        update_status_label(0, false);
     }
     if (!result || result == DENEB_COMMAND_UNCONFIRMED ||
         startup_apply_attempts >= STARTUP_APPLY_MAX_ATTEMPTS) {
