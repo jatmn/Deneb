@@ -472,11 +472,13 @@ int __wrap_socketpair(int domain, int type, int protocol, int *fds)
     return fail_queue ? -1 : __real_socketpair(domain, type, protocol, fds);
 }
 
-deneb_motion_fw_result_t __wrap_deneb_motion_firmware_ensure(
-    const char *hex, const char *cache, const char *programmer, int program)
+static unsigned receipt_checks;
+deneb_motion_fw_result_t __wrap_deneb_motion_firmware_check_cache(
+    const char *hex, const char *cache, char digest[65])
 {
-    assert(hex && cache && programmer && !program);
-    return DENEB_MOTION_FW_CACHE_MATCH;
+    assert(!strcmp(hex, "/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"));
+    assert(!strcmp(cache, "/etc/deneb/motion-controller-firmware.sha256") && digest);
+    return ++receipt_checks == 1 ? DENEB_MOTION_FW_PROGRAM_REQUIRED : DENEB_MOTION_FW_CACHE_MATCH;
 }
 
 int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic_t *stop)
@@ -491,12 +493,16 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
 static void service_shutdown(void)
 {
     char *argv[] = {"deneb-printsvc", "--dry-run", NULL};
+    char *program[] = {"deneb-printsvc", "--dry-run", "--program-motion-firmware", NULL};
     int saved = dup(STDERR_FILENO);
     int err = open("startup", O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(saved >= 0 && err >= 0 && dup2(err, STDERR_FILENO) >= 0 && !close(err));
     fail_queue = true;
+    assert(service_main(3, program) == 2 && !receipt_checks && !starts);
     assert(service_main(2, argv) == -1 && !deneb_sd_log_running());
+    assert(receipt_checks == 1);
     assert(!fflush(stderr) && contains("startup", "diagnostics unavailable at startup"));
+    assert(contains("startup", "no matching motion firmware receipt"));
     fail_queue = false;
     ready = false;
     assert(!deneb_diagnostics_log_open(NULL));

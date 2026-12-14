@@ -125,6 +125,40 @@ can confirm partition enumeration. Expect `no-writable-volume` for an
 otherwise eligible partitioned card because this RAM image does not
 mount it. Writable storage remains unproven.
 
+## Installed service filesystem
+
+Use this developer build to check the full service packages together before
+pairing them with an installable kernel. Start with a fresh work directory.
+
+```sh
+bash image/build.sh --installed-rootfs \
+    --work-dir build/openwrt-installed --output-dir build/installed
+```
+
+The local output includes `deneb-installed-rootfs.tar.gz`, the manifest,
+installed package metadata, resolved configuration and checksums. The
+archive contains only the filesystem. **Do not install it or put it on
+recovery media.** In the manual image workflow, `installed_rootfs` runs the
+build, audits and settings rehearsal without uploading the filesystem or
+generating the RAM image inventory. This profile permits a host toolchain
+cache and requires a fresh target build.
+
+The startup links select the full print service with microSD diagnostics,
+the touchscreen with first-run setup and saved settings, the HTTPS Web
+service and Cura discovery. The Web service starts the API. SSH and
+Digital Factory stay off at boot. The package includes the print macros and
+the stock controller file. The print service compares that file with a
+local receipt if available. A missing receipt produces a warning. This
+comparison cannot verify the firmware running on the controller. The
+service cannot invoke the old controller programmer.
+
+The filesystem check rejects preview components, preloaded owner state,
+unexpected service startup and missing or changed macros. Booting from
+flash, retaining settings across power loss, automatic USB media handling
+on the installed system, controller recovery and printing still need
+integration and hardware tests. The existing install candidate remains
+restricted to verification.
+
 ## Settings during an in-place update
 
 OpenWrt's normal settings backup includes UCI configuration, Dropbear

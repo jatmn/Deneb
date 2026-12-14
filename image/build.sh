@@ -45,6 +45,7 @@ stock_ram_verifier=0
 interactive_ram=0
 ethernet_ram=0
 install_candidate=0
+installed_rootfs=0
 avr_probe=0
 avr_program=0
 jobs=$(nproc 2>/dev/null || echo 1)
@@ -68,6 +69,7 @@ usage: image/build.sh [OPTIONS]
   --avr-probe        Full build for supervised controller readback only
   --avr-program      Full build for supervised stock controller programming
   --install-candidate  Full interactive preview plus a read-only SquashFS candidate
+  --installed-rootfs  Build the installed services as a filesystem archive only
   --interactive-ram  Full build with interactive menus and a read-only Web dashboard
   --ethernet-ram     Separate interactive RAM preview with wired DHCP at boot
   --stock-ram-verifier  Build the Step 2 diagnostic in a fresh work directory
@@ -122,6 +124,10 @@ while [ "$#" -gt 0 ]; do
             install_candidate=1
             shift
             ;;
+        --installed-rootfs)
+            installed_rootfs=1
+            shift
+            ;;
         --interactive-ram)
             interactive_ram=1
             shift
@@ -158,23 +164,24 @@ done
 
 # Reuse all interactive preview restrictions, including the fresh tree
 # and target-cache exclusion. Only the wired preview enables Ethernet.
-if (( interactive_ram + install_candidate + ethernet_ram > 1 )); then
+if (( interactive_ram + install_candidate + ethernet_ram + installed_rootfs > 1 )); then
     echo 'FAIL: select only one image profile' >&2
     exit 2
 fi
 if (( install_candidate || ethernet_ram )); then
     interactive_ram=1
 fi
-if (( avr_program )) && { (( avr_probe || interactive_ram || stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
+if (( avr_program )) && { (( avr_probe || interactive_ram || installed_rootfs || stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
     echo 'FAIL: --avr-program needs a full build without another diagnostic profile or target cache' >&2
     exit 1
 fi
-if (( avr_probe )) && { (( interactive_ram || stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
+if (( avr_probe )) && { (( interactive_ram || installed_rootfs || stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
     echo 'FAIL: --avr-probe needs a full build without another diagnostic profile or target cache' >&2
     exit 1
 fi
-if (( interactive_ram )) && { (( stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
+if (( interactive_ram || installed_rootfs )) && { (( stock_ram_verifier || incremental )) || [[ -n $build_cache_dir ]]; }; then
     profile=--interactive-ram
+    if (( installed_rootfs )); then profile=--installed-rootfs; fi
     if (( ethernet_ram )); then profile=--ethernet-ram; fi
     if (( install_candidate )); then profile=--install-candidate; fi
     echo "FAIL: $profile needs a full build without a target cache or stock verifier" >&2
@@ -309,6 +316,10 @@ fi
 
 if [[ -e $work_dir/.deneb-avr-probe ]] || { (( avr_probe || avr_program )) && [[ -d $work_dir/build_dir ]]; }; then
     echo 'FAIL: use a fresh work directory or --clean for an AVR diagnostic' >&2
+    exit 1
+fi
+if [[ -e $work_dir/.deneb-installed-rootfs ]] || { (( installed_rootfs )) && [[ -d $work_dir/build_dir ]]; }; then
+    echo 'FAIL: use a fresh work directory or --clean for the installed filesystem' >&2
     exit 1
 fi
 if [[ -d $work_dir/build_dir ]] && { (( interactive_ram )) || [[ -f $work_dir/.deneb-interactive-ram ]]; }; then
@@ -496,7 +507,12 @@ if (( avr_probe || avr_program )); then
     # Both manual profiles use the same GPIO 17 release level and ownership.
     ramboot_args+=(--avr-probe)
 fi
-if (( interactive_ram )); then
+if (( installed_rootfs )); then
+    touch "$work_dir/.deneb-installed-rootfs"
+    sed -i 's/^DENEB_INSTALLED:=OFF$/DENEB_INSTALLED:=ON/' "$work_dir/package/deneb/interactive.mk"
+    grep -Fxq 'DENEB_INSTALLED:=ON' "$work_dir/package/deneb/interactive.mk"
+    profile_args+=(--installed-rootfs)
+elif (( interactive_ram )); then
     touch "$work_dir/.deneb-interactive-ram"
     sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$work_dir/package/deneb/interactive.mk"
     grep -Fxq 'DENEB_RAM_PREVIEW:=ON' "$work_dir/package/deneb/interactive.mk"
@@ -522,10 +538,17 @@ if [ -n "$dl_dir" ]; then
 fi
 
 cp "$script_dir/config.seed" "$work_dir/.config"
-if (( ethernet_ram )); then
+if (( installed_rootfs )); then
+    # Build the real services without making a boot or sysupgrade image.
+    sed -i -e 's/^CONFIG_TARGET_ROOTFS_INITRAMFS=y$/# CONFIG_TARGET_ROOTFS_INITRAMFS is not set/' \
+        -e 's/^CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA=y$/CONFIG_TARGET_ROOTFS_TARGZ=y/' "$work_dir/.config"
+fi
+if (( ethernet_ram || installed_rootfs )); then
     # Skip OpenWrt's temporary router address before netifd starts DHCP.
     # This affects Linux preinit only. Bootloader recovery is unchanged.
     printf '\nCONFIG_PREINITOPT=y\nCONFIG_TARGET_PREINIT_DISABLE_FAILSAFE=y\n' >> "$work_dir/.config"
+fi
+if (( ethernet_ram )); then
     # The supervised service sampler reads private memory from smaps_rollup.
     printf 'CONFIG_KERNEL_PROC_PAGE_MONITOR=y\n' >> "$work_dir/.config"
 fi
@@ -551,15 +574,23 @@ forbid_config_y() {
 require_config_y CONFIG_TARGET_ramips
 require_config_y CONFIG_TARGET_ramips_mt76x8
 require_config_y CONFIG_TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect
-require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
-if (( ethernet_ram )); then
+if (( installed_rootfs )); then
+    forbid_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
+    require_config_y CONFIG_TARGET_ROOTFS_TARGZ
+    require_config_y CONFIG_PACKAGE_libuci
+    require_config_y CONFIG_PACKAGE_uci
+else
+    require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
+    require_config_y CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA
+fi
+if (( ethernet_ram || installed_rootfs )); then
     require_config_y CONFIG_TARGET_PREINIT_DISABLE_FAILSAFE
-    require_config_y CONFIG_KERNEL_PROC_PAGE_MONITOR
+    if (( ethernet_ram )); then require_config_y CONFIG_KERNEL_PROC_PAGE_MONITOR; fi
     require_config_y CONFIG_PACKAGE_netifd
     require_config_y CONFIG_PACKAGE_swconfig
     require_config_y CONFIG_BUSYBOX_DEFAULT_UDHCPC
 fi
-if (( interactive_ram )); then
+if (( interactive_ram || installed_rootfs )); then
     require_config_y CONFIG_PACKAGE_kmod-fs-ext4
     require_config_y CONFIG_PACKAGE_kmod-fs-vfat
     require_config_y CONFIG_PACKAGE_kmod-usb-storage
@@ -569,7 +600,6 @@ if (( install_candidate )); then
 else
     forbid_config_y CONFIG_TARGET_ROOTFS_SQUASHFS
 fi
-require_config_y CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA
 require_config_y CONFIG_PACKAGE_dropbear
 require_config_y CONFIG_LIGHTTPD_CRYPTOLIB_MBEDTLS
 require_config_y CONFIG_PACKAGE_wpa-supplicant-mbedtls
@@ -754,6 +784,10 @@ fi
 t0=$(date +%s)
 printf '==> Building kernel, packages, rootfs, and images (-j%s)\n' "$jobs"
 disabled_services="dropbear lighttpd deneb-web deneb-api deneb-mdns deneb-dfsvc"
+if (( installed_rootfs )); then
+    # deneb-web creates the TLS identity and owns the API startup.
+    disabled_services="dropbear lighttpd deneb-api deneb-dfsvc"
+fi
 (cd "$work_dir" && make -j"$jobs" DISABLED_SERVICES="$disabled_services" "${make_opts[@]}")
 record_stage world "$t0"
 
@@ -782,37 +816,14 @@ if [ "${#manifests[@]}" -ne 1 ]; then
         "$target_bin_dir" "${#manifests[@]}" >&2
     exit 1
 fi
-if [ "${#images[@]}" -ne 1 ]; then
-    printf 'FAIL: expected 1 ultimaker_um2-connect initramfs RAM-boot image in %s, found %d\n' \
-        "$target_bin_dir" "${#images[@]}" >&2
-    exit 1
-fi
-if [ "${#dtc_candidates[@]}" -ne 1 ] || [ ! -x "${dtc_candidates[0]}" ]; then
-    printf 'FAIL: expected 1 built OpenWrt dtc binary under %s, found %d\n' \
-        "$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8" "${#dtc_candidates[@]}" >&2
-    exit 1
-fi
 manifest_file=${manifests[0]}
-ramboot_image=${images[0]}
-kernel_bin="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/vmlinux-initramfs"
-dtb_file="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/image-mt7628an_ultimaker_um2-connect.dtb"
-dtc_bin=${dtc_candidates[0]}
-
-if [ ! -s "$kernel_bin" ]; then
-    printf 'FAIL: raw initramfs kernel binary not found or empty: %s\n' "$kernel_bin" >&2
-    exit 1
-fi
-if [ ! -s "$dtb_file" ]; then
-    printf 'FAIL: compiled printer DTB not found or empty: %s\n' "$dtb_file" >&2
-    exit 1
-fi
 
 printf '==> Checking finished rootfs and manifest for Python\n'
 bash "$script_dir/check-no-python.sh" --rootfs "$rootfs_dir" --manifest "$manifest_file"
 
 printf '==> Checking image policy (SSH, root password, client-only networking)\n'
 bash "$script_dir/check-image-policy.sh" "${profile_args[@]}" --rootfs "$rootfs_dir" --manifest "$manifest_file"
-if (( ethernet_ram )); then
+if (( ethernet_ram || installed_rootfs )); then
     # The pinned hooks honor pi_preinit_no_failsafe for both the temporary
     # address and Linux failsafe entry. Reject a board or package override.
     for hook in 10_indicate_preinit 30_failsafe_wait 40_run_failsafe_hook; do
@@ -825,40 +836,74 @@ if (( ethernet_ram )); then
     done
 fi
 
-printf '==> Checking RAM-boot image framing and compiled printer DTB\n'
-bash "$script_dir/check-ramboot.sh" "${ramboot_args[@]}" --image "$ramboot_image" --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
-ramboot_name=$(basename -- "$ramboot_image")
-if (( avr_program )); then
-    ramboot_name=${ramboot_name%.bin}-avr-program.bin
-elif (( avr_probe )); then
-    ramboot_name=${ramboot_name%.bin}-avr-probe.bin
-fi
-if (( ethernet_ram )); then
-    ramboot_name=${ramboot_name%.bin}-ethernet-ram.bin
-elif (( interactive_ram )); then
-    ramboot_name=${ramboot_name%.bin}-interactive-ram.bin
-fi
-if [ "$stock_ram_verifier" -eq 1 ]; then
-    ramboot_name=${ramboot_name%.bin}-stock-verifier.bin
-fi
-marker='Deneb stock RAM '
-if [ "$stock_ram_verifier" -eq 1 ]; then
-    marker+='crc32=%08x sha256=%s'
-fi
-marker_status=0
-LC_ALL=C grep -aFq "$marker" "$kernel_bin" || marker_status=$?
-if [ "$marker_status" -ne "$((1 - stock_ram_verifier))" ]; then
-    echo "FAIL: kernel does not match the requested stock RAM verifier mode" >&2
-    exit 1
-fi
-if (( install_candidate )); then
-    shopt -s nullglob
-    candidates=("$target_bin_dir"/*ultimaker_um2-connect-squashfs-sysupgrade.bin)
-    shopt -u nullglob
-    [[ ${#candidates[@]} == 1 ]] || { echo 'FAIL: expected one printer SquashFS image' >&2; exit 1; }
-    # Verify the actual compressed kernel against this build and the DTB
-    # already audited in the sibling RAM image. Never execute the payload.
-    bash "$repo_root/tools/check-install-candidate.sh" "${candidates[0]}" "${kernel_bin%-initramfs}" "$dtb_file"
+if (( installed_rootfs )); then
+    # The pinned OpenWrt Image/mkfs/targz produces the filesystem alone.
+    archive="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/root.targz"
+    if (( ${#images[@]} )) || [[ ! -s $archive || -L $archive ]]; then
+        echo 'FAIL: expected only an installed filesystem archive' >&2
+        exit 1
+    fi
+    tar -tzf "$archive" >/dev/null
+else
+    if [ "${#images[@]}" -ne 1 ]; then
+        printf 'FAIL: expected 1 ultimaker_um2-connect initramfs RAM-boot image in %s, found %d\n' \
+            "$target_bin_dir" "${#images[@]}" >&2
+        exit 1
+    fi
+    if [ "${#dtc_candidates[@]}" -ne 1 ] || [ ! -x "${dtc_candidates[0]}" ]; then
+        printf 'FAIL: expected 1 built OpenWrt dtc binary under %s, found %d\n' \
+            "$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8" "${#dtc_candidates[@]}" >&2
+        exit 1
+    fi
+    ramboot_image=${images[0]}
+    kernel_bin="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/vmlinux-initramfs"
+    dtb_file="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/image-mt7628an_ultimaker_um2-connect.dtb"
+    dtc_bin=${dtc_candidates[0]}
+
+    if [ ! -s "$kernel_bin" ]; then
+        printf 'FAIL: raw initramfs kernel binary not found or empty: %s\n' "$kernel_bin" >&2
+        exit 1
+    fi
+    if [ ! -s "$dtb_file" ]; then
+        printf 'FAIL: compiled printer DTB not found or empty: %s\n' "$dtb_file" >&2
+        exit 1
+    fi
+
+    printf '==> Checking RAM-boot image framing and compiled printer DTB\n'
+    bash "$script_dir/check-ramboot.sh" "${ramboot_args[@]}" --image "$ramboot_image" --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
+    ramboot_name=$(basename -- "$ramboot_image")
+    if (( avr_program )); then
+        ramboot_name=${ramboot_name%.bin}-avr-program.bin
+    elif (( avr_probe )); then
+        ramboot_name=${ramboot_name%.bin}-avr-probe.bin
+    fi
+    if (( ethernet_ram )); then
+        ramboot_name=${ramboot_name%.bin}-ethernet-ram.bin
+    elif (( interactive_ram )); then
+        ramboot_name=${ramboot_name%.bin}-interactive-ram.bin
+    fi
+    if [ "$stock_ram_verifier" -eq 1 ]; then
+        ramboot_name=${ramboot_name%.bin}-stock-verifier.bin
+    fi
+    marker='Deneb stock RAM '
+    if [ "$stock_ram_verifier" -eq 1 ]; then
+        marker+='crc32=%08x sha256=%s'
+    fi
+    marker_status=0
+    LC_ALL=C grep -aFq "$marker" "$kernel_bin" || marker_status=$?
+    if [ "$marker_status" -ne "$((1 - stock_ram_verifier))" ]; then
+        echo "FAIL: kernel does not match the requested stock RAM verifier mode" >&2
+        exit 1
+    fi
+    if (( install_candidate )); then
+        shopt -s nullglob
+        candidates=("$target_bin_dir"/*ultimaker_um2-connect-squashfs-sysupgrade.bin)
+        shopt -u nullglob
+        [[ ${#candidates[@]} == 1 ]] || { echo 'FAIL: expected one printer SquashFS image' >&2; exit 1; }
+        # Verify the actual compressed kernel against this build and the DTB
+        # already audited in the sibling RAM image. Never execute the payload.
+        bash "$repo_root/tools/check-install-candidate.sh" "${candidates[0]}" "${kernel_bin%-initramfs}" "$dtb_file"
+    fi
 fi
 
 # Image/Manifest queries TARGET_DIR_ORIG before rootfs cleanup. Reconcile
@@ -883,7 +928,11 @@ if [ -n "$build_cache_dir" ] && [ "$target_build_source" = built ]; then
 fi
 
 # 8. Stage artifacts, verify checksums, then swap staged directory into output_dir.
-cp -- "$ramboot_image" "$stage_dir/$ramboot_name"
+if (( installed_rootfs )); then
+    cp -- "$archive" "$stage_dir/deneb-installed-rootfs.tar.gz"
+else
+    cp -- "$ramboot_image" "$stage_dir/$ramboot_name"
+fi
 if (( install_candidate )); then
     cp -- "${candidates[0]}" "$stage_dir/deneb-squashfs.candidate"
 fi
@@ -898,14 +947,18 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'openwrt_commit=%s\n' "$OPENWRT_COMMIT"
     printf 'openwrt_packages_feed_commit=%s\n' "$OPENWRT_PACKAGES_FEED_COMMIT"
     printf 'device=ultimaker_um2-connect\n'
-    printf 'ramboot_image=%s\n' "$ramboot_name"
+    if (( installed_rootfs )); then
+        printf 'installed_rootfs=deneb-installed-rootfs.tar.gz\n'
+    else
+        printf 'ramboot_image=%s\n' "$ramboot_name"
+        printf 'ramboot_bytes=%s\n' "$(stat -c '%s' -- "$ramboot_image")"
+    fi
     printf 'stock_ram_verifier=%s\n' "$stock_ram_verifier"
     printf 'avr_probe=%s\n' "$avr_probe"
     printf 'avr_program=%s\n' "$avr_program"
     printf 'install_candidate=%s\n' "$install_candidate"
     printf 'interactive_ram=%s\n' "$interactive_ram"
     printf 'ethernet_ram=%s\n' "$ethernet_ram"
-    printf 'ramboot_bytes=%s\n' "$(stat -c '%s' -- "$ramboot_image")"
     printf 'disabled_services=%s\n' "$disabled_services"
     printf 'lvgl_commit=%s\n' "$lvgl_commit"
     printf 'host_tools_source=%s\n' "$host_tools_source"

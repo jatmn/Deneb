@@ -24,7 +24,7 @@ done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Invalid combinations must fail before any build, even with an empty cache.
-for profile in --interactive-ram --ethernet-ram --install-candidate; do
+for profile in --installed-rootfs --interactive-ram --ethernet-ram --install-candidate; do
     for mode in --incremental --build-cache --stock-ram-verifier; do
         args=("$mode")
         if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
@@ -35,7 +35,7 @@ for profile in --interactive-ram --ethernet-ram --install-candidate; do
         grep -Fq -- "$profile needs a full build" "$tmp/log"
     done
 done
-for mode in --interactive-ram --install-candidate; do
+for mode in --installed-rootfs --interactive-ram --install-candidate; do
     if bash "$script_dir/build.sh" --ethernet-ram "$mode" --jobs 0 >"$tmp/log" 2>&1; then
         echo "FAIL: accepted $mode with --ethernet-ram" >&2
         exit 1
@@ -43,7 +43,7 @@ for mode in --interactive-ram --install-candidate; do
     grep -Fq 'select only one image profile' "$tmp/log"
 done
 
-for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram --ethernet-ram --avr-probe; do
+for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram --ethernet-ram --installed-rootfs --avr-probe; do
     args=("$mode")
     if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
     if bash "$script_dir/build.sh" --avr-program "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
@@ -99,10 +99,15 @@ for profile in OFF ON; do
     sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$pkg/interactive.mk"
 done
 # Only full administration needs the interactive UI and libuci in the API.
+cp "$script_dir/packages/interactive.mk" "$pkg/"
+sed -i 's/^DENEB_INSTALLED:=OFF$/DENEB_INSTALLED:=ON/' "$pkg/interactive.mk"
+metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
+    recipe="$script_dir/packages/deneb-printsvc/Makefile" component=printsvc)
+[[ $metadata == *-DDENEB_PRINTSVC_STATUS_ONLY=OFF* && $metadata == *-DDENEB_STORAGE_SESSION=OFF* &&
+   $metadata == *+deneb-controller-firmware* && $metadata == *+kmod-usb-storage* ]]
 for app in ui web; do
     metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
-        recipe="$script_dir/packages/deneb-$app/Makefile" component="$app" \
-        DENEB_IMAGE_ADMIN=ON DENEB_RAM_PREVIEW=OFF)
+        recipe="$script_dir/packages/deneb-$app/Makefile" component="$app")
     [[ $metadata == *-DDENEB_IMAGE_ADMIN=ON* && $metadata == *-DDENEB_RAM_PREVIEW=OFF* ]]
     if [[ $app == ui ]]; then
         [[ $metadata == *-DDENEB_STATUS_ONLY=OFF* ]]
@@ -274,7 +279,7 @@ cp "$script_dir/packages/deneb-web/files/preview.conf" "$preview/etc/deneb/light
 expect_fail "no storage helper" "missing manual storage helper" "$preview" "$manifest"
 echo '--use-existing' > "$preview/usr/bin/deneb-storage-session"
 chmod +x "$preview/usr/bin/deneb-storage-session"
-expect_fail "no filesystem drivers" "missing preview dependency" "$preview" "$manifest"
+expect_fail "no filesystem drivers" "missing storage dependency" "$preview" "$manifest"
 cp "$manifest" "$tmp/interactive.manifest"
 printf '%s\n' 'kmod-fs-ext4 - 1' 'kmod-fs-vfat - 1' 'kmod-usb-storage - 1' >> "$tmp/interactive.manifest"
 inventory="$preview/lib/apk/packages/deneb-printsvc.list"
@@ -298,6 +303,55 @@ echo 'pi_preinit_no_failsafe=""' > "$preinit"
 expect_fail "wired preinit router address" "preinit failsafe networking" "$wired" "$tmp/interactive.manifest"
 echo 'pi_preinit_no_failsafe="y"' > "$preinit"
 expect_pass "wired preview with DHCP after preinit" "$wired" "$tmp/interactive.manifest"
+# The installed profile starts the full print service and Web stack.
+profile_args=(--installed-rootfs)
+installed="$tmp/installed"
+cp -a "$wired" "$installed"
+imf="$tmp/interactive.manifest"
+expect_fail "preview as installed" "expected installed print service" "$installed" "$imf"
+rm "$installed"/usr/bin/deneb-{storage-session,sample-services}
+for tool in uci wifi; do cp "$tmp/wpa_clean" "$installed/sbin/$tool"; done
+ln -s ../init.d/deneb-web "$installed/etc/rc.d/S98deneb-web"
+ln -s ../init.d/deneb-mdns "$installed/etc/rc.d/S99deneb-mdns"
+cp "$script_dir/packages/deneb-ui/files/deneb.config" "$installed/etc/config/deneb"
+install -m0755 "$script_dir/packages/deneb-ui/files/deneb-ui.init" "$installed/etc/init.d/deneb-ui"
+for svc in deneb-api deneb-mdns; do
+    install -m0755 "$script_dir/../web/init/$svc.init" "$installed/etc/init.d/$svc"
+done
+cp "$script_dir/packages/deneb-web/files/lighttpd.conf" "$installed/etc/deneb/"
+install -m0755 "$script_dir/packages/deneb-printsvc/files/deneb-printsvc-installed.init" "$installed/etc/init.d/deneb-printsvc"
+echo '<body>' > "$installed/www/deneb/index.html"
+echo '/sbin/wifi' > "$installed/usr/bin/deneb-api"
+echo 'setup-v1.complete /tmp/deneb-admin.lock' > "$installed/usr/bin/deneb-ui"
+printf '%s\n' '/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex' \
+    '# Deneb printsvc microSD diagnostics v1' > "$installed/usr/bin/deneb-printsvc"
+macrodir=/etc/deneb/marlindriver/gcode
+mkdir -p "$installed$macrodir"
+cp "$script_dir"/../printsvc/macros/*.gcode "$installed$macrodir/"
+(cd "$installed" && printf '/%s\n' etc/init.d/deneb-printsvc usr/bin/deneb-{printsvc,storage-status} \
+    etc/deneb/marlindriver/gcode/*.gcode > lib/apk/packages/deneb-printsvc.list)
+expect_pass "installed service filesystem" "$installed" "$imf"
+mv "$installed/etc/rc.d/S98deneb-web" "$installed/etc/rc.d/S91deneb-web"
+expect_fail "Web before print service" "incorrect startup order for deneb-web" "$installed" "$imf"
+mv "$installed/etc/rc.d/S91deneb-web" "$installed/etc/rc.d/S98deneb-web"
+for state in setup-v1.complete card.cid web-auth.conf motion-controller-firmware.sha256; do
+    touch "$installed/etc/deneb/$state"
+    expect_fail "inherited $state" "preinstalled owner state: $state" "$installed" "$imf"
+    rm "$installed/etc/deneb/$state"
+done
+ln -s ../init.d/deneb-api "$installed/etc/rc.d/S97deneb-api"
+expect_fail "second API startup" "unexpected startup link for deneb-api" "$installed" "$imf"
+rm "$installed/etc/rc.d/S97deneb-api"
+echo '--status-only' >> "$installed/usr/bin/deneb-printsvc"
+expect_fail "installed status monitor" "expected installed print service" "$installed" "$imf"
+sed -i '$d' "$installed/usr/bin/deneb-printsvc"
+echo 'Read-only RAM preview' >> "$installed/usr/bin/deneb-api"
+expect_fail "installed preview API" "expected installed setup" "$installed" "$imf"
+sed -i '$d' "$installed/usr/bin/deneb-api"
+macros=("$installed$macrodir"/*.gcode)
+echo changed >> "${macros[0]}"
+expect_fail "changed installed macro" "missing or changed print macro" "$installed" "$imf"
+profile_args=(--ethernet-ram)
 echo '# changed' >> "$wired/usr/bin/deneb-sample-services"
 expect_fail "changed sampler" "missing or changed manual service sampler" "$wired" "$tmp/interactive.manifest"
 sed -i '$d' "$wired/usr/bin/deneb-sample-services"

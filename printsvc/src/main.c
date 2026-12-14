@@ -109,7 +109,9 @@ out:
 int main(int argc, char **argv)
 {
     deneb_print_service_t svc;
+#ifndef DENEB_IMAGE_STORAGE
     int allow_programming = 0;
+#endif
     int dry_run = 0;
 
     if (argc > 1 && strcmp(argv[1], "--smoke-test") == 0)
@@ -117,10 +119,12 @@ int main(int argc, char **argv)
     if (argc > 2 && strcmp(argv[1], "--local-job-smoke") == 0)
         return local_job_smoke(argv[2]);
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--program-motion-firmware") == 0)
-            allow_programming = 1;
-        else if (strcmp(argv[i], "--dry-run") == 0)
+        if (strcmp(argv[i], "--dry-run") == 0)
             dry_run = 1;
+#ifndef DENEB_IMAGE_STORAGE
+        else if (strcmp(argv[i], "--program-motion-firmware") == 0)
+            allow_programming = 1;
+#endif
         else {
             fprintf(stderr, "deneb-printsvc: unknown option: %s\n", argv[i]);
             return 2;
@@ -142,13 +146,25 @@ int main(int argc, char **argv)
         fputs("deneb-printsvc: diagnostics unavailable at startup\n", stderr);
     if (stopping)
         goto out;
+#ifdef DENEB_IMAGE_STORAGE
+    /* The installed service only compares the local image and receipt.
+     * Controller programming belongs to the separate maintenance tool. */
+    char digest[65];
+    deneb_motion_fw_result_t fw = deneb_motion_firmware_check_cache(
+        DENEB_MOTION_FW_HEX, DENEB_MOTION_FW_CACHE, digest);
+#else
     deneb_motion_fw_result_t fw = deneb_motion_firmware_ensure(
         DENEB_MOTION_FW_HEX, DENEB_MOTION_FW_CACHE, DENEB_MOTION_FW_PROGRAMMER,
         allow_programming);
+#endif
     if (fw == DENEB_MOTION_FW_ERROR) {
         fprintf(stderr, "deneb-printsvc: motion firmware verification unavailable\n");
     } else if (fw == DENEB_MOTION_FW_PROGRAM_REQUIRED) {
+#ifdef DENEB_IMAGE_STORAGE
+        fprintf(stderr, "deneb-printsvc: no matching motion firmware receipt\n");
+#else
         fprintf(stderr, "deneb-printsvc: motion firmware programming required but not enabled\n");
+#endif
     }
     if (stopping)
         goto out;
