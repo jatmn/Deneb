@@ -111,6 +111,9 @@ minute retries startup. There is no internal fallback. On shutdown the service w
 up to 200 ms for the writer to finish. A slow card can leave queued records
 unwritten when the process exits.
 
+The service user must own `deneb-logs`. Group or other write permission
+disables logging. The service and probe lock this directory during writes.
+Other processes running as the service user or root must leave it alone.
 Both the current and previous SD logs must be regular files with one link,
 owned by the service user, with mode `0600` (owner read and write only).
 Each must start with `# Deneb printsvc microSD diagnostics v1`. If either
