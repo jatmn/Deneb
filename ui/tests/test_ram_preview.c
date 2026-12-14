@@ -723,7 +723,7 @@ int main(int argc, char **argv)
     lv_init();
     deneb_fonts_init();
     assert(!locale_init("en"));
-    assert(!strcmp(locale_get("usb.waiting"), "USB timed out. Tap Refresh to retry."));
+    assert(!strcmp(locale_get("usb.waiting"), "USB timed out. Tap the refresh icon."));
     static uint16_t buffer[320 * 40];
     lv_display_t *display = lv_display_create(320, 240);
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
