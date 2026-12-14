@@ -20,6 +20,7 @@
 static unsigned long long listed_drive;
 static bool scanning, discard_scan, retry_listing;
 static bool start_scan(const char *name);
+static void populate_usb_list(unsigned long long drive);
 #endif
 #include "misc/cache/instance/lv_image_cache.h"
 #include "print_state_rules.h"
@@ -378,7 +379,7 @@ static void review_profile(lv_obj_t *parent, const char *title, const char *guid
                  record.type, record.color, *size ? size : "?");
     else
         snprintf(line, sizeof(line), "%s   %s   /   %s", title,
-                 label ? label : *guid ? guid : "?", *size ? size : "?");
+                 label ? label : locale_get("material.current_unknown"), *size ? size : "?");
     review_line(parent, line, color);
 }
 
@@ -458,8 +459,13 @@ static void review_cb(lv_event_t *e)
 #ifdef DENEB_RAM_PREVIEW
     if (scanning)
         return;
-    if (!listed_drive || usb_media_current() != listed_drive) {
-        populate_file_list();
+    unsigned long long drive;
+    if (!refresh_drive(&drive)) {
+        lv_label_set_text(status_msg, locale_get("update.incomplete"));
+        return;
+    }
+    if (!listed_drive || drive != listed_drive) {
+        populate_usb_list(drive);
         return;
     }
 #endif
@@ -598,6 +604,7 @@ static bool listing_blocked(void)
  * buffer, but only after the worker has finished filling it. */
 static void cancel_scan(void)
 {
+    discard_scan = true;
     atomic_store(&scan.cancel, true);
     free(atomic_exchange(&scan.pixels, NULL));
 }
@@ -634,7 +641,9 @@ static bool run_scan(void)
     char id[32];
     snprintf(id, sizeof(id), "%llu", scan.drive);
     char *const args[] = {"deneb-ui", "--scan-usb", id, scan.name[0] ? scan.name : NULL, NULL};
-    char *const env[] = {NULL};
+    /* Profile reads invoke /sbin/uci through the shell. Keep the child's
+     * search path independent of the launcher and the mounted media. */
+    char *const env[] = {"PATH=/sbin:/usr/sbin:/bin:/usr/bin", NULL};
     posix_spawn_file_actions_t actions;
     pid_t pid = -1;
     if (!posix_spawn_file_actions_init(&actions)) {
@@ -683,13 +692,13 @@ static void refresh_usb(void)
     if (scanning) {
         if (!atomic_load(&scan.done)) {
             if (!discard_scan && drive != listed_drive)
-                populate_file_list();
+                populate_usb_list(drive);
             return;
         }
         scanning = false;
         if (discard_scan || drive != scan.drive) {
             free(atomic_exchange(&scan.pixels, NULL));
-            populate_file_list();
+            populate_usb_list(drive);
             return;
         }
         if (scan.name[0]) {
@@ -708,13 +717,13 @@ static void refresh_usb(void)
         draw_file_list(scan.pending ? "usb.waiting" :
                        !scan.ok ? "update.incomplete" : scan.result.limited ? "print.limit" :
                        file_count ? NULL : "print.no_files");
-    } else if (drive != listed_drive) {
-        populate_file_list();
+    } else if (drive != listed_drive || (!listed_drive && retry_listing)) {
+        populate_usb_list(drive);
     } else if (scan.pending && !listing_blocked()) {
         /* Coalesce refresh requests while the old read drains. Do not
          * retry a failed drive on a timer without an operator request. */
         if (retry_listing) {
-            populate_file_list();
+            populate_usb_list(drive);
             return;
         }
         if (listed_drive != scan.drive)
@@ -727,9 +736,27 @@ static void refresh_usb(void)
         }
     }
 }
-#endif
 
 static void populate_file_list(void)
+{
+    unsigned long long drive;
+    if (!refresh_drive(&drive)) {
+        if (!listed_drive && !scanning) {
+            retry_listing = true;
+            lv_obj_clean(file_list);
+            draw_file_list("update.scanning");
+            return;
+        }
+        lv_label_set_text(status_msg, locale_get("update.incomplete"));
+        return;
+    }
+    populate_usb_list(drive);
+}
+
+static void populate_usb_list(unsigned long long drive)
+#else
+static void populate_file_list(void)
+#endif
 {
     lv_obj_clean(file_list);
     memset(file_buttons, 0, sizeof(file_buttons));
@@ -747,13 +774,11 @@ static void populate_file_list(void)
     file_entries = NULL;
     lv_label_set_text(status_msg, "");
     if (scanning) {
-        discard_scan = true;
         cancel_scan();
         draw_file_list("update.scanning");
         return;
     }
-    missed_lookup = false;
-    listed_drive = usb_media_current();
+    listed_drive = drive;
     retry_listing = listed_drive && listing_blocked();
     if (retry_listing) {
         draw_file_list("usb.waiting");
@@ -905,14 +930,22 @@ static lv_obj_t *print_create(void)
     lv_obj_set_style_text_color(status_msg, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(status_msg, &deneb_font_12, 0);
 
+#ifdef DENEB_RAM_PREVIEW
+    /* The screen manager refreshes immediately after creation. Let that
+     * refresh perform the first lookup instead of polling twice in a row. */
+    retry_listing = true;
+    draw_file_list("update.scanning");
+#else
     populate_file_list();
-
+#endif
     return print_screen;
 }
 
 static void print_destroy(void)
 {
 #ifdef DENEB_RAM_PREVIEW
+    listed_drive = 0;
+    missed_lookup = false;
     retry_listing = false;
     if (scanning)
         cancel_scan();
