@@ -424,6 +424,21 @@ normal reboot. Even `prefix=changed_to_stock` needs
 separate [boot and functional evidence](../docs/evidence/STOCK_USB_RECOVERY_2026-12-13.md#target--what-changed).
 Keep the dumps private. This command accepts saved files only.
 
+For a readback captured **before Linux first starts** after recovery, check
+the entire payload instead. Use this mode only when the capture timing is
+known independently.
+
+```sh
+bash tools/check-stock-recovery.sh --compare-preboot STOCK.img BEFORE.bin PREBOOT.bin
+```
+
+This checks all 21,233,843 stock bytes, including the last 179 that Linux
+may later change, and the same protected regions. It excludes unused space
+after the payload inside the firmware partition. `payload=unchanged` gives
+no evidence of a write. `payload=changed_to_stock` means the earlier dump
+differed and the later payload matches. Neither result proves a successful
+boot or supplies the missing preboot capture from the earlier test.
+
 ## Unreliable USB serial adapters
 
 These workarounds apply to supervised RAM tests on the 2+ Connect.

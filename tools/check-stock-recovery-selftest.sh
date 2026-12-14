@@ -69,11 +69,13 @@ put_byte() { printf %s "$3" | dd of="$1" bs=1 seek="$2" conv=notrunc status=none
 truncate -s 21233843 omega2.bin
 put_byte omega2.bin 21233663 K
 put_byte omega2.bin 21233664 T
+put_byte omega2.bin 21233842 Z
 tar -czf stock.img ./omega2.bin
 outer=$(sha256sum < stock.img)
 raw=$(sha256sum < omega2.bin)
 stock=("$tmp" "$(stat -c %s stock.img)" "${outer%% *}" 21233843 "${raw%% *}" "$(crc32 omega2.bin)")
 flash=("${stock[@]}" --compare-flash stock.img before.bin after.bin)
+preboot=("${stock[@]}" --compare-preboot stock.img before.bin after.bin)
 truncate -s 33554432 before.bin after.bin
 dd if=omega2.bin of=after.bin bs=65536 seek=5 conv=notrunc status=none
 put_byte after.bin $((0x1490000)) O
@@ -86,31 +88,64 @@ verify_archive "${flash[@]}" > log
 [[ $(tail -n1 log) == 'prefix=unchanged Stock already matched. No write shown.' ]]
 
 reject_dump() {
-    if ( compare_flash "$tmp" before.bin after.bin ) 2>error; then fail "accepted $1"; fi
+    if ( compare_flash "$tmp" before.bin after.bin "$2" ) 2>error; then fail "$2 accepted $1"; fi
     grep -Fq "$1" error || { cat error >&2; fail "expected $1"; }
 }
+reject_both() {
+    reject_dump "$1" --compare-flash
+    reject_dump "${2:-$1}" --compare-preboot
+}
+
+# Only the overlapping trailer differs from the before dump. A byte just
+# beyond the payload also changes, outside either comparison's scope.
+put_byte after.bin $((0x1490000)) T
+put_byte after.bin $((0x1490000 + 179)) P
+verify_archive "${preboot[@]}" > log
+grep -Fxq 'Protected regions unchanged. All 21233843 payload bytes match stock. Capture time unverified.' log
+[[ $(tail -n1 log) == 'payload=changed_to_stock Previous firmware payload differed. Boot unverified.' ]]
+put_byte before.bin $((0x1490000)) T
+verify_archive "${preboot[@]}" > log
+[[ $(tail -n1 log) == 'payload=unchanged Stock already matched. No write shown.' ]]
+for offset in 0 89 178; do
+    cp before.bin after.bin
+    put_byte after.bin "$((0x1490000 + offset))" X
+    reject_dump 'restored firmware payload differs' --compare-preboot
+    compare_flash "$tmp" before.bin after.bin --compare-flash > log
+    [[ $(tail -n1 log) == 'prefix=unchanged Stock already matched. No write shown.' ]]
+done
+echo 'PASS: preboot comparison includes exactly the full stock payload'
+
 for offset in 0 0x30000 0x4ffff 0x50000 0x148ffff 0x1f80000 0x1ffffff; do
     cp before.bin after.bin
     put_byte after.bin "$((offset))" X
     if ((offset < 0x50000)); then
-        reject_dump 'bootloader, environment or factory data differs'
+        reject_both 'bootloader, environment or factory data differs'
     elif ((offset < 0x1490000)); then
-        reject_dump 'restored firmware prefix differs'
+        reject_both 'restored firmware prefix differs' 'restored firmware payload differs'
     else
-        reject_dump 'user partition differs'
+        reject_both 'user partition differs'
     fi
 done
 truncate -s 33554431 after.bin
-reject_dump '32 MiB after dump'
+reject_both '32 MiB after dump'
 truncate -s 33554433 after.bin
-reject_dump '32 MiB after dump'
+reject_both '32 MiB after dump'
 rm after.bin
 ln -s abc after.bin
-reject_dump 'regular after dump'
-reject compare_flash "$tmp" before.bin before.bin
+reject_both 'regular after dump'
 ln before.bin same.bin
-reject compare_flash "$tmp" before.bin same.bin
 truncate -s 0 short.bin
-reject compare_flash "$tmp" short.bin before.bin
-reject verify_archive "${stock[@]}" --compare-flash stock.img before.bin
+dumps=(before.bin after.bin extra)
+for mode in --compare-flash --compare-preboot; do
+    reject compare_flash "$tmp" before.bin before.bin "$mode"
+    reject compare_flash "$tmp" before.bin same.bin "$mode"
+    reject compare_flash "$tmp" short.bin before.bin "$mode"
+    for count in 1 3; do
+        status=0
+        ( verify_archive "${stock[@]}" "$mode" stock.img "${dumps[@]:0:count}" ) 2>error || status=$?
+        if [[ $status != 2 ]] || ! grep -Fq 'usage:' error; then
+            fail "$mode expected usage for $count dump arguments"
+        fi
+    done
+done
 echo 'PASS: offline protected regions, restored stock prefix and overlay boundary'
