@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "job_check.h"
 #include "service_command.h"
 #include "service_context.h"
 #include "service.h"
@@ -36,6 +37,7 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
             }
         }
     }
+    deneb_job_check_cancel(svc);
     if (svc->job_stream.fd >= 0)
         deneb_gcode_stream_close(&svc->job_stream);
     svc->job_active = 0;
@@ -280,6 +282,8 @@ static int poll_job(deneb_print_service_t *svc)
         return -1;
     if (svc->abort_requested)
         return deneb_job_control_abort(svc, abort_reply, sizeof(abort_reply));
+    if (svc->job_check)
+        return deneb_job_control_poll_check(svc);
     if (deneb_pause_resume_control_busy(svc))
         return 0;
     if (svc->gcode_queue_active)

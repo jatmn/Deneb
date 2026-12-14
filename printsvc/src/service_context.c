@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "job_check.h"
 #include "service_context.h"
 
 #include "runtime_diagnostics.h"
@@ -104,6 +105,7 @@ void deneb_service_context_close(deneb_print_service_t *svc)
     if (!svc)
         return;
 
+    deneb_job_check_cancel(svc);
     deneb_gcode_stream_close(&svc->job_stream);
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_release(&svc->storage);

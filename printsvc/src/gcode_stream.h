@@ -4,7 +4,9 @@
 
 #include "gcode_rewrite.h"
 
+#include <stdatomic.h>
 #include <stddef.h>
+#include <sys/stat.h>
 
 typedef struct {
     int fd;
@@ -22,9 +24,15 @@ typedef struct {
     int last_layer_zero;
     int last_time_elapsed_valid;
     float last_time_elapsed;
+    struct deneb_verified_blocks *verified;
 } deneb_gcode_stream_t;
 
 int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path);
+/* 0 checked, 1 no executable commands, -1 failed. A nonzero error line distinguishes
+ * malformed input from an I/O or identity failure. */
+int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, const struct stat *original,
+                              const atomic_bool *cancel, unsigned long *error_line);
+int deneb_gcode_stream_current(const deneb_gcode_stream_t *stream);
 int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t line_sz);
 int deneb_gcode_stream_last_wait(const deneb_gcode_stream_t *stream,
                                  int *wait_for_bed,

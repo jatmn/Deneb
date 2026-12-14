@@ -239,6 +239,18 @@ static int poll_job_prepare(deneb_job_streamer_t *streamer)
 
     switch (*streamer->job_prepare_stage) {
         case DENEB_JOB_PREPARE_HOME:
+            if (!*streamer->job_prepare_index &&
+                !deneb_gcode_stream_current(streamer->stream)) {
+                deneb_gcode_stream_close(streamer->stream);
+                *streamer->job_active = 0;
+                *streamer->job_prepare_stage = DENEB_JOB_PREPARE_DONE;
+                streamer->heater_wait->active = 0;
+                clear_job_timer(streamer);
+                deneb_job_lifecycle_abort(streamer->status);
+                streamer->status->error = deneb_error_make(DENEB_ERROR_STORAGE,
+                                                            "print job changed or unreadable");
+                return -1;
+            }
             rc = send_command_list(
                 streamer, DENEB_JOB_PREPARE_HOME_COMMANDS,
                 sizeof(DENEB_JOB_PREPARE_HOME_COMMANDS) /
