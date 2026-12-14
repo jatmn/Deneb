@@ -276,9 +276,12 @@ printf '%s\n' 'kmod-fs-ext4 - 1' 'kmod-fs-vfat - 1' 'kmod-usb-storage - 1' >> "$
 inventory="$preview/lib/apk/packages/deneb-printsvc.list"
 printf '%s\n' /etc/init.d/deneb-printsvc /usr/bin/deneb-{printsvc,storage-session,storage-status} > "$inventory"
 expect_pass "interactive RAM with status-only controller" "$preview" "$tmp/interactive.manifest"
+install -m0755 "$script_dir/../tools/sample-image-services.sh" "$preview/usr/bin/deneb-sample-services"
+expect_fail "sampler outside wired preview" "unexpected manual service sampler" "$preview" "$tmp/interactive.manifest"
 profile_args=(--ethernet-ram)
 wired="$tmp/wired"
 cp -a "$preview" "$wired"
+rm "$preview/usr/bin/deneb-sample-services"
 mkdir -p "$wired"/{bin,sbin,lib/preinit,lib/netifd/proto}
 for program in bin/busybox sbin/netifd sbin/swconfig etc/init.d/network \
                lib/netifd/proto/dhcp.sh lib/netifd/dhcp.script; do
@@ -291,6 +294,9 @@ echo 'pi_preinit_no_failsafe=""' > "$preinit"
 expect_fail "wired preinit router address" "preinit failsafe networking" "$wired" "$tmp/interactive.manifest"
 echo 'pi_preinit_no_failsafe="y"' > "$preinit"
 expect_pass "wired preview with DHCP after preinit" "$wired" "$tmp/interactive.manifest"
+echo '# changed' >> "$wired/usr/bin/deneb-sample-services"
+expect_fail "changed sampler" "missing or changed manual service sampler" "$wired" "$tmp/interactive.manifest"
+sed -i '$d' "$wired/usr/bin/deneb-sample-services"
 echo '  pi_preinit_no_failsafe=""' >> "$preinit"
 expect_fail "overridden preinit policy" "preinit failsafe networking" "$wired" "$tmp/interactive.manifest"
 sed -i '$d' "$preinit"

@@ -223,6 +223,7 @@ else
             if (wired) {
                 missing["ralink,rt5350-eth"] = 1
                 missing["ralink,rt3050-esw"] = 1
+                missing["smaps_rollup"] = 1
             }
         }
         $0 in missing { delete missing[$0] }
@@ -234,7 +235,7 @@ else
             exit failed
         }
     '; then
-        fail "cannot verify built-in display, touch and GPIO drivers or selected network drivers"
+        fail "cannot verify required kernel features for this profile"
     fi
 
     if [ -n "$kernel_file" ]; then

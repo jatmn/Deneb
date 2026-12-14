@@ -249,7 +249,12 @@ else
 fi
 
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+sampler="$rootfs/usr/bin/deneb-sample-services"
 if (( ethernet_ram )); then
+    if [[ ! -f $sampler || -L $sampler || ! -x $sampler ]] ||
+       ! cmp -s "$script_dir/../tools/sample-image-services.sh" "$sampler"; then
+        fail "missing or changed manual service sampler"
+    fi
     # OpenWrt preinit would configure the router address before netifd.
     preinit="$rootfs/lib/preinit/00_preinit.conf"
     if [[ ! -f $preinit || -L $preinit ]] ||
@@ -269,6 +274,8 @@ if (( ethernet_ram )); then
         fail "missing wired preview dependency sbin/udhcpc"
     [[ $(readlink "$rootfs/etc/rc.d/S20network") == ../init.d/network ]] ||
         fail "wired preview requires network startup"
+elif [[ -e $sampler || -L $sampler ]]; then
+    fail "unexpected manual service sampler"
 fi
 
 # The first explicit Web service start must create its own key.

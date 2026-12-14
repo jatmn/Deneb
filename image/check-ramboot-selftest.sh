@@ -86,7 +86,7 @@ make_raw_kernel() {
         printf '\0fb_ili9341\0ilitek,ili9341\0\0'
         printf 'deneb-splash-v2\0'
         printf '\0i2c-mt7621\0edt,edt-ft5406\0edt_ft5x06\0evdev\0gpio-export\0'
-        printf 'ralink,rt5350-eth\0ralink,rt3050-esw\0'
+        printf 'ralink,rt5350-eth\0ralink,rt3050-esw\0smaps_rollup\0\0\0\0'
     } > "$out"
 }
 
@@ -429,7 +429,7 @@ make_raw_image "$tmp/wired.bin" "$tmp/wired.dtb" "$clean_kernel"
 expect_pass "wired RAM preview" "${wired_args[@]}"
 expect_fail "wired preview as default" "is not disabled" --image "$tmp/wired.bin" --dtb "$tmp/wired.dtb"
 expect_fail "wired preview with AVR probe" "usage:" --avr-probe "${wired_args[@]}"
-for marker in ralink,rt5350-eth ralink,rt3050-esw; do
+for marker in ralink,rt5350-eth ralink,rt3050-esw smaps_rollup; do
     LC_ALL=C sed "s/$marker/$(printf '%*s' "${#marker}" '')/" "$clean_kernel" > "$tmp/missing.kernel"
     make_raw_image "$tmp/wired.bin" "$tmp/wired.dtb" "$tmp/missing.kernel"
     expect_fail "wired preview without $marker" "lacks built-in driver marker $marker" "${wired_args[@]}"

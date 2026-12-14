@@ -278,6 +278,17 @@ the touchscreen, then switch the Web UI off and confirm a fresh connection
 fails. Anyone on the LAN can read the dashboard while it is on.
 This test still needs printer verification.
 
+The wired build also includes a manual [service sampler](../tools/sample-image-services.sh)
+and enables the kernel's `smaps_rollup` counters. It adds no background
+process. With the dashboard on and before opening a browser, use
+`deneb-sample-services idle lighttpd,deneb-api,deneb-printsvc` at the
+console. Repeat with `sse1` and `sse4` for one and four live clients, then
+`drain` after closing them. The preview leaves discovery off, so omit
+`deneb-mdns` from the expected services. Compare memory, descriptors
+and sockets with the idle sample for the same process start times.
+Discard incomplete samples and repeat any window with a service restart.
+See the [measurement procedure](../docs/evidence/IMAGE_WORKFLOWS_2026-12-12.md#collecting-the-missing-evidence).
+
 ### Menus and storage in one RAM session
 
 Finish setup, then use the back arrow on Home to browse the Deneb menus.

@@ -523,6 +523,8 @@ if (( ethernet_ram )); then
     # Skip OpenWrt's temporary router address before netifd starts DHCP.
     # This affects Linux preinit only. Bootloader recovery is unchanged.
     printf '\nCONFIG_PREINITOPT=y\nCONFIG_TARGET_PREINIT_DISABLE_FAILSAFE=y\n' >> "$work_dir/.config"
+    # The supervised service sampler reads private memory from smaps_rollup.
+    printf 'CONFIG_KERNEL_PROC_PAGE_MONITOR=y\n' >> "$work_dir/.config"
 fi
 if (( install_candidate )); then
     sed -i 's/^# CONFIG_TARGET_ROOTFS_SQUASHFS is not set$/CONFIG_TARGET_ROOTFS_SQUASHFS=y/' "$work_dir/.config"
@@ -549,6 +551,7 @@ require_config_y CONFIG_TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect
 require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
 if (( ethernet_ram )); then
     require_config_y CONFIG_TARGET_PREINIT_DISABLE_FAILSAFE
+    require_config_y CONFIG_KERNEL_PROC_PAGE_MONITOR
     require_config_y CONFIG_PACKAGE_netifd
     require_config_y CONFIG_PACKAGE_swconfig
     require_config_y CONFIG_BUSYBOX_DEFAULT_UDHCPC
@@ -601,6 +604,9 @@ done
 rm -rf "$work_dir/files"
 cp -a "$script_dir/files" "$work_dir/files"
 chmod 0600 "$work_dir/files/etc/shadow" "$work_dir/files/etc/config/wireless"
+if (( ethernet_ram )); then
+    install -Dm0755 "$repo_root/tools/sample-image-services.sh" "$work_dir/files/usr/bin/deneb-sample-services"
+fi
 record_stage configure "$t0"
 
 # 4a. Start from a finished build tree (--build-cache with --incremental).
