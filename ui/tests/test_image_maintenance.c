@@ -372,6 +372,7 @@ void test_image_maintenance(void)
 {
     check_release_button();
     check_usb();
+    write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
     check_refusals();
     assert(!mkdir("card", 0700));
     write_fixture("card/owner", "user", 4);
