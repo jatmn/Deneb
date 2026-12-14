@@ -42,8 +42,9 @@ bool deneb_sd_log_file_valid(int dir, int fd, const struct stat *st, bool create
 static bool current_directory(const deneb_sd_lease_t *lease, int dir)
 {
     struct stat data, logs, current;
-    return deneb_sd_lease_current(lease) && !fstat(lease->volume, &data) &&
-           !fstat(dir, &logs) && logs.st_dev == data.st_dev &&
+    return !fstat(lease->volume, &data) && !fstat(dir, &logs) &&
+           (logs.st_dev == data.st_dev ? deneb_sd_lease_current(lease)
+                                        : deneb_sd_log_partition_current(lease, dir)) &&
            !fstatat(lease->volume, "deneb-logs", &current, AT_SYMLINK_NOFOLLOW) &&
            logs.st_dev == current.st_dev && logs.st_ino == current.st_ino;
 }
@@ -76,8 +77,6 @@ static int store_event(const deneb_diag_event_t *event, bool verify_write)
     int dir = openat(lease.volume, "deneb-logs",
                      O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir >= 0) {
-        /* Only the manager's existing-card layout is mounted on hardware.
-         * Reject nested mounts on a different device, including flash. */
         /* The lease is shared. Serialize rotation and scratch recovery
          * with the console probe until close(dir) releases this lock. */
         if (!flock(dir, LOCK_EX | LOCK_NB) && current_directory(&lease, dir)) {

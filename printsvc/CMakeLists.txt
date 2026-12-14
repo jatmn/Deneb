@@ -288,7 +288,8 @@ if(BUILD_HOST_STUB)
         target_include_directories(${t} PRIVATE src ../common/print)
         target_compile_options(${t} PRIVATE -UNDEBUG)
         target_link_libraries(${t} PRIVATE -Wl,--wrap=deneb_sd_acquire_ready
-            -Wl,--wrap=deneb_sd_lease_current -Wl,--wrap=deneb_sd_release)
+            -Wl,--wrap=deneb_sd_lease_current -Wl,--wrap=deneb_sd_log_partition_current
+            -Wl,--wrap=deneb_sd_release)
         add_test(NAME ${t} COMMAND ${t})
         set_tests_properties(${t} PROPERTIES TIMEOUT 10)
     endforeach()

@@ -421,6 +421,43 @@ static bool same_volume(int fd)
            pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino;
 }
 
+static bool partition_matches(const char *path, uint64_t start, uint64_t sectors,
+                              int mounted)
+{
+    int dir = open(path, SD_READ | O_DIRECTORY);
+    if (dir < 0)
+        return false;
+    field_t text;
+    uint64_t n;
+    dev_t dev;
+    bool ok = !field(dir, "start", text) && decimal(text, &n) && n == start &&
+              !field(dir, "size", text) && decimal(text, &n) && n == sectors &&
+              !field(dir, "ro", text) && !strcmp(text, "0") &&
+              read_dev(dir, &dev) && writable_fd(mounted, dev);
+    close(dir);
+    return ok;
+}
+
+static bool matches_layout(const deneb_sd_info_t *info, const deneb_sd_layout_t *layout,
+                           int volume, int logs)
+{
+    return info->partitions == 2 && info->data_partition == 2 &&
+           partition_matches(SD_SYS "/mmcblk0p1", layout->log_start, layout->log_sectors, logs) &&
+           partition_matches(SD_SYS "/mmcblk0p2", layout->data_start, layout->data_sectors, volume);
+}
+
+/* A separate log mount must match both partitions of the accepted card.
+ * No mount, enrollment or formatting is performed here. */
+bool deneb_sd_log_partition_current(const deneb_sd_lease_t *lease, int logs)
+{
+    deneb_sd_info_t info;
+    deneb_sd_layout_t layout;
+    return lease->lock >= 0 && lease->volume >= 0 && logs >= 0 &&
+           deneb_sd_inspect(&info, false) == DENEB_SD_READY && same_volume(lease->volume) &&
+           plan_layout(&info, &layout) && matches_layout(&info, &layout, lease->volume, logs) &&
+           deneb_sd_lease_current(lease);
+}
+
 #ifdef SD_INTERACTIVE
 #include "sd_card_mount.h"
 #endif
