@@ -101,8 +101,10 @@ struct dirent *__wrap_readdir(DIR *dir)
     bool fail_read = !access("fail-read", F_OK);
     errno = 0;
     struct dirent *entry = __real_readdir(dir);
-    if (entry && !strcmp(entry->d_name, "gone.gcode"))
+    if (entry && !strcmp(entry->d_name, "gone.gcode")) {
+        entry->d_type = DT_REG;
         assert(!unlinkat(dirfd(dir), entry->d_name, 0));
+    }
     if (!entry && fail_read)
         errno = EIO;
     return entry;
@@ -523,6 +525,11 @@ static void check_usb_review(void)
     finish_scan();
     assert(has_text(root(), locale_get("update.incomplete")) && !has_text(root(), "test.gcode"));
     assert(!unlink("wrong-directory"));
+    /* Both candidates precede the requested page, regardless of directory order. */
+    assert(!close(open("usb/gone.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    struct scan_info skipped;
+    assert(scan_print_files("usb", file_entries, atomic_load(&mount_id), MAX_FILES, &skipped) < 0);
+    assert(access("usb/gone.gcode", F_OK) && errno == ENOENT);
     assert(!close(open("usb/gone.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();

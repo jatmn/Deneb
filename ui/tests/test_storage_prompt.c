@@ -24,6 +24,7 @@ struct dirent *__wrap_readdir(DIR *dir)
     if (entry && job_type >= 0 && !strncmp(entry->d_name, "job", 3))
         entry->d_type = job_type;
     if (entry && remove_candidate && !strcmp(entry->d_name, "gone.gcode")) {
+        entry->d_type = DT_REG;
         assert(!unlinkat(dirfd(dir), entry->d_name, 0));
         remove_candidate = false;
     }
@@ -56,6 +57,12 @@ static void check_file_sources(void)
         if (count)
             assert(!strcmp(file_entries[0].name, "keep.gcode") && !unlink("usb/keep.gcode"));
     }
+    /* A stale regular-file hint on an earlier page must not count as a job. */
+    assert(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    remove_candidate = true;
+    file_offset = MAX_FILES;
+    assert(!strcmp(scan_device_files(false), "update.incomplete") && !remove_candidate && !file_count);
+    file_offset = 0;
     char name[48];
     for (int i = 0; i <= MAX_FILES; ++i) {
         snprintf(name, sizeof(name), "usb/job%d.gcode", i);
@@ -74,7 +81,7 @@ static void check_file_sources(void)
     job_type = DT_REG;
     metadata_reads = 0;
     assert(!scan_device_files(false) && file_count == 1 && !more_files);
-    assert(metadata_reads == 1);
+    assert(metadata_reads == MAX_FILES + 1);
     job_type = -1;
     for (int i = 0; i < MAX_FILES; ++i)
         assert(strcmp(first[i].name, file_entries[0].name));

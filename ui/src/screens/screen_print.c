@@ -162,14 +162,8 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
         if (deneb_print_file_is_candidate(ent->d_name) &&
             (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
              deneb_print_job_file_has_extension(ent->d_name, ".ufp"))) {
-            /* Known directory types let us count past earlier pages without
-             * a metadata read per file. Always stat the displayed rows. */
-#if defined(DT_UNKNOWN) && defined(DT_REG)
-            if (skip && ent->d_type != DT_UNKNOWN) {
-                if (ent->d_type != DT_REG)
-                    continue;
-            } else
-#endif
+            /* Recheck skipped jobs too. A directory entry can be stale
+             * by the time we count it toward the page offset. */
             if (fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW)) {
 #ifdef DENEB_RAM_PREVIEW
                 /* Never present an unreadable directory as a verified list. */
