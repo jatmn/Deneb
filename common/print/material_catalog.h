@@ -6,9 +6,9 @@
 #include <dirent.h>
 #include "sd_card.h"
 
-/* Keep the lease through enumeration. Discard imported rows if close
- * cannot verify that the same accepted catalog is still mounted. */
-DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease);
+/* No ready card or no catalog yet is a normal built-in-only view.
+ * Hold the lease through enumeration and reject results if finish fails. */
+DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease, bool *failed);
 bool deneb_material_catalog_finish(DIR *entries, deneb_sd_lease_t *lease);
 
 #ifndef DENEB_MATERIAL_CATALOG_NAME

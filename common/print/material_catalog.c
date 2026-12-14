@@ -321,8 +321,10 @@ int deneb_material_catalog_prefer(const deneb_material_record_t *candidate,
 static bool current_catalog(const deneb_sd_lease_t *lease, int dir);
 #endif
 
-DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease)
+DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease, bool *failed)
 {
+    if (failed)
+        *failed = false;
     if (!path || !lease)
         return NULL;
 #ifdef DENEB_IMAGE_STORAGE
@@ -333,6 +335,7 @@ DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease)
 #else
     int fd = open(path, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
 #endif
+    bool missing = fd < 0 && errno == ENOENT;
     DIR *entries = NULL;
     if (fd >= 0) {
 #ifdef DENEB_IMAGE_STORAGE
@@ -342,6 +345,8 @@ DIR *deneb_material_catalog_open(const char *path, deneb_sd_lease_t *lease)
         if (!entries)
             close(fd);
     }
+    if (failed)
+        *failed = !entries && !missing;
 #ifdef DENEB_IMAGE_STORAGE
     if (!entries)
         deneb_sd_release(lease);
@@ -366,7 +371,7 @@ DIR *deneb_material_catalog_pin(const char *guid, deneb_material_record_t *recor
 {
     if (!record || !deneb_material_catalog_guid_is_safe(guid))
         return NULL;
-    DIR *entries = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, lease);
+    DIR *entries = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, lease, NULL);
     if (!entries)
         return NULL;
     int dir = dirfd(entries);
@@ -698,14 +703,17 @@ int deneb_material_catalog_build_response(const char *stock_json,
     catalog_row_t *rows = NULL;
     size_t count = 0, capacity = 0;
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    DIR *dir = deneb_material_catalog_open(catalog_dir, &lease);
+    bool failed_open;
+    DIR *dir = deneb_material_catalog_open(catalog_dir, &lease, &failed_open);
+    if (failed_open)
+        goto failed;
     if (dir) {
         for (;;) {
             errno = 0;
             struct dirent *ent = readdir(dir);
             if (!ent) {
                 if (errno)
-                    count = 0;
+                    goto failed;
                 break;
             }
             deneb_material_record_t saved;
@@ -725,9 +733,10 @@ int deneb_material_catalog_build_response(const char *stock_json,
             memcpy(rows[count].guid, saved.guid, sizeof(saved.guid));
             rows[count++].version = saved.version;
         }
-        if (!deneb_material_catalog_finish(dir, &lease))
-            count = 0;
+        bool current = deneb_material_catalog_finish(dir, &lease);
         dir = NULL;
+        if (!current)
+            goto failed;
     }
     if (count > 1)
         qsort(rows, count, sizeof(*rows), compare_rows);
