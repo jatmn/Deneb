@@ -15,7 +15,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
+
+/* Hold only the submitting thread's short admission deadline. The real
+ * worker still reads and parses the job, and CTest bounds the fixture. */
+static _Thread_local int hold_deadline;
+int __real_clock_gettime(clockid_t clock, struct timespec *now);
+int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
+{
+    if (hold_deadline && clock == CLOCK_MONOTONIC) {
+        *now = (struct timespec){.tv_sec = 1};
+        return 0;
+    }
+    return __real_clock_gettime(clock, now);
+}
 
 /* Hold a real preflight read until the service has processed Stop. */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -167,23 +181,37 @@ static int finish_check(void)
     return result;
 }
 
-static void check_rejected_upload(void)
+static int submit_upload(const deneb_pending_job_t *upload, uint64_t attempt)
+{
+    deneb_print_job_start_plan_t plan = {
+        .path = upload->path, .uuid = upload->uuid, .source = upload->source,
+        .tracker = upload->tracker, .attempt = attempt
+    };
+    char frame[512], reply[256];
+    assert(attempt && deneb_command_format_job(&plan, frame, sizeof(frame)) > 0);
+    int rc = deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
+    assert(svc.upload.attempt == attempt && svc.upload.tracker == upload->tracker);
+    assert(!strcmp(svc.upload.uuid, upload->uuid) && !strcmp(svc.upload.path, upload->path));
+    if (svc.job_check)
+        assert(strstr(reply, "checking job file"));
+    return rc;
+}
+
+static void check_queued_upload(void)
 {
     deneb_pending_job_t upload;
     deneb_pending_job_init(&upload, "sample.gcode");
     strcpy(upload.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
     upload.tracker = 42;
-    char frame[512], reply[256];
-    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"sample.gcode\",\"uuid\":\"%s\"}", upload.uuid);
+    uint64_t attempt;
     long_fixture("G11\n");
 
     /* No status subscriber. Reject once before and once after the uploader
      * releases the dispatch lock. Reuse the same tracker to check claim reset. */
     int fd;
     for (int busy = 1; busy >= 0; --busy) {
-        assert(!deneb_pending_job_publish_start(&upload, &fd));
-        assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
-        assert(svc.job_check && strstr(reply, "checking job file"));
+        assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt));
+        assert(!submit_upload(&upload, attempt) && svc.job_check);
         if (!busy)
             assert(!close(fd));
         assert(finish_check() < 0 && !svc.job_active && !svc.flow.sent_count);
@@ -209,23 +237,52 @@ static void check_rejected_upload(void)
     assert(fd >= 0 && !deneb_pending_job_file_load_conflict_default(&current));
     assert(!deneb_pending_job_file_plan_action(&current, DENEB_PRINT_REQ_PREPARE, &start));
     assert(!deneb_pending_job_file_claim(fd, &start));
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!submit_upload(&upload, start.attempt));
     assert(!deneb_pending_job_file_finish_locked(DENEB_PENDING_JOB_PATH, &current, &start));
     assert(!close(fd) && !deneb_pending_job_file_has_conflict_default());
     assert(finish_check() < 0);
     assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
+    /* A small job can be refused before the reply. Releasing the
+     * Continue claim does not erase the identity needed for cleanup. */
+    FILE *small = fopen(upload.path, "w");
+    assert(small && fputs("G11\n", small) >= 0 && !fclose(small));
+    assert(!deneb_pending_job_write_default(&upload));
+    fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    assert(fd >= 0 && !deneb_pending_job_file_claim(fd, &start));
+    hold_deadline = 1;
+    assert(submit_upload(&upload, start.attempt) < 0 && !svc.job_check);
+    hold_deadline = 0;
+    deneb_pending_job_file_release_claim(fd, &start);
+    assert(!close(fd));
+    deneb_print_service_poll_job(&svc);
+    assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
+    assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 1"));
     upload.print_core_change_required = 0;
 
+    /* An immediate upload rolls back under the original dispatch lock.
+     * A later service poll must leave a fresh claim in place. */
+    assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt));
+    hold_deadline = 1;
+    assert(submit_upload(&upload, attempt) < 0 && !svc.job_check);
+    hold_deadline = 0;
+    assert(!deneb_pending_job_file_rollback_locked(fd, upload.uuid) && !close(fd));
+    assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
+    deneb_print_service_poll_job(&svc);
+    assert(!svc.upload.attempt && deneb_pending_job_file_has_pending_default());
+    assert(!deneb_pending_job_file_clear_default());
+    long_fixture("G11\n");
+
     /* A replacement can even reuse the same UUID, filename and tracker. */
-    assert(!deneb_pending_job_publish_start(&upload, &fd));
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt));
+    assert(!submit_upload(&upload, attempt));
     assert(finish_check() < 0 && !close(fd));
-    assert(!deneb_pending_job_publish_start(&upload, &fd) && !close(fd));
+    assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
     deneb_print_service_poll_job(&svc);
     assert(!deneb_pending_job_file_load_pending_default(&current));
     assert(current.tracker == upload.tracker && !strcmp(current.uuid, upload.uuid));
-    deneb_pending_job_key_t key = deneb_pending_job_file_capture(upload.uuid, NULL);
-    assert(key.tracker == upload.tracker && !strcmp(key.path, upload.path));
+    deneb_pending_job_key_t key = {.tracker = upload.tracker, .attempt = attempt};
+    strcpy(key.uuid, upload.uuid);
+    strcpy(key.path, upload.path);
     ++key.tracker;
     assert(deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
     --key.tracker;
@@ -238,11 +295,30 @@ static void check_rejected_upload(void)
     assert(fd >= 0 && deneb_pending_job_file_claim(fd, &start) == 1 && !close(fd));
 
     long_fixture("G1 X3\n");
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
-    assert(!finish_check() && svc.job_active && deneb_pending_job_file_has_pending_default());
+    /* Two successful starts with the same identity and no API observer.
+     * Simulate the final drain, including a lock held past completion. */
+    for (int busy = 1; busy >= 0; --busy) {
+        if (!busy)
+            assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
+        assert(!submit_upload(&upload, attempt));
+        assert(!finish_check() && svc.job_active && deneb_pending_job_file_has_pending_default());
+        if (busy) {
+            fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+            assert(fd >= 0);
+        }
+        deneb_gcode_stream_close(&svc.job_stream);
+        svc.finish_cleanup_pending = 1;
+        assert(deneb_job_control_poll_finish_cleanup(&svc) == 1);
+        deneb_print_service_poll_job(&svc);
+        if (busy) {
+            assert(deneb_pending_job_file_has_pending_default() && !close(fd));
+            deneb_print_service_poll_job(&svc);
+        }
+        assert(!svc.upload.attempt && !svc.job_active);
+        assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
+    }
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
-    assert(!deneb_pending_job_file_clear_default());
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
 }
 
@@ -531,7 +607,7 @@ int main(void)
     char directory[] = "/tmp/deneb-reviewed-job-XXXXXX";
     assert(mkdtemp(directory) && !chdir(directory));
     deneb_print_service_init(&svc);
-    check_rejected_upload();
+    check_queued_upload();
     check_thumbnails();
     check_admission();
     check_snapshot();

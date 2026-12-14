@@ -69,8 +69,6 @@ int deneb_job_control_poll_check(deneb_print_service_t *svc)
             unlink(result.thumbnail);
         deneb_error_t error = rc < 0 ? svc->status.error :
             deneb_error_make(DENEB_ERROR_COMMAND, "heating during print file check");
-        if (result.upload.uuid[0])
-            svc->rejected_upload = result.upload;
         cancel_check(svc);
         svc->status.error = error;
         return -1;
@@ -121,6 +119,14 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
         return -1;
     }
 #endif
+    /* The sender stamps this start under the queue lock. Keep that exact
+     * attempt through admission, including a refusal before the reply. */
+    if (cmd->attempt) {
+        svc->upload.tracker = cmd->tracker;
+        svc->upload.attempt = cmd->attempt;
+        snprintf(svc->upload.uuid, sizeof(svc->upload.uuid), "%s", cmd->uuid);
+        snprintf(svc->upload.path, sizeof(svc->upload.path), "%s", cmd->file);
+    }
     int check = deneb_job_check_begin(svc, cmd, &result);
     if (check < 0) {
         deneb_command_reply_error(reply, reply_sz, svc->status.error.detail);

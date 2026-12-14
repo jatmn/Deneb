@@ -3,6 +3,7 @@
 #define DENEB_COMMAND_FORMAT_H
 
 #include <stddef.h>
+#include "print_job_file.h"
 
 #define DENEB_COMMAND_VERB_GCODE "GCODE"
 #define DENEB_COMMAND_VERB_MACRO "MACRO"
@@ -31,10 +32,8 @@ int deneb_command_format_gcode(const char *const *lines, size_t count,
 int deneb_command_format_macro(const char *macro, char *out, size_t out_sz);
 int deneb_command_format_reviewed_job(const char *path, const char *review,
                                       char *out, size_t out_sz);
-int deneb_command_format_job(const char *path, const char *source,
-                             const char *uuid, const char *cloud_job_id,
-                             float bed_target,
-                             float head_target, char *out, size_t out_sz);
+int deneb_command_format_job(const deneb_print_job_start_plan_t *plan,
+                             char *out, size_t out_sz);
 int deneb_command_format_action(const char *verb, char *out, size_t out_sz);
 int deneb_command_format_raw(const char *verb, const char *payload,
                              char *out, size_t out_sz);

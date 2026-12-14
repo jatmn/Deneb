@@ -297,14 +297,15 @@ static int poll_job(deneb_print_service_t *svc)
 int deneb_print_service_poll_job(deneb_print_service_t *svc)
 {
     int result = poll_job(svc);
-    /* The sender can still hold the queue lock when admission fails.
-     * Retry from the idle loop even if no subscriber saw PREPARING. */
-    if (svc && svc->rejected_upload.uuid[0] && !svc->job_active) {
-        int rc = deneb_pending_job_file_clear_key(&svc->rejected_upload);
+    /* Retire the queued start on rejection, completion or Stop. The
+     * sender may still own the lock, so retry on subsequent idle polls. */
+    if (svc && svc->upload.attempt && !svc->job_active &&
+        !svc->finish_cleanup_pending && !svc->abort_cleanup_pending) {
+        int rc = deneb_pending_job_file_clear_key(&svc->upload);
         if (rc == -1)
-            fprintf(stderr, "deneb-printsvc: could not clear rejected upload\n");
+            fprintf(stderr, "deneb-printsvc: could not clear queued upload\n");
         if (rc <= 0)
-            svc->rejected_upload.uuid[0] = '\0';
+            svc->upload.attempt = 0;
     }
 #ifdef DENEB_IMAGE_STORAGE
     if (svc && svc->storage.lock >= 0 && !deneb_print_service_has_active_work(svc))

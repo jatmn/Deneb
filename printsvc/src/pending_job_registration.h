@@ -7,6 +7,7 @@
 
 typedef struct {
     deneb_pending_job_t job;
+    uint64_t attempt;
     int change_count;
     int should_start_immediately;
     int failure_status_code;
@@ -39,7 +40,7 @@ int deneb_pending_job_registration_prepare(
     deneb_pending_job_registration_t *registration);
 /* Close a nonnegative start_lock after the immediate dispatch returns. */
 int deneb_pending_job_registration_write_default(
-    const deneb_pending_job_registration_t *registration, int *start_lock);
+    deneb_pending_job_registration_t *registration, int *start_lock);
 int deneb_pending_job_registration_dispatch_start(
     const deneb_pending_job_registration_t *registration,
     const deneb_pending_job_registration_dispatch_ops_t *ops);

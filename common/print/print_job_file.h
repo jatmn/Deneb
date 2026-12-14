@@ -3,6 +3,7 @@
 #define DENEB_COMMON_PRINT_JOB_FILE_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <stdatomic.h>
 
 #ifndef DENEB_PRINT_JOB_USB_SCAN_DIR
@@ -49,6 +50,8 @@ typedef struct {
     const char *cloud_job_id;
     float bed_target;
     float nozzle_target;
+    int tracker;
+    uint64_t attempt;
 } deneb_print_job_start_plan_t;
 
 typedef struct {

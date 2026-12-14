@@ -225,7 +225,13 @@ static void test_lost_continue_reply(void)
         char request[1024];
         int len = zmq_recv(peer, request, sizeof(request), ZMQ_DONTWAIT);
         if (attempt == 0) {
-            assert(len > 4 && memcmp(request, "JOB<", 4) == 0);
+            assert(len > 4 && (size_t)len < sizeof(request) && memcmp(request, "JOB<", 4) == 0);
+            request[len] = '\0';
+            const char *start = strstr(request, "\"deneb_start\":\"0000007b");
+            assert(start);
+            start += strlen("\"deneb_start\":\"0000007b");
+            assert(strspn(start, "0123456789abcdef") == 16 && start[16] == '"');
+            assert(strncmp(start, "0000000000000000", 16));
             /* Reply only after the client timed out. REP can now receive again. */
             const char ok[] = "{\"status\":\"ok\"}";
             assert(zmq_send(peer, ok, sizeof(ok) - 1, 0) == sizeof(ok) - 1);

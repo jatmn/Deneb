@@ -96,6 +96,15 @@ The service returned to idle with the line number and removed the
 matching record and start claim. A new start kept its record and claim
 even with the same UUID, path and tracker as the rejected job.
 
+The host fixtures checked the tracker and start timestamp in both
+touchscreen and web Continue requests. The service test compared all
+four fields received from a queued command with the original claim.
+It held the submitting thread's clock still to force an immediate
+refusal, then exercised both upload rollback and Continue claim release.
+Two simulated completions reused the same UUID, path and tracker without
+a status subscriber. One held the queue lock through completion and the
+next idle poll cleared the record after unlock.
+
 **TARGET verification pending.** Before enabling the full service, run
 `deneb-printsvc --local-job-smoke <file.gcode>` on a valid fixture just
 over 2 MiB on each intended job filesystem. Require a successful exit,

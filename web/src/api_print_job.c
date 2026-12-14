@@ -97,9 +97,7 @@ static int registration_send_job(void *ctx,
     (void)ctx;
     if (!plan)
         return -1;
-    return backend_zmq_send_job(plan->path, plan->source, plan->uuid,
-                                plan->cloud_job_id, plan->bed_target,
-                                plan->nozzle_target);
+    return backend_zmq_send_job(plan);
 }
 
 static int register_native_print(const api_print_upload_t *upload,
@@ -154,11 +152,8 @@ static int register_native_print(const api_print_upload_t *upload,
     }
 
 #ifdef DENEB_IMAGE_STORAGE
-    if (!api_upload_spool_current(upload)) {
-        if (start_lock >= 0)
-            close(start_lock);
+    if (!api_upload_spool_current(upload))
         goto rollback;
-    }
 #endif
     if (!registration.should_start_immediately) {
         fprintf(stderr, "deneb-api: pending print waits for user action changes=%d\n",
@@ -167,20 +162,26 @@ static int register_native_print(const api_print_upload_t *upload,
     }
 
     result = deneb_pending_job_registration_dispatch_start(&registration, &ops);
-    close(start_lock);
     /* A sent JOB may still be waiting for printsvc to open the file. */
-    if (result == DENEB_COMMAND_UNCONFIRMED)
-        return result;
-    if (result < 0) {
+    if (result < 0 && result != DENEB_COMMAND_UNCONFIRMED) {
         fprintf(stderr, "deneb-api: failed to send native JOB for %s\n", path);
         goto rollback;
     }
+    close(start_lock);
+    if (result == DENEB_COMMAND_UNCONFIRMED)
+        return result;
 
     fprintf(stderr, "deneb-api: native print registration accepted for %s\n", path);
     return 0;
 
 rollback:
-    /* Only reopen a refused upload if its queue record is gone. */
+    /* Roll back before unlocking. The service also retires a rejected
+     * start if this sender exits without receiving the reply. */
+    if (start_lock >= 0) {
+        int rc = deneb_pending_job_file_rollback_locked(start_lock, uuid);
+        close(start_lock);
+        return rc ? DENEB_COMMAND_UNCONFIRMED : result;
+    }
     if (deneb_pending_job_file_rollback_upload(uuid) != 0)
         return DENEB_COMMAND_UNCONFIRMED;
     return result;

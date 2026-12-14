@@ -131,13 +131,14 @@ int deneb_pending_job_registration_from_metadata(
 }
 
 int deneb_pending_job_registration_write_default(
-    const deneb_pending_job_registration_t *registration, int *start_lock)
+    deneb_pending_job_registration_t *registration, int *start_lock)
 {
     if (!registration || !start_lock)
         return -1;
     *start_lock = -1;
     if (registration->should_start_immediately)
-        return deneb_pending_job_publish_start(&registration->job, start_lock);
+        return deneb_pending_job_publish_start(&registration->job, start_lock,
+                                               &registration->attempt);
     return deneb_pending_job_write_default(&registration->job);
 }
 
@@ -169,5 +170,9 @@ int deneb_pending_job_registration_dispatch_start(
             &plan) < 0)
         return -1;
 
+    if (!registration->attempt)
+        return -1;
+    plan.tracker = registration->job.tracker;
+    plan.attempt = registration->attempt;
     return ops->send_job(ops->ctx, &plan);
 }

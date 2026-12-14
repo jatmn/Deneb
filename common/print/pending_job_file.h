@@ -55,6 +55,7 @@ typedef struct {
     char uuid[64];
     char cloud_job_id[96];
     int tracker;
+    uint64_t attempt;
     int mark_handled_after_success;
     int clear_after_success;
 } deneb_pending_job_action_plan_t;
@@ -109,7 +110,7 @@ int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,
 /* The caller owns the metadata lock through claim, RPC and completion.
  * Claim returns one for an existing guard, negative on error. A guard
  * alone cannot tell us whether the previous action was accepted. */
-int deneb_pending_job_file_claim(int fd, const deneb_pending_job_action_plan_t *plan);
+int deneb_pending_job_file_claim(int fd, deneb_pending_job_action_plan_t *plan);
 void deneb_pending_job_file_release_claim(int fd, const deneb_pending_job_action_plan_t *plan);
 int deneb_pending_job_file_finish_locked(
     const char *path, const deneb_pending_job_file_t *expected,
@@ -143,9 +144,8 @@ int deneb_pending_job_file_same_path(const char *pending_path,
 int deneb_pending_job_file_clear(const char *path);
 int deneb_pending_job_file_clear_default(void);
 int deneb_pending_job_file_rollback_upload(const char *uuid);
-/* The dispatcher supplies the exact path. Status subscribers only have
- * the UUID and a display name, so pass NULL for path. Empty UUID on miss. */
-deneb_pending_job_key_t deneb_pending_job_file_capture(const char *uuid, const char *path);
+/* Caller still holds the lock acquired when publishing this upload. */
+int deneb_pending_job_file_rollback_locked(int fd, const char *uuid);
 /* Returns 1 for a busy lock, 0 if cleared, DENEB_COMMAND_STALE for a
  * missing or replaced job and -1 on error. */
 int deneb_pending_job_file_clear_key(const deneb_pending_job_key_t *key);

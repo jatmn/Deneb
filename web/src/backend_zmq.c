@@ -46,9 +46,7 @@ static int pending_dispatch_job(void *ctx,
     (void)ctx;
     if (!plan)
         return -1;
-    return backend_zmq_send_job(plan->path, plan->source, plan->uuid,
-                                plan->cloud_job_id, plan->bed_target,
-                                plan->nozzle_target);
+    return backend_zmq_send_job(plan);
 }
 
 int backend_zmq_send_pending_instruction(const char *uuid, const char *instruction)
@@ -225,13 +223,9 @@ int backend_zmq_send_command(const char *cmd, const char *args)
 int backend_zmq_send_gcode(const char *gcode) { (void)gcode; return 0; }
 int backend_zmq_send_gcodes(const char *const *gcodes, size_t count) { (void)gcodes; (void)count; return 0; }
 int backend_zmq_send_macro(const char *macro) { (void)macro; return 0; }
-int backend_zmq_send_job(const char *path, const char *source,
-                         const char *uuid, const char *cloud_job_id,
-                         float bed_target,
-                         float head_target)
+int backend_zmq_send_job(const deneb_print_job_start_plan_t *plan)
 {
-    (void)path; (void)source; (void)uuid; (void)cloud_job_id;
-    (void)bed_target; (void)head_target;
+    (void)plan;
 #ifdef DENEB_TEST_TRACE_PENDING
     return trace_command("JOB");
 #else
@@ -283,7 +277,6 @@ static uint64_t status_revision = 1;
 static uint64_t serialized_revision;
 static int had_previous_status = 0;
 static printer_state_t previous_state;
-static deneb_pending_job_key_t active_upload;
 static deneb_print_preheat_tracker_t preheat_tracker;
 static time_t current_print_start_time = 0;
 static char retained_print_filename[128];
@@ -309,12 +302,6 @@ static void retain_backend_filename(const char *path)
 static void log_status_transition(const printer_state_t *curr)
 {
     deneb_status_transition_t transition;
-
-    /* A delayed idle update must not clear a replacement queued after
-     * printsvc rejected the previous upload, even if Cura reused its UUID. */
-    if (curr->is_printing && (!had_previous_status || !previous_state.is_printing ||
-                              strcmp(curr->uuid, previous_state.uuid)))
-        active_upload = deneb_pending_job_file_capture(curr->uuid, NULL);
 
     if (!had_previous_status) {
         /* A job already in progress may have started on a different card.
@@ -348,8 +335,6 @@ static void log_status_transition(const printer_state_t *curr)
 
         append_print_history(&previous_state, transition.completion_label);
         deneb_print_preheat_tracker_init(&preheat_tracker);
-        if (active_upload.uuid[0] && deneb_pending_job_file_clear_key(&active_upload) == 0)
-            fprintf(stderr, "deneb-api: removed pending job metadata after print end\n");
     }
 
     if (transition.print_started) {
@@ -871,22 +856,17 @@ int backend_zmq_send_macro(const char *macro)
     return backend_zmq_send_frame(buf, (size_t)len);
 }
 
-int backend_zmq_send_job(const char *path, const char *source,
-                         const char *uuid, const char *cloud_job_id,
-                         float bed_target,
-                         float head_target)
+int backend_zmq_send_job(const deneb_print_job_start_plan_t *plan)
 {
     char buf[4096];
-    int len = deneb_command_format_job(path, source, uuid, cloud_job_id,
-                                       bed_target, head_target, buf,
-                                       sizeof(buf));
+    int len = deneb_command_format_job(plan, buf, sizeof(buf));
     if (len < 0) {
         fprintf(stderr, "backend_zmq: job payload too large\n");
         return -1;
     }
     int rc = backend_zmq_send_frame(buf, (size_t)len);
     if (rc == 0)
-        retain_backend_filename(path);
+        retain_backend_filename(plan->path);
     return rc;
 }
 

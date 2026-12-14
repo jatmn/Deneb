@@ -184,9 +184,11 @@ static void test_command_format_round_trip(void)
     assert(cmd.type == DENEB_COMMAND_MACRO);
     assert(strcmp(cmd.macro, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD) == 0);
 
-    assert(deneb_command_format_job("/home/3D/cube.gcode", "Cura", "uuid-1",
-                                    "cloud-job-1", 60.0f, 210.0f,
-                                    frame, sizeof(frame)) > 0);
+    deneb_print_job_start_plan_t start_plan = {
+        .path = "/home/3D/cube.gcode", .source = "Cura", .uuid = "uuid-1",
+        .cloud_job_id = "cloud-job-1", .bed_target = 60.0f, .nozzle_target = 210.0f
+    };
+    assert(deneb_command_format_job(&start_plan, frame, sizeof(frame)) > 0);
     assert(deneb_command_parse(frame, &cmd) == 0);
     assert(cmd.type == DENEB_COMMAND_JOB);
     assert(strcmp(cmd.file, "/home/3D/cube.gcode") == 0);
@@ -195,6 +197,21 @@ static void test_command_format_round_trip(void)
     assert(strcmp(cmd.cloud_job_id, "cloud-job-1") == 0);
     assert(cmd.bed_target == 60.0f);
     assert(cmd.head_target == 210.0f);
+    assert(!cmd.attempt);
+    start_plan.uuid = "86ab818f-15e4-42e8-9dc7-16e18d2c2880";
+    start_plan.tracker = 123;
+    start_plan.attempt = UINT64_C(0x123456789abcdef0);
+    assert(deneb_command_format_job(&start_plan, frame, sizeof(frame)) > 0);
+    assert(!deneb_command_parse(frame, &cmd));
+    assert(cmd.tracker == start_plan.tracker && cmd.attempt == start_plan.attempt);
+    char *stamp = strstr(frame, "0000007b123456789abcdef0");
+    assert(stamp);
+    stamp[0] = '8';
+    assert(deneb_command_parse(frame, &cmd) < 0);
+    memset(stamp, '0', 24);
+    assert(deneb_command_parse(frame, &cmd) < 0);
+    stamp[23] = 'x';
+    assert(deneb_command_parse(frame, &cmd) < 0);
     assert(deneb_command_extract_job_path("{\"path\":\"/home/3D/path.gcode\"}",
                                           path, sizeof(path)) == 0);
     assert(strcmp(path, "/home/3D/path.gcode") == 0);
@@ -4508,6 +4525,8 @@ typedef struct {
     char job_source[32];
     char job_uuid[64];
     char job_cloud_job_id[96];
+    int tracker;
+    uint64_t attempt;
     float bed_target;
     float nozzle_target;
 } pending_dispatch_fake_t;
@@ -4581,6 +4600,8 @@ static int pending_dispatch_fake_job(void *ctx,
     snprintf(fake->job_uuid, sizeof(fake->job_uuid), "%s", plan->uuid);
     snprintf(fake->job_cloud_job_id, sizeof(fake->job_cloud_job_id), "%s",
              plan->cloud_job_id);
+    fake->tracker = plan->tracker;
+    fake->attempt = plan->attempt;
     fake->bed_target = plan->bed_target;
     fake->nozzle_target = plan->nozzle_target;
     return 0;
@@ -4883,6 +4904,7 @@ static void test_pending_job_registration_policy(void)
     assert(strcmp(fake.job_path, plain_path) == 0);
     assert(strcmp(fake.job_source, DENEB_PRINT_DEFAULT_JOB_SOURCE) == 0);
     assert(fake.job_uuid[0] != '\0');
+    assert(fake.tracker == 123 && fake.attempt && fake.attempt == registration.attempt);
     assert(fake.job_cloud_job_id[0] == '\0');
     assert(fake.bed_target == 0.0f);
     assert(fake.nozzle_target == 0.0f);

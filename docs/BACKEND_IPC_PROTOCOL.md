@@ -79,8 +79,15 @@ reply uses the same stale status. Neither refusal changes the job.
 
 The touchscreen uses `REVIEWED_JOB` for local files. The service sets
 the USB source and default job UUID. It requires the exact shared frame
-format and never retries this as an ordinary `JOB`. Queued jobs retain
-their existing `JOB` format.
+format and never retries this as an ordinary `JOB`.
+
+For a queued `JOB`, the uploader or Continue dispatcher includes
+`"deneb_start":"0000007b0000000000000001"` in the JSON payload. The
+first eight lowercase hex digits encode the nonnegative queue tracker.
+The remaining sixteen encode the nonzero monotonic start timestamp in
+nanoseconds. The sender creates this value while holding the queue lock
+and keeps the lock through dispatch. An ordinary `JOB` without this field
+has no authority to clear a queue record.
 
 The [review token](../common/print/print_job_review.c) is SHA-256 over
 the decimal device, inode, size, modification seconds and nanoseconds,
@@ -152,18 +159,18 @@ Deneb validates metadata, waits for conflict confirmation, prepares, and
 preheats.
 
 The `checking job file` reply reserves the job while the full service
-checks the remaining commands. If that check fails after the reply,
-the service returns to idle with the error and clears the matching queue
-record and action claims. It retries a busy dispatch lock on idle polls.
-This also works when the API misses the entire preparing interval.
-The service leaves the spool file in place after a late rejection.
+checks the remaining commands. The service retains the start identity
+from the command before checking the file. On rejection, completion or
+Stop, it clears the record and action claims only if the UUID, spool
+path, tracker and start timestamp still match under the queue lock. It
+retries a busy lock on idle polls. A new start gets a fresh timestamp
+even when it reuses the same UUID, path and tracker.
 
-Before removing the rejected job's record, the service checks the UUID,
-spool path, queue tracker and monotonic start timestamp under the queue
-lock. The timestamp distinguishes repeat submissions within the same
-tracker second. The API checks the same four fields when it observes
-the end of a print. It matches only the UUID when rolling back a refused
-upload or clearing the queue after a successful cluster Stop.
+The API status subscriber records history and never removes queue entries.
+Restarting the subscriber or missing an idle interval does not affect
+cleanup. The uploader can roll back an immediate refusal under its original
+dispatch lock. A late rejection leaves the spool file in place. The
+cluster Stop endpoint still matches the UUID for its own cleanup.
 
 `ui/src/backend_comm.c` and `web/src/backend_zmq.c` select native
 `deneb-printsvc` directly on status `5555` and command `5556` for

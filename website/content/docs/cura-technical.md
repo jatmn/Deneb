@@ -176,9 +176,11 @@ native `JOB` command. The native `deneb-printsvc` milestone still owns the final
 driver-side replacement and live validation of this flow.
 
 In the full print service under development, Cura can report a successful
-upload while Deneb is still checking the file. If a later line fails the
+upload while Deneb is still checking the file. If the file fails the
 check, the printer returns to idle and removes that job from the queue.
-Check the reported error, correct the file and upload it again.
+Check the reported error, correct the file and upload it again. The print
+service also clears completed jobs even if the Web UI misses the end of
+the print.
 
 ### When a job still appears pending after Continue or Cancel
 
