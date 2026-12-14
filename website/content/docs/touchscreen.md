@@ -28,7 +28,7 @@ It stops there without checking later entries.
 
 When you swap sticks, the browser refreshes the list and clears the old
 selection. Choose a file on the new stick to review it. If a scan times
-out, tap **Refresh** to retry.
+out, tap the refresh icon to retry.
 
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen
