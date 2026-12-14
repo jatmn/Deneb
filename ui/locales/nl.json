@@ -91,6 +91,7 @@
   "material.move_finished": "Materiaalbeweging klaar",
   "material.set_fmt": "Materiaal ingesteld: %s",
   "material.importing": "Materiaalprofielen importeren...",
+  "material.import_incomplete_fmt": "Import onvolledig. %s opgeslagen.",
   "material.import_stopped_fmt": "Import gestopt. %s bevestigd, één opslag onzeker. Niet opnieuw proberen.",
   "jog.z_home": "Z Home",
   "update.tap_again_fmt": "Tik nogmaals op %s om te installeren",

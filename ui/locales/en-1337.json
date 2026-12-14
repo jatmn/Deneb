@@ -91,6 +91,7 @@
   "material.move_finished": "M473r14l m0v3 f1n15h3d",
   "material.set_fmt": "M473r14l 537: %5",
   "material.importing": "1mp0r71ng m473r14l pr0f1l35...",
+  "material.import_incomplete_fmt": "1mp0r7 1nc0mpl373. %s 54v3d.",
   "material.import_stopped_fmt": "1mp0r7 570pp3d. %s c0nf1rm3d, 0n3 54v3 unc3r741n. D0 n07 r37ry.",
   "jog.z_home": "Z H0m3",
   "update.tap_again_fmt": "74p %5 4g41n 70 1n574ll",

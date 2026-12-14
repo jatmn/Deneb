@@ -25,7 +25,7 @@ static unsigned count, overflow_dropped;
 static int active = -1;
 static time_t next_retry;
 
-/* The API loop owns active, next_retry and overflow_dropped. A detached
+/* The API loop owns active and next_retry. A detached
  * writer owns jobs[0] during I/O and only locks to retire the result. */
 unsigned history_queue_pending(void)
 {
@@ -45,7 +45,10 @@ bool history_queue_flushing(void)
 
 unsigned history_queue_overflow_dropped(void)
 {
-    return overflow_dropped;
+    pthread_mutex_lock(&lock);
+    unsigned dropped = overflow_dropped;
+    pthread_mutex_unlock(&lock);
+    return dropped;
 }
 
 void history_queue_begin(void)
@@ -162,10 +165,10 @@ void history_queue_close(void)
     abandoned = writing;
     while (count > (unsigned)writing)
         remove_job(count - 1);
+    overflow_dropped = 0;
     pthread_mutex_unlock(&lock);
     if (active >= 0)
         close(active);
     active = -1;
     next_retry = 0;
-    overflow_dropped = 0;
 }

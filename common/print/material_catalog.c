@@ -590,7 +590,7 @@ int deneb_material_catalog_import_tree(const char *root,
                                        int *imported)
 {
     DIR *dir;
-    struct dirent *ent;
+    int result = 0;
 
     if (!root || !catalog_dir || !imported || max_depth < 0)
         return -1;
@@ -599,7 +599,14 @@ int deneb_material_catalog_import_tree(const char *root,
     if (!dir)
         return -1;
 
-    while ((ent = readdir(dir)) != NULL) {
+    for (;;) {
+        errno = 0;
+        struct dirent *ent = readdir(dir);
+        if (!ent) {
+            if (errno)
+                result = -1;
+            break;
+        }
         char path[512];
         struct stat st;
 
@@ -607,10 +614,10 @@ int deneb_material_catalog_import_tree(const char *root,
             continue;
 
         if (snprintf(path, sizeof(path), "%s/%s", root, ent->d_name) >=
-            (int)sizeof(path))
+            (int)sizeof(path) || lstat(path, &st) < 0) {
+            result = -1;
             continue;
-        if (lstat(path, &st) < 0)
-            continue;
+        }
 
         int rc = 0;
         if (S_ISDIR(st.st_mode) && max_depth > 0) {
@@ -630,10 +637,13 @@ int deneb_material_catalog_import_tree(const char *root,
             closedir(dir);
             return rc;
         }
+        /* Keep independent profiles importable, but never let a later
+         * successful save mask a refusal in this directory or a child. */
+        if (rc < 0)
+            result = -1;
     }
 
-    closedir(dir);
-    return 0;
+    return closedir(dir) ? -1 : result;
 }
 
 /* The generated built-in array has one compact object per GUID. Retain
