@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_setup.c"
+#define DENEB_USB_ROOTS "usb"
+#include "../src/screens/screen_image_update.c"
 #include "backend_comm.h"
 #include "net_utils.h"
 
@@ -53,7 +55,6 @@ bool deneb_web_pages_set(bool enabled) { (void)enabled; assert(0); return false;
 extern const screen_ops_t screen_admin;
 extern const screen_ops_t screen_temp;
 LEAF(about);
-LEAF(update);
 LEAF(diagnostics);
 
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
@@ -165,6 +166,31 @@ static void check_usb_review(void)
     screen_mgr_pop();
 }
 
+static void check_update_info(void)
+{
+    assert(!mkdir("usb", 0700));
+    char image[100] = "preview";
+    memcpy(image + sizeof(image) - 72, "DENEB002", 8);
+    int fd = open("usb/test.bin", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0 && write(fd, image, sizeof(image)) == sizeof(image) && !close(fd));
+    select_row(5, 1, "maintenance.update_firmware");
+    assert(has_text(root(), locale_get("update.disabled")));
+    assert(lv_obj_get_child_count(root()) == 4);
+    lv_obj_t *scan = lv_obj_get_child(root(), -1);
+    assert(has_text(scan, locale_get("update.rescan")));
+    lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    for (int i = 0; i < 500 && lv_obj_has_state(scan, LV_STATE_DISABLED); ++i) {
+        usleep(2000);
+        screen_update.refresh();
+    }
+    assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
+    assert(has_text(root(), "Unverified USB candidates  1"));
+    assert(has_text(root(), locale_get("update.disabled")));
+    assert(lv_obj_get_child_count(root()) == 4 && has_text(scan, locale_get("update.rescan")));
+    screen_mgr_pop();
+    assert(!unlink("usb/test.bin") && !rmdir("usb"));
+}
+
 static void wait_for_storage(lv_obj_t *web, const char *message)
 {
     for (int i = 0; i < 500 && lv_obj_has_state(web, LV_STATE_DISABLED); ++i) {
@@ -211,6 +237,7 @@ int main(void)
     check_temperatures();
     locked(4, "menu.jog");
     select_row(7, 5, "menu.maintenance");
+    check_update_info();
     locked(2, "maintenance.move_buildplate");
     locked(3, "maintenance.level_buildplate");
     select_row(5, 4, "diagnostics");

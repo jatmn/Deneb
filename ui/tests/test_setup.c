@@ -72,6 +72,10 @@ static void create_uci(void)
           "if [ \"$1\" = -t ]; then\n"
           "    case $2 in ./deneb-settings-?????? ) ;; *) exit 2 ;; esac\n"
           "    test -d \"$2\"\n"
+          /* Only the UI may retain the guard after exec. */
+          "    for fd in /proc/$$/fd/*; do\n"
+          "        if [ \"$fd\" -ef .uci/deneb ]; then exit 4; fi\n"
+          "    done\n"
           /* Match libuci's shared read and then try to stage another
            * writer's change during both set and commit. */
           "    flock -sn .uci/deneb /bin/true\n"

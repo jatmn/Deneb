@@ -101,9 +101,10 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
 }
 
 #ifdef DENEB_IMAGE_BOOT
-/* UCI -t redirects writes but still reads the default delta. Match
- * libuci's shared lock on reads and exclude its LOCK_EX writers until
- * commit exits, including the case where no delta file existed yet. */
+/* UCI -t redirects writes but still reads the default delta. Hold libuci's
+ * shared read lock through commit or the bounded timeout cleanup. Do not
+ * strand other writers behind a killed child still waiting in kernel I/O.
+ * In that case the commit is unconfirmed and the next save must reap it. */
 static int guard_shared_delta(void)
 {
     const char *path = DENEB_SETTINGS_TMPDIR "/.uci";
@@ -115,7 +116,7 @@ static int guard_shared_delta(void)
     struct stat st;
     int fd = -1;
     if (!fstat(dir, &st) && st.st_uid == geteuid() && !(st.st_mode & 022))
-        fd = openat(dir, "deneb", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CREAT, 0600);
+        fd = openat(dir, "deneb", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CREAT | O_CLOEXEC, 0600);
     close(dir);
     if (fd < 0)
         return -1;
