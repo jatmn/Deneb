@@ -453,8 +453,7 @@ static void write_cluster_materials_response(http_response_t *resp)
     if (deneb_material_catalog_build_response(DENEB_CLUSTER_MATERIALS_JSON,
                                               DENEB_MATERIAL_CATALOG_DIR,
                                               &body, &pos) < 0) {
-        resp->status_code = 500;
-        api_http_set_body_str(resp, "{\"message\":\"Material catalog response too large\"}");
+        set_json_message(resp, 503, "Material catalog unavailable");
         return;
     }
     free(resp->body);

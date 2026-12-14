@@ -22,7 +22,7 @@ typedef struct {
     unsigned count;
     unsigned depth;
     unsigned filter[2];
-    bool limited;
+    bool limited, unavailable;
 } material_browser_t;
 
 static int compare_material(const void *a, const void *b)
@@ -47,7 +47,7 @@ static void browser_load(material_browser_t *b)
     }
     unsigned builtins = b->count;
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    DIR *dir = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, &lease);
+    DIR *dir = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, &lease, &b->unavailable);
     if (!dir)
         return;
     int fd = dirfd(dir);
@@ -81,6 +81,7 @@ static void browser_load(material_browser_t *b)
     if (!deneb_material_catalog_finish(dir, &lease) || failed) {
         b->count = builtins;
         b->limited = false;
+        b->unavailable = true;
         return;
     }
     /* A winning identity-only version must hide any older labels. */

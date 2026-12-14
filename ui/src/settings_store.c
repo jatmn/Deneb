@@ -86,29 +86,34 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
     if (child < 0)
         return -1;
 
+    int uncertain = !strcmp(operation, "commit") ? DENEB_SAVE_UNCONFIRMED : -1;
     do {
         int status;
         pid_t result = waitpid(child, &status, WNOHANG);
         if (result == child)
             return WIFEXITED(status) && !WEXITSTATUS(status) ? 0 : -1;
-        if (result < 0 && errno != EINTR)
-            return -1;
+        if (result < 0 && errno != EINTR) {
+            /* Another reaper may have consumed the exit status. The PID
+             * is no longer ours to signal, even if publication succeeded. */
+            if (errno == ECHILD)
+                return uncertain;
+            break;
+        }
         usleep(5000);
         now = now_ms();
     } while (now >= 0 && now < deadline);
 
     /* Only a commit may have published a setting before its reply was lost. */
-    int timed_out = !strcmp(operation, "commit") ? DENEB_SAVE_UNCONFIRMED : -1;
     kill(-child, SIGKILL);
     kill(child, SIGKILL);
     for (int i = 0; i < 20; ++i) {
         pid_t result = waitpid(child, NULL, WNOHANG);
         if (result == child || (result < 0 && errno == ECHILD))
-            return timed_out;
+            return uncertain;
         usleep(5000);
     }
     outstanding = child;
-    return timed_out;
+    return uncertain;
 }
 
 #ifdef DENEB_IMAGE_BOOT

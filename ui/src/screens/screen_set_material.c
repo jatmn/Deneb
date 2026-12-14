@@ -73,6 +73,13 @@ static void show_choices(void)
                               locale_get(depth == 1 ? "material.type" : "material.color"));
     } else {
         lv_label_set_text(filter_label, locale_get(browser->limited ? "material.limit" : "material.brand"));
+        if (browser->unavailable) {
+            lv_obj_t *warning = lv_label_create(material_list);
+            lv_obj_set_width(warning, 300);
+            lv_obj_set_style_text_font(warning, &deneb_font_12, 0);
+            lv_obj_set_style_text_color(warning, lv_color_hex(UI_COLOR_WARN), 0);
+            lv_label_set_text(warning, locale_get("storage.unavailable"));
+        }
     }
     for (unsigned i = 0; i < browser->count; ++i) {
         const char *text = browser_row(browser, i);
