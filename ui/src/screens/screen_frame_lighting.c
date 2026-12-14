@@ -27,6 +27,9 @@ static lv_obj_t *off_btn = NULL;
 static lv_timer_t *startup_apply_timer = NULL;
 
 static deneb_frame_light_state_t saved_light;
+/* An uncertain output cannot be inferred from the stored preference,
+ * even after leaving and reopening the page. */
+static const char *light_warning;
 static int startup_apply_attempts = 0;
 
 #define STARTUP_APPLY_SETTLE_ATTEMPTS 5
@@ -69,9 +72,9 @@ static int apply_light_pwm(int brightness)
 static void update_toggle_buttons(void)
 {
     if (on_btn)
-        ui_style_btn(on_btn, saved_light.enabled ? UI_BTN_PRIMARY : UI_BTN_DEFAULT);
+        ui_style_btn(on_btn, !light_warning && saved_light.enabled ? UI_BTN_PRIMARY : UI_BTN_DEFAULT);
     if (off_btn)
-        ui_style_btn(off_btn, !saved_light.enabled ? UI_BTN_SELECTED : UI_BTN_DEFAULT);
+        ui_style_btn(off_btn, !light_warning && !saved_light.enabled ? UI_BTN_SELECTED : UI_BTN_DEFAULT);
 }
 
 static void update_brightness_label(int brightness)
@@ -82,17 +85,22 @@ static void update_brightness_label(int brightness)
                               brightness);
 }
 
-static void update_status_label(void)
+static void update_status_label(int result)
 {
     if (!status_label)
         return;
 
+    update_toggle_buttons();
+    if (light_warning || result) {
+        const char *key = light_warning ? light_warning : deneb_save_error_key(result);
+        lv_label_set_text(status_label, locale_get(key));
+        return;
+    }
     lv_label_set_text_fmt(status_label,
                           locale_get("frame_lighting.status_fmt"),
                           saved_light.enabled ? locale_get("diagnostics.on")
                                         : locale_get("diagnostics.off"),
                           saved_light.brightness);
-    update_toggle_buttons();
 }
 
 static void change_light(int enabled, bool apply)
@@ -104,25 +112,30 @@ static void change_light(int enabled, bool apply)
     int previous = deneb_frame_light_output_brightness(&saved_light);
     int output = deneb_frame_light_output_brightness(&next);
     int command = apply ? apply_light_pwm(output) : 0;
+    /* A sent command supersedes delayed startup restoration unless we
+     * know it was refused. */
+    if (apply && startup_apply_timer && (!command || command == DENEB_COMMAND_UNCONFIRMED)) {
+        lv_timer_delete(startup_apply_timer);
+        startup_apply_timer = NULL;
+    }
     int result = command ? -1 : save_light_state(&next);
-    /* A lost commit reply can mean the preference was already saved.
-     * Only undo a confirmed change after a definite save failure. */
-    if (!result || result == DENEB_SAVE_UNCONFIRMED) {
+    /* Like language and nozzle, advance the saved selection only on
+     * confirmed commit. Never replay a command with a missing reply. */
+    if (!result) {
         saved_light = next;
-    } else if (!command && apply && output != previous && apply_light_pwm(previous)) {
-        saved_light = next;
-        result = DENEB_SAVE_UNCONFIRMED;
+        light_warning = NULL;
     } else if (command == DENEB_COMMAND_UNCONFIRMED) {
-        result = DENEB_SAVE_UNCONFIRMED;
+        light_warning = "frame_lighting.unknown";
+    } else if (result == DENEB_SAVE_UNCONFIRMED) {
+        light_warning = "frame_lighting.save_unknown";
+    } else if (!command && apply) {
+        /* Restore only a known prior output. */
+        if (light_warning || (output != previous && apply_light_pwm(previous)))
+            light_warning = "frame_lighting.unknown";
     }
     lv_slider_set_value(brightness_slider, saved_light.brightness, LV_ANIM_OFF);
     update_brightness_label(saved_light.brightness);
-    if (result) {
-        update_toggle_buttons();
-        lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
-    } else {
-        update_status_label();
-    }
+    update_status_label(result);
 }
 
 static void light_cb(lv_event_t *e)
@@ -138,7 +151,9 @@ static void brightness_slider_cb(lv_event_t *e)
 static void brightness_slider_release_cb(lv_event_t *e)
 {
     (void)e;
-    change_light(saved_light.enabled, saved_light.enabled);
+    /* While uncertain the slider stages a value for an explicit On/Off. */
+    if (!light_warning)
+        change_light(saved_light.enabled, saved_light.enabled);
 }
 
 static lv_obj_t *frame_create(void)
@@ -192,7 +207,7 @@ static lv_obj_t *frame_create(void)
     lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
     lv_obj_center(status_label);
-    update_status_label();
+    update_status_label(0);
 
     return frame_screen;
 }
@@ -223,7 +238,12 @@ static void startup_apply_timer_cb(lv_timer_t *timer)
     }
 
     load_saved_light_state();
-    if (apply_light_pwm(deneb_frame_light_output_brightness(&saved_light)) == 0 ||
+    int result = apply_light_pwm(deneb_frame_light_output_brightness(&saved_light));
+    if (result == DENEB_COMMAND_UNCONFIRMED) {
+        light_warning = "frame_lighting.unknown";
+        update_status_label(0);
+    }
+    if (!result || result == DENEB_COMMAND_UNCONFIRMED ||
         startup_apply_attempts >= STARTUP_APPLY_MAX_ATTEMPTS) {
         lv_timer_delete(timer);
         startup_apply_timer = NULL;

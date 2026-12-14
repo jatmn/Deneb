@@ -142,6 +142,8 @@
   "settings.factory_reset": "Fabrieksreset",
   "settings.save_failed": "Opslaan mislukt",
   "settings.save_unconfirmed": "Opslag niet bevestigd",
+  "frame_lighting.unknown": "Licht onbekend. Kies aan of uit.",
+  "frame_lighting.save_unknown": "Opslag onzeker. Kies aan of uit.",
   "about.version": "Versie",
   "error.title": "Fout",
   "error.er_code": "ER-code",

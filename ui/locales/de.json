@@ -142,6 +142,8 @@
   "settings.factory_reset": "Werkseinstellungen",
   "settings.save_failed": "Speichern fehlgeschlagen",
   "settings.save_unconfirmed": "Speichern unbestätigt",
+  "frame_lighting.unknown": "Licht unklar. Ein oder Aus wählen.",
+  "frame_lighting.save_unknown": "Speichern unklar. Ein/Aus wählen.",
   "about.version": "Version",
   "error.title": "Fehler",
   "error.er_code": "ER-Code",

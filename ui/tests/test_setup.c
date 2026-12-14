@@ -4,6 +4,7 @@
 #include "print_profile.h"
 #include "system_language.h"
 #include "frame_light.h"
+#include "command_format.h"
 #include "settings_store.h"
 
 #include <assert.h>
@@ -33,15 +34,19 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 
 extern const screen_ops_t screen_nozzle_size;
 extern const screen_ops_t screen_frame_lighting;
+void frame_lighting_schedule_saved_apply(void);
 
 static unsigned light_calls;
 static unsigned reject_light_call;
+static unsigned lost_light_call;
 static char light_command[2][32];
 int backend_send_gcode(const char *gcode)
 {
     assert(light_calls < 2 && gcode && strlen(gcode) < sizeof(light_command[0]));
     memcpy(light_command[light_calls], gcode, strlen(gcode) + 1);
     ++light_calls;
+    if (light_calls == lost_light_call)
+        return DENEB_COMMAND_UNCONFIRMED;
     return light_calls == reject_light_call ? -1 : 0;
 }
 
@@ -261,6 +266,67 @@ static void choose_light(bool success)
     screen_mgr_pop();
 }
 
+static void check_light_warning(lv_obj_t *page, const char *text)
+{
+    lv_obj_t *actions = lv_obj_get_child(page, 1);
+    for (int i = 0; i < 2; ++i)
+        assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(actions, i), 0),
+                           lv_color_hex(UI_COLOR_BTN)));
+    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(page, 2), 0);
+    assert(!strcmp(lv_label_get_text(label), text));
+}
+
+static void advance_light_startup(void)
+{
+    for (int i = 0; i < 7; ++i) {
+        lv_tick_inc(1000);
+        lv_timer_handler();
+    }
+}
+
+static void test_lost_light_command(void)
+{
+    screen_mgr_push(&screen_frame_lighting);
+    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *off = lv_obj_get_child(lv_obj_get_child(page, 1), 1);
+    light_calls = 0;
+    lost_light_call = 1;
+    frame_lighting_schedule_saved_apply();
+    lv_obj_send_event(off, LV_EVENT_CLICKED, NULL);
+    advance_light_startup();
+    assert(light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
+    check_light_warning(page, "Light unknown. Choose On or Off.");
+    screen_mgr_pop();
+    screen_mgr_push(&screen_frame_lighting);
+    page = lv_obj_get_child(lv_screen_active(), -1);
+    check_light_warning(page, "Light unknown. Choose On or Off.");
+    lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
+    lv_slider_set_value(slider, 40, LV_ANIM_OFF);
+    lv_obj_send_event(slider, LV_EVENT_RELEASED, NULL);
+    deneb_frame_light_state_t saved;
+    assert(light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
+    assert(saved.enabled && saved.brightness == 63);
+    lost_light_call = 0;
+    lv_slider_set_value(slider, 63, LV_ANIM_OFF);
+    lv_obj_t *on = lv_obj_get_child(lv_obj_get_child(page, 1), 0);
+    lv_obj_send_event(on, LV_EVENT_CLICKED, NULL);
+    assert(light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
+    assert(lv_color_eq(lv_obj_get_style_bg_color(on, 0), lv_color_hex(UI_COLOR_PRIMARY)));
+
+    /* A missing reply to startup restoration must also end its timer. */
+    light_calls = 0;
+    lost_light_call = 1;
+    frame_lighting_schedule_saved_apply();
+    advance_light_startup();
+    assert(light_calls == 1 && !strcmp(light_command[0], "M142 w161"));
+    check_light_warning(page, "Light unknown. Choose On or Off.");
+    lost_light_call = 0;
+    lv_obj_send_event(on, LV_EVENT_CLICKED, NULL);
+    assert(light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
+    assert(lv_color_eq(lv_obj_get_style_bg_color(on, 0), lv_color_hex(UI_COLOR_PRIMARY)));
+    screen_mgr_pop();
+}
+
 static void test_light_recovery(void)
 {
     screen_mgr_push(&screen_frame_lighting);
@@ -285,23 +351,29 @@ static void test_light_recovery(void)
     lv_obj_send_event(off, LV_EVENT_CLICKED, NULL);
     assert(light_calls == 2 && !strcmp(light_command[0], "M142 w0"));
     assert(!strcmp(light_command[1], "M142 w161"));
-    assert(!strcmp(lv_label_get_text(label), "Save unconfirmed"));
+    check_light_warning(page_root, "Light unknown. Choose On or Off.");
     reject_light_call = 0;
     assert(!unlink("fail-commit"));
+    light_calls = 0;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(page_root, 1), 0), LV_EVENT_CLICKED, NULL);
+    assert(light_calls == 1 && !strcmp(light_command[0], "M142 w161"));
+    assert(!strcmp(lv_label_get_text(label), "Saved: on at 63%"));
     screen_mgr_pop();
 
     /* A real commit whose exit status was lost must not be rolled back. */
     screen_mgr_push(&screen_frame_lighting);
     page_root = lv_obj_get_child(lv_screen_active(), -1);
+    slider = lv_obj_get_child(lv_obj_get_child(page_root, 0), 1);
     off = lv_obj_get_child(lv_obj_get_child(page_root, 1), 1);
-    label = lv_obj_get_child(lv_obj_get_child(page_root, 2), 0);
+    lv_slider_set_value(slider, 47, LV_ANIM_OFF);
     light_calls = 0;
     lose_status = 4; /* section, enabled, brightness, commit */
     lv_obj_send_event(off, LV_EVENT_CLICKED, NULL);
     assert(!lose_status && light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
-    assert(!strcmp(lv_label_get_text(label), "Save unconfirmed"));
+    check_light_warning(page_root, "Save unconfirmed. Choose On or Off.");
+    assert(lv_slider_get_value(slider) == 63);
     deneb_frame_light_state_t saved;
-    assert(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 63);
+    assert(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 47);
     screen_mgr_pop();
 }
 
@@ -432,6 +504,7 @@ static void test_setup(void)
     assert(access(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY, F_OK) < 0 && errno == ENOENT);
     choose_light(true);
     fresh_process("--restart");
+    test_lost_light_command();
     test_light_recovery();
     assert(!unlink(".uci/deneb") && !rmdir(".uci"));
     assert(!unlink("deneb.frame_light") && !unlink(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));

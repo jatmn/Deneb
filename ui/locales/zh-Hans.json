@@ -153,6 +153,8 @@
   "settings.factory_reset": "恢复出厂设置",
   "settings.save_failed": "保存失败",
   "settings.save_unconfirmed": "保存结果未知",
+  "frame_lighting.unknown": "灯状态未知。请选择开或关。",
+  "frame_lighting.save_unknown": "保存未确认。请选择开或关。",
   "about.version": "版本",
   "material.change": "更换材料",
   "material.set": "设置材料",

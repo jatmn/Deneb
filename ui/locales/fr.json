@@ -142,6 +142,8 @@
   "settings.factory_reset": "Réinitialisation",
   "settings.save_failed": "Échec de l’enregistrement",
   "settings.save_unconfirmed": "Enregistrement non confirmé",
+  "frame_lighting.unknown": "État inconnu. Choisir marche/arrêt.",
+  "frame_lighting.save_unknown": "Sauvegarde incertaine. Marche/arrêt ?",
   "about.version": "Version",
   "error.title": "Erreur",
   "error.er_code": "Code ER",
