@@ -436,11 +436,11 @@ grep -Fxq "libstdcpp6 3~git | MIT Zlib | https://github.com/openwrt/packages/tre
 locators deneb-controller-firmware kernel controller-kernel
 jq -e --arg openwrt "$openwrt_rev" --arg commit "$commit" --arg linux "$(digest linux-6.1.tar.xz)" '
     .packages[1].downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)" and
-    .packages[1].sourceInfo == "Deneb sources LICENSES/GPL-3.0-or-later.txt, motion-controller/stock/README.md, motion-controller/stock/cygnus-marlin.hex; recipe image/packages/deneb-controller-firmware; the HEX is stock controller firmware built by UltiMaker, its source is not available from Deneb, see controller-notice.md" and
+    .packages[1].sourceInfo == "Deneb sources LICENSES/GPL-3.0-or-later.txt, motion-controller/stock/README.md; recipe image/packages/deneb-controller-firmware; stock controller firmware motion-controller/stock/cygnus-marlin.hex built by UltiMaker, its source is not available from Deneb, see controller-notice.md" and
     .packages[2].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#target/linux" and
     .packages[2].sourceInfo == "Archive linux-6.1.tar.xz SHA-256 \($linux); Deneb changes this tree, see image/patches and image/build.sh"' \
     controller-kernel/packages.spdx.json >/dev/null
-grep -Fxq "busybox 1.1-r1 | GPL-2.0-only | https://github.com/jatmn/Deneb/tree/$commit | Deneb sources LICENSES/GPL-3.0-or-later.txt, motion-controller/stock/README.md, motion-controller/stock/cygnus-marlin.hex; recipe image/packages/deneb-controller-firmware; the HEX is stock controller firmware built by UltiMaker, its source is not available from Deneb, see controller-notice.md" controller-kernel/SOURCES.txt
+grep -Fxq "busybox 1.1-r1 | GPL-2.0-only | https://github.com/jatmn/Deneb/tree/$commit | Deneb sources LICENSES/GPL-3.0-or-later.txt, motion-controller/stock/README.md; recipe image/packages/deneb-controller-firmware; stock controller firmware motion-controller/stock/cygnus-marlin.hex built by UltiMaker, its source is not available from Deneb, see controller-notice.md" controller-kernel/SOURCES.txt
 locators base-files deneb-dfsvc files-dfsvc
 jq -e --arg openwrt "$openwrt_rev" --arg mbedtls "$(digest mbedtls-4.tar.bz2)" '
     .packages[1].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#package/base-files" and

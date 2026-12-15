@@ -134,8 +134,9 @@ CI run 49458959479 then built `18fea47` (merge revision `30a95e3`) and
 wrote source records for all 100 installed packages. Run offline on that
 artifact, the inventory now lists for each Deneb package the paths its
 recipe takes from `deneb-src`. For example, `deneb-ui` lists `common` and
-`ui`. `deneb-controller-firmware` lists the stock HEX, its notice and
-`LICENSES/GPL-3.0-or-later.txt`, and is marked as built by UltiMaker.
+`ui`. `deneb-controller-firmware` lists its notice and
+`LICENSES/GPL-3.0-or-later.txt` as sources and names the HEX separately
+as stock controller firmware built by UltiMaker.
 
 [The inventory self-test](../../image/inventory-selftest.sh) passed with
 synthetic recipes that answer the same query, archives, a feed link and

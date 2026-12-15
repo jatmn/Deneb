@@ -334,11 +334,14 @@ locate='def locate($form):
     end;
 def note:
     [if (.recipe|startswith("deneb:")) then
-         "Deneb sources \($deneb[.recipe]|join(", "))",
+         ($deneb[.recipe] | map(select(endswith(".hex") | not))) as $source |
+         ($deneb[.recipe] | map(select(endswith(".hex")))) as $binary |
+         if $source == [] then empty else "Deneb sources \($source|join(", "))" end,
          "recipe \(.recipe|ltrimstr("deneb:"))",
-         if any($deneb[.recipe][]; endswith(".hex")) then
-             "the HEX is stock controller firmware built by UltiMaker, its source is not available from Deneb, see controller-notice.md"
-         else empty end
+         if $binary == [] then empty
+         elif .recipe == "deneb:image/packages/deneb-controller-firmware" then
+             "stock controller firmware \($binary|join(", ")) built by UltiMaker, its source is not available from Deneb, see controller-notice.md"
+         else "prebuilt \($binary|join(", "))" end
      elif .archive then empty else "Recipe files only" end,
      if .archive then "Archive \(.archive) SHA-256 \(.sha256)" else empty end,
      if .changed then "Deneb changes this tree, see image/patches and image/build.sh" else empty end] |
