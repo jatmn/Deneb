@@ -126,9 +126,9 @@ X 95–128 mm, Y 93–127 mm and Z 0–10 mm.
 | OrcaSlicer | 0.25, 0.4, 0.6, 0.8 | Base process | G1, G21, G90, G92, M82, M104, M106, M107, M109, M140, M190 | Pass, 0 rejected |
 
 The twelve saved outputs, eight PrusaSlicer and four OrcaSlicer, were
-checked again with the checker built from `f10aea4`, after refusals
-moved to `deneb_gcode_line_allowed`. All twelve still pass with
-0 rejected lines.
+checked again with the checker built from this change rebased on main
+`4994aa2`, after refusals moved to `deneb_gcode_line_allowed`. All
+twelve still pass with 0 rejected lines.
 
 Two results drove changes. Before `G21` was accepted, every PrusaSlicer
 and OrcaSlicer file failed on its one `G21` line. With OrcaSlicer's
