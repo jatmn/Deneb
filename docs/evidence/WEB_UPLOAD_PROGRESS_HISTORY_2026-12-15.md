@@ -34,8 +34,8 @@ service until it holds the whole body. A body that arrived just before the
 cancel can still start, so the cancelled result keeps "Check Jobs".
 
 The API already removed partial files and released the card on a
-disconnect. `deneb-storage-upload-tests` now checks this for the installed
-image's storage path:
+disconnect. `deneb-storage-upload-tests`, a host build of the
+`DENEB_IMAGE_STORAGE` source with a simulated card lease, now checks this:
 
 - A disconnect in the middle of the body deletes the partial upload file
   and releases the card lease.
@@ -91,8 +91,9 @@ The browser network test fails on the previous `network.js`.
 ## Open
 
 - **TARGET, BLOCKED** until an installed image exists:
-  - upload, cancel during the transfer, and cancel while staging, from a
-    browser on the installed image;
+  - upload and cancel during the transfer from a browser on the installed
+    image, and a client disconnect while the file is staged (the browser
+    offers no Cancel then);
   - then check that the spool and the upload directory hold no leftover
     file, and that a card action such as reformat is admitted again.
 - **TARGET:** a history read with a set clock, and an `interrupted` row
