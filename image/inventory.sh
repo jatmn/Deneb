@@ -144,7 +144,25 @@ if [[ $# == 5 && $1 == --sources ]]; then
     sources "$2" "$3" "$4" "$5"
     exit
 fi
-[[ $# == 2 ]] || { echo 'usage: inventory.sh BUILD_DIRECTORY NEW_DIRECTORY' >&2; exit 1; }
+# Rebuild both records with the normal checks. Never trust a supplied
+# inventory or compare the elapsed times in build-metadata.txt.
+if [[ $# == 3 && $1 == --compare ]]; then
+    [[ ! $2 -ef $3 ]] || { echo 'provide two different build directories' >&2; exit 1; }
+    pair=$(mktemp -d)
+    trap 'rm -rf -- "$pair"' EXIT
+    bash "$0" "$2" "$pair/first" >/dev/null
+    bash "$0" "$3" "$pair/second" >/dev/null
+    # The candidate shares a RAM filename with the interactive profile.
+    # Its presence is also encoded in the candidate digest below.
+    first=$(grep '^ramboot_image=' -- "$2/build-metadata.txt")
+    second=$(grep '^ramboot_image=' -- "$3/build-metadata.txt")
+    [[ $first == "$second" ]] || { echo 'different RAM profiles' >&2; exit 1; }
+    diff -u --label first/build.json --label second/build.json \
+        "$pair/first/build.json" "$pair/second/build.json"
+    echo 'Build identities and recorded image digests match.'
+    exit
+fi
+[[ $# == 2 ]] || { echo 'usage: inventory.sh BUILD_DIRECTORY NEW_DIRECTORY | --compare FIRST_BUILD SECOND_BUILD' >&2; exit 1; }
 export GIT_NO_REPLACE_OBJECTS=1
 root=$(cd "$(dirname "$0")/.." && pwd)
 parent=$(realpath -e -- "$(dirname -- "$2")")
