@@ -121,22 +121,25 @@ once, including through an alias. An SSID is 1 to 32 bytes. A WPA2
 passphrase is 8 to 63 printable ASCII characters or 64 hexadecimal digits;
 WPA3 needs one; WEP takes 5 or 13 characters or 10 or 26 hexadecimal
 digits; an open network refuses a password. The country is two letters.
-Addresses must be IPv4. A DNS list takes addresses, an NTP list takes
-addresses or host names, and a host name is at most 63 letters, digits, dots and hyphens. A
-refused file changes nothing. The import still sets only the Wi-Fi
-station and the wired client. It enables no access point and no DHCP
-server.
+The address, netmask and gateway must be IPv4. A DNS list takes IPv4 or
+IPv6 addresses, an NTP list also takes host names, and a host name is at
+most 63 letters, digits, dots and hyphens. A refused file changes
+nothing. The import still sets only the Wi-Fi station and the wired
+client. It enables no access point and no DHCP server.
 
-**Material profiles.** The child walks the drive as the earlier importer
-did: four levels below the root, hidden names skipped, links never
-followed, at most 4096 directory entries and at most 256 profiles. Each
-folder must be the same folder on the same mount when opened. Each
-profile goes through the catalog's own parser, with its 128 KiB limit and
-its GUID and label checks. The child returns the parsed records, never
-file contents. The reply is at most 12 + 256 × 188 = 48,140 bytes in one
-packet. The touchscreen saves the records on its own thread under an SD
-card lease, as before. The catalog checks every record again before
-writing. Closing the screen during the read drops the reply.
+**Material profiles.** The child walks the drive to the earlier importer's
+depth, four levels below the root, and keeps at most 256 profiles. It
+skips hidden names and never follows a link. It also stops after 4096
+directory entries, which the earlier importer did not, so a crowded
+drive ends as an incomplete import rather than outlasting the 4 second
+limit. Each folder must be the same folder on the same mount when
+opened. Each profile goes through the catalog's own parser, with its
+128 KiB limit and its GUID and label checks. The child returns the
+parsed records, never file contents. The reply is at most
+12 + 256 × 188 = 48,140 bytes in one packet. The touchscreen saves the
+records on its own thread under an SD card lease, as before. The catalog
+checks every record again before writing. Closing the screen during the
+read drops the reply.
 
 **Print from USB open.** The Print screen names `/mnt/sda1`, and the
 mount helper refuses another mount of the same partition. An import while
