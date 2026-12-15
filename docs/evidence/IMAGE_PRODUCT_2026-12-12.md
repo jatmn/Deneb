@@ -201,6 +201,11 @@ the packages feed, LVGL and Deneb add 11, 14, 4 and 1.3 MB. The archives
 are compressed already, so the workflow uploads the artifact without
 compressing it again.
 
+The review of the change kept copyright lines that also name a license,
+and read `libzmq-nc` as MPL-2.0 only. Run on the packages of that clean
+build, the bundle then held 256,523 bytes and three more copyright lines,
+and the offer no longer counted `libzmq-nc` among the GPL packages.
+
 
 [The notices self-test](../../image/notices-selftest.sh) passed with
 synthetic archives, a kernel archive, recipes and Git trees. It checked

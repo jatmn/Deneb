@@ -175,8 +175,9 @@ before the image. It holds every upstream archive in `sources.json`,
 checked against its hash, Git archives of the OpenWrt tree and packages
 feed at their pins, the Deneb and LVGL sources, the resolved
 `openwrt.config` and kernel `.config`, the build metadata, the notices
-and the offer. The tool checks both artifacts' checksums and that the
-build tree, feed and LVGL checkout are at the recorded revisions. Run
+and the offer. The tool checks both artifacts' checksums, that the build
+tree and feed are at the recorded revisions, and that the LVGL checkout
+holds the recorded commit, which it archives. Run
 `bash image/corresponding-source.sh build/inventory build/image
 build/openwrt build/corresponding-source` after a clean local build and
 its inventory.

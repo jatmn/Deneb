@@ -53,7 +53,7 @@ trap 'rm -rf -- "$out" "$tmp"' EXIT
 mkdir "$out/licenses" "$out/notices"
 
 safe_path='^[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*$'
-declare -A notice=() texts=() adds=() paths=()
+declare -A notice=() texts=() adds=() replaces=() paths=()
 while read -r kind key rest; do
     case $kind in
         licence)
@@ -65,6 +65,7 @@ while read -r kind key rest; do
             texts[$key]=$refs
             ;;
         adds) adds[$key]=$rest ;;
+        replaces) replaces[$key]=$rest ;;
         paths)
             for path in $rest; do
                 [[ $path =~ $safe_path && $path != *..* ]] || die "invalid path $path for $key"
@@ -164,7 +165,7 @@ copyright_lines() {
         sed -E -e 's/\r$//' -e 's/(\\n)?"[,;)]*$//' -e 's/^[][[:space:]/*#;!%"'\''@<>{}|=-]+//' \
             -e 's/[[:space:]]*(\*\/|-->)?[[:space:]]*$//' -e 's/[[:space:]]+/ /g' |
         grep -iE '^(copyright[: ]|\(c\) ?(19|20)[0-9][0-9]|© ?[[:alnum:]]|spdx-filecopyrighttext: ?[[:alnum:]])' |
-        grep -viE '=|notice|holder|owner|copyright (law|act|statement|and |or |by the|info)|<year>|\[year\]|permission|licen[cs]e[ds]? (under|to)|^copyright[: ]*$' |
+        grep -viE '=|<year>|\[(year|yyyy)\]|^copyright[: ]*($|(notices?|holders?|owners?|permission|licen[cs]es?|law|act|statement|info)\b|(and|or|by the) )' |
         awk 'length($0) <= 200' | sort -u || true
 }
 
@@ -286,7 +287,9 @@ EOF
 copyleft=()
 while IFS=$'\t' read -r -u 3 name version label recipe archive digest; do
     words=()
-    read -ra given <<< "$(tr '/()' '   ' <<< "$label") ${adds[$name]:-}"
+    read_label=$label
+    if [[ -n ${replaces[$name]:-} ]]; then read_label=${replaces[$name]}; fi
+    read -ra given <<< "$(tr '/()' '   ' <<< "$read_label") ${adds[$name]:-}"
     for word in "${given[@]}"; do
         case $word in AND|OR|WITH|and|or) continue ;; esac
         [[ -n ${notice[$word]+set} ]] || die "unknown licence id '$word' for $name"
@@ -305,6 +308,7 @@ while IFS=$'\t' read -r -u 3 name version label recipe archive digest; do
     NOTES=(-)
     if [[ $required == yes ]]; then package_notices "$name" "$recipe" "$archive" "$digest"; fi
     shown=$label
+    if [[ -n ${replaces[$name]:-} ]]; then shown+=" (read as ${replaces[$name]})"; fi
     if [[ -n ${adds[$name]:-} ]]; then shown+=" (also ${adds[$name]})"; fi
     printf '%s %s | %s | %s | %s\n' "$name" "$version" "$shown" \
         "$(printf '%s, ' "${files[@]}" | sed 's/, $//')" "$(printf '%s, ' "${NOTES[@]}" | sed 's/, $//')" \
@@ -347,8 +351,9 @@ for the same time. That artifact holds the complete corresponding source:
 image/corresponding-source.sh assembles the same set for a build made
 elsewhere. Whoever passes on such a build, or a copy of this image,
 must pass on that source with it or offer it under the same licences.
-A Deneb revision that ends in -dirty includes local changes that no
-public revision contains.
+A Deneb revision that ends in -dirty marks a local build with changes
+that no public revision contains. The tooling does not assemble its
+source, so do not pass such a build on.
 
 Exception: the stock motion-controller firmware
 /usr/share/deneb/motion-controller/stock/cygnus-marlin.hex is

@@ -52,6 +52,7 @@ archive tool-1.tar.gz tool-1 \
     LICENSE $'MIT License\n\nCopyright (c) 2020 Tool Author' \
     src/a.c '/* Copyright (C) 2021 Other Person <other@example.org> */' \
     src/b.c $' * Copyright (c) 2022 Tool Author */\nint x = a ? (c) : b;' \
+    src/c.c $'/* Copyright (c) 2003 Foo Authors. Licensed under the MIT license. */\n * copyright holders and contributors\n * Copyright [yyyy] [name of copyright owner]' \
     docs/LICENSE 'not a top-level licence'
 archive util-2.tar.xz util-2 \
     COPYING 'The project as a whole is GPL.' \
@@ -77,6 +78,7 @@ licence MPL-2.0 no deneb:LICENSES/MPL-2.0.txt
 licence BSD-3-Clause yes deneb:LICENSES/MIT.txt
 licence Zlib no deneb:LICENSES/Zlib.txt
 adds libc MIT
+replaces tool-zmq MPL-2.0
 paths libuuid1 libuuid
 EOF
 cp "$deneb/image/licenses.map" "$tmp/good.map"
@@ -105,7 +107,8 @@ kernel 6.1-r1 GPL-2.0-only openwrt:target/linux linux-6.1.tar.xz
 libc 1.2-r1 GPL-2.0 openwrt:toolchain/musl musl-1.tar.gz
 libuuid1 2.41-r1 BSD-3-Clause openwrt:package/utils/util-linux util-2.tar.xz
 tool 1-r1 MIT openwrt:package/utils/tool tool-1.tar.gz
-tool-extra 1-r1 MIT_GPL-2.0 openwrt:package/utils/tool tool-1.tar.gz'
+tool-extra 1-r1 MIT_GPL-2.0 openwrt:package/utils/tool tool-1.tar.gz
+tool-zmq 1-r1 GPL-2.0 openwrt:package/utils/tool tool-1.tar.gz'
 records <<< "$packages"
 
 run() { bash "$notices" "$tmp/packages.json" "$tmp/sources.json" "$work" "$deneb" "$1" "${revs[@]}"; }
@@ -127,7 +130,8 @@ grep -Fxq 'libc 1.2-r1 | GPL-2.0 (also MIT) | licenses/GPL-2.0.txt, licenses/MIT
 grep -Fxq 'libuuid1 2.41-r1 | BSD-3-Clause | licenses/MIT.txt | notices/util-2.libuuid1.txt' "$a/README.txt"
 grep -Fxq 'tool 1-r1 | MIT | licenses/MIT.txt | notices/tool-1.txt' "$a/README.txt"
 grep -Fxq 'tool-extra 1-r1 | MIT GPL-2.0 | licenses/MIT.txt, licenses/GPL-2.0.txt | notices/tool-1.txt' "$a/README.txt"
-[[ $(grep -c ' | ' "$a/README.txt") == 8 ]] || fail 'unexpected index lines'
+grep -Fxq 'tool-zmq 1-r1 | GPL-2.0 (read as MPL-2.0) | licenses/MPL-2.0.txt | -' "$a/README.txt"
+[[ $(grep -c ' | ' "$a/README.txt") == 9 ]] || fail 'unexpected index lines'
 echo 'PASS: index lists each package with its texts and notices'
 [[ $(cat "$a/licenses/GPL-2.0.txt") == $'GNU GENERAL PUBLIC LICENSE\nVersion 2' ]] || fail 'Linux header kept'
 cmp -s "$a/licenses/MIT.txt" "$deneb/LICENSES/MIT.txt" || fail 'changed Deneb text'
@@ -137,6 +141,8 @@ grep -Fxq '==> tool-1/LICENSE <==' "$a/notices/tool-1.txt"
 if grep -Fq 'docs/LICENSE' "$a/notices/tool-1.txt"; then fail 'nested licence file taken'; fi
 grep -Fxq 'Copyright (C) 2021 Other Person <other@example.org>' "$a/notices/tool-1.txt"
 grep -Fxq 'Copyright (c) 2022 Tool Author' "$a/notices/tool-1.txt"
+grep -Fxq 'Copyright (c) 2003 Foo Authors. Licensed under the MIT license.' "$a/notices/tool-1.txt"
+if grep -Eiq '^copyright (holders|\[yyyy\])' "$a/notices/tool-1.txt"; then fail 'licence boilerplate taken as a copyright line'; fi
 if grep -Fq '(c) : b' "$a/notices/tool-1.txt"; then fail 'code taken as a copyright line'; fi
 grep -Fxq '==> libuuid/COPYING <==' "$a/notices/util-2.libuuid1.txt"
 grep -Fxq "Copyright (C) 1996 Theodore Ts'o." "$a/notices/util-2.libuuid1.txt"
@@ -145,14 +151,14 @@ grep -Fxq '==> ui/lib/lvgl/LICENCE.txt <==' "$a/notices/deneb-ui.txt"
 grep -Fxq 'Copyright © 2005-2020 Rich Felker, et al.' "$a/notices/musl-1.txt"
 [[ $(find "$a/notices" -type f | wc -l) == 4 ]] || fail 'unexpected notices'
 echo 'PASS: notices from top-level licence files, named paths and copyright lines'
-grep -Fxq "$(digest tool-1.tar.gz)  tool-1.tar.gz  tool, tool-extra" "$a/SOURCE-OFFER.txt"
+grep -Fxq "$(digest tool-1.tar.gz)  tool-1.tar.gz  tool, tool-extra, tool-zmq" "$a/SOURCE-OFFER.txt"
 grep -Fxq "$(digest linux-6.1.tar.xz)  linux-6.1.tar.xz  kernel" "$a/SOURCE-OFFER.txt"
 grep -Fxq 'deneb-ui  deneb:image/packages/deneb-ui' "$a/SOURCE-OFFER.txt"
 grep -Fxq "Deneb ${revs[0]}" "$a/SOURCE-OFFER.txt"
 grep -Fq 'deneb-corresponding-source artifact' "$a/SOURCE-OFFER.txt"
 grep -Fxq '/usr/share/deneb/motion-controller/stock/README.md.' "$a/SOURCE-OFFER.txt"
-grep -Fq 'base-files kernel libc tool-extra' "$a/SOURCE-OFFER.txt" ||
-    fail 'offer does not name the GPL packages'
+grep -Fxq 'base-files kernel libc tool-extra' "$a/SOURCE-OFFER.txt" ||
+    fail 'offer does not name exactly the GPL packages'
 echo 'PASS: offer names the revisions, archives and the controller exception'
 run "$tmp/b" > /dev/null 2>&1
 diff -r "$a" "$tmp/b" || fail 'output is not reproducible'

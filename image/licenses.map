@@ -12,6 +12,8 @@
 #   was built from. A TEXT that is missing or empty stops the build.
 # adds PACKAGE WORD...
 #   Licence words that the package's own label omits.
+# replaces PACKAGE WORD...
+#   Licence words that apply instead of a wrong label. The index shows both.
 # paths PACKAGE PATH...
 #   Take the notices of PACKAGE from these paths under the top directory
 #   of its upstream archive, instead of the whole archive.
@@ -59,7 +61,7 @@ adds libpthread MIT
 adds librt MIT
 # The packages feed labels libzmq GPL-3.0-or-later. Version 4.3.5 is
 # MPL-2.0 (notices/libzmq-4.3.5-NOTICE.txt).
-adds libzmq-nc MPL-2.0
+replaces libzmq-nc MPL-2.0
 
 # util-linux licenses each library separately. libuuid is BSD-3-Clause.
 paths libuuid1 libuuid
