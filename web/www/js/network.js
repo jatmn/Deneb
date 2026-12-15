@@ -4,7 +4,7 @@ var Deneb = Deneb || {};
 Deneb.network = {
     transfer: null,
     lastResult: '',
-    space: null,
+    space: undefined, /* Not read yet. Null when the printer cannot measure it. */
     spaceRead: 0,
 
     jogControls: function() {
@@ -100,8 +100,8 @@ Deneb.network = {
         document.getElementById('upload-file').disabled = !!active;
         document.getElementById('upload-progress').value = active ? active.percent : 0;
         document.getElementById('upload-cancel').disabled = !active || active.sent;
-        document.getElementById('upload-space').textContent = this.space === null ?
-            Deneb.i18n.t('web.upload.free_unknown') :
+        document.getElementById('upload-space').textContent = this.space === undefined ? '' :
+            this.space === null ? Deneb.i18n.t('web.upload.free_unknown') :
             Deneb.i18n.t('web.upload.free') + ' ' + Math.floor(this.space / 1048576) + ' MiB';
         document.getElementById('upload-result').textContent =
             this.lastResult ? Deneb.i18n.t(this.lastResult) : '';

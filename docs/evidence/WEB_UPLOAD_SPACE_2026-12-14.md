@@ -28,7 +28,8 @@ before it asks for confirmation:
 - A UFP file is unpacked on the printer and its G-code size is not visible
   to the browser. If the archive alone is larger than the free space, the
   confirmation adds a warning, and the user decides.
-- If free space cannot be read, the card says it is unknown and the upload
+- Before the first reading the line is empty. If free space cannot be
+  read, the card says it is unknown and the upload
   proceeds as before.
 
 In every case the printer checks again when it stages the file and still

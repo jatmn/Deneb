@@ -98,6 +98,11 @@ async function run() {
     assert.ok(field('client-settings').hidden && field('upload-card').hidden);
     await client.download();
     assert.ok(!clicked);
+    // Nothing is claimed about free space before the first reading.
+    field('upload-card').hidden = false;
+    client.renderTransfer();
+    assert.equal(field('upload-space').textContent, '');
+    field('upload-card').hidden = true;
     admin = true;
     client.show(true);
     await client.loadUpload();
