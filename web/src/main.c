@@ -621,6 +621,7 @@ static bool start_admin(int fd, http_response_t *resp)
         }
         memset(&admin.response, 0, sizeof(admin.response));
     }
+    api_admin_abandon(resp);
     resp->status_code = 503;
     memset(resp->admin_password, 0, sizeof(resp->admin_password));
     api_http_set_body_str(resp, resp->admin_action == ADMIN_PAIRED_PASSWORD ?

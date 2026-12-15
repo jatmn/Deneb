@@ -15,4 +15,11 @@ void api_admin_ssh_put(const http_request_t *req, http_response_t *resp);
 void api_admin_password_put(const http_request_t *req, http_response_t *resp);
 void api_admin_wifi_put(const http_request_t *req, http_response_t *resp);
 void api_admin_diagnostics_get(const http_request_t *req, http_response_t *resp);
+/* Reformat the microSD card: POST "prepare" returns a single-use
+ * confirmation, PUT with exactly that confirmation formats. HTTPS only. */
+void api_admin_format_post(const http_request_t *req, http_response_t *resp);
+void api_admin_format_put(const http_request_t *req, http_response_t *resp);
+/* Drops what an action prepared on the event loop when its worker never
+ * starts, such as the lock a confirmed reformat holds. */
+void api_admin_abandon(http_response_t *resp);
 #endif

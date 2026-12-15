@@ -545,9 +545,11 @@ Deneb.ui = {
                 '<button id="ssh-save" class="btn-primary btn-block" disabled onclick="Deneb.saveSSH(true)" data-i18n="web.ssh.change">Change root password</button>' +
                 '<p id="ssh-result" role="status"></p></section>' +
                 '<section class="card" id="sd-card" hidden><div class="card-title">microSD</div>' +
-                '<p class="error" data-i18n="web.sd.erase">Reformatting erases everything, including print files and logs. Disabled in this build.</p>' +
+                '<p class="error" data-i18n="web.sd.warning">Reformatting erases the whole card: print files, print history, material catalog, logs and all your other files on it.</p>' +
                 '<p data-i18n="web.sd.preview">Preview only (data / logs)</p>' +
-                '<output id="sd-preview"></output></section>' +
+                '<output id="sd-preview"></output>' +
+                '<button id="sd-format" class="btn-warn btn-block" disabled onclick="Deneb.formatCard()" data-i18n="web.sd.format">Reformat microSD</button>' +
+                '<p id="sd-result" role="status"></p></section>' +
                 '<section class="card" id="release-card" hidden>' +
                 '<p data-i18n="web.release.info">Contact deneb3d.dev once. No firmware is installed.</p>' +
                 '<button id="release-check" class="btn-primary btn-block" onclick="Deneb.checkRelease()" data-i18n="web.release.check">Check for update</button>' +

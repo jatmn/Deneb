@@ -43,6 +43,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [USB mounts on the installed image](INSTALLED_USB_MEDIA_2026-12-14.md)
 - [Three stopped transfers and one interactive boot](INTERACTIVE_RAM_2026-12-13.md)
 - [Card selection, leases and simulated formatting](OPENWRT_SD_STORAGE_2026-12-11.md)
+- [Reformat option on the touchscreen and the Web UI](SD_CARD_REFORMAT_2026-12-14.md)
 - [Tap and reset measurements on `961ed38`](OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md)
 - [Status monitor and card inventory on `00b4aa1`](OPENWRT_25.12.6_MONITOR_2026-12-12.md)
 - [Status-only package build](OPENWRT_25.12.6_PACKAGES_2026-12-11.md)

@@ -85,6 +85,24 @@ decimal string as a plain-text PUT to the same path within five seconds.
 The one outstanding confirmation is replaced by the next preparation.
 Inspect the printer after an uncertain response. Never replay a move.
 
+**Settings → microSD** can reformat the card. Its red warning says the
+whole card is erased: print files, print history, the material catalog,
+logs and every other file on it. POST `prepare` as plain text to
+`/api/v1/deneb/admin/format`. The reply holds a random 32-character
+`confirm` value and the new layout. PUT exactly that value as plain text
+to the same path within 60 seconds to format. Any PUT spends the value,
+and the next preparation replaces it. A wrong, spent or expired value gets
+409 with outcome `expired`; prepare again. Both requests need HTTPS, a
+finished Web setup and, with a Web password, a signed-in session. Plain
+HTTP gets 403. The printer refuses with 409 and outcome `rejected`
+during a print, pause, error or pending Stop, while an upload or other
+card work holds the card, and when no card can be formatted. It takes the
+maintenance lock before its last idle check, so nothing admitted in
+between can run during the format. A 503 reply means the format failed
+and the card may be unusable. No image build has the block-device
+backend yet, so the settings read reports `format: false` and every
+preparation gets 409. See the [reformat record](evidence/SD_CARD_REFORMAT_2026-12-14.md).
+
 ## Resource Evidence
 
 Compare total memory, CPU, storage, sockets, descriptors and recovery for
@@ -156,6 +174,8 @@ main status and job routes.
 - `GET /api/v1/deneb/admin/storage` — `{"free_bytes":N}`, the bytes a
   staged print file may use now: available space less 1 MiB, by the
   stager's own rule. HTTPS only, after setup; 503 if the card cannot be read.
+- `POST` and `PUT /api/v1/deneb/admin/format` — HTTPS-only two-step
+  microSD reformat (see [installed-image controls](#installed-image-controls)).
 - `POST /api/v1/print_job` — multipart upload and start handler. The
   interactive browser includes the reserved `Idempotency-Key` on each
   attempt. [Duplicate protection](evidence/UPLOAD_RECEIPTS_2026-12-12.md)

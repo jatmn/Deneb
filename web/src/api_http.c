@@ -108,6 +108,8 @@ static const api_route_t routes[] = {
     {"PUT",  "/api/v1/deneb/admin/password",                       api_admin_password_put,    1},
     {"PUT",  "/api/v1/deneb/admin/wifi",                           api_admin_wifi_put,        1},
     {"GET",  "/api/v1/deneb/admin/diagnostics",                    api_admin_diagnostics_get, 1},
+    {"POST", "/api/v1/deneb/admin/format",                         api_admin_format_post,     1},
+    {"PUT",  "/api/v1/deneb/admin/format",                         api_admin_format_put,      1},
 #endif
     {"GET",  "/api/v1/deneb/events",                               api_deneb_events_get,      0},
     {"GET",  "/api/v1/deneb/version",                              api_deneb_version_get,     0},

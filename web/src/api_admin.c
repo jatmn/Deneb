@@ -18,6 +18,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/random.h>
+#include <time.h>
 
 static void reject(http_response_t *resp, int code)
 {
@@ -60,10 +62,11 @@ static void read_settings(http_response_t *resp)
         logs = layout.log_sectors / 2048;
     }
     int ssh = deneb_ssh_running();
-    char buf[160];
+    char buf[192];
     snprintf(buf, sizeof(buf),
-             "{\"ssh\":%s,\"data_mib\":%llu,\"logs_mib\":%llu}",
-             ssh < 0 ? "null" : ssh ? "true" : "false", data, logs);
+             "{\"ssh\":%s,\"data_mib\":%llu,\"logs_mib\":%llu,\"format\":%s}",
+             ssh < 0 ? "null" : ssh ? "true" : "false", data, logs,
+             deneb_sd_format_supported() ? "true" : "false");
     api_http_set_body_str(resp, buf);
 }
 
@@ -204,10 +207,146 @@ void api_admin_password_put(const http_request_t *req, http_response_t *resp)
     memcpy(resp->admin_password, split + 1, len + 1);
 }
 
+/* The reformat confirmation. Only the event loop (after allowed(), so no
+ * worker runs) and the single admin worker touch it; they never overlap.
+ * The confirmation is random, single-use and expires; sd_card.c binds its
+ * own token to the exact card the warning described. */
+#define FORMAT_CONFIRM_SECONDS 60
+static struct {
+    uint64_t offer, confirmed;
+    char confirm[33];
+    time_t issued;
+    int lock;
+} format = { .lock = -1 };
+
+static time_t monotonic_seconds(void)
+{
+    struct timespec now;
+    return clock_gettime(CLOCK_MONOTONIC, &now) ? 0 : now.tv_sec;
+}
+
+/* No print, pause, error, pending Stop or manual work, and the printer
+ * link is up. Uploads and job admission are excluded by the lock. The
+ * printer state belongs to the event loop, so only it calls this. */
+static bool format_idle(void)
+{
+    const printer_state_t *s = backend_zmq_get_state();
+    return s && backend_zmq_print_start_allowed() && !backend_zmq_has_active_job() &&
+           !s->native_active && !deneb_status_state_has_abort_context(s, 0);
+}
+
+static void forget_format(void)
+{
+    if (format.lock >= 0) close(format.lock);
+    memset(&format, 0, sizeof(format));
+    format.lock = -1;
+}
+
+static void refuse_format(http_response_t *resp)
+{
+    resp->status_code = 409;
+    api_http_set_body_str(resp, "{\"message\":\"Formatting unavailable\",\"outcome\":\"rejected\"}");
+}
+
+void api_admin_format_post(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    forget_format();
+    if (strcmp(req->body, "prepare"))
+        reject(resp, 400);
+    else if (!deneb_sd_format_supported() || !format_idle())
+        refuse_format(resp);
+    else
+        resp->admin_action = ADMIN_FORMAT_OFFER;
+}
+
+void api_admin_format_put(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (strspn(req->body, "0123456789abcdef") != 32 || req->body[32]) {
+        reject(resp, 400);
+        return;
+    }
+    uint64_t offer = format.offer;
+    bool fresh = offer && monotonic_seconds() - format.issued < FORMAT_CONFIRM_SECONDS;
+    bool match = !strcmp(req->body, format.confirm);
+    /* Any attempt spends the confirmation, matching or not. */
+    forget_format();
+    if (!fresh || !match) {
+        resp->status_code = 409;
+        api_http_set_body_str(resp, "{\"message\":\"Confirmation expired\",\"outcome\":\"expired\"}");
+        return;
+    }
+    /* Take the lock here and check again under it, so nothing that
+     * started after the check above can be running when the owner starts.
+     * The worker inherits the lock; api_admin_abandon() drops it if the
+     * worker never starts. */
+    format.lock = deneb_sd_format_lock();
+    if (format.lock < 0 || !format_idle()) {
+        forget_format();
+        refuse_format(resp);
+        return;
+    }
+    format.confirmed = offer;
+    resp->admin_action = ADMIN_FORMAT;
+}
+
+void api_admin_abandon(http_response_t *resp)
+{
+    if (resp->admin_action == ADMIN_FORMAT) forget_format();
+}
+
+static void offer_format_card(http_response_t *resp)
+{
+    deneb_sd_layout_t layout;
+    unsigned char bytes[16];
+    forget_format();
+    uint64_t offer = deneb_sd_format_offer(&layout);
+    if (!offer || getrandom(bytes, sizeof(bytes), 0) != (ssize_t)sizeof(bytes)) {
+        refuse_format(resp);
+        return;
+    }
+    for (size_t i = 0; i < sizeof(bytes); ++i)
+        snprintf(format.confirm + 2 * i, 3, "%02x", bytes[i]);
+    format.offer = offer;
+    format.issued = monotonic_seconds();
+    char json[160];
+    snprintf(json, sizeof(json),
+             "{\"confirm\":\"%s\",\"data_mib\":%llu,\"logs_mib\":%llu,\"expires\":%d}",
+             format.confirm, (unsigned long long)(layout.data_sectors / 2048),
+             (unsigned long long)(layout.log_sectors / 2048), FORMAT_CONFIRM_SECONDS);
+    api_http_set_body_str(resp, json);
+}
+
+/* The lock was taken on the event loop before the idle check and is held
+ * until the owner has accepted the card again or failed. No print or
+ * upload can start meanwhile. */
+static void format_card(http_response_t *resp)
+{
+    uint64_t offer = format.confirmed;
+    int lock = format.lock;
+    format.confirmed = 0;
+    format.lock = -1;
+    deneb_sd_state_t state = lock >= 0 ? deneb_sd_format(offer, lock) : DENEB_SD_UNKNOWN;
+    if (lock >= 0) close(lock);
+    if (state == DENEB_SD_READY) {
+        api_http_set_body_str(resp, "{\"formatted\":true}");
+    } else {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"failed\"}");
+    }
+}
+
 void api_admin_execute(http_response_t *resp)
 {
     bool saved;
     switch (resp->admin_action) {
+    case ADMIN_FORMAT_OFFER:
+        offer_format_card(resp);
+        return;
+    case ADMIN_FORMAT:
+        format_card(resp);
+        return;
     case ADMIN_READ:
         read_settings(resp);
         return;

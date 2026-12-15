@@ -64,6 +64,12 @@ async function testStatusFallback() {
         json: async () => ({outcome: 'rejected', pairing_consumed: true})});
     await assert.rejects(api.put('/deneb/admin/password', 'fixture'),
         error => error.rejected && error.pairingConsumed);
+    context.fetch = async () => ({status: 409, ok: false,
+        json: async () => ({message: 'Confirmation expired', outcome: 'expired'})});
+    await assert.rejects(api.put('/deneb/admin/format', '0'.repeat(32)),
+        error => !error.rejected && error.outcome === 'expired');
+    context.fetch = async () => ({status: 502, ok: false, json: async () => ({outcome: 7})});
+    await assert.rejects(api.put('/deneb/admin/format', '0'.repeat(32)), error => error.outcome === '');
     const updates = [];
     const requests = [];
     api.onStatus(data => updates.push(data.status));

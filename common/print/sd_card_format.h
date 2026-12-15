@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Private to sd_card.c. Only the host fixture supplies an executor. No
- * block writer, mount command, or formatter is provided by this file. */
+/* Private to sd_card.c. Only a host fixture supplies an executor today, and
+ * DENEB_SD_FORMAT_BACKEND names it. No image build defines it. No block
+ * writer, mount command, or formatter is provided by this file. */
 #ifndef DENEB_SD_CARD_FORMAT_H
 #define DENEB_SD_CARD_FORMAT_H
 
@@ -95,16 +96,9 @@ static bool accept_layout(const format_card_t *card)
     return ok;
 }
 
-/* Automatic setup requires a full zero scan on an unpartitioned card.
- * A replacement always needs confirmation, even when it looks blank. */
-static bool execute_layout(uint64_t token, bool automatic, format_step_fn run, void *ctx)
+/* The caller holds the exclusive maintenance lock throughout. */
+static bool execute_locked(bool automatic, format_step_fn run, void *ctx)
 {
-    if (!run || (automatic ? token != 0 : (!token || token != format_token)))
-        return false;
-    format_token = 0;
-    int lock = deneb_background_action_exclusive(SD_LOCK);
-    if (lock < 0)
-        return false;
     format_card_t card, now;
     bool ok = format_snapshot(&card);
     if (ok && automatic)
@@ -119,8 +113,47 @@ static bool execute_layout(uint64_t token, bool automatic, format_step_fn run, v
              (steps[i] > SD_PARTITION || now.info.partitions == card.info.partitions) &&
              run(ctx, steps[i], card.diskseq, &card.layout);
     }
-    ok = ok && format_snapshot(&now) && same_card(&card, &now) && accept_layout(&now);
+    return ok && format_snapshot(&now) && same_card(&card, &now) && accept_layout(&now);
+}
+
+/* Automatic setup requires a full zero scan on an unpartitioned card.
+ * A replacement always needs confirmation, even when it looks blank. */
+static bool execute_layout(uint64_t token, bool automatic, format_step_fn run, void *ctx)
+{
+    if (!run || (automatic ? token != 0 : (!token || token != format_token)))
+        return false;
+    format_token = 0;
+    int lock = deneb_background_action_exclusive(SD_LOCK);
+    if (lock < 0)
+        return false;
+    bool ok = execute_locked(automatic, run, ctx);
     close(lock);
     return ok;
+}
+
+/* The caller's own descriptor holds the exclusive lock on this exact file.
+ * A shared probe fails only while some descriptor holds it exclusively,
+ * and flock on the caller's descriptor then succeeds only if it is that one. */
+static bool holds_lock(int lock)
+{
+    struct stat held, path;
+    if (lock < 0 || fstat(lock, &held) || stat(SD_LOCK, &path) ||
+        held.st_dev != path.st_dev || held.st_ino != path.st_ino)
+        return false;
+    int probe = deneb_background_action_share(SD_LOCK);
+    if (probe >= 0) {
+        close(probe);
+        return false;
+    }
+    return errno == EWOULDBLOCK && !flock(lock, LOCK_EX | LOCK_NB);
+}
+
+/* The confirmed reformat of the touchscreen and the Web UI. */
+static bool execute_confirmed(uint64_t token, int lock, format_step_fn run, void *ctx)
+{
+    if (!run || !token || token != format_token)
+        return false;
+    format_token = 0;
+    return holds_lock(lock) && execute_locked(false, run, ctx);
 }
 #endif

@@ -198,6 +198,22 @@ Pending as of 2026-12-15, all left open by the [factory reset steps](evidence/IM
   them only after recovery is proven on hardware (step 2) and both the
   controller command and the lock policy above are decided.
 
+Also pending, left open by the
+[microSD reformat record](evidence/SD_CARD_REFORMAT_2026-12-14.md):
+
+- **Formatter for the microSD reformat option** (2026-12-14). The option
+  on both screens and its owner in `sd_card.c` exist, but writing a card
+  needs a tool that creates filesystems, and the image carries none that
+  Deneb uses. Choose one: an OpenWrt package (`e2fsprogs` or BusyBox
+  `mkfs` applets), with its flash cost measured, or Deneb's own C code.
+  With it, choose which process formats. The touchscreen owns the card's
+  mounts today, while the Web route calls the same owner from `deneb-api`.
+  Either the Web route asks the touchscreen to format, or `deneb-api`
+  gains permission to unmount and mount the card. Until both are
+  decided, no build defines a backend, and both screens say formatting is
+  not available
+  ([record](evidence/SD_CARD_REFORMAT_2026-12-14.md#open-owner-decision)).
+
 Engineering choices include driver selection, linking, storage layout and
 the handoff to both installer menus. Measure and record the choices in
 [evidence](evidence/README.md) where the acceptance criteria require it.
@@ -1006,7 +1022,7 @@ installed test.
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
 | Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). The startup melody is not part of this row; it is on the wishlist below | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot |
 | A touchscreen setting that switches the Web UI on and off | [HOST checks](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md) cover page visibility. The owner requires Web pages on after installation. Switching them off leaves network control through the API available (step 5). | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
-| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | [HOST checks](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md) cover a read-only preview. Step 5 requires the full-card layout of Phase 3 item 3, including for a changed card. The owner accepts that Open Access would let anyone on the LAN request formatting. The owner requires confirmation, a red warning and refusal during a print. The author added the upload exclusion and the block on new jobs and uploads during formatting. | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
+| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | [HOST checks](evidence/SD_CARD_REFORMAT_2026-12-14.md) cover the option on both screens: the red warning, confirmation, refusal during a print, upload or pending Stop, the lock held throughout and acceptance afterwards. No image has the block-device backend, so both screens say formatting is unavailable (open owner decision on the formatter). Step 5 requires the full-card layout of Phase 3 item 3, including for a changed card. The owner accepts that Open Access would let anyone on the LAN request formatting. The owner requires confirmation, a red warning and refusal during a print. The author added the upload exclusion and the block on new jobs and uploads during formatting. | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.

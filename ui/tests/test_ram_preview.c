@@ -1046,7 +1046,8 @@ static void wait_for_storage(lv_obj_t *web, const char *message)
         wait_step(deadline, &screen_admin);
     assert(!lv_obj_has_state(web, LV_STATE_DISABLED));
     assert(has_text(root(), message));
-    assert(!has_text(root(), locale_get("admin.erase")));
+    assert(!has_text(root(), locale_get("admin.format_note")));
+    assert(!has_text(root(), locale_get("admin.format")));
 }
 
 int main(int argc, char **argv)

@@ -349,6 +349,11 @@ touch changed
     assert.equal((await request(false, admin + '/password', 'PUT', 'test', {
         ...web, 'X-Deneb-HTTPS': '1', 'Content-Type': 'text/plain'
     })).status, 403);
+    const sdFormat = (method, body, secure = true, headers = {}) =>
+        request(secure, admin + '/format', method, body, { ...web, ...headers, 'Content-Type': 'text/plain' });
+    const confirmation = '0123456789abcdef0123456789abcdef';
+    assert.equal((await sdFormat('POST', 'prepare')).status, 403);
+    assert.equal((await sdFormat('PUT', confirmation)).status, 403);
     assert.equal((await request(true, admin)).status, 403);
     assert.equal((await changeSSH('on')).status, 403);
     assert.equal((await password('\ntest example')).status, 403);
@@ -545,6 +550,21 @@ touch changed
     assert.equal(releaseReply.status, 200);
     assert.deepEqual(JSON.parse(releaseReply.data), { result: 'none', stable: '' });
     assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '.');
+    // Reformat: HTTPS only, an explicit prepare step, and a confirmation.
+    // This fixture, like every image build, has no block-device backend.
+    assert.equal(JSON.parse((await request(true, admin)).data).format, false);
+    for (const [secure, headers] of [[false, {}], [false, {'X-Deneb-HTTPS': '1'}]]) {
+        assert.equal((await sdFormat('POST', 'prepare', secure, headers)).status, 403);
+        assert.equal((await sdFormat('PUT', confirmation, secure, headers)).status, 403);
+    }
+    for (const invalid of ['', 'format', 'prepare\n', 'prepare\x00'])
+        assert.equal((await sdFormat('POST', invalid)).status, 400);
+    for (const invalid of ['', 'yes', confirmation.toUpperCase(), confirmation + '\n'])
+        assert.equal((await sdFormat('PUT', invalid)).status, 400);
+    const unsupported = await sdFormat('POST', 'prepare');
+    assert.equal(unsupported.status, 409);
+    assert.equal(JSON.parse(unsupported.data).outcome, 'rejected');
+    assert.equal((await sdFormat('PUT', confirmation)).status, 409);
     assert.equal(JSON.parse((await request(true, admin)).data).ssh, false);
     for (const invalid of ['start', 'on\x00', 'on\n', ''])
         assert.equal((await changeSSH(invalid)).status, 400);
@@ -707,6 +727,10 @@ touch changed
     assert.equal((await request(true, diagnostics, 'GET', '', {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await password('\ntest example')).status, 401);
     assert.equal((await changeSSH('off')).status, 401);
+    assert.equal((await sdFormat('POST', 'prepare')).status, 401);
+    assert.equal((await sdFormat('PUT', confirmation)).status, 401);
+    assert.equal((await sdFormat('PUT', confirmation, true, {Authorization: 'Bearer invalid'})).status, 401);
+    assert.equal((await sdFormat('POST', 'prepare', true, {Authorization: 'Bearer ' + token})).status, 409);
     fs.writeFileSync(path.join(root, 'fail-worker-start'), '');
     const signedIn = await password('\ntest example', {Authorization: 'Bearer ' + token});
     assert.equal(signedIn.status, 503);

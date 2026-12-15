@@ -136,6 +136,17 @@ the same browser and printer address. The browser keeps the request key
 after a lost response so the printer can report an earlier acceptance.
 Clearing site data or switching browsers can start a second print.
 
+In the installed image, the microSD card on the Settings page warns in red
+that reformatting erases the whole card: print files, print history, the
+material catalog, logs and any other files on it. **Reformat microSD**
+asks the printer for a one-time confirmation, shows the warning again and
+formats only after you accept. It works only over HTTPS, after Web setup,
+and with your password when one is set. In Open Access, anyone on your
+network can request it. The printer refuses during a print, a pause, an
+error or a pending Stop, and while an upload is using the card. No Deneb
+build can format a card yet, so the page says that formatting is not
+available in this build. This page has computer tests only.
+
 ## The first browser warning
 
 The printer makes its own certificate the first time its Web UI starts.

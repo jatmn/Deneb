@@ -139,6 +139,16 @@ static void reload(lv_event_t *event)
     start(QUERY);
 }
 
+#ifndef DENEB_RAM_PREVIEW
+extern const screen_ops_t screen_sd_format;
+
+static void open_format(lv_event_t *event)
+{
+    (void)event;
+    screen_mgr_push(&screen_sd_format);
+}
+#endif
+
 static lv_obj_t *note(lv_obj_t *parent, const char *text, uint32_t color)
 {
     lv_obj_t *label = lv_label_create(parent);
@@ -170,8 +180,10 @@ static lv_obj_t *create(void)
     storage = note(page, "", UI_COLOR_TEXT);
     ui_create_btn(page, 296, 34, locale_get("admin.refresh"), &deneb_font_12, UI_BTN_DEFAULT, reload, NULL, NULL);
 #ifndef DENEB_RAM_PREVIEW
-    note(page, locale_get("admin.erase"), UI_COLOR_DANGER);
+    note(page, locale_get("admin.format_note"), UI_COLOR_DANGER);
     preview = note(page, "", UI_COLOR_TEXT);
+    ui_create_btn(page, 296, 34, locale_get("admin.format"), &deneb_font_12, UI_BTN_DANGER,
+                  open_format, NULL, NULL);
 #endif
     ssh_active = pages_active = -1;
     start(QUERY);

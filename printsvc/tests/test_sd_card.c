@@ -34,6 +34,7 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
 #define syscall(name, ...) fixture_##name(__VA_ARGS__)
 #define DENEB_IMAGE_BOOT
 #define DENEB_SD_FORMAT_FIXTURE
+#define DENEB_SD_FORMAT_BACKEND confirmed_backend
 #define DENEB_SD_SCAN_TIMEOUT_MS 150
 #define DENEB_SD_ROOT "."
 #define read fixture_read
@@ -829,6 +830,71 @@ static void check_format(void)
     deneb_sd_release(&lease);
 }
 
+static model_t *confirmed_model;
+
+/* The backend that a confirmed reformat of either interface reaches. */
+bool confirmed_backend(void *ctx, format_step_t step, uint64_t diskseq,
+                       const deneb_sd_layout_t *layout)
+{
+    assert(!ctx && confirmed_model);
+    return format_fixture(confirmed_model, step, diskseq, layout);
+}
+
+/* The public reformat path: one confirmation, the caller's exclusive lock
+ * throughout, every stage once, and the card accepted again. */
+static void check_confirmed_format(void)
+{
+    deneb_sd_layout_t layout;
+    model_t model = {0};
+    confirmed_model = &model;
+    assert(deneb_sd_format_supported());
+    assert(!rename("./old-volume", "./older-volume"));
+    put(SD_DATA "/owner.gcode", "owner");
+    deneb_sd_lease_t lease;
+    assert(!deneb_sd_acquire(&lease));
+    assert(deneb_sd_format_lock() < 0 && !deneb_sd_format_offer(&layout));
+    deneb_sd_release(&lease);
+
+    uint64_t token = deneb_sd_format_offer(&layout);
+    assert(token && layout.data_sectors == 5713300);
+    assert(deneb_sd_format(token, -1) == DENEB_SD_UNKNOWN);
+    int lock = deneb_sd_format_lock();
+    assert(lock >= 0 && deneb_sd_format(token, lock) == DENEB_SD_UNKNOWN); /* consumed */
+    assert(!close(lock));
+    assert(!model.calls && !access(SD_DATA "/owner.gcode", F_OK));
+
+    /* Another descriptor holds the lock, shared or exclusive. */
+    token = deneb_sd_format_offer(&layout);
+    int other = open(SD_LOCK, O_RDWR | O_CLOEXEC);
+    lock = deneb_sd_format_lock();
+    assert(token && other >= 0 && lock >= 0);
+    assert(deneb_sd_format(token, other) == DENEB_SD_UNKNOWN && !close(other));
+    token = deneb_sd_format_offer(&layout);
+    assert(!token && !close(lock)); /* maintenance holds the card */
+    token = deneb_sd_format_offer(&layout);
+    lock = deneb_sd_format_lock();
+    other = deneb_background_action_share(SD_LOCK);
+    assert(other < 0 && lock >= 0);
+    int shared = open(SD_LOCK, O_RDWR | O_CLOEXEC);
+    assert(shared >= 0 && !close(lock) && !flock(shared, LOCK_SH | LOCK_NB));
+    assert(deneb_sd_format(token, shared) == DENEB_SD_UNKNOWN && !close(shared));
+    assert(!model.calls && !access(SD_DATA "/owner.gcode", F_OK));
+
+    token = deneb_sd_format_offer(&layout);
+    lock = deneb_sd_format_lock();
+    assert(token && lock >= 0);
+    assert(deneb_sd_format(token, lock) == DENEB_SD_READY);
+    assert(model.calls == 5 && deneb_background_action_running(SD_LOCK));
+    assert(deneb_sd_format(token, lock) == DENEB_SD_UNKNOWN && model.calls == 5);
+    assert(!close(lock) && !deneb_background_action_running(SD_LOCK));
+    assert(access(SD_DATA "/owner.gcode", F_OK) && !access(SD_SPOOL, F_OK));
+    assert(!deneb_sd_acquire(&lease));
+    deneb_sd_release(&lease);
+    field_t saved;
+    assert(!receipt_field(saved) && saved[0] == 'a');
+    confirmed_model = NULL;
+}
+
 static int clean(const char *name, const struct stat *st, int type, struct FTW *walk)
 {
     (void)st;
@@ -854,6 +920,7 @@ int main(void)
     check_maintenance();
     check_mount();
     check_format();
+    check_confirmed_format();
     assert(!chdir("..") && !nftw(tmp, clean, 8, FTW_DEPTH | FTW_PHYS));
     return 0;
 }

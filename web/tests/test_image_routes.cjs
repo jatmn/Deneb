@@ -25,6 +25,9 @@ const start = (...args) => server.start(root, children, ...args);
 
 // The material route allowance in lighttpd.conf, in bytes.
 const MATERIAL_LIMIT = 128 * 1024;
+// The microSD reformat route and a well-formed, never-issued confirmation.
+const FORMAT = '/api/v1/deneb/admin/format';
+const CONFIRMATION = '0123456789abcdef0123456789abcdef';
 
 function routes() {
     const materials = fs.readFileSync(path.resolve(__dirname, '../src/api_cluster.h'), 'utf8')
@@ -33,10 +36,10 @@ function routes() {
     const pattern = /\{"(GET|POST|PUT|DELETE)",\s*(?:"([^"]+)"|CLUSTER_MATERIALS_PATH(?:\s*"([^"]*)")?)\s*,/g;
     for (const [, method, literal, suffix] of routeTable.matchAll(pattern))
         found.push({ method, path: literal ?? materials + (suffix ?? '') });
-    // The SD card reformat route of #304, which is not merged yet. Over HTTP
-    // the transport rule refuses it whether or not the API has the route.
-    found.push({ method: 'POST', path: '/api/v1/deneb/admin/format' },
-               { method: 'PUT', path: '/api/v1/deneb/admin/format' });
+    // The reformat route erases the card, so it must be in the table the
+    // transport checks below walk.
+    for (const method of ['POST', 'PUT'])
+        assert.ok(found.some(r => r.method === method && r.path === FORMAT), method + ' ' + FORMAT);
     assert.ok(found.length > 80, 'route table not found');
     return found;
 }
@@ -244,6 +247,15 @@ async function run() {
     const unpaired = await request(true, '/api/v1/deneb/setup', 'POST', password, browser);
     assert.equal(unpaired.status, 403);
     reachedApi(unpaired, 'HTTPS setup');
+    // The reformat route reaches the API over HTTPS with the Web header,
+    // which refuses it before Web setup.
+    const formatHeaders = { ...browser, 'Content-Type': 'text/plain' };
+    for (const [method, body] of [['POST', 'prepare'], ['PUT', CONFIRMATION]]) {
+        const reply = await request(true, FORMAT, method, body, formatHeaders);
+        assert.equal(reply.status, 403, 'HTTPS ' + method + ' ' + FORMAT + ' before setup');
+        reachedApi(reply, 'HTTPS ' + method + ' ' + FORMAT);
+        transportHeaders(reply, FORMAT);
+    }
     assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
 
     // Cura: every cluster route reaches the API over HTTP and HTTPS.
@@ -305,7 +317,23 @@ async function run() {
         JSON.stringify({ ...JSON.parse(password), pairing_code: code }), browser);
     assert.equal(setup.status, 200, setup.body);
     refusedByProxy(await request(false, '/api/v1/deneb/auth', 'POST', password, browser), 'HTTP login');
-    assert.equal((await request(true, '/api/v1/deneb/auth', 'POST', password, browser)).status, 200);
+    const login = await request(true, '/api/v1/deneb/auth', 'POST', password, browser);
+    assert.equal(login.status, 200);
+    const session = { ...formatHeaders, Authorization: 'Bearer ' + JSON.parse(login.body).token };
+    // With a password, the reformat route needs the session over HTTPS and
+    // is still refused over HTTP with it. No build has a formatter, so a
+    // signed-in preparation is refused and a never-issued value is expired.
+    for (const [method, body] of [['POST', 'prepare'], ['PUT', CONFIRMATION]]) {
+        refusedByProxy(await request(false, FORMAT, method, body, { ...session, 'X-Deneb-HTTPS': '1' }),
+            'HTTP ' + method + ' ' + FORMAT + ' with a session');
+        assert.equal((await request(true, FORMAT, method, body, formatHeaders)).status, 401, method + ' without a session');
+    }
+    const prepared = await request(true, FORMAT, 'POST', 'prepare', session);
+    assert.equal(prepared.status, 409, prepared.body);
+    assert.equal(JSON.parse(prepared.body).outcome, 'rejected');
+    const confirmed = await request(true, FORMAT, 'PUT', CONFIRMATION, session);
+    assert.equal(confirmed.status, 409, confirmed.body);
+    assert.equal(JSON.parse(confirmed.body).outcome, 'expired');
     await save(false, '/cluster-api/v1/materials/', 4, 12 * 1024);
     assert.equal((await request(false, '/cluster-api/v1/materials/', 'POST', material(5, 1024),
         { ...multipart, Authorization: 'Bearer x' })).status, 403);

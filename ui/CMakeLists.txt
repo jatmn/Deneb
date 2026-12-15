@@ -374,6 +374,9 @@ if(DENEB_IMAGE_ADMIN)
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_ADMIN)
     target_sources(deneb-ui PRIVATE ../common/print/release_check.c)
     target_sources(deneb-ui PRIVATE src/screens/screen_admin.c ../common/print/admin_settings.c)
+    if(NOT DENEB_RAM_PREVIEW)
+        target_sources(deneb-ui PRIVATE src/screens/screen_sd_format.c)
+    endif()
     if(NOT CMAKE_CROSSCOMPILING)
         target_compile_definitions(deneb-ui PRIVATE DENEB_ADMIN_ROOT="/dev/null"
             DENEB_RELEASE_CLIENT="/dev/null")
@@ -586,6 +589,19 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         add_test(NAME ${reset_test} COMMAND ${reset_test})
     endforeach()
     target_compile_definitions(deneb-factory-reset-tests PRIVATE DENEB_RESET_CONTROLLER_FIXTURE)
+
+    # The reformat prompt against a stub of the sd_card.c owner and a real
+    # lock in a temporary directory. No card or block device is touched.
+    add_executable(deneb-sd-format-tests tests/test_sd_format.c
+        ../common/print/background_action.c
+        src/app_fonts.c src/screen_mgr.c src/locale.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
+        src/fonts/deneb_font_i18n_16.c)
+    target_include_directories(deneb-sd-format-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-sd-format-tests PRIVATE DENEB_IMAGE_STORAGE LOCALE_DIR=".")
+    target_link_libraries(deneb-sd-format-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-sd-format-tests COMMAND deneb-sd-format-tests)
+    set_tests_properties(deneb-sd-format-tests PROPERTIES TIMEOUT 30)
 
     add_executable(deneb-usb-tests tests/test_usb_media.c ../common/print/diagnostics_export.c
         ../common/print/material_catalog.c)

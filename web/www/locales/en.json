@@ -42,7 +42,6 @@
   "web.ssh.warning": "Use a trusted network. Change the public root password (deneb) before enabling SSH.",
   "web.sd.preview": "Preview (data / logs)",
   "web.sd.unavailable": "Card preview unavailable",
-  "web.sd.erase": "Reformatting erases everything, including print files and logs. Disabled in this build.",
   "status.heating": "Heating",
   "web.nav.status": "Status",
   "web.nav.control": "Control",
@@ -123,5 +122,15 @@
   "web.upload.free": "Free print storage on the microSD card:",
   "web.upload.free_unknown": "Free print storage unknown. The printer checks when the file arrives.",
   "web.upload.too_large": "This G-code file is larger than the free print storage. Nothing was sent.",
-  "web.upload.may_not_fit": "The unpacked G-code may not fit in the free print storage. The printer checks when the file arrives."
+  "web.upload.may_not_fit": "The unpacked G-code may not fit in the free print storage. The printer checks when the file arrives.",
+  "web.sd.warning": "Reformatting erases the whole card: print files, print history, material catalog, logs and all your other files on it.",
+  "web.sd.format": "Reformat microSD",
+  "web.sd.disabled": "Formatting is not available in this build.",
+  "web.sd.confirm": "Erase the whole microSD card? Print files, print history, material catalog, logs and all your other files on it are lost.",
+  "web.sd.cancelled": "Nothing was erased.",
+  "web.sd.running": "Formatting. Do not switch off the printer.",
+  "web.sd.done": "Card formatted and ready.",
+  "web.sd.busy": "Cannot format now. Check the card and finish any print, upload or Stop.",
+  "web.sd.failed": "Formatting failed. Format again or use another card.",
+  "web.sd.expired": "The confirmation expired. Nothing was erased. Start again."
 }

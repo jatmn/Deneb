@@ -15,7 +15,6 @@
   "admin.card_missing": "未找到 microSD",
   "admin.preview": "预览 (数据 / 日志)",
   "admin.no_preview": "无法预览存储卡",
-  "admin.erase": "格式化会清除所有数据，包括打印文件和日志。此版本已禁用此功能。",
   "menu.status": "主页",
   "menu.print": "从USB打印",
   "menu.material": "材料",

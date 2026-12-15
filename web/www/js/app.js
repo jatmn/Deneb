@@ -141,6 +141,11 @@ Deneb.loadSettings = function() {
             document.getElementById('sd-card').hidden = false;
             document.getElementById('sd-preview').textContent = state.data_mib > 0 ?
                 state.data_mib + ' MiB / ' + state.logs_mib + ' MiB' : Deneb.i18n.t('web.sd.unavailable');
+            var format = document.getElementById('sd-format');
+            format.disabled = state.format !== true || Deneb.formattingCard === true;
+            if (state.format !== true)
+                document.getElementById('sd-result').textContent =
+                    Deneb.i18n.t('web.sd.disabled', 'Formatting is not available in this build.');
             if (typeof state.ssh !== 'boolean') {
                 retry.hidden = false;
                 return;
@@ -191,6 +196,47 @@ Deneb.saveSSH = function(changePassword) {
         Deneb.ui.showError(result.textContent);
     }).finally(function() {
         Deneb.savingAccess = false;
+        return Deneb.loadSettings();
+    });
+};
+
+/* Two requests: the printer returns a single-use confirmation for the
+ * card it found, and only that confirmation, sent after the user agrees,
+ * formats it. The printer refuses during a print, upload or Stop. */
+Deneb.formatCard = function() {
+    var card = document.getElementById('sd-card');
+    var button = document.getElementById('sd-format');
+    var result = document.getElementById('sd-result');
+    if (!card || card.hidden || !button || button.disabled || Deneb.formattingCard ||
+            window.location.protocol !== 'https:') return;
+    var t = function(key, text) { return Deneb.i18n.t(key, text); };
+    Deneb.formattingCard = true;
+    button.disabled = true;
+    result.textContent = '';
+    return Deneb.api.post('/deneb/admin/format', 'prepare').then(function(offer) {
+        if (!offer || typeof offer.confirm !== 'string' || !/^[0-9a-f]{32}$/.test(offer.confirm))
+            throw Object.assign(new Error(), {rejected: true});
+        var question = t('web.sd.confirm', 'Erase the whole microSD card? Print files, print history, ' +
+            'material catalog, logs and all your other files on it are lost.') + '\n' +
+            Number(offer.data_mib) + ' MiB / ' + Number(offer.logs_mib) + ' MiB';
+        if (!confirm(question)) {
+            result.textContent = t('web.sd.cancelled', 'Nothing was erased.');
+            return;
+        }
+        result.textContent = t('web.sd.running', 'Formatting. Do not switch off the printer.');
+        return Deneb.api.put('/deneb/admin/format', offer.confirm).then(function(data) {
+            if (!data || data.formatted !== true) throw new Error();
+            result.textContent = t('web.sd.done', 'Card formatted and ready.');
+        });
+    }).catch(function(error) {
+        result.textContent = error && error.outcome === 'expired' ?
+            t('web.sd.expired', 'The confirmation expired. Nothing was erased. Start again.') :
+            error && error.rejected ?
+            t('web.sd.busy', 'Cannot format now. Check the card and finish any print, upload or Stop.') :
+            t('web.sd.failed', 'Formatting failed. Format again or use another card.');
+        Deneb.ui.showError(result.textContent);
+    }).finally(function() {
+        Deneb.formattingCard = false;
         return Deneb.loadSettings();
     });
 };

@@ -40,6 +40,23 @@ bool deneb_sd_preview(deneb_sd_state_t state, const deneb_sd_info_t *info,
  * even if the card appears unused. Refuse during jobs and maintenance. */
 bool deneb_sd_format_plan(deneb_sd_layout_t *layout);
 
+/* The reformat option of the touchscreen and the Web UI. This file owns
+ * the operation; neither interface formats a card by itself. False when
+ * the build has no block-device backend; then every offer is 0. */
+bool deneb_sd_format_supported(void);
+/* Single-use confirmation for the exact card the warning describes, with
+ * its layout. 0 when unsupported, no eligible card, or a job, upload or
+ * maintenance holds the lock. Each offer supersedes the previous one. */
+uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout);
+/* Try once for the exclusive maintenance lock. While it is held, no print
+ * starts, no upload or other card work runs, and no other maintenance. */
+int deneb_sd_format_lock(void);
+/* Only after explicit confirmation, with the caller holding the lock from
+ * deneb_sd_format_lock until this returns. Consumes the token, erases the
+ * whole card, writes Deneb's layout and accepts the card again. Returns
+ * DENEB_SD_READY only when the card is accepted and ready for work. */
+deneb_sd_state_t deneb_sd_format(uint64_t token, int lock);
+
 /* Interactive startup can mount an existing filesystem on first use or
  * for a known card. Never replaces an identity or formats a card. */
 deneb_sd_state_t deneb_sd_prepare(void);

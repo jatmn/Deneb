@@ -253,17 +253,19 @@ async function settings() {
     assert.equal(toggle['aria-pressed'], 'true');
 
     for (const id of ['ssh-card', 'sd-card', 'sd-preview', 'ssh-toggle', 'ssh-save',
-            'ssh-result', 'ssh-pair-label', 'ssh-password', 'ssh-confirm', 'ssh-pair']) {
+            'ssh-result', 'ssh-pair-label', 'ssh-password', 'ssh-confirm', 'ssh-pair', 'sd-format',
+            'sd-result']) {
         fields[id] = element();
     }
     let read = 0;
     const updates = [];
     let ssh = false;
+    let formatSupported = false;
     app.api.get = async (url) => {
         if (url === '/deneb/config') return {auth_enabled: false, pairing_required: true, image_admin: true};
         assert.equal(url, '/deneb/admin');
         read++;
-        return {ssh, data_mib: 4096, logs_mib: 256};
+        return {ssh, data_mib: 4096, logs_mib: 256, format: formatSupported};
     };
     app.api.put = async (url, value) => {
         updates.push([url, value]);
@@ -334,10 +336,86 @@ async function settings() {
         assert.equal(fields['ssh-result'].textContent,
             app.i18n.t(rejected ? 'web.settings.retry' : 'web.ssh.unknown'));
     }
+    await sdFormat(app, () => { formatSupported = true; });
     app.api.get = async () => ({auth_enabled: true});
     await app.loadSettings();
     assert.equal(fields['ssh-card'].hidden, true);
     assert.equal(fields['sd-card'].hidden, true);
+}
+
+/* Reformat: nothing without a supported build, one prepare per click, the
+ * user's answer before the confirmation is sent, and the printer's refusal
+ * shown as such. The route itself is covered by test_admin_format.c. */
+async function sdFormat(app, enable) {
+    const button = fields['sd-format'];
+    const result = fields['sd-result'];
+    const requests = [];
+    let answer = false;
+    let reply = {confirm: '0123456789abcdef0123456789abcdef', data_mib: 2789, logs_mib: 1024};
+    let formatted = {formatted: true};
+    context.confirm = question => {
+        requests.push(['confirm', question]);
+        return answer;
+    };
+    app.api.post = async (url, body) => {
+        requests.push([url, body]);
+        if (reply instanceof Error) throw reply;
+        return reply;
+    };
+    app.api.put = async (url, body) => {
+        requests.push([url, body]);
+        if (formatted instanceof Error) throw formatted;
+        return formatted;
+    };
+    await app.loadSettings();
+    assert.equal(button.disabled, true);
+    assert.equal(result.textContent, app.i18n.t('web.sd.disabled'));
+    await app.formatCard();
+    assert.deepEqual(requests, []);
+    enable();
+    await app.loadSettings();
+    assert.equal(button.disabled, false);
+    context.window.location.protocol = 'http:';
+    await app.formatCard();
+    assert.deepEqual(requests, []);
+    context.window.location.protocol = 'https:';
+
+    const cancelled = app.formatCard();
+    app.formatCard();
+    await cancelled;
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[0], ['/deneb/admin/format', 'prepare']);
+    assert.ok(requests[1][1].startsWith(app.i18n.t('web.sd.confirm') + '\n'));
+    const english = require('../www/locales/en.json');
+    for (const lost of ['print files', 'print history', 'material catalog', 'logs', 'other files'])
+        for (const key of ['web.sd.confirm', 'web.sd.warning'])
+            assert.ok(english[key].toLowerCase().includes(lost), key + ': ' + lost);
+    assert.match(requests[1][1], /2789 MiB \/ 1024 MiB$/);
+    assert.equal(result.textContent, app.i18n.t('web.sd.cancelled'));
+
+    answer = true;
+    requests.length = 0;
+    await app.formatCard();
+    assert.deepEqual(requests.map(r => r[0]), ['/deneb/admin/format', 'confirm', '/deneb/admin/format']);
+    assert.equal(requests[2][1], reply.confirm);
+    assert.equal(result.textContent, app.i18n.t('web.sd.done'));
+    assert.equal(button.disabled, false);
+
+    for (const [prepared, done, message] of [
+        [Object.assign(new Error(), {rejected: true}), {formatted: true}, 'web.sd.busy'],
+        [{confirm: 'short'}, {formatted: true}, 'web.sd.busy'],
+        [reply, Object.assign(new Error(), {rejected: true}), 'web.sd.busy'],
+        [reply, Object.assign(new Error(), {outcome: 'expired'}), 'web.sd.expired'],
+        [reply, new Error(), 'web.sd.failed'],
+        [reply, {saved: true}, 'web.sd.failed']]) {
+        reply = prepared;
+        formatted = done;
+        requests.length = 0;
+        await app.formatCard();
+        assert.equal(result.textContent, app.i18n.t(message));
+        assert.ok(requests.filter(r => r[0] === '/deneb/admin/format' && r[1] !== 'prepare')
+            .every(r => r[1] === '0123456789abcdef0123456789abcdef'));
+    }
 }
 
 async function language() {
