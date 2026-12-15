@@ -222,6 +222,7 @@ static void test_interrupted_screen(void)
     assert(!close(cwd));
     assert(!notice_screen_pending());
     state.print_interrupted = true;
+    state.print_interrupted_known = true;
     assert(!notice_screen_pending()); /* Only with a live service. */
     state.connected = true;
     assert(notice_screen_pending());
@@ -261,7 +262,12 @@ static void test_interrupted_screen(void)
     state.connected = false;
     state.print_interrupted = false;
     assert(!notice_screen_close_if_cleared());
+    /* The service may reconnect before it can read the card. */
+    state.print_interrupted_known = false;
     state.connected = true;
+    assert(!notice_screen_close_if_cleared());
+    assert(sends == 2 && pops == 1);
+    state.print_interrupted_known = true;
     assert(notice_screen_close_if_cleared());
     assert(sends == 2 && pops == 2);
     screen_notice.destroy();

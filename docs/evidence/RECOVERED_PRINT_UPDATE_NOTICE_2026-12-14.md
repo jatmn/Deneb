@@ -62,9 +62,10 @@ The Web UI's Jobs list shows that entry as **Interrupted**, in the browser
 language, with the warning style from the
 [job history results](WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md#job-history-results).
 
-**Status and commands.** The status frame carries `"printInterrupted":true`
-only while a notice exists. `DISMISS_NOTICE` with payload `{}` is the only
-new command. It forgets the notice and changes nothing else. It is the
+**Status and commands.** Until startup recovery reads the card, status
+omits `printInterrupted`. It then reports `true` while a notice exists
+and `false` when clear. `DISMISS_NOTICE` with payload `{}` forgets the
+notice and changes nothing else. It is the
 only command accepted while the controller firmware is unverified,
 because it never reaches the controller. The Web API adds
 `GET /api/v1/deneb/notices` and `POST /api/v1/deneb/notices/dismiss`
@@ -112,11 +113,11 @@ size was not measured.
 
 ## Host results
 
-- `build/ci-printsvc` (`BUILD_HOST_STUB=ON`, Debug) and
-  `build/printsvc-image` (`DENEB_IMAGE_STORAGE=ON`): 24 of 24 tests passed
-  each, with the long `deneb-motion-firmware-verify-tests` run on its own.
-  The new [`deneb-print-record-tests`](../../printsvc/tests/test_print_record.c)
-  cover:
+- All 26 print service tests passed in Debug with `BUILD_HOST_STUB=ON`
+  for both settings of `DENEB_IMAGE_STORAGE`. The
+  [print record tests](../../printsvc/tests/test_print_record.c) check
+  the status frames through the shared client parser as the card goes
+  from unavailable to readable and the notice is dismissed. They also cover
   - the record lifecycle for completion, Stop and failure;
   - a simulated power loss, with the notice, one history entry and no
     duplicate on a second start;
@@ -144,23 +145,22 @@ size was not measured.
   removing the retry backoff, appending before the mark, ignoring or
   always trusting the remembered failure, skipping the older notice, and
   growing the delay without an attempt.
-- `build/ci-web`: 19 of 19 passed. The history test checks the notices
+- All 22 Web tests passed with `BUILD_HOST_STUB=ON`. The history test checks the notices
   route and refused dismissal bodies. With ZeroMQ, `deneb-ui-rpc-tests`,
   `deneb-web-rpc-tests` and the history tests passed. The RPC test checks
   that SSE shows and hides `print_interrupted`.
-- `build/ci-ui` (`BACKEND_COMM_STUB=ON`): 26 of 26 passed. The new
-  [`deneb-notice-tests`](../../ui/tests/test_notice.c) cover:
-  - a first start, the same version, and a new version;
-  - a missing, invalid, linked or directory version file;
-  - a respawn before dismissal, dismissal, and factory reset;
-  - torn, corrupt and empty version records;
-  - ignored staging files and a stale notice;
-  - a crash between the notice and the version write;
-  - the screen texts;
-  - dismissal sends only `DISMISS_NOTICE {}`;
-  - a refused dismissal keeps the screen;
-  - no reopening while the next status frame is pending.
-  Eleven mutations were caught. The main-loop test checks that a notice
+- All 34 touchscreen tests passed with `BACKEND_COMM_STUB=ON`. The
+  [notice tests](../../ui/tests/test_notice.c) check first start, version
+  changes, respawn, factory reset, invalid or stale records, ignored
+  staging files and a crash between notice and version writes. They also
+  check screen text and verify that Dismiss sends only `DISMISS_NOTICE {}`.
+  A refusal keeps the notice visible. An accepted dismissal prevents it
+  reopening while the next frame is pending.
+  An explicit clear or removal of the update record closes the matching
+  notice automatically. A disconnect, a reconnect before card recovery
+  or an inaccessible settings directory leaves it open.
+
+  The original run caught eleven mutations. The main-loop test checks that a notice
   opens once and a print conflict still comes first. The factory reset
   test checks that the records go and that similar owner files remain.
 - The interactive image, RAM preview and status-only touchscreen builds
@@ -196,10 +196,7 @@ size was not measured.
   each save makes two fsync calls. The fsync latency on the installed card
   is not measured. Measure it before a supervised print on the image: a
   slow card could delay commands to the controller.
-- The browser page does not show the notice yet; the API reports it.
-  The host fixture checks that the touchscreen closes when the API
-  removes the update notice or the live service clears the interruption.
-  Losing access to the directory or the service leaves the notice open.
+- The API reports the notice. The browser page does not show it yet.
 - The RAM monitor and RAM preview do not track jobs or show notices.
 - Resume after power loss is not built. It is an
   [open owner decision](../PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).

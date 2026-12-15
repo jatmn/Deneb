@@ -7,6 +7,7 @@
 #include "print_state_rules.h"
 #include "record_file.h"
 #include "service.h"
+#include "status_state.h"
 
 #include <assert.h>
 #include <fcntl.h>
@@ -473,13 +474,25 @@ static void test_service_sends_nothing(void)
     leave_interrupted_job();
     deneb_print_service_t svc;
     deneb_print_service_init(&svc);
-    svc.record.dir = ".";
+    /* A live service without its card cannot confirm a dismissal. */
+    remove_card(&svc.record, true);
     deneb_print_service_poll_record(&svc, 1000, 1700001000);
-    assert(svc.status.print_interrupted);
+    char frame[1536], retained[128] = "";
+    deneb_backend_status_state_t screen = {0};
+    assert(deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)) > 0);
+    assert(!strstr(frame, "printInterrupted"));
+    assert(deneb_status_state_apply_json(&screen, NULL, frame + 6, retained,
+                                         sizeof(retained), NULL, 0) == 0);
+    assert(screen.connected && !screen.print_interrupted_known);
 
-    char frame[1536];
+    remove_card(&svc.record, false);
+    deneb_print_service_poll_record(&svc, svc.record.next_try_ms, 1700001015);
+    assert(svc.status.print_interrupted);
     assert(deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)) > 0);
     assert(strstr(frame, "\"printInterrupted\":true,"));
+    assert(deneb_status_state_apply_json(&screen, NULL, frame + 6, retained,
+                                         sizeof(retained), NULL, 0) == 0);
+    assert(screen.print_interrupted_known && screen.print_interrupted);
 
     char reply[256];
     /* Even with an unverified controller, only the dismissal is accepted. */
@@ -490,11 +503,14 @@ static void test_service_sends_nothing(void)
                                            sizeof(reply)) != 0);
     assert(deneb_printsvc_ipc_handle_frame(&svc, "DISMISS_NOTICE<{}", reply, sizeof(reply)) == 0);
     assert(strstr(reply, "ok") && !svc.status.print_interrupted);
-    deneb_print_service_poll_record(&svc, 2000, 1700001001);
+    deneb_print_service_poll_record(&svc, 17000, 1700001016);
     assert(!exists(DENEB_PRINT_RECORD_INTERRUPTED));
     assert(deneb_printsvc_ipc_handle_frame(&svc, "DISMISS_NOTICE<{}", reply, sizeof(reply)) != 0);
     assert(deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)) > 0);
-    assert(!strstr(frame, "printInterrupted"));
+    assert(strstr(frame, "\"printInterrupted\":false,"));
+    assert(deneb_status_state_apply_json(&screen, NULL, frame + 6, retained,
+                                         sizeof(retained), NULL, 0) == 0);
+    assert(screen.print_interrupted_known && !screen.print_interrupted);
 
     assert(svc.flow.sent_count == 0 && svc.status.flow_sent == 0);
     assert(!svc.job_active && !svc.gcode_queue_active && !svc.gcode_queue_count);

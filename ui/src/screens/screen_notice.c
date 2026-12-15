@@ -79,7 +79,8 @@ bool notice_screen_close_if_cleared(void)
 {
     if (kind == NOTICE_INTERRUPTED) {
         const printer_state_t *state = backend_get_state();
-        if (!state || !state->connected || state->print_interrupted)
+        if (!state || !state->connected || !state->print_interrupted_known ||
+            state->print_interrupted)
             return false;
     } else if (kind != NOTICE_UPDATE || update_still_pending()) {
         return false;

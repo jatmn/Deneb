@@ -108,6 +108,7 @@ typedef enum {
     STATUS_FLOAT,
     STATUS_INT,
     STATUS_TRUTH,
+    STATUS_INTERRUPTED,
     STATUS_NAME,
     STATUS_MANUAL_ID,
     STATUS_MANUAL_STATE,
@@ -170,7 +171,7 @@ static const status_field_t status_fields[] = {
     FIELD("topcapIsPresent", TRUTH, topcap_present),
     FIELD("denebErrorDetail", TEXT, error_detail),
     SPECIAL("denebStopAllowed", STOP_ALLOWED),
-    FIELD("printInterrupted", TRUTH, print_interrupted),
+    SPECIAL("printInterrupted", INTERRUPTED),
     FIELD("flowLastResponse", TEXT, flow_last_response),
     FIELD("topcapTemperature", FLOAT, topcap_temp_cur),
     FIELD("denebErrorCategory", TEXT, error_category),
@@ -236,6 +237,10 @@ static void parse_status_field(const status_field_t *field, const char *value,
     case STATUS_FLOAT: *(float *)target = strtof(decoded, NULL); break;
     case STATUS_INT: *(int *)target = (int)strtol(decoded, NULL, 10); break;
     case STATUS_TRUTH: *(int *)target = deneb_json_value_is_truthy(decoded); break;
+    case STATUS_INTERRUPTED:
+        payload->print_interrupted = deneb_json_value_is_truthy(decoded);
+        payload->print_interrupted_known = payload->print_interrupted || !strcmp(decoded, "false");
+        break;
     case STATUS_MANUAL_ID: payload->manual_id = deneb_manual_id_parse(decoded); break;
     case STATUS_MANUAL_STATE:
         payload->manual_state = (deneb_manual_state_t)strtol(decoded, NULL, 10);
