@@ -2,9 +2,9 @@
 
 **SOURCE + HOST · 2026-12-14 · Roadmap Phase 4 item 8.** One build input
 now names the image version, and every place that reports or compares a
-version gets the same string. No image was built for this record, no
-printer ran it, and nothing was tagged, signed with a release key or
-published.
+version gets the same string. The original tests used host fixtures.
+The follow-up below inspects a CI image. Neither run used a printer
+or a release key.
 
 ## Before this change
 
@@ -104,10 +104,24 @@ Run on a Debian host with squashfs-tools 4.6.1, OpenSSL 3 and GCC.
 The connector was configured to the point where the host lacks `libzmq`.
 Its build and tests run in the CI native lane.
 
-## Remaining proof
+## CI artifact check
 
-- Build an image in CI and inspect `/etc/deneb/version`, `build-info.json`
-  and the inventory. This record has no image build.
+**HOST.** [Run 49609040674](https://github.com/jatmn/Deneb/actions/runs/49609040674)
+built `b4647b9bde608dc534b11d9b9208718d4a293a37`. The development image
+(artifact 16913198347) matched the RAM SHA-256 in the inventory
+(16915051151), `a3425893e850125426f56db0bb0f58a5513f62eb2614e2f19e81349282d5d7b4`.
+The inventory checksums passed and both copies of `build-info.json`
+matched byte for byte. The version was `0.0.0-test+b4647b9bde60` in that
+record, `build.json`, the Deneb SPDX entry and the embedded
+`/etc/deneb/version`. The UI, API and Digital Factory binaries each
+contained the same complete version string. None was executed.
+
+The kernel banner used `builder@buildhost`. All 100 package names matched
+their source records and had license labels. All 89 named source archives
+had SHA-256 values. This is one build. A repeat on another runner is
+still needed for the [build comparison](../../image/README.md).
+
+## Remaining proof
 - Show the version on the printer's About screen and in the Web API.
 - The release process of Phase 4 item 9 sets the input, ties it to a tag
   and signs with a release key. None of those exist yet.

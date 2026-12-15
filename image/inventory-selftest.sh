@@ -580,6 +580,23 @@ git -C "$repo" config core.attributesFile "$tmp/host-attributes"
 git -C "$repo" config core.eol crlf
 (cd build && GZIP=-9 bash "$here/inventory.sh" . ../b)
 diff -r a b
+# The same inputs can take different amounts of time. A real change of
+# image bytes, even at the same length and with fresh checksums, matters.
+cp -r build repeat
+compare() { bash "$here/inventory.sh" --compare build "$1"; }
+if compare ./build >comparison 2>&1; then exit 1; fi
+grep -Fq 'two different build directories' comparison
+sed -i 's/^total_seconds=100$/total_seconds=200/' build/build-metadata.txt
+seal_build
+compare repeat
+printf 'changed\n' > "build/$ram"
+if compare repeat >comparison 2>&1; then exit 1; fi
+grep -Fq 'checksum' comparison
+seal_build
+if compare repeat >comparison 2>&1; then exit 1; fi
+grep -Fq '"ramboot"' comparison
+cp "repeat/$ram" "build/$ram"
+seal_build
 (cd a && sha256sum --check --quiet SHA256SUMS)
 jq -e '(.relationships|length)==2 and .packages[1].name=="busybox" and
        .packages[1].licenseDeclared=="GPL-2.0-only" and .packages[1].licenseConcluded=="NOASSERTION" and
@@ -669,6 +686,8 @@ done
 profile -stock-verifier stock_ram_verifier
 seal_build
 run verifier
+if compare repeat >comparison 2>&1; then exit 1; fi
+grep -Fq 'different RAM profiles' comparison
 profile -avr-probe avr_probe
 seal_build
 run probe
