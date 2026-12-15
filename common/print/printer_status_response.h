@@ -4,11 +4,16 @@
 
 #include <stddef.h>
 
+/* Allow for JSON escaping in the filename, firmware and fault diagnostics. */
+enum { DENEB_PRINTER_ROOT_CAP = 3072 };
+
 typedef struct {
     float nozzle_temp_cur;
     float nozzle_temp_set;
     float bed_temp_cur;
     float bed_temp_set;
+    int nozzle_temp_missing;
+    int bed_temp_missing;
     float pos_x;
     float pos_y;
     float pos_z;

@@ -151,12 +151,10 @@ Deneb.ui = {
     },
 
     updateStatusPage: function(data) {
-        var nt = this.nozzleTemperature(data, 'target');
-        var bt = this.bedTemperature(data, 'target');
-        this.readout('nozzle-temp', this.formatNumber(this.nozzleTemperature(data, 'current'), 1));
-        this.readout('bed-temp', this.formatNumber(this.bedTemperature(data, 'current'), 1));
-        this.readout('nozzle-target', nt > 0 ? ' → ' + nt.toFixed(0) + '°C' : '');
-        this.readout('bed-target', bt > 0 ? ' → ' + bt.toFixed(0) + '°C' : '');
+        var head = data.heads && data.heads[0];
+        var extruder = head && head.extruders && head.extruders[0];
+        this.temperatureReadout(data, 'nozzle', extruder && extruder.hotend);
+        this.temperatureReadout(data, 'bed', data.bed);
         this.readout('pos-x', this.formatNumber(this.position(data, 'x'), 1));
         this.readout('pos-y', this.formatNumber(this.position(data, 'y'), 1));
         this.readout('pos-z', this.formatNumber(this.position(data, 'z'), 1));
@@ -355,20 +353,16 @@ Deneb.ui = {
         return this.asNumber(value, 0).toFixed(digits);
     },
 
-    nozzleTemperature: function(data, key) {
-        var extruder = data && data.heads && data.heads[0] &&
-            data.heads[0].extruders && data.heads[0].extruders[0];
-        if (extruder && extruder.hotend && extruder.hotend.temperature) {
-            return this.asNumber(extruder.hotend.temperature[key], 0);
-        }
-        return this.asNumber(data && (key === 'current' ? data.nozzle_temp_cur : data.nozzle_temp_set), 0);
-    },
-
-    bedTemperature: function(data, key) {
-        if (data && data.bed && data.bed.temperature) {
-            return this.asNumber(data.bed.temperature[key], 0);
-        }
-        return this.asNumber(data && (key === 'current' ? data.bed_temp_cur : data.bed_temp_set), 0);
+    temperatureReadout: function(data, sensor, component) {
+        // REST nests the measurements. Live status events use flat fields.
+        var reading = component && component.temperature;
+        var current = reading ? reading.current : data[sensor + '_temp_cur'];
+        var target = reading ? reading.target : data[sensor + '_temp_set'];
+        var available = data.connected !== false && !data[sensor + '_temp_missing'] &&
+            Number.isFinite(current);
+        this.readout(sensor + '-temp', available ? current.toFixed(1) : '--');
+        this.readout(sensor + '-target', available && Number.isFinite(target) && target > 0
+            ? ' → ' + target.toFixed(0) + '°C' : '');
     },
 
     position: function(data, axis) {

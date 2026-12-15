@@ -133,7 +133,17 @@ Clearing site data or switching browsers can start a second print.
 ## Compact dashboard in development
 
 On a wide screen, Status puts print progress, temperatures and position side
-by side. On a phone the panels stack. In Settings, choose English, Dutch,
+by side. On a phone the panels stack. Dashes mean a temperature reading
+is unavailable. If only one sensor has a reading, Status still shows it.
+The target for a missing reading stays hidden until the reading returns.
+
+For integrations, the live status stream and `GET /api/v1/printer`
+include `nozzle_temp_missing` or `bed_temp_missing` when a reading is
+unavailable. Ignore both temperatures when `connected` is false.
+The individual bed and hotend endpoints keep Cura's numeric format and
+omit these flags. Use the full printer response to check availability.
+
+In Settings, choose English, Dutch,
 German, French or Simplified Chinese. The browser remembers your choice
 independently of the touchscreen. If the password setting cannot be read,
 use **Retry** before changing it.
