@@ -302,6 +302,8 @@ if(BUILD_HOST_STUB)
         add_test(NAME ${t} COMMAND ${t})
         set_tests_properties(${t} PROPERTIES TIMEOUT 10)
     endforeach()
+    target_compile_definitions(deneb-diagnostics-sd-tests PRIVATE
+        TEST_STOCK_HEX="${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex")
     target_link_libraries(deneb-diagnostics-sd-tests PRIVATE deneb-printsvc-core pthread
         -Wl,--wrap=deneb_sd_pin_approval -Wl,--wrap=deneb_sd_approval_current
         -Wl,--wrap=clock_gettime -Wl,--wrap=sendmsg -Wl,--wrap=recvmsg -Wl,--wrap=nanosleep

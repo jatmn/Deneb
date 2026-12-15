@@ -147,17 +147,19 @@ int main(int argc, char **argv)
     if (stopping)
         goto out;
 #ifdef DENEB_IMAGE_STORAGE
-    /* The installed service only compares the local image and receipt.
-     * Controller programming belongs to the separate maintenance tool. */
+    /* The receipt and bundled file must both match the installed verifier's
+     * pin. Physical readback belongs to the separate maintenance tool. */
     char digest[65];
     deneb_motion_fw_result_t fw = deneb_motion_firmware_check_cache(
         DENEB_MOTION_FW_HEX, DENEB_MOTION_FW_CACHE, digest);
-    if (fw != DENEB_MOTION_FW_CACHE_MATCH) {
+    if (fw != DENEB_MOTION_FW_CACHE_MATCH || strcmp(digest, DENEB_MOTION_FW_SHA256) != 0) {
         /* Stay available to report the fault. Never open the UART or
          * accept commands while the installed receipt is unconfirmed. */
-        const char *detail = fw == DENEB_MOTION_FW_PROGRAM_REQUIRED
-            ? "No matching controller firmware receipt"
-            : "Controller firmware verification unavailable";
+        const char *detail = "Controller firmware verification unavailable";
+        if (fw == DENEB_MOTION_FW_CACHE_MATCH)
+            detail = "Controller firmware differs from the pinned image";
+        else if (fw == DENEB_MOTION_FW_PROGRAM_REQUIRED)
+            detail = "No matching controller firmware receipt";
         fprintf(stderr, "deneb-printsvc: %s. Motion disabled.\n", detail);
         svc.status.fault = true;
         svc.status.state = DENEB_PRINT_STATE_ERROR;

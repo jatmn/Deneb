@@ -14,6 +14,8 @@
 #define DENEB_PRINTSVC_SERIAL_LINE 256
 #define DENEB_PRINTSVC_SERIAL_WRITE_TIMEOUT_MS 1000
 #define DENEB_PRINTSVC_STREAM_WINDOW 4
+/* Shared by the installed readback verifier and service startup. */
+#define DENEB_MOTION_FW_SHA256 "84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5"
 #ifdef DENEB_IMAGE_STORAGE
 #define DENEB_MOTION_FW_HEX "/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"
 #else

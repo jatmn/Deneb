@@ -13,7 +13,7 @@
 
 int deneb_motion_firmware_hash_file(const char *path, char out_hex[65])
 {
-    FILE *f;
+    struct stat st;
     uint8_t buf[512];
     uint8_t digest[32];
     deneb_sha256_t sha;
@@ -21,24 +21,27 @@ int deneb_motion_firmware_hash_file(const char *path, char out_hex[65])
     if (!path || !out_hex)
         return -1;
 
-    f = fopen(path, "rb");
-    if (!f)
+    /* A FIFO must not stall startup before the service can report a fault.
+     * Hash exactly one regular file and reject a size change during the read. */
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0)
         return -1;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return -1;
+    }
 
     deneb_sha256_init(&sha);
-    for (;;) {
-        size_t n = fread(buf, 1, sizeof(buf), f);
-        if (n > 0)
-            deneb_sha256_update(&sha, buf, n);
-        if (n < sizeof(buf)) {
-            if (ferror(f)) {
-                fclose(f);
-                return -1;
-            }
+    off_t remaining = st.st_size;
+    ssize_t n;
+    while ((n = read(fd, buf, sizeof(buf))) > 0) {
+        if (n > remaining)
             break;
-        }
+        deneb_sha256_update(&sha, buf, (size_t)n);
+        remaining -= n;
     }
-    fclose(f);
+    if (close(fd) != 0 || n != 0 || remaining != 0)
+        return -1;
 
     deneb_sha256_final(&sha, digest);
     deneb_sha256_hex(digest, out_hex);
