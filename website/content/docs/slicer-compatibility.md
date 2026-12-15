@@ -2,7 +2,7 @@
 title: Slicer compatibility
 kicker: "05 // Technical Reference"
 subtitle: "User-facing slicer support matrix, UltiMaker 2+ Connect controller protocol hazards, and G-code safety boundaries."
-badge: "Reconciled: 2026-12-11"
+badge: "Reconciled: 2026-12-14"
 badgeType: info
 audience: "Slicer & profile authors"
 artifact: "ultimaker2_plus_connect"
@@ -16,7 +16,7 @@ evidence is in
 ## Current support
 Developers can check a completed plain-text job with the offline
 [command checker](https://github.com/jatmn/Deneb/blob/main/docs/SLICER_COMPATIBILITY.md#offline-check-for-a-generated-file).
-It reports line numbers and rejection reasons. The optional
+It names each rejected command with its line number and reason. The optional
 `--absolute-profile` check also looks for explicit absolute modes and
 an extrusion origin in a candidate export. It cannot certify a profile,
 verify that a move is safe, or prevent the printer from accepting an unchecked job.
@@ -28,9 +28,9 @@ verify that a move is safe, or prevent the printer from accepting an unchecked j
     <p>Maps Deneb to Cura's maintained <code>ultimaker2_plus_connect</code> definition. Broader failure modes still remain open.</p>
   </div>
   <div class="deneb-compare-card is-warn">
-    <span class="deneb-compare-kicker">Not yet released</span>
-    <h3>PrusaSlicer / Orca / Super</h3>
-    <p>Third-party and generic custom profiles are not target-proven or release-ready yet.</p>
+    <span class="deneb-compare-kicker">Development profiles</span>
+    <h3>PrusaSlicer / Orca</h3>
+    <p>Deneb printer profiles pass host checks. No print has been made with them yet, so they are not released. SuperSlicer and generic profiles have none.</p>
   </div>
   <div class="deneb-compare-card is-danger">
     <span class="deneb-compare-kicker">Unsupported &amp; unsafe</span>
@@ -42,6 +42,43 @@ verify that a move is safe, or prevent the printer from accepting an unchecked j
 The Cura plugin maps Deneb to Cura's maintained
 `ultimaker2_plus_connect` definition. That is the current reference for machine
 geometry, nozzle variants, material profiles, and generated print metadata.
+
+## Deneb printer profiles for PrusaSlicer and OrcaSlicer
+
+<div class="deneb-callout deneb-callout-warn">
+  <p class="deneb-callout-title">Development profiles</p>
+  <p>These profiles pass host checks, and jobs sliced with them pass the command checker. No one has printed with them yet. Use them only if you can watch the first layer and stop the print.</p>
+</div>
+
+The [profiles](https://github.com/jatmn/Deneb/tree/main/slicer-profiles)
+cover the 0.25, 0.4, 0.6 and 0.8 mm nozzles:
+
+- PrusaSlicer 2.9: `prusaslicer/deneb-um2plus-connect.ini`, imported
+  with **File > Import > Import Config Bundle**.
+- OrcaSlicer 2.5: one `orcaslicer/deneb-um2plus-connect-<nozzle>.json`
+  machine preset per nozzle, imported with **File > Import > Import
+  Configs**, and `deneb-um2plus-connect-process.json` as the base for
+  your process preset.
+
+They use a 223 × 220 × 205 mm build volume with the four bed-clip
+corners cut out, absolute extrusion and plain-text Marlin (legacy) G-code.
+Set 2.85 mm in your filament preset. Deneb homes the printer before the
+file runs. The start G-code then heats the bed and nozzle and waits for
+both. The end G-code retracts 2 mm and turns the heaters and fan off.
+Deneb then lifts the nozzle, homes and turns the motors off.
+
+Keep firmware retraction off, binary G-code off, and color-change and
+pause G-code empty. In OrcaSlicer keep every acceleration at 0, as in the
+base process: other values write `M204`, which stays in effect after
+the job. Check each exported file with
+`deneb-slicer-preflight --absolute-profile job.gcode` before you upload
+it. The checker names each command it rejects, with its line.
+
+When a job reaches the printer, Deneb still refuses `G10`, `G11`, `M302`
+and malformed lines, and names the command and line. Other commands
+outside the checked set, such as `G28`, `M73` or `M204`, are sent as
+before. Deneb writes the first one and its line to the printer's system
+log. The touchscreen and Web UI do not show that warning yet.
 
 ## Why generic Marlin profiles are unsafe
 
@@ -80,6 +117,7 @@ must be versioned against the Deneb host and controller protocol versions.
     <span class="deneb-chip deneb-chip-ok">M400</span>
     <span class="deneb-chip deneb-chip-ok">G0 / G1</span>
     <span class="deneb-chip deneb-chip-ok">G2 / G3</span>
+    <span class="deneb-chip deneb-chip-ok">G21</span>
     <span class="deneb-chip deneb-chip-ok">G90</span>
     <span class="deneb-chip deneb-chip-ok">G91</span>
     <span class="deneb-chip deneb-chip-ok">G92</span>
@@ -117,7 +155,7 @@ also checks the file as it prints. Earlier commands may already have
 run when it detects a later change.
 
 These guidelines are for profile development only. No third-party profile
-is approved for release.
+is approved for release, including the Deneb profiles above.
 
 1. Start from the slicer's UltiMaker 2+ Connect definition when one exists.
    Otherwise copy physical geometry, nozzle, material, acceleration, and speed
@@ -125,8 +163,8 @@ is approved for release.
 2. Select file-based Marlin G-code output, but upload the completed file through
    Deneb. Never connect the slicer directly to the controller UART.
 3. Use slicer-generated extrusion moves rather than firmware retract `G10`/`G11`.
-4. `M104`, `M140`, `M109`, `M190`, `M106`, `M107`, `M82`, `M83`, `M400`, `G0`/`G1`, `G2`/`G3`, `G90`,
-   `G91`, and `G92` are within the current intended Deneb boundary. This is not yet
+4. `M104`, `M140`, `M109`, `M190`, `M106`, `M107`, `M82`, `M83`, `M400`, `G0`/`G1`, `G2`/`G3`, `G21`,
+   `G90`, `G91`, and `G92` are within the current intended Deneb boundary. This is not yet
    a complete allowlist or third-party-profile proof.
 5. Do not emit `M290`, `M401`, `M405`, `M406`, `M407`, `M998`, or `M12000`-series commands
    from a generic printer profile.

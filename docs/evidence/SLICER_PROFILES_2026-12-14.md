@@ -1,0 +1,172 @@
+# PrusaSlicer and OrcaSlicer profiles, command report
+
+2026-12-14 · Phase 6 Part B · **SOURCE + HOST**. No printer was contacted.
+No job was printed, heated or moved. Printing with the
+[profiles](../../slicer-profiles/README.md) remains a **TARGET** gate.
+
+## Command boundary from source
+
+The print service, at this change:
+
+| Input | Service behavior | Source |
+| --- | --- | --- |
+| `G10`, `G11`, `M302` | Refused before homing or heating; the report names the opcode | `deneb_gcode_line_allowed` in `printsvc/src/gcode_rewrite.c` |
+| Two G or M opcodes on a line, parentheses, a bad `N` number, CR without LF, NUL, an overlong command | Refused as malformed | same, and `line_char` in `printsvc/src/gcode_stream.c` |
+| A file with no executable command | Refused | `deneb_gcode_stream_check` |
+| `M109 S`, `M190 S` | Rewritten to `M104 S` or `M140 S` plus a host wait | `rewrite_wait_command` |
+| `M117` | Dropped | `deneb_gcode_rewrite_special` |
+| `G280`, `G280 S` | Expanded to Deneb's prime, or `G92 E-16.5` for a nonzero `S` | `rewrite_prime_command` |
+| Anything else | Sent unchanged | `deneb_gcode_stream_next` |
+
+The carried controller's command set is the
+[Connect v1 inventory](../../printsvc/tests/connect-v1/commands.tsv), taken
+from the published source at `acb22046c69a`. One further point was read
+from that source's
+[`Marlin_main.cpp`](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/Marlin_main.cpp)
+for this change. The G switch from line 607 and the M switch from line
+780 have no default case. A G or M number without a handler, such as
+`G21`, `M73`, `M486` or `M600`, does nothing, and line 1497 still sends
+the normal acknowledgement. Only a line with no `G`, `M` or `T` letter
+gets the unknown-command echo at line 1491. `code_seen` at line 270 finds
+the first matching letter anywhere in the line, which is one more reason
+to keep one command per line. Lines 1519–1521 stop the controller with a
+position error for a target outside its limits. Whether the carried
+binary matches this source is still unproven.
+
+## Shared command table
+
+`printsvc/src/gcode_report.c` now holds the command table that
+`deneb-slicer-preflight` used privately. The offline checker and job
+admission both use it, so the two cannot drift apart. The offline
+checker keeps its earlier rules. It accepts one new command, `G21`, and
+names the opcode of a rejected line, for example
+`line 1: unsupported M73 (outside the reviewed subset)`. The printed
+opcode is a letter and at most five digits; anything else prints as
+`command`.
+
+Admission keeps refusing only what it refused before. A refusal now names
+the opcode when the opcode alone is refused:
+`unsupported G-code G11 on line 3`. Commands that admission sends but the
+reviewed set does not cover are counted, and the first is named in one
+system-log line, for example
+`deneb-printsvc: job file warning: G28 on line 3: homing belongs to Deneb; 3 lines outside the reviewed command set`.
+The job is accepted. The reviewed commands, `G21`, `M117`, `T0` and
+`G280` are not counted, so a Cura job with its prime marker and tool
+select stays quiet. Whether to refuse, and whether to show the warning on
+the touchscreen and in the Web UI, is recorded as an open owner decision.
+
+On the host, checking a 151,300-line, 3.9 MB PrusaSlicer file took about
+30 ms without the report and 33 ms with it (`-O2`, x86-64, three runs).
+The table's object file is 2,372 bytes of text and 1,768 bytes of data in
+the x86-64 Debug build. `G0` and `G1`, most lines of a job, are the first
+two entries.
+
+## Profiles
+
+| File | SHA-256 |
+| --- | --- |
+| `slicer-profiles/prusaslicer/deneb-um2plus-connect.ini` | `ab0a409d4d33fc676c53de4a23542107533780993a1ce71238627ab5f9fdbbe6` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.25.json` | `3bf41d330924f870fcc8df59d2966f4d9f33a75523cf12a91630bc1ccbadddd1` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.4.json` | `8caabb6ce7ee10acc9762cd1d88d073b387dea8bccab42011df467c82b688831` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.6.json` | `42210febabc6fb03f696659b1feb6365c313d38991a4ef35ebaed8ad08f4dd8a` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.8.json` | `e1de7d20a4e88272c7a9bfd8ddc217b39d77a6caf79f39075ab277f5fb545e8a` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-process.json` | `6a840bead14b900004003d7ed695d2c05f74a01241b876064ec0f5e0f93ff7a0` |
+
+Values and where they come from:
+
+| Value | Source |
+| --- | --- |
+| Build volume 223 x 220 x 205 mm | `DENEB_BUILD_VOLUME_*` in `common/print/print_job_file.h` |
+| Nozzles 0.25, 0.4, 0.6 and 0.8 mm | The nozzle choices in `common/print/print_profile.c` |
+| Maximum X and Y speed 300 mm/s, for time estimates only | `DENEB_GCODE_MAX_MOVE_SPEED_MM_S` in `common/print/gcode_command.h` |
+| Retraction 6.5 mm | `DENEB_REWRITE_RETRACT_DISTANCE` in `printsvc/src/gcode_rewrite.c` |
+| Retraction speed 45 mm/s | The `retraction_speed` value of Cura's public `ultimaker2_plus_connect` definition (5.9) |
+| Bed-clip corners cut out: X 0–29 and 213–223 mm, within 7 mm of the front and back edges | The four disallowed areas of the same Cura definition, converted to printer coordinates and rounded outward |
+| Filament 2.85 mm (in the README; a filament setting) | The `material_diameter` default Cura's UltiMaker 2 definitions inherit |
+
+The start and end G-code were written for Deneb and use only reviewed
+commands. The order of host and file commands is in
+[slicer compatibility](../SLICER_COMPATIBILITY.md#third-party-printer-profiles).
+The profiles are MPL-2.0 Deneb files, covered by the `REUSE.toml`
+default, with an SPDX header in the INI file. Only setting names and
+placeholders are shared with the slicers, as their file formats require.
+No UltiMaker or slicer-vendor profile text was copied. Neither slicer is
+a dependency of the repository or the image.
+
+## Host runs with the real slicers
+
+Each slicer was run from its own scratch directory, outside the
+repository:
+
+- PrusaSlicer 2.9.2, from the Debian `prusa-slicer_2.9.2+dfsg-1` package
+  and its missing libraries, unpacked without installing and run as
+  `prusa-slicer --export-gcode`. The CLI loads one flat configuration, so
+  each printer section was cut out of the bundle unchanged.
+- OrcaSlicer 2.5.4, from the release AppImage
+  (`OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage`), unpacked and
+  run as `orca-slicer --slice 0` with each machine preset and the base
+  process.
+
+The model was a 20 x 20 x 10 mm cube centred on the bed. Filament was
+2.85 mm at 210 °C and a 60 °C bed. Every key in the printer presets
+appeared in the configuration the slicer wrote into its G-code, so
+neither slicer ignored a setting. Every coordinate stayed inside
+X 95–128 mm, Y 93–127 mm and Z 0–10 mm.
+
+| Slicer | Nozzle | Print settings | Commands in the file | `deneb-slicer-preflight --absolute-profile` |
+| --- | --- | --- | --- | --- |
+| PrusaSlicer | 0.25 | 0.12 mm layers, arcs off and on | G1, G2/G3 with arcs, G21, G90, G92, M82, M104, M106, M107, M109, M140, M190 | Pass, 0 rejected |
+| PrusaSlicer | 0.4, 0.6, 0.8 | Defaults, arcs off and on | as above | Pass, 0 rejected |
+| OrcaSlicer | 0.25, 0.4, 0.6, 0.8 | Base process | G1, G21, G90, G92, M82, M104, M106, M107, M109, M140, M190 | Pass, 0 rejected |
+
+Two results drove changes. Before `G21` was accepted, every PrusaSlicer
+and OrcaSlicer file failed on its one `G21` line. With OrcaSlicer's
+default process the 0.4 mm file also had 413 `M204` lines, from its
+nonzero accelerations. The base process sets them to 0; that file then
+had no `M204`. With PrusaSlicer's default print settings the 0.25 mm
+nozzle refused to slice because the 0.35 mm first layer is thicker than
+the nozzle; that is a print setting, not a printer-profile value.
+
+The generated files were not committed. They are slicer output for one
+test model and repeat the profile values.
+
+## Tests
+
+```sh
+cmake -S printsvc -B build/ci-printsvc -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/ci-printsvc --parallel
+ctest --test-dir build/ci-printsvc --output-on-failure
+```
+
+All 25 print-service tests passed. The new and changed ones:
+
+- `deneb-slicer-profile-tests` runs `printsvc/tests/test_slicer_profiles.sh`.
+  It checks every printer preset's nozzle, bed shape, height, output
+  flavor and the settings above. It renders the start and end G-code at
+  60/210, 0/0 and 110/260 °C and runs each through the checker. It
+  also checks an assembled job with the slicer preamble under
+  `--absolute-profile` and that both slicers carry the same templates.
+  Ten hand edits were each rejected: `G28`, `M84` or `G4` in a template,
+  a `T1` on `M104`, a wrong nozzle, height or bed point, a `M73` layer
+  template, `M73` progress turned on and a nonzero OrcaSlicer
+  acceleration.
+- `deneb-slicer-preflight-tests` checks that `M73`, `M486`, `M600`, `G20`,
+  `M84`, `M204` and `T0` are each named with their line, that an
+  overlong opcode is not printed and that `G21` passes.
+- `deneb-printsvc-cli-selftest` admits a job containing `G28`, `M401`,
+  `G21`, `T0` and `M73`, at line 3 onwards and after 32 KiB of padding.
+  Both runs accept the job and log the warning for `G28` with a count of
+  three. A reviewed job logs no warning. A late `G11` is refused with
+  its name.
+- `deneb-reviewed-job-tests` and `deneb-storage-tests` check the named
+  refusals and that a second opcode or a refused rewrite stays
+  `unsupported or malformed`.
+
+## Limits
+
+- No print, heat or motion. The bed-clip cut-outs, the retraction and the
+  combined start sequence need a supervised print.
+- The slicers' GUI import was not run. The CLIs loaded the same files.
+- Admission writes its warning only to the system log.
+- The checker cannot judge tool paths, temperatures for a material or
+  first-layer adhesion.

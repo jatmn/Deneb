@@ -182,7 +182,8 @@ static int stream_read_line(deneb_gcode_stream_t *stream, char *line,
 }
 
 int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, int source_fd, const struct stat *original,
-                              const char *review, const atomic_bool *cancel, unsigned long *error_line)
+                              const char *review, const atomic_bool *cancel, unsigned long *error_line,
+                              deneb_gcode_report_t *report)
 {
     *error_line = 0;
     if (original->st_size < 0 || (uintmax_t)original->st_size > UINT32_MAX)
@@ -207,7 +208,7 @@ int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, int source_fd, const 
     }
     /* Use the actual parser, including whitespace, special rewrites and
      * their pending commands, without advancing the live stream. */
-    deneb_gcode_stream_t trial = {.fd = stream->fd, .verified = v};
+    deneb_gcode_stream_t trial = {.fd = stream->fd, .verified = v, .report = report};
     char line[DENEB_PRINTSVC_MAX_GCODE_LINE];
     int rc = deneb_gcode_stream_next(&trial, line, sizeof(line));
     if (!rc) {
@@ -331,8 +332,13 @@ int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t lin
             continue;
 
         if (len >= DENEB_PRINTSVC_MAX_GCODE_LINE ||
-            !deneb_gcode_line_allowed(p, DENEB_GCODE_JOB))
+            !deneb_gcode_line_allowed(p, DENEB_GCODE_JOB)) {
+            if (stream->report)
+                deneb_gcode_report_refused(stream->report, p);
             return -1;
+        }
+        if (stream->report)
+            deneb_gcode_report_line(stream->report, stream->line_number, p);
         if (p != line)
             memmove(line, p, len + 1);
         int rc = deneb_gcode_rewrite_special(line, &stream->pending);

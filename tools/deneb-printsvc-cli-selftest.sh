@@ -54,6 +54,23 @@ if "$PRINTSVC" --local-job-smoke "$JOB_PATH" >"$OUT" 2>&1; then
     echo "FAIL: a pending reservation was mistaken for admission" >&2
     exit 1
 fi
-require_pattern '^local job rejected: unsupported or malformed G-code on line 3$' "late refusal"
+require_pattern '^local job rejected: unsupported G-code G11 on line 3$' "late refusal"
+
+# Admission warns about commands outside the reviewed set and still accepts.
+for pad in 0 32768; do
+    printf ';%s\n' "$(printf "%${pad}s" '')" >"$JOB_PATH"
+    printf 'G90\ng028 X ; homing\nM401\nG21\nT0\nM73 P1\n' >>"$JOB_PATH"
+    "$PRINTSVC" --local-job-smoke "$JOB_PATH" >"$OUT" 2>&1
+    require_pattern '^deneb-printsvc: job file warning: G28 on line 3: homing belongs to Deneb; 3 lines outside the reviewed command set$' \
+        "admission names the first unreviewed command (padding $pad)"
+    require_pattern 'phase=local-job-accepted ' "admission warns without refusing (padding $pad)"
+done
+printf 'G90\nG21\nM82\nG92 E0\nG1 X1 E1\n' >"$JOB_PATH"
+"$PRINTSVC" --local-job-smoke "$JOB_PATH" >"$OUT" 2>&1
+if grep -q 'job file warning' "$OUT"; then
+    echo "FAIL: a reviewed job produced a warning" >&2
+    exit 1
+fi
+echo "PASS: reviewed job produces no warning"
 
 echo "deneb-printsvc CLI selftest passed"

@@ -75,6 +75,13 @@ git -C "$repo" add .
 git -C "$repo" commit -qm ui-docs
 assert_lanes false false false "$(run_selector pull_request)"
 
+# Printer profiles are checked by the print-service preflight tests.
+mkdir -p "$repo/slicer-profiles/orcaslicer"
+printf '{}\n' > "$repo/slicer-profiles/orcaslicer/profile.json"
+git -C "$repo" add .
+git -C "$repo" commit -qm slicer-profile
+assert_lanes true false false "$(run_selector pull_request)"
+
 printf '#!/bin/sh\n' > "$repo/tools/build-get-started.sh"
 git -C "$repo" add .
 git -C "$repo" commit -qm bootstrap-builder

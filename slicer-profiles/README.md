@@ -1,0 +1,46 @@
+# Deneb slicer profiles
+
+Version 1. Printer profiles for an UltiMaker 2+ Connect running Deneb.
+They are **HOST**-tested only. No print has been made with them, so they
+are development profiles, not a released or supported slicer path. See
+[slicer compatibility](../docs/SLICER_COMPATIBILITY.md#third-party-printer-profiles)
+for the rules and the [evidence](../docs/evidence/SLICER_PROFILES_2026-12-14.md)
+for the test runs.
+
+| File | Slicer | Import |
+| --- | --- | --- |
+| `prusaslicer/deneb-um2plus-connect.ini` | PrusaSlicer 2.9 | File > Import > Import Config Bundle |
+| `orcaslicer/deneb-um2plus-connect-<nozzle>.json` | OrcaSlicer 2.5 | File > Import > Import Configs |
+| `orcaslicer/deneb-um2plus-connect-process.json` | OrcaSlicer 2.5 | Base for your own process preset |
+
+There is one printer preset per nozzle: 0.25, 0.4, 0.6 and 0.8 mm. Each
+uses the Deneb build volume of 223 x 220 x 205 mm with the four bed-clip
+corners cut out, absolute extrusion, Marlin (legacy) output and 2.85 mm
+filament. Set the filament diameter in your filament preset.
+
+The start G-code sets absolute modes, resets the extruder and heats the
+bed and nozzle with `M140`, `M104`, `M190` and `M109`. The end G-code
+retracts 2 mm and switches the heaters and fan off. Deneb homes before
+the file runs and lifts, homes and switches the motors off after it, so
+the templates do none of that. Do not add `G28`, `G280`, `M84`, lights or
+machine settings to them.
+
+Keep these settings:
+
+- plain-text G-code (PrusaSlicer: binary G-code off);
+- firmware retraction off;
+- no `M73` progress output and no machine limits in the G-code;
+- color change and pause G-code empty: Deneb has no filament-change command;
+- OrcaSlicer accelerations at 0, as in the base process. Any other value
+  makes OrcaSlicer write `M204`, which stays in effect after the job.
+
+Check every exported file before you upload it:
+
+```sh
+cmake -S printsvc -B build/ci-printsvc -DBUILD_HOST_STUB=ON
+cmake --build build/ci-printsvc --target deneb-slicer-preflight
+build/ci-printsvc/deneb-slicer-preflight --absolute-profile job.gcode
+```
+
+The profiles are original Deneb files under MPL-2.0. They copy no
+UltiMaker or slicer-vendor profile text.

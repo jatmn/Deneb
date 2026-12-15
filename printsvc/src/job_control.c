@@ -55,6 +55,10 @@ static void apply_check_result(deneb_print_service_t *svc, const deneb_job_check
     if (result->thumbnail[0] && rename(result->thumbnail, DENEB_ACTIVE_THUMB_PATH))
         unlink(result->thumbnail);
     svc->status.time_total = svc->status.time_left = svc->job_original_time_total = result->seconds;
+    /* Warn, do not refuse: the service still sends these commands. The
+     * text holds a canonical opcode, a line number and a fixed reason. */
+    if (result->warning[0])
+        fprintf(stderr, "deneb-printsvc: job file warning: %s\n", result->warning);
 }
 
 int deneb_job_control_poll_check(deneb_print_service_t *svc)
