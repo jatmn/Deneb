@@ -126,9 +126,14 @@ X 95–128 mm, Y 93–127 mm and Z 0–10 mm.
 | OrcaSlicer | 0.25, 0.4, 0.6, 0.8 | Base process | G1, G21, G90, G92, M82, M104, M106, M107, M109, M140, M190 | Pass, 0 rejected |
 
 The twelve saved outputs, eight PrusaSlicer and four OrcaSlicer, were
-checked again with the checker built from this change rebased on main
-`4994aa2`, after refusals moved to `deneb_gcode_line_allowed`. All
-twelve still pass with 0 rejected lines.
+checked again after refusals moved to `deneb_gcode_line_allowed`. All
+twelve still pass with 0 rejected lines. A commit ID changes when the
+branch is rebased, so the checker build is named by the Git blob IDs of
+its sources, which `git hash-object` reproduces from any checkout:
+`printsvc/tools/slicer_preflight.c` `6f564a814be1`,
+`printsvc/src/gcode_report.c` `79c62fba61e3`,
+`printsvc/src/gcode_report.h` `39dd5de02105` and
+`printsvc/src/gcode_rewrite.c` `e72aa62a0391`.
 
 Two results drove changes. Before `G21` was accepted, every PrusaSlicer
 and OrcaSlicer file failed on its one `G21` line. With OrcaSlicer's
@@ -172,8 +177,9 @@ All 25 print-service tests passed. The new and changed ones:
   three. A reviewed job logs no warning. A late `G11` is refused with
   its name.
 - `deneb-reviewed-job-tests` and `deneb-storage-tests` check the named
-  refusals and that a second opcode or a refused rewrite stays
-  `unsupported or malformed`.
+  refusals and that a second opcode, a parenthesis, a bad line number or
+  a refused rewrite stays `unsupported or malformed`, also beside a
+  refused `G10` or `G11`.
 
 ## Limits
 

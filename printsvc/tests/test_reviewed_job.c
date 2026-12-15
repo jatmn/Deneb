@@ -527,12 +527,17 @@ static void check_admission(void)
                       "\"bedTset\":40,\"headTset\":175}";
     char reply[256], frame[512], token[65], line[256];
     deneb_print_job_file_metadata_t meta;
-    /* Name a refused opcode. A second opcode or a rewrite refusal is not named. */
+    /* Name a refused opcode. A second opcode, parenthesis, bad line number
+     * or rewrite refusal is not named, even beside a refused opcode. */
     const char *bad[][2] = {
         {"G10", "unsupported G-code G10 on line 3"},
         {"g011", "unsupported G-code G11 on line 3"},
         {"N3G10*4", "unsupported G-code G10 on line 3"},
         {"G1 X1G11", "unsupported or malformed G-code on line 3"},
+        {"G11 M11", "unsupported or malformed G-code on line 3"},
+        {"G11 (x)", "unsupported or malformed G-code on line 3"},
+        {"N G10", "unsupported or malformed G-code on line 3"},
+        {"G11 ;(x) M11", "unsupported G-code G11 on line 3"},
         {"M302 S0", "unsupported G-code M302 on line 3"},
         {" G280 S777 ;test", "unsupported or malformed G-code on line 3"}
     };

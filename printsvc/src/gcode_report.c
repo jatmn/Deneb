@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "gcode_report.h"
+#include "config.h"
 #include "gcode_rewrite.h"
 
 #include <ctype.h>
@@ -127,13 +128,33 @@ void deneb_gcode_report_line(deneb_gcode_report_t *report, unsigned long line,
     }
 }
 
+/* True when the line is allowed once its first opcode becomes number 0.
+ * That opcode leads the line, after an optional N number, so the first
+ * G or M letter is it. */
+static int allowed_without_opcode(const char *command)
+{
+    char line[DENEB_PRINTSVC_MAX_GCODE_LINE];
+    size_t len = strlen(command);
+    if (len >= sizeof(line))
+        return 0;
+    memcpy(line, command, len + 1);
+    char *p = line + strcspn(line, "GgMm");
+    if (!*p || !isdigit((unsigned char)p[1]))
+        return 0;
+    size_t digits = strspn(p + 1, "0123456789");
+    p[1] = '0';
+    memmove(p + 2, p + 1 + digits, strlen(p + 1 + digits) + 1);
+    return deneb_gcode_line_allowed(line, DENEB_GCODE_JOB);
+}
+
 void deneb_gcode_report_refused(deneb_gcode_report_t *report, const char *command)
 {
     char code[DENEB_GCODE_CODE_SIZE];
     deneb_gcode_rule_find(command, code);
     /* Name the opcode only when it alone is refused. A second opcode,
      * parenthesis or bad line number is reported as malformed. */
-    if (code[0] && !deneb_gcode_line_allowed(code, DENEB_GCODE_JOB))
+    if (code[0] && !deneb_gcode_line_allowed(code, DENEB_GCODE_JOB) &&
+        allowed_without_opcode(command))
         memcpy(report->refused_code, code, sizeof(code));
     else
         report->refused_code[0] = '\0';
