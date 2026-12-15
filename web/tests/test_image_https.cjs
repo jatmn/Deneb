@@ -285,9 +285,12 @@ touch changed
     assert.equal(index.headers['cache-control'], 'no-store');
     assert.equal(index.headers['referrer-policy'], 'no-referrer');
     const assets = [...index.data.matchAll(/"(assets\/([a-f0-9]{64})\.(?:css|js))"/g)];
-    assert.equal(assets.length, 7);
+    // No image sets the release check switch, so its script is left out.
+    assert.equal(assets.length, 6);
+    assert.equal(index.data.includes('release'), false);
     for (const [, asset, digest] of assets) {
         const file = await request(true, '/' + asset);
+        assert.equal(file.data.includes('/deneb/admin/release'), false);
         assert.equal(createHash('sha256').update(file.data).digest('hex'), digest);
         assert.match(file.headers['cache-control'], /immutable/);
         const head = await request(true, '/' + asset, 'HEAD');

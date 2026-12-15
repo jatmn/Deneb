@@ -203,7 +203,10 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
 
 async function settings() {
     context.document.addEventListener = () => {};
+    // Images without the release switch leave release_check.js out: no card.
+    assert.doesNotMatch(ui.pages.settings(), /release/);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/release_check.js'), 'utf8'), context);
+    assert.match(ui.pages.settings(), /id="release-card" hidden>.*onclick="Deneb.checkRelease\(\)"/);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), context);
     const app = context.Deneb;
     ui.currentPage = 'settings';

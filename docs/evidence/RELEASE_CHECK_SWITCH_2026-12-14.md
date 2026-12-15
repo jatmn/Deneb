@@ -27,11 +27,20 @@ With the option off, which is how every image builds:
   [the checker](../../common/print/release_check.c). The RAM preview keeps
   its locked row, which marks where the control belongs;
 - the Web API has no `/api/v1/deneb/admin/release` route, so the request
-  gets 404. `/api/v1/deneb/config` omits `release_check`, and the
-  [Settings page](../../web/www/js/app.js) keeps the release card hidden;
+  gets 404, and `/api/v1/deneb/config` omits `release_check`. The image
+  Web UI leaves out [the release script](../../web/www/js/release_check.js),
+  which now holds the card markup, so Settings shows no card. CMake fails
+  if `index.html` would still load the script. A Web UI served from
+  source still loads it, and its
+  [Settings page](../../web/www/js/app.js) shows the card only when the
+  API reports `release_check`;
 - the connector has no `--check-release` mode, no fixed release URL and
   no request code for it. It no longer takes `DENEB_IMAGE_ADMIN`, so its
   package builds the same in every profile.
+
+The `release.*` and `web.release.*` text strings stay in the touchscreen
+and Web locale files. Those files are append-only, and the strings are
+inert without the code above.
 
 The option needs installed image administration. CMake refuses it with
 the RAM preview. CI builds the touchscreen once with it on, so the code
@@ -40,10 +49,12 @@ too.
 
 The [image policy check](../../image/check-image-policy.sh) fails any image
 whose `deneb-ui`, `deneb-api` or `deneb-dfsvc` contains `--check-release`,
-`/firmware/stable.txt` or the Web route. Its
-[self-test](../../image/check-image-policy-selftest.sh) adds each marker to
-an installed fixture in turn and expects a failure. It also checks that no
-package recipe passes `DENEB_RELEASE_CHECK`.
+`/firmware/stable.txt` or the Web route, or whose Web UI under
+`/www/deneb` contains the route or the card markup. Its
+[self-test](../../image/check-image-policy-selftest.sh) adds each of the
+seven markers to an installed fixture in turn and expects a failure. A
+script that only looks up the card and reads the config flag passes. The
+self-test also checks that no package recipe passes `DENEB_RELEASE_CHECK`.
 
 ## Parser and comparison
 
@@ -102,12 +113,12 @@ Run on a Debian host on 2026-12-14:
 | --- | --- |
 | `ctest --test-dir build/ci-ui` (26 tests, including the new parser test and the touchscreen fixture with a mock client) | Passed |
 | Parser test built with `-fsanitize=address,undefined` | Passed |
-| `ctest --test-dir build/ci-web` (19 tests, including the browser, HTTPS and RAM preview fixtures) | Passed |
+| `ctest --test-dir build/ci-web` (19 tests, including the browser, HTTPS and RAM preview fixtures). The HTTPS test serves six image assets without the release script, and the browser test renders Settings with and without it | Passed |
 | `ctest` for the connector with and without image storage | Passed |
 | Touchscreen built with administration, with the release option and as the RAM preview | Built. Only the release build contains `--check-release` |
 | Web API built with administration, then with the release option | Built. Only the release build contains the route |
 | Connector built as images build it | Built, without `--check-release` or `/firmware/stable.txt` |
-| `bash image/check-image-policy-selftest.sh` | Passed, including five new refusals |
+| `bash image/check-image-policy-selftest.sh` | Passed, including seven new refusals and one pass |
 
 Four of six hand-made mutants of the parser failed the new test. Removing
 the length bound needed the sanitizer build to fail, because the overflow

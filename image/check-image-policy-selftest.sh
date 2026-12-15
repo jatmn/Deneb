@@ -539,15 +539,23 @@ expect_fail "installed Web UI without assets" "missing installed diagnostics exp
 mv "$tmp/diagnostics.assets" "$installed/www/deneb/assets"
 expect_pass "installed diagnostics export restored" "$installed" "$imf"
 # Each part of the release check fails the image on its own.
-for part in 'deneb-ui|--check-release' 'deneb-api|--check-release' \
-            'deneb-api|/api/v1/deneb/admin/release' 'deneb-dfsvc|--check-release' \
-            'deneb-dfsvc|/firmware/stable.txt'; do
-    file="$installed/usr/bin/${part%%|*}"
+for part in 'usr/bin/deneb-ui|--check-release' 'usr/bin/deneb-api|--check-release' \
+            'usr/bin/deneb-api|/api/v1/deneb/admin/release' 'usr/bin/deneb-dfsvc|--check-release' \
+            'usr/bin/deneb-dfsvc|/firmware/stable.txt' \
+            "www/deneb/assets/0123abcd.js|'/deneb/admin/release'" \
+            'www/deneb/assets/0123abcd.js|<section class="card" id="release-card" hidden>'; do
+    file="$installed/${part%%|*}"
     cp "$file" "$tmp/release.saved"
     printf '%s\n' "${part#*|}" >> "$file"
     expect_fail "${part%%|*} with ${part#*|}" "release check in an image" "$installed" "$imf"
     cp "$tmp/release.saved" "$file"
 done
+# app.js still looks for the card and reads the config flag; that passes.
+asset="$installed/www/deneb/assets/0123abcd.js"
+cp "$asset" "$tmp/release.saved"
+printf '%s\n' "document.getElementById('release-card')" 'data.release_check !== true' >> "$asset"
+expect_pass "Settings script that only looks for the release card" "$installed" "$imf"
+cp "$tmp/release.saved" "$asset"
 # The print mount needs its child and an empty, real mount point.
 cp "$installed/usr/bin/deneb-ui" "$tmp/diagnostics.saved"
 grep -vF -- --usb-publish "$tmp/diagnostics.saved" > "$installed/usr/bin/deneb-ui"
