@@ -306,7 +306,7 @@ static void check_queued_upload(void)
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
         struct stat st;
         assert(!stat(DENEB_PENDING_JOB_PATH ".lock", &st) && !st.st_size);
-        assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 3"));
+        assert(!strcmp(svc.status.error.detail, "unsupported G-code G11 on line 3"));
     }
 
     /* Continue rewrites the conflict record after the RPC. The same
@@ -365,7 +365,7 @@ static void check_queued_upload(void)
     assert(!close(fd));
     deneb_print_service_poll_job(&svc);
     assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
-    assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 1"));
+    assert(!strcmp(svc.status.error.detail, "unsupported G-code G11 on line 1"));
     upload.print_core_change_required = 0;
 
     /* An immediate upload rolls back under the original dispatch lock.
@@ -527,17 +527,33 @@ static void check_admission(void)
                       "\"bedTset\":40,\"headTset\":175}";
     char reply[256], frame[512], token[65], line[256];
     deneb_print_job_file_metadata_t meta;
-    const char *bad[] = {"G10", "g011", "N3G10*4", "G1 X1G11", "M302 S0", " G280 S777 ;test"};
+    /* Name a refused opcode. A second opcode, parenthesis, bad line number
+     * or rewrite refusal is not named, even beside a refused opcode. */
+    const char *bad[][2] = {
+        {"G10", "unsupported G-code G10 on line 3"},
+        {"g011", "unsupported G-code G11 on line 3"},
+        {"N3G10*4", "unsupported G-code G10 on line 3"},
+        {"G1 X1G11", "unsupported or malformed G-code on line 3"},
+        {"G11 M11", "unsupported or malformed G-code on line 3"},
+        {"G11 (x)", "unsupported or malformed G-code on line 3"},
+        {"N G10", "unsupported or malformed G-code on line 3"},
+        {"G11 ;(x) M11", "unsupported G-code G11 on line 3"},
+        /* Admission refuses "G 1" too: a blank after the letter is the fault. */
+        {"G 11", "unsupported or malformed G-code on line 3"},
+        {"M302 S0", "unsupported G-code M302 on line 3"},
+        {" G280 S777 ;test", "unsupported or malformed G-code on line 3"}
+    };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        const char *expected = bad[i][1];
         FILE *f = fopen("sample.gcode", "w");
-        assert(f && fprintf(f, "; test\r\nG1 X1\r\n%s", bad[i]) > 0 && !fclose(f));
+        assert(f && fprintf(f, "; test\r\nG1 X1\r\n%s", bad[i][0]) > 0 && !fclose(f));
         int fd = open("sample.gcode", O_RDONLY);
         assert(fd >= 0 && deneb_print_job_review(fd, &meta, token) >= 0 && !close(fd));
         assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
         refuse(frame);
-        assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 3"));
+        assert(!strcmp(svc.status.error.detail, expected));
         refuse(job);
-        assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 3"));
+        assert(!strcmp(svc.status.error.detail, expected));
         assert(!svc.heater_wait.active && !svc.job_prepare_stage && !svc.flow.sent_count);
     }
 
@@ -577,7 +593,7 @@ static void check_admission(void)
     assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.flow.sent_count);
     assert(!svc.status.fault && svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(!svc.heater_wait.active && !svc.job_prepare_stage);
-    assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 3"));
+    assert(!strcmp(svc.status.error.detail, "unsupported G-code G11 on line 3"));
 
     fixture(1);
     int writer = open("sample.gcode", O_WRONLY | O_NONBLOCK);
@@ -745,7 +761,7 @@ static void check_snapshot(void)
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
     refuse(job);
-    assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 3"));
+    assert(!strcmp(svc.status.error.detail, "unsupported G-code G11 on line 3"));
     fixture(1);
     refuse(frame);
     assert(!strcmp(svc.status.error.detail, "reviewed print file changed"));

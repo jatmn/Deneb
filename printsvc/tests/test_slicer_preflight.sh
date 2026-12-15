@@ -89,6 +89,40 @@ for bad in 'G10' 'G11' 'N7G10*4' 'G1X1G11' 'G1X1 M401' 'G1 X1 X2' \
     grep -q '^pass-through=2 .* rejected=1$' "$tmp/counts"
 done
 
+# Slicer output outside the subset names the canonical opcode and line.
+# A missing or overlong opcode is reported without copying input.
+cat >"$input" <<'GCODE'
+M73 P10 R5
+M486 S1
+N12 m0600
+G20
+M84
+M204 S500
+G99999999 CONFIDENTIAL
+T0
+G21
+GCODE
+check_result 1 "$input"
+grep -Fxq 'line 1: unsupported M73 (outside the reviewed subset)' "$tmp/issues"
+grep -Fxq 'line 2: unsupported M486 (outside the reviewed subset)' "$tmp/issues"
+grep -Fxq 'line 3: unsupported M600 (outside the reviewed subset)' "$tmp/issues"
+grep -Fxq 'line 4: unsupported G20 (inch units)' "$tmp/issues"
+grep -Fxq 'line 5: unsupported M84 (outside the reviewed subset)' "$tmp/issues"
+grep -Fxq 'line 6: unsupported M204 (acceleration kept after the job)' "$tmp/issues"
+grep -Fxq 'line 7: unsupported command (outside the reviewed subset)' "$tmp/issues"
+grep -Fxq 'line 8: unsupported T0 (outside the reviewed subset)' "$tmp/issues"
+if grep -q '^line 9:' "$tmp/issues"; then exit 1; fi
+if grep -q '99999999' "$tmp/issues"; then exit 1; fi
+grep -Fxq 'pass-through=1 rewritten=0 deneb-only=0 controller-private=0 unsupported=8 unsafe/conflicting=0 rejected=8' "$tmp/counts"
+
+# G21 has no Connect handler and millimetres are its only unit. Both
+# PrusaSlicer and OrcaSlicer write it after the start G-code.
+printf 'G90\nM82\nG92 E0\nG21\nG90\nM82\nG92 E0\nG1 X1 E1\n' >"$input"
+check_result 0 --absolute-profile "$input"
+printf 'G21 X1\n' >"$input"
+check_result 1 "$input"
+grep -Fxq 'line 1: unsupported G21 (noncanonical syntax or parameters)' "$tmp/issues"
+
 # Physical records count once, even when oversized. Comments do not
 # consume the command budget. Neither NUL nor embedded CR can hide a code.
 printf 'G1%92sX1;%500s\r\n' '' '' >"$input"

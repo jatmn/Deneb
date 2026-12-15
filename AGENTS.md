@@ -110,6 +110,8 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 - `dfsvc/`: native C Digital Factory connector.
 - `cura/`: existing Cura compatibility plugin; Python exception, not a
   general implementation pattern.
+- `slicer-profiles/`: PrusaSlicer and OrcaSlicer printer profiles, checked
+  by the print-service preflight tests. Data files only.
 - `image/`: the Deneb image recipe (OpenWrt `v25.12.6` pin, configuration seed,
   printer device tree in `image/dts/`, built-in ILI9341 framebuffer and FT5422
   input, fixed GPIOs for backlight and reset button, default rootfs files,

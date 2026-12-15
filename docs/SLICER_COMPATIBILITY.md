@@ -1,6 +1,6 @@
 # Third-Party Slicer Compatibility
 
-Last reconciled: 2026-12-11
+Last reconciled: 2026-12-14
 
 Operator summary: https://deneb3d.dev/docs/slicer-compatibility/
 
@@ -13,7 +13,8 @@ evidence is in
 | Slicer path | Status |
 | --- | --- |
 | Cura 5.13 with the Deneb plugin and stock UltiMaker 2+ Connect definition | **Target-proven happy path; broader failures remain** |
-| PrusaSlicer, OrcaSlicer, SuperSlicer, and generic custom profiles | **Not yet released or target-proven** |
+| PrusaSlicer 2.9 and OrcaSlicer 2.5 with the [Deneb printer profiles](#third-party-printer-profiles) | **HOST-tested development profiles; no print made, not released** |
+| SuperSlicer and generic custom profiles | **Not yet released or target-proven** |
 | Direct USB/UART streaming to the motion controller | **Unsupported and unsafe** |
 
 The Cura plugin maps Deneb to Cura's maintained
@@ -51,8 +52,10 @@ build/ci-printsvc/deneb-slicer-preflight job.gcode
 ```
 
 The checker reports physical line numbers, including comments and blank
-lines in the count. It gives command categories and fixed explanations.
-It never echoes the file name, input lines, parameters or message text.
+lines in the count. It gives command categories, the command and a fixed
+explanation. The command is printed only as a letter and at most five
+digits, such as `M73`; other opcodes print as `command`. It never echoes
+the file name, input lines, parameters or message text.
 
 | Exit | Meaning |
 | --- | --- |
@@ -62,7 +65,12 @@ It never echoes the file name, input lines, parameters or message text.
 
 Use uppercase commands and fields, plain decimal values, semicolon comments
 and one command per line. The checker covers the commands in item 4 below
-and the host-suppressed M117 message. It rejects raw G10/G11, G280,
+and the host-suppressed M117 message. It also accepts `G21`: the
+published Connect source has no handler for it, so a controller built
+from that source acknowledges it and changes nothing, and millimetres are
+its only unit. Whether the carried controller binary matches that source
+is not yet proven on a printer. PrusaSlicer and OrcaSlicer write `G21` in
+every file. It rejects raw G10/G11, G280,
 homing, private machine commands, collisions such as M401, and anything
 outside this subset. It checks that M109/M190 waits use an S target the
 host can rewrite without rounding it. See the
@@ -70,8 +78,10 @@ host can rewrite without rounding it. See the
 
 A clean result does not establish safe temperatures, tool paths,
 retractions, print sequencing or a supported slicer profile. The printer
-does not run this tool at job admission. Host-generated startup and prime
-sequences remain outside the file check.
+does not run this tool at job admission. Admission shares its command
+table and [warns](#job-checks-in-the-full-print-service) instead of
+refusing. Host-generated startup and prime sequences remain outside the
+file check.
 
 ### Absolute-mode candidate exports
 
@@ -83,6 +93,49 @@ files without an extrusion field on a move. The ordinary command checks
 still apply. This developer convention gives no printable profile or
 geometry guarantee. See [the synthetic tests](evidence/PRODUCT_PARITY_2026-12-12.md).
 
+## Third-party printer profiles
+
+[`slicer-profiles/`](../slicer-profiles/README.md) holds version 1 of the
+Deneb printer profiles: one PrusaSlicer config bundle and four OrcaSlicer
+machine presets, for the 0.25, 0.4, 0.6 and 0.8 mm nozzles, plus an
+OrcaSlicer base process with every acceleration at 0. They are
+development profiles with **HOST** evidence only. No print has been made
+with them.
+
+The build volume, 223 x 220 x 205 mm, and the nozzle sizes come from
+`common/print/print_job_file.h` and `common/print/print_profile.c`. The
+bed shape leaves out the four bed-clip corners. The retraction length of
+6.5 mm is Deneb's own prime retraction. The profiles write plain-text,
+absolute-extrusion Marlin (legacy) G-code with firmware retraction,
+`M73` progress and machine limits off.
+
+A job then runs in this order:
+
+1. Deneb homes with `G28`, moves to X105 Y0, heats to any targets the
+   request named, then sends `G90`, `M82`, `G92 E0` and `G0 F9000`.
+2. The reviewed start G-code sets `G90`, `M82` and `G92 E0`, sets the bed
+   and nozzle with `M140` and `M104`, and waits with `M190` and `M109`.
+   Deneb turns both waits into targets plus host waits.
+3. The slicer writes `G21`, `G90`, `M82` and `G92 E0`, then the print.
+4. The reviewed end G-code retracts 2 mm with `G92 E0` and `G1 E-2`, then
+   sends `M104 S0`, `M140 S0` and `M107`.
+5. Deneb lifts 3 mm, homes X, Y and Z, switches the heaters and fan off
+   and switches the motors off.
+
+The templates use only reviewed commands. They do not home, prime, park,
+switch motors off, use lights or change machine settings, because Deneb
+owns those steps. Every job made with these profiles in the
+[host runs](evidence/SLICER_PROFILES_2026-12-14.md) passed
+`deneb-slicer-preflight --absolute-profile` with no rejected line.
+`printsvc/tests/test_slicer_profiles.sh` checks the profile values and
+runs the templates through the checker at three temperature pairs.
+
+Settings outside the printer preset can still add commands. A PrusaSlicer
+or OrcaSlicer print preset with nonzero accelerations writes `M204`, a
+color change writes `M600` and object labels can write `M486`. The checker
+and admission both report them. Printing with these profiles remains a
+**TARGET** gate.
+
 ## Draft configuration for unsupported slicers
 
 This is a compatibility-development starting point, not a release-ready profile:
@@ -93,8 +146,8 @@ This is a compatibility-development starting point, not a release-ready profile:
 2. Select file-based Marlin G-code output, but upload the completed file through
    Deneb. Never connect the slicer directly to the controller UART.
 3. Use slicer-generated extrusion moves rather than firmware retract G10/G11.
-4. M104, M140, M109, M190, M106, M107, M82, M83, M400, G0/G1, G2/G3, G90,
-   G91, and G92 are within the current intended Deneb boundary. This is not yet
+4. M104, M140, M109, M190, M106, M107, M82, M83, M400, G0/G1, G2/G3, G21,
+   G90, G91, and G92 are within the current intended Deneb boundary. This is not yet
    a complete allowlist or third-party-profile proof.
 5. Do not emit M290, M401, M405, M406, M407, M998, or M12000-series commands
    from a generic printer profile.
@@ -132,8 +185,28 @@ existing `G280` prime marker. Deneb's [generated sequences omit
 
 A successful request can reserve a job while the service is still checking
 the file. Stop cancels the check. A line rejected during admission leaves
-the job unstarted and reports its physical line number. The service also
-rejects files with no executable commands.
+the job unstarted and reports its physical line number. When the opcode
+alone is refused, the report names it, for example
+`unsupported G-code G10 on line 12`. A second opcode, a parenthesis, a
+bad line number, a blank between the letter and its number, as in
+`G 11`, or a refused rewrite reports
+`unsupported or malformed G-code on line 12`, even beside a refused
+opcode. Admission refuses such a blank whatever the number.
+The service also rejects files with no executable commands.
+
+Admission also reports commands that it sends but the reviewed set does
+not cover. It uses the offline checker's command table. The reviewed
+commands, `G21`, `M117`, `T0` and Cura's `G280` prime marker stay quiet.
+Any other command, or a line with no opcode, is counted. The first one is
+named with its line and a fixed reason, for example
+`G28 on line 3: homing belongs to Deneb; 3 lines outside the reviewed
+command set`. The service writes that line to the system log as
+`deneb-printsvc: job file warning: ...` and accepts the job. It does not
+refuse these commands, and the touchscreen and Web UI do not show the
+warning yet. Whether they should, and whether admission should refuse
+some of these commands, is an
+[open owner decision](PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).
+Until it is made, run the offline checker before uploading.
 
 When you review a G-code file, the touchscreen creates a token from the
 file identity and the first 128 KiB plus one lookahead byte. During

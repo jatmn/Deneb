@@ -153,8 +153,9 @@ static deneb_error_t inspect(struct deneb_job_check *check)
         check->result.seconds = meta.print_time_seconds;
 
     unsigned long line;
+    deneb_gcode_report_t report = {0};
     int rc = deneb_gcode_stream_check(stream, check->source_fd, &original,
-                                       check->review, &check->released, &line);
+                                       check->review, &check->released, &line, &report);
     if (rc == -2)
         return deneb_error_make(DENEB_ERROR_COMMAND, "reviewed print file changed");
     if (rc > 0)
@@ -162,9 +163,10 @@ static deneb_error_t inspect(struct deneb_job_check *check)
     if (rc < 0) {
         if (!line)
             return deneb_error_make(DENEB_ERROR_STORAGE, "print job changed or unreadable");
-        snprintf(reason, sizeof(reason), "unsupported or malformed G-code on line %lu", line);
+        deneb_gcode_report_refusal(&report, line, reason, sizeof(reason));
         return deneb_error_make(DENEB_ERROR_COMMAND, reason);
     }
+    deneb_gcode_report_warning(&report, check->result.warning, sizeof(check->result.warning));
     if (!atomic_load(&check->released) && deneb_print_job_file_has_extension(check->path, ".ufp")) {
         stage_thumbnail(check);
         if (!deneb_gcode_stream_current(stream))

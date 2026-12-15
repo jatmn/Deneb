@@ -7,6 +7,8 @@
 
 typedef struct {
     int seconds;
+    /* First command outside the reviewed set, if any. Admission warns. */
+    char warning[128];
     /* On success the caller must publish or discard this optional stage. */
     char thumbnail[sizeof(DENEB_ACTIVE_THUMB_PATH ".XXXXXX")];
 } deneb_job_check_result_t;

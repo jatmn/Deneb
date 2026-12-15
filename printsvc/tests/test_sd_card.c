@@ -496,7 +496,7 @@ static void check_job(void)
      * shared card lease without sending a job or cleanup command. */
     put(cmd.file, "G1 X1\nG10\n");
     assert(accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
-    assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 2"));
+    assert(!strcmp(svc.status.error.detail, "unsupported G-code G10 on line 2"));
     assert(!deneb_background_action_running(SD_LOCK));
     FILE *job = fopen(cmd.file, "w");
     assert(job && fprintf(job, ";%32768s\nG11\n", "") > 0 && !fclose(job));

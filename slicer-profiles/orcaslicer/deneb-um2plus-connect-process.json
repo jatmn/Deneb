@@ -1,0 +1,26 @@
+{
+    "type": "process",
+    "name": "Deneb UM2+ Connect base process",
+    "from": "User",
+    "inherits": "",
+    "instantiation": "true",
+    "version": "2.5.4",
+    "print_settings_id": "Deneb UM2+ Connect base process",
+    "compatible_printers": [
+        "Deneb UM2+ Connect 0.25 nozzle",
+        "Deneb UM2+ Connect 0.4 nozzle",
+        "Deneb UM2+ Connect 0.6 nozzle",
+        "Deneb UM2+ Connect 0.8 nozzle"
+    ],
+    "default_acceleration": "0",
+    "initial_layer_acceleration": "0",
+    "initial_layer_travel_acceleration": "0",
+    "outer_wall_acceleration": "0",
+    "inner_wall_acceleration": "0",
+    "top_surface_acceleration": "0",
+    "sparse_infill_acceleration": "0",
+    "internal_solid_infill_acceleration": "0",
+    "bridge_acceleration": "0",
+    "travel_acceleration": "0",
+    "default_jerk": "0"
+}

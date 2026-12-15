@@ -79,6 +79,7 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     src/error_map.c
     src/flow_control.c
     src/gcode_control.c
+    src/gcode_report.c
     src/gcode_rewrite.c
     src/gcode_stream.c
     src/heater_wait.c
@@ -379,13 +380,19 @@ endif()
 find_program(SH_EXECUTABLE sh)
 if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
     # Keep this offline diagnostic out of the image and controller service.
-    add_executable(deneb-slicer-preflight tools/slicer_preflight.c src/gcode_rewrite.c)
+    add_executable(deneb-slicer-preflight tools/slicer_preflight.c src/gcode_report.c
+        src/gcode_rewrite.c)
     target_include_directories(deneb-slicer-preflight PRIVATE src ../common/print)
     if(SH_EXECUTABLE)
         add_test(NAME deneb-slicer-preflight-tests COMMAND "${SH_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_slicer_preflight.sh"
             "$<TARGET_FILE:deneb-slicer-preflight>")
         set_tests_properties(deneb-slicer-preflight-tests PROPERTIES TIMEOUT 10)
+        add_test(NAME deneb-slicer-profile-tests COMMAND "${SH_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_slicer_profiles.sh"
+            "$<TARGET_FILE:deneb-slicer-preflight>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../slicer-profiles")
+        set_tests_properties(deneb-slicer-profile-tests PROPERTIES TIMEOUT 20)
     endif()
 endif()
 if(SH_EXECUTABLE)
