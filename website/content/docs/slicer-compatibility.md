@@ -74,6 +74,11 @@ the job. Check each exported file with
 `deneb-slicer-preflight --absolute-profile job.gcode` before you upload
 it. The checker names each command it rejects, with its line.
 
+The profiles leave thumbnails off, so the touchscreen shows **No preview**
+for these jobs. You can turn on PNG thumbnails in the printer preset: the
+checker and Deneb skip those comment lines. Previews made that way have
+not been tested.
+
 When a job reaches the printer, Deneb still refuses `G10`, `G11`, `M302`
 and malformed lines, and names the command and line. Other commands
 outside the checked set, such as `G28`, `M73` or `M204`, are sent as
