@@ -6,6 +6,7 @@
 #define _DEFAULT_SOURCE
 #endif
 #include "usb_media.h"
+#include "diagnostics_export.h"
 
 #if defined(BACKEND_COMM_STUB) && !defined(DENEB_USB_FIXTURE)
 int usb_identity_child(void) { return 1; }
@@ -17,6 +18,11 @@ unsigned long long usb_media_root(const char *drive, char *path, size_t size)
     (void)drive; (void)path; (void)size;
     return 0;
 }
+int usb_media_export(const char *summary) { (void)summary; return DENEB_EXPORT_NO_USB; }
+int usb_export_child(const char *summary) { (void)summary; return 1; }
+void usb_media_publish(const atomic_bool *cancel) { (void)cancel; }
+int usb_publish_child(void) { return 1; }
+void usb_media_unpublish(void) {}
 #else
 #include "print_job_file.h"
 #include "usb_child.h"
@@ -237,11 +243,11 @@ done:
     return ok;
 }
 
-static bool create_filesystem(int fs, int block)
+static bool create_filesystem(int fs, int block, bool writable)
 {
     char path[48];
     snprintf(path, sizeof(path), "/proc/self/fd/%d", block);
-    if (syscall(SYS_fsconfig, fs, FSCONFIG_SET_FLAG, "ro", NULL, 0) ||
+    if ((!writable && syscall(SYS_fsconfig, fs, FSCONFIG_SET_FLAG, "ro", NULL, 0)) ||
         syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "source", path, 0) ||
         syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "utf8", "1", 0) ||
         syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "umask", "077", 0))
@@ -265,6 +271,39 @@ static int pin_partition(unsigned long long *sequence)
     return fd;
 }
 
+/* Return a detached FAT mount of the expected disk, never executable.
+ * Only a writable export omits the read-only flags. */
+static int attach(unsigned long long expected, bool writable)
+{
+    if (!expected || scan_mount || disk_sequence() != expected || !partition_free())
+        return -1;
+    unsigned long long sequence;
+    int block = pin_partition(&sequence);
+    if (block < 0)
+        return -1;
+    int volume = -1;
+    if (sequence == expected) {
+        int fs = syscall(SYS_fsopen, "vfat", FSOPEN_CLOEXEC);
+        if (fs >= 0) {
+            if (create_filesystem(fs, block, writable))
+                volume = syscall(SYS_fsmount, fs, FSMOUNT_CLOEXEC, (writable ? 0 : MOUNT_ATTR_RDONLY) |
+                                 MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC | MOUNT_ATTR_NOSUID);
+            close(fs);
+        }
+    }
+    close(block);
+    if (volume < 0)
+        return -1;
+    unsigned long long mount = mount_number(volume);
+    if (!mount || disk_sequence() != expected || !partition_free()) {
+        close(volume);
+        return -1;
+    }
+    scan_disk = sequence;
+    scan_mount = mount;
+    return volume;
+}
+
 /* One child scans a directory or reviews one file. Keep the mount detached
  * throughout. Exiting the child drops its last reference, including on
  * cancellation, timeout or unplug. No mount is published to the system. */
@@ -275,35 +314,93 @@ unsigned long long usb_media_root(const char *drive, char *path, size_t size)
     char *end;
     errno = 0;
     unsigned long long expected = strtoull(drive, &end, 10);
-    if (errno || *end || !expected ||
-        disk_sequence() != expected || !partition_free())
+    if (errno || *end)
         return 0;
-    unsigned long long sequence;
-    int block = pin_partition(&sequence);
-    if (block < 0)
-        return 0;
-    int volume = -1;
-    if (sequence == expected) {
-        int fs = syscall(SYS_fsopen, "vfat", FSOPEN_CLOEXEC);
-        if (fs >= 0) {
-            if (create_filesystem(fs, block))
-                volume = syscall(SYS_fsmount, fs, FSMOUNT_CLOEXEC, MOUNT_ATTR_RDONLY |
-                                 MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC | MOUNT_ATTR_NOSUID);
-            close(fs);
-        }
-    }
-    close(block);
+    int volume = attach(expected, false);
     if (volume < 0)
         return 0;
-    unsigned long long mount = mount_number(volume);
     /* The final dot lets the directory open retain O_NOFOLLOW. */
     int n = snprintf(path, size, "/proc/self/fd/%d/.", volume);
-    if (!mount || n < 0 || (size_t)n >= size || disk_sequence() != expected || !partition_free()) {
+    if (n < 0 || (size_t)n >= size) {
         close(volume);
+        scan_mount = scan_disk = 0;
         return 0;
     }
-    scan_disk = sequence;
-    scan_mount = mount;
     return scan_disk;
 }
+
+#ifndef DENEB_RAM_PREVIEW
+/* The only writable mount. It holds one new file: flush the file, the
+ * directory and the volume, then drop the last mount reference. */
+static int usb_media_write(const char *summary)
+{
+    size_t length = strlen(summary);
+    if (!length || length >= DENEB_DIAGNOSTICS_SUMMARY_SIZE || summary[length - 1] != '\n' ||
+        strspn(summary, "{}\":,_-0123456789abcdefghijklmnopqrstuvwxyz\n") != length)
+        return DENEB_EXPORT_FAILED;
+    unsigned long long expected = disk_sequence();
+    int volume = attach(expected, true);
+    if (volume < 0)
+        return DENEB_EXPORT_NO_USB;
+    int dir = openat(volume, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int result = dir < 0 || usb_media_id(dir) != expected ? DENEB_EXPORT_FAILED :
+        deneb_diagnostics_write_at(dir, summary, (int)length);
+    if (result == DENEB_EXPORT_SAVED && (syscall(SYS_syncfs, dir) || usb_media_id(dir) != expected))
+        result = DENEB_EXPORT_FAILED;
+    if (dir >= 0)
+        close(dir);
+    close(volume);
+    scan_mount = scan_disk = 0;
+    return result;
+}
+
+int usb_export_child(const char *summary)
+{
+    int result = usb_media_write(summary);
+    return send(STDOUT_FILENO, &result, sizeof(result), MSG_NOSIGNAL | MSG_DONTWAIT) != sizeof(result);
+}
+
+/* A killed writer may stay in kernel I/O. Never start a second one. */
+static pid_t export_pending, publish_pending;
+
+int usb_media_export(const char *summary)
+{
+    char *const args[] = {"deneb-ui", "--usb-export", (char *)summary, NULL};
+    int fd = usb_child_scan(args, &export_pending, NULL), result;
+    if (fd < 0)
+        return DENEB_EXPORT_FAILED;
+    if (recv(fd, &result, sizeof(result), MSG_DONTWAIT | MSG_TRUNC) != sizeof(result) ||
+        result < DENEB_EXPORT_SAVED || result > DENEB_EXPORT_FAILED)
+        result = DENEB_EXPORT_FAILED;
+    close(fd);
+    return result;
+}
+
+int usb_publish_child(void)
+{
+    int volume = attach(disk_sequence(), false);
+    if (volume < 0)
+        return 1;
+    int rc = syscall(SYS_move_mount, volume, "", AT_FDCWD, DENEB_PRINT_JOB_USB_SCAN_DIR,
+                     MOVE_MOUNT_F_EMPTY_PATH);
+    close(volume);
+    return rc != 0;
+}
+
+void usb_media_unpublish(void)
+{
+    umount2(DENEB_PRINT_JOB_USB_SCAN_DIR, MNT_DETACH | UMOUNT_NOFOLLOW);
+}
+
+/* Replace any earlier mount, so a fresh listing always names the drive
+ * that is present now. Without one the empty mount point lists nothing. */
+void usb_media_publish(const atomic_bool *cancel)
+{
+    usb_media_unpublish();
+    char *const args[] = {"deneb-ui", "--usb-publish", NULL};
+    int fd = usb_child_scan(args, &publish_pending, cancel);
+    if (fd >= 0)
+        close(fd);
+}
+#endif
 #endif

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #ifndef DENEB_USB_MEDIA_H
 #define DENEB_USB_MEDIA_H
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -17,4 +18,16 @@ bool usb_media_on_mount(int fd);
 unsigned long long usb_media_root(const char *drive, char *path, size_t size);
 int usb_scan_child(const char *drive, const char *offset, const char *name);
 int usb_update_child(const char *drive);
+
+/* Installed image only. Worker threads may wait up to the child timeout.
+ * Export one redacted summary through a short writable mount. Returns a
+ * deneb_export_result_t only after the child has unmounted and exited. */
+int usb_media_export(const char *summary);
+int usb_export_child(const char *summary);
+/* The print service opens a USB job by path and streams it from that
+ * descriptor, so Print from USB names one read-only mount while it is open. */
+void usb_media_publish(const atomic_bool *cancel);
+int usb_publish_child(void);
+/* Never blocks on the drive. An open print descriptor keeps its volume. */
+void usb_media_unpublish(void);
 #endif

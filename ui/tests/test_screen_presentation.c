@@ -178,20 +178,22 @@ static unsigned tick_count(unsigned steps)
     return state_reads - initial;
 }
 
-/* The image mounts no USB drive yet. Its touchscreen points to the Web
- * download and never starts a USB export, even on a forced click. */
-static void check_diagnostics_web_only(void)
+/* The installed image mounts USB for the export itself. The host stub
+ * reports no drive, so a click must start one export and then name it. */
+static void check_diagnostics_usb_export(void)
 {
     screen_mgr_push(&screen_diagnostics);
-    assert(find_label(lv_screen_active(), locale_get("diagnostics.web_only")));
-    assert(!find_label(lv_screen_active(), locale_get("diagnostics.message")));
+    assert(find_label(lv_screen_active(), locale_get("diagnostics.message")));
+    assert(!find_label(lv_screen_active(), locale_get("diagnostics.web_only")));
     lv_obj_t *button = visible_button(locale_get("diagnostics.export_logs"));
-    assert(lv_obj_has_state(button, LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(button, LV_STATE_DISABLED));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-    tick_count(2);
-    assert(lv_obj_has_state(button, LV_STATE_DISABLED));
-    assert(!find_label(lv_screen_active(), locale_get("diagnostics.export_started")));
-    assert(!find_label(lv_screen_active(), locale_get("diagnostics.usb_required")));
+    for (int i = 0; i < 200 && !find_label(lv_screen_active(), locale_get("diagnostics.usb_required")); i++) {
+        usleep(5000);
+        tick_count(2);
+    }
+    assert(find_label(lv_screen_active(), locale_get("diagnostics.usb_required")));
+    assert(!lv_obj_has_state(button, LV_STATE_DISABLED));
     screen_mgr_pop();
 }
 
@@ -591,7 +593,7 @@ int main(int argc, char **argv)
     assert(locale_set("en") == 0);
     test_print_conflict();
     check_temperature_readings();
-    check_diagnostics_web_only();
+    check_diagnostics_usb_export();
     lv_display_delete(display);
     locale_deinit();
     lv_deinit();
