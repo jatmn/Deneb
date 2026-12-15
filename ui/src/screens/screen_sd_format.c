@@ -241,6 +241,7 @@ static lv_obj_t *format_create(void)
 
 static void close_prompt(void)
 {
+    dialog.awaiting_offer = false;
     dialog.token = 0;
 }
 

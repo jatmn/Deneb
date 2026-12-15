@@ -66,8 +66,10 @@ directory. It checked:
 - a build without a backend shows **Formatting is not available in this
   build** and never asks the owner for an offer;
 - Cancel erases nothing and leaves the lock free. Reopening while the
-  previous offer is pending cannot enable confirmation with that result.
-  A tap before the new offer is displayed cannot confirm it;
+  previous check is pending shows **Cannot format now**. Confirm stays
+  disabled even after that check finishes. Close and reopen the page
+  once the check finishes to request fresh details. A tap before those
+  details appear cannot confirm the format.
 - a print, a pending Stop, a lost controller link, an upload holding the
   shared lock, a print admitted just as the lock was taken, an expired
   30-second confirmation and a card the owner cannot format each refuse

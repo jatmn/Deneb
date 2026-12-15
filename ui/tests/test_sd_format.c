@@ -172,10 +172,24 @@ static void check_late_offer(void)
     screen_mgr_push(&screen_sd_format);
     assert(!confirm_enabled());
     close_prompt_screen();
+    assert(!dialog.awaiting_offer);
     screen_mgr_push(&screen_sd_format);
+    assert(status_is("format.unavailable") && !confirm_enabled());
     finish_offer();
     refresh();
     assert(!confirm_enabled() && !dialog.token && status_is("format.unavailable"));
+    close_prompt_screen();
+
+    /* If the old check finished while closed, reopening requests new details. */
+    hold_offer = true;
+    screen_mgr_push(&screen_sd_format);
+    assert(dialog.awaiting_offer && !confirm_enabled());
+    close_prompt_screen();
+    finish_offer();
+    int before = offers;
+    ++next_token;
+    open_offer();
+    assert(offers == before + 1 && !formats);
     close_prompt_screen();
 
     /* A click queued before the details were displayed cannot confirm. */
