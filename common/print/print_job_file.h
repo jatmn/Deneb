@@ -99,7 +99,9 @@ size_t deneb_print_job_file_ufp_model_size(const char *ufp_path);
 deneb_ufp_model_result_t deneb_print_job_file_extract_ufp_model_gcode(
     const char *ufp_path, const char *gcode_path, size_t model_size,
     const atomic_bool *cancelled);
-/* Caller frees the 116 x 116 RGB565 thumbnail. NULL if unavailable. */
+
+#define DENEB_THUMB_TARGET_SIZE 116
+/* Caller frees the square RGB565 thumbnail of this side length. NULL if unavailable. */
 unsigned char *deneb_print_job_file_read_ufp_thumbnail(const char *ufp_path);
 /* The same for a "; thumbnail begin" PNG in the G-code comment header.
  * Borrows the descriptor without moving its offset. */
