@@ -24,6 +24,11 @@
 #   --jobs N           Parallel make jobs (default: nproc)
 #   --clean            Delete any existing --work-dir before fetching
 #   --verbose          Pass V=s to OpenWrt make
+#
+# Environment:
+#   DENEB_RELEASE_VERSION  MAJOR.MINOR.PATCH for a release build from a clean
+#                      checkout (image/version.sh). Unset or empty: a test
+#                      build named 0.0.0-test+COMMIT12.
 
 set -euo pipefail
 
@@ -79,6 +84,7 @@ usage: image/build.sh [OPTIONS]
   --jobs N           Parallel make jobs (default: nproc)
   --clean            Delete any existing --work-dir before fetching
   --verbose          Pass V=s to OpenWrt make
+Set DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH for a release version.
 EOF
     exit 2
 }
@@ -372,6 +378,12 @@ fi
 . "$script_dir/openwrt-pin.sh"
 # shellcheck source=image/build-archives.sh
 . "$script_dir/build-archives.sh"
+# shellcheck source=image/version.sh
+. "$script_dir/version.sh"
+# One version for every program, the image's version file, signed metadata
+# and the build outputs. Refuse a bad DENEB_RELEASE_VERSION before building.
+deneb_version=$(deneb_version_resolve "${DENEB_RELEASE_VERSION-}" "${deneb_commit%-dirty}" "$deneb_worktree_dirty")
+printf '==> Deneb version %s\n' "$deneb_version"
 
 # A restore from --host-cache or --build-cache that was stopped leaves stamp
 # files without the files they stand for. OpenWrt would take such a work
@@ -390,7 +402,7 @@ if [[ $deneb_worktree_dirty == false ]]; then
     mkdir -p "$repo_root/ui/lib/lvgl"
     git -C "$checkout/ui/lib/lvgl" archive "$lvgl_commit" src '*.h' LICENCE.txt |
         tar -xf - -C "$repo_root/ui/lib/lvgl"
-    stage_args+=("${deneb_commit:0:12}")
+    stage_args+=("$deneb_version")
 fi
 
 build_start=$(date +%s)
@@ -504,6 +516,11 @@ sed -i -e 's/-Dwith_pcre2=[$](if .*false)/-Dwith_pcre2=false -Dwith_pcre=disable
        -e 's/^BASE_MODULES:=dirlisting h2$/BASE_MODULES:=/' "$lighttpd_recipe"
 grep -qF -- '-Dwith_pcre=disabled' "$lighttpd_recipe"
 bash "$script_dir/stage-packages.sh" "$work_dir" "${stage_args[@]}"
+staged_version=$(deneb_version_read "$work_dir/deneb-src/version") || staged_version=''
+if [[ $staged_version != "$deneb_version" ]]; then
+    printf 'FAIL: staged version %s, expected %s\n' "${staged_version:-none}" "$deneb_version" >&2
+    exit 1
+fi
 profile_args=()
 ramboot_args=()
 if (( avr_probe || avr_program )); then
@@ -657,6 +674,8 @@ done
 # Stage default rootfs files cleanly and enforce shadow permissions.
 rm -rf "$work_dir/files"
 cp -a "$script_dir/files" "$work_dir/files"
+# The image reports the version its programs were built with.
+install -Dm0644 "$work_dir/deneb-src/version" "$work_dir/files/$deneb_version_file"
 chmod 0600 "$work_dir/files/etc/shadow" "$work_dir/files/etc/config/wireless"
 if (( ethernet_ram )); then
     install -Dm0755 "$repo_root/tools/sample-image-services.sh" "$work_dir/files/usr/bin/deneb-sample-services"
@@ -890,6 +909,8 @@ bash "$script_dir/check-no-python.sh" --rootfs "$rootfs_dir" --manifest "$manife
 
 printf '==> Checking image policy (SSH, root password, client-only networking)\n'
 bash "$script_dir/check-image-policy.sh" "${profile_args[@]}" --rootfs "$rootfs_dir" --manifest "$manifest_file"
+printf '==> Checking that the image and its programs report version %s\n' "$deneb_version"
+deneb_version_check_rootfs "$rootfs_dir" "$deneb_version"
 if (( ethernet_ram || installed_rootfs )); then
     # The pinned hooks honor pi_preinit_no_failsafe for both the temporary
     # address and Linux failsafe entry. Reject a board or package override.
@@ -1029,11 +1050,18 @@ cp -- "${kernel_configs[0]}" "$stage_dir/kernel.config"
 # The notices exactly as installed, as one reproducible archive.
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
     -C "$(dirname -- "$notices_dir")" -cf - deneb | gzip -9n > "$stage_dir/notices.tar.gz"
+# The version identity. It holds nothing that changes between builds of the
+# same inputs. The epoch is the one OpenWrt's make exported to every
+# package and image step.
+source_date_epoch=$(TOPDIR="$work_dir" "$work_dir/scripts/get_source_date_epoch.sh")
+deneb_version_record "$deneb_version" "$deneb_commit" "$OPENWRT_TAG" "$OPENWRT_COMMIT" \
+    "$OPENWRT_PACKAGES_FEED_COMMIT" "$source_date_epoch" > "$stage_dir/build-info.json"
 
 total_seconds=$(( $(date +%s) - build_start ))
 {
     printf 'deneb_commit=%s\n' "$deneb_commit"
     printf 'deneb_worktree_dirty=%s\n' "$deneb_worktree_dirty"
+    printf 'deneb_version=%s\n' "$deneb_version"
     printf 'openwrt_tag=%s\n' "$OPENWRT_TAG"
     printf 'openwrt_commit=%s\n' "$OPENWRT_COMMIT"
     printf 'openwrt_packages_feed_commit=%s\n' "$OPENWRT_PACKAGES_FEED_COMMIT"

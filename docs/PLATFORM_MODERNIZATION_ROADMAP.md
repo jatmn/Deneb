@@ -750,6 +750,14 @@ Phase 3 item 6 is step 4.
    and optional Digital Factory, with clean-room provenance documented.
 8. Add SBOM, license/source-offer artifacts, deterministic version identity,
    signed releases, rollback metadata, and factory/official restore instructions.
+   Version identity has **HOST** checks
+   ([record](evidence/VERSION_IDENTITY_2026-12-14.md)). The one build input
+   `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` is checked before the build.
+   Without it, a build is a test build named `0.0.0-test+COMMIT`, which never
+   orders above a release. The programs, `/etc/deneb/version`, signed update
+   metadata, the inventory and a byte-stable `build-info.json` carry the same
+   string. The release process of item 9 sets the input; it still needs a
+   tag rule, a release signing key and an image build that shows the version.
 9. Build the image's release process new: scheduled builds, release
    publication, and release channels. Nothing from the old `get-started`
    release workflow or the `.deneb` package channels is reused. There are

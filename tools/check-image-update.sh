@@ -5,6 +5,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-install-layout.sh
 source "$here/check-install-layout.sh"
+# shellcheck source=image/version.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../image/version.sh"
 
 # Print upgrade or keep for an installed and an offered version.
 decision() {
@@ -29,6 +31,20 @@ verify_controller() {
         head -c 262145 > "$scratch/controller" || fail 'cannot read controller file'
     [[ $(sha256sum < "$scratch/controller" | cut -c1-64) == "$controller_digest" ]] ||
         fail 'unexpected controller content'
+}
+# Print the version the image's SquashFS at squashfs_offset reports.
+image_version() {
+    local version
+    read_squashfs "$1" "$squashfs_offset" -cat "$deneb_version_file" | head -c 65 > "$2/version" ||
+        fail "cannot read the image version file /$deneb_version_file"
+    version=$(deneb_version_read "$2/version") || fail "invalid image version file /$deneb_version_file"
+    printf '%s\n' "$version"
+}
+# The signed OS version must be the one the image itself reports.
+verify_version() {
+    local version
+    version=$(image_version "$1" "$2") || exit 1
+    deneb_version_agree "$version" "$3" 2> "$2/agree" || fail "$(cat "$2/agree")"
 }
 # Print the canonical signed metadata record for OS and controller versions.
 metadata() {
@@ -70,6 +86,7 @@ verify_signed_update() {
         fail 'install file check failed'
     head -c "$payload" "$tmp/update" > "$tmp/payload"
     verify_controller "$tmp/payload" "$tmp"
+    verify_version "$tmp/payload" "$tmp" "$os_version"
 }
 
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi

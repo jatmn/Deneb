@@ -29,7 +29,7 @@ cd "$tmp"
 repo="$tmp/deneb"
 original_commit=$(git -C "$here" rev-parse HEAD)
 bash "$here/source-tree.sh" snapshot "$here/.." "$original_commit" | tar -xf -
-cp "$here"/{inventory,source-tree,build,stage-packages,ram-profile}.sh "$repo/image/"
+cp "$here"/{inventory,source-tree,build,stage-packages,ram-profile,version}.sh "$repo/image/"
 here="$repo/image"
 export GIT_AUTHOR_NAME=Inventory GIT_AUTHOR_EMAIL=inventory@example.invalid
 export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
@@ -85,6 +85,8 @@ printf '%s\n' 'printsvc/ignored.o' 'image/packages/ignored.mk' >> "$repo/.git/in
 touch "$repo/printsvc/ignored.o" "$repo/image/packages/ignored.mk"
 bash "$here/stage-packages.sh" --check-local
 bash "$here/stage-packages.sh" local-work
+# A checkout with changes is always a test build.
+[[ $(cat local-work/deneb-src/version) == "0.0.0-test+$(git -C "$repo" rev-parse --short=12 HEAD).dirty" ]]
 cmp "$repo/printsvc/new file.c" 'local-work/deneb-src/printsvc/new file.c'
 cmp "$repo/$recipe" local-work/package/deneb/deneb-fixture/Makefile
 [[ ! -e local-work/package/deneb/ignored.mk ]]
@@ -109,8 +111,13 @@ bash "$here/source-tree.sh" snapshot "$repo" "$commit" | tar -xf - -C snapshot
 mkdir -p snapshot/deneb/ui/lib/lvgl
 git -C "$lvgl" archive "$(git -C "$repo" rev-parse "$commit:ui/lib/lvgl")" src '*.h' LICENCE.txt |
     tar -xf - -C snapshot/deneb/ui/lib/lvgl
-bash snapshot/deneb/image/stage-packages.sh work "${commit:0:12}"
-[[ $(cat work/deneb-src/version) == "${commit:0:12}" ]]
+# The private export stages only a valid image version.
+for bad in "${commit:0:12}" 1.2 01.2.3 0.0.0 "0.0.0-test+${commit:0:11}"; do
+    if bash snapshot/deneb/image/stage-packages.sh work "$bad" 2>/dev/null; then exit 1; fi
+done
+version="0.0.0-test+${commit:0:12}"
+bash snapshot/deneb/image/stage-packages.sh work "$version"
+[[ $(cat work/deneb-src/version) == "$version" ]]
 cmp snapshot/deneb/image/packages/deneb-ui/Makefile work/package/deneb/deneb-ui/Makefile
 cmp "$lvgl/src/module.c" work/deneb-src/ui/lib/lvgl/src/module.c
 cmp "$repo/motion-controller/stock/cygnus-marlin.hex" work/deneb-src/motion-controller/stock/cygnus-marlin.hex
@@ -127,8 +134,16 @@ manifest=$stem.manifest
     git -C "$here" show "$commit:image/openwrt-pin.sh" |
         sed -n -e 's/^OPENWRT_COMMIT=/openwrt_commit=/p' \
                -e 's/^OPENWRT_PACKAGES_FEED_COMMIT=/openwrt_packages_feed_commit=/p'
+    printf 'deneb_version=%s\n' "$version"
     printf 'lvgl_commit=%s\n' "$(git -C "$here" rev-parse "$commit:ui/lib/lvgl")"
 } > metadata
+# The version identity build.sh writes, with a fixed epoch.
+info() {
+    git -C "$here" show "$1:image/openwrt-pin.sh" > pins
+    bash "$here/version.sh" record "$2" "$1" "$(sed -n 's/^OPENWRT_TAG=//p' pins)" \
+        "$(sed -n 's/^OPENWRT_COMMIT=//p' pins)" "$(sed -n 's/^OPENWRT_PACKAGES_FEED_COMMIT=//p' pins)" 1700000000
+}
+info "$commit" "$version" > build/build-info.json
 profile() {
     local flag
     rm -f build/*.bin
@@ -399,9 +414,59 @@ grep -Fq 'missing license for busybox' rejection.log
 mv saved-installed build/packages.json
 mv saved-sources build/sources.json
 seal_build
+# The version identity must be exactly the record build.sh writes for this
+# build: its jq -cS form, the metadata version and the pinned revisions.
+cp build/build-info.json saved-info
+jq -cS . saved-info | cmp - saved-info
+rm build/build-info.json
+seal_build
+reject_new no_build_info 'missing build-info.json'
+bad_info=0
+for filter in '.version="1.2.3"' ".commit=\"$unrelated\"" '.openwrt.tag="v1"' '.openwrt.commit=.commit' \
+              '.source_date_epoch="1700000000"' '.source_date_epoch=-1' '.source_date_epoch=1.5' \
+              '.release=true' '.extra=1' 'del(.source_date_epoch)'; do
+    jq -cS "$filter" saved-info > build/build-info.json
+    seal_build
+    reject_new "info-$((++bad_info))" 'version identity disagrees with the build'
+done
+jq -S . saved-info > build/build-info.json
+seal_build
+reject_new info-spacing 'version identity disagrees with the build'
+cp saved-info build/build-info.json
+cp build/build-metadata.txt backup
+for bad in 1.2.3 "0.0.0-test+${commit:0:12}.dirty" ''; do
+    sed -i "s/^deneb_version=.*/deneb_version=$bad/" build/build-metadata.txt
+    seal_build
+    reject_new "metadata-version-$((++bad_info))"
+    grep -Eq 'version identity disagrees|invalid deneb_version' rejection.log
+done
+mv backup build/build-metadata.txt
+seal_build
 run a
 [[ ! -e a/source-tree.sh ]]
 cmp build/sources.json a/sources.json
+# The version identity travels with the inventory and names the image.
+cmp build/build-info.json a/build-info.json
+info_sum=$(sha256sum < a/build-info.json | cut -c1-64)
+grep -Fxq "$info_sum  build-info.json" a/SHA256SUMS
+jq -e --arg version "$version" --arg info "$info_sum" '.version == $version and .sha256.build_info == $info' \
+    a/build.json >/dev/null
+jq -e --arg version "$version" --arg commit "$commit" '.packages[0] | .versionInfo == $version and
+    .downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)"' a/packages.spdx.json >/dev/null
+grep -Fxq "Deneb version $version (build-info.json)" a/SOURCES.txt
+# A release build of the same commit: every artifact names 1.2.3.
+cp build/build-metadata.txt backup
+sed -i 's/^deneb_version=.*/deneb_version=1.2.3/' build/build-metadata.txt
+info "$commit" 1.2.3 > build/build-info.json
+seal_build
+run release
+jq -e '.version == "1.2.3"' release/build.json >/dev/null
+jq -e '.packages[0].versionInfo == "1.2.3"' release/packages.spdx.json >/dev/null
+jq -e '.release == true and .version == "1.2.3"' release/build-info.json >/dev/null
+grep -Fxq 'Deneb version 1.2.3 (build-info.json)' release/SOURCES.txt
+mv backup build/build-metadata.txt
+cp a/build-info.json build/
+seal_build
 [[ $(jq -r .sha256.sources a/build.json) == "$(sha256sum < a/sources.json | cut -c1-64)" ]]
 grep -Fxq "$(sha256sum < a/sources.json | cut -c1-64)  sources.json" a/SHA256SUMS
 pins=$(git -C "$here" show "$commit:image/openwrt-pin.sh")
@@ -580,9 +645,12 @@ mv original.config build/openwrt.config
 echo interactive_ram=0 >> build/build-metadata.txt
 reject_profile duplicate_flag 'missing, duplicate or invalid interactive_ram'
 profile ''
-sed -i -e '/^ethernet_ram=/d' -e "s/^deneb_commit=.*/deneb_commit=$before_ethernet/" build/build-metadata.txt
+sed -i -e '/^ethernet_ram=/d' -e "s/^deneb_commit=.*/deneb_commit=$before_ethernet/" \
+    -e "s/^deneb_version=.*/deneb_version=0.0.0-test+${before_ethernet:0:12}/" build/build-metadata.txt
+info "$before_ethernet" "0.0.0-test+${before_ethernet:0:12}" > build/build-info.json
 seal_build
 run before-ethernet
+cp a/build-info.json build/
 for source in work-dir build-cache; do
     profile ''
     sed -i "s/^target_build_source=.*/target_build_source=$source/" build/build-metadata.txt

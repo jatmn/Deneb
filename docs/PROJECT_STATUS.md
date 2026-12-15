@@ -43,6 +43,10 @@ summarizes what owners can use.
   ran on the older `1a4a4afe-dirty` package. It covered idle, completion,
   abort, bounded heating and cluster uploads. The [print-service ledger](PRINTSVC_EVIDENCE_LEDGER.md)
   preserves those limits and the failed physical Pause test.
+- One build input, `DENEB_RELEASE_VERSION`, names the [image version](evidence/VERSION_IDENTITY_2026-12-14.md).
+  The programs, `/etc/deneb/version`, signed metadata, `build-info.json` and
+  the inventory carry the same string. Test builds are named
+  `0.0.0-test+COMMIT` and never order above a release (**HOST**).
 
 ## Status vocabulary
 

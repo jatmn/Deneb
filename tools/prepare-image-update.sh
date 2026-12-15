@@ -13,6 +13,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 head -c $((0x1f30000 + 1)) -- "$1" > "$tmp/input"
 verify_layout "$tmp/input" "$tmp"
 verify_controller "$tmp/input" "$tmp"
+# Sign only the version the image reports: image/version.sh metadata.
+verify_version "$tmp/input" "$tmp" "$3"
 metadata "$tmp" "$3" "$4" > "$tmp/metadata"
 cat "$tmp/input" "$tmp/metadata" > "$tmp/signed"
 printf '%08dDENEB002' "$(stat -c %s "$tmp/metadata")" >> "$tmp/signed"

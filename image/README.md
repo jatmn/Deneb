@@ -177,7 +177,8 @@ feed at their pins, the Deneb and LVGL sources, the resolved
 `openwrt.config` and kernel `.config`, the build metadata, the notices
 and the offer. The tool checks both artifacts' checksums, that the build
 tree and feed are at the recorded revisions, and that the LVGL checkout
-holds the recorded commit, which it archives. Run
+holds the recorded commit, which it archives. It also carries the inventory's
+`build-info.json` and names the image version in its `README.txt`. Run
 `bash image/corresponding-source.sh build/inventory build/image
 build/openwrt build/corresponding-source` after a clean local build and
 its inventory.
@@ -410,7 +411,8 @@ key received alongside an unknown package.
 
 ```sh
 bash tools/first-install-selftest.sh
-bash tools/prepare-image-update.sh "$candidate" "$test_private_key" 0.0.1 2022.4.4 "$signed_dir"
+# A test build signs as 0.0.0, the version its image reports (see Image version).
+bash tools/prepare-image-update.sh "$candidate" "$test_private_key" 0.0.0 2022.4.4 "$signed_dir"
 bash tools/build-first-install.sh --verify-only "$signed_dir/test.deneb" "$test_public_key" "$new_dir"
 bash tools/check-first-install.sh "$new_dir/Deneb_verify_only.img" "$signed_dir/test.deneb" "$test_public_key"
 ```
@@ -943,6 +945,8 @@ bash tools/check-stock-recovery-selftest.sh
 - `stage-packages.sh` stages tracked application files, the Git-pinned
   LVGL sources and package recipes. A digest in each staged recipe includes
   the external sources in OpenWrt's package rebuild decision.
+- `version.sh`: the [image version](#image-version) rules and the
+  `build-info.json` record. `tools/image-version-selftest.sh` tests them.
 - `build.sh`: single build entry point run by both developers and
   `.github/workflows/image.yml`.
 - `build-archives.sh` and `build-archives-selftest.sh`: the functions behind
@@ -1055,6 +1059,56 @@ bash image/check-ramboot-selftest.sh
 bash image/stock-ram/selftest.sh
 bash image/build-archives-selftest.sh
 ```
+
+## Image version
+
+One build input sets the version of an image. A release build runs from a
+clean checkout:
+
+```sh
+DENEB_RELEASE_VERSION=1.2.3 bash image/build.sh
+```
+
+The value must be `MAJOR.MINOR.PATCH`: three numbers of one to six digits,
+without leading zeros, and not `0.0.0`. Signed update metadata and the
+touchscreen's version rule use the same grammar. The build stops before it
+fetches anything when the value is invalid or the checkout has changes.
+Without the variable, or with it empty, the build is a test build named
+`0.0.0-test+` and the first 12 digits of the commit, with `.dirty` added
+for a checkout with changes. That name is not a release version. The
+touchscreen and the release check cannot order it, so it never compares
+as newer than a release. [`version.sh`](version.sh) owns these rules.
+
+The same string reaches:
+
+- every Deneb program, through `deneb-src/version`: the About screen,
+  `GET /api/v1/deneb/version` and `GET /api/v1/system/firmware`;
+- `/etc/deneb/version` in the image;
+- `build-info.json` and `deneb_version` in `build-metadata.txt`;
+- the development inventory: `version` in `build.json`, the image
+  package's `versionInfo` in `packages.spdx.json`, and `SOURCES.txt`;
+- signed update metadata. `tools/prepare-image-update.sh` signs only the
+  version the image's `/etc/deneb/version` reports, and
+  `tools/check-image-update.sh` refuses a package whose signed `os` differs
+  from it. A test image signs as `0.0.0`, which every release is newer than.
+
+After the policy checks, the build fails unless `/etc/deneb/version`,
+`deneb-ui` and `deneb-api` carry exactly that version and no other test
+name. Host builds of the four programs without `-DGIT_VERSION` report a
+test name too ([`deneb_version.cmake`](../common/deneb_version.cmake)), so a
+Git tag cannot make a host build look like a release.
+
+`build-info.json` is the version identity of the build: the version,
+whether it is a release, the Deneb commit, the OpenWrt tag, commit and
+packages feed commit, and the source date epoch OpenWrt's `make` used. That
+epoch comes from OpenWrt's own `scripts/get_source_date_epoch.sh`, which
+gives the time of the pinned OpenWrt commit. The record holds no time,
+host or path of the build, so the same inputs give the same bytes. The
+inventory accepts only the exact record for the revisions it checks.
+
+No workflow sets the variable, and nothing here tags, signs or publishes
+a release. The release process of roadmap Phase 4 item 9 will set it. See
+the [host checks](../docs/evidence/VERSION_IDENTITY_2026-12-14.md).
 
 ## Full and incremental builds
 

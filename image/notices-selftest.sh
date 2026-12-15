@@ -251,7 +251,7 @@ echo 'PASS: the repository licence map names existing texts'
 records <<< "$packages"
 src="$tmp/repo"
 mkdir -p "$src/image" "$tmp/inv" "$tmp/build"
-cp "$script_dir/corresponding-source.sh" "$src/image/"
+cp "$script_dir/corresponding-source.sh" "$script_dir/version.sh" "$src/image/"
 gitrepo() {
     git -C "$1" init -q
     git -C "$1" -c user.name=t -c user.email=t@example.invalid add -A
@@ -283,10 +283,12 @@ cp "$tmp/sources.json" "$tmp/inv/"
 echo deneb > "$tmp/inv/deneb-source.tar.gz"
 echo notice > "$tmp/inv/controller-notice.md"
 echo sources > "$tmp/inv/SOURCES.txt"
+bash "$script_dir/version.sh" record 1.2.3 "$deneb_rev" v25.12.6 "$openwrt" "$feed" 1700000000 > "$tmp/inv/build-info.json"
 jq -n --arg d "$deneb_rev" --arg o "$openwrt" --arg f "$feed" --arg l "$lvgl" \
+    --arg i "$(sha256sum < "$tmp/inv/build-info.json" | cut -c1-64)" \
     --arg c "$(sha256sum < "$tmp/build/openwrt.config" | cut -c1-64)" \
     --arg s "$(sha256sum < "$tmp/build/sources.json" | cut -c1-64)" \
-    '{revisions:{deneb:$d, openwrt:$o, packages:$f, lvgl:$l}, sha256:{config:$c, sources:$s}}' > "$tmp/inv/build.json"
+    '{revisions:{deneb:$d, openwrt:$o, packages:$f, lvgl:$l}, sha256:{config:$c, sources:$s, build_info:$i}}' > "$tmp/inv/build.json"
 (cd "$tmp/inv" && sha256sum -- * > SHA256SUMS)
 cs() { bash "$src/image/corresponding-source.sh" "$tmp/inv" "$tmp/build" "$work" "$1"; }
 cs "$tmp/cs" > "$tmp/log" 2>&1 || { cat "$tmp/log" >&2; fail 'corresponding source'; }
@@ -308,6 +310,9 @@ cmp -s "$tmp/cs/SOURCE-OFFER.txt" "$tmp/nt/deneb/SOURCE-OFFER.txt"
 for name in deneb-$deneb_rev.tar.gz openwrt.config kernel.config controller-notice.md README.txt; do
     [[ -s $tmp/cs/$name ]] || fail "missing $name"
 done
+cmp -s "$tmp/cs/build-info.json" "$tmp/inv/build-info.json" || fail 'missing version identity'
+grep -Fxq "Complete corresponding source of Deneb 1.2.3, the image built from Deneb" "$tmp/cs/README.txt" ||
+    fail 'README does not name the version'
 echo 'PASS: corresponding source holds the archives, trees, configurations and offer'
 cs_fail() {
     local label=$1 pattern=$2
@@ -327,4 +332,14 @@ cs_fail 'a changed build output' "checksums of $tmp/build do not match"
 cp "$tmp/kernel.saved" "$tmp/build/kernel.config"
 git -C "$work/feeds/packages" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m newer
 cs_fail 'another feed revision' "packages feed is not at $feed"
+git -C "$work/feeds/packages" reset -q --hard HEAD~1
+cp "$tmp/inv/build-info.json" "$tmp/info.saved"
+sed -i "s/$deneb_rev/${openwrt}/" "$tmp/inv/build-info.json"
+jq --arg i "$(sha256sum < "$tmp/inv/build-info.json" | cut -c1-64)" '.sha256.build_info = $i' "$tmp/inv/build.json" > "$tmp/b.json"
+mv "$tmp/b.json" "$tmp/inv/build.json"
+(cd "$tmp/inv" && rm SHA256SUMS && sha256sum -- * > SHA256SUMS)
+cs_fail 'the identity of another build' 'build-info.json names another build'
+cp "$tmp/info.saved" "$tmp/inv/build-info.json"
+(cd "$tmp/inv" && rm SHA256SUMS && sha256sum -- * > SHA256SUMS)
+cs_fail 'an unchecked identity' 'missing or unchecked build-info.json'
 echo 'PASS: notices self-test passed'

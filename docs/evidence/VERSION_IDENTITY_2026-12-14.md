@@ -1,0 +1,112 @@
+# Image version identity
+
+**SOURCE + HOST · 2026-12-14 · Roadmap Phase 4 item 8.** One build input
+now names the image version, and every place that reports or compares a
+version gets the same string. No image was built for this record, no
+printer ran it, and nothing was tagged, signed with a release key or
+published.
+
+## Before this change
+
+| Place | Version it carried |
+| --- | --- |
+| Image programs (About screen, Web API) | The 12-digit commit from `image/stage-packages.sh` |
+| Host builds | `git describe --tags --always --dirty`: a tag such as `1.2.3` on a clean checkout looked like a release |
+| `/etc` in the image | No version file |
+| Signed update metadata | Any version given to `tools/prepare-image-update.sh`, unrelated to the image |
+| `build-metadata.txt`, `build.json`, SPDX | The commit only |
+
+The touchscreen install flow (#320) and the Check for update parser
+(#323) compare `MAJOR.MINOR.PATCH`. With a commit as the installed
+version both can only answer that the build cannot be compared.
+
+## Source
+
+[`image/version.sh`](../../image/version.sh) owns the rules.
+
+| Rule | Choice |
+| --- | --- |
+| Build input | `DENEB_RELEASE_VERSION`, read by `image/build.sh` only |
+| Release grammar | `MAJOR.MINOR.PATCH`, each part `0` or one to six digits without a leading zero, the grammar of `install_file_version_valid()`; `0.0.0` is not a release |
+| Refused before the build starts | Any other value, and a release version on a checkout with changes |
+| Test build (input unset or empty) | `0.0.0-test+` and the first 12 commit digits, `.dirty` for a checkout with changes |
+| Signed metadata version | A release signs as itself. A test build signs as `0.0.0` |
+| Host builds without `-DGIT_VERSION` | The same test name, from [`common/deneb_version.cmake`](../../common/deneb_version.cmake). Git tags are not read |
+
+The test name fails the release grammar, so `install_file_version_compare`
+(#320) and `deneb_release_parse` (#323) cannot order it. It cannot compare
+as newer than any release. Its signed form, `0.0.0`, is older than every
+release because a release cannot be `0.0.0`.
+
+The string reaches each place this way:
+
+| Place | Path |
+| --- | --- |
+| About screen, `GET /api/v1/deneb/version`, `GET /api/v1/system/firmware` | `deneb-src/version` → `-DGIT_VERSION` → `DENEB_VERSION` |
+| `/etc/deneb/version` | Copied from `deneb-src/version` into the root filesystem overlay |
+| Signed metadata | `prepare-image-update.sh` reads `/etc/deneb/version` from the SquashFS and signs only its version. `check-image-update.sh` refuses a package whose signed `os` differs. `check-install-candidate.sh` signs a candidate with the version it reports |
+| `build-metadata.txt` | `deneb_version=` |
+| `build-info.json` | New build output, below |
+| Inventory | `version` and `sha256.build_info` in `build.json`, the image package's `versionInfo` in `packages.spdx.json` (it held the commit), a `Deneb version` line in `SOURCES.txt`, and `build-info.json` itself |
+| Corresponding source | `build-info.json`, checked against the inventory checksum and the recorded Deneb commit, and the version in `README.txt` |
+
+After the policy checks, `image/build.sh` fails unless `/etc/deneb/version`
+holds exactly the build's version and a newline, `deneb-ui` and
+`deneb-api` each hold it as one NUL-terminated string, and neither holds
+another test name.
+
+## Version identity record
+
+`build-info.json` holds the version, whether it is a release, the Deneb
+commit, the OpenWrt tag, commit and packages feed commit, and a source date
+epoch. The keys are in `jq -cS` order with no spaces. A test build of
+`319359d` writes 277 bytes:
+
+```json
+{"commit":"319359d207d39930c29ae8d46d5d53acbd42316b","openwrt":{"commit":"64900e756efa667774214f9c6b17c113222e01f7","packages_feed":"093d551675b1119a06ef224d419905e8d6b2af1a","tag":"v25.12.6"},"release":false,"source_date_epoch":1700000000,"version":"0.0.0-test+319359d207d3"}
+```
+
+The epoch here is the fixture value. A build records the epoch OpenWrt's
+`make` exported to every package and image step, from OpenWrt's own
+`scripts/get_source_date_epoch.sh`: the commit time of the pinned OpenWrt
+checkout. Deneb does not set it. Making it the Deneb commit time would
+change the kernel and package timestamps on every Deneb commit and would
+differ between full and incremental builds, which keep earlier objects.
+
+The inventory renders the record again from the build's pinned revisions,
+the metadata version and the record's own epoch, and refuses any other
+bytes. The SPDX tool name moved to `deneb-inventory-5` because the image
+package's `versionInfo` changed meaning.
+
+## Checks
+
+Run on a Debian host with squashfs-tools 4.6.1, OpenSSL 3 and GCC.
+
+| Check | Result |
+| --- | --- |
+| `bash tools/image-version-selftest.sh` | Passed: 8 releases accepted; 27 malformed, 8 leading-zero and 8 overflow values and `0.0.0` refused, in the C and C.UTF-8 locales. The C metadata rule agrees on all of them except `0.0.0`, which it accepts as the signed form of a test build |
+| The same test: test names and `0.0.0` | `0.0.0` stays older than every accepted release in the C version rule. Test names cannot be ordered |
+| The same test: determinism | Two runs under different time zones, locales, umasks and directories wrote identical bytes, equal to a fixed expected record and to its `jq -cS` form. Eighteen inconsistent identities were refused |
+| The same test: root filesystem | Refused a missing, symlinked or malformed version file, a different version, a version only inside a longer string, and a stray test name |
+| The same test: signed metadata | `prepare-image-update.sh` signed only the image's version, refused four others and images without or with an invalid version file. `check-image-update.sh` refused a hand-signed package naming 1.2.4 for an image reporting 1.2.3 |
+| Eleven mutants of the rules and tools | All eleven failed the test, including allowing leading zeros, seven digits or `0.0.0`, ignoring the input or the clean-checkout rule, a time in the record, signing test builds as `0.0.1`, a substring match in programs, and removing either signing check |
+| `bash image/inventory-selftest.sh` | Passed, with build-info copied, checksummed and named in `build.json`, SPDX and `SOURCES.txt`, a release run naming 1.2.3, and 15 refusals of missing or altered records and metadata versions |
+| `bash image/notices-selftest.sh` | Passed. The corresponding source carries `build-info.json` and names 1.2.3 in `README.txt`, and refused a record of another build and one the inventory did not checksum |
+| `bash tools/check-image-update-selftest.sh`, `bash tools/first-install-selftest.sh` | Passed with version files in their synthetic images |
+| UI and Web host builds and `ctest` (25 and 19 tests), print service `ctest` (24 tests) | Passed. The UI and API binaries carry `0.0.0-test+319359d207d3.dirty` as one string |
+| UI built `MinSizeRel` for the image profile with `-DGIT_VERSION=1.2.3`, stripped | `1.2.3` found as one NUL-terminated string |
+| `-DGIT_VERSION='1.2.3"x'` | CMake refused it |
+| CI shellcheck batches and `bash tools/check-shell-scripts.sh` | Passed |
+
+The connector was configured to the point where the host lacks `libzmq`.
+Its build and tests run in the CI native lane.
+
+## Remaining proof
+
+- Build an image in CI and inspect `/etc/deneb/version`, `build-info.json`
+  and the inventory. This record has no image build.
+- Show the version on the printer's About screen and in the Web API.
+- The release process of Phase 4 item 9 sets the input, ties it to a tag
+  and signs with a release key. None of those exist yet.
+- The printer's update scan cannot read SquashFS, so it trusts the signed
+  `os` value. The host signing and verification tools enforce the match.

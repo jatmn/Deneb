@@ -91,7 +91,12 @@ Deneb advertises the printer with `type=printer`, `machine=deneb_um2c`, a
 Cura-compatible `firmware_version`. Cura rejects local-network devices whose
 advertised firmware version is older than `4.0.0`, so Deneb defaults the mDNS
 firmware TXT value to `4.0.0`. The real Deneb build version remains available
-from `GET /api/v1/deneb/version`.
+from `GET /api/v1/deneb/version`. Current builds are test builds and
+report `0.0.0-test+` and the first 12 digits of the commit, with `.dirty`
+for a build from a checkout with changes. A release will report
+`MAJOR.MINOR.PATCH`, such as `1.2.3`. The
+touchscreen About screen, `GET /api/v1/system/firmware` and the image file
+`/etc/deneb/version` show the same string.
 
 Cura maps local-network machines by advertised machine/BOM metadata. The stock
 UM2+ Connect Cura definition is network-capable but does not currently expose a

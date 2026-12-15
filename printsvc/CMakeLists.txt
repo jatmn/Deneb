@@ -23,18 +23,7 @@ endif()
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-if(EXISTS "${CMAKE_SOURCE_DIR}/../.git")
-    execute_process(
-        COMMAND git describe --tags --always --dirty
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/..
-        OUTPUT_VARIABLE GIT_VERSION
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        ERROR_QUIET
-    )
-endif()
-if(NOT GIT_VERSION)
-    set(GIT_VERSION "0.1.0-dev")
-endif()
+include(${CMAKE_CURRENT_SOURCE_DIR}/../common/deneb_version.cmake)
 
 if(CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
     add_compile_options(-Os -ffunction-sections -fdata-sections)

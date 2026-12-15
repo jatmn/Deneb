@@ -19,6 +19,7 @@ openssl pkey -in private -pubout -out public
 controller_path=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
 mkdir -p "tree/$(dirname "$controller_path")"
 cp "$here/../motion-controller/stock/cygnus-marlin.hex" "tree/$controller_path"
+mkdir -p tree/etc/deneb && echo 1.10.0 > tree/etc/deneb/version
 product() {
     fixture "$1"
     mksquashfs tree fs -noappend -no-progress -processors 1 >/dev/null
