@@ -96,6 +96,12 @@ static void history_entry(const deneb_print_record_t *r, deneb_print_history_ent
     entry->finished_at = r->updated_at;
 }
 
+static bool same_job(const deneb_print_record_t *a, const deneb_print_record_t *b)
+{
+    return !strcmp(a->uuid, b->uuid) && !strcmp(a->file, b->file) &&
+           a->started_at == b->started_at && a->updated_at == b->updated_at;
+}
+
 int deneb_print_record_recover(int dir, deneb_print_record_t *notice,
                                deneb_print_record_history_fn save_history, void *ctx)
 {
@@ -114,6 +120,12 @@ int deneb_print_record_recover(int dir, deneb_print_record_t *notice,
         if (deneb_record_file_remove(dir, DENEB_PRINT_RECORD_ACTIVE))
             return -1;
     } else if (active == DENEB_PRINT_RECORD_LOADED) {
+        /* An older notice still waiting for history is replaced below.
+         * Give it one more chance first. */
+        deneb_print_record_t older;
+        if (deneb_print_record_log_notice(dir, &older, save_history, ctx, NULL) ==
+                DENEB_PRINT_RECORD_NOTICE && !older.history_saved)
+            fputs("deneb-print-record: replacing a notice missing from history\n", stderr);
         /* Publish the notice before the job record goes, so a crash
          * between the two steps repeats this move instead of losing it. */
         record.history_saved = false;
@@ -124,11 +136,12 @@ int deneb_print_record_recover(int dir, deneb_print_record_t *notice,
                 record.progress_tenths / 10, record.progress_tenths % 10);
     }
 
-    return deneb_print_record_log_notice(dir, notice, save_history, ctx);
+    return deneb_print_record_log_notice(dir, notice, save_history, ctx, NULL);
 }
 
 int deneb_print_record_log_notice(int dir, deneb_print_record_t *notice,
-                                  deneb_print_record_history_fn save_history, void *ctx)
+                                  deneb_print_record_history_fn save_history, void *ctx,
+                                  const deneb_print_record_t *unsaved)
 {
     deneb_print_record_t record;
     if (!notice)
@@ -143,6 +156,11 @@ int deneb_print_record_log_notice(int dir, deneb_print_record_t *notice,
     }
     if (saved == DENEB_PRINT_RECORD_ABSENT)
         return DENEB_PRINT_RECORD_NONE;
+    /* The caller saw the append publish nothing, but could not mark the
+     * notice pending again. Its memory is right, not the card. */
+    if (record.history_saved && unsaved && !unsaved->history_saved &&
+        same_job(&record, unsaved))
+        record.history_saved = false;
 
     if (!record.history_saved && save_history) {
         deneb_print_history_entry_t entry;
@@ -156,7 +174,8 @@ int deneb_print_record_log_notice(int dir, deneb_print_record_t *notice,
         } else if (save_history(ctx, &entry) < 0) {
             record.history_saved = false;
             if (deneb_print_record_save(dir, DENEB_PRINT_RECORD_INTERRUPTED, &record))
-                fputs("deneb-print-record: history entry not saved and not retried\n", stderr);
+                fputs("deneb-print-record: history entry kept pending in memory only\n",
+                      stderr);
         }
     }
     *notice = record;

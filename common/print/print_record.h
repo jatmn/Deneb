@@ -49,9 +49,12 @@ typedef int (*deneb_print_record_history_fn)(void *ctx,
 int deneb_print_record_recover(int dir, deneb_print_record_t *notice,
                                deneb_print_record_history_fn save_history, void *ctx);
 /* Only the history step, for a notice whose entry is still pending. Safe
- * while a new job record exists. Same results as recover. */
+ * while a new job record exists. Same results as recover. Pass the notice
+ * from the last call as unsaved: if its append published nothing, it is
+ * retried even when the card still marks it saved. NULL otherwise. */
 int deneb_print_record_log_notice(int dir, deneb_print_record_t *notice,
-                                  deneb_print_record_history_fn save_history, void *ctx);
+                                  deneb_print_record_history_fn save_history, void *ctx,
+                                  const deneb_print_record_t *unsaved);
 int deneb_print_record_dismiss(int dir);
 
 /* For the touchscreen and Web API: 1 with a notice, 0 none, -1 unavailable. */

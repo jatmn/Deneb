@@ -49,11 +49,14 @@ only then appended. A crash or an unconfirmed append between the two can
 lose the entry but never adds it twice. An append that published nothing
 marks the notice pending again and is retried after 15 seconds, then
 with doubling delays up to 16 minutes, because each attempt writes the
-card twice. An unreadable record is discarded with a log line and no
+card twice. The delay grows only when an attempt was made, not while
+the card is missing. If the card refuses to mark the notice pending
+again, the service remembers the failure and still retries. An unreadable record is discarded with a log line and no
 notice. A new print retires an old notice, because the owner has seen
 the plate. A dismissed or retired notice keeps its file until the
-history entry is saved.
-
+history entry is saved. If power is lost again during the next print,
+the older notice gets one more history attempt before the new one
+replaces it.
 **Status and commands.** The status frame carries `"printInterrupted":true`
 only while a notice exists. `DISMISS_NOTICE` with payload `{}` is the only
 new command. It forgets the notice and changes nothing else. It is the
@@ -85,7 +88,7 @@ their staging files.
 ## Measurements
 
 Host x86-64 Debug objects, text bytes: `record_file.c` 2,569,
-`print_record.c` 4,865, `print_record_tracker.c` 3,256,
+`print_record.c` 5,281, `print_record_tracker.c` 3,313,
 `update_notice.c` 1,862 and `screen_notice.c` 5,349. The tracker adds
 568 bytes to the print service state. Test records were about 200
 bytes. The field limits keep every record under the 1 KiB read limit.
@@ -112,14 +115,21 @@ size was not measured.
     is added once when history accepts it;
   - the notice is marked saved before the append, and an unconfirmed
     append or a restart after the mark never appends again;
+  - a failed append whose pending mark could not be written is retried
+    from memory, but only for the same notice;
+  - a second interruption first adds the older pending notice to
+    history, then records the new one;
+  - no retry delay growth while the card is missing;
   - dismissal over the command path. With the controller unverified, the
     service sends no controller line, queues no job or G-code, has no
     active heater or target and refuses G-code while accepting the
     dismissal. A malformed dismissal is refused.
   Under image storage the tests use the leased-card path.
-- Five mutations were caught: disabling stale-notice retirement,
+- Nine mutations were caught: disabling stale-notice retirement,
   disabling the history save, dismissing before history has the entry,
-  removing the retry backoff, and appending before the mark.
+  removing the retry backoff, appending before the mark, ignoring or
+  always trusting the remembered failure, skipping the older notice, and
+  growing the delay without an attempt.
 - `build/ci-web`: 19 of 19 passed. The history test checks the notices
   route and refused dismissal bodies. With ZeroMQ, `deneb-ui-rpc-tests`,
   `deneb-web-rpc-tests` and the history tests passed. The RPC test checks
@@ -153,7 +163,9 @@ size was not measured.
   saved leaves the print without a history entry. It is never added
   twice.
 - While history refuses the entry, a dismissed notice keeps its file and
-  shows again after the next restart.
+  shows again after the next restart. If history still refuses it when
+  power is lost during a later print, the newer notice replaces it and
+  the older print has no history entry.
 - The notice's `last_saved_at` and the history entry's `finished_at` are
   the last save of the job record. The record is saved only when progress
   moves, so after a pause or a stalled progress reading this can be much

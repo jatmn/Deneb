@@ -16,11 +16,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+static bool card_missing;
+
 #ifdef DENEB_IMAGE_STORAGE
 /* The host has no card. Lease the test directory, as the image leases the
  * card volume, so the history writer and record share one directory. */
 int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
+    if (card_missing)
+        return DENEB_SD_LEASE_ABSENT;
     lease->volume = open(".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
     lease->lock = lease->volume >= 0 ? fcntl(lease->volume, F_DUPFD_CLOEXEC, 0) : -1;
     if (lease->lock < 0) {
@@ -78,6 +82,12 @@ static void tracker(deneb_print_record_tracker_t *t)
 {
     deneb_print_record_tracker_init(t);
     t->dir = ".";
+}
+
+static void remove_card(deneb_print_record_tracker_t *t, bool missing)
+{
+    card_missing = missing;
+    t->dir = missing ? "missing" : ".";
 }
 
 static void reset_dir(void)
@@ -299,13 +309,19 @@ static void test_history_failure(void)
     assert(t.history_next_ms == 16000 && exists(DENEB_PRINT_RECORD_INTERRUPTED));
     deneb_print_record_tracker_poll(&t, &status, 16000, 1700001016);
     assert(t.history_next_ms == 46000 && t.history_pending);
+    /* Without the card no attempt is made, so the delay does not grow. */
+    remove_card(&t, true);
+    deneb_print_record_tracker_poll(&t, &status, 46000, 1700001046);
+    assert(t.history_retry_ms == 30000 && t.history_next_ms == 48000);
+    remove_card(&t, false);
+
     assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1 &&
            !r.history_saved);
 
     assert(!rmdir(DENEB_HISTORY_NAME));
-    deneb_print_record_tracker_poll(&t, &status, 45999, 1700001045);
+    deneb_print_record_tracker_poll(&t, &status, 47999, 1700001047);
     assert(t.history_pending && !count(DENEB_HISTORY_NAME, DENEB_PRINT_RECORD_STATE));
-    deneb_print_record_tracker_poll(&t, &status, 46000, 1700001046);
+    deneb_print_record_tracker_poll(&t, &status, 48000, 1700001048);
     assert(!t.history_pending && !t.notice && !exists(DENEB_PRINT_RECORD_INTERRUPTED));
     assert(count(DENEB_HISTORY_NAME, "\"state\":\"interrupted\"") == 1);
     assert(count(DENEB_HISTORY_NAME, "boat \\\"v2\\\".gcode") == 1);
@@ -345,10 +361,10 @@ static void test_history_never_replayed(void)
 
     /* Published without confirmation: kept as saved. */
     append_result = DENEB_HISTORY_UNCERTAIN;
-    assert(deneb_print_record_log_notice(dir, &r, claimed_append, NULL) ==
+    assert(deneb_print_record_log_notice(dir, &r, claimed_append, NULL, NULL) ==
            DENEB_PRINT_RECORD_NOTICE);
     assert(appends == 2 && r.history_saved);
-    assert(deneb_print_record_log_notice(dir, &r, claimed_append, NULL) ==
+    assert(deneb_print_record_log_notice(dir, &r, claimed_append, NULL, NULL) ==
            DENEB_PRINT_RECORD_NOTICE);
     assert(appends == 2 && r.history_saved);
 
@@ -360,6 +376,80 @@ static void test_history_never_replayed(void)
     deneb_print_record_tracker_poll(&t, &idle, 1000, 1700001000);
     assert(t.notice && !t.history_pending && !count(DENEB_HISTORY_NAME, DENEB_PRINT_RECORD_STATE));
     assert(!close(dir));
+}
+
+/* The append published nothing and the card refused to mark it pending
+ * again. The caller's memory still gets the entry retried. */
+static int refused_append(void *ctx, const deneb_print_history_entry_t *entry)
+{
+    (void)ctx;
+    (void)entry;
+    appends++;
+    /* A directory in the staging slot makes the next record write fail. */
+    assert(!mkdir("." DENEB_PRINT_RECORD_INTERRUPTED ".tmp", 0700));
+    return -1;
+}
+
+static void test_failed_revert_retried(void)
+{
+    reset_dir();
+    leave_interrupted_job();
+    int dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    deneb_print_record_t first, r;
+    assert(dir >= 0);
+    appends = 0;
+    assert(deneb_print_record_recover(dir, &first, refused_append, NULL) ==
+           DENEB_PRINT_RECORD_NOTICE);
+    assert(appends == 1 && !first.history_saved);
+    assert(!rmdir("." DENEB_PRINT_RECORD_INTERRUPTED ".tmp"));
+    /* The card says saved. */
+    assert(deneb_print_record_load(dir, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1 &&
+           r.history_saved);
+
+    append_result = 0;
+    assert(deneb_print_record_log_notice(dir, &r, claimed_append, NULL, &first) ==
+           DENEB_PRINT_RECORD_NOTICE);
+    assert(appends == 2 && r.history_saved);
+    /* Once saved, memory no longer overrides the card. */
+    assert(deneb_print_record_log_notice(dir, &r, claimed_append, NULL, &r) ==
+           DENEB_PRINT_RECORD_NOTICE);
+    assert(appends == 2);
+    /* Another notice's memory never forces an append. */
+    deneb_print_record_t other = first;
+    snprintf(other.uuid, sizeof(other.uuid), "%s", "other");
+    assert(!deneb_print_record_save(dir, DENEB_PRINT_RECORD_INTERRUPTED, &r));
+    assert(deneb_print_record_log_notice(dir, &r, claimed_append, NULL, &other) ==
+           DENEB_PRINT_RECORD_NOTICE);
+    assert(appends == 2);
+    assert(!close(dir));
+}
+
+/* A second interruption gives the older notice one more chance at history
+ * before replacing it. */
+static void test_older_notice_logged_first(void)
+{
+    reset_dir();
+    leave_interrupted_job();
+    assert(!mkdir(DENEB_HISTORY_NAME, 0700));
+    deneb_print_record_tracker_t t;
+    deneb_status_t status;
+    tracker(&t);
+    deneb_status_init(&status);
+    deneb_print_record_tracker_poll(&t, &status, 1000, 1700001000);
+    assert(t.notice && t.history_pending);
+    printing(&status, "next.gcode", "33333333-2222-4333-8aaa-bbbbbbbbbbbb", 100, 50);
+    deneb_print_record_tracker_poll(&t, &status, 2000, 1700001001);
+    assert(exists(DENEB_PRINT_RECORD_ACTIVE) && exists(DENEB_PRINT_RECORD_INTERRUPTED));
+
+    /* Power is lost again. History works after the restart. */
+    assert(!rmdir(DENEB_HISTORY_NAME));
+    deneb_status_init(&status);
+    tracker(&t);
+    deneb_print_record_tracker_poll(&t, &status, 1000, 1700002000);
+    assert(t.notice && !t.history_pending && !strcmp(t.interrupted.file, "next.gcode"));
+    assert(count(DENEB_HISTORY_NAME, "\"state\":\"interrupted\"") == 2);
+    assert(count(DENEB_HISTORY_NAME, "boat \\\"v2\\\".gcode") == 1);
+    assert(count(DENEB_HISTORY_NAME, "next.gcode") == 1);
 }
 
 /* Manual heating has no file and is not a print. */
@@ -424,6 +514,8 @@ int main(void)
     test_stale_notice();
     test_history_failure();
     test_history_never_replayed();
+    test_failed_revert_retried();
+    test_older_notice_logged_first();
     test_manual_heat_not_recorded();
     test_service_sends_nothing();
     reset_dir();

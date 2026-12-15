@@ -111,7 +111,8 @@ static bool flush(deneb_print_record_tracker_t *t, int dir, void *history_ctx, l
         t->moved = true;
         take_notice(t, rc, &record);
     } else if (t->history_pending && history_due) {
-        int rc = deneb_print_record_log_notice(dir, &record, append_history, history_ctx);
+        int rc = deneb_print_record_log_notice(dir, &record, append_history, history_ctx,
+                                               &t->interrupted);
         if (rc >= 0)
             take_notice(t, rc, &record);
     }
@@ -168,20 +169,23 @@ void deneb_print_record_tracker_poll(deneb_print_record_tracker_t *t,
     if (!(files_due && now_ms >= t->next_try_ms) && !history_due)
         return;
 
-    bool ok = false;
+    bool ok = false, ran = false;
     bool history_was_pending = t->history_pending;
 #ifdef DENEB_IMAGE_STORAGE
     /* The same volume lease and writer lock as the print history. */
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     if (!deneb_sd_acquire_ready(&lease)) {
-        if (!flock(lease.volume, LOCK_EX | LOCK_NB))
+        if (!flock(lease.volume, LOCK_EX | LOCK_NB)) {
             ok = flush(t, lease.volume, &lease, now_ms, wall_s, history_due);
+            ran = true;
+        }
         deneb_sd_release(&lease);
     }
 #else
     int dir = open(t->dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dir >= 0) {
         ok = flush(t, dir, (void *)t->dir, now_ms, wall_s, history_due);
+        ran = true;
         close(dir);
     }
 #endif
@@ -189,6 +193,9 @@ void deneb_print_record_tracker_poll(deneb_print_record_tracker_t *t,
     if (!t->history_pending) {
         t->history_retry_ms = 0;
         t->history_next_ms = 0;
+    } else if (!ran) {
+        /* No card or lock: no attempt was made. Wait like the files do. */
+        t->history_next_ms = t->next_try_ms;
     } else if (history_due || !history_was_pending) {
         /* An attempt writes the card twice. Back off while it fails. */
         if (t->history_retry_ms < RETRY_IDLE_MS)
