@@ -1,49 +1,48 @@
 # Step 1 piece 6 — Deneb components on the RAM image
 
-2026-12-11 · **SOURCE + HOST**. The printer was powered off for this work.
-See the [supervised RAM boot on 2026-12-12](OPENWRT_25.12.6_MONITOR_2026-12-12.md)
-for the combined image and **TARGET** results.
+2026-12-11 · **SOURCE + HOST**. The printer stayed off. The
+[December 12 supervised RAM boot](OPENWRT_25.12.6_MONITOR_2026-12-12.md)
+covers **TARGET** results for a later combined image.
 
 ## What starts
 
-OpenWrt starts the status-only build of `deneb-printsvc` at S94 and
-`deneb-ui` at S96. The UI subscribes to native status on loopback.
-It draws the real status screen, labels the RAM test, keeps touch feedback
-and omits the menu, RPC socket and automatic frame light command.
-The service opens `/dev/ttyS1` at 250000 baud and takes the existing
-serial lock. Its packet encoder accepts only the exact firmware, temperature
-and position queries (`M115`, `M105`, `M114`). It rejects control frames.
-Even on a fault the monitor cannot send a stop or heater-off command.
-It must only be used on a cold, idle printer under supervision. It cannot
-manage an active print or protect against an independently heating controller.
-There is no programming entry point in this service.
+The test profile enabled status-only `deneb-printsvc` at S94 and
+`deneb-ui` at S96. The UI subscribed on loopback, displayed
+RAM status and touch feedback, and omitted menus, the RPC socket and
+automatic frame light control.
 
-The Web API, discovery, lighttpd, Digital Factory and SSH stay off at
-boot. The image carries the [unaltered controller file](../../motion-controller/stock/README.md)
-and notices as data. Nothing applies it. The [package audit](../../image/check-image-policy.sh)
-checks installed files, startup links, monitor strings and controller file
-identity. These are static checks. They cannot establish runtime safety.
+**Cold, idle, supervised use only.** The monitor locked `/dev/ttyS1`
+at 250000 baud and allowed only `M115`, `M105` and `M114` queries.
+It could neither program the controller nor stop a print or turn off
+heaters, even on a fault.
+
+Web API, discovery, lighttpd, Digital Factory and SSH were disabled at
+boot. The [controller file](../../motion-controller/stock/README.md)
+and notices were data only. The [static audit](../../image/check-image-policy.sh)
+checked files, startup links, monitor strings and controller identity.
+Runtime safety was outside its scope.
 
 ## Host evidence
 
-The OpenWrt 25.12.6 ramips/mt76x8 SDK archive matched the release sums
+The OpenWrt 25.12.6 ramips/mt76x8 SDK matched the release SHA-256
 (`739cc7cdf28661e3e3a9c65a36ef40de2e66e2900e593c71888074ef6bf40eef`).
-The five recipes produced MIPS packages. The standalone SDK's optional
-rrdtool dependency build failed on a missing zlib header. Compiling the Web
-package directly with the staged toolchain and ZeroMQ succeeded. The
-[first full build](https://github.com/jatmn/Deneb/actions/runs/48940244858)
-failed building lighttpd. The SDK reproduced its fallback to libpcre
-with PCRE2 off. Disabling the separate Meson PCRE selector removes it. The [incremental image](https://github.com/jatmn/Deneb/actions/runs/48941346860)
-and [manual full build](https://github.com/jatmn/Deneb/actions/runs/48941344390)
-both passed on `5aac922fd0fe719382fa46ca2b67eb008ab3b718`.
-[Host CI](https://github.com/jatmn/Deneb/actions/runs/48941342029) passed too.
+All five MIPS packages built. Two failures had separate causes.
 
-The full build recorded a clean source tree, reused host tools and rebuilt
-the target in a 639-second build. I checked the downloaded archive against
-the Actions digest, the five expected member names, all four SHA-256 entries
-and the metadata. The manifest contains all five Deneb packages, libzmq-nc,
-lighttpd 1.4.85 and mod_proxy. The image is 1,308,480 bytes larger than
-the piece 5 RAM image.
+- Optional SDK rrdtool lacked a zlib header. The Web package built
+  directly with the staged toolchain and ZeroMQ.
+- The [first full build](https://github.com/jatmn/Deneb/actions/runs/48940244858)
+  failed on lighttpd. The SDK reproduced its fallback to libpcre with
+  PCRE2 off. Disabling the separate Meson PCRE selector removed it.
+
+The [incremental image](https://github.com/jatmn/Deneb/actions/runs/48941346860),
+[full build](https://github.com/jatmn/Deneb/actions/runs/48941344390)
+and [host CI](https://github.com/jatmn/Deneb/actions/runs/48941342029)
+passed on `5aac922fd0fe719382fa46ca2b67eb008ab3b718`. The clean full
+build reused host tools and rebuilt the target in 639 s. The Actions
+digest, five member names, four checksums and metadata matched. The
+manifest included all five Deneb packages, libzmq-nc, lighttpd 1.4.85
+and mod_proxy. Growth over [piece 5](OPENWRT_25.12.6_CONTROLS_2026-12-11.md#target--ram-boot)
+was 1,308,480 bytes.
 
 | Full build output | Value |
 | --- | --- |
@@ -59,58 +58,49 @@ the piece 5 RAM image.
 | deneb-mdns | 12,312 |
 | deneb-dfsvc | 479,432 |
 
-The four IPC clients or servers share the feed's `libzmq.so.5`. This avoids
-four embedded copies. The feed builds its C++ runtime as a separate
-dependency, differing from the [earlier size experiment](MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md).
-The connector alone needs Mbed TLS 4, linked privately to avoid replacing
-OpenWrt's 3.6 libraries. Target flash and RSS comparisons remain open.
+Four processes shared `libzmq.so.5`. The feed supplied a separate C++
+runtime unlike the [earlier experiment](MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md).
+Only the connector linked Mbed TLS 4 privately, preserving OpenWrt 3.6
+libraries. Target flash and RSS comparisons were unmeasured.
 
-The print service socket test checked the three packets, parsed simulated
-temperatures and refused job, movement, heating and malformed commands.
-The host suites passed for print service, connector, UI and Web. The
-UI smoke build used the real Linux drivers. The four-client proxy test
-ran with lighttpd 1.4.85 without PCRE2.
+Print service, connector, UI and Web suites passed. Socket tests covered
+all three packets, simulated temperatures and rejection of job, movement,
+heating and malformed commands. The UI smoke build used Linux drivers.
+The four-client proxy test used lighttpd 1.4.85 without PCRE2.
 
 ## 2026-12-12 · HOST — losing the controller link
 
-The RAM monitor publishes `controller_unavailable` on a failed open, read
-error, hangup or five seconds without either sensor's report. The screen
-shows **Offline** and hides both readings. The monitor discards pending
-queries and retries after 1, 2, 4 and then 8 seconds, capped at 8 seconds.
-Only fresh nozzle and bed readings restore live status. A controller fault
-remains latched and stops polling. The error screen labels the available
-readings **Last reported temperatures**. A sensor that never reported on
-the current link shows dashes, even if the other sensor reported normally.
-Automatic reconnection is limited to the status-only build.
+The two changed packages cross-built with the SDK **after** the image
+and size measurements above. All 14 print-service and 12 UI tests passed.
 
-All 14 print-service and 12 UI host tests passed. The monitor test uses a
-socket pair, a failing read and a simulated clock to check retry timing,
-partial reports, timeouts, recovery and fault handling. The LVGL test
-checks the badge, the snapshot notice and both temperature labels. The
-fault fixture passes serialized reports through the UI state decoder to
-distinguish an absent reading from a measured zero. A separate host run used the
-real ZeroMQ loop with private IPC endpoints and a pseudo-terminal. A
-subscriber observed live values, loss on hangup, continued unavailability
-with only a nozzle report on the replacement link, recovery on the bed
-report and a persistent simulated thermal fault.
+| Status-only monitor condition | Observed behavior |
+| --- | --- |
+| Open or read failure, hangup or five seconds missing either sensor's report | `controller_unavailable`, **Offline**, both readings hidden, pending queries discarded |
+| Retry | Delays of 1, 2, 4 then 8 s, capped at 8 s. Live status required fresh nozzle and bed reports |
+| Controller fault | Latched fault, polling stopped. **Last reported temperatures** showed dashes for a sensor absent on this link and preserved measured zero |
 
-Both changed packages cross-built with the SDK. The earlier full image and
-size measurements above predate this change. A fresh manual full build is
-required for the printer test.
+Socket pairs, a failing read and simulated time exercised retries,
+partial reports, timeouts, recovery and faults. LVGL and serialized
+reports through the UI decoder checked the badge, snapshot notice
+and both labels. A real ZeroMQ loop with private IPC and a pseudo-terminal
+showed live values, loss on hangup, continued unavailability with only
+the replacement link's nozzle report, recovery on its bed report and
+a persistent simulated thermal fault.
 
 ## Printer acceptance procedure
 
-Use a checksummed **manual full** build with an owner present. Follow the
-[RAM-only procedure](OPENWRT_25.12.6_CONTROLS_2026-12-11.md#target--ram-boot),
-including the six-region comparison and USB timing precautions. Never
-stage a recovery file on that stick. No motion, heat or GPIO experiments.
+**PLANNED for this profile.** Require an owner present and a checksummed
+manual full build. Follow the [RAM-only precautions](OPENWRT_25.12.6_CONTROLS_2026-12-11.md#target--ram-boot)
+for USB timing and the six-region baseline. Keep recovery files off the
+stick. No motion, heating or GPIO experiments. Stop on any alert or
+unexpected command.
 
-1. Confirm read-only flash, no mounted MTD, both expected startup processes
-   and no running network services listed above.
-2. Verify the on-panel status screen and touch feedback. Confirm the
-   service owns the motion UART, receives actual controller reports and
-   publishes values reflected on screen. A screen of defaults fails.
-3. Record image size, available RAM and per-process memory. Stop on any
-   alert or unexpected command. With USB removed and reset released,
-   return to installed firmware under separate owner approval and compare
-   the same six regions. Record sanitized observations only.
+1. Verify read-only flash, no mounted MTD, both expected startup processes
+   and no active network services listed above.
+2. Confirm touch feedback and that the service owns the motion UART.
+   Match the displayed readings to actual controller reports published by
+   the service. A screen of defaults fails.
+3. Record image size, available RAM and per-process memory. Remove USB
+   and leave reset released. Returning to installed firmware requires
+   separate owner approval. Compare the same six regions afterward and
+   retain only sanitized observations.

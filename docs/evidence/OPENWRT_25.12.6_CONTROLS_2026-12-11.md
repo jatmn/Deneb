@@ -1,90 +1,66 @@
 # Backlight and reset button on the Deneb RAM image
 
-2026-12-11 · Step 1, piece 5 · **SOURCE + HOST + TARGET** (one printer).
-
-The owner saw one off/on cycle with no buzzer. Linux read both button
-levels and continued running. The separate check for two complete
-press durations **FAILED**.
+2026-12-11 · Step 1, piece 5 · **SOURCE + HOST + TARGET** on one printer.
+The owner saw one off/on cycle and heard no buzzer. Linux read both
+button levels without rebooting. The two-press timing test **FAILED**
+because the capture began during a press and recorded only its release.
 
 ## SOURCE — fixed GPIO directions
 
-The [board probe](OPENWRT_6.12_TARGET_PROBE_2026-12-09.md) found an
-active-high backlight on GPIO 19 and an active-high reset button on
-GPIO 38. The PWM probe left the backlight dark. The adjacent GPIO 18
-drives [the buzzer](CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer).
-
-The [Onion base tree](https://github.com/openwrt/openwrt/blob/64900e756efa667774214f9c6b17c113222e01f7/target/linux/ramips/dts/mt7628an_onion_omega2.dtsi)
-selects GPIO for the default `pwm0`, `pwm1` and `wdt` groups
+The [probe](OPENWRT_6.12_TARGET_PROBE_2026-12-09.md) found active-high
+GPIO 19 for the backlight and GPIO 38 for reset. PWM left the panel
+dark. The [printer tree](../../image/dts/mt7628an_ultimaker_um2-connect.dts)
+kept the [Onion tree's](https://github.com/openwrt/openwrt/blob/64900e756efa667774214f9c6b17c113222e01f7/target/linux/ramips/dts/mt7628an_onion_omega2.dtsi)
+GPIO mux for `pwm0`, `pwm1` and `wdt`
 ([pins 18, 19 and 38](https://github.com/gregkh/linux/blob/v6.12.112/drivers/pinctrl/mediatek/pinctrl-mt76x8.c)).
-The [printer tree](../../image/dts/mt7628an_ultimaker_um2-connect.dts)
-keeps that mux and leaves PWM disabled. No consumer requests GPIO 18.
+PWM stayed disabled. No consumer requested [buzzer pin 18](CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer).
 
-The piece 4 kernel already contained the `gpio-export` marker before
-the appended tree. OpenWrt enables `CONFIG_GPIO_SYSFS` and carries a
-[named export patch](https://github.com/openwrt/openwrt/blob/64900e756efa667774214f9c6b17c113222e01f7/target/linux/generic/hack-6.12/800-GPIO-add-named-gpio-exports.patch).
-The driver requests each line and supplies a stable name under
-`/sys/class/gpio/`, independent of the Linux GPIO chip base.
+The piece 4 kernel already contained `gpio-export`. OpenWrt's
+`CONFIG_GPIO_SYSFS` and [named export patch](https://github.com/openwrt/openwrt/blob/64900e756efa667774214f9c6b17c113222e01f7/target/linux/generic/hack-6.12/800-GPIO-add-named-gpio-exports.patch)
+provided stable names under `/sys/class/gpio/`.
 
 | Name | Pin | Direction and meaning |
 | --- | --- | --- |
 | `deneb-backlight` | 19 | `gpio-export,output = <1>` starts high, matching the bootloader. A value of 0 turns the light off and 1 turns it on. |
 | `deneb-reset` | 38 | Omitting the output property selects input. Read 0 for released and 1 for pressed. Setting the property to zero would drive the line low. |
 
-Neither export permits direction changes. Linux
-[checks the direction on value writes](https://github.com/gregkh/linux/blob/v6.12.112/drivers/gpio/gpiolib-sysfs.c)
-and returns `EPERM` for inputs. The test only reads GPIO 38. Recheck this
-OpenWrt extension and the legacy sysfs interface when upgrading
-the kernel.
-
-The printer tree still deletes the Onion `/keys` node. GPIO 38 has no
-key code, interrupt consumer or press timer. Piece 4 still shipped
-`kmod-gpio-button-hotplug`. The [device profile](../../image/patches/003-ultimaker-um2-connect-device.patch)
-now excludes it. The [seed](../../image/config.seed) uses the
-[base-files switches](https://github.com/openwrt/openwrt/blob/64900e756efa667774214f9c6b17c113222e01f7/package/base-files/Makefile#L268-L277)
-to omit the reset, reboot and failsafe handlers. This removes the Linux
-action path for every press duration. The bootloader still checks this
-button before Linux starts.
+Both directions were fixed. [Linux](https://github.com/gregkh/linux/blob/v6.12.112/drivers/gpio/gpiolib-sysfs.c)
+returns `EPERM` on input writes. GPIO 38 had no `/keys` node, key code,
+interrupt consumer or timer. The [device profile](../../image/patches/003-ultimaker-um2-connect-device.patch)
+excluded `kmod-gpio-button-hotplug`. The [seed](../../image/config.seed)
+used [base-files switches](https://github.com/openwrt/openwrt/blob/64900e756efa667774214f9c6b17c113222e01f7/package/base-files/Makefile#L268-L277)
+to omit reset, reboot and failsafe handlers. The bootloader still reads
+the button before Linux starts.
 
 ## HOST — image checks
 
-The patches applied with zero fuzz to OpenWrt `v25.12.6`. The compiled
-printer tree grew from 9,969 to 10,209 bytes. The only change in the
-decompiled tree was the new export node and its two children.
+The patches applied with zero fuzz. The DTB grew from 9,969 to 10,209
+bytes, adding only the export node and its two children. The
+[RAM audit](../../image/check-ramboot.sh) checked the kernel marker,
+mux, consumers, names, polarity, direction and initial value. Only touch
+could claim the GPIO interrupt parent. Interrupt maps and extended
+specifiers were disallowed.
 
-The [RAM-boot audit](../../image/check-ramboot.sh) checks the kernel
-marker, default mux selection, disabled PWM, GPIO consumers, names,
-polarity, direction and initial output. Only the touchscreen may name
-the GPIO interrupt parent. The audit rejects interrupt maps and extended
-interrupt specifiers, which this tree does not use. Negative fixtures include
-routing the backlight to GPIO 18, adding a buzzer consumer, enabling
-PWM and setting an output value on GPIO 38. The
-[image policy](../../image/check-image-policy.sh) rejects the three
-handler paths, both button hotplug packages and the MT7628 PWM module.
-The export driver can skip a failed request, so these checks alone
-cannot demonstrate that either line is available on the printer.
+All eleven altered trees compiled with `dtc` and failed the audit with
+the piece 4 kernel prefix. They drove reset low, omitted the initial
+output, used a bare output flag, routed the light to pin 18, added
+another pin 18 consumer, allowed direction changes with a zero cell,
+enabled PWM, restored the Onion key, disabled exports or claimed an
+interrupt on pin 19 or 18. The full image passed the added interrupt
+checks. [Image policy](../../image/check-image-policy.sh) rejected the
+three handlers, both button hotplug packages and the MT7628 PWM module.
+A failed GPIO request can skip an export, so availability required a
+target check.
 
-The host also compiled eleven variants of the printer tree with the real
-device-tree compiler. Each failed the audit with the piece 4 kernel
-prefix. They drove the button low, omitted the initial output, used a
-bare output flag, routed the light to GPIO 18, added another consumer
-on GPIO 18, supplied a direction-change flag with a zero cell, enabled
-PWM, restored the Onion reset key, disabled the export node or added
-an interrupt claim on pin 19 or 18. The last two checks followed review
-and also passed against the unchanged full image with its original tree.
-
-The temporary C sampler opens only `deneb-reset/value` read-only. It
-seeks to the start before each read, waits 20 ms between samples and
-timestamps transitions with the monotonic clock. It stops ten seconds
-after release following both a short and a long press, with a four-minute
-limit. A host build reading a test file instead of sysfs measured 402 ms
-and 8,015 ms for simulated 0.4 s and 8 s pulses. The helper stays outside
-the image and repository.
+The external C sampler read `deneb-reset/value` every 20 ms, seeking to
+the start each time. It used monotonic timestamps, a four-minute limit
+and ten seconds after release of both presses. Simulated 0.4 s and 8 s
+file pulses measured 402 ms and 8,015 ms.
 
 ## HOST — manual full image
 
-The [manual full build](https://github.com/jatmn/Deneb/actions/runs/48934812949)
-passed in 571 seconds of build script time. It reused host tools and
-built the target from source (`incremental=false`, `host_tools_source=host-cache`,
+The [full build](https://github.com/jatmn/Deneb/actions/runs/48934812949)
+passed in 571 s (`incremental=false`, `host_tools_source=host-cache`,
 `target_build_source=built`).
 
 | Item | Result |
@@ -96,32 +72,24 @@ built the target from source (`incremental=false`, `host_tools_source=host-cache
 | SHA-256 | `ef9022ca00b928a2c25b0e54c71496d8c3c8d59f4525717ee6ccc16fec40e23c` |
 | CRC-32 | `d00b6d1f` |
 
-The archive matched the Actions digest and all four files matched
-`SHA256SUMS`. The appended tree matched the local build byte for byte.
-All three handler exclusions were set in the resolved configuration.
-The only change to the list of package names since
-[piece 4](OPENWRT_25.12.6_TOUCH_2026-12-11.md) was the removal of
-`kmod-gpio-button-hotplug`. The image shrank by 4,688 bytes.
+The Actions digest, all four `SHA256SUMS` entries and local DTB comparison
+passed. All three handler exclusions were set. Compared with
+[piece 4](OPENWRT_25.12.6_TOUCH_2026-12-11.md), the package list dropped
+only `kmod-gpio-button-hotplug`. The image shrank by 4,688 bytes.
 
 ## HOST + TARGET — preparation
 
-All eight host simulations passed with the new filename, length and
-CRC, including stops for an unresponsive prompt, silent load and bad
-CRC. On installed Linux 4.14.81 the host checked the printer identity,
-the previous `p4.bin` hash and a free filename. It staged `p5.bin` on
-the USB stick and remounted the stick read-only. A readback after
-dropping caches matched the image SHA-256 above. The six flash region
-hashes matched the [baseline](OPENWRT_25.12.6_DISPLAY_2026-12-11.md#target--bootloader-observations)
-before reboot.
+Eight host simulations passed, including stops for an unresponsive
+prompt, silent load and bad CRC. Installed Linux 4.14.81 verified printer
+identity, `p4.bin` and a free filename before staging `p5.bin`. Readback
+after read-only remount and cache drop matched the image SHA-256.
 
 ## TARGET — RAM boot
 
-One process held serial from the authorized reboot to the Linux console.
-The installed system reported no USB storage before reboot. The owner
-held reset until the bootloader command prompt was confirmed, released
-it and inserted the stick. The host followed the
-[piece 3 procedure](OPENWRT_25.12.6_DISPLAY_2026-12-11.md#target--panel-test-on-attempt-5)
-without sending an empty line after `usb start`.
+One process held serial from reboot to the Linux console. The owner
+kept USB out, held reset until the command prompt was confirmed, then
+released reset and inserted the stick. As in [piece 3](OPENWRT_25.12.6_DISPLAY_2026-12-11.md#target--panel-test-on-attempt-5),
+the host sent no empty line after `usb start`.
 
 | Command | Observation |
 | --- | --- |
@@ -130,73 +98,47 @@ without sending an empty line after `usb start`.
 | `crc32 0x80000000 0x8c5041` | Three consistent partial readings in four replies, no contradictory reading and no intact CRC |
 | `usb stop`, then `go 0x80000000` | Linux `6.12.112` answered on serial 30 seconds after the jump |
 
-The CRC check used the verified file length. The fragments `d006d`,
-`d00bd1f` and `d0b61f` each match `d00b6d1f` with digits missing.
-The shorter `d0b6` did not count. This met the three-reading rule
-for this serial adapter. The USB readback had a complete SHA-256.
+**RAM copy unverified.** Using the verified file length, the historical
+check accepted `d006d`, `d00bd1f` and `d0b61f` as subsequences of
+`d00b6d1f`. The shorter `d0b6` did not count.
 
 ## TARGET — controls
 
-Linux reported two named GPIO exports. Both had `active_low=0` and
-neither exposed `direction`. Debugfs showed GPIO 531 (bank 0, offset 19)
-as `deneb-backlight`, output high, and GPIO 550 (bank 1, offset 6)
-as `deneb-reset`, input low. GPIO 530 (bank 0, offset 18) had no
-listed consumer. There was no PWM class, `/proc/device-tree/keys`,
-button hotplug module, reset, reboot or failsafe handler. The only input
-event device was `event0`. All eight MTD devices had flags `0x800`
-and none was mounted. No Dropbear process was found.
+Both exports had `active_low=0` and no `direction` attribute.
 
-The test wrote a white frame to the 320 × 240, 16-bit `/dev/fb0` and
-transferred the 4,792-byte sampler to tmpfs. Its SHA-256 matched the
-host copy (`eb3289fa0dd0688b3667c1fb4b6a06520dbb0f492d269477b1749c48b9228dc5`).
-The owner removed the stick before the switch and press tests.
+| Debugfs GPIO | Bank / offset | Observation |
+| --- | --- | --- |
+| 531 | 0 / 19 | `deneb-backlight` output high |
+| 550 | 1 / 6 | `deneb-reset` input low |
+| 530 | 0 / 18 | No listed consumer |
 
-With the owner's approval the host checked the initial value of 1, then
-ran one cycle with `b=/sys/class/gpio/deneb-backlight`.
+There was no PWM class, `/proc/device-tree/keys`, button hotplug module,
+reset, reboot or failsafe handler, or Dropbear process. Only `event0`
+appeared. All eight MTD flags were `0x800` and none was mounted.
 
-```sh
-if echo 0 > "$b/value"; then
-    cat "$b/value"
-    sleep 3
-    echo 1 > "$b/value" && cat "$b/value"
-fi
-```
-
-The values read back as 0 and 1. Debugfs showed output high again.
-The owner saw the light go off and come back on and heard no buzzer.
-The test made no writes to GPIO 18 or GPIO 38.
+A white frame filled the 320 × 240, 16-bit `/dev/fb0`. The 4,792-byte
+sampler in tmpfs matched the host SHA-256
+(`eb3289fa0dd0688b3667c1fb4b6a06520dbb0f492d269477b1749c48b9228dc5`).
+With USB removed and owner approval, the backlight read 1 → 0 → 1
+with three seconds off. Debugfs confirmed output high afterward.
+The test wrote neither GPIO 18 nor GPIO 38.
 
 ### Button observations and timing limit
 
-The owner reported completing the requested brief tap and longer hold
-(aiming for eight seconds), with no other action. The sampler began
-with GPIO 38 already high. It read low 3,514 ms later and stayed low for
-the rest of the four-minute window. The high interval is a lower bound
-on a press. Its starting edge was outside the capture.
+The owner reported a brief tap and a hold aiming for eight seconds.
+The sampler started high, read low after 3,514 ms and stayed low for
+the rest of four minutes, including a request to repeat. It returned
+3 on timeout. The observed high interval is a lower bound. The missing
+onset and other edges prevent measuring either the short press
+(50 ms to under 3 s) or long press (at least 6.5 s). The cause is unknown.
 
-**FAILED — two complete press durations.** The reader did not capture
-a short press (50 ms to under 3 s) and a long press (at least 6.5 s)
-as distinct pulses. It returned 3 on timeout. A request to repeat the
-presses while sampling produced no further recorded transition. The
-trace cannot establish the lengths of the owner's presses or why the
-other edges were absent.
-
-The boot ID matched before and after, with uptime advancing from
-37.35 to 409.51 seconds. The final state was backlight high and button
-input low. No reboot or other button action was observed. The basis
-for expecting no OpenWrt action at any duration is the missing event
-and handler path described above. The physical observation covers
-only this test.
+The boot ID stayed constant and uptime advanced from 37.35 to 409.51 s.
+No button action was observed during this test. Other durations were
+covered only by the source checks.
 
 ## TARGET — return and flash comparison
 
-With the stick out and GPIO 38 low, the owner authorized the return
-reboot. The serial console came back on installed Linux 4.14.81 with
-no USB storage. Before and after the RAM boot, all six SHA-256 values
-matched each other and the
-[baseline](OPENWRT_25.12.6_DISPLAY_2026-12-11.md#target--bootloader-observations).
-The comparison covers U-Boot, its environment, factory, kernel, user
-and the first 324 blocks of 65,536 bytes of firmware (through 0x1440000
-exclusive). It excludes the installed firmware's writable overlay.
-No internal flash write, heating, motion or network configuration
-change was requested.
+With USB out and GPIO 38 low, the authorized reboot returned to Linux
+4.14.81 with no USB storage. All six [baseline hashes](OPENWRT_25.12.6_DISPLAY_2026-12-11.md#target--bootloader-observations)
+matched before and after, excluding the writable overlay. No internal
+flash write, heating, motion or network change was requested.
