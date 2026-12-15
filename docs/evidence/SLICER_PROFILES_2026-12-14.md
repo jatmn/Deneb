@@ -66,11 +66,11 @@ two entries.
 | File | SHA-256 |
 | --- | --- |
 | `slicer-profiles/prusaslicer/deneb-um2plus-connect.ini` | `ab0a409d4d33fc676c53de4a23542107533780993a1ce71238627ab5f9fdbbe6` |
-| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.25.json` | `3bf41d330924f870fcc8df59d2966f4d9f33a75523cf12a91630bc1ccbadddd1` |
-| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.4.json` | `8caabb6ce7ee10acc9762cd1d88d073b387dea8bccab42011df467c82b688831` |
-| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.6.json` | `42210febabc6fb03f696659b1feb6365c313d38991a4ef35ebaed8ad08f4dd8a` |
-| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.8.json` | `e1de7d20a4e88272c7a9bfd8ddc217b39d77a6caf79f39075ab277f5fb545e8a` |
-| `slicer-profiles/orcaslicer/deneb-um2plus-connect-process.json` | `6a840bead14b900004003d7ed695d2c05f74a01241b876064ec0f5e0f93ff7a0` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.25.json` | `43e89c18e4e6c3687080cd2b538b27332cbfdf60b3505513028d281552aa6ee3` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.4.json` | `db4280103cace4adcaf111a7b47f1e416525851ef4fa62ec3e215ca9a703382c` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.6.json` | `5982df729e1a9ce4769b41d18a8ab5f605bff4d7db5efad4f36ea89dd19b3db9` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.8.json` | `73a8df49d78260f05bd92427b2a221a641b17111dc8b64c2bd59b078d51a6775` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-process.json` | `52c883aa80c7284afdf0d619863bd91fb8f560eab2cd32bac3e09b4ecc82c851` |
 
 Values and where they come from:
 
@@ -167,6 +167,11 @@ All 25 print-service tests passed. The new and changed ones:
 - No print, heat or motion. The bed-clip cut-outs, the retraction and the
   combined start sequence need a supervised print.
 - The slicers' GUI import was not run. The CLIs loaded the same files.
+  The import code was read instead. PrusaSlicer 2.9.2 reads a bundle with
+  the same INI parser its CLI used here, and imports each `[printer:...]`
+  section as a user preset. OrcaSlicer 2.5.4 `import_json_presets` skips
+  a JSON preset without a parseable `version` and needs
+  `printer_settings_id` or `print_settings_id`; every preset has them.
 - Admission writes its warning only to the system log.
 - The checker cannot judge tool paths, temperatures for a material or
   first-layer adhesion.

@@ -4,6 +4,7 @@
     "from": "User",
     "inherits": "",
     "instantiation": "true",
+    "version": "2.5.4",
     "print_settings_id": "Deneb UM2+ Connect base process",
     "compatible_printers": [
         "Deneb UM2+ Connect 0.25 nozzle",

@@ -4,6 +4,7 @@
     "from": "User",
     "inherits": "",
     "instantiation": "true",
+    "version": "2.5.4",
     "printer_settings_id": "Deneb UM2+ Connect 0.8 nozzle",
     "printer_technology": "FFF",
     "printer_variant": "0.8",

@@ -123,6 +123,10 @@ for n in $nozzles; do
     [ -f "$j" ] || fail "missing OrcaSlicer $n nozzle preset"
     expect "OrcaSlicer $n name" "$(json_value "$j" name)" "Deneb UM2+ Connect $n nozzle"
     expect "OrcaSlicer $n type" "$(json_value "$j" type)" machine
+    # OrcaSlicer's GUI import skips a preset without a parseable version.
+    expect "OrcaSlicer $n version" "$(json_value "$j" version)" 2.5.4
+    expect "OrcaSlicer $n settings id" "$(json_value "$j" printer_settings_id)" \
+        "Deneb UM2+ Connect $n nozzle"
     expect "OrcaSlicer $n nozzle" "$(json_list "$j" nozzle_diameter)" "$n"
     expect "OrcaSlicer $n bed" "$(json_list "$j" printable_area)" "$shape"
     expect "OrcaSlicer $n height" "$(json_value "$j" printable_height)" 205
@@ -145,6 +149,9 @@ done
 # OrcaSlicer writes M204 for every nonzero process acceleration.
 process=$profiles/orcaslicer/deneb-um2plus-connect-process.json
 expect "OrcaSlicer process type" "$(json_value "$process" type)" process
+expect "OrcaSlicer process version" "$(json_value "$process" version)" 2.5.4
+expect "OrcaSlicer process settings id" "$(json_value "$process" print_settings_id)" \
+    "Deneb UM2+ Connect base process"
 accelerations=$(grep -c '_acceleration": "0"' "$process")
 expect "OrcaSlicer zero accelerations" "$accelerations" 10
 if grep '_acceleration"' "$process" | grep -vq '": "0"'; then
