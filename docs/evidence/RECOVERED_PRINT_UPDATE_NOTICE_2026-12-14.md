@@ -90,7 +90,9 @@ file.
 
 **Screen.** [`screen_notice.c`](../../ui/src/screens/screen_notice.c)
 opens from the main loop when a notice is pending, but not over setup,
-factory reset or a print conflict, which take precedence. It has no Back
+factory reset, a running image install or a print conflict, which take
+precedence. One check in `main.c` keeps the first three for both the
+notice and the print conflict. It has no Back
 button and one **Dismiss** button. The interrupted text tells the owner
 to check the plate and nozzle and that the print will not resume.
 

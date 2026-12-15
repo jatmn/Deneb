@@ -73,7 +73,9 @@ including refusals. It does not identify a user.
   warns if Deneb could not verify the original card and left records
   out of history. Both warnings clear when the Web service restarts.
   Jobs lists a print cut short by a restart or power loss as
-  **Interrupted**. The touchscreen shows a notice for it; the API reports
+  **Interrupted**. A crash or power loss while the printer saves that
+  entry, just after it restarts, can lose it; it is never listed twice.
+  The touchscreen shows a notice for it; the API reports
   it at `/api/v1/deneb/notices` and dismisses it there. The browser page
   does not show that notice yet.
 - **Control** offers a single 1 mm feed or retraction when the bed

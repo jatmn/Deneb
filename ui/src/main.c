@@ -101,6 +101,22 @@ static uint32_t time_remaining_ms(uint32_t now, uint32_t start, uint32_t period)
     return elapsed < period ? period - elapsed : 0;
 }
 
+#if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
+/* Setup, factory reset and the updating state of screen_image_install.c
+ * keep the screen. A print conflict or a notice waits until they end. */
+static bool prompt_allowed(const char *current)
+{
+#ifdef DENEB_IMAGE_BOOT
+    return !deneb_setup_active() &&
+           strcmp(current, screen_factory_reset.name) != 0 &&
+           strcmp(current, "install.updating") != 0;
+#else
+    (void)current;
+    return true;
+#endif
+}
+#endif
+
 static void run_main_loop(void)
 {
     enum { STATUS_POLL_MS = 50, CONFLICT_POLL_MS = 1000 };
@@ -140,13 +156,7 @@ static void run_main_loop(void)
         if (now - last_conflict_poll >= CONFLICT_POLL_MS) {
             last_conflict_poll = now;
             const char *current = screen_mgr_current_name();
-            if (strcmp(current, "print_conflict.title") != 0 &&
-#ifdef DENEB_IMAGE_BOOT
-                !deneb_setup_active() &&
-                strcmp(current, screen_factory_reset.name) != 0 &&
-                /* The updating state of screen_image_install.c. */
-                strcmp(current, "install.updating") != 0 &&
-#endif
+            if (strcmp(current, "print_conflict.title") != 0 && prompt_allowed(current) &&
                 print_conflict_has_pending()) {
                 screen_mgr_push(&screen_print_conflict);
                 /* The new screen can schedule timers earlier than lvgl_wait. */
@@ -154,11 +164,7 @@ static void run_main_loop(void)
             }
             /* Inform only. A notice never resumes, moves or heats. */
             if (strcmp(current, "notice.title") != 0 &&
-                strcmp(current, "print_conflict.title") != 0 &&
-#ifdef DENEB_IMAGE_BOOT
-                !deneb_setup_active() &&
-                strcmp(current, screen_factory_reset.name) != 0 &&
-#endif
+                strcmp(current, "print_conflict.title") != 0 && prompt_allowed(current) &&
                 notice_screen_pending()) {
                 screen_mgr_push(&screen_notice);
                 continue;
