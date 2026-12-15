@@ -15,7 +15,7 @@ cmake --build build/ci-ui --parallel
 ctest --test-dir build/ci-ui --output-on-failure -R 'sd-format|locale'
 cmake -S web -B build/ci-web -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/ci-web --parallel
-ctest --test-dir build/ci-web --output-on-failure -R 'admin-format|image-https|browser-motion|browser-sse'
+ctest --test-dir build/ci-web --output-on-failure -R 'admin-format|image-https|image-routes|browser-motion|browser-sse'
 ```
 
 ## Audit before this change
@@ -104,6 +104,9 @@ or without a forged HTTPS marker, 403; malformed bodies 400; in Open
 Access the settings read reported `format: false` and a preparation got
 409 because the fixture, like every image, has no backend; with a Web
 password and no or an invalid session 401; with a session 409.
+`deneb-image-routes-tests` checks that both methods are in the route table
+its transport matrix walks, so plain HTTP refuses them even with a forged
+HTTPS marker or a session, and that over HTTPS they reach the API.
 
 The browser test in `test_ui_motion.cjs` checked that the button stays
 disabled without a backend, sends nothing over HTTP, sends one preparation

@@ -13,8 +13,11 @@ runs the real installed
 the API built for the image's administration, a certificate from
 `deneb-web-certificate` and the staged Web pages. It reads every API route
 from the [route table](../../web/src/api_http.c), so a new route is tested
-without editing the test. The SD card reformat route of #304 is not merged.
-The test adds it to the table, and plain HTTP refuses it either way.
+without editing the test. It also checks that the microSD reformat route
+is in the table. Over HTTPS that route reaches the API, which refuses it
+before Web setup (403), without a session once a password is set (401),
+and with a session because no build can format (409). Plain HTTP refuses it
+even with a session.
 
 lighttpd's own refusals are HTML. The API always answers JSON or an event
 stream, so the test can tell which one replied.
@@ -23,7 +26,7 @@ stream, so the test can tell which one replied.
 | --- | --- | --- | --- |
 | Browser pages | `/`, `/index.html`, `/maintenance.html`, `/assets/*`, other static paths | GET and HEAD: 301 to the same path on `https://`, without the query. Other methods: 403. With an `Authorization` header: 403 | Served. `.conf`, `.pem`, `.sh`, `.md`, `.txt`, `.init` refused on both ports |
 | Web API reads | Every `GET /api/...` route, including settings, diagnostics and saved history | 403 from lighttpd, never redirected, also with a query string | Reach the API |
-| Web actions and passwords | Every `POST`, `PUT` and `DELETE` `/api/...` route: setup, sign-in, both password changes, SSH, Wi-Fi, jog, release check, upload reservation, print and printer writes, and the reformat route of #304 | 403 from lighttpd, also with the Web client's headers and a forged `X-Deneb-HTTPS: 1`. No password file and no activity record is written | Need `X-Deneb-Request: 1` and a same-origin browser; the API then applies pairing or the Web password |
+| Web actions and passwords | Every `POST`, `PUT` and `DELETE` `/api/...` route: setup, sign-in, both password changes, SSH, Wi-Fi, jog, release check, upload reservation, print and printer writes, and the microSD reformat route | 403 from lighttpd, also with the Web client's headers and a forged `X-Deneb-HTTPS: 1`. No password file and no activity record is written | Need `X-Deneb-Request: 1` and a same-origin browser; the API then applies pairing or the Web password |
 | Event stream | `GET /api/v1/deneb/events` | 403 | Streams |
 | Cura | Every `/cluster-api/v1/` route: printers, jobs, preview, actions, deletion, materials | Reach the API without a Deneb session. Browser `Origin` or Fetch Metadata: 403. `Authorization`: 403 | Reach the API. A supplied token must be a valid Web session |
 
@@ -218,8 +221,8 @@ It also accepts the pinned `px5g` as a third argument, like the HTTPS test.
 ## Remaining target gates
 
 - Run the procedure above on the printer and record the numbers.
-- Retest every route class on the installed image, the reformat route
-  after #304 merges, and a stock Cura material upload over HTTP.
+- Retest every route class, including the reformat route, on the
+  installed image, and a stock Cura material upload over HTTP.
 - Show the certificate fingerprint on the touchscreen. Until then only the
   console can show it.
 - On the first boot of the installed image with no network, check the
