@@ -2,9 +2,25 @@
 /* The installed Set Material import: the drive is read by a worker through
  * the USB child, and the records are saved on the touchscreen thread. */
 #undef NDEBUG
-#include "../src/screens/screen_set_material.c"
-
 #include <assert.h>
+#include <pthread.h>
+#include <stdbool.h>
+
+/* The screen detaches its worker. Keep it joinable instead, so the test can
+ * wait until the worker has published its last state change. */
+static pthread_t import_worker;
+static bool import_worker_running;
+static int keep_worker(pthread_t thread)
+{
+    assert(!import_worker_running); /* One worker at a time. */
+    import_worker = thread;
+    import_worker_running = true;
+    return 0;
+}
+#define pthread_detach(thread) keep_worker(thread)
+#include "../src/screens/screen_set_material.c"
+#undef pthread_detach
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -81,8 +97,9 @@ static void release_reply(void)
     while (released)
         pthread_cond_wait(&changed, &lock);
     pthread_mutex_unlock(&lock);
-    for (int i = 0; i < 2000 && atomic_load(&import_state) == IMPORT_READING; ++i)
-        usleep(1000);
+    /* The reply is out, but the worker may not have moved the state yet. */
+    assert(import_worker_running && !pthread_join(import_worker, NULL));
+    import_worker_running = false;
 }
 
 static const char *shown(void)
