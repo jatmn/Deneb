@@ -77,6 +77,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Stalled peers and concurrent clients](WEB_API_LIFECYCLE_2026-12-11.md)
 - [Wi-Fi, diagnostics and uploads](WEB_WIFI_2026-12-12.md)
 - [Lost replies and upload retries](UPLOAD_RECEIPTS_2026-12-12.md)
+- [Free print storage before a browser upload](WEB_UPLOAD_SPACE_2026-12-14.md)
 - [Manual release lookup](RELEASE_CHECK_2026-12-12.md)
 - [Local reconnect and TLS cycles](DF_CLIENT_SOAK_2026-12-12.md)
 - [Connect v1 wire examples and response tests](CONNECT_CONTRACT_2026-12-11.md)

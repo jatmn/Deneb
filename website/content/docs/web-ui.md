@@ -43,6 +43,10 @@ including refusals. It does not identify a user.
   into a cloud account. The RAM monitor omits this control.
 - **Jobs** shows transfer progress. You can cancel while the browser
   is sending. Check job status before trying again after an interruption.
+  Jobs also shows the free print storage on the microSD card. A G-code
+  file larger than that is refused before anything is sent. A UFP file
+  is unpacked on the printer, so Jobs only warns when the file itself is
+  larger. The printer checks the space again when the file arrives.
   To see saved history, finish Web setup and open Jobs over HTTPS.
   Sign in with the printer password unless you chose Open Access.
   Anyone on the trusted network can read history in Open Access.

@@ -46,6 +46,12 @@ typedef struct {
     int ufp_normalized;
 } api_print_upload_t;
 
+/* Allocation units on a print volume that a staged file may use after the
+ * 1 MiB metadata reserve (negative when the reserve is not met), and their
+ * size. Nonzero if the volume cannot be measured. The upload stager and the
+ * Web UI's free-space reading share this one calculation. */
+int api_upload_room(int volume_fd, long long *units, unsigned long *unit);
+
 #ifdef DENEB_IMAGE_STORAGE
 #include <stdbool.h>
 bool api_upload_spool_current(const api_print_upload_t *upload);

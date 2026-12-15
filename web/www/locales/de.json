@@ -119,5 +119,9 @@
   "web.jobs.progress": "Fortschritt",
   "web.jobs.time_elapsed": "Vergangen",
   "web.jobs.time_total": "Gesamt",
-  "web.settings.retry": "Einstellungen nicht verfügbar. Erneut versuchen"
+  "web.settings.retry": "Einstellungen nicht verfügbar. Erneut versuchen",
+  "web.upload.free": "Freier Druckspeicher auf der microSD-Karte:",
+  "web.upload.free_unknown": "Freier Druckspeicher unbekannt. Der Drucker prüft beim Empfang der Datei.",
+  "web.upload.too_large": "Diese G-Code-Datei ist größer als der freie Druckspeicher. Nichts wurde gesendet.",
+  "web.upload.may_not_fit": "Der entpackte G-Code passt eventuell nicht in den freien Druckspeicher. Der Drucker prüft beim Empfang der Datei."
 }

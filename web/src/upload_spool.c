@@ -10,7 +10,6 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <unistd.h>
 
 /* The path passed over IPC must work in the print service. Only the API's
@@ -36,14 +35,11 @@ bool api_upload_spool_current(const api_print_upload_t *upload)
  * to avoid overflowing a byte counter on the 32-bit target. */
 int api_upload_spool_space(const api_print_upload_t *upload, size_t bytes)
 {
-    struct statvfs fs;
-    if (fstatvfs(upload->volume_fd, &fs) < 0 || !fs.f_frsize)
+    long long units;
+    unsigned long unit;
+    if (api_upload_room(upload->volume_fd, &units, &unit))
         return -1;
-    /* Leave at least 1 MiB for metadata after staging. */
-    size_t unit = fs.f_frsize;
-    size_t reserve = 1 + (1024U * 1024U - 1) / unit;
-    return fs.f_bavail >= reserve &&
-        fs.f_bavail - reserve >= bytes / unit + (bytes % unit != 0);
+    return units >= 0 && (unsigned long long)units >= bytes / unit + (bytes % unit != 0);
 }
 
 int api_upload_spool_stage(api_print_upload_t *upload)

@@ -7,6 +7,7 @@
 #include "command_format.h"
 #include <inttypes.h>
 #include "api_auth.h"
+#include "api_print_job.h"
 #include "backend_zmq.h"
 #include "diagnostics_export.h"
 #include "sd_card.h"
@@ -97,6 +98,39 @@ static void reserve_upload(http_response_t *resp)
     api_http_set_body_str(resp, body);
 }
 
+void api_admin_storage_get(const http_request_t *req, http_response_t *resp)
+{
+    if (allowed(req, resp)) resp->admin_action = ADMIN_STORAGE;
+}
+
+/* Bytes a staged print file may use now, by the stager's own rule. A
+ * reading only: it never enrolls or mounts a card, and the upload checks
+ * again when it stages. */
+static void read_storage(http_response_t *resp)
+{
+    long long units;
+    unsigned long unit;
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    int result = deneb_sd_acquire_ready(&lease);
+    if (!result) result = api_upload_room(lease.volume, &units, &unit);
+    deneb_sd_release(&lease);
+#else
+    /* Host-only HTTPS fixture, isolated working directory. */
+    int fd = open(".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    int result = fd < 0 ? -1 : api_upload_room(fd, &units, &unit);
+    if (fd >= 0) close(fd);
+#endif
+    if (result) {
+        reject(resp, 503);
+        return;
+    }
+    char body[48];
+    snprintf(body, sizeof(body), "{\"free_bytes\":%llu}",
+             units > 0 ? (unsigned long long)units * unit : 0ULL);
+    api_http_set_body_str(resp, body);
+}
+
 void api_admin_release_post(const http_request_t *req, http_response_t *resp)
 {
     if (!allowed(req, resp)) return;
@@ -179,6 +213,9 @@ void api_admin_execute(http_response_t *resp)
         return;
     case ADMIN_RESERVE:
         reserve_upload(resp);
+        return;
+    case ADMIN_STORAGE:
+        read_storage(resp);
         return;
     case ADMIN_RELEASE:
         check_release(resp);
