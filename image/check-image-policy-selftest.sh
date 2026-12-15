@@ -33,14 +33,24 @@ workflow_mode() {
         AVR_PROGRAM=false AVR_PROBE=false STOCK_RAM_VERIFIER=false \
         "$@" bash "$script_dir/workflow-mode.sh" > "$tmp/log" 2>&1
 }
-workflow_mode EVENT_NAME=pull_request
-grep -Fxq 'incremental=true' "$tmp/outputs"
-grep -Fxq 'installed_rootfs=false' "$tmp/outputs"
+for event in pull_request push workflow_dispatch; do
+    workflow_mode EVENT_NAME="$event"
+    grep -Fxq 'installed_rootfs=false' "$tmp/outputs"
+    grep -Fxq 'installed_layout=false' "$tmp/outputs"
+    if [[ $event == pull_request ]]; then
+        grep -Fxq 'incremental=true' "$tmp/outputs"
+    else
+        grep -Fxq 'incremental=false' "$tmp/outputs"
+    fi
+done
 workflow_mode INSTALLED_ROOTFS=true
 grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
 grep -Fxq 'installed_layout=false' "$tmp/outputs"
+workflow_mode EVENT_NAME=schedule
+cp "$tmp/outputs" "$tmp/scheduled"
 for cache in true false; do
     workflow_mode INSTALLED_LAYOUT=true USE_CACHE="$cache"
+    if [[ $cache == true ]]; then diff -u "$tmp/outputs" "$tmp/scheduled"; fi
     grep -Fxq "cache=$cache" "$tmp/outputs"
     grep -Fxq 'incremental=false' "$tmp/outputs"
     grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
@@ -56,6 +66,44 @@ for conflict in INSTALLED_ROOTFS ASKED_INCREMENTAL INSTALL_CANDIDATE INTERACTIVE
     [[ ! -s $tmp/outputs ]]
 done
 echo 'PASS: workflow selects a full installed layout and rejects conflicting inputs'
+
+# Check the actual workflow too. The combined cache action saves on a miss,
+# so it needs the same explicit non-installed guard as a cache save or upload.
+workflow="$script_dir/../.github/workflows/image.yml"
+check_output_guards() {
+    awk -v guard="if: steps.mode.outputs.installed_rootfs == 'false'" '
+    /^  schedule:$/ { getline; scheduled = ($1 == "-" && $2 == "cron:") }
+    /contents: write|permissions: write-all/ { print "FAIL: image workflow can publish releases"; exit 1 }
+    /EVENT_NAME: \$\{\{ github\.event_name \}\}/ { event = 1 }
+    /^      - / { guarded = 0 }
+    /^        if: / {
+        sub(/^ +/, "")
+        guarded = ($0 == guard || (index($0, guard " && ") == 1 && !index($0, "||")))
+    }
+    /uses: actions\/(upload-artifact|cache|cache\/save)@|run: bash image\/inventory\.sh |GITHUB_STEP_SUMMARY/ {
+        if (!guarded) {
+            print "FAIL: installed build could run " $0 > "/dev/stderr"
+            exit 1
+        }
+        checked++
+    }
+    END {
+        if (!scheduled || !event || !checked) {
+            print "FAIL: missing image schedule, event input or guarded steps" > "/dev/stderr"
+            exit 1
+        }
+    }
+    ' "$1"
+}
+check_output_guards "$workflow"
+# Prove that removing the summary guard exposes a development-only step.
+sed '/- name: Record development build summary/{n;d;}' "$workflow" > "$tmp/unguarded.yml"
+if check_output_guards "$tmp/unguarded.yml" > "$tmp/log" 2>&1; then
+    echo 'FAIL: accepted an unguarded installed build summary' >&2
+    exit 1
+fi
+grep -q 'installed build could run .*GITHUB_STEP_SUMMARY' "$tmp/log"
+echo 'PASS: scheduled layout skips development summaries, inventory, uploads and cache saves'
 
 # Invalid combinations must fail before any build, even with an empty cache.
 for profile in --installed-rootfs --installed-layout --interactive-ram --ethernet-ram --install-candidate; do

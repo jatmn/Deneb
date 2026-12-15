@@ -183,13 +183,17 @@ restricted to verification.
 
 ### Rehearse the full firmware layout
 
-Select only `installed_layout` in the manual image workflow or run
+The image workflow rehearses this layout on the default branch each
+Sunday at 04:37 UTC. It builds the target from scratch and may reuse
+downloads and host tools. Installed profiles never save caches or upload
+artifacts.
+
+To run it on demand, select only `installed_layout` in the workflow or run
 `bash image/build.sh --installed-layout` with a fresh work directory.
 This includes the installed filesystem checks above. OpenWrt also builds
 a private SquashFS sysupgrade file in the work directory. **Never install
 this file or copy it to recovery media.** The board still marks every
-flash partition read-only. The workflow uploads no artifacts and the
-build exports only the same filesystem and metadata as `--installed-rootfs`.
+flash partition read-only. The build exports only the same filesystem and metadata as `--installed-rootfs`.
 
 The rehearsal checks the partition limit, image framing, board metadata,
 controller firmware, compressed kernel and exact device tree. It compares

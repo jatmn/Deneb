@@ -2,8 +2,9 @@
 name: Deneb image
 
 # Builds the Deneb OpenWrt image from the pinned upstream sources under image/
-# and retains the built images, package manifest, resolved config, and SHA-256
-# checksums as a workflow artifact. This workflow publishes nothing.
+# and retains development images, manifests, configs, and SHA-256 checksums
+# as workflow artifacts. Installed profiles keep all outputs on the runner.
+# This workflow publishes nothing.
 #
 # A pull request gets an incremental build: it starts from the build tree
 # that the newest full build on main saved and rebuilds what the pull request
@@ -17,6 +18,10 @@ name: Deneb image
 # cross-toolchain included, from the pin.
 
 on:
+  # Rehearse the installed layout once a week on the default branch. The
+  # fresh target build runs separately from the normal push and PR builds.
+  schedule:
+    - cron: '37 4 * * 0'
   # Keep both path filters in sync with image/source-paths.txt.
   push:
     branches: [main]
@@ -201,10 +206,12 @@ jobs:
 
       # Upstream source tarballs (dl/). OpenWrt verifies every archive against
       # the SHA-256 recorded in the pinned Makefiles and fetches from upstream
-      # whenever an archive is missing or mismatched.
+      # whenever an archive is missing or mismatched. Restore and save
+      # separately so installed profiles can read caches without writing any.
       - name: Restore OpenWrt download cache
+        id: downloads
         if: steps.mode.outputs.cache == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openwrt-dl
           key: openwrt-dl-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('image/openwrt-pin.sh', 'image/config.seed') }}
@@ -409,8 +416,8 @@ jobs:
             "$RUNNER_TEMP/openwrt-build/build_dir/target-mipsel_24kc_musl/root-ramips"
 
       # image/build.sh writes a new archive right after the toolchain stage,
-      # when it had none or ignored the restored one. It is saved even when a
-      # later stage of this run fails: the tools and the toolchain are
+      # when it had none or ignored the restored one. Development builds save
+      # it even when a later stage fails: the tools and the toolchain are
       # complete at that point, and the next run checks the archive again.
       - name: Check for a new host tools archive
         id: host-archive
@@ -428,13 +435,14 @@ jobs:
           fi
 
       - name: Save OpenWrt host tools and toolchain cache
-        if: always() && steps.host-archive.outputs.ready == 'true'
+        if: steps.mode.outputs.installed_rootfs == 'false' && always() && steps.host-archive.outputs.ready == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openwrt-host
           key: ${{ steps.host-cache.outputs.cache-primary-key }}
 
-      - name: Record build summary
+      - name: Record development build summary
+        if: steps.mode.outputs.installed_rootfs == 'false'
         run: |
           set -euo pipefail
           {
@@ -455,11 +463,11 @@ jobs:
           df -h / "$RUNNER_TEMP"
 
       - name: Build development inventory
-        if: steps.mode.outputs.installed_rootfs != 'true'
+        if: steps.mode.outputs.installed_rootfs == 'false'
         run: bash image/inventory.sh build/image build/inventory
 
       - name: Upload development inventory
-        if: steps.mode.outputs.installed_rootfs != 'true'
+        if: steps.mode.outputs.installed_rootfs == 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: deneb-development-inventory
@@ -468,7 +476,7 @@ jobs:
           retention-days: 14
 
       - name: Upload image artifact
-        if: steps.mode.outputs.installed_rootfs != 'true'
+        if: steps.mode.outputs.installed_rootfs == 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ steps.mode.outputs.install_candidate == 'true' && 'deneb-install-candidate' || steps.mode.outputs.avr_program == 'true' && 'deneb-avr-program' || steps.mode.outputs.avr_probe == 'true' && 'deneb-avr-probe' || steps.mode.outputs.ethernet_ram == 'true' && 'deneb-ethernet-ram' || steps.mode.outputs.interactive_ram == 'true' && 'deneb-interactive-ram' || steps.mode.outputs.stock_ram_verifier == 'true' && 'deneb-stock-ram-verifier' || 'deneb-openwrt-image' }}
@@ -481,7 +489,7 @@ jobs:
       # holds the time that took.
       - name: Check for a new build tree archive
         id: tree-archive
-        if: success() && steps.mode.outputs.cache == 'true' && steps.mode.outputs.installed_rootfs != 'true' && steps.mode.outputs.avr_program != 'true' && steps.mode.outputs.avr_probe != 'true' && steps.mode.outputs.stock_ram_verifier != 'true' && steps.mode.outputs.interactive_ram != 'true'
+        if: success() && steps.mode.outputs.cache == 'true' && steps.mode.outputs.installed_rootfs == 'false' && steps.mode.outputs.avr_program != 'true' && steps.mode.outputs.avr_probe != 'true' && steps.mode.outputs.stock_ram_verifier != 'true' && steps.mode.outputs.interactive_ram != 'true'
         run: |
           set -euo pipefail
           if grep -q '^stage_build_cache_save_seconds=' build/image/build-metadata.txt &&
@@ -493,10 +501,17 @@ jobs:
             echo "This build started from a saved build tree and wrote none."
           fi
 
+      - name: Save OpenWrt download cache
+        if: steps.mode.outputs.installed_rootfs == 'false' && steps.downloads.outcome == 'success' && steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openwrt-dl
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
+
       # After the artifact is uploaded. A second run for the same commit
       # keeps the tree the first one saved.
       - name: Save the build tree for incremental builds
-        if: success() && steps.tree-archive.outputs.ready == 'true'
+        if: steps.mode.outputs.installed_rootfs == 'false' && steps.tree-archive.outputs.ready == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openwrt-tree
