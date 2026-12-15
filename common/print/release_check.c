@@ -18,8 +18,13 @@
 #ifndef DENEB_RELEASE_TIMEOUT_MS
 #define DENEB_RELEASE_TIMEOUT_MS 7000
 #endif
+/* The longest valid output, "999999.999999.999999\n\n200", is 25 bytes. A
+ * read that fills the buffer is refused as possibly truncated. */
+#define REPLY_SIZE 40
 
-/* Match the OS version grammar in tools/check-image-update.sh. */
+/* A release version as image/version.sh names it: the OS version grammar
+ * of install_file_version_valid() in install_file_verify.c, but never
+ * 0.0.0. Test builds, 0.0.0-test+COMMIT, are not release versions. */
 static bool version_parts(const char *s, unsigned parts[3])
 {
     for (int i = 0; i < 3; ++i) {
@@ -32,7 +37,7 @@ static bool version_parts(const char *s, unsigned parts[3])
         if (i < 2 && *s++ != '.')
             return false;
     }
-    return !*s;
+    return !*s && (parts[0] || parts[1] || parts[2]);
 }
 
 /* Use no shell, configuration file, inherited environment, request fields
@@ -77,25 +82,26 @@ static int fetch(char *reply, size_t capacity)
     return length;
 }
 
-deneb_release_result_t deneb_check_release(const char *installed,
+deneb_release_result_t deneb_release_parse(const char *reply, size_t length,
+                                           const char *installed,
                                            char stable[DENEB_RELEASE_SIZE])
 {
-    char reply[40];
+    char text[REPLY_SIZE];
     unsigned here[3], latest[3];
     stable[0] = 0;
-    int n = fetch(reply, sizeof(reply));
-    if (n <= 4 || n >= (int)sizeof(reply) || memchr(reply, 0, n) ||
-        memcmp(reply + n - 4, "\n200", 4))
+    if (!reply || length <= 4 || length >= sizeof(text) || memchr(reply, 0, length) ||
+        memcmp(reply + length - 4, "\n200", 4))
         return DENEB_RELEASE_FAILED;
-    n -= 4;
-    if (reply[n - 1] == '\n')
+    size_t n = length - 4;
+    memcpy(text, reply, n);
+    if (text[n - 1] == '\n')
         --n;
-    reply[n] = 0;
-    if (!strcmp(reply, "none"))
+    text[n] = 0;
+    if (!strcmp(text, "none"))
         return DENEB_RELEASE_NONE;
-    if (n >= DENEB_RELEASE_SIZE || !version_parts(reply, latest))
+    if (n >= DENEB_RELEASE_SIZE || !version_parts(text, latest))
         return DENEB_RELEASE_FAILED;
-    memcpy(stable, reply, n + 1);
+    memcpy(stable, text, n + 1);
     if (!installed || !version_parts(installed, here))
         return DENEB_RELEASE_DEVELOPMENT;
     for (int i = 0; i < 3; ++i) {
@@ -105,4 +111,15 @@ deneb_release_result_t deneb_check_release(const char *installed,
             break;
     }
     return DENEB_RELEASE_CURRENT;
+}
+
+deneb_release_result_t deneb_check_release(const char *installed,
+                                           char stable[DENEB_RELEASE_SIZE])
+{
+    char reply[REPLY_SIZE];
+    stable[0] = 0;
+    int n = fetch(reply, sizeof(reply));
+    if (n < 0)
+        return DENEB_RELEASE_FAILED;
+    return deneb_release_parse(reply, (size_t)n, installed, stable);
 }

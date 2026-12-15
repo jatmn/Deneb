@@ -334,6 +334,9 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
 #ifdef DENEB_IMAGE_ADMIN
     json_bool(&w, "image_admin", req->image_https && api_auth_is_setup_complete());
 #endif
+#ifdef DENEB_RELEASE_CHECK
+    json_bool(&w, "release_check", true);
+#endif
 #ifdef DENEB_WEB_PAIR_PATH
     json_bool(&w, "pairing_required", api_auth_is_disabled());
 #endif

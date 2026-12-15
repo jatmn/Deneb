@@ -10,7 +10,9 @@ void api_jog_submit(const http_request_t *req, http_response_t *resp);
 void api_admin_get(const http_request_t *req, http_response_t *resp);
 void api_upload_reserve_post(const http_request_t *req, http_response_t *resp);
 void api_admin_storage_get(const http_request_t *req, http_response_t *resp);
+#ifdef DENEB_RELEASE_CHECK
 void api_admin_release_post(const http_request_t *req, http_response_t *resp);
+#endif
 void api_admin_ssh_put(const http_request_t *req, http_response_t *resp);
 void api_admin_password_put(const http_request_t *req, http_response_t *resp);
 void api_admin_wifi_put(const http_request_t *req, http_response_t *resp);

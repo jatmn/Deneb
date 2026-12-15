@@ -40,7 +40,7 @@
 #include "print_job_file.h"
 #include "print_profile.h"
 #include "ws_upgrade_header.h"
-#ifdef DENEB_IMAGE_ADMIN
+#ifdef DENEB_RELEASE_CHECK
 #include "release_response.h"
 #endif
 
@@ -1410,7 +1410,7 @@ static int tls_connect(ws_client_t *ws, const df_url_t *url, const char *ca_dire
      * parsing the entire certificate directory. */
     if (mbedtls_net_connect(&ws->net, url->host, url->port, MBEDTLS_NET_PROTO_TCP) != 0)
         return -1;
-#ifdef DENEB_IMAGE_ADMIN
+#ifdef DENEB_RELEASE_CHECK
     if (!ca_directory) {
         if (mbedtls_x509_crt_parse_file(&ca, "/etc/ssl/certs/ca-certificates.crt") < 0)
             goto fail_ca;
@@ -1448,7 +1448,7 @@ fail_ca:
     return -1;
 }
 
-#ifdef DENEB_IMAGE_ADMIN
+#ifdef DENEB_RELEASE_CHECK
 /* Independent of connector startup. The caller imposes a hard wall-clock
  * bound covering name resolution, TCP, TLS, and this single request. */
 static int release_command(int argc, char **argv)
@@ -2774,7 +2774,7 @@ static void wait_for_retry(void *sub, void *pub, int seconds, bool *want_connect
 
 int main(int argc, char **argv)
 {
-#ifdef DENEB_IMAGE_ADMIN
+#ifdef DENEB_RELEASE_CHECK
     if (argc != 1)
         return release_command(argc, argv);
 #else

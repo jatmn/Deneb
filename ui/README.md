@@ -260,7 +260,7 @@ Home (Deneb)
         +-- Frame Lighting
         +-- Factory Reset
         +-- About Deneb
-        +-- Check for update
+        +-- Check for update (only with DENEB_RELEASE_CHECK, which no image sets)
 ```
 
 See the [interactive image comparison](../docs/STOCK_UI_COVERAGE.md#interactive-image-comparison)

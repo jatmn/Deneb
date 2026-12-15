@@ -84,6 +84,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Lost replies and upload retries](UPLOAD_RECEIPTS_2026-12-12.md)
 - [Free print storage before a browser upload](WEB_UPLOAD_SPACE_2026-12-14.md)
 - [Manual release lookup](RELEASE_CHECK_2026-12-12.md)
+- [Release lookup off switch and offline parser tests](RELEASE_CHECK_SWITCH_2026-12-14.md)
 - [Local reconnect and TLS cycles](DF_CLIENT_SOAK_2026-12-12.md)
 - [Connect v1 wire examples and response tests](CONNECT_CONTRACT_2026-12-11.md)
 - [Network security model inventory, request probes and check](SECURITY_MODEL_2026-12-14.md)

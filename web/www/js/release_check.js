@@ -1,6 +1,15 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 var Deneb = Deneb || {};
 
+/* Present only in builds with the release check. ui.js adds the card
+ * when this script is loaded; images without the switch omit it. */
+Deneb.releaseCard = function() {
+    return '<section class="card" id="release-card" hidden>' +
+        '<p data-i18n="web.release.info">Contact deneb3d.dev once. No firmware is installed.</p>' +
+        '<button id="release-check" class="btn-primary btn-block" onclick="Deneb.checkRelease()" data-i18n="web.release.check">Check for update</button>' +
+        '<p id="release-result" role="status"></p></section>';
+};
+
 /* Called only by the explicit Settings button. Neither opening Settings
  * nor reconnecting status events starts a check or downloads firmware. */
 Deneb.checkRelease = function() {

@@ -342,6 +342,9 @@ endif()
 
 
 option(DENEB_IMAGE_ADMIN "Installed image administration" OFF)
+# The owner has not named the release source or how its answer is trusted
+# (roadmap Open Owner Decisions). No image sets this.
+option(DENEB_RELEASE_CHECK "Check for update button in Settings" OFF)
 if(DENEB_RAM_PREVIEW)
     if(NOT DENEB_STATUS_ONLY OR NOT DENEB_IMAGE_ADMIN)
         message(FATAL_ERROR "RAM preview requires the monitor and interactive image settings")
@@ -364,14 +367,22 @@ if(DENEB_IMAGE_ADMIN)
         message(FATAL_ERROR "Administration requires the interactive image")
     endif()
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_ADMIN)
-    target_sources(deneb-ui PRIVATE ../common/print/release_check.c)
     target_sources(deneb-ui PRIVATE src/screens/screen_admin.c ../common/print/admin_settings.c)
     if(NOT DENEB_RAM_PREVIEW)
         target_sources(deneb-ui PRIVATE src/screens/screen_sd_format.c)
     endif()
     if(NOT CMAKE_CROSSCOMPILING)
-        target_compile_definitions(deneb-ui PRIVATE DENEB_ADMIN_ROOT="/dev/null"
-            DENEB_RELEASE_CLIENT="/dev/null")
+        target_compile_definitions(deneb-ui PRIVATE DENEB_ADMIN_ROOT="/dev/null")
+    endif()
+endif()
+if(DENEB_RELEASE_CHECK)
+    if(NOT DENEB_IMAGE_ADMIN OR DENEB_RAM_PREVIEW)
+        message(FATAL_ERROR "The release check requires installed image administration")
+    endif()
+    target_compile_definitions(deneb-ui PRIVATE DENEB_RELEASE_CHECK)
+    target_sources(deneb-ui PRIVATE ../common/print/release_check.c)
+    if(NOT CMAKE_CROSSCOMPILING)
+        target_compile_definitions(deneb-ui PRIVATE DENEB_RELEASE_CLIENT="/dev/null")
     endif()
 endif()
 
@@ -561,6 +572,12 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         -Wl,--wrap=fsync -Wl,--wrap=kill -Wl,--wrap=waitpid -Wl,--wrap=pread)
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
+
+    # Check for update: fixture replies only, no client and no network.
+    add_executable(deneb-release-check-tests tests/test_release_check.c ../common/print/release_check.c)
+    target_include_directories(deneb-release-check-tests PRIVATE ../common/print)
+    add_test(NAME deneb-release-check-tests COMMAND deneb-release-check-tests)
+    set_tests_properties(deneb-release-check-tests PROPERTIES TIMEOUT 5)
 
     # Both targets compile the steps and call them directly. Only the first
     # links them to the prompt and adds a controller fixture. The disabled

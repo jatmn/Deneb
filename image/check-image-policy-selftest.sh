@@ -169,11 +169,14 @@ for profile in OFF ON; do
     for app in ui web dfsvc; do
         metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
             recipe="$script_dir/packages/deneb-$app/Makefile" component="$app")
-        [[ $metadata == *"-DDENEB_IMAGE_ADMIN=$profile"* ]]
-        [[ $metadata != *+curl* ]]
+        # No image builds the release check until the owner decides its source.
+        [[ $metadata != *DENEB_RELEASE_CHECK* && $metadata != *+curl* ]]
         if [[ $app == dfsvc ]]; then
-            [[ $metadata == *+ca-bundle* ]]
-        elif [[ $profile == OFF ]]; then
+            [[ $metadata == *+ca-bundle* && $metadata != *DENEB_IMAGE_ADMIN* ]]
+            continue
+        fi
+        [[ $metadata == *"-DDENEB_IMAGE_ADMIN=$profile"* ]]
+        if [[ $profile == OFF ]]; then
             [[ $metadata != *+deneb-dfsvc* && $metadata != *+libuci* ]]
             [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=ON* ]]
         else
@@ -194,9 +197,11 @@ metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include"
     recipe="$script_dir/packages/deneb-printsvc/Makefile" component=printsvc)
 [[ $metadata == *-DDENEB_PRINTSVC_STATUS_ONLY=OFF* && $metadata == *-DDENEB_STORAGE_SESSION=OFF* &&
    $metadata == *+deneb-controller-firmware* && $metadata == *+kmod-usb-storage* ]]
-for app in ui web; do
+for app in ui web dfsvc; do
     metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
         recipe="$script_dir/packages/deneb-$app/Makefile" component="$app")
+    [[ $metadata != *DENEB_RELEASE_CHECK* ]]
+    [[ $app != dfsvc ]] || continue
     [[ $metadata == *-DDENEB_IMAGE_ADMIN=ON* && $metadata == *-DDENEB_RAM_PREVIEW=OFF* ]]
     if [[ $app == ui ]]; then
         [[ $metadata == *-DDENEB_STATUS_ONLY=OFF* ]]
@@ -205,6 +210,7 @@ for app in ui web; do
     fi
 done
 echo 'PASS: interactive clients select the existing connector with its trust store'
+echo 'PASS: no image package sets the release check switch'
 
 # Build small host ELF fixtures mimicking wpa_supplicant builds.
 cat > "$tmp/wpa_clean.c" <<'EOF'
@@ -532,6 +538,24 @@ mv "$installed/www/deneb/assets" "$tmp/diagnostics.assets"
 expect_fail "installed Web UI without assets" "missing installed diagnostics export" "$installed" "$imf"
 mv "$tmp/diagnostics.assets" "$installed/www/deneb/assets"
 expect_pass "installed diagnostics export restored" "$installed" "$imf"
+# Each part of the release check fails the image on its own.
+for part in 'usr/bin/deneb-ui|--check-release' 'usr/bin/deneb-api|--check-release' \
+            'usr/bin/deneb-api|/api/v1/deneb/admin/release' 'usr/bin/deneb-dfsvc|--check-release' \
+            'usr/bin/deneb-dfsvc|/firmware/stable.txt' \
+            "www/deneb/assets/0123abcd.js|'/deneb/admin/release'" \
+            'www/deneb/assets/0123abcd.js|<section class="card" id="release-card" hidden>'; do
+    file="$installed/${part%%|*}"
+    cp "$file" "$tmp/release.saved"
+    printf '%s\n' "${part#*|}" >> "$file"
+    expect_fail "${part%%|*} with ${part#*|}" "release check in an image" "$installed" "$imf"
+    cp "$tmp/release.saved" "$file"
+done
+# app.js still looks for the card and reads the config flag; that passes.
+asset="$installed/www/deneb/assets/0123abcd.js"
+cp "$asset" "$tmp/release.saved"
+printf '%s\n' "document.getElementById('release-card')" 'data.release_check !== true' >> "$asset"
+expect_pass "Settings script that only looks for the release card" "$installed" "$imf"
+cp "$tmp/release.saved" "$asset"
 # The print mount needs its child and an empty, real mount point.
 cp "$installed/usr/bin/deneb-ui" "$tmp/diagnostics.saved"
 grep -vF -- --usb-publish "$tmp/diagnostics.saved" > "$installed/usr/bin/deneb-ui"

@@ -550,10 +550,7 @@ Deneb.ui = {
                 '<output id="sd-preview"></output>' +
                 '<button id="sd-format" class="btn-warn btn-block" disabled onclick="Deneb.formatCard()" data-i18n="web.sd.format">Reformat microSD</button>' +
                 '<p id="sd-result" role="status"></p></section>' +
-                '<section class="card" id="release-card" hidden>' +
-                '<p data-i18n="web.release.info">Contact deneb3d.dev once. No firmware is installed.</p>' +
-                '<button id="release-check" class="btn-primary btn-block" onclick="Deneb.checkRelease()" data-i18n="web.release.check">Check for update</button>' +
-                '<p id="release-result" role="status"></p></section>' +
+                (Deneb.releaseCard ? Deneb.releaseCard() : '') +
                 '<div class="card">' +
                 '<label class="card-title" for="lang-select" data-i18n="web.settings.language">Language</label>' +
                 '<select class="input" id="lang-select" onchange="Deneb.i18n.load(this.value)">' +

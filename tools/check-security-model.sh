@@ -12,10 +12,12 @@
 #   open-writes   API routes other than GET with no route authentication
 #   auth-routes   routes that need a session when a Web password is set
 #   admin-routes  routes that exist only with image administration
+#   unbuilt-routes routes behind a build switch that no image sets
 #   upload-limits request body limits per URL in the installed lighttpd.conf
 #   facts         named limits and defaults: proxy prefixes, SSH login,
 #                 sessions, pairing, the activity record, the LAN badge
-#                 and what the HTTPS route matrix reads
+#                 and what the HTTPS route matrix reads, and whether an
+#                 image build names a switch of an unbuilt route
 #
 # The script also fails on a socket bind or listen on a source line it
 # has not reviewed, a ZeroMQ endpoint off loopback, an administration route
@@ -241,16 +243,26 @@ check_loopback() {
     compare loopback 3 "$rows"
 }
 
-# Print METHOD PATH FLAG ADMIN for each route of the API route table.
+# Build switches that no image sets. A route behind one is absent from
+# every image, and no image build file may name the switch.
+UNBUILT_SWITCHES='DENEB_RELEASE_CHECK'
+
+# Print METHOD PATH FLAG ADMIN UNBUILT for each route of the API route table.
 routes() {
     local table=$root/web/src/api_http.c materials
     materials=$(sed -n 's/^#define CLUSTER_MATERIALS_PATH "\([^"]*\)"$/\1/p' "$root/web/src/api_cluster.h")
-    awk -v materials="$materials" '
+    awk -v materials="$materials" -v unbuilt="$UNBUILT_SWITCHES" '
+        BEGIN { depth = 0; n = split(unbuilt, list, " "); for (i = 1; i <= n; i++) off[list[i]] = 1 }
         /^static const api_route_t routes\[\] = \{/ { inside = 1; next }
         !inside { next }
         /^[ \t]*\{NULL, NULL, NULL, 0\}/ { inside = 0; done = 1; next }
-        /^#if/ { stack[depth++] = ($0 ~ /DENEB_IMAGE_ADMIN/); next }
-        /^#else/ { stack[depth - 1] = 0; next }
+        /^#if/ {
+            stack[depth] = ($0 ~ /DENEB_IMAGE_ADMIN/)
+            absent_stack[depth] = ($1 == "#ifdef" && NF == 2 && ($2 in off))
+            depth++
+            next
+        }
+        /^#else/ { stack[depth - 1] = 0; absent_stack[depth - 1] = 0; next }
         /^#endif/ { depth--; next }
         /^[ \t]*\{"/ {
             line = $0
@@ -267,22 +279,29 @@ routes() {
             } else { print "UNPARSED " line; next }
             if (!match(line, /,[ \t]*[01]\},?[ \t]*(\/\*.*)?$/)) { print "UNPARSED " line; next }
             flag = substr(line, RSTART, RLENGTH); gsub(/[^01]/, "", flag); flag = substr(flag, 1, 1)
-            admin = 0
-            for (i = 0; i < depth; i++) if (stack[i]) admin = 1
-            print method, path, flag, admin
+            admin = 0; absent = 0
+            for (i = 0; i < depth; i++) { if (stack[i]) admin = 1; if (absent_stack[i]) absent = 1 }
+            print method, path, flag, admin, absent
         }
         END { if (!done) print "UNPARSED route table end not found" }
     ' "$table"
 }
 
 check_routes() {
-    local all method path flag admin open='' auth='' admin_rows=''
+    local all method path flag admin absent open='' auth='' admin_rows='' unbuilt=''
     all=$(routes)
     while IFS= read -r line; do
         if [[ $line == UNPARSED* ]]; then fail "routes: cannot read ${line#UNPARSED }"; fi
     done <<< "$all"
-    while read -r method path flag admin; do
+    while read -r method path flag admin absent; do
         [[ $method == UNPARSED ]] && continue
+        # Absent from every image, but it still needs route authentication
+        # in a build that sets the switch.
+        if [[ $absent == 1 ]]; then
+            unbuilt+="$method $path"$'\n'
+            [[ $flag == 1 ]] || fail "routes: unbuilt route without route authentication: $method $path"
+            continue
+        fi
         if [[ $admin == 1 ]]; then
             admin_rows+="$method $path"$'\n'
             [[ $flag == 1 ]] || fail "routes: administration route without route authentication: $method $path"
@@ -296,6 +315,18 @@ check_routes() {
     compare open-writes 1 "$open"
     compare auth-routes 1 "$auth"
     compare admin-routes 1 "$admin_rows"
+    compare unbuilt-routes 1 "$unbuilt"
+}
+
+# The image build files that name a switch of UNBUILT_SWITCHES, or none.
+unbuilt_switch_users() {
+    local switch files=''
+    for switch in $UNBUILT_SWITCHES; do
+        files+=$(grep -rlF -- "$switch" "$root/image/packages" "$root/image/build.sh" \
+                     "$root/image/stage-packages.sh" 2>/dev/null || true)$'\n'
+    done
+    files=$(sed "/^\$/d; s|^$root/||" <<< "$files" | LC_ALL=C sort -u | paste -sd ' ' -)
+    printf '%s' "${files:-none}"
 }
 
 # The value of the shipped root password, if it is one the model names.
@@ -356,6 +387,7 @@ check_facts() {
     rows+="route-matrix-table $value"$'\n'
     value=$(sed -n 's/^const MATERIAL_LIMIT = \([0-9]\{1,\}\) \* 1024;$/\1/p' "$matrix")
     rows+="route-matrix-material-kib $(one 'route matrix material limit' "$value")"$'\n'
+    rows+="unbuilt-switch-builds $(unbuilt_switch_users)"$'\n'
     compare facts 2 "$rows"
 }
 
@@ -405,7 +437,13 @@ selftest() {
            "$fixture/image/packages/deneb-web/files/"
         cp "$root/image/files/etc/config/dropbear" "$fixture/image/files/etc/config/"
         cp "$root/image/files/etc/shadow" "$fixture/image/files/etc/"
-        cp "$root/image/build.sh" "$root/image/check-image-policy.sh" "$fixture/image/"
+        cp "$root/image/build.sh" "$root/image/check-image-policy.sh" "$root/image/stage-packages.sh" "$fixture/image/"
+        cp "$root/image/packages/interactive.mk" "$fixture/image/packages/"
+        local package
+        for package in "$root"/image/packages/*/Makefile; do
+            mkdir -p "$fixture/image/packages/$(basename "$(dirname "$package")")"
+            cp "$package" "$fixture/image/packages/$(basename "$(dirname "$package")")/"
+        done
         cp -R "$root/common" "$fixture/"
         cp -R "$root/printsvc/src" "$fixture/printsvc/"
         cp -R "$root/dfsvc/src" "$fixture/dfsvc/"
@@ -495,6 +533,17 @@ selftest() {
     sed -i 's|^root:[^:]*:|root:$6$othersalt$Dhd0yR7Rm9ZxW1n2lVq8uDP5wUXXWfOq7r0pK2l3S0f1qSY0a2RkX0F5r4vz3JqHkqv0K1u9Q5m2n8X3yZ1aB.:|' \
         "$fixture/image/files/etc/shadow"
     expect_failure 'a changed default SSH password' "facts: the sources have 'ssh-default-password unknown'"
+
+    seed release-unguarded
+    sed -i '/^#ifdef DENEB_RELEASE_CHECK$/{N;N;s/^#ifdef DENEB_RELEASE_CHECK\n\(.*admin\/release.*\)\n#endif$/\1/}' "$fixture/web/src/api_http.c"
+    expect_failure 'the release route built into every image with administration' \
+        "admin-routes: the sources have 'POST /api/v1/deneb/admin/release'"
+
+    seed release-image
+    sed -i 's|^\(\t-DDENEB_IMAGE_ADMIN=$(DENEB_IMAGE_ADMIN) \\\)$|\1\n\t-DDENEB_RELEASE_CHECK=ON \\|' \
+        "$fixture/image/packages/deneb-web/Makefile"
+    expect_failure 'an image build that sets the release check switch' \
+        "facts: the sources have 'unbuilt-switch-builds image/packages/deneb-web/Makefile'"
 
     seed doc-row
     sed -i '/^| `DELETE \/cluster-api\/v1\/print_jobs\/` |/d' "$fixture/docs/SECURITY_MODEL.md"
