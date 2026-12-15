@@ -252,7 +252,10 @@ static void check_stale_mount(void)
         usleep(5000);
         tick_count(1);
     }
-    assert(find_label(lv_screen_active(), warning));
+    lv_obj_t *notice = find_label(lv_screen_active(), warning);
+    assert(notice);
+    /* The warning must be the only row, with no stale USB or local jobs. */
+    assert(lv_obj_get_child_count(lv_obj_get_parent(notice)) == 1);
     screen_mgr_pop();
     pthread_mutex_lock(&mount_lock);
     stale_mount = false;
