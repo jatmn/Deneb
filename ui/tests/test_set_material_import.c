@@ -220,6 +220,17 @@ int main(void)
     blue = lv_obj_get_child(material_list, 1);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 0)), LV_SYMBOL_OK));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 1)), "2. Blue"));
+    /* A later selection supersedes the error. A subsequent successful
+     * import still needs to show the count when the worker returns. */
+    next_reply = reply;
+    import_material_cb(NULL);
+    wait_reading();
+    lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_is_hidden(status_label));
+    release_reply();
+    save_usb_materials(import_timer);
+    assert(!lv_obj_is_hidden(status_label) && !strcmp(shown(), expected));
+    assert(!strcmp(current_guid, reply.records[1].guid));
     assert(!unlink("uci") && !leases);
 
     /* Profiles the child refused, or a record the catalog refuses, make the
@@ -278,7 +289,7 @@ int main(void)
     assert(atomic_load(&import_state) == IMPORT_READ);
     set_material_destroy();
     assert(!import_timer && atomic_load(&import_state) == IMPORT_IDLE &&
-           !saved("10000000-0000-0000-0000-000000000006") && reads == 12);
+           !saved("10000000-0000-0000-0000-000000000006") && reads == 13);
 
     locale_deinit();
     assert(!system("rm -rf profiles") && !fchdir(original) && !close(original) && !rmdir(directory));
