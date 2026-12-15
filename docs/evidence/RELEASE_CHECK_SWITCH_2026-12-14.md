@@ -104,21 +104,24 @@ leading zero in the length.
 [`image/version.sh`](../../image/version.sh) names every image
 ([record](VERSION_IDENTITY_2026-12-14.md)). A release build is
 `MAJOR.MINOR.PATCH` and never `0.0.0`. Every other build is a test
-build, `0.0.0-test+COMMIT`. The parser applies that release grammar to
-the stable version and to the installed one. It refuses a stable
+build, `0.0.0-test+COMMIT`. The touchscreen and the Web API pass the
+installed version as `DENEB_VERSION`, which
+[`common/deneb_version.cmake`](../../common/deneb_version.cmake) sets to
+the same string as `/etc/deneb/version`. The parser applies that
+release grammar to the stable version and to the installed one. It refuses a stable
 `0.0.0`. On a test build it reports the newest release and says that
 this build cannot be compared; a release build compares. No build is a
 release until the release process of Phase 4 item 9 sets the version.
 
 ## Checks
 
-Run on a Debian host on 2026-12-14, and again on 2026-12-15 after rebasing onto main:
+Run on a Debian host on 2026-12-14, and again on 2026-12-15 after rebasing onto main (7b90001):
 
 | Check | Result |
 | --- | --- |
-| `ctest --test-dir build/ci-ui` (28 tests, including the new parser test and the touchscreen fixture with a mock client) | Passed |
+| `ctest --test-dir build/ci-ui` (30 tests, including the new parser test and the touchscreen fixture with a mock client) | Passed |
 | Parser test built with `-fsanitize=address,undefined` | Passed |
-| `ctest --test-dir build/ci-web` (20 tests, including the browser, HTTPS, route and RAM preview fixtures). The route test reads the release route from the source route table. lighttpd refuses that POST over HTTP, and over HTTPS without the Web header, before it reaches the API, so the result does not depend on the switch. The HTTPS test serves six image assets without the release script, and the browser test renders Settings with and without it | Passed |
+| `ctest --test-dir build/ci-web` (21 tests, including the browser, HTTPS, route and RAM preview fixtures). The route test reads the release route from the source route table. lighttpd refuses that POST over HTTP, and over HTTPS without the Web header, before it reaches the API, so the result does not depend on the switch. The HTTPS test serves six image assets without the release script, and the browser test renders Settings with and without it | Passed |
 | `ctest` for the connector with and without image storage | Passed |
 | Touchscreen built with administration, with the release option and as the RAM preview | Built. Only the release build contains `--check-release` |
 | Web API built with administration, then with the release option | Built. Only the release build contains the route |
