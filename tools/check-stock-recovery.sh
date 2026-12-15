@@ -38,7 +38,8 @@ crc32() {
 compare_flash() {
     local scratch=$1 before=$2 after=$3 mode=$4 file label
     local size=$((0x2000000)) firmware=$((0x50000)) user=$((0x1f80000))
-    local span=$((0x1440000)) region=prefix target=${5:-stock}
+    local stock_prefix=$((0x1440000)) region=prefix target=${5:-stock}
+    local span=$stock_prefix
     if [[ $mode == --compare-preboot ]]; then
         # Use the verified payload length, without rounding to an erase block.
         span=$(stat -c %s "$scratch/payload")
@@ -67,10 +68,21 @@ compare_flash() {
     fi
     if cmp -s -n "$span" -i "$firmware" "$scratch/before" "$scratch/after"; then
         echo "$region=unchanged ${target^} already matched. No write shown."
+        return
     else
         [[ $? == 1 ]] || fail "cannot compare the previous firmware $region"
-        echo "$region=changed_to_${target,,} Previous firmware $region differed. Boot unverified."
     fi
+    # The earlier dump may already contain stock up to the overlay. In
+    # that case a payload change can come from the trailer alone.
+    if [[ $target == stock && $region == payload ]]; then
+        if cmp -s -n "$stock_prefix" -i "$firmware" "$scratch/before" "$scratch/after"; then
+            echo 'payload=trailer_only Stock prefix already matched. Payload changes confined to the 179-byte trailer. Boot unverified.'
+            return
+        else
+            [[ $? == 1 ]] || fail 'cannot compare the previous firmware prefix'
+        fi
+    fi
+    echo "$region=changed_to_${target,,} Previous firmware $region differed. Boot unverified."
 }
 
 verify_archive() {

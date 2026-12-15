@@ -102,10 +102,32 @@ put_byte after.bin $((0x1490000)) T
 put_byte after.bin $((0x1490000 + 179)) P
 verify_archive "${preboot[@]}" > log
 grep -Fxq 'Protected regions unchanged. All 21233843 payload bytes match stock. Capture time unverified.' log
-[[ $(tail -n1 log) == 'payload=changed_to_stock Previous firmware payload differed. Boot unverified.' ]]
+trailer_only='payload=trailer_only Stock prefix already matched. Payload changes confined to the 179-byte trailer. Boot unverified.'
+[[ $(tail -n1 log) == "$trailer_only" ]]
 put_byte before.bin $((0x1490000)) T
 verify_archive "${preboot[@]}" > log
 [[ $(tail -n1 log) == 'payload=unchanged Stock already matched. No write shown.' ]]
+
+# Changing only the last trailer byte leaves the stock prefix intact.
+put_byte before.bin $((0x1490000 + 178)) X
+compare_flash "$tmp" before.bin after.bin --compare-preboot > log
+[[ $(tail -n1 log) == "$trailer_only" ]]
+# A failed prefix read must never be classified as a change.
+(
+    cmp() {
+        if [[ $2 == -n && $3 == 21233664 ]]; then return 2; fi
+        command cmp "$@"
+    }
+    reject_dump 'cannot compare the previous firmware prefix' --compare-preboot > log
+    if grep -q '^payload=' log; then fail 'claimed a result on a prefix read error'; fi
+)
+put_byte before.bin $((0x1490000 - 1)) X
+for marker in X Z; do
+    put_byte before.bin $((0x1490000 + 178)) "$marker"
+    compare_flash "$tmp" before.bin after.bin --compare-preboot > log
+    [[ $(tail -n1 log) == 'payload=changed_to_stock Previous firmware payload differed. Boot unverified.' ]]
+done
+put_byte before.bin $((0x1490000 - 1)) K
 for offset in 0 89 178; do
     cp before.bin after.bin
     put_byte after.bin "$((0x1490000 + offset))" X
