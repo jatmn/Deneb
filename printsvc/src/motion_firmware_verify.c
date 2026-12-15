@@ -106,7 +106,8 @@ typedef enum {
     VERIFY_CACHE,
     VERIFY_RESTORE,
     VERIFY_UNCONFIRMED,
-    VERIFY_RECEIPT_EXISTS
+    VERIFY_RECEIPT_EXISTS,
+    VERIFY_STAGE_UNCONFIRMED
 } verify_result_t;
 
 #if defined(DENEB_AVR_PROBE_ONLY) + defined(DENEB_AVR_INSPECT_ONLY) + \
@@ -868,6 +869,17 @@ static verify_result_t verify_flash_sparse(const peer_t *peer, uint8_t *sequence
 
 #endif
 
+#if !defined(DENEB_AVR_FIXED_SESSION) || defined(DENEB_AVR_VERIFY_INSTALLED)
+static bool sync_fd(int fd)
+{
+    int rc;
+    do {
+        rc = fsync(fd);
+    } while (rc < 0 && errno == EINTR);
+    return rc == 0;
+}
+#endif
+
 #ifndef DENEB_AVR_FIXED_SESSION
 static bool validate_cache_fd(void)
 {
@@ -879,15 +891,6 @@ static bool validate_cache_fd(void)
         return false;
     struct stat st;
     return fstat(CACHE_FD, &st) == 0 && S_ISREG(st.st_mode);
-}
-
-static bool sync_fd(int fd)
-{
-    int rc;
-    do {
-        rc = fsync(fd);
-    } while (rc < 0 && errno == EINTR);
-    return rc == 0;
 }
 
 static bool sync_parent_dir(const char *path)
@@ -1171,21 +1174,43 @@ static verify_result_t receipt_directory(int *out)
     return VERIFY_MATCH;
 }
 
+/* Serial locks exclude other verifiers. This catches an earlier replacement,
+ * but the name check and rename or unlink are separate operations. We rely
+ * on the trusted directory excluding other writers between those calls. */
+static bool same_receipt_stage(int dir, const struct stat *created)
+{
+    struct stat staged;
+    return fstatat(dir, RECEIPT_STAGE, &staged, AT_SYMLINK_NOFOLLOW) == 0 &&
+           staged.st_nlink == 1 && staged.st_dev == created->st_dev &&
+           staged.st_ino == created->st_ino;
+}
+
 static verify_result_t publish_receipt(int dir)
 {
     static const char record[] = DENEB_MOTION_FW_SHA256 "\n";
     int fd = openat(dir, RECEIPT_STAGE, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd < 0)
         return errno == EEXIST ? VERIFY_RECEIPT_EXISTS : VERIFY_CACHE;
-    bool ready = write(fd, record, sizeof(record) - 1) == sizeof(record) - 1 && fsync(fd) == 0;
+    bool ready = write(fd, record, sizeof(record) - 1) == sizeof(record) - 1 && sync_fd(fd);
+    struct stat created;
+    bool identified = fstat(fd, &created) == 0 && created.st_nlink == 1;
+    if (close(fd) != 0)
+        ready = false;
+    if (!identified)
+        return VERIFY_STAGE_UNCONFIRMED;
+
     verify_result_t result = VERIFY_CACHE;
-    if (close(fd) == 0 && ready) {
+    if (ready) {
+        if (!same_receipt_stage(dir, &created))
+            return VERIFY_STAGE_UNCONFIRMED;
         if (renameat2(dir, RECEIPT_STAGE, dir, DENEB_MOTION_FW_NAME, RENAME_NOREPLACE) == 0)
-            return fsync(dir) == 0 ? VERIFY_MATCH : VERIFY_UNCONFIRMED;
+            return sync_fd(dir) ? VERIFY_MATCH : VERIFY_UNCONFIRMED;
         if (errno == EEXIST)
             result = VERIFY_RECEIPT_EXISTS;
     }
-    (void)unlinkat(dir, RECEIPT_STAGE, 0);
+    /* A leftover staging entry blocks the next supervised readback. */
+    if (!same_receipt_stage(dir, &created) || unlinkat(dir, RECEIPT_STAGE, 0) != 0 || !sync_fd(dir))
+        return VERIFY_STAGE_UNCONFIRMED;
     return result;
 }
 #endif
@@ -1366,6 +1391,7 @@ int main(int argc, char **argv)
         [VERIFY_CACHE] = "Cannot create first controller receipt",
         [VERIFY_RECEIPT_EXISTS] = "Controller receipt or staging file already exists",
         [VERIFY_UNCONFIRMED] = "Controller receipt published but directory sync failed",
+        [VERIFY_STAGE_UNCONFIRMED] = "Controller receipt staging cleanup unconfirmed",
 #endif
 #ifdef DENEB_AVR_CAN_PROGRAM
         [VERIFY_PROGRAM] = "Controller flash programming failed",

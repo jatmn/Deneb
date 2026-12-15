@@ -1047,9 +1047,53 @@ static void installed_receipt_tests(const char *writer, const char *binary,
     run_pty_case_ex(binary, args, hex, true, NULL, dir, "file", O_RDWR, false,
                     SIM_INSTALLED_VERIFY, refused, 14);
     assert(access(path, F_OK) < 0 && errno == ENOENT);
+    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
+
+    /* A stopped verifier may leave even a complete digest in staging. It
+     * must neither authorize startup nor be reused by another readback. */
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, "stop-after-sync", O_RDWR, false,
+                    SIM_INSTALLED_VERIFY, "", 99);
+    assert(deneb_motion_firmware_check_cache(hex, path, hash) == DENEB_MOTION_FW_PROGRAM_REQUIRED);
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
+                    SIM_INSTALLED_PREFLIGHT, exists, 17);
+    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_size == 65);
+    assert(unlinkat(root, stage, 0) == 0);
+
+    const char *uncertain = "Controller receipt staging cleanup unconfirmed\n";
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, "all", O_RDWR, false,
+                    SIM_INSTALLED_VERIFY, uncertain, 18);
+    assert(lstat(path, &st) < 0 && errno == ENOENT);
+    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
+
+    /* An extra link makes the stage ineligible for publication or removal. */
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, "link-stage", O_RDWR, false,
+                    SIM_INSTALLED_VERIFY, uncertain, 18);
+    assert(lstat(path, &st) < 0 && errno == ENOENT);
+    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_nlink == 2);
+    assert(unlinkat(root, stage, 0) == 0);
+    assert(unlinkat(root, "receipt-dir/saved", 0) == 0);
+
+    /* A replacement that points back to the same file must survive both
+     * publication and cleanup attempts without becoming the receipt. */
+    const char *replace[] = { "replace-stage", "replace-and-fail" };
+    for (size_t i = 0; i < sizeof(replace) / sizeof(replace[0]); ++i) {
+        run_pty_case_ex(binary, args, hex, true, NULL, dir, replace[i], O_RDWR, false,
+                        SIM_INSTALLED_VERIFY, uncertain, 18);
+        assert(lstat(path, &st) < 0 && errno == ENOENT);
+        assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode));
+        assert(unlinkat(root, stage, 0) == 0);
+        assert(unlinkat(root, "receipt-dir/saved", 0) == 0);
+    }
+
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, "interrupt", O_RDWR, false,
+                    SIM_INSTALLED_VERIFY, "ATmega2560 application image bytes verified by readback\n", 0);
+    assert(deneb_motion_firmware_check_cache(hex, path, hash) == DENEB_MOTION_FW_CACHE_MATCH);
+    assert(unlink(path) == 0);
     run_pty_case_ex(binary, args, hex, true, NULL, dir, "1", O_RDWR, false,
                     SIM_INSTALLED_VERIFY, "Controller receipt published but directory sync failed\n", 16);
     assert(deneb_motion_firmware_check_cache(hex, path, hash) == DENEB_MOTION_FW_CACHE_MATCH);
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
+                    SIM_INSTALLED_PREFLIGHT, exists, 17);
     assert(unlink(path) == 0);
     run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
                     SIM_INSTALLED_VERIFY, "ATmega2560 application image bytes verified by readback\n", 0);
