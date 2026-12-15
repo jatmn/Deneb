@@ -3,8 +3,9 @@
 **TARGET · RAM read PASSED, recovery BLOCKED, 2026-12-13.** On one
 UltiMaker 2+ Connect the bootloader count and both Deneb digests
 matched the [pinned stock application](STOCK_RECOVERY_PREFLIGHT_2026-12-11.md#files-and-offsets)
-in one boot. This passed [Phase 0 item 3](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline)
-on this printer. It did not exercise a restore.
+in one boot. Only the RAM read prerequisite passed. This run did not
+exercise a restore. [Phase 0 item 3](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline)
+remains open.
 
 ## HOST — build and preparation
 
@@ -78,7 +79,8 @@ could not be predicted.
 
 ## Remaining work
 
-The existing system restarted without recovery. A supervised restore,
+The existing installation restarted without a restore. USB recovery
+and return to stock after installation were **BLOCKED**. A supervised restore,
 functional verification and an owner procedure still required separate
 evidence. The [write conditions](STOCK_RECOVERY_PREFLIGHT_2026-12-11.md#remaining-supervised-gates)
 and owner approval remained mandatory.

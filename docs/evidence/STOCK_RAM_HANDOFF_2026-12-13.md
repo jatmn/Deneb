@@ -83,5 +83,6 @@ yielded `458213e4` and the [pinned SHA-256](STOCK_RECOVERY_PREFLIGHT_2026-12-11.
 
 The [new build](../../image/README.md#step-2-diagnostic-build) required
 a separately approved [single-session test](../../image/README.md#step-2-measurements)
-with all three values matching for [Phase 0 item 3](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline).
+with all three values matching. This RAM check was a prerequisite for
+[Phase 0 item 3](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline).
 The reconnect exception ended here. No write was authorized.

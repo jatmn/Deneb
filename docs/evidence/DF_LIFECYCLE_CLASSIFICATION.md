@@ -36,8 +36,13 @@ The API binary included the bridge (`web/src/df_bridge.c` and
 `/cluster-api/v1/printers` and `/cluster-api/v1/print_jobs` for status,
 upload and start. Pause, resume, abort and force shared local job-action
 rules. The connector's `df_is_guid()` accepted lowercase hexadecimal
-UUIDs for `job_instance_uuid` and `action_id`. Uppercase input lacked
-supporting cloud evidence.
+UUIDs for `job_instance_uuid` and `action_id`. Keep this rule unless stock
+source or captured Digital Factory traffic establishes support for
+uppercase. Local UUID handling alone cannot establish the cloud grammar.
+
+Removing or disabling cloud pairing cannot count as completing the
+native migration. Dropping the feature requires a separate product
+decision. Keep the bridge until equivalent behavior is demonstrated.
 
 ## 2026-06-13 · Pairing and reconnect
 

@@ -86,3 +86,21 @@ and both labels. A real ZeroMQ loop with private IPC and a pseudo-terminal
 showed live values, loss on hangup, continued unavailability with only
 the replacement link's nozzle report, recovery on its bed report and
 a persistent simulated thermal fault.
+
+## Printer acceptance procedure
+
+**PLANNED for this profile.** Require an owner present and a checksummed
+manual full build. Follow the [RAM-only precautions](OPENWRT_25.12.6_CONTROLS_2026-12-11.md#target--ram-boot)
+for USB timing and the six-region baseline. Keep recovery files off the
+stick. No motion, heating or GPIO experiments. Stop on any alert or
+unexpected command.
+
+1. Verify read-only flash, no mounted MTD, both expected startup processes
+   and no active network services listed above.
+2. Confirm touch feedback and that the service owns the motion UART.
+   Match the displayed readings to actual controller reports published by
+   the service. A screen of defaults fails.
+3. Record image size, available RAM and per-process memory. Remove USB
+   and leave reset released. Returning to installed firmware requires
+   separate owner approval. Compare the same six regions afterward and
+   retain only sanitized observations.

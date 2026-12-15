@@ -109,10 +109,12 @@ write, motion or heating was requested.
 
 ## HOST — why the USB check stopped
 
-Calibration ended prompts with LF and CR. The real prompt ended idle.
-Its nine symbols matched both full loads and the CRC reply. The message,
-separator and first eight prompt symbols matched a 23-symbol sequence
-seen eleven times in calibration. Only the last symbol failed.
+The calibration generator appended LF and CR to its prompt. The bootloader
+instead waited for input. The same nine-symbol prompt followed both full
+loads and the CRC reply. The message, separator and first eight prompt
+symbols matched a 23-symbol sequence seen eleven times in calibration.
+The last symbol fell outside the reader's pattern. This receiver mismatch
+left physical USB shutdown unconfirmed.
 
 **SOURCE** The [reference command](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/common/cmd_usb.c#L497-L500)
 prints before calling stop and discards the result. The [EHCI driver](https://github.com/OnionIoT/omega2-bootloader/blob/aa4d13314f6e2553d8aaf871acb6bd2643b32199/drivers/ehci-hcd.c#L833-L836)

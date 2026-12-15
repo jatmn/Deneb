@@ -2,7 +2,7 @@
 
 **SOURCE + HOST, 2026-12-12.** The original diagnostic had no printer
 run yet. The [previous transfer](STOCK_RAM_READ_2026-12-12.md) had
-failed. [Attempt 21](STOCK_RAM_HANDOFF_2026-12-13.md) later exposed the
+**FAILED**. [Attempt 21](STOCK_RAM_HANDOFF_2026-12-13.md) later exposed the
 handoff limitation.
 
 ## Why measure in Deneb
@@ -67,4 +67,8 @@ serial ownership and six baseline comparisons. The proposed test
 required unambiguous loads, USB stop and Deneb integrity after both
 loads before entry. Only one complete report from that boot could
 supply all three [offline checks](STOCK_RECOVERY_PREFLIGHT_2026-12-11.md#offline-checks).
-This assumed a trusted diagnostic and console and authorized no write.
+Missing, partial, duplicate or conflicting reports fail. The SHA-256 of
+the bytes in RAM must match the pinned application digest independently
+of the staged file. Stop if any command, destination, transfer or integrity
+check is ambiguous. Only Deneb may run. A match covers the RAM read alone,
+assumes a trusted diagnostic and console and authorizes no flash operation.

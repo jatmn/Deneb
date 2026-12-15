@@ -35,7 +35,7 @@ again restored Home without alerts. Replay stopped the first reader
 before transmission. Resetting the adapter restored Linux 4.14.81
 contact on the expected board, USB absent. Six hashes matched baseline
 before and after, excluding the overlay. No flash write, motion or
-heating was requested. Recovery remained **BLOCKED**.
+heating was requested. USB recovery and return to stock remained **BLOCKED**.
 
 ## HOST — replaying the transfer
 

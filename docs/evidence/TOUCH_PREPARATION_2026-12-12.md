@@ -6,12 +6,18 @@
 
 At this revision the touchscreen, Web API and Digital Factory fallback used
 `deneb.system.material_guid` and `deneb.system.nozzle_size`. The image did
-not import legacy `ultimaker.option` values. The [Digital Factory fixture](../../dfsvc/tests/test_response.c)
+not import legacy `ultimaker.option` values. The [installation policy](../PLATFORM_MODERNIZATION_ROADMAP.md)
+requires a full wipe from either stock firmware or old Deneb.
+The [Digital Factory fixture](../../dfsvc/tests/test_response.c)
 passed with conflicting fake UCI values with and without image storage.
 Built-ins won collisions. For case-insensitive matches between imports,
 the highest version won, then the first GUID spelling in byte order.
 Tests passed with signed and unsigned `char`, including ties and invalid
-label bytes. No printer restart or paired cloud check ran.
+label bytes.
+
+**BLOCKED** for live material confirmation. After restarting an installed
+image, verify that the chosen profile persists and matches the touchscreen,
+Cura and paired Digital Factory status.
 
 The [browser](../../ui/src/material_browser.h) groups built-in choices
 and imported profiles by brand, material type and color. The catalog

@@ -6,8 +6,9 @@ initial tests covered existing, already mounted storage. The December 12
 follow-up simulated selecting a partition and reformatting.
 
 On the [2026-12-12 RAM boot](OPENWRT_25.12.6_MONITOR_2026-12-12.md),
-the monitor reported two partitions and no writable volume. The check
-below covers inventory only. No card was mounted or enrolled.
+the monitor reported two partitions and no writable volume. This **TARGET**
+check covered inventory only. No card was mounted or enrolled. Writable storage
+and card acceptance remained **BLOCKED**.
 
 ## What runs
 
@@ -103,7 +104,8 @@ writable partitions in order, ext4 before VFAT. It compared each open
 device with sysfs, checked the detached mount, free space and directories,
 then rechecked the card and empty mount point before attachment. First use
 and matching identities required no prompt. A replacement required
-**Use as is**. A lease could still fail after that choice.
+**Use as is**. Mounting relies on trusting the inserted medium for
+filesystem parsing. A lease could still fail after that choice.
 
 The [storage fixture](../../printsvc/tests/test_sd_card.c) passed in Debug
 and under AddressSanitizer and UndefinedBehaviorSanitizer with image storage.
@@ -126,9 +128,22 @@ assigned 2,097,152 to logs and 5,713,300 to data. It rechecked the card
 between stages, simulated both writable mounts and acquired a new lease
 without restarting.
 
-**Limits.** No real mount, format or detach ran. Enumeration alone does
-not prove writable storage. These tests did not cover real replacement,
-receipt restore, content retention across reset, cold boot, power loss,
-or every writer during removal. A card ID detects ordinary replacement
-without authenticating the medium. Physical formatting tests require
-authorized disposable media.
+## Remaining gates
+
+**BLOCKED on target.** The fixtures performed no real mount, detach or
+format. At this revision neither interface could format a card. The
+destructive backend and its hardware tests remained outstanding.
+
+- Confirm kernel enumeration of the physical card and ID, actual capacity
+  near 4 GB, selection of the first writable partition and cold boot.
+- Verify **Use as is** with a real replacement, receipt backup and restore,
+  and preservation of unrelated card contents across reset. A card ID
+  detects ordinary replacement without authenticating the medium.
+- Test automatic blank-card setup and confirmed Web and touchscreen
+  formatting only on authorized disposable media. Check prompts, full-card
+  scanning, no erasure before confirmation, exclusion during jobs and
+  uploads, replacement, failures between stages and power loss. Verify the
+  1 GiB log partition and remaining data partition after restart.
+- During removal or forced unmount, check jobs, uploads, logs, settings,
+  history and material writers. Verify that card data never falls back
+  to internal flash.
