@@ -95,14 +95,10 @@ static void dismiss_cb(lv_event_t *e)
     if (notice_screen_close_if_cleared())
         return;
     if (kind == NOTICE_INTERRUPTED) {
-        /* The service forgets the notice. The print stays over. */
-        /* Stay on the notice if the service did not confirm. */
-        if (backend_send_command(DENEB_COMMAND_VERB_DISMISS_NOTICE, "{}") != 0) {
-            if (interrupted_pending())
-                return;
-        } else {
-            interrupted_dismissed = true;
-        }
+        /* A failed request leaves dismissal unconfirmed until a live clear. */
+        if (backend_send_command(DENEB_COMMAND_VERB_DISMISS_NOTICE, "{}") != 0)
+            return;
+        interrupted_dismissed = true;
     } else if (kind == NOTICE_UPDATE) {
 #if defined(DENEB_IMAGE_BOOT) && !defined(DENEB_STATUS_ONLY)
         int dir = open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
