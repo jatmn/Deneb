@@ -23,14 +23,20 @@ timeout 30 xz --memlimit-decompress=64MiB --format=lzma -dc "$tmp/kernel" |
 echo 'PASS: printer SquashFS contains the pinned controller file and matches the kernel and audited DTB'
 
 if [[ $# == 4 ]]; then
-    # Read just the service binaries and startup scripts from the exact
-    # checked snapshot. Never extract paths, mount it or run a member.
+    # Match the first-boot inputs audited by check-image-policy.sh and
+    # build.sh against the final filesystem, including the preinit hooks
+    # that run before network startup. Never mount it or run a member.
     [[ -d $4 && ! -L $4 ]] || fail 'expected audited installed root directory'
     for member in usr/bin/deneb-{printsvc,storage-status,ui,api,mdns,dfsvc} usr/sbin/deneb-motion-firmware-verify \
-                  etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc}; do
+                  etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc} usr/libexec/deneb-web-certificate \
+                  etc/config/{network,wireless,dropbear,deneb} etc/deneb/lighttpd.conf \
+                  lib/preinit/{00_preinit.conf,10_indicate_preinit,30_failsafe_wait,40_run_failsafe_hook}; do
         expected="$4/$member"
         [[ -f $expected && ! -L $expected ]] || fail "expected regular installed file: $member"
-        [[ -x $expected ]] || fail "installed file is not executable: $member"
+        # Preinit sources its hooks. Only programs and init scripts need +x.
+        if [[ $member == usr/* || $member == etc/init.d/* ]]; then
+            [[ -x $expected ]] || fail "installed file is not executable: $member"
+        fi
         # Bound the scratch file even for an oversized member. Keep read
         # failures distinct from cmp exiting early on different bytes.
         bytes=$(stat -c %s -- "$expected")

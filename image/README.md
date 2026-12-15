@@ -195,6 +195,10 @@ controller firmware, compressed kernel and exact device tree. It compares
 the embedded print service, storage tool, UI, API, discovery service,
 Digital Factory connector, controller verifier
 and six startup scripts with the files in the audited build directory.
+It also compares network, wireless, SSH and Deneb defaults, the wired
+preinit configuration and hooks, the Web configuration and the certificate
+helper. The comparison checks file contents. Startup behavior still
+requires a printer test.
 `installed_layout_bytes` records the whole candidate size. The gap to
 the partition end is an upper bound on space for storage. Erase-block
 alignment and filesystem overhead reduce usable space. This check cannot
@@ -307,6 +311,25 @@ Use an independently trusted public key. The checker reads the archive as
 bytes without extracting it. This authenticates the copy on the host.
 Neither printer menu performs this check. Keep the private key off the
 printer and out of the package.
+
+When the receiving host has both signed inputs, check them together.
+The [handoff check](../tools/check-first-install.sh) verifies the detached
+signature and compares the same archive snapshot with the independent
+rebuild. It reads four named members from the trusted rebuild only.
+Keep the resulting checksum list outside the staging directory.
+
+```sh
+bash tools/check-first-install.sh --handoff "$archive_dir/Deneb_verify_only.img" \
+    "$archive_dir/Deneb_verify_only.img.sig" "$signed_dir/test.deneb" \
+    "$test_public_key" > "$private_dir/members.sha256" &&
+    (cd "$staging_dir" && sha256sum --strict --check "$private_dir/members.sha256")
+```
+
+Use absolute directory paths and a fresh private staging directory.
+Check the four regular files after transfer. Stop on any failure.
+The list covers the bytes of the entry script, manifest, firmware
+and compatibility metadata. It cannot detect extra files, authenticate
+itself or protect a later change to a staged file.
 
 The builder accepts only `--verify-only`. Its tar uses the installed
 stock system's test mode. Keep it out of both menus. Stock stops

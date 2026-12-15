@@ -20,11 +20,16 @@ be32 "0x$(crc32 header)" | dd of=header bs=1 seek=4 conv=notrunc status=none
 path=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
 mkdir -p "root/$(dirname "$path")"
 cp "$here/../motion-controller/stock/cygnus-marlin.hex" "root/$path"
-mkdir -p root/{usr/bin,usr/sbin,etc/init.d}
+mkdir -p root/{usr/bin,usr/sbin,usr/libexec,etc/init.d,etc/config,etc/deneb,lib/preinit}
 for member in usr/bin/deneb-{printsvc,storage-status,ui,api,mdns,dfsvc} usr/sbin/deneb-motion-firmware-verify \
-              etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc}; do
+              etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc} usr/libexec/deneb-web-certificate; do
     printf 'fixture %s\n' "$member" > "root/$member"
     chmod 755 "root/$member"
+done
+defaults=(etc/config/{network,wireless,dropbear,deneb} etc/deneb/lighttpd.conf
+          lib/preinit/{00_preinit.conf,10_indicate_preinit,30_failsafe_wait,40_run_failsafe_hook})
+for member in "${defaults[@]}"; do
+    printf 'fixture %s\n' "$member" > "root/$member"
 done
 pack_candidate() {
     mksquashfs root fs -noappend -no-progress -processors 1 >/dev/null
@@ -42,6 +47,15 @@ mv "root/$member" saved
 pack_candidate
 mv saved "root/$member"
 reject_payload "cannot read SquashFS member: $member"
+# Repack a diverging first-boot configuration with valid image framing.
+# Restore the audited directory before checking the embedded bytes.
+for changed in "${defaults[@]}" usr/libexec/deneb-web-certificate; do
+    cp -p "root/$changed" saved
+    printf X | dd of="root/$changed" bs=1 conv=notrunc status=none
+    pack_candidate
+    mv saved "root/$changed"
+    reject_payload "installed payload mismatch: $changed"
+done
 pack_candidate
 mkdir scratch
 export TMPDIR="$PWD/scratch"
@@ -183,6 +197,37 @@ cat > expected-call <<'CALL'
 /sbin/sysupgrade -T -n "$candidate" || fail 'stock image check'
 CALL
 grep 'sysupgrade' "$script" | grep -v '^check ' | diff -u expected-call -
+
+# A receiving host with both signed inputs can bind the transferred files
+# to one independently authenticated rebuild. Nothing on stdout on refusal.
+reject_handoff() {
+    local reason=$1
+    shift
+    if compare --handoff "$@" >members 2>log; then fail "accepted $reason"; fi
+    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
+    [[ ! -s members ]] || fail 'published member digests on rejection'
+}
+reject_handoff 'usage:' copy.img "$sig" public
+reject_handoff 'separate files' copy.img "$sig" signed/test.deneb alias.img
+reject_handoff "$invalid" copy.img bad.sig signed/test.deneb public
+reject_handoff 'invalid signature' copy.img "$sig" image public
+reject_handoff "$differs" copy.img "$sig" newer/test.deneb public
+if compare --handoff copy.img "$sig" signed/test.deneb public >/dev/full 2>log; then
+    fail 'handoff succeeded with a full output device'
+fi
+grep -Fq 'cannot write handoff manifest' log || { cat log >&2; fail 'expected a manifest write failure'; }
+if grep -q '^PASS:' log; then fail 'reported success after a manifest write failure'; fi
+TAR_OPTIONS=--invalid-option compare --handoff copy.img "$sig" signed/test.deneb public >members 2>log
+grep -Fq "matches signature and rebuild ($(stat -c %s copy.img) bytes, SHA-256 $sha)" log
+(
+    cd verify/extracted
+    sha256sum update.sh manifest.txt firmware.bin legacy.info | cmp - ../../members
+    sha256sum --strict --check ../../members
+    cp update.sh ../original
+    printf X | dd of=update.sh bs=1 conv=notrunc status=none
+    if sha256sum --strict --check ../../members >/dev/null 2>&1; then fail 'changed staged entry'; fi
+    mv ../original update.sh
+)
 
 # Change a single byte of each member without altering the tar headers.
 for member in update.sh firmware.bin; do
