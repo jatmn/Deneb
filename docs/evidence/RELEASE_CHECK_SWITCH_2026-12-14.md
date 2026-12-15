@@ -107,13 +107,13 @@ give an image a three-number version.
 
 ## Checks
 
-Run on a Debian host on 2026-12-14:
+Run on a Debian host on 2026-12-14, and again on 2026-12-15 after rebasing onto main:
 
 | Check | Result |
 | --- | --- |
-| `ctest --test-dir build/ci-ui` (26 tests, including the new parser test and the touchscreen fixture with a mock client) | Passed |
+| `ctest --test-dir build/ci-ui` (28 tests, including the new parser test and the touchscreen fixture with a mock client) | Passed |
 | Parser test built with `-fsanitize=address,undefined` | Passed |
-| `ctest --test-dir build/ci-web` (19 tests, including the browser, HTTPS and RAM preview fixtures). The HTTPS test serves six image assets without the release script, and the browser test renders Settings with and without it | Passed |
+| `ctest --test-dir build/ci-web` (20 tests, including the browser, HTTPS, route and RAM preview fixtures). The route test reads the release route from the source route table. lighttpd refuses that POST over HTTP, and over HTTPS without the Web header, before it reaches the API, so the result does not depend on the switch. The HTTPS test serves six image assets without the release script, and the browser test renders Settings with and without it | Passed |
 | `ctest` for the connector with and without image storage | Passed |
 | Touchscreen built with administration, with the release option and as the RAM preview | Built. Only the release build contains `--check-release` |
 | Web API built with administration, then with the release option | Built. Only the release build contains the route |
