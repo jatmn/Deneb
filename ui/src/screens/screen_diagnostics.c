@@ -200,9 +200,9 @@ static void fan_toggle_cb(lv_event_t *e)
 static void *write_summary(void *unused)
 {
     (void)unused;
-#if defined(DENEB_USB_MEDIA) && defined(DENEB_RAM_PREVIEW)
-    /* Unreachable: the preview's export button does nothing, and the
-     * preview has no writable USB mount to save through. */
+#if !defined(DIAGNOSTICS_USB_EXPORT)
+    /* Unreachable: export_summary_cb returns early under the same switch,
+     * and the RAM preview has no writable USB mount to save through. */
     deneb_export_result_t result = DENEB_EXPORT_FAILED;
 #elif defined(DENEB_USB_MEDIA)
     char json[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
