@@ -85,6 +85,74 @@ list. A newer commit with a changed archive helper failed before the
 helper ran or an inventory was published. Restoring the matching helper
 allowed the older build's inventory to succeed.
 
+### Source records and kernel identity on 2026-12-14
+
+Status: **HOST** and **SOURCE** only. No OpenWrt build ran locally and
+nothing was published.
+
+The CI artifacts of `e0fe884` and `6fef9f6` were inspected offline. Both
+initramfs APK databases list 100 packages, each with a license field and an
+origin. Every origin maps to an OpenWrt recipe under `package/`, a feed
+recipe or a Deneb recipe. OpenWrt 25.12.6 writes feed origins as
+`feeds/packages/feeds/packages/PATH`. Its CycloneDX option
+(`CONFIG_JSON_CYCLONEDX_SBOM`, off in this build) records names, versions,
+split license words and CPE identifiers. It has no source location or
+archive hash, and it adds a random serial number and the current time, so
+Deneb does not use it.
+
+The kernels of both builds contain `Linux version 6.12.112
+(runner@ip-10-0-129-94)` and `(runner@ip-10-0-142-50)`. The kernel
+timestamp comes from the OpenWrt revision and was the same in both.
+`CONFIG_KERNEL_BUILD_USER` and `CONFIG_KERNEL_BUILD_DOMAIN` were empty, so
+Linux recorded the runner's user and host name. The build now sets
+OpenWrt's buildbot values `builder` and `buildhost` and fails unless the
+shipped kernel names `builder@buildhost`. The check rejected the
+`e0fe884` image and accepted a copy with the banner replaced.
+
+`/etc/apk/keys/public-key.pem` differs between the two images: OpenWrt
+makes a new package signing key for each build and `base-files` installs
+its public half. The RAM image hash, and with it the build identifier in
+`build.json`, therefore still changes between builds of one commit. The
+Deneb version string is the 12-character commit, and the remaining
+inventory files take no time, host or path. Two builds of the same commit
+have not been compared.
+
+The first CI image build of this change failed on `fstools`. OpenWrt's
+package scan names git snapshots with the full commit
+(`fstools-2026.05.23~16718b6e3c0f….tar.zst`), because `version_abbrev` in
+`rules.mk` does not shorten during the scan. The download uses the
+8-character form (`fstools-2026.05.23~16718b6e.tar.zst`). The build no
+longer reads the scan. It asks each recipe for `PKG_SOURCE`, `PKG_HASH`
+and `PKG_MIRROR_HASH` (or `LINUX_SOURCE` and `LINUX_KERNEL_HASH`) through
+OpenWrt's `var.NAME` target, and requires the archive to match the pinned
+hash. In a checkout of the pinned OpenWrt revision, with the `e0fe884`
+configuration and Deneb recipes, those queries resolved all 98 installed
+OpenWrt and Deneb packages in 7 seconds. Their archives include 20 git
+snapshots. The two feed packages were not part of that check.
+
+CI run 49458959479 then built `18fea47` (merge revision `30a95e3`) and
+wrote source records for all 100 installed packages. Run offline on that
+artifact, the inventory now lists for each Deneb package the paths its
+recipe takes from `deneb-src`. For example, `deneb-ui` lists `common` and
+`ui`. `deneb-controller-firmware` lists its notice and
+`LICENSES/GPL-3.0-or-later.txt` as sources and names the HEX separately
+as stock controller firmware built by UltiMaker.
+
+[The inventory self-test](../../image/inventory-selftest.sh) passed with
+synthetic recipes that answer the same query, archives, a feed link and
+Git checkouts of the OpenWrt tree and the feed. It checked records for
+OpenWrt, git snapshot, feed, Deneb, controller firmware, kernel, C
+library and compiler runtime packages, change flags for an edited feed
+recipe and an added kernel file, the SPDX locators and notes, the Deneb
+paths read from recipes, and the `SOURCES.txt` lines. It rejected a
+missing or empty license, a missing, private, parent or unknown origin,
+an absent or broken recipe, an unknown toolchain package, a missing,
+linked or changed archive, an unpinned snapshot, a moved feed link, a
+missing `sources.json`, a missing Deneb recipe and records with a
+missing recipe or change flag, an archive without a digest, an extra or
+missing package or an extra field.
+
+
 ## Remaining gates
 
 **BLOCKED** for an installed updater. The USB page only identifies

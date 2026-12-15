@@ -85,10 +85,40 @@ queries the installed APK database offline and checks names and versions
 against the manifest. Both artifacts carry the same checksummed
 `packages.json` with architecture and package license labels. The SPDX
 inventory reports recognized single license identifiers as declared.
-Missing labels are `null`. Unsafe text and slash-separated labels with
-unknown terms appear as `[filtered]` to keep paths out of the inventory.
-Review these packages, compound labels and `NOASSERTION` entries against
-their sources before distribution.
+A package without a license label stops the build. Unsafe text and
+slash-separated labels with unknown terms appear as `[filtered]` to keep
+paths out of the inventory. Review these packages, compound labels and
+`NOASSERTION` entries against their sources before distribution.
+
+Both artifacts also carry `sources.json`. For each installed package it
+records the source tree and, when that tree fetches one, the upstream
+archive and the SHA-256 of the copy the build used. The build finds the
+recipe from the APK origin and asks OpenWrt's `make` for the archive name
+and pinned hash, as the build itself evaluated them. The archive must
+match that hash. Kernel packages record `target/linux` and the `linux`
+archive. The C library and compiler runtime record `toolchain/musl` and
+`toolchain/gcc` with their archives. A record also says whether Deneb's
+patches or `build.sh` left that OpenWrt or feed tree different from the
+pinned revision. A package without a recipe, or an archive that is
+missing or does not match its hash, stops the build. The SPDX inventory
+gives each OpenWrt and feed tree as a Git location at its pinned
+revision. Deneb packages locate the Deneb revision itself, because their
+recipes build from its application sources. Their notes list the paths
+each recipe takes from `deneb-src` at that revision, read from the
+recipe, and the build stops if a recipe is missing or names none. A HEX
+file is not listed as a Deneb source. The controller firmware lists its
+notice and GPL text as sources and names its HEX as stock controller
+firmware built by UltiMaker. `SOURCES.txt` lists every package with its
+version, license label, location and the same notes.
+Changes outside a recorded tree, such as to `package/Makefile` or the
+target base files, are not noted per package. The archives are not
+included. This is a source index, not a corresponding-source offer.
+
+The build fixes the kernel's build user and host to OpenWrt's `builder`
+and `buildhost` and fails unless the shipped kernel names them. The
+image still changes between builds of one commit, because OpenWrt
+installs a new package signing key in each build. See the
+[identity check](../docs/evidence/IMAGE_PRODUCT_2026-12-12.md#source-records-and-kernel-identity-on-2026-12-14).
 
 The inventory also includes `deneb-source.tar.gz` with Deneb's application
 sources, patches, image recipe and notices from the recorded Git commit.

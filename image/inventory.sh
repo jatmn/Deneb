@@ -28,17 +28,120 @@ project() {
                (.version|valid("^[A-Za-z0-9.+_~-]+\\z")) and
                (.arch|valid("^[A-Za-z0-9._-]+\\z"))
             then {name, version, arch, license:(.license | clean_label)}
-            else error("invalid installed package") end) | sort_by(.name) |
+            else error("invalid installed package") end) |
+        map(if .license == null then error("missing license for " + .name) else . end) |
+        sort_by(.name) |
         if length == 0 or length != (unique_by(.name)|length)
             then error("empty or duplicate installed packages")
         elif (map(.name+" - "+.version)|sort) != ($manifest|split("\n")|map(select(length>0))|sort)
             then error("installed packages disagree with manifest")
         else . end'
 }
+# Every installed package needs its recipe. An upstream archive needs its
+# digest. Names must match the projected packages.json exactly.
+project_sources() {
+    jq -seS --slurpfile packages "$1" '
+        def valid($pattern): type == "string" and test($pattern);
+        if length != 1 or (.[0]|type) != "array" then error("invalid source records") else .[0] end |
+        map(if (.name|valid("^[A-Za-z0-9.+_-]+\\z")) and
+               (.recipe|valid("^(openwrt|packages|deneb):[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*\\z")) and
+               (.recipe|contains("..")|not) and (.changed|type == "boolean") and
+               ((.archive == null and .sha256 == null) or
+                ((.archive|valid("^[A-Za-z0-9][A-Za-z0-9._+~-]*\\z")) and (.archive|contains("..")|not) and
+                 (.sha256|valid("^[0-9a-f]{64}\\z"))))
+            then {name, recipe, archive, sha256, changed}
+            else error("missing or invalid source record") end) | sort_by(.name) |
+        if map(.name) != ($packages[0]|map(.name))
+            then error("source records disagree with installed packages") else . end'
+}
+# Ask OpenWrt's make for the archive each recipe fetched and its pinned
+# hash, as the build evaluated them. The package scan cannot be used: it
+# writes git snapshots under the full commit, while the download uses the
+# abbreviated one. The kernel, C library and compiler runtime packages come
+# from target/linux and toolchain/, which fetch those archives. OpenWrt 25.12
+# writes feed origins as feeds/packages/feeds/packages/PATH.
+sources() {
+    local apk=$1 root=$2 work name origin dir tree repo path archive digest pins status changed vars
+    local -A recipes=() digests=()
+    work=$(realpath -e -- "$3")
+    value() { sed -n "s/^$1='\\([^']*\\)'\$/\\1/p" <<< "$vars"; }
+    "$apk" --root "$root" --no-network --no-logfile --repositories-file /dev/null \
+        query --from installed --installed --format json --fields name,origin '*' |
+        jq -r --slurpfile packages "$4" '
+            if type != "array" or (map(.name)|sort) != ($packages[0]|map(.name)|sort) or
+               (map(.origin|type == "string" and test("^feeds/[a-z]+/[A-Za-z0-9._+/-]+\\z") and
+                    (contains("..")|not))|all|not)
+            then error("installed origins disagree with packages.json") else . end |
+            .[] | [.name, .origin] | @tsv' |
+    while IFS=$'\t' read -r name origin; do
+        case $origin in
+            feeds/base/deneb/*) tree=image/packages/${origin#feeds/base/deneb/} repo=deneb
+                dir=package/deneb/${origin#feeds/base/deneb/} ;;
+            feeds/base/kernel/linux) tree=target/linux repo=openwrt dir=package/kernel/linux ;;
+            feeds/base/libs/toolchain)
+                repo=openwrt
+                case $name in
+                    libc|libpthread|librt) tree=toolchain/musl dir=$tree ;;
+                    libgcc*|libstdcpp*|libatomic*) tree=toolchain/gcc dir=toolchain/gcc/final ;;
+                    *) echo "no toolchain recipe for $name" >&2; exit 1 ;;
+                esac ;;
+            feeds/base/*) tree=package/${origin#feeds/base/} repo=openwrt dir=$tree ;;
+            feeds/packages/*)
+                tree=${origin#feeds/packages/}
+                tree=${tree#feeds/packages/}
+                repo=packages
+                dir=package/feeds/packages/${tree##*/}
+                if [[ $(realpath -e -- "$work/$dir") != "$(realpath -e -- "$work/feeds/packages/$tree")" ]]; then
+                    echo "feed recipe for $name does not resolve" >&2
+                    exit 1
+                fi ;;
+            *) echo "unknown origin for $name" >&2; exit 1 ;;
+        esac
+        if [[ -z ${recipes[$dir]+set} ]]; then
+            [[ -f $work/$dir/Makefile ]] || { echo "no recipe for $name" >&2; exit 1; }
+            vars=$(LC_ALL=C make --no-print-directory -s -C "$work/$dir" TOPDIR="$work" \
+                       var.PKG_SOURCE var.PKG_HASH var.PKG_MIRROR_HASH var.LINUX_SOURCE var.LINUX_KERNEL_HASH \
+                       2>/dev/null) || { echo "cannot read the recipe of $name" >&2; exit 1; }
+            if [[ $dir == package/kernel/linux ]]; then
+                archive=$(value LINUX_SOURCE) pins=$(value LINUX_KERNEL_HASH)
+            else
+                archive=$(value PKG_SOURCE) pins="$(value PKG_HASH) $(value PKG_MIRROR_HASH)"
+            fi
+            digest=''
+            if [[ -n $archive ]]; then
+                path=$work/dl/$archive
+                [[ $archive != */* && -f $path && -s $path && ! -L $path ]] ||
+                    { echo "missing upstream archive $archive for $name" >&2; exit 1; }
+                [[ -n ${digests[$archive]+set} ]] || digests[$archive]=$(sha256sum < "$path" | cut -c1-64)
+                digest=${digests[$archive]}
+                # OpenWrt checked this hash when it fetched or made the archive.
+                [[ " $pins " == *" $digest "* ]] ||
+                    { echo "upstream archive $archive for $name does not match its recipe hash" >&2; exit 1; }
+            fi
+            status=''
+            case $repo in
+                openwrt) status=$(git -C "$work" status --porcelain --untracked-files=all -- "$tree") ;;
+                packages) status=$(git -C "$work/feeds/packages" status --porcelain --untracked-files=all -- "$tree") ;;
+            esac
+            changed=false
+            [[ -z $status ]] || changed=true
+            recipes[$dir]="$archive"$'\t'"$digest"$'\t'"$changed"
+        fi
+        printf '%s\t%s\t%s\n' "$name" "$repo:$tree" "${recipes[$dir]}"
+    done |
+        jq -Rn '[inputs | split("\t") | {name:.[0], recipe:.[1],
+                 archive:(.[2] | if . == "" then null else . end),
+                 sha256:(.[3] | if . == "" then null else . end), changed:(.[4] == "true")}]' |
+        project_sources "$4"
+}
 if [[ $# == 4 && $1 == --collect ]]; then
     "$2" --root "$3" --no-network --no-logfile --repositories-file /dev/null \
         query --from installed --installed --format json --fields name,version,arch,license '*' |
         project "$4"
+    exit
+fi
+if [[ $# == 5 && $1 == --sources ]]; then
+    sources "$2" "$3" "$4" "$5"
     exit
 fi
 [[ $# == 2 ]] || { echo 'usage: inventory.sh BUILD_DIRECTORY NEW_DIRECTORY' >&2; exit 1; }
@@ -77,17 +180,20 @@ set -- ./*.manifest
 [[ $# == 1 && $1 == *ultimaker_um2-connect*.manifest && -f $1 && ! -L $1 ]] ||
     { echo 'expected one printer manifest' >&2; exit 1; }
 manifest=$1
-for name in packages.json build-metadata.txt openwrt.config; do
-    [[ -f $name && ! -L $name ]]
+for name in packages.json sources.json build-metadata.txt openwrt.config; do
+    [[ -f $name && ! -L $name ]] || { echo "missing $name" >&2; exit 1; }
     cat "$name" > "$out/$name"
 done
 cat "$manifest" > "$out/manifest"
 checked_hash build-metadata.txt "$out/build-metadata.txt" >/dev/null
 config_digest=$(checked_hash openwrt.config "$out/openwrt.config")
 metadata=$(checked_hash packages.json "$out/packages.json")
+sources_digest=$(checked_hash sources.json "$out/sources.json")
 manifest_digest=$(checked_hash "$manifest" "$out/manifest")
 project "$out/manifest" < "$out/packages.json" > "$out/projected"
 cmp -- "$out/packages.json" "$out/projected"
+project_sources "$out/packages.json" < "$out/sources.json" > "$out/projected"
+cmp -s -- "$out/sources.json" "$out/projected" || { echo 'source records are not in projected form' >&2; exit 1; }
 rm -- "$out/projected" "$out/manifest"
 set -- ./*.bin
 [[ $# == 1 && -f $1 && -s $1 && ! -L $1 ]] ||
@@ -183,30 +289,84 @@ bash "$out/source-tree.sh" archive "$root" "$commit" |
 rm -- "$out/source-tree.sh"
 source_digest=$(sha "$out/deneb-source.tar.gz")
 jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lvgl "$lvgl" \
-    --arg metadata "$metadata" --arg source "$source_digest" \
+    --arg metadata "$metadata" --arg sources "$sources_digest" --arg source "$source_digest" \
     --arg candidate "$candidate" --arg binary "$digest" --arg manifest "$manifest_digest" --arg config "$config_digest" \
     '{channel:"development",installable:false,rollback:"blocked",board:"ultimaker,um2-connect",
       revisions:{deneb:$deneb,openwrt:$os,packages:$feed,lvgl:$lvgl},
-      sha256:{ramboot:$binary,manifest:$manifest,config:$config,packages:$metadata,deneb_source:$source}} |
+      sha256:{ramboot:$binary,manifest:$manifest,config:$config,packages:$metadata,sources:$sources,
+              deneb_source:$source}} |
     if $candidate == "" then . else .sha256.install_candidate=$candidate end' > "$out/build.json"
 identity=$(sha "$out/build.json")
+# Each Deneb recipe at the build revision names the Deneb sources it copies
+# or installs as $(TOPDIR)/deneb-src/PATH. The staged tree keeps repository
+# paths, so these are paths at the Deneb revision. The build writes
+# deneb-src/version itself, and a path under a named directory adds nothing.
+deneb_sources=$(jq -r '.[].recipe | select(startswith("deneb:")) | ltrimstr("deneb:")' "$out/sources.json" |
+    sort -u | while IFS= read -r recipe; do
+        if ! makefile=$(git -C "$root" cat-file blob "$commit:$recipe/Makefile" 2>/dev/null); then
+            echo "no Deneb recipe $recipe at the build revision" >&2
+            exit 1
+        fi
+        mapfile -t paths < <(grep -oE '[$][(]TOPDIR[)]/deneb-src/[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*' <<< "$makefile" |
+            sed 's|^[$](TOPDIR)/deneb-src/||' | grep -vx version | LC_ALL=C sort -u |
+            awk '{ for (i = 1; i <= n; i++) if (index($0, kept[i] "/") == 1) next; kept[++n] = $0; print }')
+        if (( ${#paths[@]} == 0 )); then
+            echo "no Deneb sources named by $recipe" >&2
+            exit 1
+        fi
+        printf '%s\n' "${paths[@]}" | jq -R --arg recipe "deneb:$recipe" '{($recipe): .}'
+    done | jq -sc 'map(to_entries[]) | group_by(.key) | map({key:.[0].key, value:map(.value)}) | from_entries')
+# Source locations at the recorded revisions: an SPDX VCS locator and a
+# browsable tree address. A Deneb package builds from the Deneb sources at
+# the build revision, so it locates that revision, not its recipe. The note
+# names the archive and whether Deneb changed the OpenWrt or feed tree.
+# The jq program expands its own variables.
+# shellcheck disable=SC2016
+locate='def locate($form):
+    (.recipe | split(":")) as [$repo, $path] |
+    if $repo == "deneb" then
+        (if $form == "spdx" then "git+https://github.com/jatmn/Deneb.git@\($commit)"
+         else "https://github.com/jatmn/Deneb/tree/\($commit)" end)
+    else
+        {openwrt:["openwrt/openwrt",$os], packages:["openwrt/packages",$feed]}[$repo] as [$name, $rev] |
+        if $form == "spdx" then "git+https://github.com/\($name).git@\($rev)#\($path)"
+        else "https://github.com/\($name)/tree/\($rev)/\($path)" end
+    end;
+def note:
+    [if (.recipe|startswith("deneb:")) then
+         ($deneb[.recipe] | map(select(endswith(".hex") | not))) as $source |
+         ($deneb[.recipe] | map(select(endswith(".hex")))) as $binary |
+         if $source == [] then empty else "Deneb sources \($source|join(", "))" end,
+         "recipe \(.recipe|ltrimstr("deneb:"))",
+         if $binary == [] then empty
+         elif .recipe == "deneb:image/packages/deneb-controller-firmware" then
+             "stock controller firmware \($binary|join(", ")) built by UltiMaker, its source is not available from Deneb, see controller-notice.md"
+         else "prebuilt \($binary|join(", "))" end
+     elif .archive then empty else "Recipe files only" end,
+     if .archive then "Archive \(.archive) SHA-256 \(.sha256)" else empty end,
+     if .changed then "Deneb changes this tree, see image/patches and image/build.sh" else empty end] |
+    join("; ");'
 jq -S --arg known "$known_id" --arg commit "$commit" --arg identity "$identity" \
-    --arg created "$created" --arg digest "$digest" '
+    --arg os "$openwrt" --arg feed "$packages" --slurpfile sources "$out/sources.json" --argjson deneb "$deneb_sources" \
+    --arg created "$created" --arg digest "$digest" "$locate"'
     def package: {filesAnalyzed:false,downloadLocation:"NOASSERTION",copyrightText:"NOASSERTION",
                   licenseDeclared:"NOASSERTION",licenseConcluded:"NOASSERTION"};
     # Preserve ambiguous multi-license labels without inventing AND/OR semantics.
     def declared:
         if . and test($known)
         then . else "NOASSERTION" end;
-    (to_entries|map(package + {name:.value.name, versionInfo:.value.version,
+    (to_entries|map($sources[0][.key] as $source | package + {name:.value.name, versionInfo:.value.version,
         SPDXID:("SPDXRef-Pkg-"+(.key|tostring)), comment:("APK architecture: "+.value.arch),
         licenseDeclared:(.value.license|declared),
-        licenseComments:("APK license field: "+(.value.license // "unavailable"))})) as $deps |
+        licenseComments:("APK license field: "+.value.license),
+        downloadLocation:($source|locate("spdx")),
+        sourceInfo:($source|note)})) as $deps |
     {spdxVersion:"SPDX-2.3", dataLicense:"CC0-1.0", SPDXID:"SPDXRef-DOCUMENT",
      name:"Deneb RAM image",documentNamespace:("https://deneb3d.dev/spdx/"+$identity),
-     creationInfo:{created:$created,creators:["Tool: deneb-inventory-3"]},
+     creationInfo:{created:$created,creators:["Tool: deneb-inventory-4"]},
      documentDescribes:["SPDXRef-Image"],
      packages:([package + {name:"Deneb",versionInfo:$commit,SPDXID:"SPDXRef-Image",
+        downloadLocation:"git+https://github.com/jatmn/Deneb.git@\($commit)",
         checksums:[{algorithm:"SHA256",checksumValue:$digest}]}]+$deps),
      relationships:[$deps[]|{spdxElementId:"SPDXRef-Image",relationshipType:"CONTAINS",
                                  relatedSpdxElement:.SPDXID}]}' "$out/packages.json" > "$out/packages.spdx.json"
@@ -221,19 +381,34 @@ OpenWrt https://github.com/openwrt/openwrt/tree/$openwrt
 Packages https://github.com/openwrt/packages/tree/$packages
 LVGL https://github.com/lvgl/lvgl/tree/$lvgl
 See COMPLIANCE.md and docs/SOURCE_PROVENANCE.md at that Deneb revision.
-packages.json records installed APK declarations. Review missing and compound
-labels in packages.spdx.json before relying on the inventory.
+packages.json records installed APK declarations. Review compound and
+filtered labels in packages.spdx.json before relying on the inventory.
 The stock controller source is incomplete upstream. See the enclosed notice.
 No release or complete corresponding-source offer is available for this build.
 Do not install. Recovery and rollback remain unproven.
+
+Installed packages: name, version, license label, source location and notes.
+An archive is the upstream archive the build used, which matched the hash
+its recipe pins. The kernel locates target/linux, and the C library and
+compiler runtime locate toolchain/, at the OpenWrt revision. A note says
+when Deneb's image/patches or image/build.sh change that tree. Changes
+outside it, such as to package/Makefile or the target base files, are not
+noted per package. The archives are not part of this artifact. Deneb
+packages locate the Deneb revision and list the paths their recipes take
+from it. "Recipe files only" means the recipe downloads no archive.
 EOF2
+jq -nr --slurpfile installed "$out/packages.json" --slurpfile sources "$out/sources.json" \
+    --arg os "$openwrt" --arg feed "$packages" --arg commit "$commit" --argjson deneb "$deneb_sources" "$locate"'
+    [$installed[0], $sources[0]] | transpose[] | . as [$package, $source] |
+    "\($package.name) \($package.version) | \($package.license) | \($source|locate("tree")) | \($source|note)"' \
+    >> "$out/SOURCES.txt"
 git -C "$root" cat-file blob "$commit:motion-controller/stock/README.md" > "$out/controller-notice.md"
 mkdir "$out/LICENSES"
 git -C "$root" ls-tree -r --name-only "$commit" -- LICENSES | while IFS= read -r name; do
     [[ $name =~ ^LICENSES/[A-Za-z0-9.+_-]+\.txt$ ]]
     git -C "$root" cat-file blob "$commit:$name" > "$out/$name"
 done
-(cd "$out" && sha256sum -- build.json deneb-source.tar.gz packages.json packages.spdx.json SOURCES.txt controller-notice.md LICENSES/* > SHA256SUMS)
+(cd "$out" && sha256sum -- build.json deneb-source.tar.gz packages.json sources.json packages.spdx.json SOURCES.txt controller-notice.md LICENSES/* > SHA256SUMS)
 # Publish on the same filesystem. A concurrent producer must not be
 # overwritten, even if its destination was absent at the first check.
 mv -nT -- "$out" "$destination"

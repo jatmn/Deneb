@@ -569,7 +569,14 @@ fi
 if (( install_candidate || installed_layout )); then
     sed -i 's/^# CONFIG_TARGET_ROOTFS_SQUASHFS is not set$/CONFIG_TARGET_ROOTFS_SQUASHFS=y/' "$work_dir/.config"
 fi
+# With these empty, Linux records the build machine's user and host name
+# and the image changes with the machine. Use OpenWrt's buildbot values.
+kernel_identity=(CONFIG_KERNEL_BUILD_USER='"builder"' CONFIG_KERNEL_BUILD_DOMAIN='"buildhost"')
+printf '\n%s\n' "${kernel_identity[@]}" >> "$work_dir/.config"
 (cd "$work_dir" && make defconfig)
+for option in "${kernel_identity[@]}"; do
+    grep -Fxq -- "$option" "$work_dir/.config" || { echo "FAIL: resolved .config lacks $option" >&2; exit 1; }
+done
 
 # Verify seed invariants survived defconfig before spending time compiling.
 require_config_y() {
@@ -909,6 +916,13 @@ else
         exit 1
     fi
 fi
+shipped_kernel=$raw_kernel
+if (( ! installed_rootfs )); then shipped_kernel=$kernel_bin; fi
+banner=$(LC_ALL=C grep -aoE 'Linux version [0-9][^ ]* \([^)]*\)' -- "$shipped_kernel" | sort -u) || true
+if [[ $banner != 'Linux version '*' (builder@buildhost)' || $banner == *$'\n'* ]]; then
+    printf 'FAIL: kernel banner does not carry the fixed build identity: %s\n' "${banner:-none}" >&2
+    exit 1
+fi
 if (( install_candidate || installed_layout )); then
     shopt -s nullglob
     candidates=("$target_bin_dir"/*ultimaker_um2-connect-squashfs-sysupgrade.bin)
@@ -926,6 +940,10 @@ stage_dir=$(mktemp -d "$(dirname -- "$output_dir")/.image-stage.XXXXXX")
 bash "$script_dir/inventory.sh" --collect "$work_dir/staging_dir/host/bin/apk" \
     "$work_dir/build_dir/target-mipsel_24kc_musl/root.orig-ramips" "$manifest_file" \
     > "$stage_dir/packages.json"
+# Record each package's recipe and the upstream archive the build used.
+bash "$script_dir/inventory.sh" --sources "$work_dir/staging_dir/host/bin/apk" \
+    "$work_dir/build_dir/target-mipsel_24kc_musl/root.orig-ramips" "$work_dir" "$stage_dir/packages.json" \
+    > "$stage_dir/sources.json"
 record_stage checks "$t0"
 
 # 7b. Write the build tree archive. Only a build that built the kernel and

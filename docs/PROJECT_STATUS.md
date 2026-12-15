@@ -30,6 +30,10 @@ summarizes what owners can use.
   checks image contents, size and settings restore on a host. The board
   description keeps flash read-only. Both the test signatures and the
   verification-only archive are for development.
+- The development inventory [records each package's license, recipe and
+  archive digest](evidence/IMAGE_PRODUCT_2026-12-12.md#source-records-and-kernel-identity-on-2026-12-14)
+  (**HOST**). A source offer, signed releases and an image hash that is the
+  same for every build of a commit remain open.
 - The [RAM preview](evidence/USB_REVIEW_2026-12-14.md) tested setup, live
   temperatures and removal during USB review on one printer. It started
   no print. The six flash comparisons exclude the writable overlay.
