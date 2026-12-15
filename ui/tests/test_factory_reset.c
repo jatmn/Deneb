@@ -1,8 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* The image reset executor in a private temporary root. Fake init, UCI and
- * reboot programs, a fake card and a fake overlay; no device is touched. */
+/* The reset prompt and steps in a private temporary root. Fake init, UCI
+ * and reboot programs, a fake card and a fake overlay; no device is touched.
+ * Only the fixture build links the executor to the prompt. The other build
+ * compiles the prompt as every image does, with no executor. */
 #undef NDEBUG
+#ifdef DENEB_RESET_CONTROLLER_FIXTURE
 #define DENEB_FACTORY_RESET
+#endif
 #include "../src/screens/screen_image_reset.c"
 #include "app_fonts.h"
 #include "sd_card.h"
@@ -179,22 +183,30 @@ static void button(int value, unsigned elapsed)
 }
 
 #ifndef DENEB_RESET_CONTROLLER_FIXTURE
-/* Every image today: no controller command, so the prompt never offers
- * Confirm, a hold opens the same refused prompt and no step changes state. */
+/* Every image today: the prompt has no executor, a hold opens the same
+ * disabled prompt, and the steps built without a controller command refuse. */
 static void check_disabled(void)
 {
+    /* The image prompt: no executor, so no card token and no Confirm. */
+    assert(!executor);
     screen_mgr_push(&screen_factory_reset);
     assert(!dialog.card && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
-    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.unavailable")));
+    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.disabled")));
     tap(dialog.confirm);
+    assert(dialog.lock < 0);
     tap(dialog.cancel);
     int depth = screen_mgr_depth();
     button(0, 100);
     button(1, 6100);
     button(0, 50);
     assert(screen_mgr_depth() == depth + 1 && !dialog.card);
+    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.disabled")));
     tap(dialog.confirm);
+    assert(dialog.lock < 0);
     tap(dialog.cancel);
+    /* The steps themselves, built without a controller command, offer no
+     * token and refuse the controller step even under the lock. */
+    assert(!deneb_factory_reset_card());
     int lock = deneb_background_action_exclusive(DENEB_SETUP_LOCK);
     assert(lock >= 0 && !deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
     assert(!close(lock));

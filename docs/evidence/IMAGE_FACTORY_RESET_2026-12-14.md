@@ -13,13 +13,14 @@ cmake --build build/ci-ui --parallel
 ctest --test-dir build/ci-ui --output-on-failure -R 'factory-reset|setup'
 ```
 
-Both factory reset tests link the real steps to the prompt. They run in a
-private temporary root with a fake card, fake overlay and read-only
-defaults, and fake Dropbear, UCI and reboot programs.
-`deneb-factory-reset-disabled-tests` builds the steps exactly as an image
-would, without a controller-defaults command. `deneb-factory-reset-tests`
-adds a host fixture in place of that command, so the remaining steps can
-be tested.
+Both factory reset tests run in a private temporary root with a fake card,
+fake overlay and read-only defaults, and fake Dropbear, UCI and reboot
+programs. `deneb-factory-reset-disabled-tests` compiles the prompt as
+every image does, without `DENEB_FACTORY_RESET`, so the prompt has no
+executor. It also calls the steps directly, built without a
+controller-defaults command. `deneb-factory-reset-tests` links the steps
+to the prompt and adds a host fixture in place of that command, so the
+remaining steps can be tested.
 
 ## Preflight before any change
 
@@ -55,12 +56,12 @@ and item 10.
 | Web pages on after reset | The image's visible Web root and no saved Web sign-in or TLS identity | Refused while the overlay keeps a Web root, or if the image's root is hidden | Printer test |
 | Setup wizard after restart | No setup marker in the overlay or the image | Refused while a marker remains | First-boot test |
 | Restart | Flushes the filesystems, then runs busybox `reboot` | Confirm in a fresh root runs every step and calls `reboot` without arguments | Printer test |
-| Restore the controller's stored settings to defaults | **Not implemented.** The repository has no established safe command for it. The preflight refuses the reset, so the prompt never offers Confirm | The image build refuses at the prompt, at a button hold and at a direct step call. With the host fixture, the step runs after SSH is off and before any erase. A failure there stops the reset with nothing erased | Establish a safe command before enabling the reset |
+| Restore the controller's stored settings to defaults | **Not implemented.** The repository has no established safe command for it. The preflight refuses the reset, so the prompt never offers Confirm | With no executor, as in every image, the prompt shows reset disabled at a button hold too. The steps built without a command offer no token and refuse a direct step call. With the host fixture, the step runs after SSH is off and before any erase. A failure there stops the reset with nothing erased | Establish a safe command before enabling the reset |
 
 ## Result
 
-All 23 UI tests passed, including both factory reset tests. The build
-without a controller command refused at the prompt and at a button hold,
+All 23 UI tests passed, including both factory reset tests. The prompt
+without an executor showed reset disabled, also after a button hold,
 and changed nothing. With the fixture, each failed precondition refused
 and changed nothing. A failing controller step left SSH off, erased
 nothing and kept the lock. A full Confirm in a fresh root erased only
