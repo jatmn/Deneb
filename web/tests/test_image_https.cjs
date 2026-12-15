@@ -561,8 +561,8 @@ touch changed
     assert.equal((await release('https://other.invalid')).status, 400);
     assert.equal((await release('check\x00')).status, 400);
     assert.equal(fs.existsSync(path.join(root, 'release-count')), false);
-    // The fixture timeout is shorter than the HTTP deadline. A stalled
-    // helper must be reaped and the next explicit request must still work.
+    // The fixture timeout is shorter than the HTTP deadline. A stall
+    // must return 503 and the next explicit request must still work.
     for (const mode of ['release-fail', 'release-stall']) {
         const flag = path.join(root, mode);
         fs.writeFileSync(flag, '');
