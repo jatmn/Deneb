@@ -33,8 +33,9 @@ lighttpd normalizes `/cluster-api/v1/../../api/...`,
 transport rules, so each is refused over HTTP. An encoded slash stays
 encoded and reaches no API route.
 
-The HTTPS replies of every class carry `X-Content-Type-Options`,
-`X-Frame-Options` and `Referrer-Policy`, and none sets a cookie or HSTS.
+HTTPS pages, Web API replies and Cura replies carry `X-Content-Type-Options`,
+`X-Frame-Options` and `Referrer-Policy`. No reply, the event stream
+included, sets a cookie or HSTS.
 The staged pages and assets contain no `http://` or `ws://` address
 and no protocol-relative link, so a page loaded over HTTPS loads nothing
 over plain HTTP. The only `http://` string is the SVG namespace of the
@@ -52,11 +53,12 @@ material of a few hundred bytes and passed.
 The fix allows multipart `POST` bodies of up to 128 KiB on the two
 material routes, the most the [catalog parser](../../common/print/material_catalog.c)
 reads of a material. Other routes keep 4 KiB, and the print upload routes
-keep 50 MiB. The route test saves 12 KiB and 64 KiB materials over HTTP,
-with and without a Web password, and over HTTPS. It refuses 128 KiB plus
-one byte, a 4 KiB body on a non-multipart material request and on other
-Cura routes. With the configuration from `main`, the 12 KiB save failed
-with 413.
+keep 50 MiB. Without a Web password, the route test saves a 12 KiB and a
+64 KiB material over HTTP and a 12 KiB material over HTTPS. After a
+password is set, it saves a 12 KiB material over HTTP without a session.
+It refuses 128 KiB plus one byte, and a body over 4 KiB on a
+non-multipart material request and on other Cura routes. With the
+configuration from `main`, the first 12 KiB save failed with 413.
 
 ### Choices
 
@@ -84,8 +86,8 @@ to `/`, accepting `Authorization` over HTTP, accepting a browser `Origin`
 on Cura routes and accepting non-GET page requests over HTTP. Marking
 plain HTTP requests as HTTPS did not fail it: plain HTTP already refuses
 every `/api/` route and every `Authorization` header, so the marker
-changes nothing a client can reach. The earlier HTTPS test checks the
-marker directly.
+changes nothing a client can reach. The marker stays a second guard
+for the API.
 
 ## Certificate
 
@@ -111,10 +113,11 @@ lifetime, the curve and the SAN.
   time the Web UI is switched on after boot. A factory reset clears the
   writable overlay, and the next start makes a new one. An update keeps it
   through the [settings list](../../image/files/lib/upgrade/keep.d/deneb).
-- **Expiry and loss.** Nothing renews it. Ten years from the first start,
-  or a clock far in the future at the first start, ends it. Removing
-  `/etc/deneb/tls/server.pem` and restarting `deneb-web` makes a new one;
-  a factory reset does the same.
+- **Expiry and loss.** Nothing renews it. It ends ten years after the
+  first start. The printer clock at that start sets both dates: a clock
+  in the future makes the certificate not yet valid, and a clock in the
+  past shortens its life. Removing `/etc/deneb/tls/server.pem` and
+  restarting `deneb-web` makes a new one; a factory reset does the same.
 - **Never shipped.** The image policy already refused `/etc/deneb/tls` in
   the image. It now also fails on a Dropbear host key in
   `/etc/dropbear/` and on any PEM private key in the root filesystem.
@@ -154,22 +157,23 @@ has no per-file sizes, so the squashfs cost stays a printer measurement.
 
 ## Target measurement procedure
 
-**PLANNED.** Run on the wired RAM preview, which has the sampler and the
-same lighttpd, TLS module and generator, and repeat on the installed image
-when it boots. Use a trusted network, an idle printer with no alerts and
-the [measurement rules](IMAGE_WORKFLOWS_2026-12-12.md#collecting-the-missing-evidence).
+**PLANNED.** Steps 1, 3, 4 and 5 can run on the wired RAM preview, which
+has the sampler and the same lighttpd, TLS module and generator. Repeat
+all six on the installed image when it boots; the preview has no
+writable overlay, uploads or Cura routes. Use a TLS 1.3 client, a trusted network, an idle printer with no
+alerts and the [measurement rules](IMAGE_WORKFLOWS_2026-12-12.md#collecting-the-missing-evidence).
 Record only aggregate numbers.
 
-1. **Flash.** From the build's manifest and root filesystem, record the
-   installed sizes of `lighttpd-mod-mbedtls`, `px5g-mbedtls`, the
-   generator and `lighttpd.conf`. Record the image size with and without
-   those two packages from a second build that drops them.
-2. **Writable storage.** Run `df -k /overlay` before and after the first
+1. **Flash.** On the printer, record `ls -l` of `mod_mbedtls.so`, `px5g`,
+   the generator and `lighttpd.conf`. On the build host, compress the same
+   files from the build tree with the image's squashfs options and record
+   the compressed size.
+2. **Writable storage.** On the installed image only, run `df -k /overlay` before and after the first
    Web start, and `ls -l /etc/deneb/tls/server.pem`.
-3. **First start.** Time
+3. **First start.** Run
    `/usr/libexec/deneb-web-certificate /tmp/deneb-cert-test` on the console
-   three times, removing the directory between runs. Read
-   `/proc/loadavg` before and after.
+   three times, removing the directory between runs. Read `/proc/uptime`
+   before and after each run for the elapsed time.
 4. **Memory and CPU.** Follow the
    [four-connection check](../../image/README.md#checking-four-live-connections)
    and take `deneb-sample-services` samples for `idle`, `sse1`, `sse4` and
@@ -179,9 +183,9 @@ Record only aggregate numbers.
    one at a time, to `https://PRINTER_IP/maintenance.html` with the saved
    certificate. Sample lighttpd before and after with the `poll` label.
    The CPU tick difference divided by 50 is the cost of one handshake.
-6. **Upload.** Send one 10 MiB G-code file through the browser upload and
-   one through Cura over HTTP. Sample with `upload` during each and
-   compare the CPU ticks per MiB.
+6. **Upload.** On the installed image only, send one 10 MiB G-code file
+   through the browser and one through Cura over HTTP. Sample with
+   `upload` during each and compare lighttpd's CPU ticks per MiB.
 
 Discard a run with a restart, a missing service or an alert. Repeat each
 window three times.
