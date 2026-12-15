@@ -1,72 +1,42 @@
 # Deneb Project Status
 
-Last reconciled: 2026-12-12
+Last reconciled 2026-12-14 against `2116321`.
 
-This is the only human-maintained dashboard for current project state. For
-navigation and documentation rules, see [README.md](README.md). Detailed test
-history belongs in [evidence/](evidence/README.md). The order of work is the
-[planned sequence](#planned-sequence) below. The gates of each step, the
-direction, and the decisions the owner has not made yet are in
-[PLATFORM_MODERNIZATION_ROADMAP.md](PLATFORM_MODERNIZATION_ROADMAP.md).
+**Developer builds only.** One printer boots Deneb from RAM. The full
+service image fits the firmware partition in a host rehearsal. No one has
+demonstrated installing that image, booting it from flash or recovering
+from a failed installation.
+
+**Next gate — recovery (step 2).** The stock system started after a USB
+recovery on a legacy installation. The measured firmware prefix already
+matched before that test. Establish what the restore changed and verify
+that the restored system works. Keep subsequent writes blocked under
+[Phase 0](PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline).
+No new hardware operation is authorized.
 
 ## Direction
 
-The project owner set the direction on 2026-12-09: Deneb becomes one firmware
-image that the project builds on Linux from public upstream sources, with no
-UltiMaker application files and no Python. Old Deneb, the stock image with a
-`.deneb` update package on top, is retired: no more releases, fixes, or
-backward compatibility. A printer on UltiMaker firmware or old Deneb moves to
-the image by a full wipe.
-The image rollout comes first. When it is done, the remaining gaps against
-UltiMaker firmware are closed and Deneb's own features are finished (step 7
-of the [planned sequence](#planned-sequence)). Deneb's own controller firmware
-is last.
-The six goals are in
-[the roadmap](PLATFORM_MODERNIZATION_ROADMAP.md#goals), and the full statement
-and the rule for classifying work are in
-[its Direction section](PLATFORM_MODERNIZATION_ROADMAP.md#direction). Read
-them before picking up anything from the tables below.
+Follow the [planned sequence](#planned-sequence) for work order and the
+[roadmap](PLATFORM_MODERNIZATION_ROADMAP.md#goals) for acceptance criteria
+and owner decisions. Steps 1–6 cover the first release. Complete stock
+parity and Deneb features afterward, then replace the controller firmware
+last. The [installation guide](../website/content/docs/quick-start.md)
+summarizes what owners can use.
 
 ## Current source and target boundary
 
-- SOURCE claims refer to the repository tree containing this document.
-- Printer package observed on 2026-07-10: `1a4a4afe-dirty`.
-- The 2026-07-10 automation results prove only the named installed package, not
-  later source changes. The [2026-12-12 RAM monitor](evidence/OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md)
-  tested the status screen, touch and reset on one printer. It did not
-  exercise the interactive printing workflows. The [2026-12-14 RAM preview](evidence/USB_REVIEW_2026-12-14.md)
-  tested setup, live readings and removal of a USB stick during file review
-  on build `04eb752`. No print started.
-- Subsequent source and host-test work has not been deployed or physically
-  accepted on hardware:
-  - [2026-11-09 state-machine repairs](evidence/STATE_MACHINE_REPAIRS_2026-11-09.md)
-    covering command ACKs, manual operation results (`CANCEL_MANUAL`), pause
-    prerequisites, fault precedence, connection ownership, and maintenance
-    launch handling;
-  - Pause `M400` drain before `M114` position capture and repeated-Pause
-    snapshot preservation;
-  - non-blocking streaming multipart uploads, event-driven Web/API polling, and
-    four-SSE-client `lighttpd` proxy upload/cancellation host tests;
-  - stock-extraction-free `.deneb` builds, OpenWrt `25.12.6` (GCC 14.3.0 /
-    musl 1.2.5) MT7688 soft-float cross-toolchain and pinned native dependency
-    refreshes (Mbed TLS 4.3.0 / TF-PSA-Crypto 1.3.0, lighttpd 1.4.85, LVGL v9.6
-    maintenance, LodePNG 20261102), CycloneDX SBOMs, and archive-stage
-    reproducibility tests;
-  - **SOURCE + HOST**-tested STK500v2 motion-controller verifier and opt-in
-    flash programmer (`deneb-motion-firmware-verify`, built for both host and
-    target, with TTY `termios2` + `flock` ownership shared with
-    `deneb-printsvc`, inherited reset GPIO pulse, and full post-write readback
-    over simulated socket and Linux PTY peers);
-  - Python-free SSH bootstrap installer (`packages/ssh-bootstrap/update.sh`
-    patches the stock Cygnus files with POSIX `sh` and `awk`), covered by
-    `tools/ssh-bootstrap-patch-selftest.sh`;
-  - runtime-enforced print diagnostic log rotation and memory/CPU reduction
-    passes across `printsvc`, `ui`, `web`, `dfsvc`, `mdns`, and `common`;
-  - Cygnus Observatory touchscreen visual overhaul and regenerated 21-screen
-    host catalog;
-  - [2026-12-04 MIPS shared ZeroMQ evaluation](evidence/MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md),
-    keeping the legacy `.deneb` lane static and scoping shared `libzmq.so.5`
-    to Phase 3.
+- The [installed profile](../image/README.md#installed-service-filesystem)
+  packages the full services. The [signed package rehearsal](evidence/INSTALLED_LAYOUT_2026-12-14.md)
+  checks image contents, size and settings restore on a host. The board
+  description keeps flash read-only. Both the test signatures and the
+  verification-only archive are for development.
+- The [RAM preview](evidence/USB_REVIEW_2026-12-14.md) tested setup, live
+  temperatures and removal during USB review on one printer. It started
+  no print. The six flash comparisons exclude the writable overlay.
+- The [July application matrix](evidence/TARGET_AUTOMATION_2026-07-10.md)
+  ran on the older `1a4a4afe-dirty` package. It covered idle, completion,
+  abort, bounded heating and cluster uploads. The [print-service ledger](PRINTSVC_EVIDENCE_LEDGER.md)
+  preserves those limits and the failed physical Pause test.
 
 ## Status vocabulary
 
@@ -79,72 +49,36 @@ them before picking up anything from the tables below.
 | **BLOCKED** | Work cannot proceed safely until a stated prerequisite is resolved. |
 | **PLANNED** | Accepted future work with no completion claim. |
 
-## Objectives at a glance
-
-| Objective | Current state | What prevents completion |
-| --- | --- | --- |
-| Native touchscreen | **SOURCE + partial TARGET** | One printer passed [guided touch and reset checks](evidence/OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md) and a later [single-file USB review and removal check](evidence/USB_REVIEW_2026-12-14.md). The interactive theme and timer changes, material workflow, leveling Cancel, update UX, printer diagnostics and Pause behavior still need testing on the image. |
-| Native print service | **SOURCE + HOST + partial TARGET; experimental** | Completion and abort have bounded proof. The latest physical Pause failed. The [stationary policy](evidence/PAUSE_STOP_2026-12-11.md) has host tests only. Actual motion, heating, recovery and the extended memory soak remain open. |
-| Remove stock coordinator | **SOURCE + partial TARGET; substantially implemented** | All 7 scoped workstreams have native implementation or an explicit retirement decision: 3 are complete and 4 are partial. The installer disables the stock coordinator by default, and clean reboot plus selected workflows ran with no live Python. Remaining gates are material load/unload, leveling Cancel, safe Pause/Resume, diagnostics, and broader recovery proof. |
-| Fully remove Python from the firmware | **NOT COMPLETE** | Finished by the Deneb-built image, which replaces the read-only stock OpenWrt 18.06 squashfs that still contains Python 3.6 and `/home/cygnus`. Two things the image needs are open: (1) the application workflow matrix with the stock coordinator disabled, on a current build; (2) a target-proven native AVR programmer and recovery path (`deneb-motion-firmware-verify` has **SOURCE + HOST** TTY/`flock`/reset-GPIO, STK500v2 session, and opt-in `--write-flash` + readback coverage; stock-based installs still keep the Python `prog.sh.stock` as the cache-miss fallback pending supervised hardware acceptance). Retired with old Deneb, because it exists for the stock image alone: the Python-free bootstrap (`packages/ssh-bootstrap/update.sh` patches the stock Cygnus files with POSIX `sh` and `awk`, **SOURCE + HOST** only) and the stock rollback paths (including retained `/home/cygnus/menu/menu_settings.py`). In Git, the only `.py` file that remains is the desktop Cura plugin (`cura/`, external Cura API boundary). |
-| First-class Web UI | **MVP + HOST + partial TARGET** | **HOST only** · [Browser tests](../web/tests/test_api_sse.cjs) cover a silent live connection, cancellation of stalled status requests and recovery without stale replies replacing fresh readings. [Proxy tests](../web/tests/test_proxy_upload.cjs) cover heartbeats for four clients, concurrent REST polling and completed or canceled uploads through `lighttpd`. Silent disconnects and the earlier four-client starvation failure still need testing on the printer. |
-| Current distro and dependencies | **PLANNED** | Cross-builds now pin the OpenWrt `25.12.6` (GCC 14.3.0 / musl 1.2.5) MT7688 toolchain, and shared `libzmq.so.5` (`Cand 2M`) is evaluated and scoped to Phase 3. **TARGET** (2026-12-09, one printer): the unmodified upstream `v25.12.6` kernel with a printer device tree boots non-destructively from RAM; flash, SD, USB, UARTs, I2C, open-driver Wi-Fi, the display panel, and the backlight GPIO work, while the probe left the display driver, touch interrupt and backlight PWM unresolved ([probe](evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md)). The Deneb RAM image below now has display and touch evidence. Flash installation and rollback remain unproven. |
-| Fully Deneb-owned firmware image | **IN PROGRESS (step 1 complete on one printer)** | Step 1 piece 1 added the pinned OpenWrt `v25.12.6` build recipe (`image/`), client-only network and SSH-off-at-boot defaults, no-Python and image-policy audits, and `.github/workflows/image.yml`. Piece 2 adds the committed printer device tree (`image/dts/mt7628an_ultimaker_um2-connect.dts`), the `ultimaker_um2-connect` OpenWrt device profile, the raw decompressed RAM-boot kernel + appended DTB artifact, and `image/check-ramboot.sh`, and proved non-destructive RAM boot to a Linux `6.12.112` serial console on one UltiMaker 2+ Connect with identical before/after hashes for every compared flash partition (all except the installed firmware's writable overlay) (**SOURCE + HOST + TARGET**, [2026-12-11 proof](evidence/OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md)). Piece 3 adds the ILI9341 framebuffer: the RAM-booted image drew a test frame on the panel with the expected geometry and colours, with the same flash hashes before and after (**SOURCE + HOST + TARGET**, [2026-12-11 proof](evidence/OPENWRT_25.12.6_DISPLAY_2026-12-11.md)). Piece 4 adds [FT5422 input and GPIO 16 routing](evidence/OPENWRT_25.12.6_TOUCH_2026-12-11.md) (**SOURCE + HOST + TARGET**). On one printer, `/dev/input/event0` reported all 20 taps in the intended regions. Five first contacts fell outside the 15-pixel per-axis tolerance. Piece 5 adds [GPIO 19 backlight control and a passive GPIO 38 reset button](evidence/OPENWRT_25.12.6_CONTROLS_2026-12-11.md) (**SOURCE + HOST + TARGET**). The light switched without a buzz. Both button levels were seen with no action, but the reader missed complete press durations. Piece 6 at `00b4aa1` passed a [supervised RAM boot](evidence/OPENWRT_25.12.6_MONITOR_2026-12-12.md) with live controller temperatures and touch feedback (**SOURCE + HOST + TARGET**). The [guided test of `961ed38`](evidence/OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md) then captured both press durations, all five touches within tolerance and live controller reports on one printer (**TARGET**). MCU control and recovery, storage, factory data, the image format and installer, factory reset with a setup wizard, recovery after a failed install and return from the new Deneb image are not built or target-proven yet. The route from stock firmware is decided (one install file from the stock firmware-update screen, bootloader USB recovery as the fallback) and unproven. In the [USB recovery test](evidence/STOCK_USB_RECOVERY_2026-12-13.md) on a legacy install, stock services started (see step 2). |
-| Functional parity with UltiMaker firmware | **SOURCE + HOST** for the interactive image | [Comparison](STOCK_UI_COVERAGE.md) now covers preparation, material browsing, faults, cloud status, manual update checks and client Wi-Fi. Installation success, durable print recovery, live cloud clients and the complete installed comparison remain open. |
-| Deneb's own features | **SOURCE + HOST** with earlier proof on older packages | [Interactive tests](evidence/PRODUCT_PARITY_2026-12-12.md) add upload progress and cancellation, diagnostics, LAN activity and temperature-gated Web extrusion. Local and USB file management, persistent history, reviewed third-party profiles and installed acceptance remain open. |
-| Modern Marlin controller firmware | **SOURCE + HOST fixtures, port pending** | The command/protocol and slicer boundary is inventoried. Modern Marlin has conflicting command meanings and lacks the Connect board, hardware, safety, and serial-protocol port; no recoverable test build exists. |
-
-## Done and currently supported
-
-These claims are intentionally narrow:
-
-- Deneb update archives build without a stock firmware extraction and have
-  static gates rejecting Python source/runtime artifacts in the package.
-- Native implementations exist for the touchscreen, print service, Digital
-  Factory connector, Web/API path, USB material-profile importer, and every
-  scoped coordinator-replacement workstream; three coordinator workstreams are
-  closed and four retain bounded target-proof or UX/safety gates.
-- A clean 2026-07-10 reboot reached idle with one API process, an empty queue,
-  zero heater targets, and no Python executable process.
-- Bounded homing, completion, active abort, low-temperature heat, and cluster
-  upload/start/abort passed on installed package `1a4a4afe-dirty` without limit,
-  endstop, thermal, or controller alerts.
-- All five installed native fixture/static self-test suites passed.
-- Cura 5.13 discovery and representative local lifecycle paths have older dated
-  target evidence; broader failure handling remains open.
-- WiFi and Ethernet USB configuration, the native UI, and the lightweight
-  vanilla Web frontend are implemented.
-
-These successes do not make the complete firmware, UI, or print service stable.
-
 ## In progress
 
-This table tracks progress in priority order, including work that has
-not started. The Step column gives the step of the
-[planned sequence](#planned-sequence) a row belongs to. The next task is the
-first row whose exit condition is not met. Row 1 is described piece by piece
-in [the roadmap](PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
-
-Rows 2, 3, 4, and 5 write flash. Each needs the owner's explicit authorization
-before it is run on a printer. Row 1 does not write flash, but its test on a
-printer needs a reboot and so needs authorization too. Rows 6 to 9 must be
-closed on the image. Before
-the image runs the touchscreen UI, the old update package may be used to load
-code onto a printer for testing, but a result from it does not close a row.
+The first unmet exit condition determines the next hardware milestone.
+Offline work can prepare later steps. Each printer test needs owner
+authorization. Steps 2–5 also require the flash safeguards in Phase 0.
+The [evidence index](evidence/README.md) holds individual trial records.
 
 | Priority | Step | Work | Current position | Exit condition |
 | ---: | ---: | --- | --- | --- |
-| 1 | 1 | Build the Deneb image from source in CI | **Done on one printer** (2026-12-12, **SOURCE + HOST + TARGET**). GitHub Actions built the pinned OpenWrt 25.12.6 image with [Deneb packages](evidence/OPENWRT_25.12.6_PACKAGES_2026-12-11.md). The [guided RAM test of `961ed38`](evidence/OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md) showed live controller temperatures and measured 105 ms and 6,815 ms reset presses without a reboot. In one run, all five first contacts landed within 12 pixels per axis of their targets. The test cannot distinguish fingertip placement from sensor error. The USB file matched SHA-256. The image booted, but three partial CRC-32 replies left the RAM copy unverified. All six compared regions matched the baseline before and after. The comparison excludes the writable overlay. Earlier tests established [RAM boot](evidence/OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md), [display geometry and colours](evidence/OPENWRT_25.12.6_DISPLAY_2026-12-11.md), [backlight switching without a buzz](evidence/OPENWRT_25.12.6_CONTROLS_2026-12-11.md) and [live status](evidence/OPENWRT_25.12.6_MONITOR_2026-12-12.md). The earlier [touch test](evidence/OPENWRT_25.12.6_TOUCH_2026-12-11.md) recorded 5 of 20 first contacts outside the 15-pixel per-axis tolerance. The first reset capture missed a press onset. Those checks remain **FAILED** for those runs. | GitHub Actions builds one image from a clean checkout and public upstream inputs, and it boots from RAM on the printer with display, touch, and the controller link working |
-| 2 | 2 | Prove bootloader USB recovery and the return to UltiMaker firmware | **TARGET · Partial.** After the [verified RAM read](evidence/STOCK_RAM_MATCH_2026-12-13.md) and [automatic USB recovery](evidence/STOCK_USB_RECOVERY_2026-12-13.md) on one legacy Deneb install, Linux reported UltiMaker 1.5.3, rebuilt the writable overlay and started stock services. The owner saw the stock setup screen without alerts. Controller communication and printing remain unverified. All six flash comparisons matched, including the first 324 firmware blocks of 64 KiB each, which already matched the file. The comparisons excluded the overlay. At its start (`0x1440000`), the [179 bytes sampled after startup](evidence/STOCK_USB_RECOVERY_2026-12-13.md#target--what-changed) differed from the file’s trailer for an unknown reason. Serial gave no reliable write result and there was no full readback before Linux started. **BLOCKED** Recovery after a failed install and return from the new image remain untested. No later write is authorized | With the reset button held at power-up, a known image is restored from USB on hardware, UltiMaker firmware installs and runs again, and the steps are written for owners |
-| 3 | 3 | Replace the Python AVR programmer and recovery utility | **TARGET · PARTIAL** On one printer, a temporary read-only helper [backed up all 256 KiB of controller flash](evidence/AVR_STOCK_PROGRAM_2026-12-13.md#target--full-controller-flash-backup). All 71,816 application and 1,964 bootloader bytes specified by the stock files matched. The last application page had 120 trailing zeros. Live readings resumed with both heater targets off. [Stock Linux rebooted](evidence/AVR_STOCK_PROGRAM_2026-12-13.md#return-to-stock) and all six Linux flash comparisons matched the baseline. These storage checks excluded the writable overlay and did not test controller recovery. **HOST** The restricted programmer reproduced the backup in emulated refresh and recovery. **BLOCKED** Hardware programming needs a proven recovery path, a restorable image and explicit owner authorization | Supervised target acceptance of serial/GPIO reset ownership, flash write/erase, readback verify, and bootloader/application recovery passes with zero Python dependency |
-| 4 | 4 | Install the image from UltiMaker firmware with one file | **TARGET · Partial.** On one printer, [the stock 1.5.3 console check `sysupgrade -T -n` returned success for the staged image](evidence/FIRST_INSTALL_2026-12-13.md#target--stock-image-check). The host verified the signed input. No flash comparison was made. Both menus, the clean install, boot from flash and recovery after failure remain untested. **BLOCKED** Hardware writes require recovery proof and explicit owner authorization | One file chosen in the stock firmware-update screen wipes the printer and boots the Deneb image, the same file works from old Deneb, and a failed install is recovered with the row 2 procedure |
-| 5 | 5 | Image updates, release process, factory reset, setup wizard, and splash | **SOURCE + HOST** [restored preview menus, settings across UI restarts and opt-in existing-card storage](../image/README.md#menus-and-storage-in-one-ram-session), [interactive RAM preview with read-only dashboard](evidence/INTERACTIVE_RAM_2026-12-13.md), [signed update and build inventory](evidence/IMAGE_PRODUCT_2026-12-12.md), [microSD manager](evidence/OPENWRT_SD_MANAGER_2026-12-12.md), [SSH and Web controls](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md), [reset and update screens](evidence/IMAGE_MAINTENANCE_2026-12-12.md), [splash and interactive setup](evidence/OPENWRT_STARTUP_2026-12-11.md) and [Web HTTPS](evidence/WEB_HTTPS_2026-12-11.md). **TARGET · Partial** · The [single-file USB review and removal check](evidence/USB_REVIEW_2026-12-14.md) passed on one printer on 2026-12-14. Build `04eb752` returned a complete matching RAM CRC. Setup and live readings worked. Pulling the stick closed the review and removed the only file from the list. After reboot, all six measured flash ranges matched the baseline, excluding the writable overlay. **Earlier runs** · The [splash](evidence/OPENWRT_STARTUP_2026-12-11.md#panel-check) moved with occasional pauses on `990bce4` but appeared stationary on `4ec40b8` (**FAILED**). [Build `00b4aa1`](evidence/OPENWRT_25.12.6_MONITOR_2026-12-12.md) detected two card partitions without a writable volume. The USB hashes matched on those three boots, with only partial RAM CRC readings. [Attempts 15–17](evidence/INTERACTIVE_RAM_2026-12-13.md#target--attempt-15-stopped-before-kernel-entry) stopped before kernel entry (**FAILED**). [Attempt 18](evidence/INTERACTIVE_RAM_2026-12-13.md#target--attempt-18-reached-the-preview) reached local TLS 1.3 with partial RAM CRC readings and an unconfirmed USB stop reply. All six measured flash ranges matched after attempts 15–18, excluding the writable overlay. The bundled HTTPS client failed the handshake (**FAILED**). The tested preview disabled Ethernet. **SOURCE + HOST** · A separate [Ethernet RAM preview](../image/README.md#ethernet-ram-preview) selects wired DHCP. LAN access, persistent settings, enrollment, updates, reset and formatting lack target proof. Publication remains blocked | A newer image updates a Deneb printer and replaces only what is older, including the controller firmware; a new release process builds the image and can publish it, and offers no image to users before all three release conditions in [roadmap Phase 4 item 9](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product) hold: the install and recovery routes proven on hardware, the safety and release blockers below closed on the image, and the network trust model stated on the public site; factory reset returns a freshly installed Deneb with a setup wizard; boot shows only the Deneb splash; SSH is off until switched on from the touchscreen or the Web UI, and its password can be changed ([roadmap Phase 4 item 10](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)); the Web UI switch, the SD card reformat option, and the SD card prompts exist (roadmap Phase 4 item 11); the Web UI is served over HTTPS (roadmap Phase 4 item 12) |
-| 6 | 6 | Make Pause/Resume safe and bounded | The 2026-06-28 test allowed motion to continue. The [new policy](evidence/PAUSE_STOP_2026-12-11.md) waits for planner drain, finite position and acknowledged commands without generating a park or return move. A [fresh report and its acknowledgement](evidence/IMAGE_WORKFLOWS_2026-12-12.md) are required on Resume. **HOST** only | Revise/bound Pause park policy as needed and prove the image passes hands-on Pause/Resume/Stop with bounded motion and zero new alerts |
-| 7 | 6 | Finish no-coordinator target acceptance | **HOST** checks cover [material](evidence/MATERIAL_FLOW_2026-12-12.md), [leveling](evidence/LEVEL_CANCEL_2026-12-12.md) and [diagnostic export](evidence/DIAGNOSTIC_SUMMARY_2026-12-12.md). Stock coordinator disablement, clean idle, rejected upload, LAN/API completion, and LAN/API abort have no-Python target proof; material, leveling Cancel, safe Pause/Resume, diagnostics, and recovery gaps remain | Full workflow matrix passes on the image, which has no stock coordinator and no Python |
-| 8 | 6 | Fix Web/API concurrency and lifecycle ownership | [HOST tests](evidence/WEB_RECOVERY_2026-12-12.md) cover four HTTPS streams, concurrent administration, recovery and restart. Earlier repairs cover event-driven polling, streaming multipart uploads, separated response headers/bodies, SSE slot/descriptor reclamation, single browser retry ownership, dedicated API socket lock, and four-client `lighttpd` proxy tests (`deneb-proxy-upload-tests`); installed four-client starvation remains newest target evidence | Multiple clients, reconnects, service restarts, uploads, and long polling return to baseline on target without starvation or leaked descriptors |
-| 9 | 6 | Explain print-service soak memory behavior | Private memory held steady from job 1,000 to 10,000 in [mixed synthetic completion and abort tests](evidence/IMAGE_WORKFLOWS_2026-12-12.md). Longer runs on older printer packages showed a resident/private-memory staircase. Source/HOST changes now enforce live 1 MiB diagnostic log rotation, single-pass status parsing, bounded serial reads, and reduced transient allocations | Multi-hour representative run on the image plateaus or any remaining growth source is fixed |
-| 10 | 7 | Close stock parity and finish Deneb's features | **HOST** [interactive tests](evidence/PRODUCT_PARITY_2026-12-12.md), [material and nozzle checks](evidence/TOUCH_PREPARATION_2026-12-12.md) and [Digital Factory client cycles](evidence/DF_CLIENT_SOAK_2026-12-12.md). [Outstanding work](STOCK_UI_COVERAGE.md) includes the comparison on the installed printer after rows 1 to 9 | The repeated comparison shows every stock function as present, replaced, or dropped by owner decision, and every feature in the roadmap's list has **TARGET** proof on the image |
-| 11 | 8 | Freeze Marlin and slicer compatibility contracts | **SOURCE + HOST** [Connect v1 inventory and fixtures](evidence/CONNECT_CONTRACT_2026-12-11.md) cover command dispatch, replies and framing. Controller replacement follows row 10. Slicer profiles and the job preflight for the stock controller firmware are row 10 work (roadmap Phase 6, Part B). Source audit found 19 Connect-added M-code numbers, modified standard commands, collisions, and custom transport; no build/profile/target proof exists | Versioned command/response fixtures, safe traces, profiles, generated jobs, and preflight validation cover every dependency |
+| 1 | 1 | Build and boot | **TARGET · Done on one printer.** CI built OpenWrt 25.12.6. **FAILED** on earlier runs · [5 of 20 first contacts](evidence/OPENWRT_25.12.6_TOUCH_2026-12-11.md) missed the 15-pixel per-axis limit, and the first reset capture missed a press onset. On [`961ed38`](evidence/OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md), all five taps met the limit, the display and live readings worked and both reset presses were measured. Three partial CRC-32 replies left that RAM copy unverified. The [December 14 USB review](evidence/USB_REVIEW_2026-12-14.md) verified the RAM copy of `04eb752` only. | Build from a clean checkout and boot from RAM with the display, touch and controller link working. |
+| 2 | 2 | USB recovery and return to stock | **TARGET · Partial.** [Stock 1.5.3 started](evidence/STOCK_USB_RECOVERY_2026-12-13.md#target--what-changed). The first 324 blocks already matched. The last 179 bytes differed from the file after boot for an unknown reason. No full preboot readback was captured. Controller operation and printing remain unverified. | Demonstrate a known restore, functional stock firmware and an owner procedure. Prove recovery after failed installation and return from the new image before release. |
+| 3 | 3 | Controller programming and recovery | **TARGET · Partial.** The [256 KiB backup](evidence/AVR_STOCK_PROGRAM_2026-12-13.md#target--full-controller-flash-backup) matched the bytes specified by the stock files. **HOST** only for programming and recovery. | Verify reset and serial ownership, programming, readback, interruption and recovery on hardware without Python, subject to Phase 0. |
+| 4 | 4 | One-file installation | **TARGET · Partial.** The [stock console test](evidence/FIRST_INSTALL_2026-12-13.md#target--stock-image-check) bypassed both menus and wrote no image. **HOST** verification covers the [full layout](evidence/INSTALLED_LAYOUT_2026-12-14.md). | Authenticate before execution and writing. Both menus must install the same payload, wipe old settings, preserve protected regions and boot Deneb from flash. Demonstrate failed-install recovery. |
+| 5 | 5 | Updates, setup and publication | **TARGET · Partial.** Setup and [one USB review](evidence/USB_REVIEW_2026-12-14.md) worked in RAM. The [splash on `4ec40b8`](evidence/OPENWRT_STARTUP_2026-12-11.md#printer-results-before-the-redesign) **FAILED** the visual check. On [`990bce4`](evidence/OPENWRT_STARTUP_2026-12-11.md#panel-check) it moved with occasional pauses. [Preview loads 15–17](evidence/INTERACTIVE_RAM_2026-12-13.md#target--attempt-15-stopped-before-kernel-entry) **FAILED** before kernel entry. Attempt 18 reached setup with incomplete RAM CRC replies and an unconfirmed USB stop reply. [Local TLS worked with one client](evidence/INTERACTIVE_RAM_2026-12-13.md#target--attempt-18-reached-the-preview), but the bundled client handshake **FAILED**. [Settings restore](../image/README.md#settings-during-an-in-place-update), [administration](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md) and [maintenance](evidence/IMAGE_MAINTENANCE_2026-12-12.md) have **HOST** tests. | Verify persistence, updates, reset, splash, storage, SSH and Web controls on the installed image. Meet all four [publication conditions](#publication-conditions) before offering a release. |
+| 6 | 6 | Pause, Resume and Stop | **FAILED** on the latest hands-on Pause test. The [stationary policy](evidence/PAUSE_STOP_2026-12-11.md) and [fresh-report checks](evidence/IMAGE_WORKFLOWS_2026-12-12.md) have **HOST** tests. | Prove bounded physical behavior and no new alerts on the image. |
+| 7 | 6 | Native application workflows | **HOST** tests cover [job admission](evidence/JOB_ADMISSION_2026-12-14.md), [material](evidence/MATERIAL_FLOW_2026-12-12.md), [leveling](evidence/LEVEL_CANCEL_2026-12-12.md) and [diagnostics](evidence/DIAGNOSTIC_SUMMARY_2026-12-12.md). | Pass the full installed workflow and recovery matrix with no stock coordinator or Python. |
+| 8 | 6 | Web and API lifecycle | **HOST** tests cover [four clients and restarts](evidence/WEB_RECOVERY_2026-12-12.md), [silent disconnects](../web/tests/test_api_sse.cjs) and [temperature availability](../web/tests/test_backend_rpc.c). | On the printer, sustain concurrent clients, uploads and polling, then recover without starvation, duplicate services or resource leaks. |
+| 9 | 6 | Memory and resources | **HOST** private memory held steady from job 1,000 to 10,000 in a [synthetic soak](evidence/IMAGE_WORKFLOWS_2026-12-12.md). Earlier hardware runs showed growth. | Demonstrate a multi-hour plateau on the installed image or fix the growth and repeat. |
+| 10 | 7 | Stock parity and Deneb features | **SOURCE + HOST** [development comparison](STOCK_UI_COVERAGE.md). | Repeat on the installed printer. Account for every stock function and prove Deneb features on hardware. |
+| 11 | 8 | Modern Marlin | **SOURCE + HOST** [Connect protocol fixtures](evidence/CONNECT_CONTRACT_2026-12-11.md). The board port remains **PLANNED**. | Freeze the command and slicer contracts, prove a recoverable controller build and publish its source. |
+
+## Publication conditions
+
+[Phase 4 item 9](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)
+requires all four conditions. Publication remains **BLOCKED**.
+
+- **Open.** Prove installation and both recovery routes on hardware.
+- **Open.** Close the [safety and release blockers](#known-defects-and-safety-blocks) on the installed image.
+- **Documented.** Keep the [trusted LAN, Cura and SSH guidance](../website/content/docs/quick-start.md#what-is-being-built) and [Open Access limits](../website/content/docs/web-ui.md) current.
+- **Partial.** Verify [HTTPS](evidence/WEB_HTTPS_2026-12-11.md) on the installed system and measure its resource cost.
 
 ## Known defects and safety blocks
 
@@ -231,35 +165,3 @@ Do not start or extend these. See
 
 Detailed phase gates are in
 [PLATFORM_MODERNIZATION_ROADMAP.md](PLATFORM_MODERNIZATION_ROADMAP.md).
-
-## Evidence pointers
-
-- Step 1 [Guided RAM checks on one printer](evidence/OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md)
-- Step 1 piece 6 [RAM monitor and controller link](evidence/OPENWRT_25.12.6_MONITOR_2026-12-12.md)
-- Step 1 piece 6 [Packages and status monitor](evidence/OPENWRT_25.12.6_PACKAGES_2026-12-11.md)
-- Step 1 piece 5 [Backlight and reset button](evidence/OPENWRT_25.12.6_CONTROLS_2026-12-11.md)
-- Step 1 piece 4 [FT5422 routing, input checks and position measurements](evidence/OPENWRT_25.12.6_TOUCH_2026-12-11.md)
-- Step 1 piece 3 [ILI9341 driver choice, checks and panel test](evidence/OPENWRT_25.12.6_DISPLAY_2026-12-11.md)
-- Step 1 piece 2 printer device-tree RAM-boot proof:
-  [evidence/OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md](evidence/OPENWRT_25.12.6_PRINTER_DT_RAMBOOT_2026-12-11.md)
-- MIPS shared ZeroMQ evaluation (scoped to Phase 3):
-  [evidence/MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md](evidence/MIPS_SHARED_ZMQ_EVALUATION_2026-12-04.md)
-- State-machine source repairs and host regression boundaries:
-  [evidence/STATE_MACHINE_REPAIRS_2026-11-09.md](evidence/STATE_MACHINE_REPAIRS_2026-11-09.md)
-- Latest bounded target run:
-  [evidence/TARGET_AUTOMATION_2026-07-10.md](evidence/TARGET_AUTOMATION_2026-07-10.md)
-- Current print-service acceptance ledger:
-  [PRINTSVC_EVIDENCE_LEDGER.md](PRINTSVC_EVIDENCE_LEDGER.md)
-- Current shared-ownership audit:
-  [PRINTSVC_INTEGRATION_AUDIT.md](PRINTSVC_INTEGRATION_AUDIT.md)
-- Historical stock/platform investigation:
-  [evidence/FIRMWARE_AUDIT.md](evidence/FIRMWARE_AUDIT.md)
-- Historical resource measurements:
-  [evidence/BASELINE_MEASUREMENTS.md](evidence/BASELINE_MEASUREMENTS.md)
-- Connect controller and third-party slicer command audit:
-  [evidence/MARLIN_COMMAND_PROTOCOL_AUDIT.md](evidence/MARLIN_COMMAND_PROTOCOL_AUDIT.md)
-- Archived no-coordinator execution journal:
-  [archive/COORDINATOR_PARITY_COMPLETION_PLAN.md](archive/COORDINATOR_PARITY_COMPLETION_PLAN.md)
-
-Evidence files prove only their recorded version, date, and workflow. They do
-not override this dashboard's current classification without reconciliation.

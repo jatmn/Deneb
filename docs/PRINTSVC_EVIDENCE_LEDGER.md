@@ -1,6 +1,6 @@
 # Native Print-Service Evidence Ledger
 
-Reconciled: 2026-12-04
+Reconciled 2026-12-14
 
 This is the machine-audited current proof index for `deneb-printsvc`. It
 records whether each promotion gate has qualifying evidence, not every trial.
@@ -33,11 +33,16 @@ upload/start/abort, and installed native self-tests passed. Pause was not
 retested under the authorized motion envelope. See
 [evidence/TARGET_AUTOMATION_2026-07-10.md](evidence/TARGET_AUTOMATION_2026-07-10.md).
 
-This package boundary is historical target evidence. Later source and host
-changes (including the 2026-11-09 state-machine repairs, `M400`-before-`M114`
-pause drain, runtime log rotation, resource reductions, and the host-tested
-`deneb-motion-firmware-verify` verifier and flash programmer) are not
-installed or target-proven.
+The [installed service rehearsal](evidence/INSTALLED_LAYOUT_2026-12-14.md)
+checks the packaged binaries and startup scripts on a host. A fresh
+installation lacks a controller receipt. The service reports
+`controller_unverified` and refuses commands until verification.
+[Host tests](../printsvc/tests/test_printsvc.c) check missing readings
+before the first report from each sensor, including a genuine zero.
+[Full-file admission](evidence/JOB_ADMISSION_2026-12-14.md) and the
+[revised Pause policy](evidence/PAUSE_STOP_2026-12-11.md) also have
+host coverage. The [RAM review](evidence/USB_REVIEW_2026-12-14.md)
+started no print. The installed application matrix remains open.
 
 ## Promotion Gates
 

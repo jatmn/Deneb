@@ -18,29 +18,31 @@ against the extracted recovery image at `rootfs/home/cygnus/menu`.
 
 ## Interactive image comparison
 
-This is a 2026-12-12 source comparison and [host rehearsal](evidence/PRODUCT_PARITY_2026-12-12.md).
-The catalog below this table describes the older packages. Present and
-replaced describe development builds. The full installed comparison is pending.
+The [host comparison](evidence/PRODUCT_PARITY_2026-12-12.md) covers
+development builds. The [single-file RAM check](evidence/USB_REVIEW_2026-12-14.md)
+covered setup, live readings and USB removal during review on one printer.
+Repeat the full comparison on the installed image. The detailed catalog
+below the table describes earlier packages.
 
 | Owner function | Development state | What remains |
 | --- | --- | --- |
 | Welcome and first setup | Replaced by the setup wizard | Real first start and persistence |
-| Status and fault pages | Present with fault details and cloud job state | Panel and fault injection |
+| Status and fault pages | Missing temperatures show dashes. Real zero readings remain visible | Check startup, faults and recovery on the installed panel |
 | Recovered print and update success | Missing durable records | Reconnect reports uncertainty. No automatic motion or success claim |
-| USB job choice and preparation | Host-tested material and nozzle review and file identity at service admission for plain G-code | UFP preview only, target printing and later media edits |
+| USB job choice and preparation | Paged listing and material and nozzle review. [Job admission](evidence/JOB_ADMISSION_2026-12-14.md) has host tests | Installed USB handling, media changes and actual printing |
 | Brand, type and color | Present for supported imported labels and built-ins | Validate on the actual card and screen |
 | Leveling, material change and diagnostics | Replaced by guarded actions and summary export | Supervised application checks |
 | Digital Factory | Present with local reconnect coverage | Live clients, pairing, remote prints and sustained load |
 | Wi-Fi without USB | Replaced by client settings over Ethernet and HTTPS | Real association and fallback |
 | Access point and captive portal | Dropped by owner decision | Keep client-only mode |
 | Update notice | Replaced by manual stable-version lookup | Production release and target trust store |
-| Installation, update and reset | Missing live execution | Verified install, migration and recovery on hardware |
+| Installation, update and reset | [Host packaging rehearsal](evidence/INSTALLED_LAYOUT_2026-12-14.md) and reset confirmation | Both menu paths, persistence, reset and recovery on hardware |
 
 ## Remaining Deneb features
 
 Validate the full screen catalog, Cura failure paths and multi-hour service
-load. Complete local and USB file management, persistent history and
-degraded-state recovery. A temporary LAN activity record cannot identify
+load. Complete local and USB file management. Verify card-backed history
+and recovery after storage errors on the installed printer. A temporary LAN activity record cannot identify
 individual operators. Third-party slicer profiles need real exports and
 supervised prints. Feedback sounds are deferred. No buzzer pin is driven.
 

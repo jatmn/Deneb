@@ -5,6 +5,7 @@ separate from current status and planning.
 
 | Evidence | Purpose |
 | --- | --- |
+| [INSTALLED_LAYOUT_2026-12-14.md](INSTALLED_LAYOUT_2026-12-14.md) | Full installed profile, package sizes, signature checks and host restore limits |
 | [USB_REVIEW_2026-12-14.md](USB_REVIEW_2026-12-14.md) | Step 5 interactive RAM preview on one printer. Removing the stick closed the review and cleared the file listing. All six measured flash ranges matched after reboot |
 | [FIRST_INSTALL_2026-12-13.md](FIRST_INSTALL_2026-12-13.md) | Step 4 single-file packaging, stock updater verification on one printer and controller recovery review |
 | [AVR_STOCK_PROGRAM_2026-12-13.md](AVR_STOCK_PROGRAM_2026-12-13.md) | Step 3 read-only controller flash backup, measured stock padding and simulated application refresh, interruption and recovery |
