@@ -12,14 +12,20 @@ static struct dirent *scan_readdir(DIR *dir);
 #include <assert.h>
 #include <stdio.h>
 
-/* Replace the first root while the worker reads the other directory. */
-static atomic_bool replace_usb;
+/* Change the first root while the worker reads the other directory. */
+enum root_change { UNCHANGED, REPLACE, REMOVE, APPEAR };
+static atomic_int change_usb;
 static struct dirent *scan_readdir(DIR *dir)
 {
     struct dirent *entry = readdir(dir);
-    if (entry && !strcmp(entry->d_name, "unrelated") && atomic_exchange(&replace_usb, false)) {
-        assert(!rename("usb", "detached"));
-        assert(!mkdir("usb", 0700));
+    if (entry && !strcmp(entry->d_name, "unrelated")) {
+        int change = atomic_exchange(&change_usb, UNCHANGED);
+        if (change == REPLACE)
+            assert(!rename("usb", "detached"));
+        if (change == REMOVE)
+            assert(!rmdir("usb"));
+        if (change == REPLACE || change == APPEAR)
+            assert(!mkdir("usb", 0700));
     }
     return entry;
 }
@@ -151,13 +157,18 @@ static void check_usb(void)
     assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
     assert(!mkdir("other", 0700));
     write_fixture("other/unrelated", "", 0);
-    atomic_store(&replace_usb, true);
-    scan_and_wait(scan);
-    assert(!atomic_load(&replace_usb));
-    assert(!strcmp(lv_label_get_text(count), locale_get("update.incomplete")));
-    assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
-    scan_and_wait(scan);
-    assert(strstr(lv_label_get_text(count), "Unverified USB candidates  0"));
+    /* Replace the populated root with an empty one, remove it, then
+     * recreate it. Each stable rescan should find zero candidates. */
+    const enum root_change changes[] = {REPLACE, REMOVE, APPEAR};
+    for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); ++i) {
+        atomic_store(&change_usb, changes[i]);
+        scan_and_wait(scan);
+        assert(atomic_load(&change_usb) == UNCHANGED);
+        assert(!strcmp(lv_label_get_text(count), locale_get("update.incomplete")));
+        assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
+        scan_and_wait(scan);
+        assert(strstr(lv_label_get_text(count), "Unverified USB candidates  0"));
+    }
     assert(!unlink("other/unrelated") && !rmdir("other"));
     assert(!rmdir("usb") && !rename("detached", "usb"));
     assert(!unlink("usb/omega2.bin"));
