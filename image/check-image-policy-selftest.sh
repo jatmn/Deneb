@@ -23,6 +23,40 @@ done
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+
+# Run the workflow's selector with the same boolean inputs as Actions.
+workflow_mode() {
+    : > "$tmp/outputs"
+    env GITHUB_OUTPUT="$tmp/outputs" EVENT_NAME=workflow_dispatch USE_CACHE=true \
+        ASKED_INCREMENTAL=false INSTALLED_ROOTFS=false INSTALLED_LAYOUT=false \
+        INSTALL_CANDIDATE=false INTERACTIVE_RAM=false ETHERNET_RAM=false \
+        AVR_PROGRAM=false AVR_PROBE=false STOCK_RAM_VERIFIER=false \
+        "$@" bash "$script_dir/workflow-mode.sh" > "$tmp/log" 2>&1
+}
+workflow_mode EVENT_NAME=pull_request
+grep -Fxq 'incremental=true' "$tmp/outputs"
+grep -Fxq 'installed_rootfs=false' "$tmp/outputs"
+workflow_mode INSTALLED_ROOTFS=true
+grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
+grep -Fxq 'installed_layout=false' "$tmp/outputs"
+for cache in true false; do
+    workflow_mode INSTALLED_LAYOUT=true USE_CACHE="$cache"
+    grep -Fxq "cache=$cache" "$tmp/outputs"
+    grep -Fxq 'incremental=false' "$tmp/outputs"
+    grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
+    grep -Fxq 'installed_layout=true' "$tmp/outputs"
+done
+for conflict in INSTALLED_ROOTFS ASKED_INCREMENTAL INSTALL_CANDIDATE INTERACTIVE_RAM \
+                ETHERNET_RAM AVR_PROGRAM AVR_PROBE STOCK_RAM_VERIFIER; do
+    if workflow_mode INSTALLED_LAYOUT=true "$conflict=true"; then
+        echo "FAIL: workflow accepted $conflict with installed layout" >&2
+        exit 1
+    fi
+    grep -q '^::error::' "$tmp/log"
+    [[ ! -s $tmp/outputs ]]
+done
+echo 'PASS: workflow selects a full installed layout and rejects conflicting inputs'
+
 # Invalid combinations must fail before any build, even with an empty cache.
 for profile in --installed-rootfs --installed-layout --interactive-ram --ethernet-ram --install-candidate; do
     for mode in --incremental --build-cache --stock-ram-verifier; do

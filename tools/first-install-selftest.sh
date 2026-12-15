@@ -26,16 +26,40 @@ for member in usr/bin/deneb-{printsvc,storage-status,ui,api,mdns,dfsvc} usr/sbin
     printf 'fixture %s\n' "$member" > "root/$member"
     chmod 755 "root/$member"
 done
-mksquashfs root fs -noappend -no-progress -processors 1 >/dev/null
-cat header kernel fs info > image
-seal
+pack_candidate() {
+    mksquashfs root fs -noappend -no-progress -processors 1 >/dev/null
+    cat header kernel fs info > image
+    seal
+}
+reject_payload() {
+    if bash "$here/check-install-candidate.sh" image raw tree root >log 2>&1; then
+        fail "expected rejection for $1"
+    fi
+    grep -Fq "$1" log || { cat log >&2; fail "expected $1"; }
+}
+member=usr/bin/deneb-printsvc
+mv "root/$member" saved
+pack_candidate
+mv saved "root/$member"
+reject_payload "cannot read SquashFS member within size limit: $member"
+pack_candidate
 bash "$here/check-install-candidate.sh" image raw tree
 bash "$here/check-install-candidate.sh" image raw tree root
+mv "root/$member" saved
+reject_payload "expected regular installed file: $member"
+mv saved "root/$member"
+chmod 644 "root/$member"
+reject_payload "installed file is not executable: $member"
+chmod 755 "root/$member"
+# The embedded file has one extra byte after a matching prefix.
+cp -p "root/$member" saved
+head -c -1 saved > "root/$member"
+reject_payload "installed payload mismatch: $member"
+mv saved "root/$member"
 for member in usr/bin/deneb-printsvc etc/init.d/deneb-web usr/sbin/deneb-motion-firmware-verify; do
     cp -p "root/$member" saved
     printf 'changed\n' >> "root/$member"
-    if bash "$here/check-install-candidate.sh" image raw tree root >log 2>&1; then fail "accepted changed $member"; fi
-    grep -Fq "installed payload mismatch: $member" log
+    reject_payload "installed payload mismatch: $member"
     mv saved "root/$member"
 done
 if bash "$here/check-install-candidate.sh" image raw raw >log 2>&1; then fail 'wrong DTB'; fi

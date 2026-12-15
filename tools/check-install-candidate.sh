@@ -26,9 +26,15 @@ if [[ $# == 4 ]]; then
     [[ -d $4 && ! -L $4 ]] || fail 'expected audited installed root directory'
     for member in usr/bin/deneb-{printsvc,storage-status,ui,api,mdns,dfsvc} usr/sbin/deneb-motion-firmware-verify \
                   etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc}; do
-        [[ -f $4/$member && ! -L $4/$member && -x $4/$member ]] || fail "missing installed $member"
+        expected="$4/$member"
+        [[ -f $expected && ! -L $expected ]] || fail "expected regular installed file: $member"
+        [[ -x $expected ]] || fail "installed file is not executable: $member"
+        # Bound the scratch file even for an oversized member. Keep read
+        # failures distinct from cmp exiting early on different bytes.
+        bytes=$(stat -c %s -- "$expected")
         read_squashfs_member "$tmp/image" "$member" |
-            cmp -s - "$4/$member" || fail "installed payload mismatch: $member"
+            head -c "$((bytes + 1))" > "$tmp/member" || fail "cannot read SquashFS member within size limit: $member"
+        cmp -s "$tmp/member" "$expected" || fail "installed payload mismatch: $member"
     done
     size=$(stat -c %s "$tmp/image")
     printf 'PASS: installed services match, %d of %d firmware bytes used (%d bytes left before partition end)\n' \
