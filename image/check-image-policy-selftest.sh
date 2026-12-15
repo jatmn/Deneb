@@ -103,9 +103,13 @@ cat > "$tmp/inspect.mk" <<'MAKE'
 include $(recipe)
 $(info $(Package/deneb-$(component)))
 $(info $(CMAKE_OPTIONS))
+$(info $(DENEB_AVR_MODE) $(DENEB_AVR_FLAGS) $(DENEB_AVR_HASH))
 all: ;
 MAKE
 for profile in OFF ON; do
+    metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
+        recipe="$script_dir/packages/deneb-avr/Makefile" component=avr)
+    [[ $metadata == *DENEB_AVR_INSPECT_ONLY* && $metadata != *sha256.c* ]]
     metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
         recipe="$script_dir/packages/deneb-printsvc/Makefile" component=printsvc)
     [[ $metadata == *"-DDENEB_STORAGE_SESSION=$profile"* && $metadata == *-DDENEB_PRINTSVC_STATUS_ONLY=ON* ]]
@@ -135,6 +139,9 @@ done
 # Only full administration needs the interactive UI and libuci in the API.
 cp "$script_dir/packages/interactive.mk" "$pkg/"
 sed -i 's/^DENEB_INSTALLED:=OFF$/DENEB_INSTALLED:=ON/' "$pkg/interactive.mk"
+metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
+    recipe="$script_dir/packages/deneb-avr/Makefile" component=avr)
+[[ $metadata == *"DENEB_AVR_VERIFY_INSTALLED -DDENEB_IMAGE_STORAGE "*sha256.c* ]]
 metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
     recipe="$script_dir/packages/deneb-printsvc/Makefile" component=printsvc)
 [[ $metadata == *-DDENEB_PRINTSVC_STATUS_ONLY=OFF* && $metadata == *-DDENEB_STORAGE_SESSION=OFF* &&
@@ -187,6 +194,7 @@ cc -O2 -s -DDENEB_AVR_INSPECT_ONLY -o "$tmp/inspect" "$src"
 cc -O2 -s -DDENEB_AVR_PROBE_ONLY -o "$tmp/probe" "$src"
 common="$script_dir/../common/print"
 cc -O2 -s -DDENEB_AVR_PROGRAM_STOCK -I"$common" -o "$tmp/program" "$src" "$common/sha256.c"
+cc -O2 -s -DDENEB_AVR_VERIFY_INSTALLED -DDENEB_IMAGE_STORAGE -I"$common" -o "$tmp/verify" "$src" "$common/sha256.c"
 cc -O2 -s -o "$tmp/full" "$src"
 hex="$script_dir/../motion-controller/stock/cygnus-marlin.hex"
 "$tmp/inspect" --inspect 3<"$hex" | grep -q '^Offline HEX:'
@@ -197,6 +205,7 @@ expect_usage() {
 }
 expect_usage
 expect_usage --probe
+expect_usage --verify-installed
 expect_usage --program-stock
 expect_usage --recover-stock
 expect_usage --session
@@ -364,14 +373,31 @@ mkdir -p "$installed$macrodir"
 cp "$script_dir"/../printsvc/macros/*.gcode "$installed$macrodir/"
 (cd "$installed" && printf '/%s\n' etc/init.d/deneb-printsvc usr/bin/deneb-{printsvc,storage-status} \
     etc/deneb/marlindriver/gcode/*.gcode > lib/apk/packages/deneb-printsvc.list)
+installed_verifier="$installed/usr/sbin/deneb-motion-firmware-verify"
+expect_fail "offline inspection only on installed system" "missing installed controller verifier" "$installed" "$imf"
+cp "$tmp/verify" "$installed_verifier"
+"$installed_verifier" --inspect 3<"$hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages,'
+sed 's/\r$//' "$hex" > "$tmp/reformatted.hex"
+"$tmp/inspect" --inspect 3<"$tmp/reformatted.hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages,'
+status=0
+"$installed_verifier" --inspect 3<"$tmp/reformatted.hex" 2>/dev/null || status=$?
+[[ $status == 3 ]] || exit 1
+for option in --probe --program-stock --recover-stock --reset --write-flash --cache-fd; do
+    status=0
+    "$installed_verifier" "$option" 3<"$hex" </dev/null 2>/dev/null || status=$?
+    [[ $status == 2 ]] || exit 1
+done
 expect_pass "installed service filesystem" "$installed" "$imf"
+printf '%s\n' '--program-stock' >> "$installed_verifier"
+expect_fail "programmer on installed system" "unexpected stock controller programmer" "$installed" "$imf"
+cp "$tmp/verify" "$installed_verifier"
 mv "$installed/etc/rc.d/S98deneb-web" "$installed/etc/rc.d/S91deneb-web"
 expect_fail "Web startup link disagrees with script" "incorrect startup order for deneb-web" "$installed" "$imf"
 sed -i 's/^START=98$/START=91/' "$installed/etc/init.d/deneb-web"
 expect_fail "Web before print service" "out-of-order installed service: deneb-web" "$installed" "$imf"
 sed -i 's/^START=91$/START=98/' "$installed/etc/init.d/deneb-web"
 mv "$installed/etc/rc.d/S91deneb-web" "$installed/etc/rc.d/S98deneb-web"
-for state in setup-v1.complete card.cid web-auth.conf motion-controller-firmware.sha256; do
+for state in setup-v1.complete card.cid web-auth.conf motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
     touch "$installed/etc/deneb/$state"
     expect_fail "inherited $state" "preinstalled owner state: $state" "$installed" "$imf"
     rm "$installed/etc/deneb/$state"
@@ -443,6 +469,9 @@ cp "$preview/usr/bin/deneb-storage-session" "$root/usr/bin/"
 expect_fail "storage helper outside preview" "unexpected manual storage helper" "$root" "$manifest"
 rm "$root/usr/bin/deneb-storage-session"
 verifier="$root/usr/sbin/deneb-motion-firmware-verify"
+cp "$tmp/verify" "$verifier"
+expect_fail "receipt writer in RAM" "unexpected installed controller verifier" "$root" "$manifest"
+cp "$tmp/inspect" "$verifier"
 profile_args=(--avr-probe)
 expect_fail "offline verifier in probe" "missing readback-only controller probe" "$root" "$manifest"
 cp "$tmp/probe" "$verifier"
@@ -482,13 +511,13 @@ profile_args=()
 expect_fail "programmer in default image" "unexpected stock controller programmer" "$root" "$manifest"
 profile_args=(--avr-program)
 echo '--write-flash' >> "$verifier"
-expect_fail "unrestricted programmer option" "controller access in RAM verifier" "$root" "$manifest"
+expect_fail "unrestricted programmer option" "unrestricted controller access in verifier" "$root" "$manifest"
 cp "$tmp/probe" "$verifier"
 profile_args=()
 expect_fail "probe in normal build" "unexpected controller probe" "$root" "$manifest"
 cp "$tmp/inspect" "$verifier"
 echo '--write-flash' >> "$verifier"
-expect_fail "programmer option in RAM verifier" 'controller access in RAM verifier' "$root" "$manifest"
+expect_fail "programmer option in RAM verifier" 'unrestricted controller access in verifier' "$root" "$manifest"
 cp "$tmp/full" "$verifier"
 expect_fail "full controller programmer" 'missing inspection-only controller verifier' "$root" "$manifest"
 cp "$tmp/inspect" "$verifier"
