@@ -57,6 +57,7 @@ int backend_is_stop_print_inflight(void) { return stopping; }
 
 static unsigned char *data;
 static size_t used, capacity;
+static unsigned filesystem_padding;
 
 static void put(const void *bytes, size_t length)
 {
@@ -111,8 +112,15 @@ static size_t sysupgrade_image(const char *board)
     put(kernel, 4);
     unsigned char fs[96] = "hsqs";
     fs[28] = 4;
-    fs[40] = 96;
+    /* SquashFS bytes_used, little-endian. */
+    uint32_t bytes = sizeof(fs) + filesystem_padding;
+    for (int i = 0; i < 4; ++i)
+        fs[40 + i] = bytes >> (8 * i);
     put(fs, sizeof(fs));
+    static const unsigned char block[4096];
+    assert(!(filesystem_padding % sizeof(block)));
+    for (unsigned i = 0; i < filesystem_padding; i += sizeof(block))
+        put(block, sizeof(block));
     size_t info = used;
     char json[256];
     snprintf(json, sizeof(json),
@@ -155,6 +163,43 @@ static void write_text(const char *name, const char *text)
 {
     write_file(name, text, strlen(text));
 }
+
+#ifdef DENEB_USB_MEDIA
+/* The scan and the copy each start a fresh process. Substitute only the
+ * mount operations and disk identity, keeping the real socket replies. */
+static const unsigned long long disk = 4294967301ULL;
+
+bool usb_media_lookup(unsigned long long *drive)
+{
+    *drive = disk;
+    return true;
+}
+
+unsigned long long usb_media_root(const char *drive, char *path, size_t size)
+{
+    assert(!strcmp(drive, "4294967301") && size >= sizeof("usb"));
+    memcpy(path, "usb", sizeof("usb"));
+    if (!access("replace-copy", F_OK)) {
+        assert(!rename(DENEB_INSTALL_FILE, "install/previous"));
+        write_text(DENEB_INSTALL_FILE, "replacement");
+    }
+    return disk;
+}
+
+unsigned long long usb_media_id(int fd)
+{
+    struct stat st;
+    assert(!fstat(fd, &st) && S_ISDIR(st.st_mode));
+    return access("changed-drive", F_OK) ? disk : disk + 1;
+}
+
+bool usb_media_on_mount(int fd)
+{
+    struct stat st;
+    assert(!fstat(fd, &st) && S_ISREG(st.st_mode));
+    return access("wrong-mount", F_OK) != 0;
+}
+#endif
 
 static void script(const char *name, const char *body)
 {
@@ -896,19 +941,52 @@ static void check_disabled(void)
 {
     script("sysupgrade", "echo call >> sysupgrade.log\n");
     assert(!executor);
-    screen_mgr_push(&screen_update);
-    tap(scan_button);
-    for (int i = 0; i < 5000 && atomic_load(&result) == SCANNING; i++)
-        usleep(1000);
-    screen_update.refresh();
+    /* Exercise many reads in both children with a roughly release-sized
+     * fixture. Accept only the expected signed message, on the stick and
+     * again when the installer checks its private copy. */
+    filesystem_padding = 6U << 20;
+    size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
+    write_file("usb/update.deneb", data, used);
+    write_file("expected", data, used - 64);
+    script("usign", "printf . >> checks\ncmp -s expected -\n");
+    scan_stick();
+    assert(file_size("checks") == 1);
     tap(install_button);
     assert(!strcmp(lv_label_get_text(ui.notice), locale_get("install.disabled")));
     tap(ui.cancel);
     check_prepared_update();
+    assert(file_size("checks") == 2);
+    assert(same_bytes(DENEB_INSTALL_FILE, data, payload));
     assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     tap(ui.confirm);
     assert(ui.lock < 0 && !strcmp(screen_mgr_current_name(), "install.title"));
     leave_installer();
+
+    /* Only the signed version changes after discovery, at the same name
+     * and size. The earlier positive verdict must not reach confirmation. */
+    int update = index_of("update.deneb");
+    assert(!rename("usb/update.deneb", "scanned"));
+    deneb_update("ultimaker_um2-connect", "1.4.0");
+    write_file("usb/update.deneb", data, used);
+    assert(prepare_choice(update) == IMAGE_INSTALL_BAD_SIGNATURE);
+    assert(file_size("checks") == 3 && refused_with("update.bad_signature") && ui.fd < 0);
+    leave_installer();
+    assert(!rename("scanned", "usb/update.deneb"));
+
+    const char *changes[] = {"changed-drive", "wrong-mount", "replace-copy"};
+    for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); ++i) {
+        write_text(changes[i], "");
+        assert(prepare_choice(update) == IMAGE_INSTALL_COPY_FAILED);
+        assert(file_size("checks") == 3 && ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+        assert(!unlink(changes[i]));
+        if (!strcmp(changes[i], "replace-copy")) {
+            /* The child must not write the replacement, and the parent
+             * must not discard a name it no longer owns. */
+            assert(same_bytes(DENEB_INSTALL_FILE, "replacement", 11));
+            assert(!unlink(DENEB_INSTALL_FILE) && !unlink("install/previous"));
+        }
+        leave_installer();
+    }
     assert(prepare_choice(index_of("omega2.bin")) == IMAGE_INSTALL_STOCK);
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
     assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
@@ -931,8 +1009,16 @@ static lv_obj_t *home_create(void)
     return ui_create_screen(10, 0, false);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+#ifdef DENEB_USB_MEDIA
+    if (argc == 3 && !strcmp(argv[1], "--scan-usb-updates"))
+        return usb_update_child(argv[2]);
+    if (argc == 5 && !strcmp(argv[1], "--copy-usb-install"))
+        return usb_install_copy_child(argv[2], argv[3], argv[4]);
+#endif
+    (void)argv;
+    assert(argc == 1);
     static uint16_t draw_buffer[320 * 40];
     lv_init();
     deneb_fonts_init();

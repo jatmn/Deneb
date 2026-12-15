@@ -675,6 +675,9 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     endforeach()
     target_compile_definitions(deneb-image-install-tests PRIVATE
         DENEB_IMAGE_INSTALL DENEB_SYSUPGRADE="./sysupgrade")
+    # Exercise the installed image's scan and copy subprocesses, including
+    # the transfer of the drive ID and the private file identity.
+    target_compile_definitions(deneb-image-install-disabled-tests PRIVATE DENEB_USB_MEDIA)
 
     add_executable(deneb-usb-tests tests/test_usb_media.c ../common/print/diagnostics_export.c
         ../common/print/material_catalog.c)
