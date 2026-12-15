@@ -109,7 +109,7 @@ verify_archive "${preboot[@]}" > log
 for offset in 0 89 178; do
     cp before.bin after.bin
     put_byte after.bin "$((0x1490000 + offset))" X
-    reject_dump 'restored firmware payload differs' --compare-preboot
+    reject_dump 'readback firmware payload differs' --compare-preboot
     compare_flash "$tmp" before.bin after.bin --compare-flash > log
     [[ $(tail -n1 log) == 'prefix=unchanged Stock already matched. No write shown.' ]]
 done
@@ -121,7 +121,7 @@ for offset in 0 0x30000 0x4ffff 0x50000 0x148ffff 0x1f80000 0x1ffffff; do
     if ((offset < 0x50000)); then
         reject_both 'bootloader, environment or factory data differs'
     elif ((offset < 0x1490000)); then
-        reject_both 'restored firmware prefix differs' 'restored firmware payload differs'
+        reject_both 'readback firmware prefix differs' 'readback firmware payload differs'
     else
         reject_both 'user partition differs'
     fi

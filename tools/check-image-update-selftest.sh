@@ -77,7 +77,7 @@ for offset in 0x4ffff 0x50000 "$((end - 1))" 0x1f80000; do
     case $offset in
         0x4ffff) reason='factory data differs' ;;
         0x1f80000) reason='user partition differs' ;;
-        *) reason='payload differs from Deneb' ;;
+        *) reason='readback firmware payload differs from Deneb' ;;
     esac
     expect_failure "$reason" "${readback[@]}"
 done

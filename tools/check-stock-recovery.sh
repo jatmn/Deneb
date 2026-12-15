@@ -59,7 +59,7 @@ compare_flash() {
     cmp -s -i "$user" "$scratch/before" "$scratch/after" ||
         fail 'user partition differs'
     cmp -s -n "$span" -i "0:$firmware" "$scratch/payload" "$scratch/after" ||
-        fail "restored firmware $region differs from $target"
+        fail "readback firmware $region differs from $target"
     if [[ $region == payload ]]; then
         echo "Protected regions unchanged. All $span payload bytes match $target. Capture time unverified."
     else
