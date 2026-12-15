@@ -9,6 +9,7 @@
 #include "motion_policy.h"
 #include "motion_runtime.h"
 #include "pending_job_file.h"
+#include "print_record_tracker.h"
 #include "serial_transport.h"
 #include "sd_card.h"
 #include "status.h"
@@ -87,6 +88,7 @@ typedef struct {
     unsigned int firmware_probe_ticks;
     unsigned int firmware_probe_attempts;
     deneb_sd_lease_t storage;
+    deneb_print_record_tracker_t record;
 } deneb_print_service_t;
 
 void deneb_print_service_init(deneb_print_service_t *svc);
@@ -101,6 +103,10 @@ int deneb_print_service_idle_probe_wait_ms(const deneb_print_service_t *svc,
 int deneb_print_service_poll_motion(deneb_print_service_t *svc);
 int deneb_print_service_poll_job(deneb_print_service_t *svc);
 void deneb_print_service_refresh_diagnostics(deneb_print_service_t *svc);
+/* Keep the job record and publish an interrupted-print notice. Files only. */
+void deneb_print_service_poll_record(deneb_print_service_t *svc, long long now_ms,
+                                     long long wall_s);
+int deneb_print_service_dismiss_notice(deneb_print_service_t *svc);
 void deneb_print_service_close(deneb_print_service_t *svc);
 
 #endif

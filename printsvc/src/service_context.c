@@ -32,6 +32,7 @@ void deneb_service_context_init(deneb_print_service_t *svc)
     svc->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
 #endif
     svc->last_status_probe_ms = -1;
+    deneb_print_record_tracker_init(&svc->record);
 }
 
 int deneb_service_context_motion_runtime(deneb_print_service_t *svc,

@@ -240,6 +240,24 @@ Clients using additional touchscreen labels must bundle the matching
   bytes per second across four clients).
   A ping extends the browser's five-second deadline only after the
   first valid status. A missing server snapshot closes the stream.
+  A status event carries `"print_interrupted":true` only while the
+  print service holds an interrupted-print notice.
+- `GET /api/v1/deneb/notices` (authenticated) — `{"print_interrupted":
+  null | {...}, "update": null | {"version","previous"}}`. The print
+  object has `name`, `uuid`, `source`, `progress`, `time_elapsed`,
+  `time_total`, `started_at` and `last_seen_at` (UTC, ISO 8601), or is
+  `{}` when the print service reports the notice but the card record
+  cannot be read. `update` is reported by the installed image only, for
+  the running version.
+- `POST /api/v1/deneb/notices/dismiss` (authenticated) — body
+  `{"notice":"print_interrupted"}` or, on the installed image,
+  `{"notice":"update"}`. Replies 200 `Dismissed`, 400 for a missing or
+  unknown notice, 409 when the print service is unreachable, refuses or
+  has no notice, and 500 when the update notice cannot be removed. Dismissal only
+  forgets the notice: nothing resumes, moves or heats. A touchscreen
+  already showing the notice keeps it until its own **Dismiss**.
+  Design and evidence:
+  [RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md).
 - `GET /api/v1/deneb/locale/{lang}` — browser labels (`web.*` and `status.heating`).
 - `GET /api/v1/deneb/version` — actual Deneb build version
 - `GET /api/v1/deneb/print_backend` — backend name, status and command

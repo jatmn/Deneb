@@ -82,7 +82,7 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
     n = snprintf(out, out_sz,
                  "{\"file\":\"%s\",\"name\":\"%s\",\"headTset\":%.1f,"
                  "\"headTcur\":%.1f,\"bedTset\":%.1f,\"bedTcur\":%.1f,"
-                 "%s%s\"topcapIsPresent\":%s,\"topcapTemperature\":%.1f,"
+                 "%s%s%s\"topcapIsPresent\":%s,\"topcapTemperature\":%.1f,"
                  "\"X\":%.3f,\"Y\":%.3f,\"Z\":%.3f,\"E\":%.3f,"
                  "\"homeDistanceX\":%.3f,\"homeDistanceY\":%.3f,"
                  "\"homeDistanceZ\":%.3f,\"homeDistanceValid\":%s,"
@@ -109,6 +109,7 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                   * only once that sensor has actually reported. */
                  !status->head_report_count ? "\"headMissing\":true," : "",
                  !status->bed_report_count ? "\"bedMissing\":true," : "",
+                 status->print_interrupted ? "\"printInterrupted\":true," : "",
                  status->topcap_present ? "true" : "false",
                  status->topcap_t_cur,
                  status->x, status->y, status->z, status->e,

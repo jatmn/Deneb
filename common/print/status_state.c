@@ -209,6 +209,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     state->native_stop_allowed = payload.native_stop_allowed != 0;
     state->has_native_active = payload.has_native_active != 0;
     state->has_native_stop_allowed = payload.has_native_stop_allowed != 0;
+    state->print_interrupted = payload.print_interrupted != 0;
 
     curr_ctx = deneb_status_state_filename_context(state);
     prev_ctx = deneb_status_state_filename_context(prev);

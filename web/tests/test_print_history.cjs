@@ -55,6 +55,27 @@ function getJobs(socketPath) {
     });
 }
 
+function request(socketPath, method, urlPath, body) {
+    return new Promise((resolve, reject) => {
+        const req = http.request({ socketPath, method, path: urlPath,
+            headers: { 'X-Deneb-HTTPS': '1', 'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(body || '') },
+            agent: false }, (res) => {
+            const chunks = [];
+            res.on('data', (chunk) => chunks.push(chunk));
+            res.on('error', reject);
+            res.on('end', () => {
+                try {
+                    resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) });
+                } catch (err) { reject(err); }
+            });
+        });
+        req.on('error', reject);
+        req.setTimeout(1000, () => req.destroy(new Error('Notice response timed out')));
+        req.end(body);
+    });
+}
+
 function id(record) {
     return Number(record.uuid.slice(4));
 }
@@ -87,6 +108,14 @@ async function main() {
         start(apiBinary, [], root, 'normal');
         await withinDeadline('API socket did not start', () => fs.existsSync(socket));
         assert.deepEqual(await getJobs(socket), { current: null, pending: [], history: [] });
+        // No print service reports an interrupted print and this build has no image update record.
+        assert.deepEqual(await request(socket, 'GET', '/api/v1/deneb/notices'),
+            { status: 200, body: { print_interrupted: null, update: null } });
+        for (const bad of ['{}', '{"notice":"resume"}', '{"notice":"update"}'])
+            assert.equal((await request(socket, 'POST', '/api/v1/deneb/notices/dismiss', bad)).status, 400);
+        // The stub print service accepts the dismissal. It never resumes anything.
+        assert.deepEqual(await request(socket, 'POST', '/api/v1/deneb/notices/dismiss',
+            '{"notice":"print_interrupted"}'), { status: 200, body: { message: 'Dismissed' } });
 
         const append = (first, count = 1, pause = 0, mode = 'normal') =>
             start(writerBinary, [first, count, pause].map(String), root, mode);

@@ -456,6 +456,7 @@ static bool status_fields_changed(const printer_state_t *prev)
            status_number_changed(state.bed_temp_set, prev->bed_temp_set) ||
            state.nozzle_temp_missing != prev->nozzle_temp_missing ||
            state.bed_temp_missing != prev->bed_temp_missing ||
+           state.print_interrupted != prev->print_interrupted ||
            status_number_changed(state.topcap_temp_cur, prev->topcap_temp_cur) ||
            state.topcap_present != prev->topcap_present ||
            status_number_changed(state.pos_x, prev->pos_x) ||
@@ -497,7 +498,7 @@ static size_t serialize_status_event(char *event)
 
     int n = snprintf(event, STATUS_EVENT_CAP,
         "data: {\"nozzle_temp_cur\":%.1f,\"nozzle_temp_set\":%.1f,"
-        "\"bed_temp_cur\":%.1f,\"bed_temp_set\":%.1f,%s%s"
+        "\"bed_temp_cur\":%.1f,\"bed_temp_set\":%.1f,%s%s%s"
         "\"topcap_temp_cur\":%.1f,\"topcap_present\":%s,"
         "\"pos_x\":%.1f,\"pos_y\":%.1f,\"pos_z\":%.1f,"
         "\"progress\":%.1f,\"time_total\":%d,\"time_left\":%d,"
@@ -512,6 +513,7 @@ static size_t serialize_status_event(char *event)
         state.bed_temp_cur, state.bed_temp_set,
         state.nozzle_temp_missing ? "\"nozzle_temp_missing\":true," : "",
         state.bed_temp_missing ? "\"bed_temp_missing\":true," : "",
+        state.print_interrupted ? "\"print_interrupted\":true," : "",
         state.topcap_temp_cur, state.topcap_present ? "true" : "false",
         state.pos_x, state.pos_y, state.pos_z,
         state.progress, state.time_total, state.time_left,

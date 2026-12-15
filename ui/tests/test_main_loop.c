@@ -47,6 +47,16 @@ uint32_t backend_status_expiry_wait_ms(uint32_t now)
 }
 
 const screen_ops_t screen_print_conflict = {0};
+const screen_ops_t screen_notice = {.name = "notice.title"};
+static bool notice_waiting;
+static unsigned notice_checks;
+static unsigned notice_prompts;
+
+bool notice_screen_pending(void)
+{
+    notice_checks++;
+    return notice_waiting;
+}
 
 int test_clock_gettime(clockid_t id, struct timespec *ts)
 {
@@ -99,7 +109,8 @@ void backend_poll(void)
 
 const char *screen_mgr_current_name(void)
 {
-    return conflict_prompts ? "print_conflict.title" : "status.title";
+    return conflict_prompts ? "print_conflict.title" :
+           notice_prompts ? "notice.title" : "status.title";
 }
 
 int print_conflict_has_pending(void)
@@ -114,6 +125,11 @@ int print_conflict_has_pending(void)
 
 void screen_mgr_push(const screen_ops_t *ops)
 {
+    if (ops == &screen_notice) {
+        assert(notice_waiting && notice_prompts == 0 && conflict_prompts == 0);
+        notice_prompts++;
+        return;
+    }
     assert(ops == &screen_print_conflict && conflict_prompts == 0);
     conflict_prompts++;
     prompt_time_ms = now_ms;
@@ -128,6 +144,8 @@ static void reset_fixture(uint64_t start, uint32_t duration,
     lvgl_delay_ms = delay;
     first_poll_cost_ms = poll_cost;
     status_polls = conflict_checks = conflict_prompts = sleeps = iterations = 0;
+    notice_checks = notice_prompts = 0;
+    notice_waiting = false;
     prompt_evaluated = false;
 }
 
@@ -153,6 +171,13 @@ int main(void)
     run_main_loop();
     assert(status_polls == 21 && conflict_checks == 2 && conflict_prompts == 1);
     assert(prompt_evaluated);
+    assert(notice_checks == 1 && notice_prompts == 0);
+
+    /* A pending notice opens once. A later conflict still takes precedence. */
+    reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
+    notice_waiting = true;
+    run_main_loop();
+    assert(notice_checks == 1 && notice_prompts == 1 && conflict_prompts == 1);
 
     /* Event-driven mode wakes immediately from poll() on readable touch input. */
     int pfd[2];

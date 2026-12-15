@@ -5,6 +5,7 @@
 #include "background_action.h"
 #include "material_catalog.h"
 #include "print_history.h"
+#include "print_record.h"
 #include "print_job_file.h"
 #include "sd_card.h"
 
@@ -45,11 +46,16 @@ static bool starts(const char *name, const char *prefix)
     return !strncmp(name, prefix, strlen(prefix));
 }
 
-/* The history file and its staging and quarantine names (print_history.c). */
+/* The history file and its staging and quarantine names (print_history.c),
+ * and the job records with their staging names (print_record.c). */
 static bool history(const char *name)
 {
     size_t n = strlen(name);
     return !strcmp(name, DENEB_HISTORY_NAME) ||
+           !strcmp(name, DENEB_PRINT_RECORD_ACTIVE) ||
+           !strcmp(name, "." DENEB_PRINT_RECORD_ACTIVE ".tmp") ||
+           !strcmp(name, DENEB_PRINT_RECORD_INTERRUPTED) ||
+           !strcmp(name, "." DENEB_PRINT_RECORD_INTERRUPTED ".tmp") ||
            starts(name, DENEB_HISTORY_NAME ".corrupt-") ||
            (starts(name, "." DENEB_HISTORY_NAME ".") && n > 4 && !strcmp(name + n - 4, ".tmp"));
 }

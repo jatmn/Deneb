@@ -75,11 +75,14 @@ static const char *const deneb_files[] = {
     HOME ".deneb-web-receipts", HOME "deneb-print-history.json",
     HOME ".deneb-print-history.json.0000000000000003.tmp",
     HOME "deneb-print-history.json.corrupt-0000000000000000",
+    HOME "deneb-print-active", HOME ".deneb-print-active.tmp",
+    HOME "deneb-print-interrupted", HOME ".deneb-print-interrupted.tmp",
     HOME "deneb-materials/pla.xml.fdm_material", HOME "deneb-logs/printsvc.log",
     HOME "deneb-logs/.printsvc.log.00.tmp", NULL
 };
 static const char *const owner_files[] = {
     HOME "owner.gcode", HOME "notes/readme.txt", HOME "deneb-print-history.json.bak",
+    HOME "deneb-print-active.bak", HOME "notes/deneb-print-interrupted",
     HOME "deneb-uploads-old/keep.gcode", NULL
 };
 

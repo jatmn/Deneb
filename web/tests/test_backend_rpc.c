@@ -123,6 +123,22 @@ static uint64_t test_missing_readings(void *pub, uint64_t previous)
         assert((strstr(rest, "\"nozzle_temp_missing\":true") != NULL) == nozzle);
         assert((strstr(rest, "\"bed_temp_missing\":true") != NULL) == bed);
     }
+    /* The interrupted-print notice reaches SSE only while it is published. */
+    for (int shown = 1; shown >= 0; --shown) {
+        char frame[256];
+        snprintf(frame, sizeof(frame),
+                 "10001<{\"manualId\":\"9\",\"manualState\":%d,\"received_faults\":[1],"
+                 "\"headTcur\":0,\"bedTcur\":0%s}", (int)DENEB_MANUAL_COMPLETE,
+                 shown ? ",\"printInterrupted\":true" : "");
+        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && revision > previous && len == strlen(event));
+        previous = revision;
+        assert(state.print_interrupted == (shown != 0));
+        assert((strstr(event, "\"print_interrupted\":true,") != NULL) == (shown != 0));
+    }
     return previous;
 }
 
@@ -200,7 +216,7 @@ static void test_worst_case_status_event(void)
     state.nozzle_temp_cur = state.nozzle_temp_set = -FLT_MAX;
     state.bed_temp_cur = state.bed_temp_set = state.topcap_temp_cur = -FLT_MAX;
     state.pos_x = state.pos_y = state.pos_z = state.progress = -FLT_MAX;
-    state.nozzle_temp_missing = state.bed_temp_missing = true;
+    state.nozzle_temp_missing = state.bed_temp_missing = state.print_interrupted = true;
     state.time_total = state.time_left = state.pcb_id = INT_MIN;
     state.connected = true;
     /* "pre_print" (9 bytes) is the longest label. It needs a native job in a
@@ -223,6 +239,7 @@ static void test_worst_case_status_event(void)
     size_t len = serialize_status_event(event);
     assert(len > 0 && len == strlen(event));
     assert(strstr(event, "\"controller_identity\":\"complete\","));
+    assert(strstr(event, "\"print_interrupted\":true,"));
     state = saved;
     backend_route = saved_route;
 }

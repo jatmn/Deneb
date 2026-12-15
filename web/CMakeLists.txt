@@ -78,6 +78,9 @@ set(DENEB_API_SOURCES
     ../common/print/sha256.c
     ../common/print/print_action_rules.c
     ../common/print/print_history.c
+    ../common/print/print_record.c
+    ../common/print/record_file.c
+    ../common/print/update_notice.c
     ../common/print/print_action_dispatch.c
     ../common/print/print_job_file.c
     ../common/print/print_job_summary.c

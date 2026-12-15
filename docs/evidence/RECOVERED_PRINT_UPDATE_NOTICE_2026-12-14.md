@@ -1,0 +1,149 @@
+# Interrupted-print and update notices, 2026-12-14
+
+**SOURCE + HOST** · Roadmap Phase 6, Part A, item 2 (start-up and status).
+Host builds on `main` at `319359d` plus this change. No printer was
+connected, and nothing here is checked on the printer.
+
+## Audit
+
+This audit uses only the repository's own records. It does not open stock
+UltiMaker content. [STOCK_UI_COVERAGE.md](../STOCK_UI_COVERAGE.md) names
+stock welcome, update-success and recovered-print pages in the start-up
+flow. The repository records no further detail about them, such as whether
+stock offers to resume. That question goes to the owner (see below).
+
+| Event | Stock, per repository records | Deneb before | Deneb after |
+| --- | --- | --- | --- |
+| Power loss or restart during a print | A recovered-print page exists | No record of the job. After restart, status is idle with no sign of the print. History has no entry because the Web service only writes history when it sees a print end | A card record of the running job survives the restart. The touchscreen shows **Print interrupted** with the file and last saved progress. The API and SSE report it. History gets one `interrupted` entry. Nothing resumes |
+| Print service restart alone | Not recorded | Same as above | Same as power loss. The touchscreen and Web service keep running and pick the notice up from status |
+| First start of a new image version | An update-success page exists | Nothing shown. The About screen shows the version | **Firmware updated** once, with the previous version, until dismissed |
+| First installation or factory reset | Not recorded | Setup | Setup only. No update notice |
+
+## Design
+
+**Job record.** The print service already owns the job lifecycle, so it
+owns the record ([`print_record_tracker.c`](../../printsvc/src/print_record_tracker.c)).
+It watches the status it publishes and writes `deneb-print-active` next to
+`deneb-print-history.json` on the accepted card. The record holds the job
+id, file, source, start time, last save time, progress in tenths of a
+percent, elapsed and estimated total time. It is written when a print
+starts, then after each 5 % of progress, or after 5 minutes if progress
+moved. A print that completes, stops or fails removes it. Manual heating
+is not a print and writes nothing.
+
+Writes use [`record_file.c`](../../common/print/record_file.c): create
+`.<name>.tmp` exclusively without following links, write, `fsync`,
+`rename`, then `fsync` the directory. In the installed image the writes
+hold the same card lease and the same `flock` on the card as the history
+writer. The format is `key=value` lines after a fixed first line and ends
+with `end=1`. A file without that last line, without the first line, with
+a NUL byte or over 1 KiB is rejected. A staging file is never read; it is
+removed at recovery.
+
+**Recovery.** When the service starts and the card is readable, an active
+record becomes `deneb-print-interrupted`. The new file is written before
+the old one is removed, so a crash between the two repeats the step. One
+history entry with state `interrupted` is then appended through the
+history writer. The notice is rewritten with `history=saved` so a later
+start never appends it twice. If the history write fails it is retried
+every 15 seconds. An unreadable record is discarded with a log line and
+no notice. A new print retires an old notice, because the owner has seen
+the plate.
+
+**Status and commands.** The status frame carries `"printInterrupted":true`
+only while a notice exists. `DISMISS_NOTICE` with payload `{}` is the only
+new command. It forgets the notice and changes nothing else. It is the
+only command accepted while the controller firmware is unverified,
+because it never reaches the controller. The Web API adds
+`GET /api/v1/deneb/notices` and `POST /api/v1/deneb/notices/dismiss`
+([WEB_UI.md](../WEB_UI.md#deneb-extensions)); SSE carries
+`print_interrupted`.
+
+**Update notice.** The touchscreen compares its compiled version with
+`/etc/deneb/booted-version` once per start
+([`update_notice.c`](../../common/print/update_notice.c)). A different
+version writes `/etc/deneb/update-notice` first, then the new version. A
+missing or unreadable version file means a first start: the version is
+recorded and nothing is shown. In-place updates keep `booted-version`
+([keep list](../../image/files/lib/upgrade/keep.d/deneb)); first
+installation and factory reset wipe it, so neither shows a notice. A
+notice for another version is removed. **Dismiss** removes the file.
+
+**Screen.** [`screen_notice.c`](../../ui/src/screens/screen_notice.c)
+opens from the main loop when a notice is pending, but not over setup,
+factory reset or a print conflict, which take precedence. It has no Back
+button and one **Dismiss** button. The interrupted text tells the owner
+to check the plate and nozzle and that the print will not resume.
+
+Factory reset's print-history step now also removes both job records and
+their staging files.
+
+## Measurements
+
+Host x86-64 Debug objects, text bytes: `record_file.c` 2,569,
+`print_record.c` 4,813, `print_record_tracker.c` 3,025,
+`update_notice.c` 1,862 and `screen_notice.c` 5,349. The tracker adds
+552 bytes to the print service state. Test records were about 200
+bytes. The field limits keep every record under the 1 KiB read limit.
+A print writes the record at most about 21 times for progress, plus one
+write every 5 minutes while progress moves more slowly. A target MIPS
+size was not measured.
+
+## Host results
+
+- `build/ci-printsvc` (`BUILD_HOST_STUB=ON`, Debug) and
+  `build/printsvc-image` (`DENEB_IMAGE_STORAGE=ON`): 24 of 24 tests passed
+  each, with the long `deneb-motion-firmware-verify-tests` run on its own.
+  The new [`deneb-print-record-tests`](../../printsvc/tests/test_print_record.c)
+  cover:
+  - the record lifecycle for completion, Stop and failure;
+  - a simulated power loss, with the notice, one history entry and no
+    duplicate on a second start;
+  - a torn record, a corrupt record, a staging file that is ignored, and
+    an unreadable notice;
+  - a stale notice retired by a new print, and manual heating that writes
+    nothing;
+  - dismissal over the command path. With the controller unverified, the
+    service sends no controller line, queues no job or G-code, has no
+    active heater or target and refuses G-code while accepting the
+    dismissal. A malformed dismissal is refused.
+  Under image storage the tests use the leased-card path.
+- Two mutations were caught: disabling stale-notice retirement and
+  disabling the history save.
+- `build/ci-web`: 19 of 19 passed. The history test checks the notices
+  route and refused dismissal bodies. With ZeroMQ, `deneb-ui-rpc-tests`,
+  `deneb-web-rpc-tests` and the history tests passed. The RPC test checks
+  that SSE shows and hides `print_interrupted`.
+- `build/ci-ui` (`BACKEND_COMM_STUB=ON`): 26 of 26 passed. The new
+  [`deneb-notice-tests`](../../ui/tests/test_notice.c) cover:
+  - a first start, the same version, and a new version;
+  - a respawn before dismissal, dismissal, and factory reset;
+  - torn, corrupt and empty version records;
+  - ignored staging files and a stale notice;
+  - a crash between the notice and the version write;
+  - the screen texts;
+  - dismissal sends only `DISMISS_NOTICE {}`;
+  - a refused dismissal keeps the screen;
+  - no reopening while the next status frame is pending.
+  Four mutations were caught. The main-loop test checks that a notice
+  opens once and a print conflict still comes first. The factory reset
+  test checks that the records go and that similar owner files remain.
+- The interactive image, RAM preview and status-only touchscreen builds
+  compiled. The image update and image policy self-tests passed.
+
+## Limits
+
+- Nothing ran on a printer. Power loss, the card after a real power cut,
+  an in-place update and the screens on the panel are **PLANNED**.
+- The saved progress can trail the real progress by up to 5 % or
+  5 minutes. A power cut during a write leaves the previous record.
+- A record is written only while the accepted card is ready. A print
+  that starts and ends while the card is unavailable leaves no record.
+- If the owner dismisses before the history write succeeds, for example
+  while history is blocked, the print has no history entry.
+- The browser page does not show the notice yet; the API reports it.
+  Dismissing the update notice through the API does not close a
+  touchscreen that already shows it.
+- The RAM monitor and RAM preview do not track jobs or show notices.
+- Resume after power loss is not built. It is an
+  [open owner decision](../PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).

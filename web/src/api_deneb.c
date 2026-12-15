@@ -11,8 +11,11 @@
 #include "json_writer.h"
 #include "pending_job_file.h"
 #include "print_history.h"
+#include "print_record.h"
+#include "command_format.h"
 #ifdef DENEB_IMAGE_STORAGE
 #include "history_queue.h"
+#include "update_notice.h"
 #endif
 #include "print_job_summary.h"
 #include "system_language.h"
@@ -431,4 +434,99 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
     free(resp->body);
     resp->body = shrunk ? shrunk : buf;
     resp->body_len = body_len;
+}
+
+static void notice_time(json_writer_t *w, const char *key, long long seconds)
+{
+    char text[32] = "";
+    time_t t = (time_t)seconds;
+    struct tm utc;
+    if (seconds > 0 && (long long)t == seconds && gmtime_r(&t, &utc))
+        strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    json_str(w, key, text);
+}
+
+/* Notices: /api/v1/deneb/notices. Read only. The print service owns the
+ * interrupted-print record and the touchscreen owns the version check. */
+void api_deneb_notices_get(const http_request_t *req, http_response_t *resp)
+{
+    (void)req;
+    char buf[1024];
+    json_writer_t w;
+    json_init(&w, buf, sizeof(buf));
+    json_obj_open(&w);
+    deneb_print_record_t record;
+    if (!backend_zmq_get_state()->print_interrupted) {
+        json_null(&w, "print_interrupted");
+    } else {
+        json_key(&w, "print_interrupted");
+        json_obj_open(&w);
+        /* The flag comes from the print service. Details need the card. */
+        if (deneb_print_record_read_notice(&record) == 1) {
+            json_str(&w, "name", record.file);
+            json_str(&w, "uuid", record.uuid);
+            json_str(&w, "source", record.source);
+            json_float(&w, "progress", record.progress_tenths / 10.0);
+            json_int(&w, "time_elapsed", record.elapsed);
+            json_int(&w, "time_total", record.time_total);
+            notice_time(&w, "started_at", record.started_at);
+            notice_time(&w, "last_seen_at", record.updated_at);
+        }
+        json_obj_close(&w);
+    }
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_update_notice_t update;
+    int dir = open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir >= 0 && deneb_update_notice_read(dir, DENEB_VERSION, &update) == 1) {
+        json_key(&w, "update");
+        json_obj_open(&w);
+        json_str(&w, "version", update.version);
+        json_str(&w, "previous", update.previous);
+        json_obj_close(&w);
+    } else {
+        json_null(&w, "update");
+    }
+    if (dir >= 0)
+        close(dir);
+#else
+    json_null(&w, "update");
+#endif
+    json_obj_close(&w);
+    json_len(&w);
+    api_http_set_body_str(resp, buf);
+}
+
+/* Dismiss one notice. Never resumes a print, moves or heats. */
+void api_deneb_notices_dismiss_post(const http_request_t *req, http_response_t *resp)
+{
+    char notice[32];
+    if (deneb_json_get_value(req->body, "notice", notice, sizeof(notice))) {
+        resp->status_code = 400;
+        api_http_set_body_str(resp, "{\"message\":\"Missing notice\"}");
+        return;
+    }
+    if (!strcmp(notice, "print_interrupted")) {
+        if (backend_zmq_send_command(DENEB_COMMAND_VERB_DISMISS_NOTICE, "{}") != 0) {
+            resp->status_code = 409;
+            api_http_set_body_str(resp, "{\"message\":\"No notice to dismiss\"}");
+            return;
+        }
+#ifdef DENEB_IMAGE_STORAGE
+    } else if (!strcmp(notice, "update")) {
+        int dir = open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        int rc = dir >= 0 ? deneb_update_notice_dismiss(dir) : -1;
+        if (dir >= 0)
+            close(dir);
+        if (rc) {
+            resp->status_code = 500;
+            api_http_set_body_str(resp, "{\"message\":\"Notice could not be removed\"}");
+            return;
+        }
+#endif
+    } else {
+        resp->status_code = 400;
+        api_http_set_body_str(resp, "{\"message\":\"Unknown notice\"}");
+        return;
+    }
+    api_http_set_body_str(resp, "{\"message\":\"Dismissed\"}");
 }

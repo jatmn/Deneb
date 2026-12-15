@@ -170,6 +170,7 @@ static const status_field_t status_fields[] = {
     FIELD("topcapIsPresent", TRUTH, topcap_present),
     FIELD("denebErrorDetail", TEXT, error_detail),
     SPECIAL("denebStopAllowed", STOP_ALLOWED),
+    FIELD("printInterrupted", TRUTH, print_interrupted),
     FIELD("flowLastResponse", TEXT, flow_last_response),
     FIELD("topcapTemperature", FLOAT, topcap_temp_cur),
     FIELD("denebErrorCategory", TEXT, error_category),
