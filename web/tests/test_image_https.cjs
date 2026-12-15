@@ -327,6 +327,8 @@ touch changed
     const reserve = () => request(true, admin + '/upload', 'POST', 'reserve',
         { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await reserve()).status, 403);
+    const storage = admin + '/storage';
+    assert.equal((await request(true, storage)).status, 403);
     const release = (text, secure = true, headers = {}) =>
         request(secure, admin + '/release', 'POST', text, { ...web, ...headers, 'Content-Type': 'text/plain' });
     helperScript('mock-release', 'printf . >> release-count\nprintf "none\\n\\n200"\n');
@@ -444,6 +446,19 @@ touch changed
     assert.equal(fs.existsSync(pairFile), false);
     assert.equal(await pair(JSON.parse(body), code), 403);
     assert.equal(JSON.parse((await request(true, '/api/v1/deneb/config')).data).image_admin, true);
+    // Free print storage uses the stager's rule: available space less 1 MiB.
+    assert.equal((await request(false, storage, 'GET', '', {'X-Deneb-HTTPS': '1'})).status, 403);
+    assert.equal((await request(true, storage + '?all=1')).status, 400);
+    // Other writers on the host can change the volume, so bracket the reading.
+    const room = () => { const v = fs.statfsSync(root); return v.bavail * v.bsize - 1024 * 1024; };
+    const before = room();
+    const space = await request(true, storage);
+    const after = room();
+    assert.equal(space.status, 200);
+    assert.match(space.headers['cache-control'], /no-store/);
+    const {free_bytes: free} = JSON.parse(space.data);
+    assert.ok(Number.isSafeInteger(free) && free >= Math.max(0, Math.min(before, after)) &&
+        free <= Math.max(0, before, after), [before, free, after].join(' '));
     const reservation = await reserve();
     assert.equal(reservation.status, 200);
     const {key} = JSON.parse(reservation.data);

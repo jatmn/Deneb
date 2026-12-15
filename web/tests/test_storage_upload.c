@@ -180,11 +180,19 @@ static void check_spool(int swap)
     assert(!other.staged_directory[0]);
     api_upload_spool_release(&other);
     storage_fd = upload.volume_fd;
+    /* The Web UI reads the stager's own room. 256 blocks are the 1 MiB reserve. */
+    long long units;
+    unsigned long unit;
     free_blocks = 257;
     assert(api_upload_spool_space(&upload, 4096) == 1);
     assert(api_upload_spool_space(&upload, 4097) == 0);
     free_blocks = 255;
     assert(api_upload_spool_space(&upload, 0) == 0);
+    assert(!api_upload_room(storage_fd, &units, &unit) && units == -1 && unit == 4096);
+    free_blocks = 257;
+    assert(!api_upload_room(storage_fd, &units, &unit) && units == 1);
+    assert(api_upload_room(-1, &units, &unit) < 0);
+    free_blocks = 255;
     assert(api_upload_spool_space(&(api_print_upload_t){ .volume_fd = -1 }, 4) < 0);
     int fd = open(upload.staged_gcode, O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0 && write(fd, "data", 4) == 4 && !close(fd));

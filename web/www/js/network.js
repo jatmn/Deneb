@@ -4,6 +4,8 @@ var Deneb = Deneb || {};
 Deneb.network = {
     transfer: null,
     lastResult: '',
+    space: undefined, /* Not read yet. Null when the printer cannot measure it. */
+    spaceRead: 0,
 
     jogControls: function() {
         return '<section class="card" id="jog-card" hidden>' +
@@ -51,7 +53,8 @@ Deneb.network = {
     uploadControls: function() {
         return '<section id="upload-card" class="card" hidden>' +
             '<label for="upload-file" data-i18n="web.upload.file">G-code or UFP file</label>' +
-            '<input id="upload-file" class="input" type="file" accept=".gcode,.ufp">' +
+            '<input id="upload-file" class="input" type="file" accept=".gcode,.ufp" aria-describedby="upload-space">' +
+            '<p id="upload-space"></p>' +
             '<button class="btn-primary btn-block" id="upload-start" onclick="Deneb.network.upload()" data-i18n="web.upload.start">Upload and print</button>' +
             '<label for="upload-progress" data-i18n="web.jobs.progress">Progress</label>' +
             '<progress id="upload-progress" max="100" value="0"></progress>' +
@@ -66,8 +69,27 @@ Deneb.network = {
             if (config.image_admin && card === document.getElementById('upload-card')) {
                 card.hidden = false;
                 Deneb.network.renderTransfer();
+                return Deneb.network.loadSpace();
             }
         }).catch(function() { card.hidden = true; });
+    },
+
+    /* Free print storage by the printer's own staging rule, or null when the
+     * printer cannot measure it. The printer checks again when it stages. */
+    loadSpace: function(signal) {
+        var read = ++this.spaceRead;
+        return Deneb.api.get('/deneb/admin/storage', signal).then(function(reply) {
+            var free = reply && reply.free_bytes;
+            return Number.isSafeInteger(free) && free >= 0 ? free : null;
+        }, function() {
+            return null;
+        }).then(function(free) {
+            if (read === Deneb.network.spaceRead && !(signal && signal.aborted)) {
+                Deneb.network.space = free;
+                Deneb.network.renderTransfer();
+            }
+            return free;
+        });
     },
 
     renderTransfer: function() {
@@ -78,6 +100,9 @@ Deneb.network = {
         document.getElementById('upload-file').disabled = !!active;
         document.getElementById('upload-progress').value = active ? active.percent : 0;
         document.getElementById('upload-cancel').disabled = !active || active.sent;
+        document.getElementById('upload-space').textContent = this.space === undefined ? '' :
+            this.space === null ? Deneb.i18n.t('web.upload.free_unknown') :
+            Deneb.i18n.t('web.upload.free') + ' ' + Math.floor(this.space / 1048576) + ' MiB';
         document.getElementById('upload-result').textContent =
             this.lastResult ? Deneb.i18n.t(this.lastResult) : '';
     },
@@ -117,7 +142,8 @@ Deneb.network = {
             this.lastResult = 'web.upload.busy';
             return this.renderTransfer();
         }
-        if (!confirm(Deneb.i18n.t('web.upload.confirm') + '\n' + file.name)) return;
+        var ufp = /\.ufp$/i.test(file.name);
+        var declined = {}, tooLarge = {};
         var req = new XMLHttpRequest();
         var data = new FormData();
         data.append('file', file);
@@ -147,7 +173,7 @@ Deneb.network = {
             clearTimeout(timer);
             Deneb.network.transfer = null;
             Deneb.network.lastResult = key;
-            input.value = '';
+            if (key) input.value = '';
             Deneb.network.renderTransfer();
             if (Deneb.ui.currentPage === 'jobs') Deneb.loadJobs();
         }
@@ -179,8 +205,19 @@ Deneb.network = {
         };
         /* Stopping a browser transfer cannot revoke a job already accepted. */
         req.onerror = req.ontimeout = req.onabort = interrupted;
-        // Keep the same reservation across disconnects, reloads and filename changes.
-        return window.Promise.resolve().then(function() {
+        /* Ask only after a fresh reading of free print storage. A G-code file
+         * stages at its own size. A UFP unpacks to a size the browser cannot
+         * see, so only warn. The printer checks both again when it stages. */
+        return this.loadSpace(controller.signal).then(function(free) {
+            if (controller.signal.aborted) throw declined;
+            var question = Deneb.i18n.t('web.upload.confirm') + '\n' + file.name;
+            if (free !== null && file.size > free) {
+                if (!ufp) throw tooLarge;
+                question += '\n' + Deneb.i18n.t('web.upload.may_not_fit');
+            }
+            if (!confirm(question)) throw declined;
+            armTimeout(30000);
+            // Keep the same reservation across disconnects, reloads and filename changes.
             return file.arrayBuffer();
         }).then(function(bytes) {
             return window.crypto.subtle.digest('SHA-256', bytes);
@@ -201,7 +238,11 @@ Deneb.network = {
             req.setRequestHeader('X-Deneb-Request', '1');
             if (Deneb.api.token) req.setRequestHeader('Authorization', 'Bearer ' + Deneb.api.token);
             req.send(data);
-        }).catch(interrupted);
+        }).catch(function(error) {
+            if (error === tooLarge) finish('web.upload.too_large');
+            else if (error === declined) finish('');
+            else interrupted();
+        });
     },
 
     controls: function() {

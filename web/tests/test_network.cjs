@@ -11,6 +11,8 @@ function field(id) { return fields[id] || (fields[id] = {hidden: true}); }
 const location = {protocol: 'http:'};
 let confirmed = false, admin = false, clicked = false, blob, revoked;
 let reply = {saved: true, reload: true};
+let storage = () => Promise.resolve({free_bytes: 1 << 30});
+const questions = [];
 const calls = [], transfers = [];
 class FakeRequest {
     constructor() { this.upload = {}; this.headers = {}; }
@@ -37,7 +39,7 @@ const context = {
         getItem: key => receipts.get(key),
         setItem: (key, value) => receipts.set(key, value),
         removeItem: key => receipts.delete(key)
-    }, confirm: () => confirmed, Blob,
+    }, confirm: question => { questions.push(question); return confirmed; }, Blob,
     XMLHttpRequest: FakeRequest,
     FormData: class { append(key, file) { assert.equal(key, 'file'); this.file = file; } },
     setTimeout(fn, delay) {
@@ -74,6 +76,7 @@ const context = {
             },
             get(url) {
                 if (url === '/deneb/config') return Promise.resolve({image_admin: admin});
+                if (url === '/deneb/admin/storage') return storage();
                 assert.equal(url, '/deneb/admin/diagnostics');
                 return Promise.resolve({schema: 1, connected: 0});
             }
@@ -95,10 +98,16 @@ async function run() {
     assert.ok(field('client-settings').hidden && field('upload-card').hidden);
     await client.download();
     assert.ok(!clicked);
+    // Nothing is claimed about free space before the first reading.
+    field('upload-card').hidden = false;
+    client.renderTransfer();
+    assert.equal(field('upload-space').textContent, '');
+    field('upload-card').hidden = true;
     admin = true;
     client.show(true);
     await client.loadUpload();
     assert.ok(!field('client-settings').hidden && !field('upload-card').hidden);
+    assert.equal(field('upload-space').textContent, 'web.upload.free 1024 MiB');
     field('wifi-ssid').value = 'é'.repeat(17);
     field('wifi-password').value = 'Synthetic value';
     field('wifi-security').value = 'sae';
@@ -140,6 +149,47 @@ async function run() {
     context.Deneb.ui.lastStatus = {connected: true, status: 'idle'};
     confirmed = false;
     await client.upload();
+    assert.equal(transfers.length, 0);
+    // Declining keeps the chosen file and sends nothing.
+    assert.equal(client.transfer, null);
+    assert.equal(client.lastResult, '');
+    assert.equal(field('upload-file').files[0], file);
+    assert.equal(questions.at(-1), 'web.upload.confirm\nfixture.ufp');
+    questions.length = 0;
+    // A G-code file larger than free print storage is refused before the
+    // question, the reservation and the transfer. A UFP unpacks to an unknown
+    // size, so it is only warned about.
+    storage = () => Promise.resolve({free_bytes: 9});
+    file.name = 'fixture.gcode';
+    confirmed = true;
+    await client.upload();
+    assert.equal(client.lastResult, 'web.upload.too_large');
+    assert.equal(field('upload-result').textContent, 'web.upload.too_large');
+    assert.equal(field('upload-space').textContent, 'web.upload.free 0 MiB');
+    assert.equal(questions.length, 0);
+    assert.equal(reserved, 0);
+    assert.equal(transfers.length, 0);
+    field('upload-file').files = [file];
+    file.name = 'fixture.ufp';
+    confirmed = false;
+    await client.upload();
+    assert.equal(questions.at(-1), 'web.upload.confirm\nfixture.ufp\nweb.upload.may_not_fit');
+    // An exact fit is allowed: the printer's room already excludes its reserve.
+    storage = () => Promise.resolve({free_bytes: 10});
+    file.name = 'fixture.gcode';
+    await client.upload();
+    assert.equal(questions.at(-1), 'web.upload.confirm\nfixture.gcode');
+    // Unknown free space leaves the decision to the printer.
+    for (const unknown of [() => Promise.reject(new Error('busy')), () => Promise.resolve({free_bytes: -1}),
+        () => Promise.resolve({free_bytes: '10'})]) {
+        storage = unknown;
+        file.name = 'fixture.gcode';
+        await client.upload();
+        assert.equal(questions.at(-1), 'web.upload.confirm\nfixture.gcode');
+        assert.equal(field('upload-space').textContent, 'web.upload.free_unknown');
+    }
+    storage = () => Promise.resolve({free_bytes: 1 << 30});
+    file.name = 'fixture.ufp';
     assert.equal(transfers.length, 0);
     confirmed = true;
     // A late response after a timeout or explicit cancellation must never

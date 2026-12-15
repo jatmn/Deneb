@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -417,6 +418,18 @@ static void prepare_upload_thumbnail(const char *archive, api_print_upload_t *up
         snprintf(upload->staged_thumbnail, sizeof(upload->staged_thumbnail), "%s", path);
     else
         unlink(path);
+}
+
+int api_upload_room(int volume_fd, long long *units, unsigned long *unit)
+{
+    struct statvfs fs;
+    if (fstatvfs(volume_fd, &fs) < 0 || !fs.f_frsize)
+        return -1;
+    /* Leave at least 1 MiB for metadata after staging. */
+    long long reserve = 1 + (1024LL * 1024 - 1) / (long long)fs.f_frsize;
+    *unit = fs.f_frsize;
+    *units = (long long)fs.f_bavail - reserve;
+    return 0;
 }
 
 #ifdef DENEB_IMAGE_STORAGE

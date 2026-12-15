@@ -119,5 +119,9 @@
   "web.jobs.progress": "Progress",
   "web.jobs.time_elapsed": "Elapsed",
   "web.jobs.time_total": "Total",
-  "web.settings.retry": "Settings unavailable. Retry"
+  "web.settings.retry": "Settings unavailable. Retry",
+  "web.upload.free": "Free print storage on the microSD card:",
+  "web.upload.free_unknown": "Free print storage unknown. The printer checks when the file arrives.",
+  "web.upload.too_large": "This G-code file is larger than the free print storage. Nothing was sent.",
+  "web.upload.may_not_fit": "The unpacked G-code may not fit in the free print storage. The printer checks when the file arrives."
 }

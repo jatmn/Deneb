@@ -71,6 +71,11 @@ reservation or file transfer. If another job is pending, wait for the queue
 to clear before submitting the same file again. If the result is uncertain,
 check Jobs and the printer before retrying. Stopping a transfer does not stop
 a print.
+The card shows the free print storage on the microSD card and reads it again
+before asking. It refuses a G-code file larger than that before sending
+anything. A UFP file unpacks on the printer, so the card only warns when the
+archive alone is larger. The printer checks again when it stages the file
+([free-space record](evidence/WEB_UPLOAD_SPACE_2026-12-14.md)).
 See the [host evidence and remaining target checks](evidence/WEB_WIFI_2026-12-12.md).
 
 **Control** can request one 1 mm feed or retraction. With the bed target
@@ -148,6 +153,9 @@ main status and job routes.
 - `GET /api/v1/system` — system information
 - `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send
   `reserve` as plain text to obtain a key for one submission.
+- `GET /api/v1/deneb/admin/storage` — `{"free_bytes":N}`, the bytes a
+  staged print file may use now: available space less 1 MiB, by the
+  stager's own rule. HTTPS only, after setup; 503 if the card cannot be read.
 - `POST /api/v1/print_job` — multipart upload and start handler. The
   interactive browser includes the reserved `Idempotency-Key` on each
   attempt. [Duplicate protection](evidence/UPLOAD_RECEIPTS_2026-12-12.md)
@@ -173,18 +181,23 @@ See [Cura integration](CURA_INTEGRATION.md#cura-plugin-build) for source builds.
 [Roadmap Phase 6, Part B](PLATFORM_MODERNIZATION_ROADMAP.md#part-b---denebs-own-features)
 defines the product goal. [Release blockers](PROJECT_STATUS.md#known-defects-and-safety-blocks)
 must be resolved before rollout. The following requirements apply across
-the full interface.
+the full interface. States use the [status vocabulary](README.md).
+"Partial" means only part of the requirement exists. No row has **TARGET**
+proof yet.
 
-- bounded concurrent SSE, polling, upload, reconnect, and restart behavior
-- accurate print controls and stale-state recovery across failure paths
-- upload progress/cancel, free-space handling, cleanup, history, and local/USB
-  file management
-- an explicit trusted-LAN security model with complete session, origin, rate,
-  and audit behavior
-- redacted diagnostics plus update, reboot, rollback, and degraded-state UX
-- authoritative printer identity and safe motion controls
-- responsive, keyboard-usable, accessible presentation with readable errors
-  across the supported browser matrix
+| Requirement | State |
+| --- | --- |
+| Bounded concurrent SSE, polling, upload, reconnect and restart behavior | **SOURCE + HOST.** [Four clients and restarts](evidence/WEB_RECOVERY_2026-12-12.md), [stalled peers](evidence/WEB_API_LIFECYCLE_2026-12-11.md) and [silent disconnects](../web/tests/test_api_sse.cjs). |
+| Accurate print controls and stale-state recovery across failure paths | **SOURCE + HOST, partial.** When events and polling both fail, stale print controls hide and the [maintenance page](../web/www/maintenance.html) is linked. That page cannot confirm job state. |
+| Upload progress and cancel | **SOURCE + HOST.** A progress bar, and **Cancel upload** until the body is sent ([browser test](../web/tests/test_network.cjs), [proxy cancellation](../web/tests/test_proxy_upload.cjs)). |
+| Free-space handling | **SOURCE + HOST.** Jobs shows free print storage. A G-code file that will not fit is refused before sending, and a UFP archive larger than the free space gets a warning. The printer checks again when it stages. Target proof is **BLOCKED** ([record](evidence/WEB_UPLOAD_SPACE_2026-12-14.md#open)). |
+| Upload cleanup | **SOURCE + HOST, partial.** The API releases incomplete uploads after a disconnect or 30 seconds without progress. No Web control removes stored print files. |
+| Job history | **SOURCE + HOST.** Jobs lists print history with its save warnings ([history test](../web/tests/test_print_history.cjs)). |
+| Local and USB file management | **PLANNED.** The Web UI cannot list, print or delete files on the card or a USB drive. |
+| Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** Expiring bearer sessions, the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. Requests have no rate limit, and the written model is open. |
+| Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download and a manual release check exist. The Web UI has no update install, reboot or rollback. |
+| Authoritative printer identity and safe motion controls | **SOURCE + HOST, partial.** Identity comes only from `M115`. Motion follows `manual_action_allowed`, and the [jog guard](evidence/PRODUCT_PARITY_2026-12-12.md) checks temperature. |
+| Responsive, keyboard-usable, accessible presentation with readable errors across the supported browser matrix | **SOURCE, partial.** Native controls with labels, visible focus, status announcements, the system color scheme and stacked panels on small screens. No browser matrix is defined or tested. |
 
 ## Browser languages and locale compatibility
 
