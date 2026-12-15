@@ -126,12 +126,23 @@ It now requires the blank line and checks the body byte count against
 cuts now fail with the request, reply headers and both server logs.
 The complete reply passes.
 
-The cause is still open. A reset, timeout or close without EOF now also
-reports the request and any reply headers received before the failure,
-followed by both server logs. The fixture injects a reset after headers
-and a close without data. Neither case retries the request.
+The cause of the missing Content-Type is still open. The route fixture
+uses a Node `EventEmitter` to simulate a reset after headers and a close
+without data. It checks the error message and never retries the request.
 
 ## Validation
+
+**HOST · 2026-12-15.** All 22 Web tests passed on Node 24.22.2. On each
+of lighttpd 1.4.74 and 1.4.79, six pairs of route and HTTPS tests passed
+with up to three pairs running concurrently. Version 1.4.74 skips the
+TLS 1.2 refusal check because it predates the TLS 1.3 default.
+
+A separate temporary loopback server sent headers and a marked body to
+the route test's reply reader. After the client received the bytes, the
+server reset the TCP connection in one run and held it open past the
+three-second deadline in another. Both failures printed the request
+line, reply headers and API and lighttpd logs. Neither printed the body
+marker. Repeating the reset under parallel CI load remains open.
 
 ```sh
 cmake --build build/ci-web --parallel
