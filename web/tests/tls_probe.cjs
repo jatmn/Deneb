@@ -12,7 +12,8 @@ const HANDSHAKE_FAILURE = /^ERR_SSL_(SSLV3|SSL\/TLS)_ALERT_HANDSHAKE_FAILURE$/;
 function handshake(port, options) {
     return new Promise((resolve, reject) => {
         const socket = tls.connect({ host: '127.0.0.1', port, servername: 'deneb.local', ...options }, () => {
-            resolve({ protocol: socket.getProtocol(), cipher: socket.getCipher().standardName });
+            resolve({ protocol: socket.getProtocol(), cipher: socket.getCipher().standardName,
+                fingerprint: socket.getPeerCertificate()?.fingerprint256 });
             socket.end();
         });
         socket.once('error', reject);
