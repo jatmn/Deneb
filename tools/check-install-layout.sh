@@ -17,7 +17,7 @@ install_file_check() {
         command -v cc >/dev/null || fail 'install file checks need a host C compiler (cc)'
         cc -std=gnu11 -O2 -I"$install_file_source/common/print" -o "$tool" \
             "$install_file_source/tools/install-file-check.c" \
-            "$install_file_source/common/print/"{install_file,install_file_verify,sha256}.c ||
+            "$install_file_source/common/print/"{install_file,install_file_verify,install_file_usign,sha256}.c ||
             fail 'cannot build the install file checker'
     fi
     "$tool" "$@"

@@ -36,9 +36,9 @@ enum install_file_kind {
 enum install_file_kind install_file_identify(int fd, uint64_t size);
 const char *install_file_kind_name(enum install_file_kind kind);
 
-/* install_file_verify.c. Staged on purpose: it runs on the host today and
- * stays out of the printer build until the printer has an Ed25519
- * verifier and a trusted key. */
+/* install_file_verify.c, in the printer's update scan and the host
+ * checkers. The verifier comes from the caller: install_file_usign.c on
+ * the printer, host openssl in tools/install-file-check.c. */
 
 /* Return true only when signature is a valid signature under a trusted
  * key over exactly bytes [0, length) of fd. No verifier, or a failed
@@ -73,6 +73,19 @@ const char *install_file_metadata(const char *os, const char *controller, char *
 
 /* Three decimal components of at most six digits, without leading zeros. */
 bool install_file_version_valid(const char *version);
+
+/* install_file_usign.c, the printer's verifier: OpenWrt's usign with the
+ * image's trusted key. Pass a struct install_file_usign as the context.
+ * It refuses a signature whose S is not below the group order, as openssl
+ * does. error is set when the check could not run: the key is missing or
+ * malformed, usign cannot start or ends abnormally, or a read fails. That
+ * result is no verdict on the file. */
+struct install_file_usign {
+    const char *program; /* usign binary */
+    const char *key;     /* trusted public key in usign's format */
+    bool error;
+};
+bool install_file_usign_verify(void *context, int fd, uint64_t length, const uint8_t signature[64]);
 
 /* The controller firmware pinned by the signed metadata. */
 extern const char install_file_controller_sha256[];

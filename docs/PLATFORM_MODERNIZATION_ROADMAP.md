@@ -168,9 +168,18 @@ from step 2, the first step that writes flash.
 
 ## Open Owner Decisions
 
-No product decision is pending as of 2026-12-14. Hardware authorization
-is separate. Record unresolved owner choices here and pause only the work
-that depends on them. Once decided, move the decision to its requirement.
+Hardware authorization is separate. Record unresolved owner choices here
+and pause only the work that depends on them. Once decided, move the
+decision to its requirement.
+
+- **Verifier for Deneb image signatures (needs acknowledgement,
+  2026-12-14).** The touchscreen checks Deneb files with OpenWrt's `usign`,
+  which the image already carried for package signatures. It adds no
+  dependency and about 2.4 kB of Deneb code, where compiling an Ed25519
+  verifier into Deneb would add about 8 kB of cryptographic code to
+  review. The signature format is unchanged. Default builds trust a
+  test-only key that nothing can sign for. Veto to choose another
+  verifier. See the [measurements](evidence/IMAGE_UPDATE_SIGNATURES_2026-12-14.md).
 
 Engineering choices include driver selection, linking, storage layout and
 the handoff to both installer menus. Measure and record the choices in

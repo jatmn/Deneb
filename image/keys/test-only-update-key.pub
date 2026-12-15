@@ -1,0 +1,4 @@
+Deneb TEST-ONLY image update key. Its private key was discarded when it was made, so nothing can be signed for it. Never use it for a release.
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAA/yH1kESracfUjaz7NKUU4iZJOrqj6YILUQhm54KH04=
+-----END PUBLIC KEY-----

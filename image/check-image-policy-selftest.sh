@@ -267,6 +267,37 @@ expect_usage --inspect --write-flash
 expect_usage --write-flash --cache-fd
 expect_usage --baud 115200
 
+# The trusted update key the build writes from a PEM public key. The
+# fingerprint comes from the key, so the committed test key always gives
+# this file.
+key_tool="$script_dir/update-key.sh"
+test_key="$script_dir/keys/test-only-update-key.pub"
+bash "$key_tool" "$test_key" 'Deneb TEST-ONLY update key, never for release' > "$tmp/test-key.pub"
+printf '%s\n' 'untrusted comment: Deneb TEST-ONLY update key, never for release' \
+    'RWRVbU7qfo6ijgP8h9ZBEq2nH1I2s+zSlFOImSTq6o+mCC1EIZueCh9O' | cmp -s - "$tmp/test-key.pub" || {
+    cat "$tmp/test-key.pub" >&2
+    echo 'FAIL: unexpected trusted key file for the test-only key' >&2
+    exit 1
+}
+key_body=$(sed -n '/^-----BEGIN/,/^-----END/p' "$test_key")
+# Each input must be refused: a private key, two keys, an X25519 key with
+# the same length, a cut key, and a comment that would add a line.
+sed 's/PUBLIC KEY/PRIVATE KEY/' "$test_key" > "$tmp/private.pem"
+printf '%s\n' "$key_body" "$key_body" > "$tmp/two.pem"
+sed 's/MCowBQYDK2VwAyEA/MCowBQYDK2VuAyEA/' "$test_key" > "$tmp/x25519.pem"
+sed 's/KH04=$/K===/' "$test_key" > "$tmp/cut.pem"
+for bad in private two x25519 cut; do
+    if bash "$key_tool" "$tmp/$bad.pem" 'Deneb update key' > /dev/null 2>&1; then
+        printf 'FAIL: update-key.sh accepted %s\n' "$bad" >&2
+        exit 1
+    fi
+done
+if bash "$key_tool" "$test_key" $'Deneb update key\nRWQ' > /dev/null 2>&1; then
+    echo 'FAIL: update-key.sh accepted a two-line comment' >&2
+    exit 1
+fi
+echo 'PASS: trusted update key file from a PEM public key, other inputs refused'
+
 manifest="$tmp/clean.manifest"
 cat > "$manifest" <<'EOF'
 base-files - 1
@@ -284,6 +315,7 @@ deneb-web - 1
 deneb-controller-firmware - 1
 deneb-avr - 1
 dropbear - 2025.89-r3
+usign - 2025.10.03~c4c72b1b-r1
 hostapd-common - 2025.08.26-r6
 wpa-supplicant-mbedtls - 2025.08.26-r6
 EOF
@@ -331,6 +363,9 @@ seed_clean() {
     cp "$web/deneb-web-certificate" "$dir/usr/libexec/"
     cp "$web/deneb-web.init" "$dir/etc/init.d/deneb-web"
     (cd "$script_dir/.." && cp --parents motion-controller/stock/{cygnus-marlin.hex,README.md} LICENSES/GPL-3.0-or-later.txt "$dir/usr/share/deneb/")
+    cp "$tmp/wpa_clean" "$dir/usr/bin/usign"
+    cp "$tmp/test-key.pub" "$dir/usr/share/deneb/update-key.pub"
+    printf '%s\n' /usr/bin/usign /usr/share/deneb/update-key.pub >> "$dir/usr/bin/deneb-ui"
 }
 
 expect_pass() {
@@ -429,6 +464,7 @@ install -m0755 "$script_dir/packages/deneb-printsvc/files/deneb-printsvc-install
 echo '<body>' > "$installed/www/deneb/index.html"
 echo '/sbin/wifi' > "$installed/usr/bin/deneb-api"
 echo 'setup-v1.complete /tmp/deneb-admin.lock' > "$installed/usr/bin/deneb-ui"
+printf '%s\n' /usr/bin/usign /usr/share/deneb/update-key.pub >> "$installed/usr/bin/deneb-ui"
 # Diagnostics export markers: shared formatter, touchscreen USB export,
 # route and button. Print from USB names its mount at an empty directory.
 diag_summary='{"schema":1,"connected":1,"printing":%d'
@@ -521,6 +557,49 @@ expect_fail "linked USB mount point" "missing installed USB print mount" "$insta
 rm "$installed/mnt/sda1"
 mkdir "$installed/mnt/sda1"
 expect_pass "installed USB print mount restored" "$installed" "$imf"
+# The update scan needs usign, a well-formed trusted key and both in use.
+key="$installed/usr/share/deneb/update-key.pub"
+grep -Fxq 'NOTE: image trusts the test-only update key' "$tmp/out.log" ||
+    { echo 'FAIL: test-only update key not reported' >&2; exit 1; }
+mv "$installed/usr/bin/usign" "$tmp/usign.saved"
+expect_fail "installed image without usign" "missing update signature verifier" "$installed" "$imf"
+ln -s deneb-ui "$installed/usr/bin/usign"
+expect_fail "linked usign" "missing update signature verifier" "$installed" "$imf"
+rm "$installed/usr/bin/usign"
+mv "$tmp/usign.saved" "$installed/usr/bin/usign"
+grep -v '^usign ' "$imf" > "$tmp/no-usign.manifest"
+expect_fail "manifest without usign" "required package missing from manifest: usign" "$installed" "$tmp/no-usign.manifest"
+rm "$key"
+expect_fail "installed image without the trusted key" "malformed trusted update key" "$installed" "$imf"
+ln -s ../../../../usr/share/deneb/motion-controller/stock/README.md "$key"
+expect_fail "linked trusted key" "malformed trusted update key" "$installed" "$imf"
+rm "$key"
+bad_keys=(
+    "$(sed 1d "$tmp/test-key.pub")"
+    "$(cat "$tmp/test-key.pub")"$'\nextra'
+    "$(sed 's/TEST-ONLY update key, never for release/key/' "$tmp/test-key.pub")"
+    "$(sed '2s/^RWRV/UlcA/' "$tmp/test-key.pub")"
+    "$(sed '2s/O$//' "$tmp/test-key.pub")"
+    "$(sed '2s/$/AAAA/' "$tmp/test-key.pub")"
+)
+for bad in "${bad_keys[@]}"; do
+    printf '%s\n' "$bad" > "$key"
+    expect_fail "trusted key: ${bad//$'\n'/ | }" "malformed trusted update key" "$installed" "$imf"
+done
+bash "$key_tool" "$test_key" 'Deneb update key' > "$key"
+expect_pass "installed image with a supplied update key" "$installed" "$imf"
+if grep -Fq 'test-only update key' "$tmp/out.log"; then
+    echo 'FAIL: supplied update key reported as test-only' >&2
+    exit 1
+fi
+cp "$tmp/test-key.pub" "$key"
+for marker in /usr/bin/usign /usr/share/deneb/update-key.pub; do
+    cp "$installed/usr/bin/deneb-ui" "$tmp/ui.saved"
+    grep -vFx -- "$marker" "$tmp/ui.saved" > "$installed/usr/bin/deneb-ui"
+    expect_fail "installed scan without $marker" "update scan does not verify signatures" "$installed" "$imf"
+    cp "$tmp/ui.saved" "$installed/usr/bin/deneb-ui"
+done
+expect_pass "installed update verifier restored" "$installed" "$imf"
 macros=("$installed$macrodir"/*.gcode)
 echo changed >> "${macros[0]}"
 expect_fail "changed installed macro" "missing or changed print macro" "$installed" "$imf"

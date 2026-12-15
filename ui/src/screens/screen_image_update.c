@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Read-only discovery. Files are identified by content, never by name, with
- * the identification pass of the shared classifier. It reads headers and
- * trailers, and hashes in full only a file with the exact size and magic of
- * a recorded UltiMaker release. It authenticates no Deneb file, so a result
- * never permits extraction, installation or execution from here.
+ * the shared classifier. It reads headers and trailers, and hashes in full
+ * only a file with the exact size and magic of a recorded UltiMaker
+ * release. A Deneb file is authenticated with usign and the image's trusted
+ * key before anything else in it is read. No result permits extraction,
+ * installation or execution from here.
  */
 #include "install_file.h"
 #include "locale.h"
@@ -29,6 +30,18 @@
 #else
 #define DENEB_USB_ROOTS "/mnt/sda1", "/mnt/usb", "/media/usb"
 #endif
+#endif
+/* OpenWrt's usign and the trusted key the image build installs. */
+#ifndef DENEB_USIGN
+#define DENEB_USIGN "/usr/bin/usign"
+#endif
+#ifndef DENEB_UPDATE_KEY
+#define DENEB_UPDATE_KEY "/usr/share/deneb/update-key.pub"
+#endif
+/* Authenticating a Deneb file reads all of it. Allow more time than the
+ * other USB children: the printer time is estimated, not measured. */
+#ifndef DENEB_UPDATE_SCAN_TIMEOUT_MS
+#define DENEB_UPDATE_SCAN_TIMEOUT_MS 30000
 #endif
 
 enum { SCANNING = -2, UNDISPLAYED = -3, NO_DRIVE = -4, CHECKING = -5, UPDATE_LIMIT = 128 };
@@ -116,6 +129,16 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 pread(file, marker, sizeof(marker), st.st_size - trailer) == sizeof(marker);
             enum install_file_kind kind = valid ? install_file_identify(file, (uint64_t)st.st_size)
                                                 : INSTALL_FILE_UNKNOWN;
+            /* The classifier checks the signature before it reads anything
+             * else in a Deneb file. A check that cannot run gives no
+             * verdict: the scan is incomplete. */
+            if (kind == INSTALL_FILE_DENEB_UNVERIFIED) {
+                struct install_file_usign usign = {DENEB_USIGN, DENEB_UPDATE_KEY, false};
+                const struct install_file_verifier verifier = {install_file_usign_verify, &usign};
+                kind = install_file_classify(file, &verifier, NULL);
+                if (usign.error)
+                    kind = INSTALL_FILE_READ_ERROR;
+            }
             close(file);
             if (!valid || kind == INSTALL_FILE_READ_ERROR) {
                 count = -1;
@@ -161,7 +184,7 @@ static int count_candidates(void)
     char id[32];
     snprintf(id, sizeof(id), "%llu", update_drive);
     char *const args[] = {"deneb-ui", "--scan-usb-updates", id, NULL};
-    int fd = usb_child_scan(args, &update_pending, &update_cancel);
+    int fd = usb_child_scan_for(args, &update_pending, &update_cancel, DENEB_UPDATE_SCAN_TIMEOUT_MS);
     if (fd < 0)
         return -1;
     int count;
@@ -214,6 +237,7 @@ static void show_found(int found)
 {
     static const struct { enum install_file_kind kind; const char *key; } refused[] = {
         {INSTALL_FILE_DENEB_UNVERIFIED, "update.deneb"},
+        {INSTALL_FILE_DENEB_BAD_SIGNATURE, "update.bad_signature"},
         {INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, "update.wrong_board"},
         {INSTALL_FILE_RAW_OPENWRT, "update.openwrt"},
         {INSTALL_FILE_LEGACY_DENEB_PACKAGE, "update.legacy"},
@@ -221,6 +245,9 @@ static void show_found(int found)
     char text[512];
     int kinds = found >> KIND_SHIFT;
     int used = snprintf(text, sizeof(text), "%s  %d", locale_get("update.count"), found & COUNT_MASK);
+    /* A valid signature only names the file. Installation stays off. */
+    if (kinds & 1 << INSTALL_FILE_DENEB_SIGNED_VALID && used >= 0 && (size_t)used < sizeof(text))
+        used += snprintf(text + used, sizeof(text) - (size_t)used, "\n%s", locale_get("update.signed"));
     const char *separator = "\n";
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
         if (!(kinds & 1 << refused[i].kind) || used < 0 || (size_t)used >= sizeof(text))

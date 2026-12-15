@@ -236,7 +236,7 @@ shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linu
   tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
 shellcheck tools/check-stock-recovery.sh tools/check-stock-recovery-selftest.sh
 shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
-shellcheck image/stage-packages.sh image/openwrt-pin.sh image/build-archives.sh image/build-archives-selftest.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh image/check-image-policy-selftest.sh image/check-ramboot.sh image/check-ramboot-selftest.sh
+shellcheck image/stage-packages.sh image/update-key.sh image/openwrt-pin.sh image/build-archives.sh image/build-archives-selftest.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh image/check-image-policy-selftest.sh image/check-ramboot.sh image/check-ramboot-selftest.sh
 npm ci --ignore-scripts --prefix tools/eslint
 bash tools/eslint-web-selftest.sh
 sh tools/setup-mbedtls-selftest.sh

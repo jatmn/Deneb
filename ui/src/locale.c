@@ -370,6 +370,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"digital_factory.status_pin_fmt", "PIN: %s"},
     {"digital_factory.status_cloud_signin_required", "Cloud sign-in required"},
     {"digital_factory.status_disconnect_failed", "Disconnect failed"},
+    {"update.signed", "Deneb image with a valid signature"},
+    {"update.bad_signature", "Deneb image with an invalid signature"},
 };
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };

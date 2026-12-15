@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Verification of USB install candidates: the signed package format rules.
- * Staged on purpose. The host checkers in tools/ use it through
- * tools/install-file-check.c. It stays out of the printer build until the
- * printer has an Ed25519 verifier and a trusted key.
+ * The printer's update scan uses it with install_file_usign.c. The host
+ * checkers in tools/ use it through tools/install-file-check.c.
  */
 #include "install_file.h"
 #include "install_file_internal.h"

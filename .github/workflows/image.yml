@@ -412,7 +412,12 @@ jobs:
             --dl-dir "$RUNNER_TEMP/openwrt-dl" \
             "${cache_args[@]}"
 
+      # The same run compares the printer's usign verifier with openssl. It
+      # uses the host usign that the OpenWrt build makes from the image's
+      # usign source.
       - name: Rehearse settings restore with the built OpenWrt selector
+        env:
+          DENEB_USIGN: ${{ runner.temp }}/openwrt-build/staging_dir/host/bin/usign
         run: |
           bash tools/check-image-update-selftest.sh --rootfs \
             "$RUNNER_TEMP/openwrt-build/build_dir/target-mipsel_24kc_musl/root-ramips"

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
- * Shared by install_file.c (identification, in the printer build) and
- * install_file_verify.c (verification, host only until the printer has an
- * Ed25519 verifier). Not part of the public interface.
+ * Shared by install_file.c (identification), install_file_verify.c
+ * (verification) and install_file_usign.c (the printer's verifier). Not
+ * part of the public interface.
  */
 #ifndef DENEB_COMMON_INSTALL_FILE_INTERNAL_H
 #define DENEB_COMMON_INSTALL_FILE_INTERNAL_H

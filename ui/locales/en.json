@@ -322,5 +322,7 @@
   "maintenance.ended": "Maintenance ended. Its result is unavailable in this session.",
   "update.failed": "Update failed. Check the update log before retrying.",
   "factory_reset.complete": "Factory reset completed. Awaiting reboot.",
-  "factory_reset.failed": "Factory reset failed. Check the reset log before retrying."
+  "factory_reset.failed": "Factory reset failed. Check the reset log before retrying.",
+  "update.signed": "Deneb image with a valid signature",
+  "update.bad_signature": "Deneb image with an invalid signature"
 }
