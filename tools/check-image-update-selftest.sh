@@ -69,6 +69,9 @@ check update public 1.10.1 1.9.9
 grep -Fq 'OS=keep controller=upgrade' result
 check update public 1.10.0 2022.4.5
 grep -Fq 'OS=keep controller=keep' result
+# The installed versions follow the same C version rule.
+expect_failure 'version components' update public 1.9 2022.4.4
+expect_failure 'version components' update public 1.9.9 2022.04.4
 
 # Model a preboot capture with the original image, independently of the
 # checker's unpacking. Include the final fwtool byte, exclude the next byte.

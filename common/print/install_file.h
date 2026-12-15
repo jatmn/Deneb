@@ -21,13 +21,17 @@ enum install_file_kind {
     INSTALL_FILE_STOCK_ULTIMAKER,
     INSTALL_FILE_RAW_OPENWRT,
     INSTALL_FILE_LEGACY_DENEB_PACKAGE,
+    /* A read failed at a recorded UltiMaker size. Not a verdict on the
+     * file: treat the whole scan as incomplete. */
+    INSTALL_FILE_READ_ERROR,
     INSTALL_FILE_KINDS
 };
 
 /* install_file.c, in the printer build. Reads the header, the envelope
  * trailer and at most 256 tar headers. A file with the exact size and
  * magic of a recorded UltiMaker release is read in full, about 21 MB, and
- * is UltiMaker firmware only when its SHA-256 matches. A Deneb file is
+ * is UltiMaker firmware only when its SHA-256 matches. A read error there
+ * returns INSTALL_FILE_READ_ERROR. A Deneb file is
  * INSTALL_FILE_DENEB_UNVERIFIED: never act on that result. */
 enum install_file_kind install_file_identify(int fd, uint64_t size);
 const char *install_file_kind_name(enum install_file_kind kind);
@@ -66,6 +70,9 @@ const char *install_file_check_layout(int fd, uint64_t size, uint64_t *kernel_si
 /* Write the canonical signed metadata record. Returns NULL, or the reason
  * the versions are refused. */
 const char *install_file_metadata(const char *os, const char *controller, char *out, size_t out_size);
+
+/* Three decimal components of at most six digits, without leading zeros. */
+bool install_file_version_valid(const char *version);
 
 /* The controller firmware pinned by the signed metadata. */
 extern const char install_file_controller_sha256[];

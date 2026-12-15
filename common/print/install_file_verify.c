@@ -44,8 +44,7 @@ static bool crc_range(int fd, uint64_t offset, uint64_t length, uint32_t *regist
     return true;
 }
 
-/* Three decimal components of at most six digits, without leading zeros. */
-static bool version_valid(const char *text)
+bool install_file_version_valid(const char *text)
 {
     size_t i = 0;
     for (int part = 0; part < 3; ++part) {
@@ -63,7 +62,7 @@ static bool version_valid(const char *text)
 
 const char *install_file_metadata(const char *os, const char *controller, char *out, size_t out_size)
 {
-    if (!version_valid(os) || !version_valid(controller))
+    if (!install_file_version_valid(os) || !install_file_version_valid(controller))
         return "expected three bounded decimal version components";
     if (strcmp(controller, CONTROLLER_VERSION))
         return "wrong controller package version";
@@ -327,6 +326,9 @@ enum install_file_kind install_file_classify(int fd, const struct install_file_v
         break;
     case INSTALL_FILE_STOCK_ULTIMAKER:
         report->reason = "UltiMaker firmware identified. Return to stock requires separate confirmation.";
+        break;
+    case INSTALL_FILE_READ_ERROR:
+        report->reason = "cannot read the file";
         break;
     default:
         report->reason = size <= ENVELOPE || size > FIRMWARE_LIMIT ? "invalid update size" : unsigned_reason;

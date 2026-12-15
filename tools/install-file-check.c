@@ -2,9 +2,10 @@
  * Host driver for the install file rules in common/print. The shell
  * checkers in tools/ build it with the host cc and take their verdicts from
  * it. Ed25519 goes through the host openssl command. Offline only.
- *   classify FILE PUBLIC_KEY.der SCRATCH  kind, reason, payload, kernel, os
+ *   classify FILE PUBLIC_KEY.der SCRATCH  kind, reason, payload, squashfs, os
  *                                         and controller lines
- *   layout FILE                           the kernel size
+ *   layout FILE                           the SquashFS offset
+ *   decision INSTALLED OFFERED            upgrade or keep, for two versions
  *   metadata OS CONTROLLER                the signed metadata record
  *   controller-digest                     the pinned controller SHA-256
  * Exit 0 on a pass, 1 on a refusal with the reason on stdout, 2 on misuse.
@@ -102,8 +103,8 @@ static int classify(const char *path)
         printf("reason=%s\n", report.reason ? report.reason : "unknown file");
         return 1;
     }
-    printf("payload=%" PRIu64 "\nkernel=%" PRIu64 "\nos=%s\ncontroller=%s\n", report.payload_size,
-           report.kernel_size, report.os, report.controller);
+    printf("payload=%" PRIu64 "\nsquashfs=%" PRIu64 "\nos=%s\ncontroller=%s\n", report.payload_size,
+           64 + report.kernel_size, report.os, report.controller);
     return 0;
 }
 
@@ -117,7 +118,26 @@ static int layout(const char *path)
     close(fd);
     if (reason)
         return refused(reason);
-    printf("%" PRIu64 "\n", kernel);
+    printf("%" PRIu64 "\n", 64 + kernel);
+    return 0;
+}
+
+/* Compare an installed version with an offered one, component by component. */
+static int decision(const char *installed, const char *offered)
+{
+    if (!install_file_version_valid(installed) || !install_file_version_valid(offered))
+        return refused("expected three bounded decimal version components");
+    for (int i = 0; i < 3; ++i) {
+        char *installed_end, *offered_end;
+        unsigned long old = strtoul(installed, &installed_end, 10), new = strtoul(offered, &offered_end, 10);
+        if (new != old) {
+            puts(new > old ? "upgrade" : "keep");
+            return 0;
+        }
+        installed = installed_end + 1;
+        offered = offered_end + 1;
+    }
+    puts("keep");
     return 0;
 }
 
@@ -140,6 +160,8 @@ int main(int argc, char **argv)
         result = classify(argv[2]);
     } else if (argc == 3 && !strcmp(argv[1], "layout")) {
         result = layout(argv[2]);
+    } else if (argc == 4 && !strcmp(argv[1], "decision")) {
+        result = decision(argv[2], argv[3]);
     } else if (argc == 4 && !strcmp(argv[1], "metadata")) {
         result = metadata(argv[2], argv[3]);
     } else if (argc == 2 && !strcmp(argv[1], "controller-digest")) {
@@ -147,7 +169,7 @@ int main(int argc, char **argv)
         result = 0;
     } else {
         fputs("usage: install-file-check classify FILE PUBLIC_KEY.der SCRATCH | layout FILE |\n"
-              "       metadata OS CONTROLLER | controller-digest\n", stderr);
+              "       decision INSTALLED OFFERED | metadata OS CONTROLLER | controller-digest\n", stderr);
     }
     return fflush(stdout) || ferror(stdout) ? 2 : result;
 }

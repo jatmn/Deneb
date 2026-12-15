@@ -41,7 +41,7 @@ static bool scan_result_valid(int value)
 {
     int count = value & COUNT_MASK, kinds = value >> KIND_SHIFT;
     return value >= 0 && count <= UPDATE_LIMIT && kinds < 1 << INSTALL_FILE_KINDS &&
-           !(kinds & 1 << INSTALL_FILE_UNKNOWN) && !count == !kinds;
+           !(kinds & (1 << INSTALL_FILE_UNKNOWN | 1 << INSTALL_FILE_READ_ERROR)) && !count == !kinds;
 }
 
 /* Identification reads headers and trailers, so an oversized file
@@ -94,9 +94,9 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 break;
             }
             /* A failed open, stat or trailer read marks the whole scan
-             * incomplete. install_file_identify() reads further, and a read
-             * that fails inside it leaves only this file unknown and not
-             * counted. */
+             * incomplete, and so does a read error while a file of a
+             * recorded UltiMaker size is hashed. Other files that cannot be
+             * identified are unknown and not counted. */
             char marker[8];
             const off_t trailer = sizeof(marker) + 64;
             if (!candidate_size(&st))
@@ -117,7 +117,7 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
             enum install_file_kind kind = valid ? install_file_identify(file, (uint64_t)st.st_size)
                                                 : INSTALL_FILE_UNKNOWN;
             close(file);
-            if (!valid) {
+            if (!valid || kind == INSTALL_FILE_READ_ERROR) {
                 count = -1;
                 break;
             }

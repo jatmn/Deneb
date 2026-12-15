@@ -549,7 +549,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ${DENEB_SYNTHETIC_STOCK})
     target_compile_options(deneb-setup-tests PRIVATE -ffunction-sections)
     target_link_options(deneb-setup-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system
-        -Wl,--wrap=fsync -Wl,--wrap=kill -Wl,--wrap=waitpid)
+        -Wl,--wrap=fsync -Wl,--wrap=kill -Wl,--wrap=waitpid -Wl,--wrap=pread)
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 

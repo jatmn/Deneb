@@ -17,7 +17,9 @@
 #define STOCK_PAYLOAD_SHA256 "064f8343140225303648b448c7c69475af84079a28fafc712a305a9717e7a2bc"
 #endif
 
-static bool sha256_matches(int fd, uint64_t length, const char *expected)
+/* The whole file must be readable: a read error is reported, never taken
+ * as a different file, so it cannot hide the UltiMaker warning. */
+static enum install_file_kind stock_digest(int fd, uint64_t length, const char *expected)
 {
     unsigned char buffer[16384];
     deneb_sha256_t sha;
@@ -25,7 +27,7 @@ static bool sha256_matches(int fd, uint64_t length, const char *expected)
     for (uint64_t offset = 0; offset < length;) {
         size_t n = length - offset < sizeof(buffer) ? (size_t)(length - offset) : sizeof(buffer);
         if (!install_read_at(fd, buffer, n, offset))
-            return false;
+            return INSTALL_FILE_READ_ERROR;
         deneb_sha256_update(&sha, buffer, n);
         offset += n;
     }
@@ -33,7 +35,7 @@ static bool sha256_matches(int fd, uint64_t length, const char *expected)
     char hex[65];
     deneb_sha256_final(&sha, digest);
     deneb_sha256_hex(digest, hex);
-    return !strcmp(hex, expected);
+    return strcmp(hex, expected) ? INSTALL_FILE_UNKNOWN : INSTALL_FILE_STOCK_ULTIMAKER;
 }
 
 static bool octal_field(const unsigned char *field, size_t length, uint64_t *value)
@@ -89,11 +91,13 @@ enum install_file_kind install_file_identify(int fd, uint64_t size)
     unsigned char header[64] = {0}, trailer[16];
     if (install_deneb_marker(fd, size))
         return size > FIRMWARE_LIMIT ? INSTALL_FILE_WRONG_BOARD_OR_LAYOUT : INSTALL_FILE_DENEB_UNVERIFIED;
+    /* At a recorded UltiMaker size, an unreadable header is a read error. */
+    if ((size == STOCK_PAYLOAD_SIZE || size == STOCK_ARCHIVE_SIZE) && !install_read_at(fd, header, 64, 0))
+        return INSTALL_FILE_READ_ERROR;
     if (install_uimage_header(fd, size, header)) {
         /* The recorded stock omega2.bin: same size and the whole digest. */
         if (size == STOCK_PAYLOAD_SIZE)
-            return sha256_matches(fd, size, STOCK_PAYLOAD_SHA256)
-                ? INSTALL_FILE_STOCK_ULTIMAKER : INSTALL_FILE_UNKNOWN;
+            return stock_digest(fd, size, STOCK_PAYLOAD_SHA256);
         if (size > FIRMWARE_LIMIT)
             return INSTALL_FILE_WRONG_BOARD_OR_LAYOUT;
         /* Any other complete sysupgrade image without a Deneb signature,
@@ -104,8 +108,7 @@ enum install_file_kind install_file_identify(int fd, uint64_t size)
     /* The stock download is gzip, and it is never inflated here. Its exact
      * size and gzip magic select it, and only the full digest confirms it. */
     if (size == STOCK_ARCHIVE_SIZE && header[0] == 0x1f && header[1] == 0x8b && header[2] == 8)
-        return sha256_matches(fd, size, STOCK_ARCHIVE_SHA256)
-            ? INSTALL_FILE_STOCK_ULTIMAKER : INSTALL_FILE_UNKNOWN;
+        return stock_digest(fd, size, STOCK_ARCHIVE_SHA256);
     if (size >= 1024 && tar_runs_script(fd, size))
         return INSTALL_FILE_LEGACY_DENEB_PACKAGE;
     return INSTALL_FILE_UNKNOWN;
@@ -122,6 +125,7 @@ const char *install_file_kind_name(enum install_file_kind kind)
         [INSTALL_FILE_STOCK_ULTIMAKER] = "stock-ultimaker",
         [INSTALL_FILE_RAW_OPENWRT] = "raw-openwrt",
         [INSTALL_FILE_LEGACY_DENEB_PACKAGE] = "legacy-deneb-package",
+        [INSTALL_FILE_READ_ERROR] = "read-error",
     };
     return (unsigned)kind < INSTALL_FILE_KINDS ? names[kind] : "unknown";
 }

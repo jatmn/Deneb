@@ -5,6 +5,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/rehearse-install-selftest.sh
 source "$here/rehearse-install-selftest.sh"
+# Raw reads of the fixture named by $image.
+hex_at() { od -An -v -tx1 -j "$1" -N "$2" "$image" | tr -d ' \n'; }
+word() { printf '%d' "$((16#$(hex_at "$1" 4)))"; }
 umask 077
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

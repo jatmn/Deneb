@@ -27,10 +27,10 @@ built with the host `cc`, with Ed25519 through host `openssl`.
 [`check-image-update.sh`](../../tools/check-image-update.sh),
 [`check-install-layout.sh`](../../tools/check-install-layout.sh) and
 [`prepare-image-update.sh`](../../tools/prepare-image-update.sh) take
-their verdicts, metadata record and controller pin from it. The shell
-keeps only the read of the controller file inside SquashFS. The
-earlier shell copies of the metadata, CRC, SquashFS and profile checks
-are gone.
+their verdicts, metadata record, SquashFS offset, controller pin and
+installed-version rule from it. The shell keeps only the read of the
+controller file inside SquashFS. The earlier shell copies of the
+metadata, CRC, SquashFS, profile and version checks are gone.
 
 The classifier returns one explicit result.
 
@@ -63,7 +63,9 @@ byte gives about 1–1.6 s, plus about 1–1.5 s of USB reading, so roughly
 screen meanwhile. The RAM preview stops the scan child after 4 s and
 shows **USB scan incomplete**, so a stick with stock firmware may fail
 closed there. A file with stock size and magic but a different digest is
-`unknown` and gets no warning.
+`unknown` and gets no warning. A read error at a recorded UltiMaker size
+returns `read-error`, and the scan then reports **USB scan incomplete**
+rather than dropping the warning.
 
 ## Host tests
 
@@ -83,6 +85,8 @@ closed there. A file with stock size and magic but a different digest is
   - renamed valid files and wrong files with update names;
   - stock size and magic with zero content or one changed byte, which is
     `unknown`;
+  - a read error on the header or partway through the hash of a
+    stock-sized file, which is `read-error`;
   - tar packages, a directory and a file that changes during the check.
 
   The stock test build replaces the recorded identity with a made-up size
@@ -91,7 +95,8 @@ closed there. A file with stock size and magic but a different digest is
   of each kind on a simulated stick. The scan names each kind, shows the
   red UltiMaker warning and keeps the text above the button. After one
   byte of the stock file changes, the file is not counted and the normal
-  notice returns.
+  notice returns. A read error while that file is hashed shows **USB scan
+  incomplete**.
 - `tools/check-image-update-selftest.sh`, `rehearse-install-selftest.sh`
   and `first-install-selftest.sh` run the shell checkers, which now build
   and call the C rules. The update self-test also checks the kind for a

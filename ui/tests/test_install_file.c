@@ -3,6 +3,23 @@
  * substitutes a made-up size and digest for the recorded release values.
  */
 #undef NDEBUG
+#include <errno.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+/* Fail reads on one descriptor that reach past fail_from, to model a stick
+ * that stops answering partway through a file. */
+static int fail_fd = -1;
+static off_t fail_from;
+static ssize_t test_pread(int fd, void *buffer, size_t length, off_t offset)
+{
+    if (fd == fail_fd && offset + (off_t)length > fail_from) {
+        errno = EIO;
+        return -1;
+    }
+    return pread(fd, buffer, length, offset);
+}
+#define pread test_pread
 #include "../../common/print/install_file.c"
 #include "../../common/print/install_file_verify.c"
 
@@ -475,6 +492,19 @@ static void check_openwrt(void)
     expect("oversized.bin", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 }
 
+static enum install_file_kind identify_failing(const char *name, off_t from)
+{
+    int fd = open(name, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    assert(fd >= 0 && !fstat(fd, &st));
+    fail_fd = fd;
+    fail_from = from;
+    enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
+    fail_fd = -1;
+    assert(!close(fd));
+    return kind;
+}
+
 static void check_stock(void)
 {
     static const unsigned char gzip[] = {0x1f, 0x8b, 0x08};
@@ -482,6 +512,13 @@ static void check_stock(void)
     /* Right size and magic. Even the official file name does not help. */
     store_sparse("UM2C_00100503.img", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), NULL, 0, 0);
     store_sparse("omega2.bin", STOCK_PAYLOAD_SIZE, uimage, sizeof(uimage), NULL, 0, 0);
+    /* A read error partway through the hash, or on the header, is a read
+     * error. It is never taken as another file, which would hide the
+     * UltiMaker warning. */
+    assert(identify_failing("UM2C_00100503.img", (off_t)STOCK_ARCHIVE_SIZE / 2) == INSTALL_FILE_READ_ERROR);
+    assert(identify_failing("omega2.bin", (off_t)STOCK_PAYLOAD_SIZE / 2) == INSTALL_FILE_READ_ERROR);
+    assert(identify_failing("omega2.bin", 0) == INSTALL_FILE_READ_ERROR);
+    assert(!strcmp(install_file_kind_name(INSTALL_FILE_READ_ERROR), "read-error"));
 #ifdef SYNTHETIC_STOCK
     expect("UM2C_00100503.img", INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_STOCK_ULTIMAKER);
     expect("omega2.bin", INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_STOCK_ULTIMAKER);
@@ -507,6 +544,8 @@ static void check_stock(void)
     expect("UM2C_short.img", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
     store_sparse("other.img", 4097, gzip, sizeof(gzip), NULL, 0, 0);
     expect("other.img", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    /* At any other size an unreadable file is only unknown. */
+    assert(identify_failing("other.img", 0) == INSTALL_FILE_UNKNOWN);
 }
 
 static void check_packages(void)

@@ -199,6 +199,20 @@ static void write_sparse(const char *name, off_t size, const void *head, size_t 
     assert(!close(fd));
 }
 
+/* The stick stops answering while a stock-sized file is hashed, after the
+ * 8-byte trailer read and the header read have succeeded. */
+static atomic_bool fail_stock_reads;
+ssize_t __real_pread(int fd, void *buffer, size_t length, off_t offset);
+ssize_t __wrap_pread(int fd, void *buffer, size_t length, off_t offset)
+{
+    struct stat st;
+    if (atomic_load(&fail_stock_reads) && length > 64 && !fstat(fd, &st) && st.st_size == STOCK_ARCHIVE_SIZE) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_pread(fd, buffer, length, offset);
+}
+
 static uint32_t crc32_bits(const unsigned char *p, size_t length)
 {
     uint32_t crc = 0xffffffffU;
@@ -264,6 +278,14 @@ static void check_usb_kinds(void)
     assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_DANGER)));
     assert(lv_obj_get_y2(found) < lv_obj_get_y(notice));
     assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
+
+    /* A read error while the UltiMaker file is hashed makes the whole scan
+     * incomplete. It must not drop the warning and report the rest. */
+    atomic_store(&fail_stock_reads, true);
+    scan_and_wait(scan);
+    atomic_store(&fail_stock_reads, false);
+    assert(!strcmp(lv_label_get_text(found), locale_get("update.incomplete")));
+    assert(!strcmp(lv_label_get_text(notice), locale_get("update.disabled")));
 
     /* Same size and gzip magic, one changed byte: the digest decides, so
      * the file is unknown and the warning returns to the plain notice. */

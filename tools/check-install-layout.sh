@@ -8,9 +8,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 source "$here/check-stock-recovery.sh"
 install_file_source=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
-hex_at() { od -An -v -tx1 -j "$1" -N "$2" "$image" | tr -d ' \n'; }
-word() { printf '%d' "$((16#$(hex_at "$1" 4)))"; }
-
 # The C rules in common/print/install_file*.c are the only copy of the
 # signed package format. Build the host driver once per scratch directory.
 install_file_check() {
@@ -26,13 +23,14 @@ install_file_check() {
     "$tool" "$@"
 }
 
+# Sets squashfs_offset, the start of the filesystem after the kernel.
 verify_layout() {
-    local image=$1 scratch=$2 size kernel
+    local image=$1 scratch=$2 size
     size=$(stat -c %s -- "$image")
-    kernel=$(install_file_check "$scratch" layout "$image") || fail "${kernel:-install file check failed}"
-    dd if="$image" of="$scratch/kernel" iflag=count_bytes,skip_bytes skip=64 count="$kernel" status=none
+    squashfs_offset=$(install_file_check "$scratch" layout "$image") ||
+        fail "${squashfs_offset:-install file check failed}"
     printf 'PASS: framing only, %d bytes, filesystem at %#x, exclusive flash end %#x\n' \
-        "$size" "$((64 + kernel))" "$((0x50000 + size))"
+        "$size" "$squashfs_offset" "$((0x50000 + size))"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
