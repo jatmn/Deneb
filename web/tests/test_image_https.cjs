@@ -53,7 +53,8 @@ function certificate(dir, shouldSucceed = true) {
 
 async function run() {
     const helper = path.join(root, 'px5g');
-    const dir = path.join(root, 'tls');
+    const dir = path.join(root, 'etc/deneb/tls');
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
     function panelFingerprint() {
         const read = spawnSync(pages, ['fingerprint'], { cwd: root, encoding: 'utf8' });
         assert.equal(read.status, 0, read.stderr);
@@ -64,6 +65,9 @@ async function run() {
     certificate(dir, false);
     assert.deepEqual(fs.readdirSync(dir), []);
     assert.equal(panelFingerprint(), 'absent');
+    fs.writeFileSync(path.join(dir, 'server.pem'), 'not a certificate');
+    assert.equal(spawnSync(pages, ['fingerprint'], { cwd: root }).status, 1);
+    fs.unlinkSync(path.join(dir, 'server.pem'));
     fs.unlinkSync(helper);
 
     if (px5g) {

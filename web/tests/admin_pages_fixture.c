@@ -14,7 +14,8 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "fingerprint")) {
         uint8_t digest[32];
         char text[TLS_FINGERPRINT_TEXT_SIZE];
-        switch (tls_fingerprint_read("tls", DENEB_WEB_TLS_FILE, digest)) {
+        /* Mirror the installed path under the fixture working directory. */
+        switch (tls_fingerprint_read("." DENEB_WEB_TLS_DIR, DENEB_WEB_TLS_FILE, digest)) {
         case TLS_FINGERPRINT_ABSENT:
             puts("absent");
             return 0;
