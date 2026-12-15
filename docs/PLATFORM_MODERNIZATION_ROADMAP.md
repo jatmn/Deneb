@@ -168,9 +168,35 @@ from step 2, the first step that writes flash.
 
 ## Open Owner Decisions
 
-No product decision is pending as of 2026-12-14. Hardware authorization
-is separate. Record unresolved owner choices here and pause only the work
-that depends on them. Once decided, move the decision to its requirement.
+Hardware authorization is separate. Record unresolved owner choices here
+and pause only the work that depends on them. Once decided, move the
+decision to its requirement.
+
+Pending as of 2026-12-15, all left open by the [factory reset steps](evidence/IMAGE_FACTORY_RESET_2026-12-14.md):
+
+- **Controller defaults on reset.** Item 3 requires restoring the motion
+  controller's stored settings, but the repository has no established
+  safe command for it. This roadmap entry, not the reset record, proposes
+  a candidate: the upstream Marlin pair `M502` (reset settings to the
+  firmware's compiled defaults) then `M500` (save them to EEPROM). That
+  description comes from upstream Marlin's documented G-code behaviour.
+  Nothing in the repository verifies it against the carried controller
+  firmware, including whether either command can move or heat. `M500`
+  would write the controller's EEPROM. Until the owner approves a
+  command, the reset prompt never offers Confirm.
+- **Lock after a failed step.** If a reset step fails, the touchscreen
+  keeps the exclusive maintenance lock for the rest of its process.
+  While it is held, print jobs and uploads cannot take their shared card
+  leases. The lock is released when that process exits. A procd respawn
+  of the touchscreen does not take the lock again, so after a crash or
+  respawn printing and uploads can start again on a half-reset printer
+  without a printer restart. SSH may be on or off after a failure: the
+  first step saves the preference, disables and stops Dropbear, and can
+  fail after any of these. Decide whether to keep the lock, to release it
+  with a service warning, or to keep it across a respawn.
+- **Enabling reset in images.** No image links the reset steps. Enable
+  them only after recovery is proven on hardware (step 2) and both the
+  controller command and the lock policy above are decided.
 
 Engineering choices include driver selection, linking, storage layout and
 the handoff to both installer menus. Measure and record the choices in
