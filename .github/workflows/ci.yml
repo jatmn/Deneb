@@ -38,7 +38,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 2
-          filter: blob:none
           submodules: false
           persist-credentials: false
 
@@ -169,11 +168,14 @@ jobs:
       - name: Cache pipx reuse environment
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/pipx
-          key: ci-pipx-reuse-6.3.0-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04
+          path: ~/.cache/deneb-ci/pipx
+          key: ci-pipx-reuse-6.3.0-v2-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04
 
       - name: Check license declarations
-        run: pipx run --spec reuse==6.3.0 reuse lint
+        run: |
+          PIPX_HOME="$HOME/.cache/deneb-ci/pipx" \
+          PIPX_BIN_DIR="$HOME/.cache/deneb-ci/pipx/bin" \
+            pipx run --spec reuse==6.3.0 reuse lint
 
       - name: Lint browser JavaScript
         run: |
@@ -274,7 +276,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 1
-          filter: blob:none
           submodules: false
           persist-credentials: false
 
@@ -389,7 +390,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 1
-          filter: blob:none
           submodules: false
           persist-credentials: false
 
@@ -670,21 +670,24 @@ jobs:
         run: |
           gen=()
           if command -v ninja >/dev/null; then gen=(-G Ninja); fi
+          cpus=$(nproc)
+          half=$(( (cpus + 1) / 2 ))
           logs=$(mktemp -d)
           trap 'rm -rf "$logs"' EXIT
 
           cmake "${gen[@]}" -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build build/ci-ui --parallel
           ctest --test-dir build/ci-ui --output-on-failure --no-tests=error \
-            --parallel "$(nproc)" > "$logs/ui-ctest.log" 2>&1 < /dev/null &
+            --parallel "$half" > "$logs/ui-ctest.log" 2>&1 < /dev/null &
           pid_test=$!
 
-          # Compile interactive image paths while deneb-preview-tests waits on USB timeouts.
+          # Compile interactive image paths while deneb-preview-tests waits on USB timeouts,
+          # keeping combined concurrency within the runner vCPU count.
           cmake "${gen[@]}" -S ui -B build/interactive -DBACKEND_COMM_STUB=ON -DDENEB_IMAGE_BOOT=ON \
             -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build/interactive --target deneb-ui --parallel
+          cmake --build build/interactive --target deneb-ui --parallel "$half"
           cmake "${gen[@]}" -S ui -B build/interactive -DDENEB_RAM_PREVIEW=ON -DDENEB_STATUS_ONLY=ON
-          cmake --build build/interactive --target deneb-ui --parallel
+          cmake --build build/interactive --target deneb-ui --parallel "$half"
 
           status=0
           wait "$pid_test" || status=$?
@@ -698,53 +701,48 @@ jobs:
         run: |
           gen=()
           if command -v ninja >/dev/null; then gen=(-G Ninja); fi
+          cpus=$(nproc)
+          web_jobs=$(( cpus > 2 ? cpus - 2 : 1 ))
           logs=$(mktemp -d)
           trap 'rm -rf "$logs"' EXIT
 
-          # Build and test Web API, interactive API, and both Digital Factory
-          # storage configurations concurrently in isolated build directories.
-          (
-            set -euo pipefail
-            cmake "${gen[@]}" -S web -B build/ci-web -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
-            cmake --build build/ci-web --parallel
-            ctest --test-dir build/ci-web -N -R '^deneb-proxy-upload-tests$' | grep -F deneb-proxy-upload-tests
-            ctest --test-dir build/ci-web --output-on-failure --no-tests=error \
-              --parallel "$(nproc)" --schedule-random
-            cmake "${gen[@]}" -S web -B build/interactive -DBUILD_HOST_STUB=ON \
-              -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
-            cmake --build build/interactive --target deneb-api --parallel
-          ) > "$logs/web.log" 2>&1 < /dev/null &
+          # Build all targets first at full parallelism so compilers never contend
+          # with dfsvc wall-clock test assertions, then run the three isolated
+          # CTest suites concurrently within the runner vCPU budget.
+          cmake "${gen[@]}" -S web -B build/ci-web -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build/ci-web --parallel
+          ctest --test-dir build/ci-web -N -R '^deneb-proxy-upload-tests$' | grep -F deneb-proxy-upload-tests
+          cmake "${gen[@]}" -S web -B build/interactive -DBUILD_HOST_STUB=ON \
+            -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build/interactive --target deneb-api --parallel
+          cmake "${gen[@]}" -S dfsvc -B build/ci-dfsvc -DDENEB_IMAGE_STORAGE=OFF \
+            -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
+          cmake --build build/ci-dfsvc --parallel
+          cmake "${gen[@]}" -S dfsvc -B build/ci-dfsvc-image -DDENEB_IMAGE_STORAGE=ON \
+            -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
+          cmake --build build/ci-dfsvc-image --parallel
+
+          ctest --test-dir build/ci-web --output-on-failure --no-tests=error \
+            --parallel "$web_jobs" --schedule-random > "$logs/web.log" 2>&1 < /dev/null &
           pid_web=$!
-
-          (
-            set -euo pipefail
-            cmake "${gen[@]}" -S dfsvc -B build/ci-dfsvc -DDENEB_IMAGE_STORAGE=OFF \
-              -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
-            cmake --build build/ci-dfsvc --parallel
-            ctest --test-dir build/ci-dfsvc --output-on-failure --no-tests=error --parallel "$(nproc)"
-          ) > "$logs/dfsvc-off.log" 2>&1 < /dev/null &
+          ctest --test-dir build/ci-dfsvc --output-on-failure --no-tests=error \
+            --parallel 1 > "$logs/dfsvc-off.log" 2>&1 < /dev/null &
           pid_df_off=$!
-
-          (
-            set -euo pipefail
-            cmake "${gen[@]}" -S dfsvc -B build/ci-dfsvc-image -DDENEB_IMAGE_STORAGE=ON \
-              -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
-            cmake --build build/ci-dfsvc-image --parallel
-            ctest --test-dir build/ci-dfsvc-image --output-on-failure --no-tests=error --parallel "$(nproc)"
-          ) > "$logs/dfsvc-on.log" 2>&1 < /dev/null &
+          ctest --test-dir build/ci-dfsvc-image --output-on-failure --no-tests=error \
+            --parallel 1 > "$logs/dfsvc-on.log" 2>&1 < /dev/null &
           pid_df_on=$!
 
           s_web=0; s_off=0; s_on=0
           wait "$pid_web" || s_web=$?
-          echo "::group::web + interactive (exit $s_web)"
+          echo "::group::ctest build/ci-web (exit $s_web)"
           cat "$logs/web.log"
           echo "::endgroup::"
           wait "$pid_df_off" || s_off=$?
-          echo "::group::dfsvc DENEB_IMAGE_STORAGE=OFF (exit $s_off)"
+          echo "::group::ctest build/ci-dfsvc DENEB_IMAGE_STORAGE=OFF (exit $s_off)"
           cat "$logs/dfsvc-off.log"
           echo "::endgroup::"
           wait "$pid_df_on" || s_on=$?
-          echo "::group::dfsvc DENEB_IMAGE_STORAGE=ON (exit $s_on)"
+          echo "::group::ctest build/ci-dfsvc-image DENEB_IMAGE_STORAGE=ON (exit $s_on)"
           cat "$logs/dfsvc-on.log"
           echo "::endgroup::"
           [ "$s_web" -eq 0 ] && [ "$s_off" -eq 0 ] && [ "$s_on" -eq 0 ]
