@@ -49,3 +49,33 @@ both locale test suites passed.
 export, duplicate handling, a full or read-only drive, unplug during
 export and continued UI responsiveness on the interactive image. Inspect
 the output privately. The RAM monitor has no interactive export screen.
+
+## Installed image
+
+2026-12-14 · **SOURCE + HOST**. No printer, image build or USB drive was
+used.
+
+The installed profile builds `deneb-ui` with the export enabled. Only
+the RAM preview disables the button. `deneb-api` serves the same summary
+at `GET /api/v1/deneb/admin/diagnostics` after setup, over HTTPS, to a
+paired session. The Web settings card offers **Download redacted
+diagnostics**. The installed lighttpd configuration sends `/api/` to the
+API over HTTPS only. Both packages start at boot.
+
+The [image policy check](../../image/check-image-policy.sh) now fails an
+installed filesystem when `deneb-ui` lacks the formatter or the USB
+worker, `deneb-api` lacks the formatter or the route, or the Web assets
+lack the download. The selftest removes each piece in turn. Optimized
+host builds of both programs kept every string the check looks for.
+
+A new print service test fills every text field with an address, MAC,
+network name, serial, password, token or number shape. No such value
+reached the summary in either connection state. It contained only key
+names, digits, signs and JSON punctuation. The largest possible summary
+is 219 bytes with its newline and fits the 384-byte buffer.
+
+**Gap.** The touchscreen writes only to a drive already mounted at
+`/mnt/sda1`, `/mnt/usb` or `/media/usb`. The installed image has no
+automatic mount, and its touchscreen does not mount USB itself. Until
+installed USB media handling exists, the export should report that no
+writable drive is present. The Web download does not use USB.

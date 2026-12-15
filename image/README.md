@@ -175,7 +175,8 @@ installer still needs to program the board and supervise verification
 on hardware. Do not create a receipt from the bundled file to enable motion.
 
 The filesystem check rejects preview components, preloaded owner state,
-unexpected service startup and missing or changed macros. Booting from
+unexpected service startup, missing or changed macros and a missing
+diagnostics export on the touchscreen or Web. Booting from
 flash, retaining settings across power loss, automatic USB media handling
 on the installed system, controller recovery and printing still need
 integration and hardware tests. The existing install candidate remains

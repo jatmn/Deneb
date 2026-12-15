@@ -58,7 +58,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Manual heat and Stop](MANUAL_HEAT_2026-12-11.md)
 - [Leveling cancellation and restart](LEVEL_CANCEL_2026-12-12.md)
 - [Material temperature and operation checks](MATERIAL_FLOW_2026-12-12.md)
-- [Diagnostic export limits](DIAGNOSTIC_SUMMARY_2026-12-12.md)
+- [Diagnostic export limits and installed packaging](DIAGNOSTIC_SUMMARY_2026-12-12.md)
 - [Material identity, local review and fault screens](TOUCH_PREPARATION_2026-12-12.md)
 - [Material and nozzle mismatch decisions](PRINT_CONFLICT_2026-12-11.md)
 - [Host capture revisions](TOUCHSCREEN_CAPTURES_2026-12-13.md)
