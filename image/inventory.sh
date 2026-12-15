@@ -297,7 +297,7 @@ if ! git -C "$root" cat-file blob "$commit:image/source-tree.sh" | cmp -s - "$ou
     exit 1
 fi
 bash "$out/source-tree.sh" archive "$root" "$commit" |
-    gzip -n > "$out/deneb-source.tar.gz"
+    env -u GZIP gzip -n > "$out/deneb-source.tar.gz"
 rm -- "$out/source-tree.sh"
 source_digest=$(sha "$out/deneb-source.tar.gz")
 jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lvgl "$lvgl" --arg version "$version" \

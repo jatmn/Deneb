@@ -25,7 +25,9 @@ case $1 in
         else
             paths+=(':!motion-controller/stock/cygnus-marlin.hex')
         fi
-        git -C "$root" -c tar.umask=0022 -c core.autocrlf=false archive \
+        # Host attributes can override the line ending default even with core.eol pinned.
+        GIT_ATTR_NOSYSTEM=1 git -C "$root" -c core.attributesFile=/dev/null \
+            -c tar.umask=0022 -c core.autocrlf=false -c core.eol=lf archive \
             --format=tar --prefix=deneb/ "$commit" -- "${paths[@]}" ':!ui/lib/lvgl'
         ;;
     *) exit 2 ;;
