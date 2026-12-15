@@ -4,8 +4,8 @@
 # Self-test for image/check-image-policy.sh.
 # Proves that a clean rootfs passes and that AP/mesh-capable wpa_supplicant,
 # missing WPA3-SAE support, static non-loopback networking, AP wireless mode,
-# enabled dropbear, an empty root password, button actions and the PWM
-# driver each fail the policy check.
+# enabled dropbear, an empty root password, a baked-in private key, button
+# actions and the PWM driver each fail the policy check.
 #
 # usage: image/check-image-policy-selftest.sh
 
@@ -741,6 +741,27 @@ expect_fail 'missing package' 'required package missing from manifest: deneb-ui'
 mkdir "$root/etc/deneb/tls"
 expect_fail 'baked-in TLS identity' 'preinstalled Web TLS' "$root" "$manifest"
 rmdir "$root/etc/deneb/tls"
+# A key parser names the PEM label with no key after it. A key with its
+# body line fails anywhere, also inside a program.
+# The armor is assembled at run time so secret scanners see no key.
+dash=-----
+body=MHcCAQEEIAbcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHoAoGCCqGSM49
+printf '\177ELF\0%sBEGIN EC PRIVATE KEY%s\0%sEND EC PRIVATE KEY%s\n' "$dash" "$dash" "$dash" "$dash" > "$root/usr/lib/libkeyparser.so"
+printf -- '%sBEGIN PRIVATE KEY%s\n' "$dash" "$dash" > "$root/usr/share/label-only"
+expect_pass 'key parser library' "$root" "$manifest"
+for label in 'EC PRIVATE KEY' 'PRIVATE KEY' 'OPENSSH PRIVATE KEY'; do
+    printf -- '%sBEGIN %s%s\n%s\n' "$dash" "$label" "$dash" "$body" > "$root/usr/share/stray"
+    expect_fail "baked-in $label" 'baked-in private key: /usr/share/stray' "$root" "$manifest"
+done
+printf -- '%sBEGIN RSA PRIVATE KEY%s\nProc-Type: 4,ENCRYPTED\n' "$dash" "$dash" > "$root/usr/share/stray"
+expect_fail 'baked-in encrypted key' 'baked-in private key: /usr/share/stray' "$root" "$manifest"
+printf '\177ELF\0%sBEGIN EC PRIVATE KEY%s\r\n%s\n\0' "$dash" "$dash" "$body" > "$root/usr/share/stray"
+expect_fail 'key inside a program' 'baked-in private key: /usr/share/stray' "$root" "$manifest"
+rm "$root/usr/share/stray" "$root/usr/share/label-only" "$root/usr/lib/libkeyparser.so"
+mkdir -p "$root/etc/dropbear"
+: > "$root/etc/dropbear/dropbear_ed25519_host_key"
+expect_fail 'baked-in SSH host key' 'baked-in private key: /etc/dropbear/dropbear_ed25519_host_key' "$root" "$manifest"
+rm "$root/etc/dropbear/dropbear_ed25519_host_key"
 echo test > "$root/etc/deneb/lighttpd.conf"
 expect_fail 'replaced HTTPS config' 'changed HTTPS service' "$root" "$manifest"
 seed_clean "$root"

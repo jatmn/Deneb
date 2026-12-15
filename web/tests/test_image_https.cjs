@@ -2,7 +2,7 @@
 // Local lighttpd + isolated deneb-api fixture. Pass the OpenWrt px5g binary
 // as the third argument to exercise mod_mbedtls instead of the host adapter.
 const assert = require('node:assert/strict');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const { X509Certificate, createPrivateKey, createHash, randomBytes } = require('node:crypto');
 const { once } = require('node:events');
 const fs = require('node:fs');
@@ -13,11 +13,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { handshake, refuses, PROTOCOL_VERSION } = require('./tls_probe.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
+const server = require('./image_server.cjs');
+const { unusedPort } = server;
 
 const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin-pages-fixture')] = process.argv.slice(2);
 const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-tls-'));
 const children = [];
+const start = (...args) => server.start(root, children, ...args);
 
 function certificate(dir, shouldSucceed = true) {
     const result = spawnSync('sh', [path.join(files, 'deneb-web-certificate'), dir], {
@@ -47,28 +50,6 @@ function certificate(dir, shouldSucceed = true) {
     assert.equal(cert.publicKey.asymmetricKeyType, 'ec');
     assert.equal(cert.checkHost('deneb.local'), 'deneb.local');
     return cert;
-}
-
-async function start(binary, args, ready) {
-    const child = spawn(binary, args, { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
-    let log = '';
-    child.stderr.setEncoding('utf8').on('data', chunk => { log += chunk; });
-    children.push(child);
-    for (let i = 0; i < 100; ++i) {
-        if (ready(log)) return child;
-        if (child.exitCode !== null) break;
-        await delay(20);
-    }
-    throw new Error('Server startup failed: ' + log);
-}
-
-async function unusedPort() {
-    const server = net.createServer();
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const port = server.address().port;
-    await new Promise(resolve => server.close(resolve));
-    return port;
 }
 
 async function run() {
