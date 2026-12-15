@@ -105,9 +105,11 @@ leading zero in the length.
 ([record](VERSION_IDENTITY_2026-12-14.md)). A release build is
 `MAJOR.MINOR.PATCH` and never `0.0.0`. Every other build is a test
 build, `0.0.0-test+COMMIT`. The touchscreen and the Web API pass the
-installed version as `DENEB_VERSION`, which
-[`common/deneb_version.cmake`](../../common/deneb_version.cmake) sets to
-the same string as `/etc/deneb/version`. The parser applies that
+installed version as `DENEB_VERSION`. In image builds the package
+Makefiles pass the image version as `-DGIT_VERSION`, and
+[`common/deneb_version.cmake`](../../common/deneb_version.cmake) passes
+it through unchanged, so it is the same string as `/etc/deneb/version`.
+Host builds without it get a test-build name. The parser applies that
 release grammar to the stable version and to the installed one. It refuses a stable
 `0.0.0`. On a test build it reports the newest release and says that
 this build cannot be compared; a release build compares. No build is a
