@@ -34,6 +34,12 @@ Keep these settings:
 - OrcaSlicer accelerations at 0, as in the base process. Any other value
   makes OrcaSlicer write `M204`, which stays in effect after the job.
 
+The profiles leave thumbnails off. The touchscreen shows a preview from
+`; thumbnail begin` PNG blocks, and the checker and Deneb skip those
+comment lines, so you may turn on PNG thumbnails. Slicer-made previews
+are untested: the PrusaSlicer command line wrote no thumbnail even with
+one set.
+
 Check every exported file before you upload it:
 
 ```sh

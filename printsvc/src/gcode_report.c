@@ -152,7 +152,8 @@ void deneb_gcode_report_refused(deneb_gcode_report_t *report, const char *comman
     char code[DENEB_GCODE_CODE_SIZE];
     deneb_gcode_rule_find(command, code);
     /* Name the opcode only when it alone is refused. A second opcode,
-     * parenthesis or bad line number is reported as malformed. */
+     * parenthesis, bad line number or blank between the letter and its
+     * number is reported as malformed. */
     if (code[0] && !deneb_gcode_line_allowed(code, DENEB_GCODE_JOB) &&
         allowed_without_opcode(command))
         memcpy(report->refused_code, code, sizeof(code));

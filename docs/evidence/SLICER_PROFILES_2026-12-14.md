@@ -133,7 +133,7 @@ ID changes when the branch is rebased, so the build is named by the Git
 blob IDs of its sources, which `git hash-object` reproduces from any
 checkout:
 `printsvc/tools/slicer_preflight.c` `6f564a814be1`,
-`printsvc/src/gcode_report.c` `79c62fba61e3`,
+`printsvc/src/gcode_report.c` `83e06a00c468`,
 `printsvc/src/gcode_report.h` `39dd5de02105` and
 `printsvc/src/gcode_rewrite.c` `e72aa62a0391`.
 
@@ -185,6 +185,11 @@ All 25 print-service tests passed. The new and changed ones:
 
 ## Limits
 
+- Previews: the profiles leave thumbnails off. With `thumbnails =
+  116x116/PNG` set, the PrusaSlicer 2.9.2 command line still wrote no
+  `; thumbnail begin` block, so slicer-made previews for the touchscreen
+  are untested. The profile test puts a thumbnail block before the start
+  G-code and the checker skips it.
 - No print, heat or motion. The bed-clip cut-outs, the retraction and the
   combined start sequence need a supervised print.
 - The slicers' GUI import was not run. The CLIs loaded the same files.

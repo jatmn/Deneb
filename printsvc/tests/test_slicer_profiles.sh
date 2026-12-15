@@ -77,9 +77,12 @@ check_templates() {
         render "$end" "$1" "$2" "$tmp/end.gcode"
         "$tool" "$tmp/start.gcode" >/dev/null || fail "$label start G-code at $temps"
         "$tool" "$tmp/end.gcode" >/dev/null || fail "$label end G-code at $temps"
-        # The slicer preamble both slicers write after the start G-code,
-        # one extrusion move, then the end G-code.
+        # A thumbnail block, which the touchscreen preview reads and the
+        # checker skips, the slicer preamble both slicers write after the
+        # start G-code, one extrusion move, then the end G-code.
         {
+            printf '; thumbnail begin 16x16 32\n'
+            printf '; iVBORw0KGgoAAAANSUhEUgAAABAAAAAQ\n; thumbnail end\n'
             cat "$tmp/start.gcode"
             printf 'G21\nG90\nM82\nG92 E0\nG1 Z0.2 F720\nG1 X100 Y100 E1 F1200\n'
             cat "$tmp/end.gcode"

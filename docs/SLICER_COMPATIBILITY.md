@@ -188,9 +188,10 @@ the file. Stop cancels the check. A line rejected during admission leaves
 the job unstarted and reports its physical line number. When the opcode
 alone is refused, the report names it, for example
 `unsupported G-code G10 on line 12`. A second opcode, a parenthesis, a
-bad line number or a refused rewrite reports
+bad line number, a blank between the letter and its number, as in
+`G 11`, or a refused rewrite reports
 `unsupported or malformed G-code on line 12`, even beside a refused
-opcode.
+opcode. Admission refuses such a blank whatever the number.
 The service also rejects files with no executable commands.
 
 Admission also reports commands that it sends but the reviewed set does
