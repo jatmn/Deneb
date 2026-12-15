@@ -117,16 +117,32 @@ Deneb version string is the 12-character commit, and the remaining
 inventory files take no time, host or path. Two builds of the same commit
 have not been compared.
 
-[The inventory self-test](../../image/inventory-selftest.sh) passed with a
-synthetic package scan, archives and feed link. It checked recipe and
-archive records for OpenWrt, feed, Deneb, kernel, C library and compiler
-runtime packages, the SPDX locators and `SOURCES.txt` lines. It rejected a
-missing or empty license, a missing, private, parent or unknown origin, a
-recipe named only in description text, an unknown toolchain package, a
-missing or linked archive, a moved feed link, conflicting archives, a
-missing package scan, a missing `sources.json` and records with a missing
-recipe, an archive without a digest, an extra or missing package or an
-extra field.
+The first CI image build of this change failed on `fstools`. OpenWrt's
+package scan names git snapshots with the full commit
+(`fstools-2026.05.23~16718b6e3c0f….tar.zst`), because `version_abbrev` in
+`rules.mk` does not shorten during the scan. The download uses the
+8-character form (`fstools-2026.05.23~16718b6e.tar.zst`). The build no
+longer reads the scan. It asks each recipe for `PKG_SOURCE`, `PKG_HASH`
+and `PKG_MIRROR_HASH` (or `LINUX_SOURCE` and `LINUX_KERNEL_HASH`) through
+OpenWrt's `var.NAME` target, and requires the archive to match the pinned
+hash. In a checkout of the pinned OpenWrt revision, with the `e0fe884`
+configuration and Deneb recipes, those queries resolved all 98 installed
+OpenWrt and Deneb packages in 7 seconds. Their archives include 20 git
+snapshots. The two feed packages were not part of that check.
+
+[The inventory self-test](../../image/inventory-selftest.sh) passed with
+synthetic recipes that answer the same query, archives, a feed link and
+Git checkouts of the OpenWrt tree and the feed. It checked records for
+OpenWrt, git snapshot, feed, Deneb, controller firmware, kernel, C
+library and compiler runtime packages, change flags for an edited feed
+recipe and an added kernel file, the SPDX locators and notes, and the
+`SOURCES.txt` lines. It rejected a missing or empty license, a missing,
+private, parent or unknown origin, an absent or broken recipe, an unknown
+toolchain package, a missing, linked or changed archive, an unpinned
+snapshot, a moved feed link, a missing `sources.json` and records with a
+missing recipe or change flag, an archive without a digest, an extra or
+missing package or an extra field.
+
 
 ## Remaining gates
 

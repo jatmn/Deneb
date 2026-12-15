@@ -91,19 +91,24 @@ paths out of the inventory. Review these packages, compound labels and
 `NOASSERTION` entries against their sources before distribution.
 
 Both artifacts also carry `sources.json`. For each installed package it
-records the recipe and, when the recipe fetches one, the upstream archive
-and the SHA-256 of the copy the build used. The build reads the recipe
-from the APK origin and the archive from OpenWrt's package scan. The
-kernel, C library and compiler runtime recipes name no archive, so the
-build records the `linux`, `musl` and `gcc` archives that OpenWrt fetches
-for them. A package without a recipe, or an archive missing from the
-download directory, stops the build. The SPDX inventory gives each recipe
-as a Git location at the OpenWrt, packages feed or Deneb revision.
-`SOURCES.txt` lists every package with its version, license label, recipe
-and archive. The archives are not included. Deneb's patches and
-`build.sh` change some OpenWrt recipes, and the kernel and toolchain also
-use OpenWrt's `target/linux` and `toolchain/` directories. This is a
-source index, not a corresponding-source offer.
+records the source tree and, when that tree fetches one, the upstream
+archive and the SHA-256 of the copy the build used. The build finds the
+recipe from the APK origin and asks OpenWrt's `make` for the archive name
+and pinned hash, as the build itself evaluated them. The archive must
+match that hash. Kernel packages record `target/linux` and the `linux`
+archive. The C library and compiler runtime record `toolchain/musl` and
+`toolchain/gcc` with their archives. A record also says whether Deneb's
+patches or `build.sh` left that OpenWrt or feed tree different from the
+pinned revision. A package without a recipe, or an archive that is
+missing or does not match its hash, stops the build. The SPDX inventory
+gives each OpenWrt and feed tree as a Git location at its pinned
+revision. Deneb packages locate the Deneb revision itself, because their
+recipes build from its application sources. The stock controller
+firmware is marked as built by UltiMaker. `SOURCES.txt` lists every
+package with its version, license label, location and the same notes.
+Changes outside a recorded tree, such as to `package/Makefile` or the
+target base files, are not noted per package. The archives are not
+included. This is a source index, not a corresponding-source offer.
 
 The build fixes the kernel's build user and host to OpenWrt's `builder`
 and `buildhost` and fails unless the shipped kernel names them. The
