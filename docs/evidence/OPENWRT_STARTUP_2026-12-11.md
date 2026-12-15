@@ -42,7 +42,13 @@ read status. The job and upload guards remain independent of setup.
 
 Only **Finish** publishes the versioned, empty, owner-only marker
 `/etc/deneb/setup-v1.complete`. Its creation uses exclusive create under
-the shared maintenance lock. A symlink, unsafe settings directory or
+the shared maintenance lock. The marker starts at mode `0000`. Only after
+syncing the file and directory does Finish set mode `0600` and sync the
+permissions. Host tests interrupt each initial sync and verify that a new
+UI process repeats setup. A restart after the mode change can already see
+completion, even before the final sync returns.
+
+A symlink, unsafe settings directory or
 invalid marker cannot bypass setup. Finish can recreate a malformed or
 overly readable owner file with a single link. It rejects a foreign owner,
 group or other write permission, links and special files. Interruption

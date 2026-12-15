@@ -53,6 +53,8 @@ int backend_send_gcode(const char *gcode)
 }
 
 static mode_t fail_sync;
+static bool skip_first_sync;
+static mode_t interrupt_sync;
 static bool delay_exit;
 static pid_t delayed;
 static int lose_status;
@@ -85,7 +87,13 @@ int __wrap_fsync(int fd)
 {
     struct stat st;
     assert(!fstat(fd, &st));
+    if (interrupt_sync && (st.st_mode & S_IFMT) == interrupt_sync)
+        _exit(0); /* Lose the UI process before it can roll back the marker. */
     if (fail_sync && (st.st_mode & S_IFMT) == fail_sync) {
+        if (skip_first_sync) {
+            skip_first_sync = false;
+            return __real_fsync(fd);
+        }
         fail_sync = 0;
         errno = EIO;
         return -1;
@@ -452,6 +460,23 @@ static void test_light_recovery(void)
     screen_mgr_pop();
 }
 
+static void interrupt_retry(mode_t type)
+{
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        interrupt_sync = type;
+        click(-1, "Try again");
+        _exit(1); /* Did not reach the requested sync. */
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+    fresh_process("--unfinished");
+    struct stat st;
+    assert(!lstat(DENEB_SETUP_DIR "/" SETUP_MARKER, &st));
+    assert(S_ISREG(st.st_mode) && !(st.st_mode & 07777) && !setup_complete());
+}
+
 static void test_setup(void)
 {
     check_message("microSD");
@@ -534,10 +559,18 @@ static void test_setup(void)
     fail_sync = S_IFREG;
     click(-1, "Try again");
     assert(!fail_sync && !setup_complete() && deneb_setup_active());
+    interrupt_retry(S_IFREG);
+    interrupt_retry(S_IFDIR); /* Interrupted again while repairing the first attempt. */
     fail_sync = S_IFDIR;
     click(-1, "Try again");
     assert(!fail_sync && !setup_complete() && deneb_setup_active());
+    check_message("Try again");
     fresh_process("--unfinished"); /* Keep the language, repeat setup. */
+    fail_sync = S_IFREG;
+    skip_first_sync = true; /* Fail the sync of the final permissions. */
+    click(-1, "Try again");
+    assert(!fail_sync && !setup_complete() && deneb_setup_active());
+    fresh_process("--unfinished");
     click(-1, "Try again");
     assert(setup_complete() && !deneb_setup_active());
     assert(screen_mgr_depth() == 2 && !strcmp(screen_mgr_current_name(), "status"));
@@ -643,7 +676,7 @@ static void test_invalid_marker(void)
     click(-1, "Next");
     click(-1, "Finish");
     assert(setup_complete() && !deneb_setup_active() && !deneb_setup_begin());
-    assert(!stat(path, &st) && !st.st_size && !(st.st_mode & 077));
+    assert(!stat(path, &st) && !st.st_size && (st.st_mode & 07777) == 0600);
     assert(!chmod(path, 0644));
     assert(!setup_complete() && save_setup() && setup_complete());
     assert(!unlink(path));

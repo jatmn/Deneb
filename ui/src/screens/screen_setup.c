@@ -19,9 +19,10 @@
 #define DENEB_SETUP_LOCK "/tmp/deneb-maintenance.lock"
 #endif
 
-/* The file name versions the marker. A zero-length file needs no payload
- * write and can be published atomically without replacing any settings. */
+/* The file name versions the marker. Only an empty file with the final
+ * permissions counts as complete. */
 #define SETUP_MARKER "setup-v1.complete"
+#define SETUP_COMPLETE_MODE 0600
 
 static int open_settings(void)
 {
@@ -41,7 +42,8 @@ static enum marker_state classify_marker(const struct stat *st)
     if (!S_ISREG(st->st_mode) || st->st_nlink != 1 ||
         st->st_uid != geteuid() || (st->st_mode & 022))
         return MARKER_UNSAFE;
-    return st->st_size || (st->st_mode & 077) ? MARKER_CORRUPT : MARKER_VALID;
+    return st->st_size || (st->st_mode & 07777) != SETUP_COMPLETE_MODE
+        ? MARKER_CORRUPT : MARKER_VALID;
 }
 
 static enum marker_state marker_status(int dir)
@@ -73,14 +75,17 @@ static bool publish_marker(int dir)
      * here leaves setup incomplete. Never truncate or follow a replacement. */
     if (state == MARKER_CORRUPT && unlinkat(dir, SETUP_MARKER, 0))
         return false;
+    /* A respawn during either sync must see an unfinished marker. Publish
+     * through the original descriptor only after its directory entry is synced. */
     int fd = openat(dir, SETUP_MARKER,
-                    O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
+                    O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0000);
     if (fd < 0)
         return false;
     struct stat created, current;
     bool identified = !fstat(fd, &created);
-    bool synced = identified && !fsync(fd);
-    if (!close(fd) && synced && !fsync(dir) && marker_status(dir) == MARKER_VALID)
+    bool synced = identified && !fsync(fd) && !fsync(dir) &&
+                  !fchmod(fd, SETUP_COMPLETE_MODE) && !fsync(fd);
+    if (!close(fd) && synced && marker_status(dir) == MARKER_VALID)
         return true;
 
     /* A failed save must not skip the wizard on a service restart.
