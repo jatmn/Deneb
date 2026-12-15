@@ -345,7 +345,7 @@ if(NODE_EXECUTABLE)
         add_executable(deneb-api-upload-fixture ${DENEB_API_SOURCES} tests/small_send_buffer.c)
         target_sources(deneb-api-upload-fixture PRIVATE ../common/print/release_check.c src/upload_receipt.c)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_RELEASE_CHECK
-            DENEB_RELEASE_CLIENT="./mock-release")
+            DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=750)
         target_sources(deneb-api-upload-fixture PRIVATE src/api_admin.c
             ../common/print/admin_settings.c ../common/print/background_action.c
             ../common/print/sd_card.c)
