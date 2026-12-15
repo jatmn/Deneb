@@ -25,7 +25,8 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
         return -1;
     }
     if (svc->job_check && cmd->type != DENEB_COMMAND_ABORT &&
-        cmd->type != DENEB_COMMAND_CHECK_IDLE) {
+        cmd->type != DENEB_COMMAND_CHECK_IDLE &&
+        cmd->type != DENEB_COMMAND_DISMISS_NOTICE) {
         deneb_command_reply_error(reply, reply_sz, "checking job file");
         return -1;
     }
@@ -38,6 +39,14 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
                 return -1;
             }
             return deneb_command_reply_ok(reply, reply_sz, "idle");
+
+        case DENEB_COMMAND_DISMISS_NOTICE:
+            /* Only forgets the notice. The job stays over: no resume, motion or heat. */
+            if (deneb_print_service_dismiss_notice(svc)) {
+                deneb_command_reply_error(reply, reply_sz, "no notice");
+                return -1;
+            }
+            return deneb_command_reply_ok(reply, reply_sz, "notice dismissed");
 
         case DENEB_COMMAND_GCODE:
             return deneb_gcode_control_run(svc, cmd, reply, reply_sz);

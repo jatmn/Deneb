@@ -164,6 +164,7 @@ touchscreen does not show the code.
 | Event stream | Anyone | Anyone | Session |
 | REST printer writes | Anyone | Anyone | Session |
 | Saved print history | Refused | Anyone | Session |
+| Interrupted-print and update notices: read or dismiss | Anyone | Anyone | Session |
 | Administration: Wi-Fi, SSH on or off, diagnostics, free storage, update check, upload reservation, extruder jog, microSD reformat | Refused | Anyone | Session |
 | Set the Web password or choose Open Access | Pairing code | Pairing code | Session |
 | Change the SSH password | Refused | Pairing code | Session |
@@ -218,6 +219,8 @@ except saved history before setup.
 | `PUT /api/v1/printer/led` | Lights |
 | `PUT /api/v1/printer/led/brightness` | Lights |
 | `POST /api/v1/printer/validate_header` | Check a G-code header |
+| `GET /api/v1/deneb/notices` | The interrupted-print and update notices |
+| `POST /api/v1/deneb/notices/dismiss` | Dismiss one of those notices |
 <!-- /check-security-model -->
 
 The check reads only the route table's authentication flag. Two GET

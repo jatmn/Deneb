@@ -545,7 +545,7 @@ sed -i 's/^START=98$/START=91/' "$installed/etc/init.d/deneb-web"
 expect_fail "Web before print service" "out-of-order installed service: deneb-web" "$installed" "$imf"
 sed -i 's/^START=91$/START=98/' "$installed/etc/init.d/deneb-web"
 mv "$installed/etc/rc.d/S91deneb-web" "$installed/etc/rc.d/S98deneb-web"
-for state in setup-v1.complete card.cid web-auth.conf motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
+for state in setup-v1.complete card.cid web-auth.conf booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
     touch "$installed/etc/deneb/$state"
     expect_fail "inherited $state" "preinstalled owner state: $state" "$installed" "$imf"
     rm "$installed/etc/deneb/$state"

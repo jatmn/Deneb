@@ -411,6 +411,13 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"network.web_cert_label", "Web UI certificate SHA-256"},
     {"network.web_cert_absent", "Not created yet"},
     {"network.web_cert_invalid", "Cannot read the certificate"},
+    {"notice.title", "Notice"},
+    {"notice.dismiss", "Dismiss"},
+    {"notice.interrupted_title", "Print interrupted"},
+    {"notice.interrupted_progress_fmt", "Last saved progress: %s"},
+    {"notice.interrupted_body", "The printer restarted or lost power during this print. It will not resume. Check the plate and nozzle first."},
+    {"notice.updated_title", "Firmware updated"},
+    {"notice.updated_fmt", "Deneb %s is running.\nPrevious version: %s"},
 };
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };

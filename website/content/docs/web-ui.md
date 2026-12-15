@@ -72,6 +72,15 @@ including refusals. It does not identify a user.
   filled and some completed jobs were lost from history. Jobs also
   warns if Deneb could not verify the original card and left records
   out of history. Both warnings clear when the Web service restarts.
+  Jobs lists a print cut short by a restart or power loss as
+  **Interrupted**. It is never listed twice, but in rare cases it is
+  missing, for example after a crash just as the printer saves it, or
+  when the microSD card was unavailable or refused the write. The
+  [evidence record](https://github.com/jatmn/Deneb/blob/main/docs/evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md#limits)
+  lists every case.
+  The touchscreen shows a notice for it; the API reports
+  it at `/api/v1/deneb/notices` and dismisses it there. The browser page
+  does not show that notice yet.
 - **Control** offers a single 1 mm feed or retraction when the bed
   target is off and nozzle feedback matches its hot target. Confirm
   within five seconds. The control never starts heating. If the result

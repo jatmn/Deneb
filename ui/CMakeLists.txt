@@ -248,6 +248,7 @@ set(DENEB_SOURCES
     src/assets/ic_bed_16.c
     src/screens/screen_print.c
     src/screens/screen_print_conflict.c
+    src/screens/screen_notice.c
     src/screens/screen_maintenance.c
     src/screens/screen_material.c
     src/screens/screen_set_material.c
@@ -287,6 +288,9 @@ set(DENEB_SOURCES
     ../common/print/pending_job_file.c
     ../common/print/print_action_rules.c
     ../common/print/print_history.c
+    ../common/print/print_record.c
+    ../common/print/record_file.c
+    ../common/print/update_notice.c
     ../common/print/print_action_dispatch.c
     ../common/print/print_job_file.c
     ../common/print/print_profile.c
@@ -461,6 +465,19 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-storage-prompt-tests PRIVATE pthread)
     target_link_options(deneb-storage-prompt-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir -Wl,--wrap=fstatat)
     add_test(NAME deneb-storage-prompt-tests COMMAND deneb-storage-prompt-tests)
+
+    add_executable(deneb-notice-tests tests/test_notice.c src/screens/screen_notice.c
+        ../common/print/print_record.c ../common/print/record_file.c
+        ../common/print/update_notice.c src/app_fonts.c src/locale.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
+        src/fonts/deneb_font_i18n_16.c)
+    target_include_directories(deneb-notice-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-notice-tests PRIVATE DENEB_IMAGE_BOOT
+        DENEB_UPDATE_NOTICE_DIR="etc" DENEB_PRINT_RECORD_DIR="." LOCALE_DIR=".")
+    target_compile_options(deneb-notice-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(deneb-notice-tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(deneb-notice-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-notice-tests COMMAND deneb-notice-tests)
 
     add_executable(deneb-ui-loop-tests tests/test_main_loop.c)
     target_include_directories(deneb-ui-loop-tests PRIVATE

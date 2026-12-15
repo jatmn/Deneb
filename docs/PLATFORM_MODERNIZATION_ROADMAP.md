@@ -304,6 +304,19 @@ Also pending, from the third-party slicer work:
   is accepted today is refused
   ([slicer compatibility](SLICER_COMPATIBILITY.md#job-checks-in-the-full-print-service)).
 
+Also pending, from the [interrupted-print notice](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md):
+
+- **Resume after power loss (pending, 2026-12-14).** Deneb records the
+  running job on the card and, after a restart, only reports the print as
+  interrupted. It never resumes, moves or heats
+  ([evidence](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md)).
+  Resuming would have to re-home with a part on the plate, reheat, and
+  find the G-code line that matches the last layer the controller
+  finished. The saved progress can trail the real progress by up to 5 %
+  or 5 minutes, and the stock controller reports no position for a lost
+  move. The owner decides whether Deneb should offer resume at all. Until
+  then no resume path is built.
+
 Engineering choices include driver selection, linking, storage layout and
 the handoff to both installer menus. Measure and record the choices in
 [evidence](evidence/README.md) where the acceptance criteria require it.

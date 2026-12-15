@@ -415,7 +415,7 @@ fi
 # The installed Web service starts its own API after creating the TLS key.
 # Only the installed filesystem advertises the printer to Cura.
 if (( installed )); then
-    for state in setup-v1.complete card.cid web-auth.conf motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
+    for state in setup-v1.complete card.cid web-auth.conf booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
         if [[ -e $rootfs/etc/deneb/$state || -L $rootfs/etc/deneb/$state ]]; then
             fail "preinstalled owner state: $state"
         fi

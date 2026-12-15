@@ -268,6 +268,23 @@ void deneb_print_service_refresh_diagnostics(deneb_print_service_t *svc)
     deneb_service_context_refresh_diagnostics(svc);
 }
 
+void deneb_print_service_poll_record(deneb_print_service_t *svc, long long now_ms,
+                                     long long wall_s)
+{
+    if (!svc)
+        return;
+    deneb_print_record_tracker_poll(&svc->record, &svc->status, now_ms, wall_s);
+    svc->status.print_interrupted = svc->record.notice;
+}
+
+int deneb_print_service_dismiss_notice(deneb_print_service_t *svc)
+{
+    if (!svc || deneb_print_record_tracker_dismiss(&svc->record))
+        return -1;
+    svc->status.print_interrupted = false;
+    return 0;
+}
+
 int deneb_print_service_handle_command(deneb_print_service_t *svc,
                                        const deneb_command_t *cmd,
                                        char *reply, size_t reply_sz)

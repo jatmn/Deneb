@@ -212,7 +212,7 @@ fi
 # Rehearse the Deneb contribution to OpenWrt's normal config backup. Use
 # synthetic files only. These fixtures must never select paths on the host.
 keep="$here/../image/files/lib/upgrade/keep.d/deneb"
-deneb=(etc/deneb/{card.cid,setup-v1.complete,tls/server.pem,web-auth.conf})
+deneb=(etc/deneb/{booted-version,card.cid,setup-v1.complete,tls/server.pem,web-auth.conf})
 files=("${deneb[@]}" etc/config/{deneb,dropbear,network,system,wireless}
        etc/shadow etc/dropbear/authorized_keys etc/dropbear/dropbear_{ecdsa,ed25519,rsa}_host_key)
 boot=(etc/rc.d/K50dropbear etc/rc.d/S19dropbear)
@@ -265,7 +265,8 @@ ln -s ../usr/share/deneb/empty old/www/deneb
 touch old/etc/deneb/{lighttpd.conf,card.cid.tmp} old/home/3D/unrelated old/usr/share/deneb/empty/page
 # Even a matching receipt must stay behind. Model both committed and
 # interrupted verification, a staged card approval and private runtime data.
-excluded=(etc/deneb/{motion-controller-firmware.sha256,.motion-controller-firmware.sha256.new,.card-123.tmp}
+# The old image's version file stays behind too: the new image brings its own.
+excluded=(etc/deneb/{motion-controller-firmware.sha256,.motion-controller-firmware.sha256.new,.card-123.tmp,update-notice,.booted-version.tmp,version}
           tmp/deneb-cluster-print-job.json var/run/deneb-web-pair home/3D/deneb-print-history.json)
 mkdir -p old/{tmp,var/run}
 sha256sum < "$repo/motion-controller/stock/cygnus-marlin.hex" | cut -c1-64 > "old/${excluded[0]}"

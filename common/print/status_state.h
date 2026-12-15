@@ -56,6 +56,7 @@ typedef struct {
     bool native_stop_allowed;
     bool has_native_active;
     bool has_native_stop_allowed;
+    bool print_interrupted; /* a job record outlived its print service */
     char current_req[32];
 
     bool connected;

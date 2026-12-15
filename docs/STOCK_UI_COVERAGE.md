@@ -28,7 +28,7 @@ below the table describes earlier packages.
 | --- | --- | --- |
 | Welcome and first setup | Replaced by the setup wizard | Real first start and persistence |
 | Status and fault pages | Missing temperatures show dashes. Real zero readings remain visible | Check startup, faults and recovery on the installed panel |
-| Recovered print and update success | Missing durable records | Reconnect reports uncertainty. No automatic motion or success claim |
+| Recovered print and update success | Replaced by an informational [interrupted-print notice and a one-time update notice](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md) with durable records and host tests. No resume, motion or heating | Power loss and an in-place update on the installed printer. Resume after power loss is an open owner decision |
 | USB job choice and preparation | Paged listing and material and nozzle review. [Job admission](evidence/JOB_ADMISSION_2026-12-14.md) has host tests | Installed USB handling, media changes and actual printing |
 | Brand, type and color | Present for built-ins and imported profiles with all three names, in alphabetical order. [Grouping, order, paging and saving](evidence/MATERIAL_BROWSER_2026-12-14.md) have host tests | Validate on the actual card and screen |
 | Leveling, material change and diagnostics | Replaced by guarded actions and summary export | Supervised application checks |
@@ -79,7 +79,7 @@ Deneb now exposes:
 | Maintenance | Set nozzle temperature, update firmware, move build plate, level build plate, diagnostics/save logs | Mostly present. Temperature, Deneb package update from USB, move build plate, leveling macro steps, diagnostics telemetry, Air Manager fan toggle, and stock-shaped log export exist. Deneb intentionally does not install stock UltiMaker firmware updates. |
 | Settings | Set nozzle size, network configuration, Digital Factory, frame lighting, factory reset, about | Mostly present. Nozzle size, network info, USB WiFi/Ethernet config import (installed image: its own short read-only mount, host-tested only), Digital Factory status/disconnect/PIN pairing, frame lighting, factory reset, language, and about exist. |
 | About | About, printer ID, certifications | Present. Deneb About shows version/project info, stock base version, printer ID, and stock certification text. |
-| Startup/status | Welcome/update success, recovered print, faults, cloud state | Partial. Deneb has status and error display, but stock recovery/update-success/cloud flows are not yet matched. |
+| Startup/status | Welcome/update success, recovered print, faults, cloud state | Partial. Deneb has status and error display, an [interrupted-print notice and a one-time update notice](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md) (**SOURCE + HOST**). The stock welcome page is replaced by setup. Cloud-state pages are not yet matched, and neither notice is checked on the printer. |
 
 ## Historical gaps on the stock-based packages
 
@@ -125,8 +125,10 @@ as a safety or release blocker does.
 
 4. Startup and status pages
 
-   The stock welcome, update-success, recovered-print, fault, and cloud-state
-   pages are not matched.
+   The stock fault and cloud-state pages are not matched. Setup replaces the
+   welcome page. Deneb shows its own notices for an interrupted print and the
+   first start of a new version (**SOURCE + HOST**). The interrupted-print
+   notice never offers to resume.
 
 ## Implemented Native Replacements And Improvements
 

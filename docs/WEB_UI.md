@@ -217,7 +217,7 @@ proof yet.
 | Upload progress and cancel | **SOURCE + HOST.** A progress bar with MiB sent, an announced phase, and **Cancel upload** until the body is sent. A cancel removes the partial file and frees the card lease. A disconnect while the file is staged commits nothing and frees both ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [browser test](../web/tests/test_network.cjs), [proxy cancellation](../web/tests/test_proxy_upload.cjs)). |
 | Free-space handling | **SOURCE + HOST.** Jobs shows free print storage. A G-code file that will not fit is refused before sending, and a UFP archive larger than the free space gets a warning. The printer checks again when it stages. Target proof is **BLOCKED** ([record](evidence/WEB_UPLOAD_SPACE_2026-12-14.md#open)). |
 | Upload cleanup | **SOURCE + HOST, partial.** The API releases incomplete uploads after a disconnect or 30 seconds without progress. No Web control removes stored print files. |
-| Job history | **SOURCE + HOST.** Jobs lists print history, newest first, with each result in the browser language, its local end time and the save warnings ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [history test](../web/tests/test_print_history.cjs)). |
+| Job history | **SOURCE + HOST.** Jobs lists print history, newest first, with each result in the browser language, its local end time and the save warnings ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [history test](../web/tests/test_print_history.cjs)). A print cut short by a restart or power loss is listed as **Interrupted**, with a warning style. It is never added twice, but in rare cases it is missing, for example after a crash just as it is saved, or when the card was unavailable or refused the write. The [interrupted-print limits](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md#limits) list every case. |
 | Local and USB file management | **PLANNED.** The Web UI cannot list, print or delete files on the card or a USB drive. |
 | Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** The [written model](SECURITY_MODEL.md) has a host check against the sources. Expiring bearer sessions, the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. Sign-in has no rate limit, a password change does not end sessions, and the activity record names no user. |
 | Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download exists. A manual release check is built, but no image includes it until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The Web UI has no update install, reboot or rollback. |
@@ -240,6 +240,27 @@ Clients using additional touchscreen labels must bundle the matching
   bytes per second across four clients).
   A ping extends the browser's five-second deadline only after the
   first valid status. A missing server snapshot closes the stream.
+  A status event carries `"print_interrupted":true` only while the
+  print service holds an interrupted-print notice.
+- `GET /api/v1/deneb/notices` (authenticated) — `{"print_interrupted":
+  null | {...}, "update": null | {"version","previous"}}`. The print
+  object has `name`, `uuid`, `source`, `progress`, `time_elapsed`,
+  `time_total`, `started_at` and `last_saved_at` (UTC, ISO 8601), or is
+  `{}` when the print service reports the notice but the card record
+  cannot be read. `last_saved_at` is the last save of the job record, also
+  used as the history entry's `finished_at`. The record is saved only
+  when progress moves, so after a pause it can be much older than the
+  interruption. `update` is reported by the installed image only, for
+  the running version in `/etc/deneb/version`.
+- `POST /api/v1/deneb/notices/dismiss` (authenticated) — body
+  `{"notice":"print_interrupted"}` or, on the installed image,
+  `{"notice":"update"}`. Replies 200 `Dismissed`, 400 for a missing or
+  unknown notice, 409 when the print service is unreachable, refuses or
+  has no notice, and 500 when the update notice cannot be removed. Dismissal only
+  forgets the notice: nothing resumes, moves or heats. A touchscreen
+  already showing the notice keeps it until its own **Dismiss**.
+  Design and evidence:
+  [RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md).
 - `GET /api/v1/deneb/locale/{lang}` — browser labels (`web.*` and `status.heating`).
 - `GET /api/v1/deneb/version` — actual Deneb build version
 - `GET /api/v1/deneb/print_backend` — backend name, status and command

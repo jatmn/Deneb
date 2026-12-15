@@ -219,6 +219,9 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
             if (last_status_publish_ms == 0 ||
                 now_ms - last_status_publish_ms >=
                     status_publish_ms) {
+#ifndef DENEB_PRINTSVC_STATUS_ONLY
+                deneb_print_service_poll_record(svc, now_ms, (long long)time(NULL));
+#endif
                 deneb_print_service_refresh_diagnostics(svc);
                 deneb_diagnostics_log_status(&svc->status, 0);
                 publish_status(pub, &svc->status);

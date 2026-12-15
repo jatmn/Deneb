@@ -121,6 +121,8 @@ static const api_route_t routes[] = {
     {"GET",  "/api/v1/deneb/config",                               api_deneb_config_get,      0},
     {"GET",  "/api/v1/deneb/print_jobs",                           api_deneb_print_jobs_get,  1},
     {"GET",  "/api/v1/deneb/print_backend",                        api_deneb_print_backend_get, 0},
+    {"GET",  "/api/v1/deneb/notices",                              api_deneb_notices_get,     1},
+    {"POST", "/api/v1/deneb/notices/dismiss",                      api_deneb_notices_dismiss_post, 1},
 
     /* Cura local cluster API endpoints */
     {"GET",  CLUSTER_MATERIALS_PATH,                                api_cluster_materials_get, 0},

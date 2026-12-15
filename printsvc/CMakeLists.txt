@@ -59,6 +59,8 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     ../common/print/pending_job_file.c
     ../common/print/print_action_rules.c
     ../common/print/print_history.c
+    ../common/print/print_record.c
+    ../common/print/record_file.c
     ../common/print/print_action_dispatch.c
     ../common/print/print_job_file.c
     ../common/print/print_job_summary.c
@@ -103,6 +105,7 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     src/pending_job.c
     src/pending_job_registration.c
     src/print_control.c
+    src/print_record_tracker.c
     src/runtime_diagnostics.c
     src/serial_transport.c
     ../common/print/print_job_review.c
@@ -247,6 +250,16 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-reviewed-job-tests COMMAND deneb-reviewed-job-tests)
     set_tests_properties(deneb-reviewed-job-tests PROPERTIES TIMEOUT 5)
 
+    add_executable(deneb-print-record-tests tests/test_print_record.c)
+    target_compile_options(deneb-print-record-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-print-record-tests PRIVATE deneb-printsvc-core)
+    if(DENEB_IMAGE_STORAGE)
+        target_link_options(deneb-print-record-tests PRIVATE
+            -Wl,--wrap=deneb_sd_acquire_ready -Wl,--wrap=deneb_sd_lease_current)
+    endif()
+    add_test(NAME deneb-print-record-tests COMMAND deneb-print-record-tests)
+    set_tests_properties(deneb-print-record-tests PROPERTIES TIMEOUT 10)
+
     add_executable(deneb-material-flow-tests tests/test_material_flow.c)
     target_compile_options(deneb-material-flow-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-material-flow-tests PRIVATE deneb-printsvc-core)
@@ -363,8 +376,10 @@ set(cli_test_binary deneb-printsvc)
 if(DENEB_IMAGE_STORAGE AND BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
     # The legacy suite writes to arbitrary scratch paths. Keep that behavior
     # confined to fixtures. Card-bound records have dedicated image tests.
+    # The job record follows the history file into the fixture build.
     add_library(deneb-path-fixtures OBJECT src/diagnostics_log.c
-        ../common/print/print_history.c ../common/print/material_catalog.c)
+        ../common/print/print_history.c ../common/print/material_catalog.c
+        ../common/print/print_record.c src/print_record_tracker.c)
     target_include_directories(deneb-path-fixtures PRIVATE src ../common/print)
     target_sources(deneb-printsvc-tests PRIVATE $<TARGET_OBJECTS:deneb-path-fixtures>)
     add_executable(deneb-cli-fixture src/main.c src/ipc_zmq.c)

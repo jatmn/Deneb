@@ -27,6 +27,7 @@
 #include "sd_card.h"
 #endif
 #include "backend_comm.h"
+#include "screens/screen_notice.h"
 #ifdef DENEB_USB_MEDIA
 #include "usb_media.h"
 #ifndef DENEB_RAM_PREVIEW
@@ -60,6 +61,7 @@ extern const screen_ops_t screen_factory_reset;
 extern const screen_ops_t screen_about;
 extern const screen_ops_t screen_error;
 extern const screen_ops_t screen_print_conflict;
+extern const screen_ops_t screen_notice;
 void frame_lighting_schedule_saved_apply(void);
 void error_screen_show(const char *er_code, const char *description,
                        const char *action);
@@ -67,6 +69,7 @@ int print_conflict_has_pending(void);
 #ifdef BACKEND_COMM_STUB
 extern const screen_ops_t screen_print_conflict_example;
 extern const screen_ops_t screen_print_review_example;
+extern const screen_ops_t screen_notice_interrupted_example, screen_notice_update_example;
 extern const screen_ops_t screen_material_brand_example, screen_material_color_example;
 void screen_network_set_catalog_placeholder_mode(int enabled);
 #endif
@@ -97,6 +100,22 @@ static uint32_t time_remaining_ms(uint32_t now, uint32_t start, uint32_t period)
     uint32_t elapsed = now - start;
     return elapsed < period ? period - elapsed : 0;
 }
+
+#if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
+/* Setup, factory reset and the updating state of screen_image_install.c
+ * keep the screen. A print conflict or a notice waits until they end. */
+static bool prompt_allowed(const char *current)
+{
+#ifdef DENEB_IMAGE_BOOT
+    return !deneb_setup_active() &&
+           strcmp(current, screen_factory_reset.name) != 0 &&
+           strcmp(current, "install.updating") != 0;
+#else
+    (void)current;
+    return true;
+#endif
+}
+#endif
 
 static void run_main_loop(void)
 {
@@ -137,16 +156,17 @@ static void run_main_loop(void)
         if (now - last_conflict_poll >= CONFLICT_POLL_MS) {
             last_conflict_poll = now;
             const char *current = screen_mgr_current_name();
-            if (strcmp(current, "print_conflict.title") != 0 &&
-#ifdef DENEB_IMAGE_BOOT
-                !deneb_setup_active() &&
-                strcmp(current, screen_factory_reset.name) != 0 &&
-                /* The updating state of screen_image_install.c. */
-                strcmp(current, "install.updating") != 0 &&
-#endif
+            if (strcmp(current, "print_conflict.title") != 0 && prompt_allowed(current) &&
                 print_conflict_has_pending()) {
                 screen_mgr_push(&screen_print_conflict);
                 /* The new screen can schedule timers earlier than lvgl_wait. */
+                continue;
+            }
+            /* Inform only. A notice never resumes, moves or heats. */
+            if (strcmp(current, "notice.title") != 0 &&
+                strcmp(current, "print_conflict.title") != 0 && prompt_allowed(current) &&
+                notice_screen_pending()) {
+                screen_mgr_push(&screen_notice);
                 continue;
             }
             now = monotonic_ms();
@@ -271,6 +291,8 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
         {"print-review", &screen_print_review_example, NULL, NULL, NULL},
         {"print-conflict", &screen_print_conflict_example, NULL, NULL, NULL},
+        {"print-interrupted", &screen_notice_interrupted_example, NULL, NULL, NULL},
+        {"firmware-updated", &screen_notice_update_example, NULL, NULL, NULL},
         {"material", &screen_material, NULL, NULL, NULL},
         {"set-material", &screen_material_brand_example, NULL, NULL, NULL},
         {"set-material-color", &screen_material_color_example, NULL, NULL, NULL},
@@ -433,6 +455,11 @@ int main(int argc, char *argv[])
 #if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
     if (!screenshot_dir)
         (void)deneb_sd_prepare();
+#endif
+#if defined(DENEB_IMAGE_BOOT) && !defined(DENEB_STATUS_ONLY)
+    /* Before setup decides: a first start records its version silently. */
+    if (!screenshot_dir)
+        notice_screen_check_update();
 #endif
     screen_mgr_init();
 #if defined(DENEB_IMAGE_BOOT) && (!defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW))

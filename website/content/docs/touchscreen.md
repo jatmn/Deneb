@@ -194,17 +194,34 @@ a card, the card is ready for print files and logs afterwards without a
 restart. This screen has
 computer tests only.
 
+## Notices after a restart or update
+
+In the installed build, two notices can appear on their own:
+
+- **Print interrupted** appears after the printer restarted or lost power
+  during a print. It names the file and the last saved progress, which can
+  trail the real progress by up to 5 % or 5 minutes. Deneb never resumes
+  the print, and the notice never moves an axis or heats. Check the build
+  plate and the nozzle before you start another print. Jobs lists the print
+  as **interrupted**. Tap **Dismiss** to close the notice. Starting a new
+  print also closes it.
+- **Firmware updated** appears once, on the first start of a new Deneb
+  version, and names the previous version. It does not appear after the
+  first installation or a factory reset.
+
+Both have computer tests only. They have not been checked on the printer.
+
 ## Screen catalog
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (22)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (5)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (24)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (6)</button>
     <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (8)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (9)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (10)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 22 of 22</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 24 of 24</span>
 </div>
 
 <div class="deneb-catalog">
@@ -276,6 +293,20 @@ computer tests only.
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Print conflict</h3>
     <p>Compare the installed material and nozzle with what the file requires. Continue anyway, or cancel the queued job or USB start.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/print-interrupted.png" data-title="Print interrupted" data-caption="Shown after the printer restarts or loses power during a print. Names the file and its last saved progress. It only informs: Dismiss sends no motion or heat, and the print never resumes.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/print-interrupted.png" width="320" height="240" alt="Print interrupted notice">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>Print interrupted</h3>
+    <p>Shown after the printer restarts or loses power during a print. Names the file and its last saved progress. It only informs: Dismiss sends no motion or heat, and the print never resumes.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -516,9 +547,23 @@ computer tests only.
     <p>Blocking recovery prompt with an ER code, description, recommended action, and OK to dismiss.</p>
   </div>
 </article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/firmware-updated.png" data-title="Firmware updated" data-caption="Shown once on the first start of a new Deneb version, with the previous version. Not shown after first installation or factory reset.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/firmware-updated.png" width="320" height="240" alt="Firmware updated notice">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Firmware updated</h3>
+    <p>Shown once on the first start of a new Deneb version, with the previous version. Not shown after first installation or factory reset.</p>
+  </div>
+</article>
 </div>
 
-<p class="deneb-empty-state" data-screen-empty hidden>No screens match that filter. Try clearing the search box or switching to All (22).</p>
+<p class="deneb-empty-state" data-screen-empty hidden>No screens match that filter. Try clearing the search box or switching to All (24).</p>
 
 ## Compared with stock
 
