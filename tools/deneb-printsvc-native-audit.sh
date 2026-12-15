@@ -187,11 +187,17 @@ audit_source() {
     require_pattern "${repo}/web/src/main.c" \
         'deneb_df_bridge_run' \
         "deneb-api command mode invokes Digital Factory bridge"
+    require_pattern "${repo}/common/print/digital_factory_service.h" \
+        'DENEB_DF_INIT "/etc/init[.]d/digitalfactory"' \
+        "Legacy connector uses the replacement init script"
+    require_pattern "${repo}/common/print/digital_factory_service.h" \
+        'DENEB_DF_INIT "/etc/init[.]d/deneb-dfsvc"' \
+        "Image connector uses the packaged init script"
     require_pattern "${repo}/web/src/df_bridge.c" \
-        '/etc/init[.]d/digitalfactory enable' \
+        'DENEB_DF_INIT " enable ' \
         "Digital Factory bridge enables native connector for connect requests"
     require_pattern "${repo}/web/src/df_bridge.c" \
-        '/etc/init[.]d/digitalfactory start' \
+        'DENEB_DF_INIT " start ' \
         "Digital Factory bridge starts native connector for connect requests"
     require_pattern "${repo}/web/src/df_bridge.c" \
         'enable_rc == 0 && start_rc == 0' \
@@ -558,9 +564,9 @@ audit_source() {
     require_pattern "${repo}/ui/installer/update.sh" \
         '/etc/init.d/digitalfactory disable' \
         "installer disables Digital Factory service when unconfigured"
-    require_pattern "${repo}/ui/src/screens/screen_digital_factory.c" \
-        '/etc/init.d/digitalfactory enable' \
-        "Digital Factory screen enables service for explicit user setup"
+    reject_pattern "${repo}/ui/src/screens/screen_digital_factory.c" \
+        '(DENEB_DF_INIT "|/etc/init[.]d/(digitalfactory|deneb-dfsvc)) (enable|start)([^a-z]|$)' \
+        "Digital Factory screen delegates connector startup to the bridge"
     require_pattern "${repo}/ui/src/screens/screen_digital_factory.c" \
         '/usr/bin/deneb-api digital-factory connect' \
         "Digital Factory screen calls deneb-api connect command"

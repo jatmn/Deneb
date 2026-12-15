@@ -18,7 +18,19 @@ static uint32_t read_tick(void)
 
 int __wrap_system(const char *command)
 {
-    assert(strstr(command, "/usr/bin/deneb-api digital-factory"));
+#ifdef DENEB_IMAGE_STORAGE
+    assert(strstr(command, "/etc/init.d/deneb-dfsvc stop"));
+    assert(strstr(command, "/etc/init.d/deneb-dfsvc disable"));
+    assert(!strstr(command, "/etc/init.d/digitalfactory"));
+#else
+    assert(strstr(command, "/etc/init.d/digitalfactory stop"));
+    assert(strstr(command, "/etc/init.d/digitalfactory disable"));
+    assert(!strstr(command, "/etc/init.d/deneb-dfsvc"));
+#endif
+    assert(!strstr(command, " enable") && !strstr(command, " start"));
+    assert(!strstr(command, "deneb-df-pair-request"));
+    assert(strstr(command, manual_commands < 2 ? "/usr/bin/deneb-api digital-factory connect " :
+                                                "/usr/bin/deneb-api digital-factory disconnect "));
     manual_commands++;
     return 0;
 }
@@ -73,6 +85,7 @@ int main(int argc, char **argv)
     expect_status(1100, true, false, unknown, 1);
     assert(unlink(DF_STATUS_FILE) == 0);
 
+    assert(manual_commands == 0);
     connect_cb(NULL);
     assert(manual_commands == 1);
     assert(strcmp(lv_label_get_text(status_label),

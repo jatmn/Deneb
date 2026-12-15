@@ -1,6 +1,50 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#undef NDEBUG
+#define DF_PAIR_REQUEST_FILE "pair-request"
 #include "../src/df_bridge.c"
 #include <assert.h>
+
+#ifdef DENEB_IMAGE_STORAGE
+#define EXPECTED_INIT "/etc/init.d/deneb-dfsvc"
+#else
+#define EXPECTED_INIT "/etc/init.d/digitalfactory"
+#endif
+
+static size_t command;
+static const struct {
+    const char *text;
+    bool pairing;
+    int result;
+} commands[] = {
+    {"uci -q get ultimaker.option.cluster_id", false, 1},
+    {EXPECTED_INIT " enabled", false, 1},
+    {EXPECTED_INIT " enable", true, 0},
+    {EXPECTED_INIT " start", true, 0},
+    {EXPECTED_INIT " enable", true, 0},
+    {EXPECTED_INIT " start", true, 1},
+};
+
+int __wrap_system(const char *cmd)
+{
+    assert(command < sizeof(commands) / sizeof(*commands));
+    const char *expected = commands[command].text;
+    assert(strncmp(cmd, expected, strlen(expected)) == 0);
+    assert(strcmp(cmd + strlen(expected), " >/dev/null 2>&1") == 0);
+    assert((access(DF_PAIR_REQUEST_FILE, F_OK) == 0) == commands[command].pairing);
+    return commands[command++].result;
+}
+
+static void test_connector_start(void)
+{
+    char directory[] = "./df-bridge-XXXXXX";
+    int cwd = open(".", O_RDONLY | O_CLOEXEC);
+    assert(cwd >= 0 && mkdtemp(directory) && chdir(directory) == 0);
+    assert(digital_factory_is_unpaired_disabled() && command == 2);
+    assert(ensure_native_connector_started_for_connect() == 0 && command == 4);
+    assert(unlink(DF_PAIR_REQUEST_FILE) == 0);
+    assert(ensure_native_connector_started_for_connect() == -1 && command == 6);
+    assert(fchdir(cwd) == 0 && close(cwd) == 0 && rmdir(directory) == 0);
+}
 
 static void publish(void *pub, const char *action, const char *target,
                     const void *data, size_t size)
@@ -56,6 +100,7 @@ static void test_action_messages(void)
 
 int main(void)
 {
+    test_connector_start();
     assert(!bridge_action_complete("connect", false, false, false, 0, ""));
     assert(!bridge_action_complete("connect", false, false, true, DF_STATE_CONNECTED, ""));
     assert(!bridge_action_complete("connect", true, false, true, DF_STATE_CONNECTED, ""));

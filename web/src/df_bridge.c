@@ -32,6 +32,8 @@ int deneb_df_bridge_run(const char *action, int timeout_seconds,
 
 #else
 
+#include "digital_factory_service.h"
+
 #include <fcntl.h>
 #include <inttypes.h>
 #include <stdbool.h>
@@ -52,7 +54,9 @@ int deneb_df_bridge_run(const char *action, int timeout_seconds,
 #define DENEB_GUI_PUB_PORT 5547
 #define SOURCE "deneb/df-bridge"
 #define DF_STATUS_FILE "/tmp/deneb-df-status"
+#ifndef DF_PAIR_REQUEST_FILE
 #define DF_PAIR_REQUEST_FILE "/tmp/deneb-df-pair-request"
+#endif
 
 #define DF_INSTR_CONNECT 1
 #define DF_INSTR_DISCONNECT 2
@@ -400,7 +404,7 @@ static const char *state_name(int state)
 static bool digital_factory_is_unpaired_disabled(void)
 {
     int has_cluster = system("uci -q get ultimaker.option.cluster_id >/dev/null 2>&1") == 0;
-    int enabled = system("/etc/init.d/digitalfactory enabled >/dev/null 2>&1") == 0;
+    int enabled = system(DENEB_DF_INIT " enabled >/dev/null 2>&1") == 0;
     return !has_cluster && !enabled;
 }
 
@@ -514,8 +518,8 @@ static int ensure_native_connector_started_for_connect(void)
     int start_rc;
 
     create_pair_request_file();
-    enable_rc = system("/etc/init.d/digitalfactory enable >/dev/null 2>&1");
-    start_rc = system("/etc/init.d/digitalfactory start >/dev/null 2>&1");
+    enable_rc = system(DENEB_DF_INIT " enable >/dev/null 2>&1");
+    start_rc = system(DENEB_DF_INIT " start >/dev/null 2>&1");
 #if !defined(_WIN32)
     syslog(LOG_INFO,
            "digital_factory connect lifecycle enable_rc=%d start_rc=%d",
