@@ -62,7 +62,7 @@ and the factory reset button sampler do not run.
 | --- | --- | --- |
 | Newer Deneb image, same controller version | Offered | The version rule |
 | Same or older Deneb image | Refused | No owner decision on reinstall or downgrade. Recorded in the roadmap's open decisions |
-| Installed build has no release version (a development build names its commit) | Refused | The version rule cannot compare it. Release builds must bake the version they sign |
+| Installed build has no release version (a test build is named `0.0.0-test+COMMIT`) | Refused | The version rule cannot order it. A release build carries `DENEB_RELEASE_VERSION`, the version it signs ([version identity](VERSION_IDENTITY_2026-12-14.md)) |
 | Different controller version | Refused | The format pins controller 2022.4.4, and the image cannot program the controller yet |
 | UltiMaker `omega2.bin` (uImage) | Offered with the red warning | Return to stock, after an exact SHA-256 match |
 | UltiMaker download archive | Refused, use the `omega2.bin` inside | The archive is never unpacked on the printer |
@@ -125,7 +125,7 @@ do. Both run under `ctest` with the rest of the UI tests.
 - Verdicts on the copy: valid update (truncated to its payload, made
   read-only), bad signature, wrong board, raw OpenWrt, old package,
   UltiMaker firmware and archive, same and older version, other
-  controller version, development build, a check that cannot run, and a
+  controller version, test build, a check that cannot run, and a
   copy changed after its check.
 - A swap after the copy: the stick gets another file after the copy, and
   the copy is still what is checked and installed, in both directions.
@@ -162,8 +162,9 @@ puts the marker in a library under another name, and appends `image_install.c` c
   first three.
 - The 60-second copy limit is not measured. A slow stick reports a failed
   copy.
-- The installed image's own version is its commit until release builds
-  bake a version, so every Deneb file is refused as "no version" today.
+- A test build names itself `0.0.0-test+COMMIT`, so it refuses every Deneb
+  file as "no version". Only a release build, with `DENEB_RELEASE_VERSION`,
+  can offer an update.
 
 ## Open
 
@@ -171,5 +172,4 @@ puts the marker in a library under another name, and appends `image_install.c` c
   itself (step 4) on the printer. Enabling `DENEB_IMAGE_INSTALL` waits for
   both; see the roadmap's open decisions.
 - Measure the copy and check times and free RAM on the installed image.
-- Release builds must bake the same version they sign.
 - Programming a newer controller version from an image.

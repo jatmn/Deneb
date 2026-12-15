@@ -421,7 +421,7 @@ then checks only that copy with the
 [shared rules](../common/print/image_install.c): signature, layout and
 printer, then the version. A Deneb update must be newer than the installed
 version and carry the same controller version. Same or older versions, a
-development build without a release version, the UltiMaker download
+test build without a release version, the UltiMaker download
 archive, raw OpenWrt images and old `.deneb` packages are refused.
 UltiMaker `omega2.bin` gets a red warning and needs its own confirmation.
 

@@ -37,8 +37,9 @@
 #ifndef DENEB_SETUP_LOCK
 #define DENEB_SETUP_LOCK "/tmp/deneb-maintenance.lock"
 #endif
-/* The release this build is. A development build is named by its commit,
- * so the version rule cannot order it and no update is offered. */
+/* The release this build is. A test build is named 0.0.0-test+COMMIT
+ * (image/version.sh), so the version rule cannot order it and no update
+ * is offered. */
 #ifndef DENEB_INSTALLED_OS
 #define DENEB_INSTALLED_OS DENEB_VERSION
 #endif

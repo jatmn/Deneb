@@ -111,8 +111,14 @@ openssl pkeyutl -sign -inkey other -rawin -in other-signed -out other-signature
 cat other-signed other-signature > other-key.deneb
 classified other-key.deneb deneb-bad-signature
 # Replay: an older signed release renamed as the newer one keeps its own
-# signed version, so the version rule still sees the older release.
+# signed version, so the version rule still sees the older release. The
+# older image reports its own version, as prepare-image-update.sh requires.
+mv image image-1.10.0
+echo 1.9.0 > tree/etc/deneb/version
+product ultimaker_um2-connect
 bash "$here/prepare-image-update.sh" image private 1.9.0 2022.4.4 older
+echo 1.10.0 > tree/etc/deneb/version
+mv image-1.10.0 image
 cp older/test.deneb Deneb-1.10.0.deneb
 classified Deneb-1.10.0.deneb deneb-signed-valid
 grep -Fxq os=1.9.0 <<< "$(install_file_check classifier-scratch classify Deneb-1.10.0.deneb public.der classifier-scratch)" ||

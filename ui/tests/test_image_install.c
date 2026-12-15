@@ -279,7 +279,8 @@ static void check_versions(void)
     assert(install_file_version_compare("1.2.0", "1.2.0") == 0);
     assert(install_file_version_compare("1.10.0", "1.9.0") == -1);
     assert(install_file_version_compare("2.0.0", "1.999999.999999") == -1);
-    const char *invalid[] = {"abcdef012345", "1.2", "1.02.0", "1.2.3-rc", "", "1000000.0.0"};
+    const char *invalid[] = {"abcdef012345", "0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty",
+                             "1.2", "1.02.0", "1.2.3-rc", "", "1000000.0.0"};
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
         assert(install_file_version_compare(invalid[i], "1.2.0") == INSTALL_FILE_VERSION_INVALID);
         assert(install_file_version_compare("1.2.0", invalid[i]) == INSTALL_FILE_VERSION_INVALID);
@@ -361,7 +362,10 @@ static void check_verdicts(void)
     /* Same and older versions: no owner decision allows them. */
     assert(judge("usb/update.deneb", 0, "1.3.0", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
     assert(judge("usb/update.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
-    /* A development build has no release version to order. */
+    /* A test build, named 0.0.0-test+COMMIT by image/version.sh, has no
+     * release version to order. */
+    assert(judge("usb/update.deneb", 0, "0.0.0-test+319359d207d3", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
+    assert(judge("usb/update.deneb", 0, "0.0.0-test+319359d207d3.dirty", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     assert(judge("usb/update.deneb", 0, "abcdef012345", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     /* Newer controller firmware: the image cannot program it yet. */
     assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.3") == IMAGE_INSTALL_CONTROLLER);
