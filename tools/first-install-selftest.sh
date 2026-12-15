@@ -31,6 +31,11 @@ defaults=(etc/config/{network,wireless,dropbear,deneb} etc/deneb/lighttpd.conf
 for member in "${defaults[@]}"; do
     printf 'fixture %s\n' "$member" > "root/$member"
 done
+mkdir root/etc/rc.d
+ln -s ../init.d/deneb-printsvc root/etc/rc.d/S94deneb-printsvc
+ln -s ../init.d/deneb-ui root/etc/rc.d/S96deneb-ui
+ln -s ../init.d/deneb-web root/etc/rc.d/S98deneb-web
+ln -s ../init.d/deneb-mdns root/etc/rc.d/S99deneb-mdns
 pack_candidate() {
     mksquashfs root fs -noappend -no-progress -processors 1 >/dev/null
     cat header kernel fs info > image
@@ -42,6 +47,21 @@ reject_payload() {
     fi
     grep -Fq "$1" log || { cat log >&2; fail "expected $1"; }
 }
+# Correct service files are insufficient if the packaged boot links differ.
+link=root/etc/rc.d/S94deneb-printsvc
+for change in missing extra redirected regular; do
+    mv "$link" original-link
+    case $change in
+        missing) ;;
+        extra) cp -P original-link "$link"; ln -s ../init.d/deneb-api root/etc/rc.d/S97deneb-api ;;
+        redirected) ln -s ../init.d/deneb-api "$link" ;;
+        regular) touch "$link" ;;
+    esac
+    pack_candidate
+    rm -f "$link" root/etc/rc.d/S97deneb-api
+    mv original-link "$link"
+    reject_payload 'installed service links'
+done
 member=usr/bin/deneb-printsvc
 mv "root/$member" saved
 pack_candidate

@@ -200,9 +200,11 @@ controller firmware, compressed kernel and exact device tree. It compares
 the embedded print service, storage tool, UI, API, discovery service,
 Digital Factory connector, controller verifier
 and six startup scripts with the files in the audited build directory.
+It checks the names and targets of all service links in `/etc/rc.d` for
+changes to startup order or enabled services.
 It also compares network, wireless, SSH and Deneb defaults, the wired
 preinit configuration and hooks, the Web configuration and the certificate
-helper. The comparison checks file contents. Startup behavior still
+helper. Startup behavior still
 requires a printer test.
 `installed_layout_bytes` records the whole candidate size. The gap to
 the partition end is an upper bound on space for storage. Erase-block

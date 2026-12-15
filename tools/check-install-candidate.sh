@@ -40,10 +40,25 @@ if [[ $# == 4 ]]; then
         # Bound the scratch file even for an oversized member. Keep read
         # failures distinct from cmp exiting early on different bytes.
         bytes=$(stat -c %s -- "$expected")
-        read_squashfs_member "$tmp/image" "$member" |
+        read_squashfs "$tmp/image" -cat "$member" |
             head -c "$((bytes + 1))" > "$tmp/member" || fail "cannot read SquashFS member: $member"
         cmp -s "$tmp/member" "$expected" || fail "installed payload mismatch: $member"
     done
+    # Compare every start/stop link with the audited tree. Listing numeric
+    # metadata reads the link targets without following or extracting them.
+    links="$4/etc/rc.d"
+    [[ -d $links && ! -L $links ]] || fail 'missing installed service links'
+    find "$links" -mindepth 1 -maxdepth 1 -printf '%y %f %l\n' | sort > "$tmp/links"
+    [[ -s $tmp/links ]] || fail 'empty installed service links'
+    # A normal OpenWrt list is only a few KiB. Bound the sort input too.
+    read_squashfs "$tmp/image" -lln etc/rc.d | head -c 65537 > "$tmp/list" ||
+        fail 'cannot read installed service links'
+    (( $(stat -c %s "$tmp/list") <= 65536 )) || fail 'oversized installed service links listing'
+    awk '
+        $1 ~ /^d/ && $6 ~ /^squashfs-root(\/etc(\/rc\.d)?)?$/ && NF == 6 { next }
+        $1 !~ /^l/ || NF != 8 || $7 != "->" || !sub(/^squashfs-root\/etc\/rc\.d\//, "", $6) { exit 1 }
+        { print "l", $6, $8 }
+    ' "$tmp/list" | sort | cmp -s - "$tmp/links" || fail 'installed service links differ from audited root'
     size=$(stat -c %s "$tmp/image")
     printf 'PASS: installed services match, %d of %d firmware bytes used (%d bytes left before partition end)\n' \
         "$size" "$((0x1f30000))" "$((0x1f30000 - size))"
