@@ -212,9 +212,11 @@ reject_handoff 'separate files' copy.img "$sig" signed/test.deneb alias.img
 reject_handoff "$invalid" copy.img bad.sig signed/test.deneb public
 reject_handoff 'invalid signature' copy.img "$sig" image public
 reject_handoff "$differs" copy.img "$sig" newer/test.deneb public
-if compare --handoff copy.img "$sig" signed/test.deneb public >/dev/full 2>log || grep -q '^PASS:' log; then
-    fail 'reported success when the handoff manifest could not be saved'
+if compare --handoff copy.img "$sig" signed/test.deneb public >/dev/full 2>log; then
+    fail 'handoff succeeded with a full output device'
 fi
+grep -Fq 'cannot write handoff manifest' log || { cat log >&2; fail 'expected a manifest write failure'; }
+if grep -q '^PASS:' log; then fail 'reported success after a manifest write failure'; fi
 TAR_OPTIONS=--invalid-option compare --handoff copy.img "$sig" signed/test.deneb public >members 2>log
 grep -Fq "matches signature and rebuild ($(stat -c %s copy.img) bytes, SHA-256 $sha)" log
 (

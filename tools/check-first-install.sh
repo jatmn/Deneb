@@ -59,7 +59,7 @@ if [[ -n $signature && -n $update ]]; then
         hash=$(tar -xOf "$expected" "$member" | sha256sum)
         printf '%s  %s\n' "${hash%% *}" "$member" >> "$scratch/members"
     done
-    cat "$scratch/members"
+    cat "$scratch/members" || fail 'cannot write handoff manifest'
     printf 'PASS: verification-only archive matches signature and rebuild (%s bytes, SHA-256 %s)\n' "$bytes" "$archive_sha" >&2
     echo 'HOST only. Check the staged files separately. No hardware action is authorized.' >&2
     exit 0
