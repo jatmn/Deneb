@@ -724,6 +724,36 @@ static void test_command_audit_policy(void)
     assert(svc.status.job_line_number == 77);
 }
 
+static void expect_missing_readings(const deneb_status_t *status, bool nozzle, bool bed)
+{
+    char frame[1536];
+    deneb_status_payload_t payload;
+    assert(deneb_status_serialize_frame(status, frame, sizeof(frame)) > 0);
+    assert(!strncmp(frame, "10001<", 6));
+    assert(deneb_status_payload_parse(frame + 6, &payload) == 0);
+    assert(payload.nozzle_temp_missing == nozzle && payload.bed_temp_missing == bed);
+    assert(payload.nozzle_temp_cur == status->head_t_cur && payload.bed_temp_cur == status->bed_t_cur);
+}
+
+static void test_first_temperature_reports(void)
+{
+    deneb_status_t status;
+    deneb_status_init(&status);
+    assert(!status.fault);
+    expect_missing_readings(&status, true, true);
+    assert(deneb_status_parse_marlin_line(&status, "ok T:0 /0") == DENEB_PARSE_TEMPERATURE);
+    expect_missing_readings(&status, false, true);
+    assert(deneb_status_parse_marlin_line(&status, "B:21 /0") == DENEB_PARSE_TEMPERATURE);
+    expect_missing_readings(&status, false, false);
+
+    deneb_status_init(&status);
+    expect_missing_readings(&status, true, true);
+    assert(deneb_status_parse_marlin_line(&status, "ok B:0 /0") == DENEB_PARSE_TEMPERATURE);
+    expect_missing_readings(&status, true, false);
+    status.fault = true;
+    expect_missing_readings(&status, true, false);
+}
+
 static void test_status_frame(void)
 {
     deneb_status_t status;
@@ -9160,6 +9190,7 @@ int main(int argc, char **argv)
     test_print_job_file_metadata();
     test_material_catalog_helpers();
     test_material_catalog_scan_boundaries();
+    test_first_temperature_reports();
     test_status_frame();
     test_crc_and_packet();
     test_macro_safety();
