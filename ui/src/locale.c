@@ -406,7 +406,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"install.check_error", "The copy could not be checked. Nothing was installed."},
     {"install.busy", "Not available during a print, an upload or a pending Stop."},
     {"install.installing", "Installing. Do not switch the printer off. It restarts by itself when the installation is done."},
-    {"install.failed", "The installation could not start. Restart the printer before trying again."},
+    {"install.failed", "The installation failed. Restart the printer before trying again."},
+    {"install.not_started", "The installation did not start. Nothing was changed."},
 };
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };

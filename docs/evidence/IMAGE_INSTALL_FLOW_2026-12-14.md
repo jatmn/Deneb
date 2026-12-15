@@ -5,7 +5,7 @@
 private RAM storage, checks that copy and asks for confirmation. The write
 itself, a call to `sysupgrade` with the checked copy, is compiled only with
 `DENEB_IMAGE_INSTALL`. No image defines it, and the image policy check
-fails any image whose programs contain the executor. No printer ran this
+fails any image with the executor in any file. No printer ran this
 code. Nothing was installed or written. The RAM figures below come from
 earlier RAM-preview records; the install flow itself was not measured on
 the printer.
@@ -38,15 +38,18 @@ the printer.
 6. On confirm, the flow checks the busy state again, takes the exclusive
    maintenance lock, checks the busy state a third time and checks that the
    copy is the same file, read-only and unchanged since its check. Only
-   then does it show **Updating**, a screen with no way back, and call the
-   executor.
+   then does it show **Updating**, a screen with no way back. The executor
+   runs on that screen's next tick, once the text has been drawn, because
+   it blocks until `sysupgrade` returns.
 7. The executor checks the lock and the copy once more and runs
    `sysupgrade /tmp/deneb-install/image` for an update, which keeps the
    settings in OpenWrt's settings lists and `/lib/upgrade/keep.d/deneb`,
    or `sysupgrade -n -F /tmp/deneb-install/image` for UltiMaker firmware,
    which keeps nothing and has no OpenWrt metadata to check. If
-   `sysupgrade` fails, the screen says so and stays: the lock is kept, so
-   only a restart leaves it.
+   `sysupgrade` cannot start, nothing was stopped: the screen returns to
+   the installer, releases the lock and discards the copy. If it ran and
+   failed, the screen says so and stays: the lock is kept, so only a
+   restart leaves it.
 
 The copy is truncated to the signed payload before the final checks:
 `sysupgrade` takes the raw image, and the bytes kept are exactly the bytes
@@ -102,8 +105,8 @@ backend), against the base branch at `85ca373`:
 | | text | data | bss |
 | --- | ---: | ---: | ---: |
 | Base | 673,714 | 13,968 | 220,608 |
-| With the install flow | 684,371 | 14,996 | 221,440 |
-| Added | 10,657 | 1,028 | 832 |
+| With the install flow | 684,492 | 14,996 | 221,440 |
+| Added | 10,778 | 1,028 | 832 |
 
 The MIPS size was not measured: no OpenWrt SDK was available.
 
@@ -130,19 +133,23 @@ do. Both run under `ctest` with the rest of the UI tests.
   choosing and when confirming, an upload lease when choosing and after
   the check, a held lock, a changed copy, the executor without the lock,
   and cancel. No call to `sysupgrade` on any of them.
-- A Deneb update: one call, `sysupgrade install/image`, and the file it
-  gets holds exactly the signed payload. A failing `sysupgrade` shows the
-  failure and keeps the lock.
+- A Deneb update: no call until the updating state has had a tick, then
+  one call, `sysupgrade install/image`, and the file it gets holds
+  exactly the signed payload. A failing `sysupgrade` shows the failure
+  and keeps the lock. A `sysupgrade` that cannot start returns to the
+  installer, releases the lock and discards the copy.
 - UltiMaker firmware: the red warning, no call on cancel, and one call,
   `sysupgrade -n -F install/image`, on confirm.
 - Through the screen: raw OpenWrt, bad signature, wrong board, same
-  version, no RAM and a vanished file are refused with no call.
+  version, no RAM, a file larger than the firmware partition and a
+  vanished file are refused with no call. Every verdict the copy gives
+  keeps its own message, from the media child too.
 - Disabled build: no executor, the notice "Installation is disabled until
   recovery is proven." and a disabled confirm button.
 
 `image/check-image-policy-selftest.sh` appends the executor's marker or
-`/sbin/sysupgrade` to `deneb-ui`, `deneb-api` and `deneb-printsvc`, and
-appends `image_install.c` compiled with and without
+`/sbin/sysupgrade` to `deneb-ui`, `deneb-api` and `deneb-printsvc`,
+puts the marker in a library under another name, and appends `image_install.c` compiled with and without
 `DENEB_IMAGE_INSTALL`. Only the build without it passes.
 
 ## Limits

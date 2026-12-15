@@ -22,8 +22,8 @@
 #   - The update signature verifier /usr/bin/usign and a well-formed trusted
 #     update key are installed, and the touchscreen scan in the RAM preview
 #     and the installed filesystem uses both.
-#   - No Deneb program links the touchscreen install executor or calls
-#     sysupgrade: installation stays disabled in every image.
+#   - No file in the image holds the touchscreen install executor, and no
+#     Deneb program calls sysupgrade: installation stays disabled.
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
@@ -603,11 +603,19 @@ if (( preview || installed )) &&
 fi
 # No image links the install executor. DENEB_IMAGE_INSTALL stays undefined
 # until recovery (step 2) and the install (step 4) are proven on hardware.
-# The executor logs its marker and calls sysupgrade: neither may appear in
-# any Deneb program.
+# The executor logs a marker that nothing else contains: no file in the
+# image may hold it. It also calls sysupgrade, which no Deneb program may
+# name. OpenWrt's own scripts do, so that search stays on Deneb programs.
+if hits=$(grep -rlaF -D skip -e 'deneb-image-install-executor' -- "$rootfs"); then
+    while IFS= read -r hit; do
+        fail "image install executor linked in ${hit#"$rootfs"}"
+    done <<< "$hits"
+elif [[ $? != 1 ]]; then
+    fail "could not inspect the root filesystem for the image install executor"
+fi
 for program in "$rootfs"/usr/bin/deneb-* "$rootfs"/usr/sbin/deneb-*; do
     [[ -e $program || -L $program ]] || continue
-    if grep -aFq -e 'deneb-image-install-executor' -e '/sbin/sysupgrade' -- "$program"; then
+    if grep -aFq -e '/sbin/sysupgrade' -- "$program"; then
         fail "image install executor linked in ${program#"$rootfs"}"
     elif [[ $? != 1 ]]; then
         fail "could not inspect ${program#"$rootfs"} for the image install executor"

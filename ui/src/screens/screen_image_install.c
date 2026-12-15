@@ -52,7 +52,7 @@
 #endif
 
 struct install_executor {
-    bool (*write)(int private_fd, const struct image_install_plan *plan);
+    enum image_install_write_result (*write)(int private_fd, const struct image_install_plan *plan);
 };
 #ifdef DENEB_IMAGE_INSTALL
 static const struct install_executor image_executor = {image_install_write};
@@ -87,6 +87,20 @@ static bool install_allowed(void)
 {
     return backend_manual_action_allowed() && !backend_has_active_print_context() &&
            !backend_is_stop_print_inflight();
+}
+
+/* The verdicts image_install_copy gives. Anything else from the copy child
+ * is a failed copy. */
+static enum image_install_verdict copy_reply(int verdict)
+{
+    switch (verdict) {
+    case IMAGE_INSTALL_COPIED:
+    case IMAGE_INSTALL_NO_SPACE:
+    case IMAGE_INSTALL_WRONG_BOARD:
+        return (enum image_install_verdict)verdict;
+    default:
+        return IMAGE_INSTALL_COPY_FAILED;
+    }
 }
 
 #ifdef DENEB_USB_MEDIA
@@ -131,9 +145,7 @@ static enum image_install_verdict copy_choice(const struct install_choice *choic
     int verdict;
     bool ok = recv(reply, &verdict, sizeof(verdict), MSG_DONTWAIT | MSG_TRUNC) == sizeof(verdict);
     close(reply);
-    if (!ok || verdict < IMAGE_INSTALL_COPIED || verdict > IMAGE_INSTALL_NO_SPACE)
-        return IMAGE_INSTALL_COPY_FAILED;
-    return (enum image_install_verdict)verdict;
+    return ok ? copy_reply(verdict) : IMAGE_INSTALL_COPY_FAILED;
 }
 #else
 static enum image_install_verdict copy_choice(const struct install_choice *choice, int fd)
@@ -144,7 +156,7 @@ static enum image_install_verdict copy_choice(const struct install_choice *choic
     int source = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (source < 0)
         return IMAGE_INSTALL_COPY_FAILED;
-    enum image_install_verdict verdict = image_install_copy(source, fd, &copy_cancel);
+    enum image_install_verdict verdict = copy_reply(image_install_copy(source, fd, &copy_cancel));
     close(source);
     return verdict;
 }
@@ -269,7 +281,10 @@ static void choose(lv_event_t *event)
 static void refresh_install(void)
 {
 #ifdef DENEB_USB_MEDIA
-    if (atomic_load(&worker_state) != RUNNING)
+    /* Only once the worker has let go of the child: an abandoned worker
+     * still waits for it. */
+    int state = atomic_load(&worker_state);
+    if (state == IDLE || state == DONE)
         usb_child_finished(&copy_pending);
 #endif
     if (!ui.preparing || atomic_load(&worker_state) != DONE)
@@ -282,7 +297,9 @@ static void refresh_install(void)
     show_plan();
 }
 
-static void installing_result(bool started);
+/* The write waits for the updating state to be drawn. */
+static bool write_pending;
+static int write_ticks;
 
 static void confirm_install(lv_event_t *event)
 {
@@ -310,10 +327,9 @@ static void confirm_install(lv_event_t *event)
     ui.lock = lock;
     lv_obj_add_state(ui.confirm, LV_STATE_DISABLED);
     lv_obj_add_state(ui.cancel, LV_STATE_DISABLED);
+    write_pending = true;
+    write_ticks = 0;
     screen_mgr_push(&screen_image_installing);
-    /* Keep the lock and this state even if the write fails: sysupgrade may
-     * already have stopped services. Only a restart leaves it. */
-    installing_result(executor->write(ui.fd, &ui.plan));
 }
 
 static void cancel_install(lv_event_t *event)
@@ -398,12 +414,32 @@ static lv_obj_t *installing_create(void)
     return root;
 }
 
+/* The push runs this at once, before anything is drawn. The write starts
+ * on the next tick, once the updating text is on the panel: it blocks
+ * until sysupgrade returns. */
+static void installing_refresh(void)
+{
+    if (!write_pending || write_ticks++ == 0)
+        return;
+    write_pending = false;
+    lv_refr_now(NULL);
+    enum image_install_write_result result =
+        executor ? executor->write(ui.fd, &ui.plan) : IMAGE_INSTALL_WRITE_NOT_STARTED;
+    if (result == IMAGE_INSTALL_WRITE_NOT_STARTED) {
+        /* sysupgrade never ran and nothing was stopped: leave this state. */
+        close(ui.lock);
+        ui.lock = -1;
+        screen_mgr_pop();
+        lv_obj_remove_state(ui.cancel, LV_STATE_DISABLED);
+        refuse("install.not_started");
+    } else if (result == IMAGE_INSTALL_WRITE_FAILED) {
+        /* sysupgrade ran and may have stopped services. Keep the lock and
+         * this state: only a restart leaves it. */
+        lv_label_set_text(installing_status, locale_get("install.failed"));
+    }
+}
+
 const screen_ops_t screen_image_installing = {
     .name = "install.updating", .create = installing_create, .show_back = false,
+    .refresh = installing_refresh, .refresh_period_ms = 100,
 };
-
-static void installing_result(bool started)
-{
-    if (!started)
-        lv_label_set_text(installing_status, locale_get("install.failed"));
-}

@@ -335,6 +335,14 @@ static void check_copy_failures(void)
     assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_WRONG_BOARD);
     assert(!close(source) && !unlink("usb/huge.bin"));
     image_install_discard(fd);
+    /* The screen keeps every verdict the copy gives, from the child too. */
+    assert(copy_reply(IMAGE_INSTALL_COPIED) == IMAGE_INSTALL_COPIED);
+    assert(copy_reply(IMAGE_INSTALL_NO_SPACE) == IMAGE_INSTALL_NO_SPACE);
+    assert(copy_reply(IMAGE_INSTALL_WRONG_BOARD) == IMAGE_INSTALL_WRONG_BOARD);
+    assert(copy_reply(IMAGE_INSTALL_COPY_FAILED) == IMAGE_INSTALL_COPY_FAILED);
+    assert(copy_reply(IMAGE_INSTALL_UPDATE) == IMAGE_INSTALL_COPY_FAILED);
+    assert(copy_reply(-1) == IMAGE_INSTALL_COPY_FAILED);
+    assert(copy_reply(IMAGE_INSTALL_VERDICTS) == IMAGE_INSTALL_COPY_FAILED);
     /* The private directory must be ours alone. */
     assert(!chmod("install", 0755));
     assert(image_install_private() < 0);
@@ -580,6 +588,13 @@ static void check_prepared_update(void)
 }
 
 #ifdef DENEB_IMAGE_INSTALL
+/* The updating state's next tick, after it was drawn, runs the write. */
+static void run_write(void)
+{
+    assert(!strcmp(screen_mgr_current_name(), "install.updating"));
+    screen_image_installing.refresh();
+}
+
 static void simulate_restart(void)
 {
     assert(!strcmp(screen_mgr_current_name(), "install.updating"));
@@ -649,7 +664,7 @@ static void check_refusals(void)
     leave_installer();
     /* The executor refuses without the lock. */
     check_prepared_update();
-    assert(!image_install_write(ui.fd, &ui.plan));
+    assert(image_install_write(ui.fd, &ui.plan) == IMAGE_INSTALL_WRITE_NOT_STARTED);
     leave_installer();
     /* Cancel after the check. */
     check_prepared_update();
@@ -673,6 +688,10 @@ static void check_update_install(void)
            "cat \"$last\" > sysupgrade.image\n"
            "test ! -f sysupgrade.fail\n");
     tap(ui.confirm);
+    /* Nothing is written until the updating state has been drawn. */
+    assert(!strcmp(screen_mgr_current_name(), "install.updating") && sysupgrade_calls() == 0);
+    assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.installing")));
+    run_write();
     assert(sysupgrade_calls() == 1);
     char expected[96];
     snprintf(expected, sizeof(expected), "call\n%s\n", DENEB_INSTALL_FILE);
@@ -690,10 +709,24 @@ static void check_update_install(void)
     write_text("sysupgrade.fail", "");
     check_prepared_update();
     tap(ui.confirm);
+    run_write();
     assert(sysupgrade_calls() == 1);
     assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.failed")));
     simulate_restart();
     assert(!unlink("sysupgrade.fail") && !unlink("sysupgrade.image"));
+
+    /* sysupgrade cannot start: nothing ran, so the screen returns to the
+     * installer, releases the lock and discards the copy. */
+    assert(!rename("sysupgrade", "sysupgrade.saved"));
+    check_prepared_update();
+    tap(ui.confirm);
+    run_write();
+    assert(!strcmp(screen_mgr_current_name(), "install.title"));
+    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_started")));
+    assert(ui.lock < 0 && !deneb_background_action_running(DENEB_SETUP_LOCK));
+    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED) && !lv_obj_has_state(ui.cancel, LV_STATE_DISABLED));
+    leave_installer();
+    assert(!rename("sysupgrade.saved", "sysupgrade") && sysupgrade_calls() == 0);
 }
 
 static void check_stock_install(void)
@@ -710,6 +743,7 @@ static void check_stock_install(void)
      * because the full SHA-256 of the copy was checked instead. */
     assert(prepare_choice(index_of("omega2.bin")) == IMAGE_INSTALL_STOCK);
     tap(ui.confirm);
+    run_write();
     char expected[96];
     snprintf(expected, sizeof(expected), "call\n-n\n-F\n%s\n", DENEB_INSTALL_FILE);
     assert(same_bytes("sysupgrade.log", expected, strlen(expected)));
@@ -753,6 +787,14 @@ static void check_swap_before_copy(void)
     assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.no_space")));
     leave_installer();
     memory(65536);
+    /* A file larger than the firmware partition, named as the scan saw. */
+    assert(!rename("usb/update.deneb", "update.saved"));
+    int huge = open("usb/update.deneb", O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600);
+    assert(huge >= 0 && !ftruncate(huge, 0x1f30000 + 1) && !close(huge));
+    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_WRONG_BOARD);
+    assert(refused_with("update.wrong_board"));
+    leave_installer();
+    assert(!rename("update.saved", "usb/update.deneb"));
     /* The file is gone when it is copied. */
     assert(!rename("usb/update.deneb", "update.saved"));
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_COPY_FAILED);
