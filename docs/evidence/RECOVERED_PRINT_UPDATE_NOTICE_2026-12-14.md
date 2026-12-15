@@ -58,6 +58,9 @@ dismissed or retired notice keeps its file until the history entry is
 saved. If power is lost again during the next print, an older notice
 that the card still marks pending gets one more history attempt before
 the new one replaces it.
+The Web UI's Jobs list shows that entry as **Interrupted**, in the browser
+language, with the warning style from the
+[job history results](WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md#job-history-results).
 
 **Status and commands.** The status frame carries `"printInterrupted":true`
 only while a notice exists. `DISMISS_NOTICE` with payload `{}` is the only
