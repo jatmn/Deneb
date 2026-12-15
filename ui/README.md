@@ -31,12 +31,9 @@ the Back control.
 
 ## Resource Evidence
 
-UI-specific and whole-stack measurements are retained in
-[baseline evidence](../docs/evidence/BASELINE_MEASUREMENTS.md). In particular,
-the older post-menu-disable Python total is an intermediate UI-replacement
-snapshot, not the current whole-stack result. Keep new UI work bounded and
-remeasure the complete system across every affected workflow rather than
-treating an old component snapshot as a permanent budget.
+The [baseline measurements](../docs/evidence/BASELINE_MEASUREMENTS.md)
+cover specific builds and workflows. Remeasure the complete system across
+each affected workflow before using a component measurement as a budget.
 
 ## Architecture
 
@@ -46,11 +43,11 @@ ui/
   cmake/
     mipsel-musl-toolchain.cmake         Cross toolchain (OpenWrt musl)
   config/
-    lv_conf.h                           LVGL v9 config (320x240, 160KB heap)
+    lv_conf.h                           LVGL v9 config (RGB565, libc allocator)
   init/
-    deneb-ui.init                       OpenWrt procd init script
+    deneb-ui.init                       Retired test-package init script
   installer/
-    update.sh                           .deneb package installer
+    update.sh                           Retired test-package installer
   locales/
     en.json, nl.json, de.json, fr.json  Translations
     zh-Hans.json, en-pirate.json, en-1337.json
@@ -62,6 +59,7 @@ ui/
     locale.c / locale.h                 JSON i18n loader
     screen_mgr.c / screen_mgr.h         Navigation stack
     backend_comm.c / backend_comm.h     ZMQ IPC client
+    usb_media.c / usb_media.h           RAM preview USB identity and read-only mounts
     net_utils.c / net_utils.h           Shared USB network config helpers
     wifi_setup.c / wifi_setup.h         wifi.txt import and UCI apply logic
     eth_setup.c / eth_setup.h           eth.txt import and UCI apply logic
@@ -83,19 +81,23 @@ ui/
       screen_error.c                    ER code display
       screen_settings.c                 Settings menu
       screen_language.c                 Language selector
-      screen_update.c                   Deneb package updater
+      screen_setup.c                    First-run setup
+      screen_admin.c                    Access and storage
+      screen_image_update.c             Read-only image discovery
+      screen_image_reset.c              Image reset confirmation
+      screen_update.c                   Retired test-package updater
       screen_network.c                  Network status/setup actions
       screen_digital_factory.c          Digital Factory controls
       screen_level.c                    Build plate leveling macros
       screen_diagnostics.c              Diagnostics/log export
       screen_frame_lighting.c           Frame lighting controls
       screen_nozzle_size.c              Nozzle size setting
-      screen_factory_reset.c            Factory reset confirmation
+      screen_factory_reset.c            Retired test-package reset
       screen_set_material.c             Material selection/import
       screen_about.c                    Version, license, credits
     fonts/
       deneb_font_i18n_*.c               Generated exact-subset locale fonts
-  build-package.sh                      Build .deneb update package
+  build-package.sh                      Test-package builder used by the release wrapper
   wifi.txt.example                      Example WiFi USB import file
   eth.txt.example                       Example Ethernet USB import file
   README.md                             This file
@@ -103,14 +105,45 @@ ui/
 
 ## Build Prerequisites
 
+Run commands from the repository root. Initialize the pinned LVGL submodule
+with `git submodule update --init ui/lib/lvgl` before building.
+
+### Deneb image
+
+The [OpenWrt UI package](../image/packages/deneb-ui/Makefile) selects the
+touchscreen build options and installs the image's init script and locales.
+Follow the [Linux image build instructions](../image/README.md#building-locally-on-linux).
+
+- The default RAM monitor (`bash image/build.sh`) always opens **Status**.
+- The [interactive RAM preview](../image/README.md#interactive-ram-preview)
+  opens **Setup** on every boot. Once setup is complete, restarting just
+  the UI opens **Status** until the printer reboots.
+- The installed profile opens **Status** if it finds a valid saved setup
+  marker. Otherwise it opens **Setup**.
+
+Build the interactive preview with `bash image/build.sh --interactive-ram`
+from the repository root with a fresh work directory and no target cache.
+Both RAM builds disable printer commands.
+
+### Host build (for code testing, no display)
+
+Host builds are Linux builds with stub drivers. Visual Studio/MSVC is not a
+supported toolchain for Deneb C targets. Builds with the pinned LVGL sources
+use the host `patch` utility, which Debian's `build-essential` provides.
+
+```bash
+cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/ci-ui --parallel
+ctest --test-dir build/ci-ui --output-on-failure --no-tests=error
+```
+
 ### Test-package build (MIPS musl)
 
-This builds the `.deneb` update package of the retired install, which is kept
-only to load test builds onto a printer. The Deneb image build does not exist
-yet. Requires the complete Debian/Linux environment in
-[../docs/BUILD_ENVIRONMENT.md](../docs/BUILD_ENVIRONMENT.md), including
-the scripted static Mbed TLS tree. The abbreviated commands below
-are not sufficient on a fresh machine by themselves.
+The retired two-file install's `.deneb` package is for developer tests only.
+Stock firmware requires the bootstrap before it can accept this package.
+Follow the [Debian/Linux prerequisites and verification steps](../docs/BUILD_ENVIRONMENT.md),
+including the static Mbed TLS setup. The commands below assume those host
+dependencies are present.
 
 ```bash
 # First run only: install the pinned toolchain and mbedTLS
@@ -123,58 +156,56 @@ bash tools/build-update-release.sh --rebuild-zmq --rebuild-lighttpd
 bash tools/build-update-release.sh
 ```
 
-### Host build (for code testing, no display)
+Require a successful wrapper audit and verify the package and USB copy
+against the post-audit checksum. Flashing requires owner authorization.
 
-Host builds are Linux builds with stub drivers. Visual Studio/MSVC is not a
-supported toolchain for Deneb C targets. Builds with the pinned LVGL sources
-use the host `patch` utility, which Debian's `build-essential` provides.
+### Installation
 
-```bash
-cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/ci-ui --parallel
-```
+The [retired test installer](installer/update.sh) backs up the stock init
+scripts, disables the stock menu and `compile_all`, and prunes the Python
+touchscreen files while keeping shared settings. It installs Deneb's UI,
+locales, print service, Digital Factory connector and Web stack. The
+printserver shim hands off to the native service and the coordinator
+shim prevents stock startup. The installer disables the access point,
+captive portal and AP-side network services, hides the old Web assets
+and switches setup to USB import. It reboots after a successful audit.
 
-## Installation
+## Interactive RAM preview
 
-The `.deneb` update package belongs to the retired two-file install and is
-kept only to load test builds onto a printer; see
-[the build notes](../docs/BUILD_ENVIRONMENT.md). Stock firmware cannot install
-`.deneb` packages until bootstrap is present.
+**Keep USB storage disconnected until the bootloader command prompt is
+confirmed.** The bootloader can enter USB firmware recovery on timeout, even with a read-only stick.
+In the [RAM preview](../image/README.md#menus-and-storage-in-one-ram-session),
+**Print from USB** temporarily mounts the first partition (`/dev/sda1`) of
+one trusted FAT drive read-only for each scan or review. Remove the stick
+directly when done.
+Removing or replacing it clears the selection. Printing, heating and motion
+are disabled.
 
-The installer will:
-- Back up the stock menu, printserver, coordinator, digitalfactory, and compile_all init scripts
-- Disable the stock Cygnus menu (S96), prune stock Python touchscreen UI files (retaining shared `menu_settings.py` and `machine_config.json`), and disable stock `compile_all`
-- Install the Deneb UI, native `deneb-printsvc`, native `deneb-dfsvc`, web/API runtime, init scripts, and locales. Digital
-  Factory touchscreen actions are handled by the local `deneb-api
-  digital-factory` command mode.
-- Replace `/etc/init.d/printserver` with the native handoff shim and `/etc/init.d/coordinator` with the disabled shim so stock Python print/coordinator services do not start by default
-- Disable the stock WiFi AP/captive portal, remove the obsolete stock web
-  assets from the live filesystem view with overlayfs, disable AP-side
-  DHCP/DNS/IPv6 server services without removing their read-only base-image
-  binaries, and replace setup with USB import
-- Reboot into the new UI after all install and audit steps succeed
+**Maintenance → Update Firmware → Scan USB** counts candidate files with the
+`DENEB002` marker. It performs no signature or board compatibility checks
+and installs nothing.
 
 ## Network Setup
 
-Deneb configures networking from USB files instead of the stock WiFi captive
-portal. Operator import steps: https://deneb3d.dev/docs/wifi-setup/ and
-https://deneb3d.dev/docs/ethernet-setup/. Template files live at
+The RAM preview shows network status and disables imports. For builds with
+USB import enabled, see the [WiFi](https://deneb3d.dev/docs/wifi-setup/) and
+[Ethernet](https://deneb3d.dev/docs/ethernet-setup/) guides and the templates
 [`wifi.txt.example`](wifi.txt.example) and [`eth.txt.example`](eth.txt.example).
 
 ## Backend IPC
 
-The UI communicates with native `deneb-printsvc` via ZeroMQ:
+The UI uses the [ZeroMQ contract](../docs/BACKEND_IPC_PROTOCOL.md) with
+native `deneb-printsvc`.
+
 - Status: SUB on tcp://127.0.0.1:5555, topic "10001"
-- Commands: REQ on tcp://127.0.0.1:5556
+- Commands: REQ on tcp://127.0.0.1:5556 (disabled by `DENEB_STATUS_ONLY`)
 
 Command format: `COMMAND<json_payload`
-- `GCODE<["M140 S60"]` - Send G-code
+- `GCODE<["M140 S60"]` - Send a JSON array of G-code lines
 - `MACRO<{"macro":"home_and_center_head.gcode"}` - Run macro
 - `REVIEWED_JOB` starts a [reviewed local file](../docs/BACKEND_IPC_PROTOCOL.md#commands). Queued jobs still use `JOB`.
 - `PAUSE<{}` / `RESUME<{}` / `ABORT<{}` - Print control
 - `CANCEL_MANUAL<{"operation":"<id>"}` - Cancel an active manual/macro operation
-
-See docs/BACKEND_IPC_PROTOCOL.md for full details.
 
 ## Digital Factory Bridge
 
@@ -208,19 +239,22 @@ remains open in [PROJECT_STATUS.md](../docs/PROJECT_STATUS.md).
 
 ## Screen Navigation
 
+This map shows the interactive screens in source. The RAM preview locks
+unavailable actions. The image's reset screen cannot erase data.
+
 ```
 Home (Deneb)
   +-- Status        (live temps, progress, position)
   +-- Print from USB (file browser, select/review/start, pause/resume/cancel)
   +-- Material      (change/load/unload/set/move/import entry points)
+  +-- Temperature   (nozzle/bed set, cooldown)
+  +-- Manual Control (X/Y/Z jog, bed up/down, home)
   +-- Maintenance
         +-- Temperature
-        +-- Update Firmware (Deneb .deneb packages only)
+        +-- Update Firmware (read-only image scan)
         +-- Move Build Plate
         +-- Level Build Plate
         +-- Diagnostics
-  +-- Manual Control (X/Y/Z jog, bed up/down, home)
-  +-- Temperature   (nozzle/bed set, cooldown)
   +-- Settings
         +-- Language (EN/NL/DE/FR/ZH-Hans/Pirate/1337)
         +-- Set Nozzle Size
@@ -232,16 +266,16 @@ Home (Deneb)
               +-- Load WiFi Settings from USB
               +-- Load Ethernet Settings from USB
               +-- Reset Ethernet to DHCP
+        +-- Access and storage
         +-- Digital Factory
         +-- Frame Lighting
         +-- Factory Reset
         +-- About Deneb
+        +-- Check for update
 ```
 
-The current UI now covers the major stock menu areas while keeping the update
-lane Deneb-only. See `docs/STOCK_UI_COVERAGE.md` for the current stock-vs-Deneb
-coverage matrix, including the stock base version shown on the About screen and
-the remaining native LVGL replacement work.
+See the [interactive image comparison](../docs/STOCK_UI_COVERAGE.md#interactive-image-comparison)
+for stock menu coverage and remaining gaps.
 
 For visual reference, see https://deneb3d.dev/docs/touchscreen/. Host-capture
 regeneration is in
