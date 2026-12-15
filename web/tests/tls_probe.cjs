@@ -21,9 +21,11 @@ function handshake(port, options) {
 }
 
 // First complete the client's offer against a local server that accepts it,
-// so a client unable to offer it cannot pass. The control server's own
-// certificate (control.cert, which must name deneb.local) is the trusted CA,
-// and certificate checks stay on. Then require the server under test to
+// so a client unable to offer it cannot pass. Certificate checks stay on.
+// When the control has a certificate (control.cert, which must name
+// deneb.local), it is the trusted CA. A certificate-less control, such as
+// the PSK one, falls back to the caller's ca, which no certificate is
+// checked against. Then require the server under test to
 // refuse the same offer with a TLS alert. A timeout or a client-side error
 // has no alert code and fails the assertion.
 async function refuses(port, ca, client, control, code) {

@@ -105,6 +105,16 @@ All 19 Web CTests passed. With the lighttpd 1.4.85 and Mbed TLS 3.6.7
 build, the installed test passed. A separate run of the same probes
 against that build with the preview configuration gave the same alerts.
 
+The installed TLS 1.3 floor comes from lighttpd's default, which became
+TLS 1.3 in lighttpd 1.4.77. The build that proves the image's floor is the
+host build of the pinned lighttpd 1.4.85 with Mbed TLS 3.6.7. Debian
+lighttpd 1.4.79 agrees. CI uses Ubuntu 24.04 lighttpd 1.4.74, which still
+allows TLS 1.2 by default. There the installed test instead requires a
+TLS 1.2 handshake to succeed and prints a skip notice for the refusal.
+A host build of lighttpd 1.4.74 with OpenSSL reproduced the CI failure
+before that change and passed after it. The TLS 1.1 refusal and the preview
+tests do not depend on the lighttpd version.
+
 These changes made the tests fail:
 
 | Change | Failing check |

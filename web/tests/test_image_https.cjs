@@ -283,9 +283,21 @@ touch changed
     // The installed LAN dashboard keeps lighttpd's TLS 1.3-only default.
     // Only the RAM preview accepts TLS 1.2 for the bundled wget.
     assert.equal((await handshake(tlsPort, { ca: identity.toString() })).protocol, 'TLSv1.3');
+    // The floor is lighttpd's default, which became TLS 1.3 in 1.4.77. The
+    // image pins 1.4.85; an older host lighttpd still accepts TLS 1.2 and
+    // cannot show the installed floor.
     const pem = fs.readFileSync(path.join(dir, 'server.pem'));
-    await refuses(tlsPort, identity.toString(), { maxVersion: 'TLSv1.2' },
-        { key: pem, cert: identity.toString(), maxVersion: 'TLSv1.2' }, PROTOCOL_VERSION);
+    const version = spawnSync(lighttpd, ['-v']).stdout.toString().match(/lighttpd\/(\d+)\.(\d+)\.(\d+)/);
+    assert.ok(version, 'Cannot read the host lighttpd version');
+    const [major, minor, patch] = version.slice(1).map(Number);
+    if (major > 1 || (major === 1 && (minor > 4 || (minor === 4 && patch >= 77)))) {
+        await refuses(tlsPort, identity.toString(), { maxVersion: 'TLSv1.2' },
+            { key: pem, cert: identity.toString(), maxVersion: 'TLSv1.2' }, PROTOCOL_VERSION);
+    } else {
+        assert.equal((await handshake(tlsPort, { ca: identity.toString(), maxVersion: 'TLSv1.2' })).protocol, 'TLSv1.2');
+        console.log('SKIP: host lighttpd ' + version.slice(1).join('.') + ' predates the TLS 1.3 default ' +
+            '(1.4.77), so the installed TLS 1.2 refusal is checked only with lighttpd 1.4.77 or later');
+    }
     const legacy = { minVersion: 'TLSv1', maxVersion: 'TLSv1.1', ciphers: 'DEFAULT@SECLEVEL=0' };
     await refuses(tlsPort, identity.toString(), legacy, { key: pem, cert: identity.toString(), ...legacy }, PROTOCOL_VERSION);
     const index = await request(true, '/');
