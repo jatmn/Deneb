@@ -609,6 +609,19 @@ after the payload inside the firmware partition.
 - `payload=changed_to_stock` means the earlier prefix differed and the
   entire later payload matches stock.
 
+If all three dumps are available, check them against one stock archive.
+
+```sh
+bash tools/check-stock-recovery.sh --compare-sequence STOCK.img BEFORE.bin PREBOOT.bin AFTER.bin
+```
+
+Both later dumps must retain the protected regions from `BEFORE.bin`.
+The full payload must match before boot and the 324-block prefix must
+still match afterward. The `payload` result compares BEFORE with PREBOOT.
+The separate `trailer` and `overlay_tail` results compare PREBOOT with
+AFTER, splitting the last 179 payload bytes from the remaining firmware
+partition. Either region can change after startup.
+
 None of these results establishes capture timing or a successful boot.
 The earlier recovery test had no full preboot capture.
 
