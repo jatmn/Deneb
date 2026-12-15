@@ -22,20 +22,19 @@ not currently claim a hardened network posture.
 
 ## SSH On The Deneb Image
 
-The Deneb-built image does not exist yet. The decided rule for it is: SSH is
-a standard feature, it is off until the owner of the printer switches it on
-from the touchscreen or the Web UI, and `root` then has the default password
-`deneb` until it is changed from the Web UI or with `passwd` in an SSH
-session. Change the password when you switch SSH on. The Web UI password is
-optional, and the Web UI switch works without one: when the Web UI has no
-password, anyone on the local network can switch SSH on and log in as
-`root` with the default password. The owner accepts this for a trusted local
-network. Do not put the printer on a network you do not trust.
+The [full development image](image/README.md#installed-service-filesystem)
+starts with SSH off. In the interactive build the touchscreen and Web UI
+can enable SSH. The public default password for `root` is `deneb`.
+Change it over HTTPS or with `passwd` in an SSH session. Under Open Access
+anyone on the LAN can enable SSH and use the default password until it
+changes. Use only a trusted LAN.
 
-The Web UI is plain HTTP today. The image has to serve it over HTTPS before
-it is offered to users, and the SSH password change in the Web UI is offered
-only over HTTPS. HTTPS encrypts what is sent; it does not limit who may use
-the Web UI.
+The [Web service](docs/WEB_UI.md#local-network-control) uses HTTPS for
+browser actions. A Web password does not protect Cura compatibility
+routes. Clients on the LAN can submit jobs, control prints and save
+material profiles over HTTP without signing in. The [interactive RAM
+preview](image/README.md#interactive-ram-preview) exposes a read-only
+dashboard when enabled. Installed printer acceptance is still pending.
 
 ## Network Controls
 

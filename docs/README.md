@@ -15,21 +15,14 @@ for what a user can install and do.
 3. [Project status](PROJECT_STATUS.md) — the only human-maintained source for
    what is done, in progress, planned, blocked, or known broken.
 4. [Platform modernization roadmap](PLATFORM_MODERNIZATION_ROADMAP.md) — the
-   goals, the direction, and the acceptance gates of each step. Its phases
-   are not the work order; the order is the planned sequence in Project
-   status.
-5. [Debian/Linux build environment](BUILD_ENVIRONMENT.md) — workstation and
-   cross-build setup for the Deneb programs and the retired update package.
-   The image build does not exist yet.
-
-[GETTING_STARTED.md](GETTING_STARTED.md) is the in-repo bootstrap host-package
-contract that `tools/ssh-bootstrap-patch-selftest.sh` still greps. The install
-it belongs to is retired, and the public site no longer documents it.
-Site-root `/docs/` and `/images/` links under
-`website/content` are checked by `website/scripts/check-site-links.sh`
-from `tools/check-publication-boundary.sh` (source) and, when the change
-touches website-related paths, by `website/scripts/build.sh` after Hugo
-(built `website/public/`) inside required `policy-validation`.
+   goals, direction and acceptance gates. Follow the
+   [planned sequence](PROJECT_STATUS.md#planned-sequence) for work order.
+5. [Build the Deneb image on Linux](../image/README.md#building-locally-on-linux) —
+   OpenWrt prerequisites, build profiles and outputs.
+6. [Debian/Linux build environment](BUILD_ENVIRONMENT.md) — cross-build the
+   native programs and audit a developer test package for the retired install.
+   [GETTING_STARTED.md](GETTING_STARTED.md) keeps the bootstrap host-package
+   list checked by `tools/ssh-bootstrap-patch-selftest.sh`.
 
 ## Active technical documentation
 
@@ -98,4 +91,5 @@ promote an implementation or old test into current completion.
 9. The public site must never be behind. A change that alters what a user can
    install, do, or must know updates the affected site pages in the same pull
    request. [website/README.md](../website/README.md) lists which page states
-   what.
+   what. See the [site build checks](../website/README.md#build) for link
+   validation.
