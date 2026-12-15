@@ -38,11 +38,14 @@ crc32() {
 compare_flash() {
     local scratch=$1 before=$2 after=$3 mode=$4 file label
     local size=$((0x2000000)) firmware=$((0x50000)) user=$((0x1f80000))
-    local span=$((0x1440000)) region=prefix
+    local span=$((0x1440000)) region=prefix target=${5:-stock}
     if [[ $mode == --compare-preboot ]]; then
         # Use the verified payload length, without rounding to an erase block.
         span=$(stat -c %s "$scratch/payload")
+        ((span > 0 && span <= user - firmware)) || fail 'payload outside firmware partition'
         region=payload
+    elif [[ $mode != --compare-flash || $target != stock ]]; then
+        fail 'only stock supports a post-boot prefix comparison'
     fi
     [[ ! $before -ef $after ]] || fail 'supply separate before and after dumps'
     for label in before after; do
@@ -56,17 +59,17 @@ compare_flash() {
     cmp -s -i "$user" "$scratch/before" "$scratch/after" ||
         fail 'user partition differs'
     cmp -s -n "$span" -i "0:$firmware" "$scratch/payload" "$scratch/after" ||
-        fail "restored firmware $region differs from stock"
+        fail "restored firmware $region differs from $target"
     if [[ $region == payload ]]; then
-        echo "Protected regions unchanged. All $span payload bytes match stock. Capture time unverified."
+        echo "Protected regions unchanged. All $span payload bytes match $target. Capture time unverified."
     else
         echo 'Protected regions unchanged. First 324 firmware blocks match stock. Writable overlay excluded.'
     fi
     if cmp -s -n "$span" -i "$firmware" "$scratch/before" "$scratch/after"; then
-        echo "$region=unchanged Stock already matched. No write shown."
+        echo "$region=unchanged ${target^} already matched. No write shown."
     else
         [[ $? == 1 ]] || fail "cannot compare the previous firmware $region"
-        echo "$region=changed_to_stock Previous firmware $region differed. Boot unverified."
+        echo "$region=changed_to_${target,,} Previous firmware $region differed. Boot unverified."
     fi
 }
 

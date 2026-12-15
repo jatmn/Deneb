@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Offline format and version rehearsal. Never mount, apply or execute an update.
+# Offline signed update and readback checks. Never mount, apply or execute an update.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-install-layout.sh
@@ -94,11 +94,29 @@ verify_signed_update() {
 }
 
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
-[[ $# == 4 ]] || fail 'usage: check-image-update.sh FILE PUBLIC_KEY INSTALLED_OS INSTALLED_CONTROLLER'
+compare=false
+if [[ ${1-} == --compare-preboot ]]; then
+    compare=true
+    shift
+fi
+if [[ $# != 4 ]]; then
+    echo 'usage: check-image-update.sh FILE PUBLIC_KEY INSTALLED_OS INSTALLED_CONTROLLER' >&2
+    echo '       check-image-update.sh --compare-preboot FILE PUBLIC_KEY BEFORE.bin PREBOOT.bin' >&2
+    exit 2
+fi
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 verify_signed_update "$1" "$2" "$tmp"
+if [[ $compare == true ]]; then
+    # Compare the authenticated payload only. Exclude the update envelope
+    # and any separate stock handoff trailer.
+    digest=$(sha256sum < "$tmp/payload")
+    printf 'HOST only. Signed Deneb OS %s, payload SHA-256 %s. Firmware tail after payload unchecked.\n' \
+        "$os_version" "${digest%% *}"
+    compare_flash "$tmp" "$3" "$4" --compare-preboot Deneb
+    exit 0
+fi
 os=$(decision "$3" "$os_version")
 controller=$(decision "$4" "$controller_version")
 printf 'HOST only. OS=%s controller=%s. No update applied.\n' "$os" "$controller"

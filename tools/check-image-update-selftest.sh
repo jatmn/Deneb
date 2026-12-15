@@ -37,10 +37,11 @@ sign_fixture() {
     cat signed signature > update
 }
 check() { bash "$here/check-image-update.sh" "$@" >result 2>&1; }
-refuse() {
-    if check update public 1.9.9 2022.4.4; then fail "accepted $1"; fi
+expect_failure() {
+    if check "${@:2}"; then fail "accepted $1"; fi
     grep -Fq "$1" result || { cat result; exit 1; }
 }
+refuse() { expect_failure "$1" update public 1.9.9 2022.4.4; }
 product ultimaker_um2-connect
 bash "$here/prepare-image-update.sh" image private 1.10.0 2022.4.4 output
 cp output/test.deneb update
@@ -50,7 +51,43 @@ check update public 1.10.1 1.9.9
 grep -Fq 'OS=keep controller=upgrade' result
 check update public 1.10.0 2022.4.5
 grep -Fq 'OS=keep controller=keep' result
+
+# Model a preboot capture with the original image, independently of the
+# checker's unpacking. Include the final fwtool byte, exclude the next byte.
+truncate -s 33554432 before.bin preboot.bin
+dd if=image of=preboot.bin bs=65536 seek=5 conv=notrunc status=none
+bytes=$(stat -c %s image)
+end=$((0x50000 + bytes))
+printf X | dd of=preboot.bin bs=1 seek="$end" conv=notrunc status=none
+readback=(--compare-preboot update public before.bin preboot.bin)
+check "${readback[@]}"
+grep -Fq "Signed Deneb OS 1.10.0, payload SHA-256 $(sha256sum < image | cut -c1-64)." result
+grep -Fq "Protected regions unchanged. All $bytes payload bytes match Deneb." result
+grep -Fq 'Firmware tail after payload unchecked.' result
+grep -Fxq 'payload=changed_to_deneb Previous firmware payload differed. Boot unverified.' result
+dd if=image of=before.bin bs=65536 seek=5 conv=notrunc status=none
+check "${readback[@]}"
+grep -Fxq 'payload=unchanged Deneb already matched. No write shown.' result
+for offset in 0x4ffff 0x50000 "$((end - 1))" 0x1f80000; do
+    cp before.bin preboot.bin
+    # Flip one bit so even a matching marker byte cannot hide the change.
+    byte=$(od -An -tu1 -j "$offset" -N1 before.bin)
+    printf '%b' "\\$(printf '%03o' "$((byte ^ 1))")" |
+        dd of=preboot.bin bs=1 seek="$((offset))" conv=notrunc status=none
+    case $offset in
+        0x4ffff) reason='factory data differs' ;;
+        0x1f80000) reason='user partition differs' ;;
+        *) reason='payload differs from Deneb' ;;
+    esac
+    expect_failure "$reason" "${readback[@]}"
+done
+expect_failure 'supply separate' --compare-preboot update public before.bin before.bin
+truncate -s 33554431 preboot.bin
+expect_failure '32 MiB after dump' "${readback[@]}"
+expect_failure 'usage:' --compare-preboot update public before.bin
 printf X | dd of=update bs=1 seek=35 conv=notrunc status=none
+expect_failure 'invalid signature' "${readback[@]}"
+echo 'PASS: signed Deneb preboot comparison, protected regions and exact payload boundaries'
 refuse 'invalid signature'
 cp image update
 refuse 'invalid signature'
