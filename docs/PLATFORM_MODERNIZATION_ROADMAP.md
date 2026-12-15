@@ -206,7 +206,12 @@ Also pending, left open by the
   needs a tool that creates filesystems, and the image carries none that
   Deneb uses. Choose one: an OpenWrt package (`e2fsprogs` or BusyBox
   `mkfs` applets), with its flash cost measured, or Deneb's own C code.
-  Until then both screens say formatting is not available
+  With it, choose which process formats. The touchscreen owns the card's
+  mounts today, while the Web route calls the same owner from `deneb-api`.
+  Either the Web route asks the touchscreen to format, or `deneb-api`
+  gains permission to unmount and mount the card. Until both are
+  decided, no build defines a backend, and both screens say formatting is
+  not available
   ([record](evidence/SD_CARD_REFORMAT_2026-12-14.md#open-owner-decision)).
 
 Engineering choices include driver selection, linking, storage layout and

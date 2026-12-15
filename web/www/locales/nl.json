@@ -42,7 +42,6 @@
   "web.ssh.warning": "Gebruik een vertrouwd netwerk. Wijzig het openbare rootwachtwoord (deneb) voordat u SSH inschakelt.",
   "web.sd.preview": "Voorbeeld (data / logs)",
   "web.sd.unavailable": "Geen kaartvoorbeeld beschikbaar",
-  "web.sd.erase": "Formatteren wist alles, ook printbestanden en logs. Uitgeschakeld in deze versie.",
   "status.heating": "Opwarmen",
   "web.nav.status": "Status",
   "web.nav.control": "Bediening",
@@ -132,5 +131,6 @@
   "web.sd.running": "Bezig met formatteren. Zet de printer niet uit.",
   "web.sd.done": "Kaart geformatteerd en klaar.",
   "web.sd.busy": "Formatteren kan nu niet. Controleer de kaart en rond een print, upload of stop af.",
-  "web.sd.failed": "Formatteren mislukt. Formatteer opnieuw of gebruik een andere kaart."
+  "web.sd.failed": "Formatteren mislukt. Formatteer opnieuw of gebruik een andere kaart.",
+  "web.sd.expired": "De bevestiging is verlopen. Er is niets gewist. Begin opnieuw."
 }

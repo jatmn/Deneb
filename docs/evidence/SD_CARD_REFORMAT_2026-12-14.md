@@ -15,7 +15,7 @@ cmake --build build/ci-ui --parallel
 ctest --test-dir build/ci-ui --output-on-failure -R 'sd-format|locale'
 cmake -S web -B build/ci-web -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/ci-web --parallel
-ctest --test-dir build/ci-web --output-on-failure -R 'admin-format|image-https|browser-motion'
+ctest --test-dir build/ci-web --output-on-failure -R 'admin-format|image-https|browser-motion|browser-sse'
 ```
 
 ## Audit before this change
@@ -86,13 +86,17 @@ each failed the test.
 [`deneb-admin-format-tests`](../../web/tests/test_admin_format.c) calls the
 handlers and their worker against a stub of the owner. It checked plain
 HTTP and an unpaired printer (403), a missing, malformed, wrong, spent,
-superseded or expired confirmation (400 or 409), refusal during a print, a
-pending Stop, a lost controller link, an unsupported build, no eligible
-card and an upload holding the lock (409), a successful format with the
-owner called once under the lock and released afterwards, a refused
-replay, and a failed format reported as 503. Six source mutations (no idle
-check at PUT, no expiry, no spending, no lock, no HTTPS check, no Stop
-check) each failed the test.
+superseded or expired confirmation (400, or 409 with outcome `expired`),
+refusal during a print, a pending Stop, a lost controller link, an
+unsupported build, no eligible card and an upload holding the lock (409
+with outcome `rejected`), a print admitted just as the lock was taken, a
+worker that never starts releasing the lock, a successful format with the
+lock already held before the worker and the owner called once under it
+and released afterwards, a refused replay, and a failed format reported
+as 503. Eight source mutations (no expiry, no spending, a failed lock
+ignored, no HTTPS check, no Stop check, no idle check under the lock, no
+release when the worker never starts, and expiry reported as busy) each
+failed the test.
 
 `deneb-image-https-tests` runs the route behind the packaged lighttpd
 configuration. Before setup both requests got 403; over plain HTTP, with
@@ -105,7 +109,9 @@ The browser test in `test_ui_motion.cjs` checked that the button stays
 disabled without a backend, sends nothing over HTTP, sends one preparation
 per click, shows the confirmation text from the catalog with the layout,
 sends nothing when the user declines, sends exactly the returned
-confirmation when the user accepts, and reports refusals and failures.
+confirmation when the user accepts, and reports an expired confirmation,
+refusals and failures with different messages. `test_api_sse.cjs` checked
+that the API client passes the reply's outcome to the page.
 Every Web catalog carries the new strings.
 
 ## Open owner decision
@@ -116,7 +122,9 @@ OpenWrt's default BusyBox selection, which this record did not inspect for
 `mkfs` applets; no Deneb code calls one. A packaged formatter is a
 dependency, which AGENTS.md admits only with a measured benefit and
 approval. A formatter written in Deneb's own C is new destructive code with
-no upstream history. The question is recorded in the
+no upstream history. The process that formats is part of the same
+decision: the touchscreen owns the card's mounts today, but the Web route
+calls the owner from `deneb-api`. The questions are recorded in the
 [roadmap](../PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions). Until
 it is answered, formatting stays unavailable.
 
@@ -126,9 +134,8 @@ it is answered, formatting stays unavailable.
 
 - Choose and measure the formatter, then write the backend: unmount the
   card's volumes without forcing busy mounts, write the partition table,
-  create both filesystems and mount them. The touchscreen owns mounts
-  today, so the backend must decide whether the Web route asks the
-  touchscreen to format or the API process gains mount permission.
+  create both filesystems and mount them, in the process the owner
+  chooses for the Web route.
 - Format authorized disposable cards on the installed image from both
   interfaces: no erasure before Confirm, refusal during a print and an
   upload, no job or upload during formatting, failures between stages,

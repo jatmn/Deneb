@@ -405,6 +405,7 @@ async function sdFormat(app, enable) {
         [Object.assign(new Error(), {rejected: true}), {formatted: true}, 'web.sd.busy'],
         [{confirm: 'short'}, {formatted: true}, 'web.sd.busy'],
         [reply, Object.assign(new Error(), {rejected: true}), 'web.sd.busy'],
+        [reply, Object.assign(new Error(), {outcome: 'expired'}), 'web.sd.expired'],
         [reply, new Error(), 'web.sd.failed'],
         [reply, {saved: true}, 'web.sd.failed']]) {
         reply = prepared;

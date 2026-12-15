@@ -154,9 +154,10 @@ print files, print history, the material catalog, logs and any other files
 you keep on it. Nothing is erased until you tap **Erase and format**.
 Formatting is refused during a print, a pause, an error or a pending
 Stop, and while an upload is using the card. No print or upload can start
-until it ends. Afterwards the card is ready for print files and logs
-without a restart. No Deneb build can format a card yet, so the screen
-says that formatting is not available in this build. This screen has
+until it ends. No Deneb build can format a card yet, so the screen says
+that formatting is not available in this build. Once a build can format
+a card, the card is ready for print files and logs afterwards without a
+restart. This screen has
 computer tests only.
 
 ## Screen catalog

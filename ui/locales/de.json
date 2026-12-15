@@ -15,7 +15,6 @@
   "admin.card_missing": "Keine microSD-Karte erkannt",
   "admin.preview": "Vorschau (Daten / Logs)",
   "admin.no_preview": "Kartenvorschau nicht verfügbar",
-  "admin.erase": "Formatieren löscht alles, auch Druckdateien und Logs. In dieser Version deaktiviert.",
   "menu.status": "Startseite",
   "menu.print": "Von USB drucken",
   "menu.material": "Material",

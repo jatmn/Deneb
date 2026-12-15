@@ -42,7 +42,6 @@
   "web.ssh.warning": "Use a trusted network. Change the public root password (deneb) before enabling SSH.",
   "web.sd.preview": "Preview (data / logs)",
   "web.sd.unavailable": "Card preview unavailable",
-  "web.sd.erase": "Reformatting erases everything, including print files and logs. Disabled in this build.",
   "status.heating": "Stokin' the Fires",
   "web.nav.status": "Status",
   "web.nav.control": "Control",
@@ -132,5 +131,6 @@
   "web.sd.running": "Formatting. Do not switch off the printer.",
   "web.sd.done": "Card formatted and ready.",
   "web.sd.busy": "Cannot format now. Check the card and finish any print, upload or Stop.",
-  "web.sd.failed": "Formatting failed. Format again or use another card."
+  "web.sd.failed": "Formatting failed. Format again or use another card.",
+  "web.sd.expired": "The confirmation expired. Nothing was erased. Start again."
 }

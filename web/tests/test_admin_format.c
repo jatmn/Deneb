@@ -13,7 +13,7 @@
 
 static printer_state_t state;
 static char data[256];
-static bool setup_complete = true, supported = true, printing, aborting;
+static bool setup_complete = true, supported = true, printing, aborting, print_at_lock;
 static int offers, formats, held;
 static uint64_t next_offer = 7;
 static deneb_sd_state_t result = DENEB_SD_READY;
@@ -47,6 +47,8 @@ uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
 
 int deneb_sd_format_lock(void)
 {
+    /* A print admitted just before the lock: the check under it sees it. */
+    if (print_at_lock) printing = true;
     return deneb_background_action_exclusive(LOCK);
 }
 
@@ -76,6 +78,11 @@ static int send(bool https, const char *method, const char *body)
         api_admin_format_post(&req, &resp);
     else
         api_admin_format_put(&req, &resp);
+    if (resp.admin_action == ADMIN_FORMAT) {
+        /* The event loop already holds the lock before the worker runs. */
+        int upload = deneb_background_action_share(LOCK);
+        assert(upload < 0 && format.lock >= 0);
+    }
     if (resp.admin_action == ADMIN_FORMAT_OFFER)
         offer_format_card(&resp);
     else if (resp.admin_action == ADMIN_FORMAT)
@@ -83,6 +90,13 @@ static int send(bool https, const char *method, const char *body)
     else
         assert(resp.admin_action == ADMIN_NONE);
     return resp.status_code;
+}
+
+static bool outcome(const char *expected)
+{
+    char want[48];
+    snprintf(want, sizeof(want), "\"outcome\":\"%s\"", expected);
+    return strstr(data, want) != NULL;
 }
 
 static void prepare(char confirm[33])
@@ -118,16 +132,16 @@ int main(void)
     prepare(confirm);
     memcpy(other, confirm, sizeof(other));
     other[0] = other[0] == 'a' ? 'b' : 'a';
-    assert(send(true, "PUT", other) == 409);
-    assert(send(true, "PUT", confirm) == 409 && !formats); /* spent by the wrong one */
+    assert(send(true, "PUT", other) == 409 && outcome("expired"));
+    assert(send(true, "PUT", confirm) == 409 && outcome("expired") && !formats); /* spent by the wrong one */
     prepare(other);
     prepare(confirm);
-    assert(strcmp(other, confirm) && send(true, "PUT", other) == 409 && !formats);
+    assert(strcmp(other, confirm) && send(true, "PUT", other) == 409 && outcome("expired") && !formats);
 
     /* Expired after a minute. */
     prepare(confirm);
     format.issued -= FORMAT_CONFIRM_SECONDS;
-    assert(send(true, "PUT", confirm) == 409 && !formats);
+    assert(send(true, "PUT", confirm) == 409 && outcome("expired") && !formats);
 
     /* Busy: print, pending Stop, lost link, unsupported build, upload. */
     printing = true;
@@ -135,7 +149,7 @@ int main(void)
     printing = false;
     prepare(confirm);
     printing = true;
-    assert(send(true, "PUT", confirm) == 409 && !formats);
+    assert(send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     printing = false;
     prepare(confirm);
     aborting = true;
@@ -154,8 +168,30 @@ int main(void)
     next_offer = 7;
     prepare(confirm);
     int upload = deneb_background_action_share(LOCK);
-    assert(upload >= 0 && send(true, "PUT", confirm) == 409 && !formats);
+    assert(upload >= 0 && send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     assert(!close(upload));
+    assert(send(true, "PUT", confirm) == 409 && !formats);
+
+    /* A print admitted just before the lock is seen under it; the lock is
+     * released and nothing runs. */
+    prepare(confirm);
+    print_at_lock = true;
+    assert(send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
+    assert(!deneb_background_action_running(LOCK));
+    print_at_lock = printing = false;
+
+    /* A worker that never starts gives the lock back. */
+    prepare(confirm);
+    {
+        http_request_t req = {.image_https = true, .content_type = "text/plain", .method = "PUT"};
+        http_response_t resp = {.status_code = 200};
+        strcpy(req.body, confirm);
+        req.body_len = 32;
+        api_admin_format_put(&req, &resp);
+        assert(resp.admin_action == ADMIN_FORMAT && deneb_background_action_running(LOCK));
+        api_admin_abandon(&resp);
+        assert(!deneb_background_action_running(LOCK) && format.lock < 0 && !format.confirmed);
+    }
     assert(send(true, "PUT", confirm) == 409 && !formats);
 
     /* Success: the owner runs exactly once, under the lock, then the lock
@@ -163,7 +199,7 @@ int main(void)
     prepare(confirm);
     assert(send(true, "PUT", confirm) == 200 && !strcmp(data, "{\"formatted\":true}"));
     assert(formats == 1 && held == 1 && !deneb_background_action_running(LOCK));
-    assert(send(true, "PUT", confirm) == 409 && formats == 1);
+    assert(send(true, "PUT", confirm) == 409 && outcome("expired") && formats == 1);
 
     /* A failed format reports failure, not success. */
     result = DENEB_SD_NO_VOLUME;

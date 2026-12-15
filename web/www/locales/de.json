@@ -42,7 +42,6 @@
   "web.ssh.warning": "Nur in vertrauten Netzen verwenden. Vor SSH das öffentliche root-Passwort (deneb) ändern.",
   "web.sd.preview": "Vorschau (Daten / Logs)",
   "web.sd.unavailable": "Kartenvorschau nicht verfügbar",
-  "web.sd.erase": "Formatieren löscht alles, auch Druckdateien und Logs. In dieser Version deaktiviert.",
   "status.heating": "Aufheizen",
   "web.nav.status": "Status",
   "web.nav.control": "Steuerung",
@@ -132,5 +131,6 @@
   "web.sd.running": "Wird formatiert. Drucker nicht ausschalten.",
   "web.sd.done": "Karte formatiert und bereit.",
   "web.sd.busy": "Formatieren jetzt nicht möglich. Karte prüfen und Druck, Upload oder Stopp abschließen.",
-  "web.sd.failed": "Formatieren fehlgeschlagen. Erneut formatieren oder eine andere Karte verwenden."
+  "web.sd.failed": "Formatieren fehlgeschlagen. Erneut formatieren oder eine andere Karte verwenden.",
+  "web.sd.expired": "Die Bestätigung ist abgelaufen. Nichts wurde gelöscht. Erneut beginnen."
 }

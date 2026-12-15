@@ -15,7 +15,6 @@
   "admin.card_missing": "Aucune carte microSD détectée",
   "admin.preview": "Aperçu (données / journaux)",
   "admin.no_preview": "Aperçu indisponible",
-  "admin.erase": "Le formatage efface tout, y compris les fichiers et les journaux. Désactivé dans cette version.",
   "menu.status": "Accueil",
   "menu.print": "Imprimer depuis USB",
   "menu.material": "Matériau",

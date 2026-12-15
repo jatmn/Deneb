@@ -229,7 +229,9 @@ Deneb.formatCard = function() {
             result.textContent = t('web.sd.done', 'Card formatted and ready.');
         });
     }).catch(function(error) {
-        result.textContent = error && error.rejected ?
+        result.textContent = error && error.outcome === 'expired' ?
+            t('web.sd.expired', 'The confirmation expired. Nothing was erased. Start again.') :
+            error && error.rejected ?
             t('web.sd.busy', 'Cannot format now. Check the card and finish any print, upload or Stop.') :
             t('web.sd.failed', 'Formatting failed. Format again or use another card.');
         Deneb.ui.showError(result.textContent);

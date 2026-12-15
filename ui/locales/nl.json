@@ -15,7 +15,6 @@
   "admin.card_missing": "Geen microSD-kaart gevonden",
   "admin.preview": "Voorbeeld (data / logs)",
   "admin.no_preview": "Geen kaartvoorbeeld beschikbaar",
-  "admin.erase": "Formatteren wist alles, ook printbestanden en logs. Uitgeschakeld in deze versie.",
   "menu.status": "Startpagina",
   "menu.print": "Print van USB",
   "menu.material": "Materiaal",

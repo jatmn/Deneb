@@ -42,7 +42,6 @@
   "web.ssh.warning": "Réseau de confiance uniquement. Changez le mot de passe root public (deneb) avant d’activer SSH.",
   "web.sd.preview": "Aperçu (données / journaux)",
   "web.sd.unavailable": "Aperçu indisponible",
-  "web.sd.erase": "Le formatage efface tout, y compris les fichiers et les journaux. Désactivé dans cette version.",
   "status.heating": "Chauffe",
   "web.nav.status": "État",
   "web.nav.control": "Contrôle",
@@ -132,5 +131,6 @@
   "web.sd.running": "Formatage en cours. N'éteignez pas l'imprimante.",
   "web.sd.done": "Carte formatée et prête.",
   "web.sd.busy": "Formatage impossible pour l'instant. Vérifiez la carte et terminez toute impression, tout envoi ou tout arrêt.",
-  "web.sd.failed": "Échec du formatage. Formatez à nouveau ou utilisez une autre carte."
+  "web.sd.failed": "Échec du formatage. Formatez à nouveau ou utilisez une autre carte.",
+  "web.sd.expired": "La confirmation a expiré. Rien n'a été effacé. Recommencez."
 }

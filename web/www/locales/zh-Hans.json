@@ -42,7 +42,6 @@
   "web.ssh.warning": "请使用可信网络。开启 SSH 前，请更改公开的 root 密码 (deneb)。",
   "web.sd.preview": "预览 (数据 / 日志)",
   "web.sd.unavailable": "无法预览存储卡",
-  "web.sd.erase": "格式化会清除所有数据，包括打印文件和日志。此版本已禁用此功能。",
   "status.heating": "加热中",
   "web.nav.status": "状态",
   "web.nav.control": "控制",
@@ -132,5 +131,6 @@
   "web.sd.running": "正在格式化。请勿关闭打印机。",
   "web.sd.done": "存储卡已格式化，可以使用。",
   "web.sd.busy": "现在无法格式化。请检查存储卡，并等待打印、上传或停止完成。",
-  "web.sd.failed": "格式化失败。请重新格式化或使用其他存储卡。"
+  "web.sd.failed": "格式化失败。请重新格式化或使用其他存储卡。",
+  "web.sd.expired": "确认已过期。未清除任何内容。请重新开始。"
 }

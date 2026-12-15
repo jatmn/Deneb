@@ -61,7 +61,6 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"admin.preview", "Preview (data / logs)"},
     {"admin.no_preview", "Card preview unavailable"},
     {"admin.unknown", "Outcome unknown. Check settings before retrying."},
-    {"admin.erase", "Reformatting erases everything, including print files and logs. Disabled in this build."},
     {"app.name", "Deneb"},
     {"reset.scope", "Erase settings, passwords and Deneb SD card print files, print history, material catalog and logs? Other files stay."},
     {"reset.confirm", "Erase and reset"},

@@ -91,12 +91,15 @@ logs and every other file on it. POST `prepare` as plain text to
 `/api/v1/deneb/admin/format`. The reply holds a random 32-character
 `confirm` value and the new layout. PUT exactly that value as plain text
 to the same path within 60 seconds to format. Any PUT spends the value,
-and the next preparation replaces it. Both requests need HTTPS, a
+and the next preparation replaces it. A wrong, spent or expired value gets
+409 with outcome `expired`; prepare again. Both requests need HTTPS, a
 finished Web setup and, with a Web password, a signed-in session. Plain
-HTTP gets 403. The printer refuses with 409 during a print, pause,
-error or pending Stop, while an upload or other card work holds the
-card, and when no card can be formatted. A 503 reply means the format
-failed and the card may be unusable. No image build has the block-device
+HTTP gets 403. The printer refuses with 409 and outcome `rejected`
+during a print, pause, error or pending Stop, while an upload or other
+card work holds the card, and when no card can be formatted. It takes the
+maintenance lock before its last idle check, so nothing admitted in
+between can run during the format. A 503 reply means the format failed
+and the card may be unusable. No image build has the block-device
 backend yet, so the settings read reports `format: false` and every
 preparation gets 409. See the [reformat record](evidence/SD_CARD_REFORMAT_2026-12-14.md).
 
