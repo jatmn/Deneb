@@ -88,7 +88,8 @@ with status 5: "Server hostname does not match SSL certificate".
 
 The host tests share a [TLS probe](../../web/tests/tls_probe.cjs). Each
 refusal first completes the same client offer against a local Node
-server that accepts it. The refusal must then be the server's TLS alert.
+server that accepts it, trusting that server's `deneb.local`
+certificate with certificate checks on. The refusal must then be the server's TLS alert.
 A timeout or a client unable to make the offer fails the test.
 
 - The [preview dashboard test](../../web/tests/test_ram_preview.cjs) needs

@@ -285,9 +285,9 @@ touch changed
     assert.equal((await handshake(tlsPort, { ca: identity.toString() })).protocol, 'TLSv1.3');
     const pem = fs.readFileSync(path.join(dir, 'server.pem'));
     await refuses(tlsPort, identity.toString(), { maxVersion: 'TLSv1.2' },
-        { key: pem, cert: pem, maxVersion: 'TLSv1.2' }, PROTOCOL_VERSION);
+        { key: pem, cert: identity.toString(), maxVersion: 'TLSv1.2' }, PROTOCOL_VERSION);
     const legacy = { minVersion: 'TLSv1', maxVersion: 'TLSv1.1', ciphers: 'DEFAULT@SECLEVEL=0' };
-    await refuses(tlsPort, identity.toString(), legacy, { key: pem, cert: pem, ...legacy }, PROTOCOL_VERSION);
+    await refuses(tlsPort, identity.toString(), legacy, { key: pem, cert: identity.toString(), ...legacy }, PROTOCOL_VERSION);
     const index = await request(true, '/');
     assert.equal(index.status, 200);
     assert.equal(index.headers['cache-control'], 'no-store');

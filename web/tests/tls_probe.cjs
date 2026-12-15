@@ -21,15 +21,17 @@ function handshake(port, options) {
 }
 
 // First complete the client's offer against a local server that accepts it,
-// so a client unable to offer it cannot pass. Then require the server under
-// test to refuse the same offer with a TLS alert. A timeout or a client-side
-// error has no alert code and fails the assertion.
+// so a client unable to offer it cannot pass. The control server's own
+// certificate (control.cert, which must name deneb.local) is the trusted CA,
+// and certificate checks stay on. Then require the server under test to
+// refuse the same offer with a TLS alert. A timeout or a client-side error
+// has no alert code and fails the assertion.
 async function refuses(port, ca, client, control, code) {
     const server = tls.createServer(control, socket => socket.end());
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     try {
-        await handshake(server.address().port, { ...client, rejectUnauthorized: false });
+        await handshake(server.address().port, { ...client, ca: control.cert ?? ca });
     } finally {
         server.close();
     }

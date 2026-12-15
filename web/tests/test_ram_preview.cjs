@@ -6,6 +6,7 @@ const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const tls = require('node:tls');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -28,19 +29,24 @@ async function previewTls(port, ca, pem, openssl) {
     assert.equal(tls12.protocol, 'TLSv1.2');
     assert.match(tls12.cipher, /^TLS_ECDHE_ECDSA_WITH_(AES_128_GCM_SHA256|AES_256_GCM_SHA384|CHACHA20_POLY1305_SHA256)$/);
     const legacy = { minVersion: 'TLSv1', maxVersion: 'TLSv1.1', ciphers: 'DEFAULT@SECLEVEL=0' };
-    await refuses(port, ca, legacy, { key: pem, cert: pem, ...legacy }, PROTOCOL_VERSION);
+    await refuses(port, ca, legacy, { key: pem, cert: ca, ...legacy }, PROTOCOL_VERSION);
     execFileSync(openssl, ['req', '-x509', '-nodes', '-days', '1', '-newkey', 'rsa:2048',
-        '-subj', '/CN=control', '-keyout', 'rsa-key', '-out', 'rsa-cert'], {cwd, stdio: 'ignore'});
+        '-subj', '/CN=deneb.local',
+        '-addext', 'subjectAltName=DNS:deneb.local', '-keyout', 'rsa-key', '-out', 'rsa-cert'], {cwd, stdio: 'ignore'});
     const rsa = {key: fs.readFileSync(path.join(cwd, 'rsa-key')), cert: fs.readFileSync(path.join(cwd, 'rsa-cert'))};
     const psk = Buffer.alloc(16, 1);
+    // A PSK handshake is authenticated by the shared key and sends no
+    // certificate, so only a certificate-less session skips the name check.
+    const pskClient = {pskCallback: () => ({psk, identity: 'probe'}),
+        checkServerIdentity: (host, cert) => Object.keys(cert).length ? tls.checkServerIdentity(host, cert) : undefined};
     for (const [ciphers, control] of [
-        ['ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA', {key: pem, cert: pem}],
+        ['ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA', {key: pem, cert: ca}],
         ['AES128-GCM-SHA256:AES256-GCM-SHA384', rsa],
         ['DHE-RSA-AES128-GCM-SHA256:DHE-RSA-CHACHA20-POLY1305', {...rsa, dhparam: 'auto'}],
         ['PSK-AES128-GCM-SHA256', {pskCallback: () => psk}],
     ]) {
         const client = {maxVersion: 'TLSv1.2', ciphers,
-            ...(ciphers.startsWith('PSK') ? {pskCallback: () => ({psk, identity: 'probe'})} : {})};
+            ...(ciphers.startsWith('PSK') ? pskClient : {})};
         await refuses(port, ca, client, {maxVersion: 'TLSv1.2', ciphers, ...control}, HANDSHAKE_FAILURE);
     }
 }
