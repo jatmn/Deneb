@@ -51,9 +51,11 @@ The string reaches each place this way:
 | Corresponding source | `build-info.json`, checked against the inventory checksum and the recorded Deneb commit, and the version in `README.txt` |
 
 After the policy checks, `image/build.sh` fails unless `/etc/deneb/version`
-holds exactly the build's version and a newline, `deneb-ui` and
-`deneb-api` each hold it as one NUL-terminated string, and neither holds
-another test name.
+holds exactly the build's version and a newline, `deneb-ui`, `deneb-api`
+and `deneb-dfsvc` each hold it as one NUL-terminated string, and none holds
+another test name. These are the image programs whose source uses
+`DENEB_VERSION`. The print service and `deneb-mdns` define it but do not
+use it, and the test fails if that changes.
 
 ## Version identity record
 
@@ -88,8 +90,9 @@ Run on a Debian host with squashfs-tools 4.6.1, OpenSSL 3 and GCC.
 | The same test: test names and `0.0.0` | `0.0.0` stays older than every accepted release in the C version rule. Test names cannot be ordered |
 | The same test: determinism | Two runs under different time zones, locales, umasks and directories wrote identical bytes, equal to a fixed expected record and to its `jq -cS` form. Eighteen inconsistent identities were refused |
 | The same test: root filesystem | Refused a missing, symlinked or malformed version file, a different version, a version only inside a longer string, and a stray test name |
+| The same test: host builds | `common/deneb_version.cmake` named a clean and a dirty commit exactly as `image/version.sh` does, ignored an annotated release tag, passed explicit versions through and refused a quote |
 | The same test: signed metadata | `prepare-image-update.sh` signed only the image's version, refused four others and images without or with an invalid version file. `check-image-update.sh` refused a hand-signed package naming 1.2.4 for an image reporting 1.2.3 |
-| Eleven mutants of the rules and tools | All eleven failed the test, including allowing leading zeros, seven digits or `0.0.0`, ignoring the input or the clean-checkout rule, a time in the record, signing test builds as `0.0.1`, a substring match in programs, and removing either signing check |
+| Sixteen mutants of the rules and tools | All sixteen failed the test, including allowing leading zeros, seven digits or `0.0.0`, ignoring the input or the clean-checkout rule, a time in the record, signing test builds as `0.0.1`, a substring match in programs, removing either signing check, leaving `deneb-dfsvc` out of the program check, and four changes to `deneb_version.cmake`: an 11-digit commit, a `-dirty` suffix, a `dev` name and Git tags |
 | `bash image/inventory-selftest.sh` | Passed, with build-info copied, checksummed and named in `build.json`, SPDX and `SOURCES.txt`, a release run naming 1.2.3, and 15 refusals of missing or altered records and metadata versions |
 | `bash image/notices-selftest.sh` | Passed. The corresponding source carries `build-info.json` and names 1.2.3 in `README.txt`, and refused a record of another build and one the inventory did not checksum |
 | `bash tools/check-image-update-selftest.sh`, `bash tools/first-install-selftest.sh` | Passed with version files in their synthetic images |

@@ -1093,10 +1093,13 @@ The same string reaches:
   from it. A test image signs as `0.0.0`, which every release is newer than.
 
 After the policy checks, the build fails unless `/etc/deneb/version`,
-`deneb-ui` and `deneb-api` carry exactly that version and no other test
-name. Host builds of the four programs without `-DGIT_VERSION` report a
-test name too ([`deneb_version.cmake`](../common/deneb_version.cmake)), so a
-Git tag cannot make a host build look like a release.
+`deneb-ui`, `deneb-api` and `deneb-dfsvc` carry exactly that version and no
+other test name. The print service and `deneb-mdns` do not print the
+version. Host builds of the four programs without `-DGIT_VERSION` report a
+test name too ([`deneb_version.cmake`](../common/deneb_version.cmake)), and
+`tools/image-version-selftest.sh` checks that it is the name
+`image/version.sh` gives the same commit. A Git tag cannot make a host
+build look like a release.
 
 `build-info.json` is the version identity of the build: the version,
 whether it is a release, the Deneb commit, the OpenWrt tag, commit and

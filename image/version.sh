@@ -21,6 +21,9 @@ deneb_version_hex='[0123456789abcdef]'
 deneb_version_test_pattern="0[.]0[.]0-test[+]${deneb_version_hex}{12}([.]dirty)?"
 # The image's own version file, relative to its root.
 deneb_version_file=etc/deneb/version
+# Image programs that compile DENEB_VERSION into a string. The print service
+# and deneb-mdns define the macro but never use it.
+deneb_version_programs=(usr/bin/deneb-ui usr/bin/deneb-api usr/bin/deneb-dfsvc)
 
 deneb_version_release() {
     local part="(0|[123456789]${deneb_version_digit}{0,5})"
@@ -128,8 +131,8 @@ deneb_version_record() {
 }
 
 # The finished root filesystem reports the build's version: the version file
-# and the string the touchscreen and the Web API print. No other test
-# identity may appear in those programs.
+# and the string the touchscreen, the Web API and the Digital Factory
+# connector report. No other test identity may appear in those programs.
 deneb_version_check_rootfs() {
     local rootfs=$1 version=$2 found program other
     if ! found=$(deneb_version_read "$rootfs/$deneb_version_file"); then
@@ -140,7 +143,7 @@ deneb_version_check_rootfs() {
         echo "version: /$deneb_version_file says $found, the build is $version" >&2
         return 1
     fi
-    for program in usr/bin/deneb-ui usr/bin/deneb-api; do
+    for program in "${deneb_version_programs[@]}"; do
         # Each C string ends in NUL, so the exact version is one NUL-separated record.
         if [[ ! -f $rootfs/$program || -L $rootfs/$program ]] ||
            ! LC_ALL=C grep -azFxq -- "$version" "$rootfs/$program"; then

@@ -297,6 +297,9 @@ jobs:
           if ! command -v rsync >/dev/null; then
             packages+=(rsync)
           fi
+          if ! command -v cmake >/dev/null; then
+            packages+=(cmake)
+          fi
           if ! command -v shellcheck >/dev/null; then
             packages+=(shellcheck)
           fi

@@ -112,6 +112,11 @@ git -C "$repo" add .
 git -C "$repo" commit -qm install-file-driver
 assert_lanes true true false "$(run_selector pull_request)"
 
+printf '# version\n' > "$repo/common/deneb_version.cmake"
+git -C "$repo" add .
+git -C "$repo" commit -qm host-version-name
+assert_lanes true true false "$(run_selector pull_request)"
+
 mkdir -p "$repo/assets/branding"
 printf 'branding\n' > "$repo/assets/branding/splash.png"
 git -C "$repo" add .

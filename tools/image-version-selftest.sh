@@ -130,11 +130,23 @@ record_case 'OpenWrt pin' 1.2.3 "$commit" v25.12.6 "$openwrt" "$feed-dirty" 1
 echo 'PASS: build-info is byte-identical across runs and refuses inconsistent identities'
 
 # 4. The finished root filesystem reports the build's version everywhere.
+# Every image program whose source uses DENEB_VERSION is checked. The print
+# service and deneb-mdns define the macro but must not use it unchecked.
+[[ ${deneb_version_programs[*]} == "usr/bin/deneb-ui usr/bin/deneb-api usr/bin/deneb-dfsvc" ]] ||
+    fail "unexpected checked programs: ${deneb_version_programs[*]}"
+for source in "$here/../printsvc/src" "$here/../web/src/mdns_advertiser.c"; do
+    if grep -rqw DENEB_VERSION "$source"; then
+        fail "$source uses DENEB_VERSION: add its program to deneb_version_programs"
+    fi
+done
+for source in ui/src web/src dfsvc/src; do
+    grep -rqw DENEB_VERSION "$here/../$source" || fail "$source no longer uses DENEB_VERSION"
+done
 rootfs() {
     rm -rf root
     mkdir -p root/etc/deneb root/usr/bin
     printf '%s\n' "$1" > root/etc/deneb/version
-    for program in deneb-ui deneb-api; do
+    for program in "${deneb_version_programs[@]##*/}"; do
         printf 'ELF\0starting version=%%s\0%s\0v%%s\0' "$1" > "root/usr/bin/$program"
     done
 }
@@ -155,7 +167,7 @@ refused 'missing or invalid /etc/deneb/version' version check-rootfs root 1.2.3
 printf '1.2.3\n' > saved-version
 ln -sf ../../saved-version root/etc/deneb/version
 refused 'missing or invalid /etc/deneb/version' version check-rootfs root 1.2.3
-for program in deneb-ui deneb-api; do
+for program in "${deneb_version_programs[@]##*/}"; do
     rootfs 1.2.3
     printf 'ELF\0v1.2.3\0version 1.2.3 built\0' > "root/usr/bin/$program"
     refused "/usr/bin/$program does not report 1.2.3" version check-rootfs root 1.2.3
@@ -169,7 +181,7 @@ for program in deneb-ui deneb-api; do
     rm "root/usr/bin/$program"
     refused "/usr/bin/$program does not report" version check-rootfs root 1.2.3
 done
-echo 'PASS: the version file, touchscreen and Web API programs must report the build version'
+echo 'PASS: the version file and every program that prints the version must report the build version'
 
 # 5. Signed metadata carries the version the image reports, both when it is
 # made and when it is verified.
@@ -226,3 +238,29 @@ product ''
 sign_as 1.2.3
 refused 'cannot read the image version file' check update 1.2.2
 echo 'PASS: signed metadata must carry the version the image reports'
+
+# 6. Host builds name test builds with common/deneb_version.cmake. Its name
+# must be the one image/version.sh gives the same commit, clean and dirty,
+# and an explicit version passes through unchanged.
+mkdir -p host/common
+cp "$here/../common/deneb_version.cmake" host/common/
+# CMake expands these, not the shell.
+# shellcheck disable=SC2016
+printf 'include(${CMAKE_CURRENT_LIST_DIR}/common/deneb_version.cmake)\nmessage(NOTICE "${GIT_VERSION}")\n' > host/print.cmake
+git -C host init -q
+git -C host add common
+git -C host -c user.name=t -c user.email=t@invalid -c commit.gpgSign=false commit -qm host
+head=$(git -C host rev-parse HEAD)
+[[ $(cmake -P host/print.cmake 2>&1) == "$(env -u DENEB_RELEASE_VERSION bash "$version_sh" resolve "$head" false)" ]] ||
+    fail 'CMake names a clean host build differently from image/version.sh'
+echo '# changed' >> host/common/deneb_version.cmake
+[[ $(cmake -P host/print.cmake 2>&1) == "$(env -u DENEB_RELEASE_VERSION bash "$version_sh" resolve "$head" true)" ]] ||
+    fail 'CMake names a dirty host build differently from image/version.sh'
+git -C host checkout -q common
+git -C host -c user.name=t -c user.email=t@invalid -c tag.gpgSign=false tag -a -m v9.9.9 v9.9.9
+[[ $(cmake -P host/print.cmake 2>&1) == "0.0.0-test+${head:0:12}" ]] || fail 'a Git tag changed the host build name'
+for v in 1.2.3 "$test_id" "$test_id.dirty"; do
+    [[ $(cmake -DGIT_VERSION="$v" -P host/print.cmake 2>&1) == "$v" ]] || fail "CMake changed GIT_VERSION $v"
+done
+if cmake -DGIT_VERSION='1.2.3"x' -P host/print.cmake >out 2>&1; then fail 'CMake accepted a quote in GIT_VERSION'; fi
+echo 'PASS: host builds name test builds as image/version.sh does'
