@@ -49,14 +49,18 @@ for the scan and releases it afterwards.
 Keep at most 128 files and folders at the top level of the stick, including
 unrelated items. If you see **USB scan incomplete**, check the stick and
 tap **Scan USB** again. The scan looks at each file's content, not its
-name. It names the kinds it finds and refuses them: Deneb images, OpenWrt
-images without a Deneb signature, old `.deneb` packages and files built for
-another printer or flash layout. A file that matches a recorded checksum of
-UltiMaker 1.5.3 firmware gets a red warning. Checking such a file reads all
-of it, so the scan can report **USB scan incomplete** instead. This
-screen cannot return the printer to UltiMaker firmware. It cannot yet check
-a Deneb signature, so it cannot confirm that an update is genuine.
-Installation is disabled. This scan has been tested on a computer only.
+name. It checks the signature of each Deneb image before it reads
+anything else in it, and shows **Deneb image with a valid signature** or
+refuses the file as **Deneb image with an invalid signature**. It also
+names and refuses OpenWrt images without a Deneb signature, old `.deneb`
+packages and files built for another printer or flash layout. A file that
+matches a recorded checksum of UltiMaker 1.5.3 firmware gets a red
+warning. Checking a signature or such a file reads all of it, so a scan
+can take several seconds and can report **USB scan incomplete**. This
+screen cannot return the printer to UltiMaker firmware. Test images trust
+only a test key, so they refuse every Deneb image, and no release key
+exists yet. Installation is disabled. This scan has been tested on a
+computer only.
 
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen

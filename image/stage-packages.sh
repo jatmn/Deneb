@@ -14,6 +14,18 @@ if [[ ! -f "$repo/ui/lib/lvgl/lvgl.h" ]]; then
 fi
 
 inputs=(ui web common dfsvc printsvc motion-controller/stock LICENSES/GPL-3.0-or-later.txt)
+# The trusted update key, in the PEM form the host checkers take. Without
+# DENEB_UPDATE_KEY the image gets the test-only key, whose private half was
+# discarded, so it refuses every Deneb file. Public keys only, never a
+# private key. The written file is checked again in the finished image.
+if [[ -n ${DENEB_UPDATE_KEY:-} ]]; then
+    update_key=$(realpath -e -- "$DENEB_UPDATE_KEY")
+    update_key_comment='Deneb update key'
+else
+    update_key=$repo/image/keys/test-only-update-key.pub
+    update_key_comment='Deneb TEST-ONLY update key, never for release'
+fi
+update_key_text=$(bash "$repo/image/update-key.sh" "$update_key" "$update_key_comment")
 if [[ $# == 1 ]]; then
     # Local builds use tracked working files and the pinned LVGL revision.
     # Check before the OpenWrt build and again before replacing staged files.
@@ -57,6 +69,7 @@ else
     # Only a checkout with changes stages from the working tree: a test build.
     deneb_version_resolve '' "$(git rev-parse --verify HEAD)" true > "$src/version"
 fi
+printf '%s\n' "$update_key_text" > "$src/update-key.pub"
 
 # Build the lossless panel overlay before OpenWrt applies the fbtft patch.
 bash image/splash/prepare.sh "$work/target/linux/ramips/files/drivers/staging/fbtft"

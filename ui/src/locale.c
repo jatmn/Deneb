@@ -384,6 +384,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"format.done", "Card formatted and ready."},
     {"format.failed", "Formatting failed. Format again or use another card."},
     {"print.no_preview", "No preview"},
+    {"update.signed", "Deneb image with a valid signature"},
+    {"update.bad_signature", "Deneb image with an invalid signature"},
 };
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };

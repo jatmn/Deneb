@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
- * Identification of USB install candidates by content. This is the part
- * the printer build carries. Verification lives in install_file_verify.c.
+ * Identification of USB install candidates by content. Verification lives
+ * in install_file_verify.c.
  * The UltiMaker identities are the size and SHA-256 values the repository
  * already records for UM2C_00100503 in tools/check-stock-recovery.sh.
  */

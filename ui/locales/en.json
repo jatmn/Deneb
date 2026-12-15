@@ -336,5 +336,7 @@
   "format.running": "Formatting. Do not switch off or remove the card.",
   "format.done": "Card formatted and ready.",
   "format.failed": "Formatting failed. Format again or use another card.",
-  "print.no_preview": "No preview"
+  "print.no_preview": "No preview",
+  "update.signed": "Deneb image with a valid signature",
+  "update.bad_signature": "Deneb image with an invalid signature"
 }

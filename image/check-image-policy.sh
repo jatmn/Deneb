@@ -19,6 +19,9 @@
 #     and has no USB import.
 #   - No image carries the Check for update request: the client mode, its
 #     URL, the Web route, or the Web card and script.
+#   - The update signature verifier /usr/bin/usign and a well-formed trusted
+#     update key are installed, and the touchscreen scan in the RAM preview
+#     and the installed filesystem uses both.
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
@@ -570,6 +573,33 @@ if (( !installed )) && { ! grep -aFq -- '--status-only' "$rootfs/usr/bin/deneb-p
    ! grep -aFq 'ram-check result=' "$rootfs/usr/bin/deneb-ui"; }; then
     fail "missing status-only RAM monitor or UI"
 fi
+# The touchscreen checks Deneb files with OpenWrt's usign and the trusted
+# key the build installs: a usign public key, "Ed", an 8-byte fingerprint
+# and the 32-byte Ed25519 key. Without a supplied key the build installs
+# the test-only key and names it so in the comment.
+usign="$rootfs/usr/bin/usign"
+update_key="$rootfs/usr/share/deneb/update-key.pub"
+if [[ ! -f $usign || -L $usign || ! -x $usign ]]; then
+    fail "missing update signature verifier /usr/bin/usign"
+fi
+key_comment=''
+key_bytes=''
+if [[ -f $update_key && ! -L $update_key ]] && [[ $(wc -l < "$update_key") == 2 ]]; then
+    key_comment=$(sed -n 1p "$update_key")
+    key_bytes=$(sed -n 2p "$update_key" | base64 -d 2>/dev/null | od -An -v -tx1 | tr -d ' \n') || key_bytes=''
+fi
+if [[ ! $key_comment =~ ^'untrusted comment: Deneb '('TEST-ONLY update key, never for release'|'update key')$ ]] ||
+   [[ ! $key_bytes =~ ^4564[0-9a-f]{80}$ ]]; then
+    fail "missing or malformed trusted update key /usr/share/deneb/update-key.pub"
+elif [[ $key_comment == *TEST-ONLY* ]]; then
+    printf 'NOTE: image trusts the test-only update key\n'
+fi
+if (( preview || installed )) &&
+   ! { grep -aFq /usr/bin/usign "$rootfs/usr/bin/deneb-ui" &&
+       grep -aFq /usr/share/deneb/update-key.pub "$rootfs/usr/bin/deneb-ui"; }; then
+    fail "touchscreen update scan does not verify signatures"
+fi
+
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
 for data in motion-controller/stock/{cygnus-marlin.hex,README.md} LICENSES/GPL-3.0-or-later.txt; do
     cmp -s "$repo/$data" "$rootfs/usr/share/deneb/$data" || fail "missing or changed $data"
@@ -602,7 +632,7 @@ fi
 
 # 4. Installed package manifest checks.
 pkgs=$(awk '{ print $1 }' "$manifest")
-for required_pkg in ubus jsonfilter dropbear wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy lighttpd-mod-mbedtls px5g-mbedtls libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
+for required_pkg in ubus jsonfilter dropbear usign wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy lighttpd-mod-mbedtls px5g-mbedtls libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
     if ! printf '%s\n' "$pkgs" | grep -Fxq "$required_pkg"; then
         fail "required package missing from manifest: $required_pkg"
     fi

@@ -22,6 +22,7 @@ static ssize_t test_pread(int fd, void *buffer, size_t length, off_t offset)
 #define pread test_pread
 #include "../../common/print/install_file.c"
 #include "../../common/print/install_file_verify.c"
+#include "../../common/print/install_file_usign.c"
 
 #include <assert.h>
 #include <fcntl.h>
@@ -637,6 +638,141 @@ static void check_change(void)
     assert(!close(fd) && !close(grow_fd));
 }
 
+static char *slurp(const char *name, size_t *length)
+{
+    int fd = open(name, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    assert(fd >= 0 && !fstat(fd, &st));
+    char *text = malloc((size_t)st.st_size + 1);
+    assert(text && read(fd, text, (size_t)st.st_size) == st.st_size && !close(fd));
+    text[st.st_size] = '\0';
+    if (length)
+        *length = (size_t)st.st_size;
+    return text;
+}
+
+static void write_text(const char *name, const char *text)
+{
+    assert(!close(write_file(name, (const unsigned char *)text, strlen(text))));
+}
+
+/* The printer's usign verifier against a stand-in usign that records its
+ * arguments, the signature file and the bytes it receives. Real
+ * signatures are checked against real usign in check-image-update-selftest.sh. */
+static bool usign_run(const char *status, const uint8_t signature[64], bool *error)
+{
+    write_text("usign-status", status);
+    unlink("usign-message");
+    struct install_file_usign usign = {"./usign", "usign.pub", false};
+    int fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
+    assert(fd >= 0);
+    bool ok = install_file_usign_verify(&usign, fd, 100000, signature);
+    assert(!close(fd));
+    *error = usign.error;
+    return ok;
+}
+
+static void check_usign(void)
+{
+    write_text("usign", "#!/bin/sh\n"
+                        "printf '%s\\n' \"$@\" > usign-args\n"
+                        "cat \"$6\" > usign-signature\n"
+                        "status=$(cat usign-status)\n"
+                        "[ \"$status\" = early ] && exit 1\n"
+                        "cat > usign-message\n"
+                        "[ \"$status\" = signal ] && kill -9 $$\n"
+                        "exit \"$status\"\n");
+    assert(!chmod("usign", 0700));
+    write_text("usign.pub", "untrusted comment: test key\n"
+                            "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n");
+    /* 100000 signed bytes and 64 bytes after them that usign never sees. */
+    reset();
+    for (int i = 0; i < 100064; ++i) {
+        unsigned char byte = (unsigned char)(i * 7);
+        put(&byte, 1);
+    }
+    store("signed.bin");
+    uint8_t signature[64];
+    memset(signature, 'r', 32);
+    memset(signature + 32, 1, 32);
+    bool error;
+    assert(usign_run("0", signature, &error) && !error);
+    size_t length;
+    char *text = slurp("usign-args", NULL);
+    assert(!strcmp(text, "-V\n-q\n-p\nusign.pub\n-x\n/proc/self/fd/3\n-m\n-\n"));
+    free(text);
+    text = slurp("usign-signature", NULL);
+    assert(!strcmp(text, "untrusted comment: deneb\n"
+                         "RWQxMjM0NTY3OHJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJyAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n"));
+    free(text);
+    text = slurp("usign-message", &length);
+    assert(length == 100000 && !memcmp(text, data, length));
+    free(text);
+    /* usign's refusal, before or after reading the message, is a verdict. */
+    assert(!usign_run("1", signature, &error) && !error);
+    assert(!usign_run("early", signature, &error) && !error);
+    /* Anything else means the check did not run. */
+    assert(!usign_run("2", signature, &error) && error);
+    assert(!usign_run("signal", signature, &error) && error);
+    /* S at or above the group order is refused before usign starts. */
+    uint8_t high[64];
+    memcpy(high, signature, 64);
+    memcpy(high + 32, group_order, 32);
+    assert(!usign_run("0", high, &error) && !error && access("usign-message", F_OK));
+    high[32] = 0xec;
+    assert(usign_run("0", high, &error) && !error);
+    memset(high + 32, 0xff, 32);
+    assert(!usign_run("0", high, &error) && !error && access("usign-message", F_OK));
+    /* A read error while the message is sent. */
+    int fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
+    assert(fd >= 0);
+    struct install_file_usign usign = {"./usign", "usign.pub", false};
+    write_text("usign-status", "0");
+    fail_fd = fd;
+    fail_from = 50000;
+    assert(!install_file_usign_verify(&usign, fd, 100000, signature) && usign.error);
+    fail_fd = -1;
+    assert(!close(fd));
+    /* A missing program or a missing or malformed key. */
+    const char *const keys[] = {
+        "missing.pub",
+        "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n",
+        "untrusted comment: test key\nRWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2t\n",
+        "untrusted comment: test key\nRWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\nx",
+        "untrusted comment: test key\nUlcxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n",
+        "untrusted comment: test key\nRWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2t=\n",
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i) {
+        if (i)
+            write_text("bad.pub", keys[i]);
+        struct install_file_usign broken = {"./usign", i ? "bad.pub" : keys[0], false};
+        fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
+        assert(fd >= 0 && !install_file_usign_verify(&broken, fd, 100000, signature) && broken.error);
+        assert(!close(fd));
+    }
+    struct install_file_usign absent = {"./no-usign", "usign.pub", false};
+    fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
+    assert(fd >= 0 && !install_file_usign_verify(&absent, fd, 100000, signature) && absent.error);
+    assert(!close(fd));
+
+    /* Through the classifier: the verdict comes from usign, and a check
+     * that did not run is reported to the caller. */
+    signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
+    memcpy(data + used - 64, signature, 64);
+    store("usign.deneb");
+    struct install_file_usign through = {"./usign", "usign.pub", false};
+    const struct install_file_verifier verifier = {install_file_usign_verify, &through};
+    write_text("usign-status", "0");
+    assert(classify_named("usign.deneb", &verifier) == INSTALL_FILE_DENEB_SIGNED_VALID && !through.error);
+    text = slurp("usign-message", &length);
+    assert(length == used - 64 && !memcmp(text, data, length));
+    free(text);
+    write_text("usign-status", "1");
+    assert(classify_named("usign.deneb", &verifier) == INSTALL_FILE_DENEB_BAD_SIGNATURE && !through.error);
+    write_text("usign-status", "2");
+    assert(classify_named("usign.deneb", &verifier) == INSTALL_FILE_DENEB_BAD_SIGNATURE && through.error);
+}
+
 int main(void)
 {
     char directory[] = "./install-file-XXXXXX";
@@ -650,6 +786,7 @@ int main(void)
     check_change();
     check_report();
     check_profile();
+    check_usign();
     free(data);
     assert(!system("rm -rf -- \"$PWD\""));
     printf("PASS: install file classifier\n");
