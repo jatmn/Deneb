@@ -60,9 +60,9 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
 bool backend_zmq_poll(void) { return false; }
 void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
 {
-    (void)req;
-    (void)resp;
-    assert(0);
+    assert(!strcmp(req->path, "/api/v1/print_job"));
+    assert(req->upload_size == req->content_length && req->upload_size > 0);
+    resp->prepare_print_upload = 1;
 }
 
 upload_result_t __wrap_api_print_job_commit_upload(const api_print_upload_t *upload, http_response_t *resp)
@@ -72,10 +72,11 @@ upload_result_t __wrap_api_print_job_commit_upload(const api_print_upload_t *upl
     assert(0);
 }
 
+void __real_api_print_job_release_upload(const api_print_upload_t *upload);
 void __wrap_api_print_job_release_upload(const api_print_upload_t *upload)
 {
-    (void)upload;
     assert(deneb_background_action_running("lock"));
+    __real_api_print_job_release_upload(upload);
 }
 
 static void expect_unavailable(int fd)
@@ -99,6 +100,22 @@ static void start(int pair[2])
     assert(write(pair[1], request + 7, sizeof(request) - 8) == sizeof(request) - 8);
     handle_client(pair[0]);
     assert(!find_http(pair[0]));
+}
+
+static void stage(int pair[2])
+{
+    const char body[] = "--fixture\r\nContent-Disposition: form-data; name=\"file\"; "
+        "filename=\"job.gcode\"\r\n\r\n; fixture\n\r\n--fixture--\r\n";
+    http_request_t req = { .method = "POST", .path = "/api/v1/print_job",
+        .is_multipart = 1, .multipart_boundary = "fixture", .content_length = sizeof(body) - 1 };
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair) && !watch_fd(pair[0]));
+    assert(!start_upload(pair[0], &req, body, sizeof(body) - 1));
+    upload_t *upload = find_upload(pair[0]);
+    assert(upload && upload->preparation_order);
+    upload->request->storage.volume = storage_fd;
+    start_print_preparation();
+    assert(preparation.upload == upload && !pthread_join(preparation.thread, NULL));
+    assert(preparation.prepared && !access(preparation.files.staged_gcode, F_OK));
 }
 
 #define JOB DENEB_PRINT_JOB_SPOOL_DIR "/job.gcode"
@@ -283,31 +300,34 @@ int main(void)
     assert(access(partial, F_OK) && errno == ENOENT);
     assert(!close(pair[1]) && !deneb_background_action_running("lock"));
 
-    /* A disconnect after the body arrived, while it is staged, keeps the
-     * lease for the worker, then commits nothing (the commit wrapper aborts)
-     * and frees the body and the card. */
-    start(pair);
-    preparation.upload = find_upload(pair[0]);
-    assert(preparation.upload);
+    /* Disconnect once the worker has staged the file but before collection.
+     * The commit wrapper aborts if the job reaches the print service. */
+    assert(!mkdir("card", 0700));
+    storage_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    epoll_fd = epoll_create1(EPOLL_CLOEXEC);
+    assert(storage_fd >= 0 && epoll_fd >= 0);
+    free_blocks = 257;
+    stage(pair);
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
     close_client(pair[0]);
     assert(preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
     assert(deneb_background_action_running("lock") && !access(partial, F_OK));
-    preparation.prepared = 1;
     assert(!collect_print_upload(false));
     assert(!preparation.upload && !deneb_background_action_running("lock"));
     assert(access(partial, F_OK) && errno == ENOENT);
+    /* Closing the spool descriptor alone makes the /proc path disappear.
+     * Removing the empty spool also proves the staged tree is gone. */
+    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
     char reply;
     assert(read(pair[1], &reply, 1) == 0 && !close(pair[1]));
-    atomic_store(&preparation.cancelled, 0);
 
-    start(pair);
-    preparation.upload = find_upload(pair[0]);
-    assert(preparation.upload && deneb_background_action_running("lock"));
-    preparation.prepared = 1;
+    stage(pair);
+    assert(deneb_background_action_running("lock"));
     storage = DENEB_SD_CHANGED;
     assert(!collect_print_upload(false));
     expect_unavailable(pair[1]);
+    assert(!close(epoll_fd) && !close(storage_fd));
+    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
     storage = DENEB_SD_READY;
     check_ufp_space(257, false);
     check_ufp_space(258, true);
