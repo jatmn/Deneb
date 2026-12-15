@@ -130,12 +130,17 @@ without restarting.
 
 ## Remaining gates
 
-**BLOCKED on target.** The fixtures performed no real mount, detach or
-format. At this revision neither interface could format a card. The
-destructive backend and its hardware tests remained outstanding.
+**BLOCKED on target.** Enumeration alone does not prove writable storage.
+The fixtures performed no real mount, detach or format. At this revision
+neither interface could format a card. The destructive backend and its
+hardware tests remained outstanding.
 
-- Confirm kernel enumeration of the physical card and ID, actual capacity
-  near 4 GB, selection of the first writable partition and cold boot.
+- Confirm that the image kernel detects the physical card and its ID on
+  cold boot. Check actual capacity near the 4 GB threshold.
+- Verify on the installed image that the mount manager selects the first
+  usable writable partition and creates or reuses the print directory
+  (`deneb-uploads`) and log directory (`deneb-logs`) on that volume.
+  Confirm that both directories are writable.
 - Verify **Use as is** with a real replacement, receipt backup and restore,
   and preservation of unrelated card contents across reset. A card ID
   detects ordinary replacement without authenticating the medium.
