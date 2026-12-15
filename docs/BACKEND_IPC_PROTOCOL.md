@@ -46,9 +46,13 @@ Frame format: "10001<{json_payload}"
 - bedTcur: bed current temp (float)
 - `headMissing` and `bedMissing` are optional booleans. The service sends
   `true` for each sensor until its first temperature report after status
-  initialization, even without a fault. Ignore the corresponding current
-  reading while marked missing. Once a sensor reports, its flag is omitted
-  even if the reading is zero. These flags do not measure freshness.
+  initialization, even without a fault. The status-only monitor resets
+  both flags to `true` when it loses the controller link. After reconnecting,
+  each sensor's first report clears its own flag, even for a reading of
+  zero. The service omits cleared flags. Ignore a reading while its flag
+  is set. While `controller_unavailable` is active, ignore both readings,
+  even if one sensor has already reported. These flags do not measure
+  freshness.
 - X, Y, Z, E: position (float)
 - uuid: print job UUID (string)
 - source: print source (string)
