@@ -34,7 +34,8 @@ The image is planned to contain:
   SSH on and log in with the default password. Use Deneb only on a
   network you trust and change the password before enabling SSH;
 - the Web UI over HTTPS, with a certificate the printer makes itself, so
-  your browser warns the first time you open it. Verify the printer’s
+  your browser [warns the first time](/docs/web-ui/#the-first-browser-warning)
+  you open it. Verify the printer’s
   identity locally before entering any password. The standard RAM test leaves
   the Web UI off. A separate RAM preview has an optional, read-only
   dashboard. Only local access on the printer has been verified. A wired

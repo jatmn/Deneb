@@ -787,7 +787,9 @@ Phase 3 item 6 is step 4.
 12. Serve the Web UI over HTTPS before an image is offered to users, with
     a certificate the printer makes itself and with the cost measured
     (owner decision, 2026-12-10). The [image Web service](evidence/WEB_HTTPS_2026-12-11.md)
-    uses lighttpd with Mbed TLS. Verify the following on the installed image.
+    uses lighttpd with Mbed TLS. The [route audit](evidence/WEB_HTTPS_ROUTES_2026-12-14.md)
+    has host tests for every route class and the measurement procedure.
+    Verify the following on the installed image.
     - Serve every Web UI page and browser action over HTTPS, including
       SSH settings, both password changes and SD card formatting.
     - Redirect HTTP browser pages to HTTPS and refuse Web actions and

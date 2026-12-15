@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: MPL-2.0
+// Transport matrix for every route class of the installed lighttpd.conf:
+// browser pages, Web API reads, Web actions and passwords, the event
+// stream and the Cura cluster routes, each over HTTP and over HTTPS. The
+// API routes come from the route table, so a new route is covered here.
+'use strict';
+const assert = require('node:assert/strict');
+const { spawn, spawnSync } = require('node:child_process');
+const { X509Certificate, randomBytes } = require('node:crypto');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const tls = require('node:tls');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const [api, lighttpd, px5g] = process.argv.slice(2);
+const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
+const routeTable = fs.readFileSync(path.resolve(__dirname, '../src/api_http.c'), 'utf8');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-routes-'));
+const children = [];
+
+// The material route allowance in lighttpd.conf, in bytes.
+const MATERIAL_LIMIT = 128 * 1024;
+
+function routes() {
+    const materials = fs.readFileSync(path.resolve(__dirname, '../src/api_cluster.h'), 'utf8')
+        .match(/#define CLUSTER_MATERIALS_PATH "([^"]+)"/)[1];
+    const found = [];
+    const pattern = /\{"(GET|POST|PUT|DELETE)",\s*(?:"([^"]+)"|CLUSTER_MATERIALS_PATH(?:\s*"([^"]*)")?)\s*,/g;
+    for (const [, method, literal, suffix] of routeTable.matchAll(pattern))
+        found.push({ method, path: literal ?? materials + (suffix ?? '') });
+    // The SD card reformat route of #304, which is not merged yet. Over HTTP
+    // the transport rule refuses it whether or not the API has the route.
+    found.push({ method: 'POST', path: '/api/v1/deneb/admin/format' },
+               { method: 'PUT', path: '/api/v1/deneb/admin/format' });
+    assert.ok(found.length > 80, 'route table not found');
+    return found;
+}
+
+async function start(binary, args, ready) {
+    const child = spawn(binary, args, { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
+    let log = '';
+    child.stderr.setEncoding('utf8').on('data', chunk => { log += chunk; });
+    children.push(child);
+    for (let i = 0; i < 100; ++i) {
+        if (ready(log)) return child;
+        if (child.exitCode !== null) break;
+        await delay(20);
+    }
+    throw new Error('Server startup failed: ' + log);
+}
+
+async function unusedPort() {
+    const server = net.createServer();
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const port = server.address().port;
+    await new Promise(resolve => server.close(resolve));
+    return port;
+}
+
+async function run() {
+    const helper = path.join(root, 'px5g');
+    if (px5g) {
+        fs.symlinkSync(path.resolve(px5g), helper);
+    } else {
+        fs.writeFileSync(helper, '#!/bin/sh\n[ "$1" = selfsigned ] || exit 1\nshift\n' +
+            'exec openssl req -x509 -nodes -sha256 "$@"\n', { mode: 0o700 });
+    }
+    const dir = path.join(root, 'tls');
+    const made = spawnSync('sh', [path.join(files, 'deneb-web-certificate'), dir], {
+        env: { ...process.env, PATH: root + path.delimiter + process.env.PATH }
+    });
+    assert.equal(made.status, 0, made.stderr.toString());
+    const pem = fs.readFileSync(path.join(dir, 'server.pem'));
+    const identity = new X509Certificate(pem);
+    // Ten years from generation, P-256, named deneb.local only.
+    const days = (Date.parse(identity.validTo) - Date.parse(identity.validFrom)) / 86400000;
+    assert.equal(days, 3650);
+    assert.equal(identity.publicKey.asymmetricKeyDetails.namedCurve, 'prime256v1');
+    assert.equal(identity.subjectAltName, 'DNS:deneb.local');
+
+    const port = await unusedPort();
+    let tlsPort;
+    do { tlsPort = await unusedPort(); } while (tlsPort === port);
+    const socket = path.join(root, 'api.sock');
+    const www = path.join(root, 'www');
+    for (const name of ['tmp', 'catalog'])
+        fs.mkdirSync(path.join(root, name));
+    const staged = path.resolve(path.dirname(api), 'image-www');
+    fs.cpSync(staged, www, { recursive: true });
+    fs.writeFileSync(path.join(www, 'private.conf'), 'private');
+    const conf = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8')
+        .replace('server.port = 80', 'server.port = ' + port)
+        .replace('server.bind = "0.0.0.0"', 'server.bind = "127.0.0.1"')
+        .replace('":443"', '"127.0.0.1:' + tlsPort + '"')
+        .replace('/etc/deneb/tls', dir)
+        .replace('/www/deneb', www)
+        .replaceAll('/var/run/deneb-api.sock', socket)
+        .replace('mod_mbedtls', px5g ? 'mod_mbedtls' : 'mod_openssl');
+    fs.writeFileSync(path.join(root, 'test.conf'), conf);
+    await start(api, [], log => log.includes('deneb-api: listening on api.sock'));
+    await start(lighttpd, ['-D', '-f', 'test.conf'], log => log.includes('server started'));
+
+    // Raw requests keep the request target exactly as written.
+    function send(secure, head, body = '') {
+        return new Promise((resolve, reject) => {
+            const options = { host: '127.0.0.1', port: secure ? tlsPort : port };
+            const conn = secure
+                ? tls.connect({ ...options, servername: 'deneb.local', ca: identity.toString() })
+                : net.connect(options);
+            const chunks = [];
+            conn.on('data', chunk => chunks.push(chunk));
+            conn.once('error', reject);
+            const deadline = setTimeout(() => conn.destroy(new Error('response deadline exceeded')), 3000);
+            conn.once('end', () => {
+                clearTimeout(deadline);
+                const text = Buffer.concat(chunks).toString('latin1');
+                const split = text.indexOf('\r\n\r\n');
+                const lines = text.slice(0, split).split('\r\n');
+                const headers = {};
+                for (const line of lines.slice(1)) {
+                    const at = line.indexOf(':');
+                    const name = line.slice(0, at).toLowerCase();
+                    headers[name] = headers[name] === undefined ? line.slice(at + 1).trim()
+                        : headers[name] + ', ' + line.slice(at + 1).trim();
+                }
+                resolve({ status: Number(lines[0].split(' ')[1]), headers, body: text.slice(split + 4) });
+            });
+            conn.once(secure ? 'secureConnect' : 'connect', () => conn.end(head + body));
+        });
+    }
+    const browser = {
+        Origin: 'https://deneb.local', 'Sec-Fetch-Site': 'same-origin', 'X-Deneb-Request': '1'
+    };
+    function request(secure, target, method = 'GET', body = '', headers = {}) {
+        const all = { Host: 'deneb.local', Connection: 'close', ...headers };
+        if (body || !['GET', 'HEAD'].includes(method))
+            all['Content-Length'] ??= Buffer.byteLength(body);
+        const head = method + ' ' + target + ' HTTP/1.1\r\n' +
+            Object.entries(all).map(([name, value]) => name + ': ' + value + '\r\n').join('') + '\r\n';
+        return send(secure, head, body);
+    }
+    // lighttpd's own refusals are HTML. The API always answers JSON or SSE.
+    const refusedByProxy = (reply, what) => {
+        assert.equal(reply.status, 403, what);
+        assert.match(reply.headers['content-type'] ?? '', /^text\/html/, what);
+    };
+    const reachedApi = (reply, what) => {
+        assert.match(reply.headers['content-type'] ?? '', /^(application\/json|text\/event-stream)/, what);
+        assert.notEqual(reply.status, 413, what);
+    };
+    // HSTS would turn a self-signed or replaced certificate into a hard
+    // failure with no way past it. No route sets a cookie.
+    const transportHeaders = (reply, what) => {
+        assert.equal(reply.headers['strict-transport-security'], undefined, what);
+        assert.equal(reply.headers['set-cookie'], undefined, what);
+        // The API also sets nosniff itself; a repeated value is still nosniff.
+        for (const [name, value] of [['x-content-type-options', 'nosniff'],
+            ['x-frame-options', 'DENY'], ['referrer-policy', 'no-referrer']])
+            assert.deepEqual([...new Set((reply.headers[name] ?? '').split(', '))], [value], what + ' ' + name);
+    };
+
+    // Browser pages: HTTP GET and HEAD redirect to the same path on HTTPS.
+    // The Web UI routes with the fragment, which browsers keep across the
+    // redirect. A query string is dropped; no page reads one.
+    const asset = 'assets/' + fs.readdirSync(path.join(www, 'assets')).find(name => name.endsWith('.css'));
+    const pages = { '/': 200, '/index.html': 200, '/maintenance.html': 200, ['/' + asset]: 200,
+                    '/missing.html': 404 };
+    // Private file types are refused on both transports, before any redirect.
+    for (const secure of [false, true])
+        refusedByProxy(await request(secure, '/private.conf'), 'private file');
+    for (const [page, status] of Object.entries(pages)) {
+        for (const method of ['GET', 'HEAD']) {
+            const redirect = await request(false, page + '?q=1', method);
+            assert.equal(redirect.status, 301, page);
+            assert.equal(redirect.headers.location, 'https://deneb.local' + page, page);
+            assert.equal(redirect.headers['set-cookie'], undefined, page);
+            // An authorization header is refused rather than redirected.
+            refusedByProxy(await request(false, page, method, '', { Authorization: 'Bearer x' }), page);
+        }
+        for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'])
+            refusedByProxy(await request(false, page, method, 'x'), method + ' ' + page);
+        const secure = await request(true, page);
+        assert.equal(secure.status, status, page);
+        transportHeaders(secure, page);
+    }
+    // Mixed content: staged pages and assets load nothing over plain HTTP.
+    const svgNamespace = /http:\/\/www\.w3\.org\/2000\/svg/g;
+    for (const file of ['index.html', 'maintenance.html',
+        ...fs.readdirSync(path.join(www, 'assets')).map(name => 'assets/' + name)]) {
+        const text = fs.readFileSync(path.join(www, file), 'utf8').replace(svgNamespace, '');
+        assert.doesNotMatch(text, /\b(?:http|ws):\/\//i, file);
+        assert.doesNotMatch(text, /(?:src|href|action)\s*=\s*["']?\/\//i, file);
+    }
+
+    // Web API: every /api/ route and method is refused over HTTP before the
+    // API sees it, with full browser headers and a forged HTTPS marker.
+    const forged = { ...browser, 'X-Deneb-HTTPS': '1', 'Content-Type': 'text/plain' };
+    const table = routes();
+    const password = JSON.stringify({ password: randomBytes(12).toString('hex') });
+    for (const { method, path: route } of table.filter(r => r.path.startsWith('/api/'))) {
+        const target = route.endsWith('/') ? route + 'en' : route;
+        refusedByProxy(await request(false, target, method, method === 'GET' ? '' : password, forged),
+            'HTTP ' + method + ' ' + target);
+        refusedByProxy(await request(false, target + '?token=x', method), 'HTTP ' + method + ' ' + target);
+    }
+    // Encoded and dot segments cannot reach /api/ through the Cura prefix.
+    for (const target of ['/cluster-api/v1/../../api/v1/deneb/setup',
+        '/cluster-api/v1/%2e%2e/%2e%2e/api/v1/deneb/setup', '//api/v1/deneb/setup',
+        '/cluster-api/v1/./../../api/v1/deneb/setup'])
+        refusedByProxy(await request(false, target, 'POST', password, forged), target);
+    const encoded = await request(false, '/cluster-api/v1/..%2f..%2fapi/v1/deneb/admin', 'GET');
+    assert.notEqual(encoded.status, 200);
+    assert.doesNotMatch(encoded.body, /"ssh"/);
+    // Nothing reached a Web action: no password and no activity record.
+    for (const name of ['web-auth.conf', 'deneb-remote.activity'])
+        assert.equal(fs.existsSync(path.join(root, name)), false, name);
+
+    // Over HTTPS, reads reach the API; writes need the Web client's header.
+    for (const { method, path: route } of table.filter(r => r.path.startsWith('/api/'))) {
+        const target = route.endsWith('/') ? route + 'en' : route;
+        if (target === '/api/v1/deneb/events') continue;
+        if (method === 'GET') {
+            const reply = await request(true, target);
+            reachedApi(reply, 'HTTPS GET ' + target);
+            transportHeaders(reply, target);
+        } else {
+            refusedByProxy(await request(true, target, method, 'x', { 'Content-Type': 'text/plain' }),
+                'HTTPS ' + method + ' ' + target + ' without the Web header');
+        }
+    }
+    const events = await new Promise((resolve, reject) => {
+        const conn = tls.connect({ host: '127.0.0.1', port: tlsPort, servername: 'deneb.local',
+                                   ca: identity.toString() });
+        let text = '';
+        conn.once('secureConnect', () => conn.write('GET /api/v1/deneb/events HTTP/1.1\r\n' +
+            'Host: deneb.local\r\n\r\n'));
+        conn.setEncoding('latin1').on('data', chunk => {
+            text += chunk;
+            if (/\r\n\r\n[\s\S]*data: /.test(text)) { conn.destroy(); resolve(text); }
+        });
+        conn.once('error', reject);
+        conn.setTimeout(3000, () => conn.destroy(new Error('event stream deadline exceeded')));
+    });
+    assert.match(events, /^HTTP\/1\.1 200/);
+    assert.match(events, /content-type: text\/event-stream/i);
+    assert.doesNotMatch(events, /strict-transport-security|set-cookie/i);
+    // The HTTPS setup action itself reaches the API, which needs a code.
+    const unpaired = await request(true, '/api/v1/deneb/setup', 'POST', password, browser);
+    assert.equal(unpaired.status, 403);
+    reachedApi(unpaired, 'HTTPS setup');
+    assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
+
+    // Cura: every cluster route reaches the API over HTTP and HTTPS.
+    const cluster = table.filter(r => r.path.startsWith('/cluster-api/'));
+    assert.ok(cluster.length >= 10);
+    for (const secure of [false, true]) {
+        for (const { method, path: route } of cluster) {
+            const target = route.endsWith('/') && route !== '/cluster-api/v1/materials/'
+                ? route + '00000000-0000-4000-8000-000000000000' + (method === 'PUT' ? '/action' : '')
+                : route;
+            const body = method === 'PUT' ? '{"action":"print"}' : '';
+            const reply = await request(secure, target, method, body,
+                method === 'PUT' ? { 'Content-Type': 'application/json' } : {});
+            reachedApi(reply, (secure ? 'HTTPS ' : 'HTTP ') + method + ' ' + target);
+            transportHeaders(reply, target);
+        }
+    }
+    assert.equal(JSON.parse((await request(false, '/cluster-api/v1/print_jobs')).body).length, 0);
+
+    // Stock Cura uploads full material files without a Deneb session.
+    // UltiMaker's material files reach about 12 KiB, well above the 4 KiB
+    // default request limit.
+    const guid = '0e01be8c-e425-4fb1-b4a3-b79f255f1db9';
+    const material = (version, size) => {
+        const xml = '<?xml version="1.0"?><fdmmaterial><metadata><GUID>' + guid +
+            '</GUID><version>' + version + '</version></metadata><!--';
+        const padded = xml + 'x'.repeat(Math.max(0, size - xml.length - 18)) + '--></fdmmaterial>\n';
+        return '--b\r\nContent-Disposition: form-data; name="file"; filename="test.xml.fdm_material"\r\n' +
+            'Content-Type: application/x-ultimaker-material-profile\r\n\r\n' + padded + '\r\n--b--\r\n';
+    };
+    const multipart = { 'Content-Type': 'multipart/form-data; boundary=b' };
+    const profile = path.join(root, 'catalog', guid + '.json');
+    async function save(secure, target, version, size) {
+        const reply = await request(secure, target, 'POST', material(version, size), multipart);
+        assert.equal(reply.status, 200, target + ' ' + size + ': ' + reply.body);
+        assert.equal(JSON.parse(reply.body).message, 'Material accepted');
+        assert.deepEqual(JSON.parse(fs.readFileSync(profile)), { guid, version });
+    }
+    await save(false, '/cluster-api/v1/materials/', 1, 12 * 1024);
+    await save(false, '/cluster-api/v1/materials', 2, 64 * 1024);
+    await save(true, '/cluster-api/v1/materials/', 3, 12 * 1024);
+    const tooLarge = await request(false, '/cluster-api/v1/materials/', 'POST', '',
+        { ...multipart, 'Content-Length': MATERIAL_LIMIT + 1 });
+    assert.equal(tooLarge.status, 413);
+    // The allowance belongs only to multipart material and print uploads.
+    for (const target of ['/cluster-api/v1/printers', '/cluster-api/v1/materialsx'])
+        assert.equal((await request(false, target, 'POST', 'x'.repeat(4097), multipart)).status, 413, target);
+    assert.equal((await request(false, '/cluster-api/v1/materials/', 'POST', 'x'.repeat(4097),
+        { 'Content-Type': 'application/xml' })).status, 413);
+    // Browsers cannot use the Cura routes on either transport.
+    for (const secure of [false, true])
+        refusedByProxy(await request(secure, '/cluster-api/v1/materials/', 'POST', material(9, 1024),
+            { ...multipart, Origin: 'https://deneb.local' }), 'browser material upload');
+
+    // With a Web UI password, stock Cura still saves materials over HTTP.
+    const code = spawnSync(api, ['--pair'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+    assert.match(code, /^[a-f0-9]{16}$/);
+    const setup = await request(true, '/api/v1/deneb/setup', 'POST',
+        JSON.stringify({ ...JSON.parse(password), pairing_code: code }), browser);
+    assert.equal(setup.status, 200, setup.body);
+    refusedByProxy(await request(false, '/api/v1/deneb/auth', 'POST', password, browser), 'HTTP login');
+    assert.equal((await request(true, '/api/v1/deneb/auth', 'POST', password, browser)).status, 200);
+    await save(false, '/cluster-api/v1/materials/', 4, 12 * 1024);
+    assert.equal((await request(false, '/cluster-api/v1/materials/', 'POST', material(5, 1024),
+        { ...multipart, Authorization: 'Bearer x' })).status, 403);
+    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), { guid, version: 4 });
+}
+
+run().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+}).finally(async () => {
+    for (const child of children.reverse()) {
+        if (child.exitCode !== null || child.signalCode !== null) continue;
+        const exited = once(child, 'exit');
+        child.kill('SIGTERM');
+        await exited;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+});

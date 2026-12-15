@@ -9,6 +9,8 @@
 #     without CONFIG_AP or CONFIG_MESH, no AP mode, no AP-capable Wi-Fi daemon,
 #     no DHCP/DNS server).
 #   - No button hotplug driver, reset-related handlers or MT7628 PWM driver.
+#   - No private key ships: no Web TLS identity, no SSH host key and no PEM
+#     private key outside a program that parses one.
 #   - The installed filesystem carries the redacted diagnostics export on
 #     the touchscreen and the paired HTTPS download, and the touchscreen's
 #     empty USB print mount point. The RAM preview never writes to or names
@@ -306,6 +308,18 @@ grep -aFq mod_redirect "$rootfs/usr/sbin/lighttpd" || fail "missing built-in Web
 if [[ -e $rootfs/etc/deneb/tls || -L $rootfs/etc/deneb/tls ]]; then
     fail 'unexpected preinstalled Web TLS identity directory'
 fi
+# Every printer makes its own Web and SSH keys, so no image carries one.
+# Programs that parse keys contain the PEM label, so skip ELF files.
+shopt -s nullglob
+for key in "$rootfs"/etc/dropbear/*host_key*; do
+    fail "baked-in private key: ${key#"$rootfs"}"
+done
+shopt -u nullglob
+while IFS= read -r -d '' file; do
+    if [[ $(od -An -N4 -tx1 -- "$file" | tr -d ' \n') != 7f454c46 ]]; then
+        fail "baked-in private key: ${file#"$rootfs"}"
+    fi
+done < <(LC_ALL=C grep -rlaZE -- '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----' "$rootfs" 2>/dev/null || true)
 [[ -x $rootfs/usr/sbin/px5g && -s $rootfs/usr/lib/lighttpd/mod_mbedtls.so ]] ||
     fail 'missing Web TLS runtime'
 web_conf=lighttpd.conf

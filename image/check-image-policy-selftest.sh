@@ -4,8 +4,8 @@
 # Self-test for image/check-image-policy.sh.
 # Proves that a clean rootfs passes and that AP/mesh-capable wpa_supplicant,
 # missing WPA3-SAE support, static non-loopback networking, AP wireless mode,
-# enabled dropbear, an empty root password, button actions and the PWM
-# driver each fail the policy check.
+# enabled dropbear, an empty root password, a baked-in private key, button
+# actions and the PWM driver each fail the policy check.
 #
 # usage: image/check-image-policy-selftest.sh
 
@@ -676,6 +676,18 @@ expect_fail 'missing package' 'required package missing from manifest: deneb-ui'
 mkdir "$root/etc/deneb/tls"
 expect_fail 'baked-in TLS identity' 'preinstalled Web TLS' "$root" "$manifest"
 rmdir "$root/etc/deneb/tls"
+# A key parser names the PEM label; a key file anywhere else fails.
+printf '\177ELF -----BEGIN EC PRIVATE KEY-----\n' > "$root/usr/lib/libkeyparser.so"
+expect_pass 'key parser library' "$root" "$manifest"
+for label in 'EC PRIVATE KEY' 'PRIVATE KEY' 'OPENSSH PRIVATE KEY'; do
+    printf -- '-----BEGIN %s-----\nAA==\n' "$label" > "$root/usr/share/stray"
+    expect_fail "baked-in $label" 'baked-in private key: /usr/share/stray' "$root" "$manifest"
+done
+rm "$root/usr/share/stray" "$root/usr/lib/libkeyparser.so"
+mkdir -p "$root/etc/dropbear"
+: > "$root/etc/dropbear/dropbear_ed25519_host_key"
+expect_fail 'baked-in SSH host key' 'baked-in private key: /etc/dropbear/dropbear_ed25519_host_key' "$root" "$manifest"
+rm "$root/etc/dropbear/dropbear_ed25519_host_key"
 echo test > "$root/etc/deneb/lighttpd.conf"
 expect_fail 'replaced HTTPS config' 'changed HTTPS service' "$root" "$manifest"
 seed_clean "$root"

@@ -100,7 +100,8 @@ including refusals. It does not identify a user.
 2. Put the printer on Ethernet or Wi-Fi ([Wi-Fi](/docs/wifi-setup/) /
    [Ethernet](/docs/ethernet-setup/)).
 3. Browse to `https://PRINTER_IP/`.
-4. Verify the certificate fingerprint locally. Follow the
+4. Expect a [certificate warning](#the-first-browser-warning) on the
+   first visit. Verify the certificate fingerprint locally. Follow the
    [first-use pairing instructions](/docs/quick-start/) to set a password
    or choose Open Access.
 
@@ -119,8 +120,9 @@ including refusals. It does not identify a user.
 
 On the full development image, anyone who can reach the Cura API can add
 or update material profiles on the approved microSD card without signing
-in. A Web UI password does not restrict these uploads. Use a trusted local
-network. The RAM preview stays read-only.
+in. A Web UI password does not restrict these uploads. Each upload, with
+its form data, can be up to 128 KiB. Use a trusted local network. The RAM
+preview stays read-only.
 
 The image under development limits multipart uploads to 50 MiB including
 form data, shared across pending uploads. Its Web server can close a stalled
@@ -129,6 +131,42 @@ a disconnected upload. In the interactive image, retry the same file from
 the same browser and printer address. The browser keeps the request key
 after a lost response so the printer can report an earlier acceptance.
 Clearing site data or switching browsers can start a second print.
+
+## The first browser warning
+
+The printer makes its own certificate the first time its Web UI starts.
+No public authority signs it, so your browser warns on the first visit,
+for example "Your connection is not private" or "Warning: Potential
+Security Risk Ahead". The certificate names the printer `deneb.local`, so
+opening it by its IP address also gives a name warning. The connection is
+still encrypted. The warning means your browser cannot confirm that the
+other end is your printer.
+
+- Before you set a password, compare the SHA-256 fingerprint in your
+  browser's certificate viewer with the printer's own. On development
+  builds, print the certificate on the printer console with the
+  [certificate step in the image guide](https://github.com/jatmn/Deneb/blob/main/image/README.md#checking-four-live-connections),
+  then run `openssl x509 -noout -fingerprint -sha256 -in public-cert.pem`
+  on your computer. The touchscreen does not show the fingerprint yet.
+- Continue past the warning only on a network you trust.
+- An update keeps the certificate. A factory reset removes it, and the
+  printer makes a new one, so the warning returns once. If the fingerprint
+  changes at any other time, do not enter your password.
+- If you open `http://PRINTER_IP/`, the printer sends your browser to the
+  `https://` address. It refuses passwords and Web actions over plain HTTP.
+
+The printer does not send HSTS, the header that tells a browser never to
+use plain HTTP for a site again. With a certificate the printer makes
+itself, HSTS would turn the warning after a factory reset into an error
+with no way past it.
+
+## Cura uses plain HTTP
+
+Cura talks to the printer over plain HTTP on port 80, not HTTPS. What it
+sends is not encrypted: print files, job controls such as pause and abort,
+and material profiles. Cura needs no password, even when the Web UI has
+one, and it never sends your Web UI password. On that port the printer
+sends browser pages to HTTPS and refuses Web actions and passwords.
 
 ## Compact dashboard in development
 

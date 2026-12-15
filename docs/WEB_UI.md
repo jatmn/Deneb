@@ -40,6 +40,9 @@ RAM previews lose that identity at reboot.
 - Native Cura clients can upload and control jobs without Web credentials
   over `/cluster-api/v1/`, including on HTTP port 80. Hiding Web pages leaves
   both APIs reachable. Stopping the full Web service stops the proxy and API.
+  The proxy accepts material uploads up to 128 KiB and print uploads up to
+  50 MiB. The [route audit](evidence/WEB_HTTPS_ROUTES_2026-12-14.md) tests
+  every route over both ports and records why there is no HSTS.
 - For initial setup or credential changes from Open Access, run
   `deneb-api --pair` on a private printer terminal. Enter the one-use code
   within five minutes, even when choosing Open Access. Keep the code private.

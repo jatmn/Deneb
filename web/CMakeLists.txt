@@ -383,6 +383,10 @@ if(NODE_EXECUTABLE)
                 "${CMAKE_SOURCE_DIR}/tests/test_image_https.cjs"
                 "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}" "" "$<TARGET_FILE:deneb-admin-pages-fixture>")
             set_tests_properties(deneb-image-https-tests PROPERTIES TIMEOUT 35)
+            add_test(NAME deneb-image-routes-tests COMMAND "${NODE_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/tests/test_image_routes.cjs"
+                "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}")
+            set_tests_properties(deneb-image-routes-tests PROPERTIES TIMEOUT 20)
         endif()
         find_program(UNZIP_EXECUTABLE unzip)
         if(LIGHTTPD_EXECUTABLE AND UNZIP_EXECUTABLE)
