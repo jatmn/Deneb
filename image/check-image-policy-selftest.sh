@@ -418,9 +418,8 @@ install -m0755 "$script_dir/packages/deneb-printsvc/files/deneb-printsvc-install
 echo '<body>' > "$installed/www/deneb/index.html"
 echo '/sbin/wifi' > "$installed/usr/bin/deneb-api"
 echo 'setup-v1.complete /tmp/deneb-admin.lock' > "$installed/usr/bin/deneb-ui"
-# Diagnostics export markers: shared formatter, USB worker, route and button.
+# Diagnostics download markers: shared formatter, route and button.
 diag_summary='{"schema":1,"connected":1,"printing":%d'
-printf '%s\n' "$diag_summary" '/sys/dev/block/%u:%u' >> "$installed/usr/bin/deneb-ui"
 printf '%s\n' "$diag_summary" '/api/v1/deneb/admin/diagnostics' >> "$installed/usr/bin/deneb-api"
 mkdir -p "$installed/www/deneb/assets"
 printf '%s\n' 'onclick="Deneb.network.download()"' "return Deneb.api.get('/deneb/admin/diagnostics')" \
@@ -470,22 +469,21 @@ sed -i '$d' "$installed/usr/bin/deneb-printsvc"
 echo 'Read-only RAM preview' >> "$installed/usr/bin/deneb-api"
 expect_fail "installed preview API" "expected installed setup" "$installed" "$imf"
 sed -i '$d' "$installed/usr/bin/deneb-api"
-# Each piece of the diagnostics export is required on its own.
-for missing in 'usr/bin/deneb-ui|"schema":1' 'usr/bin/deneb-ui|/sys/dev/block/' \
-               'usr/bin/deneb-api|"schema":1' 'usr/bin/deneb-api|/admin/diagnostics' \
+# Each piece of the diagnostics download is required on its own.
+for missing in 'usr/bin/deneb-api|"schema":1' 'usr/bin/deneb-api|/admin/diagnostics' \
                "www/deneb/assets/0123abcd.js|'/deneb/admin/diagnostics'" \
                'www/deneb/assets/0123abcd.js|Deneb.network.download()'; do
     file="$installed/${missing%%|*}"
     cp "$file" "$tmp/diagnostics.saved"
     grep -vF -- "${missing#*|}" "$tmp/diagnostics.saved" > "$file"
     expect_fail "installed ${missing%%|*} without ${missing#*|}" \
-        "missing installed diagnostics export" "$installed" "$imf"
+        "missing installed diagnostics download" "$installed" "$imf"
     cp "$tmp/diagnostics.saved" "$file"
 done
 mv "$installed/www/deneb/assets" "$tmp/diagnostics.assets"
-expect_fail "installed Web UI without assets" "missing installed diagnostics export" "$installed" "$imf"
+expect_fail "installed Web UI without assets" "missing installed diagnostics download" "$installed" "$imf"
 mv "$tmp/diagnostics.assets" "$installed/www/deneb/assets"
-expect_pass "installed diagnostics export restored" "$installed" "$imf"
+expect_pass "installed diagnostics download restored" "$installed" "$imf"
 macros=("$installed$macrodir"/*.gcode)
 echo changed >> "${macros[0]}"
 expect_fail "changed installed macro" "missing or changed print macro" "$installed" "$imf"

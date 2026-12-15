@@ -301,7 +301,7 @@ These screens have computer tests only.
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings.">
+  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings. The Deneb image cannot save it to USB yet. Download it from the Web settings instead.">
     <div class="deneb-bezel">
       <img src="/images/screens/diagnostics.png" width="320" height="240" alt="Diagnostics screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -311,7 +311,7 @@ These screens have computer tests only.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Diagnostics</h3>
-    <p>Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings.</p>
+    <p>Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings. The Deneb image cannot save it to USB yet. Download it from the Web settings instead.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

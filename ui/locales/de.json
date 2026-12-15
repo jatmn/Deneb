@@ -178,6 +178,7 @@
   "network.printer": "Drucker",
   "network.addresses": "IPv4-Adressen",
   "diagnostics.message": "Temperaturen und Druckerstatus auf USB speichern. Ohne Namen, Protokolle oder Einstellungen.",
+  "diagnostics.web_only": "Übersicht in den Web-Einstellungen herunterladen. Speichern auf USB folgt später.",
   "diagnostics.export_logs": "Übersicht auf USB speichern",
   "diagnostics.export_started": "Übersicht wird gespeichert…",
   "diagnostics.export_saved": "deneb-diagnostics.json gespeichert",

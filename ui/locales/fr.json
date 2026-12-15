@@ -178,6 +178,7 @@
   "network.printer": "Imprimante",
   "network.addresses": "Adresses IPv4",
   "diagnostics.message": "Enregistrer les températures et l’état sur USB. Aucun nom, journal ou réglage.",
+  "diagnostics.web_only": "Téléchargez ce résumé dans les réglages Web. L’enregistrement sur USB viendra plus tard.",
   "diagnostics.export_logs": "Enregistrer le résumé sur USB",
   "diagnostics.export_started": "Enregistrement en cours…",
   "diagnostics.export_saved": "deneb-diagnostics.json enregistré",

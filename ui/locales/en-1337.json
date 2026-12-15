@@ -178,6 +178,7 @@
   "network.printer": "Pr1n73r",
   "network.addresses": "1Pv4 4ddr35535",
   "diagnostics.message": "54v3 73mp5 4nd 5747u5 70 U5B. N0 n4m35, l0g5 0r 53771ng5.",
+  "diagnostics.web_only": "D0wnl04d 7h15 5umm4ry 1n W3b 53771ng5. 54v1ng 70 U5B c0m35 l473r.",
   "diagnostics.export_logs": "54v3 5umm4ry 70 U5B",
   "diagnostics.export_started": "54v1ng 5umm4ry…",
   "diagnostics.export_saved": "54v3d deneb-diagnostics.json",
