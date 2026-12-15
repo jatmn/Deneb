@@ -159,7 +159,6 @@ if [[ $# == 3 && $1 == --compare ]]; then
     [[ $first == "$second" ]] || { echo 'different RAM profiles' >&2; exit 1; }
     diff -u --label first/build.json --label second/build.json \
         "$pair/first/build.json" "$pair/second/build.json"
-    cmp "$pair/first/build-info.json" "$pair/second/build-info.json"
     echo 'Build identities and recorded image digests match.'
     exit
 fi

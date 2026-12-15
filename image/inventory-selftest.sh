@@ -589,6 +589,13 @@ grep -Fq 'two different build directories' comparison
 sed -i 's/^total_seconds=100$/total_seconds=200/' build/build-metadata.txt
 seal_build
 compare repeat
+# A different source epoch changes only the build-info digest in build.json.
+jq -cS '.source_date_epoch += 1' repeat/build-info.json > build/build-info.json
+seal_build
+if compare repeat >comparison 2>&1; then exit 1; fi
+grep -Eq '^[-+][[:space:]]+"build_info":' comparison
+cp repeat/build-info.json build/
+seal_build
 printf 'changed\n' > "build/$ram"
 if compare repeat >comparison 2>&1; then exit 1; fi
 grep -Fq 'checksum' comparison

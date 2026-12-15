@@ -3,8 +3,8 @@
 **SOURCE + HOST · 2026-12-14 · Roadmap Phase 4 item 8.** One build input
 now names the image version, and every place that reports or compares a
 version gets the same string. The original tests used host fixtures.
-The follow-up below inspects a CI image. Neither run used a printer
-or a release key.
+The follow-up below inspects one CI development image. Neither run used
+a printer. No release was tagged, signed with a release key or published.
 
 ## Before this change
 
