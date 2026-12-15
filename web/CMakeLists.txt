@@ -405,9 +405,10 @@ if(NODE_EXECUTABLE)
         endif()
         if(LIGHTTPD_EXECUTABLE AND OPENSSL_EXECUTABLE)
             add_executable(deneb-admin-pages-fixture tests/admin_pages_fixture.c
-                ../common/print/admin_settings.c ../common/print/background_action.c)
-            target_include_directories(deneb-admin-pages-fixture PRIVATE ../common/print)
-            target_compile_definitions(deneb-admin-pages-fixture PRIVATE DENEB_ADMIN_ROOT=".")
+                ../common/print/admin_settings.c ../common/print/background_action.c
+                ../ui/src/tls_fingerprint.c ../common/print/sha256.c)
+            target_include_directories(deneb-admin-pages-fixture PRIVATE ../common/print ../ui/src)
+            target_compile_definitions(deneb-admin-pages-fixture PRIVATE DENEB_ADMIN_ROOT="." TEST_PANEL_FINGERPRINT)
             add_test(NAME deneb-image-https-tests COMMAND "${NODE_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/tests/test_image_https.cjs"
                 "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}" "" "$<TARGET_FILE:deneb-admin-pages-fixture>")
