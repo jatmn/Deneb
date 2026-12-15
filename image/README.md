@@ -570,10 +570,16 @@ bash tools/check-stock-recovery.sh --compare-preboot STOCK.img BEFORE.bin PREBOO
 
 This checks all 21,233,843 stock bytes, including the last 179 that Linux
 may later change, and the same protected regions. It excludes unused space
-after the payload inside the firmware partition. `payload=unchanged` gives
-no evidence of a write. `payload=changed_to_stock` means the earlier dump
-differed and the later payload matches. Neither result proves a successful
-boot or supplies the missing preboot capture from the earlier test.
+after the payload inside the firmware partition.
+
+- `payload=unchanged` means the full stock payload already matched.
+- `payload=trailer_only` means the 324-block prefix already matched and
+  only the last 179 bytes within the payload changed.
+- `payload=changed_to_stock` means the earlier prefix differed and the
+  entire later payload matches stock.
+
+None of these results establishes capture timing or a successful boot.
+The earlier recovery test had no full preboot capture.
 
 ## Unreliable USB serial adapters
 
