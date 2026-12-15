@@ -33,6 +33,7 @@ explain how the project works now, not preserve a running diary.
 | --- | --- |
 | Third-party slicer profiles and command rules | [SLICER_COMPATIBILITY.md](SLICER_COMPATIBILITY.md) |
 | Web/API architecture and first-class product requirements | [WEB_UI.md](WEB_UI.md) |
+| Network trust model: listeners, routes, authentication and the activity record | [SECURITY_MODEL.md](SECURITY_MODEL.md) |
 | Cura discovery and local printing internals | [CURA_INTEGRATION.md](CURA_INTEGRATION.md) |
 | Touchscreen parity | [STOCK_UI_COVERAGE.md](STOCK_UI_COVERAGE.md) |
 | Touchscreen host-capture procedure | [TOUCHSCREEN_SCREEN_CATALOG.md](TOUCHSCREEN_SCREEN_CATALOG.md) |
