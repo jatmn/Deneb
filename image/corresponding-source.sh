@@ -89,9 +89,10 @@ tar -xzOf "$build/notices.tar.gz" deneb/SOURCE-OFFER.txt > "$out/SOURCE-OFFER.tx
 grep -Fxq "Deneb $deneb" "$out/SOURCE-OFFER.txt" || die 'the offer names another Deneb revision'
 
 cat > "$out/README.txt" <<EOF
-Complete corresponding source of the Deneb image build of Deneb revision
-$deneb. SOURCE-OFFER.txt is the offer in the image, and notices.tar.gz holds
-the licences and notices the image installs under /usr/share/doc/deneb.
+Complete corresponding source of the Deneb image built from Deneb revision
+$deneb.
+SOURCE-OFFER.txt is the offer in the image, and notices.tar.gz holds the
+licences and notices the image installs under /usr/share/doc/deneb.
 
 dl/                          every upstream archive of an installed package,
                              as the build used it (sources.json names them
