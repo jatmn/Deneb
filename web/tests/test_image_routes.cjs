@@ -14,7 +14,6 @@ const os = require('node:os');
 const path = require('node:path');
 const tls = require('node:tls');
 const server = require('./image_server.cjs');
-const { unusedPort } = server;
 
 const [api, lighttpd, px5g] = process.argv.slice(2);
 const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
@@ -77,9 +76,6 @@ async function run() {
     assert.equal(identity.publicKey.asymmetricKeyDetails.namedCurve, 'prime256v1');
     assert.equal(identity.subjectAltName, 'DNS:deneb.local');
 
-    const port = await unusedPort();
-    let tlsPort;
-    do { tlsPort = await unusedPort(); } while (tlsPort === port);
     const socket = path.join(root, 'api.sock');
     const www = path.join(root, 'www');
     for (const name of ['tmp', 'catalog'])
@@ -87,7 +83,8 @@ async function run() {
     const staged = path.resolve(path.dirname(api), 'image-www');
     fs.cpSync(staged, www, { recursive: true });
     fs.writeFileSync(path.join(www, 'private.conf'), 'private');
-    const conf = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8')
+    const installed = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8');
+    const configure = (port, tlsPort) => installed
         .replace('server.port = 80', 'server.port = ' + port)
         .replace('server.bind = "0.0.0.0"', 'server.bind = "127.0.0.1"')
         .replace('":443"', '"127.0.0.1:' + tlsPort + '"')
@@ -95,9 +92,8 @@ async function run() {
         .replace('/www/deneb', www)
         .replaceAll('/var/run/deneb-api.sock', socket)
         .replace('mod_mbedtls', px5g ? 'mod_mbedtls' : 'mod_openssl');
-    fs.writeFileSync(path.join(root, 'test.conf'), conf);
     await start(api, [], log => log.includes('deneb-api: listening on api.sock'));
-    await start(lighttpd, ['-D', '-f', 'test.conf'], log => log.includes('server started'));
+    const { port, tlsPort } = await server.startProxy(root, children, lighttpd, configure);
 
     // Raw requests keep the request target exactly as written.
     function send(secure, head, body = '') {
@@ -122,7 +118,9 @@ async function run() {
                     headers[name] = headers[name] === undefined ? line.slice(at + 1).trim()
                         : headers[name] + ', ' + line.slice(at + 1).trim();
                 }
-                resolve({ status: Number(lines[0].split(' ')[1]), headers, body: text.slice(split + 4) });
+                // head keeps the status line and headers for failure reports.
+                resolve({ status: Number(lines[0].split(' ')[1]), headers, body: text.slice(split + 4),
+                    head: split < 0 ? text : text.slice(0, split) });
             });
             conn.once(secure ? 'secureConnect' : 'connect', () => conn.end(head + body));
         });
@@ -138,14 +136,18 @@ async function run() {
             Object.entries(all).map(([name, value]) => name + ': ' + value + '\r\n').join('') + '\r\n';
         return send(secure, head, body);
     }
+    // A failure names the reply it saw, or that none came.
+    const shown = (reply, what) => what + ' replied ' +
+        (reply.head ? JSON.stringify(reply.head.slice(0, 400)) : 'nothing before the connection ended');
     // lighttpd's own refusals are HTML. The API always answers JSON or SSE.
     const refusedByProxy = (reply, what) => {
-        assert.equal(reply.status, 403, what);
-        assert.match(reply.headers['content-type'] ?? '', /^text\/html/, what);
+        assert.equal(reply.status, 403, shown(reply, what));
+        assert.match(reply.headers['content-type'] ?? '', /^text\/html/, shown(reply, what));
     };
     const reachedApi = (reply, what) => {
-        assert.match(reply.headers['content-type'] ?? '', /^(application\/json|text\/event-stream)/, what);
-        assert.notEqual(reply.status, 413, what);
+        assert.match(reply.headers['content-type'] ?? '', /^(application\/json|text\/event-stream)/,
+            shown(reply, what));
+        assert.notEqual(reply.status, 413, shown(reply, what));
     };
     // HSTS would turn a self-signed or replaced certificate into a hard
     // failure with no way past it. No route sets a cookie.
@@ -342,6 +344,9 @@ async function run() {
 
 run().catch(error => {
     console.error(error);
+    // The server logs show what the API and lighttpd saw before the failure.
+    for (const child of children)
+        console.error('--- ' + path.basename(child.spawnfile) + ' stderr\n' + child.log());
     process.exitCode = 1;
 }).finally(async () => {
     for (const child of children.reverse()) {

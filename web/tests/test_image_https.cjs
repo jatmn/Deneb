@@ -14,7 +14,6 @@ const path = require('node:path');
 const { handshake, refuses, PROTOCOL_VERSION } = require('./tls_probe.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const server = require('./image_server.cjs');
-const { unusedPort } = server;
 
 const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin-pages-fixture')] = process.argv.slice(2);
 const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
@@ -75,9 +74,6 @@ async function run() {
     fs.symlinkSync(dir, path.join(root, 'link'));
     certificate(path.join(root, 'link'), false);
 
-    const port = await unusedPort();
-    let tlsPort;
-    do { tlsPort = await unusedPort(); } while (tlsPort === port);
     const socket = path.join(root, 'api.sock');
     const www = path.join(root, 'www/deneb');
     for (const dir of ['www', 'etc/config', 'etc/init.d', 'sbin', 'bin', 'usr/share/deneb/www', 'usr/share/deneb/empty'])
@@ -129,7 +125,8 @@ touch changed
     for (const name of ['index.html', 'maintenance.html', 'assets'])
         fs.cpSync(path.join(staged, name), path.join(www, name), {recursive: true});
     fs.writeFileSync(path.join(www, 'test.conf'), 'private');
-    const conf = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8')
+    const installed = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8');
+    const configure = (port, tlsPort) => installed
         .replace('server.port = 80', 'server.port = ' + port)
         .replace('server.bind = "0.0.0.0"', 'server.bind = "127.0.0.1"')
         .replace('":443"', '"127.0.0.1:' + tlsPort + '"')
@@ -137,13 +134,6 @@ touch changed
         .replace('/www/deneb', www)
         .replaceAll('/var/run/deneb-api.sock', socket)
         .replace('mod_mbedtls', px5g ? 'mod_mbedtls' : 'mod_openssl');
-    fs.writeFileSync(path.join(root, 'test.conf'), conf);
-    const check = spawnSync(lighttpd, ['-tt', '-f', 'test.conf'], { cwd: root });
-    assert.equal(check.status, 0, check.stderr.toString());
-    fs.writeFileSync(path.join(root, 'broken.pem'), 'incomplete');
-    fs.writeFileSync(path.join(root, 'broken.conf'), conf.replace(dir + '/server.pem', path.join(root, 'broken.pem')));
-    const broken = spawnSync(lighttpd, ['-tt', '-f', 'broken.conf'], { cwd: root });
-    assert.notEqual(broken.status, 0, 'lighttpd accepted an unusable TLS identity');
 
     async function startApi() {
         // After SIGKILL the stale socket path alone cannot signal readiness.
@@ -152,9 +142,16 @@ touch changed
         return child;
     }
     let owner = await startApi();
-    const proxy = await start(lighttpd, ['-D', '-f', 'test.conf'], log => log.includes('server started'));
+    const { proxy, port, tlsPort } = await server.startProxy(root, children, lighttpd, configure);
+    const conf = fs.readFileSync(path.join(root, 'test.conf'), 'utf8');
+    const check = spawnSync(lighttpd, ['-tt', '-f', 'test.conf'], { cwd: root });
+    assert.equal(check.status, 0, check.stderr.toString());
+    fs.writeFileSync(path.join(root, 'broken.pem'), 'incomplete');
+    fs.writeFileSync(path.join(root, 'broken.conf'), conf.replace(dir + '/server.pem', path.join(root, 'broken.pem')));
+    const broken = spawnSync(lighttpd, ['-tt', '-f', 'broken.conf'], { cwd: root });
+    assert.notEqual(broken.status, 0, 'lighttpd accepted an unusable TLS identity');
     const base = descriptors(owner);
-    const proxyBase = descriptors(proxy);
+    const proxyBase = sockets(proxy);
 
     function request(secure, url, method = 'GET', body = '', headers = {}, trusted = true, hold = false) {
         return new Promise((resolve, reject) => {
@@ -457,16 +454,24 @@ touch changed
     // Free print storage uses the stager's rule: available space less 1 MiB.
     assert.equal((await request(false, storage, 'GET', '', {'X-Deneb-HTTPS': '1'})).status, 403);
     assert.equal((await request(true, storage + '?all=1')).status, 400);
-    // Other writers on the host can change the volume, so bracket the reading.
-    const room = () => { const v = fs.statfsSync(root); return v.bavail * v.bsize - 1024 * 1024; };
-    const before = room();
-    const space = await request(true, storage);
-    const after = room();
-    assert.equal(space.status, 200);
-    assert.match(space.headers['cache-control'], /no-store/);
-    const {free_bytes: free} = JSON.parse(space.data);
-    assert.ok(Number.isSafeInteger(free) && free >= Math.max(0, Math.min(before, after)) &&
-        free <= Math.max(0, before, after), [before, free, after].join(' '));
+    // Other writers on the host can change the volume during a request, and
+    // tests running in parallel can do so on every request. An answer counts
+    // when it lies between the readings just before and after it.
+    // test_storage_upload.c checks the exact 1 MiB reserve.
+    const room = () => { const v = fs.statfsSync(root); return Math.max(0, v.bavail * v.bsize - 1024 * 1024); };
+    const readings = [];
+    for (let attempt = 0; attempt < 20; ++attempt) {
+        const before = room();
+        const space = await request(true, storage);
+        const after = room();
+        assert.equal(space.status, 200);
+        assert.match(space.headers['cache-control'], /no-store/);
+        const {free_bytes: free} = JSON.parse(space.data);
+        assert.ok(Number.isSafeInteger(free), space.data);
+        readings.push([before, free, after].join(' '));
+        if (free >= Math.min(before, after) && free <= Math.max(before, after)) break;
+        assert.notEqual(attempt, 19, 'free space was never between its readings: ' + readings.join(', '));
+    }
     const reservation = await reserve();
     assert.equal(reservation.status, 200);
     const {key} = JSON.parse(reservation.data);
@@ -617,6 +622,16 @@ touch changed
     function descriptors(child) {
         return fs.readdirSync('/proc/' + child.pid + '/fd').length;
     }
+    // lighttpd logs "server started" before it opens its event and splice
+    // descriptors, and its stat cache keeps static files open for seconds.
+    // Its sockets alone show the client and API connections it holds.
+    function sockets(child) {
+        const dir = '/proc/' + child.pid + '/fd';
+        return fs.readdirSync(dir).filter(fd => {
+            try { return fs.readlinkSync(path.join(dir, fd)).startsWith('socket:'); }
+            catch { return false; }
+        }).length;
+    }
     async function until(check, reason) {
         for (let i = 0; i < 300; ++i) {
             if (check()) return;
@@ -637,11 +652,11 @@ touch changed
         assert.match(full.headers['cache-control'], /no-store/);
         return streams;
     }
-    await until(() => descriptors(owner) === base && descriptors(proxy) === proxyBase,
+    await until(() => descriptors(owner) === base && sockets(proxy) === proxyBase,
         'prior requests did not drain before opening streams');
     const streams = await connectFour();
     assert.equal(descriptors(owner), base + 4);
-    assert.ok(descriptors(proxy) >= proxyBase + 4);
+    assert.ok(sockets(proxy) >= proxyBase + 4);
     fs.writeFileSync(path.join(root, 'hold'), '');
     const slow = password(issue() + '\ntest example');
     slow.catch(() => {});
@@ -659,7 +674,7 @@ touch changed
     fs.unlinkSync(path.join(root, 'hold'));
     assert.equal((await slow).status, 200);
     for (const stream of streams) stream.destroy();
-    await until(() => descriptors(owner) === base && descriptors(proxy) === proxyBase,
+    await until(() => descriptors(owner) === base && sockets(proxy) === proxyBase,
         'first disconnect did not release API and proxy descriptors');
 
     for (const signal of ['SIGTERM', 'SIGKILL']) {
@@ -673,7 +688,7 @@ touch changed
         assert.match(help.data, /Check the printer screen/);
         assert.equal(help.headers['cache-control'], 'no-store');
         await until(() => interrupted.every(stream => stream.destroyed) &&
-            descriptors(proxy) === proxyBase, signal + ' retained a stream');
+            sockets(proxy) === proxyBase, signal + ' retained a stream');
 
         owner = await startApi();
         const reconnected = await connectFour();
@@ -690,7 +705,7 @@ touch changed
         assert.equal(curaPoll.status, 200);
         assert.equal(curaPoll.data, '[]');
         for (const stream of reconnected) stream.destroy();
-        await until(() => descriptors(owner) === base && descriptors(proxy) === proxyBase,
+        await until(() => descriptors(owner) === base && sockets(proxy) === proxyBase,
             'reconnect after ' + signal + ' did not release API and proxy descriptors');
     }
 
@@ -754,6 +769,9 @@ touch changed
 
 run().catch(error => {
     console.error(error);
+    // The server logs show what the API and lighttpd saw before the failure.
+    for (const child of children)
+        console.error('--- ' + path.basename(child.spawnfile) + ' stderr\n' + child.log());
     process.exitCode = 1;
 }).finally(async () => {
     for (const child of children.reverse()) {
