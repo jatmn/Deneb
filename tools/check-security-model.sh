@@ -564,6 +564,12 @@ selftest() {
     echo 'server.max-request-size = 65536' >>"$fixture/image/packages/deneb-web/files/preview.conf"
     expect_failure 'a second preview request limit' 'could not read preview request limit'
 
+    # No preview default at all also fails: lighttpd would then accept its
+    # own unbounded default, which the model does not describe.
+    seed preview-no-default
+    sed -i '/^server\.max-request-size/d' "$fixture/image/packages/deneb-web/files/preview.conf"
+    expect_failure 'a preview configuration without a request limit' 'could not read preview request limit'
+
     seed badge
     sed -i 's/now\.tv_sec - stamp < 15;/now.tv_sec - stamp < 30;/' "$fixture/common/print/remote_activity.h"
     expect_failure 'a longer LAN badge' "facts: the sources have 'badge-seconds 30'"
