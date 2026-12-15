@@ -35,10 +35,11 @@ static int temp_actions_allowed(void)
 }
 #endif
 
-static void set_celsius_label(lv_obj_t *label, float temp)
+static void set_celsius_label(lv_obj_t *label, float temp, bool available)
 {
-    char text[16];
-    snprintf(text, sizeof(text), "%.0f\u00b0C", temp);
+    char text[16] = "--";
+    if (available)
+        snprintf(text, sizeof(text), "%.0f\u00b0C", temp);
     const char *current = lv_label_get_text(label);
     if (!current || strcmp(current, text) != 0)
         lv_label_set_text(label, text);
@@ -54,8 +55,8 @@ static void show_reading(lv_obj_t *current, lv_obj_t *target, lv_obj_t *bar,
         lv_obj_set_hidden(bar, true);
         return;
     }
-    set_celsius_label(current, measured);
-    set_celsius_label(target, requested);
+    set_celsius_label(current, measured, true);
+    set_celsius_label(target, requested, true);
     lv_obj_set_hidden(bar, false);
     int max = lv_bar_get_max_value(bar);
     lv_bar_set_value(bar, measured <= 0 ? 0 : measured >= max ? max : (int)measured, LV_ANIM_OFF);
@@ -81,14 +82,17 @@ static void update_temperatures(void)
                  available ? s->bed_temp_set : 0);
 }
 #else
-/* Live temperature update from backend */
+/* Only the current readings come from the service. The slider targets
+ * are local selections and must survive a missed reading. */
 static void update_temperatures(void)
 {
     const printer_state_t *s = backend_get_state();
     if (nozzle_cur_label)
-        set_celsius_label(nozzle_cur_label, s->nozzle_temp_cur);
+        set_celsius_label(nozzle_cur_label, s->nozzle_temp_cur,
+                          s->connected && !s->nozzle_temp_missing);
     if (bed_cur_label)
-        set_celsius_label(bed_cur_label, s->bed_temp_cur);
+        set_celsius_label(bed_cur_label, s->bed_temp_cur,
+                          s->connected && !s->bed_temp_missing);
 }
 
 static void nozzle_slider_cb(lv_event_t *e)
