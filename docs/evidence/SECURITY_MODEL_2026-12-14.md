@@ -105,7 +105,8 @@ on the installed image, a write route losing authentication, a new
 unauthenticated route, an administration route without authentication,
 a `zmq_bind` to `tcp://*` in a new file, a second `bind` in a reviewed
 file, the Web API proxied over HTTP, another material upload limit,
-a longer LAN badge, another default SSH password and a route deleted
+an upload limit under a prefix URL rule, an upload limit in the preview
+configuration, a longer LAN badge, another default SSH password and a route deleted
 from the model. The unchanged copy passed.
 
 ```sh
