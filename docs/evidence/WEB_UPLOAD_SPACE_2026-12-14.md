@@ -1,8 +1,9 @@
 # Free print storage before a browser upload
 
-**SOURCE + HOST** on 2026-12-14. Tests used temporary directories, the
-local HTTPS proxy, the stub backend and simulated browser controls. No
-printer was used.
+**SOURCE + HOST** on 2026-12-14. The original tests used temporary
+directories, a local HTTPS proxy, the stub backend and simulated browser
+controls. A **HOST** test on 2026-12-15 exercised the image storage reader
+with a simulated card. Neither run used a printer.
 
 ## Behavior
 
