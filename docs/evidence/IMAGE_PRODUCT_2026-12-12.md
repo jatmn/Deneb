@@ -85,6 +85,49 @@ list. A newer commit with a changed archive helper failed before the
 helper ran or an inventory was published. Restoring the matching helper
 allowed the older build's inventory to succeed.
 
+### Source records and kernel identity on 2026-12-14
+
+Status: **HOST** and **SOURCE** only. No OpenWrt build ran locally and
+nothing was published.
+
+The CI artifacts of `e0fe884` and `6fef9f6` were inspected offline. Both
+initramfs APK databases list 100 packages, each with a license field and an
+origin. Every origin maps to an OpenWrt recipe under `package/`, a feed
+recipe or a Deneb recipe. OpenWrt 25.12.6 writes feed origins as
+`feeds/packages/feeds/packages/PATH`. Its CycloneDX option
+(`CONFIG_JSON_CYCLONEDX_SBOM`, off in this build) records names, versions,
+split license words and CPE identifiers. It has no source location or
+archive hash, and it adds a random serial number and the current time, so
+Deneb does not use it.
+
+The kernels of both builds contain `Linux version 6.12.112
+(runner@ip-10-0-129-94)` and `(runner@ip-10-0-142-50)`. The kernel
+timestamp comes from the OpenWrt revision and was the same in both.
+`CONFIG_KERNEL_BUILD_USER` and `CONFIG_KERNEL_BUILD_DOMAIN` were empty, so
+Linux recorded the runner's user and host name. The build now sets
+OpenWrt's buildbot values `builder` and `buildhost` and fails unless the
+shipped kernel names `builder@buildhost`. The check rejected the
+`e0fe884` image and accepted a copy with the banner replaced.
+
+`/etc/apk/keys/public-key.pem` differs between the two images: OpenWrt
+makes a new package signing key for each build and `base-files` installs
+its public half. The RAM image hash, and with it the build identifier in
+`build.json`, therefore still changes between builds of one commit. The
+Deneb version string is the 12-character commit, and the remaining
+inventory files take no time, host or path. Two builds of the same commit
+have not been compared.
+
+[The inventory self-test](../../image/inventory-selftest.sh) passed with a
+synthetic package scan, archives and feed link. It checked recipe and
+archive records for OpenWrt, feed, Deneb, kernel, C library and compiler
+runtime packages, the SPDX locators and `SOURCES.txt` lines. It rejected a
+missing or empty license, a missing, private, parent or unknown origin, a
+recipe named only in description text, an unknown toolchain package, a
+missing or linked archive, a moved feed link, conflicting archives, a
+missing package scan, a missing `sources.json` and records with a missing
+recipe, an archive without a digest, an extra or missing package or an
+extra field.
+
 ## Remaining gates
 
 **BLOCKED** for an installed updater. The USB page only identifies

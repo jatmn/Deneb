@@ -149,13 +149,13 @@ cat > apk <<'APK'
 #!/usr/bin/env bash
 set -eu
 expected=(--root installed-root --no-network --no-logfile --repositories-file /dev/null
-          query --from installed --installed --format json --fields name,version,arch,license '*')
+          query --from installed --installed --format json --fields "${FIELDS:-name,version,arch,license}" '*')
 [[ $# == "${#expected[@]}" ]]
 for arg in "${expected[@]}"; do
     [[ $1 == "$arg" ]]
     shift
 done
-cat query.json
+cat "${QUERY:-query.json}"
 exit "$result"
 APK
 chmod +x apk
@@ -175,6 +175,170 @@ for filter in '[]' '{}' '.,.' '.[0].name="bad name"' '.[0].version="bad version"
     jq "$filter" original > query.json
     if collect 0 >/dev/null 2>&1; then exit 1; fi
 done
+# A missing or empty license label stops the build.
+for filter in 'del(.[0].license)' '.[0].license=""' '.[0].license=null'; do
+    jq "$filter" original > query.json
+    if collect 0 >/dev/null 2>collect.log; then exit 1; fi
+    grep -Fq 'missing license for libstdcpp6' collect.log
+done
+cp original query.json
+# Source records: an OpenWrt package scan, upstream archives and feed links
+# laid out as OpenWrt 25.12 leaves them in its work directory.
+mkdir -p srcwork/tmp srcwork/dl srcwork/feeds/packages/net/lighttpd srcwork/package/feeds/packages
+ln -s ../../../feeds/packages/net/lighttpd srcwork/package/feeds/packages/lighttpd
+cat > srcwork/tmp/.packageinfo <<'INFO'
+Source-Makefile: package/utils/busybox/Makefile
+Build-Depends: decoy
+
+Package: busybox
+Version: 1.1-r1
+Source: busybox-1.1.tar.bz2
+License: GPL-2.0-only
+Description: The Swiss Army Knife.
+Source-Makefile: package/decoy/Makefile
+Package: decoy
+Source: decoy.tar.gz
+@@
+Config:
+Source: decoy.tar.gz
+@@
+
+Package: busybox-selinux
+Version: 1.1-r1
+Source: busybox-1.1.tar.bz2
+Description: Variant
+@@
+
+Source-Makefile: package/libs/toolchain/Makefile
+
+Package: libc
+Source:
+Description: C library
+@@
+
+Package: libstdcpp
+ABI-Version: 6
+Source:
+Description: C++ library
+@@
+
+Package: libfoo
+Source:
+Description: Unknown runtime
+@@
+
+Source-Makefile: package/kernel/linux/Makefile
+
+Package: kernel
+Source:
+Description: Kernel
+@@
+
+Package: kmod-x
+Source:
+Description: Module
+@@
+
+Source-Makefile: package/feeds/packages/lighttpd/Makefile
+
+Package: lighttpd
+Source: lighttpd-1.4.tar.xz
+Description: Web server
+@@
+
+Source-Makefile: package/deneb/deneb-ui/Makefile
+
+Package: deneb-ui
+Source:
+Description: UI
+@@
+
+Source-Makefile: package/deneb/deneb-dfsvc/Makefile
+
+Package: deneb-dfsvc
+Source: mbedtls-4.tar.bz2
+Description: Connector
+@@
+INFO
+for archive in busybox-1.1.tar.bz2 gcc-3.tar.xz musl-1.2.tar.gz linux-6.1.tar.xz lighttpd-1.4.tar.xz \
+               mbedtls-4.tar.bz2 decoy.tar.gz; do
+    echo "$archive" > "srcwork/dl/$archive"
+done
+digest() { sha256sum < "srcwork/dl/$1" | cut -c1-64; }
+sources_for() { result=0 FIELDS=name,origin QUERY="$1" bash "$here/inventory.sh" --sources ./apk installed-root srcwork "$2"; }
+cat > all-query.json <<'JSON'
+[
+ {"name":"lighttpd","origin":"feeds/packages/feeds/packages/net/lighttpd"},
+ {"name":"busybox","origin":"feeds/base/utils/busybox"},
+ {"name":"deneb-dfsvc","origin":"feeds/base/deneb/deneb-dfsvc"},
+ {"name":"deneb-ui","origin":"feeds/base/deneb/deneb-ui"},
+ {"name":"kernel","origin":"feeds/base/kernel/linux"},
+ {"name":"kmod-x","origin":"feeds/base/kernel/linux"},
+ {"name":"libc","origin":"feeds/base/libs/toolchain"},
+ {"name":"libstdcpp6","origin":"feeds/base/libs/toolchain"}
+]
+JSON
+jq -S '[.[] | {name, version:"1-r1", arch:"mipsel_24kc", license:"MIT"}] | sort_by(.name) |
+       map(if .name == "kernel" then .version = "6.1~abc-r1" elif .name == "kmod-x" then .version = "6.1-r1"
+           elif .name == "libc" then .version = "1.2-r5" elif .name == "libstdcpp6" then .version = "3-r5"
+           elif .name == "busybox" then .version = "1.1-r1" elif .name == "lighttpd" then .version = "1.4-r1"
+           else . end)' all-query.json > all-packages.json
+sources_for all-query.json all-packages.json > all-sources.json
+jq -e --arg busybox "$(digest busybox-1.1.tar.bz2)" --arg linux "$(digest linux-6.1.tar.xz)" \
+      --arg musl "$(digest musl-1.2.tar.gz)" --arg gcc "$(digest gcc-3.tar.xz)" \
+      --arg lighttpd "$(digest lighttpd-1.4.tar.xz)" --arg mbedtls "$(digest mbedtls-4.tar.bz2)" '. == [
+    {name:"busybox",recipe:"openwrt:package/utils/busybox",archive:"busybox-1.1.tar.bz2",sha256:$busybox},
+    {name:"deneb-dfsvc",recipe:"deneb:image/packages/deneb-dfsvc",archive:"mbedtls-4.tar.bz2",sha256:$mbedtls},
+    {name:"deneb-ui",recipe:"deneb:image/packages/deneb-ui",archive:null,sha256:null},
+    {name:"kernel",recipe:"openwrt:package/kernel/linux",archive:"linux-6.1.tar.xz",sha256:$linux},
+    {name:"kmod-x",recipe:"openwrt:package/kernel/linux",archive:"linux-6.1.tar.xz",sha256:$linux},
+    {name:"libc",recipe:"openwrt:package/libs/toolchain",archive:"musl-1.2.tar.gz",sha256:$musl},
+    {name:"libstdcpp6",recipe:"openwrt:package/libs/toolchain",archive:"gcc-3.tar.xz",sha256:$gcc},
+    {name:"lighttpd",recipe:"packages:net/lighttpd",archive:"lighttpd-1.4.tar.xz",sha256:$lighttpd}]' \
+    all-sources.json >/dev/null
+reject_sources() {
+    if sources_for "${3:-bad-query.json}" "${4:-all-packages.json}" >/dev/null 2>sources.log ||
+       ! grep -Fq -- "$2" sources.log; then
+        echo "Expected source rejection: $1, $2" >&2
+        cat sources.log >&2
+        exit 1
+    fi
+}
+for case in 'del(.[1].origin)|missing origin' '.[1].origin="/private/src"|private origin' \
+            '.[1].origin="feeds/base/../x"|parent origin' '.[1:]|missing package' \
+            '. + [{name:"extra",origin:"feeds/base/x"}]|extra package'; do
+    jq "${case%|*}" all-query.json > bad-query.json
+    reject_sources "${case#*|}" 'installed origins disagree with packages.json'
+done
+jq '.[1].origin="feeds/other/utils/busybox"' all-query.json > bad-query.json
+reject_sources 'unknown feed' 'unknown origin for busybox'
+jq '.[1].origin="feeds/base/utils/unscanned"' all-query.json > bad-query.json
+reject_sources 'unscanned recipe' 'no scanned recipe for busybox'
+jq '.[1].origin="feeds/base/decoy"' all-query.json > bad-query.json
+reject_sources 'description text is not a recipe' 'no scanned recipe for busybox'
+jq '.[6].name="libfoo"' all-query.json > bad-query.json
+jq '.[5].name="libfoo"' all-packages.json > bad-packages.json
+reject_sources 'unknown toolchain package' 'no toolchain archive rule for libfoo' bad-query.json bad-packages.json
+mv srcwork/dl/linux-6.1.tar.xz saved-archive
+reject_sources 'missing archive' 'missing upstream archive linux-6.1.tar.xz for kernel' all-query.json
+ln -s ../../saved-archive srcwork/dl/linux-6.1.tar.xz
+reject_sources 'linked archive' 'missing upstream archive linux-6.1.tar.xz for kernel' all-query.json
+rm srcwork/dl/linux-6.1.tar.xz
+mv saved-archive srcwork/dl/linux-6.1.tar.xz
+mkdir srcwork/feeds/packages/net/other
+ln -sfn ../../../feeds/packages/net/other srcwork/package/feeds/packages/lighttpd
+reject_sources 'moved feed link' 'feed recipe for lighttpd does not resolve' all-query.json
+ln -sfn ../../../feeds/packages/net/lighttpd srcwork/package/feeds/packages/lighttpd
+cp srcwork/tmp/.packageinfo saved-info
+sed -i 's/^Source: busybox-1.1.tar.bz2$/Source: busybox-1.2.tar.bz2/;T;:a;n;ba' srcwork/tmp/.packageinfo
+reject_sources 'conflicting archives' 'conflicting archives for package/utils/busybox' all-query.json
+rm srcwork/tmp/.packageinfo
+reject_sources 'no package scan' 'missing OpenWrt package scan' all-query.json
+mv saved-info srcwork/tmp/.packageinfo
+sources_for all-query.json all-packages.json | cmp all-sources.json -
+# The build artifact records the two fixture packages.
+jq '[.[] | select(.name == "busybox" or .name == "libstdcpp6")]' all-query.json > build-query.json
+sources_for build-query.json build/packages.json > build/sources.json
 run() { bash "$here/inventory.sh" build "$1"; }
 seal_build() {
     (cd build && rm -f SHA256SUMS && sha256sum -- * > ../sums && mv ../sums SHA256SUMS)
@@ -210,7 +374,7 @@ reject_new no_package_checksum
 cat original.sums original.sums > build/SHA256SUMS
 reject_new duplicate_checksum
 cp original.sums build/SHA256SUMS
-for file in "$ram" "$manifest" openwrt.config build-metadata.txt; do
+for file in "$ram" "$manifest" openwrt.config build-metadata.txt sources.json; do
     cp "build/$file" backup
     # Change a byte without changing the size so the hash must detect it.
     printf X | dd of="build/$file" conv=notrunc status=none
@@ -237,9 +401,61 @@ echo 'deneb_commit=' >> build/build-metadata.txt
 seal_build
 reject_new duplicate_revision
 mv backup build/build-metadata.txt
+# Source records must cover exactly the installed packages, each with a
+# recipe, and name an archive only together with its digest.
+cp build/sources.json saved-sources
+rm build/sources.json
+seal_build
+reject_new no_sources 'missing sources.json'
+bad_sources=0
+for filter in '.[0].recipe=null' '.[0].recipe="openwrt:../x"' '.[0].recipe="other:package/x"' \
+              '.[0].sha256=null' '.[0].archive=null' '.[0].sha256="00"' '.[0].archive="../x"' \
+              '.[1:]' '. + [.[0]]' 'reverse' '.[0].extra=1'; do
+    jq "$filter" saved-sources > build/sources.json
+    seal_build
+    reject_new "sources-$((++bad_sources))"
+    grep -Eq 'invalid source record|disagree with installed packages|not in projected form' rejection.log
+done
+jq '.[0].license=null' build/packages.json > saved-packages
+mv build/packages.json saved-installed
+mv saved-packages build/packages.json
+seal_build
+reject_new null_license
+grep -Fq 'missing license for busybox' rejection.log
+mv saved-installed build/packages.json
+mv saved-sources build/sources.json
 seal_build
 run a
 [[ ! -e a/source-tree.sh ]]
+cmp build/sources.json a/sources.json
+[[ $(jq -r .sha256.sources a/build.json) == "$(sha256sum < a/sources.json | cut -c1-64)" ]]
+grep -Fxq "$(sha256sum < a/sources.json | cut -c1-64)  sources.json" a/SHA256SUMS
+pins=$(git -C "$here" show "$commit:image/openwrt-pin.sh")
+openwrt_rev=$(sed -n 's/^OPENWRT_COMMIT=//p' <<< "$pins")
+jq -e --arg openwrt "$openwrt_rev" --arg commit "$commit" \
+      --arg busybox "$(digest busybox-1.1.tar.bz2)" --arg gcc "$(digest gcc-3.tar.xz)" '
+    .packages[0].downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)" and
+    .packages[1].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#package/utils/busybox" and
+    .packages[1].sourceInfo == "Recipe archive busybox-1.1.tar.bz2 SHA-256 \($busybox)" and
+    .packages[2].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#package/libs/toolchain" and
+    .packages[2].sourceInfo == "Recipe archive gcc-3.tar.xz SHA-256 \($gcc)"' a/packages.spdx.json >/dev/null
+grep -Fxq "busybox 1.1-r1 | GPL-2.0-only | https://github.com/openwrt/openwrt/tree/$openwrt_rev/package/utils/busybox | busybox-1.1.tar.bz2 $(digest busybox-1.1.tar.bz2)" a/SOURCES.txt
+grep -Fxq "libstdcpp6 3~git | MIT Zlib | https://github.com/openwrt/openwrt/tree/$openwrt_rev/package/libs/toolchain | gcc-3.tar.xz $(digest gcc-3.tar.xz)" a/SOURCES.txt
+# Every other locator form: feed and Deneb recipes, and recipe files only.
+jq '[.[] | select(.name == "deneb-ui" or .name == "lighttpd") | .name |= sub("deneb-ui"; "busybox") | .name |= sub("lighttpd"; "libstdcpp6")]' \
+    all-sources.json > build/sources.json
+seal_build
+run locators
+feed_rev=$(sed -n 's/^OPENWRT_PACKAGES_FEED_COMMIT=//p' <<< "$pins")
+jq -e --arg feed "$feed_rev" --arg commit "$commit" '
+    .packages[1].downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)#image/packages/deneb-ui" and
+    .packages[1].sourceInfo == "Recipe files only" and
+    .packages[2].downloadLocation == "git+https://github.com/openwrt/packages.git@\($feed)#net/lighttpd"' \
+    locators/packages.spdx.json >/dev/null
+grep -Fxq "busybox 1.1-r1 | GPL-2.0-only | https://github.com/jatmn/Deneb/tree/$commit/image/packages/deneb-ui | recipe files only" locators/SOURCES.txt
+grep -Fq "libstdcpp6 3~git | MIT Zlib | https://github.com/openwrt/packages/tree/$feed_rev/net/lighttpd | lighttpd-1.4.tar.xz " locators/SOURCES.txt
+cp a/sources.json build/sources.json
+seal_build
 [[ $(jq -r .sha256.deneb_source a/build.json) == "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)" ]]
 grep -Fxq "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)  deneb-source.tar.gz" a/SHA256SUMS
 gzip -dc a/deneb-source.tar.gz > sources.tar
@@ -312,13 +528,12 @@ for label in 'a/../b' 'src/private/path' 'MIT..Zlib' 'MIT/' 'MIT//Zlib' 'Unrecog
     jq --arg label "$label" '.[0].license=$label' original > query.json
     collect 0 | jq -e '.[1].license == "[filtered]"' >/dev/null
 done
-jq 'del(.[0].license) | .[1].license="/private/src"' original > query.json
+jq '.[1].license="/private/src"' original > query.json
 collect 0 > build/packages.json
 seal_build
 run unknown
-jq -e '.[0].license == "[filtered]" and .[1].license == null' unknown/packages.json >/dev/null
-jq -e '.packages[1].licenseComments == "APK license field: [filtered]" and
-       .packages[2].licenseComments == "APK license field: unavailable"' unknown/packages.spdx.json >/dev/null
+jq -e '.[0].license == "[filtered]" and .[1].license == "MIT Zlib"' unknown/packages.json >/dev/null
+jq -e '.packages[1].licenseComments == "APK license field: [filtered]"' unknown/packages.spdx.json >/dev/null
 jq -e 'all(.packages[]; .licenseDeclared=="NOASSERTION")' unknown/packages.spdx.json >/dev/null
 [[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace unknown/packages.spdx.json)" ]]
 jq '.[1].version="2"' a/packages.json > build/packages.json
@@ -444,4 +659,4 @@ run c
 echo 'busybox - 1.2-r1' >> "build/$manifest"
 seal_build
 reject_new d
-echo 'PASS: installed packages, license projection, pinned Deneb sources, reproducibility, profiles and content binding'
+echo 'PASS: installed packages, required licenses, source records, license projection, pinned Deneb sources, reproducibility, profiles and content binding'

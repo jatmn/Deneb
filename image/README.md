@@ -85,10 +85,31 @@ queries the installed APK database offline and checks names and versions
 against the manifest. Both artifacts carry the same checksummed
 `packages.json` with architecture and package license labels. The SPDX
 inventory reports recognized single license identifiers as declared.
-Missing labels are `null`. Unsafe text and slash-separated labels with
-unknown terms appear as `[filtered]` to keep paths out of the inventory.
-Review these packages, compound labels and `NOASSERTION` entries against
-their sources before distribution.
+A package without a license label stops the build. Unsafe text and
+slash-separated labels with unknown terms appear as `[filtered]` to keep
+paths out of the inventory. Review these packages, compound labels and
+`NOASSERTION` entries against their sources before distribution.
+
+Both artifacts also carry `sources.json`. For each installed package it
+records the recipe and, when the recipe fetches one, the upstream archive
+and the SHA-256 of the copy the build used. The build reads the recipe
+from the APK origin and the archive from OpenWrt's package scan. The
+kernel, C library and compiler runtime recipes name no archive, so the
+build records the `linux`, `musl` and `gcc` archives that OpenWrt fetches
+for them. A package without a recipe, or an archive missing from the
+download directory, stops the build. The SPDX inventory gives each recipe
+as a Git location at the OpenWrt, packages feed or Deneb revision.
+`SOURCES.txt` lists every package with its version, license label, recipe
+and archive. The archives are not included. Deneb's patches and
+`build.sh` change some OpenWrt recipes, and the kernel and toolchain also
+use OpenWrt's `target/linux` and `toolchain/` directories. This is a
+source index, not a corresponding-source offer.
+
+The build fixes the kernel's build user and host to OpenWrt's `builder`
+and `buildhost` and fails unless the shipped kernel names them. The
+image still changes between builds of one commit, because OpenWrt
+installs a new package signing key in each build. See the
+[identity check](../docs/evidence/IMAGE_PRODUCT_2026-12-12.md#source-records-and-kernel-identity-on-2026-12-14).
 
 The inventory also includes `deneb-source.tar.gz` with Deneb's application
 sources, patches, image recipe and notices from the recorded Git commit.
