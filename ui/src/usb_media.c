@@ -18,8 +18,10 @@ unsigned long long usb_media_root(const char *drive, char *path, size_t size)
     (void)drive; (void)path; (void)size;
     return 0;
 }
+#ifndef DENEB_RAM_PREVIEW
 int usb_media_export(const char *summary) { (void)summary; return DENEB_EXPORT_NO_USB; }
 int usb_export_child(const char *summary) { (void)summary; return 1; }
+#endif
 int usb_media_import_root(void) { return USB_MEDIA_ABSENT; }
 void usb_media_import_done(int root) { (void)root; }
 void usb_media_publish(const atomic_bool *cancel) { (void)cancel; }
