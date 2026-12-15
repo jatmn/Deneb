@@ -102,8 +102,8 @@ cross-compilations remains unverified.
   toolchain triggers a relink, reusing compiled objects. The wrapper checks
   the MT7688 ABI even for unverified builds.
 
-To refresh dependency receipts, use the first-build flags for ZeroMQ and
-lighttpd and a fresh setup tree for Mbed TLS.
+To refresh dependency receipts, use `--rebuild-zmq` and `--rebuild-lighttpd`.
+For Mbed TLS, use a fresh setup tree.
 
 ## Stock menu compatibility audit
 

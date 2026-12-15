@@ -18,7 +18,10 @@ configuration by build profile.
 | [Interactive RAM preview](../image/README.md#interactive-ram-preview) | **Settings → Access and storage** starts or stops a [read-only HTTPS dashboard](../image/packages/deneb-web/files/preview.conf). It starts off at each boot. Anyone who can reach it can read status, events, version and locale data. No pairing, Cura, uploads or controls. |
 | [Installed service filesystem](../image/README.md#installed-service-filesystem) | Startup enables the [full Web service](../image/packages/deneb-web/files/lighttpd.conf) and Cura discovery. This developer archive cannot be installed on its own. |
 
-The regular preview was [tested over loopback](evidence/INTERACTIVE_RAM_2026-12-13.md).
+**TARGET · Partial.** On one printer the [interactive RAM preview](evidence/INTERACTIVE_RAM_2026-12-13.md#target--attempt-18-reached-the-preview)
+reached setup, live readings and local HTTPS over loopback. A TLS 1.3 test
+client succeeded, but the built-in downloader failed the handshake.
+Access from another device, installation and recovery remain unverified.
 Use the [wired RAM preview](../image/README.md#ethernet-ram-preview)
 for Ethernet testing. The full interface below has **SOURCE + HOST**
 coverage and still needs installed-image verification. The retired two-file
