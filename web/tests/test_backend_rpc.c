@@ -203,9 +203,14 @@ static void test_worst_case_status_event(void)
     state.nozzle_temp_missing = state.bed_temp_missing = true;
     state.time_total = state.time_left = state.pcb_id = INT_MIN;
     state.connected = true;
-    state.is_printing = true; /* "printing": no label is longer */
+    /* "pre_print" (9 bytes) is the longest label. It needs a native job in a
+     * lifecycle request and leaves is_printing "false". A complete identity
+     * ("complete" + "true") is as long as any other identity state. */
+    state.is_printing = false;
+    state.has_native_active = state.native_active = true;
+    snprintf(state.current_req, sizeof(state.current_req), "%s", DENEB_PRINT_REQ_PREPARE);
     state.has_error = state.is_paused = state.topcap_present = false;
-    state.pcb_id_valid = false;
+    state.pcb_id_valid = true;
     /* Pad the route URL until the route fields fill their 255-byte buffer. */
     backend_route.status_url = url;
     backend_route.command_url = "";
@@ -214,10 +219,10 @@ static void test_worst_case_status_event(void)
     memset(url, 'u', (size_t)(255 - base));
     assert(deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route)) == 255);
 
-    assert(!strcmp(backend_zmq_get_status_label(), "printing"));
+    assert(!strcmp(backend_zmq_get_status_label(), DENEB_PRINT_PHASE_NAME_PRE_PRINT));
     size_t len = serialize_status_event(event);
     assert(len > 0 && len == strlen(event));
-    assert(strstr(event, "\"controller_identity\":\"partial\","));
+    assert(strstr(event, "\"controller_identity\":\"complete\","));
     state = saved;
     backend_route = saved_route;
 }
