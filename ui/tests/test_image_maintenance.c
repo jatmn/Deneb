@@ -1,12 +1,34 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
-#define DENEB_USB_ROOTS "usb"
+#include <dirent.h>
+static struct dirent *scan_readdir(DIR *dir);
+#define readdir scan_readdir
+#define DENEB_USB_ROOTS "usb", "other"
 #include "../src/screens/screen_image_update.c"
+#undef readdir
 #include "../src/screens/screen_image_reset.c"
 #include "../src/screens/release_button.h"
 
 #include <assert.h>
 #include <stdio.h>
+
+/* Change the first root while the worker reads the other directory. */
+enum root_change { UNCHANGED, REPLACE, REMOVE, APPEAR };
+static atomic_int change_usb;
+static struct dirent *scan_readdir(DIR *dir)
+{
+    struct dirent *entry = readdir(dir);
+    if (entry && !strcmp(entry->d_name, "unrelated")) {
+        int change = atomic_exchange(&change_usb, UNCHANGED);
+        if (change == REPLACE)
+            assert(!rename("usb", "detached"));
+        if (change == REMOVE)
+            assert(!rmdir("usb"));
+        if (change == REPLACE || change == APPEAR)
+            assert(!mkdir("usb", 0700));
+    }
+    return entry;
+}
 
 static void write_fixture(const char *name, const char *bytes, size_t length)
 {
@@ -133,9 +155,23 @@ static void check_usb(void)
     lv_obj_t *notice = lv_obj_get_child(screen, 2);
     lv_obj_t *scan = lv_obj_get_child(screen, 3);
     assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
+    assert(!mkdir("other", 0700));
+    write_fixture("other/unrelated", "", 0);
+    /* Replace the populated root with an empty one, remove it, then
+     * recreate it. Each stable rescan should find zero candidates. */
+    const enum root_change changes[] = {REPLACE, REMOVE, APPEAR};
+    for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); ++i) {
+        atomic_store(&change_usb, changes[i]);
+        scan_and_wait(scan);
+        assert(atomic_load(&change_usb) == UNCHANGED);
+        assert(!strcmp(lv_label_get_text(count), locale_get("update.incomplete")));
+        assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
+        scan_and_wait(scan);
+        assert(strstr(lv_label_get_text(count), "Unverified USB candidates  0"));
+    }
+    assert(!unlink("other/unrelated") && !rmdir("other"));
+    assert(!rmdir("usb") && !rename("detached", "usb"));
     assert(!unlink("usb/omega2.bin"));
-    scan_and_wait(scan);
-    assert(strstr(lv_label_get_text(count), "Unverified USB candidates  0"));
     assert(!unlink("usb/old.deneb") && !unlink("usb/link.deneb") && !unlink("usb/pipe.deneb"));
     screen_mgr_pop();
     char path[32];
