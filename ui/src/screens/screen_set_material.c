@@ -276,10 +276,16 @@ static void save_usb_materials(lv_timer_t *timer)
 #endif
     memset(&import_reply, 0, sizeof(import_reply));
     atomic_store(&import_state, IMPORT_IDLE);
-    if (failure)
+    /* The picker may have hidden the summary after a selection while the
+     * worker was reading. Show the result without losing that selection. */
+    showing_notice = true;
+    if (failure) {
         lv_label_set_text(status_label, locale_get(failure));
-    else
+        lv_obj_set_hidden(status_label, false);
+        lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
+    } else {
         show_import_result(rc, imported);
+    }
 }
 
 static void import_material_cb(lv_event_t *e)
