@@ -14,6 +14,37 @@ const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-preview-'));
 const socketPath = path.join(cwd, 'preview.sock');
 const executable = process.argv[2];
 
+// The image's wget (uclient-fetch with Mbed TLS) offers only TLS 1.2 when
+// it skips certificate checks, so the preview also accepts TLS 1.2 with
+// ECDHE and an AEAD cipher. Each refusal must be the server's alert for an
+// offer the client is shown to make. The static RSA and DHE offers use a
+// throwaway RSA control identity because the preview's P-256 key cannot.
+// That key and the missing PSK identity refuse those three even without
+// the cipher list; the CBC and TLS 1.1 refusals depend on the settings.
+async function previewTls(port, ca, pem, openssl) {
+    const { handshake, refuses, PROTOCOL_VERSION, HANDSHAKE_FAILURE } = require('./tls_probe.cjs');
+    assert.equal((await handshake(port, { ca })).protocol, 'TLSv1.3');
+    const tls12 = await handshake(port, { ca, maxVersion: 'TLSv1.2' });
+    assert.equal(tls12.protocol, 'TLSv1.2');
+    assert.match(tls12.cipher, /^TLS_ECDHE_ECDSA_WITH_(AES_128_GCM_SHA256|AES_256_GCM_SHA384|CHACHA20_POLY1305_SHA256)$/);
+    const legacy = { minVersion: 'TLSv1', maxVersion: 'TLSv1.1', ciphers: 'DEFAULT@SECLEVEL=0' };
+    await refuses(port, ca, legacy, { key: pem, cert: pem, ...legacy }, PROTOCOL_VERSION);
+    execFileSync(openssl, ['req', '-x509', '-nodes', '-days', '1', '-newkey', 'rsa:2048',
+        '-subj', '/CN=control', '-keyout', 'rsa-key', '-out', 'rsa-cert'], {cwd, stdio: 'ignore'});
+    const rsa = {key: fs.readFileSync(path.join(cwd, 'rsa-key')), cert: fs.readFileSync(path.join(cwd, 'rsa-cert'))};
+    const psk = Buffer.alloc(16, 1);
+    for (const [ciphers, control] of [
+        ['ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA', {key: pem, cert: pem}],
+        ['AES128-GCM-SHA256:AES256-GCM-SHA384', rsa],
+        ['DHE-RSA-AES128-GCM-SHA256:DHE-RSA-CHACHA20-POLY1305', {...rsa, dhparam: 'auto'}],
+        ['PSK-AES128-GCM-SHA256', {pskCallback: () => psk}],
+    ]) {
+        const client = {maxVersion: 'TLSv1.2', ciphers,
+            ...(ciphers.startsWith('PSK') ? {pskCallback: () => ({psk, identity: 'probe'})} : {})};
+        await refuses(port, ca, client, {maxVersion: 'TLSv1.2', ciphers, ...control}, HANDSHAKE_FAILURE);
+    }
+}
+
 // Exercise the same client used at the bench through the preview's actual
 // proxy rules and API. Use the host TLS module and a throwaway identity.
 async function dashboard(owner, lighttpd, openssl) {
@@ -45,6 +76,7 @@ async function dashboard(owner, lighttpd, openssl) {
         for (let i = 0; i < 100 && proxy.exitCode === null && !log.includes('server started'); i++)
             await delay(20);
         assert.match(log, /server started/);
+        await previewTls(port, cert, fs.readFileSync(path.join(cwd, 'server.pem')), openssl);
         const apiBase = descriptors(owner);
         const proxyBase = descriptors(proxy);
         await clients('https://127.0.0.1:' + port, cert, {hold: 100, log: () => {}});

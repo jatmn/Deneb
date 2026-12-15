@@ -1,4 +1,4 @@
-# TLS range for the bundled client
+# TLS range for the bundled client on the RAM preview
 
 2026-12-14 · Step 5, Phase 4 item 12 · **SOURCE + HOST**. There was no
 printer access. The [printer result](INTERACTIVE_RAM_2026-12-13.md#https-on-the-printer)
@@ -37,18 +37,25 @@ change, that check needs a temporary client loaded into RAM.
 
 ## Change
 
-The installed [`lighttpd.conf`](../../image/packages/deneb-web/files/lighttpd.conf)
-and the RAM [`preview.conf`](../../image/packages/deneb-web/files/preview.conf)
-now accept TLS 1.2 and 1.3. They also pin lighttpd's default cipher list,
-`EECDH+AESGCM:CHACHA20:!PSK:!DHE`. TLS 1.2 is limited to ECDHE key
+Only the RAM [`preview.conf`](../../image/packages/deneb-web/files/preview.conf)
+changes. It accepts TLS 1.2 and 1.3 and pins lighttpd's default cipher
+list, `EECDH+AESGCM:CHACHA20:!PSK:!DHE`. TLS 1.2 is limited to ECDHE key
 exchange with AES-GCM or ChaCha20-Poly1305. The printer's P-256 key
-allows only the ECDSA variants. TLS 1.1 and older, CBC suites, static
-RSA and DHE stay refused. Mbed TLS 3.6 has no TLS 1.1 or older.
+allows only the ECDSA variants. Mbed TLS 3.6 has no TLS 1.1 or older.
 Clients that support TLS 1.3 still use it.
 
-No package changes. The installed configuration grows from 4,448 to
-4,855 bytes and the preview configuration from 1,130 to 1,349 bytes,
-before filesystem compression.
+The installed [`lighttpd.conf`](../../image/packages/deneb-web/files/lighttpd.conf)
+is unchanged and keeps lighttpd's TLS 1.3-only default. Applying the
+range to both files was considered and rejected. The failing check ran
+on the preview, and no owner decision covers accepting TLS 1.2 on the
+installed LAN dashboard.
+
+**Known limit.** On the installed image, the bundled
+`wget --no-check-certificate` still cannot reach the local HTTPS server.
+Browsers use TLS 1.3 and are not affected.
+
+No package changes. The preview configuration grows from 1,130 to 1,556
+bytes before filesystem compression.
 
 Changing the client was rejected. Another downloader would add a package
 only for an owner check, and the TLS 1.2 cap is upstream ustream-ssl
@@ -56,8 +63,10 @@ behavior. Using `--ca-certificate` keeps validation and TLS 1.3. The
 certificate names only `deneb.local`, so a loopback address fails the
 name check.
 
-The [image policy](../../image/check-image-policy.sh) now requires the
-range and cipher list in the image's Web configuration.
+The [image policy](../../image/check-image-policy.sh) requires the range
+and cipher list in the preview images. It rejects any
+`ssl.openssl.ssl-conf-cmd` or `ssl.cipher-list` override in every other
+image, which keeps them on lighttpd's TLS 1.3-only default.
 
 ## HOST
 
@@ -67,7 +76,7 @@ ustream-ssl and uclient. They are x86-64 builds, not the printer's MIPS
 binaries. Each run used the repository's preview configuration with a
 disposable P-256 certificate on loopback.
 
-| Check | Configuration from `main` | Changed configuration |
+| Check | Preview from `main` | Changed preview |
 | --- | --- | --- |
 | `uclient-fetch --no-check-certificate` | **FAILED**, exit 4, server logged `-0x6e80` | Download completed |
 | OpenSSL client, TLS 1.3 | Accepted | Accepted |
@@ -77,17 +86,42 @@ disposable P-256 certificate on loopback.
 With `--ca-certificate` and a loopback address, `uclient-fetch` exited
 with status 5: "Server hostname does not match SSL certificate".
 
-The [HTTPS test](../../web/tests/test_image_https.cjs) now checks a
-TLS 1.3 handshake, a TLS 1.2 handshake with an ECDHE-ECDSA AEAD suite,
-and refusal of CBC suites and of TLS 1.1 and older. It passed in CTest
-with Debian lighttpd 1.4.79 and the OpenSSL module. It also passed with
-the lighttpd 1.4.85 and Mbed TLS 3.6.7 build. With the configuration
-from `main`, it stopped at the TLS 1.2 handshake with a protocol version
-alert. All 19 Web CTests passed.
+The host tests share a [TLS probe](../../web/tests/tls_probe.cjs). Each
+refusal first completes the same client offer against a local Node
+server that accepts it. The refusal must then be the server's TLS alert.
+A timeout or a client unable to make the offer fails the test.
 
-The image policy self-test rejects a preview configuration without the
-TLS 1.2 minimum and an installed configuration with a changed cipher
-list. With both configurations from `main`, the self-test fails.
+- The [preview dashboard test](../../web/tests/test_ram_preview.cjs) needs
+  TLS 1.3 and TLS 1.2 with an ECDHE-ECDSA AEAD suite. TLS 1.1 must get a
+  protocol_version alert. CBC, static RSA, DHE and PSK offers must get a
+  handshake_failure alert. The static RSA and DHE controls use a throwaway
+  RSA identity.
+- The [installed HTTPS test](../../web/tests/test_image_https.cjs) needs
+  TLS 1.3. TLS 1.2 and TLS 1.1 must get a protocol_version alert.
+
+Both passed in CTest with Debian lighttpd 1.4.79 and the OpenSSL module.
+All 19 Web CTests passed. With the lighttpd 1.4.85 and Mbed TLS 3.6.7
+build, the installed test passed. A separate run of the same probes
+against that build with the preview configuration gave the same alerts.
+
+These changes made the tests fail:
+
+| Change | Failing check |
+| --- | --- |
+| Preview configuration from `main` | TLS 1.2 handshake, protocol_version alert |
+| Preview cipher list `ECDHE+AES:CHACHA20` | CBC offer accepted |
+| Preview minimum TLS 1.0 at security level 0 | TLS 1.1 offer accepted |
+| Installed configuration with minimum TLS 1.2 | TLS 1.2 offer accepted |
+
+The static RSA, DHE and PSK refusals still passed with those suites added
+to the preview's cipher list. The P-256 key and the absence of a PSK
+identity refuse them even without the pinned list. These three checks
+confirm the refusal, not the pin.
+
+The image policy self-test rejects a preview without the TLS 1.2 minimum
+and an installed configuration with either override. It fails with the
+preview configuration from `main`, and with an installed configuration
+widened to TLS 1.2.
 
 ```sh
 cmake -S web -B build/ci-web -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
@@ -100,7 +134,7 @@ bash image/check-image-policy-selftest.sh
 
 ## Remaining target gates
 
-- On the printer, fetch the dashboard over loopback with the image's
+- On the RAM preview, fetch the dashboard over loopback with the image's
   `wget --no-check-certificate` and confirm that TLS 1.2 works.
 - Confirm that a browser still uses TLS 1.3. Skipping certificate checks
   is acceptable only over loopback. On the LAN, verify the certificate

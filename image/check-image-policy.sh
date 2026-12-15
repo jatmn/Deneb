@@ -356,15 +356,20 @@ for service in lighttpd deneb-api deneb-dfsvc deneb-printsvc deneb-ui deneb-web 
 done
 
 # lighttpd defaults to TLS 1.3 only. The image's wget (uclient-fetch with
-# Mbed TLS) offers only TLS 1.2 when it skips certificate checks. Accept
-# both, and limit TLS 1.2 to ECDHE with an AEAD cipher.
-for setting in '"MinProtocol" => "TLSv1.2"' '"MaxProtocol" => "TLSv1.3"' \
-               '"CipherString" => "EECDH+AESGCM:CHACHA20:!PSK:!DHE"'; do
-    if ! sed 's/^[[:space:]]*//; s/,$//' "$rootfs/etc/deneb/lighttpd.conf" 2>/dev/null |
-            grep -Fxq -- "$setting"; then
-        fail "Web TLS settings do not match the bundled client: missing $setting"
-    fi
-done
+# Mbed TLS) offers only TLS 1.2 when it skips certificate checks. Only the
+# RAM preview, checked over loopback from the console, also accepts TLS 1.2,
+# limited to ECDHE with an AEAD cipher. Other images keep the default.
+web_tls=$rootfs/etc/deneb/lighttpd.conf
+if (( preview )); then
+    for setting in '"MinProtocol" => "TLSv1.2"' '"MaxProtocol" => "TLSv1.3"' \
+                   '"CipherString" => "EECDH+AESGCM:CHACHA20:!PSK:!DHE"'; do
+        if ! sed 's/^[[:space:]]*//; s/,$//' "$web_tls" 2>/dev/null | grep -Fxq -- "$setting"; then
+            fail "preview Web TLS settings do not match the bundled client: missing $setting"
+        fi
+    done
+elif grep -Eq '^[[:space:]]*ssl\.(openssl\.ssl-conf-cmd|cipher-list)[[:space:]]*\+?=' "$web_tls" 2>/dev/null; then
+    fail 'Web TLS protocol or cipher override outside the RAM preview'
+fi
 if [[ ! -x $rootfs/usr/libexec/deneb-web-certificate ]] ||
     ! cmp -s "$web_files/deneb-web-certificate" "$rootfs/usr/libexec/deneb-web-certificate" ||
     ! cmp -s "$web_files/deneb-web.init" "$rootfs/etc/init.d/deneb-web" ||

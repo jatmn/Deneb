@@ -445,10 +445,13 @@ for option in --probe --program-stock --recover-stock --reset --write-flash --ca
     [[ $status == 2 ]] || exit 1
 done
 expect_pass "installed service filesystem" "$installed" "$imf"
+# The installed LAN dashboard keeps lighttpd's TLS 1.3-only default.
 web_conf="$installed/etc/deneb/lighttpd.conf"
-sed -i 's/"EECDH+AESGCM:CHACHA20:!PSK:!DHE"/"HIGH"/' "$web_conf"
-expect_fail "TLS 1.2 without the AEAD cipher list" 'missing "CipherString"' "$installed" "$imf"
-cp "$script_dir/packages/deneb-web/files/lighttpd.conf" "$web_conf"
+for override in 'ssl.openssl.ssl-conf-cmd = ( "MinProtocol" => "TLSv1.2" )' 'ssl.cipher-list = "HIGH"'; do
+    printf '%s\n' "$override" >> "$web_conf"
+    expect_fail "installed TLS override: $override" 'override outside the RAM preview' "$installed" "$imf"
+    cp "$script_dir/packages/deneb-web/files/lighttpd.conf" "$web_conf"
+done
 printf '%s\n' '--program-stock' >> "$installed_verifier"
 expect_fail "programmer on installed system" "unexpected stock controller programmer" "$installed" "$imf"
 cp "$tmp/verify" "$installed_verifier"
