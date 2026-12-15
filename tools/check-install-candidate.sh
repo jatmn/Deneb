@@ -17,6 +17,9 @@ trap 'rm -rf -- "$tmp"' EXIT
 head -c $((0x1f30000 + 1)) -- "$1" > "$tmp/image"
 verify_layout "$tmp/image" "$tmp"
 verify_controller "$tmp/image" "$tmp"
+# The kernel runs from after the 64-byte uImage header to the filesystem.
+dd if="$tmp/image" of="$tmp/kernel" iflag=count_bytes,skip_bytes skip=64 \
+    count="$((squashfs_offset - 64))" status=none
 cat -- "$2" "$3" > "$tmp/expected"
 timeout 30 xz --memlimit-decompress=64MiB --format=lzma -dc "$tmp/kernel" |
     cmp - "$tmp/expected" || fail 'unexpected kernel or DTB'
@@ -40,7 +43,7 @@ if [[ $# == 4 ]]; then
         # Bound the scratch file even for an oversized member. Keep read
         # failures distinct from cmp exiting early on different bytes.
         bytes=$(stat -c %s -- "$expected")
-        read_squashfs "$tmp/image" -cat "$member" |
+        read_squashfs "$tmp/image" "$squashfs_offset" -cat "$member" |
             head -c "$((bytes + 1))" > "$tmp/member" || fail "cannot read SquashFS member: $member"
         cmp -s "$tmp/member" "$expected" || fail "installed payload mismatch: $member"
     done
@@ -52,7 +55,7 @@ if [[ $# == 4 ]]; then
     [[ -s $tmp/links ]] || fail 'empty installed service links'
     # A normal OpenWrt list is only a few KiB. Bound the sort input too.
     list_ok=1
-    read_squashfs "$tmp/image" -lln etc/rc.d | head -c 65537 > "$tmp/list" || list_ok=0
+    read_squashfs "$tmp/image" "$squashfs_offset" -lln etc/rc.d | head -c 65537 > "$tmp/list" || list_ok=0
     # A truncated producer may also report SIGPIPE. Diagnose the size first.
     bytes=$(stat -c %s "$tmp/list")
     (( bytes <= 65536 )) || fail 'oversized installed service links listing'

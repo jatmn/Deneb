@@ -72,7 +72,7 @@ a limit of 1,200 updates. The UI keeps the last frame until its destination
 is ready. USB loading happens before Linux can draw anything.
 The monitor does not run setup, enroll a card or start a print.
 The [signed update rehearsal](../docs/evidence/IMAGE_PRODUCT_2026-12-12.md)
-runs on the host with OpenSSL 3, jq and squashfs-tools. The RAM images
+runs on the host with OpenSSL 3, a C compiler, jq and squashfs-tools. The RAM images
 omit signing, installation and factory reset. CI also builds the full
 interactive Web and touchscreen settings with host backends. The
 [policy fixture](check-image-policy-selftest.sh) checks package options
@@ -252,6 +252,17 @@ handoff with its compatibility trailer must each fit the partition.
 The host reports both package sizes and removes the test key and packages
 on exit. No archive member runs. This provides no release signature or
 printer-side authentication.
+
+The format rules exist once, in C. The host checkers build
+[`install-file-check`](../tools/install-file-check.c) with the host `cc`
+from the touchscreen's [classifier](../common/print/install_file.c) and
+its [verifier](../common/print/install_file_verify.c). It checks
+Ed25519 through host `openssl` before it reads the metadata record,
+uImage and fwtool CRCs, SquashFS start, printer profile or controller
+pin. The shell only reads the controller file inside SquashFS and
+compares it with that pin. The verifier is staged on purpose. It stays
+out of the touchscreen build until the image has an Ed25519 verifier and
+a trusted key.
 
 ### Compare a saved Deneb preboot readback
 
@@ -590,10 +601,23 @@ The mount lasts only for that operation. Unplug the stick directly when
 done. The browser detects a replacement drive and clears the old selection.
 
 **Maintenance → Update Firmware → Scan USB** uses a separate temporary
-read-only mount. It counts regular files within the size limits that carry
-the `DENEB002` marker. More than 128 root entries, a read failure or a
-drive change invalidates the count. This host-tested preview does not
-verify signatures, check board compatibility or install anything.
+read-only mount. It identifies each regular root file by its content, not
+by its name, with the [shared classifier](../common/print/install_file.c).
+It counts Deneb images, UltiMaker firmware, raw OpenWrt images, old
+`.deneb` packages and files too large for this printer, and it lists the
+refused kinds. Return to stock is not offered. More than 128 root
+entries, a drive change, a failed open, stat or trailer read, or a read
+error in the header or the hash of a file of a recorded UltiMaker size
+invalidates the count. Any other file that cannot be identified is not counted. The
+scan reads headers and trailers. A file with the exact size and magic of
+the recorded UltiMaker 1.5.3 download or its `omega2.bin` is read in
+full, and only a matching SHA-256 shows the red UltiMaker warning. That
+hash is estimated, not measured, at about 2–3 seconds per such file on
+the printer. In the RAM preview the whole scan has 4 seconds, so a stick
+with UltiMaker firmware can report **USB scan incomplete**. The scan
+authenticates no Deneb file, and the image has no Ed25519 verifier, so
+every Deneb file stays refused. This host-tested preview installs nothing. See
+the [classification record](../docs/evidence/INSTALL_FILE_CLASSIFICATION_2026-12-14.md).
 
 The preview never prepares a microSD card at startup. With separate owner
 permission to write to an existing, backed-up card, the console command

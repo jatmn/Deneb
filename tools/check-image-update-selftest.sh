@@ -41,16 +41,37 @@ expect_failure() {
     if check "${@:2}"; then fail "accepted $1"; fi
     grep -Fq "$1" result || { cat result; exit 1; }
 }
-refuse() { expect_failure "$1" update public 1.9.9 2022.4.4; }
+refuse() {
+    expect_failure "$1" update public 1.9.9 2022.4.4
+    if (( $# > 1 )); then classified update "$2"; fi
+}
+# check-image-update.sh takes its verdicts from the shared C rules. Check
+# the kind as well as the message, through the same host driver.
+openssl pkey -pubin -in public -outform DER -out public.der
+mkdir classifier-scratch
+classified() {
+    local result
+    result=$(install_file_check classifier-scratch classify "$1" public.der classifier-scratch) || true
+    grep -Fxq "kind=$2" <<< "$result" || fail "C classifier: $1 is ${result%%$'\n'*}, expected $2"
+}
 product ultimaker_um2-connect
 bash "$here/prepare-image-update.sh" image private 1.10.0 2022.4.4 output
 cp output/test.deneb update
+classified update deneb-signed-valid
+# A correct file under an unrelated name, and a wrong file under the update name.
+cp update notes.txt
+classified notes.txt deneb-signed-valid
+cp image Deneb.deneb
+classified Deneb.deneb raw-openwrt
 check update public 1.9.9 2022.4.4
 grep -Fq 'OS=upgrade controller=keep' result
 check update public 1.10.1 1.9.9
 grep -Fq 'OS=keep controller=upgrade' result
 check update public 1.10.0 2022.4.5
 grep -Fq 'OS=keep controller=keep' result
+# The installed versions follow the same C version rule.
+expect_failure 'version components' update public 1.9 2022.4.4
+expect_failure 'version components' update public 1.9.9 2022.04.4
 
 # Model a preboot capture with the original image, independently of the
 # checker's unpacking. Include the final fwtool byte, exclude the next byte.
@@ -88,26 +109,28 @@ expect_failure 'usage:' --compare-preboot update public before.bin
 printf X | dd of=update bs=1 seek=35 conv=notrunc status=none
 expect_failure 'invalid signature' "${readback[@]}"
 echo 'PASS: signed Deneb preboot comparison, protected regions and exact payload boundaries'
-refuse 'invalid signature'
+refuse 'invalid signature' deneb-bad-signature
 cp image update
-refuse 'invalid signature'
+refuse 'invalid signature' raw-openwrt
 tar -cf update image
-refuse 'invalid signature'
+refuse 'invalid signature' unknown
 sign_fixture onion,omega2p 1.10.0
-refuse 'invalid update metadata'
+refuse 'invalid update metadata' wrong-board-or-layout
 sign_fixture ultimaker,um2-connect 01.2.3
-refuse 'version components'
+refuse 'version components' wrong-board-or-layout
 product onion_omega2p
 sign_fixture ultimaker,um2-connect 1.10.0
-refuse 'printer profile'
+refuse 'printer profile' wrong-board-or-layout
 sign_fixture ultimaker,um2-connect 1.10.0 wrong
-refuse "controller package version"
+refuse "controller package version" wrong-board-or-layout
 sign_fixture ultimaker,um2-connect 1.10.0 duplicate
-refuse 'invalid update metadata'
+refuse 'invalid update metadata' wrong-board-or-layout
 printf x >> "tree/$controller_path"
 product ultimaker_um2-connect
 sign_fixture ultimaker,um2-connect 1.10.0
 refuse 'unexpected controller content'
+# The C classifier cannot read SquashFS. It relies on the signed
+# controller pin, so only this host check catches changed controller bytes.
 rm "tree/$controller_path"
 product ultimaker_um2-connect
 sign_fixture ultimaker,um2-connect 1.10.0

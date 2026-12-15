@@ -16,6 +16,7 @@ tools/prepare-image-update.sh
 tools/check-install-candidate.sh
 tools/check-image-update.sh
 tools/check-install-layout.sh
+tools/install-file-check.c
 tools/check-stock-recovery.sh
 tools/sample-image-services.sh
 LICENSE

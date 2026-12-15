@@ -222,7 +222,7 @@ if (( installed_layout )) && ! openssl genpkey -algorithm ED25519 |
     echo 'FAIL: --installed-layout requires OpenSSL 3 with Ed25519 signing support' >&2
     exit 1
 fi
-for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock tar od cmp tail stat jq; do
+for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock tar od cmp tail stat jq cc; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'FAIL: required host tool is missing: %s\n' "$tool" >&2
         exit 1
