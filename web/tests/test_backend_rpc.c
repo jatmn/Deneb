@@ -8,6 +8,8 @@
 #endif
 #include <assert.h>
 #include <errno.h>
+#include <float.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -164,6 +166,7 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     assert(strcmp(value, firmware) == 0);
     assert(deneb_json_get_value(json, "machine_type", value, sizeof(value)) == 0);
     assert(strcmp(value, machine) == 0);
+    assert(strstr(json, "\"controller_identity\":\"complete\","));
 
     /* Escaped diagnostics and both missing flags must fit the REST fallback. */
     deneb_printer_status_response_t response;
@@ -176,7 +179,95 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     assert(!strcmp(value, filename));
     assert(deneb_json_get_value(rest, "flow_last_response", value, sizeof(value)) == 0);
     assert(!strcmp(value, filename));
+    assert(strstr(rest, "\"controller_identity\":\"complete\","));
     return revision;
+}
+
+/* The largest possible event must still be served: an event that does not
+ * fit STATUS_EVENT_CAP is dropped together with every SSE client. */
+static void test_worst_case_status_event(void)
+{
+    printer_state_t saved = state;
+    deneb_print_backend_route_t saved_route = backend_route;
+    char url[256] = "", route[256], event[STATUS_EVENT_CAP];
+
+    memset(state.filename, '"', sizeof(state.filename) - 1);
+    state.filename[sizeof(state.filename) - 1] = '\0';
+    memset(state.firmware, '"', sizeof(state.firmware) - 1);
+    state.firmware[sizeof(state.firmware) - 1] = '\0';
+    memset(state.machine_type, '"', sizeof(state.machine_type) - 1);
+    state.machine_type[sizeof(state.machine_type) - 1] = '\0';
+    state.nozzle_temp_cur = state.nozzle_temp_set = -FLT_MAX;
+    state.bed_temp_cur = state.bed_temp_set = state.topcap_temp_cur = -FLT_MAX;
+    state.pos_x = state.pos_y = state.pos_z = state.progress = -FLT_MAX;
+    state.nozzle_temp_missing = state.bed_temp_missing = true;
+    state.time_total = state.time_left = state.pcb_id = INT_MIN;
+    state.connected = true;
+    /* "pre_print" (9 bytes) is the longest label. It needs a native job in a
+     * lifecycle request and leaves is_printing "false". A complete identity
+     * ("complete" + "true") is as long as any other identity state. */
+    state.is_printing = false;
+    state.has_native_active = state.native_active = true;
+    snprintf(state.current_req, sizeof(state.current_req), "%s", DENEB_PRINT_REQ_PREPARE);
+    state.has_error = state.is_paused = state.topcap_present = false;
+    state.pcb_id_valid = true;
+    /* Pad the route URL until the route fields fill their 255-byte buffer. */
+    backend_route.status_url = url;
+    backend_route.command_url = "";
+    int base = deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route));
+    assert(base > 0 && base < 255);
+    memset(url, 'u', (size_t)(255 - base));
+    assert(deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route)) == 255);
+
+    assert(!strcmp(backend_zmq_get_status_label(), DENEB_PRINT_PHASE_NAME_PRE_PRINT));
+    size_t len = serialize_status_event(event);
+    assert(len > 0 && len == strlen(event));
+    assert(strstr(event, "\"controller_identity\":\"complete\","));
+    state = saved;
+    backend_route = saved_route;
+}
+
+/* Identity reaches SSE and REST only as reported by M115: missing, partial,
+ * populated, then empty again when a later status reports no identity. */
+static uint64_t test_controller_identity(void *pub, uint64_t previous)
+{
+    static const struct {
+        const char *fields, *firmware, *machine, *pcb, *state;
+    } samples[] = {
+        {"\"firmware\":\"\",\"machineType\":\"\",\"pcbId\":0,\"pcbIdValid\":false",
+         "", "", "\"pcb_id\":0,\"pcb_id_valid\":false,", "unknown"},
+        {"\"firmware\":\"Marlin\",\"machineType\":\"\",\"pcbId\":0,\"pcbIdValid\":false",
+         "Marlin", "", "\"pcb_id\":0,\"pcb_id_valid\":false,", "partial"},
+        {"\"firmware\":\"Jan 01 2000 00:00:00\",\"machineType\":\"E2\",\"pcbId\":4,"
+         "\"pcbIdValid\":true",
+         "Jan 01 2000 00:00:00", "E2", "\"pcb_id\":4,\"pcb_id_valid\":true,", "complete"},
+        {"\"firmware\":\"\",\"machineType\":\"\",\"pcbId\":0,\"pcbIdValid\":false",
+         "", "", "\"pcb_id\":0,\"pcb_id_valid\":false,", "unknown"},
+    };
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
+        char frame[256], rest[DENEB_PRINTER_ROOT_CAP], value[64], expected[64];
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":%d,%s}",
+                 (int)DENEB_MANUAL_COMPLETE, samples[i].fields);
+        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && revision > previous && len == strlen(event));
+        previous = revision;
+        deneb_printer_status_response_t response;
+        backend_zmq_get_printer_status_response(&response);
+        assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+        snprintf(expected, sizeof(expected), "\"controller_identity\":\"%s\",", samples[i].state);
+        const char *views[] = {event + strlen("data: "), rest};
+        for (size_t v = 0; v < 2; ++v) {
+            assert(deneb_json_get_value(views[v], "firmware", value, sizeof(value)) == 0);
+            assert(!strcmp(value, samples[i].firmware));
+            assert(deneb_json_get_value(views[v], "machine_type", value, sizeof(value)) == 0);
+            assert(!strcmp(value, samples[i].machine));
+            assert(strstr(views[v], samples[i].pcb) && strstr(views[v], expected));
+        }
+    }
+    return previous;
 }
 
 /* SSE and polled status must show the same manual ownership the motion gate
@@ -217,6 +308,8 @@ static void test_status_projects_manual_ownership(void)
     }
     revision = test_missing_readings(pub, revision);
     revision = test_long_status_event(pub, revision);
+    test_worst_case_status_event();
+    revision = test_controller_identity(pub, revision);
     zmq_close(status_sock);
     status_sock = NULL;
     zmq_close(pub);

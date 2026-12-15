@@ -47,11 +47,6 @@ static const char *safe_file(const char *file)
     return file && file[0] ? file : DENEB_PRINT_NONE_VALUE;
 }
 
-static const char *safe_value(const char *value)
-{
-    return value && value[0] ? value : DENEB_PRINT_NONE_VALUE;
-}
-
 int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size_t out_sz)
 {
     char file[256];
@@ -75,9 +70,10 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                              sizeof(cloud_job_id));
     deneb_json_escape_string(status->req[0] ? status->req : deneb_status_state_name(status->state),
                              req, sizeof(req));
-    deneb_json_escape_string(safe_value(status->firmware), firmware,
+    /* Identity comes only from M115. Unreported fields stay empty. */
+    deneb_json_escape_string(status->firmware, firmware,
                              sizeof(firmware));
-    deneb_json_escape_string(safe_value(status->machine_type), machine_type,
+    deneb_json_escape_string(status->machine_type, machine_type,
                              sizeof(machine_type));
     deneb_json_escape_string(status->error.detail, error_detail, sizeof(error_detail));
     deneb_json_escape_string(status->flow_last_response, flow_last_response,

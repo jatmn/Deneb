@@ -268,8 +268,11 @@ void backend_zmq_deinit(void) {}
 #define MAX_STATUS_MSGS 64
 #define MAX_STATUS_FRAME_SIZE 2048
 #define STATUS_QUEUE_HWM 4
-/* Preserve the full JSON capacity when adding the SSE framing. */
-#define STATUS_EVENT_CAP (1536 + sizeof("data: \n\n") - 1)
+/* Fits the largest event plus SSE framing: every string escaped to its
+ * limit, every float at -FLT_MAX, every int at INT_MIN and a full route
+ * (test_worst_case_status_event). An event that does not fit is not served,
+ * which drops every SSE client. */
+#define STATUS_EVENT_CAP (2048 + sizeof("data: \n\n") - 1)
 
 static deneb_print_backend_route_t backend_route;
 
@@ -501,6 +504,7 @@ static size_t serialize_status_event(char *event)
         "\"filename\":\"%s\",\"status\":\"%s\","
         "\"firmware\":\"%s\",\"machine_type\":\"%s\","
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
+        "\"controller_identity\":\"%s\","
         "\"is_printing\":%s,\"is_paused\":%s,\"has_error\":%s,"
         "\"connected\":%s,\"native_active\":%s,"
         "\"native_stop_allowed\":%s,\"manual_action_allowed\":%s,%s}\n\n",
@@ -517,6 +521,8 @@ static size_t serialize_status_event(char *event)
         escaped_machine_type,
         state.pcb_id,
         state.pcb_id_valid ? "true" : "false",
+        deneb_printer_status_response_identity_state(
+            state.firmware, state.machine_type, state.pcb_id_valid),
         state.is_printing ? "true" : "false",
         state.is_paused ? "true" : "false",
         state.has_error ? "true" : "false",

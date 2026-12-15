@@ -68,7 +68,9 @@ identity.
   supplies all three fields. The parser accepts leading whitespace and an
   optional `echo:` before `MACHINE_TYPE:`. Only whitespace may follow
   the closing quote of `BUILD`. Retries wait for idle time and leave
-  recurring `M105`/`M114` polling in place.
+  recurring `M105`/`M114` polling in place. Unreported fields are
+  published empty, never as a placeholder, and a reply that arrives after
+  the retries end still fills them in.
 - Pause blocks new job lines, waits for queued motion (`M400`), turns the
   nozzle off (`M104 S0`), and requires a fresh `M114` report and ACK.
   Periodic position requests wait for this probe. The head stays in place.

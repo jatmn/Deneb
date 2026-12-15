@@ -3102,6 +3102,7 @@ static void test_printer_status_response(void)
     assert(strstr(json, "\"machine_type\":\"E2\"") != NULL);
     assert(strstr(json, "\"pcb_id\":4") != NULL);
     assert(strstr(json, "\"pcb_id_valid\":true") != NULL);
+    assert(strstr(json, "\"controller_identity\":\"complete\"") != NULL);
     assert(strstr(json, "\"heads\":[{\"acceleration\":3000") != NULL);
     assert(strstr(json, "\"hotend\":{\"id\":\"0.4 mm\"") != NULL);
     assert(strstr(json, "\"current\":201.2") != NULL);
@@ -7675,6 +7676,126 @@ static void test_service_firmware_probe_retries_until_bounded(void)
     fclose(serial_file);
 }
 
+/* Follow controller identity from the service status through the published
+ * payload, the Web status state and the /api/v1/printer root. */
+static void assert_api_identity(const deneb_status_t *status,
+                                const char *firmware, const char *machine,
+                                int pcb_id, int valid, const char *state_name)
+{
+    deneb_backend_status_state_t state;
+    deneb_printer_status_response_t response;
+    char retained[128] = "", payload[1536], root[DENEB_PRINTER_ROOT_CAP];
+    char value[96], expected[128];
+
+    assert(deneb_status_serialize_payload(status, payload, sizeof(payload)) > 0);
+    assert(!strstr(payload, "\"firmware\":\"none\""));
+    assert(!strstr(payload, "\"machineType\":\"none\""));
+    deneb_status_state_init(&state);
+    assert(deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                          sizeof(retained), NULL, 1) == 0);
+    deneb_printer_status_response_init(&response);
+    response.firmware = state.firmware;
+    response.machine_type = state.machine_type;
+    response.pcb_id = state.pcb_id;
+    response.pcb_id_valid = state.pcb_id_valid;
+    assert(deneb_printer_status_response_format_um_root(
+               &response, root, sizeof(root)) > 0);
+    assert(deneb_json_get_value(root, "firmware", value, sizeof(value)) == 0);
+    assert(!strcmp(value, firmware));
+    assert(deneb_json_get_value(root, "machine_type", value, sizeof(value)) == 0);
+    assert(!strcmp(value, machine));
+    snprintf(expected, sizeof(expected),
+             "\"pcb_id\":%d,\"pcb_id_valid\":%s,\"controller_identity\":\"%s\",",
+             pcb_id, valid ? "true" : "false", state_name);
+    assert(strstr(root, expected) != NULL);
+}
+
+static void test_controller_identity_states(void)
+{
+    deneb_status_t status;
+
+    /* Missing: nothing reported yet. Empty fields, never a placeholder. */
+    deneb_status_init(&status);
+    assert_api_identity(&status, "", "", 0, 0, DENEB_CONTROLLER_IDENTITY_UNKNOWN);
+
+    /* Partial: a generic banner names firmware but not the machine or board. */
+    assert(deneb_status_parse_marlin_line(&status,
+        "FIRMWARE_NAME:Marlin SOURCE_CODE_URL:example") == DENEB_PARSE_VERSION);
+    assert_api_identity(&status, "Marlin", "", 0, 0,
+                        DENEB_CONTROLLER_IDENTITY_PARTIAL);
+
+    /* Populated: the Connect line supplies all three together. */
+    assert(deneb_status_parse_marlin_line(&status,
+        " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan 01 2000 00:00:00\"") ==
+        DENEB_PARSE_VERSION);
+    assert_api_identity(&status, "Jan 01 2000 00:00:00", "E2", 4, 1,
+                        DENEB_CONTROLLER_IDENTITY_COMPLETE);
+
+    /* A later banner cannot downgrade a complete report. */
+    assert(deneb_status_parse_marlin_line(&status, "FIRMWARE_NAME:Marlin") ==
+           DENEB_PARSE_VERSION);
+    assert_api_identity(&status, "Jan 01 2000 00:00:00", "E2", 4, 1,
+                        DENEB_CONTROLLER_IDENTITY_COMPLETE);
+
+    /* Any one field alone is partial; a placeholder board ID is not valid. */
+    assert(!strcmp(deneb_printer_status_response_identity_state(NULL, NULL, 0),
+                   DENEB_CONTROLLER_IDENTITY_UNKNOWN));
+    assert(!strcmp(deneb_printer_status_response_identity_state("", "E2", 0),
+                   DENEB_CONTROLLER_IDENTITY_PARTIAL));
+    assert(!strcmp(deneb_printer_status_response_identity_state("", "", 1),
+                   DENEB_CONTROLLER_IDENTITY_PARTIAL));
+    assert(!strcmp(deneb_printer_status_response_identity_state("b", "", 1),
+                   DENEB_CONTROLLER_IDENTITY_PARTIAL));
+    assert(!deneb_printer_status_response_identity_complete("b", "E2", 0));
+    assert(deneb_printer_status_response_identity_complete("b", "E2", 1));
+}
+
+/* A Connect identity line that arrives after the bounded M115 retries have
+ * ended still updates the published identity, and sends nothing new. */
+static void test_service_late_m115_updates_identity(void)
+{
+    static const char late[] =
+        " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan 01 2000 00:00:00\"\n";
+    deneb_print_service_t svc;
+    int wire[2];
+    start_active_controller_fixture(&svc, wire);
+    svc.job_active = 0;
+    svc.status.state = DENEB_PRINT_STATE_IDLE;
+    svc.startup_status_probe_pending = 1;
+    svc.firmware_probe_pending = 1;
+
+    test_monotonic_ms = 0;
+    assert(deneb_print_service_poll_motion(&svc) == 0);
+    uint8_t version = expect_controller_command(wire[1], "M115");
+    uint8_t temperature = expect_controller_command(wire[1], "M105");
+    uint8_t position = expect_controller_command(wire[1], "M114");
+    controller_acknowledge(wire[1], version, "FIRMWARE_NAME:Marlin\n");
+    controller_acknowledge(wire[1], temperature, NULL);
+    controller_acknowledge(wire[1], position, NULL);
+    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(svc.firmware_probe_pending);
+    assert_api_identity(&svc.status, "Marlin", "", 0, 0,
+                        DENEB_CONTROLLER_IDENTITY_PARTIAL);
+
+    /* Retries are exhausted: the service stops asking. */
+    svc.firmware_probe_attempts = 6;
+    test_monotonic_ms = 500;
+    assert(deneb_print_service_poll_motion(&svc) == 0);
+    assert(!svc.firmware_probe_pending);
+    expect_controller_quiet(wire[1]);
+
+    controller_send(wire[1], late, sizeof(late) - 1);
+    assert(deneb_print_service_poll_motion(&svc) >= 0);
+    expect_controller_quiet(wire[1]);
+    assert(!svc.firmware_probe_pending);
+    assert_api_identity(&svc.status, "Jan 01 2000 00:00:00", "E2", 4, 1,
+                        DENEB_CONTROLLER_IDENTITY_COMPLETE);
+
+    close(wire[1]);
+    deneb_print_service_close(&svc);
+    test_monotonic_ms = -1;
+}
+
 static void acknowledge_status_probes(int fd, const char *temperature_report)
 {
     uint8_t temperature = expect_controller_command(fd, "M105");
@@ -9282,6 +9403,8 @@ int main(int argc, char **argv)
     test_service_poll_motion_stub();
     test_service_startup_status_probe();
     test_service_firmware_probe_retries_until_bounded();
+    test_controller_identity_states();
+    test_service_late_m115_updates_identity();
     test_service_idle_status_probe_ignores_rpc_wakes();
     test_service_active_and_heating_status_probes();
     test_service_status_probe_waits_for_busy_flow();

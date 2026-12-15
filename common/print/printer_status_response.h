@@ -49,6 +49,19 @@ typedef struct {
     int job_line_number;
 } deneb_printer_status_response_t;
 
+/* The controller's M115 reply is the only source of its firmware build,
+ * machine type and board ID. Empty fields mean "not reported"; never
+ * substitute a placeholder. Partial means some, but not all three, were
+ * reported (for example a firmware banner without the Connect line). */
+#define DENEB_CONTROLLER_IDENTITY_UNKNOWN "unknown"
+#define DENEB_CONTROLLER_IDENTITY_PARTIAL "partial"
+#define DENEB_CONTROLLER_IDENTITY_COMPLETE "complete"
+
+const char *deneb_printer_status_response_identity_state(
+    const char *firmware, const char *machine_type, int pcb_id_valid);
+int deneb_printer_status_response_identity_complete(
+    const char *firmware, const char *machine_type, int pcb_id_valid);
+
 void deneb_printer_status_response_init(
     deneb_printer_status_response_t *status);
 int deneb_printer_status_response_format_status(
