@@ -170,6 +170,23 @@ static void test_material_identity(void)
     assert(!rmdir("profiles"));
 }
 
+static const char *const generic_types[] = {
+    "ABS", "CPE", "CPE+", "Nylon", "PC", "PETG", "PLA", "PP", "Tough PLA", "TPU 95A",
+};
+
+static void expect_builtin_order(const material_browser_t *b)
+{
+    assert(b->count == deneb_print_profile_material_choice_count());
+    assert(b->count == sizeof(generic_types) / sizeof(*generic_types));
+    for (unsigned i = 0; i < b->count; ++i) {
+        assert(!strcmp(b->entries[i].type, generic_types[i]));
+        unsigned j = 0;
+        while (j < b->count && strcmp(deneb_print_profile_material_choice(j)->type, generic_types[i]))
+            ++j;
+        assert(j < b->count && !strcmp(b->entries[i].guid, deneb_print_profile_material_choice(j)->guid));
+    }
+}
+
 static void test_full_catalog(void)
 {
     assert(!mkdir("profiles", 0700));
@@ -184,9 +201,8 @@ static void test_full_catalog(void)
         fail_size = (DENEB_PRINT_PROFILE_BUILTIN_COUNT + n) * sizeof(*b.entries);
         browser_load(&b);
         assert(!fail_size && b.low_memory && !b.limited && !b.unavailable && !leases);
-        assert(b.entries == b.builtins && b.count == deneb_print_profile_material_choice_count());
-        for (unsigned i = 0; i < b.count; ++i)
-            assert(!strcmp(b.entries[i].guid, deneb_print_profile_material_choice(i)->guid));
+        assert(b.entries == b.builtins);
+        expect_builtin_order(&b);
     }
     catalog_peak = 0;
     browser_load(&b);
@@ -421,10 +437,6 @@ static void up_to_brands(material_browser_t *b)
     memset(b->page, 0, sizeof(b->page));
 }
 
-static const char *const generic_types[] = {
-    "ABS", "CPE", "CPE+", "Nylon", "PC", "PETG", "PLA", "PP", "Tough PLA", "TPU 95A",
-};
-
 /* Brands, then types, then colors, each alphabetical without regard to
  * case. Different spellings stay separate rows; identical names stay
  * together, ordered by GUID. The choice is saved through Set Material. */
@@ -654,7 +666,8 @@ int main(void)
     size_t length;
     card_ready = false;
     browser_load(&b);
-    assert(!b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    assert(!b.unavailable && !leases);
+    expect_builtin_order(&b);
     assert(deneb_material_catalog_lookup(id, &rejected));
     assert(!deneb_material_catalog_build_response("[]", "profiles", &stock, &length));
     assert(!strcmp(stock, "[]") && !leases);
@@ -685,7 +698,7 @@ int main(void)
     fail_after_profile = true;
     browser_load(&b);
     assert(b.unavailable && !fail_after_profile && !fail_next_read && !leases && !b.limited);
-    assert(b.count == deneb_print_profile_material_choice_count());
+    expect_builtin_order(&b);
     fail_after_profile = true;
     assert(deneb_material_catalog_build_response("[{}]", "profiles", &stock, &length) < 0);
     assert(!stock && !fail_after_profile && !fail_next_read && !leases);

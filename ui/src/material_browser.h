@@ -70,7 +70,7 @@ static void browser_load(material_browser_t *b)
     DIR *dir = deneb_material_catalog_open(DENEB_MATERIAL_CATALOG_DIR, &lease, &status);
     b->unavailable = status != DENEB_CATALOG_OK;
     if (!dir)
-        return;
+        goto sort;
     int fd = dirfd(dir);
     bool failed = false;
     unsigned scanned = 0;
@@ -124,7 +124,7 @@ static void browser_load(material_browser_t *b)
         b->entries = b->builtins;
         b->count = builtins;
         b->limited = false;
-        return;
+        goto sort;
     }
     /* A winning identity-only version must hide any older labels. */
     unsigned visible = 0;
@@ -132,6 +132,8 @@ static void browser_load(material_browser_t *b)
         if (b->entries[i].brand[0])
             b->entries[visible++] = b->entries[i];
     b->count = visible;
+
+sort:
     qsort(b->entries, b->count, sizeof(*b->entries), compare_material);
 }
 
