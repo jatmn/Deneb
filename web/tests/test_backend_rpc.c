@@ -8,6 +8,8 @@
 #endif
 #include <assert.h>
 #include <errno.h>
+#include <float.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -156,10 +158,6 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     uint64_t revision;
     const char *event = backend_zmq_get_status_event(&len, &revision);
     assert(event && revision > previous_revision && len > 1056 && len == strlen(event));
-    /* Every bounded string is at its escaped maximum here, with both missing
-     * flags and a complete identity. Keep room for what this sample does not
-     * maximise: signed numbers and the longest status label. */
-    assert(len + 128 <= STATUS_EVENT_CAP);
     const char *json = event + strlen("data: ");
     char value[128];
     assert(deneb_json_get_value(json, "filename", value, sizeof(value)) == 0);
@@ -183,6 +181,45 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     assert(!strcmp(value, filename));
     assert(strstr(rest, "\"controller_identity\":\"complete\","));
     return revision;
+}
+
+/* The largest possible event must still be served: an event that does not
+ * fit STATUS_EVENT_CAP is dropped together with every SSE client. */
+static void test_worst_case_status_event(void)
+{
+    printer_state_t saved = state;
+    deneb_print_backend_route_t saved_route = backend_route;
+    char url[256] = "", route[256], event[STATUS_EVENT_CAP];
+
+    memset(state.filename, '"', sizeof(state.filename) - 1);
+    state.filename[sizeof(state.filename) - 1] = '\0';
+    memset(state.firmware, '"', sizeof(state.firmware) - 1);
+    state.firmware[sizeof(state.firmware) - 1] = '\0';
+    memset(state.machine_type, '"', sizeof(state.machine_type) - 1);
+    state.machine_type[sizeof(state.machine_type) - 1] = '\0';
+    state.nozzle_temp_cur = state.nozzle_temp_set = -FLT_MAX;
+    state.bed_temp_cur = state.bed_temp_set = state.topcap_temp_cur = -FLT_MAX;
+    state.pos_x = state.pos_y = state.pos_z = state.progress = -FLT_MAX;
+    state.nozzle_temp_missing = state.bed_temp_missing = true;
+    state.time_total = state.time_left = state.pcb_id = INT_MIN;
+    state.connected = true;
+    state.is_printing = true; /* "printing": no label is longer */
+    state.has_error = state.is_paused = state.topcap_present = false;
+    state.pcb_id_valid = false;
+    /* Pad the route URL until the route fields fill their 255-byte buffer. */
+    backend_route.status_url = url;
+    backend_route.command_url = "";
+    int base = deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route));
+    assert(base > 0 && base < 255);
+    memset(url, 'u', (size_t)(255 - base));
+    assert(deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route)) == 255);
+
+    assert(!strcmp(backend_zmq_get_status_label(), "printing"));
+    size_t len = serialize_status_event(event);
+    assert(len > 0 && len == strlen(event));
+    assert(strstr(event, "\"controller_identity\":\"partial\","));
+    state = saved;
+    backend_route = saved_route;
 }
 
 /* Identity reaches SSE and REST only as reported by M115: missing, partial,
@@ -266,6 +303,7 @@ static void test_status_projects_manual_ownership(void)
     }
     revision = test_missing_readings(pub, revision);
     revision = test_long_status_event(pub, revision);
+    test_worst_case_status_event();
     revision = test_controller_identity(pub, revision);
     zmq_close(status_sock);
     status_sock = NULL;
