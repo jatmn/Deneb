@@ -135,6 +135,19 @@ static void mounts(const char *root)
     put("proc/self/mounts", text);
 }
 
+static void assert_overlay_intact(void)
+{
+    char target[64];
+    ssize_t n = readlink("overlay/upper/www/deneb", target, sizeof(target));
+    assert(n == (ssize_t)strlen("../usr/share/deneb/empty") &&
+           !memcmp(target, "../usr/share/deneb/empty", (size_t)n));
+    assert(same("overlay/upper/etc/shadow", "root:$6$owner$changed:0:0:99999:7:::\n"));
+    assert(same("overlay/upper/etc/config/dropbear", "option enable '1'\n"));
+    assert(same("overlay/upper/etc/deneb/setup-v1.complete", ""));
+    assert(same("overlay/upper/etc/deneb/web-auth.conf", "secret"));
+    assert(same("overlay/upper/root/.ssh/authorized_keys", "key"));
+}
+
 static void assert_card(bool deneb_present)
 {
     for (const char *const *f = deneb_files; *f; ++f)
@@ -288,6 +301,18 @@ static void check_steps(void)
         "/dev/ram0 / ext4 rw 0 0\n");
     assert(!deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
     assert(exists("overlay/upper/etc/shadow"));
+    /* A root of another type with a look-alike upper option and directory
+     * is not the overlay. Nothing below it may be erased. */
+    static const char *const not_overlay[] = {
+        "/dev/mtdblock6 / jffs2 rw,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n",
+        "ubi0:rootfs_data / ubifs rw,upperdir=/overlay/upper 0 0\n",
+        "tmpfs / tmpfs rw,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n",
+    };
+    for (size_t i = 0; i < sizeof(not_overlay) / sizeof(*not_overlay); ++i) {
+        put("proc/self/mounts", not_overlay[i]);
+        assert(!deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
+        assert_overlay_intact();
+    }
     mounts("overlayfs:/overlay");
     assert(!deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
     assert(!deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
