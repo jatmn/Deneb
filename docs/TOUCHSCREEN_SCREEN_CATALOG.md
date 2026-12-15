@@ -10,7 +10,9 @@ data, not live printer photos.
 The Home screen uses the capture slug `status` and the filename `status.png`.
 See [capture provenance](evidence/TOUCHSCREEN_CAPTURES_2026-12-13.md) for
 the original 21 images. The Set Material brand and color views now use the
-interactive RAM preview with sample profiles.
+interactive RAM preview with sample profiles. The Review print capture
+uses a placeholder file name, sample materials and a block drawn in code
+([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)).
 
 ## Regenerate
 
@@ -61,8 +63,8 @@ The host catalog is current for static layout and default state. Add target or
 cloud-backed captures for these stateful workflows:
 
 - Active print with non-zero progress, remaining time, pause/resume, and stop.
-- USB file browser with real files, selection preview, material mismatch,
-  preheat/continue, active-print, and abort states.
+- USB file browser with real files and slicer previews, preheat/continue,
+  active-print, and abort states.
 - Material load/unload/move workflows while busy, moving, or faulted.
 - Network with WiFi connected/disabled and static Ethernet applied.
 - Digital Factory pairing PIN, paired, reconnecting, disconnecting,

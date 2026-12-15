@@ -141,6 +141,13 @@ admission the service recomputes that token from the identity and the
 buffers it parses. It rejects a mismatch and checks commands throughout
 the file, including those beyond the review window.
 
+The review also shows a preview if the opening comments carry a PNG in
+`; thumbnail begin WxH LEN` blocks. The touchscreen reads at most 1 MiB
+and stops at the first command. The preview is display only. Admission
+and printing do not decode it. The
+[limits and tests](evidence/PRINT_PREPARATION_2026-12-14.md) use
+generated files, not slicer output.
+
 Close any writer before starting a job. The full service normally takes
 a Linux read lease on the job file. It checks the lease and file metadata
 before homing. A lease break during preparation requests the normal Stop

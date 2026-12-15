@@ -232,6 +232,16 @@ Also pending as of 2026-12-15, from the [security model](SECURITY_MODEL.md):
   no image is offered while it holds. The site and the model state the
   current behavior.
 
+Also pending, from Phase 6 Part A item 2
+([print preparation record](evidence/PRINT_PREPARATION_2026-12-14.md)):
+
+- **Should a material or nozzle mismatch block a print?** (2026-12-14.)
+  The USB and network mismatch pages warn and offer Cancel or Continue
+  Anyway. The [coverage comparison](STOCK_UI_COVERAGE.md) records that
+  the stock firmware has conflict pages, not whether they block. Until
+  the owner decides, Deneb keeps warn and confirm. Blocking would remove
+  Continue Anyway from both pages.
+
 Engineering choices include driver selection, linking, storage layout and
 the handoff to both installer menus. Measure and record the choices in
 [evidence](evidence/README.md) where the acceptance criteria require it.
@@ -971,7 +981,11 @@ Three rules hold for the whole phase:
    decision. The missing ones are the work list for this part.
 2. Close the gaps known today:
    - Print preparation: the thumbnail preview, and the stock pages for a
-     material or nozzle that does not match the print file.
+     material or nozzle that does not match the print file. The USB review
+     shows a G-code or UFP preview and opens a separate mismatch page with
+     Cancel and Continue Anyway
+     ([**HOST**](evidence/PRINT_PREPARATION_2026-12-14.md)). Its proof on
+     the installed image with real slicer files remains.
    - Materials: the stock brand, type, and color browser. Set Material
      browses the Generic and imported profiles by brand, then type, then
      color, in alphabetical order, and saves the choice

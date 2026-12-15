@@ -64,10 +64,11 @@ build checks an already mounted volume. In interactive tests you can choose
 The RAM monitor cannot accept a replacement or prepare a blank card.
 
 The first image will not do everything UltiMaker firmware does. Known gaps
-are print thumbnails, local print warnings when the material or nozzle does not
-match a print file, and UltiMaker's welcome, recovered-print, and fault
-pages. The image includes the brand, type, and color material picker of
-the interactive build; it has not been tested on a printer yet. Closing those gaps, and
+are UltiMaker's welcome, recovered-print, and fault pages. The image
+includes the brand, type, and color material picker of the interactive
+build; it has not been tested on a printer yet. Print previews and the
+local warning when the material or nozzle does not match a print file are
+built but have computer tests only. Closing those gaps, and
 finishing the features Deneb adds, is step 7 of the
 [progress table](#progress). It starts when steps 1 to 6 are done.
 

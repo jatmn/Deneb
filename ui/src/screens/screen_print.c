@@ -11,6 +11,7 @@
 #include "print_job_file.h"
 #include "print_preview.h"
 #include "preview_menu.h"
+#include "print_conflict_card.h"
 #ifdef DENEB_RAM_PREVIEW
 #include "usb_media.h"
 #include "usb_child.h"
@@ -452,82 +453,181 @@ static void close_review(void)
     }
 }
 
-#ifndef DENEB_RAM_PREVIEW
-static void confirm_job(lv_event_t *e)
+static void material_text(const char *guid, char *out, size_t size)
 {
-    (void)e;
-    bool current = preview_fd >= 0 && preview_current(selected_path, &review);
-    if (current)
+    const char *label = deneb_print_profile_material_label_from_guid(guid);
+    deneb_material_record_t record;
+    if (!label && !deneb_material_catalog_lookup(guid, &record) && record.brand[0])
+        snprintf(out, size, "%s %s %s", record.brand, record.type, record.color);
+    else
+        snprintf(out, size, "%s", label ? label : locale_get("material.current_unknown"));
+}
+
+#ifndef DENEB_RAM_PREVIEW
+/* Recheck the file and settings that the user reviewed, then send it.
+ * Nothing on these pages heats or moves the printer. */
+static void send_if_current(void)
+{
+    if (preview_fd >= 0 && preview_current(selected_path, &review))
         start_reviewed_job();
     else
         lv_label_set_text(status_msg, locale_get("print.changed"));
+}
+
+/* Warn and confirm: a mismatch never blocks the job by itself. */
+static void mismatch_cancel(lv_event_t *e)
+{
+    (void)e;
+    screen_mgr_pop();
+}
+
+static void mismatch_continue(lv_event_t *e)
+{
+    (void)e;
+    send_if_current();
+    screen_mgr_pop();
+    screen_mgr_pop();
+}
+
+static lv_obj_t *open_mismatch(void)
+{
+    deneb_pending_change_t material = { .required = review.material_mismatch };
+    deneb_pending_change_t nozzle = { .required = review.nozzle_mismatch };
+    material_text(review.loaded, material.loaded, sizeof(material.loaded));
+    material_text(review.required.material_guid, material.target, sizeof(material.target));
+    if (*review.nozzle)
+        snprintf(nozzle.loaded, sizeof(nozzle.loaded), "%s mm", review.nozzle);
+    snprintf(nozzle.target, sizeof(nozzle.target), "%s mm", review.required.nozzle_size);
+    lv_obj_t *page = ui_create_screen(8, 0, false), *status;
+    lv_obj_t *actions = print_conflict_card(page, selected_name, &material, &nozzle, &status);
+    ui_create_btn(actions, 132, 38, locale_get("print_conflict.cancel"), &deneb_font_12,
+                  UI_BTN_DEFAULT, mismatch_cancel, NULL, NULL);
+    lv_obj_t *proceed = ui_create_btn(actions, 140, 38, locale_get("print_conflict.continue"),
+                                      &deneb_font_12, UI_BTN_PRIMARY, mismatch_continue, NULL, NULL);
+    /* A rebuilt stack reopens the review first. If that lost the file,
+     * offer Cancel only. */
+    if (preview_fd < 0) {
+        lv_obj_add_state(proceed, LV_STATE_DISABLED);
+        lv_label_set_text(status, locale_get("print.changed"));
+    }
+    return page;
+}
+
+static const screen_ops_t screen_print_mismatch = {
+    .name = "print_conflict.title", .create = open_mismatch,
+    .show_back = false
+};
+
+static void confirm_job(lv_event_t *e)
+{
+    (void)e;
+    if (review.mismatch && preview_fd >= 0) {
+        screen_mgr_push(&screen_print_mismatch);
+        return;
+    }
+    send_if_current();
     screen_mgr_pop();
 }
 #endif
 
-static void review_line(lv_obj_t *parent, const char *text, uint32_t color)
+static lv_obj_t *review_label(lv_obj_t *parent, int width, const char *text, uint32_t color)
 {
     lv_obj_t *line = lv_label_create(parent);
-    lv_obj_set_width(line, 292);
+    lv_obj_set_width(line, width);
     lv_label_set_long_mode(line, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(line, &deneb_font_12, 0);
     lv_obj_set_style_text_color(line, lv_color_hex(color), 0);
     lv_label_set_text(line, text);
+    return line;
+}
+
+static void review_line(lv_obj_t *parent, const char *text, uint32_t color)
+{
+    review_label(parent, 292, text, color);
 }
 
 static void review_profile(lv_obj_t *parent, const char *title, const char *guid,
                            const char *size, uint32_t color)
 {
-    char line[192];
-    const char *label = deneb_print_profile_material_label_from_guid(guid);
-    deneb_material_record_t record;
-    if (!label && !deneb_material_catalog_lookup(guid, &record) && record.brand[0])
-        snprintf(line, sizeof(line), "%s   %s %s %s   /   %s", title, record.brand,
-                 record.type, record.color, *size ? size : "?");
-    else
-        snprintf(line, sizeof(line), "%s   %s   /   %s", title,
-                 label ? label : locale_get("material.current_unknown"), *size ? size : "?");
-    review_line(parent, line, color);
+    char material[160], line[192];
+    material_text(guid, material, sizeof(material));
+    snprintf(line, sizeof(line), "%s   /   %s", material, *size ? size : "?");
+    review_label(parent, 168, title, UI_COLOR_TEXT_DIM);
+    review_label(parent, 168, line, color);
 }
 
-static lv_obj_t *open_review(void)
+/* The decoded preview, or a plain frame when the file has none or it is
+ * malformed. Both take the same 116 x 116 space. */
+static void review_picture(lv_obj_t *row)
+{
+    if (picture.data) {
+        lv_image_set_src(lv_image_create(row), &picture);
+        return;
+    }
+    lv_obj_t *frame = ui_create_card(row, 116, 116, 4);
+    lv_obj_t *label = lv_label_create(frame);
+    lv_obj_set_width(label, 100);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(label, &deneb_font_12, 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+    lv_label_set_text(label, locale_get("print.no_preview"));
+    lv_obj_center(label);
+}
+
+/* Lay out the review from the loaded state: the name, the preview or its
+ * frame beside the requirements, then Start or the preview notice. */
+static lv_obj_t *render_review(bool ready, bool ufp)
 {
     lv_obj_t *page = ui_create_screen(6, 2, true);
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(page, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     review_line(page, selected_name, UI_COLOR_CYAN);
+    if (!ready) {
+        review_line(page, locale_get("print.changed"), UI_COLOR_WARN);
+        return page;
+    }
+    lv_obj_t *row = ui_create_transparent_box(page, 292, 116);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    review_picture(row);
+    lv_obj_t *info = ui_create_transparent_box(row, 168, 116);
+    lv_obj_set_flex_flow(info, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(info, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    if (ufp) {
+        lv_obj_t *notice = review_label(info, 168, locale_get("print.archive"), UI_COLOR_WARN);
+        lv_label_set_long_mode(notice, LV_LABEL_LONG_MODE_WRAP);
+        return page;
+    }
+    review_label(info, 168, locale_get("print.requirements"), UI_COLOR_TEXT_DIM);
+    review_profile(info, locale_get("print_conflict.loaded"), review.loaded, review.nozzle, UI_COLOR_TEXT);
+    review_profile(info, locale_get("print_conflict.required"), review.required.material_guid,
+                   review.required.nozzle_size, review.mismatch ? UI_COLOR_WARN : UI_COLOR_TEXT);
+    if (review.mismatch)
+        review_label(info, 168, locale_get("print_conflict.title"), UI_COLOR_WARN);
 #ifdef DENEB_RAM_PREVIEW
-    bool ready = preview_ready;
+    preview_notice(page);
+#else
+    ui_create_btn(page, 252, 36, locale_get("print.start"),
+                  &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
+#endif
+    return page;
+}
+
+static lv_obj_t *open_review(void)
+{
+    bool ufp = deneb_print_job_file_has_extension(selected_path, ".ufp");
+#ifdef DENEB_RAM_PREVIEW
+    return render_review(preview_ready, ufp);
 #else
     char proc[48];
     preview_fd = preview_open(selected_path, &review, proc);
-    bool ready = preview_fd >= 0;
+    if (preview_fd >= 0)
+        picture.data = ufp ? deneb_print_job_file_read_ufp_thumbnail(proc) :
+                             deneb_print_job_file_read_gcode_thumbnail_fd(preview_fd);
+    return render_review(preview_fd >= 0, ufp);
 #endif
-    if (!ready) {
-        review_line(page, locale_get("print.changed"), UI_COLOR_WARN);
-    } else if (deneb_print_job_file_has_extension(selected_path, ".ufp")) {
-#ifndef DENEB_RAM_PREVIEW
-        picture.data = deneb_print_job_file_read_ufp_thumbnail(proc);
-#endif
-        if (picture.data)
-            lv_image_set_src(lv_image_create(page), &picture);
-        review_line(page, locale_get("print.archive"), UI_COLOR_WARN);
-    } else {
-        review_line(page, locale_get("print.requirements"), UI_COLOR_TEXT_DIM);
-        review_profile(page, locale_get("print_conflict.loaded"), review.loaded, review.nozzle, UI_COLOR_TEXT);
-        review_profile(page, locale_get("print_conflict.required"), review.required.material_guid,
-                       review.required.nozzle_size, review.mismatch ? UI_COLOR_WARN : UI_COLOR_TEXT);
-        if (review.mismatch)
-            review_line(page, locale_get("print_conflict.title"), UI_COLOR_WARN);
-#ifdef DENEB_RAM_PREVIEW
-        preview_notice(page);
-#else
-        ui_create_btn(page, 252, 36, locale_get(review.mismatch ? "print_conflict.continue" : "print.start"),
-                      &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
-#endif
-    }
-    return page;
 }
 
 #ifdef DENEB_RAM_PREVIEW
@@ -577,6 +677,46 @@ static const screen_ops_t screen_review = {
 #endif
     .name = "print.review", .create = open_review, .destroy = close_review, .show_back = true
 };
+
+#ifdef BACKEND_COMM_STUB
+/* Catalog capture: a placeholder name, a nozzle and material mismatch
+ * and a preview drawn here as a plain block. Nothing is read from USB. */
+#define EXAMPLE_RGB565(r, g, b) \
+    (uint16_t)(((r) & 0xf8) << 8 | ((g) & 0xfc) << 3 | (b) >> 3)
+
+static lv_obj_t *review_example_create(void)
+{
+    snprintf(selected_name, sizeof(selected_name), "Bracket.gcode");
+    review = (print_preview_t){ .nozzle = "0.4", .mismatch = true,
+                                .material_mismatch = true, .nozzle_mismatch = true };
+    snprintf(review.loaded, sizeof(review.loaded), "%s", deneb_print_profile_material_choice(0)->guid);
+    snprintf(review.required.material_guid, sizeof(review.required.material_guid), "%s",
+             deneb_print_profile_material_choice(2)->guid);
+    snprintf(review.required.nozzle_size, sizeof(review.required.nozzle_size), "0.6");
+    unsigned char *pixels = malloc(picture.data_size);
+    for (unsigned y = 0; pixels && y < 116; y++) {
+        for (unsigned x = 0; x < 116; x++) {
+            /* Front, top and side faces of a block on the decoder backdrop. */
+            uint16_t color = EXAMPLE_RGB565(10, 10, 26);
+            if (x >= 24 && x < 84 && y >= 44 && y < 96)
+                color = EXAMPLE_RGB565(229, 169, 59);
+            else if (y >= 28 && y < 44 && x >= 24 + (44 - y) && x < 84 + (44 - y))
+                color = EXAMPLE_RGB565(245, 208, 130);
+            else if (x >= 84 && x < 100 && y + (x - 84) >= 44 && y + (x - 84) < 96)
+                color = EXAMPLE_RGB565(150, 105, 30);
+            pixels[(y * 116 + x) * 2] = color & 0xff;
+            pixels[(y * 116 + x) * 2 + 1] = color >> 8;
+        }
+    }
+    picture.data = pixels;
+    return render_review(true, false);
+}
+
+const screen_ops_t screen_print_review_example = {
+    .name = "print.review", .create = review_example_create, .destroy = close_review,
+    .show_back = true
+};
+#endif
 
 static void review_cb(lv_event_t *e)
 {
@@ -682,7 +822,8 @@ int usb_scan_child(const char *drive, const char *offset, const char *name)
         if (fd < 0)
             return 1;
         unsigned char *pixels = deneb_print_job_file_has_extension(name, ".ufp") ?
-            deneb_print_job_file_read_ufp_thumbnail(proc) : NULL;
+            deneb_print_job_file_read_ufp_thumbnail(proc) :
+            deneb_print_job_file_read_gcode_thumbnail_fd(fd);
         close(fd);
         bool ok = send_packet(&data, sizeof(data)) &&
                   (!pixels || send_packet(pixels, picture.data_size));
@@ -742,18 +883,17 @@ static bool read_result(int fd)
                sizeof(scan.result) && scan.result.count >= 0 && scan.result.count <= MAX_FILES;
     if (recv(fd, &scan.metadata, sizeof(scan.metadata), MSG_DONTWAIT | MSG_TRUNC) != sizeof(scan.metadata))
         return false;
-    if (deneb_print_job_file_has_extension(scan.name, ".ufp")) {
-        unsigned char *pixels = malloc(picture.data_size);
-        if (pixels && recv(fd, pixels, picture.data_size, MSG_DONTWAIT | MSG_TRUNC) == (ssize_t)picture.data_size) {
-            atomic_store(&scan.pixels, pixels);
+    /* Either format may follow its metadata with one decoded preview. */
+    unsigned char *pixels = malloc(picture.data_size);
+    if (pixels && recv(fd, pixels, picture.data_size, MSG_DONTWAIT | MSG_TRUNC) == (ssize_t)picture.data_size) {
+        atomic_store(&scan.pixels, pixels);
 #ifdef DENEB_TEST_THUMBNAIL_PUBLISHED
-            DENEB_TEST_THUMBNAIL_PUBLISHED();
+        DENEB_TEST_THUMBNAIL_PUBLISHED();
 #endif
-            if (atomic_load(&scan.cancel))
-                free(atomic_exchange(&scan.pixels, NULL));
-        } else {
-            free(pixels);
-        }
+        if (atomic_load(&scan.cancel))
+            free(atomic_exchange(&scan.pixels, NULL));
+    } else {
+        free(pixels);
     }
     return true;
 }

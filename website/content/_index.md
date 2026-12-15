@@ -13,7 +13,7 @@ layout: hextra-home
     <div class="deneb-hero-actions">
       <a class="deneb-btn deneb-btn-primary" href="/docs/quick-start/">Install status →</a>
       <a class="deneb-btn deneb-btn-ghost" href="/docs/">Browse documentation</a>
-      <a class="deneb-btn deneb-btn-subtle" href="/docs/touchscreen/">View all 21 screens</a>
+      <a class="deneb-btn deneb-btn-subtle" href="/docs/touchscreen/">View all 22 screens</a>
     </div>
   </div>
   <div class="deneb-hero-visual">
@@ -82,7 +82,7 @@ layout: hextra-home
       <h2 id="deneb-features-heading" class="deneb-section-title">Every screen, rebuilt in LVGL</h2>
     </div>
     <p class="deneb-section-note">
-      Pixel-accurate 320×240 layout captures from the native interface. Explore all 21 screens in the <a href="/docs/touchscreen/">touchscreen catalog</a>.
+      Pixel-accurate 320×240 layout captures from the native interface. Explore all 22 screens in the <a href="/docs/touchscreen/">touchscreen catalog</a>.
     </p>
   </div>
   <div class="deneb-card-grid">

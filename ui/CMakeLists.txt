@@ -738,6 +738,25 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-screen-presentation-tests
         COMMAND deneb-screen-presentation-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     set_tests_properties(deneb-screen-presentation-tests PROPERTIES TIMEOUT 10)
+
+    add_executable(deneb-print-review-tests tests/test_print_review.c
+        src/locale.c src/screen_mgr.c src/screens/screen_print_conflict.c
+        ../common/print/print_job_file.c ../common/print/print_job_review.c
+        ../common/print/sha256.c ../common/print/print_profile.c
+        ../common/print/material_catalog.c ../common/print/print_state_rules.c
+        ../common/print/print_string.c ../common/print/json_field.c
+        ../common/print/command_format.c ../common/print/pending_job_dispatch.c
+        ../common/print/pending_job_file.c)
+    target_include_directories(deneb-print-review-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-print-review-tests PRIVATE LOCALE_DIR="."
+        DENEB_PRINT_JOB_USB_SCAN_DIR="usb" DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local"
+        DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
+        DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/print-review-pending.json")
+    target_compile_options(deneb-print-review-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(deneb-print-review-tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(deneb-print-review-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-print-review-tests COMMAND deneb-print-review-tests)
+    set_tests_properties(deneb-print-review-tests PROPERTIES TIMEOUT 60)
 endif()
 
 # Link ZMQ when not using stub

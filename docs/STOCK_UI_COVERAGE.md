@@ -74,7 +74,7 @@ Deneb now exposes:
 
 | Stock area | Stock options | Deneb status |
 | --- | --- | --- |
-| Print | Select from USB, browse, preview, prepare, pause/resume/abort, conflict/error pages | Partial. USB browse, file selection, explicit start controls, pause/resume/abort controls, preheat Stop availability, and abort status cleanup exist. The [network mismatch page](evidence/PRINT_CONFLICT_2026-12-11.md) shows material and nozzle differences separately on the host. On-image proof, USB preview, local conflict handling and richer error pages remain open. |
+| Print | Select from USB, browse, preview, prepare, pause/resume/abort, conflict/error pages | Partial. USB browse, file selection, explicit start controls, pause/resume/abort controls, preheat Stop availability, and abort status cleanup exist. The [network mismatch page](evidence/PRINT_CONFLICT_2026-12-11.md) shows material and nozzle differences separately on the host. The USB review shows a G-code or UFP preview and opens the same [mismatch page](evidence/PRINT_PREPARATION_2026-12-14.md) on the host. On-image proof and richer error pages remain open. |
 | Materials | Change material, load material, unload material, set material, move material; import material appears inside Set Material as "Add a new material" | Mostly present. Load/unload/change/move shortcuts exist; Set Material writes stock Generic material GUIDs; Import Material reads USB profiles with the catalog's own parser; on the installed image it uses its own [short read-only mount](evidence/INSTALLED_USB_MEDIA_2026-12-14.md). Set Material browses Generic and imported profiles by brand, type and color ([host evidence](evidence/MATERIAL_BROWSER_2026-12-14.md)). Import is only under Set Material, as in stock. |
 | Maintenance | Set nozzle temperature, update firmware, move build plate, level build plate, diagnostics/save logs | Mostly present. Temperature, Deneb package update from USB, move build plate, leveling macro steps, diagnostics telemetry, Air Manager fan toggle, and stock-shaped log export exist. Deneb intentionally does not install stock UltiMaker firmware updates. |
 | Settings | Set nozzle size, network configuration, Digital Factory, frame lighting, factory reset, about | Mostly present. Nozzle size, network info, USB WiFi/Ethernet config import (installed image: its own short read-only mount, host-tested only), Digital Factory status/disconnect/PIN pairing, frame lighting, factory reset, language, and about exist. |
@@ -106,8 +106,12 @@ as a safety or release blocker does.
    material/nozzle conflict pages. Deneb requires selecting a USB file before
    starting it. For queued network jobs the full touchscreen compares installed
    and requested material and nozzle values before Continue Anyway or Cancel.
-   This is **SOURCE + HOST** evidence. The comparison still needs repetition
-   on the image, including the separate USB print preparation flow.
+   The USB review shows the preview from a G-code header or a UFP archive,
+   or a No preview frame. For a G-code file whose material or nozzle differs,
+   Start opens the same comparison page with Cancel and Continue Anyway
+   ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). A UFP file still
+   cannot start a local print. This is **SOURCE + HOST** evidence. The
+   comparison still needs repetition on the image with real slicer files.
 
 3. Material browser depth
 

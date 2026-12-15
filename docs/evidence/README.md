@@ -66,6 +66,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Diagnostic export limits and installed packaging](DIAGNOSTIC_SUMMARY_2026-12-12.md)
 - [Material identity, local review and fault screens](TOUCH_PREPARATION_2026-12-12.md)
 - [Material and nozzle mismatch decisions](PRINT_CONFLICT_2026-12-11.md)
+- [USB print preview and mismatch page](PRINT_PREPARATION_2026-12-14.md)
 - [Host capture revisions](TOUCHSCREEN_CAPTURES_2026-12-13.md)
 - [Remote activity, guarded jog and slicer output](PRODUCT_PARITY_2026-12-12.md)
 - [Plain G-code profile checks](SLICER_PREFLIGHT_2026-12-11.md)

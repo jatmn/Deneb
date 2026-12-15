@@ -847,8 +847,10 @@ static void check_usb_review(void)
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     assert(has_text(root(), locale_get("print.requirements")));
-    assert(has_text(root(), "Installed   Generic PETG   /   0.6"));
-    assert(has_text(root(), "File requires   Unknown   /   0.4"));
+    assert(has_text(root(), "Installed") && has_text(root(), "Generic PETG   /   0.6"));
+    assert(has_text(root(), "File requires") && has_text(root(), "Unknown   /   0.4"));
+    /* The fixture has no preview, so the review shows the fallback frame. */
+    assert(!picture.data && has_text(root(), locale_get("print.no_preview")));
     assert(has_text(root(), locale_get("print_conflict.title")));
     assert(has_text(root(), locale_get("preview.read_only")));
     assert(!has_text(root(), locale_get("print.start")));

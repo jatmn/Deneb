@@ -2,7 +2,7 @@
 title: Touchscreen
 kicker: "02 // Using Deneb"
 subtitle: "Every 320×240 screen rebuilt in native LVGL with vertical swipe scrolling, horizontal drag sliders, and direct access to status, temperature, and manual control."
-badge: "21 screens · Interactive gallery"
+badge: "22 screens · Interactive gallery"
 badgeType: info
 audience: "Printer operators"
 artifact: "deneb-ui (LVGL)"
@@ -129,6 +129,18 @@ Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.
 
+The review shows the file's preview beside the requirements. For G-code,
+Deneb reads a PNG preview stored in the file's opening comments as
+`; thumbnail begin` blocks, which some slicers can add. It reads at most
+the first megabyte and stops at the first command. Without a usable
+preview it shows **No preview** and the review works as before. If the
+material or nozzle differs from what is installed, the review says
+**Print mismatch**, and **Start Print** opens a page that compares each
+one. **Cancel** returns to the review. **Continue Anyway** starts the
+job if the file and settings have not changed since you opened the
+review. Neither page heats or moves the printer before you continue.
+These pages have computer tests only.
+
 The normal Print screen also shows 32 printable files per page. It rereads
 the directory on each page, so adding or removing files can move a job
 to another page. After changing USB sticks or switching between USB and
@@ -168,13 +180,13 @@ computer tests only.
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (21)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (4)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (22)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (5)</button>
     <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (8)</button>
     <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (9)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 21 of 21</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 22 of 22</span>
 </div>
 
 <div class="deneb-catalog">
@@ -221,7 +233,21 @@ computer tests only.
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/print-conflict.png" data-title="Print conflict" data-caption="Compare the installed material and nozzle with what the file requires. Continue anyway or cancel the queued job.">
+  <a class="deneb-zoom" href="/images/screens/print-review.png" data-title="Review print" data-caption="Check the file's preview, the installed material and nozzle, and what the file requires before you start it.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/print-review.png" width="320" height="240" alt="Review print screen">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>Review print</h3>
+    <p>Check the file's preview, the installed material and nozzle, and what the file requires before you start it.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/print-conflict.png" data-title="Print conflict" data-caption="Compare the installed material and nozzle with what the file requires. Continue anyway, or cancel the queued job or USB start.">
     <div class="deneb-bezel">
       <img src="/images/screens/print-conflict.png" width="320" height="240" alt="Print conflict screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -231,7 +257,7 @@ computer tests only.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Print conflict</h3>
-    <p>Compare the installed material and nozzle with what the file requires. Continue anyway or cancel the queued job.</p>
+    <p>Compare the installed material and nozzle with what the file requires. Continue anyway, or cancel the queued job or USB start.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -474,7 +500,7 @@ computer tests only.
 </article>
 </div>
 
-<p class="deneb-empty-state" data-screen-empty hidden>No screens match that filter. Try clearing the search box or switching to All (21).</p>
+<p class="deneb-empty-state" data-screen-empty hidden>No screens match that filter. Try clearing the search box or switching to All (22).</p>
 
 ## Compared with stock
 

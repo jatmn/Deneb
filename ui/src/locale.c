@@ -383,6 +383,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"format.running", "Formatting. Do not switch off or remove the card."},
     {"format.done", "Card formatted and ready."},
     {"format.failed", "Formatting failed. Format again or use another card."},
+    {"print.no_preview", "No preview"},
 };
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };

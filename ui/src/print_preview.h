@@ -22,7 +22,7 @@ typedef struct {
     char token[65];
     char loaded[64], nozzle[24];
     deneb_print_job_file_metadata_t required;
-    bool mismatch;
+    bool mismatch, material_mismatch, nozzle_mismatch;
 } print_preview_t;
 
 /* Pin preview reads to the opened file, including the archive reader.
@@ -56,10 +56,11 @@ static int preview_open_on_drive(const char *path, print_preview_t *p, char proc
     deneb_print_profile_read_loaded_material_guid(p->loaded, sizeof(p->loaded));
     deneb_print_profile_read_loaded_nozzle_size(p->nozzle, sizeof(p->nozzle));
     char size[24];
-    p->mismatch = (*p->required.material_guid && strcmp(p->loaded, p->required.material_guid)) ||
-        (*p->required.nozzle_size &&
-         (deneb_print_profile_normalize_nozzle_size(p->required.nozzle_size, size, sizeof(size)) ||
-          strcmp(p->nozzle, size)));
+    p->material_mismatch = *p->required.material_guid && strcmp(p->loaded, p->required.material_guid);
+    p->nozzle_mismatch = *p->required.nozzle_size &&
+        (deneb_print_profile_normalize_nozzle_size(p->required.nozzle_size, size, sizeof(size)) ||
+         strcmp(p->nozzle, size));
+    p->mismatch = p->material_mismatch || p->nozzle_mismatch;
     return fd;
 fail:
     close(fd);
