@@ -115,7 +115,6 @@ typedef enum {
 #endif
 
 #ifdef DENEB_AVR_VERIFY_INSTALLED
-#define STOCK_HEX_SHA256 "84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5"
 #ifndef DENEB_AVR_IMAGE_PATH
 #define DENEB_AVR_IMAGE_PATH DENEB_MOTION_FW_HEX
 #endif
@@ -247,7 +246,7 @@ static bool read_image(FILE *file, firmware_image_t *image)
             char hex[65];
             deneb_sha256_final(&raw, digest);
             deneb_sha256_hex(digest, hex);
-            if (strcmp(hex, STOCK_HEX_SHA256) != 0)
+            if (strcmp(hex, DENEB_MOTION_FW_SHA256) != 0)
                 return false;
 #endif
             return !ferror(file) && have_eof && have_data;
@@ -1174,7 +1173,7 @@ static verify_result_t receipt_directory(int *out)
 
 static verify_result_t publish_receipt(int dir)
 {
-    static const char record[] = STOCK_HEX_SHA256 "\n";
+    static const char record[] = DENEB_MOTION_FW_SHA256 "\n";
     int fd = openat(dir, RECEIPT_STAGE, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd < 0)
         return errno == EEXIST ? VERIFY_RECEIPT_EXISTS : VERIFY_CACHE;

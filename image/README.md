@@ -160,8 +160,9 @@ The startup links select the full print service with microSD diagnostics,
 the touchscreen with first-run setup and saved settings, the HTTPS Web
 service and Cura discovery. The Web service starts the API. SSH and
 Digital Factory stay off at boot. The package includes the print macros and
-the stock controller file. At startup the print service requires a matching
-local firmware receipt before it opens the controller. A fresh filesystem
+the stock controller file. At each startup the print service checks the bundled file and the local
+receipt against the same SHA-256 the installed verifier requires. Both
+must match before the service opens the controller. A fresh filesystem
 has no receipt, so the service publishes a `controller_unverified` fault
 and refuses commands. It does the same if the file or receipt cannot be
 checked. The service cannot create a receipt or run the old programmer.

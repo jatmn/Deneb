@@ -474,6 +474,7 @@ int __wrap_socketpair(int domain, int type, int protocol, int *fds)
 
 static unsigned receipt_checks, motion_opens, status_runs;
 static const char *blocked_reason;
+static const char *startup_hex = "controller.hex";
 deneb_motion_fw_result_t __real_deneb_motion_firmware_check_cache(
     const char *, const char *, char [65]);
 deneb_motion_fw_result_t __wrap_deneb_motion_firmware_check_cache(
@@ -482,7 +483,7 @@ deneb_motion_fw_result_t __wrap_deneb_motion_firmware_check_cache(
     assert(!strcmp(hex, "/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"));
     assert(!strcmp(cache, "/etc/deneb/motion-controller-firmware.sha256") && digest);
     ++receipt_checks;
-    return __real_deneb_motion_firmware_check_cache("controller.hex", "receipt", digest);
+    return __real_deneb_motion_firmware_check_cache(startup_hex, "receipt", digest);
 }
 
 int __wrap_deneb_print_service_open_motion(deneb_print_service_t *svc)
@@ -498,7 +499,7 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
     ++status_runs;
     if (blocked_reason) {
         char frame[1536], reply[256];
-        assert(!motion_opens && svc->status.fault && svc->status.state == DENEB_PRINT_STATE_ERROR);
+        assert(svc->status.fault && svc->status.state == DENEB_PRINT_STATE_ERROR);
         assert(deneb_status_serialize_frame(&svc->status, frame, sizeof(frame)) > 0);
         assert(strstr(frame, "\"denebErrorKey\":\"controller_unverified\"") &&
                strstr(frame, blocked_reason) && strstr(frame, "\"headMissing\":true") &&
@@ -518,9 +519,9 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
 
 static void check_blocked_start(char **argv)
 {
-    unsigned before = status_runs;
+    unsigned before = status_runs, opens = motion_opens;
     assert(service_main(1, argv) == -1 && !deneb_sd_log_running());
-    assert(!motion_opens && status_runs == before + 1 && receipt_checks == status_runs);
+    assert(motion_opens == opens && status_runs == before + 1 && receipt_checks == status_runs);
 }
 
 static void service_shutdown(void)
@@ -557,8 +558,27 @@ static void service_shutdown(void)
     assert(!truncate("receipt", 65) && !rename("receipt", "actual") && !symlink("actual", "receipt"));
     check_blocked_start(argv);
     assert(!unlink("receipt") && !rename("actual", "receipt"));
+    /* A receipt matching a different image cannot stand in for the
+     * pinned firmware that the installed verifier actually checks. */
+    blocked_reason = "Controller firmware verification unavailable";
+    check_blocked_start(argv);
+    assert(!unlink("controller.hex") && !symlink(TEST_STOCK_HEX, "controller.hex"));
+    assert(!deneb_motion_firmware_hash_file(TEST_STOCK_HEX, digest));
+    receipt = fopen("receipt", "w");
+    assert(receipt && fprintf(receipt, "%s\n", digest) == 65 && !fclose(receipt));
+    check_blocked_start(argv);
+    assert(!unlink("controller.hex") && !mkfifo("controller.hex", 0600));
+    check_blocked_start(argv);
+    assert(!unlink("controller.hex"));
+    startup_hex = TEST_STOCK_HEX;
     blocked_reason = NULL;
     assert(service_main(1, argv) == -1 && motion_opens == 1 && !deneb_sd_log_running());
+    /* Recheck the receipt on every restart, including after a valid boot. */
+    assert(!rename("receipt", "removed"));
+    blocked_reason = "No matching controller firmware receipt";
+    check_blocked_start(argv);
+    assert(!rename("removed", "receipt"));
+    blocked_reason = NULL;
     fail_queue = false;
     ready = false;
     assert(!deneb_diagnostics_log_open(NULL));
@@ -567,7 +587,7 @@ static void service_shutdown(void)
     assert(!contains("startup", "microSD diagnostics writable"));
     ready = true;
     assert(!service_main(2, argv) && !deneb_sd_log_running());
-    assert(motion_opens == 1 && !unlink("receipt") && !unlink("controller.hex"));
+    assert(motion_opens == 1 && !unlink("receipt"));
     wait_for(&writer_done);
     assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     assert(contains("startup", "microSD diagnostics writable") && !unlink("startup"));

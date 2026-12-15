@@ -57,9 +57,10 @@ identity.
 
 - Startup fails closed if `/dev/ttyS1` cannot be opened. `--dry-run` is for
   host/lab debugging only and must not be used by packaged init scripts.
-- The full installed service requires the local firmware receipt to match
-  the bundled controller file at startup. Otherwise it leaves the serial
-  port closed, publishes `controller_unverified` with missing temperatures
+- On each installed service start, the bundled firmware file and local
+  receipt must both match the verifier's pinned SHA-256. A missing file,
+  symlink, FIFO or mismatched digest blocks startup of the controller link.
+  The service keeps the serial port closed, publishes `controller_unverified` with missing temperatures
   and rejects every command until restart. A fresh installation has no
   receipt. The check alone cannot verify the physical controller.
 - The service tries `M115` up to six times per connection. A firmware name
