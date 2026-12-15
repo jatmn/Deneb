@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: MPL-2.0
 # Resolve the image workflow inputs before restoring any build caches.
 set -euo pipefail
+# Scheduled runs have no dispatch inputs. Use the same full, private build
+# and conflict checks as a manual installed layout rehearsal.
+if [[ "$EVENT_NAME" == schedule ]]; then
+  INSTALLED_LAYOUT=true
+fi
 if [[ "$INSTALL_CANDIDATE" == true || "$ETHERNET_RAM" == true ]]; then
   if [[ "$INTERACTIVE_RAM" == true || ( "$INSTALL_CANDIDATE" == true && "$ETHERNET_RAM" == true ) ]]; then
     echo "::error::Select only one image profile."
