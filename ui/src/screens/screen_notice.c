@@ -14,7 +14,9 @@
 #include "backend_comm.h"
 #include "command_format.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -50,14 +52,47 @@ static bool interrupted_pending(void)
     return flagged && !interrupted_dismissed;
 }
 
+static bool update_still_pending(void)
+{
+#if defined(DENEB_IMAGE_BOOT) && !defined(DENEB_STATUS_ONLY)
+    /* The API removes this record on dismissal. Only a missing entry in
+     * the accessible settings directory confirms that it is gone. */
+    if (update_pending) {
+        int dir = open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dir >= 0) {
+            struct stat st;
+            if (fstatat(dir, DENEB_UPDATE_NOTICE_NAME, &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT)
+                update_pending = false;
+            close(dir);
+        }
+    }
+#endif
+    return update_pending;
+}
+
 bool notice_screen_pending(void)
 {
-    return interrupted_pending() || update_pending;
+    return interrupted_pending() || update_still_pending();
+}
+
+bool notice_screen_close_if_cleared(void)
+{
+    if (kind == NOTICE_INTERRUPTED) {
+        const printer_state_t *state = backend_get_state();
+        if (!state || !state->connected || state->print_interrupted)
+            return false;
+    } else if (kind != NOTICE_UPDATE || update_still_pending()) {
+        return false;
+    }
+    screen_mgr_pop();
+    return true;
 }
 
 static void dismiss_cb(lv_event_t *e)
 {
     (void)e;
+    if (notice_screen_close_if_cleared())
+        return;
     if (kind == NOTICE_INTERRUPTED) {
         /* The service forgets the notice. The print stays over. */
         /* Stay on the notice if the service did not confirm. */

@@ -197,8 +197,9 @@ size was not measured.
   is not measured. Measure it before a supervised print on the image: a
   slow card could delay commands to the controller.
 - The browser page does not show the notice yet; the API reports it.
-  Dismissing the update notice through the API does not close a
-  touchscreen that already shows it.
+  The host fixture checks that the touchscreen closes when the API
+  removes the update notice or the live service clears the interruption.
+  Losing access to the directory or the service leaves the notice open.
 - The RAM monitor and RAM preview do not track jobs or show notices.
 - Resume after power loss is not built. It is an
   [open owner decision](../PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).
