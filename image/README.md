@@ -624,7 +624,8 @@ scan reads headers and trailers. A file with the exact size and magic of
 the recorded UltiMaker 1.5.3 download or its `omega2.bin` is read in
 full, and only a matching SHA-256 shows the red UltiMaker warning. That
 hash is estimated, not measured, at about 2–3 seconds per such file on
-the printer. In the RAM preview the whole scan has 4 seconds, so a stick
+the printer. The whole scan has 4 seconds, in the RAM preview and on the
+installed image, so a stick
 with UltiMaker firmware can report **USB scan incomplete**. The scan
 authenticates no Deneb file, and the image has no Ed25519 verifier, so
 every Deneb file stays refused. This host-tested preview installs nothing. See
