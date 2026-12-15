@@ -27,7 +27,9 @@ set(MBEDTLS_SOURCE_DIR "" CACHE PATH "Build a private Mbed TLS source tree for t
 set(ZMQ_STATIC_PATH "" CACHE PATH "Path to static libzmq.a")
 set(ZMQ_INCLUDE_DIR "" CACHE PATH "Path to directory containing zmq.h")
 
-option(DENEB_IMAGE_ADMIN "Support the installed image release check" OFF)
+# The owner has not named the release source or how its answer is trusted
+# (roadmap Open Owner Decisions). No image sets this.
+option(DENEB_RELEASE_CHECK "Add the --check-release command" OFF)
 option(DENEB_IMAGE_STORAGE "Read the Deneb image print profile" OFF)
 set(PROFILE_SOURCES
     ../common/print/print_profile.c
@@ -52,7 +54,7 @@ set_source_files_properties(
 )
 
 target_compile_definitions(deneb-dfsvc PRIVATE
-    $<$<BOOL:${DENEB_IMAGE_ADMIN}>:DENEB_IMAGE_ADMIN>
+    $<$<BOOL:${DENEB_RELEASE_CHECK}>:DENEB_RELEASE_CHECK>
     $<$<BOOL:${DENEB_IMAGE_STORAGE}>:DENEB_IMAGE_STORAGE>
     DENEB_VERSION="${GIT_VERSION}")
 target_include_directories(deneb-dfsvc PRIVATE
@@ -108,7 +110,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             $<TARGET_PROPERTY:deneb-dfsvc,LINK_LIBRARIES>)
     endforeach()
     add_test(NAME deneb-df-reconnect-tests COMMAND deneb-df-reconnect-tests)
-    target_compile_definitions(deneb-df-tls-tests PRIVATE DENEB_IMAGE_ADMIN)
+    target_compile_definitions(deneb-df-tls-tests PRIVATE DENEB_RELEASE_CHECK)
     add_test(NAME deneb-df-tls-tests COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_tls.sh"
         $<TARGET_FILE:deneb-df-tls-tests>)
     set_tests_properties(deneb-df-tls-tests PROPERTIES TIMEOUT 15)

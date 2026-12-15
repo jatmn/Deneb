@@ -4,6 +4,10 @@
 a fake client and synthetic replies. They made no external requests, installed no
 firmware and published no release.
 
+Since 2026-12-14 no image builds this check. It waits for the owner to
+name the release source and how its answer is trusted
+([off switch and parser tests](RELEASE_CHECK_SWITCH_2026-12-14.md)).
+
 ## What initiates a request
 
 In an interactive build with image administration enabled, **Settings →

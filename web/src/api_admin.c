@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "api_admin.h"
+#ifdef DENEB_RELEASE_CHECK
 #include "release_check.h"
+#endif
 #include "admin_settings.h"
 #include "manual_request.h"
 #include "material_workflow.h"
@@ -134,6 +136,7 @@ static void read_storage(http_response_t *resp)
     api_http_set_body_str(resp, body);
 }
 
+#ifdef DENEB_RELEASE_CHECK
 void api_admin_release_post(const http_request_t *req, http_response_t *resp)
 {
     if (!allowed(req, resp)) return;
@@ -160,6 +163,7 @@ static void check_release(http_response_t *resp)
     snprintf(json, sizeof(json), "{\"result\":\"%s\",\"stable\":\"%s\"}", result, stable);
     api_http_set_body_str(resp, json);
 }
+#endif
 
 void api_admin_ssh_put(const http_request_t *req, http_response_t *resp)
 {
@@ -356,9 +360,11 @@ void api_admin_execute(http_response_t *resp)
     case ADMIN_STORAGE:
         read_storage(resp);
         return;
+#ifdef DENEB_RELEASE_CHECK
     case ADMIN_RELEASE:
         check_release(resp);
         return;
+#endif
     case ADMIN_WPA2:
     case ADMIN_WPA3: {
         int result = deneb_wifi_client(resp->admin_ssid, resp->admin_password,

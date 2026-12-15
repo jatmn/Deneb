@@ -261,8 +261,13 @@ async function settings() {
     const updates = [];
     let ssh = false;
     let formatSupported = false;
+    let releaseBuilt = false;
     app.api.get = async (url) => {
-        if (url === '/deneb/config') return {auth_enabled: false, pairing_required: true, image_admin: true};
+        if (url === '/deneb/config') {
+            const config = {auth_enabled: false, pairing_required: true, image_admin: true};
+            if (releaseBuilt) config.release_check = true;
+            return config;
+        }
         assert.equal(url, '/deneb/admin');
         read++;
         return {ssh, data_mib: 4096, logs_mib: 256, format: formatSupported};
@@ -293,6 +298,12 @@ async function settings() {
     context.window.location.protocol = 'https:';
     await app.loadSettings();
     assert.equal(fields['ssh-card'].hidden, false);
+    // A build without the release switch has no route, so no button.
+    assert.equal(release.hidden, true);
+    app.checkRelease();
+    assert.equal(checks, 0);
+    releaseBuilt = true;
+    await app.loadSettings();
     assert.equal(release.hidden, false);
     assert.equal(checks, 0, 'opening Settings must not contact the release service');
     const checking = app.checkRelease();

@@ -23,10 +23,10 @@ extern const screen_ops_t screen_nozzle_size;
 extern const screen_ops_t screen_factory_reset;
 extern const screen_ops_t screen_digital_factory;
 extern const screen_ops_t screen_language;
-#ifdef DENEB_IMAGE_ADMIN
-#ifndef DENEB_RAM_PREVIEW
+#ifdef DENEB_RELEASE_CHECK
 #include "release_button.h"
 #endif
+#ifdef DENEB_IMAGE_ADMIN
 extern const screen_ops_t screen_admin;
 #endif
 
@@ -77,7 +77,7 @@ static lv_obj_t *settings_create(void)
                    locale_get("settings.about"), &screen_about);
 #ifdef DENEB_RAM_PREVIEW
     preview_locked_row(settings_screen, LV_SYMBOL_DOWNLOAD, "release.check");
-#elif defined(DENEB_IMAGE_ADMIN)
+#elif defined(DENEB_RELEASE_CHECK)
     add_release_button(settings_screen);
 #endif
 
@@ -90,7 +90,7 @@ const screen_ops_t screen_settings = {
     .name = "menu.settings",
     .create = settings_create,
     .destroy = settings_destroy,
-#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+#ifdef DENEB_RELEASE_CHECK
     .refresh = refresh_release, .refresh_period_ms = 250,
 #endif
     .show_back = true,

@@ -242,6 +242,30 @@ Also pending, from Phase 6 Part A item 2
   the owner decides, Deneb keeps warn and confirm. Blocking would remove
   Continue Anyway from both pages.
 
+Also pending, left open by the Check for update button:
+
+- **Where "Check for update" looks, and why its answer is believed**
+  (2026-12-14). Phase 6, Part A item 3 decides the button. It is on the
+  touchscreen and in the Web UI, it looks only when pressed, and it never
+  installs anything. Phase 4 item 9 says the stable channel is what the
+  site offers. Neither item names the address the button asks or how the
+  printer trusts the reply. The code built for it asks
+  `https://deneb3d.dev/firmware/stable.txt`, a one-line file on the public
+  site that says `none` today. It trusts the reply because the site's TLS
+  certificate is valid. Decide:
+  - the source: that file on deneb3d.dev, the stable releases of this
+    GitHub repository, or another address;
+  - the trust: HTTPS alone, or a reply signed with the release signing
+    key of Phase 4 item 8, so that whoever serves the file cannot name a
+    release.
+
+  Until both are decided, no image sets the `DENEB_RELEASE_CHECK` build
+  option. The image policy check fails an image that carries the request
+  ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). Ordered results
+  also need a three-number version in installed images. Builds carry a
+  commit hash today, so the button would show the newest release and say
+  that it cannot compare (Phase 4 item 8).
+
 Engineering choices include driver selection, linking, storage layout and
 the handoff to both installer menus. Measure and record the choices in
 [evidence](evidence/README.md) where the acceptance criteria require it.

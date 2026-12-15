@@ -120,17 +120,27 @@ endif()
 
 option(DENEB_RAM_PREVIEW "Read-only dashboard on the interactive RAM image" OFF)
 option(DENEB_IMAGE_ADMIN "Installed image administration over the image HTTPS proxy" OFF)
+# The owner has not named the release source or how its answer is trusted
+# (roadmap Open Owner Decisions). No image sets this.
+option(DENEB_RELEASE_CHECK "Check for update route for the Web UI" OFF)
 if(DENEB_RAM_PREVIEW)
     if(NOT DENEB_IMAGE_ADMIN)
         message(FATAL_ERROR "RAM dashboard requires the interactive profile")
     endif()
     target_compile_definitions(deneb-api PRIVATE DENEB_RAM_PREVIEW)
 endif()
-if(DENEB_IMAGE_ADMIN)
-    target_sources(deneb-api PRIVATE ../common/print/release_check.c src/upload_receipt.c)
+if(DENEB_RELEASE_CHECK)
+    if(NOT DENEB_IMAGE_ADMIN OR DENEB_RAM_PREVIEW)
+        message(FATAL_ERROR "The release check requires installed image administration")
+    endif()
+    target_sources(deneb-api PRIVATE ../common/print/release_check.c)
+    target_compile_definitions(deneb-api PRIVATE DENEB_RELEASE_CHECK)
     if(NOT CMAKE_CROSSCOMPILING)
         target_compile_definitions(deneb-api PRIVATE DENEB_RELEASE_CLIENT="/dev/null")
     endif()
+endif()
+if(DENEB_IMAGE_ADMIN)
+    target_sources(deneb-api PRIVATE src/upload_receipt.c)
     if(NOT DENEB_IMAGE_STORAGE)
         message(FATAL_ERROR "Administration requires image storage and Web pairing")
     endif()
@@ -292,12 +302,12 @@ if(NODE_EXECUTABLE)
     if(BUILD_HOST_STUB)
         add_executable(deneb-preview-api-fixture ${DENEB_API_SOURCES}
             src/upload_spool.c src/api_admin.c src/upload_receipt.c src/history_queue.c
-            ../common/print/admin_settings.c ../common/print/release_check.c
+            ../common/print/admin_settings.c
             ../common/print/sd_card.c ../common/print/background_action.c)
         target_compile_definitions(deneb-preview-api-fixture PRIVATE
             BACKEND_ZMQ_STUB DENEB_RAM_PREVIEW DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE
             DENEB_OS_RELEASE="openwrt_release"
-            DENEB_ADMIN_ROOT="/dev/null" DENEB_SD_ROOT="/dev/null" DENEB_RELEASE_CLIENT="/dev/null"
+            DENEB_ADMIN_ROOT="/dev/null" DENEB_SD_ROOT="/dev/null"
             DENEB_WEB_PAIR_PATH="pair" DENEB_API_SOCKET_PATH="preview.sock"
             DENEB_API_AUTH_CONFIG_PATH="web-auth.conf" DENEB_ACTIVITY_PATH="tmp/activity"
             DENEB_API_LOCALE_DIR="locales" DENEB_UPLOAD_TEMP_DIR="tmp")
@@ -315,7 +325,8 @@ if(NODE_EXECUTABLE)
         # Use the normal API code with an isolated, per-test working directory.
         add_executable(deneb-api-upload-fixture ${DENEB_API_SOURCES} tests/small_send_buffer.c)
         target_sources(deneb-api-upload-fixture PRIVATE ../common/print/release_check.c src/upload_receipt.c)
-        target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_RELEASE_CLIENT="./mock-release")
+        target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_RELEASE_CHECK
+            DENEB_RELEASE_CLIENT="./mock-release")
         target_sources(deneb-api-upload-fixture PRIVATE src/api_admin.c
             ../common/print/admin_settings.c ../common/print/background_action.c
             ../common/print/sd_card.c)

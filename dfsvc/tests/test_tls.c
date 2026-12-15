@@ -378,6 +378,110 @@ finished: ;
     assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
+/* Hostile and unusual framing for the Check for update reply. Each reply is
+ * parsed in place in a buffer as large as the command's own. */
+static int release_fixture(const char *reply, size_t size, char output[RELEASE_BODY_LIMIT + 4])
+{
+    static char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1];
+    assert(size < sizeof(response));
+    memcpy(response, reply, size);
+    return release_response(response, size, output);
+}
+
+static void test_release_framing(void)
+{
+    char output[RELEASE_BODY_LIMIT + 4];
+    static const struct {
+        const char *reply, *output;
+    } accepted[] = {
+        {"HTTP/1.1 200 OK\r\nContent-Length:5\r\n\r\n1.2.3", "1.2.3\n200"},
+        {"HTTP/1.1 200 OK\r\nContent-Length: \t6 \t\r\n\r\n1.2.3\n", "1.2.3\n\n200"},
+        {"HTTP/1.1 200 OK\r\nContent-Encoding: identity\r\nContent-Length: 4\r\n\r\nnone", "none\n200"},
+        {"HTTP/1.0 200 Fine\r\nServer: x\r\nContent-Length: 05\r\n\r\n1.2.3", "1.2.3\n200"},
+    };
+    for (size_t i = 0; i < sizeof(accepted) / sizeof(*accepted); ++i) {
+        size_t want = strlen(accepted[i].output);
+        assert(release_fixture(accepted[i].reply, strlen(accepted[i].reply), output) == (int)want);
+        assert(!memcmp(output, accepted[i].output, want));
+    }
+
+    static const char *const refused[] = {
+        "",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n",
+        /* Status lines other than HTTP/1.x 200 with a reason. */
+        "HTTP/1.1 200\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 2000 OK\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 201 Created\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 304 Not Modified\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/2 200 OK\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "http/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.3",
+        " HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\x1b\r\nContent-Length: 5\r\n\r\n1.2.3",
+        /* Line endings other than CRLF, folding and malformed fields. */
+        "HTTP/1.1 200 OK\nContent-Length: 5\n\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\n\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nX: a\r\n b\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length : 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\n: 5\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nno colon\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nX-Text: caf\xc3\xa9\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nX-Text: \x7f\r\nContent-Length: 5\r\n\r\n1.2.3",
+        /* Content-Length that is missing, signed, listed, empty or wrong. */
+        "HTTP/1.1 200 OK\r\nContent-Length: +5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: -5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5, 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 0x5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length:\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551621\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\ncontent-length: 5\r\n\r\n1.2.3",
+        /* Encodings the command does not decode. */
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: identity\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\ntransfer-encoding: chunked\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Encoding:\r\nContent-Length: 5\r\n\r\n1.2.3",
+        /* Bodies other than digits and periods or "none". */
+        "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n1.2.3\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n-1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nnone\n\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nNONE",
+        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n 1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n1.2.3\n4.5.6",
+        "HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n<html>1.2.3</a>",
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
+        if (release_fixture(refused[i], strlen(refused[i]), output) >= 0) {
+            fprintf(stderr, "accepted release reply %zu\n", i);
+            assert(0);
+        }
+    }
+
+    /* A NUL in the headers, and headers at and over the 4 KiB limit. */
+    static const char nul[] = "HTTP/1.1 200 OK\r\nX: a\0b\r\nContent-Length: 5\r\n\r\n1.2.3";
+    assert(release_fixture(nul, sizeof(nul) - 1, output) < 0);
+    static char big[RELEASE_HEADER_LIMIT + 64];
+    const char *head = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX: ";
+    const char *tail = "\r\n\r\n1.2.3";
+    size_t fill = RELEASE_HEADER_LIMIT - strlen(head) - 4;
+    for (size_t extra = 0; extra < 2; ++extra) {
+        size_t size = 0;
+        memcpy(big, head, strlen(head));
+        size += strlen(head);
+        memset(big + size, 'a', fill + extra);
+        size += fill + extra;
+        memcpy(big + size, tail, strlen(tail));
+        size += strlen(tail);
+        int result = release_fixture(big, size, output);
+        assert(extra ? result < 0 : result == 9);
+    }
+}
+
 static void test_release(test_tls_server_t *server)
 {
     char *args[] = {"deneb-dfsvc", "--check-release", "extra", NULL};
@@ -413,6 +517,7 @@ static void test_release(test_tls_server_t *server)
     }
     char binary[] = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.\0";
     assert(release_response(binary, sizeof(binary) - 1, output) < 0);
+    test_release_framing();
 }
 
 int main(int argc, char **argv)

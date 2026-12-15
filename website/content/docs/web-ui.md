@@ -37,10 +37,10 @@ protects Web actions. Cura routes still accept unauthenticated requests.
 The LAN request badge on the touchscreen reports recent attempts,
 including refusals. It does not identify a user.
 
-- **Settings** offers client Wi-Fi setup over Ethernet, a diagnostic
-  summary and a manual check for a stable release. Checking never installs.
-  The interactive image uses the built-in HTTPS client without signing
-  into a cloud account. The RAM monitor omits this control.
+- **Settings** offers client Wi-Fi setup over Ethernet and a diagnostic
+  summary. A **Check for update** button, which looks for a newer Deneb
+  release only when you press it and never installs, has computer tests
+  but is not in any image yet. Where it looks is still to be decided.
 - **Jobs** shows transfer progress. You can cancel while the browser
   is sending. Check job status before trying again after an interruption.
   Jobs also shows the free print storage on the microSD card. A G-code

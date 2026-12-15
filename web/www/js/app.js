@@ -135,7 +135,7 @@ Deneb.loadSettings = function() {
         toggle.disabled = false;
         if (!ssh || !data.image_admin || window.location.protocol !== 'https:') return;
         if (Deneb.network) Deneb.network.show(true);
-        if (release) release.hidden = false;
+        if (release) release.hidden = data.release_check !== true;
         return Deneb.api.get('/deneb/admin').then(function(state) {
             if (!current()) return;
             document.getElementById('sd-card').hidden = false;

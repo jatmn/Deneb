@@ -159,10 +159,10 @@ zero still appears as **0 °C**.
 Tap a fault for details. If the link drops during a print, check the
 printer before taking action. Reconnection alone cannot confirm whether
 a print finished. The LAN request badge shows recent control attempts
-for 15 seconds. Settings includes a manual version check that never
-installs an update. It uses the built-in HTTPS client only when you ask
-and works without a cloud account. The RAM monitor omits this control.
-These screens have computer tests only.
+for 15 seconds. These screens have computer tests only. A **Check for
+update** button for Settings, which looks for a newer Deneb release only
+when you tap it and never installs, has computer tests but is not in any
+image yet. Where it looks is still to be decided.
 
 In the installed build, **Settings → Access and storage → Reformat
 microSD** opens a red warning: formatting erases the whole card, including

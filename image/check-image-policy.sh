@@ -17,6 +17,8 @@
 #     read through the same short private read-only mounts, never from a
 #     shared USB path. The RAM preview never writes to or names a USB mount
 #     and has no USB import.
+#   - No image carries the Check for update request: the client mode, its
+#     URL or the Web route.
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
@@ -550,6 +552,12 @@ done < <(cd "$rootfs" && find . \
 for bin in /usr/sbin/deneb-motion-firmware-verify /usr/sbin/lighttpd /usr/bin/deneb-{api,mdns,dfsvc,ui,printsvc}; do
     [ -x "$rootfs$bin" ] || fail "missing executable $bin"
 done
+# The Check for update button waits for the owner to name the release
+# source and how its answer is trusted. No image carries any part of it.
+if grep -aFq -e --check-release -e /firmware/stable.txt -e /api/v1/deneb/admin/release \
+       "$rootfs"/usr/bin/deneb-{api,dfsvc,ui}; then
+    fail "release check in an image before the owner decides its source"
+fi
 for data in /etc/deneb/locales/en.json /etc/deneb/lighttpd.conf /www/deneb/index.html /usr/lib/lighttpd/mod_proxy.so; do
     [ -s "$rootfs$data" ] || fail "missing application file $data"
 done

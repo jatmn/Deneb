@@ -696,7 +696,11 @@ jobs:
           cmake "${gen[@]}" -S ui -B build/interactive -DBACKEND_COMM_STUB=ON -DDENEB_IMAGE_BOOT=ON \
             -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build build/interactive --target deneb-ui --parallel "$half"
-          cmake "${gen[@]}" -S ui -B build/interactive -DDENEB_RAM_PREVIEW=ON -DDENEB_STATUS_ONLY=ON
+          # No image sets the release check switch; keep its code compiling.
+          cmake "${gen[@]}" -S ui -B build/interactive -DDENEB_RELEASE_CHECK=ON
+          cmake --build build/interactive --target deneb-ui --parallel "$half"
+          cmake "${gen[@]}" -S ui -B build/interactive -DDENEB_RAM_PREVIEW=ON -DDENEB_STATUS_ONLY=ON \
+            -DDENEB_RELEASE_CHECK=OFF
           cmake --build build/interactive --target deneb-ui --parallel "$half"
 
           status=0
