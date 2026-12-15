@@ -106,7 +106,32 @@ apt_ubuntu() {
         -o "Dir::Etc::SourceParts=$source_parts" "$@"
 }
 
+pkg_installed() {
+    status=$(dpkg-query -W -f='${Status}\n' "$1" 2>/dev/null || true)
+    [ "$status" = 'install ok installed' ]
+}
+
 install_packages() {
+    missing_count=0
+    for pkg in "$@"; do
+        if ! pkg_installed "$pkg"; then
+            missing_count=$((missing_count + 1))
+        fi
+    done
+    if [ "$missing_count" -eq 0 ]; then
+        echo "All requested packages are already installed; skipping apt-get."
+        return 0
+    fi
+    set -- "$@" --
+    while [ "$1" != -- ]; do
+        pkg=$1
+        shift
+        if ! pkg_installed "$pkg"; then
+            set -- "$@" "$pkg"
+        fi
+    done
+    shift
+
     source_parts=$(mktemp -d)
     trap 'rm -rf "$source_parts"' EXIT
     chmod 755 "$source_parts"
@@ -129,8 +154,13 @@ install_packages() {
         exit 1
     fi
     # Without --error-on=any, apt-get update can warn about an index it failed
-    # to download and still exit 0.
-    apt_ubuntu update --error-on=any
+    # to download and still exit 0. Skip translation, DEP-11, and command-not-found
+    # metadata that CI package installs never use.
+    apt_ubuntu \
+        -o Acquire::Languages=none \
+        -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+        -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false \
+        update --error-on=any
     apt_ubuntu install --no-install-recommends "$@"
 }
 
@@ -156,6 +186,19 @@ esac
 exit 0
 STUB
     chmod +x "$work/bin/apt-get"
+    cat > "$work/bin/dpkg-query" <<'STUB'
+#!/bin/sh
+pkg=''
+for arg do pkg=$arg; done
+case " ${INSTALLED_PKGS:-} " in
+    *" $pkg "*)
+        printf 'install ok installed\n'
+        exit 0
+        ;;
+esac
+exit 1
+STUB
+    chmod +x "$work/bin/dpkg-query"
     export APT_LOG="$work/log"
 
     # The runner layout: deb822 Ubuntu sources through a mirror list, plus a
@@ -182,13 +225,23 @@ STUB
 
     run env sh "$0" lighttpd unzip || fail "a clean update and install failed"
     opts="-o Acquire::Retries=3 -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts="
-    grep -q "^${opts}[^ ]* update --error-on=any\$" "$APT_LOG" ||
-        fail "update did not use retries, strict errors, and the Ubuntu sources"
+    index_opts="-o Acquire::Languages=none -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false"
+    grep -q "^${opts}[^ ]* ${index_opts} update --error-on=any\$" "$APT_LOG" ||
+        fail "update did not use retries, skipped metadata indexes, strict errors, and the Ubuntu sources"
     grep -q "^${opts}[^ ]* install --no-install-recommends lighttpd unzip\$" "$APT_LOG" ||
         fail "install did not use retries, the Ubuntu sources, and the packages"
     [ "$(grep -cx 'ubuntu.sources' "$APT_LOG")" = 2 ] || fail "ubuntu.sources was not used for both calls"
     ! grep -q 'microsoft' "$APT_LOG" || fail "a third-party source reached apt"
     echo "PASS: update and install use only Ubuntu sources, with retries and a strict update"
+
+    run env INSTALLED_PKGS="unzip" sh "$0" lighttpd unzip || fail "filtering already-installed packages failed"
+    grep -q "^${opts}[^ ]* install --no-install-recommends lighttpd\$" "$APT_LOG" ||
+        fail "already-installed package was still passed to apt-get install"
+    echo "PASS: already-installed packages are omitted from apt-get install"
+
+    run env INSTALLED_PKGS="lighttpd unzip" sh "$0" lighttpd unzip || fail "all-installed skip failed"
+    [ ! -s "$APT_LOG" ] || fail "apt-get ran when every requested package was already installed"
+    echo "PASS: apt-get is skipped when all requested packages are already installed"
 
     if run env FAIL_UPDATE=1 sh "$0" lighttpd; then
         fail "a failed Ubuntu update was accepted"

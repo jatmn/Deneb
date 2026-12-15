@@ -130,7 +130,6 @@ cat > "$tmp/wpa_clean.c" <<'EOF'
 static const char sae[] = "sae_password";
 int main(void) { puts(sae); return 0; }
 EOF
-cc -O2 -s -o "$tmp/wpa_clean" "$tmp/wpa_clean.c"
 
 cat > "$tmp/wpa_with_ap.c" <<'EOF'
 #include <stdio.h>
@@ -138,7 +137,6 @@ static const char sae[] = "sae_password";
 static const char ap[] = "AP-ENABLED ";
 int main(void) { puts(sae); puts(ap); return 0; }
 EOF
-cc -O2 -s -o "$tmp/wpa_with_ap" "$tmp/wpa_with_ap.c"
 
 cat > "$tmp/wpa_with_mesh.c" <<'EOF'
 #include <stdio.h>
@@ -146,22 +144,28 @@ static const char sae[] = "sae_password";
 static const char mesh[] = "MESH-GROUP-STARTED";
 int main(void) { puts(sae); puts(mesh); return 0; }
 EOF
-cc -O2 -s -o "$tmp/wpa_with_mesh" "$tmp/wpa_with_mesh.c"
 
 cat > "$tmp/wpa_no_sae.c" <<'EOF'
 #include <stdio.h>
 int main(void) { puts("WPA-PSK"); return 0; }
 EOF
-cc -O2 -s -o "$tmp/wpa_no_sae" "$tmp/wpa_no_sae.c"
 
 # Exercise the same inspect-only build as the RAM package, using only files.
 src="$script_dir/../printsvc/src/motion_firmware_verify.c"
-cc -O2 -s -DDENEB_AVR_INSPECT_ONLY -o "$tmp/inspect" "$src"
-cc -O2 -s -DDENEB_AVR_PROBE_ONLY -o "$tmp/probe" "$src"
 common="$script_dir/../common/print"
-cc -O2 -s -DDENEB_AVR_PROGRAM_STOCK -I"$common" -o "$tmp/program" "$src" "$common/sha256.c"
-cc -O2 -s -DDENEB_AVR_VERIFY_INSTALLED -DDENEB_IMAGE_STORAGE -I"$common" -o "$tmp/verify" "$src" "$common/sha256.c"
-cc -O2 -s -o "$tmp/full" "$src"
+cc_pids=()
+cc -O2 -s -o "$tmp/wpa_clean" "$tmp/wpa_clean.c" & cc_pids+=($!)
+cc -O2 -s -o "$tmp/wpa_with_ap" "$tmp/wpa_with_ap.c" & cc_pids+=($!)
+cc -O2 -s -o "$tmp/wpa_with_mesh" "$tmp/wpa_with_mesh.c" & cc_pids+=($!)
+cc -O2 -s -o "$tmp/wpa_no_sae" "$tmp/wpa_no_sae.c" & cc_pids+=($!)
+cc -O2 -s -DDENEB_AVR_INSPECT_ONLY -o "$tmp/inspect" "$src" & cc_pids+=($!)
+cc -O2 -s -DDENEB_AVR_PROBE_ONLY -o "$tmp/probe" "$src" & cc_pids+=($!)
+cc -O2 -s -DDENEB_AVR_PROGRAM_STOCK -I"$common" -o "$tmp/program" "$src" "$common/sha256.c" & cc_pids+=($!)
+cc -O2 -s -DDENEB_AVR_VERIFY_INSTALLED -DDENEB_IMAGE_STORAGE -I"$common" -o "$tmp/verify" "$src" "$common/sha256.c" & cc_pids+=($!)
+cc -O2 -s -o "$tmp/full" "$src" & cc_pids+=($!)
+for pid in "${cc_pids[@]}"; do
+    wait "$pid"
+done
 hex="$script_dir/../motion-controller/stock/cygnus-marlin.hex"
 "$tmp/inspect" --inspect 3<"$hex" | grep -q '^Offline HEX:'
 expect_usage() {

@@ -52,20 +52,24 @@ split_shebang() {
     if [[ $have == 1 ]]; then SHEBANG_WORDS+=("$word"); fi
 }
 
-# Print the interpreter's basename from the shebang in $1, followed by its
-# applet for BusyBox. Print nothing when there is no shebang, unknown when no
-# interpreter remains, and env-escape when a backslash comes before or inside
-# the env interpreter word. Escapes in later words are the interpreter's own
-# arguments and do not matter. env options follow GNU env.
-shebang_interpreter() {
-    local first
+# Set SHEBANG_INTERPRETER to the interpreter's basename from the shebang in $1,
+# followed by its applet for BusyBox. Empty when there is no shebang, unknown
+# when no interpreter remains, and env-escape when a backslash comes before or
+# inside the env interpreter word. Escapes in later words are the interpreter's
+# own arguments and do not matter. env options follow GNU env.
+read_shebang_interpreter() {
+    local first=''
+    SHEBANG_INTERPRETER=''
+    # Fast pure-Bash pre-check avoids spawning subprocesses for non-shebang files.
+    LC_ALL=C IFS= read -r -n 256 first < "$1" || true
+    [[ "$first" == '#!'* ]] || return 0
     first=$(head -c 256 -- "$1" | head -n 1 | tr -d '\000\r')
     [[ "$first" == '#!'* ]] || return 0
     split_shebang "${first#\#!}"
     local -a words=("${SHEBANG_WORDS[@]}")
     local i=1 word flag rest
     if [[ ${#words[@]} -eq 0 ]]; then
-        echo unknown
+        SHEBANG_INTERPRETER=unknown
         return 0
     fi
     if [[ "${words[0]##*/}" == env ]]; then
@@ -125,9 +129,9 @@ shebang_interpreter() {
     if [[ $needed -ge ${#words[@]} && $SHEBANG_ESCAPED == 1 ]] || [[ $i -ge ${#words[@]} ]]; then
         # No tracked script needs escapes, so fail closed rather than guess.
         if [[ $SHEBANG_ESCAPED == 1 && "${words[0]##*/}" == env ]]; then
-            echo env-escape
+            SHEBANG_INTERPRETER=env-escape
         else
-            echo unknown
+            SHEBANG_INTERPRETER=unknown
         fi
         return 0
     fi
@@ -142,37 +146,45 @@ shebang_interpreter() {
         rest=${words[$((i + 1))]:-}
         rest=${rest##*/}
         if [[ "$rest" == *[[:space:]]* ]]; then
-            echo unknown
+            SHEBANG_INTERPRETER=unknown
         else
-            printf 'busybox %s\n' "$rest"
+            SHEBANG_INTERPRETER="busybox $rest"
         fi
     else
-        printf '%s\n' "$word"
+        SHEBANG_INTERPRETER=$word
     fi
 }
 
-# Print the dialect for $1: sh, bash, unsupported, or nothing.
-script_shell() {
-    local interpreter
-    interpreter=$(shebang_interpreter "$1")
-    case "$interpreter" in
-        bash) echo bash ;;
-        sh|dash|ash|'busybox sh'|'busybox ash') echo sh ;;
+# Set SCRIPT_SHELL for $1: sh, bash, unsupported, or empty.
+classify_script() {
+    read_shebang_interpreter "$1"
+    SCRIPT_SHELL=''
+    case "$SHEBANG_INTERPRETER" in
+        bash) SCRIPT_SHELL='bash' ;;
+        sh|dash|ash|'busybox sh'|'busybox ash') SCRIPT_SHELL='sh' ;;
         ksh|mksh|pdksh|zsh|yash|posh|csh|tcsh|fish|unknown|env-escape)
-            echo unsupported
+            SCRIPT_SHELL='unsupported'
             ;;
         '')
             # Sourced helpers such as native-dependency-pins.sh have no shebang.
             if [[ "$1" == *.sh ]]; then
-                echo sh
+                SCRIPT_SHELL='sh'
             fi
             ;;
         *)
             if [[ "$1" == *.sh ]]; then
-                echo unsupported
+                SCRIPT_SHELL='unsupported'
             fi
             ;;
     esac
+}
+
+# Print the dialect for $1: sh, bash, unsupported, or nothing.
+script_shell() {
+    classify_script "$1"
+    if [[ -n "$SCRIPT_SHELL" ]]; then
+        printf '%s\n' "$SCRIPT_SHELL"
+    fi
 }
 
 check_tree() (
@@ -190,22 +202,29 @@ check_tree() (
         if [[ -L "$path" ]]; then
             # A link would check a target outside this list or check one
             # script twice; keep exactly one tracked path per script.
-            if [[ "$path" == *.sh ]] || { [[ -f "$path" ]] && [[ -n "$(script_shell "$path")" ]]; }; then
+            if [[ "$path" == *.sh ]]; then
                 echo "FAIL: $path is a tracked symlink to a shell script; track the script itself" >&2
                 failed=1
+            elif [[ -f "$path" ]]; then
+                classify_script "$path"
+                if [[ -n "$SCRIPT_SHELL" ]]; then
+                    echo "FAIL: $path is a tracked symlink to a shell script; track the script itself" >&2
+                    failed=1
+                fi
             fi
             continue
         fi
         [[ -f "$path" ]] || continue
-        shell=$(script_shell "$path")
+        classify_script "$path"
+        shell=$SCRIPT_SHELL
         case "$shell" in
             bash) printf '%s\0' "$path" >> "$bash_list" ;;
             sh) printf '%s\0' "$path" >> "$sh_list" ;;
             unsupported)
-                if [[ "$(shebang_interpreter "$path")" == env-escape ]]; then
+                if [[ "$SHEBANG_INTERPRETER" == env-escape ]]; then
                     echo "FAIL: $path uses a backslash escape in an env shebang; use a plain form such as #!/usr/bin/env -S bash -e" >&2
                 else
-                    echo "FAIL: $path has a shebang this check does not support: $(shebang_interpreter "$path")" >&2
+                    echo "FAIL: $path has a shebang this check does not support: $SHEBANG_INTERPRETER" >&2
                 fi
                 failed=1
                 continue
@@ -218,12 +237,20 @@ check_tree() (
             failed=1
         fi
     done < <(git ls-files -z)
-    if [[ -s "$sh_list" ]] &&
-        ! xargs -0 shellcheck --severity=warning --shell=dash -- < "$sh_list"; then
+    local jobs sc_sh_pid='' sc_bash_pid=''
+    jobs=$(nproc 2>/dev/null || echo 1)
+    if [[ -s "$sh_list" ]]; then
+        xargs -0 -n 4 -P "$jobs" shellcheck -x --severity=warning --shell=dash -- < "$sh_list" &
+        sc_sh_pid=$!
+    fi
+    if [[ -s "$bash_list" ]]; then
+        xargs -0 -n 4 -P "$jobs" shellcheck -x --severity=warning --shell=bash -- < "$bash_list" &
+        sc_bash_pid=$!
+    fi
+    if [[ -n "$sc_sh_pid" ]] && ! wait "$sc_sh_pid"; then
         failed=1
     fi
-    if [[ -s "$bash_list" ]] &&
-        ! xargs -0 shellcheck --severity=warning --shell=bash -- < "$bash_list"; then
+    if [[ -n "$sc_bash_pid" ]] && ! wait "$sc_bash_pid"; then
         failed=1
     fi
     if [[ $checked -eq 0 ]]; then
