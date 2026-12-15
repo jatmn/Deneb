@@ -538,6 +538,8 @@ static void check_admission(void)
         {"G11 (x)", "unsupported or malformed G-code on line 3"},
         {"N G10", "unsupported or malformed G-code on line 3"},
         {"G11 ;(x) M11", "unsupported G-code G11 on line 3"},
+        /* Admission refuses "G 1" too: a blank after the letter is the fault. */
+        {"G 11", "unsupported or malformed G-code on line 3"},
         {"M302 S0", "unsupported G-code M302 on line 3"},
         {" G280 S777 ;test", "unsupported or malformed G-code on line 3"}
     };

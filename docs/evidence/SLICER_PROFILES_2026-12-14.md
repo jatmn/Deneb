@@ -126,10 +126,12 @@ X 95–128 mm, Y 93–127 mm and Z 0–10 mm.
 | OrcaSlicer | 0.25, 0.4, 0.6, 0.8 | Base process | G1, G21, G90, G92, M82, M104, M106, M107, M109, M140, M190 | Pass, 0 rejected |
 
 The twelve saved outputs, eight PrusaSlicer and four OrcaSlicer, were
-checked again after refusals moved to `deneb_gcode_line_allowed`. All
-twelve still pass with 0 rejected lines. A commit ID changes when the
-branch is rebased, so the checker build is named by the Git blob IDs of
-its sources, which `git hash-object` reproduces from any checkout:
+checked again after refusals moved to `deneb_gcode_line_allowed`, and
+once more after the refused-opcode naming changed, on a checker built
+from the sources below. All twelve pass with 0 rejected lines. A commit
+ID changes when the branch is rebased, so the build is named by the Git
+blob IDs of its sources, which `git hash-object` reproduces from any
+checkout:
 `printsvc/tools/slicer_preflight.c` `6f564a814be1`,
 `printsvc/src/gcode_report.c` `79c62fba61e3`,
 `printsvc/src/gcode_report.h` `39dd5de02105` and
