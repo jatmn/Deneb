@@ -73,11 +73,11 @@ including refusals. It does not identify a user.
   warns if Deneb could not verify the original card and left records
   out of history. Both warnings clear when the Web service restarts.
   Jobs lists a print cut short by a restart or power loss as
-  **Interrupted**. It is never listed twice, but it can be missing in
-  three cases: a crash or power loss while the printer saves it, just
-  after the restart; a restart before a retry, when the card refused
-  both the entry and the note to retry it; or a later interruption
-  while the card still refuses the older entry.
+  **Interrupted**. It is never listed twice, but in rare cases it is
+  missing, for example after a crash just as the printer saves it, or
+  when the microSD card was unavailable or refused the write. The
+  [evidence record](https://github.com/jatmn/Deneb/blob/main/docs/evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md#limits)
+  lists every case.
   The touchscreen shows a notice for it; the API reports
   it at `/api/v1/deneb/notices` and dismisses it there. The browser page
   does not show that notice yet.
