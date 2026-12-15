@@ -69,8 +69,10 @@ static int run(const char *path, const char *action, const char *arg, const char
             _exit(126);
         if (arg)
             execle(path, path, action, arg, (char *)NULL, env);
-        else
+        else if (action)
             execle(path, path, action, (char *)NULL, env);
+        else
+            execle(path, path, (char *)NULL, env);
         _exit(127);
     }
     close(in[0]);
@@ -311,4 +313,23 @@ int deneb_wifi_client(const char *ssid, const char *password, bool sae)
     (void)sae;
     return -1;
 #endif
+}
+
+/* Factory reset only. The caller already holds the exclusive maintenance
+ * lock for the whole reset, so this takes only the admin lock. */
+bool deneb_reset_ssh_off(void)
+{
+    int admin = deneb_background_action_exclusive(DENEB_ADMIN_ROOT "/tmp/deneb-admin.lock");
+    if (admin < 0) return false;
+    bool ok = disable();
+    close(admin);
+    return ok;
+}
+
+/* Busybox reboot signals procd and syncs first. Flush here, without the
+ * two-second bound of run(), so the slow part never hits that limit. */
+bool deneb_reset_restart(void)
+{
+    sync();
+    return !run(DENEB_ADMIN_ROOT "/sbin/reboot", NULL, NULL, NULL);
 }

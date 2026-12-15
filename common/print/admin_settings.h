@@ -15,4 +15,9 @@ bool deneb_wifi_valid(const char *ssid, const char *password);
  * -2 committed but file protection unconfirmed, reload withheld. */
 int deneb_wifi_client(const char *ssid, const char *password, bool sae);
 
+/* Factory reset only. The caller already holds the exclusive maintenance
+ * lock. Switching SSH off takes only the admin lock. */
+bool deneb_reset_ssh_off(void);
+bool deneb_reset_restart(void);
+
 #endif

@@ -301,6 +301,28 @@ Review changes to that function when updating OpenWrt. A real upgrade,
 settings migration across versions and card retention still need printer
 tests. First installation and factory reset do not use this backup.
 
+## Factory reset
+
+Reset is disabled in every image. The touchscreen prompt and the
+running-state reset-button hold (six seconds, then release) open the same
+red warning and erase nothing before Confirm. Both refuse during a print,
+a pending Stop or an upload, and without the accepted card.
+
+The [reset steps](../common/print/factory_reset.c) exist but no image
+links them. Before Confirm is offered, and again before the first change,
+they check that a controller-defaults command exists, that the flash
+overlay is mounted on `/`, and that the image's password, visible Web root
+and missing setup marker will apply after the restart. Restoring the
+controller's stored settings has no established safe command, so this
+check always fails and the prompt never offers Confirm. After Confirm the
+steps keep the exclusive maintenance lock, so no job or upload can start
+before the restart. They switch SSH off and clear only Deneb's card items
+(`deneb-uploads`, upload receipts, print history, `deneb-materials`,
+`deneb-logs`), keeping other card files. They then clear the writable
+overlay through the filesystem. They never write a flash device. Enabling
+the steps needs proven recovery, that command and an owner decision. See
+the [host checks and open items](../docs/evidence/IMAGE_FACTORY_RESET_2026-12-14.md).
+
 ## Step 4 first-install development
 
 The manual `install_candidate` workflow input (locally

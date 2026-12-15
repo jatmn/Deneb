@@ -2,6 +2,7 @@
 #include "screen_image_reset.h"
 #include "backend_comm.h"
 #include "background_action.h"
+#include "factory_reset.h"
 #include "screen_mgr.h"
 #include "locale.h"
 #include "ui_theme.h"
@@ -21,20 +22,39 @@
 #define DENEB_SETUP_LOCK "/tmp/deneb-maintenance.lock"
 #endif
 
-/* The image has no destructive executor. Only the host fixture supplies
- * these operations. A future installer must pin and recheck the accepted
- * card and prove idle print service before returning its nonzero token. */
+/* No image build links an executor yet: reset stays disabled until recovery
+ * is proven and the controller step exists. DENEB_FACTORY_RESET selects the
+ * image executor in factory_reset.c; until then only host tests define it.
+ * An executor must pin and recheck the accepted card and prove idle print
+ * service before returning its nonzero token. */
 enum reset_step {
     SSH_OFF, PRINTER_DEFAULTS, PRINT_FILES, PRINT_HISTORY, MATERIAL_CATALOG,
     DENEB_LOGS, LINUX_DEFAULTS, SSH_DEFAULT_PASSWORD, WEB_DEFAULTS,
     REQUIRE_SETUP, RESTART
 };
+_Static_assert(SSH_OFF == DENEB_RESET_SSH_OFF && PRINTER_DEFAULTS == DENEB_RESET_PRINTER_DEFAULTS &&
+               PRINT_FILES == DENEB_RESET_PRINT_FILES && PRINT_HISTORY == DENEB_RESET_PRINT_HISTORY &&
+               MATERIAL_CATALOG == DENEB_RESET_MATERIAL_CATALOG && DENEB_LOGS == DENEB_RESET_LOGS &&
+               LINUX_DEFAULTS == DENEB_RESET_LINUX_DEFAULTS &&
+               SSH_DEFAULT_PASSWORD == DENEB_RESET_SSH_PASSWORD &&
+               WEB_DEFAULTS == DENEB_RESET_WEB_DEFAULTS &&
+               REQUIRE_SETUP == DENEB_RESET_REQUIRE_SETUP && RESTART == DENEB_RESET_RESTART,
+               "touchscreen and executor reset order");
 
 struct reset_executor {
     uint64_t (*idle_card)(void);
     bool (*run)(enum reset_step step, uint64_t card);
 };
+#ifdef DENEB_FACTORY_RESET
+static bool run_step(enum reset_step step, uint64_t card)
+{
+    return deneb_factory_reset_step((enum deneb_reset_step)step, card);
+}
+static const struct reset_executor image_executor = {deneb_factory_reset_card, run_step};
+static const struct reset_executor *executor = &image_executor;
+#else
 static const struct reset_executor *executor;
+#endif
 
 static struct {
     uint64_t card;

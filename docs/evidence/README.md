@@ -12,6 +12,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Signed update framing and component versions](IMAGE_UPDATE_FORMAT_2026-12-11.md)
 - [Controller payload, inventory and update limits](IMAGE_PRODUCT_2026-12-12.md)
 - [Reset confirmation and first-run checks](IMAGE_MAINTENANCE_2026-12-12.md)
+- [Factory reset steps, disabled in the image](IMAGE_FACTORY_RESET_2026-12-14.md)
 - [SSH and Web administration](IMAGE_ADMIN_SETTINGS_2026-12-12.md)
 
 ## Stock recovery
