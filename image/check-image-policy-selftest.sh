@@ -70,7 +70,8 @@ echo 'PASS: workflow selects a full installed layout and rejects conflicting inp
 # Check the actual workflow too. The combined cache action saves on a miss,
 # so it needs the same explicit non-installed guard as a cache save or upload.
 workflow="$script_dir/../.github/workflows/image.yml"
-awk -v guard="if: steps.mode.outputs.installed_rootfs == 'false'" '
+check_output_guards() {
+    awk -v guard="if: steps.mode.outputs.installed_rootfs == 'false'" '
     /^  schedule:$/ { getline; scheduled = ($1 == "-" && $2 == "cron:") }
     /contents: write|permissions: write-all/ { print "FAIL: image workflow can publish releases"; exit 1 }
     /EVENT_NAME: \$\{\{ github\.event_name \}\}/ { event = 1 }
@@ -79,7 +80,7 @@ awk -v guard="if: steps.mode.outputs.installed_rootfs == 'false'" '
         sub(/^ +/, "")
         guarded = ($0 == guard || (index($0, guard " && ") == 1 && !index($0, "||")))
     }
-    /uses: actions\/(upload-artifact|cache|cache\/save)@|run: bash image\/inventory\.sh / {
+    /uses: actions\/(upload-artifact|cache|cache\/save)@|run: bash image\/inventory\.sh |GITHUB_STEP_SUMMARY/ {
         if (!guarded) {
             print "FAIL: installed build could run " $0 > "/dev/stderr"
             exit 1
@@ -92,8 +93,17 @@ awk -v guard="if: steps.mode.outputs.installed_rootfs == 'false'" '
             exit 1
         }
     }
-' "$workflow"
-echo 'PASS: scheduled rehearsal matches manual layout and skips inventory, uploads and cache saves'
+    ' "$1"
+}
+check_output_guards "$workflow"
+# Prove that removing the summary guard exposes a development-only step.
+sed '/- name: Record development build summary/{n;d;}' "$workflow" > "$tmp/unguarded.yml"
+if check_output_guards "$tmp/unguarded.yml" > "$tmp/log" 2>&1; then
+    echo 'FAIL: accepted an unguarded installed build summary' >&2
+    exit 1
+fi
+grep -q 'installed build could run .*GITHUB_STEP_SUMMARY' "$tmp/log"
+echo 'PASS: scheduled layout skips development summaries, inventory, uploads and cache saves'
 
 # Invalid combinations must fail before any build, even with an empty cache.
 for profile in --installed-rootfs --installed-layout --interactive-ram --ethernet-ram --install-candidate; do

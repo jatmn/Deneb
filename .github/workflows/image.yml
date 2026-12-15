@@ -441,7 +441,8 @@ jobs:
           path: ${{ runner.temp }}/openwrt-host
           key: ${{ steps.host-cache.outputs.cache-primary-key }}
 
-      - name: Record build summary
+      - name: Record development build summary
+        if: steps.mode.outputs.installed_rootfs == 'false'
         run: |
           set -euo pipefail
           {
