@@ -8,6 +8,7 @@
 #include "job_control.h"
 #include "motion_sender.h"
 #include "pause_resume_control.h"
+#include "printer_status_response.h"
 
 #include <stdio.h>
 
@@ -67,8 +68,8 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
 
 static int status_has_identity(const deneb_print_service_t *svc)
 {
-    return svc->status.pcb_id_valid && svc->status.machine_type[0] &&
-           svc->status.firmware[0];
+    return deneb_printer_status_response_identity_complete(
+        svc->status.firmware, svc->status.machine_type, svc->status.pcb_id_valid);
 }
 
 int deneb_print_service_has_active_work(const deneb_print_service_t *svc)

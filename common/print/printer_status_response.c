@@ -22,6 +22,25 @@ static const char *bool_text(int value)
     return value ? "true" : "false";
 }
 
+int deneb_printer_status_response_identity_complete(
+    const char *firmware, const char *machine_type, int pcb_id_valid)
+{
+    return pcb_id_valid && firmware && firmware[0] &&
+           machine_type && machine_type[0];
+}
+
+const char *deneb_printer_status_response_identity_state(
+    const char *firmware, const char *machine_type, int pcb_id_valid)
+{
+    if (deneb_printer_status_response_identity_complete(firmware, machine_type,
+                                                        pcb_id_valid))
+        return DENEB_CONTROLLER_IDENTITY_COMPLETE;
+    if (pcb_id_valid || (firmware && firmware[0]) ||
+        (machine_type && machine_type[0]))
+        return DENEB_CONTROLLER_IDENTITY_PARTIAL;
+    return DENEB_CONTROLLER_IDENTITY_UNKNOWN;
+}
+
 static int bed_preheat_active(const deneb_printer_status_response_t *status)
 {
     if (!status)
@@ -428,6 +447,7 @@ int deneb_printer_status_response_format_um_root(
         "\"topcap\":{\"present\":%s,\"temperature\":{\"current\":%.1f}},"
         "\"firmware\":\"%s\",\"machine_type\":\"%s\","
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
+        "\"controller_identity\":\"%s\","
         "\"heads\":[{\"acceleration\":3000,"
         "\"extruders\":[{\"active_material\":{\"GUID\":\"\",\"guid\":\"\","
         "\"length_remaining\":-1.0},"
@@ -458,7 +478,10 @@ int deneb_printer_status_response_format_um_root(
         bool_text(bed_preheat_active(status)),
         bool_text(status->topcap_present), status->topcap_temp_cur,
         firmware, machine_type, status->pcb_id,
-        bool_text(status->pcb_id_valid), nozzle_id_buf,
+        bool_text(status->pcb_id_valid),
+        deneb_printer_status_response_identity_state(
+            status->firmware, status->machine_type, status->pcb_id_valid),
+        nozzle_id_buf,
         status->nozzle_temp_cur, status->nozzle_temp_set, status->pos_x,
         status->pos_y, status->pos_z, status_label,
         bool_text(status->connected), bool_text(status->is_printing),

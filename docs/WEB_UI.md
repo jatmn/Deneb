@@ -137,7 +137,10 @@ main status and job routes.
   `native_active` and `native_stop_allowed` flags from `deneb-printsvc` and
   `manual_action_allowed`, which is false whenever the API would reject manual
   motion, including while a manual operation is still running (also published on
-  the SSE status stream)
+  the SSE status stream). The controller's `M115` reply is the only source of
+  `firmware`, `machine_type`, `pcb_id` and `pcb_id_valid`; `controller_identity`
+  says whether that reply is `unknown`, `partial` or `complete`. Unreported
+  fields are empty, never invented. The SSE stream carries the same fields
 - `GET /api/v1/print_job` — current print job
 - `GET /api/v1/system` — system information
 - `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send

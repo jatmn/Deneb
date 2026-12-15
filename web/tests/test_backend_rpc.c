@@ -164,6 +164,7 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     assert(strcmp(value, firmware) == 0);
     assert(deneb_json_get_value(json, "machine_type", value, sizeof(value)) == 0);
     assert(strcmp(value, machine) == 0);
+    assert(strstr(json, "\"controller_identity\":\"complete\","));
 
     /* Escaped diagnostics and both missing flags must fit the REST fallback. */
     deneb_printer_status_response_t response;
@@ -176,7 +177,51 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     assert(!strcmp(value, filename));
     assert(deneb_json_get_value(rest, "flow_last_response", value, sizeof(value)) == 0);
     assert(!strcmp(value, filename));
+    assert(strstr(rest, "\"controller_identity\":\"complete\","));
     return revision;
+}
+
+/* Identity reaches SSE and REST only as reported by M115: missing, partial,
+ * populated, and cleared again after the controller link resets. */
+static uint64_t test_controller_identity(void *pub, uint64_t previous)
+{
+    static const struct {
+        const char *fields, *firmware, *machine, *pcb, *state;
+    } samples[] = {
+        {"\"firmware\":\"\",\"machineType\":\"\",\"pcbId\":0,\"pcbIdValid\":false",
+         "", "", "\"pcb_id\":0,\"pcb_id_valid\":false,", "unknown"},
+        {"\"firmware\":\"Marlin\",\"machineType\":\"\",\"pcbId\":0,\"pcbIdValid\":false",
+         "Marlin", "", "\"pcb_id\":0,\"pcb_id_valid\":false,", "partial"},
+        {"\"firmware\":\"Jan 01 2000 00:00:00\",\"machineType\":\"E2\",\"pcbId\":4,"
+         "\"pcbIdValid\":true",
+         "Jan 01 2000 00:00:00", "E2", "\"pcb_id\":4,\"pcb_id_valid\":true,", "complete"},
+        {"\"firmware\":\"\",\"machineType\":\"\",\"pcbId\":0,\"pcbIdValid\":false",
+         "", "", "\"pcb_id\":0,\"pcb_id_valid\":false,", "unknown"},
+    };
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
+        char frame[256], rest[DENEB_PRINTER_ROOT_CAP], value[64], expected[64];
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":%d,%s}",
+                 (int)DENEB_MANUAL_COMPLETE, samples[i].fields);
+        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && revision > previous && len == strlen(event));
+        previous = revision;
+        deneb_printer_status_response_t response;
+        backend_zmq_get_printer_status_response(&response);
+        assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+        snprintf(expected, sizeof(expected), "\"controller_identity\":\"%s\",", samples[i].state);
+        const char *views[] = {event + strlen("data: "), rest};
+        for (size_t v = 0; v < 2; ++v) {
+            assert(deneb_json_get_value(views[v], "firmware", value, sizeof(value)) == 0);
+            assert(!strcmp(value, samples[i].firmware));
+            assert(deneb_json_get_value(views[v], "machine_type", value, sizeof(value)) == 0);
+            assert(!strcmp(value, samples[i].machine));
+            assert(strstr(views[v], samples[i].pcb) && strstr(views[v], expected));
+        }
+    }
+    return previous;
 }
 
 /* SSE and polled status must show the same manual ownership the motion gate
@@ -217,6 +262,7 @@ static void test_status_projects_manual_ownership(void)
     }
     revision = test_missing_readings(pub, revision);
     revision = test_long_status_event(pub, revision);
+    revision = test_controller_identity(pub, revision);
     zmq_close(status_sock);
     status_sock = NULL;
     zmq_close(pub);

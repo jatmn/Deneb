@@ -501,6 +501,7 @@ static size_t serialize_status_event(char *event)
         "\"filename\":\"%s\",\"status\":\"%s\","
         "\"firmware\":\"%s\",\"machine_type\":\"%s\","
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
+        "\"controller_identity\":\"%s\","
         "\"is_printing\":%s,\"is_paused\":%s,\"has_error\":%s,"
         "\"connected\":%s,\"native_active\":%s,"
         "\"native_stop_allowed\":%s,\"manual_action_allowed\":%s,%s}\n\n",
@@ -517,6 +518,8 @@ static size_t serialize_status_event(char *event)
         escaped_machine_type,
         state.pcb_id,
         state.pcb_id_valid ? "true" : "false",
+        deneb_printer_status_response_identity_state(
+            state.firmware, state.machine_type, state.pcb_id_valid),
         state.is_printing ? "true" : "false",
         state.is_paused ? "true" : "false",
         state.has_error ? "true" : "false",
