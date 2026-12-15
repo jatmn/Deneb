@@ -241,6 +241,20 @@ static bool has_text(lv_obj_t *obj, const char *text)
     return false;
 }
 
+/* A title label directly followed by its value in the same column. */
+static bool has_pair(lv_obj_t *obj, const char *title, const char *value)
+{
+    for (unsigned i = 0; i < lv_obj_get_child_count(obj); ++i) {
+        lv_obj_t *child = lv_obj_get_child(obj, i), *next = lv_obj_get_child(obj, i + 1);
+        if (lv_obj_check_type(child, &lv_label_class) && !strcmp(lv_label_get_text(child), title) &&
+            next && lv_obj_check_type(next, &lv_label_class) && !strcmp(lv_label_get_text(next), value))
+            return true;
+        if (has_pair(child, title, value))
+            return true;
+    }
+    return false;
+}
+
 /* Only the picker fixture has access to an approved catalog. */
 static bool catalog_present, catalog_busy, fail_growth;
 static unsigned material_saves;
@@ -847,8 +861,8 @@ static void check_usb_review(void)
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     assert(has_text(root(), locale_get("print.requirements")));
-    assert(has_text(root(), "Installed") && has_text(root(), "Generic PETG   /   0.6"));
-    assert(has_text(root(), "File requires") && has_text(root(), "Unknown   /   0.4"));
+    assert(has_pair(root(), "Installed", "Generic PETG   /   0.6"));
+    assert(has_pair(root(), "File requires", "Unknown   /   0.4"));
     /* The fixture has no preview, so the review shows the fallback frame. */
     assert(!picture.data && has_text(root(), locale_get("print.no_preview")));
     assert(has_text(root(), locale_get("print_conflict.title")));

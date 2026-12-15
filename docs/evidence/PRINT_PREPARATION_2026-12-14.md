@@ -15,8 +15,9 @@ in this form:
 ; thumbnail end
 ```
 
-It reuses the PNG layout check and decoder that already serve UFP
-previews, so the same color types, bit depth and scanline budget apply.
+It reuses the PNG layout check, the closest-size rule and the decoder
+that already serve UFP previews, so the same color types, bit depth
+and scanline budget apply.
 It picks the complete block closest to 116 × 116. A file without a usable
 block shows a **No preview** frame in the same place, and the review
 works as before.
@@ -63,8 +64,8 @@ during a print. Only UFP previews appear there.
 
 ## HOST
 
-Linux x86_64, Debian 13, GCC 14.2.0, CMake 3.31.6, sources based on
-`319359d` with the pinned LVGL submodule.
+Linux x86_64, Debian 13, GCC 14.2.0, CMake 3.31.6, sources rebased on
+`b3bfbcc` with the pinned LVGL submodule.
 
 ```sh
 cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Debug
@@ -72,8 +73,8 @@ cmake --build build/ci-ui --parallel
 ctest --test-dir build/ci-ui --output-on-failure
 ```
 
-All 26 UI tests passed, including the new `deneb-print-review-tests`.
-The print service (24) and Web (19) suites, which share the reader's
+All 28 UI tests passed, including the new `deneb-print-review-tests`.
+The print service (24) and Web (20) suites, which share the reader's
 source file, also passed. The interactive image and RAM preview
 `deneb-ui` variants built without new warnings.
 
