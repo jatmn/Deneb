@@ -2,7 +2,8 @@
 
 2026-12-11 · Step 5, storage admission · **SOURCE + HOST**. No printer,
 physical card, firmware write or controller connection was used. These
-results cover existing, already mounted storage only.
+initial tests covered existing, already mounted storage. The December 12
+follow-up simulated selecting a partition and reformatting.
 
 On the [2026-12-12 RAM boot](OPENWRT_25.12.6_MONITOR_2026-12-12.md),
 the monitor reported two partitions and no writable volume. The check
@@ -10,17 +11,8 @@ below covers inventory only. No card was mounted or enrolled.
 
 ## What runs
 
-The OpenWrt packages enable `DENEB_IMAGE_STORAGE`. Existing builds on the
-installed firmware keep their prior behavior. The RAM image remains a
-status monitor, with the interactive print screen and job commands
-disabled. It does not enroll a card on startup.
-
-On the RAM boot, run `deneb-storage-status` without options. For an
-otherwise eligible, partitioned card, expect `storage=no-writable-volume`,
-a positive partition count, `data_partition=0` and exit status 1. The
-image does not mount a data partition at `/home/3D`. This result can
-confirm enumeration only. Writable storage and card acceptance remain
-**BLOCKED**. Record any different result separately.
+The tested packages enabled `DENEB_IMAGE_STORAGE`. The status-only RAM
+monitor had no interactive print screen, job commands or startup enrollment.
 
 - `deneb-storage-status` reads the Linux `mmcblk0` inventory and reports
   a state, partition count and data partition number by default. Its exit status
@@ -36,7 +28,7 @@ confirm enumeration only. Writable storage and card acceptance remain
   previews a layout in 512-byte sectors. It reserves 1 MiB for alignment
   and the partition table, assigns 1 GiB for logs and uses all remaining
   sectors for data. This preview still exits with storage unavailable.
-  Nothing in the RAM image partitions, formats or mounts the card.
+  This monitor did not partition, format or mount a card.
 - The [inventory](../../common/print/sd_card.c) requires type SD, a valid
   kernel card ID and at least 7,812,500 sectors of 512 bytes (4 GB decimal).
   It follows the sysfs class links and checks each partition against
@@ -104,21 +96,39 @@ package build options. No binary ran on the printer.
 | [Upload](../../web/tests/test_storage_upload.c) | Local socket pair, no card, partial receive, disconnect cleanup and directory swaps before and during commit with sentinel and cleanup checks |
 | [Prompt](../../ui/tests/test_storage_prompt.c) | English fallback for every blocked state, minimum and recommended sizes, replacement message and no prompt when ready |
 
-## Remaining gates
+## Mount and format fixtures, 2026-12-12
 
-- Prove the image kernel enumerates the physical card and its ID. Check
-  actual capacity near the 4 GB threshold, the first writable partition,
-  cold boot and power loss. The fixture models device numbers and never
-  mounts a filesystem.
-- Supply the mount manager, first-writable-partition selection, print and
-  log directories, and checks for the remaining settings, history and
-  material writers. Prove no writes fall back to internal flash, including
-  during media removal or forced unmount.
-- Exercise receipt retention in the real settings backup and restore path.
-  Confirm reset preserves unrelated card content. A card ID detects a
-  replacement in ordinary use and does not authenticate the card.
-- Test **Use as is** with a real mounted replacement. Automatic blank-card
-  setup and confirmed touchscreen and Web reformat remain blocked. Test these on disposable media only with
-  authorization, including preservation of content before confirmation,
-  exclusion during jobs and uploads, a 1 GiB log partition, and use of
-  the remaining space for print data. Verify prompts on the actual panel.
+**HOST** · The [mount manager](../../common/print/sd_card_mount.h) tried
+writable partitions in order, ext4 before VFAT. It compared each open
+device with sysfs, checked the detached mount, free space and directories,
+then rechecked the card and empty mount point before attachment. First use
+and matching identities required no prompt. A replacement required
+**Use as is**. A lease could still fail after that choice.
+
+The [storage fixture](../../printsvc/tests/test_sd_card.c) passed in Debug
+and under AddressSanitizer and UndefinedBehaviorSanitizer with image storage.
+It covered a nonempty mount point, incorrect device numbers, replacement,
+a linked log folder on the first partition, selection of the second,
+unrelated content, stale and replayed choices, busy media and a failed
+detach. When receipt creation failed after attachment, the manager
+requested lazy detach through the retained descriptor. A retry succeeded.
+A failed detach did not admit the card.
+
+The [format preview](../../common/print/sd_card.h) granted no erase
+permission. The [simulated executor](../../common/print/sd_card_format.h)
+checked single-use confirmation against the card, receipt, disk sequence,
+size and partition count. The automatic path required an unchanged
+identity, no partitions and a whole-card zero result. This fixture injected
+that result. Separate tests covered scanning, timeout and unverified media.
+
+For 7,812,500 sectors of 512 bytes the simulation reserved 2,048 sectors,
+assigned 2,097,152 to logs and 5,713,300 to data. It rechecked the card
+between stages, simulated both writable mounts and acquired a new lease
+without restarting.
+
+**Limits.** No real mount, format or detach ran. Enumeration alone does
+not prove writable storage. These tests did not cover real replacement,
+receipt restore, content retention across reset, cold boot, power loss,
+or every writer during removal. A card ID detects ordinary replacement
+without authenticating the medium. Physical formatting tests require
+authorized disposable media.

@@ -1,69 +1,50 @@
 # Stock application read from USB into RAM
 
-**TARGET · FAILED, 2026-12-12.** On one UltiMaker 2+ Connect, the
-bootloader reported USB transfer progress. The serial capture yielded
-no complete byte count. The test stopped before the RAM checksum.
-[Phase 0 item 3](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline)
-remains open. USB recovery and return to stock remain **BLOCKED**.
+**TARGET · FAILED, 2026-12-12.** One UltiMaker 2+ Connect reported
+transfer progress but no complete length. The host stopped before
+requesting a RAM checksum. [Phase 0 item 3](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline)
+was still open. Recovery and return to stock were **BLOCKED**.
 
 ## HOST — files and backups
 
-The [offline checks](STOCK_RECOVERY_PREFLIGHT_2026-12-11.md) passed
-again for the pinned archive and its application payload. The expected
-length is 21,233,843 bytes (`0x14400b3`) and the expected CRC-32 is
-`458213e4`. The checker self-test passed. No measured RAM values were
-available for its four-argument check.
+The [offline checks](STOCK_RECOVERY_PREFLIGHT_2026-12-11.md) and self-test
+passed for the pinned archive and payload (21,233,843 bytes, `0x14400b3`,
+CRC-32 `458213e4`). No RAM readings were available for comparison.
 
-The five disjoint printer flash backups totalled 32 MiB and matched
-their saved hashes. The six comparison hashes derived from those files
-matched the baseline. The stock controller application and bootloader
-files were checked against their saved hashes. Those files do not
-establish what is currently on the controller.
+Five disjoint flash backups (32 MiB total) matched their saved hashes
+and yielded the six baseline hashes below. The stock controller
+application and bootloader files matched their hashes. The controller
+itself was unverified.
 
-The payload matched the backed-up firmware partition up to, but
-excluding, offset `0x1440000`. Its remaining 179 bytes start where the
-backup contains the writable overlay. The first bytes there differ.
-This comparison cannot predict which sectors a recovery would change
-or whether settings would survive.
+The payload matched the firmware backup for 21,233,664 bytes. The last
+179 bytes start at partition offset `0x1440000`, where the writable
+overlay begins. The first bytes there differed. This cannot predict
+sector changes or settings retention during recovery.
 
 ## TARGET — supervised read only
 
-The installed system was running Linux 4.14.81. The USB stick held the
-application as `r12.bin`, with no automatic recovery filename. After
-remounting the stick read-only and dropping the file cache, the full
-readback matched the pinned payload SHA-256.
+On Linux 4.14.81, `r12.bin` matched the payload SHA-256 after a
+read-only remount and cache drop. The automatic recovery name was absent.
+For the approved restart the owner held reset with the stick out,
+then released reset and inserted the stick at the confirmed prompt.
+One process held the serial port.
 
-The owner removed the stick and held reset for the approved restart.
-One process kept the serial port open. After the bootloader prompt was
-confirmed, the owner released reset and inserted the stick. The host
-sent `usb start` and `fatload usb 0:1 0x80000000 r12.bin`. In 855 seconds,
-including the final 25 seconds of silence, the reader counted 722
-progress marks. They do not establish how many bytes reached RAM.
-
-Neither the load reply nor any of 32 separate `printenv filesize`
-queries contained the complete expected length. The
-[serial rate mismatch](OPENWRT_25.12.6_DISPLAY_2026-12-11.md#command-line-entry-on-one-reset)
-is a possible cause. The reader did not combine partial replies. It
-sent `usb stop` and exited without requesting a CRC, executing the file
-or issuing a flash write. No motion or heating was requested.
+- `usb start` and `fatload usb 0:1 0x80000000 r12.bin` yielded 722 progress
+  marks in 855 s including 25 s of silence. Neither measures bytes.
+- The load reply and 32 separate `printenv filesize` queries lacked a
+  complete length. A [rate mismatch](OPENWRT_25.12.6_DISPLAY_2026-12-11.md#command-line-entry-on-one-reset)
+  was possible. The reader kept partial replies separate and sent
+  `usb stop`. It requested no execution, flash write, motion or heating.
 
 ## TARGET — return to installed firmware
 
-The owner switched off, removed the stick and powered up with reset
-released. The normal home screen returned without an alert. The serial
-adapter repeated a 49-byte packet at an impossible line rate, so the
-post-test comparison used the installed SSH service with the previously
-pinned host key. Linux 4.14.81, board identity, factory hash, partition
-layout and absence of USB storage were checked again.
+The owner powered off, removed the stick and restarted with reset
+released. Home returned without alerts. A 49-byte packet repeated above
+line rate, so the host used SSH with the pinned host key to confirm
+Linux 4.14.81, board, factory hash, partition layout and USB absence.
 
-All six SHA-256 comparisons matched both the pre-test readings and the
-saved baseline. They covered the bootloader, its environment, factory
-data, kernel, user partition and first 324 blocks of 65,536 bytes in
-the firmware partition. The kernel overlaps that last range. The
-writable overlay was excluded. This was a normal start of the existing
-installation. No recovery or reinstall took place.
-
-Before repeating the transfer, establish reliable reception of complete
-bootloader replies. A pass requires both a full observed length and a
-full matching CRC-32. The stick digest and partial serial replies cannot
-substitute for either measurement.
+All six SHA-256 values matched before, after and against baseline.
+They covered bootloader, environment, factory data, kernel, user
+partition and the first 324 firmware blocks of 64 KiB. The kernel
+overlaps that prefix. The writable overlay was excluded. This restart
+used the existing installation.

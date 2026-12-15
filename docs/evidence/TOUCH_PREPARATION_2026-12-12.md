@@ -2,16 +2,25 @@
 
 2026-12-12 · Step 7 · **SOURCE + HOST**. The printer remained off.
 
+## Material identity and selection
+
+At this revision the touchscreen, Web API and Digital Factory fallback used
+`deneb.system.material_guid` and `deneb.system.nozzle_size`. The image did
+not import legacy `ultimaker.option` values. The [Digital Factory fixture](../../dfsvc/tests/test_response.c)
+passed with conflicting fake UCI values with and without image storage.
+Built-ins won collisions. For case-insensitive matches between imports,
+the highest version won, then the first GUID spelling in byte order.
+Tests passed with signed and unsigned `char`, including ties and invalid
+label bytes. No printer restart or paired cloud check ran.
+
 The [browser](../../ui/src/material_browser.h) groups built-in choices
 and imported profiles by brand, material type and color. The catalog
 retains supported printable ASCII labels up to 39 bytes each alongside
 the GUID and version. Older entries and incomplete labels still provide
-the original GUID and version to Cura. Reimport a profile with complete
-labels and a canonical GUID to browse it. The browser shows a limit
-notice at 64 entries including the built-ins, or after scanning 512
-directory entries. It checks the selected record again before saving.
-The image reads and writes material and nozzle settings in Deneb’s own
-configuration.
+the original GUID and version to Cura. At the time, browsing required
+complete labels and a canonical GUID. The browser rechecked the selected
+record before saving and reported a limit at 64 entries including built-ins
+or 512 directory entries scanned.
 
 **HOST follow-up, 2026-12-13.** The catalog response kept a 63-byte
 identifier and skipped a 64-byte one. Saving a selection requires a
@@ -21,6 +30,9 @@ failed set skips commit, a failed commit requests a revert of only the
 material option, and a successful commit skips revert. Invalid and stale
 selections made no calls. Persistence on the printer remains untested.
 
+## Local review at this revision
+
+For later full-file checks, see [job admission](JOB_ADMISSION_2026-12-14.md).
 The [review screen](../../ui/src/screens/screen_print.c) compares loaded
 settings with available G-code metadata. Missing values show as question
 marks. A separate action starts the job or acknowledges a mismatch.
