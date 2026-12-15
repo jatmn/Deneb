@@ -229,6 +229,73 @@ grep -Fq "matches signature and rebuild ($(stat -c %s copy.img) bytes, SHA-256 $
     mv ../original update.sh
 )
 
+# Compare a separate host copy without relying on a checksum file from it.
+staged='staged copy'
+cp -R verify/extracted "$staged"
+inputs=(copy.img "$sig" signed/test.deneb public)
+reject_staged() {
+    local reason=$1
+    shift
+    if compare --staged "$@" >result 2>log; then fail "accepted $reason"; fi
+    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
+    [[ ! -s result ]] || fail 'published staged result on rejection'
+}
+reject_staged 'usage:' "${inputs[@]}"
+reject_staged 'usage:' "${inputs[@]}" ''
+reject_staged "$invalid" copy.img bad.sig signed/test.deneb public "$staged"
+reject_staged 'invalid signature' copy.img "$sig" image public "$staged"
+reject_staged "$differs" copy.img "$sig" newer/test.deneb public "$staged"
+reject_staged 'expected a staging directory' "${inputs[@]}" copy.img
+ln -s "$staged" linked
+ln -s verify linked-parent
+reject_staged 'symlink in staging' "${inputs[@]}" linked/
+reject_staged 'symlink in staging' "${inputs[@]}" linked-parent/extracted
+names='unexpected staged member names'
+touch "$staged/"$'.hidden\nfile'
+reject_staged "$names" "${inputs[@]}" "$staged"
+rm "$staged/"$'.hidden\nfile'
+touch "$staged"/extra{1..8}
+reject_staged "$names" "${inputs[@]}" "$staged"
+rm "$staged"/extra{1..8}
+(
+    # The child checker calls this exported function.
+    # shellcheck disable=SC2317
+    dd() {
+        if [[ $1 == "if=./staged copy/update.sh" ]]; then return 1; fi
+        command dd "$@"
+    }
+    export -f dd
+    reject_staged 'cannot read staged file: update.sh' "${inputs[@]}" "$staged"
+)
+mv "$staged/update.sh" saved
+reject_staged "$names" "${inputs[@]}" "$staged"
+cp saved "$staged/UPDATE.SH"
+reject_staged "$names" "${inputs[@]}" "$staged"
+rm "$staged/UPDATE.SH"
+regular='expected a regular staged file without links: update.sh'
+ln -s ../saved "$staged/update.sh"
+reject_staged "$regular" "${inputs[@]}" "$staged"
+rm "$staged/update.sh"
+ln saved "$staged/update.sh"
+reject_staged "$regular" "${inputs[@]}" "$staged"
+rm "$staged/update.sh"
+mkfifo "$staged/update.sh"
+reject_staged "$regular" "${inputs[@]}" "$staged"
+rm "$staged/update.sh"
+mkdir "$staged/update.sh"
+reject_staged "$regular" "${inputs[@]}" "$staged"
+rmdir "$staged/update.sh"
+mv saved "$staged/update.sh"
+for member in update.sh manifest.txt firmware.bin legacy.info; do
+    printf X | dd of="$staged/$member" bs=1 conv=notrunc status=none
+    reject_staged "staged file differs: $member" "${inputs[@]}" "$staged"
+    cp "verify/extracted/$member" "$staged/"
+done
+TAR_OPTIONS=--invalid-option compare --staged "${inputs[@]}" "$PWD/$staged/" >result
+grep -Fq "staged files match the signed verification-only archive and rebuild ($(stat -c %s copy.img) bytes, SHA-256 $sha)" result
+diff -r verify/extracted "$staged"
+[[ -z $(find scratch -mindepth 1 -print -quit) ]] || fail 'left staged check files'
+
 # Change a single byte of each member without altering the tar headers.
 for member in update.sh firmware.bin; do
     offset=$(tar --block-number -tf "$archive" "$member" | awk 'NR == 1 { print ($2+1)*512 }')
