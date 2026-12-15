@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Licence words that image/notices.sh accepts in the licence labels of the
+# installed packages. A word missing here stops the build.
+#
+# licence WORD NOTICE TEXT...
+#   NOTICE is yes when the licence requires its copyright notices to
+#   accompany a binary. The sources of a package under such a licence must
+#   then supply at least one copyright line.
+#   TEXT is deneb:PATH in the Deneb tree at the build revision, or
+#   linux:PATH under LICENSES/ in the Linux archive that the image's kernel
+#   was built from. A TEXT that is missing or empty stops the build.
+# adds PACKAGE WORD...
+#   Licence words that the package's own label omits.
+# paths PACKAGE PATH...
+#   Take the notices of PACKAGE from these paths under the top directory
+#   of its upstream archive, instead of the whole archive.
+
+licence 0BSD no linux:deprecated/0BSD
+licence Apache-2.0 yes deneb:LICENSES/Apache-2.0.txt
+licence BSD-2-Clause yes linux:preferred/BSD-2-Clause
+licence BSD-3-Clause yes deneb:LICENSES/BSD-3-Clause.txt
+licence BSD-3-Clause-Clear yes linux:preferred/BSD-3-Clause-Clear
+licence CC0-1.0 no deneb:LICENSES/CC0-1.0.txt
+licence GPL-2.0 no linux:preferred/GPL-2.0
+licence GPL-2.0+ no linux:preferred/GPL-2.0
+licence GPL-2.0-only no linux:preferred/GPL-2.0
+licence GPL-2.0-or-later no linux:preferred/GPL-2.0
+licence GPL-3.0 no deneb:LICENSES/GPL-3.0-or-later.txt
+licence GPL-3.0+ no deneb:LICENSES/GPL-3.0-or-later.txt
+licence GPL-3.0-only no deneb:LICENSES/GPL-3.0-or-later.txt
+licence GPL-3.0-or-later no deneb:LICENSES/GPL-3.0-or-later.txt
+licence GPL-3.0-with-GCC-exception no deneb:LICENSES/GPL-3.0-or-later.txt deneb:notices/GCC-14.3.0-COPYING.RUNTIME.txt
+licence GCC-exception-3.1 no deneb:notices/GCC-14.3.0-COPYING.RUNTIME.txt
+licence ISC yes linux:deprecated/ISC
+licence LGPL-2.0 no linux:preferred/LGPL-2.0
+licence LGPL-2.0+ no linux:preferred/LGPL-2.0
+licence LGPL-2.0-only no linux:preferred/LGPL-2.0
+licence LGPL-2.0-or-later no linux:preferred/LGPL-2.0
+licence LGPL-2.1 no deneb:LICENSES/LGPL-2.1-only.txt
+licence LGPL-2.1+ no deneb:LICENSES/LGPL-2.1-only.txt
+licence LGPL-2.1-only no deneb:LICENSES/LGPL-2.1-only.txt
+licence LGPL-2.1-or-later no deneb:LICENSES/LGPL-2.1-only.txt
+# The LGPL version 3 adds permissions to the GPL version 3. Both texts apply.
+licence LGPL-3.0 no deneb:LICENSES/LGPL-3.0-or-later.txt deneb:LICENSES/GPL-3.0-or-later.txt
+licence LGPL-3.0+ no deneb:LICENSES/LGPL-3.0-or-later.txt deneb:LICENSES/GPL-3.0-or-later.txt
+licence LGPL-3.0-only no deneb:LICENSES/LGPL-3.0-or-later.txt deneb:LICENSES/GPL-3.0-or-later.txt
+licence LGPL-3.0-or-later no deneb:LICENSES/LGPL-3.0-or-later.txt deneb:LICENSES/GPL-3.0-or-later.txt
+licence Linux-syscall-note no linux:exceptions/Linux-syscall-note
+licence MIT yes deneb:LICENSES/MIT.txt
+licence MPL-2.0 no deneb:LICENSES/MPL-2.0.txt
+licence X11 yes linux:deprecated/X11
+licence Zlib no deneb:LICENSES/Zlib.txt
+
+# OpenWrt labels its C library packages with the GCC runtime licence, but
+# they install musl, which is MIT licensed.
+adds libc MIT
+adds libpthread MIT
+adds librt MIT
+# The packages feed labels libzmq GPL-3.0-or-later. Version 4.3.5 is
+# MPL-2.0 (notices/libzmq-4.3.5-NOTICE.txt).
+adds libzmq-nc MPL-2.0
+
+# util-linux licenses each library separately. libuuid is BSD-3-Clause.
+paths libuuid1 libuuid

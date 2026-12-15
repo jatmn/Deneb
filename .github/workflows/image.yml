@@ -3,7 +3,8 @@ name: Deneb image
 
 # Builds the Deneb OpenWrt image from the pinned upstream sources under image/
 # and retains development images, manifests, configs, and SHA-256 checksums
-# as workflow artifacts. Installed profiles keep all outputs on the runner.
+# as workflow artifacts, next to the complete corresponding source of each
+# development image. Installed profiles keep all outputs on the runner.
 # This workflow publishes nothing.
 #
 # A pull request gets an incremental build: it starts from the build tree
@@ -331,6 +332,7 @@ jobs:
             "bash image/build-archives-selftest.sh"
             "bash image/stock-ram/selftest.sh"
             "bash image/check-no-python-selftest.sh"
+            "bash image/notices-selftest.sh"
             "bash image/splash/selftest.sh"
           )
           logs=$(mktemp -d)
@@ -476,6 +478,30 @@ jobs:
           path: build/inventory/
           if-no-files-found: error
           retention-days: 14
+
+      # The complete corresponding source of this image, which the offer in
+      # the image names: the upstream archives of the installed packages,
+      # the OpenWrt tree and feed, the Deneb and LVGL sources and the
+      # resolved configurations. Upload it before the image, with the same
+      # retention, so that a run never offers an image without its source.
+      # The archives are compressed already.
+      - name: Assemble the corresponding source
+        if: steps.mode.outputs.installed_rootfs == 'false'
+        run: |
+          set -euo pipefail
+          bash image/corresponding-source.sh build/inventory build/image \
+            "$RUNNER_TEMP/openwrt-build" build/corresponding-source
+          echo "Corresponding source: $(du -sh build/corresponding-source | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the corresponding source
+        if: steps.mode.outputs.installed_rootfs == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: deneb-corresponding-source
+          path: build/corresponding-source/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
 
       - name: Upload image artifact
         if: steps.mode.outputs.installed_rootfs == 'false'

@@ -80,7 +80,7 @@ check_output_guards() {
         sub(/^ +/, "")
         guarded = ($0 == guard || (index($0, guard " && ") == 1 && !index($0, "||")))
     }
-    /uses: actions\/(upload-artifact|cache|cache\/save)@|run: bash image\/inventory\.sh |GITHUB_STEP_SUMMARY/ {
+    /uses: actions\/(upload-artifact|cache|cache\/save)@|run: bash image\/inventory\.sh |image\/corresponding-source\.sh |GITHUB_STEP_SUMMARY/ {
         if (!guarded) {
             print "FAIL: installed build could run " $0 > "/dev/stderr"
             exit 1
@@ -333,9 +333,27 @@ seed_clean() {
     (cd "$script_dir/.." && cp --parents motion-controller/stock/{cygnus-marlin.hex,README.md} LICENSES/GPL-3.0-or-later.txt "$dir/usr/share/deneb/")
 }
 
+# The licence notices index every package of the manifest a case uses.
+# keep_notices=1 leaves a deliberately broken index in place.
+keep_notices=0
+write_notices() {
+    local dir=$1/usr/share/doc/deneb mf=$2
+    (( keep_notices )) && return 0
+    rm -rf "$dir"
+    mkdir -p "$dir/licenses" "$dir/notices"
+    echo 'GNU GENERAL PUBLIC LICENSE' > "$dir/licenses/GPL-2.0.txt"
+    echo 'Copyright 2026 Example' > "$dir/notices/example-1.0.txt"
+    echo 'Source requests: see /usr/share/deneb/motion-controller/stock/README.md.' > "$dir/SOURCE-OFFER.txt"
+    {
+        printf 'Deneb image: licences and notices\n\n# PACKAGE VERSION | LICENCE | TEXTS | NOTICES\n'
+        awk '{print $1 " " $3 " | GPL-2.0 | licenses/GPL-2.0.txt | " (NR == 1 ? "notices/example-1.0.txt" : "-")}' "$mf"
+    } > "$dir/README.txt"
+}
+
 expect_pass() {
     local label=$1 root=$2 mf=$3
     local out="$tmp/out.log"
+    write_notices "$root" "$mf"
     if ! bash "$checker" "${profile_args[@]}" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
         cat "$out" >&2
         printf 'FAIL: expected PASS for %s\n' "$label" >&2
@@ -347,6 +365,7 @@ expect_pass() {
 expect_fail() {
     local label=$1 pattern=$2 root=$3 mf=$4
     local out="$tmp/out.log"
+    write_notices "$root" "$mf"
     if bash "$checker" "${profile_args[@]}" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
         cat "$out" >&2
         printf 'FAIL: expected failure for %s, but check passed\n' "$label" >&2
@@ -565,6 +584,31 @@ root="$tmp/rootfs"
 
 seed_clean "$root"
 expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
+notices="$root/usr/share/doc/deneb"
+keep_notices=1
+rm "$notices/README.txt"
+expect_fail "missing licence notices" "missing licence notices file /usr/share/doc/deneb/README.txt" "$root" "$manifest"
+keep_notices=0
+write_notices "$root" "$manifest"
+keep_notices=1
+sed -i '/^ubus /d' "$notices/README.txt"
+expect_fail "package missing from licence notices" "do not list each installed package" "$root" "$manifest"
+keep_notices=0
+write_notices "$root" "$manifest"
+keep_notices=1
+sed -i 's/^ubus 1 /ubus 2 /' "$notices/README.txt"
+expect_fail "stale package version in licence notices" "do not list each installed package" "$root" "$manifest"
+keep_notices=0
+write_notices "$root" "$manifest"
+keep_notices=1
+rm "$notices/notices/example-1.0.txt"
+expect_fail "missing notice file" "name a missing file: notices/example-1.0.txt" "$root" "$manifest"
+keep_notices=0
+write_notices "$root" "$manifest"
+keep_notices=1
+echo 'No exception.' > "$notices/SOURCE-OFFER.txt"
+expect_fail "offer without the controller exception" "does not route the stock controller" "$root" "$manifest"
+keep_notices=0
 echo /home/3D/ >> "$root/lib/upgrade/keep.d/deneb"
 expect_fail "changed backup paths" "changed Deneb upgrade settings list" "$root" "$manifest"
 seed_clean "$root"

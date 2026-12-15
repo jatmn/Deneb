@@ -328,6 +328,7 @@ jobs:
             "bash image/check-ramboot-selftest.sh"
             "bash image/stock-ram/selftest.sh"
             "bash image/inventory-selftest.sh"
+            "bash image/notices-selftest.sh"
             "bash image/build-archives-selftest.sh"
             "bash tools/first-install-selftest.sh"
             "bash tools/rehearse-install-selftest.sh"
@@ -342,7 +343,7 @@ jobs:
             "sh tools/compare-image-services-selftest.sh"
             "shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-mbedtls.sh tools/setup-mbedtls-selftest.sh tools/setup-lvgl.sh tools/setup-lvgl-selftest.sh tools/build-get-started.sh tools/build-update-release.sh tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh"
             "shellcheck tools/check-stock-recovery.sh tools/check-stock-recovery-selftest.sh tools/check-install-layout.sh tools/fwtool-trailer.sh tools/check-install-candidate.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh tools/build-first-install.sh tools/check-first-install.sh tools/first-install-selftest.sh packages/first-install/update.sh"
-            "shellcheck image/ram-profile.sh image/inventory.sh image/inventory-selftest.sh tools/sample-image-services.sh tools/sample-image-services-selftest.sh tools/compare-image-services.sh tools/compare-image-services-selftest.sh tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh tools/render-deneb-mark.sh"
+            "shellcheck image/ram-profile.sh image/inventory.sh image/inventory-selftest.sh image/notices.sh image/notices-selftest.sh image/corresponding-source.sh tools/sample-image-services.sh tools/sample-image-services-selftest.sh tools/compare-image-services.sh tools/compare-image-services-selftest.sh tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh tools/render-deneb-mark.sh"
             "shellcheck image/stage-packages.sh image/openwrt-pin.sh image/build-archives.sh image/build-archives-selftest.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh image/check-image-policy-selftest.sh image/check-ramboot.sh image/check-ramboot-selftest.sh image/splash/prepare.sh image/splash/selftest.sh image/stock-ram/selftest.sh"
           )
           logs=$(mktemp -d)

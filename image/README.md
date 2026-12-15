@@ -111,8 +111,8 @@ notice and GPL text as sources and names its HEX as stock controller
 firmware built by UltiMaker. `SOURCES.txt` lists every package with its
 version, license label, location and the same notes.
 Changes outside a recorded tree, such as to `package/Makefile` or the
-target base files, are not noted per package. The archives are not
-included. This is a source index, not a corresponding-source offer.
+target base files, are not noted per package. The archives are in the
+corresponding-source artifact described below.
 
 The build fixes the kernel's build user and host to OpenWrt's `builder`
 and `buildhost` and fails unless the shipped kernel names them. The
@@ -140,6 +140,46 @@ The archive digest is in `build.json` and
 `openwrt.config` and profile flags. The archive omits upstream downloads,
 LVGL and the stock controller binary. The controller source gap remains
 open, and the archive alone cannot rebuild the image.
+
+Each image carries its license texts, notices and source offer in
+`/usr/share/doc/deneb/`. After the first `make world`, the build collects
+the installed packages and their sources, and
+[notices.sh](notices.sh) writes the bundle into the `files/` overlay. A
+second `make world` installs it. The build then checks that the package set
+did not change and that the rootfs holds the same bundle.
+[licenses.map](licenses.map) maps each word of an APK license label to a
+text from `LICENSES/` or from the kernel archive's `LICENSES/`, and says
+whether the license requires notices. For those, the notices hold the
+top-level license files and the copyright lines found in the package's
+archive, Deneb paths or recipe. An unknown or filtered label word, a
+missing or empty text, and a notice license without a copyright line in
+the sources each stop the build. `README.txt` there lists every installed
+package with its label, texts and notices, and
+[check-image-policy.sh](check-image-policy.sh) checks it against the
+manifest. `SOURCE-OFFER.txt` names the revisions and each upstream archive
+with its SHA-256, and routes the stock controller firmware to its notice.
+The bundle is plain text. The SquashFS and initramfs already compress it,
+so it is not compressed twice, and `licenses/GPL-3.0-or-later.txt` is
+identical to the copy in `/usr/share/deneb/LICENSES/`, which SquashFS
+stores once. The image artifact also carries the bundle as
+`notices.tar.gz`, and `build-metadata.txt` records `notices_bytes` and
+`notices_squashfs_bytes`, the SquashFS growth the bundle causes. The
+[measurements](../docs/evidence/IMAGE_PRODUCT_2026-12-12.md#licence-notices-and-corresponding-source-on-2026-12-14)
+give the sizes. The touchscreen and Web interface do not show the notices
+yet.
+
+The image workflow then runs
+[corresponding-source.sh](corresponding-source.sh) and uploads the
+`deneb-corresponding-source` artifact, with the image's retention and
+before the image. It holds every upstream archive in `sources.json`,
+checked against its hash, Git archives of the OpenWrt tree and packages
+feed at their pins, the Deneb and LVGL sources, the resolved
+`openwrt.config` and kernel `.config`, the build metadata, the notices
+and the offer. The tool checks both artifacts' checksums and that the
+build tree, feed and LVGL checkout are at the recorded revisions. Run
+`bash image/corresponding-source.sh build/inventory build/image
+build/openwrt build/corresponding-source` after a clean local build and
+its inventory.
 
 Nothing in step 1 writes flash or publishes a release.
 
@@ -907,7 +947,11 @@ bash tools/check-stock-recovery-selftest.sh
 - `check-image-policy.sh` and `check-image-policy-selftest.sh`: post-build
   audit (and self-test) for SSH-off-at-boot, non-empty `root` password hash,
   client-only networking, WPA3-capable `wpa_supplicant` built without AP or
-  mesh support, absence of reset-related button handlers, and forbidden packages.
+  mesh support, absence of reset-related button handlers, and forbidden packages. It also checks that the license notices list every installed package.
+- `licenses.map`, `notices.sh` and `notices-selftest.sh`: the license
+  label map, the generator of `/usr/share/doc/deneb/` and its self-test.
+  The self-test also covers `corresponding-source.sh`, which assembles the
+  `deneb-corresponding-source` artifact.
 - `check-ramboot.sh` and `check-ramboot-selftest.sh`: post-build audit (and
   self-test) verifying that the RAM-boot artifact is a raw decompressed
   kernel with the exact compiled printer DTB appended, and that the compiled

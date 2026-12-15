@@ -538,6 +538,31 @@ for data in motion-controller/stock/{cygnus-marlin.hex,README.md} LICENSES/GPL-3
     cmp -s "$repo/$data" "$rootfs/usr/share/deneb/$data" || fail "missing or changed $data"
 done
 
+# Licence notices and source offer (image/notices.sh). The index names
+# every installed package with its version, once, and each text and notice
+# it names is present.
+doc="$rootfs/usr/share/doc/deneb"
+notices_ok=1
+for name in README.txt SOURCE-OFFER.txt; do
+    if [[ ! -f $doc/$name || -L $doc/$name || ! -s $doc/$name ]]; then
+        fail "missing licence notices file /usr/share/doc/deneb/$name"
+        notices_ok=0
+    fi
+done
+if (( notices_ok )); then
+    listed=$(awk -F' [|] ' 'NF == 4 && $1 ~ /^[A-Za-z0-9.+_-]+ [A-Za-z0-9.+_~-]+$/ {print $1}' "$doc/README.txt" | sort)
+    installed_list=$(awk '$2 == "-" && NF == 3 {print $1 " " $3}' "$manifest" | sort)
+    [[ -n $listed && $listed == "$installed_list" ]] ||
+        fail "licence notices do not list each installed package and version once"
+    while IFS= read -r file; do
+        [[ $file =~ ^(licenses|notices)/[A-Za-z0-9._+~-]+$ && -f $doc/$file && ! -L $doc/$file && -s $doc/$file ]] ||
+            fail "licence notices name a missing file: $file"
+    done < <(awk -F' [|] ' 'NF == 4 && $1 ~ /^[A-Za-z0-9.+_-]+ [A-Za-z0-9.+_~-]+$/ {print $3 ", " $4}' "$doc/README.txt" | tr ',' '\n' |
+             sed 's/^ *//; s/ *$//' | grep -vx -e '-' -e '' | sort -u)
+    grep -Fq '/usr/share/deneb/motion-controller/stock/README.md' "$doc/SOURCE-OFFER.txt" ||
+        fail "source offer does not route the stock controller firmware to its notice"
+fi
+
 # 4. Installed package manifest checks.
 pkgs=$(awk '{ print $1 }' "$manifest")
 for required_pkg in ubus jsonfilter dropbear wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy lighttpd-mod-mbedtls px5g-mbedtls libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
