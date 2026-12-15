@@ -954,8 +954,11 @@ Three rules hold for the whole phase:
 2. Close the gaps known today:
    - Print preparation: the thumbnail preview, and the stock pages for a
      material or nozzle that does not match the print file.
-   - Materials: the stock brand, type, and color browser. Deneb sets Generic
-     materials and imports profiles from USB.
+   - Materials: the stock brand, type, and color browser. Set Material
+     browses the Generic and imported profiles by brand, then type, then
+     color, in alphabetical order, and saves the choice
+     ([**HOST**](evidence/MATERIAL_BROWSER_2026-12-14.md)). Proof on the image
+     with a real card and panel remains.
    - Start-up and status: the stock welcome and update-success pages, the
      recovered-print page, and the stock fault and cloud-state pages.
    - Digital Factory: client and soak coverage beyond the proven pairing,

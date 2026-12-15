@@ -332,6 +332,294 @@ static void test_material_save(const deneb_material_record_t *entry)
     assert(!unlink("uci"));
 }
 
+/* Browser fixtures: GUID n carries the given names, or identity only. */
+static void label_row(unsigned n, const char *brand, const char *type, const char *color)
+{
+    char path[100];
+    snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-00000000000b.json", n);
+    FILE *file = fopen(path, "w");
+    assert(file);
+    if (brand)
+        fprintf(file, "{\"guid\":\"%08x-0000-0000-0000-00000000000b\",\"version\":1,\"brand\":\"%s\","
+                      "\"type\":\"%s\",\"color\":\"%s\"}", n, brand, type, color);
+    else
+        fprintf(file, "{\"guid\":\"%08x-0000-0000-0000-00000000000b\",\"version\":1}", n);
+    assert(!fclose(file));
+}
+
+static void clear_profiles(void)
+{
+    DIR *dir = opendir("profiles");
+    assert(dir);
+    struct dirent *entry;
+    while ((entry = readdir(dir)))
+        if (entry->d_name[0] != '.')
+            assert(!unlinkat(dirfd(dir), entry->d_name, 0));
+    assert(!closedir(dir) && !rmdir("profiles"));
+}
+
+/* Every row at the current level, across all pages. A row is never blank,
+ * a page never exceeds its bound and rows keep the catalog order. */
+enum { MAX_ROWS = 64 };
+static unsigned list_rows(material_browser_t *b, const char **text, unsigned *index)
+{
+    unsigned n = 0;
+    material_page_t page;
+    b->page[b->depth] = 0;
+    do {
+        page = browser_page(b);
+        assert(page.count <= MATERIAL_PAGE_SIZE);
+        assert(page.count == MATERIAL_PAGE_SIZE || b->page[b->depth] + 1 >= page.pages);
+        for (unsigned i = 0; i < page.count; ++i) {
+            const char *row = browser_row(b, page.rows[i]);
+            assert(n < MAX_ROWS && row && *row && (!n || page.rows[i] > index[n - 1]));
+            index[n] = page.rows[i];
+            text[n++] = row;
+        }
+    } while (++b->page[b->depth] < page.pages);
+    b->page[b->depth] = 0;
+    return n;
+}
+
+static void expect_rows(material_browser_t *b, const char *const *expected, unsigned count)
+{
+    const char *text[MAX_ROWS];
+    unsigned index[MAX_ROWS];
+    unsigned n = list_rows(b, text, index);
+    if (n != count)
+        fprintf(stderr, "level %u: %u rows, expected %u\n", b->depth, n, count);
+    assert(n == count);
+    for (unsigned i = 0; i < n; ++i) {
+        if (strcmp(text[i], expected[i]))
+            fprintf(stderr, "level %u row %u: %s, expected %s\n", b->depth, i, text[i], expected[i]);
+        assert(!strcmp(text[i], expected[i]));
+    }
+}
+
+/* Open a brand or type row; return the index of a color row. */
+static unsigned open_row(material_browser_t *b, const char *name, unsigned occurrence)
+{
+    const char *text[MAX_ROWS];
+    unsigned index[MAX_ROWS];
+    unsigned n = list_rows(b, text, index);
+    for (unsigned i = 0; i < n; ++i) {
+        if (strcmp(text[i], name) || occurrence--)
+            continue;
+        if (b->depth == 2)
+            return index[i];
+        b->filter[b->depth++] = index[i];
+        b->page[b->depth] = 0;
+        return index[i];
+    }
+    assert(!"row not found");
+    return 0;
+}
+
+static void up_to_brands(material_browser_t *b)
+{
+    b->depth = 0;
+    memset(b->page, 0, sizeof(b->page));
+}
+
+static const char *const generic_types[] = {
+    "ABS", "CPE", "CPE+", "Nylon", "PC", "PETG", "PLA", "PP", "Tough PLA", "TPU 95A",
+};
+
+/* Brands, then types, then colors, each alphabetical without regard to
+ * case. Different spellings stay separate rows; identical names stay
+ * together, ordered by GUID. The choice is saved through Set Material. */
+static void test_grouping_and_order(void)
+{
+    assert(!mkdir("profiles", 0700));
+    label_row(0, "zeta", "PLA", "Red");
+    label_row(1, "Acme", "petg", "blue");
+    label_row(2, "Acme", "PETG", "Blue");
+    label_row(3, "acme", "PLA", "Black");
+    label_row(4, "Acme", "ABS", "white");
+    label_row(5, "Acme", "ABS", "Black");
+    label_row(6, "Beta", "PLA", "Green");
+    label_row(7, "Acme", "PETG", "Blue");
+    label_row(8, "Acme", "ABS", "black");
+    material_browser_t b = {0};
+    browser_load(&b);
+    assert(!b.unavailable && !b.limited && !b.low_memory && !leases);
+    assert(b.count == deneb_print_profile_material_choice_count() + 9);
+    for (unsigned i = 1; i < b.count; ++i)
+        assert(compare_material(&b.entries[i - 1], &b.entries[i]) < 0);
+    static const char *const brands[] = {"Acme", "acme", "Beta", "Generic", "zeta"};
+    expect_rows(&b, brands, 5);
+    open_row(&b, "Generic", 0);
+    expect_rows(&b, generic_types, sizeof(generic_types) / sizeof(*generic_types));
+    open_row(&b, "Tough PLA", 0);
+    static const char *const generic_color[] = {"Generic"};
+    expect_rows(&b, generic_color, 1);
+    up_to_brands(&b);
+    open_row(&b, "Acme", 0);
+    static const char *const acme_types[] = {"ABS", "PETG", "petg"};
+    expect_rows(&b, acme_types, 3);
+    open_row(&b, "ABS", 0);
+    static const char *const abs_colors[] = {"Black", "black", "white"};
+    expect_rows(&b, abs_colors, 3);
+    up_to_brands(&b);
+    open_row(&b, "Acme", 0);
+    open_row(&b, "PETG", 0);
+    static const char *const petg_colors[] = {"Blue", "Blue"};
+    expect_rows(&b, petg_colors, 2);
+    unsigned first = open_row(&b, "Blue", 0), second = open_row(&b, "Blue", 1);
+    assert(!strcmp(b.entries[first].guid, "00000002-0000-0000-0000-00000000000b"));
+    assert(!strcmp(b.entries[second].guid, "00000007-0000-0000-0000-00000000000b"));
+    up_to_brands(&b);
+    open_row(&b, "acme", 0);
+    static const char *const lower_types[] = {"PLA"};
+    expect_rows(&b, lower_types, 1);
+
+    /* Save the second identical Blue through the existing selection path. */
+    FILE *file = fopen("uci", "wx");
+    assert(file);
+    fputs("#!/bin/sh\nset -eu\n"
+          "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
+          "case \"$2:$4\" in\n"
+          "  -P:set) echo \"$5\" > \"$3/deneb\" ;;\n"
+          "  -p:commit) test -s \"$3/deneb\" ;;\n"
+          "  *) exit 2 ;;\n"
+          "esac\n", file);
+    assert(!fclose(file) && !chmod("uci", 0700));
+    deneb_material_guid_t selected = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
+    assert(!browser_save(&b.entries[second], selected) && !leases);
+    assert(!strcmp(selected, b.entries[second].guid));
+    file = fopen("uci.log", "r");
+    char actual[256] = {0};
+    assert(file && fread(actual, 1, sizeof(actual) - 1, file) && !fclose(file));
+    assert(!strcmp(actual, "-P set deneb.system.material_guid=00000007-0000-0000-0000-00000000000b\n"
+                           "-p commit deneb\n"));
+    assert(!unlink("uci.log"));
+    /* A built-in needs no card and is saved the same way. */
+    up_to_brands(&b);
+    open_row(&b, "Generic", 0);
+    open_row(&b, "ABS", 0);
+    unsigned builtin = open_row(&b, "Generic", 0);
+    assert(!browser_save(&b.entries[builtin], selected) && !leases);
+    assert(!strcmp(selected, deneb_print_profile_material_choice(3)->guid));
+    assert(!unlink("uci.log") && !unlink("uci"));
+    browser_clear(&b);
+    clear_profiles();
+}
+
+/* A profile without a brand, type or color name is stored by identity
+ * only. It never makes a blank row or splits a group, and a newer
+ * identity-only version hides the older named one. */
+static void test_incomplete_names(void)
+{
+    assert(!mkdir("profiles", 0700));
+    label_row(0, "Acme", "PLA", "Red");
+    static const char *const fixtures[] = {
+        "<brand>Acme</brand><material>PLA</material>",
+        "<brand></brand><material>PLA</material><color>Blue</color>",
+        "<brand>Acme</brand><material>PLA</material><color>   </color>",
+        "<brand>Acme</brand><material></material><color>Blue</color>",
+    };
+    for (unsigned i = 0; i < sizeof(fixtures) / sizeof(*fixtures); ++i) {
+        FILE *file = fopen("fixture.xml", "w");
+        assert(file);
+        fprintf(file, "<GUID>%08x-0000-0000-0000-00000000000c</GUID><version>1</version>"
+                      "<name>%s</name>", i, fixtures[i]);
+        assert(!fclose(file));
+        char guid[64], path[100], data[128] = {0}, expected[128];
+        int version;
+        assert(!deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version));
+        snprintf(path, sizeof(path), "profiles/%s.json", guid);
+        file = fopen(path, "r");
+        assert(file && fread(data, 1, sizeof(data) - 1, file) && !fclose(file));
+        snprintf(expected, sizeof(expected), "{\"guid\":\"%s\",\"version\":1}", guid);
+        assert(!strcmp(data, expected) && !leases);
+        /* The installed USB import parses in a child and stores the record. */
+        file = fopen("fixture.xml", "w");
+        assert(file);
+        fprintf(file, "<GUID>%08x-0000-0000-0000-00000000000d</GUID><version>1</version>"
+                      "<name>%s</name>", i, fixtures[i]);
+        assert(!fclose(file));
+        int fd = open("fixture.xml", O_RDONLY);
+        deneb_material_record_t record;
+        assert(fd >= 0 && !deneb_material_catalog_parse_record_fd(fd, &record) && !close(fd));
+        assert(!record.brand[0] && !record.type[0] && !record.color[0]);
+        assert(!deneb_material_catalog_store_record(&record, "profiles") && !leases);
+        snprintf(path, sizeof(path), "profiles/%s.json", record.guid);
+        memset(data, 0, sizeof(data));
+        file = fopen(path, "r");
+        assert(file && fread(data, 1, sizeof(data) - 1, file) && !fclose(file));
+        snprintf(expected, sizeof(expected), "{\"guid\":\"%s\",\"version\":1}", record.guid);
+        assert(!strcmp(data, expected));
+    }
+    assert(!unlink("fixture.xml"));
+    /* The same GUID in another case: version 2 has no names. */
+    label_row(0xaa, "Acme", "PLA", "Blue");
+    FILE *file = fopen("profiles/000000AA-0000-0000-0000-00000000000B.json", "w");
+    assert(file);
+    fputs("{\"guid\":\"000000AA-0000-0000-0000-00000000000B\",\"version\":2}", file);
+    assert(!fclose(file));
+    material_browser_t b = {0};
+    browser_load(&b);
+    assert(!b.unavailable && !b.limited && !leases);
+    assert(b.count == deneb_print_profile_material_choice_count() + 1);
+    static const char *const brands[] = {"Acme", "Generic"};
+    expect_rows(&b, brands, 2);
+    open_row(&b, "Acme", 0);
+    static const char *const types[] = {"PLA"};
+    expect_rows(&b, types, 1);
+    open_row(&b, "PLA", 0);
+    static const char *const colors[] = {"Red"};
+    expect_rows(&b, colors, 1);
+    browser_clear(&b);
+    clear_profiles();
+}
+
+/* Many brands page at every level, and the card limit stays bounded. */
+static void test_many_profiles(void)
+{
+    assert(!mkdir("profiles", 0700));
+    char brand[16], color[16];
+    for (unsigned i = 0; i < 40 * 3; ++i) {
+        snprintf(brand, sizeof(brand), "Brand%02u", 39 - i / 3);
+        snprintf(color, sizeof(color), "Color%u", i % 3);
+        label_row(i, brand, i % 3 == 2 ? "PLA" : "ABS", color);
+    }
+    material_browser_t b = {0};
+    browser_load(&b);
+    assert(!b.limited && b.count == deneb_print_profile_material_choice_count() + 120);
+    material_page_t page = browser_page(&b);
+    assert(page.pages == 3 && page.count == MATERIAL_PAGE_SIZE);
+    b.page[0] = 2;
+    page = browser_page(&b);
+    assert(page.count == 41 - 2 * MATERIAL_PAGE_SIZE);
+    assert(!strcmp(browser_row(&b, page.rows[page.count - 1]), "Generic"));
+    const char *text[MAX_ROWS];
+    unsigned index[MAX_ROWS];
+    assert(list_rows(&b, text, index) == 41);
+    for (unsigned i = 0; i < 40; ++i) {
+        snprintf(brand, sizeof(brand), "Brand%02u", i);
+        assert(!strcmp(text[i], brand));
+    }
+    open_row(&b, "Brand07", 0);
+    static const char *const types[] = {"ABS", "PLA"};
+    expect_rows(&b, types, 2);
+    open_row(&b, "ABS", 0);
+    static const char *const colors[] = {"Color0", "Color1"};
+    expect_rows(&b, colors, 2);
+    browser_clear(&b);
+
+    /* More than the card limit: the browser marks the list incomplete. */
+    for (unsigned i = 120; i < DENEB_MATERIAL_CARD_LIMIT + 8; ++i)
+        label_row(i, "Bulk", "PLA", "Gray");
+    catalog_peak = 0;
+    browser_load(&b);
+    assert(b.limited && !b.low_memory && !b.unavailable && !leases);
+    assert(b.count == deneb_print_profile_material_choice_count() + DENEB_MATERIAL_CARD_LIMIT);
+    assert(catalog_peak == b.count * sizeof(*b.entries));
+    assert(list_rows(&b, text, index) <= 42);
+    browser_clear(&b);
+    clear_profiles();
+}
+
 int main(void)
 {
     char directory[] = "/tmp/deneb-material-browser-XXXXXX";
@@ -437,6 +725,9 @@ int main(void)
     test_material_identity();
     test_full_catalog();
     test_catalog_guid_limit();
+    test_grouping_and_order();
+    test_incomplete_names();
+    test_many_profiles();
     assert(!chdir("/") && !rmdir(directory));
     return 0;
 }

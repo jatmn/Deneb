@@ -34,12 +34,20 @@ static void browser_clear(material_browser_t *b)
     memset(b, 0, sizeof(*b));
 }
 
+/* Alphabetical, ignoring case. The exact spelling breaks a tie, so each
+ * group of identical names stays together and zero still means equal. */
+static int compare_label(const char *a, const char *b)
+{
+    int n = strcasecmp(a, b);
+    return n ? n : strcmp(a, b);
+}
+
 static int compare_material(const void *a, const void *b)
 {
     const deneb_material_record_t *x = a, *y = b;
-    int n = strcmp(x->brand, y->brand);
-    if (!n) n = strcmp(x->type, y->type);
-    if (!n) n = strcmp(x->color, y->color);
+    int n = compare_label(x->brand, y->brand);
+    if (!n) n = compare_label(x->type, y->type);
+    if (!n) n = compare_label(x->color, y->color);
     return n ? n : strcmp(x->guid, y->guid);
 }
 

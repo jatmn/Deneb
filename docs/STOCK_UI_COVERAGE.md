@@ -30,7 +30,7 @@ below the table describes earlier packages.
 | Status and fault pages | Missing temperatures show dashes. Real zero readings remain visible | Check startup, faults and recovery on the installed panel |
 | Recovered print and update success | Missing durable records | Reconnect reports uncertainty. No automatic motion or success claim |
 | USB job choice and preparation | Paged listing and material and nozzle review. [Job admission](evidence/JOB_ADMISSION_2026-12-14.md) has host tests | Installed USB handling, media changes and actual printing |
-| Brand, type and color | Present for supported imported labels and built-ins | Validate on the actual card and screen |
+| Brand, type and color | Present for built-ins and imported profiles with all three names, in alphabetical order. [Grouping, order, paging and saving](evidence/MATERIAL_BROWSER_2026-12-14.md) have host tests | Validate on the actual card and screen |
 | Leveling, material change and diagnostics | Replaced by guarded actions and summary export | Supervised application checks |
 | Digital Factory | Present with local reconnect coverage | Live clients, pairing, remote prints and sustained load |
 | Wi-Fi without USB | Replaced by client settings over Ethernet and HTTPS | Real association and fallback |
@@ -75,7 +75,7 @@ Deneb now exposes:
 | Stock area | Stock options | Deneb status |
 | --- | --- | --- |
 | Print | Select from USB, browse, preview, prepare, pause/resume/abort, conflict/error pages | Partial. USB browse, file selection, explicit start controls, pause/resume/abort controls, preheat Stop availability, and abort status cleanup exist. The [network mismatch page](evidence/PRINT_CONFLICT_2026-12-11.md) shows material and nozzle differences separately on the host. On-image proof, USB preview, local conflict handling and richer error pages remain open. |
-| Materials | Change material, load material, unload material, set material, move material; import material appears inside Set Material as "Add a new material" | Mostly present. Load/unload/change/move shortcuts exist; Set Material writes stock Generic material GUIDs; Import Material reads USB profiles with the catalog's own parser; on the installed image it uses its own [short read-only mount](evidence/INSTALLED_USB_MEDIA_2026-12-14.md). The deeper stock brand/type/color browser is still richer. Import is only under Set Material, as in stock. |
+| Materials | Change material, load material, unload material, set material, move material; import material appears inside Set Material as "Add a new material" | Mostly present. Load/unload/change/move shortcuts exist; Set Material writes stock Generic material GUIDs; Import Material reads USB profiles with the catalog's own parser; on the installed image it uses its own [short read-only mount](evidence/INSTALLED_USB_MEDIA_2026-12-14.md). Set Material browses Generic and imported profiles by brand, type and color ([host evidence](evidence/MATERIAL_BROWSER_2026-12-14.md)). Import is only under Set Material, as in stock. |
 | Maintenance | Set nozzle temperature, update firmware, move build plate, level build plate, diagnostics/save logs | Mostly present. Temperature, Deneb package update from USB, move build plate, leveling macro steps, diagnostics telemetry, Air Manager fan toggle, and stock-shaped log export exist. Deneb intentionally does not install stock UltiMaker firmware updates. |
 | Settings | Set nozzle size, network configuration, Digital Factory, frame lighting, factory reset, about | Mostly present. Nozzle size, network info, USB WiFi/Ethernet config import (installed image: its own short read-only mount, host-tested only), Digital Factory status/disconnect/PIN pairing, frame lighting, factory reset, language, and about exist. |
 | About | About, printer ID, certifications | Present. Deneb About shows version/project info, stock base version, printer ID, and stock certification text. |
@@ -112,7 +112,11 @@ as a safety or release blocker does.
 3. Material browser depth
 
    Stock browses materials by brand, type, and color. Deneb sets Generic
-   materials and imports profiles from USB.
+   materials and imports profiles from USB. Development builds now browse
+   the Generic and imported profiles the same way, in alphabetical order,
+   and save the choice through Set Material. This is **HOST** evidence
+   ([record](evidence/MATERIAL_BROWSER_2026-12-14.md)); it still needs a
+   check on the image with a real card.
 
 4. Startup and status pages
 
