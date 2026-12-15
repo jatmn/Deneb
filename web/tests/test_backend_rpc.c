@@ -100,7 +100,7 @@ static uint64_t test_missing_readings(void *pub, uint64_t previous)
         {"", false, false}
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
-        char frame[256], rest[2048];
+        char frame[256], rest[DENEB_PRINTER_ROOT_CAP];
         bool nozzle = samples[i].nozzle, bed = samples[i].bed;
         snprintf(frame, sizeof(frame),
                  "10001<{\"manualId\":\"9\",\"manualState\":%d,\"received_faults\":[1],"
@@ -138,15 +138,17 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     deneb_json_escape_string(firmware, firmware_json, sizeof(firmware_json));
     deneb_json_escape_string(machine, machine_json, sizeof(machine_json));
 
-    char frame[1024];
+    char frame[1536];
     int n = snprintf(frame, sizeof(frame),
         "10001<{\"file\":\"%s\",\"firmware\":\"%s\",\"machineType\":\"%s\","
+        "\"denebErrorKey\":\"controller_unavailable\",\"denebErrorDetail\":\"%s\","
+        "\"flowLastResponse\":\"%s\","
         "\"headTcur\":197.5,\"headTset\":198,\"bedTcur\":63,\"bedTset\":65,"
         "\"topcapTemperature\":45,\"topcapIsPresent\":true,"
         "\"X\":182.5,\"Y\":183.5,\"Z\":184.5,\"Ttot\":2147483647,\"Tleft\":1987654321,"
         "\"pcbId\":1234567890,\"pcbIdValid\":true,\"denebActive\":true,\"denebStopAllowed\":true,"
         "\"manualId\":\"9\",\"manualState\":%d}",
-        file_json, firmware_json, machine_json, (int)DENEB_MANUAL_RUNNING);
+        file_json, firmware_json, machine_json, file_json, file_json, (int)DENEB_MANUAL_RUNNING);
     assert(n > 0 && (size_t)n < sizeof(frame));
     publish_until(pub, frame, DENEB_MANUAL_RUNNING);
 
@@ -162,6 +164,18 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     assert(strcmp(value, firmware) == 0);
     assert(deneb_json_get_value(json, "machine_type", value, sizeof(value)) == 0);
     assert(strcmp(value, machine) == 0);
+
+    /* Escaped diagnostics and both missing flags must fit the REST fallback. */
+    deneb_printer_status_response_t response;
+    backend_zmq_get_printer_status_response(&response);
+    char rest[DENEB_PRINTER_ROOT_CAP];
+    int bytes = deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest));
+    assert(bytes >= 2048 && (size_t)bytes == strlen(rest));
+    assert(strstr(rest, "\"nozzle_temp_missing\":true,") && strstr(rest, "\"bed_temp_missing\":true,"));
+    assert(deneb_json_get_value(rest, "error_detail", value, sizeof(value)) == 0);
+    assert(!strcmp(value, filename));
+    assert(deneb_json_get_value(rest, "flow_last_response", value, sizeof(value)) == 0);
+    assert(!strcmp(value, filename));
     return revision;
 }
 

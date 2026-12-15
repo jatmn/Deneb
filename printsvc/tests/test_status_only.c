@@ -53,6 +53,15 @@ static void expect_offline(deneb_print_service_t *svc)
     assert(strstr(frame, "\"denebErrorKey\":\"controller_unavailable\""));
     assert(strstr(frame, "Controller unavailable"));
     assert(!svc->status.fault);
+
+    /* The service remains connected during a controller outage. Even a
+     * partial first reply must stay hidden until the monitor is live. */
+    deneb_backend_status_state_t screen = {0};
+    char retained[128] = "";
+    assert(deneb_status_state_apply_json(&screen, NULL, frame + 6, retained,
+                                         sizeof(retained), NULL, 0) == 0);
+    assert(screen.connected && screen.has_error);
+    assert(screen.nozzle_temp_missing && screen.bed_temp_missing);
 }
 
 static void expect_fault_snapshot(const deneb_status_t *status, bool head_missing, bool bed_missing)

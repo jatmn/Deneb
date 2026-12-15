@@ -643,10 +643,6 @@ bool backend_zmq_poll(void)
                 continue;
             }
 
-            /* The monitor can lose the controller while the service
-             * itself is still publishing status. */
-            if (!strcmp(state.error_key, "controller_unavailable"))
-                state.nozzle_temp_missing = state.bed_temp_missing = true;
             if (status_fields_changed(&prev))
                 ++status_revision;
             log_status_transition(&state);

@@ -164,8 +164,11 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     state->nozzle_temp_set = payload.nozzle_temp_set;
     state->bed_temp_cur = payload.bed_temp_cur;
     state->bed_temp_set = payload.bed_temp_set;
-    state->nozzle_temp_missing = payload.nozzle_temp_missing != 0;
-    state->bed_temp_missing = payload.bed_temp_missing != 0;
+    /* The monitor keeps publishing while it reconnects. Neither sensor
+     * is available until it clears the controller link error. */
+    bool unavailable = !strcmp(payload.error_key, "controller_unavailable");
+    state->nozzle_temp_missing = unavailable || payload.nozzle_temp_missing;
+    state->bed_temp_missing = unavailable || payload.bed_temp_missing;
     state->topcap_temp_cur = payload.topcap_temp_cur;
     state->topcap_present = payload.topcap_present != 0;
     state->pos_x = payload.pos_x;

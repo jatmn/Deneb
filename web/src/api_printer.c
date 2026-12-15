@@ -103,7 +103,7 @@ void api_printer_status_get(const http_request_t *req, http_response_t *resp)
 void api_printer_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    char buf[2048];
+    char buf[DENEB_PRINTER_ROOT_CAP];
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
