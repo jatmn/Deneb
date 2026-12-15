@@ -33,6 +33,9 @@
 #if defined(DENEB_IMAGE_BOOT) && (!defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW))
 #include "screens/screen_setup.h"
 #endif
+#if defined(DENEB_USB_MEDIA) && !defined(DENEB_RAM_PREVIEW)
+#include "screens/screen_image_install.h"
+#endif
 
 extern const screen_ops_t screen_home;
 extern const screen_ops_t screen_status;
@@ -134,6 +137,8 @@ static void run_main_loop(void)
 #ifdef DENEB_IMAGE_BOOT
                 !deneb_setup_active() &&
                 strcmp(current, screen_factory_reset.name) != 0 &&
+                /* The updating state of screen_image_install.c. */
+                strcmp(current, "install.updating") != 0 &&
 #endif
                 print_conflict_has_pending()) {
                 screen_mgr_push(&screen_print_conflict);
@@ -338,6 +343,8 @@ int main(int argc, char *argv[])
         return usb_export_child(argv[2]);
     if (argc == 2 && !strcmp(argv[1], "--usb-publish"))
         return usb_publish_child();
+    if (argc == 5 && !strcmp(argv[1], "--copy-usb-install"))
+        return usb_install_copy_child(argv[2], argv[3], argv[4]);
     /* Clear a print mount left by an earlier instance. */
     usb_media_unpublish();
 #endif

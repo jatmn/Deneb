@@ -16,6 +16,8 @@
 #   - The update signature verifier /usr/bin/usign and a well-formed trusted
 #     update key are installed, and the touchscreen scan in the RAM preview
 #     and the installed filesystem uses both.
+#   - No Deneb program links the touchscreen install executor or calls
+#     sysupgrade: installation stays disabled in every image.
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
@@ -562,6 +564,18 @@ if (( preview || installed )) &&
        grep -aFq /usr/share/deneb/update-key.pub "$rootfs/usr/bin/deneb-ui"; }; then
     fail "touchscreen update scan does not verify signatures"
 fi
+# No image links the install executor. DENEB_IMAGE_INSTALL stays undefined
+# until recovery (step 2) and the install (step 4) are proven on hardware.
+# The executor logs its marker and calls sysupgrade: neither may appear in
+# any Deneb program.
+for program in "$rootfs"/usr/bin/deneb-* "$rootfs"/usr/sbin/deneb-*; do
+    [[ -e $program || -L $program ]] || continue
+    if grep -aFq -e 'deneb-image-install-executor' -e '/sbin/sysupgrade' -- "$program"; then
+        fail "image install executor linked in ${program#"$rootfs"}"
+    elif [[ $? != 1 ]]; then
+        fail "could not inspect ${program#"$rootfs"} for the image install executor"
+    fi
+done
 
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
 for data in motion-controller/stock/{cygnus-marlin.hex,README.md} LICENSES/GPL-3.0-or-later.txt; do

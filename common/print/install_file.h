@@ -74,6 +74,16 @@ const char *install_file_metadata(const char *os, const char *controller, char *
 /* Three decimal components of at most six digits, without leading zeros. */
 bool install_file_version_valid(const char *version);
 
+/* The version rule: compare component by component. Returns 1 when
+ * offered is newer than installed, 0 when they are the same, -1 when
+ * offered is older, and INSTALL_FILE_VERSION_INVALID when either is not a
+ * valid version, such as a development build named by its commit. */
+#define INSTALL_FILE_VERSION_INVALID (-2)
+int install_file_version_compare(const char *installed, const char *offered);
+
+/* The controller firmware version every valid file carries. */
+extern const char install_file_controller_version[];
+
 /* install_file_usign.c, the printer's verifier: OpenWrt's usign with the
  * image's trusted key. Pass a struct install_file_usign as the context.
  * It refuses a signature whose S is not below the group order, as openssl

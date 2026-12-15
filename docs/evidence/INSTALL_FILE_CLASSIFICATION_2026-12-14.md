@@ -120,9 +120,10 @@ bash tools/check-image-update-selftest.sh
 ## Remaining work
 
 The image's verifier and trust anchor are in
-[the signature record](IMAGE_UPDATE_SIGNATURES_2026-12-14.md). Still
-missing are an installer that copies the file to private storage before
-verification, the return-to-stock confirmation and installation itself.
+[the signature record](IMAGE_UPDATE_SIGNATURES_2026-12-14.md). The copy
+to private storage, the check of that copy and the return-to-stock
+confirmation are in [the install flow record](IMAGE_INSTALL_FLOW_2026-12-14.md),
+with the write compiled out of every image.
 Installation from either menu and both recovery routes remain unproven
 on hardware. The time to hash a stock-sized file on the printer still
 needs a measurement.
