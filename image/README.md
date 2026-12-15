@@ -319,11 +319,23 @@ bytes without extracting it. This authenticates the copy on the host.
 Neither printer menu performs this check. Keep the private key off the
 printer and out of the package.
 
-When the receiving host has both signed inputs, check them together.
-The [handoff check](../tools/check-first-install.sh) verifies the detached
-signature and compares the same archive snapshot with the independent
-rebuild. It reads four named members from the trusted rebuild only.
-Keep the resulting checksum list outside the staging directory.
+When the receiving host has both signed inputs and a staged copy, use
+[the staged check](../tools/check-first-install.sh). It verifies the detached
+signature, compares the same archive snapshot with the independent rebuild
+and checks the staging directory against the four members of that rebuild.
+
+```sh
+bash tools/check-first-install.sh --staged "$archive_dir/Deneb_verify_only.img" \
+    "$archive_dir/Deneb_verify_only.img.sig" "$signed_dir/test.deneb" \
+    "$test_public_key" "$staging_dir"
+```
+
+Use a fresh private directory and keep it stable throughout the check.
+The names and bytes must match exactly. Extra entries, links and nonregular
+files fail. This checks neither permissions nor later changes.
+
+To generate just the checksum list for a separate transfer, use
+`--handoff` and keep the list outside the staging directory.
 
 ```sh
 bash tools/check-first-install.sh --handoff "$archive_dir/Deneb_verify_only.img" \
@@ -332,8 +344,7 @@ bash tools/check-first-install.sh --handoff "$archive_dir/Deneb_verify_only.img"
     (cd "$staging_dir" && sha256sum --strict --check "$private_dir/members.sha256")
 ```
 
-Use absolute directory paths and a fresh private staging directory.
-Check the four regular files after transfer. Stop on any failure.
+Use absolute paths. Stop on any failure.
 The list covers the bytes of the entry script, manifest, firmware
 and compatibility metadata. It cannot detect extra files, authenticate
 itself or protect a later change to a staged file.

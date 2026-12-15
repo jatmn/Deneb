@@ -8,12 +8,20 @@ source "$here/build-first-install.sh"
 usage() {
     fail 'usage: check-first-install.sh ARCHIVE.img SIGNED_UPDATE TRUSTED_PUBLIC_KEY
        check-first-install.sh --signature ARCHIVE.img SIGNATURE TRUSTED_PUBLIC_KEY
-       check-first-install.sh --handoff ARCHIVE.img SIGNATURE SIGNED_UPDATE TRUSTED_PUBLIC_KEY'
+       check-first-install.sh --handoff ARCHIVE.img SIGNATURE SIGNED_UPDATE TRUSTED_PUBLIC_KEY
+       check-first-install.sh --staged ARCHIVE.img SIGNATURE SIGNED_UPDATE TRUSTED_PUBLIC_KEY STAGING_DIRECTORY'
 }
 signature=
 update=
+staged=
 case ${1-} in
     --signature) [[ $# == 4 ]] || usage; shift; signature=$2; key=$3 ;;
+    --staged)
+        [[ $# == 6 && -n $6 ]] || usage
+        staged=$6
+        [[ $staged == /* ]] || staged=./$staged
+        set -- "${@:1:5}"
+        ;&
     --handoff)   [[ $# == 5 ]] || usage; shift; signature=$2; update=$3; key=$4 ;;
     *)           [[ $# == 3 ]] || usage; update=$2; key=$3 ;;
 esac
@@ -55,10 +63,45 @@ if [[ -n $signature && -n $update ]]; then
     # Only stream fixed members from the trusted local rebuild. Emit nothing
     # to stdout until both checks and every digest have succeeded.
     unset TAR_OPTIONS
-    for member in update.sh manifest.txt firmware.bin legacy.info; do
+    members=(update.sh manifest.txt firmware.bin legacy.info)
+    if [[ -n $staged ]]; then
+        # Check each component before traversing it, including paths with
+        # a trailing slash. Keep the private directory stable during the check.
+        rest=$staged/
+        prefix=
+        while [[ -n $rest ]]; do
+            prefix+=${rest%%/*}
+            [[ ! -L $prefix ]] || fail 'symlink in staging directory path'
+            prefix+=/
+            rest=${rest#*/}
+        done
+        [[ -d $staged ]] || fail 'expected a staging directory'
+        # Include dotfiles and names containing newlines. One extra is enough.
+        find "$staged" -mindepth 1 -maxdepth 1 -printf '%f\0' |
+            head -z -n "$((${#members[@]} + 1))" | sort -z > "$scratch/names" ||
+            fail 'cannot list staged files'
+        printf '%s\0' "${members[@]}" | sort -z | cmp -s - "$scratch/names" ||
+            fail 'unexpected staged member names'
+    fi
+    for member in "${members[@]}"; do
         hash=$(tar -xOf "$expected" "$member" | sha256sum)
-        printf '%s  %s\n' "${hash%% *}" "$member" >> "$scratch/members"
+        if [[ -n $staged ]]; then
+            file=$staged/$member
+            [[ ! -L $file && -f $file && $(stat -c %h -- "$file") == 1 ]] ||
+                fail "expected a regular staged file without links: $member"
+            # Every member is strictly smaller than its tar archive.
+            actual=$(dd if="$file" iflag=nofollow,nonblock,fullblock,count_bytes \
+                bs=64K count="$bytes" status=none | sha256sum)
+            [[ $actual == "$hash" ]] || fail "staged file differs: $member"
+        else
+            printf '%s  %s\n' "${hash%% *}" "$member" >> "$scratch/members"
+        fi
     done
+    if [[ -n $staged ]]; then
+        printf 'PASS: staged files match the signed verification-only archive and rebuild (%s bytes, SHA-256 %s)\n' "$bytes" "$archive_sha"
+        echo 'HOST only. No hardware action is authorized.'
+        exit 0
+    fi
     cat "$scratch/members" || fail 'cannot write handoff manifest'
     printf 'PASS: verification-only archive matches signature and rebuild (%s bytes, SHA-256 %s)\n' "$bytes" "$archive_sha" >&2
     echo 'HOST only. Check the staged files separately. No hardware action is authorized.' >&2
