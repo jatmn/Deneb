@@ -187,6 +187,11 @@ jobs:
           bash tools/check-dependency-notices.sh --selftest
           bash tools/check-dependency-notices.sh
 
+      - name: Check the network security model against the sources
+        run: |
+          bash tools/check-security-model.sh --selftest
+          bash tools/check-security-model.sh
+
       - name: Test Pullfrog command authorization
         env:
           EVENT_NAME: ${{ github.event_name }}

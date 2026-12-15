@@ -40,6 +40,11 @@ dashboard when enabled. Installed printer acceptance is still pending.
 
 Do not expose unauthenticated print, heat, motion, file upload, firmware update, or raw G-code controls on untrusted networks.
 
+The image's [network security model](docs/SECURITY_MODEL.md) lists every
+listener and route, what each state of the Web service allows, and the
+gaps Deneb does not close. `tools/check-security-model.sh` fails when that
+model no longer matches the configuration and the source.
+
 ## Secrets
 
 Private signing keys, passphrases, GitHub tokens, device credentials, Wi-Fi passwords, and device-unique sensitive identifiers must not be committed.

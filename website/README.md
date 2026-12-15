@@ -89,6 +89,7 @@ leave out something they can.
 | A touchscreen screen | `content/docs/touchscreen.md` and the captures in `docs/touchscreen-screens/` |
 | Web UI, Cura, network setup, or slicer behavior | The matching page under `content/docs/` |
 | A safety defect a user must know about | The page for the affected feature |
+| Who on the network can reach or control the printer: listeners, Cura routes, Open Access, SSH, the Web password or Digital Factory | `content/docs/network-security.md`, from `docs/SECURITY_MODEL.md`. `tools/check-security-model.sh` fails when that model no longer matches the sources |
 
 `content/docs/quick-start.md` keeps the `/docs/quick-start/` path. It states
 the install status now and becomes the install guide when the first install

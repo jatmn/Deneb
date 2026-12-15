@@ -1,0 +1,100 @@
+---
+title: Network security
+kicker: "02 // Using Deneb"
+subtitle: "Who on your network can control a Deneb printer, what a Web password protects, and what it does not."
+badge: "Trusted LAN only"
+badgeType: warn
+audience: "Everyone who puts Deneb on a network"
+weight: 70
+---
+
+<div class="deneb-callout deneb-callout-danger">
+  <p class="deneb-callout-title">Deneb is for a trusted local network</p>
+  <p>Use Deneb only on a network you control, where everyone who can connect may also operate the printer. Do not forward a port to it, put it on a guest or public network, or expose it to the internet. The printer has no firewall.</p>
+</div>
+
+This page describes the Deneb firmware image that is being built. It
+cannot be installed yet, and none of this has been tested on an
+installed printer. The details are in the
+[security model](https://github.com/jatmn/Deneb/blob/main/docs/SECURITY_MODEL.md),
+which an automatic check compares with the printer's configuration.
+
+## What anyone on your network can do
+
+These need no password, even when you set one for the Web UI:
+
+- **Print from Cura.** Upload and start a print, pause, resume or abort
+  it, remove a queued job, and save material profiles to the printer's
+  microSD card. Cura talks to the printer over plain HTTP, so this
+  traffic is not encrypted.
+- **Read the printer's state.** Temperatures, the current job, the Cura
+  job list, system information and the last lines of the system log.
+- **Find the printer.** It announces itself to Cura on the local network
+  with its name, address and an identifier made from its network
+  hardware address.
+
+## Open Access, and before you finish setup
+
+The first time you open the Web UI you choose a password or **Open
+Access**. Until you do, the printer behaves almost like Open Access.
+
+With Open Access, anyone on your network can also:
+
+- heat the bed and nozzle, move the print head, switch the lights, and
+  upload, start, pause and cancel prints from a browser or a script;
+- change the Wi-Fi network the printer uses, which can take it off your
+  network;
+- erase the microSD card after a confirmation, once a build can format
+  cards (none can yet);
+- **switch SSH on and log in as `root` with the public default password
+  `deneb`**, which gives full control of the printer. SSH is off after
+  an install. Change the SSH password before you switch it on.
+
+Before setup is finished, the Wi-Fi, SSH and other settings are refused,
+but heating, moving and printing are not. This is a release blocker: no
+image will be offered while it holds unless the owner decides to keep it.
+
+Choosing a password or Open Access needs a one-use code from the printer's
+console. Changing the SSH password under Open Access needs the same code.
+
+## What a Web password protects
+
+With a Web password, the Web UI's controls, its settings, the live status
+feed and the saved print history need you to sign in. The password is
+only accepted over HTTPS.
+
+It does **not** protect Cura printing, material uploads or reading the
+printer's state. There is no limit on wrong password attempts. A
+sign-in lasts up to 30 days, and changing the password does not end it.
+
+## HTTPS and the browser warning
+
+The Web UI uses HTTPS with a certificate the printer makes itself, so
+your browser warns the first time. HTTPS hides what you send from others
+on the network; it does not decide who may use the printer. Compare the
+certificate's fingerprint before you type a password. If the printer
+address is opened with plain HTTP, pages move to HTTPS and passwords and
+Web actions are refused.
+
+## Digital Factory
+
+Digital Factory is off after an install. If you pair the printer with an
+UltiMaker account on the touchscreen, whoever controls that account can
+start, pause, resume and abort prints and rename the printer from outside
+your network. Disconnect it on the touchscreen to stop this.
+
+## Knowing when someone used it
+
+The touchscreen's Status screen shows **LAN request** for 15 seconds after
+a network request tries to change something, including requests refused
+for a missing or wrong password. It does not say who sent it or what it
+was, and it is not a log: the record behind it stays on the printer,
+holds no addresses and is cleared at every reboot. Reading the printer's
+state, saving material profiles and requests the Web server refuses
+before they reach the printer's service do not show it.
+
+## Related
+
+- [Browser Web UI](/docs/web-ui/)
+- [Cura plugin setup](/docs/cura/)
+- [Installing Deneb](/docs/quick-start/)

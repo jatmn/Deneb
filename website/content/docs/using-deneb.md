@@ -2,7 +2,7 @@
 title: Using Deneb
 kicker: "Section 02 // Everyday Operation"
 subtitle: "Control your UltiMaker 2+ Connect from the rebuilt 320×240 LVGL touchscreen, a trusted-LAN browser, or UltiMaker Cura."
-badge: "3 guides"
+badge: "4 guides"
 badgeType: info
 weight: 30
 sidebar:
@@ -51,5 +51,15 @@ sidebar:
     </div>
     <span class="deneb-hub-title">Cura plugin setup</span>
     <span class="deneb-hub-desc">Install the prebuilt Cura plugin and discover your Deneb printer on LAN.</span>
+  </a>
+</div>
+<div class="deneb-hub-grid">
+  <a class="deneb-hub-card" href="/docs/network-security/">
+    <div class="deneb-hub-top">
+      <span class="deneb-hub-tag">Trusted LAN only</span>
+      <span class="deneb-hub-arrow" aria-hidden="true">→</span>
+    </div>
+    <span class="deneb-hub-title">Network security</span>
+    <span class="deneb-hub-desc">Who on your network can control the printer, and what a Web password does and does not protect.</span>
   </a>
 </div>

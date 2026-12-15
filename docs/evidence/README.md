@@ -84,6 +84,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Manual release lookup](RELEASE_CHECK_2026-12-12.md)
 - [Local reconnect and TLS cycles](DF_CLIENT_SOAK_2026-12-12.md)
 - [Connect v1 wire examples and response tests](CONNECT_CONTRACT_2026-12-11.md)
+- [Network security model inventory, request probes and check](SECURITY_MODEL_2026-12-14.md)
 
 ## Earlier installations and source comparisons
 

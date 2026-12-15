@@ -214,6 +214,24 @@ Also pending, left open by the
   not available
   ([record](evidence/SD_CARD_REFORMAT_2026-12-14.md#open-owner-decision)).
 
+Also pending as of 2026-12-15, from the [security model](SECURITY_MODEL.md):
+
+- **REST printer writes before the first Web setup.** Until setup chooses
+  a password or Open Access, route authentication treats the printer as
+  Open Access. Anyone who reaches HTTPS can heat, move, switch the lights
+  and start or control prints through the REST API; administration and
+  saved history are refused. The installed image starts in this state
+  ([security model](SECURITY_MODEL.md#who-may-do-what),
+  [probe](evidence/SECURITY_MODEL_2026-12-14.md#request-probes)). The
+  owner's acceptance of Open Access (Phase 4 item 10) covers a mode the
+  user chooses, not this default. The options are to accept the default
+  on a trusted LAN, or to refuse those writes until setup is finished,
+  like administration. Cura routes stay open either way (Phase 4 item 9).
+  Until the owner decides, the default is a
+  [release blocker](PROJECT_STATUS.md#known-defects-and-safety-blocks), so
+  no image is offered while it holds. The site and the model state the
+  current behavior.
+
 Engineering choices include driver selection, linking, storage layout and
 the handoff to both installer menus. Measure and record the choices in
 [evidence](evidence/README.md) where the acceptance criteria require it.
@@ -1016,7 +1034,7 @@ installed test.
 | Touchscreen: swipe scrolling and drag sliders, the Status, Manual Control, and Temperature screens, language selection, and the Cygnus Observatory theme | Built | The full screen catalog passes on the image in idle, printing, paused, error, material, update, network, recovery, and populated-USB states |
 | Printing from Cura over the local network: discovery, upload, monitor, pause, resume, cancel, and the Cura plugin | Built. Cura 5.13 normal paths proven on old Deneb | Failed-upload cleanup and other failure paths pass, on the Cura versions the site names as supported |
 | Web UI and REST API: status, job, temperatures, upload, pause, resume, cancel, heating, guarded motion | Built as a minimum product. Upload progress and cancel, free-space handling and job history have **SOURCE + HOST** proof. File management, update, reboot and rollback pages, the security model and a browser matrix remain ([state of each requirement](WEB_UI.md#first-class-product-requirements)) | The [first-class requirements](WEB_UI.md#first-class-product-requirements) are met: upload progress and cancel, free-space handling, job history, local and USB file management, diagnostics, update, reboot and degraded-state pages, accessible presentation (Phase 2 increment D) |
-| Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | The [LAN badge](evidence/PRODUCT_PARITY_2026-12-12.md) reports attempts. Cura accepts uploads and job control without authentication. The trust-model statement on the site is a release condition (Phase 4 item 9); authentication is not one (owner decision, 2026-12-10) | A written trusted-LAN security model, implemented and tested |
+| Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | The [security model](SECURITY_MODEL.md) is written, and a **HOST** [check](evidence/SECURITY_MODEL_2026-12-14.md) keeps its listener and route inventory matched to the sources. The [site page](../website/content/docs/network-security.md) states it (Phase 4 item 9). The [LAN badge](evidence/PRODUCT_PARITY_2026-12-12.md) reports attempts without identifying anyone. Cura accepts uploads and job control without authentication. Authentication is not a release condition (owner decision, 2026-12-10) | A written trusted-LAN security model, implemented and tested |
 | Extruder jog in the Web UI | [HOST checks](evidence/PRODUCT_PARITY_2026-12-12.md) cover temperature gating and confirmation | Prove the guard and bounded movement on the installed printer |
 | Network setup from USB files, Wi-Fi and Ethernet | Built | Proven on the image's client-only network configuration |
 | Material profile import from USB | Built | Proven on the image |

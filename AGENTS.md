@@ -220,6 +220,8 @@ Baseline repository checks:
 
 ```sh
 bash tools/check-publication-boundary.sh
+bash tools/check-security-model.sh --selftest
+bash tools/check-security-model.sh
 pipx run --spec "reuse[charset-normalizer]==6.3.0" reuse lint
 git diff --check
 ```

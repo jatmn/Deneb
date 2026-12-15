@@ -102,6 +102,16 @@ cascade:
     <span class="deneb-hub-desc">Download the prebuilt <code>.curapackage</code> plugin and connect your printer over LAN.</span>
   </a>
 </div>
+<div class="deneb-hub-grid">
+  <a class="deneb-hub-card" href="/docs/network-security/">
+    <div class="deneb-hub-top">
+      <span class="deneb-hub-tag">Trusted LAN only</span>
+      <span class="deneb-hub-arrow" aria-hidden="true">→</span>
+    </div>
+    <span class="deneb-hub-title">Network security</span>
+    <span class="deneb-hub-desc">Who on your network can control the printer, and what a Web password does and does not protect.</span>
+  </a>
+</div>
 
 ## Network setup
 
