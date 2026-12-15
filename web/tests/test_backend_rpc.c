@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Exercise the actual transport adapters against a local in-process REP peer. */
 #ifdef TEST_WEB_BACKEND
+#include "print_profile.h"
 #include "../src/backend_zmq.c"
 #else
 #include "../../ui/src/backend_comm.c"
@@ -75,6 +76,52 @@ static void publish_manual_until(void *pub, deneb_manual_state_t manual_state)
     snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":%d}",
              (int)manual_state);
     publish_until(pub, frame, manual_state);
+}
+
+/* The REST response also includes the configured nozzle diameter. */
+void deneb_print_profile_read_loaded_nozzle_id(char *out, size_t out_sz)
+{
+    snprintf(out, out_sz, "0.4");
+}
+
+static uint64_t test_missing_readings(void *pub, uint64_t previous)
+{
+    /* Only availability changes. The numeric placeholders stay zero. */
+    static const struct {
+        const char *fields;
+        bool nozzle, bed;
+    } samples[] = {
+        {"", false, false},
+        {",\"headMissing\":true", true, false},
+        {",\"headMissing\":true,\"bedMissing\":true", true, true},
+        {",\"bedMissing\":true", false, true},
+        {"", false, false},
+        {",\"denebErrorKey\":\"controller_unavailable\"", true, true},
+        {"", false, false}
+    };
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
+        char frame[256], rest[2048];
+        bool nozzle = samples[i].nozzle, bed = samples[i].bed;
+        snprintf(frame, sizeof(frame),
+                 "10001<{\"manualId\":\"9\",\"manualState\":%d,\"received_faults\":[1],"
+                 "\"headTcur\":0,\"bedTcur\":0%s}", (int)DENEB_MANUAL_COMPLETE, samples[i].fields);
+        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        deneb_printer_status_response_t response;
+        backend_zmq_get_printer_status_response(&response);
+        assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+        assert(strstr(rest, "\"bed\":{\"temperature\":{\"current\":0.0,"));
+        assert(strstr(rest, "\"hotend\":{\"id\":\"0.4\",\"serial\":\"\",\"temperature\":{\"current\":0.0,"));
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && revision > previous && len == strlen(event));
+        previous = revision;
+        assert((strstr(event, "\"nozzle_temp_missing\":true") != NULL) == nozzle);
+        assert((strstr(event, "\"bed_temp_missing\":true") != NULL) == bed);
+        assert((strstr(rest, "\"nozzle_temp_missing\":true") != NULL) == nozzle);
+        assert((strstr(rest, "\"bed_temp_missing\":true") != NULL) == bed);
+    }
+    return previous;
 }
 
 static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
@@ -154,6 +201,7 @@ static void test_status_projects_manual_ownership(void)
         assert(backend_zmq_get_status_event(&len, &current_revision) == event);
         assert(current_revision == revision);
     }
+    revision = test_missing_readings(pub, revision);
     revision = test_long_status_event(pub, revision);
     zmq_close(status_sock);
     status_sock = NULL;

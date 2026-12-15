@@ -159,6 +159,8 @@ void backend_zmq_get_printer_status_response(
     status->nozzle_temp_set = state.nozzle_temp_set;
     status->bed_temp_cur = state.bed_temp_cur;
     status->bed_temp_set = state.bed_temp_set;
+    status->nozzle_temp_missing = state.nozzle_temp_missing;
+    status->bed_temp_missing = state.bed_temp_missing;
     status->pos_x = state.pos_x;
     status->pos_y = state.pos_y;
     status->pos_z = state.pos_z;
@@ -449,6 +451,8 @@ static bool status_fields_changed(const printer_state_t *prev)
            status_number_changed(state.nozzle_temp_set, prev->nozzle_temp_set) ||
            status_number_changed(state.bed_temp_cur, prev->bed_temp_cur) ||
            status_number_changed(state.bed_temp_set, prev->bed_temp_set) ||
+           state.nozzle_temp_missing != prev->nozzle_temp_missing ||
+           state.bed_temp_missing != prev->bed_temp_missing ||
            status_number_changed(state.topcap_temp_cur, prev->topcap_temp_cur) ||
            state.topcap_present != prev->topcap_present ||
            status_number_changed(state.pos_x, prev->pos_x) ||
@@ -490,7 +494,7 @@ static size_t serialize_status_event(char *event)
 
     int n = snprintf(event, STATUS_EVENT_CAP,
         "data: {\"nozzle_temp_cur\":%.1f,\"nozzle_temp_set\":%.1f,"
-        "\"bed_temp_cur\":%.1f,\"bed_temp_set\":%.1f,"
+        "\"bed_temp_cur\":%.1f,\"bed_temp_set\":%.1f,%s%s"
         "\"topcap_temp_cur\":%.1f,\"topcap_present\":%s,"
         "\"pos_x\":%.1f,\"pos_y\":%.1f,\"pos_z\":%.1f,"
         "\"progress\":%.1f,\"time_total\":%d,\"time_left\":%d,"
@@ -502,6 +506,8 @@ static size_t serialize_status_event(char *event)
         "\"native_stop_allowed\":%s,\"manual_action_allowed\":%s,%s}\n\n",
         state.nozzle_temp_cur, state.nozzle_temp_set,
         state.bed_temp_cur, state.bed_temp_set,
+        state.nozzle_temp_missing ? "\"nozzle_temp_missing\":true," : "",
+        state.bed_temp_missing ? "\"bed_temp_missing\":true," : "",
         state.topcap_temp_cur, state.topcap_present ? "true" : "false",
         state.pos_x, state.pos_y, state.pos_z,
         state.progress, state.time_total, state.time_left,
@@ -637,6 +643,10 @@ bool backend_zmq_poll(void)
                 continue;
             }
 
+            /* The monitor can lose the controller while the service
+             * itself is still publishing status. */
+            if (!strcmp(state.error_key, "controller_unavailable"))
+                state.nozzle_temp_missing = state.bed_temp_missing = true;
             if (status_fields_changed(&prev))
                 ++status_revision;
             log_status_transition(&state);
@@ -709,6 +719,8 @@ void backend_zmq_get_printer_status_response(
     status->nozzle_temp_set = state.nozzle_temp_set;
     status->bed_temp_cur = state.bed_temp_cur;
     status->bed_temp_set = state.bed_temp_set;
+    status->nozzle_temp_missing = state.nozzle_temp_missing;
+    status->bed_temp_missing = state.bed_temp_missing;
     status->pos_x = state.pos_x;
     status->pos_y = state.pos_y;
     status->pos_z = state.pos_z;

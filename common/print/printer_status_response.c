@@ -444,7 +444,7 @@ int deneb_printer_status_response_format_um_root(
         "\"jerk\":{\"x\":20.0,\"y\":20.0,\"z\":1.0},"
         "\"max_speed\":{\"x\":300.0,\"y\":300.0,\"z\":40.0}}],"
         "\"status\":\"%s\",\"connected\":%s,\"is_printing\":%s,"
-        "\"is_paused\":%s,\"has_error\":%s,\"progress\":%.1f,"
+        "\"is_paused\":%s,\"has_error\":%s,\"progress\":%.1f,%s%s"
         "\"native_active\":%s,\"native_stop_allowed\":%s,"
         "\"manual_action_allowed\":%s,"
         "\"time_total\":%d,\"time_left\":%d,\"filename\":\"%s\","
@@ -464,6 +464,8 @@ int deneb_printer_status_response_format_um_root(
         bool_text(status->connected), bool_text(status->is_printing),
         bool_text(status->is_paused), bool_text(status->has_error),
         status->progress,
+        status->nozzle_temp_missing ? "\"nozzle_temp_missing\":true," : "",
+        status->bed_temp_missing ? "\"bed_temp_missing\":true," : "",
         bool_text(status->has_native_active && status->native_active),
         bool_text(status->has_native_stop_allowed &&
                   status->native_stop_allowed),

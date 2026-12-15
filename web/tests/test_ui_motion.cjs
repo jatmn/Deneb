@@ -81,6 +81,33 @@ ui.updateStatus({...idle, nozzle_temp_cur: 22});
 ui.updateStatus({...idle, nozzle_temp_cur: 23});
 assert.equal(fields['nozzle-temp'].textContent, '23.0');
 context.Deneb.ramPreview = false;
+fields['bed-temp'] = {};
+fields['bed-target'] = {};
+fields['nozzle-target'] = {};
+ui.updateStatus({...idle, nozzle_temp_cur: null});
+assert.equal(fields['nozzle-temp'].textContent, '--');
+assert.equal(fields['bed-temp'].textContent, '--');
+const streamed = {...idle, nozzle_temp_cur: 0, nozzle_temp_set: 190, bed_temp_cur: 21, bed_temp_set: 50};
+const polled = {...idle, heads: [{extruders: [{hotend: {temperature: {current: 0, target: 190}}}]}],
+    bed: {temperature: {current: 21, target: 50}}};
+for (const data of [streamed, polled]) {
+    ui.updateStatus({...data, nozzle_temp_missing: true, has_error: true});
+    assert.equal(fields['nozzle-temp'].textContent, '--');
+    assert.equal(fields['nozzle-target'].textContent, '');
+    assert.equal(fields['bed-temp'].textContent, '21.0');
+    ui.updateStatus({...data, bed_temp_missing: true, has_error: true});
+    assert.equal(fields['bed-temp'].textContent, '--');
+    assert.equal(fields['bed-target'].textContent, '');
+    assert.equal(fields['nozzle-temp'].textContent, '0.0');
+    ui.updateStatus({...data, connected: false});
+    assert.equal(fields['nozzle-temp'].textContent, '--');
+    assert.equal(fields['bed-temp'].textContent, '--');
+    ui.updateStatus(data);
+    assert.equal(fields['nozzle-temp'].textContent, '0.0');
+    assert.equal(fields['nozzle-target'].textContent, ' → 190°C');
+    assert.equal(fields['bed-temp'].textContent, '21.0');
+    assert.equal(fields['bed-target'].textContent, ' → 50°C');
+}
 assert.match(ui.pages.status(), /abort-print-btn/);
 // Render with the exact Web resources served by the locale endpoint.
 context.localStorage = {getItem: () => null};
