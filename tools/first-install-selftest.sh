@@ -43,8 +43,26 @@ pack_candidate
 mv saved "root/$member"
 reject_payload "cannot read SquashFS member: $member"
 pack_candidate
-bash "$here/check-install-candidate.sh" image raw tree
-bash "$here/check-install-candidate.sh" image raw tree root
+mkdir scratch
+export TMPDIR="$PWD/scratch"
+bash "$here/check-install-candidate.sh" image raw tree >log
+if grep -Fq 'signed update' log; then fail 'packaged a preview'; fi
+bash "$here/check-install-candidate.sh" image raw tree root >log
+grep -Fq 'verification-only archive signature matches' log
+grep -Fq 'verification-only archive matches rebuild' log
+grep -Eq '^PASS: signed update \([0-9]+ bytes\) and verification archive \([0-9]+ bytes\) match the audited image$' log
+[[ -z $(find scratch -mindepth 1 -print -quit) ]] || fail 'left packaging files after success'
+
+# A correctly framed raw image can fit with too little space for the
+# signed update metadata. Exercise a late failure after key generation.
+mv image original
+cat header kernel fs > image
+truncate -s "$((0x1f30000 - 16 - $(stat -c %s info)))" image
+cat info >> image
+seal
+reject_payload 'invalid update size'
+[[ -z $(find scratch -mindepth 1 -print -quit) ]] || fail 'left packaging files after failure'
+mv original image
 mv "root/$member" saved
 reject_payload "expected regular installed file: $member"
 mv saved "root/$member"

@@ -31,6 +31,11 @@ on:
       - "web/**"
       - "dfsvc/**"
       - "motion-controller/stock/**"
+      - "packages/first-install/update.sh"
+      - "tools/build-first-install.sh"
+      - "tools/check-first-install.sh"
+      - "tools/fwtool-trailer.sh"
+      - "tools/prepare-image-update.sh"
       - "tools/check-install-candidate.sh"
       - "tools/check-image-update.sh"
       - "tools/check-image-update-selftest.sh"
@@ -62,6 +67,11 @@ on:
       - "web/**"
       - "dfsvc/**"
       - "motion-controller/stock/**"
+      - "packages/first-install/update.sh"
+      - "tools/build-first-install.sh"
+      - "tools/check-first-install.sh"
+      - "tools/fwtool-trailer.sh"
+      - "tools/prepare-image-update.sh"
       - "tools/check-install-candidate.sh"
       - "tools/check-image-update.sh"
       - "tools/check-image-update-selftest.sh"
@@ -92,7 +102,7 @@ on:
         type: boolean
         default: false
       installed_layout:
-        description: "Rehearse the installed kernel and services in the firmware partition. Full build only. No artifact upload."
+        description: "Check the installed firmware layout and test both signed package formats. Full build only. No artifact upload."
         type: boolean
         default: false
       install_candidate:
@@ -162,6 +172,7 @@ jobs:
               git \
               libncurses-dev \
               libssl-dev \
+              openssl \
               python3-setuptools \
               rsync \
               unzip \
