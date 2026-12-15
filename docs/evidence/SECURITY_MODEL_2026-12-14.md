@@ -9,7 +9,8 @@ behavior of an installed printer.
 The [security model](../SECURITY_MODEL.md) lists every listener and route
 of the image. It was read from these sources at `319359d` and checked
 again at `b3bfbcc`, which added the free-storage administration route
-and the 128 KiB material upload limit:
+and the 128 KiB material upload limit, and at `4994aa2`, which added the
+microSD reformat administration routes:
 
 - the installed and preview lighttpd configurations in
   [`image/packages/deneb-web/files`](../../image/packages/deneb-web/files);

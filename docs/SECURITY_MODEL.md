@@ -52,7 +52,7 @@ expose it to the internet. The image has no firewall.
 | SSH is a standard feature, off after an install and a factory reset. `root` has the default password `deneb`, never empty. Open Access lets anyone on the LAN switch SSH on and log in until the password changes; the owner accepts this on a trusted LAN and both switches must warn | 2026-12-10 | Phase 4 item 10 |
 | The Web UI uses HTTPS with a certificate the printer makes itself. The Cura routes keep working over HTTP | 2026-12-10 | Phase 4 item 12 |
 | The Web pages are on after an install. Switching them off on the touchscreen leaves the REST API and Cura working | 2026-12-10 | [Part B](PLATFORM_MODERNIZATION_ROADMAP.md#part-b---denebs-own-features) |
-| Open Access would let anyone on the LAN request SD card formatting. Formatting needs confirmation and a red warning and is refused during a print | 2026-12-10 | Part B |
+| Open Access would let anyone on the LAN request SD card formatting. Formatting needs confirmation and a red warning and is refused during a print. No build has a formatter yet ([open decision](PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions)) | 2026-12-10 | Part B |
 | Networking is client only: no access point, DHCP server or DNS server | 2026-12-09 | Part A, dropped functions |
 
 One choice is open: whether the REST API should refuse printer writes
@@ -161,7 +161,7 @@ touchscreen does not show the code.
 | Event stream | Anyone | Anyone | Session |
 | REST printer writes | Anyone | Anyone | Session |
 | Saved print history | Refused | Anyone | Session |
-| Administration: Wi-Fi, SSH on or off, diagnostics, free storage, update check, upload reservation, extruder jog | Refused | Anyone | Session |
+| Administration: Wi-Fi, SSH on or off, diagnostics, free storage, update check, upload reservation, extruder jog, microSD reformat | Refused | Anyone | Session |
 | Set the Web password or choose Open Access | Pairing code | Pairing code | Session |
 | Change the SSH password | Refused | Pairing code | Session |
 
@@ -241,11 +241,12 @@ administration. They also need HTTPS and a finished setup.
 | `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
 | `POST /api/v1/deneb/admin/jog` | Prepare a 1 mm feed or retraction |
 | `PUT /api/v1/deneb/admin/jog` | Confirm it within five seconds |
+| `POST /api/v1/deneb/admin/format` | Offer to reformat the microSD card: a one-use confirmation for 60 seconds. Refused during a print and in every build today, which has no formatter |
+| `PUT /api/v1/deneb/admin/format` | Confirm the reformat, which erases the card |
 <!-- /check-security-model -->
 
 Every other route in the [route table](../web/src/api_http.c) is a GET
-with no route authentication. The SD card format route of #304 is not
-merged; when it is, this table and the check change with it.
+with no route authentication.
 
 ## Facts the check reads
 

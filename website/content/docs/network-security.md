@@ -44,6 +44,8 @@ With Open Access, anyone on your network can also:
   upload, start, pause and cancel prints from a browser or a script;
 - change the Wi-Fi network the printer uses, which can take it off your
   network;
+- erase the microSD card after a confirmation, once a build can format
+  cards (none can yet);
 - **switch SSH on and log in as `root` with the public default password
   `deneb`**, which gives full control of the printer. SSH is off after
   an install. Change the SSH password before you switch it on.
