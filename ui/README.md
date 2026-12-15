@@ -203,15 +203,33 @@ Command format: `COMMAND<json_payload`
 
 ## Digital Factory Bridge
 
-The touchscreen calls `/usr/bin/deneb-api digital-factory` locally for status,
-connect and disconnect requests. The command uses the coordinator-compatible
-IPC contract. Native `deneb-dfsvc` owns the cloud connection. The RAM preview
-disables pairing.
+Deneb uses the existing `/usr/bin/deneb-api digital-factory` local command mode
+for UI-side Digital Factory status, connect, and disconnect actions. This keeps
+the connector logic out of `deneb-ui` while reusing the C web/API binary that
+already links the ZeroMQ stack. No Deneb-owned Python Digital
+Factory bridge and no standalone `deneb-df-bridge` binary are packaged or kept
+as runtime fallbacks.
 
-The [image package](../image/packages/deneb-dfsvc/Makefile) installs
-`/etc/init.d/deneb-dfsvc`. Pairing requires an explicit **Connect**.
-[Disconnect](src/screens/screen_digital_factory.c) takes two taps.
-See [project status](../docs/PROJECT_STATUS.md) for target coverage.
+This is not a new Web or cloud API endpoint. The command uses the retained
+coordinator-compatible Digital Factory IPC contract while the native
+`deneb-dfsvc` owns active connector behavior. It does not require a live stock
+Python coordinator or helper.
+
+Active Digital Factory cloud connectivity is handled by the native
+`deneb-dfsvc` service installed as `/etc/init.d/digitalfactory`. The touchscreen
+screen uses one primary `Connect` action to enable/start that service and invoke
+the bridge connect request; when the status is connected, reconnecting,
+connecting, enter-pin, or disconnecting, it enables the guarded `Disconnect`
+path. Disconnect is a two-tap action and stops/disables the service after the
+cluster state is cleared.
+
+The installer replaces the stock Python `digitalfactory` init path with the
+native service and disables it when no `ultimaker.option.cluster_id` is
+configured. Package/native audits reject Python Digital Factory bridge
+artifacts and stock connector fallback launches. Pairing, reconnect,
+disconnect, rename, representative remote printing, and print actions have
+bounded target evidence for named packages; broader client and soak coverage
+remains open in [PROJECT_STATUS.md](../docs/PROJECT_STATUS.md).
 
 ## Screen Navigation
 
