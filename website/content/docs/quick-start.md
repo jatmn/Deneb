@@ -159,29 +159,24 @@ redistribute it:
 
 ## Progress
 
-The steps are done in this order. This table is a summary for users of the
-work recorded in the
-[project status](https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md).
-It is updated in the same change that starts or finishes a step.
+The [project status](https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md)
+lists the remaining tests and links to the measurements. The first six
+steps are required for a release.
 
-| Step | What it delivers | State |
+| Step | Goal | What has been tested |
 | ---: | --- | --- |
-| 1 | The image is built automatically from source and starts on the printer with display, touch, and the link to the motion controller | **Done on one printer.** Build `961ed38` showed live temperatures. In one run, all five taps landed within 15 pixels per axis. Five of 20 earlier taps missed that limit. The test cannot tell how much of the error came from finger placement or the sensor. Short and long reset presses caused no reboot. The USB file matched its checksum. The image started, but three incomplete checksum replies left the copy in memory unverified. All six flash checks matched. They excluded the writable overlay. An earlier build switched the backlight without a buzz |
-| 2 | Recovery with the reset button and USB, and the return to UltiMaker firmware, are proven | **Partial.** After USB recovery on one earlier Deneb install, the printer reported UltiMaker 1.5.3 and stock services started. The first 324 firmware blocks stayed unchanged. The final 179 bytes differed from the file after startup for an unknown reason. Printing remains unverified. [Recovery after a failed install and return from the new image](#recovery-and-the-way-back) remain untested |
-| 3 | Deneb's own tool writes the motion-controller firmware | On one printer, a read-only backup of the controller’s entire flash matched all bytes specified in the stock application and bootloader files. Live readings resumed. Stock Linux rebooted and all six storage checks passed. They excluded the writable overlay. The tool reproduced the backup in simulation. Programming and recovery on hardware remain unproven |
-| 4 | Install from UltiMaker firmware with one file | The stock console check passed on one printer. It bypassed both menus and requested no write. Flash was not compared. Installation and recovery remain untested. No installer is available to users |
-| 5 | Updates between Deneb versions, a new release process that builds and publishes the image, factory reset with a setup wizard, Deneb start-up screen | **December 14 USB test** · On one printer, the full RAM checksum matched. Setup and live temperatures worked. Pulling the stick during review closed the review and cleared the only file from the list. No print started. After reboot, all six measured flash ranges matched. The comparison excluded the writable overlay. **Earlier tests** · The screen stayed black during USB loading. The startup animation then moved with occasional pauses. An earlier test detected two card partitions without mounting them. Three preview loads stopped before startup. A fourth reached the menus with a partial RAM checksum and an unclear USB stop reply. Local HTTPS worked with a TLS 1.3 test client. The built-in downloader failed the handshake. **Remaining limits** · Access from another device and card writes still need printer tests. Writing to an existing card requires a separate manual step. The preview loses settings at reboot and cannot install updates, format a card or reset the printer. Computer tests cover menu navigation, settings across touchscreen restarts, update signatures, controller contents, setup, HTTPS, SSH controls and reset confirmation. No release is available |
-| 6 | Printing, pause and resume, Web UI, and Cura are tested again on the image | Computer tests cover position checks on Resume, stopping, material changes, leveling cancellation, diagnostics and Web recovery. The printer still needs supervised testing, including stopping distance and a long print run |
-| 7 | Everything UltiMaker firmware does is matched or deliberately dropped, and the features Deneb adds are finished: the Web UI, Cura printing, network control security, and third-party slicer profiles | Computer tests cover material browsing, print review, Wi-Fi settings, manual update checks, upload controls, guarded extrusion and cloud reconnects. The installed comparison and slicer profiles remain open |
-| 8 | Deneb's own motion-controller firmware with published source | The existing controller protocol has computer tests. Replacement firmware has not been built |
+| 1 | Build and start Deneb | **Passed on one printer.** The image started from RAM with display, touch, reset button and live temperatures. |
+| 2 | Recover and return to stock | **Partial.** Stock 1.5.3 started after USB recovery on an older Deneb install. The measured firmware blocks already matched stock. [Recovery from a failed installation and return from the new image](#recovery-and-the-way-back) remain untested. |
+| 3 | Verify and update the controller | A read-only backup matched the stock firmware files. Programming and recovery have been simulated only. |
+| 4 | Install from one file | A computer checked the full image and both test packages. A separate stock console check bypassed both menus and wrote no image. Neither menu has installed Deneb. |
+| 5 | Update, reset and set up the printer | In RAM, setup and live readings worked. Pulling a USB stick closed the review and removed the file from the list. No print started. Local HTTPS worked with one test client and failed with the built-in downloader. Settings persistence, storage, network access, updates and reset still need printer tests. |
+| 6 | Prove printing and recovery | The revised Pause and Stop behavior, material handling, leveling cancellation, diagnostics and Web recovery have computer tests. Supervised tests and a long print run on the installed image remain open. |
+| 7 | Complete stock and Deneb features | Repeat the feature comparison on an installed printer and finish remaining workflows and slicer support. |
+| 8 | Replace the controller firmware | The protocol has computer tests. The replacement firmware has yet to be built. |
 
-No install file is offered to users before steps 1 to 6 of this table are
-done. Steps 1 to 4 make the install possible and recoverable. Step 6 closes
-the known safety problems on the image, such as Pause letting motion
-continue. Builds made before then are for developers to test. The project
-status holds the engineering detail and the evidence behind each step.
-
-The print service has a known Pause limitation in computer tests. If the job
+**Pause remains a safety blocker.** Motion continued during a physical
+Pause test on an older installation. The revised behavior has only
+been tested on a computer. If the job
 has already turned off the nozzle when you pause, you cannot resume it.
 Stop ends the job. Deneb keeps checking the reported position while paused.
 A missing or invalid position report can stop the job. Resume waits for

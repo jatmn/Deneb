@@ -1,17 +1,11 @@
 # Deneb Platform Modernization Roadmap
 
-Last updated: 2026-12-10
+Last updated 2026-12-14
 
-This document holds the goals, the direction, the acceptance gates of each
-piece of work, and the decisions the owner has not made yet. The order of
-work is the [planned sequence](PROJECT_STATUS.md#planned-sequence) in
-PROJECT_STATUS.md, and the phases below are not in that order (see
-[How to classify work](#how-to-classify-work)). Current completion,
-blockers, and defects belong in [PROJECT_STATUS.md](PROJECT_STATUS.md); dated
-execution logs belong in [evidence/](evidence/README.md). Do not append
-trial-by-trial completion history here.
-It deliberately avoids in-place major-version package upgrades on the
-production printer.
+Use the [project dashboard](PROJECT_STATUS.md#planned-sequence) for work
+order and status. This roadmap defines the goals, decisions and acceptance
+criteria. [How to classify work](#how-to-classify-work) maps the eight steps
+to the phases below. Keep test history in [evidence](evidence/README.md).
 
 ## Goals
 
@@ -174,21 +168,13 @@ from step 2, the first step that writes flash.
 
 ## Open Owner Decisions
 
-No owner decision is open (2026-12-10). The six that were listed here were
-decided on that day, and each is written at the place the list named.
+No product decision is pending as of 2026-12-14. Hardware authorization
+is separate. Record unresolved owner choices here and pause only the work
+that depends on them. Once decided, move the decision to its requirement.
 
-A decision that is the project owner's to make is listed here until it is
-made. Work that depends on one stops and asks. It does not pick an answer,
-and a proposal in this document is not a decision. When the owner decides,
-the decision is written where it applies and its entry is removed.
-
-Some choices are engineering choices, not owner decisions. Whoever does the
-work makes them, measures where the item says to measure, and records the
-result in `docs/evidence/`: which kernel display driver is used, how the
-touch interrupt is fixed, static or dynamic linking of each component
-(Phase 3 item 4), an A/B layout or a recovery partition (Phase 4 item 4), and
-how one install file is offered to both firmware-update screens
-(Phase 4 item 1).
+Engineering choices include driver selection, linking, storage layout and
+the handoff to both installer menus. Measure and record the choices in
+[evidence](evidence/README.md) where the acceptance criteria require it.
 
 ## Starting Point
 
@@ -259,24 +245,20 @@ a complete replacement image with an independently tested recovery path.
      authorization by the owner;
    - the owner has authorized that step.
 
-   The first write to the printer's flash is the recovery proof of step 2.
-   It uses the stock bootloader's own USB recovery to write UltiMaker's
-   firmware file, so the way back is the first thing that is tried. After
-   [automatic USB recovery on one legacy Deneb install](evidence/STOCK_USB_RECOVERY_2026-12-13.md),
-   Linux reported UltiMaker 1.5.3 and stock services started. Recovery
-   after a failed install and return from the new image still need
-   proof ([PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress), row 2).
-   The first-write exception does not extend to another write. If
-   recovery fails, no later step writes flash until it passes. A failed
-   write can still leave the printer unusable until it is repaired; these
-   conditions lower that risk and do not remove it.
+   **Before any later write**, require a proven recovery path, a
+   restorable image and explicit owner approval. The one-time exception
+   for the first stock recovery attempt has been used. The [legacy
+   recovery](evidence/STOCK_USB_RECOVERY_2026-12-13.md#target--what-changed)
+   showed stock startup. Its unchanged firmware prefix and post-boot
+   overlay sample cannot establish a complete rewrite. Record the
+   evidence for restoring a known image and for stock operation separately.
 
-   `AGENTS.md` asks for a known-good recovery path before a flash write.
-   With one printer, that path cannot be proven without a write. The owner
-   decided the one exception (2026-12-10), and `AGENTS.md` names it: the
-   first write is the recovery proof and runs only under the conditions
-   above, which are what can be checked without a write. The owner still
-   authorizes the step itself. Every later write needs the proven path.
+   **Before release**, also demonstrate recovery from a failed installation
+   and return from the installed Deneb image to stock. Those tests require
+   the installation path. They cannot be credited from the legacy test.
+   [Phase 3 item 8](#phase-3---reproducible-current-openwrt-image) and
+   [Phase 4 item 9](#phase-4---independent-firmware-product) stay open
+   until both routes have hardware evidence.
 
    If a write fails and bootloader recovery cannot restore the printer, the
    failed flash is repaired or the part is replaced; the owner accepts that
@@ -573,35 +555,10 @@ matrix, and resource results no worse than the legacy Deneb base.
 
 ### Step 1 in detail
 
-Step 1 of the planned sequence is the first work on this phase. It is done
-when each of the six pieces below is done. Together they meet the exit
-condition of
-[row 1 in PROJECT_STATUS.md](PROJECT_STATUS.md#in-progress): GitHub
-Actions builds the image from a clean checkout and public upstream inputs,
-and that image boots from RAM on the printer with display, touch, and the
-controller link working. Nothing in step 1 writes the printer's flash.
-
-Where the work goes:
-
-| Path | Holds |
-| --- | --- |
-| `image/` | The whole recipe. A new top-level directory |
-| `image/dts/` | The printer device tree |
-| `image/patches/` | Patches to OpenWrt, kept few |
-| `image/files/` | Default configuration files for the root filesystem |
-| `image/packages/` | The Deneb package feed: one OpenWrt package per Deneb component, building the sources in `ui/`, `printsvc/`, `web/`, `dfsvc/`, and `common/` where they are |
-| `image/` top level | The OpenWrt pin (tag, commit, and feed commits), the configuration seed, and one build script that CI and a developer both run |
-| `.github/workflows/image.yml` | Builds the image and keeps it as a workflow artifact with checksums. It publishes nothing |
-
-File names inside `image/` are chosen by whoever adds them.
-`packages/ssh-bootstrap/` is the retired get-started package and is not the
-place for image packages. The existing cross-build in `tools/` and
-[BUILD_ENVIRONMENT.md](BUILD_ENVIRONMENT.md) belongs to the retired update
-package; the image does not use it, and it is left as it is until step 5
-deletes it.
-
-The pieces, in order. Each is one pull request, and each later piece builds
-on the one before:
+The [image recipe](../image/README.md) owns build profiles and paths.
+The [step 1 exit condition](PROJECT_STATUS.md#in-progress) covers a CI
+build from clean inputs and a RAM boot with display, touch and controller
+status. Keep flash read-only throughout. The six acceptance checks follow.
 
 1. **Recipe and CI.** The pin, the configuration seed, the build script, and
    the workflow. The seed already leaves out what Phase 3 item 2 forbids and sets
@@ -707,11 +664,13 @@ Phase 3 item 6 is step 4.
    that screen, and that package stays in the repository until this install
    works. The two-stage get-started migration itself is retired. Every step
    here writes flash and needs the owner's explicit authorization.
-   The two screens list different files: the stock screen installed the
-   get-started package as an `.img` file, and old Deneb's screen lists only
-   files ending in `.deneb` (`ui/src/screens/screen_update.c`). How the same
-   install file is offered to both, for example the same content under two
-   names, is settled and proven in this item.
+   Both menus must accept the same content, even if stock requires an
+   `.img` name and old Deneb requires `.deneb`. Authenticate the package
+   before running any member, using a verifier and trust anchor independent
+   of the archive. Verify the signed image again before writing. The
+   [host rehearsal](evidence/INSTALLED_LAYOUT_2026-12-14.md) and the
+   [stock console check](evidence/FIRST_INSTALL_2026-12-13.md) leave
+   both menu paths open.
 2. Replace stock-patching `.deneb` installation with Deneb-owned signed image
    and package/update metadata. A `.deneb` firmware image is the raw sysupgrade
    image with version and signature metadata appended, intended so that the
@@ -747,13 +706,9 @@ Phase 3 item 6 is step 4.
    the print files, print history, material catalog, and logs on the SD
    card. This follows the card rule of Phase 3 item 3: nothing on a card is
    erased without the user's confirmation.
-   Added by the author, not an owner decision: factory reset is refused
-   while a print is active or an upload is in progress, and no print and no
-   upload starts between the confirmation and the restart. This is the same
-   guard as the SD card reformat option has (Phase 6 Part B). The factory
-   reset screen of today has no such check: `reset_cb` in
-   `ui/src/screens/screen_factory_reset.c` checks only that no other reset
-   is running.
+   The engineering guard for both triggers excludes active prints and
+   uploads. Verify that neither can start between confirmation and
+   restart, as for SD card reformatting (Phase 6 Part B).
 4. Implement A/B or recovery-partition strategy if the flash layout permits;
    otherwise require a tested U-Boot recovery image and atomic-enough update
    procedure.
@@ -784,10 +739,9 @@ Phase 3 item 6 is step 4.
    - the public site states the network trust model: Deneb's network control
      is for a trusted local network, the Cura routes accept uploads and
      job control without authentication
-     ([WEB_UI.md](WEB_UI.md#api-compatibility)), and when the Web UI has no
-     password anyone on that network can switch SSH on and log in with the
-     default password (item 10), and, once the Wi-Fi page of Phase 6, Part A
-     exists, change the printer's Wi-Fi settings;
+     ([WEB_UI.md](WEB_UI.md#api-compatibility)), and in Open Access anyone on that
+     network can change Wi-Fi settings, enable SSH and log in with the
+     default password until the owner changes it (item 10);
    - the Web UI is served over HTTPS (item 12).
 
    Authentication for network control is not a condition for the first
@@ -810,22 +764,13 @@ Phase 3 item 6 is step 4.
       old Deneb;
     - the touchscreen and the Web UI show whether SSH is on.
 
-    The touchscreen switch, the Web UI switch, and the Web UI password
-    change do not exist yet; neither the touchscreen nor the Web UI has any
-    SSH control today. They are built here, before an image is offered to
-    users.
-
-    The Web UI switch works whether or not the Web UI has a password (owner
-    decision, 2026-12-10). The Web UI password is optional: first-visit
-    setup offers a password or Open Access, and before that setup is done a
-    request needs no credential (`api_auth_is_disabled()` in
-    `web/src/api_auth.c` is true until setup is complete). In both cases
-    anyone on the local network can use the Web UI switch and then log in as
-    `root` with the default password, which is public. The owner accepts
-    this for a trusted local network. The site's quick start names this
-    exposure today, and the trust-model statement of item 9 has to repeat
-    it before an image is offered. Both the Web UI switch and the
-    touchscreen switch tell the user to change the password.
+    The [interactive controls](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md)
+    have host coverage. Verify both switches, password changes and
+    persistence on the installed printer. Web setup requires a one-use
+    pairing code. With Open Access, anyone on the LAN can enable SSH and
+    log in with the public default password until it is changed. Both
+    switches must warn the user. Keep this exposure in the
+    [quick start](../website/content/docs/quick-start.md#what-is-being-built).
 11. Build the settings and prompts the owner decided on 2026-12-10, before
     an image is offered to users:
     - the touchscreen setting that switches the Web UI on and off;
@@ -838,28 +783,18 @@ Phase 3 item 6 is step 4.
     Phase 6, Part B holds the rule for the first two.
 12. Serve the Web UI over HTTPS before an image is offered to users, with
     a certificate the printer makes itself and with the cost measured
-    (owner decision, 2026-12-10). The points about plain HTTP and about
-    Cura below are the author's. Today the Web UI is plain HTTP on port 80,
-    and
-    the lighttpd build leaves its TLS module out
-    ([WEB_UI.md](WEB_UI.md#first-class-experience-and-httpapplication-boundary)), so what a user types
-    into the Web UI crosses the network unencrypted. In the image:
-    - the Web UI pages and every action a browser takes there go over
-      HTTPS. That includes the SSH switch, the SSH password change, the
-      Web UI password, and the SD card reformat;
-    - plain HTTP is not a second way in. A browser that asks for a Web UI
-      page over HTTP is sent to HTTPS, and the server accepts no Web UI
-      action and no password over HTTP. This point is the author's, like
-      the one about Cura: without it, the decision would not protect
-      anything that is typed. The Cura routes are the only exception, as
-      the next point says;
-    - the printer makes its own certificate. It is self-signed, so a
-      browser warns the first time, and the site says so;
-    - Cura reaches the printer through the same server on port 80 today.
-      Whether its routes can move to HTTPS is checked when this is built;
-      they stay on HTTP if Cura needs that;
-    - the cost in flash, memory, and processor time is measured on the
-      printer and recorded in `docs/evidence/`.
+    (owner decision, 2026-12-10). The [image Web service](evidence/WEB_HTTPS_2026-12-11.md)
+    uses lighttpd with Mbed TLS. Verify the following on the installed image.
+    - Serve every Web UI page and browser action over HTTPS, including
+      SSH settings, both password changes and SD card formatting.
+    - Redirect HTTP browser pages to HTTPS and refuse Web actions and
+      passwords over plain HTTP. Preserve the Cura exception below.
+    - The printer makes its own self-signed certificate. The site explains
+      the first browser warning.
+    - Keep the [Cura compatibility routes](WEB_UI.md#api-compatibility)
+      working over HTTP on a trusted LAN, including stock material uploads.
+    - Record flash, memory and CPU measurements from the printer in
+      `docs/evidence/`.
 
     HTTPS encrypts what is sent. It does not decide who may use the Web UI;
     that stays the access rule of item 10.
@@ -1022,26 +957,25 @@ each menu, setting and action in the image or record its replacement or the
 owner's decision to retire it. A disabled preview row shows where a control
 belongs. It does not count as a working feature.
 
-Features Deneb adds that UltiMaker firmware did not have. "Built" means the
-code exists and has the proof recorded in
-[PROJECT_STATUS.md](PROJECT_STATUS.md); none of them is proven on the image
-yet.
+The [dashboard](PROJECT_STATUS.md) distinguishes host checks, RAM trials
+and installed acceptance. A development feature still needs its own
+installed test.
 
 | Feature | Today | What finishes it |
 | --- | --- | --- |
 | Touchscreen: swipe scrolling and drag sliders, the Status, Manual Control, and Temperature screens, language selection, and the Cygnus Observatory theme | Built | The full screen catalog passes on the image in idle, printing, paused, error, material, update, network, recovery, and populated-USB states |
 | Printing from Cura over the local network: discovery, upload, monitor, pause, resume, cancel, and the Cura plugin | Built. Cura 5.13 normal paths proven on old Deneb | Failed-upload cleanup and other failure paths pass, on the Cura versions the site names as supported |
 | Web UI and REST API: status, job, temperatures, upload, pause, resume, cancel, heating, guarded motion | Built as a minimum product | The [first-class requirements](WEB_UI.md#first-class-product-requirements) are met: upload progress and cancel, free-space handling, job history, local and USB file management, diagnostics, update, reboot and degraded-state pages, accessible presentation (Phase 2 increment D) |
-| Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | Planned. The Cura routes accept uploads and job control without authentication today. The trust-model statement on the site is a release condition (Phase 4 item 9); authentication is not one (owner decision, 2026-12-10) | A written trusted-LAN security model, implemented and tested |
-| Extruder jog in the Web UI | Planned; held back on purpose | Added only with safe-temperature gating |
+| Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | The [LAN badge](evidence/PRODUCT_PARITY_2026-12-12.md) reports attempts. Cura accepts uploads and job control without authentication. The trust-model statement on the site is a release condition (Phase 4 item 9); authentication is not one (owner decision, 2026-12-10) | A written trusted-LAN security model, implemented and tested |
+| Extruder jog in the Web UI | [HOST checks](evidence/PRODUCT_PARITY_2026-12-12.md) cover temperature gating and confirmation | Prove the guard and bounded movement on the installed printer |
 | Network setup from USB files, Wi-Fi and Ethernet | Built | Proven on the image's client-only network configuration |
 | Material profile import from USB | Built | Proven on the image |
 | Diagnostics: Air Manager state and fan control, build-volume temperature, redacted log export | Built in source; not installed on a tested printer | Closed in step 6; listed here so the feature list is complete |
 | Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. No profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, and a clear report of any command Deneb does not support |
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
 | Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). The startup melody is not part of this row; it is on the wishlist below | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot |
-| A touchscreen setting that switches the Web UI on and off | Planned (owner, 2026-12-10). No code exists; the Web UI is always on today. Decided by the owner: the Web UI is on after an install and has no password until the user sets one, and switching it off has no effect on the REST API or on printing from Cura over the network. All three are served by the same lighttpd and `deneb-api` ([WEB_UI.md](WEB_UI.md)), so "off" stops only the Web UI pages, and the printer can still be controlled over the network through the API. Built in step 5 (Phase 4 item 11) | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
-| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | Planned (owner, 2026-12-10). No code exists. The reformat gives the card the image's layout, which uses the whole card (Phase 3 item 3), so it is also how a card with UltiMaker's two 4 GiB partitions gets its unused space. Decided by the owner: the option warns in red text that the card is erased, the user must confirm before anything is erased, and the option is refused while a print is active. The Web UI option follows the access rule of the Web UI (owner decision): while the Web UI has no password, anyone on the local network can reformat the card. The owner accepts this for a trusted local network. Added by the author, not an owner decision: the option is also refused during an upload, and no print and no upload starts while the card is being formatted. The same option is what the alert for a changed card offers (Phase 3 item 3). Built in step 5 (Phase 4 item 11) | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
+| A touchscreen setting that switches the Web UI on and off | [HOST checks](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md) cover page visibility. The owner requires Web pages on after installation. Switching them off leaves network control through the API available (step 5). | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
+| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | [HOST checks](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md) cover a read-only preview. Step 5 requires the full-card layout of Phase 3 item 3, including for a changed card. The owner accepts that Open Access would let anyone on the LAN request formatting. | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.
