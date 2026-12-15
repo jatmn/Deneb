@@ -35,6 +35,7 @@
 #include <psa/crypto.h>
 #include <zmq.h>
 
+#include "digital_factory_service.h"
 #include "file_write.h"
 #include "print_job_file.h"
 #include "print_profile.h"
@@ -210,7 +211,7 @@ static void uci_set_option(const char *name, const char *value)
 
 static void digital_factory_disable_service(void)
 {
-    char *disable_argv[] = {"/etc/init.d/digitalfactory", "disable", NULL};
+    char *disable_argv[] = {DENEB_DF_INIT, "disable", NULL};
     (void)run_argv(disable_argv);
 }
 

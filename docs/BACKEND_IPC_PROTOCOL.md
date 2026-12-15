@@ -162,6 +162,13 @@ or `print_service.py` process. Treat those labels as protocol compatibility
 names unless a live process sample proves a coordinator dependency for the
 specific workflow under test.
 
+On a fresh installed image, Digital Factory starts disabled. The
+touchscreen delegates an explicit **Connect** to `deneb-api digital-factory
+connect`. The API creates the pairing request and enables and starts
+`/etc/init.d/deneb-dfsvc`. Status queries leave the service state alone.
+After a successful disconnect the touchscreen stops and disables the
+connector. The RAM preview keeps pairing disabled.
+
 ## Deneb Compatibility Layers
 
 Current Deneb clients of this native print IPC include:

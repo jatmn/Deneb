@@ -163,6 +163,13 @@ EOF
 typedef struct { int backend; } deneb_print_backend_route_t;
 deneb_print_backend_route_t deneb_print_backend_route(int backend);
 EOF
+    cat > "$root/common/print/digital_factory_service.h" <<'EOF'
+#ifdef DENEB_IMAGE_STORAGE
+#define DENEB_DF_INIT "/etc/init.d/deneb-dfsvc"
+#else
+#define DENEB_DF_INIT "/etc/init.d/digitalfactory"
+#endif
+EOF
     cat > "$root/web/src/df_bridge.c" <<'EOF'
 #include "df_bridge.h"
 #define DF_PAIR_REQUEST_FILE "/tmp/deneb-df-pair-request"
@@ -170,8 +177,8 @@ static void clear_pair_request_file(void) {
     remove(DF_PAIR_REQUEST_FILE);
 }
 static int ensure_native_connector_started_for_connect(void) {
-    int enable_rc = system("/etc/init.d/digitalfactory enable >/dev/null 2>&1");
-    int start_rc = system("/etc/init.d/digitalfactory start >/dev/null 2>&1");
+    int enable_rc = system(DENEB_DF_INIT " enable >/dev/null 2>&1");
+    int start_rc = system(DENEB_DF_INIT " start >/dev/null 2>&1");
     if (enable_rc == 0 && start_rc == 0)
         return 0;
     clear_pair_request_file();
@@ -363,7 +370,6 @@ native_printsvc_release_gate: non-experimental packages require verified stock/n
 EOF
     cat > "$root/ui/src/screens/screen_digital_factory.c" <<'EOF'
 void connect_cb(void) {
-    /etc/init.d/digitalfactory enable
     /usr/bin/deneb-api digital-factory connect
     /usr/bin/deneb-api digital-factory disconnect
 }
@@ -454,6 +460,11 @@ write_valid_source "$SOURCE_DF_PYTHON_BRIDGE"
 mkdir -p "$SOURCE_DF_PYTHON_BRIDGE/ui/scripts"
 touch "$SOURCE_DF_PYTHON_BRIDGE/ui/scripts/deneb-df-bridge.py"
 expect_failure rejects_source_df_python_bridge "$AUDIT" --source "$SOURCE_DF_PYTHON_BRIDGE"
+
+SOURCE_DF_DOUBLE_START="$TMP_DIR/source-df-double-start"
+write_valid_source "$SOURCE_DF_DOUBLE_START"
+echo 'system(DENEB_DF_INIT " start");' >> "$SOURCE_DF_DOUBLE_START/ui/src/screens/screen_digital_factory.c"
+expect_failure rejects_source_df_double_start "$AUDIT" --source "$SOURCE_DF_DOUBLE_START"
 
 SOURCE_MISSING_PACKAGE_AUDIT="$TMP_DIR/source-missing-package-audit"
 write_valid_source "$SOURCE_MISSING_PACKAGE_AUDIT"

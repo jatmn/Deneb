@@ -4,6 +4,7 @@
  * Digital Factory status controls.
  */
 
+#include "digital_factory_service.h"
 #include "screen_mgr.h"
 #include "locale.h"
 #include "ui_theme.h"
@@ -250,6 +251,7 @@ static void connect_cb(lv_event_t *e)
     refresh_only = strstr(status, "state=enter_pin") != NULL ||
                    strstr(status, "state=connected") != NULL;
 
+    /* deneb-api connect owns the pair marker and connector startup. */
     system("if grep -q '^state=enter_pin\\|^state=connected' "
            "/tmp/deneb-df-status 2>/dev/null; then "
            "(/usr/bin/deneb-api digital-factory status --timeout 5 "
@@ -258,14 +260,11 @@ static void connect_cb(lv_event_t *e)
            "if grep -q '^state=disconnected' /tmp/deneb-df-status 2>/dev/null; then "
            "uci -q delete ultimaker.option.cluster_id; "
            "uci -q commit ultimaker; "
-           "/etc/init.d/digitalfactory stop >/dev/null 2>&1; "
-           "/etc/init.d/digitalfactory disable >/dev/null 2>&1; "
+           DENEB_DF_INIT " stop >/dev/null 2>&1; "
+           DENEB_DF_INIT " disable >/dev/null 2>&1; "
            "fi; "
            "rm -f /tmp/deneb-df-status; "
-           "touch /tmp/deneb-df-pair-request; "
            "(mkdir " DF_LOCK_DIR " 2>/dev/null || exit 0; "
-           "/etc/init.d/digitalfactory enable >/tmp/deneb-df.log 2>&1; "
-           "/etc/init.d/digitalfactory start >>/tmp/deneb-df.log 2>&1; "
            "/usr/bin/deneb-api digital-factory connect --timeout 35 "
            ">/tmp/deneb-df-status 2>&1; "
            "rmdir " DF_LOCK_DIR " 2>/dev/null) & "
@@ -306,8 +305,8 @@ static void disconnect_cb(lv_event_t *e)
            ">/tmp/deneb-df-status 2>&1; then "
            "uci -q delete ultimaker.option.cluster_id; "
            "uci -q commit ultimaker; "
-           "/etc/init.d/digitalfactory stop; "
-           "/etc/init.d/digitalfactory disable; "
+           DENEB_DF_INIT " stop; "
+           DENEB_DF_INIT " disable; "
            "printf 'state=disconnected\n' >/tmp/deneb-df-status; "
            "fi; "
            "rmdir " DF_LOCK_DIR " 2>/dev/null) >/tmp/deneb-df.log 2>&1 &");
