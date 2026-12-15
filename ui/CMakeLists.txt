@@ -532,19 +532,24 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 
-    add_executable(deneb-factory-reset-tests tests/test_factory_reset.c
-        ../common/print/factory_reset.c ../common/print/admin_settings.c
-        ../common/print/background_action.c
-        src/app_fonts.c src/screen_mgr.c src/locale.c
-        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
-        src/fonts/deneb_font_i18n_16.c)
-    target_include_directories(deneb-factory-reset-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
-    target_compile_definitions(deneb-factory-reset-tests PRIVATE
-        DENEB_IMAGE_STORAGE DENEB_ADMIN_ROOT="." DENEB_SD_ROOT="."
-        DENEB_RESET_INPUT="reset-input" DENEB_SETUP_LOCK="./tmp/deneb-maintenance.lock"
-        LOCALE_DIR=".")
-    target_link_libraries(deneb-factory-reset-tests PRIVATE deneb-lvgl m pthread)
-    add_test(NAME deneb-factory-reset-tests COMMAND deneb-factory-reset-tests)
+    # Every image builds the steps without a controller command. Only the
+    # first target supplies the host fixture that stands in for one.
+    foreach(reset_test deneb-factory-reset-tests deneb-factory-reset-disabled-tests)
+        add_executable(${reset_test} tests/test_factory_reset.c
+            ../common/print/factory_reset.c ../common/print/admin_settings.c
+            ../common/print/background_action.c
+            src/app_fonts.c src/screen_mgr.c src/locale.c
+            src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
+            src/fonts/deneb_font_i18n_16.c)
+        target_include_directories(${reset_test} PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+        target_compile_definitions(${reset_test} PRIVATE
+            DENEB_IMAGE_STORAGE DENEB_ADMIN_ROOT="." DENEB_SD_ROOT="."
+            DENEB_RESET_INPUT="reset-input" DENEB_SETUP_LOCK="./tmp/deneb-maintenance.lock"
+            LOCALE_DIR=".")
+        target_link_libraries(${reset_test} PRIVATE deneb-lvgl m pthread)
+        add_test(NAME ${reset_test} COMMAND ${reset_test})
+    endforeach()
+    target_compile_definitions(deneb-factory-reset-tests PRIVATE DENEB_RESET_CONTROLLER_FIXTURE)
 
     add_executable(deneb-usb-tests tests/test_usb_media.c)
     target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})

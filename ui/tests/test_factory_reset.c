@@ -65,6 +65,7 @@ static void dirs(const char *const *paths)
 }
 
 #define HOME "home/3D/"
+#define ROM_SHADOW "root:$6$denebdefaultroot$hash::0:99999:7:::\n"
 static const char *const deneb_files[] = {
     HOME "deneb-uploads/job.gcode", HOME "deneb-uploads/nested/old.gcode",
     HOME ".deneb-web-receipts", HOME "deneb-print-history.json",
@@ -101,7 +102,7 @@ static void linux_fixture(void)
         "tmp", "etc", "etc/init.d", "sbin", "proc", "proc/self", "overlay", "overlay/upper",
         "overlay/upper/etc", "overlay/upper/etc/config", "overlay/upper/etc/deneb",
         "overlay/upper/www", "overlay/upper/root", "overlay/upper/root/.ssh",
-        "rom", "rom/etc", "rom/www", NULL
+        "rom", "rom/etc", "rom/etc/deneb", "rom/www", NULL
     };
     dirs(paths);
     script("etc/init.d/dropbear",
@@ -121,7 +122,7 @@ static void linux_fixture(void)
     put("overlay/upper/etc/deneb/web-auth.conf", "secret");
     put("overlay/upper/root/.ssh/authorized_keys", "key");
     assert(!symlink("../usr/share/deneb/empty", "overlay/upper/www/deneb"));
-    put("rom/etc/shadow", "root:$6$denebdefaultroot$hash::0:99999:7:::\n");
+    put("rom/etc/shadow", ROM_SHADOW);
     assert(!symlink("../usr/share/deneb/www", "rom/www/deneb"));
 }
 
@@ -177,6 +178,45 @@ static void button(int value, unsigned elapsed)
     }
 }
 
+#ifndef DENEB_RESET_CONTROLLER_FIXTURE
+/* Every image today: no controller command, so the prompt never offers
+ * Confirm, a hold opens the same refused prompt and no step changes state. */
+static void check_disabled(void)
+{
+    screen_mgr_push(&screen_factory_reset);
+    assert(!dialog.card && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.unavailable")));
+    tap(dialog.confirm);
+    tap(dialog.cancel);
+    int depth = screen_mgr_depth();
+    button(0, 100);
+    button(1, 6100);
+    button(0, 50);
+    assert(screen_mgr_depth() == depth + 1 && !dialog.card);
+    tap(dialog.confirm);
+    tap(dialog.cancel);
+    int lock = deneb_background_action_exclusive(DENEB_SETUP_LOCK);
+    assert(lock >= 0 && !deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
+    assert(!close(lock));
+    assert_untouched();
+    assert_overlay_intact();
+}
+#else
+static bool controller_available = true, controller_works = true;
+static unsigned controller_applied;
+
+/* Stands in for a controller-defaults command that does not exist yet. */
+bool deneb_reset_controller_fixture(bool apply)
+{
+    if (!apply)
+        return controller_available;
+    /* Runs after SSH is off and before anything is erased. */
+    assert(!exists("ssh-running") && exists(HOME "deneb-print-history.json") &&
+           exists("overlay/upper/etc/shadow"));
+    ++controller_applied;
+    return controller_works;
+}
+
 /* Every refusal path leaves the card, SSH, overlay and setup untouched. */
 static void check_no_erase_before_confirmation(void)
 {
@@ -203,6 +243,7 @@ static void check_no_erase_before_confirmation(void)
     tap(dialog.cancel);
     assert(screen_mgr_depth() == depth);
 }
+
 
 static void check_exclusions(void)
 {
@@ -249,23 +290,75 @@ static void check_exclusions(void)
     assert_untouched();
 }
 
-/* Confirmation switches SSH off, then stops at the missing controller step
- * before any card, overlay or setup change. The lock stays held. */
-static void check_confirmed_reset_stops_at_controller(void)
+/* Each read-only precondition: refused at the prompt, and refused at
+ * Confirm when it fails after the prompt opened. Nothing changes. */
+static void refused(void (*fail)(void), void (*restore)(void))
 {
+    fail();
+    screen_mgr_push(&screen_factory_reset);
+    assert(!dialog.card);
+    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.unavailable")));
+    tap(dialog.confirm);
+    tap(dialog.cancel);
+    restore();
+    screen_mgr_push(&screen_factory_reset);
+    assert(dialog.card == 7);
+    fail();
+    tap(dialog.confirm);
+    assert(!dialog.card && dialog.lock < 0);
+    tap(dialog.cancel);
+    restore();
+    assert_untouched();
+    assert_overlay_intact();
+}
+
+static void no_controller(void) { controller_available = false; }
+static void controller(void) { controller_available = true; }
+static void ram_root(void) { put("proc/self/mounts", "rootfs / rootfs rw 0 0\n"); }
+static void overlay_root(void) { mounts("overlayfs:/overlay"); }
+static void no_password(void) { put("rom/etc/shadow", "root::0:0:99999:7:::\n"); }
+static void password(void) { put("rom/etc/shadow", ROM_SHADOW); }
+static void hidden_web(void)
+{
+    assert(!unlink("rom/www/deneb") && !symlink("../usr/share/deneb/empty", "rom/www/deneb"));
+}
+static void visible_web(void)
+{
+    assert(!unlink("rom/www/deneb") && !symlink("../usr/share/deneb/www", "rom/www/deneb"));
+}
+static void image_marker(void) { put("rom/etc/deneb/setup-v1.complete", ""); }
+static void no_image_marker(void) { assert(!unlink("rom/etc/deneb/setup-v1.complete")); }
+
+static void check_preflight(void)
+{
+    refused(no_controller, controller);
+    refused(ram_root, overlay_root);
+    refused(no_password, password);
+    refused(hidden_web, visible_web);
+    refused(image_marker, no_image_marker);
+}
+
+/* A step that fails after Confirm: SSH is already off, nothing else has
+ * changed, and the lock stays held until the restart. */
+static void check_failed_controller_step(void)
+{
+    controller_works = false;
     screen_mgr_push(&screen_factory_reset);
     tap(dialog.confirm);
-    assert(dialog.lock >= 0);
+    assert(dialog.lock >= 0 && controller_applied == 1);
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.incomplete")));
     assert(!exists("ssh-running") && !exists("ssh-enabled"));
     assert(same("uci-calls", "set dropbear.main.enable=0\ncommit dropbear\n"));
     assert_card(true);
-    assert(exists("overlay/upper/etc/deneb/setup-v1.complete") && !exists("rebooted"));
+    assert_overlay_intact();
+    assert(!exists("rebooted"));
     /* Nothing new can take a card lease until the restart. */
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     screen_mgr_pop();
     assert(!close(dialog.lock));
     dialog.lock = -1;
+    controller_works = true;
+    controller_applied = 0;
 }
 
 static void check_steps(void)
@@ -279,7 +372,11 @@ static void check_steps(void)
     card_state = DENEB_SD_UNKNOWN;
     assert(!deneb_factory_reset_step(DENEB_RESET_LOGS, 7));
     card_state = DENEB_SD_READY;
+    controller_works = false;
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
+    controller_works = true;
+    assert(deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
+    controller_applied = 0;
     assert_card(true);
 
     for (int step = DENEB_RESET_PRINT_FILES; step <= DENEB_RESET_LOGS; ++step)
@@ -320,12 +417,12 @@ static void check_steps(void)
     assert(deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
     assert(!stat("overlay/upper", &st) && S_ISDIR(st.st_mode) && !rmdir("overlay/upper") &&
            !mkdir("overlay/upper", 0700));
-    assert(same("rom/etc/shadow", "root:$6$denebdefaultroot$hash::0:99999:7:::\n"));
+    assert(same("rom/etc/shadow", ROM_SHADOW));
 
     /* The image's root entry must be set; the Web root must be visible. */
     put("rom/etc/shadow", "root::0:0:99999:7:::\n");
     assert(!deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
-    put("rom/etc/shadow", "root:$6$denebdefaultroot$hash::0:99999:7:::\n");
+    put("rom/etc/shadow", ROM_SHADOW);
     assert(deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
     assert(!unlink("rom/www/deneb") && !symlink("../usr/share/deneb/empty", "rom/www/deneb"));
     assert(!deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
@@ -340,6 +437,23 @@ static void check_steps(void)
     assert(!close(lock));
 }
 
+/* Confirm in a fresh root runs every step and requests the restart. */
+static void check_full_reset(void)
+{
+    screen_mgr_push(&screen_factory_reset);
+    assert(dialog.card == 7);
+    tap(dialog.confirm);
+    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.restarting")));
+    assert(controller_applied == 1 && exists("rebooted"));
+    assert(!exists("ssh-running") && !exists("ssh-enabled"));
+    assert_card(false);
+    assert(!rmdir("overlay/upper") && !mkdir("overlay/upper", 0700));
+    screen_mgr_pop();
+    assert(!close(dialog.lock));
+    dialog.lock = -1;
+}
+#endif
+
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     (void)area;
@@ -352,15 +466,28 @@ static lv_obj_t *home_create(void)
     return ui_create_screen(10, 0, false);
 }
 
-int main(void)
+static char root[] = "./factory-reset-XXXXXX";
+
+static void enter_root(void)
 {
-    static uint16_t draw_buffer[320 * 40];
-    char root[] = "./factory-reset-XXXXXX";
+    strcpy(root, "./factory-reset-XXXXXX");
     assert(mkdtemp(root) && !chdir(root));
     card_fixture();
     linux_fixture();
     mounts("overlayfs:/overlay");
+    put(DENEB_RESET_INPUT, "0\n");
+}
 
+static void leave_root(void)
+{
+    char command[64];
+    snprintf(command, sizeof(command), "rm -rf -- '%s'", root);
+    assert(!chdir("..") && !system(command));
+}
+
+int main(void)
+{
+    static uint16_t draw_buffer[320 * 40];
     lv_init();
     deneb_fonts_init();
     assert(!locale_init("en"));
@@ -374,15 +501,22 @@ int main(void)
     static const screen_ops_t home = {.name = "home", .create = home_create};
     screen_mgr_push(&home);
 
+    enter_root();
+#ifdef DENEB_RESET_CONTROLLER_FIXTURE
     check_no_erase_before_confirmation();
     check_exclusions();
-    check_confirmed_reset_stops_at_controller();
+    check_preflight();
+    check_failed_controller_step();
     check_steps();
+    leave_root();
+    enter_root();
+    check_full_reset();
+#else
+    check_disabled();
+#endif
+    leave_root();
 
     locale_deinit();
     lv_deinit();
-    char command[64];
-    snprintf(command, sizeof(command), "rm -rf -- '%s'", root);
-    assert(!chdir("..") && !system(command));
     return 0;
 }

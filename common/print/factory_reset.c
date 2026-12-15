@@ -156,7 +156,7 @@ static uint64_t disk_sequence(void)
     return errno || (*end && strcmp(end, "\n")) ? 0 : value;
 }
 
-uint64_t deneb_factory_reset_card(void)
+static uint64_t card_token(void)
 {
     uint64_t seq = disk_sequence();
     if (!seq || deneb_sd_inspect(NULL, false) != DENEB_SD_READY || disk_sequence() != seq)
@@ -171,7 +171,7 @@ static int card_volume(uint64_t card)
     if (volume < 0)
         return -1;
     struct stat pinned, now;
-    if (deneb_factory_reset_card() != card || fstat(volume, &pinned) ||
+    if (card_token() != card || fstat(volume, &pinned) ||
         stat(CARD, &now) || pinned.st_dev != now.st_dev || pinned.st_ino != now.st_ino) {
         close(volume);
         return -1;
@@ -202,7 +202,7 @@ static bool erase_card(enum deneb_reset_step step, uint64_t card)
     }
     ok = !fsync(volume) && ok;
     close(volume);
-    return ok && deneb_factory_reset_card() == card;
+    return ok && card_token() == card;
 }
 
 /* OpenWrt mounts the flash overlay on / with this upper directory. Refuse
@@ -232,6 +232,77 @@ static bool absent(int dir, const char *name)
     return fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
 }
 
+static bool has_overlay(void)
+{
+    int upper = open_upper();
+    if (upper < 0)
+        return false;
+    close(upper);
+    return true;
+}
+
+/* The image's own root entry, which image/files/etc/shadow sets to the
+ * default password. Only a set, unlocked hash is checked here. */
+static bool image_root_entry(void)
+{
+    FILE *shadow = fopen(ROM "/etc/shadow", "re");
+    if (!shadow)
+        return false;
+    bool ok = false;
+    char line[256];
+    while (fgets(line, sizeof(line), shadow)) {
+        if (starts(line, "root:")) {
+            size_t n = strcspn(line + 5, ":\n");
+            ok = n > 1 && line[5] != '*' && line[5] != '!' && line[5 + n] == ':';
+            break;
+        }
+    }
+    fclose(shadow);
+    return ok;
+}
+
+static bool image_web_visible(void)
+{
+    char target[32];
+    ssize_t n = readlink(ROM "/www/deneb", target, sizeof(target));
+    return n == sizeof("../usr/share/deneb/www") - 1 &&
+           !memcmp(target, "../usr/share/deneb/www", (size_t)n);
+}
+
+static bool image_needs_setup(void)
+{
+    int rom = open(ROM, DIR_FLAGS);
+    if (rom < 0)
+        return false;
+    bool ok = absent(rom, "etc/deneb/setup-v1.complete");
+    close(rom);
+    return ok;
+}
+
+/* No established safe command restores the controller's stored settings
+ * (no M502/M500 path). No image build supplies one; host tests may. With
+ * apply false it only reports whether the step can run. */
+#ifdef DENEB_RESET_CONTROLLER_FIXTURE
+bool deneb_reset_controller_fixture(bool apply);
+#define controller_defaults deneb_reset_controller_fixture
+#else
+static bool controller_defaults(bool apply)
+{
+    (void)apply;
+    return false;
+}
+#endif
+
+/* Every read-only precondition, checked before the prompt offers Confirm
+ * and again under the lock before the first step changes anything. */
+uint64_t deneb_factory_reset_card(void)
+{
+    if (!controller_defaults(false) || !has_overlay() || !image_root_entry() ||
+        !image_web_visible() || !image_needs_setup())
+        return 0;
+    return card_token();
+}
+
 /* Like OpenWrt's firstboot on a mounted overlay, but through the filesystem
  * only. The next start runs from the read-only defaults and first-boot
  * scripts again. Nothing writes a flash device. */
@@ -245,53 +316,13 @@ static bool linux_defaults(void)
     return ok;
 }
 
-/* After the restart the root entry comes from the image, never empty. */
-static bool ssh_password(void)
+/* The overlay keeps none of these, so the image's defaults apply. */
+static bool upper_lacks(const char *a, const char *b)
 {
     int upper = open_upper();
     if (upper < 0)
         return false;
-    bool ok = absent(upper, "etc/shadow");
-    close(upper);
-    FILE *shadow = ok ? fopen(ROM "/etc/shadow", "re") : NULL;
-    ok = false;
-    char line[256];
-    while (shadow && fgets(line, sizeof(line), shadow)) {
-        if (starts(line, "root:")) {
-            size_t n = strcspn(line + 5, ":\n");
-            ok = n > 1 && line[5] != '*' && line[5] != '!' && line[5 + n] == ':';
-            break;
-        }
-    }
-    if (shadow)
-        fclose(shadow);
-    return ok;
-}
-
-/* Web pages visible and no Web sign-in settings or TLS identity kept. */
-static bool web_defaults(void)
-{
-    int upper = open_upper();
-    if (upper < 0)
-        return false;
-    bool ok = absent(upper, "www/deneb") && absent(upper, "etc/deneb");
-    close(upper);
-    char target[32];
-    ssize_t n = readlink(ROM "/www/deneb", target, sizeof(target));
-    return ok && n == sizeof("../usr/share/deneb/www") - 1 &&
-           !memcmp(target, "../usr/share/deneb/www", (size_t)n);
-}
-
-static bool require_setup(void)
-{
-    int upper = open_upper();
-    if (upper < 0)
-        return false;
-    int rom = open(ROM, DIR_FLAGS);
-    bool ok = rom >= 0 && absent(upper, "etc/deneb/setup-v1.complete") &&
-              absent(rom, "etc/deneb/setup-v1.complete");
-    if (rom >= 0)
-        close(rom);
+    bool ok = absent(upper, a) && (!b || absent(upper, b));
     close(upper);
     return ok;
 }
@@ -304,9 +335,7 @@ bool deneb_factory_reset_step(enum deneb_reset_step step, uint64_t card)
     case DENEB_RESET_SSH_OFF:
         return deneb_reset_ssh_off();
     case DENEB_RESET_PRINTER_DEFAULTS:
-        /* Restoring controller EEPROM defaults needs a command whose safety
-         * is not established (no M502/M500 path). Fail closed until then. */
-        return false;
+        return controller_defaults(true);
     case DENEB_RESET_PRINT_FILES:
     case DENEB_RESET_PRINT_HISTORY:
     case DENEB_RESET_MATERIAL_CATALOG:
@@ -315,11 +344,12 @@ bool deneb_factory_reset_step(enum deneb_reset_step step, uint64_t card)
     case DENEB_RESET_LINUX_DEFAULTS:
         return linux_defaults();
     case DENEB_RESET_SSH_PASSWORD:
-        return ssh_password();
+        return upper_lacks("etc/shadow", NULL) && image_root_entry();
     case DENEB_RESET_WEB_DEFAULTS:
-        return web_defaults();
+        /* Web pages visible, no Web sign-in settings or TLS identity kept. */
+        return upper_lacks("www/deneb", "etc/deneb") && image_web_visible();
     case DENEB_RESET_REQUIRE_SETUP:
-        return require_setup();
+        return upper_lacks("etc/deneb/setup-v1.complete", NULL) && image_needs_setup();
     case DENEB_RESET_RESTART:
         return deneb_reset_restart();
     }

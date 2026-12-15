@@ -326,8 +326,10 @@ bool deneb_reset_ssh_off(void)
     return ok;
 }
 
-/* Busybox reboot stops the services through procd and syncs first. */
+/* Busybox reboot signals procd and syncs first. Flush here, without the
+ * two-second bound of run(), so the slow part never hits that limit. */
 bool deneb_reset_restart(void)
 {
+    sync();
     return !run(DENEB_ADMIN_ROOT "/sbin/reboot", NULL, NULL, NULL);
 }
