@@ -142,26 +142,31 @@ jobs:
           submodules: true
           persist-credentials: false
 
-      - name: Install OpenWrt build host prerequisites
+      # Overlap host package installation with mode selection and cache restores.
+      - name: Start installing OpenWrt build host prerequisites
         run: |
-          sh tools/ci-apt-install.sh \
-            binutils \
-            build-essential \
-            file \
-            gawk \
-            jq \
-            squashfs-tools \
-            gettext \
-            git \
-            libncurses-dev \
-            libssl-dev \
-            python3-setuptools \
-            rsync \
-            unzip \
-            wget \
-            xz-utils \
-            zlib1g-dev \
-            zstd
+          (
+            set +e
+            sh tools/ci-apt-install.sh \
+              binutils \
+              build-essential \
+              file \
+              gawk \
+              jq \
+              squashfs-tools \
+              gettext \
+              git \
+              libncurses-dev \
+              libssl-dev \
+              python3-setuptools \
+              rsync \
+              unzip \
+              wget \
+              xz-utils \
+              zlib1g-dev \
+              zstd
+            echo "$?" > "$RUNNER_TEMP/apt-status"
+          ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
 
       - name: Choose the build mode
         id: mode
@@ -226,15 +231,6 @@ jobs:
             echo "interactive_ram=$INTERACTIVE_RAM"
             echo "ethernet_ram=$ETHERNET_RAM"
           } | tee -a "$GITHUB_OUTPUT"
-
-      - name: Run image audit self-tests
-        run: |
-          bash image/check-no-python-selftest.sh
-          bash image/check-image-policy-selftest.sh
-          bash image/check-ramboot-selftest.sh
-          bash image/build-archives-selftest.sh
-          bash image/splash/selftest.sh
-          bash image/stock-ram/selftest.sh
 
       # Upstream source tarballs (dl/). OpenWrt verifies every archive against
       # the SHA-256 recorded in the pinned Makefiles and fetches from upstream
@@ -341,6 +337,54 @@ jobs:
           key: openwrt-tree-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh') }}-${{ steps.host.outputs.all_patches }}-${{ github.sha }}
           restore-keys: |
             openwrt-tree-${{ steps.host.outputs.id }}-${{ hashFiles('image/openwrt-pin.sh') }}-${{ steps.host.outputs.all_patches }}-
+
+      - name: Finish installing OpenWrt build host prerequisites
+        timeout-minutes: 5
+        run: |
+          for _ in $(seq 280); do test -s "$RUNNER_TEMP/apt-status" && break; sleep 1; done
+          cat "$RUNNER_TEMP/apt.log"
+          test -s "$RUNNER_TEMP/apt-status" || { echo "::error::apt did not finish in 280s"; exit 1; }
+          exit "$(cat "$RUNNER_TEMP/apt-status")"
+
+      - name: Run image audit self-tests
+        timeout-minutes: 5
+        run: |
+          selftests=(
+            "bash image/check-image-policy-selftest.sh"
+            "bash image/check-ramboot-selftest.sh"
+            "bash image/build-archives-selftest.sh"
+            "bash image/stock-ram/selftest.sh"
+            "bash image/check-no-python-selftest.sh"
+            "bash image/splash/selftest.sh"
+          )
+          logs=$(mktemp -d)
+          trap 'rm -rf "$logs"' EXIT
+          pids=()
+          for i in "${!selftests[@]}"; do
+            # Word splitting is intended: each entry is a fixed command line.
+            # shellcheck disable=SC2086
+            timeout --kill-after=10s 4m ${selftests[$i]} > "$logs/$i.log" 2>&1 < /dev/null &
+            pids[i]=$!
+          done
+          failed=0
+          for i in "${!selftests[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${selftests[$i]} (exit $status)"
+            cat "$logs/$i.log"
+            echo "::endgroup::"
+            if [ "$status" -eq 124 ]; then
+              echo "::error::${selftests[$i]} timed out after 4 minutes"
+              failed=1
+            elif [ "$status" -eq 137 ]; then
+              echo "::error::${selftests[$i]} was killed (SIGKILL)"
+              failed=1
+            elif [ "$status" -ne 0 ]; then
+              echo "::error::${selftests[$i]} failed with exit status $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       - name: Build Deneb OpenWrt image
         env:

@@ -10,6 +10,11 @@ on:
     - cron: '24 5 * * 2'
   workflow_dispatch:
 
+concurrency:
+  # A delayed main push must not cancel validation for a different commit.
+  group: codeql-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   actions: read
   contents: read
@@ -39,12 +44,30 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Prepare native build dependencies
+      - name: Start installing native build libraries
         if: matrix.language == 'c-cpp'
         run: |
-          sh tools/ci-apt-install.sh bzip2 libzmq3-dev
-          sh tools/setup-lvgl.sh
-          sh tools/setup-mbedtls.sh "$PWD/build/codeql/mbedtls"
+          (
+            set +e
+            sh tools/ci-apt-install.sh bzip2 libzmq3-dev
+            echo "$?" > "$RUNNER_TEMP/apt-status"
+          ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
+
+      - name: Check out pinned LVGL build inputs
+        if: matrix.language == 'c-cpp'
+        run: sh tools/setup-lvgl.sh
+
+      # Share the Mbed TLS prefix cache with ci.yml to avoid rebuilding from source.
+      - name: Restore pinned Mbed TLS build
+        if: matrix.language == 'c-cpp'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/ci-mbedtls
+          key: ci-mbedtls-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('tools/native-dependency-pins.sh', 'tools/setup-mbedtls.sh') }}
+
+      - name: Build pinned Mbed TLS
+        if: matrix.language == 'c-cpp'
+        run: sh tools/setup-mbedtls.sh "$PWD/build/ci-mbedtls"
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -55,19 +78,30 @@ jobs:
           # A default-setup cache can lack the tarballs needed by a manual build.
           trap-caching: ${{ matrix.language == 'c-cpp' && 'false' || '' }}
 
+      - name: Finish installing native build libraries
+        if: matrix.language == 'c-cpp'
+        timeout-minutes: 5
+        run: |
+          for _ in $(seq 280); do test -s "$RUNNER_TEMP/apt-status" && break; sleep 1; done
+          cat "$RUNNER_TEMP/apt.log"
+          test -s "$RUNNER_TEMP/apt-status" || { echo "::error::apt did not finish in 280s"; exit 1; }
+          exit "$(cat "$RUNNER_TEMP/apt-status")"
+
       - name: Compile Deneb with real backends
         if: matrix.language == 'c-cpp'
         run: |
-          cmake -S ui -B build/codeql/ui -DCMAKE_BUILD_TYPE=MinSizeRel -DBACKEND_COMM_STUB=OFF
+          gen=()
+          if command -v ninja >/dev/null; then gen=(-G Ninja); fi
+          cmake "${gen[@]}" -S ui -B build/codeql/ui -DCMAKE_BUILD_TYPE=MinSizeRel -DBACKEND_COMM_STUB=OFF
           cmake --build build/codeql/ui --parallel --target deneb-ui
-          cmake -S web -B build/codeql/web -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_HOST_STUB=OFF
+          cmake "${gen[@]}" -S web -B build/codeql/web -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_HOST_STUB=OFF
           cmake --build build/codeql/web --parallel --target deneb-api deneb-mdns
-          cmake -S printsvc -B build/codeql/printsvc -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_HOST_STUB=OFF
+          cmake "${gen[@]}" -S printsvc -B build/codeql/printsvc -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_HOST_STUB=OFF
           cmake --build build/codeql/printsvc --parallel --target deneb-printsvc
           # The motion firmware verifier is a host-stub-only target; build just it.
-          cmake -S printsvc -B build/codeql/printsvc-host -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_HOST_STUB=ON
+          cmake "${gen[@]}" -S printsvc -B build/codeql/printsvc-host -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_HOST_STUB=ON
           cmake --build build/codeql/printsvc-host --parallel --target deneb-motion-firmware-verify
-          cmake -S dfsvc -B build/codeql/dfsvc -DCMAKE_BUILD_TYPE=MinSizeRel -DMBEDTLS_ROOT="$PWD/build/codeql/mbedtls"
+          cmake "${gen[@]}" -S dfsvc -B build/codeql/dfsvc -DCMAKE_BUILD_TYPE=MinSizeRel -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
           cmake --build build/codeql/dfsvc --parallel --target deneb-dfsvc
           # The get-started builder compiles the host splash converter.
           bash tools/build-get-started.sh --output-directory build/codeql/get-started
