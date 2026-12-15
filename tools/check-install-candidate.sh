@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Compare local build products only. The board audit checks this DTB.
+# Compare the candidate with the local kernel and board-audited device tree.
+# With an installed rootfs, also check the services and use a temporary key
+# to build and verify the signed update and verification-only first-install archive.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-image-update.sh
