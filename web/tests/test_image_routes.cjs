@@ -108,37 +108,56 @@ async function run() {
             const deadline = setTimeout(() => conn.destroy(new Error('response deadline exceeded')), 3000);
             conn.once('end', () => {
                 clearTimeout(deadline);
-                const text = Buffer.concat(chunks).toString('latin1');
-                const split = text.indexOf('\r\n\r\n');
-                const lines = text.slice(0, split).split('\r\n');
-                const headers = {};
-                for (const line of lines.slice(1)) {
-                    const at = line.indexOf(':');
-                    const name = line.slice(0, at).toLowerCase();
-                    headers[name] = headers[name] === undefined ? line.slice(at + 1).trim()
-                        : headers[name] + ', ' + line.slice(at + 1).trim();
-                }
-                // head keeps the status line and headers for failure reports.
-                resolve({ status: Number(lines[0].split(' ')[1]), headers, body: text.slice(split + 4),
-                    head: split < 0 ? text : text.slice(0, split) });
+                resolve(Buffer.concat(chunks).toString('latin1'));
             });
             conn.once(secure ? 'secureConnect' : 'connect', () => conn.end(head + body));
         });
     }
+    // A failure names the reply it saw, or that none came.
+    const shown = (reply, what) => what + ' replied ' +
+        (reply.head ? JSON.stringify(reply.head.slice(0, 400)) : 'nothing before the connection ended');
+    function parseReply(text, method, what) {
+        const split = text.indexOf('\r\n\r\n');
+        if (split < 0) assert.fail(shown({ head: text }, what) + ' (incomplete headers)');
+        const head = text.slice(0, split);
+        const lines = head.split('\r\n');
+        const headers = {};
+        for (const line of lines.slice(1)) {
+            const at = line.indexOf(':');
+            const name = line.slice(0, at).toLowerCase();
+            headers[name] = headers[name] === undefined ? line.slice(at + 1).trim()
+                : headers[name] + ', ' + line.slice(at + 1).trim();
+        }
+        const status = Number(lines[0].split(' ')[1]);
+        const reply = { status, headers, body: text.slice(split + 4), head };
+        // Latin-1 preserves one character per byte. HEAD and 304 can describe
+        // the length of a representation without sending the body.
+        if (method !== 'HEAD' && status >= 200 && status !== 204 && status !== 304 &&
+            headers['content-length'] !== undefined)
+            assert.equal(reply.body.length, Number(headers['content-length']),
+                shown(reply, what) + ' (body length differs from Content-Length)');
+        return reply;
+    }
+    // EOF can leave the expected Content-Type intact.
+    const sample = 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n';
+    assert.throws(() => parseReply(sample, 'GET', 'fixture'), /incomplete headers/);
+    assert.throws(() => parseReply(sample + '\r\n{', 'GET', 'fixture'), /body length/);
+    assert.equal(parseReply(sample + '\r\n', 'HEAD', 'fixture').body, '');
+    const cached = 'HTTP/1.1 304 Not Modified\r\nContent-Length: 2\r\n\r\n';
+    assert.equal(parseReply(cached, 'GET', 'fixture').body, '');
+
     const browser = {
         Origin: 'https://deneb.local', 'Sec-Fetch-Site': 'same-origin', 'X-Deneb-Request': '1'
     };
-    function request(secure, target, method = 'GET', body = '', headers = {}) {
+    async function request(secure, target, method = 'GET', body = '', headers = {}) {
         const all = { Host: 'deneb.local', Connection: 'close', ...headers };
         if (body || !['GET', 'HEAD'].includes(method))
             all['Content-Length'] ??= Buffer.byteLength(body);
         const head = method + ' ' + target + ' HTTP/1.1\r\n' +
             Object.entries(all).map(([name, value]) => name + ': ' + value + '\r\n').join('') + '\r\n';
-        return send(secure, head, body);
+        return parseReply(await send(secure, head, body), method,
+            (secure ? 'HTTPS ' : 'HTTP ') + method + ' ' + target);
     }
-    // A failure names the reply it saw, or that none came.
-    const shown = (reply, what) => what + ' replied ' +
-        (reply.head ? JSON.stringify(reply.head.slice(0, 400)) : 'nothing before the connection ended');
     // lighttpd's own refusals are HTML. The API always answers JSON or SSE.
     const refusedByProxy = (reply, what) => {
         assert.equal(reply.status, 403, shown(reply, what));
