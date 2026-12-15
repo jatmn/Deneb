@@ -115,9 +115,16 @@ What was ruled out on the host:
   garbage gets an HTML 500, 502 or 503 from both 1.4.74 and 1.4.79, never
   an empty reply. A full backend backlog leaves the request waiting until
   the test's 3 s deadline, which reports a different error.
-- **The test's reader.** It resolves on `end`, after all bytes. An empty
-  header set there means the connection closed with no bytes, or with a
-  reply that had no `Content-Type`.
+
+**HOST.** A loopback relay exposed a separate gap in the test's reader
+with Node 24 and lighttpd 1.4.79. It cut the first HTTP materials reply
+short after the last header line, after the blank line, or one byte
+before the end of the declared body. The route test passed all three
+truncated replies because it had already received the expected headers.
+It now requires the blank line and checks the body byte count against
+`Content-Length` when a body is allowed and the length is given. All three
+cuts now fail with the request, reply headers and both server logs.
+The complete reply passes.
 
 The cause is still open. The next failure prints the reply head, or says
 that the connection ended with no bytes, followed by both server logs.
