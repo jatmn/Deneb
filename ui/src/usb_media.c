@@ -20,6 +20,8 @@ unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 }
 int usb_media_export(const char *summary) { (void)summary; return DENEB_EXPORT_NO_USB; }
 int usb_export_child(const char *summary) { (void)summary; return 1; }
+int usb_media_import_root(void) { return USB_MEDIA_ABSENT; }
+void usb_media_import_done(int root) { (void)root; }
 void usb_media_publish(const atomic_bool *cancel) { (void)cancel; }
 int usb_publish_child(void) { return 1; }
 void usb_media_unpublish(void) {}
@@ -352,6 +354,42 @@ static int usb_media_write(const char *summary)
     close(volume);
     scan_mount = scan_disk = 0;
     return result;
+}
+
+/* Imports read through a private read-only mount that only this child
+ * holds. Releasing the root and the mount descriptor unmounts it. */
+static int import_volume = -1;
+
+int usb_media_import_root(void)
+{
+    unsigned long long expected = disk_sequence();
+    if (!expected)
+        return USB_MEDIA_ABSENT;
+    if (!partition_free())
+        return USB_MEDIA_BUSY;
+    int volume = attach(expected, false);
+    if (volume < 0)
+        return USB_MEDIA_ABSENT;
+    int root = openat(volume, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (root < 0 || usb_media_id(root) != expected) {
+        if (root >= 0)
+            close(root);
+        close(volume);
+        scan_mount = scan_disk = 0;
+        return USB_MEDIA_ABSENT;
+    }
+    import_volume = volume;
+    return root;
+}
+
+void usb_media_import_done(int root)
+{
+    if (root >= 0)
+        close(root);
+    if (import_volume >= 0)
+        close(import_volume);
+    import_volume = -1;
+    scan_mount = scan_disk = 0;
 }
 
 int usb_export_child(const char *summary)

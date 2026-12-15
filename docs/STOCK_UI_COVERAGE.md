@@ -75,9 +75,9 @@ Deneb now exposes:
 | Stock area | Stock options | Deneb status |
 | --- | --- | --- |
 | Print | Select from USB, browse, preview, prepare, pause/resume/abort, conflict/error pages | Partial. USB browse, file selection, explicit start controls, pause/resume/abort controls, preheat Stop availability, and abort status cleanup exist. The [network mismatch page](evidence/PRINT_CONFLICT_2026-12-11.md) shows material and nozzle differences separately on the host. On-image proof, USB preview, local conflict handling and richer error pages remain open. |
-| Materials | Change material, load material, unload material, set material, move material; import material appears inside Set Material as "Add a new material" | Mostly present. Load/unload/change/move shortcuts exist; Set Material writes stock Generic material GUIDs; Import Material uses the native `deneb_material_catalog_import_tree` USB profile importer. The deeper stock brand/type/color browser is still richer. Deneb currently also exposes Import Material as a top-level shortcut. |
+| Materials | Change material, load material, unload material, set material, move material; import material appears inside Set Material as "Add a new material" | Mostly present. Load/unload/change/move shortcuts exist; Set Material writes stock Generic material GUIDs; Import Material reads USB profiles with the catalog's own parser; on the installed image it uses its own [short read-only mount](evidence/INSTALLED_USB_MEDIA_2026-12-14.md). The deeper stock brand/type/color browser is still richer. Import is only under Set Material, as in stock. |
 | Maintenance | Set nozzle temperature, update firmware, move build plate, level build plate, diagnostics/save logs | Mostly present. Temperature, Deneb package update from USB, move build plate, leveling macro steps, diagnostics telemetry, Air Manager fan toggle, and stock-shaped log export exist. Deneb intentionally does not install stock UltiMaker firmware updates. |
-| Settings | Set nozzle size, network configuration, Digital Factory, frame lighting, factory reset, about | Mostly present. Nozzle size, network info, USB WiFi/Ethernet config import, Digital Factory status/disconnect/PIN pairing, frame lighting, factory reset, language, and about exist. |
+| Settings | Set nozzle size, network configuration, Digital Factory, frame lighting, factory reset, about | Mostly present. Nozzle size, network info, USB WiFi/Ethernet config import (installed image: its own short read-only mount, host-tested only), Digital Factory status/disconnect/PIN pairing, frame lighting, factory reset, language, and about exist. |
 | About | About, printer ID, certifications | Present. Deneb About shows version/project info, stock base version, printer ID, and stock certification text. |
 | Startup/status | Welcome/update success, recovered print, faults, cloud state | Partial. Deneb has status and error display, but stock recovery/update-success/cloud flows are not yet matched. |
 
@@ -144,7 +144,10 @@ navigation or safety-related actions.
 2. Network configuration
 
    Deneb now displays printer/network address information and supports USB
-   WiFi/Ethernet imports from `wifi.txt` and `eth.txt`. See
+   WiFi/Ethernet imports from `wifi.txt` and `eth.txt`. On the installed image the
+   touchscreen mounts the drive read-only for each import and checks every
+   setting before it changes anything
+   ([host evidence](evidence/INSTALLED_USB_MEDIA_2026-12-14.md)). See
    https://deneb3d.dev/docs/wifi-setup/ and
    https://deneb3d.dev/docs/ethernet-setup/.
 
@@ -165,8 +168,9 @@ navigation or safety-related actions.
    Deneb now exposes all stock material menu entries. Load, unload, change, and
    move are backed by known stock macros/G-code. Set Material persists the same
    `ultimaker.option.material_guid` value as stock for Generic materials, and
-   Import Material runs the native `deneb_material_catalog_import_tree` USB
-   material-profile importer.
+   Import Material reads USB material profiles with the native catalog
+   parser. The installed image reads them through its own short read-only
+   mount and saves them on the touchscreen.
 
 6. Digital Factory pairing
 

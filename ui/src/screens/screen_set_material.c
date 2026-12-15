@@ -13,6 +13,13 @@
 #include "sd_card.h"
 #endif
 #include "print_profile.h"
+/* The installed image reads profiles through its own short USB mount. */
+#if defined(DENEB_USB_MEDIA) && !defined(DENEB_RAM_PREVIEW)
+#define MATERIAL_USB_CHILD
+#include "usb_import.h"
+#include <pthread.h>
+#include <stdatomic.h>
+#endif
 
 #include <stdint.h>
 #include <stdio.h>
@@ -182,6 +189,136 @@ static void refresh_catalog(lv_event_t *event)
 }
 
 #ifndef DENEB_RAM_PREVIEW
+static void show_import_result(int rc, int imported)
+{
+    if (rc != 0) {
+        bool uncertain = rc == DENEB_MATERIAL_UNCONFIRMED;
+        const char *key = uncertain ? "material.import_stopped_fmt" : "material.import_incomplete_fmt";
+        char count[16], message[160];
+        snprintf(count, sizeof(count), "%d", imported);
+        if (locale_format_s(message, sizeof(message), key, count))
+            lv_label_set_text_fmt(status_label, "%s (%d)", locale_get(uncertain ?
+                                  "settings.save_unconfirmed" : "settings.save_failed"), imported);
+        else
+            lv_label_set_text(status_label, message);
+    } else
+        lv_label_set_text_fmt(status_label, "%s: %d", locale_get("material.import"), imported);
+    browser_load(&browser);
+    show_choices();
+}
+
+#ifdef MATERIAL_USB_CHILD
+/* A worker reads the drive through a short child. It owns the reply while
+ * READING and never touches LVGL. Closing the screen during the read
+ * abandons the reply, and nothing from it is saved. */
+enum { IMPORT_IDLE, IMPORT_READING, IMPORT_READ, IMPORT_ABANDONED };
+static usb_material_import_t import_reply;
+static atomic_int import_state;
+static lv_timer_t *import_timer;
+
+static void *read_usb_materials(void *unused)
+{
+    (void)unused;
+    usb_import_materials(&import_reply);
+    int reading = IMPORT_READING;
+    if (!atomic_compare_exchange_strong(&import_state, &reading, IMPORT_READ)) {
+        memset(&import_reply, 0, sizeof(import_reply));
+        atomic_store(&import_state, IMPORT_IDLE);
+    }
+    return NULL;
+}
+
+static const char *import_failure(int status)
+{
+    switch (status) {
+    case USB_IMPORT_OK:
+        return NULL;
+    case USB_IMPORT_NO_DRIVE:
+        return "preview.no_usb";
+    case USB_IMPORT_BUSY:
+        return "usb.busy";
+    default:
+        return "usb.read_failed";
+    }
+}
+
+/* The child has exited and its mount is gone. Save each record on the UI
+ * thread, as the earlier importer did. The catalog checks it again. */
+static void save_usb_materials(lv_timer_t *timer)
+{
+    if (atomic_load(&import_state) != IMPORT_READ)
+        return;
+    lv_timer_delete(timer);
+    import_timer = NULL;
+    const char *failure = import_failure(import_reply.status);
+    int rc = import_reply.refused ? -1 : 0, imported = 0;
+#ifdef DENEB_IMAGE_STORAGE
+    deneb_sd_lease_t lease;
+    bool leased = !failure && !deneb_sd_acquire(&lease);
+    if (!failure && !leased)
+        failure = "storage.failed";
+#endif
+    for (unsigned i = 0; !failure && i < import_reply.count; ++i) {
+        int saved = deneb_material_catalog_store_record(&import_reply.records[i],
+                                                        DENEB_MATERIAL_CATALOG_DIR);
+        if (saved == DENEB_MATERIAL_UNCONFIRMED) {
+            rc = saved;
+            break;
+        }
+        if (saved)
+            rc = -1;
+        else
+            ++imported;
+    }
+#ifdef DENEB_IMAGE_STORAGE
+    if (leased)
+        deneb_sd_release(&lease);
+#endif
+    memset(&import_reply, 0, sizeof(import_reply));
+    atomic_store(&import_state, IMPORT_IDLE);
+    if (failure)
+        lv_label_set_text(status_label, locale_get(failure));
+    else
+        show_import_result(rc, imported);
+}
+
+static void import_material_cb(lv_event_t *e)
+{
+    (void)e;
+    showing_notice = true;
+    lv_obj_set_hidden(status_label, false);
+    int idle = IMPORT_IDLE;
+    if (!atomic_compare_exchange_strong(&import_state, &idle, IMPORT_READING)) {
+        lv_label_set_text(status_label, locale_get("network.import_running"));
+        return;
+    }
+    lv_label_set_text(status_label, locale_get("material.importing"));
+    pthread_t worker;
+    import_timer = lv_timer_create(save_usb_materials, 100, NULL);
+    if (!import_timer || pthread_create(&worker, NULL, read_usb_materials, NULL)) {
+        if (import_timer)
+            lv_timer_delete(import_timer);
+        import_timer = NULL;
+        atomic_store(&import_state, IMPORT_IDLE);
+        lv_label_set_text(status_label, locale_get("network.import_start_failed"));
+        return;
+    }
+    pthread_detach(worker);
+}
+
+static void cancel_import(void)
+{
+    if (import_timer)
+        lv_timer_delete(import_timer);
+    import_timer = NULL;
+    int reading = IMPORT_READING;
+    if (!atomic_compare_exchange_strong(&import_state, &reading, IMPORT_ABANDONED) &&
+        reading == IMPORT_READ) {
+        memset(&import_reply, 0, sizeof(import_reply));
+        atomic_store(&import_state, IMPORT_IDLE);
+    }
+}
+#else
 static void import_material_cb(lv_event_t *e)
 {
     (void)e;
@@ -203,22 +340,9 @@ static void import_material_cb(lv_event_t *e)
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_release(&lease);
 #endif
-    if (rc != 0) {
-        bool uncertain = rc == DENEB_MATERIAL_UNCONFIRMED;
-        const char *key = uncertain ? "material.import_stopped_fmt" : "material.import_incomplete_fmt";
-        char count[16], message[160];
-        snprintf(count, sizeof(count), "%d", imported);
-        if (locale_format_s(message, sizeof(message), key, count))
-            lv_label_set_text_fmt(status_label, "%s (%d)", locale_get(uncertain ?
-                                  "settings.save_unconfirmed" : "settings.save_failed"), imported);
-        else
-            lv_label_set_text(status_label, message);
-    } else
-        lv_label_set_text_fmt(status_label, "%s: %d", locale_get("material.import"), imported);
-    browser_load(&browser);
-    show_choices();
+    show_import_result(rc, imported);
 }
-
+#endif
 #endif
 
 static void create_layout(void)
@@ -279,6 +403,9 @@ static lv_obj_t *set_material_create(void)
 
 static void set_material_destroy(void)
 {
+#ifdef MATERIAL_USB_CHILD
+    cancel_import();
+#endif
     browser_clear(&browser);
     previous = next = page_number = NULL;
     filter_label = brand_heading = NULL;

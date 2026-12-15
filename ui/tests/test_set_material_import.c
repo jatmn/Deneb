@@ -1,0 +1,241 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* The installed Set Material import: the drive is read by a worker through
+ * the USB child, and the records are saved on the touchscreen thread. */
+#undef NDEBUG
+#include "../src/screens/screen_set_material.c"
+
+#include <assert.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+lv_font_t deneb_font_12;
+lv_font_t deneb_font_14;
+
+static pthread_t ui_thread;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static bool reading, released;
+static usb_material_import_t next_reply;
+static bool lease_fails;
+static unsigned leases, reads;
+static const char *lost_after; /* The card is lost once this file is saved. */
+
+/* The reply the USB child would send. It waits until the test lets it go. */
+usb_import_result_t usb_import_materials(usb_material_import_t *result)
+{
+    assert(!pthread_equal(pthread_self(), ui_thread));
+    pthread_mutex_lock(&lock);
+    ++reads;
+    reading = true;
+    pthread_cond_broadcast(&changed);
+    while (!released)
+        pthread_cond_wait(&changed, &lock);
+    *result = next_reply;
+    reading = released = false;
+    pthread_cond_broadcast(&changed);
+    pthread_mutex_unlock(&lock);
+    return result->status;
+}
+
+int deneb_sd_acquire(deneb_sd_lease_t *lease)
+{
+    assert(pthread_equal(pthread_self(), ui_thread));
+    if (lease_fails)
+        return -1;
+    lease->volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(lease->volume >= 0);
+    ++leases;
+    return 0;
+}
+
+int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    return deneb_sd_acquire(lease) ? DENEB_SD_LEASE_ABSENT : 0;
+}
+
+bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
+{
+    return leases && lease->volume >= 0 && (!lost_after || access(lost_after, F_OK));
+}
+
+void deneb_sd_release(deneb_sd_lease_t *lease)
+{
+    assert(leases && !close(lease->volume));
+    --leases;
+}
+
+static void wait_reading(void)
+{
+    pthread_mutex_lock(&lock);
+    while (!reading)
+        pthread_cond_wait(&changed, &lock);
+    pthread_mutex_unlock(&lock);
+}
+
+static void release_reply(void)
+{
+    pthread_mutex_lock(&lock);
+    released = true;
+    pthread_cond_broadcast(&changed);
+    while (released)
+        pthread_cond_wait(&changed, &lock);
+    pthread_mutex_unlock(&lock);
+    for (int i = 0; i < 2000 && atomic_load(&import_state) == IMPORT_READING; ++i)
+        usleep(1000);
+}
+
+static const char *shown(void)
+{
+    return lv_label_get_text(status_label);
+}
+
+/* Tap Import, let the child answer, and run the save timer once. */
+static void import_once(const usb_material_import_t *reply)
+{
+    next_reply = *reply;
+    import_material_cb(NULL);
+    assert(import_timer && !strcmp(shown(), locale_get("material.importing")));
+    wait_reading();
+    save_usb_materials(import_timer);
+    assert(import_timer && atomic_load(&import_state) == IMPORT_READING);
+    release_reply();
+    assert(atomic_load(&import_state) == IMPORT_READ);
+    save_usb_materials(import_timer);
+    assert(!import_timer && atomic_load(&import_state) == IMPORT_IDLE && !leases);
+    for (size_t i = 0; i < sizeof(import_reply); ++i)
+        assert(!((const unsigned char *)&import_reply)[i]);
+}
+
+static deneb_material_record_t record(const char *guid, const char *brand, int version)
+{
+    deneb_material_record_t r = {0};
+    snprintf(r.guid, sizeof(r.guid), "%s", guid);
+    snprintf(r.brand, sizeof(r.brand), "%s", brand);
+    snprintf(r.type, sizeof(r.type), "PETG");
+    snprintf(r.color, sizeof(r.color), "Blue");
+    r.version = version;
+    return r;
+}
+
+static bool saved(const char *guid)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "profiles/%s.json", guid);
+    return !access(path, F_OK);
+}
+
+int main(void)
+{
+    ui_thread = pthread_self();
+    char directory[] = "./set-material-XXXXXX";
+    int original = open(".", O_RDONLY | O_DIRECTORY);
+    assert(original >= 0 && mkdtemp(directory) && !chdir(directory) && !mkdir("profiles", 0700));
+    static uint16_t draw_buffer[320 * 20];
+    lv_init();
+    deneb_font_12 = lv_font_montserrat_12;
+    deneb_font_14 = lv_font_montserrat_14;
+    lv_display_t *display = lv_display_create(320, 240);
+    assert(display && !locale_init("en"));
+    lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
+                           LV_DISPLAY_RENDER_MODE_PARTIAL);
+    assert(set_material_create());
+
+    /* Each failed read shows its own message and saves nothing. */
+    static const struct { int status; const char *key; } failures[] = {
+        {USB_IMPORT_NO_DRIVE, "preview.no_usb"},
+        {USB_IMPORT_BUSY, "usb.busy"},
+        {USB_IMPORT_FAILED, "usb.read_failed"},
+        {USB_IMPORT_INVALID, "usb.read_failed"},
+    };
+    usb_material_import_t reply = {0};
+    reply.count = 1;
+    reply.records[0] = record("10000000-0000-0000-0000-000000000001", "Fail", 1);
+    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
+        reply.status = failures[i].status;
+        import_once(&reply);
+        assert(!strcmp(shown(), locale_get(failures[i].key)));
+        assert(!saved("10000000-0000-0000-0000-000000000001"));
+    }
+
+    /* A card that cannot be leased saves nothing. */
+    reply.status = USB_IMPORT_OK;
+    lease_fails = true;
+    import_once(&reply);
+    lease_fails = false;
+    assert(!strcmp(shown(), locale_get("storage.failed")));
+    assert(!saved("10000000-0000-0000-0000-000000000001"));
+
+    /* Two records saved. */
+    reply.count = 2;
+    reply.records[0] = record("10000000-0000-0000-0000-000000000002", "Sample", 1);
+    reply.records[1] = record("10000000-0000-0000-0000-000000000003", "Sample", 2);
+    import_once(&reply);
+    char expected[160];
+    snprintf(expected, sizeof(expected), "%s: 2", locale_get("material.import"));
+    assert(!strcmp(shown(), expected));
+    assert(saved("10000000-0000-0000-0000-000000000002") &&
+           saved("10000000-0000-0000-0000-000000000003"));
+
+    /* Profiles the child refused, or a record the catalog refuses, make the
+     * import incomplete. The valid record is still saved. */
+    reply.count = 2;
+    reply.refused = 0;
+    reply.records[0] = record("10000000-0000-0000-0000-000000000004", "Sample", 1);
+    reply.records[1] = record("../escape", "Sample", 1);
+    import_once(&reply);
+    char count[] = "1";
+    assert(!locale_format_s(expected, sizeof(expected), "material.import_incomplete_fmt", count));
+    assert(!strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000004"));
+    assert(access("escape.json", F_OK) && access("../escape.json", F_OK));
+    reply.count = 1;
+    reply.refused = 3;
+    reply.records[0] = record("10000000-0000-0000-0000-000000000005", "Sample", 1);
+    import_once(&reply);
+    assert(!strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000005"));
+
+    /* A save that cannot be confirmed stops the import. Nothing after it is
+     * written, and the message says not to retry. */
+    reply.refused = 0;
+    reply.count = 2;
+    reply.records[0] = record("10000000-0000-0000-0000-000000000007", "Sample", 1);
+    reply.records[1] = record("10000000-0000-0000-0000-000000000008", "Sample", 1);
+    lost_after = "profiles/10000000-0000-0000-0000-000000000007.json";
+    import_once(&reply);
+    lost_after = NULL;
+    char none[] = "0";
+    assert(!locale_format_s(expected, sizeof(expected), "material.import_stopped_fmt", none));
+    assert(!strcmp(shown(), expected) && !saved("10000000-0000-0000-0000-000000000008"));
+
+    /* One import at a time. */
+    reply.refused = 0;
+    reply.records[0] = record("10000000-0000-0000-0000-000000000006", "Sample", 1);
+    next_reply = reply;
+    import_material_cb(NULL);
+    wait_reading();
+    import_material_cb(NULL);
+    assert(!strcmp(shown(), locale_get("network.import_running")));
+
+    /* Closing the screen abandons the read. Nothing from it is saved, and the
+     * next screen can import once the worker has finished. */
+    set_material_destroy();
+    assert(!import_timer && atomic_load(&import_state) == IMPORT_ABANDONED);
+    release_reply();
+    assert(atomic_load(&import_state) == IMPORT_IDLE && !saved("10000000-0000-0000-0000-000000000006"));
+    for (size_t i = 0; i < sizeof(import_reply); ++i)
+        assert(!((const unsigned char *)&import_reply)[i]);
+
+    /* Closing after the read but before the save also drops the reply. */
+    assert(set_material_create());
+    import_material_cb(NULL);
+    wait_reading();
+    release_reply();
+    assert(atomic_load(&import_state) == IMPORT_READ);
+    set_material_destroy();
+    assert(!import_timer && atomic_load(&import_state) == IMPORT_IDLE &&
+           !saved("10000000-0000-0000-0000-000000000006") && reads == 11);
+
+    locale_deinit();
+    assert(!system("rm -rf profiles") && !fchdir(original) && !close(original) && !rmdir(directory));
+    return 0;
+}

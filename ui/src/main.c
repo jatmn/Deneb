@@ -29,6 +29,9 @@
 #include "backend_comm.h"
 #ifdef DENEB_USB_MEDIA
 #include "usb_media.h"
+#ifndef DENEB_RAM_PREVIEW
+#include "usb_import.h"
+#endif
 #endif
 #if defined(DENEB_IMAGE_BOOT) && (!defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW))
 #include "screens/screen_setup.h"
@@ -338,6 +341,10 @@ int main(int argc, char *argv[])
         return usb_export_child(argv[2]);
     if (argc == 2 && !strcmp(argv[1], "--usb-publish"))
         return usb_publish_child();
+    if (argc == 3 && !strcmp(argv[1], "--usb-read"))
+        return usb_text_child(argv[2]);
+    if (argc == 2 && !strcmp(argv[1], "--usb-materials"))
+        return usb_materials_child();
     /* Clear a print mount left by an earlier instance. */
     usb_media_unpublish();
 #endif

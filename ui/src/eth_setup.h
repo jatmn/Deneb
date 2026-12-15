@@ -40,20 +40,23 @@ typedef enum {
     ETH_ERR_UCI_FAIL,      /* UCI command failed */
     ETH_ERR_NET_FAIL,      /* Network restart failed */
     ETH_ERR_NTP_FAIL,      /* NTP daemon restart failed after ntp= import */
+    ETH_ERR_PARSE,         /* Malformed, oversized or out-of-range eth.txt */
 } eth_result_t;
 
 /**
- * Scan USB mount points for eth.txt.
+ * Builds without the installed USB owner: scan mounted drives for eth.txt.
  * Checks /mnt/sda1, /mnt/usb, /media/usb in order.
  */
 eth_result_t eth_setup_find_config(char *path_out, int path_size);
 
 /**
- * Parse an eth.txt file into an eth_config_t struct.
+ * Parse the contents of eth.txt into an eth_config_t struct.
  * Format: key=value, one per line. # comments supported.
  * Keys: ip, netmask, gateway, dns, ntp, hostname
+ * Each setting may appear once. Values are checked, never shortened.
+ * An empty file means DHCP. A failure clears cfg.
  */
-eth_result_t eth_setup_parse(const char *path, eth_config_t *cfg);
+eth_result_t eth_setup_parse_text(const char *text, size_t length, eth_config_t *cfg);
 
 /**
  * Apply a parsed Ethernet configuration via UCI and restart networking.

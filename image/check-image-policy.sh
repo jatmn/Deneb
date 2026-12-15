@@ -11,8 +11,10 @@
 #   - No button hotplug driver, reset-related handlers or MT7628 PWM driver.
 #   - The installed filesystem carries the redacted diagnostics export on
 #     the touchscreen and the paired HTTPS download, and the touchscreen's
-#     empty USB print mount point. The RAM preview never writes to or names
-#     a USB mount.
+#     empty USB print mount point. Network files and material profiles are
+#     read through the same short private read-only mounts, never from a
+#     shared USB path. The RAM preview never writes to or names a USB mount
+#     and has no USB import.
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
@@ -331,9 +333,13 @@ if (( preview )); then
        ! grep -aFq 'setup-v1.complete' "$rootfs/usr/bin/deneb-ui"; then
         fail "missing interactive setup or read-only Web preview"
     fi
-    # The preview mounts USB drives read-only and never names a mount.
+    # The preview mounts USB drives read-only for update scans only. It never
+    # names a mount and imports nothing from a drive.
     if grep -aFq -e '--usb-export' -e '--usb-publish' "$rootfs/usr/bin/deneb-ui"; then
         fail "writable or named USB mount in the RAM preview"
+    fi
+    if grep -aFq -e '--usb-read' -e '--usb-materials' "$rootfs/usr/bin/deneb-ui"; then
+        fail "USB import in the RAM preview"
     fi
 elif [[ -e $session || -L $session ]]; then
     fail "unexpected manual storage helper"
@@ -426,6 +432,13 @@ if (( installed )); then
        [[ ! -d $rootfs/mnt/sda1 || -L $rootfs/mnt || -L $rootfs/mnt/sda1 ]] ||
        [[ -n $(find "$rootfs/mnt/sda1" -mindepth 1 -print -quit) ]]; then
         fail "missing installed USB print mount"
+    fi
+    # wifi.txt, eth.txt and material profiles come through the touchscreen's
+    # own short read-only mounts. Nothing looks for them at a shared path.
+    if ! grep -aFq -- '--usb-read' "$rootfs/usr/bin/deneb-ui" ||
+       ! grep -aFq -- '--usb-materials' "$rootfs/usr/bin/deneb-ui" ||
+       grep -aFq -e '/mnt/usb' -e '/media/usb' "$rootfs/usr/bin/deneb-ui"; then
+        fail "installed USB imports outside the USB media owner"
     fi
     if ! cmp -s "$script_dir/packages/deneb-printsvc/files/deneb-printsvc-installed.init" "$rootfs/etc/init.d/deneb-printsvc" ||
        ! grep -aFq '/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex' "$rootfs/usr/bin/deneb-printsvc" ||

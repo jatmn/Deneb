@@ -361,6 +361,11 @@ endif()
 if(DENEB_IMAGE_STORAGE AND (NOT DENEB_STATUS_ONLY OR DENEB_RAM_PREVIEW))
     target_compile_definitions(deneb-ui PRIVATE DENEB_USB_MEDIA)
     target_sources(deneb-ui PRIVATE src/usb_media.c)
+    # Network and material imports read through their own short read-only
+    # mounts. The RAM preview has neither import.
+    if(NOT DENEB_RAM_PREVIEW)
+        target_sources(deneb-ui PRIVATE src/usb_import.c)
+    endif()
 endif()
 if(DENEB_IMAGE_ADMIN)
     if((DENEB_STATUS_ONLY AND NOT DENEB_RAM_PREVIEW) OR NOT DENEB_IMAGE_STORAGE OR NOT DENEB_IMAGE_BOOT)
@@ -469,21 +474,25 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-locale-tests
         COMMAND deneb-locale-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
 
-    foreach(network_test IN ITEMS deneb-network-locale-tests deneb-image-network-locale-tests)
+    foreach(network_test IN ITEMS deneb-network-locale-tests deneb-image-network-locale-tests
+            deneb-installed-network-locale-tests)
         add_executable(${network_test}
             tests/test_network_locale.c src/locale.c src/wifi_setup.c src/eth_setup.c
-            src/net_utils.c ../common/print/print_string.c)
+            src/net_utils.c ../common/print/print_string.c src/usb_import.c)
         target_include_directories(${network_test} PRIVATE ${DENEB_UI_INCLUDE_DIRS})
-        target_compile_definitions(${network_test} PRIVATE LV_DISABLE_API_MAPPING LOCALE_DIR=".")
+        target_compile_definitions(${network_test} PRIVATE LV_DISABLE_API_MAPPING LOCALE_DIR="."
+            NETWORK_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}")
         target_compile_options(${network_test} PRIVATE -ffunction-sections -fdata-sections)
         target_link_options(${network_test} PRIVATE -Wl,--gc-sections
-            -Wl,--wrap=system -Wl,--wrap=net_find_usb_config -Wl,--wrap=net_read_command
+            -Wl,--wrap=system -Wl,--wrap=net_find_usb_config -Wl,--wrap=net_read_usb_config
+            -Wl,--wrap=net_read_command
             -Wl,--wrap=locale_get -Wl,--wrap=locale_format_s -Wl,--wrap=locale_format_ss)
         target_link_libraries(${network_test} PRIVATE pthread)
         add_test(NAME ${network_test} COMMAND ${network_test})
         set_tests_properties(${network_test} PROPERTIES TIMEOUT 10)
     endforeach()
     target_compile_definitions(deneb-image-network-locale-tests PRIVATE DENEB_IMAGE_BOOT)
+    target_compile_definitions(deneb-installed-network-locale-tests PRIVATE DENEB_IMAGE_BOOT DENEB_USB_MEDIA)
 
     foreach(df_test IN ITEMS deneb-digital-factory-status-tests deneb-image-digital-factory-status-tests)
         add_executable(${df_test} tests/test_digital_factory_status.c src/locale.c)
@@ -578,7 +587,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     endforeach()
     target_compile_definitions(deneb-factory-reset-tests PRIVATE DENEB_RESET_CONTROLLER_FIXTURE)
 
-    add_executable(deneb-usb-tests tests/test_usb_media.c ../common/print/diagnostics_export.c)
+    add_executable(deneb-usb-tests tests/test_usb_media.c ../common/print/diagnostics_export.c
+        ../common/print/material_catalog.c)
     target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_link_libraries(deneb-usb-tests PRIVATE m pthread)
     add_test(NAME deneb-usb-tests COMMAND deneb-usb-tests)
@@ -655,6 +665,23 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         target_compile_options(${test} PRIVATE -ffunction-sections -fdata-sections)
         target_link_options(${test} PRIVATE -Wl,--gc-sections)
     endforeach()
+
+    # The installed Set Material import, with the USB child replaced.
+    add_executable(deneb-set-material-import-tests tests/test_set_material_import.c
+        src/locale.c src/settings_store.c
+        ../common/print/material_catalog.c ../common/print/print_profile.c
+        ../common/print/print_job_file.c ../common/print/print_job_review.c
+        ../common/print/print_state_rules.c ../common/print/sha256.c)
+    target_include_directories(deneb-set-material-import-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-set-material-import-tests PRIVATE
+        DENEB_IMAGE_STORAGE DENEB_USB_MEDIA LOCALE_DIR="."
+        DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
+        DENEB_SETTINGS_UCI="./uci")
+    target_compile_options(deneb-set-material-import-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(deneb-set-material-import-tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(deneb-set-material-import-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-set-material-import-tests COMMAND deneb-set-material-import-tests)
+    set_tests_properties(deneb-set-material-import-tests PROPERTIES TIMEOUT 20)
 
     add_executable(deneb-screen-presentation-tests
         ../common/print/print_job_review.c ../common/print/sha256.c

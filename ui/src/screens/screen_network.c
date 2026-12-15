@@ -273,6 +273,9 @@ static void import_wifi_cb(lv_event_t *e)
         set_status_text(locale_get("network.import_running"));
         return;
     }
+#ifndef NET_USB_IMPORT_CHILD
+    /* Only an already mounted drive can be checked here. The installed
+     * image mounts it in the worker, which reports a missing drive. */
     char path[160];
     wifi_result_t res = wifi_setup_find_config(path, sizeof(path));
     if (res == WIFI_ERR_NO_USB) {
@@ -283,6 +286,7 @@ static void import_wifi_cb(lv_event_t *e)
         set_status_text(locale_get("network.no_wifi_txt"));
         return;
     }
+#endif
     set_status_text(locale_get("network.importing"));
     import_is_eth = false;
     if (!start_job(&import_timer, import_poll_timer_cb, import_thread, false))
@@ -300,6 +304,7 @@ static void import_eth_cb(lv_event_t *e)
         set_status_text(locale_get("network.import_running"));
         return;
     }
+#ifndef NET_USB_IMPORT_CHILD
     char path[160];
     eth_result_t res = eth_setup_find_config(path, sizeof(path));
     if (res == ETH_ERR_NO_USB) {
@@ -310,6 +315,7 @@ static void import_eth_cb(lv_event_t *e)
         set_status_text(locale_get("network.no_eth_txt"));
         return;
     }
+#endif
     set_status_text(locale_get("network.importing_eth"));
     import_is_eth = true;
     if (!start_job(&import_timer, import_poll_timer_cb, import_thread, false))

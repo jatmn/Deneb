@@ -113,6 +113,14 @@ choose a built-in material. **Unknown** means the saved profile could
 not be found. Reinsert the approved card and tap the refresh icon to look
 it up again.
 
+**Import Material**, at the bottom of Set Material, adds material profiles
+(files ending in `.fdm_material`, `.xml` or `.material`) from a FAT USB
+drive to the catalog on the card. It looks up to four folders deep, skips
+hidden files and never follows links. It saves at most 256 profiles. The
+touchscreen mounts the drive read-only only while it reads. Close **Print
+from USB** first; while it is open, the import asks you to. If any profile
+is refused, the import reports how many were saved.
+
 Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value. UFP previews
 cannot start a local print. Export plain G-code for local use.

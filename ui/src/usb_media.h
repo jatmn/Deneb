@@ -24,6 +24,13 @@ int usb_update_child(const char *drive);
  * deneb_export_result_t only after the child has unmounted and exited. */
 int usb_media_export(const char *summary);
 int usb_export_child(const char *summary);
+/* Import child only. Open the root of a private read-only mount of the
+ * drive present now. usb_media_id(root) names that drive. Returns
+ * USB_MEDIA_ABSENT when no FAT drive can be mounted and USB_MEDIA_BUSY when
+ * the partition is already mounted. Release the root before replying. */
+enum { USB_MEDIA_ABSENT = -1, USB_MEDIA_BUSY = -2 };
+int usb_media_import_root(void);
+void usb_media_import_done(int root);
 /* The print service opens a USB job by path and streams it from that
  * descriptor, so Print from USB names one read-only mount while it is open. */
 void usb_media_publish(const atomic_bool *cancel);

@@ -14,9 +14,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Use shared helpers from net_utils. */
-#define parse_config_line net_parse_key_value_line
-
 /* Both platforms use eth0, but name the UCI interface differently. */
 #ifdef DENEB_IMAGE_BOOT
 #define ETHERNET_SECTION "network.lan"
@@ -24,6 +21,7 @@
 #define ETHERNET_SECTION "network.wan"
 #endif
 
+#ifndef NET_USB_IMPORT_CHILD
 /* ------------------------------------------------------------------ */
 /* Find eth.txt on USB                                                 */
 /* ------------------------------------------------------------------ */
@@ -40,62 +38,74 @@ eth_result_t eth_setup_find_config(char *path_out, int path_size)
         return ETH_ERR_NO_FILE;
     }
 }
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Parse eth.txt                                                       */
 /* ------------------------------------------------------------------ */
 
-eth_result_t eth_setup_parse(const char *path, eth_config_t *cfg)
+enum {
+    FIELD_IP = 1u << 0, FIELD_NETMASK = 1u << 1, FIELD_GATEWAY = 1u << 2,
+    FIELD_DNS = 1u << 3, FIELD_NTP = 1u << 4, FIELD_HOSTNAME = 1u << 5,
+};
+
+static bool is_key(const char *key, const char *const *names)
 {
-    FILE *fp;
+    for (; *names; ++names)
+        if (!strcmp(key, *names))
+            return true;
+    return false;
+}
+
+static bool store_setting(eth_config_t *cfg, const char *key, const char *val, unsigned *seen)
+{
+    static const char *const ip[] = {"ip", "ip_address", "ipaddress", "static_ip", NULL};
+    static const char *const netmask[] = {"netmask", "mask", "subnet", NULL};
+    static const char *const gateway[] = {"gateway", "gw", "router", NULL};
+    static const char *const dns[] = {"dns", "nameserver", "dns_server", NULL};
+    static const char *const ntp[] = {"ntp", "ntp_server", "ntpserver", "timeserver", "time_server", NULL};
+    static const char *const hostname[] = {"hostname", "host", "name", "device_name", "printer_name", NULL};
+
+    if (is_key(key, ip))
+        return net_take(cfg->ip_address, sizeof(cfg->ip_address), val, seen, FIELD_IP);
+    if (is_key(key, netmask))
+        return net_take(cfg->netmask, sizeof(cfg->netmask), val, seen, FIELD_NETMASK);
+    if (is_key(key, gateway))
+        return net_take(cfg->gateway, sizeof(cfg->gateway), val, seen, FIELD_GATEWAY);
+    if (is_key(key, dns))
+        return net_take(cfg->dns, sizeof(cfg->dns), val, seen, FIELD_DNS);
+    if (is_key(key, ntp))
+        return net_take(cfg->ntp_server, sizeof(cfg->ntp_server), val, seen, FIELD_NTP);
+    if (is_key(key, hostname))
+        return net_take(cfg->hostname, sizeof(cfg->hostname), val, seen, FIELD_HOSTNAME);
+    /* Unknown keys are ignored, so newer files still import. */
+    return true;
+}
+
+eth_result_t eth_setup_parse_text(const char *text, size_t length, eth_config_t *cfg)
+{
     char line[ETH_SETUP_MAX_LINE];
+    char *key, *val;
+    unsigned seen = 0;
+    int rc;
 
     memset(cfg, 0, sizeof(*cfg));
-
-    fp = fopen(path, "r");
-    if (!fp)
-        return ETH_ERR_NO_FILE;
-
-    while (fgets(line, sizeof(line), fp)) {
-        char *key;
-        char *val;
-        if (!parse_config_line(line, &key, &val))
-            continue;
-
-        if (strcmp(key, "ip") == 0 ||
-            strcmp(key, "ip_address") == 0 ||
-            strcmp(key, "ipaddress") == 0 ||
-            strcmp(key, "static_ip") == 0) {
-            strncpy(cfg->ip_address, val, sizeof(cfg->ip_address) - 1);
-        } else if (strcmp(key, "netmask") == 0 ||
-                   strcmp(key, "mask") == 0 ||
-                   strcmp(key, "subnet") == 0) {
-            strncpy(cfg->netmask, val, sizeof(cfg->netmask) - 1);
-        } else if (strcmp(key, "gateway") == 0 ||
-                   strcmp(key, "gw") == 0 ||
-                   strcmp(key, "router") == 0) {
-            strncpy(cfg->gateway, val, sizeof(cfg->gateway) - 1);
-        } else if (strcmp(key, "dns") == 0 ||
-                   strcmp(key, "nameserver") == 0 ||
-                   strcmp(key, "dns_server") == 0) {
-            strncpy(cfg->dns, val, sizeof(cfg->dns) - 1);
-        } else if (strcmp(key, "ntp") == 0 ||
-                   strcmp(key, "ntp_server") == 0 ||
-                   strcmp(key, "ntpserver") == 0 ||
-                   strcmp(key, "timeserver") == 0 ||
-                   strcmp(key, "time_server") == 0) {
-            strncpy(cfg->ntp_server, val, sizeof(cfg->ntp_server) - 1);
-        } else if (strcmp(key, "hostname") == 0 ||
-                   strcmp(key, "host") == 0 ||
-                   strcmp(key, "name") == 0 ||
-                   strcmp(key, "device_name") == 0 ||
-                   strcmp(key, "printer_name") == 0) {
-            strncpy(cfg->hostname, val, sizeof(cfg->hostname) - 1);
+    const char *cursor = net_skip_bom(text, &length), *end = cursor + length;
+    while ((rc = net_next_setting(&cursor, end, line, sizeof(line), &key, &val)) > 0)
+        if (!store_setting(cfg, key, val, &seen)) {
+            rc = -1;
+            break;
         }
-        /* Unknown keys silently ignored */
+    if (rc < 0 ||
+        (cfg->ip_address[0] && !net_valid_ipv4(cfg->ip_address)) ||
+        (cfg->netmask[0] && !net_valid_ipv4(cfg->netmask)) ||
+        (cfg->gateway[0] && !net_valid_ipv4(cfg->gateway)) ||
+        (cfg->dns[0] && !net_valid_address_list(cfg->dns)) ||
+        (cfg->ntp_server[0] && !net_valid_server_list(cfg->ntp_server)) ||
+        (cfg->hostname[0] && !net_valid_hostname(cfg->hostname))) {
+        memset(cfg, 0, sizeof(*cfg));
+        return ETH_ERR_PARSE;
     }
-
-    fclose(fp);
     cfg->valid = true;
     return ETH_OK;
 }
@@ -197,15 +207,19 @@ eth_result_t eth_setup_apply(const eth_config_t *cfg)
 
 const char *eth_setup_import(char *argument, size_t argument_size)
 {
-    char path[160];
+    char text[NET_CONFIG_MAX_FILE + 1];
+    size_t length;
     eth_config_t cfg;
     argument[0] = '\0';
 
-    eth_result_t res = eth_setup_find_config(path, sizeof(path));
-    if (res != ETH_OK)
-        return res == ETH_ERR_NO_USB ? "network.no_usb" : "network.no_eth_txt";
+    /* Read the whole file first. The drive is unmounted before parsing. */
+    net_usb_config_result_t found = net_read_usb_config("eth.txt", text, sizeof(text), &length);
+    if (found != NET_USB_CONFIG_FOUND)
+        return net_usb_config_error(found, "network.no_eth_txt", "network.eth_parse_error");
 
-    if (eth_setup_parse(path, &cfg) != ETH_OK)
+    eth_result_t res = eth_setup_parse_text(text, length, &cfg);
+    net_forget(text, sizeof(text));
+    if (res != ETH_OK)
         return "network.eth_parse_error";
 
     switch (eth_setup_apply(&cfg)) {

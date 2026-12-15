@@ -20,6 +20,7 @@
 #include <linux/mount.h>
 #include <linux/stat.h>
 #include <sys/syscall.h>
+#include <sys/un.h>
 #include <sys/ioctl.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -58,8 +59,14 @@ static bool same_object(int fd, int reference)
            actual.st_ino == expected.st_ino;
 }
 
+/* Imports open files below the root. Model them on the same mount. */
+static bool import_tree;
+static ino_t foreign_ino;
 static bool on_usb(int fd)
 {
+    struct stat root, file;
+    if (import_tree && fd != alternate_mount && !fstat(usb_file, &root) && !fstat(fd, &file))
+        return root.st_dev == file.st_dev && file.st_ino != foreign_ino;
     return fd != alternate_mount && same_object(fd, usb_file);
 }
 
@@ -228,8 +235,31 @@ static long mock_syscall(long call, ...)
 #define ioctl mock_ioctl
 #define syscall mock_syscall
 #define umount2 mock_umount2
+/* Model a drive replaced after an import has read its files. */
+static bool swap_after_read;
+static void import_hook(void)
+{
+    if (swap_after_read)
+        sequence_text = "101\n";
+}
+#define DENEB_USB_IMPORT_TEST_HOOK import_hook
 #include "../src/usb_media.c"
+/* Change a name between its check and its open, once. */
+static void (*before_open)(void);
+static int mock_openat(int dir, const char *name, int flags)
+{
+    void (*change)(void) = before_open;
+    before_open = NULL;
+    if (change)
+        change();
+    return openat(dir, name, flags);
+}
+#define openat mock_openat
+#include "../src/usb_import.c"
+#undef openat
 #undef open
+#undef fopen
+#undef lstat
 
 static void expect_identity(unsigned long long expected)
 {
@@ -454,6 +484,320 @@ static void check_publish(void)
     assert(!close(usb_file));
 }
 
+/* Imports: a temporary directory stands in for the drive's root. */
+static void put(const char *name, const char *data, size_t size)
+{
+    int fd = open(name, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    assert(fd >= 0 && write(fd, data, size) == (ssize_t)size && !close(fd));
+}
+
+static void put_text(const char *name, const char *text) { put(name, text, strlen(text)); }
+
+/* wifi.txt moves to held.txt. A link to it, or a copy, takes its name. */
+static void swap_link(void)
+{
+    assert(!rename("wifi.txt", "held.txt") && !symlink("held.txt", "wifi.txt"));
+}
+
+static void swap_file(void)
+{
+    char data[USB_IMPORT_TEXT_MAX];
+    int fd = open("wifi.txt", O_RDONLY);
+    ssize_t n = fd >= 0 ? read(fd, data, sizeof(data)) : -1;
+    assert(n > 0 && !close(fd) && !rename("wifi.txt", "held.txt"));
+    put("wifi.txt", data, (size_t)n);
+}
+
+/* Every failed or refused import leaves nothing mounted and no descriptor. */
+static void expect_unmounted(unsigned fds, bool mounted)
+{
+    if (mounted)
+        expect_released();
+    else
+        assert(volume_fd == -1);
+    assert(!scan_mount && !scan_disk && import_volume == -1 && open_fds() == fds);
+}
+
+/* Absent, not FAT, replaced while mounting and already mounted. */
+static void fail_mount(int i)
+{
+    fresh_child(i == 3 ? MOUNTED : ROOT);
+    swap_disk = i == 0;
+    fail_create = i == 1;
+    if (i == 2)
+        sequence_text = NULL;
+}
+
+static const int mount_failures[] = {
+    USB_IMPORT_NO_DRIVE, USB_IMPORT_NO_DRIVE, USB_IMPORT_NO_DRIVE, USB_IMPORT_BUSY
+};
+
+static void check_text_import(void)
+{
+    char dir[] = "./text-XXXXXX";
+    assert(mkdtemp(dir) && !chdir(dir));
+    usb_file = open(".", O_RDONLY | O_DIRECTORY);
+    assert(usb_file >= 0);
+    import_tree = true;
+    unsigned fds = open_fds();
+    struct text_reply reply;
+    static const char wifi[] = "ssid=Fixture\npassword=fixture key\n";
+    put_text("wifi.txt", wifi);
+    put_text("eth.txt", "ip=192.0.2.80\n");
+
+    /* Both network files, read whole through a read-only mount. */
+    fresh_child(ROOT);
+    assert(read_text("wifi.txt", &reply) == USB_IMPORT_OK && reply.length == sizeof(wifi) - 1);
+    assert(!memcmp(reply.data, wifi, reply.length));
+    expect_unmounted(fds, true);
+    fresh_child(ROOT);
+    assert(read_text("eth.txt", &reply) == USB_IMPORT_OK && reply.length == 14);
+    expect_unmounted(fds, true);
+
+    for (int i = 0; i < 4; ++i) {
+        fail_mount(i);
+        assert(read_text("wifi.txt", &reply) == mount_failures[i] && !reply.length);
+        expect_unmounted(fds, !i);
+    }
+
+    /* A drive replaced during the read never passes on its bytes. */
+    fresh_child(ROOT);
+    swap_after_read = true;
+    assert(read_text("wifi.txt", &reply) == USB_IMPORT_FAILED && !reply.length);
+    swap_after_read = false;
+    for (size_t i = 0; i < sizeof(reply.data); ++i)
+        assert(!reply.data[i]);
+    expect_unmounted(fds, true);
+
+    /* Exactly the limit, then one byte more. */
+    char big[USB_IMPORT_TEXT_MAX + 1];
+    memset(big, '#', sizeof(big));
+    put("limit.txt", big, USB_IMPORT_TEXT_MAX);
+    put("large.txt", big, sizeof(big));
+    fresh_child(ROOT);
+    assert(read_text("limit.txt", &reply) == USB_IMPORT_OK && reply.length == USB_IMPORT_TEXT_MAX);
+    expect_unmounted(fds, true);
+    fresh_child(ROOT);
+    assert(read_text("large.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
+    expect_unmounted(fds, true);
+
+    /* Never a link, even to a file on the drive, nor a FIFO or folder. */
+    char secret[PATH_MAX];
+    assert(getcwd(secret, sizeof(secret)) && strlen(secret) + 12 < sizeof(secret));
+    strcat(secret, "/../secret");
+    put_text("../secret", "ssid=outside\n");
+    assert(!symlink(secret, "outside.txt") && !symlink("wifi.txt", "inside.txt"));
+    assert(!mkfifo("fifo.txt", 0600) && !mkdir("folder.txt", 0700));
+    const char *refused[] = {"outside.txt", "inside.txt", "fifo.txt", "folder.txt"};
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
+        fresh_child(ROOT);
+        assert(read_text(refused[i], &reply) == USB_IMPORT_INVALID && !reply.length);
+        expect_unmounted(fds, true);
+    }
+    fresh_child(ROOT);
+    assert(read_text("absent.txt", &reply) == USB_IMPORT_NO_FILE && !reply.length);
+    expect_unmounted(fds, true);
+
+    /* A socket is refused before any open. */
+    int unix_socket = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_un address = {.sun_family = AF_UNIX, .sun_path = "socket.txt"};
+    assert(unix_socket >= 0 && !bind(unix_socket, (struct sockaddr *)&address, sizeof(address)) &&
+           !close(unix_socket));
+    fresh_child(ROOT);
+    assert(read_text("socket.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
+    expect_unmounted(fds, true);
+    assert(!unlink("socket.txt"));
+
+    /* A name changed after its check: to a link to the same file, or to
+     * another file of the same size. Both are refused. */
+    for (int i = 0; i < 2; ++i) {
+        before_open = i ? swap_file : swap_link;
+        fresh_child(ROOT);
+        assert(read_text("wifi.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
+        assert(!before_open);
+        expect_unmounted(fds, true);
+        assert(!unlink("wifi.txt") && !rename("held.txt", "wifi.txt"));
+    }
+
+    /* A file the mount check places elsewhere is refused. */
+    struct stat held;
+    assert(!stat("eth.txt", &held));
+    foreign_ino = held.st_ino;
+    fresh_child(ROOT);
+    assert(read_text("eth.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
+    expect_unmounted(fds, true);
+    foreign_ino = 0;
+
+    /* Only plain names in the root. These never mount anything. */
+    const char *names[] = {NULL, "", ".wifi.txt", "../secret", "sub/wifi.txt",
+                           "0123456789012345678901234567890123456789012345678901234567890123"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        fresh_child(ROOT);
+        assert(read_text(names[i], &reply) == USB_IMPORT_INVALID);
+        expect_unmounted(fds, false);
+    }
+
+    /* The touchscreen side: one real child each, nothing left running. */
+    char text[USB_IMPORT_TEXT_MAX + 1];
+    size_t length;
+    assert(usb_import_text("wifi.txt", text, sizeof(text), &length) == USB_IMPORT_OK);
+    assert(length == sizeof(wifi) - 1 && !strcmp(text, wifi) && !text_pending);
+    assert(usb_import_text("inside.txt", text, sizeof(text), &length) == USB_IMPORT_INVALID &&
+           !length && !text[0] && !text_pending);
+    assert(usb_import_text("absent.txt", text, sizeof(text), &length) == USB_IMPORT_NO_FILE &&
+           !text_pending);
+    assert(usb_import_text("../secret", text, sizeof(text), &length) == USB_IMPORT_INVALID);
+    assert(usb_import_text("wifi.txt", text, USB_IMPORT_TEXT_MAX, &length) == USB_IMPORT_FAILED);
+    assert(open_fds() == fds);
+
+    const char *files[] = {"wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
+                           "outside.txt", "inside.txt", "fifo.txt"};
+    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i)
+        assert(!unlink(files[i]));
+    assert(!rmdir("folder.txt") && !close(usb_file) && !chdir("..") && !rmdir(dir));
+    import_tree = false;
+}
+
+#define GUID_A "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9"
+#define GUID_B "0e01be8c-e425-4fb1-b4a3-b79f255f1db9"
+#define GUID_C "44a029e6-e31b-4c9e-a12f-9282e29a92ff"
+
+static void put_profile(const char *name, const char *guid, int version, const char *labels)
+{
+    char xml[512];
+    int n = snprintf(xml, sizeof(xml), "<fdmmaterial><metadata><GUID>%s</GUID><version>%d</version>"
+                     "%s</metadata></fdmmaterial>", guid, version, labels);
+    assert(n > 0 && (size_t)n < sizeof(xml));
+    put(name, xml, (size_t)n);
+}
+
+static const deneb_material_record_t *find_record(const usb_material_import_t *reply, const char *guid)
+{
+    for (unsigned i = 0; i < reply->count; ++i)
+        if (!strcasecmp(reply->records[i].guid, guid))
+            return &reply->records[i];
+    return NULL;
+}
+
+static void check_material_import(void)
+{
+    char dir[] = "./materials-XXXXXX";
+    assert(mkdtemp(dir) && !chdir(dir));
+    usb_file = open(".", O_RDONLY | O_DIRECTORY);
+    assert(usb_file >= 0);
+    import_tree = true;
+    unsigned fds = open_fds();
+    static usb_material_import_t reply;
+
+    /* Labels, aliases by GUID case, the depth limit and ignored names. */
+    put_profile("a.xml.fdm_material", GUID_A, 1,
+                "<name><brand>Acme</brand><material>PLA</material><color>Red</color></name>");
+    assert(!mkdir("sub", 0700) && !mkdir("d1", 0700) && !mkdir("d1/d2", 0700) &&
+           !mkdir("d1/d2/d3", 0700) && !mkdir("d1/d2/d3/d4", 0700) && !mkdir("d1/d2/d3/d4/d5", 0700));
+    put_profile("sub/upper.fdm_material", "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9", 3, "");
+    put_profile("sub/b.material", GUID_B, 2, "");
+    put_profile("d1/d2/d3/d4/deep.xml", GUID_C, 1, "");
+    put_profile("d1/d2/d3/d4/d5/deeper.xml", "11111111-2222-3333-4444-555555555555", 1, "");
+    put_profile(".hidden.xml", "22222222-2222-3333-4444-555555555555", 1, "");
+    put_text("notes.txt", "not a profile");
+    put_text("bad.xml", "<fdmmaterial><GUID>../bad</GUID><version>1</version></fdmmaterial>");
+    /* A GUID beyond the importer's 128 KiB read window is refused. */
+    static char late[132 * 1024];
+    memset(late, ' ', sizeof(late));
+    memcpy(late + 129 * 1024, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
+    put("late.xml", late, sizeof(late));
+    char target[PATH_MAX];
+    assert(getcwd(target, sizeof(target)) && strlen(target) + 32 < sizeof(target));
+    strcat(target, "/a.xml.fdm_material");
+    assert(!symlink(target, "link.xml") && !symlink("sub", "folder.xml") && !mkfifo("fifo.xml", 0600));
+
+    fresh_child(ROOT);
+    read_materials(&reply);
+    assert(reply.status == USB_IMPORT_OK && reply.count == 3);
+    /* bad, late, the file link, the folder link and the FIFO. */
+    assert(reply.refused == 5);
+    const deneb_material_record_t *a = find_record(&reply, GUID_A);
+    assert(a && a->version == 3 && !a->brand[0]);
+    assert(find_record(&reply, GUID_B)->version == 2 && find_record(&reply, GUID_C)->version == 1);
+    expect_unmounted(fds, true);
+
+    for (int i = 0; i < 4; ++i) {
+        fail_mount(i);
+        read_materials(&reply);
+        assert(reply.status == mount_failures[i] && !reply.count && !reply.refused);
+        expect_unmounted(fds, !i);
+    }
+    fresh_child(ROOT);
+    swap_after_read = true;
+    read_materials(&reply);
+    swap_after_read = false;
+    assert(reply.status == USB_IMPORT_FAILED && !reply.count && !reply.refused);
+    expect_unmounted(fds, true);
+
+    /* Through a real child, then saved by the caller with the drive gone. */
+    assert(!unlink("link.xml") && !unlink("folder.xml") && !unlink("fifo.xml") &&
+           !unlink("bad.xml") && !unlink("late.xml"));
+    assert(usb_import_materials(&reply) == USB_IMPORT_OK && reply.count == 3 && !reply.refused);
+    assert(!material_pending && open_fds() == fds);
+    for (unsigned i = 0; i < reply.count; ++i)
+        assert(!deneb_material_catalog_store_record(&reply.records[i], "../catalog"));
+    deneb_material_record_t record;
+    int catalog = open("../catalog", O_RDONLY | O_DIRECTORY);
+    assert(catalog >= 0);
+    /* The newer alias wins, with its own spelling. */
+    assert(!deneb_material_catalog_read(catalog, "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9.json", &record) &&
+           record.version == 3);
+    assert(!deneb_material_catalog_read(catalog, GUID_B ".json", &record) && record.version == 2);
+    assert(!deneb_material_catalog_read(catalog, GUID_C ".json", &record) && !close(catalog));
+
+    /* The store checks each field again. */
+    record = reply.records[0];
+    record.version = -1;
+    assert(deneb_material_catalog_store_record(&record, "../catalog") < 0);
+    record = reply.records[0];
+    memset(record.guid, 'a', sizeof(record.guid));
+    assert(deneb_material_catalog_store_record(&record, "../catalog") < 0);
+    record = reply.records[0];
+    strcpy(record.guid, "../../escape-0000-0000-0000-000000000000");
+    assert(deneb_material_catalog_store_record(&record, "../catalog") < 0);
+    record = reply.records[0];
+    memset(record.color, 'c', sizeof(record.color));
+    assert(deneb_material_catalog_store_record(&record, "../catalog") < 0);
+    record = reply.records[0];
+    strcpy(record.brand, "Bad\"label");
+    strcpy(record.type, "PLA");
+    strcpy(record.color, "Red");
+    assert(!deneb_material_catalog_store_record(&record, "../catalog"));
+
+    /* The catalog limit, through one reply of the full size. */
+    assert(!system("rm -rf -- a.xml.fdm_material sub d1 .hidden.xml notes.txt"));
+    assert(!mkdir("many", 0700));
+    for (int i = 0; i <= DENEB_MATERIAL_CARD_LIMIT; ++i) {
+        char name[48], guid[40];
+        snprintf(name, sizeof(name), "many/%03d.xml", i);
+        snprintf(guid, sizeof(guid), "%08x-0000-4000-8000-000000000000", i + 1);
+        put_profile(name, guid, 1, "");
+    }
+    assert(usb_import_materials(&reply) == USB_IMPORT_OK);
+    assert(reply.count == DENEB_MATERIAL_CARD_LIMIT && reply.refused == 1 && !material_pending);
+
+    /* The entry limit stops the walk and reports it. */
+    assert(!mkdir("crowd", 0700));
+    for (int i = 0; i < USB_IMPORT_MATERIAL_ENTRIES; ++i) {
+        char name[48];
+        snprintf(name, sizeof(name), "crowd/%05d", i);
+        put_text(name, "");
+    }
+    fresh_child(ROOT);
+    read_materials(&reply);
+    assert(reply.status == USB_IMPORT_OK && reply.refused >= 1);
+    expect_unmounted(fds, true);
+    import_tree = false;
+    assert(!close(usb_file) && !chdir(".."));
+    char command[160];
+    snprintf(command, sizeof(command), "rm -rf -- '%s' catalog", dir + 2);
+    assert(!system(command));
+}
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--usb-identity")) {
@@ -470,6 +814,15 @@ int main(int argc, char **argv)
         writable = argc == 3;
         publishing = !writable;
         return writable ? usb_export_child(argv[2]) : usb_publish_child();
+    }
+    if ((argc == 3 && !strcmp(argv[1], "--usb-read")) ||
+        (argc == 2 && !strcmp(argv[1], "--usb-materials"))) {
+        FILE *device = tmpfile();
+        assert(device);
+        partition_file = fileno(device);
+        usb_file = open(".", O_RDONLY | O_DIRECTORY);
+        import_tree = true;
+        return argc == 3 ? usb_text_child(argv[2]) : usb_materials_child();
     }
     check_identity_timeout();
     char path[128];
@@ -536,5 +889,7 @@ int main(int argc, char **argv)
     assert(!close(fd) && !close(usb_file) && !fclose(other));
     check_export();
     check_publish();
+    check_text_import();
+    check_material_import();
     assert(!fclose(device));
 }
