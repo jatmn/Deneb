@@ -71,7 +71,10 @@ Step 1 matters. RFC 8032 requires `S < L`, and `openssl` enforces it.
 `usign` does not: adding `L` to a valid `S` gives a second signature that
 `usign` accepts. With step 1 removed, the cross-check below failed on that
 fixture: the `usign` path gave `deneb-signed-valid` and `openssl` gave
-`deneb-bad-signature`. With step 1 in place the two agree.
+`deneb-bad-signature`. With step 1 in place the two agree on every
+fixture. The fixtures vary only `S`. RFC 8032 also refuses non-canonical
+encodings of `R` and the key, and no fixture covers those. They cannot
+change the signed bytes, so they are not a forgery path.
 
 The classifier verifies before it reads the metadata length, version,
 layout or profile, as before. The trust anchor never comes from the file.
@@ -121,8 +124,11 @@ arithmetic alone. The printer's 580 MHz MIPS 24KEc computes SHA-512 with
 32-bit registers. An estimated 70–140 cycles per byte gives about 4–8 s
 for a full-partition file and about 1–2 s for a 6 MB image, plus the USB
 reading and two CRC passes. This is not measured. The update scan child
-now has 30 s (`DENEB_UPDATE_SCAN_TIMEOUT_MS`). The other USB children
-keep 4 s.
+now has 30 s (`DENEB_UPDATE_SCAN_TIMEOUT_MS`) for the whole stick. The
+other USB children keep 4 s. At the top of the estimate, four
+full-partition Deneb files on one stick would exceed it, and every scan
+would end as **USB scan incomplete**. Measure before relying on the
+limit.
 
 ## Host tests
 
@@ -171,7 +177,8 @@ All 25 UI tests passed. The cross-check passed for all 17 files with
 
 ## Remaining work
 
-- Measure the scan time for a Deneb image and a stock file on the printer.
+- Measure the scan time for a Deneb image and a stock file on the printer,
+  and set the 30 s scan limit from it.
 - Make the release key offline, supply its public half to release builds
   and sign releases offline. That needs the owner.
 - Build the installer: copy to private storage, verify that copy, then

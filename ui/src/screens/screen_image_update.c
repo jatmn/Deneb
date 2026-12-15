@@ -3,7 +3,7 @@
  * the shared classifier. It reads headers and trailers, and hashes in full
  * only a file with the exact size and magic of a recorded UltiMaker
  * release. A Deneb file is authenticated with usign and the image's trusted
- * key before anything else in it is read. No result permits extraction,
+ * key before its record, metadata or payload is read. No result permits extraction,
  * installation or execution from here.
  */
 #include "install_file.h"
@@ -129,8 +129,8 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 pread(file, marker, sizeof(marker), st.st_size - trailer) == sizeof(marker);
             enum install_file_kind kind = valid ? install_file_identify(file, (uint64_t)st.st_size)
                                                 : INSTALL_FILE_UNKNOWN;
-            /* The classifier checks the signature before it reads anything
-             * else in a Deneb file. A check that cannot run gives no
+            /* The classifier checks the signature before it reads the
+             * record, metadata or payload of a Deneb file. A check that cannot run gives no
              * verdict: the scan is incomplete. */
             if (kind == INSTALL_FILE_DENEB_UNVERIFIED) {
                 struct install_file_usign usign = {DENEB_USIGN, DENEB_UPDATE_KEY, false};
@@ -236,7 +236,6 @@ static lv_obj_t *label, *notice, *scan_button;
 static void show_found(int found)
 {
     static const struct { enum install_file_kind kind; const char *key; } refused[] = {
-        {INSTALL_FILE_DENEB_UNVERIFIED, "update.deneb"},
         {INSTALL_FILE_DENEB_BAD_SIGNATURE, "update.bad_signature"},
         {INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, "update.wrong_board"},
         {INSTALL_FILE_RAW_OPENWRT, "update.openwrt"},
