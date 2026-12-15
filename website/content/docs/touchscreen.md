@@ -42,8 +42,10 @@ If the wait continues, unplug and reinsert the stick. Deneb
 can scan it again while one earlier read is still stuck. If two reads
 stall, the next scan waits for one to finish.
 
-In the interactive RAM preview, choose **Maintenance → Update Firmware → Scan USB**
-to check the first FAT partition for install files. The scan is read-only.
+On the installed image and in the interactive RAM preview, choose
+**Maintenance → Update Firmware → Scan USB** to check the first FAT
+partition for install files. The touchscreen mounts the stick read-only
+for the scan and releases it afterwards.
 Keep at most 128 files and folders at the top level of the stick, including
 unrelated items. If you see **USB scan incomplete**, check the stick and
 tap **Scan USB** again. The scan looks at each file's content, not its
@@ -51,7 +53,7 @@ name. It names the kinds it finds and refuses them: Deneb images, OpenWrt
 images without a Deneb signature, old `.deneb` packages and files built for
 another printer or flash layout. A file that matches a recorded checksum of
 UltiMaker 1.5.3 firmware gets a red warning. Checking such a file reads all
-of it, so the preview can report **USB scan incomplete** instead. This
+of it, so the scan can report **USB scan incomplete** instead. This
 screen cannot return the printer to UltiMaker firmware. It cannot yet check
 a Deneb signature, so it cannot confirm that an update is genuine.
 Installation is disabled. This scan has been tested on a computer only.

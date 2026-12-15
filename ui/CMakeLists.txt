@@ -686,7 +686,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-pending.json")
     target_compile_options(deneb-screen-presentation-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-screen-presentation-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system
-        -Wl,--wrap=deneb_pending_job_file_finish_locked)
+        -Wl,--wrap=deneb_pending_job_file_finish_locked
+        -Wl,--wrap=usb_media_publish -Wl,--wrap=usb_media_unpublish)
     target_link_libraries(deneb-screen-presentation-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-screen-presentation-tests
         COMMAND deneb-screen-presentation-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")

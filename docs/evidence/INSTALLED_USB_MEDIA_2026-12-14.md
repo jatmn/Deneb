@@ -104,8 +104,11 @@ fault test covers the shutdown commands.
 
 The [presentation test](../../ui/tests/test_screen_presentation.c) builds
 the screen as the installed image does. The button is enabled, and a tap
-reports the host stub's missing drive. The
-[image policy check](../../image/check-image-policy.sh) requires the
+reports the host stub's missing drive. It also holds a Print screen
+publish open, closes the screen and then lets the mount land. The screen
+raises the publish cancel, the scan worker drops the name, and nothing
+publishes again. Removing the closed flag from `print_destroy` fails it.
+The [image policy check](../../image/check-image-policy.sh) requires the
 export, the print mount child and an empty, real `/mnt/sda1` in the
 installed filesystem. It rejects either of them in the RAM preview.
 
