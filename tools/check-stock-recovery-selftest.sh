@@ -95,7 +95,7 @@ reject_both() {
     reject_dump "$1" --compare-flash
     reject_dump "${2:-$1}" --compare-preboot
 }
-compare_sequence() { compare_flash "$tmp" before.bin preboot.bin --compare-sequence stock after.bin; }
+compare_sequence() { compare_flash "$tmp" before.bin after.bin --compare-sequence stock preboot.bin; }
 reject_sequence() {
     if ( compare_sequence ) > log 2>error; then fail "sequence accepted $1"; fi
     grep -Fq "$1" error || { cat error >&2; fail "expected $1"; }

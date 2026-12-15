@@ -40,12 +40,10 @@ compare_flash() {
     local scratch=$1 before=$2 after=$3 mode=$4 file label
     local size=$((0x2000000)) firmware=$((0x50000)) user=$((0x1f80000))
     local stock_prefix=$((0x1440000)) region=prefix target=${5:-stock}
-    local span=$stock_prefix readback=after preboot
+    local span=$stock_prefix readback=after preboot=${6-}
     local -a captures=(before after)
     if [[ $mode == --compare-sequence ]]; then
         [[ $target == stock ]] || fail 'only stock supports a post-boot prefix comparison'
-        preboot=$3
-        after=$6
         [[ ! $preboot -ef $before && ! $preboot -ef $after ]] || fail 'supply a separate preboot dump'
         captures=(before preboot after)
         readback=preboot
@@ -144,7 +142,12 @@ verify_archive() {
     printf 'PASS: archive and embedded omega2.bin (%d bytes, length 0x%x, CRC-32 %s)\n' "$bytes" "$bytes" "$crc"
     if [[ -n $compare ]]; then
         echo 'File checks only. No hardware action is authorized.'
-        compare_flash "$scratch" "$2" "$3" "$compare" stock "${4-}"
+        if [[ $compare == --compare-sequence ]]; then
+            local before=$2 preboot=$3 after=$4
+            compare_flash "$scratch" "$before" "$after" "$compare" stock "$preboot"
+        else
+            compare_flash "$scratch" "$2" "$3" "$compare"
+        fi
         return
     elif (( $# >= 2 )); then
         check_file "$2" "$bytes" "$raw_sha"
