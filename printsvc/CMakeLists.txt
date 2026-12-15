@@ -403,10 +403,13 @@ if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_slicer_preflight.sh"
             "$<TARGET_FILE:deneb-slicer-preflight>")
         set_tests_properties(deneb-slicer-preflight-tests PROPERTIES TIMEOUT 10)
+        add_executable(deneb-slicer-preview-test tests/test_slicer_preview.c)
+        target_link_libraries(deneb-slicer-preview-test PRIVATE deneb-printsvc-core)
         add_test(NAME deneb-slicer-profile-tests COMMAND "${SH_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_slicer_profiles.sh"
             "$<TARGET_FILE:deneb-slicer-preflight>"
-            "${CMAKE_CURRENT_SOURCE_DIR}/../slicer-profiles")
+            "${CMAKE_CURRENT_SOURCE_DIR}/../slicer-profiles"
+            "$<TARGET_FILE:deneb-slicer-preview-test>")
         set_tests_properties(deneb-slicer-profile-tests PROPERTIES TIMEOUT 20)
     endif()
 endif()

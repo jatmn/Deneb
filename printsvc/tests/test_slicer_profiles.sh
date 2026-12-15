@@ -6,6 +6,7 @@ set -eu
 
 tool=$1
 profiles=$2
+preview=$3
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -77,18 +78,27 @@ check_templates() {
         render "$end" "$1" "$2" "$tmp/end.gcode"
         "$tool" "$tmp/start.gcode" >/dev/null || fail "$label start G-code at $temps"
         "$tool" "$tmp/end.gcode" >/dev/null || fail "$label end G-code at $temps"
-        # A thumbnail block, which the touchscreen preview reads and the
-        # checker skips, the slicer preamble both slicers write after the
-        # start G-code, one extrusion move, then the end G-code.
+        # Both slicers write this preamble after the start G-code. Include
+        # one extrusion move and the end G-code without a preview by default.
         {
-            printf '; thumbnail begin 16x16 32\n'
-            printf '; iVBORw0KGgoAAAANSUhEUgAAABAAAAAQ\n; thumbnail end\n'
             cat "$tmp/start.gcode"
             printf 'G21\nG90\nM82\nG92 E0\nG1 Z0.2 F720\nG1 X100 Y100 E1 F1200\n'
             cat "$tmp/end.gcode"
         } >"$tmp/job.gcode"
         "$tool" --absolute-profile "$tmp/job.gcode" >/dev/null ||
             fail "$label assembled job at $temps"
+        # Simulate optional slicer output with a complete 16x16 RGB PNG.
+        # The top eight rows are red, the bottom eight blue.
+        {
+            printf '%s\n' '; thumbnail begin 16x16 112' \
+                '; iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGklEQVR4nGP4z8BAEiJN9agGYjUM' \
+                '; SkeNPA0Aker/AYCSZqUAAAAASUVORK5CYII=' '; thumbnail end'
+            cat "$tmp/job.gcode"
+        } >"$tmp/preview.gcode"
+        "$tool" --absolute-profile "$tmp/preview.gcode" >/dev/null ||
+            fail "$label preflight with thumbnail at $temps"
+        "$preview" "$tmp/preview.gcode" "$tmp/job.gcode" ||
+            fail "$label thumbnail or fallback at $temps"
     done
     # The end G-code must not home, prime or switch motors off: Deneb does.
     if printf '%s\n' "$end" | grep -Eq 'G28|M84|M18|G280'; then
@@ -171,7 +181,7 @@ if [ -z "${DENEB_PROFILE_MUTANT:-}" ]; then
         if cmp -s "$profiles/$1" "$tmp/mutant/$1"; then
             fail "mutation left $1 unchanged: $2"
         fi
-        if DENEB_PROFILE_MUTANT=1 sh "$0" "$tool" "$tmp/mutant" >/dev/null 2>&1; then
+        if DENEB_PROFILE_MUTANT=1 sh "$0" "$tool" "$tmp/mutant" "$preview" >/dev/null 2>&1; then
             fail "mutation of $1 not detected: $2"
         fi
     }
