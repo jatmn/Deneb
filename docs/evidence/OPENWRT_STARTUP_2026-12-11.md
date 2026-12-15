@@ -1,8 +1,9 @@
 # Deneb startup display and first-run setup
 
-2026-12-11 · Step 5 · Updated 2026-12-12. The full-screen artwork and
+2026-12-11 · Step 5 · Updated 2026-12-15 UTC. The full-screen artwork and
 moving light passed a [supervised visual check](#panel-check) on one
-printer. Interactive setup has **SOURCE + HOST** coverage only.
+printer. [Setup ran in RAM](USB_REVIEW_2026-12-14.md). The interrupted
+save checks below have **HOST** coverage only.
 
 ## Full-screen splash
 
