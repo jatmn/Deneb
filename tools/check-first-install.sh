@@ -76,12 +76,15 @@ if [[ -n $signature && -n $update ]]; then
             rest=${rest#*/}
         done
         [[ -d $staged ]] || fail 'expected a staging directory'
-        # Include dotfiles and names containing newlines. One extra is enough.
-        find "$staged" -mindepth 1 -maxdepth 1 -printf '%f\0' |
-            head -z -n "$((${#members[@]} + 1))" | sort -z > "$scratch/names" ||
+        # Stop at the first unexpected name, including hidden entries.
+        exclude=()
+        for member in "${members[@]}"; do
+            [[ -e $staged/$member || -L $staged/$member ]] || fail 'unexpected staged member names'
+            exclude+=('!' -name "$member")
+        done
+        extra=$(find "$staged" -mindepth 1 -maxdepth 1 "${exclude[@]}" -printf x -quit) ||
             fail 'cannot list staged files'
-        printf '%s\0' "${members[@]}" | sort -z | cmp -s - "$scratch/names" ||
-            fail 'unexpected staged member names'
+        [[ -z $extra ]] || fail 'unexpected staged member names'
     fi
     for member in "${members[@]}"; do
         hash=$(tar -xOf "$expected" "$member" | sha256sum)
@@ -91,7 +94,8 @@ if [[ -n $signature && -n $update ]]; then
                 fail "expected a regular staged file without links: $member"
             # Every member is strictly smaller than its tar archive.
             actual=$(dd if="$file" iflag=nofollow,nonblock,fullblock,count_bytes \
-                bs=64K count="$bytes" status=none | sha256sum)
+                bs=64K count="$bytes" status=none | sha256sum) ||
+                fail "cannot read staged file: $member"
             [[ $actual == "$hash" ]] || fail "staged file differs: $member"
         else
             printf '%s  %s\n' "${hash%% *}" "$member" >> "$scratch/members"

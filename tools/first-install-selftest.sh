@@ -254,6 +254,19 @@ names='unexpected staged member names'
 touch "$staged/"$'.hidden\nfile'
 reject_staged "$names" "${inputs[@]}" "$staged"
 rm "$staged/"$'.hidden\nfile'
+touch "$staged"/extra{1..8}
+reject_staged "$names" "${inputs[@]}" "$staged"
+rm "$staged"/extra{1..8}
+(
+    # The child checker calls this exported function.
+    # shellcheck disable=SC2317
+    dd() {
+        if [[ $1 == "if=./staged copy/update.sh" ]]; then return 1; fi
+        command dd "$@"
+    }
+    export -f dd
+    reject_staged 'cannot read staged file: update.sh' "${inputs[@]}" "$staged"
+)
 mv "$staged/update.sh" saved
 reject_staged "$names" "${inputs[@]}" "$staged"
 cp saved "$staged/UPDATE.SH"
