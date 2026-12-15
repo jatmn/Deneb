@@ -532,6 +532,23 @@ static void test_incomplete_names(void)
         assert(file && fread(data, 1, sizeof(data) - 1, file) && !fclose(file));
         snprintf(expected, sizeof(expected), "{\"guid\":\"%s\",\"version\":1}", guid);
         assert(!strcmp(data, expected) && !leases);
+        /* The installed USB import parses in a child and stores the record. */
+        file = fopen("fixture.xml", "w");
+        assert(file);
+        fprintf(file, "<GUID>%08x-0000-0000-0000-00000000000d</GUID><version>1</version>"
+                      "<name>%s</name>", i, fixtures[i]);
+        assert(!fclose(file));
+        int fd = open("fixture.xml", O_RDONLY);
+        deneb_material_record_t record;
+        assert(fd >= 0 && !deneb_material_catalog_parse_record_fd(fd, &record) && !close(fd));
+        assert(!record.brand[0] && !record.type[0] && !record.color[0]);
+        assert(!deneb_material_catalog_store_record(&record, "profiles") && !leases);
+        snprintf(path, sizeof(path), "profiles/%s.json", record.guid);
+        memset(data, 0, sizeof(data));
+        file = fopen(path, "r");
+        assert(file && fread(data, 1, sizeof(data) - 1, file) && !fclose(file));
+        snprintf(expected, sizeof(expected), "{\"guid\":\"%s\",\"version\":1}", record.guid);
+        assert(!strcmp(data, expected));
     }
     assert(!unlink("fixture.xml"));
     /* The same GUID in another case: version 2 has no names. */

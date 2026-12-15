@@ -60,8 +60,10 @@ Debian host, `cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON
   brand row (`Beta` where `acme` is expected).
 - Incomplete names: four USB-style profiles with a missing color, an empty
   brand, a blank color and an empty material are each stored as
-  `{"guid":…,"version":1}`. None is listed, every row has text, and the
-  `Acme` brand stays one row. A newer identity-only version of a GUID hides
+  `{"guid":…,"version":1}`, both by the host store and by the installed
+  USB import (`deneb_material_catalog_parse_record_fd`, then
+  `deneb_material_catalog_store_record`). None is listed, every row has
+  text, and the `Acme` brand stays one row. A newer identity-only version of a GUID hides
   its older named version.
 - Many profiles: 40 brands list on three pages of 16, 16 and 9 rows, in
   order, with types and colors paged under them. With 264 card profiles the

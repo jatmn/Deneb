@@ -110,7 +110,8 @@ catalog and returns to the first page of brands without changing your
 selection. The picker supports the built-in materials and up to 256
 profiles on the approved microSD card. Only valid profiles with
 displayable brand, type and color appear. A profile that lacks one of
-those names is still saved, but it is not listed.
+those names is stored on the card by its identity only and cannot be
+chosen here.
 If the card becomes unavailable or memory runs low, you can still
 choose a built-in material. **Unknown** means the saved profile could
 not be found. Reinsert the approved card and tap the refresh icon to look
