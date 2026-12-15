@@ -611,6 +611,11 @@ for case in deneb-ui:deneb-image-install-executor deneb-api:deneb-image-install-
     expect_fail "${case%%:*} with ${case#*:}" "image install executor linked in /usr/bin/${case%%:*}" "$installed" "$imf"
     cp "$tmp/program.saved" "$program"
 done
+# Anywhere in the image, such as a library under another name.
+mkdir -p "$installed/usr/lib"
+printf 'deneb-image-install-executor\n' > "$installed/usr/lib/libextra.so"
+expect_fail "library with the install executor" "image install executor linked in /usr/lib/libextra.so" "$installed" "$imf"
+rm "$installed/usr/lib/libextra.so"
 cp "$installed/usr/bin/deneb-ui" "$tmp/program.saved"
 for define in -DDENEB_IMAGE_INSTALL -UDENEB_IMAGE_INSTALL; do
     cc -std=gnu11 -c -I"$script_dir/../common/print" "$define" \

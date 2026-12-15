@@ -382,10 +382,12 @@ Nothing starts during a print, an upload or a pending Stop. On confirm the
 screen takes the exclusive maintenance lock, checks that the copy is
 unchanged and shows **Updating**, which cannot be left. The write runs
 `sysupgrade` with the copy: without flags for a Deneb update, which keeps
-the settings above, and with `-n -F` for UltiMaker firmware. That write is
+the settings above, and with `-n -F` for UltiMaker firmware. If
+`sysupgrade` cannot start, the screen returns to the installer. If it
+runs and fails, the screen stays until a restart. That write is
 compiled only with `DENEB_IMAGE_INSTALL`. No image defines it, and
-`check-image-policy.sh` fails an image whose programs contain the executor
-or name `/sbin/sysupgrade`. Every image shows **Installation is disabled
+`check-image-policy.sh` fails an image with the executor in any file, or
+with a Deneb program that names `/sbin/sysupgrade`. Every image shows **Installation is disabled
 until recovery is proven.** See the
 [install flow record](../docs/evidence/IMAGE_INSTALL_FLOW_2026-12-14.md).
 

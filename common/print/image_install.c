@@ -242,10 +242,10 @@ static bool locked(void)
     return errno == EWOULDBLOCK;
 }
 
-bool image_install_write(int fd, const struct image_install_plan *plan)
+enum image_install_write_result image_install_write(int fd, const struct image_install_plan *plan)
 {
     if (!locked() || !image_install_unchanged(fd, plan))
-        return false;
+        return IMAGE_INSTALL_WRITE_NOT_STARTED;
     /* An update keeps settings as /lib/upgrade/keep.d lists them. UltiMaker
      * firmware takes none, and has no OpenWrt metadata for sysupgrade to
      * check: its exact SHA-256 was checked on this copy instead. */
@@ -257,11 +257,11 @@ bool image_install_write(int fd, const struct image_install_plan *plan)
     pid_t pid;
     if (posix_spawn(&pid, DENEB_SYSUPGRADE, NULL, NULL, plan->verdict == IMAGE_INSTALL_STOCK ? stock : update,
                     env))
-        return false;
+        return IMAGE_INSTALL_WRITE_NOT_STARTED;
     int status;
     while (waitpid(pid, &status, 0) < 0)
         if (errno != EINTR)
-            return false;
-    return WIFEXITED(status) && !WEXITSTATUS(status);
+            return IMAGE_INSTALL_WRITE_FAILED;
+    return WIFEXITED(status) && !WEXITSTATUS(status) ? IMAGE_INSTALL_WRITE_DONE : IMAGE_INSTALL_WRITE_FAILED;
 }
 #endif

@@ -74,9 +74,16 @@ void image_install_discard(int private_fd);
 /* The executor. No image build defines DENEB_IMAGE_INSTALL, and the image
  * policy check fails when a Deneb binary links it. Call only while holding
  * the exclusive maintenance lock. It hands the checked copy to OpenWrt's
- * sysupgrade once: an update keeps settings, UltiMaker firmware does not. */
+ * sysupgrade once: an update keeps settings, UltiMaker firmware does not.
+ * NOT_STARTED means sysupgrade never ran, so nothing was stopped; FAILED
+ * means it ran and did not succeed. */
+enum image_install_write_result {
+    IMAGE_INSTALL_WRITE_NOT_STARTED,
+    IMAGE_INSTALL_WRITE_FAILED,
+    IMAGE_INSTALL_WRITE_DONE,
+};
 #ifdef DENEB_IMAGE_INSTALL
-bool image_install_write(int private_fd, const struct image_install_plan *plan);
+enum image_install_write_result image_install_write(int private_fd, const struct image_install_plan *plan);
 #endif
 
 #endif
