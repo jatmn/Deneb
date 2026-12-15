@@ -116,11 +116,12 @@ as a safety or release blocker does.
 3. Material browser depth
 
    Stock browses materials by brand, type, and color. Deneb sets Generic
-   materials and imports profiles from USB. Development builds now browse
-   the Generic and imported profiles the same way, in alphabetical order,
-   and save the choice through Set Material. This is **HOST** evidence
-   ([record](evidence/MATERIAL_BROWSER_2026-12-14.md)); it still needs a
-   check on the image with a real card.
+   materials and imports profiles from USB. The interactive build now
+   browses the Generic and imported profiles the same way, in alphabetical
+   order, and saves the choice through Set Material. The image is built
+   from the same Set Material screen. Both are **HOST** evidence only
+   ([record](evidence/MATERIAL_BROWSER_2026-12-14.md)); the image still
+   needs a check with a real card.
 
 4. Startup and status pages
 
