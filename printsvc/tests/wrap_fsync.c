@@ -28,9 +28,12 @@ int __wrap_fsync(int fd)
         }
         if (S_ISREG(st.st_mode) && !strcmp(fault, "stop-after-sync"))
             _exit(__real_fsync(fd) == 0 ? 99 : 98);
+        const char *stage = DENEB_MOTION_FW_DIR "/.motion-controller-firmware.sha256.new";
+        if (S_ISREG(st.st_mode) && !strcmp(fault, "link-stage") &&
+            link(stage, DENEB_MOTION_FW_DIR "/saved") != 0)
+            _exit(98);
         if (S_ISREG(st.st_mode) && (!strcmp(fault, "replace-stage") ||
                                    !strcmp(fault, "replace-and-fail"))) {
-            const char *stage = DENEB_MOTION_FW_DIR "/.motion-controller-firmware.sha256.new";
             if (rename(stage, DENEB_MOTION_FW_DIR "/saved") != 0 || symlink("saved", stage) != 0)
                 _exit(98);
             if (!strcmp(fault, "replace-and-fail")) {

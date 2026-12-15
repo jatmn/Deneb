@@ -1174,8 +1174,9 @@ static verify_result_t receipt_directory(int *out)
     return VERIFY_MATCH;
 }
 
-/* The serial locks exclude another verifier. Still check that the staging
- * name refers to our private file before publishing it or cleaning up. */
+/* Serial locks exclude other verifiers. This catches an earlier replacement,
+ * but the name check and rename or unlink are separate operations. We rely
+ * on the trusted directory excluding other writers between those calls. */
 static bool same_receipt_stage(int dir, const struct stat *created)
 {
     struct stat staged;

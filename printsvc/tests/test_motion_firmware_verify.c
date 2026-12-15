@@ -1065,6 +1065,14 @@ static void installed_receipt_tests(const char *writer, const char *binary,
     assert(lstat(path, &st) < 0 && errno == ENOENT);
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
+    /* An extra link makes the stage ineligible for publication or removal. */
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, "link-stage", O_RDWR, false,
+                    SIM_INSTALLED_VERIFY, uncertain, 18);
+    assert(lstat(path, &st) < 0 && errno == ENOENT);
+    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_nlink == 2);
+    assert(unlinkat(root, stage, 0) == 0);
+    assert(unlinkat(root, "receipt-dir/saved", 0) == 0);
+
     /* A replacement that points back to the same file must survive both
      * publication and cleanup attempts without becoming the receipt. */
     const char *replace[] = { "replace-stage", "replace-and-fail" };
