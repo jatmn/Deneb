@@ -11,6 +11,7 @@ const https = require('node:https');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { handshake, refuses, PROTOCOL_VERSION } = require('./tls_probe.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin-pages-fixture')] = process.argv.slice(2);
@@ -279,6 +280,25 @@ touch changed
 
     // Separate the browser's initial trust failure from a pinned, verified connection.
     await assert.rejects(request(true, '/', 'GET', '', {}, false), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
+    // The installed LAN dashboard keeps lighttpd's TLS 1.3-only default.
+    // Only the RAM preview accepts TLS 1.2 for the bundled wget.
+    assert.equal((await handshake(tlsPort, { ca: identity.toString() })).protocol, 'TLSv1.3');
+    // The floor is lighttpd's default, which became TLS 1.3 in 1.4.77. The
+    // image pins 1.4.85; an older host lighttpd may still accept TLS 1.2, so
+    // the refusal is checked only from 1.4.77.
+    const pem = fs.readFileSync(path.join(dir, 'server.pem'));
+    const version = spawnSync(lighttpd, ['-v']).stdout.toString().match(/lighttpd\/(\d+)\.(\d+)\.(\d+)/);
+    assert.ok(version, 'Cannot read the host lighttpd version');
+    const [major, minor, patch] = version.slice(1).map(Number);
+    if (major > 1 || (major === 1 && (minor > 4 || (minor === 4 && patch >= 77)))) {
+        await refuses(tlsPort, identity.toString(), { maxVersion: 'TLSv1.2' },
+            { key: pem, cert: identity.toString(), maxVersion: 'TLSv1.2' }, PROTOCOL_VERSION);
+    } else {
+        console.log('SKIP: host lighttpd ' + version.slice(1).join('.') + ' predates the TLS 1.3 default ' +
+            '(1.4.77), so the installed TLS 1.2 refusal is checked only with lighttpd 1.4.77 or later');
+    }
+    const legacy = { minVersion: 'TLSv1', maxVersion: 'TLSv1.1', ciphers: 'DEFAULT@SECLEVEL=0' };
+    await refuses(tlsPort, identity.toString(), legacy, { key: pem, cert: identity.toString(), ...legacy }, PROTOCOL_VERSION);
     const index = await request(true, '/');
     assert.equal(index.status, 200);
     assert.equal(index.headers['cache-control'], 'no-store');

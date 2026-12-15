@@ -261,6 +261,8 @@ disables Ethernet and the switch. No network settings changed.
 **TARGET · FAILED — bundled client.** The printer's `wget` could not
 complete the local handshake. The server logged a protocol version
 outside its accepted range.
+The [cause and a host-tested preview fix](WEB_TLS_CLIENT_2026-12-14.md)
+are recorded separately. The fix has not run on the printer.
 
 A temporary TLS 1.3 client in RAM connected only to loopback and
 matched the server certificate byte for byte against the public

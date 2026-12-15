@@ -380,6 +380,11 @@ printf '%s\n' 'kmod-fs-ext4 - 1' 'kmod-fs-vfat - 1' 'kmod-usb-storage - 1' >> "$
 inventory="$preview/lib/apk/packages/deneb-printsvc.list"
 printf '%s\n' /etc/init.d/deneb-printsvc /usr/bin/deneb-{printsvc,storage-session,storage-status} > "$inventory"
 expect_pass "interactive RAM with status-only controller" "$preview" "$tmp/interactive.manifest"
+# The bundled wget offers only TLS 1.2 without certificate checks.
+web_conf="$preview/etc/deneb/lighttpd.conf"
+sed -i '/"MinProtocol" => "TLSv1.2"/d' "$web_conf"
+expect_fail "TLS 1.3-only dashboard" 'missing "MinProtocol" => "TLSv1.2"' "$preview" "$tmp/interactive.manifest"
+cp "$script_dir/packages/deneb-web/files/preview.conf" "$web_conf"
 install -m0755 "$script_dir/../tools/sample-image-services.sh" "$preview/usr/bin/deneb-sample-services"
 expect_fail "sampler outside wired preview" "unexpected manual service sampler" "$preview" "$tmp/interactive.manifest"
 profile_args=(--ethernet-ram)
@@ -446,6 +451,13 @@ for option in --probe --program-stock --recover-stock --reset --write-flash --ca
     [[ $status == 2 ]] || exit 1
 done
 expect_pass "installed service filesystem" "$installed" "$imf"
+# The installed LAN dashboard keeps lighttpd's TLS 1.3-only default.
+web_conf="$installed/etc/deneb/lighttpd.conf"
+for override in 'ssl.openssl.ssl-conf-cmd = ( "MinProtocol" => "TLSv1.2" )' 'ssl.cipher-list = "HIGH"'; do
+    printf '%s\n' "$override" >> "$web_conf"
+    expect_fail "installed TLS override: $override" 'override outside the RAM preview' "$installed" "$imf"
+    cp "$script_dir/packages/deneb-web/files/lighttpd.conf" "$web_conf"
+done
 printf '%s\n' '--program-stock' >> "$installed_verifier"
 expect_fail "programmer on installed system" "unexpected stock controller programmer" "$installed" "$imf"
 cp "$tmp/verify" "$installed_verifier"
