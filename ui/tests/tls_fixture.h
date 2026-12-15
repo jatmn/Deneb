@@ -35,4 +35,25 @@ static const char tls_fixture_display[] =
     "07:E7:7C:56:06:F1:74:48\n"
     "8C:73:32:F5:8B:69:A8:46";
 
+/* The certificate half of a server.pem made by deneb-web-certificate with
+ * OpenWrt v25.12.6's px5g-mbedtls (release 11), built on the host against
+ * the Mbed TLS 3.6.7 that OpenWrt pins. Its key was discarded. */
+static const char tls_fixture_px5g[] =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIBoDCCAUWgAwIBAgIIfqXD9XhktVEwCgYIKoZIzj0EAwIwFjEUMBIGA1UEAwwL\n"
+    "ZGVuZWIubG9jYWwwHhcNMjYxMjE1MTcwNDI1WhcNMzYxMjEyMTcwNDI1WjAWMRQw\n"
+    "EgYDVQQDDAtkZW5lYi5sb2NhbDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABCxV\n"
+    "oqW+DXwHpE6H14PyIv+3DzIHQ8GjIRvXVNAnzLL2M4hn5nqupyumMrWqFhHWGRl0\n"
+    "ewxwd5flU+ROhvGLeZGjfTB7MAkGA1UdEwQCMAAwHQYDVR0OBBYEFBWt1masNg7H\n"
+    "F3+1sGUq7OKQSfteMB8GA1UdIwQYMBaAFBWt1masNg7HF3+1sGUq7OKQSfteMBYG\n"
+    "A1UdEQQPMA2CC2RlbmViLmxvY2FsMBYGA1UdJQEB/wQMMAoGCCsGAQUFBwMBMAoG\n"
+    "CCqGSM49BAMCA0kAMEYCIQC7a/uJd1+YfGfAI+N8eGe6GgctYddvdr/vNhXTtuy/\n"
+    "CQIhAPydLRAz/RMb26DaB4S/bgXDcvwiQEpJWkoPZvqoukla\n"
+    "-----END CERTIFICATE-----\n";
+
+/* `openssl x509 -noout -fingerprint -sha256` (OpenSSL 3.5.7) of tls_fixture_px5g. */
+static const char tls_fixture_px5g_openssl[] =
+    "9F:71:AC:EA:B2:FB:00:63:97:57:D0:47:06:4D:38:D5:"
+    "EE:4F:69:73:D8:51:44:12:84:C7:CF:F8:2E:A3:51:72";
+
 #endif

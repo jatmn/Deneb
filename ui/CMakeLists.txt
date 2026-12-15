@@ -499,7 +499,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
             deneb-installed-network-locale-tests)
         add_executable(${network_test}
             tests/test_network_locale.c src/locale.c src/wifi_setup.c src/eth_setup.c
-            src/net_utils.c ../common/print/print_string.c src/usb_import.c)
+            src/net_utils.c ../common/print/print_string.c src/usb_import.c
+            src/tls_fingerprint.c ../common/print/sha256.c)
         target_include_directories(${network_test} PRIVATE ${DENEB_UI_INCLUDE_DIRS})
         target_compile_definitions(${network_test} PRIVATE LV_DISABLE_API_MAPPING LOCALE_DIR="."
             NETWORK_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}")

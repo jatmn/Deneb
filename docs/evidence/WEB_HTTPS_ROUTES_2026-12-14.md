@@ -186,11 +186,19 @@ and parsing. It has no network access and no write path.
   screen opens, and keeps no memory afterwards. Not measured on the
   printer.
 
-**Tests.** `deneb-tls-fingerprint-tests` checks a certificate made with
-the generator's settings against the fingerprint OpenSSL 3.5.7 printed,
-and against the host's `openssl` when one is installed. It checks every
-DER length from 2 to 4,104 bytes against a direct hash, and refuses
-those over 4,096. It refuses a missing or changed BEGIN or END line, CR
+**px5g.** OpenWrt v25.12.6's `px5g-mbedtls.c` (release 11) was built on
+the host against Mbed TLS 3.6.7, the version and archive hash OpenWrt
+pins. The unchanged generator script then made 200 certificates with
+it. All 200 parsed, with DER of 418 to 421 bytes, and each fingerprint
+equalled `openssl x509 -fingerprint -sha256` of the same file. The
+certificate half of one of them is a test fixture. The px5g binary is
+not built in CI.
+
+**Tests.** `deneb-tls-fingerprint-tests` checks the px5g fixture and one
+made by OpenSSL with the generator's settings against the fingerprints
+OpenSSL 3.5.7 printed, and against the host's `openssl` when one is
+installed. It checks every DER length from 2 to 4,104 bytes against a
+direct hash, and refuses those over 4,096. It refuses a missing or changed BEGIN or END line, CR
 line ends, blank lines, a short line before the last, lines wrapped at
 63, 65 or 76 characters, a missing line, foreign characters inside the
 signature, misplaced padding, non-zero padding bits, a non-SEQUENCE,

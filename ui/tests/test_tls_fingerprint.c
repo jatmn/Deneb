@@ -115,24 +115,26 @@ static void expect_edit_invalid(const char *from, const char *to)
     free(pem);
 }
 
-static void test_fixture(void)
+/* Hash a fixture and compare it with OpenSSL's recorded fingerprint and,
+ * when the host has OpenSSL, with a fresh one. Returns the display text. */
+static void check_fixture(const char *pem, const char *openssl, uint8_t digest[32],
+                          char text[TLS_FINGERPRINT_TEXT_SIZE])
 {
-    char text[TLS_FINGERPRINT_TEXT_SIZE];
-    assert(from_text(tls_fixture, fixture_digest) == TLS_FINGERPRINT_OK);
-    tls_fingerprint_format(fixture_digest, text);
-    assert(strcmp(text, tls_fixture_display) == 0);
+    assert(from_text(pem, digest) == TLS_FINGERPRINT_OK);
+    tls_fingerprint_format(digest, text);
     /* The display differs from OpenSSL's text only at the line breaks. */
-    for (char *p = text; *p; p++)
+    char joined[TLS_FINGERPRINT_TEXT_SIZE];
+    strcpy(joined, text);
+    for (char *p = joined; *p; p++)
         if (*p == '\n')
             *p = ':';
-    assert(strcmp(text, tls_fixture_openssl) == 0);
+    assert(strcmp(joined, openssl) == 0);
 
-    /* A host OpenSSL, when present, must agree on the same file. */
     char dir[] = "./tls-openssl-XXXXXX";
     assert(mkdtemp(dir));
     char path[64], command[160], line[160];
     snprintf(path, sizeof(path), "%s/cert", dir);
-    write_file(path, tls_fixture, sizeof(tls_fixture) - 1);
+    write_file(path, pem, strlen(pem));
     snprintf(command, sizeof(command),
              "openssl x509 -noout -fingerprint -sha256 -in %s 2>/dev/null", path);
     FILE *pipe = popen(command, "r");
@@ -142,12 +144,23 @@ static void test_fixture(void)
     if (got && status == 0) {
         line[strcspn(line, "\n")] = '\0';
         const char *value = strchr(line, '=');
-        assert(value && strcmp(value + 1, tls_fixture_openssl) == 0);
+        assert(value && strcmp(value + 1, openssl) == 0);
         printf("host openssl agrees\n");
     } else {
         printf("host openssl not available; compared with the recorded value\n");
     }
     assert(unlink(path) == 0 && rmdir(dir) == 0);
+}
+
+static void test_fixture(void)
+{
+    char text[TLS_FINGERPRINT_TEXT_SIZE];
+    check_fixture(tls_fixture, tls_fixture_openssl, fixture_digest, text);
+    assert(strcmp(text, tls_fixture_display) == 0);
+    /* The production writer: px5g with Mbed TLS. */
+    uint8_t px5g_digest[32];
+    check_fixture(tls_fixture_px5g, tls_fixture_px5g_openssl, px5g_digest, text);
+    assert(memcmp(px5g_digest, fixture_digest, 32) != 0);
 
     /* Lowercase and uppercase nibbles at both ends. */
     uint8_t edge[32];
