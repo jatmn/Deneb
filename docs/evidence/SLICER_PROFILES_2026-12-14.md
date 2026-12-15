@@ -1,3 +1,6 @@
+
+The slicer runs below used these settings. Since then only the printer
+notes text has changed, to say that Deneb lifts and homes after the file.
 # PrusaSlicer and OrcaSlicer profiles, command report
 
 2026-12-14 · Phase 6 Part B · **SOURCE + HOST**. No printer was contacted.
@@ -68,11 +71,11 @@ two entries.
 
 | File | SHA-256 |
 | --- | --- |
-| `slicer-profiles/prusaslicer/deneb-um2plus-connect.ini` | `ab0a409d4d33fc676c53de4a23542107533780993a1ce71238627ab5f9fdbbe6` |
-| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.25.json` | `43e89c18e4e6c3687080cd2b538b27332cbfdf60b3505513028d281552aa6ee3` |
-| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.4.json` | `db4280103cace4adcaf111a7b47f1e416525851ef4fa62ec3e215ca9a703382c` |
-| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.6.json` | `5982df729e1a9ce4769b41d18a8ab5f605bff4d7db5efad4f36ea89dd19b3db9` |
-| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.8.json` | `73a8df49d78260f05bd92427b2a221a641b17111dc8b64c2bd59b078d51a6775` |
+| `slicer-profiles/prusaslicer/deneb-um2plus-connect.ini` | `afa842b718a9a88cbcbf8fb1697e50d3fd112221478e8b92b2b51f99286844e0` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.25.json` | `4322294de5071ccbbcbfdb8b19486722d9a55705bb1eaf5410f9eb8daa44793c` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.4.json` | `53ee43f1f2a5c115fb6da264c9b8624305abe075133d133c3295db79582eb8e9` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.6.json` | `d5c671b63c1eca68d371a6478339fae4709133ecc101fa916e7f50b07ddcd21b` |
+| `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.8.json` | `5f8c0beacc1ec574841c7d012be970f18960a2e88143976b878fff3e4f97714b` |
 | `slicer-profiles/orcaslicer/deneb-um2plus-connect-process.json` | `52c883aa80c7284afdf0d619863bd91fb8f560eab2cd32bac3e09b4ecc82c851` |
 
 Values and where they come from:
