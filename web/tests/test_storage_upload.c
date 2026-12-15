@@ -9,13 +9,14 @@
 #include <sys/statvfs.h>
 
 static int storage_fd;
+enum { BLOCK_BYTES = 4096, RESERVE_BLOCKS = 1024 * 1024 / BLOCK_BYTES };
 static unsigned free_blocks;
 static bool consume_space;
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
     if (fd != storage_fd) return -1;
-    *fs = (struct statvfs) { .f_frsize = 4096, .f_bavail = free_blocks };
-    if (consume_space) free_blocks = 255; /* Another writer dips into the reserve. */
+    *fs = (struct statvfs) { .f_frsize = BLOCK_BYTES, .f_bavail = free_blocks };
+    if (consume_space) free_blocks = RESERVE_BLOCKS - 1; /* Another writer dips into the reserve. */
     return 0;
 }
 
@@ -90,8 +91,16 @@ void __wrap_api_print_job_release_upload(const api_print_upload_t *upload)
 static void expect_status(int fd, const char *status)
 {
     char buf[1024] = {0};
-    assert(recv(fd, buf, sizeof(buf) - 1, MSG_WAITALL) > 0);
+    /* Collection already wrote the response. Read through the status
+     * line without waiting for the connection to close. */
+    size_t used = 0;
+    while (!strstr(buf, "\r\n")) {
+        ssize_t n = recv(fd, buf + used, sizeof(buf) - 1 - used, MSG_DONTWAIT);
+        assert(n > 0);
+        used += (size_t)n;
+    }
     assert(!strncmp(buf, "HTTP/1.1 ", 9) && !strncmp(buf + 9, status, strlen(status)));
+    assert(strstr(buf, "\r\n") == buf + 9 + strlen(status));
     assert(!close(fd));
     assert(!deneb_background_action_running("lock"));
 }
@@ -237,16 +246,16 @@ static void check_spool(int swap)
     /* The Web UI reads the stager's own room. 256 blocks are the 1 MiB reserve. */
     long long units;
     unsigned long unit;
-    free_blocks = 257;
+    free_blocks = RESERVE_BLOCKS + 1;
     assert(api_upload_spool_space(&upload, 4096) == 1);
     assert(api_upload_spool_space(&upload, 4097) == 0);
-    free_blocks = 255;
+    free_blocks = RESERVE_BLOCKS - 1;
     assert(api_upload_spool_space(&upload, 0) == 0);
     assert(!api_upload_room(storage_fd, &units, &unit) && units == -1 && unit == 4096);
-    free_blocks = 257;
+    free_blocks = RESERVE_BLOCKS + 1;
     assert(!api_upload_room(storage_fd, &units, &unit) && units == 1);
     assert(api_upload_room(-1, &units, &unit) < 0);
-    free_blocks = 255;
+    free_blocks = RESERVE_BLOCKS - 1;
     assert(api_upload_spool_space(&(api_print_upload_t){ .volume_fd = -1 }, 4) < 0);
     int fd = open(upload.staged_gcode, O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0 && write(fd, "data", 4) == 4 && !close(fd));
@@ -350,7 +359,7 @@ int main(void)
     /* The file fits at preflight but the reserve is gone after copying.
      * The commit wrapper aborts if any attempt reaches the print service. */
     consume_space = true;
-    free_blocks = 257;
+    free_blocks = RESERVE_BLOCKS + 1;
     stage(pair);
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
     collect();
@@ -360,7 +369,7 @@ int main(void)
 
     /* Disconnect once the worker has staged the file but before collection. */
     consume_space = false;
-    free_blocks = 257;
+    free_blocks = RESERVE_BLOCKS + 1;
     stage(pair);
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
     close_client(pair[0]);
@@ -385,8 +394,8 @@ int main(void)
     assert(!close(epoll_fd) && !close(storage_fd));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
     storage = DENEB_SD_READY;
-    check_ufp_space(257, false);
-    check_ufp_space(258, true);
+    check_ufp_space(RESERVE_BLOCKS + 1, false);
+    check_ufp_space(RESERVE_BLOCKS + 2, true);
     for (int swap = 0; swap < 3; swap++)
         check_spool(swap);
     assert(!unlink("lock") && !chdir("..") && !rmdir(tmp));
