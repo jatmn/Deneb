@@ -113,7 +113,7 @@ with `git submodule update --init ui/lib/lvgl` before building.
 The [OpenWrt UI package](../image/packages/deneb-ui/Makefile) selects the
 touchscreen build options and installs the image's init script and locales.
 Follow the [Linux image build instructions](../image/README.md#building-locally-on-linux).
-The default image built by `bash image/build.sh` opens on diagnostics.
+The default image built by `bash image/build.sh` opens on **Status**.
 For the [interactive RAM preview](../image/README.md#interactive-ram-preview),
 run `bash image/build.sh --interactive-ram` from the repository root with
 a fresh work directory and no target cache. Both RAM builds disable printer
@@ -153,6 +153,17 @@ bash tools/build-update-release.sh
 Require a successful wrapper audit and verify the package and USB copy
 against the post-audit checksum. Flashing requires owner authorization.
 
+### Installation
+
+The [retired test installer](installer/update.sh) backs up the stock init
+scripts, disables the stock menu and `compile_all`, and prunes the Python
+touchscreen files while keeping shared settings. It installs Deneb's UI,
+locales, print service, Digital Factory connector and Web stack. The
+printserver shim hands off to the native service and the coordinator
+shim prevents stock startup. The installer disables the access point,
+captive portal and AP-side network services, hides the old Web assets
+and switches setup to USB import. It reboots after a successful audit.
+
 ## Interactive RAM preview
 
 **Keep USB storage disconnected until the bootloader command prompt is
@@ -184,7 +195,7 @@ native `deneb-printsvc`.
 - Commands: REQ on tcp://127.0.0.1:5556 (disabled by `DENEB_STATUS_ONLY`)
 
 Command format: `COMMAND<json_payload`
-- `GCODE` - Send a JSON array of G-code lines
+- `GCODE<["M140 S60"]` - Send a JSON array of G-code lines
 - `MACRO<{"macro":"home_and_center_head.gcode"}` - Run macro
 - `REVIEWED_JOB` starts a [reviewed local file](../docs/BACKEND_IPC_PROTOCOL.md#commands). Queued jobs still use `JOB`.
 - `PAUSE<{}` / `RESUME<{}` / `ABORT<{}` - Print control
