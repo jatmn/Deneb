@@ -7,7 +7,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { X509Certificate, randomBytes } = require('node:crypto');
-const { once } = require('node:events');
+const { EventEmitter, once } = require('node:events');
 const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
@@ -95,22 +95,29 @@ async function run() {
     await start(api, [], log => log.includes('deneb-api: listening on api.sock'));
     const { port, tlsPort } = await server.startProxy(root, children, lighttpd, configure);
 
-    // Raw requests keep the request target exactly as written.
-    function send(secure, head, body = '') {
+    // A reset or timeout bypasses parseReply. Keep the response head for
+    // those failures too, never the request headers or either body.
+    function readReply(conn, what) {
         return new Promise((resolve, reject) => {
-            const options = { host: '127.0.0.1', port: secure ? tlsPort : port };
-            const conn = secure
-                ? tls.connect({ ...options, servername: 'deneb.local', ca: identity.toString() })
-                : net.connect(options);
             const chunks = [];
-            conn.on('data', chunk => chunks.push(chunk));
-            conn.once('error', reject);
             const deadline = setTimeout(() => conn.destroy(new Error('response deadline exceeded')), 3000);
+            function failed(error) {
+                clearTimeout(deadline);
+                const head = Buffer.concat(chunks).toString('latin1').split('\r\n\r\n', 1)[0];
+                reject(new Error(shown({ head }, what) + ' (' + error.message + ')', { cause: error }));
+            }
+            const closed = () => failed(new Error('closed before EOF'));
+            conn.on('data', chunk => chunks.push(chunk));
+            conn.once('error', error => {
+                conn.off('close', closed);
+                failed(error);
+            });
+            conn.once('close', closed);
             conn.once('end', () => {
+                conn.off('close', closed);
                 clearTimeout(deadline);
                 resolve(Buffer.concat(chunks).toString('latin1'));
             });
-            conn.once(secure ? 'secureConnect' : 'connect', () => conn.end(head + body));
         });
     }
     // A failure names the reply it saw, or that none came.
@@ -146,6 +153,21 @@ async function run() {
     const cached = 'HTTP/1.1 304 Not Modified\r\nContent-Length: 2\r\n\r\n';
     assert.equal(parseReply(cached, 'GET', 'fixture').body, '');
 
+    const reset = new EventEmitter();
+    const partial = readReply(reset, 'fixture GET /materials');
+    reset.emit('data', Buffer.from(sample + '\r\nprivate body'));
+    reset.emit('error', new Error('reset'));
+    reset.emit('close');
+    await assert.rejects(partial, error => {
+        assert.match(error.message, /fixture GET \/materials replied .*HTTP\/1\.1 200 OK.*reset/);
+        assert.doesNotMatch(error.message, /private body/);
+        return true;
+    });
+    const closed = new EventEmitter();
+    const empty = readReply(closed, 'fixture');
+    closed.emit('close');
+    await assert.rejects(empty, /fixture replied nothing.*closed before EOF/);
+
     const browser = {
         Origin: 'https://deneb.local', 'Sec-Fetch-Site': 'same-origin', 'X-Deneb-Request': '1'
     };
@@ -155,8 +177,13 @@ async function run() {
             all['Content-Length'] ??= Buffer.byteLength(body);
         const head = method + ' ' + target + ' HTTP/1.1\r\n' +
             Object.entries(all).map(([name, value]) => name + ': ' + value + '\r\n').join('') + '\r\n';
-        return parseReply(await send(secure, head, body), method,
-            (secure ? 'HTTPS ' : 'HTTP ') + method + ' ' + target);
+        const what = (secure ? 'HTTPS ' : 'HTTP ') + method + ' ' + target;
+        const options = { host: '127.0.0.1', port: secure ? tlsPort : port };
+        const conn = secure
+            ? tls.connect({ ...options, servername: 'deneb.local', ca: identity.toString() })
+            : net.connect(options);
+        conn.once(secure ? 'secureConnect' : 'connect', () => conn.end(head + body));
+        return parseReply(await readReply(conn, what), method, what);
     }
     // lighttpd's own refusals are HTML. The API always answers JSON or SSE.
     const refusedByProxy = (reply, what) => {

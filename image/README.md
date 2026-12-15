@@ -90,6 +90,14 @@ slash-separated labels with unknown terms appear as `[filtered]` to keep
 paths out of the inventory. Review these packages, compound labels and
 `NOASSERTION` entries against their sources before distribution.
 
+To check a repeat build, keep the two image output directories separate
+and run `bash image/inventory.sh --compare FIRST_BUILD SECOND_BUILD` from
+the matching checkout. This regenerates both inventories, checks their
+inputs, refuses different RAM profiles and shows the changed fields of
+`build.json`. Timing differences are ignored. Per-build APK keys can still
+change the image digest. The command compares the supplied outputs and
+cannot establish that they came from independent runners.
+
 Both artifacts also carry `sources.json`. For each installed package it
 records the source tree and, when that tree fetches one, the upstream
 archive and the SHA-256 of the copy the build used. The build finds the

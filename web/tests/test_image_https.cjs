@@ -53,10 +53,21 @@ function certificate(dir, shouldSucceed = true) {
 
 async function run() {
     const helper = path.join(root, 'px5g');
-    const dir = path.join(root, 'tls');
+    const dir = path.join(root, 'etc/deneb/tls');
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    function panelFingerprint() {
+        const read = spawnSync(pages, ['fingerprint'], { cwd: root, encoding: 'utf8' });
+        assert.equal(read.status, 0, read.stderr);
+        return read.stdout.trim();
+    }
+    assert.equal(panelFingerprint(), 'absent');
     fs.writeFileSync(helper, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
     certificate(dir, false);
     assert.deepEqual(fs.readdirSync(dir), []);
+    assert.equal(panelFingerprint(), 'absent');
+    fs.writeFileSync(path.join(dir, 'server.pem'), 'not a certificate');
+    assert.equal(spawnSync(pages, ['fingerprint'], { cwd: root }).status, 1);
+    fs.unlinkSync(path.join(dir, 'server.pem'));
     fs.unlinkSync(helper);
 
     if (px5g) {
@@ -68,6 +79,9 @@ async function run() {
     }
 
     const identity = certificate(dir);
+    const displayed = panelFingerprint();
+    assert.equal(displayed.split('\n').length, 4);
+    assert.equal(displayed.replaceAll('\n', ':'), identity.fingerprint256);
     assert.equal(certificate(dir).fingerprint256, identity.fingerprint256);
     const other = certificate(path.join(root, 'other'));
     assert.ok(!identity.publicKey.equals(other.publicKey));
@@ -82,6 +96,14 @@ async function run() {
     function helperScript(name, source) {
         fs.writeFileSync(path.join(root, name), '#!/bin/sh\nset -eu\n' + source, {mode: 0o700});
     }
+    // Install before starting the API, so an unsolicited startup call counts too.
+    helperScript('mock-release', `
+printf . >> release-count
+test "$#" = 1 && test "$1" = '--check-release'
+if test -f release-stall; then exec /bin/sleep 10; fi
+if test -f release-fail; then exit 1; fi
+printf "none\\n\\n200"
+`);
     helperScript('etc/init.d/dropbear', `
 case "$1" in
     start) test ! -e fail-start && touch running ;;
@@ -260,7 +282,10 @@ touch changed
     await assert.rejects(request(true, '/', 'GET', '', {}, false), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
     // The installed LAN dashboard keeps lighttpd's TLS 1.3-only default.
     // Only the RAM preview accepts TLS 1.2 for the bundled wget.
-    assert.equal((await handshake(tlsPort, { ca: identity.toString() })).protocol, 'TLSv1.3');
+    const peerTLS = await handshake(tlsPort, { ca: identity.toString() });
+    assert.equal(peerTLS.protocol, 'TLSv1.3');
+    assert.equal(panelFingerprint(), displayed);
+    assert.equal(peerTLS.fingerprint, displayed.replaceAll('\n', ':'));
     // The floor is lighttpd's default, which became TLS 1.3 in 1.4.77. The
     // image pins 1.4.85; an older host lighttpd may still accept TLS 1.2, so
     // the refusal is checked only from 1.4.77.
@@ -331,7 +356,6 @@ touch changed
     assert.equal((await request(true, storage)).status, 403);
     const release = (text, secure = true, headers = {}) =>
         request(secure, admin + '/release', 'POST', text, { ...web, ...headers, 'Content-Type': 'text/plain' });
-    helperScript('mock-release', 'printf . >> release-count\nprintf "none\\n\\n200"\n');
     assert.equal((await release('check')).status, 403);
     const jog = (method, value) => request(true, admin + '/jog', method, value,
         { ...web, 'Content-Type': 'text/plain' });
@@ -554,10 +578,18 @@ touch changed
     assert.equal((await release('https://other.invalid')).status, 400);
     assert.equal((await release('check\x00')).status, 400);
     assert.equal(fs.existsSync(path.join(root, 'release-count')), false);
+    // The fixture timeout is shorter than the HTTP deadline. A stall
+    // must return 503 and the next explicit request must still work.
+    for (const mode of ['release-fail', 'release-stall']) {
+        const flag = path.join(root, mode);
+        fs.writeFileSync(flag, '');
+        assert.equal((await release('check')).status, 503, mode);
+        fs.unlinkSync(flag);
+    }
     const releaseReply = await release('check');
     assert.equal(releaseReply.status, 200);
     assert.deepEqual(JSON.parse(releaseReply.data), { result: 'none', stable: '' });
-    assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '.');
+    assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '...');
     // Reformat: HTTPS only, an explicit prepare step, and a confirmation.
     // This fixture, like every image build, has no block-device backend.
     assert.equal(JSON.parse((await request(true, admin)).data).format, false);
@@ -729,7 +761,9 @@ touch changed
     assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 6});
     assert.equal((await jog('POST', 'feed')).status, 401);
     assert.equal((await release('check')).status, 401);
+    assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '...');
     assert.equal((await release('check', true, {Authorization: 'Bearer ' + token})).status, 200);
+    assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '....');
     assert.equal((await wifi(fixture)).status, 401);
     assert.equal((await request(true, diagnostics)).status, 401);
     for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
