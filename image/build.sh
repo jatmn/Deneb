@@ -803,6 +803,7 @@ record_stage world "$t0"
 # 7. Run mandatory post-build audits on the finished rootfs and manifest.
 t0=$(date +%s)
 rootfs_dir="$work_dir/build_dir/target-mipsel_24kc_musl/root-ramips"
+kernel_build_dir="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8"
 target_bin_dir="$work_dir/bin/targets/ramips/mt76x8"
 
 if [ ! -d "$rootfs_dir" ]; then
@@ -817,7 +818,7 @@ fi
 shopt -s nullglob
 manifests=("$target_bin_dir"/*ultimaker_um2-connect*.manifest)
 images=("$target_bin_dir"/*ultimaker_um2-connect*initramfs-ramboot.bin)
-dtc_candidates=("$work_dir"/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/linux-*/scripts/dtc/dtc)
+dtc_candidates=("$kernel_build_dir"/linux-*/scripts/dtc/dtc)
 shopt -u nullglob
 
 if [ "${#manifests[@]}" -ne 1 ]; then
@@ -847,23 +848,26 @@ fi
 
 if [ "${#dtc_candidates[@]}" -ne 1 ] || [ ! -x "${dtc_candidates[0]}" ]; then
     printf 'FAIL: expected 1 built OpenWrt dtc binary under %s, found %d\n' \
-        "$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8" "${#dtc_candidates[@]}" >&2
+        "$kernel_build_dir" "${#dtc_candidates[@]}" >&2
     exit 1
 fi
 dtc_bin=${dtc_candidates[0]}
-dtb_file="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/image-mt7628an_ultimaker_um2-connect.dtb"
+dtb_file="$kernel_build_dir/image-mt7628an_ultimaker_um2-connect.dtb"
+# OpenWrt v25.12.6 include/kernel.mk defines LINUX_KERNEL here. Kernel/CopyImage
+# in include/kernel-defaults.mk converts linux-*/vmlinux (ELF) to this raw
+# file with objcopy -O binary. The stripped ELF is vmlinux.elf.
+raw_kernel="$kernel_build_dir/vmlinux"
 if (( installed_rootfs )); then
     # The pinned OpenWrt Image/mkfs/targz produces the filesystem alone.
-    archive="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/root.targz"
+    archive="$kernel_build_dir/root.targz"
     if (( ${#images[@]} )) || [[ ! -s $archive || -L $archive ]]; then
         echo 'FAIL: expected only an installed filesystem archive' >&2
         exit 1
     fi
     tar -tzf "$archive" >/dev/null
     # Check the board and drivers in place before inspecting any combined output.
-    kernel_bin="${archive%/*}/vmlinux"
     bash "$script_dir/check-ramboot.sh" --installed-components \
-        --kernel "$kernel_bin" --dtb "$dtb_file" --dtc "$dtc_bin"
+        --kernel "$raw_kernel" --dtb "$dtb_file" --dtc "$dtc_bin"
 else
     if [ "${#images[@]}" -ne 1 ]; then
         printf 'FAIL: expected 1 ultimaker_um2-connect initramfs RAM-boot image in %s, found %d\n' \
@@ -871,7 +875,7 @@ else
         exit 1
     fi
     ramboot_image=${images[0]}
-    kernel_bin="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/vmlinux-initramfs"
+    kernel_bin="$raw_kernel-initramfs"
 
     if [ ! -s "$kernel_bin" ]; then
         printf 'FAIL: raw initramfs kernel binary not found or empty: %s\n' "$kernel_bin" >&2
@@ -904,7 +908,7 @@ if (( install_candidate || installed_layout )); then
     candidates=("$target_bin_dir"/*ultimaker_um2-connect-squashfs-sysupgrade.bin)
     shopt -u nullglob
     [[ ${#candidates[@]} == 1 ]] || { echo 'FAIL: expected one printer SquashFS image' >&2; exit 1; }
-    check_args=("${candidates[0]}" "${kernel_bin%-initramfs}" "$dtb_file")
+    check_args=("${candidates[0]}" "$raw_kernel" "$dtb_file")
     if (( installed_layout )); then check_args+=("$rootfs_dir"); fi
     bash "$repo_root/tools/check-install-candidate.sh" "${check_args[@]}"
 fi

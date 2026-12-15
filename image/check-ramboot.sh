@@ -104,16 +104,16 @@ for tool in od cmp head tail stat awk strings; do
     fi
 done
 
+if [ -n "$kernel_file" ] && { [ ! -f "$kernel_file" ] || [ ! -s "$kernel_file" ]; }; then
+    printf 'FAIL: missing or empty raw kernel binary: %s\n' "$kernel_file" >&2
+    exit 1
+fi
 if [ ! -f "$image_file" ] || [ ! -s "$image_file" ]; then
     printf 'FAIL: missing or empty RAM-boot image: %s\n' "$image_file" >&2
     exit 1
 fi
 if [[ $dtb_mode == reference && ( ! -f $dtb_file || ! -s $dtb_file ) ]]; then
     printf 'FAIL: missing or empty compiled DTB: %s\n' "$dtb_file" >&2
-    exit 1
-fi
-if [ -n "$kernel_file" ] && { [ ! -f "$kernel_file" ] || [ ! -s "$kernel_file" ]; }; then
-    printf 'FAIL: missing or empty raw kernel binary: %s\n' "$kernel_file" >&2
     exit 1
 fi
 
@@ -192,7 +192,7 @@ case "$image_magic" in
         fail "RAM-boot image starts with U-Boot uImage magic (0x27051956); must be raw kernel + DTB"
         ;;
     7f454c46)
-        fail "RAM-boot image starts with ELF magic (0x7f454c46); must be raw kernel binary + DTB"
+        fail "$image_file starts with ELF magic (0x7f454c46), expected raw kernel bytes"
         ;;
     d00dfeed)
         fail "RAM-boot image starts with FDT magic (0xd00dfeed); missing raw kernel payload"
