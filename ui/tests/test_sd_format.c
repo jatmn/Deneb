@@ -26,7 +26,7 @@ int backend_is_stop_print_inflight(void) { return stopping; }
 static bool supported = true;
 static uint64_t next_token = 41;
 static atomic_int offers, formats, held_during_format;
-static atomic_bool hold_format, in_format;
+static atomic_bool hold_format, in_format, hold_offer;
 static deneb_sd_state_t format_result = DENEB_SD_READY;
 
 bool deneb_sd_format_supported(void)
@@ -37,6 +37,8 @@ bool deneb_sd_format_supported(void)
 uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
 {
     ++offers;
+    while (hold_offer)
+        usleep(1000);
     *layout = (deneb_sd_layout_t){.log_start = 2048, .log_sectors = 2097152,
                                   .data_start = 2099200, .data_sectors = 5713300};
     return next_token;
@@ -147,6 +149,59 @@ static void check_cancel(void)
     close_prompt_screen();
     assert(!formats && !dialog.token);
     assert(!deneb_background_action_running(LOCK));
+}
+
+/* Let a worker finish without running the display refresh callback. */
+static void finish_offer(void)
+{
+    hold_offer = false;
+    for (int i = 0; i < 2000; ++i) {
+        pthread_mutex_lock(&mutex);
+        bool done = work.job == OFFER && work.done;
+        pthread_mutex_unlock(&mutex);
+        if (done)
+            return;
+        usleep(1000);
+    }
+    assert(0 && "offer worker did not finish");
+}
+
+static void check_late_offer(void)
+{
+    hold_offer = true;
+    screen_mgr_push(&screen_sd_format);
+    assert(!confirm_enabled());
+    close_prompt_screen();
+    assert(!dialog.awaiting_offer);
+    screen_mgr_push(&screen_sd_format);
+    assert(status_is("format.unavailable") && !confirm_enabled());
+    finish_offer();
+    refresh();
+    assert(!confirm_enabled() && !dialog.token && status_is("format.unavailable"));
+    close_prompt_screen();
+
+    /* If the old check finished while closed, reopening requests new details. */
+    hold_offer = true;
+    screen_mgr_push(&screen_sd_format);
+    assert(dialog.awaiting_offer && !confirm_enabled());
+    close_prompt_screen();
+    finish_offer();
+    int before = offers;
+    ++next_token;
+    open_offer();
+    assert(offers == before + 1 && !formats);
+    close_prompt_screen();
+
+    /* A click queued before the details were displayed cannot confirm. */
+    hold_offer = true;
+    screen_mgr_push(&screen_sd_format);
+    finish_offer();
+    assert(!confirm_enabled());
+    tap(dialog.confirm);
+    assert(!dialog.formatting && !formats);
+    refresh();
+    assert(confirm_enabled() && status_is("format.after"));
+    close_prompt_screen();
 }
 
 /* A print, a pending Stop, a lost controller link or an upload holding the
@@ -278,6 +333,7 @@ int main(void)
 
     check_warning_and_disabled();
     check_cancel();
+    check_late_offer();
     check_busy();
     check_confirm(DENEB_SD_READY, "format.done");
     check_confirm(DENEB_SD_NO_VOLUME, "format.failed");
