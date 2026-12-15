@@ -156,6 +156,10 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     uint64_t revision;
     const char *event = backend_zmq_get_status_event(&len, &revision);
     assert(event && revision > previous_revision && len > 1056 && len == strlen(event));
+    /* Every bounded string is at its escaped maximum here, with both missing
+     * flags and a complete identity. Keep room for what this sample does not
+     * maximise: signed numbers and the longest status label. */
+    assert(len + 128 <= STATUS_EVENT_CAP);
     const char *json = event + strlen("data: ");
     char value[128];
     assert(deneb_json_get_value(json, "filename", value, sizeof(value)) == 0);
@@ -182,7 +186,7 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
 }
 
 /* Identity reaches SSE and REST only as reported by M115: missing, partial,
- * populated, and cleared again after the controller link resets. */
+ * populated, then empty again when a later status reports no identity. */
 static uint64_t test_controller_identity(void *pub, uint64_t previous)
 {
     static const struct {
