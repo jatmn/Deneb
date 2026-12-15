@@ -560,8 +560,9 @@ static void service_shutdown(void)
     assert(!unlink("receipt") && !rename("actual", "receipt"));
     /* A receipt matching a different image cannot stand in for the
      * pinned firmware that the installed verifier actually checks. */
-    blocked_reason = "Controller firmware verification unavailable";
+    blocked_reason = "Controller firmware differs from the pinned image";
     check_blocked_start(argv);
+    blocked_reason = "Controller firmware verification unavailable";
     assert(!unlink("controller.hex") && !symlink(TEST_STOCK_HEX, "controller.hex"));
     assert(!deneb_motion_firmware_hash_file(TEST_STOCK_HEX, digest));
     receipt = fopen("receipt", "w");

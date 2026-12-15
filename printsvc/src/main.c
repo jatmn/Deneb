@@ -155,9 +155,11 @@ int main(int argc, char **argv)
     if (fw != DENEB_MOTION_FW_CACHE_MATCH || strcmp(digest, DENEB_MOTION_FW_SHA256) != 0) {
         /* Stay available to report the fault. Never open the UART or
          * accept commands while the installed receipt is unconfirmed. */
-        const char *detail = fw == DENEB_MOTION_FW_PROGRAM_REQUIRED
-            ? "No matching controller firmware receipt"
-            : "Controller firmware verification unavailable";
+        const char *detail = "Controller firmware verification unavailable";
+        if (fw == DENEB_MOTION_FW_CACHE_MATCH)
+            detail = "Controller firmware differs from the pinned image";
+        else if (fw == DENEB_MOTION_FW_PROGRAM_REQUIRED)
+            detail = "No matching controller firmware receipt";
         fprintf(stderr, "deneb-printsvc: %s. Motion disabled.\n", detail);
         svc.status.fault = true;
         svc.status.state = DENEB_PRINT_STATE_ERROR;
