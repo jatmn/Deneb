@@ -342,6 +342,9 @@ if(DENEB_STATUS_ONLY)
 endif()
 target_include_directories(deneb-ui PRIVATE ${DENEB_UI_INCLUDE_DIRS})
 target_link_libraries(deneb-ui PRIVATE deneb-lvgl m pthread)
+# A call to a function the build leaves out, such as the USB export in the
+# RAM preview, must fail to compile on older compilers too.
+target_compile_options(deneb-ui PRIVATE -Werror=implicit-function-declaration)
 
 if(DENEB_IMAGE_STORAGE)
     target_sources(deneb-ui PRIVATE ../common/print/sd_card.c)

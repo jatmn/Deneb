@@ -22,8 +22,13 @@ int usb_update_child(const char *drive);
 /* Installed image only. Worker threads may wait up to the child timeout.
  * Export one redacted summary through a short writable mount. Returns a
  * deneb_export_result_t only after the child has unmounted and exited. */
+#ifndef DENEB_RAM_PREVIEW
+/* Not declared in the read-only RAM preview. deneb-ui builds with
+ * -Werror=implicit-function-declaration, so a call there fails to compile
+ * on every compiler instead of failing to link only in unoptimised builds. */
 int usb_media_export(const char *summary);
 int usb_export_child(const char *summary);
+#endif
 /* Import child only. Open the root of a private read-only mount of the
  * drive present now. usb_media_id(root) names that drive. Returns
  * USB_MEDIA_ABSENT when no FAT drive can be mounted and USB_MEDIA_BUSY when
