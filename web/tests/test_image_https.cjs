@@ -11,6 +11,7 @@ const https = require('node:https');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const tls = require('node:tls');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin-pages-fixture')] = process.argv.slice(2);
@@ -279,6 +280,25 @@ touch changed
 
     // Separate the browser's initial trust failure from a pinned, verified connection.
     await assert.rejects(request(true, '/', 'GET', '', {}, false), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
+    // The image's wget (uclient-fetch with Mbed TLS) offers only TLS 1.2
+    // when it skips certificate checks. Accept TLS 1.2 with ECDHE and an
+    // AEAD cipher; refuse CBC suites and older protocols.
+    const handshake = options => new Promise((resolve, reject) => {
+        const socket = tls.connect({ host: '127.0.0.1', port: tlsPort, servername: 'deneb.local',
+            ca: identity.toString(), ...options }, () => {
+            resolve({ protocol: socket.getProtocol(), cipher: socket.getCipher().standardName });
+            socket.end();
+        });
+        socket.once('error', reject);
+        socket.setTimeout(3000, () => socket.destroy(new Error('TLS handshake deadline exceeded')));
+    });
+    assert.equal((await handshake({})).protocol, 'TLSv1.3');
+    const tls12 = await handshake({ maxVersion: 'TLSv1.2' });
+    assert.equal(tls12.protocol, 'TLSv1.2');
+    assert.match(tls12.cipher, /^TLS_ECDHE_ECDSA_WITH_(AES_128_GCM_SHA256|AES_256_GCM_SHA384|CHACHA20_POLY1305_SHA256)$/);
+    await assert.rejects(handshake({ maxVersion: 'TLSv1.2',
+        ciphers: 'ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES256-SHA384:ECDHE-ECDSA-AES128-SHA:ECDHE-ECDSA-AES256-SHA' }));
+    await assert.rejects(handshake({ minVersion: 'TLSv1', maxVersion: 'TLSv1.1', ciphers: 'DEFAULT@SECLEVEL=0' }));
     const index = await request(true, '/');
     assert.equal(index.status, 200);
     assert.equal(index.headers['cache-control'], 'no-store');
