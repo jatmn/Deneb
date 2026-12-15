@@ -564,8 +564,8 @@ selftest() {
     echo 'server.max-request-size = 65536' >>"$fixture/image/packages/deneb-web/files/preview.conf"
     expect_failure 'a second preview request limit' 'could not read preview request limit'
 
-    # No preview default at all also fails: lighttpd would then accept its
-    # own unbounded default, which the model does not describe.
+    # No preview default at all also fails: lighttpd would then fall back to
+    # its built-in limit, which the model does not describe.
     seed preview-no-default
     sed -i '/^server\.max-request-size/d' "$fixture/image/packages/deneb-web/files/preview.conf"
     expect_failure 'a preview configuration without a request limit' 'could not read preview request limit'
