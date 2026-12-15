@@ -456,8 +456,8 @@ touch changed
     assert.equal((await request(true, storage + '?all=1')).status, 400);
     // Other writers on the host can change the volume during a request, and
     // tests running in parallel can do so on every request. An answer counts
-    // when it lies between the readings just before and after it, and those
-    // differ by less than the 1 MiB reserve, so a missing reserve still shows.
+    // when it lies between the readings just before and after it.
+    // test_storage_upload.c checks the exact 1 MiB reserve.
     const room = () => { const v = fs.statfsSync(root); return Math.max(0, v.bavail * v.bsize - 1024 * 1024); };
     const readings = [];
     for (let attempt = 0; attempt < 20; ++attempt) {
@@ -469,8 +469,7 @@ touch changed
         const {free_bytes: free} = JSON.parse(space.data);
         assert.ok(Number.isSafeInteger(free), space.data);
         readings.push([before, free, after].join(' '));
-        const low = Math.min(before, after), high = Math.max(before, after);
-        if (free >= low && free <= high && high - low < 1024 * 1024) break;
+        if (free >= Math.min(before, after) && free <= Math.max(before, after)) break;
         assert.notEqual(attempt, 19, 'free space was never between its readings: ' + readings.join(', '));
     }
     const reservation = await reserve();

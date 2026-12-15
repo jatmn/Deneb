@@ -73,8 +73,10 @@ The wait was left as it was.
   counted. The HTTPS test now takes about 3.1 s instead of 12.1 s.
 - The free-space check repeats the bracketed reading up to 20 times. A
   reading counts when the answer lies between the readings before and
-  after it, and those differ by less than the 1 MiB reserve, so a missing
-  reserve would still fail.
+  after it. The exact 1 MiB reserve is checked against a fixed volume in
+  [the storage test](../../web/tests/test_storage_upload.c). Requiring
+  a volume that did not change during the request failed 2 of 150 runs
+  under the parallel load below, so it was not used.
 - On failure, the route test names the reply it got (status line and
   headers) or says that the connection ended with no bytes. Both tests
   then print the API and lighttpd stderr.
