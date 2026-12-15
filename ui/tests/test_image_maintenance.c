@@ -131,7 +131,8 @@ static void check_usb(void)
     write_fixture("usb/old.deneb", image, sizeof(image));
     assert(!symlink("omega2.bin", "usb/link.deneb"));
     assert(!mkfifo("usb/pipe.deneb", 0600));
-    assert(count_candidates() == 1);
+    /* Identified by content: a Deneb envelope under the recovery file name. */
+    assert(count_candidates() == (1 | 1 << INSTALL_FILE_DENEB_UNVERIFIED << KIND_SHIFT));
     /* Model a detached reader across Back and reopen. The global scan
      * slot stays occupied, but the old count belongs to neither new view. */
     screen_mgr_push(&screen_update);
@@ -151,7 +152,7 @@ static void check_usb(void)
     lv_obj_t *count = lv_obj_get_child(screen, 1);
     assert(strstr(lv_label_get_text(count), "Insert a USB"));
     scan_and_wait(lv_obj_get_child(screen, 3));
-    assert(strstr(lv_label_get_text(count), "Unverified USB candidates  1"));
+    assert(strstr(lv_label_get_text(count), "USB install files  1"));
     lv_obj_t *notice = lv_obj_get_child(screen, 2);
     lv_obj_t *scan = lv_obj_get_child(screen, 3);
     assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
@@ -167,7 +168,7 @@ static void check_usb(void)
         assert(!strcmp(lv_label_get_text(count), locale_get("update.incomplete")));
         assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
         scan_and_wait(scan);
-        assert(strstr(lv_label_get_text(count), "Unverified USB candidates  0"));
+        assert(strstr(lv_label_get_text(count), "USB install files  0"));
     }
     assert(!unlink("other/unrelated") && !rmdir("other"));
     assert(!rmdir("usb") && !rename("detached", "usb"));
@@ -184,6 +185,96 @@ static void check_usb(void)
     assert(count_candidates() == -1);
     for (int i = 0; i < 129; i++) {
         snprintf(path, sizeof(path), "usb/%d", i);
+        assert(!unlink(path));
+    }
+    assert(!rmdir("usb"));
+}
+
+static void write_sparse(const char *name, off_t size, const void *head, size_t head_length, off_t tail)
+{
+    int fd = open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    assert(fd >= 0 && write(fd, head, head_length) == (ssize_t)head_length && !ftruncate(fd, size));
+    if (tail)
+        assert(pwrite(fd, "DENEB002", 8, tail) == 8);
+    assert(!close(fd));
+}
+
+static uint32_t crc32_bits(const unsigned char *p, size_t length)
+{
+    uint32_t crc = 0xffffffffU;
+    for (size_t i = 0; i < length; ++i) {
+        crc ^= p[i];
+        for (int bit = 0; bit < 8; ++bit)
+            crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0);
+    }
+    return ~crc;
+}
+
+/* Every kind at once must fit above the button, by content alone. The
+ * classifier itself has its own fixtures in test_install_file.c. */
+static void check_usb_kinds(void)
+{
+    assert(!mkdir("usb", 0700));
+    char deneb[100] = "test";
+    memcpy(deneb + sizeof(deneb) - 72, "DENEB002", 8);
+    write_fixture("usb/update.deneb", deneb, sizeof(deneb));
+    write_sparse("usb/huge.bin", 0x1f30000 + 1, "x", 1, 0x1f30000 + 1 - 72);
+    static const unsigned char gzip[] = {0x1f, 0x8b, 0x08};
+    write_sparse("usb/firmware.img", 21263973, gzip, sizeof(gzip), 0);
+
+    unsigned char openwrt[96] = {0x27, 0x05, 0x19, 0x56};
+    uint32_t crc = crc32_bits(openwrt, 64);
+    for (int i = 0; i < 4; ++i)
+        openwrt[4 + i] = (unsigned char)(crc >> (24 - 8 * i));
+    memcpy(openwrt + 80, "FWx0\0\0\0\0\1\0\0\0\0\0\0\020", 16);
+    write_fixture("usb/openwrt.bin", (const char *)openwrt, sizeof(openwrt));
+
+    /* An old package under the new update name. */
+    char tar[2048] = "update.sh";
+    memcpy(tar + 100, "0000644", 7);
+    memcpy(tar + 124, "00000000004", 11);
+    tar[156] = '0';
+    memcpy(tar + 257, "ustar\00000", 8);
+    memset(tar + 148, ' ', 8);
+    unsigned sum = 0;
+    for (int i = 0; i < 512; ++i)
+        sum += (unsigned char)tar[i];
+    snprintf(tar + 148, 8, "%06o", sum);
+    memcpy(tar + 512, "true", 4);
+    write_fixture("usb/Deneb.deneb", tar, sizeof(tar));
+    char notes[120];
+    memset(notes, 'n', sizeof(notes));
+    write_fixture("usb/notes.txt", notes, sizeof(notes));
+
+    screen_mgr_push(&screen_update);
+    lv_obj_t *screen = visible();
+    lv_obj_t *found = lv_obj_get_child(screen, 1), *notice = lv_obj_get_child(screen, 2);
+    lv_obj_t *scan = lv_obj_get_child(screen, 3);
+    scan_and_wait(scan);
+    lv_obj_update_layout(screen);
+    const char *text = lv_label_get_text(found);
+    assert(strstr(text, "USB install files  5"));
+    assert(strstr(text, locale_get("update.refused")));
+    const char *keys[] = {"update.deneb", "update.wrong_board", "update.openwrt", "update.legacy"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i)
+        assert(strstr(text, locale_get(keys[i])));
+    assert(!strcmp(lv_label_get_text(notice), locale_get("update.stock_warning")));
+    assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_DANGER)));
+    assert(lv_obj_get_y2(found) < lv_obj_get_y(notice));
+    assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
+
+    /* Without UltiMaker firmware the warning returns to the plain notice. */
+    assert(!unlink("usb/firmware.img"));
+    scan_and_wait(scan);
+    text = lv_label_get_text(found);
+    assert(strstr(text, "USB install files  4"));
+    assert(!strcmp(lv_label_get_text(notice), locale_get("update.disabled")));
+    assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
+    screen_mgr_pop();
+    const char *names[] = {"update.deneb", "huge.bin", "openwrt.bin", "Deneb.deneb", "notes.txt"};
+    char path[32];
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        snprintf(path, sizeof(path), "usb/%s", names[i]);
         assert(!unlink(path));
     }
     assert(!rmdir("usb"));
@@ -411,6 +502,7 @@ void test_image_maintenance(void)
 {
     check_release_button();
     check_usb();
+    check_usb_kinds();
     write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
     check_refusals();
     assert(!mkdir("card", 0700));

@@ -328,7 +328,8 @@ if(DENEB_IMAGE_STORAGE)
     if(DENEB_STATUS_ONLY AND NOT DENEB_RAM_PREVIEW)
         list(APPEND DENEB_SOURCES src/screens/screen_image_maintenance.c)
     else()
-        list(APPEND DENEB_SOURCES src/screens/screen_image_update.c src/screens/screen_image_reset.c)
+        list(APPEND DENEB_SOURCES src/screens/screen_image_update.c src/screens/screen_image_reset.c
+            ../common/print/install_file.c)
     endif()
 else()
     list(APPEND DENEB_SOURCES src/screens/screen_update.c src/screens/screen_factory_reset.c)
@@ -394,6 +395,20 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_options(deneb-material-browser-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir
         -Wl,--wrap=realloc)
     add_test(NAME deneb-material-browser-tests COMMAND deneb-material-browser-tests)
+
+    # The second build swaps the recorded UltiMaker identity for a synthetic
+    # one, so the stock match path runs without any stock content.
+    foreach(install_test IN ITEMS deneb-install-file-tests deneb-install-file-stock-tests)
+        add_executable(${install_test} tests/test_install_file.c ../common/print/sha256.c)
+        target_include_directories(${install_test} PRIVATE ../common/print)
+        add_test(NAME ${install_test} COMMAND ${install_test})
+        set_tests_properties(${install_test} PROPERTIES TIMEOUT 30)
+    endforeach()
+    target_compile_definitions(deneb-install-file-stock-tests PRIVATE SYNTHETIC_STOCK
+        STOCK_ARCHIVE_SIZE=4096ULL
+        STOCK_ARCHIVE_SHA256="12f953df3fbbe1355c804a2bb3ac1d9d22130138568b34d5385d4a5c26994036"
+        STOCK_PAYLOAD_SIZE=4160ULL
+        STOCK_PAYLOAD_SHA256="37526eae73ce4e99b2bde9d03debce8f82e5c456b341815fb9c322c15ea95f29")
 
     add_executable(deneb-touchscreen-motion-tests
         tests/test_motion_workflows.c
@@ -502,6 +517,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_executable(deneb-setup-tests
         tests/test_setup.c
         tests/test_image_maintenance.c
+        ../common/print/install_file.c
+        ../common/print/sha256.c
         src/settings_store.c
         ../common/print/release_check.c
         src/screens/screen_language.c
@@ -562,7 +579,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/wifi_setup.c src/eth_setup.c
         src/screens/screen_home.c src/screens/screen_settings.c src/screens/screen_maintenance.c
         src/screens/screen_material.c src/screens/screen_network.c src/screens/screen_temp.c
-        src/screens/screen_image_reset.c
+        src/screens/screen_image_reset.c ../common/print/install_file.c
         src/assets/ic_nozzle_16.c src/assets/ic_bed_16.c
         ../common/print/print_job_file.c ../common/print/print_job_review.c
         ../common/print/sha256.c ../common/print/print_profile.c

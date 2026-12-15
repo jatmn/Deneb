@@ -954,6 +954,16 @@ static void check_update_scan(lv_obj_t *scan, const char *expected)
     assert(has_text(root(), locale_get("update.disabled")));
 }
 
+/* Every fixture carries only the Deneb envelope marker. */
+static const char *deneb_found(int count)
+{
+    static char text[160];
+    snprintf(text, sizeof(text), "%s  %d\n%s%s", locale_get("update.count"), count,
+             locale_get("update.refused"),
+             locale_get("update.deneb"));
+    return text;
+}
+
 static void check_update_info(void)
 {
     assert(!mkdir("usb", 0700));
@@ -978,10 +988,10 @@ static void check_update_info(void)
     long long deadline = test_ms() + 5000;
     while (lv_obj_has_state(scan, LV_STATE_DISABLED))
         wait_step(deadline, &screen_update);
-    assert(has_text(root(), "Unverified USB candidates  1"));
+    assert(has_text(root(), deneb_found(1)));
     miss_identity = true;
     screen_update.refresh();
-    assert(has_text(root(), "Unverified USB candidates  1"));
+    assert(has_text(root(), deneb_found(1)));
     miss_identity = false;
     ++mount_id;
     screen_update.refresh();
@@ -1003,7 +1013,7 @@ static void check_update_info(void)
         fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
         assert(fd >= 0 && write(fd, image, sizeof(image)) == sizeof(image) && !close(fd));
     }
-    check_update_scan(scan, "Unverified USB candidates  128");
+    check_update_scan(scan, deneb_found(128));
     for (int i = 1; i < UPDATE_LIMIT; ++i) {
         snprintf(path, sizeof(path), "usb/candidate%d", i);
         assert(!unlink(path));

@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0
- * Read-only discovery. A trailer marker alone proves neither authenticity
- * nor board compatibility. Never extract, install or run a file from here.
+ * Read-only discovery. Files are identified by content, never by name, with
+ * the cheap pass of the shared classifier. It authenticates nothing, so a
+ * result never permits extraction, installation or execution from here.
  */
+#include "install_file.h"
 #include "locale.h"
 #include "screen_mgr.h"
 #include "ui_theme.h"
@@ -11,6 +13,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -18,7 +21,6 @@
 #ifdef DENEB_RAM_PREVIEW
 #include "usb_child.h"
 #include "usb_media.h"
-#include <stdio.h>
 #elif !defined(DENEB_USB_ROOTS)
 #ifdef BACKEND_COMM_STUB
 #define DENEB_USB_ROOTS "/dev/null"
@@ -28,18 +30,29 @@
 #endif
 
 enum { SCANNING = -2, UNDISPLAYED = -3, NO_DRIVE = -4, CHECKING = -5, UPDATE_LIMIT = 128 };
+/* A result holds the number of recognized files in the low byte and a mask
+ * of the install_file kinds found above it. */
+enum { KIND_SHIFT = 8, COUNT_MASK = 0xff };
 static atomic_int result;
 
-/* Same outer size limits as the offline image checker. */
+static bool scan_result_valid(int value)
+{
+    int count = value & COUNT_MASK, kinds = value >> KIND_SHIFT;
+    return value >= 0 && count <= UPDATE_LIMIT && kinds < 1 << INSTALL_FILE_KINDS &&
+           !(kinds & 1 << INSTALL_FILE_UNKNOWN) && !count == !kinds;
+}
+
+/* Identification reads only headers and trailers, so an oversized file
+ * can still be named as one that does not fit this printer. */
 static bool candidate_size(const struct stat *st)
 {
-    return S_ISREG(st->st_mode) && st->st_size > 80 && st->st_size <= 0x1f30000;
+    return S_ISREG(st->st_mode) && st->st_size > 80;
 }
 
 static int count_roots(const char *const *roots, size_t length, unsigned long long drive,
                        struct stat *scanned)
 {
-    int count = 0, remaining = UPDATE_LIMIT;
+    int count = 0, kinds = 0, remaining = UPDATE_LIMIT;
     for (size_t i = 0; i < length; ++i) {
         int fd = open(roots[i], O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (fd < 0) {
@@ -78,6 +91,8 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 count = -1;
                 break;
             }
+            /* A short read at the trailer means an incomplete scan, not an
+             * unknown file. Identification then decides what it is. */
             char marker[8];
             const off_t trailer = sizeof(marker) + 64;
             if (!candidate_size(&st))
@@ -95,13 +110,17 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 usb_media_on_mount(file) &&
 #endif
                 pread(file, marker, sizeof(marker), st.st_size - trailer) == sizeof(marker);
+            enum install_file_kind kind = valid ? install_file_identify(file, (uint64_t)st.st_size)
+                                                : INSTALL_FILE_UNKNOWN;
             close(file);
             if (!valid) {
                 count = -1;
                 break;
             }
-            if (!memcmp(marker, "DENEB002", sizeof(marker)))
+            if (kind != INSTALL_FILE_UNKNOWN) {
                 ++count;
+                kinds |= 1 << kind;
+            }
         }
 #ifdef DENEB_RAM_PREVIEW
         if (usb_media_id(fd) != drive)
@@ -110,7 +129,7 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
         if (closedir(dir) || count < 0)
             return -1;
     }
-    return count;
+    return count | kinds << KIND_SHIFT;
 }
 
 #ifdef DENEB_RAM_PREVIEW
@@ -144,7 +163,7 @@ static int count_candidates(void)
     int count;
     bool ok = recv(fd, &count, sizeof(count), MSG_DONTWAIT | MSG_TRUNC) == sizeof(count);
     close(fd);
-    return ok && count >= 0 && count <= UPDATE_LIMIT ? count : -1;
+    return ok && scan_result_valid(count) ? count : -1;
 }
 
 static void cancel_update(void)
@@ -183,7 +202,41 @@ static int count_candidates(void)
  * arriving after the operator leaves must not touch the old LVGL objects. */
 static bool requested;
 static int displayed;
-static lv_obj_t *label, *scan_button;
+static lv_obj_t *label, *notice, *scan_button;
+
+/* Name each refused kind found. UltiMaker firmware is a return to stock,
+ * so it replaces the notice with a red warning. Nothing here can install. */
+static void show_found(int found)
+{
+    static const struct { enum install_file_kind kind; const char *key; } refused[] = {
+        {INSTALL_FILE_DENEB_UNVERIFIED, "update.deneb"},
+        {INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, "update.wrong_board"},
+        {INSTALL_FILE_RAW_OPENWRT, "update.openwrt"},
+        {INSTALL_FILE_LEGACY_DENEB_PACKAGE, "update.legacy"},
+    };
+    char text[512];
+    int kinds = found >> KIND_SHIFT;
+    int used = snprintf(text, sizeof(text), "%s  %d", locale_get("update.count"), found & COUNT_MASK);
+    const char *separator = "\n";
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
+        if (!(kinds & 1 << refused[i].kind) || used < 0 || (size_t)used >= sizeof(text))
+            continue;
+        used += snprintf(text + used, sizeof(text) - (size_t)used, "%s%s%s", separator,
+                         *separator == '\n' ? locale_get("update.refused") : "",
+                         locale_get(refused[i].key));
+        separator = ", ";
+    }
+    lv_label_set_text(label, text);
+    if (kinds & 1 << INSTALL_FILE_STOCK_ULTIMAKER) {
+        lv_label_set_text(notice, locale_get("update.stock_warning"));
+        lv_obj_set_style_text_color(notice, lv_color_hex(UI_COLOR_DANGER), 0);
+    }
+}
+
+static void place_notice(void)
+{
+    lv_obj_align_to(notice, label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 12);
+}
 
 static void *read_usb(void *unused)
 {
@@ -246,9 +299,12 @@ static void refresh_scan(void)
     if (count == displayed)
         return;
     displayed = count;
+    lv_label_set_text(notice, locale_get("update.disabled"));
+    lv_obj_set_style_text_color(notice, lv_color_hex(UI_COLOR_WARN), 0);
     if (count == SCANNING || count == CHECKING) {
         lv_obj_add_state(scan_button, LV_STATE_DISABLED);
         lv_label_set_text(label, locale_get("update.scanning"));
+        place_notice();
         return;
     }
     lv_obj_remove_state(scan_button, LV_STATE_DISABLED);
@@ -261,7 +317,8 @@ static void refresh_scan(void)
     else if (count < 0)
         lv_label_set_text(label, locale_get("update.incomplete"));
     else
-        lv_label_set_text_fmt(label, "%s  %d", locale_get("update.count"), count);
+        show_found(count);
+    place_notice();
 }
 
 static void scan_usb(lv_event_t *event)
@@ -295,11 +352,14 @@ static lv_obj_t *update_create(void)
     requested = false;
     displayed = UNDISPLAYED;
     label = lv_label_create(screen);
+    lv_obj_set_width(label, 292);
+    lv_obj_set_style_text_font(label, &deneb_font_12, 0);
     lv_obj_set_style_text_color(label, lv_color_hex(UI_COLOR_TEXT), 0);
-    lv_obj_align(label, LV_ALIGN_TOP_LEFT, 2, 36);
-    lv_obj_t *notice = lv_label_create(screen);
+    lv_obj_align(label, LV_ALIGN_TOP_LEFT, 2, 30);
+    notice = lv_label_create(screen);
     lv_label_set_text(notice, locale_get("update.disabled"));
     lv_obj_set_width(notice, 292);
+    lv_obj_set_style_text_font(notice, &deneb_font_12, 0);
     lv_obj_set_style_text_color(notice, lv_color_hex(UI_COLOR_WARN), 0);
     lv_obj_align(notice, LV_ALIGN_TOP_LEFT, 2, 70);
     scan_button = ui_create_btn(screen, 292, 40, locale_get("update.rescan"),

@@ -253,6 +253,13 @@ The host reports both package sizes and removes the test key and packages
 on exit. No archive member runs. This provides no release signature or
 printer-side authentication.
 
+The touchscreen's [C classifier](../common/print/install_file.c)
+applies the same signature-first order and the same metadata, framing
+and board checks to these packages. It does not read the controller file
+inside SquashFS. The signed metadata alone pins that file. The update
+self-test runs the C classifier with host `openssl` on the shell
+checker's fixtures and requires the same verdicts.
+
 ### Compare a saved Deneb preboot readback
 
 On a Linux host, use the signed update, an independently trusted public
@@ -590,10 +597,16 @@ The mount lasts only for that operation. Unplug the stick directly when
 done. The browser detects a replacement drive and clears the old selection.
 
 **Maintenance → Update Firmware → Scan USB** uses a separate temporary
-read-only mount. It counts regular files within the size limits that carry
-the `DENEB002` marker. More than 128 root entries, a read failure or a
-drive change invalidates the count. This host-tested preview does not
-verify signatures, check board compatibility or install anything.
+read-only mount. It identifies each regular root file by its content, not
+by its name, with the [shared classifier](../common/print/install_file.c).
+It counts Deneb images, UltiMaker firmware, raw OpenWrt images, old
+`.deneb` packages and files too large for this printer, and it lists the
+refused kinds. UltiMaker firmware shows a red warning. Return to stock is
+not offered. More than 128 root entries, a read failure or a drive change
+invalidates the count. The scan reads only headers and trailers. It
+authenticates nothing, and the image has no Ed25519 verifier, so every
+Deneb file stays refused. This host-tested preview installs nothing. See
+the [classification record](../docs/evidence/INSTALL_FILE_CLASSIFICATION_2026-12-14.md).
 
 The preview never prepares a microSD card at startup. With separate owner
 permission to write to an existing, backed-up card, the console command
