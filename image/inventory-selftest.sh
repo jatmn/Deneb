@@ -29,11 +29,14 @@ cd "$tmp"
 repo="$tmp/deneb"
 original_commit=$(git -C "$here" rev-parse HEAD)
 bash "$here/source-tree.sh" snapshot "$here/.." "$original_commit" | tar -xf -
+# The source archive omits the Git attributes that govern its text files.
+cp "$here/../.gitattributes" "$repo/"
 cp "$here"/{inventory,source-tree,build,stage-packages,ram-profile,version}.sh "$repo/image/"
 here="$repo/image"
 export GIT_AUTHOR_NAME=Inventory GIT_AUTHOR_EMAIL=inventory@example.invalid
 export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
 git init -q "$repo"
+git -C "$repo" config core.eol lf
 git -C "$repo" add -f .
 lvgl="$repo/ui/lib/lvgl"
 git init -q "$lvgl"
@@ -442,7 +445,7 @@ for bad in 1.2.3 "0.0.0-test+${commit:0:12}.dirty" ''; do
 done
 mv backup build/build-metadata.txt
 seal_build
-run a
+GZIP=-1 run a
 [[ ! -e a/source-tree.sh ]]
 cmp build/sources.json a/sources.json
 # The version identity travels with the inventory and names the image.
@@ -570,7 +573,10 @@ jq 'reverse' original > query.json
 collect 0 > build/packages.json
 echo 'total_seconds=100' >> build/build-metadata.txt
 seal_build
-run b
+# A different build host can set Git line endings and gzip compression.
+# Neither setting may change the source archive or the identity it feeds.
+git -C "$repo" config core.eol crlf
+(cd build && GZIP=-9 bash "$here/inventory.sh" . ../b)
 diff -r a b
 (cd a && sha256sum --check --quiet SHA256SUMS)
 jq -e '(.relationships|length)==2 and .packages[1].name=="busybox" and

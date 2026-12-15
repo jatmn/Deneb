@@ -25,7 +25,7 @@ case $1 in
         else
             paths+=(':!motion-controller/stock/cygnus-marlin.hex')
         fi
-        git -C "$root" -c tar.umask=0022 -c core.autocrlf=false archive \
+        git -C "$root" -c tar.umask=0022 -c core.autocrlf=false -c core.eol=lf archive \
             --format=tar --prefix=deneb/ "$commit" -- "${paths[@]}" ':!ui/lib/lvgl'
         ;;
     *) exit 2 ;;
