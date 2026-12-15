@@ -130,16 +130,24 @@ configuration and Deneb recipes, those queries resolved all 98 installed
 OpenWrt and Deneb packages in 7 seconds. Their archives include 20 git
 snapshots. The two feed packages were not part of that check.
 
+CI run 49458959479 then built `18fea47` (merge revision `30a95e3`) and
+wrote source records for all 100 installed packages. Run offline on that
+artifact, the inventory now lists for each Deneb package the paths its
+recipe takes from `deneb-src`. For example, `deneb-ui` lists `common` and
+`ui`. `deneb-controller-firmware` lists the stock HEX, its notice and
+`LICENSES/GPL-3.0-or-later.txt`, and is marked as built by UltiMaker.
+
 [The inventory self-test](../../image/inventory-selftest.sh) passed with
 synthetic recipes that answer the same query, archives, a feed link and
 Git checkouts of the OpenWrt tree and the feed. It checked records for
 OpenWrt, git snapshot, feed, Deneb, controller firmware, kernel, C
 library and compiler runtime packages, change flags for an edited feed
-recipe and an added kernel file, the SPDX locators and notes, and the
-`SOURCES.txt` lines. It rejected a missing or empty license, a missing,
-private, parent or unknown origin, an absent or broken recipe, an unknown
-toolchain package, a missing, linked or changed archive, an unpinned
-snapshot, a moved feed link, a missing `sources.json` and records with a
+recipe and an added kernel file, the SPDX locators and notes, the Deneb
+paths read from recipes, and the `SOURCES.txt` lines. It rejected a
+missing or empty license, a missing, private, parent or unknown origin,
+an absent or broken recipe, an unknown toolchain package, a missing,
+linked or changed archive, an unpinned snapshot, a moved feed link, a
+missing `sources.json`, a missing Deneb recipe and records with a
 missing recipe or change flag, an archive without a digest, an extra or
 missing package or an extra field.
 

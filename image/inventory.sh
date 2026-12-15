@@ -297,6 +297,25 @@ jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lv
               deneb_source:$source}} |
     if $candidate == "" then . else .sha256.install_candidate=$candidate end' > "$out/build.json"
 identity=$(sha "$out/build.json")
+# Each Deneb recipe at the build revision names the Deneb sources it copies
+# or installs as $(TOPDIR)/deneb-src/PATH. The staged tree keeps repository
+# paths, so these are paths at the Deneb revision. The build writes
+# deneb-src/version itself, and a path under a named directory adds nothing.
+deneb_sources=$(jq -r '.[].recipe | select(startswith("deneb:")) | ltrimstr("deneb:")' "$out/sources.json" |
+    sort -u | while IFS= read -r recipe; do
+        if ! makefile=$(git -C "$root" cat-file blob "$commit:$recipe/Makefile" 2>/dev/null); then
+            echo "no Deneb recipe $recipe at the build revision" >&2
+            exit 1
+        fi
+        mapfile -t paths < <(grep -oE '[$][(]TOPDIR[)]/deneb-src/[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*' <<< "$makefile" |
+            sed 's|^[$](TOPDIR)/deneb-src/||' | grep -vx version | LC_ALL=C sort -u |
+            awk '{ for (i = 1; i <= n; i++) if (index($0, kept[i] "/") == 1) next; kept[++n] = $0; print }')
+        if (( ${#paths[@]} == 0 )); then
+            echo "no Deneb sources named by $recipe" >&2
+            exit 1
+        fi
+        printf '%s\n' "${paths[@]}" | jq -R --arg recipe "deneb:$recipe" '{($recipe): .}'
+    done | jq -sc 'map(to_entries[]) | group_by(.key) | map({key:.[0].key, value:map(.value)}) | from_entries')
 # Source locations at the recorded revisions: an SPDX VCS locator and a
 # browsable tree address. A Deneb package builds from the Deneb sources at
 # the build revision, so it locates that revision, not its recipe. The note
@@ -314,15 +333,18 @@ locate='def locate($form):
         else "https://github.com/\($name)/tree/\($rev)/\($path)" end
     end;
 def note:
-    [if .recipe == "deneb:image/packages/deneb-controller-firmware" then
-         "Stock controller firmware built by UltiMaker, source not available from Deneb, see controller-notice.md"
-     elif (.recipe|startswith("deneb:")) then "Deneb sources in deneb-source.tar.gz, recipe \(.recipe|ltrimstr("deneb:"))"
+    [if (.recipe|startswith("deneb:")) then
+         "Deneb sources \($deneb[.recipe]|join(", "))",
+         "recipe \(.recipe|ltrimstr("deneb:"))",
+         if any($deneb[.recipe][]; endswith(".hex")) then
+             "the HEX is stock controller firmware built by UltiMaker, its source is not available from Deneb, see controller-notice.md"
+         else empty end
      elif .archive then empty else "Recipe files only" end,
      if .archive then "Archive \(.archive) SHA-256 \(.sha256)" else empty end,
      if .changed then "Deneb changes this tree, see image/patches and image/build.sh" else empty end] |
     join("; ");'
 jq -S --arg known "$known_id" --arg commit "$commit" --arg identity "$identity" \
-    --arg os "$openwrt" --arg feed "$packages" --slurpfile sources "$out/sources.json" \
+    --arg os "$openwrt" --arg feed "$packages" --slurpfile sources "$out/sources.json" --argjson deneb "$deneb_sources" \
     --arg created "$created" --arg digest "$digest" "$locate"'
     def package: {filesAnalyzed:false,downloadLocation:"NOASSERTION",copyrightText:"NOASSERTION",
                   licenseDeclared:"NOASSERTION",licenseConcluded:"NOASSERTION"};
@@ -368,10 +390,12 @@ its recipe pins. The kernel locates target/linux, and the C library and
 compiler runtime locate toolchain/, at the OpenWrt revision. A note says
 when Deneb's image/patches or image/build.sh change that tree. Changes
 outside it, such as to package/Makefile or the target base files, are not
-noted per package. The archives are not part of this artifact.
+noted per package. The archives are not part of this artifact. Deneb
+packages locate the Deneb revision and list the paths their recipes take
+from it. "Recipe files only" means the recipe downloads no archive.
 EOF2
 jq -nr --slurpfile installed "$out/packages.json" --slurpfile sources "$out/sources.json" \
-    --arg os "$openwrt" --arg feed "$packages" --arg commit "$commit" "$locate"'
+    --arg os "$openwrt" --arg feed "$packages" --arg commit "$commit" --argjson deneb "$deneb_sources" "$locate"'
     [$installed[0], $sources[0]] | transpose[] | . as [$package, $source] |
     "\($package.name) \($package.version) | \($package.license) | \($source|locate("tree")) | \($source|note)"' \
     >> "$out/SOURCES.txt"

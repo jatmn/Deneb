@@ -103,8 +103,11 @@ pinned revision. A package without a recipe, or an archive that is
 missing or does not match its hash, stops the build. The SPDX inventory
 gives each OpenWrt and feed tree as a Git location at its pinned
 revision. Deneb packages locate the Deneb revision itself, because their
-recipes build from its application sources. The stock controller
-firmware is marked as built by UltiMaker. `SOURCES.txt` lists every
+recipes build from its application sources. Their notes list the paths
+each recipe takes from `deneb-src` at that revision, read from the
+recipe, and the build stops if a recipe is missing or names none. The
+stock controller firmware lists its HEX, notice and GPL text, and is
+marked as built by UltiMaker. `SOURCES.txt` lists every
 package with its version, license label, location and the same notes.
 Changes outside a recorded tree, such as to `package/Makefile` or the
 target base files, are not noted per package. The archives are not

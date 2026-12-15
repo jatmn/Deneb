@@ -427,25 +427,36 @@ locators() {
 locators deneb-ui lighttpd deneb-feed
 jq -e --arg feed "$feed_rev" --arg commit "$commit" --arg lighttpd "$(digest lighttpd-1.4.tar.xz)" '
     .packages[1].downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)" and
-    .packages[1].sourceInfo == "Deneb sources in deneb-source.tar.gz, recipe image/packages/deneb-ui" and
+    .packages[1].sourceInfo == "Deneb sources common, ui; recipe image/packages/deneb-ui" and
     .packages[2].downloadLocation == "git+https://github.com/openwrt/packages.git@\($feed)#net/lighttpd" and
     .packages[2].sourceInfo == "Archive lighttpd-1.4.tar.xz SHA-256 \($lighttpd); Deneb changes this tree, see image/patches and image/build.sh"' \
     deneb-feed/packages.spdx.json >/dev/null
-grep -Fxq "busybox 1.1-r1 | GPL-2.0-only | https://github.com/jatmn/Deneb/tree/$commit | Deneb sources in deneb-source.tar.gz, recipe image/packages/deneb-ui" deneb-feed/SOURCES.txt
+grep -Fxq "busybox 1.1-r1 | GPL-2.0-only | https://github.com/jatmn/Deneb/tree/$commit | Deneb sources common, ui; recipe image/packages/deneb-ui" deneb-feed/SOURCES.txt
 grep -Fxq "libstdcpp6 3~git | MIT Zlib | https://github.com/openwrt/packages/tree/$feed_rev/net/lighttpd | Archive lighttpd-1.4.tar.xz SHA-256 $(digest lighttpd-1.4.tar.xz); Deneb changes this tree, see image/patches and image/build.sh" deneb-feed/SOURCES.txt
 locators deneb-controller-firmware kernel controller-kernel
 jq -e --arg openwrt "$openwrt_rev" --arg commit "$commit" --arg linux "$(digest linux-6.1.tar.xz)" '
     .packages[1].downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)" and
-    .packages[1].sourceInfo == "Stock controller firmware built by UltiMaker, source not available from Deneb, see controller-notice.md" and
+    .packages[1].sourceInfo == "Deneb sources LICENSES/GPL-3.0-or-later.txt, motion-controller/stock/README.md, motion-controller/stock/cygnus-marlin.hex; recipe image/packages/deneb-controller-firmware; the HEX is stock controller firmware built by UltiMaker, its source is not available from Deneb, see controller-notice.md" and
     .packages[2].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#target/linux" and
     .packages[2].sourceInfo == "Archive linux-6.1.tar.xz SHA-256 \($linux); Deneb changes this tree, see image/patches and image/build.sh"' \
     controller-kernel/packages.spdx.json >/dev/null
+grep -Fxq "busybox 1.1-r1 | GPL-2.0-only | https://github.com/jatmn/Deneb/tree/$commit | Deneb sources LICENSES/GPL-3.0-or-later.txt, motion-controller/stock/README.md, motion-controller/stock/cygnus-marlin.hex; recipe image/packages/deneb-controller-firmware; the HEX is stock controller firmware built by UltiMaker, its source is not available from Deneb, see controller-notice.md" controller-kernel/SOURCES.txt
 locators base-files deneb-dfsvc files-dfsvc
 jq -e --arg openwrt "$openwrt_rev" --arg mbedtls "$(digest mbedtls-4.tar.bz2)" '
     .packages[1].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#package/base-files" and
     .packages[1].sourceInfo == "Recipe files only" and
-    .packages[2].sourceInfo == "Deneb sources in deneb-source.tar.gz, recipe image/packages/deneb-dfsvc; Archive mbedtls-4.tar.bz2 SHA-256 \($mbedtls)"' \
+    .packages[2].sourceInfo == "Deneb sources common, dfsvc; recipe image/packages/deneb-dfsvc; Archive mbedtls-4.tar.bz2 SHA-256 \($mbedtls)"' \
     files-dfsvc/packages.spdx.json >/dev/null
+# A nested path adds nothing to the directory that holds it.
+jq '.[0].recipe="deneb:image/packages/deneb-avr" | .[0].archive=null | .[0].sha256=null' a/sources.json > build/sources.json
+seal_build
+run avr
+jq -e '.packages[1].sourceInfo == "Deneb sources common/print, printsvc/src/config.h, printsvc/src/motion_firmware_verify.c; recipe image/packages/deneb-avr"' \
+    avr/packages.spdx.json >/dev/null
+# A Deneb package must have its recipe at the build revision.
+jq '.[0].recipe="deneb:image/packages/absent"' a/sources.json > build/sources.json
+seal_build
+reject_new absent_recipe 'no Deneb recipe image/packages/absent at the build revision'
 cp a/sources.json build/sources.json
 seal_build
 [[ $(jq -r .sha256.deneb_source a/build.json) == "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)" ]]
