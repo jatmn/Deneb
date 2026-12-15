@@ -151,8 +151,9 @@ other end is your printer.
 - Continue past the warning only on a network you trust.
 - The certificate lasts ten years from the day the printer makes it. The
   printer does not make one while its clock reads a date before 2025, so
-  a certificate never starts out expired. Until the clock is set, the Web
-  UI and Cura printing over the network stay off.
+  a certificate never starts out expired. In that case the Web UI and Cura
+  printing over the network stay off until the printer is restarted with
+  its clock set.
 - An update keeps the certificate. A factory reset removes it, and the
   printer makes a new one, so the warning returns once. If the fingerprint
   changes at any other time, do not enter your password.
