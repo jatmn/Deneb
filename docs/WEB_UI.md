@@ -66,11 +66,15 @@ connection and print state, temperatures and controller counters.
 
 In **Jobs**, select a G-code or UFP file. Confirm **Upload and print**
 only after checking the build plate. The printer may start immediately.
-The 50 MiB request limit includes multipart headers. You can cancel during
-reservation or file transfer. If another job is pending, wait for the queue
-to clear before submitting the same file again. If the result is uncertain,
-check Jobs and the printer before retrying. Stopping a transfer does not stop
-a print.
+The 50 MiB request limit includes multipart headers. The card shows the
+phase and the MiB sent. You can cancel during reservation or file transfer.
+A cancel after the transfer starts closes the connection, and the printer
+deletes the partial file and frees the card. A file that arrived just before
+the cancel can still start. Once the whole file is sent, the card says the
+printer is checking it and Cancel is no longer offered. If another job is
+pending, wait for the queue to clear before submitting the same file again.
+If the result is uncertain, check Jobs and the printer before retrying.
+Stopping a transfer does not stop a print.
 The card shows the free print storage on the microSD card and reads it again
 before asking. It refuses a G-code file larger than that before sending
 anything. A UFP file unpacks on the printer, so the card only warns when the
@@ -209,10 +213,10 @@ proof yet.
 | --- | --- |
 | Bounded concurrent SSE, polling, upload, reconnect and restart behavior | **SOURCE + HOST.** [Four clients and restarts](evidence/WEB_RECOVERY_2026-12-12.md), [stalled peers](evidence/WEB_API_LIFECYCLE_2026-12-11.md) and [silent disconnects](../web/tests/test_api_sse.cjs). |
 | Accurate print controls and stale-state recovery across failure paths | **SOURCE + HOST, partial.** When events and polling both fail, stale print controls hide and the [maintenance page](../web/www/maintenance.html) is linked. That page cannot confirm job state. |
-| Upload progress and cancel | **SOURCE + HOST.** A progress bar, and **Cancel upload** until the body is sent ([browser test](../web/tests/test_network.cjs), [proxy cancellation](../web/tests/test_proxy_upload.cjs)). |
+| Upload progress and cancel | **SOURCE + HOST.** A progress bar with MiB sent, an announced phase, and **Cancel upload** until the body is sent. A cancel removes the partial file and frees the card lease, also while the file is staged ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [browser test](../web/tests/test_network.cjs), [proxy cancellation](../web/tests/test_proxy_upload.cjs)). |
 | Free-space handling | **SOURCE + HOST.** Jobs shows free print storage. A G-code file that will not fit is refused before sending, and a UFP archive larger than the free space gets a warning. The printer checks again when it stages. Target proof is **BLOCKED** ([record](evidence/WEB_UPLOAD_SPACE_2026-12-14.md#open)). |
 | Upload cleanup | **SOURCE + HOST, partial.** The API releases incomplete uploads after a disconnect or 30 seconds without progress. No Web control removes stored print files. |
-| Job history | **SOURCE + HOST.** Jobs lists print history with its save warnings ([history test](../web/tests/test_print_history.cjs)). |
+| Job history | **SOURCE + HOST.** Jobs lists print history, newest first, with each result in the browser language, its local end time and the save warnings ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [history test](../web/tests/test_print_history.cjs)). |
 | Local and USB file management | **PLANNED.** The Web UI cannot list, print or delete files on the card or a USB drive. |
 | Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** The [written model](SECURITY_MODEL.md) has a host check against the sources. Expiring bearer sessions, the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. Sign-in has no rate limit, a password change does not end sessions, and the activity record names no user. |
 | Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download exists. A manual release check is built, but no image includes it until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The Web UI has no update install, reboot or rollback. |

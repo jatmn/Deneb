@@ -79,10 +79,34 @@ Deneb.ui = {
     jobStatusClass: function(state) {
         var token = String(state || '').toLowerCase();
         if (token === 'printing' || token === 'paused' ||
-            token === 'completed' || token === 'error') {
+            token === 'completed' || token === 'error' || token === 'interrupted') {
             return token;
         }
         return '';
+    },
+
+    /* The saved result of a finished job, in the browser language. An
+     * unknown result is shown as saved rather than hidden. */
+    historyResult: function(state) {
+        var labels = {completed: 'Completed', stopped: 'Stopped', error: 'Error', interrupted: 'Interrupted'};
+        var token = String(state || '').toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(labels, token)) return String(state || '');
+        return Deneb.i18n.t('web.jobs.result.' + token, labels[token]);
+    },
+
+    /* Local date and time of a saved UTC "finished_at", or '' when absent.
+     * A year before 2025 means the printer clock was not set: show nothing
+     * rather than a wrong date. */
+    historyTime: function(text) {
+        if (typeof text !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(text)) return '';
+        var when = new Date(text);
+        if (isNaN(when.getTime()) || when.getUTCFullYear() < 2025) return '';
+        var style = {dateStyle: 'short', timeStyle: 'short'};
+        try {
+            return when.toLocaleString(Deneb.i18n.lang, style);
+        } catch (err) {
+            return when.toLocaleString(undefined, style);
+        }
     },
 
     createJobsItem: function(name, metaText, statusText, statusClass, width) {
@@ -271,10 +295,12 @@ Deneb.ui = {
                     var elapsed = this.formatTime(job.time_elapsed || 0);
                     var total = job.time_total > 0 ? this.formatTime(job.time_total) : '--:--';
                     var progress = this.asNumber(job.progress, 0).toFixed(0) + '%';
+                    var finished = this.historyTime(job.finished_at);
                     history.appendChild(this.createJobsItem(
                         job.name || 'Unknown',
-                        elapsed + ' / ' + total + ' \u00b7 ' + progress + ' \u00b7 ' + (job.source || ''),
-                        job.state || '',
+                        (finished ? finished + ' \u00b7 ' : '') +
+                            elapsed + ' / ' + total + ' \u00b7 ' + progress + ' \u00b7 ' + (job.source || ''),
+                        this.historyResult(job.state),
                         job.state || ''
                     ));
                 }

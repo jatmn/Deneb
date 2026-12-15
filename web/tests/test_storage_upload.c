@@ -271,11 +271,35 @@ int main(void)
     assert(!find_upload(pair[0]));
     expect_unavailable(pair[1]);
 
+    /* A browser cancel closes the connection mid-body. The partial body is
+     * deleted and the card lease is released. */
     storage = DENEB_SD_READY;
     start(pair);
+    char partial[sizeof(((upload_request_t *)0)->upload_path)];
     assert(find_upload(pair[0]) && deneb_background_action_running("lock"));
+    snprintf(partial, sizeof(partial), "%s", find_upload(pair[0])->request->upload_path);
+    assert(!access(partial, F_OK));
     close_client(pair[0]);
+    assert(access(partial, F_OK) && errno == ENOENT);
     assert(!close(pair[1]) && !deneb_background_action_running("lock"));
+
+    /* A disconnect after the body arrived, while it is staged, keeps the
+     * lease for the worker, then commits nothing (the commit wrapper aborts)
+     * and frees the body and the card. */
+    start(pair);
+    preparation.upload = find_upload(pair[0]);
+    assert(preparation.upload);
+    snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
+    close_client(pair[0]);
+    assert(preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
+    assert(deneb_background_action_running("lock") && !access(partial, F_OK));
+    preparation.prepared = 1;
+    assert(!collect_print_upload(false));
+    assert(!preparation.upload && !deneb_background_action_running("lock"));
+    assert(access(partial, F_OK) && errno == ENOENT);
+    char reply;
+    assert(read(pair[1], &reply, 1) == 0 && !close(pair[1]));
+    atomic_store(&preparation.cancelled, 0);
 
     start(pair);
     preparation.upload = find_upload(pair[0]);

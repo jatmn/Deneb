@@ -201,6 +201,42 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
 ui.updateJobsPage({history: [], history_approval_dropped: 0});
 assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');
 
+// Each saved result shows in the browser language with its local end time,
+// newest first. A date from an unset clock and an unknown result stay as saved.
+{
+    const {strings, lang} = context.Deneb.i18n;
+    context.Deneb.i18n.strings = require('../www/locales/de.json');
+    context.Deneb.i18n.lang = 'de';
+    const ended = '2026-12-14T10:05:00Z';
+    const job = {time_elapsed: 60, time_total: 120, progress: 100, source: 'web'};
+    ui.updateJobsPage({history: [
+        {...job, name: 'done.gcode', state: 'completed', finished_at: ended},
+        {...job, name: 'stopped.gcode', state: 'stopped', finished_at: ended},
+        {...job, name: 'error.gcode', state: 'error', finished_at: ''},
+        {...job, name: 'cut.gcode', state: 'interrupted', finished_at: '1970-01-01T00:00:10Z'},
+        {...job, name: 'later.gcode', state: 'queued', finished_at: 'tomorrow'}
+    ]});
+    const rows = fields['jobs-history'].childNodes;
+    const result = row => row.childNodes[1].textContent;
+    const meta = row => row.firstChild.childNodes[1].textContent;
+    assert.deepEqual(rows.map(row => row.firstChild.firstChild.textContent),
+        ['later.gcode', 'cut.gcode', 'error.gcode', 'stopped.gcode', 'done.gcode']);
+    assert.deepEqual(rows.map(result), ['queued', 'Unterbrochen', 'Fehler', 'Gestoppt', 'Abgeschlossen']);
+    assert.deepEqual(rows.map(row => row.childNodes[1].className), ['jobs-item-status',
+        'jobs-item-status interrupted', 'jobs-item-status error', 'jobs-item-status',
+        'jobs-item-status completed']);
+    const local = new Date(ended).toLocaleString('de', {dateStyle: 'short', timeStyle: 'short'});
+    assert.equal(meta(rows[4]), local + ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
+    for (const row of rows.slice(0, 3)) assert.equal(meta(row), '1m / 2m \u00b7 100% \u00b7 web');
+    // A language tag the browser rejects still shows the time.
+    context.Deneb.i18n.lang = 'not a tag';
+    ui.updateJobsPage({history: [{...job, name: 'done.gcode', state: 'completed', finished_at: ended}]});
+    assert.equal(meta(fields['jobs-history'].firstChild),
+        new Date(ended).toLocaleString(undefined, {dateStyle: 'short', timeStyle: 'short'}) +
+        ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
+    Object.assign(context.Deneb.i18n, {strings, lang});
+}
+
 async function settings() {
     context.document.addEventListener = () => {};
     // Images without the release switch leave release_check.js out: no card.

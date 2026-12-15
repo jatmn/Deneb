@@ -88,7 +88,15 @@ const client = context.Deneb.network;
 
 async function run() {
     assert.match(client.controls(), /type="password"/);
-    assert.match(client.uploadControls(), /<progress/);
+    // Byte counts describe the bar outside the status region, which only
+    // announces the phase and the result.
+    assert.match(client.uploadControls(), /<progress [^>]*aria-describedby="upload-bytes"><\/progress><p id="upload-bytes">/);
+    assert.match(client.uploadControls(), /<p role="status" id="upload-result">/);
+    let announced = 0, announcement = '';
+    Object.defineProperty(field('upload-result'), 'textContent', {
+        get: () => announcement,
+        set: value => { announced++; announcement = value; }
+    });
     client.show(true);
     await client.loadUpload();
     assert.ok(field('client-settings').hidden && field('upload-card').hidden);
@@ -205,6 +213,8 @@ async function run() {
         const pendingUpload = client.upload();
         const signal = await started;
         assert.equal(field('upload-cancel').disabled, false);
+        assert.equal(field('upload-result').textContent, 'web.upload.preparing');
+        assert.equal(field('upload-bytes').textContent, '');
         if (timeout) advance(30000);
         else client.cancel();
         assert.equal(client.transfer, null);
@@ -222,10 +232,20 @@ async function run() {
     const first = '1'.padStart(32, '0');
     assert.deepEqual(transfers[0].headers, {'X-Deneb-Request': '1', Authorization: 'Bearer fixture',
         'Idempotency-Key': first});
-    transfers[0].upload.onprogress({lengthComputable: true, loaded: 10, total: 40});
-    assert.equal(field('upload-progress').value, 25);
+    assert.equal(field('upload-result').textContent, 'web.upload.sending');
+    announced = 0;
+    for (const loaded of [10, 11]) {
+        transfers[0].upload.onprogress({lengthComputable: true, loaded: loaded << 20, total: 40 << 20});
+    }
+    assert.equal(field('upload-progress').value, 27);
+    assert.equal(field('upload-bytes').textContent, '11.0 / 40.0 MiB');
+    assert.equal(announced, 0);
+    // A cancel during the transfer says so. The printer deletes the partial
+    // body, but one that arrived just before the cancel may still start.
     client.cancel();
-    assert.equal(client.lastResult, 'web.upload.unknown');
+    assert.equal(client.lastResult, 'web.upload.cancelled');
+    assert.equal(field('upload-result').textContent, 'web.upload.cancelled');
+    assert.equal(field('upload-bytes').textContent, '');
     assert.equal(client.transfer, null);
     file.name = 'fixture.gcode';
     await client.upload();
@@ -233,6 +253,7 @@ async function run() {
     transfers[1].upload.onload();
     client.cancel();
     assert.ok(field('upload-cancel').disabled && client.transfer);
+    assert.equal(field('upload-result').textContent, 'web.upload.waiting');
     transfers[1].status = 507;
     transfers[1].onload();
     assert.equal(client.lastResult, 'web.upload.space');
