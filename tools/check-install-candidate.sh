@@ -51,9 +51,12 @@ if [[ $# == 4 ]]; then
     find "$links" -mindepth 1 -maxdepth 1 -printf '%y %f %l\n' | sort > "$tmp/links"
     [[ -s $tmp/links ]] || fail 'empty installed service links'
     # A normal OpenWrt list is only a few KiB. Bound the sort input too.
-    read_squashfs "$tmp/image" -lln etc/rc.d | head -c 65537 > "$tmp/list" ||
-        fail 'cannot read installed service links'
-    (( $(stat -c %s "$tmp/list") <= 65536 )) || fail 'oversized installed service links listing'
+    list_ok=1
+    read_squashfs "$tmp/image" -lln etc/rc.d | head -c 65537 > "$tmp/list" || list_ok=0
+    # A truncated producer may also report SIGPIPE. Diagnose the size first.
+    bytes=$(stat -c %s "$tmp/list")
+    (( bytes <= 65536 )) || fail 'oversized installed service links listing'
+    (( list_ok )) || fail 'cannot read installed service links'
     awk '
         $1 ~ /^d/ && $6 ~ /^squashfs-root(\/etc(\/rc\.d)?)?$/ && NF == 6 { next }
         $1 !~ /^l/ || NF != 8 || $7 != "->" || !sub(/^squashfs-root\/etc\/rc\.d\//, "", $6) { exit 1 }

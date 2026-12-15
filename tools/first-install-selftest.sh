@@ -62,6 +62,12 @@ for change in missing extra redirected regular; do
     mv original-link "$link"
     reject_payload 'installed service links'
 done
+# A large listing can also trigger SIGPIPE in the reader.
+printf -v target '%01024d' 0
+for number in {1..96}; do ln -s "$target" "root/etc/rc.d/extra$number"; done
+pack_candidate
+rm root/etc/rc.d/extra{1..96}
+reject_payload 'oversized installed service links listing'
 member=usr/bin/deneb-printsvc
 mv "root/$member" saved
 pack_candidate
