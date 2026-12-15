@@ -51,12 +51,14 @@ marks the notice pending again and is retried after 15 seconds, then
 with doubling delays up to 16 minutes, because each attempt writes the
 card twice. The delay grows only when an attempt was made, not while
 the card is missing. If the card refuses to mark the notice pending
-again, the service remembers the failure and still retries. An unreadable record is discarded with a log line and no
-notice. A new print retires an old notice, because the owner has seen
-the plate. A dismissed or retired notice keeps its file until the
-history entry is saved. If power is lost again during the next print,
-the older notice gets one more history attempt before the new one
-replaces it.
+again, the service remembers the failure in memory and still retries.
+An unreadable record is discarded with a log line and no notice. A new
+print retires an old notice, because the owner has seen the plate. A
+dismissed or retired notice keeps its file until the history entry is
+saved. If power is lost again during the next print, an older notice
+that the card still marks pending gets one more history attempt before
+the new one replaces it.
+
 **Status and commands.** The status frame carries `"printInterrupted":true`
 only while a notice exists. `DISMISS_NOTICE` with payload `{}` is the only
 new command. It forgets the notice and changes nothing else. It is the
@@ -162,6 +164,11 @@ size was not measured.
 - A crash or an unconfirmed append right after the notice is marked
   saved leaves the print without a history entry. It is never added
   twice.
+- The card cannot always carry a refused append. If the append publishes
+  nothing and the card also refuses to mark the notice pending again,
+  only memory knows. A restart before the retry succeeds loses that
+  entry, and a later interruption replaces the notice without another
+  attempt. This needs two refused card writes in a row.
 - While history refuses the entry, a dismissed notice keeps its file and
   shows again after the next restart. If history still refuses it when
   power is lost during a later print, the newer notice replaces it and
