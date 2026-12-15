@@ -113,11 +113,14 @@ with `git submodule update --init ui/lib/lvgl` before building.
 The [OpenWrt UI package](../image/packages/deneb-ui/Makefile) selects the
 touchscreen build options and installs the image's init script and locales.
 Follow the [Linux image build instructions](../image/README.md#building-locally-on-linux).
-The default image built by `bash image/build.sh` opens on **Status**.
-For the [interactive RAM preview](../image/README.md#interactive-ram-preview),
-run `bash image/build.sh --interactive-ram` from the repository root with
-a fresh work directory and no target cache. Both RAM builds disable printer
-commands.
+The default RAM monitor (`bash image/build.sh`) skips setup and opens
+directly on **Status**. The [interactive RAM preview](../image/README.md#interactive-ram-preview)
+and installed profile open **Setup** until setup is complete. On later
+starts they open **Status**. The preview loses setup progress at reboot.
+
+Build the interactive preview with `bash image/build.sh --interactive-ram`
+from the repository root with a fresh work directory and no target cache.
+Both RAM builds disable printer commands.
 
 ### Host build (for code testing, no display)
 
