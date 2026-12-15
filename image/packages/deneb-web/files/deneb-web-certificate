@@ -17,6 +17,13 @@ if [ -e "$pem" ]; then
     exit 0
 fi
 
+# The certificate's dates come from the clock. A clock that was never set
+# (no RTC, no network time) reads 1970 and would make a certificate that
+# has already expired. OpenWrt's sysfixtime raises the clock to the image's
+# build time at boot, so this refuses only a clock that was never set.
+# The next service start tries again.
+[ "$(date +%s)" -ge 1735689600 ] || exit 1
+
 tmp=$(mktemp -d "$dir/.new-XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM

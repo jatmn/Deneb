@@ -5,7 +5,7 @@
 // API routes come from the route table, so a new route is covered here.
 'use strict';
 const assert = require('node:assert/strict');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const { X509Certificate, randomBytes } = require('node:crypto');
 const { once } = require('node:events');
 const fs = require('node:fs');
@@ -13,13 +13,15 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const tls = require('node:tls');
-const { setTimeout: delay } = require('node:timers/promises');
+const server = require('./image_server.cjs');
+const { unusedPort } = server;
 
 const [api, lighttpd, px5g] = process.argv.slice(2);
 const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
 const routeTable = fs.readFileSync(path.resolve(__dirname, '../src/api_http.c'), 'utf8');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-routes-'));
 const children = [];
+const start = (...args) => server.start(root, children, ...args);
 
 // The material route allowance in lighttpd.conf, in bytes.
 const MATERIAL_LIMIT = 128 * 1024;
@@ -39,28 +41,6 @@ function routes() {
     return found;
 }
 
-async function start(binary, args, ready) {
-    const child = spawn(binary, args, { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
-    let log = '';
-    child.stderr.setEncoding('utf8').on('data', chunk => { log += chunk; });
-    children.push(child);
-    for (let i = 0; i < 100; ++i) {
-        if (ready(log)) return child;
-        if (child.exitCode !== null) break;
-        await delay(20);
-    }
-    throw new Error('Server startup failed: ' + log);
-}
-
-async function unusedPort() {
-    const server = net.createServer();
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const port = server.address().port;
-    await new Promise(resolve => server.close(resolve));
-    return port;
-}
-
 async function run() {
     const helper = path.join(root, 'px5g');
     if (px5g) {
@@ -70,9 +50,21 @@ async function run() {
             'exec openssl req -x509 -nodes -sha256 "$@"\n', { mode: 0o700 });
     }
     const dir = path.join(root, 'tls');
-    const made = spawnSync('sh', [path.join(files, 'deneb-web-certificate'), dir], {
-        env: { ...process.env, PATH: root + path.delimiter + process.env.PATH }
+    const generate = (clock = '') => spawnSync('sh', [path.join(files, 'deneb-web-certificate'), dir], {
+        env: { ...process.env, PATH: clock + root + path.delimiter + process.env.PATH }
     });
+    // A clock that was never set would make an expired certificate. The
+    // generator refuses it, leaves no identity and succeeds once time is set.
+    const unset = path.join(root, 'unset-clock');
+    fs.mkdirSync(unset);
+    for (const [seconds, ok] of [['0', false], ['1735689599', false], ['1735689600', true]]) {
+        fs.writeFileSync(path.join(unset, 'date'), '#!/bin/sh\necho ' + seconds + '\n', { mode: 0o700 });
+        const early = generate(unset + path.delimiter);
+        assert.equal(early.status === 0, ok, 'clock ' + seconds);
+        assert.equal(fs.existsSync(path.join(dir, 'server.pem')), ok, 'clock ' + seconds);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+    const made = generate();
     assert.equal(made.status, 0, made.stderr.toString());
     const pem = fs.readFileSync(path.join(dir, 'server.pem'));
     const identity = new X509Certificate(pem);

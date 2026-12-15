@@ -149,6 +149,10 @@ other end is your printer.
   then run `openssl x509 -noout -fingerprint -sha256 -in public-cert.pem`
   on your computer. The touchscreen does not show the fingerprint yet.
 - Continue past the warning only on a network you trust.
+- The certificate lasts ten years from the day the printer makes it. The
+  printer does not make one while its clock reads a date before 2025, so
+  a certificate never starts out expired. Until the clock is set, the Web
+  UI and Cura printing over the network stay off.
 - An update keeps the certificate. A factory reset removes it, and the
   printer makes a new one, so the warning returns once. If the fingerprint
   changes at any other time, do not enter your password.

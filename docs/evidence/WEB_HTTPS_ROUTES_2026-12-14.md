@@ -113,18 +113,31 @@ lifetime, the curve and the SAN.
   time the Web UI is switched on after boot. A factory reset clears the
   writable overlay, and the next start makes a new one. An update keeps it
   through the [settings list](../../image/files/lib/upgrade/keep.d/deneb).
+- **Clock.** The printer has no battery-backed clock. The certificate's
+  dates come from the clock at the first start, and a clock that was
+  never set reads 1970, which would make a certificate that expired in
+  1980. OpenWrt's `sysfixtime` raises the clock at boot to the newest
+  file time under `/etc`, which comes from the build (**SOURCE**, OpenWrt
+  `base-files`; not checked on the printer). The generator
+  now also refuses to make a certificate while the clock reads before
+  2025-01-01 and leaves no identity. The Web service start then fails
+  before lighttpd starts, so the Web UI and the Cura routes on port 80
+  both stay unreachable until a later start after the clock is set. With `sysfixtime` the clock is already later,
+  so an offline printer, also after a factory reset, gets a certificate
+  that is valid from about the build date. The route test checks 0,
+  one second before the limit and the limit.
 - **Expiry and loss.** Nothing renews it. It ends ten years after the
-  first start. The printer clock at that start sets both dates: a clock
-  in the future makes the certificate not yet valid, and a clock in the
-  past shortens its life. Removing `/etc/deneb/tls/server.pem` and
-  restarting `deneb-web` makes a new one; a factory reset does the same.
+  first start, or earlier by as much as the clock lagged behind the real
+  time. Removing `/etc/deneb/tls/server.pem` and restarting `deneb-web`
+  makes a new one; a factory reset does the same.
 - **Never shipped.** The image policy already refused `/etc/deneb/tls` in
   the image. It now also fails on a Dropbear host key in
-  `/etc/dropbear/` and on any PEM private key in the root filesystem.
-  Programs that parse keys contain the PEM label, so ELF files are
-  skipped. The [self-test](../../image/check-image-policy-selftest.sh)
-  passes a library with that label and fails a stray EC, PKCS#8 or
-  OpenSSH key and a host key.
+  `/etc/dropbear/` and on any PEM private key in the root filesystem: the
+  `BEGIN ... PRIVATE KEY` label followed by a body line, in any file,
+  programs included. Programs that parse keys contain only the label and
+  pass. The [self-test](../../image/check-image-policy-selftest.sh) passes
+  such a library and a label-only file, and fails a stray EC, PKCS#8,
+  OpenSSH or encrypted key, a key stored inside a program and a host key.
 
 ## Site
 
@@ -146,7 +159,7 @@ measurements.
 | `px5g` | 12,312 bytes; upstream package 5.6 KB (version 13, the image pins 11) | Same |
 | Mbed TLS library | 0 added | Already selected for Wi-Fi and the HTTPS client |
 | `mod_redirect` | Built into the base `lighttpd` | Same |
-| Certificate generator and the HTTPS blocks of the configuration | 946 and 1,373 bytes | This repository |
+| Certificate generator and the HTTPS blocks of the configuration | 1,322 and 1,373 bytes | This repository |
 | This change's configuration | 324 bytes | `lighttpd.conf` from 4,448 to 4,772 bytes |
 | Writable storage | 885 to 889 bytes for `server.pem` | Three host runs of the generator with the OpenSSL stand-in |
 
@@ -209,3 +222,5 @@ It also accepts the pinned `px5g` as a third argument, like the HTTPS test.
   after #304 merges, and a stock Cura material upload over HTTP.
 - Show the certificate fingerprint on the touchscreen. Until then only the
   console can show it.
+- On the first boot of the installed image with no network, check the
+  clock before the Web service starts and the certificate's dates after.
