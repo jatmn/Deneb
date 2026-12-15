@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Compare local build products only. The board audit checks this DTB.
+# Compare the candidate with the local kernel and board-audited device tree.
+# With an installed rootfs, also check the services and use a temporary key
+# to build and verify the signed update and verification-only first-install archive.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-image-update.sh
@@ -39,4 +41,27 @@ if [[ $# == 4 ]]; then
     size=$(stat -c %s "$tmp/image")
     printf 'PASS: installed services match, %d of %d firmware bytes used (%d bytes left before partition end)\n' \
         "$size" "$((0x1f30000))" "$((0x1f30000 - size))"
+
+    # Exercise both packaging paths on the snapshot that passed every audit.
+    # This throwaway key and test OS version have no release authority.
+    unset TAR_OPTIONS
+    openssl genpkey -algorithm ED25519 -out "$tmp/private"
+    openssl pkey -in "$tmp/private" -pubout -out "$tmp/public"
+    bash "$here/prepare-image-update.sh" "$tmp/image" "$tmp/private" 0.0.1 2022.4.4 "$tmp/update-dir"
+    update="$tmp/update-dir/test.deneb"
+    mkdir "$tmp/verified"
+    verify_signed_update "$update" "$tmp/public" "$tmp/verified"
+    cmp -s "$tmp/image" "$tmp/verified/payload" || fail 'signed update differs from audited image'
+
+    bash "$here/build-first-install.sh" --verify-only "$update" "$tmp/public" "$tmp/first" \
+        --sign-archive "$tmp/private"
+    rm -- "$tmp/private"
+    archive="$tmp/first/Deneb_verify_only.img"
+    bash "$here/check-first-install.sh" --signature "$archive" "$archive.sig" "$tmp/public"
+    bash "$here/check-first-install.sh" "$archive" "$update" "$tmp/public"
+    # Stream only the known firmware member of the verified local rebuild.
+    tar -xOf "$archive" firmware.bin | cmp -s - "$tmp/image" ||
+        fail 'first-install firmware differs from audited image'
+    printf 'PASS: signed update (%s bytes) and verification archive (%s bytes) match the audited image\n' \
+        "$(stat -c %s "$update")" "$(stat -c %s "$archive")"
 fi

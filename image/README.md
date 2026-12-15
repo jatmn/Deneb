@@ -200,6 +200,16 @@ the partition end is an upper bound on space for storage. Erase-block
 alignment and filesystem overhead reduce usable space. This check cannot
 prove that an installed system boots, retains settings or recovers.
 
+The same private image then goes through the signed update and
+verification-only first-install builders. A temporary Ed25519 key and
+test OS version `0.0.1` exercise the formats. The host checks both
+signatures, rebuilds the archive and compares the firmware bytes from
+each package with the audited image. The signed update and the stock
+handoff with its compatibility trailer must each fit the partition.
+The host reports both package sizes and removes the test key and packages
+on exit. No archive member runs. This provides no release signature or
+printer-side authentication.
+
 ## Settings during an in-place update
 
 OpenWrt's normal settings backup includes UCI configuration, Dropbear
@@ -766,7 +776,7 @@ Deneb or installed into the target image):
 ```sh
 sudo apt-get install --no-install-recommends \
   binutils build-essential file gawk gettext git libncurses-dev libssl-dev \
-  python3-setuptools rsync unzip wget xz-utils zlib1g-dev zstd jq squashfs-tools
+  python3-setuptools rsync unzip wget xz-utils zlib1g-dev zstd jq squashfs-tools openssl
 ```
 
 Run the build from the repository root:

@@ -71,7 +71,7 @@ usage: image/build.sh [OPTIONS]
   --avr-program      Full build for supervised stock controller programming
   --install-candidate  Full interactive preview plus a read-only SquashFS candidate
   --installed-rootfs  Build the installed services as a filesystem archive only
-  --installed-layout  Check the full system in the firmware partition, without exporting it
+  --installed-layout  Check firmware fit and both signed formats without exporting them
   --interactive-ram  Full build with interactive menus and a read-only Web dashboard
   --ethernet-ram     Separate interactive RAM preview with wired DHCP at boot
   --stock-ram-verifier  Build the Step 2 diagnostic in a fresh work directory
@@ -216,6 +216,12 @@ if [ "$(id -u)" -eq 0 ] && [ "${FORCE_UNSAFE_CONFIGURE:-0}" != "1" ]; then
     exit 1
 fi
 
+# Check the actual signing operation before the long build. No key is saved.
+if (( installed_layout )) && ! openssl genpkey -algorithm ED25519 |
+    openssl pkeyutl -sign -rawin -inkey /dev/stdin -in "$script_dir/config.seed" >/dev/null; then
+    echo 'FAIL: --installed-layout requires OpenSSL 3 with Ed25519 signing support' >&2
+    exit 1
+fi
 for tool in git make patch readelf strings sha256sum rsync find awk grep realpath flock tar od cmp tail stat jq; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'FAIL: required host tool is missing: %s\n' "$tool" >&2
