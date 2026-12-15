@@ -2,8 +2,9 @@
 
 2026-12-11 · Step 5 · Updated 2026-12-15 UTC. The full-screen artwork and
 moving light passed a [supervised visual check](#panel-check) on one
-printer. [Setup ran in RAM](USB_REVIEW_2026-12-14.md). The interrupted
-save checks below have **HOST** coverage only.
+printer. [Setup ran in RAM on `04eb752`](USB_REVIEW_2026-12-14.md) before
+the marker change. The new save and restart behavior has **HOST**
+coverage only.
 
 ## Full-screen splash
 
