@@ -94,9 +94,9 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 break;
             }
             /* A failed open, stat or trailer read marks the whole scan
-             * incomplete, and so does a read error while a file of a
-             * recorded UltiMaker size is hashed. Other files that cannot be
-             * identified are unknown and not counted. */
+             * incomplete, and so does a read error in the header or the
+             * hash of a file of a recorded UltiMaker size. Other files that
+             * cannot be identified are unknown and not counted. */
             char marker[8];
             const off_t trailer = sizeof(marker) + 64;
             if (!candidate_size(&st))
