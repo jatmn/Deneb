@@ -67,6 +67,9 @@ cloud-backed captures for these stateful workflows:
   active-print, and abort states.
 - Material load/unload/move workflows while busy, moving, or faulted.
 - Network with WiFi connected/disabled and static Ethernet applied.
+- The Web UI certificate fingerprint card at the bottom of Network. The
+  capture shows only the top of the screen, and the host renderer always
+  shows the card as "Not created yet".
 - Digital Factory pairing PIN, paired, reconnecting, disconnecting,
   service-error, material-mismatch/cloud-print, and print-job-action states.
 - Firmware-package listing, confirmation, and target-side installation status.

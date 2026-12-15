@@ -198,5 +198,8 @@
   "material.set": "Set the Booty",
   "material.move": "Move the Booty",
   "material.finish_move": "Finish the Haul",
-  "material.import": "Import Booty"
+  "material.import": "Import Booty",
+  "network.web_cert_label": "Web UI seal SHA-256",
+  "network.web_cert_absent": "Not forged yet",
+  "network.web_cert_invalid": "The seal be unreadable"
 }

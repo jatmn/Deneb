@@ -151,6 +151,88 @@ redirect and why there is no HSTS. A new section says Cura uses plain HTTP,
 what it sends unencrypted and that it needs no Web password. The quick
 start links to it.
 
+## Touchscreen fingerprint
+
+2026-12-15 · **SOURCE + HOST**. No printer access.
+
+**Settings → Network** ends with a **Web UI certificate SHA-256** card,
+in the installed image, the RAM preview and the host build. It shows the
+SHA-256 of the DER of the first certificate in `/etc/deneb/tls/server.pem`
+as 32 uppercase pairs, eight to a row, the same pairs and order as
+`openssl x509 -noout -fingerprint -sha256`. Without the file it says
+"Not created yet". Any other failure says "Cannot read the certificate".
+The screen reads the file each time it opens.
+[`tls_fingerprint.c`](../../ui/src/tls_fingerprint.c) owns the reading
+and parsing. It has no network access and no write path.
+
+- **Hash.** The UI already links Deneb's
+  [SHA-256](../../common/print/sha256.c) for print files, so the card adds
+  no dependency. The UI does not link Mbed TLS.
+- **File.** The directory and the file are each opened with
+  `O_NOFOLLOW`, the file also with `O_NONBLOCK` so a FIFO cannot block the
+  screen. Only a regular file of 1 to 8,192 bytes is read, and the bytes
+  read must equal the size `fstat` gave. The P-256 certificate and key
+  together are under 1 KiB. The file also holds the private key, so the
+  copy is overwritten with zeros before the file is closed.
+- **PEM.** The file must start with `-----BEGIN CERTIFICATE-----` and LF
+  line ends. Every body line has 64 characters except the last, which has
+  1 to 64, as the Mbed TLS writer in `px5g` and OpenSSL make them. The END
+  line must follow. The base64 must be canonical: padding only at the
+  end, zero bits under it, nothing outside the alphabet. The DER must be
+  one SEQUENCE with a minimal definite length that covers every byte, of
+  at most 4,096 bytes. Nothing after the END line is parsed.
+- **Cost.** **SOURCE.** `tls_fingerprint.o` is 1,504 bytes of x86-64
+  code at `-Os`. The read uses at most about 18 KiB of stack while the
+  screen opens, and keeps no memory afterwards. Not measured on the
+  printer.
+
+**px5g.** OpenWrt v25.12.6's `px5g-mbedtls.c` (release 11) was built on
+the host against Mbed TLS 3.6.7, the version and archive hash OpenWrt
+pins. The unchanged generator script then made 200 certificates with
+it. All 200 parsed, with DER of 418 to 421 bytes, and each fingerprint
+equalled `openssl x509 -fingerprint -sha256` of the same file. The
+certificate half of one of them is a test fixture. The px5g binary is
+not built in CI.
+
+**Tests.** `deneb-tls-fingerprint-tests` checks the px5g fixture and one
+made by OpenSSL with the generator's settings against the fingerprints
+OpenSSL 3.5.7 printed, and against the host's `openssl` when one is
+installed. It checks every DER length from 2 to 4,104 bytes against a
+direct hash, and refuses those over 4,096. It refuses a missing or changed BEGIN or END line, CR
+line ends, blank lines, a short line before the last, lines wrapped at
+63, 65 or 76 characters, a missing line, foreign characters inside the
+signature, misplaced padding, non-zero padding bits, a non-SEQUENCE,
+non-minimal and indefinite lengths and every cut of the file. It reads a
+missing directory and a missing file as not created, and refuses a link
+to the file, a linked directory, a dangling link, a directory, a FIFO, an
+empty file, 8,193 bytes, a file that ends before its size, a read error
+and an unreadable directory. Wrapped `read` and `close` show that the
+copy is zero when the file closes, also after interrupted reads and a
+failed read. `deneb-preview-tests` opens the Network screen without a
+file, with the certificate and with a damaged file.
+
+**Mutation check.** Each of these changes made a test fail: dropping
+`O_NOFOLLOW` from the file or the directory, raising the size limit,
+reading a missing file or directory as damaged, accepting a short read,
+skipping or shortening the wipe, giving up on `EINTR`, ignoring a read
+error, skipping the BEGIN or END check, allowing 76-character lines,
+allowing a short line before the last or a blank last line, skipping the
+alphabet check, the padding-bit check or the double-padding check,
+accepting another DER tag, a non-minimal length or a length that does
+not cover the data, skipping the DER check, raising the DER limit,
+accepting a `/` in the file name, and changing the row breaks or letter
+case. On the screen, swapping the two messages, leaving the card out or
+changing a row break made the preview test fail. Removing the bound on the collected base64 failed only under
+AddressSanitizer, as a stack overflow. Three checks survived because
+another check refuses the same inputs: the regular-file check (every
+other file type a test can make is refused by size or by `read`), the
+empty-file check (the PEM check refuses zero bytes) and the
+multiple-of-four check (the alphabet and DER checks refuse the rest).
+They stay as direct guards.
+
+The touchscreen capture of Network shows the top of the screen, so the
+card is not in it.
+
 ## Offline size estimate
 
 **SOURCE.** These are file sizes before filesystem compression, not printer
@@ -213,6 +295,9 @@ cmake -S web -B build/ci-web -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/ci-web --parallel
 ctest --test-dir build/ci-web --output-on-failure -R 'image-(routes|https)|proxy-upload'
 bash image/check-image-policy-selftest.sh
+cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/ci-ui --parallel
+ctest --test-dir build/ci-ui --output-on-failure -R 'tls-fingerprint|preview'
 ```
 
 The route test passed with Debian lighttpd 1.4.79 and the OpenSSL module.
@@ -223,7 +308,9 @@ It also accepts the pinned `px5g` as a third argument, like the HTTPS test.
 - Run the procedure above on the printer and record the numbers.
 - Retest every route class, including the reformat route, on the
   installed image, and a stock Cura material upload over HTTP.
-- Show the certificate fingerprint on the touchscreen. Until then only the
-  console can show it.
+- On the installed image and the RAM preview, check that
+  **Settings → Network** shows the same fingerprint as the browser's
+  certificate viewer and as the console command, and a new one after a
+  factory reset.
 - On the first boot of the installed image with no network, check the
   clock before the Web service starts and the certificate's dates after.

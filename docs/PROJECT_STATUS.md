@@ -88,7 +88,7 @@ requires all four conditions. Publication remains **BLOCKED**.
 - **Open.** Prove installation and both recovery routes on hardware.
 - **Open.** Close the [safety and release blockers](#known-defects-and-safety-blocks) on the installed image.
 - **Documented.** Keep the [network security page](../website/content/docs/network-security.md), the [trusted LAN, Cura and SSH guidance](../website/content/docs/quick-start.md#what-is-being-built) and [Open Access limits](../website/content/docs/web-ui.md) current. The [security model](SECURITY_MODEL.md) has a **HOST** inventory check; the installed image is not checked.
-- **Partial.** Verify [HTTPS](evidence/WEB_HTTPS_2026-12-11.md) on the installed system and measure its resource cost. The [route audit](evidence/WEB_HTTPS_ROUTES_2026-12-14.md) has **HOST** tests and a planned measurement procedure.
+- **Partial.** Verify [HTTPS](evidence/WEB_HTTPS_2026-12-11.md) on the installed system and measure its resource cost. The [route audit](evidence/WEB_HTTPS_ROUTES_2026-12-14.md) has **HOST** tests and a planned measurement procedure. The touchscreen shows the [certificate fingerprint](evidence/WEB_HTTPS_ROUTES_2026-12-14.md#touchscreen-fingerprint) under **Settings → Network** (**HOST**).
 
 ## Known defects and safety blocks
 

@@ -72,7 +72,9 @@ sign-in lasts up to 30 days, and changing the password does not end it.
 The Web UI uses HTTPS with a certificate the printer makes itself, so
 your browser warns the first time. HTTPS hides what you send from others
 on the network; it does not decide who may use the printer. Compare the
-certificate's fingerprint before you type a password. If the printer
+certificate's fingerprint with the one under **Settings → Network** on the
+touchscreen before you type a password
+([how](/docs/web-ui/#the-first-browser-warning)). If the printer
 address is opened with plain HTTP, pages move to HTTPS and passwords and
 Web actions are refused.
 
