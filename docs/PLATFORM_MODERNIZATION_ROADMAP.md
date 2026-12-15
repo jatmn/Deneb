@@ -246,8 +246,9 @@ a complete replacement image with an independently tested recovery path.
    - the owner has authorized that step.
 
    **Before any later write**, require a proven recovery path, a
-   restorable image and explicit owner approval. The one-time exception
-   for the first stock recovery attempt has been used. The [legacy
+   restorable image and explicit owner approval. The owner granted an exception
+   only for the first recovery write (2026-12-10, [AGENTS.md](../AGENTS.md)).
+   It does not authorize a repeat. The [legacy
    recovery](evidence/STOCK_USB_RECOVERY_2026-12-13.md#target--what-changed)
    showed stock startup. Its unchanged firmware prefix and post-boot
    overlay sample cannot establish a complete rewrite. Record the
@@ -706,8 +707,9 @@ Phase 3 item 6 is step 4.
    the print files, print history, material catalog, and logs on the SD
    card. This follows the card rule of Phase 3 item 3: nothing on a card is
    erased without the user's confirmation.
-   The engineering guard for both triggers excludes active prints and
-   uploads. Verify that neither can start between confirmation and
+   The author added the exclusion of active prints and uploads for both
+   reset triggers. This is an engineering requirement, separate from
+   the owner's reset decision. Verify that neither can start between confirmation and
    restart, as for SD card reformatting (Phase 6 Part B).
 4. Implement A/B or recovery-partition strategy if the flash layout permits;
    otherwise require a tested U-Boot recovery image and atomic-enough update
@@ -768,8 +770,9 @@ Phase 3 item 6 is step 4.
     have host coverage. Verify both switches, password changes and
     persistence on the installed printer. Web setup requires a one-use
     pairing code. With Open Access, anyone on the LAN can enable SSH and
-    log in with the public default password until it is changed. Both
-    switches must warn the user. Keep this exposure in the
+    log in with the public default password until it is changed. The owner
+    accepts this exposure on a trusted LAN. Both switches must warn the
+    user. Keep this exposure in the
     [quick start](../website/content/docs/quick-start.md#what-is-being-built).
 11. Build the settings and prompts the owner decided on 2026-12-10, before
     an image is offered to users:
@@ -975,7 +978,7 @@ installed test.
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
 | Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). The startup melody is not part of this row; it is on the wishlist below | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot |
 | A touchscreen setting that switches the Web UI on and off | [HOST checks](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md) cover page visibility. The owner requires Web pages on after installation. Switching them off leaves network control through the API available (step 5). | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
-| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | [HOST checks](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md) cover a read-only preview. Step 5 requires the full-card layout of Phase 3 item 3, including for a changed card. The owner accepts that Open Access would let anyone on the LAN request formatting. | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
+| Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | [HOST checks](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md) cover a read-only preview. Step 5 requires the full-card layout of Phase 3 item 3, including for a changed card. The owner accepts that Open Access would let anyone on the LAN request formatting. The owner requires confirmation, a red warning and refusal during a print. The author added the upload exclusion and the block on new jobs and uploads during formatting. | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
 
 A new feature is added to this table before work on it starts. A feature that
 is not in the table is not planned.
