@@ -41,7 +41,7 @@ member=usr/bin/deneb-printsvc
 mv "root/$member" saved
 pack_candidate
 mv saved "root/$member"
-reject_payload "cannot read SquashFS member within size limit: $member"
+reject_payload "cannot read SquashFS member: $member"
 pack_candidate
 bash "$here/check-install-candidate.sh" image raw tree
 bash "$here/check-install-candidate.sh" image raw tree root

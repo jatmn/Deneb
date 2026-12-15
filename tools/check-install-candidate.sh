@@ -33,7 +33,7 @@ if [[ $# == 4 ]]; then
         # failures distinct from cmp exiting early on different bytes.
         bytes=$(stat -c %s -- "$expected")
         read_squashfs_member "$tmp/image" "$member" |
-            head -c "$((bytes + 1))" > "$tmp/member" || fail "cannot read SquashFS member within size limit: $member"
+            head -c "$((bytes + 1))" > "$tmp/member" || fail "cannot read SquashFS member: $member"
         cmp -s "$tmp/member" "$expected" || fail "installed payload mismatch: $member"
     done
     size=$(stat -c %s "$tmp/image")
