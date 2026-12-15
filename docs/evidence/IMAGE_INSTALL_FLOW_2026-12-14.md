@@ -157,7 +157,13 @@ do. Both run under `ctest` with the rest of the UI tests.
   vanished file are refused with no call. Every verdict the copy gives
   keeps its own message, from the media child too.
 - Disabled build: no executor, the notice "Installation is disabled until
-  recovery is proven." and a disabled confirm button.
+  recovery is proven." and a disabled confirm button. The **HOST** fixture
+  runs the installed scan and copy children with a simulated mount. A
+  stand-in for `usign` compares the signed bytes of a 6 MiB synthetic
+  update at scan and again on the private copy. A changed version under
+  the same filename fails verification. A changed disk, file on another
+  mount or replaced private file stops the copy before verification, and
+  the replacement stays untouched. This does not measure printer timing.
 
 `image/check-image-policy-selftest.sh` appends the executor's marker or
 `/sbin/sysupgrade` to `deneb-ui`, `deneb-api` and `deneb-printsvc`,
