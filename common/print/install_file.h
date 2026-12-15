@@ -3,10 +3,13 @@
 #define DENEB_COMMON_INSTALL_FILE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* Sort a candidate install file by content. The file name never counts.
- * Nothing here writes, extracts, mounts or executes anything. */
+ * Nothing here writes, extracts, mounts or executes anything. This is the
+ * one owner of the signed package format rules; the host shell checkers
+ * call it through tools/install-file-check.c. */
 enum install_file_kind {
     INSTALL_FILE_UNKNOWN,
     /* Identification only: the Deneb envelope marker is present, but
@@ -21,6 +24,18 @@ enum install_file_kind {
     INSTALL_FILE_KINDS
 };
 
+/* install_file.c, in the printer build. Reads the header, the envelope
+ * trailer and at most 256 tar headers. A file with the exact size and
+ * magic of a recorded UltiMaker release is read in full, about 21 MB, and
+ * is UltiMaker firmware only when its SHA-256 matches. A Deneb file is
+ * INSTALL_FILE_DENEB_UNVERIFIED: never act on that result. */
+enum install_file_kind install_file_identify(int fd, uint64_t size);
+const char *install_file_kind_name(enum install_file_kind kind);
+
+/* install_file_verify.c. Staged on purpose: it runs on the host today and
+ * stays out of the printer build until the printer has an Ed25519
+ * verifier and a trusted key. */
+
 /* Return true only when signature is a valid signature under a trusted
  * key over exactly bytes [0, length) of fd. No verifier, or a failed
  * call, classifies every Deneb file as a bad signature. */
@@ -29,23 +44,30 @@ struct install_file_verifier {
     void *context;
 };
 
-/* Cheap structural pass for a scan: reads the header, the envelope
- * trailer and at most 256 tar headers. A Deneb file reports
- * INSTALL_FILE_DENEB_UNVERIFIED. A stock result means only the exact size
- * and magic of a known UltiMaker release. Never act on this result. */
-enum install_file_kind install_file_identify(int fd, uint64_t size);
+struct install_file_report {
+    const char *reason;    /* why the file is not a valid Deneb image */
+    uint64_t payload_size; /* signed sysupgrade bytes [0, payload_size) */
+    uint64_t kernel_size;  /* compressed kernel after the 64-byte uImage header */
+    char os[24], controller[24];
+};
 
-/* Full checks for one identified file. A Deneb file is authenticated
- * before any metadata is parsed, then its metadata, uImage, fwtool
- * trailer, SquashFS start and board are checked. A stock file must match
- * the recorded SHA-256. Run it on a private copy that cannot change. */
-enum install_file_kind install_file_verify(int fd, uint64_t size, enum install_file_kind identified,
-                                           const struct install_file_verifier *verifier);
+/* Identify, then verify a regular file. A Deneb file is authenticated
+ * before any metadata is parsed, then its exact metadata record, uImage,
+ * fwtool trailer, SquashFS start and printer profile are checked. A change
+ * in size, inode or modification time returns INSTALL_FILE_UNKNOWN. Run it
+ * on a private copy that cannot change. report may be NULL. */
+enum install_file_kind install_file_classify(int fd, const struct install_file_verifier *verifier,
+                                             struct install_file_report *report);
 
-/* fstat, identify and verify a regular file. A change in size, inode or
- * modification time during the checks returns INSTALL_FILE_UNKNOWN. */
-enum install_file_kind install_file_classify(int fd, const struct install_file_verifier *verifier);
+/* Check the layout and printer profile of an unsigned sysupgrade image in
+ * bytes [0, size). Returns NULL when it passes, otherwise the reason. */
+const char *install_file_check_layout(int fd, uint64_t size, uint64_t *kernel_size);
 
-const char *install_file_kind_name(enum install_file_kind kind);
+/* Write the canonical signed metadata record. Returns NULL, or the reason
+ * the versions are refused. */
+const char *install_file_metadata(const char *os, const char *controller, char *out, size_t out_size);
+
+/* The controller firmware pinned by the signed metadata. */
+extern const char install_file_controller_sha256[];
 
 #endif

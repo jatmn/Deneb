@@ -4,6 +4,7 @@
  */
 #undef NDEBUG
 #include "../../common/print/install_file.c"
+#include "../../common/print/install_file_verify.c"
 
 #include <assert.h>
 #include <fcntl.h>
@@ -50,8 +51,9 @@ static uint32_t crc32_ieee(const unsigned char *p, size_t length)
     return crc ^ 0xffffffffU;
 }
 
-/* Same layout as fixture() in tools/rehearse-install-selftest.sh. */
-static void payload(const char *board)
+/* Same layout as fixture() in tools/rehearse-install-selftest.sh, with the
+ * given fwtool information record. */
+static void payload_profile(const char *json)
 {
     static const unsigned char kernel[] = "fake";
     reset();
@@ -71,19 +73,24 @@ static void payload(const char *board)
     fs[40] = 96;
     put(fs, sizeof(fs));
     size_t info = used;
-    char json[256];
-    int n = snprintf(json, sizeof(json),
-                     "{ \"metadata_version\": \"1.1\", \"compat_version\": \"1.0\",\n"
-                     "  \"supported_devices\": [ \"ultimaker,um2-connect\" ],\n"
-                     "  \"version\": { \"target\": \"ramips/mt76x8\", \"board\": \"%s\" } }\n", board);
     put("\0\0\0\0\0\0\0\0", 8);
-    put(json, (size_t)n);
+    put(json, strlen(json));
     size_t record = used - info;
     put("FWx0", 4);
     put_be32(0);
     put_be32(0x01000000U);
     put_be32((uint32_t)record + 16);
     set_be32(used - 12, crc32_ieee(data, used - 16) ^ 0xffffffffU);
+}
+
+static void payload(const char *board)
+{
+    char json[256];
+    snprintf(json, sizeof(json),
+             "{ \"metadata_version\": \"1.1\", \"compat_version\": \"1.0\",\n"
+             "  \"supported_devices\": [ \"ultimaker,um2-connect\" ],\n"
+             "  \"version\": { \"target\": \"ramips/mt76x8\", \"board\": \"%s\" } }\n", board);
+    payload_profile(json);
 }
 
 static const char key[] = "test-key";
@@ -106,7 +113,7 @@ static bool verify_fake(void *context, int fd, uint64_t length, const uint8_t si
     ++verify_calls;
     unsigned char *copy = malloc(length ? length : 1);
     assert(copy);
-    bool ok = read_at(fd, copy, length, 0);
+    bool ok = install_read_at(fd, copy, length, 0);
     uint8_t expected[64];
     sign_bytes(copy, length, context, expected);
     free(copy);
@@ -165,7 +172,7 @@ static enum install_file_kind classify_named(const char *name, const struct inst
 {
     int fd = open(name, O_RDONLY | O_CLOEXEC);
     assert(fd >= 0);
-    enum install_file_kind kind = install_file_classify(fd, verifier);
+    enum install_file_kind kind = install_file_classify(fd, verifier, NULL);
     assert(!close(fd));
     return kind;
 }
@@ -228,7 +235,7 @@ static void tar_end(void)
 
 static void check_crc(void)
 {
-    assert((crc_update(0xffffffffU, (const unsigned char *)"123456789", 9) ^ 0xffffffffU) == 0xcbf43926U);
+    assert((install_crc_update(0xffffffffU, (const unsigned char *)"123456789", 9) ^ 0xffffffffU) == 0xcbf43926U);
 }
 
 static void check_deneb(void)
@@ -327,8 +334,124 @@ static void check_deneb(void)
     verify_calls = 0;
     expect("oversized.deneb", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
     assert(!verify_calls);
-    assert(install_file_verify(-1, FIRMWARE_LIMIT + 1, INSTALL_FILE_DENEB_UNVERIFIED, &trusted) ==
-           INSTALL_FILE_WRONG_BOARD_OR_LAYOUT && !verify_calls);
+}
+
+static const char *classify_reason(const char *name, struct install_file_report *report)
+{
+    int fd = open(name, O_RDONLY | O_CLOEXEC);
+    assert(fd >= 0);
+    install_file_classify(fd, &trusted, report);
+    assert(!close(fd));
+    return report->reason ? report->reason : "";
+}
+
+/* The host shell checkers print these reasons and their selftests match
+ * them, so keep them stable. */
+static void check_report(void)
+{
+    struct install_file_report report;
+    signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
+    size_t signed_payload = used - 80 - strlen(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"));
+    store("update.deneb");
+    assert(!*classify_reason("update.deneb", &report));
+    assert(report.payload_size == signed_payload && report.kernel_size == 4);
+    assert(!strcmp(report.os, "1.10.0") && !strcmp(report.controller, "2022.4.4"));
+
+    data[0] ^= 1;
+    store("update.deneb");
+    assert(strstr(classify_reason("update.deneb", &report), "invalid signature"));
+    assert(!report.payload_size && !*report.os);
+
+    const struct { const char *fw, *board, *os, *controller, *reason; } wrong[] = {
+        {"ultimaker_um2-connect", "onion,omega2p", "1.10.0", "2022.4.4", "invalid update metadata"},
+        {"ultimaker_um2-connect", "ultimaker,um2-connect", "01.2.3", "2022.4.4", "version components"},
+        {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.5", "controller package version"},
+        {"onion_omega2p", "ultimaker,um2-connect", "1.10.0", "2022.4.4", "printer profile required"},
+    };
+    for (size_t i = 0; i < sizeof(wrong) / sizeof(*wrong); ++i) {
+        signed_update(wrong[i].fw, wrong[i].board, wrong[i].os, wrong[i].controller);
+        store("wrong.deneb");
+        assert(strstr(classify_reason("wrong.deneb", &report), wrong[i].reason));
+    }
+    /* A second "os" member ahead of the real one is not the canonical record. */
+    payload("ultimaker_um2-connect");
+    char duplicate[512] = "{\"os\":\"1.0.0\",";
+    strcat(duplicate, metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4") + 1);
+    envelope_with(duplicate, NULL);
+    store("duplicate.deneb");
+    assert(!strcmp(classify_reason("duplicate.deneb", &report), "invalid update metadata"));
+
+    reset();
+    put("x", 1);
+    store("tiny.bin");
+    assert(!strcmp(classify_reason("tiny.bin", &report), "invalid update size"));
+
+    char record[512];
+    assert(!install_file_metadata("1.10.0", "2022.4.4", record, sizeof(record)));
+    assert(!strcmp(record, metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4")));
+    assert(strstr(install_file_metadata("1.2", "2022.4.4", record, sizeof(record)), "version components"));
+    assert(strstr(install_file_metadata("1.0.0", "2022.04.4", record, sizeof(record)), "version components"));
+    assert(strstr(install_file_metadata("1.0.0", "2022.4.5", record, sizeof(record)), "controller package"));
+    assert(install_file_metadata("1.0.0", "2022.4.4", record, 10));
+}
+
+static const char *profile_reason(const char *json)
+{
+    payload_profile(json);
+    store("profile.bin");
+    int fd = open("profile.bin", O_RDONLY | O_CLOEXEC);
+    assert(fd >= 0);
+    const char *reason = install_file_check_layout(fd, used, NULL);
+    assert(!close(fd));
+    return reason;
+}
+
+/* The fwtool record is read as JSON: whitespace inside strings, escaped
+ * quotes and backslashes, member order and extra members are all valid. */
+static void check_profile(void)
+{
+    static const char *const valid[] = {
+        "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
+        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
+        /* An escaped quote, then spaced members that must still be found. */
+        "{ \"note\": \"a \\\" b , \\\"x\\\" : 1\",\n  \"metadata_version\": \"1.1\", \"compat_version\": \"1.0\",\n"
+        "  \"supported_devices\": [ \"ultimaker,um2-connect\" ],\n"
+        "  \"version\": { \"target\": \"ramips/mt76x8\", \"board\": \"ultimaker_um2-connect\" } }\n",
+        /* A string ending in an escaped backslash closes normally. */
+        "{\"note\":\"dir\\\\\", \"version\":{\"dist\":\"OpenWrt\", \"board\":\"ultimaker_um2-connect\","
+        " \"target\":\"ramips/mt76x8\"}, \"supported_devices\":[\"ultimaker,um2-connect\"],"
+        " \"compat_version\":\"1.0\", \"metadata_version\":\"1.1\", \"n\": [1, {\"a\": null}]}",
+    };
+    for (size_t i = 0; i < sizeof(valid) / sizeof(*valid); ++i) {
+        const char *reason = profile_reason(valid[i]);
+        if (reason)
+            fprintf(stderr, "profile %zu: %s\n", i, reason);
+        assert(!reason);
+    }
+    static const char *const refused[] = {
+        /* Required members only inside a string or a nested object. */
+        "{\"note\":\"\\\"metadata_version\\\": \\\"1.1\\\"\",\"compat_version\":\"1.0\",\"supported_devices\":"
+        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
+        "{\"x\":{\"metadata_version\":\"1.1\"},\"compat_version\":\"1.0\",\"supported_devices\":"
+        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
+        /* A duplicate member, whichever value comes last. */
+        "{\"metadata_version\":\"1.0\",\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
+        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
+        /* An unescaped quote ends the string early; an open string never ends. */
+        "{\"note\":\"a \" b\",\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
+        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
+        "{\"note\":\"a \\\"}",
+        /* Two values, or trailing text. */
+        "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
+        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}{}",
+        "[]",
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
+        const char *reason = profile_reason(refused[i]);
+        if (!reason || strcmp(reason, "printer profile required"))
+            fprintf(stderr, "refused profile %zu: %s\n", i, reason ? reason : "accepted");
+        assert(reason && !strcmp(reason, "printer profile required"));
+    }
 }
 
 static void check_openwrt(void)
@@ -365,13 +488,19 @@ static void check_stock(void)
     /* A renamed copy is still recognized. */
     store_sparse("firmware.dat", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), NULL, 0, 0);
     expect("firmware.dat", INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_STOCK_ULTIMAKER);
-    /* One changed byte: same size and magic, different digest. */
+    /* One changed byte: same size and magic, a different digest. Neither
+     * pass calls it UltiMaker firmware. */
     store_sparse("UM2C_00100503.img", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), "x", 1, 100);
-    expect("UM2C_00100503.img", INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_UNKNOWN);
+    expect("UM2C_00100503.img", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    store_sparse("omega2.bin", STOCK_PAYLOAD_SIZE, uimage, sizeof(uimage), "x", 1, STOCK_PAYLOAD_SIZE - 1);
+    expect("omega2.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    struct install_file_report report;
+    assert(strstr(classify_reason("firmware.dat", &report), "UltiMaker firmware identified"));
 #else
-    /* The real digests cannot match these zero-filled files. */
-    expect("UM2C_00100503.img", INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_UNKNOWN);
-    expect("omega2.bin", INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_UNKNOWN);
+    /* Real size and magic, wrong content: the full digest decides, so
+     * these zero-filled files are not UltiMaker firmware. */
+    expect("UM2C_00100503.img", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    expect("omega2.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
 #endif
     /* Off by one byte, or another gzip file, is not stock. */
     store_sparse("UM2C_short.img", STOCK_ARCHIVE_SIZE - 1, gzip, sizeof(gzip), NULL, 0, 0);
@@ -440,13 +569,12 @@ static void check_unknown(void)
         store("file.gcode");
         int fd = open("file.gcode", O_RDONLY | O_CLOEXEC);
         assert(fd >= 0);
-        assert(install_file_classify(fd, &trusted) == INSTALL_FILE_UNKNOWN);
+        assert(install_file_classify(fd, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
         assert(!close(fd));
     }
-    assert(install_file_classify(-1, &trusted) == INSTALL_FILE_UNKNOWN);
+    assert(install_file_classify(-1, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
     int dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(dir >= 0 && install_file_classify(dir, &trusted) == INSTALL_FILE_UNKNOWN && !close(dir));
-    assert(install_file_verify(-1, 100, INSTALL_FILE_DENEB_SIGNED_VALID, &trusted) == INSTALL_FILE_UNKNOWN);
+    assert(dir >= 0 && install_file_classify(dir, &trusted, NULL) == INSTALL_FILE_UNKNOWN && !close(dir));
     assert(!strcmp(install_file_kind_name(INSTALL_FILE_KINDS), "unknown"));
 }
 
@@ -466,7 +594,7 @@ static void check_change(void)
     const struct install_file_verifier changing = {verify_then_grow, (void *)key};
     int fd = open("changing.deneb", O_RDONLY | O_CLOEXEC);
     assert(fd >= 0);
-    assert(install_file_classify(fd, &changing) == INSTALL_FILE_UNKNOWN);
+    assert(install_file_classify(fd, &changing, NULL) == INSTALL_FILE_UNKNOWN);
     assert(!close(fd) && !close(grow_fd));
 }
 
@@ -481,6 +609,8 @@ int main(void)
     check_packages();
     check_unknown();
     check_change();
+    check_report();
+    check_profile();
     free(data);
     assert(!system("rm -rf -- \"$PWD\""));
     printf("PASS: install file classifier\n");

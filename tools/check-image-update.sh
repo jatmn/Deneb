@@ -24,9 +24,6 @@ decision() {
     echo keep
 }
 
-# The package date follows PKG_VERSION of deneb-controller-firmware. Controller
-# bytes are pinned independently of the package and the signing key.
-controller_digest=84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5
 read_squashfs() (
     local image=$1 mode=$2 member=$3 offset
     offset=$(word 12)
@@ -34,20 +31,21 @@ read_squashfs() (
     timeout -k 2 15 unsquashfs -processors 1 -data-queue 4 -frag-queue 4 \
         -no-wildcards -offset "$((64 + offset))" "$mode" "$image" "$member"
 )
+# The C rules check everything up to the filesystem start. Reading the
+# controller bytes inside SquashFS is the one check left to the host.
 verify_controller() {
     local scratch=$2
+    controller_digest=$(install_file_check "$scratch" controller-digest) || fail 'cannot read controller pin'
     read_squashfs "$1" -cat usr/share/deneb/motion-controller/stock/cygnus-marlin.hex |
         head -c 262145 > "$scratch/controller" || fail 'cannot read controller file'
     [[ $(sha256sum < "$scratch/controller" | cut -c1-64) == "$controller_digest" ]] ||
         fail 'unexpected controller content'
 }
+# Print the canonical signed metadata record for OS and controller versions.
 metadata() {
-    version_parts "$1" >/dev/null
-    version_parts "$2" >/dev/null
-    [[ $2 == 2022.4.4 ]] || fail "wrong controller package version"
-    jq -cnS --arg os "$1" --arg controller "$2" --arg digest "$controller_digest" \
-        '{board:"ultimaker,um2-connect",firmware_offset:327680,firmware_size:32702464,
-          os:$os,controller:$controller,controller_sha256:$digest}'
+    local record
+    record=$(install_file_check "$1" metadata "$2" "$3") || fail "${record:-install file check failed}"
+    printf '%s\n' "$record"
 }
 
 read_update_key() {
@@ -57,38 +55,31 @@ read_update_key() {
 }
 
 # Use the same authenticated snapshot for first-install wrapping and updates.
+# The C classifier authenticates first, then checks the metadata record,
+# uImage, fwtool trailer, SquashFS start and printer profile.
 verify_signed_update() {
-    local tmp=$3 size hex length
+    local tmp=$3 result key value payload='' size
     [[ -f $1 && ! -L $1 ]] || fail 'expected a regular update file'
     head -c $((0x1f30000 + 1)) -- "$1" > "$tmp/update"
-    size=$(stat -c %s "$tmp/update")
-    ((size > 80 && size <= 0x1f30000)) || fail 'invalid update size'
-    if ((size == 21263973)) &&
-        [[ $(sha256sum < "$tmp/update" | cut -c1-64) == 774632587fc8b434f78efdde01f040483d1eb4616ddb38bcf3f216e322c939c7 ]]; then
-        fail 'UltiMaker stock archive identified. Return to stock requires separate confirmation.'
-    fi
     [[ -f $2 && ! -L $2 ]] || fail 'missing trusted public key'
-    # Sign the complete payload, metadata, length and magic. Authenticate before
-    # parsing any supplied board, version, layout or filesystem information.
-    head -c -64 "$tmp/update" > "$tmp/signed"
-    tail -c 64 "$tmp/update" > "$tmp/signature"
     read_update_key "$2" "$tmp/key"
-    openssl pkeyutl -verify -keyform DER -pubin -inkey "$tmp/key" -rawin -in "$tmp/signed" \
-        -sigfile "$tmp/signature" >/dev/null 2>&1 ||
-        fail 'invalid signature or unsigned image (including raw OpenWrt and legacy packages)'
-    [[ $(tail -c 8 "$tmp/signed" | od -An -tx1 | tr -d ' \n') == 44454e4542303032 ]] ||
-        fail 'unsupported format'
-    hex=$(tail -c 16 "$tmp/signed" | head -c 8 | od -An -tx1 | tr -d ' \n')
-    [[ $hex =~ ^(3[0-9]){8}$ ]] || fail 'invalid metadata length'
-    length=$(tail -c 16 "$tmp/signed" | head -c 8)
-    length=$((10#$length))
-    ((length > 0 && length <= 4096 && length < size - 80)) || fail 'invalid metadata extent'
-    head -c "$((size - 80 - length))" "$tmp/signed" > "$tmp/payload"
-    tail -c "$((length + 16))" "$tmp/signed" | head -c "$length" > "$tmp/metadata"
-    os_version=$(jq -er '.os | strings' "$tmp/metadata")
-    controller_version=$(jq -er '.controller | strings' "$tmp/metadata")
-    metadata "$os_version" "$controller_version" > "$tmp/expected"
-    cmp -s "$tmp/expected" "$tmp/metadata" || fail 'invalid update metadata'
+    os_version='' controller_version=''
+    if ! result=$(install_file_check "$tmp" classify "$tmp/update" "$tmp/key" "$tmp"); then
+        fail "$(sed -n 's/^reason=//p' <<< "$result" | grep . || echo 'install file check failed')"
+    fi
+    while IFS='=' read -r key value; do
+        case $key in
+            payload) payload=$value ;;
+            os) os_version=$value ;;
+            controller) controller_version=$value ;;
+        esac
+    done <<< "$result"
+    [[ $payload =~ ^[1-9][0-9]*$ && -n $os_version && -n $controller_version ]] ||
+        fail 'install file check failed'
+    size=$(stat -c %s "$tmp/update")
+    head -c "$payload" "$tmp/update" > "$tmp/payload"
+    dd if="$tmp/update" of="$tmp/metadata" iflag=count_bytes,skip_bytes skip="$payload" \
+        count="$((size - 80 - payload))" status=none
     verify_layout "$tmp/payload" "$tmp"
     verify_controller "$tmp/payload" "$tmp"
 }

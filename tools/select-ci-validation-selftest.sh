@@ -101,6 +101,17 @@ git -C "$repo" add .
 git -C "$repo" commit -qm bootstrap-converter-decoder
 assert_lanes true false true "$(run_selector pull_request)"
 
+mkdir -p "$repo/common/print"
+printf '/* rules */\n' > "$repo/common/print/install_file_verify.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm install-file-rules
+assert_lanes true true false "$(run_selector pull_request)"
+
+printf '/* driver */\n' > "$repo/tools/install-file-check.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm install-file-driver
+assert_lanes true true false "$(run_selector pull_request)"
+
 mkdir -p "$repo/assets/branding"
 printf 'branding\n' > "$repo/assets/branding/splash.png"
 git -C "$repo" add .

@@ -398,17 +398,20 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     # The second build swaps the recorded UltiMaker identity for a synthetic
     # one, so the stock match path runs without any stock content.
+    set(DENEB_SYNTHETIC_STOCK
+        STOCK_ARCHIVE_SIZE=4096ULL
+        STOCK_ARCHIVE_SHA256="12f953df3fbbe1355c804a2bb3ac1d9d22130138568b34d5385d4a5c26994036"
+        STOCK_PAYLOAD_SIZE=4160ULL
+        STOCK_PAYLOAD_SHA256="37526eae73ce4e99b2bde9d03debce8f82e5c456b341815fb9c322c15ea95f29")
+    # The tests include install_file_verify.c, the verify half that is
+    # staged on purpose and stays out of deneb-ui.
     foreach(install_test IN ITEMS deneb-install-file-tests deneb-install-file-stock-tests)
         add_executable(${install_test} tests/test_install_file.c ../common/print/sha256.c)
         target_include_directories(${install_test} PRIVATE ../common/print)
         add_test(NAME ${install_test} COMMAND ${install_test})
         set_tests_properties(${install_test} PROPERTIES TIMEOUT 30)
     endforeach()
-    target_compile_definitions(deneb-install-file-stock-tests PRIVATE SYNTHETIC_STOCK
-        STOCK_ARCHIVE_SIZE=4096ULL
-        STOCK_ARCHIVE_SHA256="12f953df3fbbe1355c804a2bb3ac1d9d22130138568b34d5385d4a5c26994036"
-        STOCK_PAYLOAD_SIZE=4160ULL
-        STOCK_PAYLOAD_SHA256="37526eae73ce4e99b2bde9d03debce8f82e5c456b341815fb9c322c15ea95f29")
+    target_compile_definitions(deneb-install-file-stock-tests PRIVATE SYNTHETIC_STOCK ${DENEB_SYNTHETIC_STOCK})
 
     add_executable(deneb-touchscreen-motion-tests
         tests/test_motion_workflows.c
@@ -542,7 +545,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_SETTINGS_TMPDIR="." DENEB_SETTINGS_TIMEOUT_MS=350
         DENEB_RESET_INPUT="reset-input"
         DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=500
-        DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
+        DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR="."
+        ${DENEB_SYNTHETIC_STOCK})
     target_compile_options(deneb-setup-tests PRIVATE -ffunction-sections)
     target_link_options(deneb-setup-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system
         -Wl,--wrap=fsync -Wl,--wrap=kill -Wl,--wrap=waitpid)

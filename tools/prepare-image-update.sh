@@ -13,7 +13,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 head -c $((0x1f30000 + 1)) -- "$1" > "$tmp/input"
 verify_layout "$tmp/input" "$tmp"
 verify_controller "$tmp/input" "$tmp"
-metadata "$3" "$4" > "$tmp/metadata"
+metadata "$tmp" "$3" "$4" > "$tmp/metadata"
 cat "$tmp/input" "$tmp/metadata" > "$tmp/signed"
 printf '%08dDENEB002' "$(stat -c %s "$tmp/metadata")" >> "$tmp/signed"
 openssl pkey -in "$2" -pubout -out "$tmp/public"

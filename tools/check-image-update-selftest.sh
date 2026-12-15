@@ -45,16 +45,14 @@ refuse() {
     expect_failure "$1" update public 1.9.9 2022.4.4
     if (( $# > 1 )); then classified update "$2"; fi
 }
-# The touchscreen's C classifier must reach the same verdict on the same
-# fixtures. The fixture checks Ed25519 with the host openssl command.
-repo_c="$here/.."
-cc -I"$repo_c/common/print" "$repo_c/ui/tests/install_file_fixture.c" \
-    "$repo_c/common/print/"{install_file,sha256}.c -o classifier
+# check-image-update.sh takes its verdicts from the shared C rules. Check
+# the kind as well as the message, through the same host driver.
+openssl pkey -pubin -in public -outform DER -out public.der
 mkdir classifier-scratch
 classified() {
-    local kind
-    kind=$(./classifier "$1" public classifier-scratch) || fail "C classifier failed on $1"
-    [[ $kind == "$2" ]] || fail "C classifier: $1 is $kind, expected $2"
+    local result
+    result=$(install_file_check classifier-scratch classify "$1" public.der classifier-scratch) || true
+    grep -Fxq "kind=$2" <<< "$result" || fail "C classifier: $1 is ${result%%$'\n'*}, expected $2"
 }
 product ultimaker_um2-connect
 bash "$here/prepare-image-update.sh" image private 1.10.0 2022.4.4 output

@@ -60,6 +60,8 @@ else
                 ;;
             *.sh) shell=true ;;
             .github/workflows/ci.yml) shell=true; bootstrap=true ;;
+            # The shell install checkers build and run these C rules.
+            common/print/install_file*|common/print/sha256.[ch]|tools/install-file-check.c) shell=true ;;
             .github/workflows/cura-plugin.yml|.github/workflows/image.yml|image/*)
                 shell=true
                 ;;

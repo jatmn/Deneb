@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Read-only discovery. Files are identified by content, never by name, with
- * the cheap pass of the shared classifier. It authenticates nothing, so a
- * result never permits extraction, installation or execution from here.
+ * the identification pass of the shared classifier. It reads headers and
+ * trailers, and hashes in full only a file with the exact size and magic of
+ * a recorded UltiMaker release. It authenticates no Deneb file, so a result
+ * never permits extraction, installation or execution from here.
  */
 #include "install_file.h"
 #include "locale.h"
@@ -42,7 +44,7 @@ static bool scan_result_valid(int value)
            !(kinds & 1 << INSTALL_FILE_UNKNOWN) && !count == !kinds;
 }
 
-/* Identification reads only headers and trailers, so an oversized file
+/* Identification reads headers and trailers, so an oversized file
  * can still be named as one that does not fit this printer. */
 static bool candidate_size(const struct stat *st)
 {
@@ -91,8 +93,10 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 count = -1;
                 break;
             }
-            /* A short read at the trailer means an incomplete scan, not an
-             * unknown file. Identification then decides what it is. */
+            /* A failed open, stat or trailer read marks the whole scan
+             * incomplete. install_file_identify() reads further, and a read
+             * that fails inside it leaves only this file unknown and not
+             * counted. */
             char marker[8];
             const off_t trailer = sizeof(marker) + 64;
             if (!candidate_size(&st))

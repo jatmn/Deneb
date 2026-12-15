@@ -49,7 +49,9 @@ unrelated items. If you see **USB scan incomplete**, check the stick and
 tap **Scan USB** again. The scan looks at each file's content, not its
 name. It names the kinds it finds and refuses them: Deneb images, OpenWrt
 images without a Deneb signature, old `.deneb` packages and files built for
-another printer or flash layout. UltiMaker firmware gets a red warning. This
+another printer or flash layout. A file that matches a recorded checksum of
+UltiMaker 1.5.3 firmware gets a red warning. Checking such a file reads all
+of it, so the preview can report **USB scan incomplete** instead. This
 screen cannot return the printer to UltiMaker firmware. It cannot yet check
 a Deneb signature, so it cannot confirm that an update is genuine.
 Installation is disabled. This scan has been tested on a computer only.

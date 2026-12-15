@@ -184,9 +184,9 @@ are disabled.
 **Maintenance → Update Firmware → Scan USB** identifies root files by
 content, not by name. It counts Deneb images, UltiMaker firmware, raw
 OpenWrt images, old `.deneb` packages and oversized images, lists the
-refused kinds and shows UltiMaker firmware with a red warning. It
-verifies no signature, because the image has no verifier yet, and it
-installs nothing.
+refused kinds and shows UltiMaker firmware, confirmed by its SHA-256, with
+a red warning. It verifies no signature, because the image has no
+verifier yet, and it installs nothing.
 
 ## Network Setup
 

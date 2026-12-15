@@ -220,7 +220,9 @@ static void check_usb_kinds(void)
     write_fixture("usb/update.deneb", deneb, sizeof(deneb));
     write_sparse("usb/huge.bin", 0x1f30000 + 1, "x", 1, 0x1f30000 + 1 - 72);
     static const unsigned char gzip[] = {0x1f, 0x8b, 0x08};
-    write_sparse("usb/firmware.img", 21263973, gzip, sizeof(gzip), 0);
+    /* This target swaps in a synthetic UltiMaker identity: the size and
+     * SHA-256 of these 4096 bytes. */
+    write_sparse("usb/firmware.img", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), 0);
 
     unsigned char openwrt[96] = {0x27, 0x05, 0x19, 0x56};
     uint32_t crc = crc32_bits(openwrt, 64);
@@ -263,15 +265,17 @@ static void check_usb_kinds(void)
     assert(lv_obj_get_y2(found) < lv_obj_get_y(notice));
     assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
 
-    /* Without UltiMaker firmware the warning returns to the plain notice. */
-    assert(!unlink("usb/firmware.img"));
+    /* Same size and gzip magic, one changed byte: the digest decides, so
+     * the file is unknown and the warning returns to the plain notice. */
+    int changed = open("usb/firmware.img", O_WRONLY | O_CLOEXEC);
+    assert(changed >= 0 && pwrite(changed, "x", 1, 100) == 1 && !close(changed));
     scan_and_wait(scan);
     text = lv_label_get_text(found);
     assert(strstr(text, "USB install files  4"));
     assert(!strcmp(lv_label_get_text(notice), locale_get("update.disabled")));
     assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
     screen_mgr_pop();
-    const char *names[] = {"update.deneb", "huge.bin", "openwrt.bin", "Deneb.deneb", "notes.txt"};
+    const char *names[] = {"update.deneb", "huge.bin", "firmware.img", "openwrt.bin", "Deneb.deneb", "notes.txt"};
     char path[32];
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
         snprintf(path, sizeof(path), "usb/%s", names[i]);

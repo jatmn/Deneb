@@ -17,31 +17,53 @@ printer ran this code. Nothing was installed, written or executed.
 
 ## Source
 
-The shared classifier [`common/print/install_file.c`](../../common/print/install_file.c)
-returns one explicit result.
+The format rules exist once, in C. The printer build gets only the
+identification half, [`common/print/install_file.c`](../../common/print/install_file.c).
+The verification half, [`install_file_verify.c`](../../common/print/install_file_verify.c),
+is staged on purpose. It stays out of the touchscreen build until the
+image has an Ed25519 verifier and a trusted key. The host checkers use
+both halves through [`tools/install-file-check.c`](../../tools/install-file-check.c),
+built with the host `cc`, with Ed25519 through host `openssl`.
+[`check-image-update.sh`](../../tools/check-image-update.sh),
+[`check-install-layout.sh`](../../tools/check-install-layout.sh) and
+[`prepare-image-update.sh`](../../tools/prepare-image-update.sh) take
+their verdicts, metadata record and controller pin from it. The shell
+keeps only the read of the controller file inside SquashFS. The
+earlier shell copies of the metadata, CRC, SquashFS and profile checks
+are gone.
+
+The classifier returns one explicit result.
 
 | Result | Content that produces it |
 | --- | --- |
 | `deneb-signed-valid` | Envelope signature valid, exact signed metadata, printer uImage, fwtool, SquashFS and board |
 | `deneb-bad-signature` | Envelope present, signature absent, wrong or not checkable |
 | `wrong-board-or-layout` | Valid signature but wrong metadata, board or layout, or a recognizable file larger than the firmware partition |
-| `stock-ultimaker` | Exact size and magic of the recorded UltiMaker 1.5.3 download or its `omega2.bin`, confirmed by the SHA-256 already recorded in [`check-stock-recovery.sh`](../../tools/check-stock-recovery.sh) |
+| `stock-ultimaker` | Exact size and magic of the recorded UltiMaker 1.5.3 download or its `omega2.bin`, and the full SHA-256 already recorded in [`check-stock-recovery.sh`](../../tools/check-stock-recovery.sh) |
 | `raw-openwrt` | Complete uImage sysupgrade with an fwtool trailer and no Deneb signature, whatever board it names |
 | `legacy-deneb-package` | Tar archive with a root `update.sh`: an old `.deneb` package or the stock-menu first-install archive |
-| `unknown` | Anything else, including truncated files, or a file that changed during the checks |
+| `unknown` | Anything else, including truncated files, a stock-sized file with another digest, or a file that changed during the checks |
 
 The verifier authenticates the signed bytes before it reads the metadata
-length. The scan uses only a bounded identification pass and labels
-Deneb files as unverified. The image provides no Ed25519 verifier in C,
-so on the printer every Deneb file would be classified as
-`deneb-bad-signature`. Unlike the host checker, the C code does not read
-SquashFS. The signed metadata is the only thing that pins the controller
-file.
+length. The scan uses only the identification pass and labels Deneb
+files as unverified. The image has no Ed25519 verifier in C, so it
+refuses every Deneb file. The C code does not read SquashFS. The signed
+metadata pins the controller file, and the host reads that file.
 
 **Maintenance → Update Firmware → Scan USB** shows the number of
 recognized files and lists the refused kinds. When it finds UltiMaker
 firmware, a red warning replaces the notice. It has no confirmation and
 installs nothing.
+
+The warning needs the full SHA-256, so the scan reads all 21 MB of a
+stock-sized file. On the host, `deneb_sha256` hashed 21 MB in 0.07 s.
+On the printer's 580 MHz MIPS 24KEc an estimate of 30–45 cycles per
+byte gives about 1–1.6 s, plus about 1–1.5 s of USB reading, so roughly
+2–3 s per such file. This is not measured. **Scanning USB...** stays on
+screen meanwhile. The RAM preview stops the scan child after 4 s and
+shows **USB scan incomplete**, so a stick with stock firmware may fail
+closed there. A file with stock size and magic but a different digest is
+`unknown` and gets no warning.
 
 ## Host tests
 
@@ -50,23 +72,33 @@ installs nothing.
   - every result;
   - damage at each signed region;
   - signature checking before an invalid length is parsed;
-  - wrong board, version and controller;
+  - wrong board, version and controller, and a duplicate `os` member;
   - uImage, kernel, fwtool and SquashFS damage;
+  - printer profiles with escaped quotes and backslashes, spacing, extra
+    and reordered members, and refusals for required members only inside
+    a string or nested object, duplicate members, an unterminated string
+    and trailing text;
+  - the reasons the host checkers print;
   - truncated and sparse oversized files;
   - renamed valid files and wrong files with update names;
+  - stock size and magic with zero content or one changed byte, which is
+    `unknown`;
   - tar packages, a directory and a file that changes during the check.
 
   The stock test build replaces the recorded identity with a made-up size
   and digest. It carries no UltiMaker content.
-- `deneb-setup-tests` places one file of each kind on a simulated stick. The
-  scan names each kind, shows the red UltiMaker warning and keeps the text
-  above the button. Without the UltiMaker file it shows the normal notice.
-- `tools/check-image-update-selftest.sh` runs the C classifier with
-  Ed25519 through host `openssl` on the same signed fixtures as the shell
-  checker. Both reach matching verdicts for a valid update, a damaged
-  signature, a raw image, a tar file, the wrong board, metadata or
-  version, and the wrong controller version. Changed controller bytes
-  inside SquashFS are caught only by the shell checker.
+- `deneb-setup-tests` uses the same made-up identity. It places one file
+  of each kind on a simulated stick. The scan names each kind, shows the
+  red UltiMaker warning and keeps the text above the button. After one
+  byte of the stock file changes, the file is not counted and the normal
+  notice returns.
+- `tools/check-image-update-selftest.sh`, `rehearse-install-selftest.sh`
+  and `first-install-selftest.sh` run the shell checkers, which now build
+  and call the C rules. The update self-test also checks the kind for a
+  valid update, a renamed copy, a raw image under the update name, a
+  damaged signature, a tar file, and the wrong board, metadata, version,
+  profile or controller version. Changed controller bytes inside SquashFS
+  are caught by the shell's SquashFS read.
 
 ```sh
 cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Debug
@@ -82,4 +114,5 @@ are an installer that copies the file to private storage before
 verification, the return-to-stock confirmation and installation itself.
 The verifier would be a new dependency or Deneb's own cryptographic code,
 so it needs review before it is added. Installation from either menu and
-both recovery routes remain unproven on hardware.
+both recovery routes remain unproven on hardware. The time to hash a
+stock-sized file on the printer still needs a measurement.
