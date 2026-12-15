@@ -75,7 +75,7 @@ nav a:hover, nav [aria-current] { color: var(--accent); border-color: currentCol
 .status-dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
 .offline { color: var(--muted); }
 .idle, .completed, .motion-note { color: var(--ok); }
-.heating, .paused, .is-disabled { color: var(--warn); }
+.heating, .paused, .interrupted, .is-disabled { color: var(--warn); }
 .error, .btn-warn { color: var(--error); }
 .printing { color: var(--accent); }
 

@@ -132,5 +132,13 @@
   "web.sd.done": "存储卡已格式化，可以使用。",
   "web.sd.busy": "现在无法格式化。请检查存储卡，并等待打印、上传或停止完成。",
   "web.sd.failed": "格式化失败。请重新格式化或使用其他存储卡。",
-  "web.sd.expired": "确认已过期。未清除任何内容。请重新开始。"
+  "web.sd.expired": "确认已过期。未清除任何内容。请重新开始。",
+  "web.upload.preparing": "正在准备文件。",
+  "web.upload.sending": "正在发送文件。",
+  "web.upload.waiting": "文件已发送。打印机正在检查文件，上传已无法取消。",
+  "web.upload.cancelled": "上传已取消。打印机会删除未完成的文件。请先检查任务列表再重试。",
+  "web.jobs.result.completed": "已完成",
+  "web.jobs.result.stopped": "已停止",
+  "web.jobs.result.error": "错误",
+  "web.jobs.result.interrupted": "已中断"
 }

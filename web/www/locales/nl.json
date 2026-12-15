@@ -132,5 +132,13 @@
   "web.sd.done": "Kaart geformatteerd en klaar.",
   "web.sd.busy": "Formatteren kan nu niet. Controleer de kaart en rond een print, upload of stop af.",
   "web.sd.failed": "Formatteren mislukt. Formatteer opnieuw of gebruik een andere kaart.",
-  "web.sd.expired": "De bevestiging is verlopen. Er is niets gewist. Begin opnieuw."
+  "web.sd.expired": "De bevestiging is verlopen. Er is niets gewist. Begin opnieuw.",
+  "web.upload.preparing": "Bestand voorbereiden.",
+  "web.upload.sending": "Bestand verzenden.",
+  "web.upload.waiting": "Bestand verzonden. De printer controleert het, dus de upload kan niet meer worden geannuleerd.",
+  "web.upload.cancelled": "Upload geannuleerd. De printer verwijdert een gedeeltelijk bestand. Controleer de taken voor je het opnieuw probeert.",
+  "web.jobs.result.completed": "Voltooid",
+  "web.jobs.result.stopped": "Gestopt",
+  "web.jobs.result.error": "Fout",
+  "web.jobs.result.interrupted": "Onderbroken"
 }

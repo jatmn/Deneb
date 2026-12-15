@@ -132,5 +132,13 @@
   "web.sd.done": "Card formatted and ready.",
   "web.sd.busy": "Cannot format now. Check the card and finish any print, upload or Stop.",
   "web.sd.failed": "Formatting failed. Format again or use another card.",
-  "web.sd.expired": "The confirmation expired. Nothing was erased. Start again."
+  "web.sd.expired": "The confirmation expired. Nothing was erased. Start again.",
+  "web.upload.preparing": "Preparing the file.",
+  "web.upload.sending": "Sending the file.",
+  "web.upload.waiting": "File sent. The printer is checking it, so the upload can no longer be cancelled.",
+  "web.upload.cancelled": "Upload cancelled. The printer deletes any partial file. Check Jobs before trying again.",
+  "web.jobs.result.completed": "Completed",
+  "web.jobs.result.stopped": "Stopped",
+  "web.jobs.result.error": "Error",
+  "web.jobs.result.interrupted": "Interrupted"
 }

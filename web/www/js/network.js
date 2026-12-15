@@ -57,7 +57,8 @@ Deneb.network = {
             '<p id="upload-space"></p>' +
             '<button class="btn-primary btn-block" id="upload-start" onclick="Deneb.network.upload()" data-i18n="web.upload.start">Upload and print</button>' +
             '<label for="upload-progress" data-i18n="web.jobs.progress">Progress</label>' +
-            '<progress id="upload-progress" max="100" value="0"></progress>' +
+            '<progress id="upload-progress" max="100" value="0" aria-describedby="upload-bytes"></progress>' +
+            '<p id="upload-bytes"></p>' +
             '<button id="upload-cancel" disabled onclick="Deneb.network.cancel()" data-i18n="web.upload.cancel">Cancel upload</button>' +
             '<p role="status" id="upload-result"></p></section>';
     },
@@ -96,19 +97,29 @@ Deneb.network = {
         var card = document.getElementById('upload-card');
         if (!card || card.hidden) return;
         var active = this.transfer;
+        function show(id, text) {
+            /* Rewriting the same text would repeat a status announcement. */
+            var el = document.getElementById(id);
+            if (el.textContent !== text) el.textContent = text;
+        }
+        function mib(bytes) { return (bytes / 1048576).toFixed(1); }
         document.getElementById('upload-start').disabled = !!active;
         document.getElementById('upload-file').disabled = !!active;
         document.getElementById('upload-progress').value = active ? active.percent : 0;
         document.getElementById('upload-cancel').disabled = !active || active.sent;
-        document.getElementById('upload-space').textContent = this.space === undefined ? '' :
+        /* Byte counts stay out of the status region so only phase changes
+         * and the result are announced. */
+        show('upload-bytes', active && active.total ?
+            mib(active.loaded) + ' / ' + mib(active.total) + ' MiB' : '');
+        show('upload-space', this.space === undefined ? '' :
             this.space === null ? Deneb.i18n.t('web.upload.free_unknown') :
-            Deneb.i18n.t('web.upload.free') + ' ' + Math.floor(this.space / 1048576) + ' MiB';
-        document.getElementById('upload-result').textContent =
-            this.lastResult ? Deneb.i18n.t(this.lastResult) : '';
+            Deneb.i18n.t('web.upload.free') + ' ' + Math.floor(this.space / 1048576) + ' MiB');
+        show('upload-result', active ? Deneb.i18n.t(active.phase) :
+            this.lastResult ? Deneb.i18n.t(this.lastResult) : '');
     },
 
     cancel: function() {
-        if (this.transfer && !this.transfer.sent) this.transfer.abort();
+        if (this.transfer && !this.transfer.sent) this.transfer.cancel();
     },
 
     reserveUpload: function(slot, signal) {
@@ -148,9 +159,13 @@ Deneb.network = {
         var data = new FormData();
         data.append('file', file);
         var controller = new window.AbortController();
-        var slot, receipt, timer, loaded = 0, opened = false;
+        var slot, receipt, timer, loaded = 0, opened = false, cancelled = false;
+        /* Before the request opens nothing reached the printer. A cancel
+         * after that closes the connection, so the printer deletes a partial
+         * body. A body that arrived just before the cancel may still start. */
         function interrupted() {
-            finish(opened ? 'web.upload.unknown' : 'web.upload.not_sent');
+            finish(!opened ? 'web.upload.not_sent' :
+                cancelled ? 'web.upload.cancelled' : 'web.upload.unknown');
         }
         function abort() {
             if (Deneb.network.transfer !== task) return;
@@ -163,7 +178,12 @@ Deneb.network = {
             clearTimeout(timer);
             timer = setTimeout(abort, delay);
         }
-        var task = {abort: abort, percent: 0, sent: false};
+        var task = {
+            abort: abort,
+            cancel: function() { cancelled = true; abort(); },
+            percent: 0, loaded: 0, total: 0, sent: false,
+            phase: 'web.upload.preparing'
+        };
         this.transfer = task;
         armTimeout(30000);
         this.lastResult = '';
@@ -184,13 +204,20 @@ Deneb.network = {
             }
             if (!event.lengthComputable || !event.total) return;
             task.percent = Math.floor(100 * event.loaded / event.total);
-            if (event.loaded >= event.total) task.sent = true;
+            task.loaded = event.loaded;
+            task.total = event.total;
+            if (event.loaded >= event.total) {
+                task.sent = true;
+                task.phase = 'web.upload.waiting';
+            }
             Deneb.network.renderTransfer();
         };
         req.upload.onload = function() {
             armTimeout(120000); /* Only bound the reply once the entire body is sent. */
             task.sent = true;
             task.percent = 100;
+            task.loaded = task.total;
+            task.phase = 'web.upload.waiting';
             Deneb.network.renderTransfer();
         };
         req.onload = function() {
@@ -237,6 +264,8 @@ Deneb.network = {
             armTimeout(30000);
             req.setRequestHeader('X-Deneb-Request', '1');
             if (Deneb.api.token) req.setRequestHeader('Authorization', 'Bearer ' + Deneb.api.token);
+            task.phase = 'web.upload.sending';
+            Deneb.network.renderTransfer();
             req.send(data);
         }).catch(function(error) {
             if (error === tooLarge) finish('web.upload.too_large');

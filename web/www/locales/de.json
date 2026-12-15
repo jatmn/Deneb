@@ -132,5 +132,13 @@
   "web.sd.done": "Karte formatiert und bereit.",
   "web.sd.busy": "Formatieren jetzt nicht möglich. Karte prüfen und Druck, Upload oder Stopp abschließen.",
   "web.sd.failed": "Formatieren fehlgeschlagen. Erneut formatieren oder eine andere Karte verwenden.",
-  "web.sd.expired": "Die Bestätigung ist abgelaufen. Nichts wurde gelöscht. Erneut beginnen."
+  "web.sd.expired": "Die Bestätigung ist abgelaufen. Nichts wurde gelöscht. Erneut beginnen.",
+  "web.upload.preparing": "Datei wird vorbereitet.",
+  "web.upload.sending": "Datei wird gesendet.",
+  "web.upload.waiting": "Datei gesendet. Der Drucker prüft sie, der Upload kann nicht mehr abgebrochen werden.",
+  "web.upload.cancelled": "Upload abgebrochen. Der Drucker löscht eine unvollständige Datei. Vor erneutem Versuch Aufträge prüfen.",
+  "web.jobs.result.completed": "Abgeschlossen",
+  "web.jobs.result.stopped": "Gestoppt",
+  "web.jobs.result.error": "Fehler",
+  "web.jobs.result.interrupted": "Unterbrochen"
 }

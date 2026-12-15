@@ -41,8 +41,12 @@ including refusals. It does not identify a user.
   summary. A **Check for update** button, which looks for a newer Deneb
   release only when you press it and never installs, has computer tests
   but is not in any image yet. Where it looks is still to be decided.
-- **Jobs** shows transfer progress. You can cancel while the browser
-  is sending. Check job status before trying again after an interruption.
+- **Jobs** shows transfer progress, in MiB sent, and what the upload is
+  doing. You can cancel while the browser is sending. The printer then
+  deletes the partial file. A file that arrived just before you cancelled
+  can still start, so check Jobs before trying again. Once the whole file
+  is sent, the printer checks it and the upload can no longer be
+  cancelled. Check job status before trying again after an interruption.
   Jobs also shows the free print storage on the microSD card. A G-code
   file larger than that is refused before anything is sent. A UFP file
   is unpacked on the printer, so Jobs only warns when the file itself is
@@ -50,6 +54,9 @@ including refusals. It does not identify a user.
   To see saved history, finish Web setup and open Jobs over HTTPS.
   Sign in with the printer password unless you chose Open Access.
   Anyone on the trusted network can read history in Open Access.
+  History lists the newest job first, with its result (completed,
+  stopped or error) in your language and the date and time it ended.
+  The time is left out when the printer clock was not set.
   If history is **unavailable**, check the accepted microSD card.
   If saves are **blocked**, back up the card before moving any files.
   An interrupted repair can leave `deneb-print-history.json.corrupt-*`

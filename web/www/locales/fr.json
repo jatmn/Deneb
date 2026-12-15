@@ -132,5 +132,13 @@
   "web.sd.done": "Carte formatée et prête.",
   "web.sd.busy": "Formatage impossible pour l'instant. Vérifiez la carte et terminez toute impression, tout envoi ou tout arrêt.",
   "web.sd.failed": "Échec du formatage. Formatez à nouveau ou utilisez une autre carte.",
-  "web.sd.expired": "La confirmation a expiré. Rien n'a été effacé. Recommencez."
+  "web.sd.expired": "La confirmation a expiré. Rien n'a été effacé. Recommencez.",
+  "web.upload.preparing": "Préparation du fichier.",
+  "web.upload.sending": "Envoi du fichier.",
+  "web.upload.waiting": "Fichier envoyé. L’imprimante le vérifie, l’envoi ne peut plus être annulé.",
+  "web.upload.cancelled": "Envoi annulé. L’imprimante supprime tout fichier partiel. Vérifiez les tâches avant de réessayer.",
+  "web.jobs.result.completed": "Terminée",
+  "web.jobs.result.stopped": "Arrêtée",
+  "web.jobs.result.error": "Erreur",
+  "web.jobs.result.interrupted": "Interrompue"
 }
