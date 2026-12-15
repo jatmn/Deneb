@@ -752,6 +752,34 @@ static unsigned thumbnail_score(int width, int height)
     return (unsigned)dw + (unsigned)dh;
 }
 
+/* One rule for UFP and G-code previews: keep the valid PNG closest to
+ * 116 x 116, the first one on a tie. Takes ownership of data. Returns
+ * true once an exact size is kept, so the caller can stop looking. */
+typedef struct {
+    unsigned char *data;
+    size_t size;
+    unsigned score;
+} deneb_thumb_best_t;
+
+static bool thumb_offer(deneb_thumb_best_t *best, unsigned char *data, size_t size)
+{
+    deneb_png_layout_t layout;
+    if (!data || read_png_layout(data, size, &layout) != 0) {
+        free(data);
+        return false;
+    }
+    unsigned score = thumbnail_score((int)layout.width, (int)layout.height);
+    if (best->data && score >= best->score) {
+        free(data);
+        return false;
+    }
+    free(best->data);
+    best->data = data;
+    best->size = size;
+    best->score = score;
+    return score == 0U;
+}
+
 static int inflate_zip_deflate(const unsigned char *compressed,
                                size_t compressed_size,
                                size_t uncompressed_size,
@@ -1340,10 +1368,7 @@ static int read_candidate(int fd, const deneb_ufp_thumb_candidate_t *candidate,
 static unsigned char *read_thumbnail_fd(int fd)
 {
     deneb_ufp_thumb_candidate_t candidates[DENEB_UFP_THUMB_MAX_CANDIDATES];
-    unsigned char *best_data = NULL;
-    size_t best_size = 0;
-    unsigned best_score = 0;
-    int best_ready = 0;
+    deneb_thumb_best_t best = {0};
     size_t candidate_count;
     size_t i;
 
@@ -1353,35 +1378,19 @@ static unsigned char *read_thumbnail_fd(int fd)
     for (i = 0; i < candidate_count; i++) {
         unsigned char *data = NULL;
         size_t data_size = 0;
-        deneb_png_layout_t layout;
-        unsigned score;
 
-        if (read_candidate(fd, &candidates[i], best_data, &data, &data_size) ||
-            read_png_layout(data, data_size, &layout) != 0) {
+        if (read_candidate(fd, &candidates[i], best.data, &data, &data_size)) {
             free(data);
             continue;
         }
-
-        score = thumbnail_score(layout.width, layout.height);
-        if (!best_ready || score < best_score) {
-            free(best_data);
-            best_data = data;
-            best_size = data_size;
-            best_score = score;
-            best_ready = 1;
-            if (best_score == 0U)
-                break;
-            continue;
-        }
-        free(data);
+        if (thumb_offer(&best, data, data_size))
+            break;
     }
-    if (!best_ready) {
-        free(best_data);
+    if (!best.data)
         return NULL;
-    }
 
-    unsigned char *pixels = decode_png_thumbnail(&best_data, best_size);
-    free(best_data);
+    unsigned char *pixels = decode_png_thumbnail(&best.data, best.size);
+    free(best.data);
     return pixels;
 }
 
@@ -1396,6 +1405,208 @@ unsigned char *deneb_print_job_file_read_ufp_thumbnail(const char *ufp_path)
         return NULL;
     unsigned char *pixels = read_thumbnail_fd(fd);
     close(fd);
+    return pixels;
+}
+
+/*
+ * G-code header previews, as common slicers write them:
+ *   ; thumbnail begin 220x124 6524
+ *   ; <base64 PNG lines, 6524 characters in all>
+ *   ; thumbnail end
+ * Only the leading comment block is read, and never more than the scan
+ * limit. The first command ends the search. A block must match its
+ * declared length exactly, and its PNG must pass the same layout check
+ * as a UFP preview before the closest size to 116 x 116 is decoded.
+ */
+#define DENEB_GCODE_THUMB_SCAN_LIMIT (1024U * 1024U)
+#define DENEB_GCODE_THUMB_MAX_BYTES (256U * 1024U)
+#define DENEB_GCODE_THUMB_MAX_ENCODED (DENEB_GCODE_THUMB_MAX_BYTES / 3U * 4U)
+#define DENEB_GCODE_THUMB_MAX_CANDIDATES 8U
+#define DENEB_GCODE_THUMB_LINE_MAX 512U
+
+typedef struct {
+    unsigned char *data;
+    size_t size;
+    size_t declared;
+    size_t seen;
+    uint32_t quantum;
+    unsigned quantum_len;
+    unsigned padding;
+    unsigned candidates;
+    deneb_thumb_best_t best;
+} deneb_gcode_thumb_t;
+
+static int base64_value(unsigned char c)
+{
+    if (c >= 'A' && c <= 'Z')
+        return c - 'A';
+    if (c >= 'a' && c <= 'z')
+        return c - 'a' + 26;
+    if (c >= '0' && c <= '9')
+        return c - '0' + 52;
+    if (c == '+')
+        return 62;
+    return c == '/' ? 63 : -1;
+}
+
+static void gcode_thumb_drop(deneb_gcode_thumb_t *t)
+{
+    free(t->data);
+    t->data = NULL;
+}
+
+/* Parse "WxH LEN". The PNG header, not the comment, sets the size used. */
+static size_t gcode_thumb_declared(const char *p)
+{
+    unsigned long value = 0;
+    char *end;
+    for (int field = 0; field < 3; field++) {
+        if (!isdigit((unsigned char)*p))
+            return 0;
+        errno = 0;
+        value = strtoul(p, &end, 10);
+        if (errno || end - p > 7 || (field < 2 && (value == 0 || value > 4096U)))
+            return 0;
+        p = end;
+        if (field == 0 && *p++ != 'x')
+            return 0;
+        if (field == 1 && *p++ != ' ')
+            return 0;
+    }
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (*p || value == 0 || value % 4U || value > DENEB_GCODE_THUMB_MAX_ENCODED)
+        return 0;
+    return (size_t)value;
+}
+
+static void gcode_thumb_begin(deneb_gcode_thumb_t *t, const char *args)
+{
+    if (t->candidates >= DENEB_GCODE_THUMB_MAX_CANDIDATES)
+        return;
+    t->candidates++;
+    size_t declared = gcode_thumb_declared(args);
+    if (!declared || !(t->data = malloc(declared / 4U * 3U)))
+        return;
+    t->declared = declared;
+    t->size = t->seen = 0;
+    t->quantum = 0;
+    t->quantum_len = t->padding = 0;
+}
+
+static void gcode_thumb_end(deneb_gcode_thumb_t *t)
+{
+    if (t->seen == t->declared && !t->quantum_len)
+        thumb_offer(&t->best, t->data, t->size);
+    else
+        free(t->data);
+    t->data = NULL;
+}
+
+static void gcode_thumb_feed(deneb_gcode_thumb_t *t, const char *p)
+{
+    for (; *p && *p != ' ' && *p != '\t'; p++) {
+        int value = *p == '=' ? 0 : base64_value((unsigned char)*p);
+        /* Padding ends the data and needs two real characters first. */
+        if (value < 0 || ++t->seen > t->declared ||
+            (*p == '=' ? t->quantum_len < 2 : t->padding > 0)) {
+            gcode_thumb_drop(t);
+            return;
+        }
+        t->padding += *p == '=';
+        t->quantum = t->quantum << 6 | (uint32_t)value;
+        if (++t->quantum_len < 4)
+            continue;
+        unsigned bytes = 3U - t->padding;
+        for (unsigned i = 0; i < bytes; i++)
+            t->data[t->size++] = (unsigned char)(t->quantum >> (16U - 8U * i));
+        t->quantum = 0;
+        t->quantum_len = 0;
+    }
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (*p)
+        gcode_thumb_drop(t);
+}
+
+/* Returns false at the first command, which ends the comment header. */
+static bool gcode_thumb_line(deneb_gcode_thumb_t *t, char *line, bool overlong)
+{
+    char *p = line;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (*p != ';') {
+        if (!*p && !overlong)
+            return true;
+        gcode_thumb_drop(t);
+        return false;
+    }
+    if (overlong) {
+        gcode_thumb_drop(t);
+        return true;
+    }
+    for (p++; *p == ' ' || *p == '\t'; p++)
+        ;
+    size_t length = strlen(p);
+    while (length && (p[length - 1] == ' ' || p[length - 1] == '\t'))
+        p[--length] = '\0';
+    if (!strncmp(p, "thumbnail begin ", 16)) {
+        gcode_thumb_drop(t);
+        gcode_thumb_begin(t, p + 16);
+    } else if (t->data && !strcmp(p, "thumbnail end")) {
+        gcode_thumb_end(t);
+    } else if (t->data) {
+        gcode_thumb_feed(t, p);
+    }
+    return true;
+}
+
+unsigned char *deneb_print_job_file_read_gcode_thumbnail_fd(int fd)
+{
+    deneb_gcode_thumb_t t = {0};
+    char chunk[4096];
+    char line[DENEB_GCODE_THUMB_LINE_MAX + 1];
+    size_t used = 0;
+    bool overlong = false, header = true;
+    off_t offset = 0;
+
+    while (header && offset < (off_t)DENEB_GCODE_THUMB_SCAN_LIMIT) {
+        size_t want = DENEB_GCODE_THUMB_SCAN_LIMIT - (size_t)offset;
+        ssize_t n = read_at(fd, offset, chunk, want < sizeof(chunk) ? want : sizeof(chunk));
+        if (n < 0) {
+            free(t.best.data);
+            t.best.data = NULL;
+        }
+        if (n <= 0)
+            break;
+        offset += n;
+        for (ssize_t i = 0; i < n && header; i++) {
+            char c = chunk[i];
+            if (c == '\0') {
+                header = false;
+            } else if (c != '\n') {
+                if (c == '\r')
+                    continue;
+                if (used < DENEB_GCODE_THUMB_LINE_MAX)
+                    line[used++] = c;
+                else
+                    overlong = true;
+            } else {
+                line[used] = '\0';
+                header = gcode_thumb_line(&t, line, overlong);
+                used = 0;
+                overlong = false;
+                if (t.best.data && t.best.score == 0U)
+                    header = false;
+            }
+        }
+    }
+    /* An unterminated block at the limit or end of file is discarded. */
+    gcode_thumb_drop(&t);
+    if (!t.best.data)
+        return NULL;
+    unsigned char *pixels = decode_png_thumbnail(&t.best.data, t.best.size);
+    free(t.best.data);
     return pixels;
 }
 

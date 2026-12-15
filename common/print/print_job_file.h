@@ -101,6 +101,9 @@ deneb_ufp_model_result_t deneb_print_job_file_extract_ufp_model_gcode(
     const atomic_bool *cancelled);
 /* Caller frees the 116 x 116 RGB565 thumbnail. NULL if unavailable. */
 unsigned char *deneb_print_job_file_read_ufp_thumbnail(const char *ufp_path);
+/* The same for a "; thumbnail begin" PNG in the G-code comment header.
+ * Borrows the descriptor without moving its offset. */
+unsigned char *deneb_print_job_file_read_gcode_thumbnail_fd(int fd);
 int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
                                                const char *out_path);
 /* Borrow both descriptors. The output is an empty private stage. */

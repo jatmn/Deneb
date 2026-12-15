@@ -335,5 +335,6 @@
   "format.expired": "Confirmation expired. Open this page again.",
   "format.running": "Formatting. Do not switch off or remove the card.",
   "format.done": "Card formatted and ready.",
-  "format.failed": "Formatting failed. Format again or use another card."
+  "format.failed": "Formatting failed. Format again or use another card.",
+  "print.no_preview": "No preview"
 }

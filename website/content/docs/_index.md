@@ -2,7 +2,7 @@
 title: Documentation
 kicker: "Deneb // Operator Manual"
 subtitle: "Install status, local-network setup, touchscreen reference, and slicer guides for experimental Deneb on the UltiMaker 2+ Connect."
-badge: "10 guides · 21 screens"
+badge: "10 guides · 22 screens"
 badgeType: info
 cascade:
   type: docs
@@ -24,7 +24,7 @@ cascade:
   <div class="deneb-compare-card is-ok">
     <span class="deneb-compare-kicker">03 · What Deneb does</span>
     <h3>Touchscreen, Web UI &amp; Cura</h3>
-    <p>See the 21 touchscreen screens, the local Web UI, and Cura local-network printing as they are built today.</p>
+    <p>See the 22 touchscreen screens, the local Web UI, and Cura local-network printing as they are built today.</p>
     <a class="deneb-stage-link" href="/docs/touchscreen/">Open touchscreen catalog →</a>
   </div>
 </div>
@@ -79,7 +79,7 @@ cascade:
 <div class="deneb-hub-grid deneb-hub-3">
   <a class="deneb-hub-card" href="/docs/touchscreen/">
     <div class="deneb-hub-top">
-      <span class="deneb-hub-tag">21 screens</span>
+      <span class="deneb-hub-tag">22 screens</span>
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
     <span class="deneb-hub-title">Touchscreen</span>

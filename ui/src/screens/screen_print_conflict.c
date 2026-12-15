@@ -11,6 +11,7 @@
 #include "backend_comm.h"
 #include "command_format.h"
 #include "pending_job_dispatch.h"
+#include "print_conflict_card.h"
 #include "print_state_rules.h"
 
 #include <string.h>
@@ -93,13 +94,11 @@ static void show_change(lv_obj_t *card, const char *key, const deneb_pending_cha
     cell(line, 100, change->target[0] ? change->target : unknown, UI_COLOR_WARN);
 }
 
-static lv_obj_t *render_prompt(void)
+lv_obj_t *print_conflict_card(lv_obj_t *screen, const char *name,
+                              const deneb_pending_change_t *material,
+                              const deneb_pending_change_t *nozzle,
+                              lv_obj_t **status)
 {
-    deneb_pending_job_conflict_prompt_t prompt;
-    deneb_pending_job_file_conflict_prompt(&shown, &prompt);
-    expired = false;
-
-    lv_obj_t *screen = ui_create_screen(8, 0, false);
     lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(screen, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -111,16 +110,27 @@ static lv_obj_t *render_prompt(void)
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    cell(card, 280, prompt.job_name, UI_COLOR_TEXT);
+    cell(card, 280, name, UI_COLOR_TEXT);
     lv_obj_t *heading = row(card, 20);
     cell(heading, 68, LV_SYMBOL_WARNING, UI_COLOR_WARN);
     cell(heading, 100, locale_get("print_conflict.loaded"), UI_COLOR_TEXT_DIM);
     cell(heading, 100, locale_get("print_conflict.required"), UI_COLOR_WARN);
-    show_change(card, "menu.material", &prompt.material);
-    show_change(card, "status.nozzle", &prompt.nozzle);
+    show_change(card, "menu.material", material);
+    show_change(card, "status.nozzle", nozzle);
 
-    status_label = cell(card, 280, "", UI_COLOR_WARN);
-    lv_obj_t *actions = row(card, 38);
+    *status = cell(card, 280, "", UI_COLOR_WARN);
+    return row(card, 38);
+}
+
+static lv_obj_t *render_prompt(void)
+{
+    deneb_pending_job_conflict_prompt_t prompt;
+    deneb_pending_job_file_conflict_prompt(&shown, &prompt);
+    expired = false;
+
+    lv_obj_t *screen = ui_create_screen(8, 0, false);
+    lv_obj_t *actions = print_conflict_card(screen, prompt.job_name, &prompt.material,
+                                            &prompt.nozzle, &status_label);
     ui_create_btn(actions, 132, 38, locale_get("print_conflict.cancel"),
                   &deneb_font_12, UI_BTN_DEFAULT, decision_cb,
                   DENEB_COMMAND_VERB_ABORT, &cancel_label);

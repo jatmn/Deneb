@@ -1,0 +1,662 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* USB print preparation: the G-code preview reader, its fallback and the
+ * mismatch page. Every fixture is generated here; none is a slicer file. */
+#undef NDEBUG
+#include "../src/screens/screen_print.c"
+#include "pending_job_file.h"
+
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+lv_font_t deneb_font_12;
+lv_font_t deneb_font_14;
+const screen_ops_t screen_material = { .name = "menu.material" };
+
+/* The review pages may only send the reviewed job. Any other command
+ * would mean they heat, move or otherwise act on the printer. */
+static printer_state_t observed = { .connected = true };
+static unsigned sent_jobs, forbidden;
+static char sent_token[65];
+
+const printer_state_t *backend_get_state(void) { return &observed; }
+int backend_has_active_print_context(void) { return 0; }
+int backend_print_start_allowed(void) { return 1; }
+int backend_is_stop_print_inflight(void) { return 0; }
+int backend_pause_print(void) { forbidden++; return -1; }
+int backend_resume_print(void) { forbidden++; return -1; }
+int backend_stop_print(void) { forbidden++; return -1; }
+int backend_send_gcode(const char *gcode) { (void)gcode; forbidden++; return -1; }
+int backend_send_gcodes(const char *const *gcodes, size_t count)
+{
+    (void)gcodes;
+    (void)count;
+    forbidden++;
+    return -1;
+}
+int backend_send_command(const char *cmd, const char *args)
+{
+    (void)cmd;
+    (void)args;
+    forbidden++;
+    return -1;
+}
+int backend_send_pending_instruction(const deneb_pending_job_file_t *shown, const char *instruction)
+{
+    (void)shown;
+    (void)instruction;
+    forbidden++;
+    return -1;
+}
+int backend_send_reviewed_job(const char *path, const char *token)
+{
+    assert(!strcmp(path, selected_path));
+    snprintf(sent_token, sizeof(sent_token), "%s", token);
+    sent_jobs++;
+    return 0;
+}
+
+/* ---- Fixture builders ------------------------------------------------ */
+
+static uint32_t crc32_bytes(const unsigned char *p, size_t n)
+{
+    uint32_t crc = 0xffffffffU;
+    for (size_t i = 0; i < n; i++) {
+        crc ^= p[i];
+        for (int k = 0; k < 8; k++)
+            crc = crc >> 1 ^ (0xedb88320U & (0U - (crc & 1U)));
+    }
+    return ~crc;
+}
+
+typedef struct {
+    unsigned char *data;
+    size_t size, cap;
+} buf_t;
+
+static void put(buf_t *b, const void *p, size_t n)
+{
+    if (!n)
+        return;
+    if (b->size + n > b->cap) {
+        b->cap = (b->size + n) * 2;
+        b->data = realloc(b->data, b->cap);
+        assert(b->data);
+    }
+    memcpy(b->data + b->size, p, n);
+    b->size += n;
+}
+
+static void put_be32(buf_t *b, uint32_t v)
+{
+    unsigned char p[4] = { v >> 24, v >> 16, v >> 8, v };
+    put(b, p, 4);
+}
+
+static void put_chunk(buf_t *b, const char *type, const unsigned char *p, size_t n)
+{
+    put_be32(b, (uint32_t)n);
+    size_t start = b->size;
+    put(b, type, 4);
+    put(b, p, n);
+    put_be32(b, crc32_bytes(b->data + start, n + 4));
+}
+
+/* An 8-bit RGB PNG of one color, stored without compression. */
+static buf_t make_png(uint32_t w, uint32_t h, unsigned char r, unsigned char g, unsigned char bl)
+{
+    buf_t raw = {0}, z = {0}, png = {0};
+    for (uint32_t y = 0; y < h; y++) {
+        unsigned char filter = 0, px[3] = { r, g, bl };
+        put(&raw, &filter, 1);
+        for (uint32_t x = 0; x < w; x++)
+            put(&raw, px, 3);
+    }
+    unsigned char head[2] = { 0x78, 0x01 };
+    put(&z, head, 2);
+    uint32_t a = 1, s = 0;
+    for (size_t i = 0; i < raw.size; i++) {
+        a = (a + raw.data[i]) % 65521U;
+        s = (s + a) % 65521U;
+    }
+    for (size_t pos = 0; pos < raw.size;) {
+        size_t n = raw.size - pos > 65535 ? 65535 : raw.size - pos;
+        unsigned char block[5] = { pos + n == raw.size, n & 0xff, n >> 8,
+                                   ~n & 0xff, (~n >> 8) & 0xff };
+        put(&z, block, 5);
+        put(&z, raw.data + pos, n);
+        pos += n;
+    }
+    put_be32(&z, s << 16 | a);
+    static const unsigned char sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+    unsigned char ihdr[13] = { w >> 24, w >> 16, w >> 8, w, h >> 24, h >> 16, h >> 8, h, 8, 2, 0, 0, 0 };
+    put(&png, sig, 8);
+    put_chunk(&png, "IHDR", ihdr, 13);
+    put_chunk(&png, "IDAT", z.data, z.size);
+    put_chunk(&png, "IEND", NULL, 0);
+    free(raw.data);
+    free(z.data);
+    return png;
+}
+
+static char *base64(const unsigned char *p, size_t n)
+{
+    static const char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char *out = malloc((n + 2) / 3 * 4 + 1), *o = out;
+    assert(out);
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) |
+                     (i + 2 < n ? p[i + 2] : 0);
+        *o++ = alphabet[v >> 18 & 63];
+        *o++ = alphabet[v >> 12 & 63];
+        *o++ = i + 1 < n ? alphabet[v >> 6 & 63] : '=';
+        *o++ = i + 2 < n ? alphabet[v & 63] : '=';
+    }
+    *o = '\0';
+    return out;
+}
+
+static void put_text(buf_t *b, const char *text)
+{
+    put(b, text, strlen(text));
+}
+
+/* One "; thumbnail begin" block. A nonzero skew misstates the length. */
+static void put_block(buf_t *b, const buf_t *png, unsigned w, unsigned h,
+                      long skew, size_t width, const char *eol)
+{
+    char *encoded = base64(png->data, png->size);
+    size_t length = strlen(encoded);
+    char line[96];
+    snprintf(line, sizeof(line), "; thumbnail begin %ux%u %ld%s", w, h, (long)length + skew, eol);
+    put_text(b, line);
+    for (size_t i = 0; i < length; i += width) {
+        put_text(b, "; ");
+        put(b, encoded + i, length - i < width ? length - i : width);
+        put_text(b, eol);
+    }
+    put_text(b, "; thumbnail end");
+    put_text(b, eol);
+    free(encoded);
+}
+
+static int file_fd(const buf_t *b)
+{
+    FILE *f = tmpfile();
+    assert(f);
+    int fd = dup(fileno(f));
+    assert(fd >= 0 && (b->size == 0 || write(fd, b->data, b->size) == (ssize_t)b->size));
+    fclose(f);
+    return fd;
+}
+
+static unsigned char *read_preview(const buf_t *b)
+{
+    int fd = file_fd(b);
+    assert(lseek(fd, 3, SEEK_SET) == 3);
+    unsigned char *pixels = deneb_print_job_file_read_gcode_thumbnail_fd(fd);
+    /* The reader borrows the descriptor and leaves its offset alone. */
+    assert(lseek(fd, 0, SEEK_CUR) == 3);
+    close(fd);
+    return pixels;
+}
+
+static uint16_t pixel(const unsigned char *pixels, unsigned x, unsigned y)
+{
+    size_t i = ((size_t)y * 116 + x) * 2;
+    return (uint16_t)(pixels[i] | pixels[i + 1] << 8);
+}
+
+static void expect_none(const buf_t *b)
+{
+    unsigned char *pixels = read_preview(b);
+    assert(!pixels);
+}
+
+static void expect_color(const buf_t *b, unsigned x, unsigned y, uint16_t color)
+{
+    unsigned char *pixels = read_preview(b);
+    assert(pixels && pixel(pixels, x, y) == color);
+    free(pixels);
+}
+
+#define RED565 0xf800
+#define BLUE565 0x001f
+/* The decoder's letterbox color, (10, 10, 26) in RGB565. */
+#define BACKDROP565 0x0843
+
+static buf_t header(void)
+{
+    buf_t b = {0};
+    put_text(&b, ";FLAVOR:Griffin\n;Generated by a test\n");
+    return b;
+}
+
+/* ---- Reader cases ------------------------------------------------------ */
+
+static void check_reader(void)
+{
+    buf_t red = make_png(116, 116, 255, 0, 0);
+    buf_t blue = make_png(16, 16, 0, 0, 255);
+    buf_t wide = make_png(200, 100, 255, 0, 0);
+
+    buf_t b = header();
+    put_block(&b, &red, 116, 116, 0, 76, "\n");
+    put_text(&b, "G28\n");
+    expect_color(&b, 58, 58, RED565);
+    free(b.data);
+
+    /* Windows line ends and leading spaces are still a comment header. */
+    b = header();
+    put_text(&b, "  \r\n");
+    put_block(&b, &red, 116, 116, 0, 78, "\r\n");
+    expect_color(&b, 0, 0, RED565);
+    free(b.data);
+
+    /* The candidate closest to 116 x 116 wins, whatever the order. */
+    b = header();
+    put_block(&b, &blue, 16, 16, 0, 78, "\n");
+    put_block(&b, &red, 116, 116, 0, 78, "\n");
+    put_block(&b, &blue, 16, 16, 0, 78, "\n");
+    expect_color(&b, 58, 58, RED565);
+    free(b.data);
+
+    /* A wide preview is letterboxed on the decoder's backdrop. */
+    b = header();
+    put_block(&b, &wide, 200, 100, 0, 78, "\n");
+    expect_color(&b, 58, 0, BACKDROP565);
+    expect_color(&b, 58, 58, RED565);
+    free(b.data);
+
+    /* Other formats are skipped, and a later PNG still counts. */
+    b = header();
+    put_text(&b, "; thumbnail_JPG begin 16x16 8\n; /9j/4AAQ\n; thumbnail_JPG end\n");
+    put_block(&b, &blue, 16, 16, 0, 78, "\n");
+    expect_color(&b, 58, 58, BLUE565);
+    free(b.data);
+
+    /* Files with no preview, or a preview after the first command. */
+    b = header();
+    put_text(&b, "G28\n");
+    expect_none(&b);
+    put_block(&b, &red, 116, 116, 0, 78, "\n");
+    expect_none(&b);
+    free(b.data);
+    b = (buf_t){0};
+    expect_none(&b);
+
+    /* Declared length: too long, too short, not whole base64, too large. */
+    long skews[] = { 4, -4, 1, 2 };
+    for (size_t i = 0; i < sizeof(skews) / sizeof(skews[0]); i++) {
+        b = header();
+        put_block(&b, &red, 116, 116, skews[i], 78, "\n");
+        expect_none(&b);
+        free(b.data);
+    }
+    buf_t big = make_png(300, 300, 255, 0, 0);
+    assert(big.size > 256 * 1024);
+    b = header();
+    put_block(&b, &big, 300, 300, 0, 78, "\n");
+    expect_none(&b);
+    free(b.data);
+    free(big.data);
+
+    static const char *const bad_lines[] = {
+        "; thumbnail begin 116x116 8\n; AAA*AAAA\n; thumbnail end\n",     /* bad character */
+        "; thumbnail begin 116x116 8\n; AA==AAAA\n; thumbnail end\n",     /* data after padding */
+        "; thumbnail begin 116x116 8\n; A===AAAA\n; thumbnail end\n",     /* early padding */
+        "; thumbnail begin 116x116 8\n; AAAA AAAA\n; thumbnail end\n",    /* split by a space */
+        "; thumbnail begin 116x116 8\n; AAAAAAAA\n",                      /* no end */
+        "; thumbnail begin 116x116 8\nG1 X1\n; AAAAAAAA\n; thumbnail end\n", /* command inside */
+        "; thumbnail begin 0x116 8\n; AAAAAAAA\n; thumbnail end\n",      /* zero width */
+        "; thumbnail begin 116x116\n; AAAAAAAA\n; thumbnail end\n",      /* no length */
+        "; thumbnail begin 116x116 -8\n; AAAAAAAA\n; thumbnail end\n",   /* negative */
+        "; thumbnail begin 116x116 99999999999\n; AAAA\n; thumbnail end\n", /* overflow */
+        "; thumbnail begin 116x116 8\n; AAAAAAAA\n; thumbnail end\n",    /* not a PNG */
+    };
+    for (size_t i = 0; i < sizeof(bad_lines) / sizeof(bad_lines[0]); i++) {
+        b = header();
+        put_text(&b, bad_lines[i]);
+        expect_none(&b);
+        free(b.data);
+    }
+
+    /* A line longer than the reader keeps drops the block around it. */
+    b = header();
+    put_block(&b, &red, 116, 116, 0, 600, "\n");
+    expect_none(&b);
+    free(b.data);
+
+    /* Nested begin: only the second, complete block can count. */
+    b = header();
+    put_text(&b, "; thumbnail begin 16x16 8\n; AAAA\n");
+    put_block(&b, &red, 116, 116, 0, 78, "\n");
+    expect_color(&b, 58, 58, RED565);
+    free(b.data);
+
+    /* A NUL byte ends the header. */
+    b = header();
+    put(&b, "\0", 1);
+    put_block(&b, &red, 116, 116, 0, 78, "\n");
+    expect_none(&b);
+    free(b.data);
+
+    /* Only the first megabyte is read, even if it is all comments. */
+    b = header();
+    while (b.size < 1024 * 1024)
+        put_text(&b, "; padding padding padding padding padding padding padding\n");
+    put_block(&b, &red, 116, 116, 0, 78, "\n");
+    expect_none(&b);
+    free(b.data);
+
+    /* At most eight blocks are considered. */
+    b = header();
+    for (int i = 0; i < 8; i++)
+        put_text(&b, "; thumbnail begin 116x116 8\n; AAAAAAAA\n; thumbnail end\n");
+    put_block(&b, &red, 116, 116, 0, 78, "\n");
+    expect_none(&b);
+    free(b.data);
+
+    /* PNG layouts the decoder refuses: palette, 16-bit, interlaced,
+     * oversized, and a PNG whose image data stops early. */
+    static const unsigned char refused[][3] = { {8, 3, 0}, {16, 2, 0}, {8, 2, 1} };
+    for (size_t i = 0; i < 4; i++) {
+        buf_t png = make_png(116, 116, 255, 0, 0);
+        if (i < 3) {
+            png.data[24] = refused[i][0];
+            png.data[25] = refused[i][1];
+            png.data[28] = refused[i][2];
+        } else {
+            /* 4096 x 4096 RGB exceeds the scanline budget. */
+            png.data[18] = png.data[22] = 0x10;
+            png.data[19] = png.data[23] = 0x00;
+            png.data[16] = png.data[17] = png.data[20] = png.data[21] = 0;
+        }
+        b = header();
+        put_block(&b, &png, 116, 116, 0, 78, "\n");
+        expect_none(&b);
+        free(b.data);
+        free(png.data);
+    }
+    buf_t cut = make_png(116, 116, 255, 0, 0);
+    memmove(cut.data + cut.size - 1024, cut.data + cut.size - 12, 12);
+    cut.size -= 1012;
+    b = header();
+    put_block(&b, &cut, 116, 116, 0, 78, "\n");
+    expect_none(&b);
+    free(b.data);
+    free(cut.data);
+
+    /* Seeded random damage to a valid header. The reader must return
+     * either nothing or a whole preview, and never read out of bounds. */
+    buf_t valid = header();
+    put_block(&valid, &blue, 16, 16, 0, 78, "\n");
+    put_block(&valid, &red, 116, 116, 0, 78, "\n");
+    put_text(&valid, "G28\n");
+    uint32_t state = 0x2545f491U;
+    unsigned decoded = 0;
+    for (int round = 0; round < 1500; round++) {
+        buf_t m = {0};
+        put(&m, valid.data, valid.size);
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        unsigned edits = 1 + state % 6;
+        for (unsigned e = 0; e < edits; e++) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            size_t at = state % m.size;
+            switch (state >> 29) {
+            case 0: m.size = at; break;
+            case 1: m.data[at] = '\n'; break;
+            case 2: m.data[at] = '='; break;
+            case 3: m.data[at] = ' '; break;
+            default: m.data[at] ^= (unsigned char)(1U << (state >> 8 & 7)); break;
+            }
+            if (!m.size)
+                break;
+        }
+        unsigned char *pixels = read_preview(&m);
+        if (pixels) {
+            decoded++;
+            free(pixels);
+        }
+        free(m.data);
+    }
+    /* Some damage misses the blocks, and the small preview is a fallback. */
+    assert(decoded > 0 && decoded < 1500);
+    printf("Damaged headers: %u of 1500 still gave a preview\n", decoded);
+    free(valid.data);
+    free(red.data);
+    free(blue.data);
+    free(wide.data);
+}
+
+/* ---- Page cases -------------------------------------------------------- */
+
+static void flush_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
+{
+    (void)area;
+    (void)pixels;
+    lv_display_flush_ready(display);
+}
+
+static lv_obj_t *find_label(lv_obj_t *object, const char *text)
+{
+    if (lv_obj_is_hidden(object))
+        return NULL;
+    if (lv_obj_check_type(object, &lv_label_class) && !strcmp(lv_label_get_text(object), text))
+        return object;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(object); i++) {
+        lv_obj_t *label = find_label(lv_obj_get_child(object, i), text);
+        if (label)
+            return label;
+    }
+    return NULL;
+}
+
+static unsigned count_images(lv_obj_t *object)
+{
+    unsigned n = !lv_obj_is_hidden(object) && lv_obj_check_type(object, &lv_image_class);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(object); i++)
+        n += count_images(lv_obj_get_child(object, i));
+    return n;
+}
+
+static bool shown(const char *text)
+{
+    return find_label(lv_screen_active(), text) != NULL;
+}
+
+static void click(const char *text)
+{
+    lv_obj_t *label = find_label(lv_screen_active(), text);
+    assert(label);
+    lv_obj_t *button = lv_obj_get_parent(label);
+    assert(lv_obj_check_type(button, &lv_button_class));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+}
+
+static void write_text(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    assert(f && fputs(text, f) >= 0 && !fclose(f));
+}
+
+static void write_job(const char *name, const char *guid, const char *nozzle, const buf_t *png)
+{
+    char path[64], line[160];
+    snprintf(path, sizeof(path), "usb/%s", name);
+    buf_t b = {0};
+    snprintf(line, sizeof(line), ";FLAVOR:Griffin\n; material_guid: %s\n; nozzle_size: %s\n",
+             guid, nozzle);
+    put_text(&b, line);
+    if (png)
+        put_block(&b, png, 116, 116, 0, 78, "\n");
+    put_text(&b, "G28\n");
+    FILE *f = fopen(path, "w");
+    assert(f && fwrite(b.data, 1, b.size, f) == b.size && !fclose(f));
+    free(b.data);
+}
+
+static void open_file(const char *name)
+{
+    snprintf(selected_name, sizeof(selected_name), "%s", name);
+    snprintf(selected_path, sizeof(selected_path), "usb/%s", name);
+    click(locale_get("print.review"));
+    assert(!strcmp(screen_mgr_current_name(), "print.review"));
+}
+
+/* Check one comparison row: its title, the installed and the file value. */
+static void check_row(const char *type, const char *loaded, const char *target)
+{
+    lv_obj_t *label = find_label(lv_screen_active(), type);
+    assert(label);
+    lv_obj_t *line = lv_obj_get_parent(label);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(line, 1)), loaded));
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(line, 2)), target));
+}
+
+static lv_obj_t *root_create(void) { return lv_obj_create(lv_screen_active()); }
+static const screen_ops_t root = { .name = "root", .create = root_create };
+
+static void check_pages(const char *dir)
+{
+    const char *pla = deneb_print_profile_material_choice(0)->guid;
+    const char *petg = deneb_print_profile_material_choice(2)->guid;
+    char path[PATH_MAX];
+    assert(snprintf(path, sizeof(path), "%s:/usr/bin:/bin", dir) < (int)sizeof(path));
+    assert(!setenv("PATH", path, 1));
+    write_text("uci", "#!/bin/sh\ncase \"$*\" in\n"
+               "'-q get " DENEB_PROFILE_MATERIAL_KEY "') cat material ;;\n"
+               "'-q get " DENEB_PROFILE_SECTION "nozzle_size') cat nozzle ;;\n"
+               "*) exit 1 ;;\nesac\n");
+    assert(!chmod("uci", 0700));
+    write_text("material", pla);
+    write_text("nozzle", "0.4\n");
+    assert(!mkdir("usb", 0700));
+
+    buf_t red = make_png(116, 116, 255, 0, 0);
+    write_job("match.gcode", pla, "0.4", &red);
+    write_job("mismatch.gcode", petg, "0.6", NULL);
+    write_job("nozzle.gcode", pla, "0.6", &red);
+    buf_t broken = header();
+    put_text(&broken, "; material_guid: ");
+    put_text(&broken, pla);
+    put_text(&broken, "\n; nozzle_size: 0.4\n; thumbnail begin 116x116 8\n; AAAAAAAA\n"
+             "; thumbnail end\nG28\n");
+    FILE *f = fopen("usb/broken.gcode", "w");
+    assert(f && fwrite(broken.data, 1, broken.size, f) == broken.size && !fclose(f));
+    free(broken.data);
+
+    screen_mgr_push(&screen_print);
+
+    /* A matching file with a preview starts straight from the review. */
+    open_file("match.gcode");
+    assert(picture.data && count_images(lv_screen_active()) == 1);
+    assert(!shown(locale_get("print.no_preview")) && !shown(locale_get("print_conflict.title")));
+    click(locale_get("print.start"));
+    assert(sent_jobs == 1 && !strcmp(screen_mgr_current_name(), "menu.print"));
+    assert(!picture.data && preview_fd < 0);
+
+    /* A malformed preview falls back to the frame and still allows a start. */
+    open_file("broken.gcode");
+    assert(!picture.data && count_images(lv_screen_active()) == 0);
+    assert(shown(locale_get("print.no_preview")));
+    click(locale_get("print.start"));
+    assert(sent_jobs == 2);
+
+    /* Material and nozzle differ: Start opens the mismatch page first. */
+    open_file("mismatch.gcode");
+    assert(shown(locale_get("print.no_preview")) && shown(locale_get("print_conflict.title")));
+    click(locale_get("print.start"));
+    assert(!strcmp(screen_mgr_current_name(), "print_conflict.title") && sent_jobs == 2);
+    check_row(locale_get("menu.material"), deneb_print_profile_material_choice(0)->label,
+              deneb_print_profile_material_choice(2)->label);
+    check_row(locale_get("status.nozzle"), "0.4 mm", "0.6 mm");
+    click(locale_get("print_conflict.cancel"));
+    assert(!strcmp(screen_mgr_current_name(), "print.review") && sent_jobs == 2);
+    click(locale_get("print.start"));
+    click(locale_get("print_conflict.continue"));
+    assert(sent_jobs == 3 && !strcmp(screen_mgr_current_name(), "menu.print"));
+    assert(!picture.data && preview_fd < 0);
+
+    /* Only the nozzle differs, so only its row appears. */
+    open_file("nozzle.gcode");
+    assert(picture.data);
+    click(locale_get("print.start"));
+    assert(!shown(locale_get("menu.material")) && shown(locale_get("status.nozzle")));
+
+    /* Settings changed while the page was open: nothing is sent. */
+    write_text("nozzle", "0.6\n");
+    click(locale_get("print_conflict.continue"));
+    assert(sent_jobs == 3 && !strcmp(screen_mgr_current_name(), "menu.print"));
+    assert(shown(locale_get("print.changed")));
+    write_text("nozzle", "0.4\n");
+
+    /* The file changed between review and Continue: nothing is sent. */
+    open_file("mismatch.gcode");
+    click(locale_get("print.start"));
+    write_job("mismatch.gcode", petg, "0.8", NULL);
+    click(locale_get("print_conflict.continue"));
+    assert(sent_jobs == 3 && shown(locale_get("print.changed")));
+
+    /* A rebuilt stack, as after a language change, loses the selection.
+     * The page then offers Cancel only. */
+    open_file("mismatch.gcode");
+    click(locale_get("print.start"));
+    check_row(locale_get("status.nozzle"), "0.4 mm", "0.8 mm");
+    screen_mgr_rebuild_stack();
+    assert(!strcmp(screen_mgr_current_name(), "print_conflict.title"));
+    assert(shown(locale_get("print.changed")));
+    lv_obj_t *proceed = lv_obj_get_parent(find_label(lv_screen_active(),
+                                                     locale_get("print_conflict.continue")));
+    assert(lv_obj_has_state(proceed, LV_STATE_DISABLED));
+    click(locale_get("print_conflict.cancel"));
+    assert(shown(locale_get("print.changed")) && !shown(locale_get("print.start")));
+    click(LV_SYMBOL_LEFT);
+    assert(!strcmp(screen_mgr_current_name(), "menu.print") && sent_jobs == 3);
+
+    screen_mgr_pop();
+    assert(forbidden == 0);
+    free(red.data);
+    const char *names[] = { "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",
+                            "usb/broken.gcode", "uci", "material", "nozzle" };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        assert(!unlink(names[i]));
+    assert(!rmdir("usb"));
+}
+
+int main(void)
+{
+    check_reader();
+
+    static uint16_t draw_buffer[320 * 40];
+    lv_init();
+    deneb_font_12 = lv_font_montserrat_12;
+    deneb_font_14 = lv_font_montserrat_14;
+    lv_display_t *display = lv_display_create(320, 240);
+    assert(display && locale_init("en") == 0);
+    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
+                           LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(display, flush_frame);
+    screen_mgr_init();
+    screen_mgr_push(&root);
+
+    char dir[] = "print-review-XXXXXX", cwd[PATH_MAX];
+    assert(mkdtemp(dir) && chdir(dir) == 0 && getcwd(cwd, sizeof(cwd)));
+    check_pages(cwd);
+    assert(!chdir("..") && !rmdir(dir));
+
+    lv_display_delete(display);
+    locale_deinit();
+    lv_deinit();
+    return 0;
+}
