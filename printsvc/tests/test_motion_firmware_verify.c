@@ -88,11 +88,14 @@ typedef enum {
     SIM_STOCK_PADDING_BEFORE,
     SIM_STOCK_BAD_PADDING,
     SIM_INSTALLED_VERIFY,
+    SIM_INSTALLED_BAD_PADDING,
     SIM_INSTALLED_BAD_IDENTITY,
     SIM_INSTALLED_BAD_LEAVE,
     SIM_INSTALLED_UART_FAILURE,
     SIM_INSTALLED_RACE,
-    SIM_INSTALLED_PREFLIGHT
+    SIM_INSTALLED_STAGE_RACE,
+    SIM_INSTALLED_PREFLIGHT,
+    SIM_INSTALLED_FOREIGN_DIR
 } sim_mode_t;
 
 static int64_t monotonic_ms(void)
@@ -410,14 +413,20 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     expect_signature_reads(fd, &seq, false);
 
     if (mode >= SIM_INSTALLED_VERIFY) {
+        /* Model the installed application's final page for each readback. */
+        memset(flash + 71816, mode == SIM_INSTALLED_BAD_PADDING ? 0xff : 0, 120);
         for (uint32_t page = 0; page < 281; ++page) {
             expect_flash_read(fd, seq, page * 128, flash + page * 256, 256, false);
             seq = (uint8_t)(seq + 2);
         }
-        if (mode == SIM_INSTALLED_RACE) {
+        if (mode == SIM_INSTALLED_RACE || mode == SIM_INSTALLED_STAGE_RACE) {
             /* Install a competing entry before the verifier can publish. */
             int dir = open(cache_path, O_RDONLY | O_DIRECTORY);
-            assert(dir >= 0 && symlinkat("other", dir, "motion-controller-firmware.sha256") == 0);
+            assert(dir >= 0);
+            const char *name = mode == SIM_INSTALLED_RACE ?
+                "receipt-dir/motion-controller-firmware.sha256" :
+                "receipt-dir/.motion-controller-firmware.sha256.new";
+            assert(symlinkat("other", dir, name) == 0);
             assert(close(dir) == 0);
         }
         expect_leave_progmode(fd, &seq, mode == SIM_INSTALLED_BAD_LEAVE ? 0xc0 : 0x00);
@@ -828,6 +837,10 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         close(ready_pipe[0]);
         if (cwd_dir && chdir(cwd_dir) != 0)
             _exit(126);
+        if (sim_mode == SIM_INSTALLED_FOREIGN_DIR)
+            assert(setenv("DENEB_TEST_FOREIGN_DIR", "1", 1) == 0);
+        else
+            unsetenv("DENEB_TEST_FOREIGN_DIR");
         if (fail_dir_fsync)
             setenv("DENEB_TEST_FAIL_DIR_FSYNC", fail_dir_fsync, 1);
         else
@@ -893,10 +906,10 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         assert(close(output[0]) == 0);
 
     bool expect_session = !hold_printsvc_lock && slave_open_flags == O_RDWR &&
-                          sim_mode != SIM_INSTALLED_PREFLIGHT;
+                          sim_mode != SIM_INSTALLED_PREFLIGHT && sim_mode != SIM_INSTALLED_FOREIGN_DIR;
     if (expect_session) {
         simulate_bootloader(master, sim_mode, attach_reset ? reset_pipe[0] : -1,
-                            image_path, sim_mode == SIM_INSTALLED_RACE ? cwd_dir : cache_path);
+                            image_path, sim_mode >= SIM_INSTALLED_VERIFY ? cwd_dir : cache_path);
         if (sim_mode == SIM_PTY_DISCONNECT) {
             assert(close(master) == 0);
             master = -1;
@@ -963,17 +976,46 @@ static void write_image(const char *path, const char *image, size_t size)
     assert(fclose(file) == 0);
 }
 
-static void installed_receipt_tests(const char *binary, const char *hex, const char *dir)
+static void installed_receipt_tests(const char *writer, const char *binary,
+                                    const char *hex, const char *wrong_hex)
 {
+    /* Seed this simulator explicitly, independently of the RAM recovery tests. */
+    const char *write_args[] = { "--write-flash", NULL };
+    run_socket_case(writer, write_args, hex, 0, PEER_UNUSED, true, SIM_WRITE_CARRIED,
+                    "ATmega2560 application image programmed and verified by readback\n", 0, true);
     const char *args[] = { "--verify-installed", NULL };
-    char path[4096], hash[65];
-    int n = snprintf(path, sizeof(path), "%s/motion-controller-firmware.sha256", dir);
+    char dir[] = "/tmp/deneb-installed-XXXXXX";
+    assert(mkdtemp(dir));
+    char hash[65];
+    int root = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(root >= 0);
+    const char *refused = "Cannot create first controller receipt\n";
+    const char *exists = "Controller receipt or staging file already exists\n";
+    run_pty_case_ex(binary, args, wrong_hex, true, NULL, dir, NULL, O_RDWR, false,
+                    SIM_INSTALLED_PREFLIGHT, "Expected the installed controller image\n", 3);
+    assert(symlinkat(".", root, "receipt-dir") == 0);
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
+                    SIM_INSTALLED_PREFLIGHT, refused, 14);
+    assert(unlinkat(root, "receipt-dir", 0) == 0);
+    assert(mkdirat(root, "receipt-dir", 0700) == 0);
+    const mode_t unsafe[] = { 0720, 0702 };
+    for (size_t i = 0; i < sizeof(unsafe) / sizeof(unsafe[0]); ++i) {
+        assert(fchmodat(root, "receipt-dir", unsafe[i], 0) == 0);
+        run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
+                        SIM_INSTALLED_PREFLIGHT, refused, 14);
+    }
+    assert(fchmodat(root, "receipt-dir", 0700, 0) == 0);
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
+                    SIM_INSTALLED_FOREIGN_DIR, refused, 14);
+    char path[4096];
+    int n = snprintf(path, sizeof(path), "%s/receipt-dir/motion-controller-firmware.sha256", dir);
     assert(n > 0 && (size_t)n < sizeof(path));
     static const struct {
         sim_mode_t mode;
         int status;
         const char *message;
     } failures[] = {
+        { SIM_INSTALLED_BAD_PADDING, 10, "Flash mismatch at byte 0x11888\n" },
         { SIM_INSTALLED_BAD_IDENTITY, 5, "Unexpected controller signature\n" },
         { SIM_INSTALLED_BAD_LEAVE, 9, "Invalid STK500v2 controller reply\n" },
         { SIM_INSTALLED_UART_FAILURE, 15, "Controller UART settings restoration failed\n" },
@@ -983,15 +1025,23 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
                         failures[i].mode, failures[i].message, failures[i].status);
         assert(access(path, F_OK) < 0 && errno == ENOENT);
     }
-    const char *refused = "Cannot create first controller receipt\n";
+    const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
+    assert(symlinkat("missing", root, stage) == 0);
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
+                    SIM_INSTALLED_PREFLIGHT, exists, 17);
+    assert(unlinkat(root, stage, 0) == 0);
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
+                    SIM_INSTALLED_STAGE_RACE, exists, 17);
+    assert(unlinkat(root, stage, 0) == 0);
+    assert(access(path, F_OK) < 0 && errno == ENOENT);
     assert(symlink("missing", path) == 0);
     run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_PREFLIGHT, refused, 14);
+                    SIM_INSTALLED_PREFLIGHT, exists, 17);
     struct stat st;
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     assert(unlink(path) == 0);
     run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_RACE, refused, 14);
+                    SIM_INSTALLED_RACE, exists, 17);
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     assert(unlink(path) == 0);
     run_pty_case_ex(binary, args, hex, true, NULL, dir, "file", O_RDWR, false,
@@ -1007,9 +1057,11 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     assert(deneb_motion_firmware_check_cache(hex, path, hash) == DENEB_MOTION_FW_CACHE_MATCH);
     write_image(path, "old", 3);
     run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_PREFLIGHT, refused, 14);
+                    SIM_INSTALLED_PREFLIGHT, exists, 17);
     assert(stat(path, &st) == 0 && st.st_size == 3);
     assert(unlink(path) == 0);
+    assert(unlinkat(root, "receipt-dir", AT_REMOVEDIR) == 0);
+    assert(close(root) == 0);
     assert(rmdir(dir) == 0);
 }
 
@@ -1105,6 +1157,8 @@ int main(int argc, char **argv)
                     SIM_SESSION_READ_OK, "Usage: ", 2, false);
     run_socket_case(binary, inspect, image_path, 1, PEER_UNUSED, false,
                     SIM_SESSION_READ_OK, "992 pages, exclusive end 0x3e000", 0, false);
+    if (argc == 7)
+        installed_receipt_tests(binary, argv[6], argv[3], image_path);
     if (argc >= 4) {
         run_socket_case(binary, inspect, argv[3], 1, PEER_UNUSED, false,
                         SIM_SESSION_READ_OK, "Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900\n", 0, true);
@@ -1117,7 +1171,6 @@ int main(int argc, char **argv)
     write_image(image_path, compact_image, sizeof(compact_image) - 1);
 
     if (argc >= 6) {
-        char dir[] = "/tmp/deneb-installed-XXXXXX";
         const char *refresh[] = { "--program-stock", NULL };
         const char *recover[] = { "--recover-stock", NULL };
         const char *success = "ATmega2560 application image programmed and verified by readback\n";
@@ -1125,21 +1178,10 @@ int main(int argc, char **argv)
                         SIM_SESSION_READ_OK, "Expected the pinned stock application\n", 3, true);
         run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, true,
                      SIM_STOCK_REFRESH, "Controller serial device is busy\n", 11);
-        /* The unrestricted writer just seeded erased-value padding. */
-        if (argc == 7) {
-            const char *verify[] = { "--verify-installed", NULL };
-            assert(mkdtemp(dir));
-            run_pty_case_ex(argv[6], verify, image_path, true, NULL, dir, NULL, O_RDWR, false,
-                            SIM_INSTALLED_PREFLIGHT, "Expected the installed controller image\n", 3);
-            run_pty_case_ex(argv[6], verify, argv[3], true, NULL, dir, NULL, O_RDWR, false,
-                            SIM_INSTALLED_VERIFY, "Flash mismatch at byte 0x11888\n", 10);
-        }
         run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_PADDING_BEFORE, "Flash mismatch at byte 0x11888\n", 10);
         run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_REFRESH, success, 0);
-        if (argc == 7)
-            installed_receipt_tests(argv[6], argv[3], dir);
         run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
                      SIM_STOCK_PRECHECK_TIMEOUT, "Controller reply timed out\n", 6);
         run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,

@@ -343,10 +343,11 @@ if(BUILD_HOST_STUB)
         DENEB_AVR_UART_PATH="/proc/self/fd/0" DENEB_AVR_RESET_PATH="/proc/self/fd/4")
     add_executable(deneb-avr-installed-test-peer src/motion_firmware_verify.c
         ../common/print/sha256.c tests/wrap_avr_ioctl.c tests/wrap_fsync.c)
-    target_link_libraries(deneb-avr-installed-test-peer PRIVATE -Wl,--wrap=ioctl -Wl,--wrap=fsync)
+    target_link_libraries(deneb-avr-installed-test-peer PRIVATE
+        -Wl,--wrap=ioctl -Wl,--wrap=fsync -Wl,--wrap=geteuid)
     target_include_directories(deneb-avr-installed-test-peer PRIVATE ../common/print)
     target_compile_definitions(deneb-avr-installed-test-peer PRIVATE DENEB_AVR_VERIFY_INSTALLED
-        DENEB_IMAGE_STORAGE DENEB_MOTION_FW_DIR="."
+        DENEB_IMAGE_STORAGE DENEB_MOTION_FW_DIR="receipt-dir"
         DENEB_AVR_IMAGE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex"
         DENEB_AVR_UART_PATH="/proc/self/fd/0" DENEB_AVR_RESET_PATH="/proc/self/fd/4")
     add_executable(deneb-motion-firmware-verify-tests tests/test_motion_firmware_verify.c)

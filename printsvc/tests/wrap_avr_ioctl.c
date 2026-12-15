@@ -4,6 +4,17 @@
 #include <errno.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#include <unistd.h>
+
+#ifdef DENEB_AVR_VERIFY_INSTALLED
+/* Exercise the owner check on unprivileged hosts without changing ownership. */
+uid_t __real_geteuid(void);
+uid_t __wrap_geteuid(void)
+{
+    uid_t owner = __real_geteuid();
+    return getenv("DENEB_TEST_FOREIGN_DIR") ? owner ^ 1u : owner;
+}
+#endif
 
 int __real_ioctl(int fd, unsigned long request, ...);
 

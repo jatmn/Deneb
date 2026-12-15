@@ -105,7 +105,8 @@ typedef enum {
     VERIFY_PROGRAM,
     VERIFY_CACHE,
     VERIFY_RESTORE,
-    VERIFY_UNCONFIRMED
+    VERIFY_UNCONFIRMED,
+    VERIFY_RECEIPT_EXISTS
 } verify_result_t;
 
 #if defined(DENEB_AVR_PROBE_ONLY) + defined(DENEB_AVR_INSPECT_ONLY) + \
@@ -1149,18 +1150,26 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
 /* First receipt only. An existing entry, including an interrupted staging
  * file, requires operator review before another reset. */
 #define RECEIPT_STAGE "." DENEB_MOTION_FW_NAME ".new"
-static int receipt_directory(void)
+static verify_result_t receipt_directory(int *out)
 {
     int dir = open(DENEB_MOTION_FW_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (dir < 0)
-        return -1;
+        return VERIFY_CACHE;
     struct stat st;
-    if (fstat(dir, &st) == 0 && st.st_uid == geteuid() && !(st.st_mode & 0022) &&
-        fstatat(dir, DENEB_MOTION_FW_NAME, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT &&
-        fstatat(dir, RECEIPT_STAGE, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT)
-        return dir;
-    close(dir);
-    return -1;
+    if (fstat(dir, &st) != 0 || st.st_uid != geteuid() || (st.st_mode & 0022)) {
+        close(dir);
+        return VERIFY_CACHE;
+    }
+    const char *names[] = { DENEB_MOTION_FW_NAME, RECEIPT_STAGE };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        int rc = fstatat(dir, names[i], &st, AT_SYMLINK_NOFOLLOW);
+        if (rc < 0 && errno == ENOENT)
+            continue;
+        close(dir);
+        return rc == 0 ? VERIFY_RECEIPT_EXISTS : VERIFY_CACHE;
+    }
+    *out = dir;
+    return VERIFY_MATCH;
 }
 
 static verify_result_t publish_receipt(int dir)
@@ -1168,14 +1177,17 @@ static verify_result_t publish_receipt(int dir)
     static const char record[] = STOCK_HEX_SHA256 "\n";
     int fd = openat(dir, RECEIPT_STAGE, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd < 0)
-        return VERIFY_CACHE;
+        return errno == EEXIST ? VERIFY_RECEIPT_EXISTS : VERIFY_CACHE;
     bool ready = write(fd, record, sizeof(record) - 1) == sizeof(record) - 1 && fsync(fd) == 0;
-    if (close(fd) != 0 || !ready ||
-        renameat2(dir, RECEIPT_STAGE, dir, DENEB_MOTION_FW_NAME, RENAME_NOREPLACE) != 0) {
-        (void)unlinkat(dir, RECEIPT_STAGE, 0);
-        return VERIFY_CACHE;
+    verify_result_t result = VERIFY_CACHE;
+    if (close(fd) == 0 && ready) {
+        if (renameat2(dir, RECEIPT_STAGE, dir, DENEB_MOTION_FW_NAME, RENAME_NOREPLACE) == 0)
+            return fsync(dir) == 0 ? VERIFY_MATCH : VERIFY_UNCONFIRMED;
+        if (errno == EEXIST)
+            result = VERIFY_RECEIPT_EXISTS;
     }
-    return fsync(dir) == 0 ? VERIFY_MATCH : VERIFY_UNCONFIRMED;
+    (void)unlinkat(dir, RECEIPT_STAGE, 0);
+    return result;
 }
 #endif
 
@@ -1315,8 +1327,8 @@ int main(int argc, char **argv)
 #endif
         }
 #ifdef DENEB_AVR_VERIFY_INSTALLED
-        if (result == VERIFY_MATCH && (dir = receipt_directory()) < 0)
-            result = VERIFY_CACHE;
+        if (result == VERIFY_MATCH)
+            result = receipt_directory(&dir);
 #endif
         if (result == VERIFY_MATCH && opts.reset) {
             result = pulse_reset_gpio(&peer);
@@ -1353,6 +1365,7 @@ int main(int argc, char **argv)
         [VERIFY_RESTORE] = "Controller UART settings restoration failed",
 #ifdef DENEB_AVR_VERIFY_INSTALLED
         [VERIFY_CACHE] = "Cannot create first controller receipt",
+        [VERIFY_RECEIPT_EXISTS] = "Controller receipt or staging file already exists",
         [VERIFY_UNCONFIRMED] = "Controller receipt published but directory sync failed",
 #endif
 #ifdef DENEB_AVR_CAN_PROGRAM
