@@ -249,6 +249,16 @@ static void import_hook(void)
 }
 #define DENEB_USB_IMPORT_TEST_HOOK import_hook
 #include "../src/usb_media.c"
+/* Lose the drive just after the last root check. The detached mount can
+ * still serve cached data, but sysfs no longer names this disk. */
+static bool unplug_after_open;
+static int mock_import_root(void)
+{
+    int root = usb_media_import_root();
+    if (root >= 0 && unplug_after_open)
+        sequence_text = NULL;
+    return root;
+}
 /* Change a name between its check and its open, once. */
 static void (*before_open)(void);
 static int mock_openat(int dir, const char *name, int flags)
@@ -260,7 +270,9 @@ static int mock_openat(int dir, const char *name, int flags)
     return openat(dir, name, flags);
 }
 #define openat mock_openat
+#define usb_media_import_root mock_import_root
 #include "../src/usb_import.c"
+#undef usb_media_import_root
 #undef openat
 #undef open
 #undef fopen
@@ -574,6 +586,14 @@ static void check_text_import(void)
     assert(read_text("eth.txt", &reply) == USB_IMPORT_OK && reply.length == 14);
     expect_unmounted(fds, true);
 
+    fresh_child(ROOT);
+    unplug_after_open = true;
+    assert(read_text("wifi.txt", &reply) == USB_IMPORT_FAILED && !reply.length);
+    unplug_after_open = false;
+    for (size_t i = 0; i < sizeof(reply.data); ++i)
+        assert(!reply.data[i]);
+    expect_unmounted(fds, true);
+
     for (int i = 0; i < 4; ++i) {
         fail_mount(i);
         assert(read_text("wifi.txt", &reply) == mount_failures[i] && !reply.length);
@@ -739,6 +759,13 @@ static void check_material_import(void)
     const deneb_material_record_t *a = find_record(&reply, GUID_A);
     assert(a && a->version == 3 && !a->brand[0]);
     assert(find_record(&reply, GUID_B)->version == 2 && find_record(&reply, GUID_C)->version == 1);
+    expect_unmounted(fds, true);
+
+    fresh_child(ROOT);
+    unplug_after_open = true;
+    read_materials(&reply);
+    unplug_after_open = false;
+    assert(reply.status == USB_IMPORT_FAILED && !reply.count && !reply.refused);
     expect_unmounted(fds, true);
 
     for (int i = 0; i < 4; ++i) {
