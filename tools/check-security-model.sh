@@ -383,6 +383,8 @@ limit_rules() {
 }
 check_limits() {
     local files=$root/image/packages/deneb-web/files rows found line
+    # A second top-level limit in either file would be read as the default.
+    one 'preview request limit' "$(conf_value "$files/preview.conf" server.max-request-size)" >/dev/null
     rows="default $(one 'lighttpd request limit' "$(conf_value "$files/lighttpd.conf" server.max-request-size)")"$'\n'
     found=$(limit_rules "$files/lighttpd.conf" lighttpd.conf 1; limit_rules "$files/preview.conf" preview.conf 0 | grep '^unclaimed ' || true)
     while IFS= read -r line; do
@@ -519,6 +521,10 @@ selftest() {
     printf '%s\n' '$HTTP["url"] == "/api/v1/print_job" {' '    server.max-request-size = 51200' '}' \
         >>"$fixture/image/packages/deneb-web/files/preview.conf"
     expect_failure 'an upload limit in the preview configuration' 'upload-limits: preview.conf:'
+
+    seed preview-default
+    echo 'server.max-request-size = 65536' >>"$fixture/image/packages/deneb-web/files/preview.conf"
+    expect_failure 'a second preview request limit' 'could not read preview request limit'
 
     seed badge
     sed -i 's/now\.tv_sec - stamp < 15;/now.tv_sec - stamp < 30;/' "$fixture/common/print/remote_activity.h"
