@@ -109,6 +109,10 @@ an upload limit under a prefix URL rule, an upload limit in the preview
 configuration, a longer LAN badge, another default SSH password and a route deleted
 from the model. The unchanged copy passed.
 
+Added on 2026-12-15 (#341), after the run above: the self-test also
+fails a `preview.conf` with a second top-level request limit, or with
+none. Both cases and the unchanged copy passed on 2026-12-15.
+
 ```sh
 bash tools/check-security-model.sh
 bash tools/check-security-model.sh --selftest
