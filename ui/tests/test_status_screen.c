@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#undef NDEBUG
 #include "../src/screens/screen_status.c"
 #ifndef DENEB_STATUS_ONLY
 #include "../src/screens/screen_error.c"
@@ -128,6 +129,28 @@ int main(void)
     observed.nozzle_temp_cur = 21.4f;
     assert_steady(display);
 
+    /* The service can be connected before it has opened the controller. */
+    observed.has_error = true;
+    strcpy(observed.error_key, "controller_unverified");
+    observed.nozzle_temp_missing = observed.bed_temp_missing = true;
+    tick(display);
+    assert_label(nozzle_temp_label, "-- / --");
+    assert_label(bed_temp_label, "-- / --");
+    assert_steady(display);
+    observed.bed_temp_missing = false;
+    tick(display);
+    assert_label(nozzle_temp_label, "-- / --");
+    assert_label(bed_temp_label, "0 / 0 \u00b0C");
+    observed.nozzle_temp_missing = false;
+    observed.bed_temp_missing = true;
+    tick(display);
+    assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
+    assert_label(bed_temp_label, "-- / --");
+    observed.bed_temp_missing = observed.has_error = false;
+    observed.error_key[0] = 0;
+    tick(display);
+    assert_label(bed_temp_label, "0 / 0 \u00b0C");
+
 #ifdef DENEB_STATUS_ONLY
     observed.has_error = true;
     strcpy(observed.error_key, "controller_unavailable");
@@ -143,14 +166,6 @@ int main(void)
     assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
     assert_label(bed_temp_label, "19 / 0 \u00b0C");
     assert_steady(display);
-    observed.bed_temp_missing = true;
-    tick(display);
-    assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
-    assert_label(bed_temp_label, "-- / --");
-    observed.nozzle_temp_missing = true;
-    tick(display);
-    assert_label(nozzle_temp_label, "-- / --");
-    observed.nozzle_temp_missing = observed.bed_temp_missing = false;
     observed.has_error = false;
     observed.error_key[0] = 0;
     tick(display);

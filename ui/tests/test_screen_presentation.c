@@ -20,6 +20,7 @@ extern const screen_ops_t screen_print_conflict;
 extern const screen_ops_t screen_material;
 extern const screen_ops_t screen_material_workflow;
 extern const screen_ops_t screen_language;
+extern const screen_ops_t screen_temp;
 
 const screen_ops_t screen_set_material = {0};
 lv_font_t deneb_font_12;
@@ -174,6 +175,43 @@ static unsigned tick_count(unsigned steps)
         lv_timer_handler();
     }
     return state_reads - initial;
+}
+
+static void check_temperature_readings(void)
+{
+    observed = (printer_state_t){.connected = true, .nozzle_temp_cur = 23, .bed_temp_cur = 18};
+    screen_mgr_push(&screen_temp);
+    lv_obj_t *nozzle = find_label(lv_screen_active(), "23\u00b0C");
+    lv_obj_t *bed = find_label(lv_screen_active(), "18\u00b0C");
+    assert(nozzle && bed);
+    lv_obj_t *target = lv_obj_get_child(lv_obj_get_parent(nozzle), -1);
+    assert(target != nozzle && !strcmp(lv_label_get_text(target), "0\u00b0C"));
+
+    observed.connected = false;
+    tick_count(1);
+    assert(!strcmp(lv_label_get_text(nozzle), "--"));
+    assert(!strcmp(lv_label_get_text(bed), "--"));
+    assert(!strcmp(lv_label_get_text(target), "0\u00b0C"));
+    observed.connected = observed.has_error = true;
+    observed.nozzle_temp_missing = observed.bed_temp_missing = true;
+    observed.nozzle_temp_cur = observed.bed_temp_cur = 0;
+    tick_count(1);
+    assert(!strcmp(lv_label_get_text(nozzle), "--"));
+    assert(!strcmp(lv_label_get_text(bed), "--"));
+    observed.bed_temp_missing = false;
+    tick_count(1);
+    assert(!strcmp(lv_label_get_text(nozzle), "--"));
+    assert(!strcmp(lv_label_get_text(bed), "0\u00b0C"));
+    observed.bed_temp_missing = true;
+    observed.nozzle_temp_missing = false;
+    tick_count(1);
+    assert(!strcmp(lv_label_get_text(nozzle), "0\u00b0C"));
+    assert(!strcmp(lv_label_get_text(bed), "--"));
+    observed.has_error = observed.bed_temp_missing = false;
+    observed.bed_temp_cur = 20;
+    tick_count(1);
+    assert(!strcmp(lv_label_get_text(bed), "20\u00b0C"));
+    screen_mgr_pop();
 }
 
 static const char material[] =
@@ -534,6 +572,7 @@ int main(int argc, char **argv)
     assert(material_requests == 6);
     assert(locale_set("en") == 0);
     test_print_conflict();
+    check_temperature_readings();
     lv_display_delete(display);
     locale_deinit();
     lv_deinit();

@@ -118,6 +118,11 @@ If it cannot check an individual file, it keeps the
 other files visible and warns that the scan is incomplete. If it cannot
 read the directory, it hides the list. Neither error switches to local jobs.
 
+In the installed build, **Status** and **Temperature** show dashes for
+each missing sensor reading. A reported zero still appears as **0 °C**.
+On **Temperature**, the number to the right of the arrow is the slider
+setting. It stays visible even when the reading is unavailable.
+
 Tap a fault for details. If the link drops during a print, check the
 printer before taking action. Reconnection alone cannot confirm whether
 a print finished. The LAN request badge shows recent control attempts

@@ -229,8 +229,12 @@ static void pause_resume_btn_cb(lv_event_t *e)
 }
 #endif
 
-static void set_temp_label(lv_obj_t *label, float cur, float target)
+static void set_temp_label(lv_obj_t *label, float cur, float target, bool missing)
 {
+    if (missing) {
+        set_label_text(label, "-- / --");
+        return;
+    }
     char text[32];
     snprintf(text, sizeof(text), "%.0f / %.0f \u00b0C", cur, target);
     set_label_text(label, text);
@@ -344,22 +348,21 @@ static void update_status(void)
     if (!status_screen) return;
 
     const printer_state_t *s = backend_get_state();
+    /* A connected service can report a fault before either sensor has
+     * answered. A reported zero is still a reading. */
+    bool offline = !s->connected ||
+                   (s->has_error && !strcmp(s->error_key, "controller_unavailable"));
+    set_temp_label(nozzle_temp_label, s->nozzle_temp_cur, s->nozzle_temp_set,
+                   offline || s->nozzle_temp_missing);
+    set_temp_label(bed_temp_label, s->bed_temp_cur, s->bed_temp_set,
+                   offline || s->bed_temp_missing);
 #ifdef DENEB_STATUS_ONLY
     if (s->connected && s->has_error) {
-        bool offline = strcmp(s->error_key, "controller_unavailable") == 0;
         apply_badge_state(DENEB_PRINT_DISPLAY_STATE_ERROR);
         set_label_text(state_label, offline ? "Offline" : locale_get("status.error"));
         /* The monitor stops polling on a latched fault. The values are a
          * snapshot, and either sensor may never have reported on this link. */
         set_file_label_text(offline ? locale_get("status.no_file") : "Last reported temperatures");
-        if (offline || s->nozzle_temp_missing)
-            set_label_text(nozzle_temp_label, "-- / --");
-        else
-            set_temp_label(nozzle_temp_label, s->nozzle_temp_cur, s->nozzle_temp_set);
-        if (offline || s->bed_temp_missing)
-            set_label_text(bed_temp_label, "-- / --");
-        else
-            set_temp_label(bed_temp_label, s->bed_temp_cur, s->bed_temp_set);
         return;
     }
 #endif
@@ -376,8 +379,6 @@ static void update_status(void)
         set_label_text(state_label, locale_get("status.preparing"));
         set_file_label_text(locale_get("status.no_file"));
 #endif
-        set_label_text(nozzle_temp_label, "-- / --");
-        set_label_text(bed_temp_label, "-- / --");
         set_label_text(time_left_label, "Left --:--");
         set_progress(0);
         set_btn_enabled(pause_resume_btn, 0);
@@ -421,10 +422,6 @@ static void update_status(void)
 #else
     set_label_text(state_label, locale_get(display_state_locale_key(display_state)));
 #endif
-
-    /* Temperatures */
-    set_temp_label(nozzle_temp_label, s->nozzle_temp_cur, s->nozzle_temp_set);
-    set_temp_label(bed_temp_label, s->bed_temp_cur, s->bed_temp_set);
 
     /* Time remaining */
     set_time_left_label(time_left_label, job_active, s->time_left);
