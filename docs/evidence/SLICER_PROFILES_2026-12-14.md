@@ -37,7 +37,10 @@ binary matches this source is still unproven.
 
 `printsvc/src/gcode_report.c` now holds the command table that
 `deneb-slicer-preflight` used privately. The offline checker and job
-admission both use it, so the two cannot drift apart. The offline
+admission both use it, so their warnings cannot drift apart. The table
+does not list what admission refuses: a lookup first asks
+`deneb_gcode_line_allowed`, and an opcode it refuses, such as `G10`,
+`G11` or `M302`, is reported as `refused at admission`. The offline
 checker keeps its earlier rules. It accepts one new command, `G21`, and
 names the opcode of a rejected line, for example
 `line 1: unsupported M73 (outside the reviewed subset)`. The printed
@@ -146,9 +149,11 @@ All 25 print-service tests passed. The new and changed ones:
   60/210, 0/0 and 110/260 °C and runs each through the checker. It
   also checks an assembled job with the slicer preamble under
   `--absolute-profile` and that both slicers carry the same templates.
-  Ten hand edits were each rejected: `G28`, `M84` or `G4` in a template,
-  a `T1` on `M104`, a wrong nozzle, height or bed point, a `M73` layer
-  template, `M73` progress turned on and a nonzero OrcaSlicer
+  The test then runs itself on twelve mutated copies, and each must
+  fail: a wrong nozzle, bed point or height, `M73` progress on, `G28` in
+  a start template, a layer template, a missing nozzle section, firmware
+  retraction on, a missing OrcaSlicer `version`, `G10` in a start
+  template, `M84` in an end template and a nonzero OrcaSlicer
   acceleration.
 - `deneb-slicer-preflight-tests` checks that `M73`, `M486`, `M600`, `G20`,
   `M84`, `M204` and `T0` are each named with their line, that an

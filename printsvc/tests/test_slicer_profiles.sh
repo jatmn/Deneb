@@ -87,7 +87,7 @@ check_templates() {
         "$tool" --absolute-profile "$tmp/job.gcode" >/dev/null ||
             fail "$label assembled job at $temps"
     done
-    # The end G-code must not home, park or switch motors off: Deneb does.
+    # The end G-code must not home, prime or switch motors off: Deneb does.
     if printf '%s\n' "$end" | grep -Eq 'G28|M84|M18|G280'; then
         fail "$label end G-code duplicates Deneb's finish"
     fi
@@ -156,6 +156,36 @@ accelerations=$(grep -c '_acceleration": "0"' "$process")
 expect "OrcaSlicer zero accelerations" "$accelerations" 10
 if grep '_acceleration"' "$process" | grep -vq '": "0"'; then
     fail "OrcaSlicer process sets a nonzero acceleration"
+fi
+
+# Each mutation must fail the checks above. The inner run sets
+# DENEB_PROFILE_MUTANT so it does not mutate again.
+if [ -z "${DENEB_PROFILE_MUTANT:-}" ]; then
+    mutate() {
+        rm -rf "$tmp/mutant"
+        cp -R "$profiles" "$tmp/mutant"
+        sed "$2" "$profiles/$1" >"$tmp/mutant/$1"
+        if cmp -s "$profiles/$1" "$tmp/mutant/$1"; then
+            fail "mutation left $1 unchanged: $2"
+        fi
+        if DENEB_PROFILE_MUTANT=1 sh "$0" "$tool" "$tmp/mutant" >/dev/null 2>&1; then
+            fail "mutation of $1 not detected: $2"
+        fi
+    }
+    p=prusaslicer/deneb-um2plus-connect.ini
+    o=orcaslicer/deneb-um2plus-connect
+    mutate "$p" 's/^nozzle_diameter = 0.4$/nozzle_diameter = 0.5/'
+    mutate "$p" '1,/223x7/s/223x7/224x7/'
+    mutate "$p" 's/^remaining_times = 0$/remaining_times = 1/'
+    mutate "$p" 's/^start_gcode = /&G28\\n/'
+    mutate "$p" 's/^layer_gcode =$/layer_gcode = G1 Z5/'
+    mutate "$p" 's/^\[printer:Deneb UM2+ Connect 0.8 nozzle\]$/[printer:Deneb 0.8]/'
+    mutate "$o-0.6.json" 's/"printable_height": "205"/"printable_height": "210"/'
+    mutate "$o-0.25.json" 's/"use_firmware_retraction": "0"/"use_firmware_retraction": "1"/'
+    mutate "$o-0.4.json" '/"version"/d'
+    mutate "$o-0.4.json" 's/\(machine_start_gcode": "\)/\1G10\\n/'
+    mutate "$o-0.8.json" 's/\\nM107"/\\nM107\\nM84"/'
+    mutate "$o-process.json" 's/"travel_acceleration": "0"/"travel_acceleration": "500"/'
 fi
 
 echo "slicer profile checks passed"

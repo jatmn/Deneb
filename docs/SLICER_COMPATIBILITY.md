@@ -66,9 +66,11 @@ the file name, input lines, parameters or message text.
 Use uppercase commands and fields, plain decimal values, semicolon comments
 and one command per line. The checker covers the commands in item 4 below
 and the host-suppressed M117 message. It also accepts `G21`: the
-published Connect source has no handler for it, so the controller
-acknowledges it and changes nothing, and millimetres are its only unit.
-PrusaSlicer and OrcaSlicer write it in every file. It rejects raw G10/G11, G280,
+published Connect source has no handler for it, so a controller built
+from that source acknowledges it and changes nothing, and millimetres are
+its only unit. Whether the carried controller binary matches that source
+is not yet proven on a printer. PrusaSlicer and OrcaSlicer write `G21` in
+every file. It rejects raw G10/G11, G280,
 homing, private machine commands, collisions such as M401, and anything
 outside this subset. It checks that M109/M190 waits use an S target the
 host can rewrite without rounding it. See the

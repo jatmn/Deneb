@@ -124,6 +124,11 @@ must be versioned against the Deneb host and controller protocol versions.
   </div>
 </div>
 
+`G21` is accepted because the published Connect source has no handler for
+it: a controller built from that source acknowledges it and changes nothing,
+and millimetres are its only unit. Whether the controller in your printer
+matches that source is not yet proven on a printer.
+
 <div class="deneb-chip-panel">
   <p class="deneb-chip-panel-head">Do not emit from generic printer profiles</p>
   <div class="deneb-chip-group">

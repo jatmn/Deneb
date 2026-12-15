@@ -8,7 +8,7 @@
     "printer_settings_id": "Deneb UM2+ Connect 0.25 nozzle",
     "printer_technology": "FFF",
     "printer_variant": "0.25",
-    "printer_notes": "Deneb profile v1. UltiMaker 2+ Connect running Deneb, 0.25 mm nozzle, 2.85 mm filament. Deneb homes before the file and parks after it.",
+    "printer_notes": "Deneb profile v1. UltiMaker 2+ Connect running Deneb, 0.25 mm nozzle, 2.85 mm filament. Deneb homes before the file, and lifts and homes after it.",
     "gcode_flavor": "marlin",
     "printable_area": ["29x0", "213x0", "213x7", "223x7", "223x213", "213x213", "213x220", "29x220", "29x213", "0x213", "0x7", "29x7"],
     "printable_height": "205",

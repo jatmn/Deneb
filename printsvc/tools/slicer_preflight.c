@@ -171,7 +171,7 @@ static void classify(struct report *report, uint64_t number, char *raw, bool mal
         return;
     }
     if (rule->reason) {
-        reject(report, number, rule->kind, rule->code, rule->reason);
+        reject(report, number, rule->kind, rule->code ? rule->code : opcode, rule->reason);
         return;
     }
     size_t code_len = strlen(rule->code);

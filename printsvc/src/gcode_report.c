@@ -21,8 +21,9 @@ static const deneb_gcode_rule_t rules[] = {
     {"G90", DENEB_GCODE_PASS, "", NULL, 0},
     {"G91", DENEB_GCODE_PASS, "", NULL, 0},
     {"G92", DENEB_GCODE_PASS, "XYZE", NULL, 0},
-    /* No Connect handler: acknowledged and ignored. Millimetres are the
-     * only unit, and PrusaSlicer and OrcaSlicer always write G21. */
+    /* The published Connect source has no handler, so it acknowledges G21
+     * and changes nothing; the carried binary is unproven. Millimetres are
+     * the only unit, and PrusaSlicer and OrcaSlicer always write G21. */
     {"G21", DENEB_GCODE_PASS, "", NULL, 0},
     {"M82", DENEB_GCODE_PASS, "", NULL, 0},
     {"M83", DENEB_GCODE_PASS, "", NULL, 0},
@@ -39,14 +40,11 @@ static const deneb_gcode_rule_t rules[] = {
     {"T0", DENEB_GCODE_UNSUPPORTED, NULL, "outside the reviewed subset", 0},
     {"G28", DENEB_GCODE_HOST, NULL, "homing belongs to Deneb", 1},
     {"G4", DENEB_GCODE_UNSUPPORTED, NULL, "removed dwell handler", 1},
-    {"G10", DENEB_GCODE_UNSUPPORTED, NULL, "firmware retract", 1},
-    {"G11", DENEB_GCODE_UNSUPPORTED, NULL, "firmware unretract", 1},
     {"G20", DENEB_GCODE_UNSUPPORTED, NULL, "inch units", 1},
     {"M201", DENEB_GCODE_UNSUPPORTED, NULL, "machine limit kept after the job", 1},
     {"M203", DENEB_GCODE_UNSUPPORTED, NULL, "machine limit kept after the job", 1},
     {"M204", DENEB_GCODE_UNSUPPORTED, NULL, "acceleration kept after the job", 1},
     {"M205", DENEB_GCODE_UNSUPPORTED, NULL, "jerk kept after the job", 1},
-    {"M302", DENEB_GCODE_UNSUPPORTED, NULL, "cold extrusion override", 1},
     {"M142", DENEB_GCODE_PRIVATE, NULL, "frame light", 1},
     {"M291", DENEB_GCODE_PRIVATE, NULL, "bed configuration", 1},
     {"M292", DENEB_GCODE_PRIVATE, NULL, "hotend configuration", 1},
@@ -62,6 +60,12 @@ static const deneb_gcode_rule_t rules[] = {
 
 static const deneb_gcode_rule_t machine_series =
     {"M12000-series", DENEB_GCODE_PRIVATE, NULL, "machine control", 1};
+
+/* What admission refuses is decided by deneb_gcode_line_allowed alone.
+ * The table never lists those opcodes; code is NULL so callers print the
+ * canonical opcode. */
+static const deneb_gcode_rule_t refused =
+    {NULL, DENEB_GCODE_UNSUPPORTED, NULL, "refused at admission", 1};
 
 const char *deneb_gcode_kind_name(deneb_gcode_kind_t kind)
 {
@@ -98,6 +102,8 @@ const deneb_gcode_rule_t *deneb_gcode_rule_find(const char *line,
     code[0] = (char)letter;
     memcpy(code + 1, p, len);
     code[len + 1] = '\0';
+    if (!deneb_gcode_line_allowed(code, DENEB_GCODE_JOB))
+        return &refused;
     if (letter == 'M' && len == 5 && !strncmp(p, "120", 3))
         return &machine_series;
     for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); ++i) {

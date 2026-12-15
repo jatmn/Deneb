@@ -18,7 +18,7 @@ typedef enum {
 } deneb_gcode_kind_t;
 
 typedef struct {
-    const char *code;
+    const char *code;   /* NULL for an opcode admission refuses. */
     deneb_gcode_kind_t kind;
     const char *fields; /* Offline field letters; NULL means offline rejects. */
     const char *reason; /* Fixed explanation, never input text. */
