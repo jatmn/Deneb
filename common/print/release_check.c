@@ -22,8 +22,9 @@
  * read that fills the buffer is refused as possibly truncated. */
 #define REPLY_SIZE 40
 
-/* The OS version grammar of install_file_version_valid() in
- * install_file_verify.c, which signed update metadata uses. */
+/* A release version as image/version.sh names it: the OS version grammar
+ * of install_file_version_valid() in install_file_verify.c, but never
+ * 0.0.0. Test builds, 0.0.0-test+COMMIT, are not release versions. */
 static bool version_parts(const char *s, unsigned parts[3])
 {
     for (int i = 0; i < 3; ++i) {
@@ -36,7 +37,7 @@ static bool version_parts(const char *s, unsigned parts[3])
         if (i < 2 && *s++ != '.')
             return false;
     }
-    return !*s;
+    return !*s && (parts[0] || parts[1] || parts[2]);
 }
 
 /* Use no shell, configuration file, inherited environment, request fields

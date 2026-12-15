@@ -41,10 +41,10 @@ static void valid_replies(void)
     assert(!strcmp(stable, "1.2.3"));
     assert(parse_text("1.2.3\n\n200", "1.0.0", stable) == DENEB_RELEASE_NEWER);
     assert(!strcmp(stable, "1.2.3"));
-    assert(parse_text("0.0.0\n200", "0.0.0", stable) == DENEB_RELEASE_CURRENT);
-    assert(!strcmp(stable, "0.0.0"));
+    assert(parse_text("0.0.1\n200", "0.0.1", stable) == DENEB_RELEASE_CURRENT);
+    assert(!strcmp(stable, "0.0.1"));
     /* The longest valid version fills the buffer with its terminator. */
-    assert(parse_text("999999.999999.999999\n\n200", "0.0.0", stable) == DENEB_RELEASE_NEWER);
+    assert(parse_text("999999.999999.999999\n\n200", "0.0.1", stable) == DENEB_RELEASE_NEWER);
     assert(!strcmp(stable, "999999.999999.999999"));
 }
 
@@ -65,6 +65,8 @@ static void hostile_replies(void)
         "..\n200", "...\n200",
         /* Leading zeros and more than six digits. */
         "01.2.3\n200", "1.02.3\n200", "1.2.03\n200", "00.0.0\n200",
+        /* 0.0.0 is never a release; test builds are named after it. */
+        "0.0.0\n200", "0.0.0\n\n200", "0.0.0-test+0123456789ab\n200",
         "1000000.2.3\n200", "1.1000000.3\n200", "1.2.1000000\n200",
         "0000001.0.0\n200", "4294967296.0.0\n200",
         /* Signs, spaces, prefixes and suffixes. */
@@ -138,9 +140,16 @@ static void comparisons(void)
         /* Limits. */
         {"999999.999999.999999", "999999.999999.999999", DENEB_RELEASE_CURRENT},
         {"999999.999999.999999", "999999.999999.999998", DENEB_RELEASE_NEWER},
-        {"0.0.1", "0.0.0", DENEB_RELEASE_NEWER},
-        {"0.0.0", "0.0.1", DENEB_RELEASE_CURRENT},
-        /* Builds without a release version cannot be ordered. */
+        {"0.0.2", "0.0.1", DENEB_RELEASE_NEWER},
+        {"0.0.1", "0.0.2", DENEB_RELEASE_CURRENT},
+        {"0.1.0", "0.0.999999", DENEB_RELEASE_NEWER},
+        {"1.0.0", "0.999999.999999", DENEB_RELEASE_NEWER},
+        /* Builds without a release version cannot be ordered: the test build
+         * names of image/version.sh, a bare commit, 0.0.0 and broken text. */
+        {"1.2.3", "0.0.0-test+0123456789ab", DENEB_RELEASE_DEVELOPMENT},
+        {"1.2.3", "0.0.0-test+0123456789ab.dirty", DENEB_RELEASE_DEVELOPMENT},
+        {"1.2.3", "0.0.0-test+unknown", DENEB_RELEASE_DEVELOPMENT},
+        {"1.2.3", "0.0.0", DENEB_RELEASE_DEVELOPMENT},
         {"1.2.3", "abcdef012345", DENEB_RELEASE_DEVELOPMENT},
         {"1.2.3", "", DENEB_RELEASE_DEVELOPMENT},
         {"1.2.3", "1.2", DENEB_RELEASE_DEVELOPMENT},
@@ -150,7 +159,7 @@ static void comparisons(void)
         {"1.2.3", "1.2.3\n", DENEB_RELEASE_DEVELOPMENT},
         {"1.2.3", "01.2.3", DENEB_RELEASE_DEVELOPMENT},
         {"1.2.3", "1000000.0.0", DENEB_RELEASE_DEVELOPMENT},
-        {"0.0.0", "unknown", DENEB_RELEASE_DEVELOPMENT},
+        {"0.0.1", "unknown", DENEB_RELEASE_DEVELOPMENT},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
         char reply[40], stable[DENEB_RELEASE_SIZE];

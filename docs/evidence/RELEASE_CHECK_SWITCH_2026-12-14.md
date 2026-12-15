@@ -70,18 +70,20 @@ metadata uses. The two copies remain: the second is in
 fixture strings only:
 
 - valid replies, with and without the body's own newline, and `none`;
-- 85 refused replies: missing, partial or wrong status, empty bodies,
+- 88 refused replies: missing, partial or wrong status, empty bodies,
   other spellings of `none`, wrong component counts, empty components,
-  leading zeros, seven or more digits, values past 32 bits, signs,
+  leading zeros, seven or more digits, values past 32 bits, `0.0.0` and
+  a test build name, signs,
   prefixes and suffixes, CR, tab and escape bytes, two versions, extra
   lines, HTML, non-ASCII digits, an overlong UTF-8 `1`, embedded NUL
   bytes in five places, a short length, a null pointer and overlong
   replies. Each leaves the shown version empty;
-- 31 comparisons: equal, newer and older in each component, numeric
+- 37 comparisons: equal, newer and older in each component, numeric
   rather than text order (`1.10.0` after `1.9.0`), a later component
-  that cannot outweigh an earlier one, the `999999` limits, `0.0.0`, and
-  installed versions that cannot be ordered (a commit hash, empty, two or
-  four components, `v` prefix, `-dirty` suffix, trailing newline,
+  that cannot outweigh an earlier one, the `999999` and `0.0.1` limits,
+  and installed versions that cannot be ordered (the test build names
+  `0.0.0-test+COMMIT` with and without `.dirty`, `0.0.0-test+unknown`,
+  `0.0.0`, a commit hash, empty, two or four components, `v` prefix, `-dirty` suffix, trailing newline,
   leading zero, seven digits, missing).
 
 The [connector's TLS test](../../dfsvc/tests/test_tls.c) adds 43 refused
@@ -99,11 +101,14 @@ leading zero in the length.
 
 ## Installed versions
 
-`image/stage-packages.sh` gives every build without an explicit version
-the 12-character commit hash as its version. On such a build the button
-can only report the newest release and say that this build cannot be
-compared. Ordered results need the release process of planned step 5 to
-give an image a three-number version.
+[`image/version.sh`](../../image/version.sh) names every image
+([record](VERSION_IDENTITY_2026-12-14.md)). A release build is
+`MAJOR.MINOR.PATCH` and never `0.0.0`. Every other build is a test
+build, `0.0.0-test+COMMIT`. The parser applies that release grammar to
+the stable version and to the installed one. It refuses a stable
+`0.0.0`. On a test build it reports the newest release and says that
+this build cannot be compared; a release build compares. No build is a
+release until the release process of Phase 4 item 9 sets the version.
 
 ## Checks
 
@@ -119,6 +124,7 @@ Run on a Debian host on 2026-12-14, and again on 2026-12-15 after rebasing onto 
 | Web API built with administration, then with the release option | Built. Only the release build contains the route |
 | Connector built as images build it | Built, without `--check-release` or `/firmware/stable.txt` |
 | `bash image/check-image-policy-selftest.sh` | Passed, including seven new refusals and one pass |
+| `tools/check-security-model.sh` and its `--selftest` (2026-12-15) | Passed. The model lists the release route as unbuilt, absent from every image. The self-test refuses the route without its switch guard and an image build file that names the switch |
 
 Four of six hand-made mutants of the parser failed the new test. Removing
 the length bound needed the sanitizer build to fail, because the overflow

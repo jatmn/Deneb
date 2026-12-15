@@ -85,7 +85,10 @@ static void check_release_button(void)
     assert(deneb_check_release("abcdef012345", stable) == DENEB_RELEASE_DEVELOPMENT);
     assert(!strcmp(stable, "1.10.0"));
     release_reply("999999.999999.999999\n200");
-    assert(deneb_check_release("0.0.0", stable) == DENEB_RELEASE_NEWER);
+    assert(deneb_check_release("0.0.1", stable) == DENEB_RELEASE_NEWER);
+    assert(deneb_check_release("0.0.0-test+0123456789ab", stable) == DENEB_RELEASE_DEVELOPMENT);
+    release_reply("0.0.0\n200");
+    assert(deneb_check_release("0.0.1", stable) == DENEB_RELEASE_FAILED && !stable[0]);
     const char *invalid[] = {
         "1.2.3\n302", "1.2.3\n404", "none\n500", "\n200", "1.2\n200",
         "1.02.3\n200", "1.2.3-rc\n200", "1.2.3\n4.5.6\n200", "1000000.2.3\n200",

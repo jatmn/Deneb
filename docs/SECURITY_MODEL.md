@@ -100,9 +100,10 @@ trusts the marker because no other user can reach the socket.
 The printer also makes outgoing connections. These open no port:
 
 - DHCP on Ethernet and the Wi-Fi station, and NTP to the OpenWrt pool.
-- **Check for update**, on the touchscreen or in the Web UI, fetches
-  `https://deneb3d.dev/firmware/stable.txt` once per press. It installs
-  nothing ([record](evidence/RELEASE_CHECK_2026-12-12.md)).
+- No image has **Check for update**. A build with the `DENEB_RELEASE_CHECK`
+  switch fetches `https://deneb3d.dev/firmware/stable.txt` once per press
+  and installs nothing. No image sets the switch until the owner decides
+  where it looks ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)).
 - The Digital Factory connector, when paired (below).
 
 ## Transport rules
@@ -236,13 +237,23 @@ administration. They also need HTTPS and a finished setup.
 | `PUT /api/v1/deneb/admin/password` | Change the SSH `root` password |
 | `PUT /api/v1/deneb/admin/wifi` | Join another Wi-Fi network. Refused during a print |
 | `GET /api/v1/deneb/admin/diagnostics` | Redacted diagnostics summary |
-| `POST /api/v1/deneb/admin/release` | Check for a stable release |
 | `POST /api/v1/deneb/admin/upload` | Reserve an upload key |
 | `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
 | `POST /api/v1/deneb/admin/jog` | Prepare a 1 mm feed or retraction |
 | `PUT /api/v1/deneb/admin/jog` | Confirm it within five seconds |
 | `POST /api/v1/deneb/admin/format` | Offer to reformat the microSD card: a one-use confirmation for 60 seconds. Refused during a print and in every build today, which has no formatter |
 | `PUT /api/v1/deneb/admin/format` | Confirm the reformat, which erases the card |
+<!-- /check-security-model -->
+
+*Checked.* Routes behind a build switch that no image sets. They are
+absent from every image. The check fails if an image build file names the
+switch, and the [image policy](../image/check-image-policy.sh) fails an
+image that carries the route. Built, they are administration routes.
+
+<!-- check-security-model:unbuilt-routes -->
+| Route | Switch | What it does |
+| --- | --- | --- |
+| `POST /api/v1/deneb/admin/release` | `DENEB_RELEASE_CHECK` | Check for a stable release, until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)) |
 <!-- /check-security-model -->
 
 Every other route in the [route table](../web/src/api_http.c) is a GET
@@ -271,6 +282,7 @@ with no route authentication.
 | `activity-records` | `128` | Records the activity file holds |
 | `route-matrix-table` | `web/src/api_http.c` | The route table the HTTPS route matrix tests |
 | `route-matrix-material-kib` | `128` | The material limit the route matrix tests |
+| `unbuilt-switch-builds` | `none` | Image build files that name the switch of an unbuilt route |
 <!-- /check-security-model -->
 
 ## SSH
