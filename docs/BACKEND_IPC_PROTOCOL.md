@@ -53,6 +53,9 @@ Frame format: "10001<{json_payload}"
   is set. While `controller_unavailable` is active, ignore both readings,
   even if one sensor has already reported. These flags do not measure
   freshness.
+- `printInterrupted` is an optional boolean, sent as `true` only while the
+  service holds a notice for a print that a restart or power loss cut
+  short. Clients only inform and dismiss: nothing resumes.
 - X, Y, Z, E: position (float)
 - uuid: print job UUID (string)
 - source: print source (string)
@@ -79,12 +82,19 @@ lines that exceed the parser's bounds before dispatch.
 - PAUSE<{}                               - Pause print
 - RESUME<{}                              - Resume print
 - CHECK_IDLE<{}                          - Check for idle before clearing a queued job
+- DISMISS_NOTICE<{}                      - Forget the interrupted-print notice
 
 Cluster PAUSE, RESUME and ABORT requests carry `{"uuid":"<job UUID>"}`
 in place of the empty object. The service returns `"status":"stale"` if
 the active UUID differs. CHECK_IDLE is a read-only service query. It
 returns OK only in Idle or Complete with no fault or active work. A busy
 reply uses the same stale status. Neither refusal changes the job.
+
+`DISMISS_NOTICE` accepts only the payload `{}`. It forgets the
+interrupted-print notice, which status reports as `"printInterrupted":true`,
+and replies `no notice` when there is none. It never resumes, moves or
+heats, and is the only command accepted while the controller firmware is
+unverified.
 
 The touchscreen uses `REVIEWED_JOB` for local files. The service sets
 the USB source and default job UUID. It requires the exact shared frame

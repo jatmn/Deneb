@@ -44,11 +44,15 @@ removed at recovery.
 record becomes `deneb-print-interrupted`. The new file is written before
 the old one is removed, so a crash between the two repeats the step. One
 history entry with state `interrupted` is then appended through the
-history writer. The notice is rewritten with `history=saved` so a later
-start never appends it twice. If the history write fails it is retried
-every 15 seconds. An unreadable record is discarded with a log line and
-no notice. A new print retires an old notice, because the owner has seen
-the plate.
+history writer. The notice is first rewritten with `history=saved`, and
+only then appended. A crash or an unconfirmed append between the two can
+lose the entry but never adds it twice. An append that published nothing
+marks the notice pending again and is retried after 15 seconds, then
+with doubling delays up to 16 minutes, because each attempt writes the
+card twice. An unreadable record is discarded with a log line and no
+notice. A new print retires an old notice, because the owner has seen
+the plate. A dismissed or retired notice keeps its file until the
+history entry is saved.
 
 **Status and commands.** The status frame carries `"printInterrupted":true`
 only while a notice exists. `DISMISS_NOTICE` with payload `{}` is the only
@@ -81,9 +85,9 @@ their staging files.
 ## Measurements
 
 Host x86-64 Debug objects, text bytes: `record_file.c` 2,569,
-`print_record.c` 4,813, `print_record_tracker.c` 3,025,
+`print_record.c` 4,865, `print_record_tracker.c` 3,256,
 `update_notice.c` 1,862 and `screen_notice.c` 5,349. The tracker adds
-552 bytes to the print service state. Test records were about 200
+568 bytes to the print service state. Test records were about 200
 bytes. The field limits keep every record under the 1 KiB read limit.
 A print writes the record at most about 21 times for progress, plus one
 write every 5 minutes while progress moves more slowly. A target MIPS
@@ -103,13 +107,19 @@ size was not measured.
     an unreadable notice;
   - a stale notice retired by a new print, and manual heating that writes
     nothing;
+  - history refusing the entry: the notice keeps its file after a new
+    print retires it, retries back off from 15 to 30 seconds, and the entry
+    is added once when history accepts it;
+  - the notice is marked saved before the append, and an unconfirmed
+    append or a restart after the mark never appends again;
   - dismissal over the command path. With the controller unverified, the
     service sends no controller line, queues no job or G-code, has no
     active heater or target and refuses G-code while accepting the
     dismissal. A malformed dismissal is refused.
   Under image storage the tests use the leased-card path.
-- Two mutations were caught: disabling stale-notice retirement and
-  disabling the history save.
+- Five mutations were caught: disabling stale-notice retirement,
+  disabling the history save, dismissing before history has the entry,
+  removing the retry backoff, and appending before the mark.
 - `build/ci-web`: 19 of 19 passed. The history test checks the notices
   route and refused dismissal bodies. With ZeroMQ, `deneb-ui-rpc-tests`,
   `deneb-web-rpc-tests` and the history tests passed. The RPC test checks
@@ -139,8 +149,19 @@ size was not measured.
   5 minutes. A power cut during a write leaves the previous record.
 - A record is written only while the accepted card is ready. A print
   that starts and ends while the card is unavailable leaves no record.
-- If the owner dismisses before the history write succeeds, for example
-  while history is blocked, the print has no history entry.
+- A crash or an unconfirmed append right after the notice is marked
+  saved leaves the print without a history entry. It is never added
+  twice.
+- While history refuses the entry, a dismissed notice keeps its file and
+  shows again after the next restart.
+- The notice's `last_saved_at` and the history entry's `finished_at` are
+  the last save of the job record. The record is saved only when progress
+  moves, so after a pause or a stalled progress reading this can be much
+  older than the interruption.
+- Record saves run in the print service loop that streams G-code, and
+  each save makes two fsync calls. The fsync latency on the installed card
+  is not measured. Measure it before a supervised print on the image: a
+  slow card could delay commands to the controller.
 - The browser page does not show the notice yet; the API reports it.
   Dismissing the update notice through the API does not close a
   touchscreen that already shows it.

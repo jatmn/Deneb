@@ -245,9 +245,12 @@ Clients using additional touchscreen labels must bundle the matching
 - `GET /api/v1/deneb/notices` (authenticated) — `{"print_interrupted":
   null | {...}, "update": null | {"version","previous"}}`. The print
   object has `name`, `uuid`, `source`, `progress`, `time_elapsed`,
-  `time_total`, `started_at` and `last_seen_at` (UTC, ISO 8601), or is
+  `time_total`, `started_at` and `last_saved_at` (UTC, ISO 8601), or is
   `{}` when the print service reports the notice but the card record
-  cannot be read. `update` is reported by the installed image only, for
+  cannot be read. `last_saved_at` is the last save of the job record, also
+  used as the history entry's `finished_at`. The record is saved only
+  when progress moves, so after a pause it can be much older than the
+  interruption. `update` is reported by the installed image only, for
   the running version.
 - `POST /api/v1/deneb/notices/dismiss` (authenticated) — body
   `{"notice":"print_interrupted"}` or, on the installed image,

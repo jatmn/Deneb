@@ -16,6 +16,8 @@
 
 #define RETRY_ACTIVE_MS 2000
 #define RETRY_IDLE_MS 15000
+/* History retries double from RETRY_IDLE_MS up to 16 minutes. */
+#define RETRY_HISTORY_MAX_MS 960000
 
 void deneb_print_record_tracker_init(deneb_print_record_tracker_t *t)
 {
@@ -90,13 +92,16 @@ static void take_notice(deneb_print_record_tracker_t *t, int rc,
     if (rc == DENEB_PRINT_RECORD_NOTICE && t->tracking)
         t->dismiss_pending = true;
     t->notice = rc == DENEB_PRINT_RECORD_NOTICE && !t->dismiss_pending;
-    t->history_pending = t->notice && !record->history_saved;
-    if (t->notice)
+    /* Even a dismissed notice keeps its file until history has the entry. */
+    t->history_pending = rc == DENEB_PRINT_RECORD_NOTICE && !record->history_saved;
+    if (rc == DENEB_PRINT_RECORD_NOTICE)
         t->interrupted = *record;
 }
 
+/* False when a job record or a dismissal still has to be written. The
+ * history entry is retried on its own, slower schedule. */
 static bool flush(deneb_print_record_tracker_t *t, int dir, void *history_ctx, long long now_ms,
-                  long long wall_s)
+                  long long wall_s, bool history_due)
 {
     deneb_print_record_t record;
     if (!t->moved) {
@@ -105,20 +110,20 @@ static bool flush(deneb_print_record_tracker_t *t, int dir, void *history_ctx, l
             return false;
         t->moved = true;
         take_notice(t, rc, &record);
-    } else if (t->history_pending) {
+    } else if (t->history_pending && history_due) {
         int rc = deneb_print_record_log_notice(dir, &record, append_history, history_ctx);
         if (rc >= 0)
             take_notice(t, rc, &record);
     }
 
     bool ok = true;
-    if (t->dismiss_pending) {
-        if (deneb_print_record_dismiss(dir) == 0) {
+    /* Dismissal waits for the history entry, so a dismissed or superseded
+     * notice still reaches history. */
+    if (t->dismiss_pending && !t->history_pending) {
+        if (deneb_print_record_dismiss(dir) == 0)
             t->dismiss_pending = false;
-            t->history_pending = false;
-        } else {
+        else
             ok = false;
-        }
     }
     if (t->clear_pending) {
         if (deneb_record_file_remove(dir, DENEB_PRINT_RECORD_ACTIVE) == 0)
@@ -135,7 +140,7 @@ static bool flush(deneb_print_record_tracker_t *t, int dir, void *history_ctx, l
             ok = false;
         }
     }
-    return ok && !t->history_pending;
+    return ok;
 }
 
 void deneb_print_record_tracker_poll(deneb_print_record_tracker_t *t,
@@ -157,29 +162,43 @@ void deneb_print_record_tracker_poll(deneb_print_record_tracker_t *t,
         t->next_try_ms = 0;
     }
 
-    if (t->moved && !t->history_pending && !t->dirty && !t->clear_pending &&
-        !t->dismiss_pending)
-        return;
-    if (now_ms < t->next_try_ms)
+    bool files_due = !t->moved || t->dirty || t->clear_pending ||
+                     (t->dismiss_pending && !t->history_pending);
+    bool history_due = t->history_pending && now_ms >= t->history_next_ms;
+    if (!(files_due && now_ms >= t->next_try_ms) && !history_due)
         return;
 
     bool ok = false;
+    bool history_was_pending = t->history_pending;
 #ifdef DENEB_IMAGE_STORAGE
     /* The same volume lease and writer lock as the print history. */
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     if (!deneb_sd_acquire_ready(&lease)) {
         if (!flock(lease.volume, LOCK_EX | LOCK_NB))
-            ok = flush(t, lease.volume, &lease, now_ms, wall_s);
+            ok = flush(t, lease.volume, &lease, now_ms, wall_s, history_due);
         deneb_sd_release(&lease);
     }
 #else
     int dir = open(t->dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dir >= 0) {
-        ok = flush(t, dir, (void *)t->dir, now_ms, wall_s);
+        ok = flush(t, dir, (void *)t->dir, now_ms, wall_s, history_due);
         close(dir);
     }
 #endif
     t->next_try_ms = ok ? 0 : now_ms + (t->tracking ? RETRY_ACTIVE_MS : RETRY_IDLE_MS);
+    if (!t->history_pending) {
+        t->history_retry_ms = 0;
+        t->history_next_ms = 0;
+    } else if (history_due || !history_was_pending) {
+        /* An attempt writes the card twice. Back off while it fails. */
+        if (t->history_retry_ms < RETRY_IDLE_MS)
+            t->history_retry_ms = RETRY_IDLE_MS;
+        else if (t->history_retry_ms < RETRY_HISTORY_MAX_MS / 2)
+            t->history_retry_ms *= 2;
+        else
+            t->history_retry_ms = RETRY_HISTORY_MAX_MS;
+        t->history_next_ms = now_ms + t->history_retry_ms;
+    }
 }
 
 int deneb_print_record_tracker_dismiss(deneb_print_record_tracker_t *t)

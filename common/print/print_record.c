@@ -91,7 +91,8 @@ static void history_entry(const deneb_print_record_t *r, deneb_print_history_ent
     entry->time_elapsed = r->elapsed;
     entry->progress = (float)r->progress_tenths / 10.0f;
     entry->started_at = r->started_at;
-    /* The end is unknown. Report the last time the job was seen alive. */
+    /* The end is unknown. Report the last save of the job record, which
+     * can be long before the interruption, for example during a pause. */
     entry->finished_at = r->updated_at;
 }
 
@@ -146,11 +147,16 @@ int deneb_print_record_log_notice(int dir, deneb_print_record_t *notice,
     if (!record.history_saved && save_history) {
         deneb_print_history_entry_t entry;
         history_entry(&record, &entry);
-        /* An uncertain append may already be visible. Never replay it. */
-        if (save_history(ctx, &entry) >= 0) {
-            record.history_saved = true;
+        /* Mark the entry saved before appending it. A crash or an uncertain
+         * append between the two can lose the entry but never adds it
+         * twice. Only an append that published nothing is retried. */
+        record.history_saved = true;
+        if (deneb_print_record_save(dir, DENEB_PRINT_RECORD_INTERRUPTED, &record)) {
+            record.history_saved = false;
+        } else if (save_history(ctx, &entry) < 0) {
+            record.history_saved = false;
             if (deneb_print_record_save(dir, DENEB_PRINT_RECORD_INTERRUPTED, &record))
-                fputs("deneb-print-record: history saved, notice not updated\n", stderr);
+                fputs("deneb-print-record: history entry not saved and not retried\n", stderr);
         }
     }
     *notice = record;

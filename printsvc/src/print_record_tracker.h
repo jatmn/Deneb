@@ -22,6 +22,8 @@ typedef struct {
     int saved_tenths;
     long long last_save_ms;
     long long next_try_ms;
+    long long history_next_ms;  /* next history attempt while it fails */
+    long long history_retry_ms; /* doubles after each failure */
     deneb_print_record_t job;
     deneb_print_record_t interrupted;
 } deneb_print_record_tracker_t;

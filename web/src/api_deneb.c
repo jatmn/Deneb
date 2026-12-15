@@ -470,7 +470,7 @@ void api_deneb_notices_get(const http_request_t *req, http_response_t *resp)
             json_int(&w, "time_elapsed", record.elapsed);
             json_int(&w, "time_total", record.time_total);
             notice_time(&w, "started_at", record.started_at);
-            notice_time(&w, "last_seen_at", record.updated_at);
+            notice_time(&w, "last_saved_at", record.updated_at);
         }
         json_obj_close(&w);
     }
