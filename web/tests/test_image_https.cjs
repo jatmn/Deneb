@@ -82,6 +82,14 @@ async function run() {
     function helperScript(name, source) {
         fs.writeFileSync(path.join(root, name), '#!/bin/sh\nset -eu\n' + source, {mode: 0o700});
     }
+    // Install before starting the API, so an unsolicited startup call counts too.
+    helperScript('mock-release', `
+printf . >> release-count
+test "$#" = 1 && test "$1" = '--check-release'
+if test -f release-stall; then exec /bin/sleep 10; fi
+if test -f release-fail; then exit 1; fi
+printf "none\\n\\n200"
+`);
     helperScript('etc/init.d/dropbear', `
 case "$1" in
     start) test ! -e fail-start && touch running ;;
@@ -331,7 +339,6 @@ touch changed
     assert.equal((await request(true, storage)).status, 403);
     const release = (text, secure = true, headers = {}) =>
         request(secure, admin + '/release', 'POST', text, { ...web, ...headers, 'Content-Type': 'text/plain' });
-    helperScript('mock-release', 'printf . >> release-count\nprintf "none\\n\\n200"\n');
     assert.equal((await release('check')).status, 403);
     const jog = (method, value) => request(true, admin + '/jog', method, value,
         { ...web, 'Content-Type': 'text/plain' });
@@ -554,10 +561,18 @@ touch changed
     assert.equal((await release('https://other.invalid')).status, 400);
     assert.equal((await release('check\x00')).status, 400);
     assert.equal(fs.existsSync(path.join(root, 'release-count')), false);
+    // The fixture timeout is shorter than the HTTP deadline. A stall
+    // must return 503 and the next explicit request must still work.
+    for (const mode of ['release-fail', 'release-stall']) {
+        const flag = path.join(root, mode);
+        fs.writeFileSync(flag, '');
+        assert.equal((await release('check')).status, 503, mode);
+        fs.unlinkSync(flag);
+    }
     const releaseReply = await release('check');
     assert.equal(releaseReply.status, 200);
     assert.deepEqual(JSON.parse(releaseReply.data), { result: 'none', stable: '' });
-    assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '.');
+    assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '...');
     // Reformat: HTTPS only, an explicit prepare step, and a confirmation.
     // This fixture, like every image build, has no block-device backend.
     assert.equal(JSON.parse((await request(true, admin)).data).format, false);
@@ -729,7 +744,9 @@ touch changed
     assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 6});
     assert.equal((await jog('POST', 'feed')).status, 401);
     assert.equal((await release('check')).status, 401);
+    assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '...');
     assert.equal((await release('check', true, {Authorization: 'Bearer ' + token})).status, 200);
+    assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '....');
     assert.equal((await wifi(fixture)).status, 401);
     assert.equal((await request(true, diagnostics)).status, 401);
     for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
