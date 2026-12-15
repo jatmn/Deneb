@@ -163,8 +163,13 @@ touch changed
     const broken = spawnSync(lighttpd, ['-tt', '-f', 'broken.conf'], { cwd: root });
     assert.notEqual(broken.status, 0, 'lighttpd accepted an unusable TLS identity');
 
-    const owner = await start(api, [], () => fs.existsSync(socket));
-    assert.equal(fs.statSync(socket).mode & 0o777, 0o600);
+    async function startApi() {
+        // After SIGKILL the stale socket path alone cannot signal readiness.
+        const child = await start(api, [], log => log.includes('deneb-api: listening on api.sock'));
+        assert.equal(fs.statSync(socket).mode & 0o777, 0o600);
+        return child;
+    }
+    let owner = await startApi();
     const proxy = await start(lighttpd, ['-D', '-f', 'test.conf'], log => log.includes('server started'));
     const base = descriptors(owner);
     const proxyBase = descriptors(proxy);
@@ -618,22 +623,37 @@ touch changed
     await until(() => descriptors(owner) === base && descriptors(proxy) === proxyBase,
         'first disconnect did not release API and proxy descriptors');
 
-    const interrupted = await connectFour();
-    const stopped = once(owner, 'exit');
-    owner.kill('SIGTERM');
-    await stopped;
-    const help = await request(true, '/maintenance.html');
-    assert.equal(help.status, 200);
-    assert.match(help.data, /Check the printer screen/);
-    assert.equal(help.headers['cache-control'], 'no-store');
-    await until(() => interrupted.every(stream => stream.destroyed) &&
-        descriptors(proxy) === proxyBase, 'API restart retained a stream');
-    const restarted = await start(api, [], () => fs.existsSync(socket));
-    const reconnected = await connectFour();
-    assert.equal((await request(false, cluster)).data, '[]');
-    for (const stream of reconnected) stream.destroy();
-    await until(() => descriptors(restarted) === base && descriptors(proxy) === proxyBase,
-        'reconnect did not release API and proxy descriptors');
+    for (const signal of ['SIGTERM', 'SIGKILL']) {
+        const interrupted = await connectFour();
+        const stopped = once(owner, 'exit');
+        owner.kill(signal);
+        assert.deepEqual(await stopped, signal === 'SIGTERM' ? [0, null] : [null, signal]);
+        assert.equal(fs.existsSync(socket), signal === 'SIGKILL', 'socket cleanup after ' + signal);
+        const help = await request(true, '/maintenance.html');
+        assert.equal(help.status, 200);
+        assert.match(help.data, /Check the printer screen/);
+        assert.equal(help.headers['cache-control'], 'no-store');
+        await until(() => interrupted.every(stream => stream.destroyed) &&
+            descriptors(proxy) === proxyBase, signal + ' retained a stream');
+
+        owner = await startApi();
+        const reconnected = await connectFour();
+        const inode = fs.statSync(socket).ino;
+        const duplicate = spawnSync(api, [], {
+            cwd: root, timeout: 2000, killSignal: 'SIGKILL', encoding: 'utf8'
+        });
+        assert.equal(duplicate.status, 1, 'second API owner was not rejected after ' + signal);
+        assert.match(duplicate.stderr, /failed to create listen socket/);
+        assert.equal(fs.statSync(socket).ino, inode, 'second API owner replaced the live socket');
+        assert.equal(descriptors(owner), base + 4);
+        const [printer, curaPoll] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
+        assert.equal(printer.status, 200);
+        assert.equal(curaPoll.status, 200);
+        assert.equal(curaPoll.data, '[]');
+        for (const stream of reconnected) stream.destroy();
+        await until(() => descriptors(owner) === base && descriptors(proxy) === proxyBase,
+            'reconnect after ' + signal + ' did not release API and proxy descriptors');
+    }
 
     assert.equal(await pair(JSON.parse(body), issue()), 200);
     assert.equal(await pair(open, issue()), 401);
