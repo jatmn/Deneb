@@ -532,8 +532,9 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-setup-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-setup-tests COMMAND deneb-setup-tests)
 
-    # The disabled target compiles the prompt without an executor, as every
-    # image does. Only the first links the steps and a controller fixture.
+    # Both targets compile the steps and call them directly. Only the first
+    # links them to the prompt and adds a controller fixture. The disabled
+    # target compiles the prompt without an executor, as every image does.
     foreach(reset_test deneb-factory-reset-tests deneb-factory-reset-disabled-tests)
         add_executable(${reset_test} tests/test_factory_reset.c
             ../common/print/factory_reset.c ../common/print/admin_settings.c
