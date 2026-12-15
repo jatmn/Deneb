@@ -259,7 +259,9 @@ switch code to read and change both saved visibility states. A release
 that moves either Web directory must migrate the saved links.
 
 Image CI also runs the built OpenWrt `list_static_conffiles` function
-against the fixture using the image's base and Deneb settings lists.
+against the fixture with every packaged `keep.d` list and
+`/etc/sysupgrade.conf`. An extra list that selects the old controller
+receipt or private runtime files must fail that comparison.
 The test checks the function's digest before redirecting its inputs.
 Review changes to that function when updating OpenWrt. A real upgrade,
 settings migration across versions and card retention still need printer

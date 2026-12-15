@@ -128,6 +128,26 @@ repo="$here/.."
 cc -DDENEB_ADMIN_ROOT='"."' -I"$repo/common/print" "$repo/web/tests/admin_pages_fixture.c" \
     "$repo/common/print/"{admin_settings,background_action}.c -o pages
 
+# OpenWrt includes every package's keep.d list. An extra one can bring
+# back a receipt even when Deneb's own list is unchanged.
+stage_settings_lists() {
+    local root=$1 source list
+    mkdir -p old/{etc,lib/upgrade/keep.d}
+    for source in "$root/etc/sysupgrade.conf" "$root"/lib/upgrade/keep.d/*; do
+        list=${source#"$root/"}
+        [[ -f $source && ! -L $source ]] || fail "expected a regular settings list /$list"
+        # Only relative fixture paths may reach find.
+        awk '/^#/ || /^[[:space:]]*$/ { print; next }
+             !/^\/[a-zA-Z0-9_][a-zA-Z0-9_.\/-]*$/ || /\.\./ { exit 1 }
+             { print substr($0, 2) }' "$source" > "old/$list" ||
+            fail "unreadable file or unsupported path in installed settings list /$list"
+    done
+}
+select_settings() {
+    # OpenWrt sorts the output even when some optional paths are absent.
+    (cd old && sh -c '. ../selector; list_static_conffiles "" | sort -u') > selected || fail 'settings selector failed'
+    diff -u approved selected
+}
 if [[ -n $rootfs ]]; then
     # Run only the reviewed list_static_conffiles function from the built
     # sysupgrade. Pin the function before redirecting its inputs into old/.
@@ -135,13 +155,9 @@ if [[ -n $rootfs ]]; then
     echo '4e12848e721644cd588c2c2e128c323c0adfd051dcd3ae03745d38d697dec1c0  selector' |
         sha256sum -c - || fail 'review the changed OpenWrt settings selector'
     sed -i 's@/etc/sysupgrade.conf /lib/upgrade/keep.d/\*@./etc/sysupgrade.conf ./lib/upgrade/keep.d/*@' selector
-    mkdir -p old/{etc,lib/upgrade/keep.d}
-    for list in etc/sysupgrade.conf lib/upgrade/keep.d/{base-files,base-files-essential,deneb}; do
-        # Only relative fixture paths may reach find.
-        awk '/^#/ || /^[[:space:]]*$/ { print; next }
-             !/^\/[a-zA-Z0-9_./-]+$/ || /\.\./ { exit 1 }
-             { print substr($0, 2) }' "$rootfs/$list" > "old/$list" ||
-            fail "unreadable file or unsupported path in installed settings list /$list"
+    stage_settings_lists "$rootfs"
+    for list in base-files base-files-essential deneb; do
+        [[ -f old/lib/upgrade/keep.d/$list ]] || fail "missing settings list $list"
     done
     [[ -s $rootfs/usr/share/deneb/www/index.html && -d $rootfs/usr/share/deneb/empty ]] ||
         fail 'missing Web visibility target, migrate saved links before changing the layout'
@@ -152,8 +168,14 @@ for path in "${files[@]}"; do printf 'saved %s\n' "$path" > "old/$path"; done
 for path in "${boot[@]}"; do ln -s ../init.d/dropbear "old/$path"; done
 ln -s ../usr/share/deneb/empty old/www/deneb
 touch old/etc/deneb/{lighttpd.conf,card.cid.tmp} old/home/3D/unrelated old/usr/share/deneb/empty/page
-# A settings restore must not supply the new system's controller evidence.
-touch old/etc/deneb/{motion-controller-firmware.sha256,.motion-controller-firmware.sha256.new}
+# Even a matching receipt must stay behind. Model both committed and
+# interrupted verification, a staged card approval and private runtime data.
+excluded=(etc/deneb/{motion-controller-firmware.sha256,.motion-controller-firmware.sha256.new,.card-123.tmp}
+          tmp/deneb-cluster-print-job.json var/run/deneb-web-pair home/3D/deneb-print-history.json)
+mkdir -p old/{tmp,var/run}
+sha256sum < "$repo/motion-controller/stock/cygnus-marlin.hex" | cut -c1-64 > "old/${excluded[0]}"
+cp "old/${excluded[0]}" "old/${excluded[1]}"
+for path in "${excluded[@]:2}"; do printf 'private fixture\n' > "old/$path"; done
 
 # The offline test rehearses the expected archive. Image CI also requires
 # the installed OpenWrt selector to produce exactly that set of paths.
@@ -169,11 +191,11 @@ for new in ssh-on ssh-off; do
     fi
     paths=("${files[@]}" www/deneb)
     if [[ $new == ssh-on ]]; then paths+=("${boot[@]}"); fi
-    printf '%s\n' "${paths[@]}" | sort > selected
+    printf '%s\n' "${paths[@]}" | sort > approved
     if [[ -n $rootfs ]]; then
-        # OpenWrt sorts the output even when some optional paths are absent.
-        (cd old && sh -c '. ../selector; list_static_conffiles "" | sort -u') > from-image
-        diff -u selected from-image || fail 'installed settings selection differs'
+        select_settings || fail 'installed settings selection differs'
+    else
+        cp approved selected
     fi
     tar czf settings.tgz -C old -T selected
     mkdir -p "$new"/{www,etc/config,usr/share/deneb/www,usr/share/deneb/empty}
@@ -192,7 +214,10 @@ for new in ssh-on ssh-off; do
             [[ ! -L $new/$path && ! -e $new/$path ]] || fail "unexpected update link $path"
         fi
     done
-    (cd "$new" && find . \( -type f -o -type l \) -printf '%P\n' | sort) | diff -u selected -
+    for path in "${excluded[@]}"; do
+        [[ ! -e $new/$path && ! -L $new/$path ]] || fail "restored private state /$path"
+    done
+    (cd "$new" && find . \( -type f -o -type l \) -printf '%P\n' | sort) | diff -u approved -
     # Read the old target using the new release's actual visibility code,
     # then switch it to the opposite state and read it again.
     mkdir "$new/tmp"
@@ -200,3 +225,20 @@ for new in ssh-on ssh-off; do
         fail 'restored Web visibility cannot be read or changed'
 done
 echo 'PASS: settings, setup, card receipt, service links and Web visibility survive a host archive round trip'
+
+# Exercise a package added after the base image was reviewed. Omitting
+# extra lists would silently hide all of these unapproved files.
+mkdir -p probe/{etc,lib/upgrade/keep.d}
+: > probe/etc/sysupgrade.conf
+printf '/%s\n' "${excluded[@]}" > probe/lib/upgrade/keep.d/extra
+stage_settings_lists probe
+printf '%s\n' "${excluded[@]}" | diff -u - old/lib/upgrade/keep.d/extra
+if [[ -n $rootfs ]]; then
+    if select_settings > unexpected; then fail 'accepted extra settings from another package'; fi
+    for path in "${excluded[@]}"; do
+        grep -Fxq "+$path" unexpected || fail "missed unexpected backup path /$path"
+    done
+    echo 'PASS: the installed settings selector exposed every extra package selection'
+else
+    echo 'SKIP: checking the installed settings selector requires --rootfs DIR'
+fi
