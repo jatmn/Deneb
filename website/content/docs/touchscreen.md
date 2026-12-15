@@ -50,7 +50,7 @@ Keep at most 128 files and folders at the top level of the stick, including
 unrelated items. If you see **USB scan incomplete**, check the stick and
 tap **Scan USB** again. The scan looks at each file's content, not its
 name. It checks the signature of each Deneb image before it reads
-anything else in it, and shows **Deneb image with a valid signature** or
+the version record or payload, and shows **Deneb image with a valid signature** or
 refuses the file as **Deneb image with an invalid signature**. It also
 names and refuses OpenWrt images without a Deneb signature, old `.deneb`
 packages and files built for another printer or flash layout. A file that

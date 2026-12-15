@@ -723,8 +723,8 @@ done. The browser detects a replacement drive and clears the old selection.
 read-only mount. It identifies each regular root file by its content, not
 by its name, with the [shared classifier](../common/print/install_file.c).
 It verifies each Deneb image with `usign` and the
-[trusted update key](#trusted-update-key) before it reads anything else
-in the file. It counts Deneb images with a valid or an invalid signature,
+[trusted update key](#trusted-update-key) before it reads the record,
+metadata or payload. It counts Deneb images with a valid or an invalid signature,
 UltiMaker firmware, raw OpenWrt images, old `.deneb` packages and files
 too large or built for another printer or layout, and it lists the
 refused kinds. Return to stock is not offered. More than 128 root

@@ -121,7 +121,7 @@ static const char trusted_key[] = "untrusted comment: test key\n"
 static void usign_exits(int status)
 {
     char script[64];
-    int length = snprintf(script, sizeof(script), "#!/bin/sh\nexit %d\n", status);
+    int length = snprintf(script, sizeof(script), "#!/bin/sh\ncat > /dev/null\nexit %d\n", status);
     write_fixture("usign", script, (size_t)length);
     assert(!chmod("usign", 0700));
 }
