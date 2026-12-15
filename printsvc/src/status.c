@@ -109,10 +109,10 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                  file, file,
                  status->head_t_set, status->head_t_cur,
                  status->bed_t_set, status->bed_t_cur,
-                 /* A fault can latch before the first report on this link.
-                  * Distinguish an absent reading from a reported zero. */
-                 status->fault && !status->head_report_count ? "\"headMissing\":true," : "",
-                 status->fault && !status->bed_report_count ? "\"bedMissing\":true," : "",
+                 /* Either sensor can report first. A zero reading is valid
+                  * only once that sensor has actually reported. */
+                 !status->head_report_count ? "\"headMissing\":true," : "",
+                 !status->bed_report_count ? "\"bedMissing\":true," : "",
                  status->topcap_present ? "true" : "false",
                  status->topcap_t_cur,
                  status->x, status->y, status->z, status->e,

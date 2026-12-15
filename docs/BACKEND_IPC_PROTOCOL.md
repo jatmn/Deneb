@@ -44,6 +44,11 @@ Frame format: "10001<{json_payload}"
 - headTcur: nozzle current temp (float)
 - bedTset: bed target temp (float)
 - bedTcur: bed current temp (float)
+- `headMissing` and `bedMissing` are optional booleans. The service sends
+  `true` for each sensor until its first temperature report after status
+  initialization, even without a fault. Ignore the corresponding current
+  reading while marked missing. Once a sensor reports, its flag is omitted
+  even if the reading is zero. These flags do not measure freshness.
 - X, Y, Z, E: position (float)
 - uuid: print job UUID (string)
 - source: print source (string)
