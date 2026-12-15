@@ -97,9 +97,14 @@ static char *mock_path(const char *path, char *out)
     assert(snprintf(out, PATH_MAX, "%s", sys_path) < PATH_MAX);
     return out;
 }
+static bool no_partition;
 static int mock_stat(const char *path, struct stat *st)
 {
     assert(!strcmp(path, "/dev/sda1"));
+    if (no_partition) {
+        errno = ENOENT;
+        return -1;
+    }
     *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, 1)};
     return 0;
 }
@@ -474,13 +479,28 @@ static void check_publish(void)
     assert(open_fds() == fds);
     publishing = false;
 
+    /* With no device, an empty mount point permits local jobs. A stale
+     * mount at the same path must never count as an empty mount point. */
+    no_partition = true;
+    fresh_child(ROOT);
+    assert(!usb_publish_child() && !moves);
+    fresh_child(MOUNTED);
+    assert(usb_publish_child() && !moves);
+    no_partition = false;
+
     /* Detaching never waits for the drive and always replaces the old name. */
     detaches = 0;
     usb_media_unpublish();
     assert(detaches == 1);
     atomic_bool cancel = false;
-    usb_media_publish(&cancel);
+    assert(usb_media_publish(&cancel));
     assert(detaches == 2 && !publish_pending && open_fds() == fds);
+    char dir[] = "./publish-XXXXXX";
+    assert(mkdtemp(dir) && !chdir(dir));
+    assert(!close(open("stale-mount", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    assert(!usb_media_publish(&cancel));
+    assert(detaches == 3 && !publish_pending && open_fds() == fds);
+    assert(!unlink("stale-mount") && !chdir("..") && !rmdir(dir));
     assert(!close(usb_file));
 }
 
@@ -813,6 +833,8 @@ int main(int argc, char **argv)
         usb_file = open(".", O_RDONLY | O_DIRECTORY);
         writable = argc == 3;
         publishing = !writable;
+        if (publishing && !access("stale-mount", F_OK))
+            mount_table = MOUNTED;
         return writable ? usb_export_child(argv[2]) : usb_publish_child();
     }
     if ((argc == 3 && !strcmp(argv[1], "--usb-read")) ||

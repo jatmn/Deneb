@@ -164,9 +164,10 @@ the directory on each page, so adding or removing files can move a job
 to another page. After changing USB sticks or switching between USB and
 local storage, tap the refresh icon to start at page one.
 
-If it cannot check an individual file, it keeps the
-other files visible and warns that the scan is incomplete. If it cannot
+If it cannot check an individual file, it keeps the other files visible
+and warns that the scan is incomplete. If it cannot mount the drive or
 read the directory, it hides the list. Neither error switches to local jobs.
+With no USB partition or an empty USB listing, a refresh can show local jobs.
 
 In the installed build, **Status** shows `-- / --` for a missing sensor
 reading and its target. **Temperature** shows `--` for the reading and

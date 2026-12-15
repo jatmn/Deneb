@@ -254,13 +254,16 @@ static atomic_bool print_closed;
 static void *scan_device_page(void *unused)
 {
     (void)unused;
+    bool ready = true;
 #ifdef PRINT_USB_MOUNT
     if (device_page.refresh)
-        usb_media_publish(&print_closed);
+        ready = usb_media_publish(&print_closed);
 #endif
     /* Only a fresh listing chooses the source. Reaching the end of a
      * USB page must never switch the operator to the local spool. */
-    int count = scan_print_files(device_page.local ? DENEB_PRINT_JOB_LOCAL_SCAN_DIR :
+    int count = -1;
+    if (ready)
+        count = scan_print_files(device_page.local ? DENEB_PRINT_JOB_LOCAL_SCAN_DIR :
                                  DENEB_PRINT_JOB_USB_SCAN_DIR, device_page.entries, 0,
                                  device_page.offset, &device_page.info);
     if (!atomic_load(&cancel_device) && device_page.refresh && !count && !device_page.info.partial) {
