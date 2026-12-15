@@ -24,7 +24,7 @@ cascade:
   <div class="deneb-compare-card is-ok">
     <span class="deneb-compare-kicker">03 · What Deneb does</span>
     <h3>Touchscreen, Web UI &amp; Cura</h3>
-    <p>See the 21 touchscreen screens, the local Web UI, and Cura local-network printing as they are built today.</p>
+    <p>See the 22 touchscreen screens, the local Web UI, and Cura local-network printing as they are built today.</p>
     <a class="deneb-stage-link" href="/docs/touchscreen/">Open touchscreen catalog →</a>
   </div>
 </div>
