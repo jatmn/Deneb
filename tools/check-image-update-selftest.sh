@@ -115,6 +115,8 @@ for path in "${files[@]}"; do printf 'saved %s\n' "$path" > "old/$path"; done
 for path in "${boot[@]}"; do ln -s ../init.d/dropbear "old/$path"; done
 ln -s ../usr/share/deneb/empty old/www/deneb
 touch old/etc/deneb/{lighttpd.conf,card.cid.tmp} old/home/3D/unrelated old/usr/share/deneb/empty/page
+# A settings restore must not supply the new system's controller evidence.
+touch old/etc/deneb/{motion-controller-firmware.sha256,.motion-controller-firmware.sha256.new}
 
 # The offline test rehearses the expected archive. Image CI also requires
 # the installed OpenWrt selector to produce exactly that set of paths.
