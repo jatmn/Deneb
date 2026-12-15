@@ -160,16 +160,16 @@ has no per-file sizes, so the squashfs cost stays a printer measurement.
 **PLANNED.** Steps 1, 3, 4 and 5 can run on the wired RAM preview, which
 has the sampler and the same lighttpd, TLS module and generator. Repeat
 all six on the installed image when it boots; the preview has no
-writable overlay, uploads or Cura routes. Use a TLS 1.3 client, a trusted network, an idle printer with no
-alerts and the [measurement rules](IMAGE_WORKFLOWS_2026-12-12.md#collecting-the-missing-evidence).
+writable overlay, uploads or Cura routes. Use a TLS 1.3 client, a
+trusted network, an idle printer with no alerts and the [measurement rules](IMAGE_WORKFLOWS_2026-12-12.md#collecting-the-missing-evidence).
 Record only aggregate numbers.
 
 1. **Flash.** On the printer, record `ls -l` of `mod_mbedtls.so`, `px5g`,
    the generator and `lighttpd.conf`. On the build host, compress the same
    files from the build tree with the image's squashfs options and record
    the compressed size.
-2. **Writable storage.** On the installed image only, run `df -k /overlay` before and after the first
-   Web start, and `ls -l /etc/deneb/tls/server.pem`.
+2. **Writable storage.** On the installed image only, run
+   `df -k /overlay` before and after the first Web start, and `ls -l /etc/deneb/tls/server.pem`.
 3. **First start.** Run
    `/usr/libexec/deneb-web-certificate /tmp/deneb-cert-test` on the console
    three times, removing the directory between runs. Read `/proc/uptime`
