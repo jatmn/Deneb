@@ -34,6 +34,7 @@ defaults=(etc/config/{network,wireless,dropbear,deneb} etc/deneb/lighttpd.conf
 for member in "${defaults[@]}"; do
     printf 'fixture %s\n' "$member" > "root/$member"
 done
+echo 1.2.3 > root/etc/deneb/version
 mkdir root/etc/rc.d
 ln -s ../init.d/deneb-printsvc root/etc/rc.d/S94deneb-printsvc
 ln -s ../init.d/deneb-ui root/etc/rc.d/S96deneb-ui
@@ -205,7 +206,13 @@ truncate -s 4097 wrong.pub
 reject_archive 'oversized public key' copy.img signed/test.deneb wrong.pub
 reject_archive 'oversized public key' --signature copy.img "$sig" wrong.pub
 differs='archive differs'
+# A newer package signs a newer image. Keep the 1.2.3 image for later checks.
+mv image saved-image
+echo 1.2.4 > root/etc/deneb/version
+pack_candidate
 bash "$here/prepare-image-update.sh" image private 1.2.4 2022.4.4 newer >/dev/null
+echo 1.2.3 > root/etc/deneb/version
+mv saved-image image
 reject_archive "$differs" copy.img newer/test.deneb public
 head -c -1 "$archive" > altered.img
 reject_archive "$differs" altered.img signed/test.deneb public

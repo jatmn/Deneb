@@ -455,7 +455,7 @@ computer tests only.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>About Deneb</h3>
-    <p>Image builds show the Deneb revision, OpenWrt release and running Linux version. The interactive preview says Deneb RAM. The older overlay shown here lists its stock base.</p>
+    <p>Image builds show the Deneb version, OpenWrt release and running Linux version. Current builds are test builds: they show <code>0.0.0-test+</code> and the commit and are never treated as newer than a release. A release will show a number such as 1.2.3. The interactive preview says Deneb RAM. The older overlay shown here lists its stock base.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

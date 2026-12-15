@@ -180,7 +180,7 @@ set -- ./*.manifest
 [[ $# == 1 && $1 == *ultimaker_um2-connect*.manifest && -f $1 && ! -L $1 ]] ||
     { echo 'expected one printer manifest' >&2; exit 1; }
 manifest=$1
-for name in packages.json sources.json build-metadata.txt openwrt.config; do
+for name in packages.json sources.json build-metadata.txt build-info.json openwrt.config; do
     [[ -f $name && ! -L $name ]] || { echo "missing $name" >&2; exit 1; }
     cat "$name" > "$out/$name"
 done
@@ -189,6 +189,7 @@ checked_hash build-metadata.txt "$out/build-metadata.txt" >/dev/null
 config_digest=$(checked_hash openwrt.config "$out/openwrt.config")
 metadata=$(checked_hash packages.json "$out/packages.json")
 sources_digest=$(checked_hash sources.json "$out/sources.json")
+info_digest=$(checked_hash build-info.json "$out/build-info.json")
 manifest_digest=$(checked_hash "$manifest" "$out/manifest")
 project "$out/manifest" < "$out/packages.json" > "$out/projected"
 cmp -- "$out/packages.json" "$out/projected"
@@ -212,6 +213,17 @@ if [[ $(sed -n 's/^OPENWRT_COMMIT=//p' <<< "$pins") != "$openwrt" ||
       $(sed -n 's/^OPENWRT_PACKAGES_FEED_COMMIT=//p' <<< "$pins") != "$packages" ||
       $(git -C "$root" ls-tree "$commit" -- ui/lib/lvgl) != "160000 commit $lvgl"$'\t'ui/lib/lvgl ]]; then
     echo 'build revisions disagree with the Deneb source pins' >&2
+    exit 1
+fi
+# The version identity names this build. Render it again from the trusted
+# revisions and its own epoch: only the bytes build.sh writes are accepted.
+version=$(field deneb_version '^[0-9A-Za-z.+-]{1,64}$')
+# shellcheck source=image/version.sh
+source "$root/image/version.sh"
+epoch=$(jq -er '.source_date_epoch | numbers | tostring' "$out/build-info.json") || epoch=''
+if ! deneb_version_record "$version" "$commit" "$(sed -n 's/^OPENWRT_TAG=//p' <<< "$pins")" "$openwrt" "$packages" \
+         "$epoch" 2>/dev/null | cmp -s - "$out/build-info.json"; then
+    echo 'version identity disagrees with the build' >&2
     exit 1
 fi
 created=$(git -C "$root" show -s --format=%ct "$commit")
@@ -288,13 +300,13 @@ bash "$out/source-tree.sh" archive "$root" "$commit" |
     gzip -n > "$out/deneb-source.tar.gz"
 rm -- "$out/source-tree.sh"
 source_digest=$(sha "$out/deneb-source.tar.gz")
-jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lvgl "$lvgl" \
+jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lvgl "$lvgl" --arg version "$version" \
     --arg metadata "$metadata" --arg sources "$sources_digest" --arg source "$source_digest" \
-    --arg candidate "$candidate" --arg binary "$digest" --arg manifest "$manifest_digest" --arg config "$config_digest" \
-    '{channel:"development",installable:false,rollback:"blocked",board:"ultimaker,um2-connect",
+    --arg candidate "$candidate" --arg binary "$digest" --arg manifest "$manifest_digest" --arg config "$config_digest" --arg info "$info_digest" \
+    '{channel:"development",installable:false,rollback:"blocked",board:"ultimaker,um2-connect",version:$version,
       revisions:{deneb:$deneb,openwrt:$os,packages:$feed,lvgl:$lvgl},
       sha256:{ramboot:$binary,manifest:$manifest,config:$config,packages:$metadata,sources:$sources,
-              deneb_source:$source}} |
+              deneb_source:$source,build_info:$info}} |
     if $candidate == "" then . else .sha256.install_candidate=$candidate end' > "$out/build.json"
 identity=$(sha "$out/build.json")
 # Each Deneb recipe at the build revision names the Deneb sources it copies
@@ -346,7 +358,7 @@ def note:
      if .archive then "Archive \(.archive) SHA-256 \(.sha256)" else empty end,
      if .changed then "Deneb changes this tree, see image/patches and image/build.sh" else empty end] |
     join("; ");'
-jq -S --arg known "$known_id" --arg commit "$commit" --arg identity "$identity" \
+jq -S --arg known "$known_id" --arg commit "$commit" --arg identity "$identity" --arg version "$version" \
     --arg os "$openwrt" --arg feed "$packages" --slurpfile sources "$out/sources.json" --argjson deneb "$deneb_sources" \
     --arg created "$created" --arg digest "$digest" "$locate"'
     def package: {filesAnalyzed:false,downloadLocation:"NOASSERTION",copyrightText:"NOASSERTION",
@@ -363,15 +375,16 @@ jq -S --arg known "$known_id" --arg commit "$commit" --arg identity "$identity" 
         sourceInfo:($source|note)})) as $deps |
     {spdxVersion:"SPDX-2.3", dataLicense:"CC0-1.0", SPDXID:"SPDXRef-DOCUMENT",
      name:"Deneb RAM image",documentNamespace:("https://deneb3d.dev/spdx/"+$identity),
-     creationInfo:{created:$created,creators:["Tool: deneb-inventory-4"]},
+     creationInfo:{created:$created,creators:["Tool: deneb-inventory-5"]},
      documentDescribes:["SPDXRef-Image"],
-     packages:([package + {name:"Deneb",versionInfo:$commit,SPDXID:"SPDXRef-Image",
+     packages:([package + {name:"Deneb",versionInfo:$version,SPDXID:"SPDXRef-Image",
         downloadLocation:"git+https://github.com/jatmn/Deneb.git@\($commit)",
         checksums:[{algorithm:"SHA256",checksumValue:$digest}]}]+$deps),
      relationships:[$deps[]|{spdxElementId:"SPDXRef-Image",relationshipType:"CONTAINS",
                                  relatedSpdxElement:.SPDXID}]}' "$out/packages.json" > "$out/packages.spdx.json"
 cat > "$out/SOURCES.txt" <<EOF2
 Developer RAM build $identity
+Deneb version $version (build-info.json)
 deneb-source.tar.gz contains the Deneb application sources, image recipe,
 patches and notices at the revision below. Use the matching build artifact
 for openwrt.config and the build profile in build-metadata.txt.
@@ -411,7 +424,7 @@ git -C "$root" ls-tree -r --name-only "$commit" -- LICENSES | while IFS= read -r
     [[ $name =~ ^LICENSES/[A-Za-z0-9.+_-]+\.txt$ ]]
     git -C "$root" cat-file blob "$commit:$name" > "$out/$name"
 done
-(cd "$out" && sha256sum -- build.json deneb-source.tar.gz packages.json sources.json packages.spdx.json SOURCES.txt controller-notice.md LICENSES/* > SHA256SUMS)
+(cd "$out" && sha256sum -- build.json build-info.json deneb-source.tar.gz packages.json sources.json packages.spdx.json SOURCES.txt controller-notice.md LICENSES/* > SHA256SUMS)
 # Publish on the same filesystem. A concurrent producer must not be
 # overwritten, even if its destination was absent at the first check.
 mv -nT -- "$out" "$destination"

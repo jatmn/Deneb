@@ -29,6 +29,8 @@ die() {
     exit 2
 }
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=image/version.sh
+source "$root/image/version.sh"
 inventory=$(realpath -e -- "$1")
 build=$(realpath -e -- "$2")
 work=$(realpath -e -- "$3")
@@ -59,6 +61,14 @@ cmp -s "$build/sources.json" "$inventory/sources.json" || die 'the source record
 [[ $(git -C "$work/feeds/packages" rev-parse --verify HEAD) == "$feed" ]] ||
     die "packages feed is not at $feed"
 git -C "$root/ui/lib/lvgl" cat-file -e "$lvgl^{commit}" 2>/dev/null || die "LVGL $lvgl is not in $root/ui/lib/lvgl"
+# The version identity the inventory checked against this build.
+[[ -f $inventory/build-info.json && ! -L $inventory/build-info.json &&
+   $(sha "$inventory/build-info.json") == "$(jq -r .sha256.build_info "$inventory/build.json")" ]] ||
+    die 'missing or unchecked build-info.json'
+if ! version=$(jq -er 'select(.commit == $deneb) | .version' --arg deneb "$deneb" "$inventory/build-info.json") ||
+   ! deneb_version_image "$version"; then
+    die 'build-info.json names another build'
+fi
 
 out=$(mktemp -d -- "$parent/.corresponding-source.XXXXXXXX")
 trap 'rm -rf -- "$out"' EXIT
@@ -81,7 +91,7 @@ tree "$work/feeds/packages" packages "$feed" > "$out/openwrt-packages-$feed.tar.
 # The same LVGL subset that image/build.sh and image/stage-packages.sh use.
 tree "$root/ui/lib/lvgl" lvgl "$lvgl" src '*.h' LICENCE.txt > "$out/lvgl-$lvgl.tar.gz"
 cp -- "$inventory/deneb-source.tar.gz" "$out/deneb-$deneb.tar.gz"
-cp -- "$inventory/controller-notice.md" "$inventory/SOURCES.txt" "$out/"
+cp -- "$inventory/controller-notice.md" "$inventory/SOURCES.txt" "$inventory/build-info.json" "$out/"
 for name in openwrt.config kernel.config build-metadata.txt sources.json packages.json notices.tar.gz; do
     cp -- "$build/$name" "$out/$name"
 done
@@ -89,8 +99,8 @@ tar -xzOf "$build/notices.tar.gz" deneb/SOURCE-OFFER.txt > "$out/SOURCE-OFFER.tx
 grep -Fxq "Deneb $deneb" "$out/SOURCE-OFFER.txt" || die 'the offer names another Deneb revision'
 
 cat > "$out/README.txt" <<EOF
-Complete corresponding source of the Deneb image built from Deneb revision
-$deneb.
+Complete corresponding source of Deneb $version, the image built from Deneb
+revision $deneb.
 SOURCE-OFFER.txt is the offer in the image, and notices.tar.gz holds the
 licences and notices the image installs under /usr/share/doc/deneb.
 
@@ -111,6 +121,8 @@ lvgl-$lvgl.tar.gz
 openwrt.config, kernel.config
                              the resolved OpenWrt and Linux configurations
 build-metadata.txt           the build profile and options
+build-info.json              the version identity: version, revisions and
+                             source date epoch
 
 image/build.sh describes the build: it checks out the OpenWrt tree, applies
 the Deneb patches, installs the packages feed and the Deneb recipes, takes

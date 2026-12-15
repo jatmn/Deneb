@@ -15,6 +15,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Reset confirmation and first-run checks](IMAGE_MAINTENANCE_2026-12-12.md)
 - [Factory reset steps, disabled in the image](IMAGE_FACTORY_RESET_2026-12-14.md)
 - [SSH and Web administration](IMAGE_ADMIN_SETTINGS_2026-12-12.md)
+- [Image version identity and build-info record](VERSION_IDENTITY_2026-12-14.md)
 
 ## Stock recovery
 

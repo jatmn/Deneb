@@ -32,7 +32,7 @@ if [[ $# == 4 ]]; then
     [[ -d $4 && ! -L $4 ]] || fail 'expected audited installed root directory'
     for member in usr/bin/deneb-{printsvc,storage-status,ui,api,mdns,dfsvc} usr/sbin/deneb-motion-firmware-verify \
                   etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc} usr/libexec/deneb-web-certificate \
-                  etc/config/{network,wireless,dropbear,deneb} etc/deneb/lighttpd.conf \
+                  etc/config/{network,wireless,dropbear,deneb} etc/deneb/{lighttpd.conf,version} \
                   lib/preinit/{00_preinit.conf,10_indicate_preinit,30_failsafe_wait,40_run_failsafe_hook}; do
         expected="$4/$member"
         [[ -f $expected && ! -L $expected ]] || fail "expected regular installed file: $member"
@@ -70,11 +70,13 @@ if [[ $# == 4 ]]; then
         "$size" "$((0x1f30000))" "$((0x1f30000 - size))"
 
     # Exercise both packaging paths on the snapshot that passed every audit.
-    # This throwaway key and test OS version have no release authority.
+    # This throwaway key has no release authority. Sign the version the image
+    # reports, as image/version.sh metadata gives it: 0.0.0 for a test build.
     unset TAR_OPTIONS
     openssl genpkey -algorithm ED25519 -out "$tmp/private"
     openssl pkey -in "$tmp/private" -pubout -out "$tmp/public"
-    bash "$here/prepare-image-update.sh" "$tmp/image" "$tmp/private" 0.0.1 2022.4.4 "$tmp/update-dir"
+    signed_version=$(deneb_version_metadata "$(image_version "$tmp/image" "$tmp")")
+    bash "$here/prepare-image-update.sh" "$tmp/image" "$tmp/private" "$signed_version" 2022.4.4 "$tmp/update-dir"
     update="$tmp/update-dir/test.deneb"
     mkdir "$tmp/verified"
     verify_signed_update "$update" "$tmp/public" "$tmp/verified"

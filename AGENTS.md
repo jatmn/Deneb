@@ -238,7 +238,7 @@ shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linu
   tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
 shellcheck tools/check-stock-recovery.sh tools/check-stock-recovery-selftest.sh
 shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
-shellcheck image/stage-packages.sh image/openwrt-pin.sh image/build-archives.sh image/build-archives-selftest.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh image/check-image-policy-selftest.sh image/check-ramboot.sh image/check-ramboot-selftest.sh
+shellcheck image/stage-packages.sh image/openwrt-pin.sh image/build-archives.sh image/build-archives-selftest.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh image/check-image-policy-selftest.sh image/check-ramboot.sh image/check-ramboot-selftest.sh image/version.sh
 npm ci --ignore-scripts --prefix tools/eslint
 bash tools/eslint-web-selftest.sh
 sh tools/setup-mbedtls-selftest.sh
@@ -248,11 +248,13 @@ sh tools/ssh-bootstrap-patch-selftest.sh
 sh tools/png-to-rgb565-selftest.sh
 shellcheck tools/render-deneb-mark.sh
 sha256sum --strict --check assets/branding/deneb-mark.sha256
-shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/fwtool-trailer.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh tools/check-install-candidate.sh tools/build-first-install.sh tools/check-first-install.sh tools/first-install-selftest.sh packages/first-install/update.sh
+shellcheck tools/check-stock-recovery.sh tools/check-install-layout.sh tools/fwtool-trailer.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh tools/check-install-candidate.sh tools/build-first-install.sh tools/check-first-install.sh tools/first-install-selftest.sh packages/first-install/update.sh \
+  tools/image-version-selftest.sh image/version.sh
 bash tools/rehearse-install-selftest.sh
 bash tools/first-install-selftest.sh
 bash tools/check-image-update-selftest.sh
-shellcheck image/ram-profile.sh image/inventory.sh image/inventory-selftest.sh image/notices.sh image/notices-selftest.sh image/corresponding-source.sh
+bash tools/image-version-selftest.sh
+shellcheck image/ram-profile.sh image/inventory.sh image/inventory-selftest.sh image/notices.sh image/notices-selftest.sh image/corresponding-source.sh image/version.sh
 bash image/inventory-selftest.sh
 bash image/notices-selftest.sh
 shellcheck tools/sample-image-services.sh tools/sample-image-services-selftest.sh

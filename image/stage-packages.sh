@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 # Stage the in-tree package feed and its sources in a disposable OpenWrt tree.
+# deneb-src/version holds the image version (image/version.sh) that every
+# Deneb program is built with.
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=image/version.sh
+source "$repo/image/version.sh"
 if [[ ! -f "$repo/ui/lib/lvgl/lvgl.h" ]]; then
     echo 'Initialize the pinned UI dependency with git submodule update --init ui/lib/lvgl' >&2
     exit 1
@@ -29,7 +33,7 @@ if [[ $# == 1 ]]; then
     if [[ $1 == --check-local ]]; then exit 0; fi
 elif [[ $# == 2 && $1 != --check-local ]]; then
     # Only the private Git export already contains the pinned LVGL subset.
-    [[ $2 =~ ^[a-f0-9]{12}$ && ! -e $repo/.git ]]
+    if ! deneb_version_image "$2" || [[ -e $repo/.git ]]; then exit 1; fi
 else
     exit 2
 fi
@@ -50,7 +54,8 @@ else
     git -C image/packages ls-files -z -- . |
         rsync -a --from0 --files-from=- image/packages/ "$work/package/deneb/"
     git -C ui/lib/lvgl archive "$lvgl" src '*.h' LICENCE.txt | tar -x -C "$src/ui/lib/lvgl"
-    git rev-parse --short=12 HEAD > "$src/version"
+    # Only a checkout with changes stages from the working tree: a test build.
+    deneb_version_resolve '' "$(git rev-parse --verify HEAD)" true > "$src/version"
 fi
 
 # Build the lossless panel overlay before OpenWrt applies the fbtft patch.
