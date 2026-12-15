@@ -573,6 +573,7 @@ may later change, and the same protected regions. It excludes unused space
 after the payload inside the firmware partition.
 
 - `payload=unchanged` means the full stock payload already matched.
+  It gives no evidence of a write.
 - `payload=trailer_only` means the 324-block prefix already matched and
   only the last 179 bytes within the payload changed.
 - `payload=changed_to_stock` means the earlier prefix differed and the

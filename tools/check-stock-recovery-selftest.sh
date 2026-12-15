@@ -108,7 +108,7 @@ put_byte before.bin $((0x1490000)) T
 verify_archive "${preboot[@]}" > log
 [[ $(tail -n1 log) == 'payload=unchanged Stock already matched. No write shown.' ]]
 
-# A change at the last prefix byte must count even if the trailer changed too.
+# Changing only the last trailer byte leaves the stock prefix intact.
 put_byte before.bin $((0x1490000 + 178)) X
 compare_flash "$tmp" before.bin after.bin --compare-preboot > log
 [[ $(tail -n1 log) == "$trailer_only" ]]

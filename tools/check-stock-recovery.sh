@@ -73,7 +73,7 @@ compare_flash() {
         [[ $? == 1 ]] || fail "cannot compare the previous firmware $region"
     fi
     # The earlier dump may already contain stock up to the overlay. In
-    # that case a full match can come from changing just the trailer.
+    # that case a payload change can come from the trailer alone.
     if [[ $target == stock && $region == payload ]]; then
         if cmp -s -n "$stock_prefix" -i "$firmware" "$scratch/before" "$scratch/after"; then
             echo 'payload=trailer_only Stock prefix already matched. Payload changes confined to the 179-byte trailer. Boot unverified.'
