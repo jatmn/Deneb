@@ -36,7 +36,8 @@ static bool candidate_size(const struct stat *st)
     return S_ISREG(st->st_mode) && st->st_size > 80 && st->st_size <= 0x1f30000;
 }
 
-static int count_roots(const char *const *roots, size_t length, unsigned long long drive)
+static int count_roots(const char *const *roots, size_t length, unsigned long long drive,
+                       struct stat *scanned)
 {
     int count = 0, remaining = UPDATE_LIMIT;
     for (size_t i = 0; i < length; ++i) {
@@ -44,6 +45,10 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
         if (fd < 0) {
             if (!drive && errno == ENOENT)
                 continue;
+            return -1;
+        }
+        if (scanned && fstat(fd, &scanned[i])) {
+            close(fd);
             return -1;
         }
 #ifdef DENEB_RAM_PREVIEW
@@ -118,7 +123,7 @@ int usb_update_child(const char *drive)
     if (!expected)
         return 1;
     const char *path = root;
-    int count = count_roots(&path, 1, expected);
+    int count = count_roots(&path, 1, expected, NULL);
     return count < 0 || send(STDOUT_FILENO, &count, sizeof(count), MSG_NOSIGNAL | MSG_DONTWAIT)
         != sizeof(count);
 }
@@ -152,7 +157,25 @@ static void cancel_update(void)
 static int count_candidates(void)
 {
     static const char *const roots[] = { DENEB_USB_ROOTS };
-    return count_roots(roots, sizeof(roots) / sizeof(*roots), 0);
+    enum { ROOT_COUNT = sizeof(roots) / sizeof(*roots) };
+    struct stat scanned[ROOT_COUNT] = {0};
+    int count = count_roots(roots, ROOT_COUNT, 0, scanned);
+    if (count < 0)
+        return -1;
+    /* A reader can finish on a detached directory. Recheck all names
+     * after the last scan, including paths absent when we reached them. */
+    for (size_t i = 0; i < ROOT_COUNT; ++i) {
+        struct stat current;
+        if (lstat(roots[i], &current)) {
+            if (!scanned[i].st_mode && errno == ENOENT)
+                continue;
+            return -1;
+        }
+        if (!S_ISDIR(scanned[i].st_mode) || !S_ISDIR(current.st_mode) ||
+            current.st_dev != scanned[i].st_dev || current.st_ino != scanned[i].st_ino)
+            return -1;
+    }
+    return count;
 }
 #endif
 
