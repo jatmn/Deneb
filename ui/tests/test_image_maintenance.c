@@ -148,7 +148,8 @@ static void check_usb(void)
     assert(!symlink("omega2.bin", "usb/link.deneb"));
     assert(!mkfifo("usb/pipe.deneb", 0600));
     /* Identified by content: a Deneb envelope under the recovery file name.
-     * usign decides the signature before anything else in it is read. */
+     * After the envelope marker identifies it, usign decides the signature
+     * before the record, metadata or payload is read. */
     usign_exits(1);
     assert(count_candidates() == (1 | 1 << INSTALL_FILE_DENEB_BAD_SIGNATURE << KIND_SHIFT));
     /* A valid signature over an invalid record still refuses the file. */
