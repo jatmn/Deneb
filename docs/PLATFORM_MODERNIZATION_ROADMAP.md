@@ -172,18 +172,22 @@ Hardware authorization is separate. Record unresolved owner choices here
 and pause only the work that depends on them. Once decided, move the
 decision to its requirement.
 
-Pending as of 2026-12-15, all from the [factory reset steps](evidence/IMAGE_FACTORY_RESET_2026-12-14.md):
+Pending as of 2026-12-15, all left open by the [factory reset steps](evidence/IMAGE_FACTORY_RESET_2026-12-14.md):
 
 - **Controller defaults on reset.** Item 3 requires restoring the motion
   controller's stored settings, but the repository has no established
-  safe command for it. The candidate is the standard Marlin pair `M502`
-  (load firmware defaults) then `M500` (store them). Neither moves the printer or heats,
-  but `M500` writes the controller's EEPROM. Until the owner approves a
+  safe command for it. This roadmap entry, not the reset record, proposes
+  a candidate: the upstream Marlin pair `M502` (reset settings to the
+  firmware's compiled defaults) then `M500` (save them to EEPROM). That
+  description comes from upstream Marlin's documented G-code behaviour.
+  Nothing in the repository verifies it against the carried controller
+  firmware, including whether either command can move or heat. `M500`
+  would write the controller's EEPROM. Until the owner approves a
   command, the reset prompt never offers Confirm.
 - **Lock after a failed step.** If a reset step fails, the maintenance
   lock stays held and SSH stays off until the printer restarts. Decide
-  whether the lock stays held, which blocks printing until a power cycle,
-  or is released with a service warning.
+  whether to keep that, which blocks printing and other maintenance until
+  the printer restarts, or to release the lock with a service warning.
 - **Enabling reset in images.** No image links the reset steps. Enable
   them only after recovery is proven on hardware (step 2) and the
   controller command above is decided.
