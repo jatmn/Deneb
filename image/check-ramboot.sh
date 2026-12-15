@@ -14,7 +14,7 @@
 #   - The compiled DTB identifies the UltiMaker 2+ Connect, removes the
 #     upstream GPIO 38 reset key and 40 MHz spidev@1 node, marks every flash
 #     partition (including 0x1f30000 firmware and 0x80000 user) read-only,
-#     enables Ethernet and esw only for --ethernet-ram, and describes the FT5422 at
+#     enables Ethernet and esw only for wired profiles, and describes the FT5422 at
 #     I2C 0x38 (edt,edt-ft5406, GPIO 16 falling edge, raw 240x320).
 #   - GPIO 19 starts high, GPIO 38 is input only, and the buzzer on GPIO 18
 #     has no consumer. PWM stays disabled.
@@ -26,6 +26,7 @@ set -euo pipefail
 
 usage() {
     printf 'usage: %s --image FILE (--dtb FILE|--embedded-dtb) [--kernel FILE] [--dtc BIN] [--avr-probe|--ethernet-ram]\n' "$0" >&2
+    printf '       %s --installed-components --kernel FILE --dtb FILE [--dtc BIN]\n' "$0" >&2
     exit 2
 }
 
@@ -37,8 +38,13 @@ dtc_bin='dtc'
 
 avr_probe=0
 ethernet_ram=0
+installed=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --installed-components)
+            installed=1
+            shift
+            ;;
         --ethernet-ram)
             ethernet_ram=1
             shift
@@ -82,7 +88,11 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-if (( avr_probe && ethernet_ram )); then usage; fi
+if (( avr_probe + ethernet_ram + installed > 1 )); then usage; fi
+if (( installed )); then
+    [[ -z $image_file && -n $kernel_file && $dtb_mode == reference ]] || usage
+    image_file=$kernel_file
+fi
 if [[ -z $image_file || ( -z $dtb_file && $dtb_mode != embedded ) || -z $dtc_bin ]]; then
     usage
 fi
@@ -94,16 +104,16 @@ for tool in od cmp head tail stat awk strings; do
     fi
 done
 
+if [ -n "$kernel_file" ] && { [ ! -f "$kernel_file" ] || [ ! -s "$kernel_file" ]; }; then
+    printf 'FAIL: missing or empty raw kernel binary: %s\n' "$kernel_file" >&2
+    exit 1
+fi
 if [ ! -f "$image_file" ] || [ ! -s "$image_file" ]; then
     printf 'FAIL: missing or empty RAM-boot image: %s\n' "$image_file" >&2
     exit 1
 fi
 if [[ $dtb_mode == reference && ( ! -f $dtb_file || ! -s $dtb_file ) ]]; then
     printf 'FAIL: missing or empty compiled DTB: %s\n' "$dtb_file" >&2
-    exit 1
-fi
-if [ -n "$kernel_file" ] && { [ ! -f "$kernel_file" ] || [ ! -s "$kernel_file" ]; }; then
-    printf 'FAIL: missing or empty raw kernel binary: %s\n' "$kernel_file" >&2
     exit 1
 fi
 
@@ -182,7 +192,7 @@ case "$image_magic" in
         fail "RAM-boot image starts with U-Boot uImage magic (0x27051956); must be raw kernel + DTB"
         ;;
     7f454c46)
-        fail "RAM-boot image starts with ELF magic (0x7f454c46); must be raw kernel binary + DTB"
+        fail "$image_file starts with ELF magic (0x7f454c46), expected raw kernel bytes"
         ;;
     d00dfeed)
         fail "RAM-boot image starts with FDT magic (0xd00dfeed); missing raw kernel payload"
@@ -201,11 +211,15 @@ case "$image_magic" in
         ;;
 esac
 
-if [ "$image_size" -le "$dtb_size" ]; then
+kernel_size=$((image_size - dtb_size))
+if (( installed )); then
+    # No appended board data and no RAM artifact in the installed build.
+    kernel_size=$image_size
+fi
+if (( kernel_size <= 0 )); then
     fail "RAM-boot image ($image_size bytes) is not larger than DTB ($dtb_size bytes)"
 else
-    kernel_size=$((image_size - dtb_size))
-    if ! tail -c "$dtb_size" -- "$image_file" | cmp -s - "$dtb_file"; then
+    if (( ! installed )) && ! tail -c "$dtb_size" -- "$image_file" | cmp -s - "$dtb_file"; then
         fail "RAM-boot image trailing $dtb_size bytes do not match compiled DTB $dtb_file"
     fi
 
@@ -246,15 +260,15 @@ else
     fi
 
     # Search only the kernel. The DTB itself contains OF match strings.
-    if ! head -c "$kernel_size" -- "$image_file" | LC_ALL=C strings -a | awk -v wired="$ethernet_ram" '
+    if ! head -c "$kernel_size" -- "$image_file" | LC_ALL=C strings -a | awk -v wired="$((ethernet_ram || installed))" -v sampler="$ethernet_ram" '
         BEGIN {
             n = split("fb_ili9341 ilitek,ili9341 deneb-splash-v2 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export", names)
             for (i = 1; i <= n; i++) missing[names[i]] = 1
             if (wired) {
                 missing["ralink,rt5350-eth"] = 1
                 missing["ralink,rt3050-esw"] = 1
-                missing["smaps_rollup"] = 1
             }
+            if (sampler) missing["smaps_rollup"] = 1
         }
         $0 in missing { delete missing[$0] }
         END {
@@ -268,7 +282,7 @@ else
         fail "cannot verify required kernel features for this profile"
     fi
 
-    if [ -n "$kernel_file" ]; then
+    if (( ! installed )) && [ -n "$kernel_file" ]; then
         expected_kernel_size=$(stat -c '%s' -- "$kernel_file")
         if [ "$kernel_size" -ne "$expected_kernel_size" ]; then
             fail "RAM-boot kernel payload size ($kernel_size bytes) does not match raw kernel $kernel_file ($expected_kernel_size bytes)"
@@ -286,7 +300,7 @@ if ! "$dtc_bin" -I dtb -O dts -- "$dtb_file" > "$dts_file"; then
 elif [ ! -s "$dts_file" ]; then
     fail "dtc produced empty DTS output for $dtb_file"
 else
-    dts_issues=$(awk -v avr_probe="$avr_probe" -v wired="$ethernet_ram" '
+    dts_issues=$(awk -v avr_probe="$((avr_probe || installed))" -v wired="$((ethernet_ram || installed))" '
         function trim(s) {
             sub(/^[[:space:]]+/, "", s)
             sub(/[[:space:]]+$/, "", s)
@@ -498,7 +512,7 @@ else
                 }
             }
 
-            # 4. The wired preview requires both nodes. Other images disable both.
+            # 4. Wired profiles require both nodes. Other images disable both.
             net_status = wired ? "okay" : "disabled"
             net_driver["/ethernet@10100000"] = "ralink,rt5350-eth"
             net_driver["/esw@10110000"] = "ralink,rt3050-esw"
@@ -659,6 +673,10 @@ if [ "$failures" -ne 0 ]; then
     exit 1
 fi
 
+if (( installed )); then
+    echo 'PASS: installed kernel drivers and printer DTB checked separately'
+    exit 0
+fi
 if [[ $dtb_mode == embedded ]]; then
     echo 'Embedded DTB only. No comparison against a separately compiled DTB.'
 fi

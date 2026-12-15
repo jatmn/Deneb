@@ -470,12 +470,40 @@ expect_pass "downloaded wired preview" --ethernet-ram --image "$tmp/wired.bin" -
 expect_fail "downloaded wired preview as default" "is not disabled" --image "$tmp/wired.bin" --embedded-dtb
 expect_fail "wired preview as default" "is not disabled" --image "$tmp/wired.bin" --dtb "$tmp/wired.dtb"
 expect_fail "wired preview with AVR probe" "usage:" --avr-probe "${wired_args[@]}"
+# Only the non-exported installed components combine Ethernet with reset.
+sed "/gpio-export {/r $tmp/avr-node" "$tmp/wired.dts" > "$tmp/installed.dts"
+make_dtb "$tmp/installed.dtb" "$tmp/installed.dts"
+installed_args=(--installed-components --dtb "$tmp/installed.dtb")
+mkdir -p "$tmp/kernel/linux-6.12"
+cp "$elf_img" "$tmp/kernel/linux-6.12/vmlinux"
+expect_fail "installed kernel missing despite linked ELF" "missing or empty raw kernel binary" \
+    "${installed_args[@]}" --kernel "$tmp/kernel/vmlinux"
+expect_fail "installed kernel from Linux link step" "ELF magic" \
+    "${installed_args[@]}" --kernel "$tmp/kernel/linux-6.12/vmlinux"
+LC_ALL=C sed 's/smaps_rollup/            /' "$clean_kernel" > "$tmp/kernel/vmlinux"
+expect_pass "installed board without preview sampler" "${installed_args[@]}" --kernel "$tmp/kernel/vmlinux"
+expect_fail "installed components with RAM image" "usage:" "${installed_args[@]}" --image "$clean_img" --kernel "$clean_kernel"
+expect_fail "installed components with RAM profile" "usage:" "${installed_args[@]}" --avr-probe --kernel "$clean_kernel"
+expect_fail "installed board without controller reset" "must export deneb-avr-reset" \
+    --installed-components --kernel "$clean_kernel" --dtb "$tmp/wired.dtb"
+sed '/avr-reset {/,/};/s/output = <0>/output = <1>/' "$tmp/installed.dts" > "$mut"
+make_dtb "$tmp/asserted.dtb" "$mut"
+expect_fail "installed board asserting reset" "must be <0>" \
+    --installed-components --kernel "$clean_kernel" --dtb "$tmp/asserted.dtb"
 for marker in ralink,rt5350-eth ralink,rt3050-esw smaps_rollup; do
     LC_ALL=C sed "s/$marker/$(printf '%*s' "${#marker}" '')/" "$clean_kernel" > "$tmp/missing.kernel"
     make_raw_image "$tmp/wired.bin" "$tmp/wired.dtb" "$tmp/missing.kernel"
     expect_fail "wired preview without $marker" "lacks built-in driver marker $marker" "${wired_args[@]}"
+    if [[ $marker != smaps_rollup ]]; then
+        expect_fail "installed kernel without $marker" "lacks built-in driver marker $marker" \
+            "${installed_args[@]}" --kernel "$tmp/missing.kernel"
+    fi
 done
 for node in ethernet@10100000 esw@10110000; do
+    sed "/$node {/,/};/s/okay/disabled/" "$tmp/installed.dts" > "$mut"
+    make_dtb "$tmp/offline.dtb" "$mut"
+    expect_fail "installed board with disabled $node" "/$node is not okay" \
+        --installed-components --kernel "$clean_kernel" --dtb "$tmp/offline.dtb"
     sed "/$node {/,/};/s/okay/disabled/" "$tmp/wired.dts" > "$mut"
     make_dtb "$tmp/wired.dtb" "$mut"
     make_raw_image "$tmp/wired.bin" "$tmp/wired.dtb" "$clean_kernel"

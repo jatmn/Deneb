@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/* Step 3 only. Physical high asserts controller reset. Start released. */
+/* Controller maintenance profiles. Physical high asserts reset. Start released. */
 / {
 	gpio-export {
 		avr-reset {
