@@ -53,6 +53,7 @@ typedef struct {
     int has_native_active;
     int has_native_stop_allowed;
     int print_interrupted;
+    int print_interrupted_known;
     deneb_print_observation_t observation;
 } deneb_status_payload_t;
 

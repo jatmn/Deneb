@@ -53,9 +53,11 @@ Frame format: "10001<{json_payload}"
   is set. While `controller_unavailable` is active, ignore both readings,
   even if one sensor has already reported. These flags do not measure
   freshness.
-- `printInterrupted` is an optional boolean, sent as `true` only while the
-  service holds a notice for a print that a restart or power loss cut
-  short. Clients only inform and dismiss: nothing resumes.
+- `printInterrupted` is an optional boolean. The service omits it until
+  startup recovery checks the job record. Then `true` means a restart
+  or power loss interrupted a print and its notice remains active.
+  Only an explicit `false` confirms that no notice remains. Clients
+  can display or dismiss the notice. The print never resumes.
 - X, Y, Z, E: position (float)
 - uuid: print job UUID (string)
 - source: print source (string)

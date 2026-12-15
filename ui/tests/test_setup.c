@@ -209,6 +209,7 @@ const screen_ops_t screen_print_conflict = {0};
 int print_conflict_has_pending(void) { return 0; }
 const screen_ops_t screen_notice = {0};
 bool notice_screen_pending(void) { return false; }
+bool notice_screen_close_if_cleared(void) { return false; }
 void notice_screen_check_update(void) {}
 
 int touch_driver_init(void) { return 0; }

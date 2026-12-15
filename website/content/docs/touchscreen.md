@@ -210,7 +210,9 @@ In the installed build, two notices can appear on their own:
   version, and names the previous version. It does not appear after the
   first installation or a factory reset.
 
-Both have computer tests only. They have not been checked on the printer.
+If you dismiss either notice through the API, the touchscreen closes it
+when it sees the change. Both notices have computer tests only. They have
+not been checked on the printer.
 
 ## Screen catalog
 

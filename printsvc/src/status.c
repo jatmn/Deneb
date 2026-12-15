@@ -109,7 +109,9 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                   * only once that sensor has actually reported. */
                  !status->head_report_count ? "\"headMissing\":true," : "",
                  !status->bed_report_count ? "\"bedMissing\":true," : "",
-                 status->print_interrupted ? "\"printInterrupted\":true," : "",
+                 /* Omit the flag until recovery can distinguish clear from unreadable. */
+                 status->print_interrupted ? "\"printInterrupted\":true," :
+                 status->print_interrupted_known ? "\"printInterrupted\":false," : "",
                  status->topcap_present ? "true" : "false",
                  status->topcap_t_cur,
                  status->x, status->y, status->z, status->e,
