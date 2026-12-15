@@ -9,6 +9,7 @@ usage() {
     echo 'usage: check-stock-recovery.sh STOCK.img [STAGED_PAYLOAD [RAM_LENGTH_HEX RAM_CRC32_HEX RAM_SHA256_HEX]]' >&2
     echo '       check-stock-recovery.sh --compare-flash STOCK.img BEFORE.bin AFTER.bin' >&2
     echo '       check-stock-recovery.sh --compare-preboot STOCK.img BEFORE.bin PREBOOT.bin' >&2
+    echo '       check-stock-recovery.sh --compare-sequence STOCK.img BEFORE.bin PREBOOT.bin AFTER.bin' >&2
     exit 2
 }
 
@@ -39,8 +40,15 @@ compare_flash() {
     local scratch=$1 before=$2 after=$3 mode=$4 file label
     local size=$((0x2000000)) firmware=$((0x50000)) user=$((0x1f80000))
     local stock_prefix=$((0x1440000)) region=prefix target=${5:-stock}
-    local span=$stock_prefix
-    if [[ $mode == --compare-preboot ]]; then
+    local span=$stock_prefix readback=after preboot=${6-}
+    local -a captures=(before after)
+    if [[ $mode == --compare-sequence ]]; then
+        [[ $target == stock ]] || fail 'only stock supports a post-boot prefix comparison'
+        [[ ! $preboot -ef $before && ! $preboot -ef $after ]] || fail 'supply a separate preboot dump'
+        captures=(before preboot after)
+        readback=preboot
+    fi
+    if [[ $mode == --compare-preboot || $mode == --compare-sequence ]]; then
         # Use the verified payload length, without rounding to an erase block.
         span=$(stat -c %s "$scratch/payload")
         ((span > 0 && span <= user - firmware)) || fail 'payload outside firmware partition'
@@ -49,24 +57,45 @@ compare_flash() {
         fail 'only stock supports a post-boot prefix comparison'
     fi
     [[ ! $before -ef $after ]] || fail 'supply separate before and after dumps'
-    for label in before after; do
+    for label in "${captures[@]}"; do
         file=${!label}
         [[ -f $file && ! -L $file ]] || fail "expected a regular $label dump"
         head -c "$((size + 1))" < "$file" > "$scratch/$label" || fail "cannot copy $label dump"
         [[ $(stat -c %s "$scratch/$label") == "$size" ]] || fail "expected a 32 MiB $label dump"
+        [[ $label != before ]] || continue
+        cmp -s -n "$firmware" "$scratch/before" "$scratch/$label" ||
+            fail "$label dump bootloader, environment or factory data differs"
+        cmp -s -i "$user" "$scratch/before" "$scratch/$label" ||
+            fail "$label dump user partition differs"
     done
-    cmp -s -n "$firmware" "$scratch/before" "$scratch/after" ||
-        fail 'bootloader, environment or factory data differs'
-    cmp -s -i "$user" "$scratch/before" "$scratch/after" ||
-        fail 'user partition differs'
-    cmp -s -n "$span" -i "0:$firmware" "$scratch/payload" "$scratch/after" ||
-        fail "readback firmware $region differs from $target"
+    cmp -s -n "$span" -i "0:$firmware" "$scratch/payload" "$scratch/$readback" ||
+        fail "readback firmware $region differs from $target ($readback dump)"
+    if [[ $mode == --compare-sequence ]]; then
+        cmp -s -n "$stock_prefix" -i "0:$firmware" "$scratch/payload" "$scratch/after" ||
+            fail 'after dump firmware prefix differs from stock'
+        # Split the writable overlay at the exact end of the verified payload.
+        local start=$((firmware + stock_prefix)) end=$((firmware + span)) part
+        local -a changes=()
+        for part in trailer overlay_tail; do
+            if cmp -s -n "$((end - start))" -i "$start" "$scratch/preboot" "$scratch/after"; then
+                changes+=("$part=unchanged")
+            else
+                [[ $? == 1 ]] || fail "cannot compare $part"
+                changes+=("$part=changed")
+            fi
+            start=$end
+            end=$user
+        done
+        echo 'PREBOOT and AFTER match the stock prefix. Boot and capture order unverified.'
+        echo "PREBOOT to AFTER  ${changes[*]}"
+        echo 'BEFORE to PREBOOT'
+    fi
     if [[ $region == payload ]]; then
         echo "Protected regions unchanged. All $span payload bytes match $target. Capture time unverified."
     else
         echo 'Protected regions unchanged. First 324 firmware blocks match stock. Writable overlay excluded.'
     fi
-    if cmp -s -n "$span" -i "$firmware" "$scratch/before" "$scratch/after"; then
+    if cmp -s -n "$span" -i "$firmware" "$scratch/before" "$scratch/$readback"; then
         echo "$region=unchanged ${target^} already matched. No write shown."
         return
     else
@@ -75,7 +104,7 @@ compare_flash() {
     # The earlier dump may already contain stock up to the overlay. In
     # that case a payload change can come from the trailer alone.
     if [[ $target == stock && $region == payload ]]; then
-        if cmp -s -n "$stock_prefix" -i "$firmware" "$scratch/before" "$scratch/after"; then
+        if cmp -s -n "$stock_prefix" -i "$firmware" "$scratch/before" "$scratch/$readback"; then
             echo 'payload=trailer_only Stock prefix already matched. Payload changes confined to the 179-byte trailer. Boot unverified.'
             return
         else
@@ -89,7 +118,11 @@ verify_archive() {
     local scratch=$1 outer_length=$2 outer_sha=$3 bytes=$4 raw_sha=$5 crc=$6
     shift 6
     local compare=''
-    if [[ ${1-} == --compare-flash || ${1-} == --compare-preboot ]]; then
+    if [[ ${1-} == --compare-sequence ]]; then
+        [[ $# == 5 ]] || usage
+        compare=$1
+        shift
+    elif [[ ${1-} == --compare-flash || ${1-} == --compare-preboot ]]; then
         [[ $# == 4 ]] || usage
         compare=$1
         shift
@@ -109,7 +142,12 @@ verify_archive() {
     printf 'PASS: archive and embedded omega2.bin (%d bytes, length 0x%x, CRC-32 %s)\n' "$bytes" "$bytes" "$crc"
     if [[ -n $compare ]]; then
         echo 'File checks only. No hardware action is authorized.'
-        compare_flash "$scratch" "$2" "$3" "$compare"
+        if [[ $compare == --compare-sequence ]]; then
+            local before=$2 preboot=$3 after=$4
+            compare_flash "$scratch" "$before" "$after" "$compare" stock "$preboot"
+        else
+            compare_flash "$scratch" "$2" "$3" "$compare"
+        fi
         return
     elif (( $# >= 2 )); then
         check_file "$2" "$bytes" "$raw_sha"

@@ -95,6 +95,12 @@ reject_both() {
     reject_dump "$1" --compare-flash
     reject_dump "${2:-$1}" --compare-preboot
 }
+compare_sequence() { compare_flash "$tmp" before.bin after.bin --compare-sequence stock preboot.bin; }
+reject_sequence() {
+    if ( compare_sequence ) > log 2>error; then fail "sequence accepted $1"; fi
+    grep -Fq "$1" error || { cat error >&2; fail "expected $1"; }
+    if grep -Eq 'trailer=|payload=' log; then fail 'reported a rejected sequence'; fi
+}
 
 # Only the overlapping trailer differs from the before dump. A byte just
 # beyond the payload also changes, outside either comparison's scope.
@@ -112,14 +118,20 @@ verify_archive "${preboot[@]}" > log
 put_byte before.bin $((0x1490000 + 178)) X
 compare_flash "$tmp" before.bin after.bin --compare-preboot > log
 [[ $(tail -n1 log) == "$trailer_only" ]]
-# A failed prefix read must never be classified as a change.
+# A failed read must never be classified as a change.
 (
     cmp() {
-        if [[ $2 == -n && $3 == 21233664 ]]; then return 2; fi
+        if [[ $2 == -n && $3 == "$error_length" ]]; then return 2; fi
         command cmp "$@"
     }
+    error_length=21233664
     reject_dump 'cannot compare the previous firmware prefix' --compare-preboot > log
     if grep -q '^payload=' log; then fail 'claimed a result on a prefix read error'; fi
+    cp after.bin preboot.bin
+    error_length=179
+    reject_sequence 'cannot compare trailer'
+    error_length=$((0x1f80000 - 0x1490000 - 179))
+    reject_sequence 'cannot compare overlay_tail'
 )
 put_byte before.bin $((0x1490000 - 1)) X
 for marker in X Z; do
@@ -136,6 +148,54 @@ for offset in 0 89 178; do
     [[ $(tail -n1 log) == 'prefix=unchanged Stock already matched. No write shown.' ]]
 done
 echo 'PASS: preboot comparison includes exactly the full stock payload'
+
+# At this point before.bin matches stock. Vary the two intervals independently.
+cp before.bin preboot.bin
+cp preboot.bin after.bin
+put_byte before.bin $((0x148ffff)) X
+put_byte after.bin $((0x1490000 + 178)) X
+verify_archive "${stock[@]}" --compare-sequence stock.img before.bin preboot.bin after.bin > log
+grep -Fxq 'PREBOOT to AFTER  trailer=changed overlay_tail=unchanged' log
+[[ $(tail -n1 log) == 'payload=changed_to_stock Previous firmware payload differed. Boot unverified.' ]]
+
+cp preboot.bin before.bin
+put_byte before.bin $((0x1490000 + 178)) X
+put_byte after.bin $((0x1f80000 - 1)) X
+compare_sequence > log
+grep -Fxq 'PREBOOT to AFTER  trailer=changed overlay_tail=changed' log
+[[ $(tail -n1 log) == "$trailer_only" ]]
+cp preboot.bin before.bin
+cp preboot.bin after.bin
+compare_sequence > log
+grep -Fxq 'PREBOOT to AFTER  trailer=unchanged overlay_tail=unchanged' log
+put_byte after.bin $((0x1490000 + 179)) X
+compare_sequence > log
+grep -Fxq 'PREBOOT to AFTER  trailer=unchanged overlay_tail=changed' log
+[[ $(tail -n1 log) == 'payload=unchanged Stock already matched. No write shown.' ]]
+
+for capture in preboot after; do
+    for offset in 0x4ffff 0x148ffff 0x1f80000; do
+        put_byte "$capture.bin" "$((offset))" X
+        case $offset in
+            0x4ffff) reject_sequence "$capture dump bootloader" ;;
+            0x148ffff) reject_sequence 'differs from stock' ;;
+            0x1f80000) reject_sequence "$capture dump user partition" ;;
+        esac
+        cp before.bin "$capture.bin"
+    done
+done
+put_byte preboot.bin $((0x1490000 + 178)) X
+reject_sequence 'readback firmware payload differs'
+truncate -s 33554431 preboot.bin
+reject_sequence '32 MiB preboot dump'
+ln -sf abc preboot.bin
+reject_sequence 'regular preboot dump'
+ln -f before.bin preboot.bin
+reject_sequence 'separate preboot dump'
+ln -f after.bin preboot.bin
+reject_sequence 'separate preboot dump'
+rm preboot.bin
+echo 'PASS: full preboot payload, post-boot prefix and overlay changes across three captures'
 
 for offset in 0 0x30000 0x4ffff 0x50000 0x148ffff 0x1f80000 0x1ffffff; do
     cp before.bin after.bin
@@ -157,17 +217,21 @@ ln -s abc after.bin
 reject_both 'regular after dump'
 ln before.bin same.bin
 truncate -s 0 short.bin
-dumps=(before.bin after.bin extra)
-for mode in --compare-flash --compare-preboot; do
-    reject compare_flash "$tmp" before.bin before.bin "$mode"
-    reject compare_flash "$tmp" before.bin same.bin "$mode"
-    reject compare_flash "$tmp" short.bin before.bin "$mode"
-    for count in 1 3; do
+dumps=(before.bin after.bin extra extra)
+for mode in --compare-flash --compare-preboot --compare-sequence; do
+    expected=2
+    if [[ $mode == --compare-sequence ]]; then expected=3; fi
+    for count in "$((expected - 1))" "$((expected + 1))"; do
         status=0
         ( verify_archive "${stock[@]}" "$mode" stock.img "${dumps[@]:0:count}" ) 2>error || status=$?
         if [[ $status != 2 ]] || ! grep -Fq 'usage:' error; then
             fail "$mode expected usage for $count dump arguments"
         fi
     done
+done
+for mode in --compare-flash --compare-preboot; do
+    reject compare_flash "$tmp" before.bin before.bin "$mode"
+    reject compare_flash "$tmp" before.bin same.bin "$mode"
+    reject compare_flash "$tmp" short.bin before.bin "$mode"
 done
 echo 'PASS: offline protected regions, restored stock prefix and overlay boundary'
