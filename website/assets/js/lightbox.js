@@ -334,6 +334,13 @@
     return true;
   }
 
+  function isValidWepKey(str) {
+    if (/^([0-9A-Fa-f]{10}|[0-9A-Fa-f]{26})$/.test(str)) {
+      return true;
+    }
+    return (str.length === 5 || str.length === 13) && /^[\x20-\x7e]+$/.test(str);
+  }
+
   function initTabHashSync() {
     function activateHashTarget() {
       if (!window.location || !window.location.hash) {
@@ -393,8 +400,8 @@
     if (kind === "wifi") {
       if (!ssidVal) {
         errors.push("SSID is required; the printer rejects wifi.txt without an ssid= entry.");
-      } else if (utf8ByteLength(ssidVal) > 63) {
-        errors.push("SSID exceeds the 63-byte firmware parser limit.");
+      } else if (utf8ByteLength(ssidVal) > 32) {
+        errors.push("SSID exceeds the 32-byte Wi-Fi limit.");
       }
       if (utf8ByteLength(passVal) > 127) {
         errors.push("Password exceeds the 127-byte firmware parser limit.");
@@ -404,6 +411,8 @@
         errors.push("Password is required when encryption is set to " + encVal + ".");
       } else if ((effectiveEnc === "psk2" || effectiveEnc === "psk") && passVal && !isValidWpaPsk(passVal)) {
         errors.push("WPA/WPA2 password must be 8–63 printable ASCII characters or a 64-character hex PSK.");
+      } else if (effectiveEnc === "wep" && passVal && !isValidWepKey(passVal)) {
+        errors.push("WEP key must be 5 or 13 printable ASCII characters or 10 or 26 hex digits.");
       }
       if (encVal === "none" && passVal) {
         errors.push("Clear the password when using open (none) encryption.");

@@ -370,6 +370,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"digital_factory.status_pin_fmt", "PIN: %s"},
     {"digital_factory.status_cloud_signin_required", "Cloud sign-in required"},
     {"digital_factory.status_disconnect_failed", "Disconnect failed"},
+    {"usb.busy", "Close Print from USB, then try again."},
+    {"usb.read_failed", "USB read failed. Check the drive and try again."},
 };
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };

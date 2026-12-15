@@ -39,16 +39,36 @@ static void hold_worker(void)
     pthread_mutex_unlock(&worker_lock);
 }
 
+/* The touchscreen checks for the file before starting the worker. */
 net_usb_config_result_t __wrap_net_find_usb_config(const char *filename,
                                                   char *path, int size)
 {
-    if (!pthread_equal(pthread_self(), ui_thread)) {
-        hold_worker();
-        if (worker_usb_result != NET_USB_CONFIG_FOUND)
-            return worker_usb_result;
-    }
+    assert(pthread_equal(pthread_self(), ui_thread));
     snprintf(path, size, "%s", filename);
     return NET_USB_CONFIG_FOUND;
+}
+
+/* The worker reads the whole file once, from the fixture directory. */
+net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *text,
+                                                  size_t size, size_t *length)
+{
+    assert(!pthread_equal(pthread_self(), ui_thread));
+    hold_worker();
+    if (worker_usb_result != NET_USB_CONFIG_FOUND) {
+        *length = 0;
+        return worker_usb_result;
+    }
+#ifdef NET_USB_IMPORT_CHILD
+    /* The installed reader runs in a child: see deneb-usb-tests. */
+    int fd = open(filename, O_RDONLY);
+    ssize_t n = fd >= 0 ? read(fd, text, size - 1) : -1;
+    assert(fd >= 0 && n >= 0 && (size_t)n < size - 1 && !close(fd));
+    text[n] = '\0';
+    *length = (size_t)n;
+    return NET_USB_CONFIG_FOUND;
+#else
+    return net_read_config_file(filename, text, size, length);
+#endif
 }
 
 int __wrap_system(const char *command)
@@ -179,6 +199,170 @@ static void finish(const char *expected)
     assert(strcmp(shown, expected) == 0);
 }
 
+static wifi_result_t parse_wifi(const char *text, wifi_config_t *cfg)
+{
+    return wifi_setup_parse_text(text, strlen(text), cfg);
+}
+
+static eth_result_t parse_eth(const char *text, eth_config_t *cfg)
+{
+    return eth_setup_parse_text(text, strlen(text), cfg);
+}
+
+static bool cleared(const void *data, size_t size)
+{
+    const unsigned char *bytes = data;
+    for (size_t i = 0; i < size; ++i)
+        if (bytes[i])
+            return false;
+    return true;
+}
+
+/* Files from the drive are untrusted. Every bound is exact: a value is
+ * accepted whole or the file is refused, never shortened or split. */
+static void check_parsers(void)
+{
+    wifi_config_t wifi;
+    eth_config_t eth;
+    char text[NET_CONFIG_MAX_FILE + 64];
+
+    /* A byte order mark, CRLF endings, comments, aliases and unknown keys. */
+    assert(parse_wifi("\xEF\xBB\xBF# home\r\n; note\r\n\r\nSSID = Caf\xC3\xA9 \r\n"
+                      "pass=12345678\r\nsecurity=WPA2\r\nregion=de\r\nfuture=1\r\n", &wifi) == WIFI_OK);
+    assert(!strcmp(wifi.ssid, "Caf\xC3\xA9") && !strcmp(wifi.password, "12345678"));
+    assert(!strcmp(wifi.encryption, "psk2") && !strcmp(wifi.country, "DE") && wifi.valid);
+    assert(parse_wifi("ssid=Open\n", &wifi) == WIFI_OK && !strcmp(wifi.encryption, "none") &&
+           !strcmp(wifi.country, "US"));
+    assert(parse_wifi("ssid=Three\npassword=x\nencryption=wpa3\n", &wifi) == WIFI_OK &&
+           !strcmp(wifi.encryption, "sae"));
+    memcpy(text, "ssid=x\npsk=", 11);
+    memset(text + 11, 'A', 64);
+    strcpy(text + 75, "\n");
+    assert(parse_wifi(text, &wifi) == WIFI_OK && strlen(wifi.password) == 64);
+    assert(parse_wifi("ssid=Old\npassword=abcde\nencryption=wep\n", &wifi) == WIFI_OK);
+    assert(parse_wifi("ssid=12345678901234567890123456789012\n", &wifi) == WIFI_OK);
+    assert(parse_wifi("ssid=x\nip=192.0.2.9\nmask=255.255.255.0\ngw=192.0.2.1\n"
+                      "dns=192.0.2.53;2001:db8::1\nntp=0.pool.ntp.org 192.0.2.123\n"
+                      "hostname=deneb-1.lab\n", &wifi) == WIFI_OK);
+
+    /* No SSID, or only spaces. */
+    assert(parse_wifi("", &wifi) == WIFI_ERR_NO_SSID && cleared(&wifi, sizeof(wifi)));
+    assert(parse_wifi("ssid=   \npassword=12345678\n", &wifi) == WIFI_ERR_NO_SSID &&
+           cleared(&wifi, sizeof(wifi)));
+
+    /* Refused, and nothing from the file is kept. */
+    static const char *const bad_wifi[] = {
+        "ssid=123456789012345678901234567890123\n",                 /* SSID over 32 bytes */
+        "ssid=a\tb\n",                                              /* control byte in SSID */
+        "ssid=x\npassword=1234567\n",                               /* WPA passphrase too short */
+        "ssid=x\npassword=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\n",  /* 64 bytes, not hexadecimal */
+        "ssid=x\npassword=caf\xC3\xA9 key\n",                       /* WPA passphrase not ASCII */
+        "ssid=x\npassword=12345678\nencryption=none\n",             /* open with a password */
+        "ssid=x\nencryption=sae\n",                                 /* WPA3 without a password */
+        "ssid=x\npassword=abcd\nencryption=wep\n",                  /* WEP length */
+        "ssid=x\npassword=12345678\nencryption=wpa4\n",             /* unknown encryption */
+        "ssid=x\nssid=y\n",                                         /* repeated setting */
+        "ssid=x\npassword=12345678\nkey=87654321\n",                /* repeated through an alias */
+        "ssid=x\ncountry=USA\n", "ssid=x\ncountry=1A\n",            /* country code */
+        "ssid=x\nip=192.0.2.300\n", "ssid=x\ngateway=router\n",     /* addresses */
+        "ssid=x\ndns=192.0.2.1 resolver\n", "ssid=x\nntp=pool..ntp.org\n",
+        "ssid=x\nhostname=-deneb\n", "ssid=x\nhostname=deneb_1\n",
+        "ssid=x\nthis line has no separator\n", "ssid=x\n=value\n",
+        "ssid=x\rpassword=12345678\n",                              /* bare CR */
+        "ssid=x\npassword=1234\x7f" "5678\n",
+    };
+    for (size_t i = 0; i < sizeof(bad_wifi) / sizeof(*bad_wifi); ++i) {
+        memset(&wifi, 0xa5, sizeof(wifi));
+        assert(parse_wifi(bad_wifi[i], &wifi) == WIFI_ERR_PARSE && cleared(&wifi, sizeof(wifi)));
+    }
+    /* A NUL byte ends nothing early: the whole length is checked. */
+    assert(wifi_setup_parse_text("ssid=x\n\0ssid=y\n", 15, &wifi) == WIFI_ERR_PARSE);
+
+    /* A line of 255 bytes fits. One more byte is refused, never split
+     * into a second setting. */
+    memset(text, '#', 255);
+    strcpy(text + 255, "\nssid=x\n");
+    assert(parse_wifi(text, &wifi) == WIFI_OK);
+    memset(text, '#', 250);
+    strcpy(text + 250, "ssid=y\nssid=x\n");
+    assert(parse_wifi(text, &wifi) == WIFI_ERR_PARSE);
+    memset(text, 'x', 73);
+    memcpy(text, "hostname=", 9);
+    strcpy(text + 73, "\nssid=x\n");
+    assert(parse_wifi(text, &wifi) == WIFI_ERR_PARSE);
+
+    /* Ethernet: an empty file means DHCP. */
+    assert(parse_eth("", &eth) == ETH_OK && eth.valid && !eth.ip_address[0]);
+    assert(parse_eth("# reset\n", &eth) == ETH_OK && !eth.ip_address[0]);
+    assert(parse_eth("ip_address=192.0.2.80\nsubnet=255.255.255.0\nrouter=192.0.2.1\n"
+                     "nameserver=192.0.2.53, 192.0.2.54\ntime_server=ntp.example\n"
+                     "host=bench\n", &eth) == ETH_OK && !strcmp(eth.ip_address, "192.0.2.80"));
+    static const char *const bad_eth[] = {
+        "ip=192.0.2.80\nip=192.0.2.81\n", "ip=fe80::1\n", "netmask=24\n",
+        "hostname=a b\n", "ip=192.0.2.80 \x01\n", "gateway\n",
+    };
+    for (size_t i = 0; i < sizeof(bad_eth) / sizeof(*bad_eth); ++i) {
+        memset(&eth, 0xa5, sizeof(eth));
+        assert(parse_eth(bad_eth[i], &eth) == ETH_ERR_PARSE && cleared(&eth, sizeof(eth)));
+    }
+
+    /* The example files in the source tree stay importable. */
+    static const char *const examples[] = {NETWORK_EXAMPLES "/wifi.txt.example",
+                                           NETWORK_EXAMPLES "/eth.txt.example"};
+    for (int i = 0; i < 2; ++i) {
+        FILE *file = fopen(examples[i], "rb");
+        size_t length = file ? fread(text, 1, sizeof(text), file) : 0;
+        assert(file && length && length <= NET_CONFIG_MAX_FILE && !fclose(file));
+        assert(i ? eth_setup_parse_text(text, length, &eth) == ETH_OK
+                 : wifi_setup_parse_text(text, length, &wifi) == WIFI_OK);
+    }
+}
+
+#ifndef NET_USB_IMPORT_CHILD
+/* Builds without the USB owner read an already mounted file with the same
+ * limits. They never follow a link or open a FIFO. */
+static void check_file_reads(void)
+{
+    char text[NET_CONFIG_MAX_FILE + 1], big[NET_CONFIG_MAX_FILE + 2];
+    size_t length;
+    memset(big, 'x', sizeof(big) - 1);
+    big[sizeof(big) - 1] = '\0';
+    write_file("limit.txt", big + 1);
+    assert(net_read_config_file("limit.txt", text, sizeof(text), &length) == NET_USB_CONFIG_FOUND &&
+           length == NET_CONFIG_MAX_FILE && !text[length]);
+    write_file("large.txt", big);
+    assert(net_read_config_file("large.txt", text, sizeof(text), &length) == NET_USB_CONFIG_INVALID &&
+           !length && !text[0]);
+    assert(net_read_config_file("limit.txt", text, NET_CONFIG_MAX_FILE, &length) ==
+           NET_USB_CONFIG_FAILED);
+    assert(!symlink("limit.txt", "link.txt") && !mkfifo("fifo.txt", 0600));
+    assert(net_read_config_file("link.txt", text, sizeof(text), &length) == NET_USB_CONFIG_INVALID);
+    assert(net_read_config_file("fifo.txt", text, sizeof(text), &length) == NET_USB_CONFIG_INVALID);
+    assert(net_read_config_file("absent.txt", text, sizeof(text), &length) == NET_USB_CONFIG_NO_FILE);
+    assert(!unlink("limit.txt") && !unlink("large.txt") && !unlink("link.txt") && !unlink("fifo.txt"));
+
+    /* Each failed read names its own message. */
+    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_NO_USB, "missing", "invalid"), NET_NO_USB_KEY));
+    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_NO_FILE, "missing", "invalid"), "missing"));
+    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_INVALID, "missing", "invalid"), "invalid"));
+    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_BUSY, "missing", "invalid"), "usb.busy"));
+    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_FAILED, "missing", "invalid"), "usb.read_failed"));
+}
+#endif
+
+/* An import only configures the station and the wired client. It never
+ * enables an access point or a DHCP server. */
+static void expect_client_only(void)
+{
+    FILE *file = fopen("uci-calls", "r");
+    assert(file);
+    char line[256];
+    while (fgets(line, sizeof(line), file))
+        assert(!strstr(line, "dhcp.") && !strstr(line, ".mode") &&
+               !strstr(line, "wireless.ap.disabled='0'"));
+    assert(!fclose(file));
+}
+
 int main(void)
 {
     ui_thread = pthread_self();
@@ -195,6 +379,10 @@ int main(void)
         "\"network.eth_static_fmt\":\"New Ethernet %s\","
         "\"network.wifi_disabled\":\"New Wi-Fi off\","
         "\"network.no_wifi_txt\":\"New missing Wi-Fi file\"}");
+    check_parsers();
+#ifndef NET_USB_IMPORT_CHILD
+    check_file_reads();
+#endif
     status_label = (lv_obj_t *)&label_token;
 
     assert(locale_init("en") == 0);
@@ -204,6 +392,7 @@ int main(void)
 
     start(import_eth_cb);
     finish("New Ethernet 192.0.2.80");
+    expect_client_only();
     expect_uci_call("2|set|wireless.radio0.country=CA\n");
     expect_uci_call("2|set|wireless.sta.ssid=Fixture Network\n");
     expect_uci_call("2|set|wireless.sta.key=Bob's $guest key\n");
@@ -240,6 +429,23 @@ int main(void)
     worker_usb_result = NET_USB_CONFIG_NO_FILE;
     start(import_wifi_cb);
     finish("New missing Wi-Fi file");
+
+    /* Every failed read shows its own message, on the touchscreen thread. */
+    static const struct { net_usb_config_result_t result; const char *key; } failures[] = {
+        {NET_USB_CONFIG_NO_USB, NET_NO_USB_KEY},
+        {NET_USB_CONFIG_BUSY, "usb.busy"},
+        {NET_USB_CONFIG_INVALID, "network.eth_parse_error"},
+        {NET_USB_CONFIG_FAILED, "usb.read_failed"},
+    };
+    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
+        worker_usb_result = failures[i].result;
+        start(import_eth_cb);
+        finish(locale_get(failures[i].key));
+    }
+    worker_usb_result = NET_USB_CONFIG_INVALID;
+    start(import_wifi_cb);
+    finish(locale_get("network.wifi_parse_error"));
+    worker_usb_result = NET_USB_CONFIG_FOUND;
 
     assert(locale_set("en") == 0);
     wifi_switch = (lv_obj_t *)&switch_token;

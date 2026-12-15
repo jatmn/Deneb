@@ -414,8 +414,11 @@ test('builders reject malformed network syntax and firmware parser buffer overru
   const eth = buildNetForm(h.body, 'eth');
   h.boot();
 
-  // Over-limit UTF-8 SSID (> 63 bytes) is rejected even if UTF-16 length <= 63.
-  wifi.fields.ssid.value = 'é'.repeat(32); // 64 UTF-8 bytes
+  // An SSID is at most 32 bytes. Count UTF-8 bytes, not UTF-16 units.
+  wifi.fields.ssid.value = 'é'.repeat(16); // 32 UTF-8 bytes
+  wifi.fields.ssid.dispatch('input');
+  assert.equal(wifi.dlBtn.disabled, false);
+  wifi.fields.ssid.value = 'é'.repeat(16) + 'x'; // 33 UTF-8 bytes
   wifi.fields.ssid.dispatch('input');
   assert.equal(wifi.copyBtn.disabled, true);
   assert.equal(wifi.dlBtn.disabled, true);
@@ -637,6 +640,16 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
   wifi.fields.password.value = 'z'.repeat(64); // 64 non-hex chars -> invalid
   wifi.fields.password.dispatch('input');
   assert.equal(wifi.dlBtn.disabled, true);
+
+  // WEP takes 5 or 13 characters, or 10 or 26 hex digits.
+  wifi.fields.encryption.value = 'wep';
+  wifi.fields.encryption.dispatch('change');
+  for (const [key, ok] of [['abcd', false], ['abcde', true], ['abcdefghijklm', true],
+                           ['0123456789', true], ['012345678g', false], ['a'.repeat(26), true]]) {
+    wifi.fields.password.value = key;
+    wifi.fields.password.dispatch('input');
+    assert.equal(wifi.dlBtn.disabled, !ok, key);
+  }
 
   // Pasted tabs in DNS and NTP are normalized to single spaces for firmware strtok(" ,;").
   wifi.fields.encryption.value = 'auto';

@@ -213,16 +213,21 @@ drive before it reports success. **Print from USB** names a read-only
 print service streams the job from the descriptor it opened, so closing
 the screen does not stop a running print. Removing the drive during a
 print stops the job with a storage fault, which turns the heaters off.
-Network files and material profiles on USB are not mounted yet. See the
+**Import Wi-Fi Config**, **Import Ethernet Config** and **Set Material →
+Import Material** each mount the drive read-only in their own short child.
+The child reads `wifi.txt`, `eth.txt` or the material profiles without
+following links, unmounts, and only then returns the result. While Print
+from USB is open, an import asks the user to close it first. See the
 [host evidence](../docs/evidence/INSTALLED_USB_MEDIA_2026-12-14.md).
 
 The filesystem check rejects preview components, preloaded owner state,
 unexpected service startup, missing or changed macros, a missing
-diagnostics export on the touchscreen or Web, and a missing or occupied
-USB mount point. Booting from flash, retaining settings across power
-loss, USB media on the installed system, controller recovery and
-printing still need integration and hardware tests. The existing
-install candidate remains restricted to verification.
+diagnostics export on the touchscreen or Web, a missing or occupied
+USB mount point, and USB imports outside the touchscreen's own mounts.
+Booting from flash, retaining settings across power loss, USB media on
+the installed system, controller recovery and printing still need
+integration and hardware tests. The existing install candidate remains
+restricted to verification.
 
 ### Rehearse the full firmware layout
 

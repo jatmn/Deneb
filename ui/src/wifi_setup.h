@@ -47,10 +47,11 @@ typedef enum {
     WIFI_ERR_UCI_FAIL,      /* UCI command failed */
     WIFI_ERR_NET_FAIL,      /* Network restart failed */
     WIFI_ERR_NTP_FAIL,      /* NTP daemon restart failed after ntp= import */
+    WIFI_ERR_PARSE,         /* Malformed, oversized or out-of-range wifi.txt */
 } wifi_result_t;
 
 /**
- * Scan USB mount points for wifi.txt.
+ * Builds without the installed USB owner: scan mounted drives for wifi.txt.
  * Checks /mnt/sda1, /mnt/usb, /media/usb in order.
  *
  * @param path_out  Buffer to receive full path to wifi.txt (min 160 bytes)
@@ -60,15 +61,15 @@ typedef enum {
 wifi_result_t wifi_setup_find_config(char *path_out, int path_size);
 
 /**
- * Parse a wifi.txt file into a wifi_config_t struct.
+ * Parse the contents of wifi.txt into a wifi_config_t struct.
  * Format: key=value, one per line. # comments supported.
  * Keys: ssid, password, encryption, ip, netmask, gateway, dns, ntp, hostname, country
+ * Each setting may appear once. Values are checked, never shortened: the
+ * SSID has 1 to 32 bytes and the password must suit the encryption.
  *
- * @param path  Path to wifi.txt
- * @param cfg   Output config struct
- * @return WIFI_OK on success, error code on failure
+ * @return WIFI_OK, WIFI_ERR_NO_SSID or WIFI_ERR_PARSE. A failure clears cfg.
  */
-wifi_result_t wifi_setup_parse(const char *path, wifi_config_t *cfg);
+wifi_result_t wifi_setup_parse_text(const char *text, size_t length, wifi_config_t *cfg);
 
 /**
  * Apply a parsed WiFi configuration via UCI and restart networking.

@@ -77,6 +77,12 @@ int deneb_material_catalog_import_tree(const char *root,
                                        const char *catalog_dir,
                                        int max_depth,
                                        int *imported);
+/* Removable media: a short child parses each profile with the same limits
+ * and passes back only the record. The caller stores it after the child,
+ * and its mount, are gone. The store checks every field again. */
+int deneb_material_catalog_parse_record_fd(int fd, deneb_material_record_t *record);
+int deneb_material_catalog_store_record(const deneb_material_record_t *record,
+                                        const char *catalog_dir);
 /* Both OK and READ_ONLY return an owned array. READ_ONLY includes only stock. */
 int deneb_material_catalog_build_response(const char *stock_json,
                                           const char *catalog_dir,

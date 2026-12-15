@@ -97,7 +97,7 @@ gateway=192.168.1.1
 ## Supported Fields
 
 All fields use `key=value` format, one per line. Keys are **case-insensitive**.
-Lines starting with `#` are comments. Blank lines are ignored.
+Lines starting with `#` or `;` are comments. Blank lines are ignored.
 
 ### Optional — IP Configuration
 
@@ -108,7 +108,7 @@ If all IP fields are omitted, DHCP is used.
 | `ip`       | Static IP address        | `ip=192.168.1.100`     | (DHCP)             |
 | `netmask`  | Subnet mask              | `netmask=255.255.255.0`| `255.255.255.0`   |
 | `gateway`  | Default gateway          | `gateway=192.168.1.1`  | (empty)            |
-| `dns`      | DNS server(s)            | `dns=8.8.8.8 8.8.4.4` | (from DHCP)        |
+| `dns`      | DNS server address(es)   | `dns=8.8.8.8 8.8.4.4` | (from DHCP)        |
 
 ### Optional — Device Identity
 
@@ -117,7 +117,8 @@ If all IP fields are omitted, DHCP is used.
 | `hostname` | Device network name      | `hostname=MyPrinter`   | (unchanged)       |
 
 The hostname is set on both the WAN interface and the system hostname.
-Only alphanumeric characters, hyphens, and dots are recommended.
+Use up to 63 letters, digits, hyphens and dots, not starting or ending
+with a hyphen or dot.
 
 ### Optional — Time
 
@@ -181,9 +182,16 @@ Reset Ethernet to DHCP** on the touchscreen.
   config is overwritten.
 - **Reset to DHCP**: Use **Settings > Network > Reset Ethernet to DHCP** on the
   touchscreen, or import an `eth.txt` with no `ip=` field.
-- **USB drive**: Any FAT32-formatted USB drive works. The system checks
-  `/mnt/sda1`, `/mnt/usb`, and `/media/usb` for the file.
+- **USB drive**: Use a FAT-formatted drive (FAT32 works) and put the file in
+  the root of its first partition. The touchscreen mounts the drive
+  read-only for the import and unmounts it before it shows the result.
+  Close **Print from USB** first; while it is open, the import asks you to.
+  A link, folder or other special file named `eth.txt` is refused.
+- **File limits**: The file may be up to 4 KiB, and each line up to 255
+  bytes. Each setting may appear only once, including under an alias. A
+  line without `=`, a control character or a value out of range refuses
+  the whole file, and nothing changes. Unknown keys are ignored.
 - **File name**: Must be exactly `eth.txt` (case-sensitive on Linux).
-- **Encoding**: Use plain ASCII or UTF-8. No BOM. Unix or Windows line endings.
+- **Encoding**: Use plain ASCII or UTF-8. A byte order mark is ignored. Unix or Windows line endings.
 - **Both interfaces**: You can have `wifi.txt` and `eth.txt` on the same USB
   drive. Import them separately via their respective buttons.

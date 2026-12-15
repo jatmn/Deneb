@@ -391,6 +391,12 @@ for marker in --usb-export --usb-publish; do
         "$preview" "$tmp/interactive.manifest"
     sed -i '$d' "$preview/usr/bin/deneb-ui"
 done
+for marker in --usb-read --usb-materials; do
+    echo "$marker" >> "$preview/usr/bin/deneb-ui"
+    expect_fail "preview with $marker" "USB import in the RAM preview" \
+        "$preview" "$tmp/interactive.manifest"
+    sed -i '$d' "$preview/usr/bin/deneb-ui"
+done
 install -m0755 "$script_dir/../tools/sample-image-services.sh" "$preview/usr/bin/deneb-sample-services"
 expect_fail "sampler outside wired preview" "unexpected manual service sampler" "$preview" "$tmp/interactive.manifest"
 profile_args=(--ethernet-ram)
@@ -431,8 +437,9 @@ echo '/sbin/wifi' > "$installed/usr/bin/deneb-api"
 echo 'setup-v1.complete /tmp/deneb-admin.lock' > "$installed/usr/bin/deneb-ui"
 # Diagnostics export markers: shared formatter, touchscreen USB export,
 # route and button. Print from USB names its mount at an empty directory.
+# Network files and material profiles have their own read-only children.
 diag_summary='{"schema":1,"connected":1,"printing":%d'
-printf '%s\n' "$diag_summary" --usb-export --usb-publish >> "$installed/usr/bin/deneb-ui"
+printf '%s\n' "$diag_summary" --usb-export --usb-publish --usb-read --usb-materials >> "$installed/usr/bin/deneb-ui"
 mkdir -p "$installed/mnt/sda1"
 printf '%s\n' "$diag_summary" '/api/v1/deneb/admin/diagnostics' >> "$installed/usr/bin/deneb-api"
 mkdir -p "$installed/www/deneb/assets"
@@ -521,6 +528,20 @@ expect_fail "linked USB mount point" "missing installed USB print mount" "$insta
 rm "$installed/mnt/sda1"
 mkdir "$installed/mnt/sda1"
 expect_pass "installed USB print mount restored" "$installed" "$imf"
+# Each import child is required, and nothing names a shared USB path.
+for missing in --usb-read --usb-materials; do
+    grep -vxF -- "$missing" "$tmp/diagnostics.saved" > "$installed/usr/bin/deneb-ui"
+    expect_fail "installed UI without $missing" "installed USB imports outside the USB media owner" \
+        "$installed" "$imf"
+done
+for path in /mnt/usb /media/usb; do
+    cp "$tmp/diagnostics.saved" "$installed/usr/bin/deneb-ui"
+    echo "$path" >> "$installed/usr/bin/deneb-ui"
+    expect_fail "installed UI naming $path" "installed USB imports outside the USB media owner" \
+        "$installed" "$imf"
+done
+cp "$tmp/diagnostics.saved" "$installed/usr/bin/deneb-ui"
+expect_pass "installed USB imports restored" "$installed" "$imf"
 macros=("$installed$macrodir"/*.gcode)
 echo changed >> "${macros[0]}"
 expect_fail "changed installed macro" "missing or changed print macro" "$installed" "$imf"

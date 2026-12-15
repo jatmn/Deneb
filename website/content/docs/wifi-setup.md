@@ -43,7 +43,7 @@ Build and download a clean UTF-8 (no BOM) `wifi.txt` locally in your browser—n
     <div class="deneb-builder-form">
       <div class="deneb-field">
         <label for="wifi-ssid">SSID (required)</label>
-        <input id="wifi-ssid" type="text" data-field="ssid" value="MyHomeWiFi" maxlength="63" autocomplete="off">
+        <input id="wifi-ssid" type="text" data-field="ssid" value="MyHomeWiFi" maxlength="32" autocomplete="off">
       </div>
       <div class="deneb-field">
         <label for="wifi-pass">Password</label>
@@ -124,21 +124,21 @@ password=MyPassword
 ## Supported Fields
 
 All fields use `key=value` format, one per line. Keys are **case-insensitive**.
-Lines starting with `#` are comments. Blank lines are ignored.
+Lines starting with `#` or `;` are comments. Blank lines are ignored.
 
 ### Required
 
 | Field    | Description                        | Example            |
 |----------|------------------------------------|--------------------|
-| `ssid`   | WiFi network name (case-sensitive) | `ssid=MyNetwork`   |
+| `ssid`   | WiFi network name (case-sensitive, 1 to 32 bytes) | `ssid=MyNetwork`   |
 
 ### Optional — Authentication
 
 | Field        | Description                   | Values                                    | Default  |
 |--------------|-------------------------------|-------------------------------------------|----------|
-| `password`   | WiFi password                 | Any string                                | (empty)  |
+| `password`   | WiFi password                 | See [Password rules](#password-rules)     | (empty)  |
 | `encryption` | Authentication type           | See [Encryption Types](#encryption-types) | `psk2` with password, otherwise `none` |
-| `country`    | 2-letter country code         | `US` (United States), or your country’s code              | `US`     |
+| `country`    | Exactly 2 letters             | `US` (United States), or your country’s code              | `US`     |
 
 ### Optional — IP Configuration
 
@@ -149,7 +149,7 @@ If omitted, DHCP is used (the default for most networks).
 | `ip`       | Static IP address        | `ip=192.168.1.100`     | (DHCP)             |
 | `netmask`  | Subnet mask              | `netmask=255.255.255.0`| `255.255.255.0`   |
 | `gateway`  | Default gateway          | `gateway=192.168.1.1`  | (empty)            |
-| `dns`      | DNS server(s)            | `dns=8.8.8.8 8.8.4.4` | (from DHCP)        |
+| `dns`      | DNS server address(es)   | `dns=8.8.8.8 8.8.4.4` | (from DHCP)        |
 
 ### Optional — Device Identity
 
@@ -159,8 +159,8 @@ If omitted, DHCP is used (the default for most networks).
 
 The hostname appears on the network and in DHCP leases. It is set on both
 the WAN interface (`network.wwan.hostname`) and the system hostname
-(`system.@system[0].hostname`). Only alphanumeric characters, hyphens, and
-dots are recommended.
+(`system.@system[0].hostname`). Use up to 63 letters, digits, hyphens and dots,
+not starting or ending with a hyphen or dot.
 
 ### Optional — Time
 
@@ -195,6 +195,17 @@ Multiple NTP servers can be space-separated: `ntp=0.us.pool.ntp.org 1.us.pool.nt
 
 If `encryption` is omitted and a `password` is set, WPA2 (`psk2`) is assumed.
 If `encryption` is omitted and no `password` is set, open (`none`) is assumed.
+
+## Password rules
+
+The printer refuses a password that the encryption type cannot use.
+
+| Encryption | Password |
+|------------|----------|
+| `psk2`, `psk` | 8 to 63 printable ASCII characters, or 64 hexadecimal digits |
+| `sae` | Required. Any characters except control characters |
+| `wep` | 5 or 13 printable ASCII characters, or 10 or 26 hexadecimal digits |
+| `none` | Must be empty |
 
 ## Field Name Aliases
 
@@ -273,13 +284,21 @@ encryption=wep
 - **Disconnecting WiFi**: Use **Settings > Network > Disconnect WiFi** on the
   touchscreen. This clears the saved config and disables the radio.
 
-- **USB drive**: Any FAT32-formatted USB drive works. The system checks
-  `/mnt/sda1`, `/mnt/usb`, and `/media/usb` for the file.
+- **USB drive**: Use a FAT-formatted drive (FAT32 works) and put the file in
+  the root of its first partition. The touchscreen mounts the drive
+  read-only for the import and unmounts it before it shows the result.
+  Close **Print from USB** first; while it is open, the import asks you to.
+  A link, folder or other special file named `wifi.txt` is refused.
+
+- **File limits**: The file may be up to 4 KiB, and each line up to 255
+  bytes. Each setting may appear only once, including under an alias. A
+  line without `=`, a control character or a value out of range refuses
+  the whole file, and nothing changes. Unknown keys are ignored.
 
 - **File name**: Must be exactly `wifi.txt` (case-sensitive on Linux).
 
-- **Encoding**: Use plain ASCII or UTF-8. No BOM. Use Unix or Windows line
-  endings (both work).
+- **Encoding**: Use plain ASCII or UTF-8. A byte order mark is ignored. Use
+  Unix or Windows line endings (both work).
 
 - **NTP**: Importing an `ntp` line replaces the saved time-server list and
   restarts the time service. Leaving that line out keeps the existing list; it

@@ -520,16 +520,12 @@ static bool select_destination(int dir, const char *name, int version,
 }
 #endif
 
-static int store_at(int root, const char *catalog_dir, const char *path,
-                    char *guid, size_t guid_sz, int *version,
+static int store_at(int root, const char *catalog_dir, const deneb_material_record_t *record,
                     const deneb_sd_lease_t *lease)
 {
     char name[70], data[320];
-    deneb_material_record_t record = {0};
 
     if (!catalog_dir || !catalog_dir[0])
-        return -1;
-    if (parse_material(path, guid, guid_sz, version, &record) < 0)
         return -1;
 
     if (mkdirat(root, catalog_dir, 0755) < 0 && errno != EEXIST)
@@ -545,13 +541,13 @@ static int store_at(int root, const char *catalog_dir, const char *path,
             return -1;
         }
     }
-    const char *stored_guid = guid;
-    snprintf(name, sizeof(name), "%s.json", guid);
+    const char *stored_guid = record->guid;
+    snprintf(name, sizeof(name), "%s.json", record->guid);
 #ifdef DENEB_IMAGE_STORAGE
     /* USB import and Web upload are separate processes. Keep the lock
      * from case-insensitive version selection through publication. */
     deneb_material_record_t current = {0};
-    if (flock(dir, LOCK_EX | LOCK_NB) || !select_destination(dir, name, *version, &current)) {
+    if (flock(dir, LOCK_EX | LOCK_NB) || !select_destination(dir, name, record->version, &current)) {
         close(dir);
         return -1;
     }
@@ -560,10 +556,10 @@ static int store_at(int root, const char *catalog_dir, const char *path,
         snprintf(name, sizeof(name), "%s.json", stored_guid);
     }
 #endif
-    int n = safe_labels(&record) ?
+    int n = safe_labels(record) ?
         snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\",\"type\":\"%s\",\"color\":\"%s\"}",
-                 stored_guid, *version, record.brand, record.type, record.color) :
-        snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d}", stored_guid, *version);
+                 stored_guid, record->version, record->brand, record->type, record->color) :
+        snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d}", stored_guid, record->version);
     char temp[40];
     int fd = -1;
     for (unsigned i = 0; i < IMPORT_SLOTS; ++i) {
@@ -597,21 +593,61 @@ static int store_at(int root, const char *catalog_dir, const char *path,
     return rc;
 }
 
-int deneb_material_catalog_store_file(const char *path, const char *catalog_dir,
-                                      char *guid, size_t guid_sz, int *version)
+static int store_record(const char *catalog_dir, const deneb_material_record_t *record)
 {
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     if (!catalog_dir || strcmp(catalog_dir, DENEB_MATERIAL_CATALOG_DIR) ||
         deneb_sd_acquire_ready(&lease))
         return -1;
-    int rc = store_at(lease.volume, DENEB_MATERIAL_CATALOG_NAME, path, guid,
-                      guid_sz, version, &lease);
+    int rc = store_at(lease.volume, DENEB_MATERIAL_CATALOG_NAME, record, &lease);
     deneb_sd_release(&lease);
     return rc;
 #else
-    return store_at(AT_FDCWD, catalog_dir, path, guid, guid_sz, version, NULL);
+    return store_at(AT_FDCWD, catalog_dir, record, NULL);
 #endif
+}
+
+int deneb_material_catalog_store_file(const char *path, const char *catalog_dir,
+                                      char *guid, size_t guid_sz, int *version)
+{
+    deneb_material_record_t record = {0};
+    if (!guid || !version || !catalog_dir || !catalog_dir[0] ||
+        parse_material(path, record.guid, guid_sz < sizeof(record.guid) ? guid_sz : sizeof(record.guid),
+                       &record.version, &record) < 0)
+        return -1;
+    memcpy(guid, record.guid, strlen(record.guid) + 1);
+    *version = record.version;
+    return store_record(catalog_dir, &record);
+}
+
+int deneb_material_catalog_parse_record_fd(int fd, deneb_material_record_t *record)
+{
+    if (!record)
+        return -1;
+    memset(record, 0, sizeof(*record));
+    if (parse_material_fd(fd, record->guid, sizeof(record->guid), &record->version, record) < 0) {
+        memset(record, 0, sizeof(*record));
+        return -1;
+    }
+    /* Keep only complete labels. A partial record is identity only. */
+    if (!safe_labels(record))
+        record->brand[0] = record->type[0] = record->color[0] = '\0';
+    return 0;
+}
+
+/* Every field must end inside its array. Unsafe labels are dropped,
+ * exactly as for a profile parsed here. */
+int deneb_material_catalog_store_record(const deneb_material_record_t *record,
+                                        const char *catalog_dir)
+{
+    if (!record || !memchr(record->guid, '\0', sizeof(record->guid)) ||
+        !memchr(record->brand, '\0', sizeof(record->brand)) ||
+        !memchr(record->type, '\0', sizeof(record->type)) ||
+        !memchr(record->color, '\0', sizeof(record->color)) ||
+        !deneb_material_catalog_guid_is_safe(record->guid) || record->version < 0)
+        return -1;
+    return store_record(catalog_dir, record);
 }
 
 int deneb_material_catalog_store_uploaded_file_to_dir(const char *path,

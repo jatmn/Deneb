@@ -16,10 +16,7 @@
 #include <string.h>
 #include <ctype.h>
 
-/* Use shared helpers from net_utils. */
-#define trim             net_trim
-#define parse_config_line net_parse_key_value_line
-
+#ifndef NET_USB_IMPORT_CHILD
 /* ------------------------------------------------------------------ */
 /* Find wifi.txt on USB                                                */
 /* ------------------------------------------------------------------ */
@@ -36,142 +33,172 @@ wifi_result_t wifi_setup_find_config(char *path_out, int path_size)
         return WIFI_ERR_NO_FILE;
     }
 }
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Parse wifi.txt                                                      */
 /* ------------------------------------------------------------------ */
 
-wifi_result_t wifi_setup_parse(const char *path, wifi_config_t *cfg)
+enum {
+    FIELD_SSID = 1u << 0, FIELD_PASSWORD = 1u << 1, FIELD_ENCRYPTION = 1u << 2,
+    FIELD_IP = 1u << 3, FIELD_NETMASK = 1u << 4, FIELD_GATEWAY = 1u << 5,
+    FIELD_DNS = 1u << 6, FIELD_NTP = 1u << 7, FIELD_HOSTNAME = 1u << 8,
+    FIELD_COUNTRY = 1u << 9,
+};
+
+static bool is_key(const char *key, const char *const *names)
 {
-    FILE *fp;
-    char line[WIFI_SETUP_MAX_LINE];
-    int got_ssid = 0;
-    int got_password = 0;
-    int got_encryption = 0;
+    for (; *names; ++names)
+        if (!strcmp(key, *names))
+            return true;
+    return false;
+}
+
+static bool all_hex(const char *text, size_t length)
+{
+    for (size_t i = 0; i < length; ++i)
+        if (!isxdigit((unsigned char)text[i]))
+            return false;
+    return true;
+}
+
+static bool printable_ascii(const char *text)
+{
+    for (const unsigned char *p = (const unsigned char *)text; *p; ++p)
+        if (*p < 0x20 || *p > 0x7e)
+            return false;
+    return true;
+}
+
+/* The 802.11 limits. Never pass a credential the radio would reject or
+ * a network name it would shorten. */
+static bool valid_ssid(const char *ssid)
+{
+    size_t length = strlen(ssid);
+    if (!length || length > 32)
+        return false;
+    for (const unsigned char *p = (const unsigned char *)ssid; *p; ++p)
+        if (*p < 0x20 || *p == 0x7f)
+            return false;
+    return true;
+}
+
+static bool valid_password(const char *encryption, const char *password)
+{
+    size_t length = strlen(password);
+    if (!strcmp(encryption, "none"))
+        return !length;
+    if (!strcmp(encryption, "wep"))
+        return ((length == 5 || length == 13) && printable_ascii(password)) ||
+               ((length == 10 || length == 26) && all_hex(password, length));
+    if (!strcmp(encryption, "sae")) {
+        for (const unsigned char *p = (const unsigned char *)password; *p; ++p)
+            if (*p < 0x20 || *p == 0x7f)
+                return false;
+        return length > 0;
+    }
+    /* WPA passphrase, or the 64-digit hexadecimal key. */
+    return (length >= 8 && length <= 63 && printable_ascii(password)) ||
+           (length == 64 && all_hex(password, length));
+}
+
+static const char *canonical_encryption(const char *value)
+{
+    static const struct { const char *name, *canonical; } names[] = {
+        {"psk2", "psk2"}, {"wpa2", "psk2"}, {"wpa2-psk", "psk2"},
+        {"psk", "psk"}, {"wpa", "psk"}, {"wpa1", "psk"}, {"wpa-psk", "psk"},
+        {"sae", "sae"}, {"wpa3", "sae"}, {"wpa3-sae", "sae"},
+        {"wep", "wep"}, {"none", "none"}, {"open", "none"},
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
+        if (!strcmp(value, names[i].name))
+            return names[i].canonical;
+    return NULL;
+}
+
+static bool store_setting(wifi_config_t *cfg, char *country, size_t country_size,
+                          const char *key, const char *val, unsigned *seen)
+{
+    static const char *const password[] = {"password", "pass", "key", "psk", NULL};
+    static const char *const encryption[] = {"encryption", "encr", "auth", "security", NULL};
+    static const char *const ip[] = {"ip", "ip_address", "ipaddress", "static_ip", NULL};
+    static const char *const netmask[] = {"netmask", "mask", "subnet", NULL};
+    static const char *const gateway[] = {"gateway", "gw", "router", NULL};
+    static const char *const dns[] = {"dns", "nameserver", "dns_server", NULL};
+    static const char *const ntp[] = {"ntp", "ntp_server", "ntpserver", "timeserver", "time_server", NULL};
+    static const char *const hostname[] = {"hostname", "host", "name", "device_name", "printer_name", NULL};
+    static const char *const region[] = {"country", "country_code", "region", NULL};
+
+    if (!strcmp(key, "ssid"))
+        return net_take(cfg->ssid, sizeof(cfg->ssid), val, seen, FIELD_SSID);
+    if (is_key(key, password))
+        return net_take(cfg->password, sizeof(cfg->password), val, seen, FIELD_PASSWORD);
+    if (is_key(key, encryption))
+        return net_take(cfg->encryption, sizeof(cfg->encryption), val, seen, FIELD_ENCRYPTION);
+    if (is_key(key, ip))
+        return net_take(cfg->ip_address, sizeof(cfg->ip_address), val, seen, FIELD_IP);
+    if (is_key(key, netmask))
+        return net_take(cfg->netmask, sizeof(cfg->netmask), val, seen, FIELD_NETMASK);
+    if (is_key(key, gateway))
+        return net_take(cfg->gateway, sizeof(cfg->gateway), val, seen, FIELD_GATEWAY);
+    if (is_key(key, dns))
+        return net_take(cfg->dns, sizeof(cfg->dns), val, seen, FIELD_DNS);
+    if (is_key(key, ntp))
+        return net_take(cfg->ntp_server, sizeof(cfg->ntp_server), val, seen, FIELD_NTP);
+    if (is_key(key, hostname))
+        return net_take(cfg->hostname, sizeof(cfg->hostname), val, seen, FIELD_HOSTNAME);
+    if (is_key(key, region))
+        return net_take(country, country_size, val, seen, FIELD_COUNTRY);
+    /* Unknown keys are ignored, so newer files still import. */
+    return true;
+}
+
+wifi_result_t wifi_setup_parse_text(const char *text, size_t length, wifi_config_t *cfg)
+{
+    char line[WIFI_SETUP_MAX_LINE], country[3] = "";
+    char *key, *val;
+    unsigned seen = 0;
+    int rc;
 
     memset(cfg, 0, sizeof(*cfg));
-    /* Default country. Encryption is chosen after password parsing. */
-    strncpy(cfg->country, "US", sizeof(cfg->country) - 1);
-
-    fp = fopen(path, "r");
-    if (!fp)
-        return WIFI_ERR_NO_FILE;
-
-    while (fgets(line, sizeof(line), fp)) {
-        char *key;
-        char *val;
-        if (!parse_config_line(line, &key, &val))
-            continue;
-
-        if (strcmp(key, "ssid") == 0) {
-            strncpy(cfg->ssid, val, sizeof(cfg->ssid) - 1);
-            got_ssid = 1;
-        } else if (strcmp(key, "password") == 0 ||
-                   strcmp(key, "pass") == 0 ||
-                   strcmp(key, "key") == 0 ||
-                   strcmp(key, "psk") == 0) {
-            strncpy(cfg->password, val, sizeof(cfg->password) - 1);
-            got_password = cfg->password[0] != '\0';
-        } else if (strcmp(key, "encryption") == 0 ||
-                   strcmp(key, "encr") == 0 ||
-                   strcmp(key, "auth") == 0 ||
-                   strcmp(key, "security") == 0) {
-            strncpy(cfg->encryption, val, sizeof(cfg->encryption) - 1);
-            net_str_lower(cfg->encryption);
-            got_encryption = cfg->encryption[0] != '\0';
-        } else if (strcmp(key, "ip") == 0 ||
-                   strcmp(key, "ip_address") == 0 ||
-                   strcmp(key, "ipaddress") == 0 ||
-                   strcmp(key, "static_ip") == 0) {
-            strncpy(cfg->ip_address, val, sizeof(cfg->ip_address) - 1);
-        } else if (strcmp(key, "netmask") == 0 ||
-                   strcmp(key, "mask") == 0 ||
-                   strcmp(key, "subnet") == 0) {
-            strncpy(cfg->netmask, val, sizeof(cfg->netmask) - 1);
-        } else if (strcmp(key, "gateway") == 0 ||
-                   strcmp(key, "gw") == 0 ||
-                   strcmp(key, "router") == 0) {
-            strncpy(cfg->gateway, val, sizeof(cfg->gateway) - 1);
-        } else if (strcmp(key, "dns") == 0 ||
-                   strcmp(key, "nameserver") == 0 ||
-                   strcmp(key, "dns_server") == 0) {
-            strncpy(cfg->dns, val, sizeof(cfg->dns) - 1);
-        } else if (strcmp(key, "ntp") == 0 ||
-                   strcmp(key, "ntp_server") == 0 ||
-                   strcmp(key, "ntpserver") == 0 ||
-                   strcmp(key, "timeserver") == 0 ||
-                   strcmp(key, "time_server") == 0) {
-            strncpy(cfg->ntp_server, val, sizeof(cfg->ntp_server) - 1);
-        } else if (strcmp(key, "hostname") == 0 ||
-                   strcmp(key, "host") == 0 ||
-                   strcmp(key, "name") == 0 ||
-                   strcmp(key, "device_name") == 0 ||
-                   strcmp(key, "printer_name") == 0) {
-            strncpy(cfg->hostname, val, sizeof(cfg->hostname) - 1);
-        } else if (strcmp(key, "country") == 0 ||
-                   strcmp(key, "country_code") == 0 ||
-                   strcmp(key, "region") == 0) {
-            /* Take first 2 chars, uppercase */
-            if (strlen(val) >= 2) {
-                cfg->country[0] = toupper((unsigned char)val[0]);
-                cfg->country[1] = toupper((unsigned char)val[1]);
-                cfg->country[2] = '\0';
-            }
+    const char *cursor = net_skip_bom(text, &length), *end = cursor + length;
+    while ((rc = net_next_setting(&cursor, end, line, sizeof(line), &key, &val)) > 0)
+        if (!store_setting(cfg, country, sizeof(country), key, val, &seen)) {
+            rc = -1;
+            break;
         }
-        /* Unknown keys are silently ignored — forward compatible */
-    }
-
-    fclose(fp);
-
-    if (!got_ssid || cfg->ssid[0] == '\0')
-        return WIFI_ERR_NO_SSID;
-
-    /* Reject whitespace-only SSID */
-    {
-        char tmp[WIFI_SETUP_MAX_SSID];
-        strncpy(tmp, cfg->ssid, sizeof(tmp) - 1);
-        tmp[sizeof(tmp) - 1] = '\0';
-        trim(tmp);
-        if (tmp[0] == '\0')
-            return WIFI_ERR_NO_SSID;
-    }
-
-    if (!got_encryption)
-        strncpy(cfg->encryption, got_password ? "psk2" : "none",
-                sizeof(cfg->encryption) - 1);
-
-    /* Normalize encryption type */
-    if (strcmp(cfg->encryption, "wpa2") == 0 ||
-        strcmp(cfg->encryption, "wpa2-psk") == 0) {
-        strncpy(cfg->encryption, "psk2", sizeof(cfg->encryption) - 1);
-    } else if (strcmp(cfg->encryption, "wpa") == 0 ||
-               strcmp(cfg->encryption, "wpa1") == 0 ||
-               strcmp(cfg->encryption, "wpa-psk") == 0) {
-        strncpy(cfg->encryption, "psk", sizeof(cfg->encryption) - 1);
-    } else if (strcmp(cfg->encryption, "wpa3") == 0 ||
-               strcmp(cfg->encryption, "wpa3-sae") == 0 ||
-               strcmp(cfg->encryption, "sae") == 0) {
-        strncpy(cfg->encryption, "sae", sizeof(cfg->encryption) - 1);
-    } else if (strcmp(cfg->encryption, "open") == 0 ||
-               strcmp(cfg->encryption, "none") == 0) {
-        strncpy(cfg->encryption, "none", sizeof(cfg->encryption) - 1);
-    } else if (strcmp(cfg->encryption, "wep") == 0) {
-        strncpy(cfg->encryption, "wep", sizeof(cfg->encryption) - 1);
-    }
-    /* Default to psk2 if unrecognized and password is set */
-    if (strcmp(cfg->encryption, "none") != 0 &&
-        strcmp(cfg->encryption, "psk2") != 0 &&
-        strcmp(cfg->encryption, "psk") != 0 &&
-        strcmp(cfg->encryption, "sae") != 0 &&
-        strcmp(cfg->encryption, "wep") != 0) {
-        if (got_password)
-            strncpy(cfg->encryption, "psk2", sizeof(cfg->encryption) - 1);
-        else
-            strncpy(cfg->encryption, "none", sizeof(cfg->encryption) - 1);
-    }
-
+    net_forget(line, sizeof(line));
+    if (rc < 0)
+        goto invalid;
+    if (!cfg->ssid[0])
+        goto no_ssid;
+    net_str_lower(cfg->encryption);
+    const char *encryption = cfg->encryption[0] ? canonical_encryption(cfg->encryption) :
+                             cfg->password[0] ? "psk2" : "none";
+    if (!encryption || !valid_ssid(cfg->ssid) || !valid_password(encryption, cfg->password))
+        goto invalid;
+    snprintf(cfg->encryption, sizeof(cfg->encryption), "%s", encryption);
+    if ((seen & FIELD_COUNTRY) && (!isalpha((unsigned char)country[0]) ||
+                                   !isalpha((unsigned char)country[1]) || country[2]))
+        goto invalid;
+    snprintf(cfg->country, sizeof(cfg->country), "%c%c",
+             (seen & FIELD_COUNTRY) ? toupper((unsigned char)country[0]) : 'U',
+             (seen & FIELD_COUNTRY) ? toupper((unsigned char)country[1]) : 'S');
+    if ((cfg->ip_address[0] && !net_valid_ipv4(cfg->ip_address)) ||
+        (cfg->netmask[0] && !net_valid_ipv4(cfg->netmask)) ||
+        (cfg->gateway[0] && !net_valid_ipv4(cfg->gateway)) ||
+        (cfg->dns[0] && !net_valid_address_list(cfg->dns)) ||
+        (cfg->ntp_server[0] && !net_valid_server_list(cfg->ntp_server)) ||
+        (cfg->hostname[0] && !net_valid_hostname(cfg->hostname)))
+        goto invalid;
     cfg->valid = true;
     return WIFI_OK;
+no_ssid:
+    net_forget(cfg, sizeof(*cfg));
+    return WIFI_ERR_NO_SSID;
+invalid:
+    net_forget(cfg, sizeof(*cfg));
+    return WIFI_ERR_PARSE;
 }
 
 /* ------------------------------------------------------------------ */
@@ -310,31 +337,42 @@ wifi_result_t wifi_setup_apply(const wifi_config_t *cfg)
 
 const char *wifi_setup_import(char *argument, size_t argument_size)
 {
-    char path[160];
+    char text[NET_CONFIG_MAX_FILE + 1];
+    size_t length;
     wifi_config_t cfg;
     argument[0] = '\0';
 
-    wifi_result_t res = wifi_setup_find_config(path, sizeof(path));
-    if (res != WIFI_OK)
-        return res == WIFI_ERR_NO_USB ? "network.no_usb" : "network.no_wifi_txt";
+    /* Read the whole file first. The drive is unmounted before parsing. */
+    net_usb_config_result_t found = net_read_usb_config("wifi.txt", text, sizeof(text), &length);
+    if (found != NET_USB_CONFIG_FOUND)
+        return net_usb_config_error(found, "network.no_wifi_txt", "network.wifi_parse_error");
 
-    res = wifi_setup_parse(path, &cfg);
+    wifi_result_t res = wifi_setup_parse_text(text, length, &cfg);
+    net_forget(text, sizeof(text));
     if (res != WIFI_OK)
         return res == WIFI_ERR_NO_SSID ? "network.wifi_no_ssid" : "network.wifi_parse_error";
 
+    const char *key;
     switch (wifi_setup_apply(&cfg)) {
     case WIFI_OK:
         snprintf(argument, argument_size, "%s", cfg.ssid);
-        return "network.wifi_configured_fmt";
+        key = "network.wifi_configured_fmt";
+        break;
     case WIFI_ERR_UCI_FAIL:
-        return "network.wifi_save_failed";
+        key = "network.wifi_save_failed";
+        break;
     case WIFI_ERR_NET_FAIL:
-        return "network.wifi_restarting";
+        key = "network.wifi_restarting";
+        break;
     case WIFI_ERR_NTP_FAIL:
-        return "network.wifi_ntp_restart_failed";
+        key = "network.wifi_ntp_restart_failed";
+        break;
     default:
-        return "network.wifi_setup_failed";
+        key = "network.wifi_setup_failed";
+        break;
     }
+    net_forget(&cfg, sizeof(cfg));
+    return key;
 }
 
 /* ------------------------------------------------------------------ */
