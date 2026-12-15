@@ -224,14 +224,19 @@ at the end. The bootloader region is outside this comparison.
 Only after a successful leave reply and UART restoration does the verifier
 write the first receipt in `/etc/deneb` while holding both serial locks.
 It syncs a private staging file, renames it without replacing an existing
-entry, then syncs the directory. Stop for review on any failure. A running
-service stays latched in its existing fault state.
+entry, then syncs the directory. It retries interrupted syncs and checks
+that the staging name still identifies its file before publishing or
+removing it. Stop for review on any failure. A running service stays
+latched in its existing fault state.
 
 - Exit 14 means the receipt directory failed validation or the verifier
   could not write the receipt.
 - Exit 16 means the receipt is visible but its persistence is uncertain.
 - Exit 17 means a receipt or staging entry already exists. The verifier
   leaves it in place. If present at the initial check, it blocks reset.
+- Exit 18 means the verifier could not confirm staging file identity,
+  removal or the directory sync after cleanup. Inspect the directory
+  before retrying.
 
 **HOST only.** The simulated readback checks the handoff to the service's
 receipt reader. The installed kernel still needs the named reset export.
