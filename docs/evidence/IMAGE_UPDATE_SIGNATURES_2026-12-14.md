@@ -181,8 +181,10 @@ All 25 UI tests passed. The cross-check passed for all 17 files with
   and set the 30 s scan limit from it.
 - Make the release key offline, supply its public half to release builds
   and sign releases offline. That needs the owner.
-- Build the installer: copy to private storage, verify that copy, then
-  write. Both menus and both recovery routes remain unproven on hardware.
+- The [installer](IMAGE_INSTALL_FLOW_2026-12-14.md) copies to private
+  storage, verifies that copy and then writes, with the write compiled
+  out of every image. Both menus and both recovery routes remain unproven
+  on hardware.
 - A root user can replace the key file on an installed system. That is
   the owner's own printer, not a remote attack, but it means the key
   protects only against files from elsewhere.

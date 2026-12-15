@@ -60,8 +60,9 @@ else
                 ;;
             *.sh) shell=true ;;
             .github/workflows/ci.yml) shell=true; bootstrap=true ;;
-            # The shell install checkers build and run these C rules.
-            common/print/install_file*|common/print/sha256.[ch]|tools/install-file-check.c) shell=true ;;
+            # The shell install checkers build and run these C rules, and the
+            # image policy self-test compiles the install executor.
+            common/print/install_file*|common/print/image_install*|common/print/sha256.[ch]|tools/install-file-check.c) shell=true ;;
             # tools/image-version-selftest.sh checks the host build name.
             common/deneb_version.cmake) shell=true ;;
             .github/workflows/cura-plugin.yml|.github/workflows/image.yml|image/*)

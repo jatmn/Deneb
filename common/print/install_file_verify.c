@@ -59,6 +59,23 @@ bool install_file_version_valid(const char *text)
     return !text[i];
 }
 
+int install_file_version_compare(const char *installed, const char *offered)
+{
+    if (!installed || !offered || !install_file_version_valid(installed) || !install_file_version_valid(offered))
+        return INSTALL_FILE_VERSION_INVALID;
+    for (int i = 0; i < 3; ++i) {
+        char *installed_end, *offered_end;
+        unsigned long old = strtoul(installed, &installed_end, 10), new = strtoul(offered, &offered_end, 10);
+        if (new != old)
+            return new > old ? 1 : -1;
+        installed = installed_end + 1;
+        offered = offered_end + 1;
+    }
+    return 0;
+}
+
+const char install_file_controller_version[] = CONTROLLER_VERSION;
+
 const char *install_file_metadata(const char *os, const char *controller, char *out, size_t out_size)
 {
     if (!install_file_version_valid(os) || !install_file_version_valid(controller))

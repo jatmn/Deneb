@@ -406,6 +406,35 @@ The test checks the function's digest before redirecting its inputs.
 Review changes to that function when updating OpenWrt. A real upgrade,
 settings migration across versions and card retention still need printer
 tests. First installation and factory reset do not use this backup.
+The [touchscreen install](#install-from-usb-on-the-touchscreen) keeps
+these settings for a Deneb update and none for UltiMaker firmware.
+
+## Install from USB on the touchscreen
+
+On the installed image, **Install** follows **Maintenance → Update
+Firmware → Scan USB** and lists up to three installable files: Deneb
+images with a valid signature and recorded UltiMaker firmware. The RAM
+preview never compiles it. The [installer](../ui/src/screens/screen_image_install.c)
+copies the chosen file into `/tmp/deneb-install/image`, a private file in
+RAM, after checking that `MemAvailable` holds the file plus 16 MiB. It
+then checks only that copy with the
+[shared rules](../common/print/image_install.c): signature, layout and
+printer, then the version. A Deneb update must be newer than the installed
+version and carry the same controller version. Same or older versions, a
+development build without a release version, the UltiMaker download
+archive, raw OpenWrt images and old `.deneb` packages are refused.
+UltiMaker `omega2.bin` gets a red warning and needs its own confirmation.
+
+Nothing starts during a print, an upload or a pending Stop. On confirm the
+screen takes the exclusive maintenance lock, checks that the copy is
+unchanged and shows **Updating**, which cannot be left. The write runs
+`sysupgrade` with the copy: without flags for a Deneb update, which keeps
+the settings above, and with `-n -F` for UltiMaker firmware. That write is
+compiled only with `DENEB_IMAGE_INSTALL`. No image defines it, and
+`check-image-policy.sh` fails an image whose programs contain the executor
+or name `/sbin/sysupgrade`. Every image shows **Installation is disabled
+until recovery is proven.** See the
+[install flow record](../docs/evidence/IMAGE_INSTALL_FLOW_2026-12-14.md).
 
 ## Factory reset
 
@@ -740,7 +769,9 @@ file and a few seconds per Deneb image. The update scan has 30 seconds,
 in the RAM preview and on the installed image, and other USB scans keep
 4 seconds. A slower stick reports **USB scan incomplete**. A default
 build trusts only the test-only key, so it refuses every Deneb file as an
-invalid signature. This host-tested preview installs nothing. See the
+invalid signature. The RAM preview installs nothing; see
+[Install from USB on the touchscreen](#install-from-usb-on-the-touchscreen)
+for the installed image. See the
 [classification record](../docs/evidence/INSTALL_FILE_CLASSIFICATION_2026-12-14.md)
 and the [signature record](../docs/evidence/IMAGE_UPDATE_SIGNATURES_2026-12-14.md).
 
@@ -1026,8 +1057,9 @@ bash tools/check-stock-recovery-selftest.sh
   audit (and self-test) for SSH-off-at-boot, non-empty `root` password hash,
   client-only networking, WPA3-capable `wpa_supplicant` built without AP or
   mesh support, absence of reset-related button handlers, the update
-  signature verifier and trusted key, and forbidden packages. It also
-  checks that the license notices list every installed package.
+  signature verifier and trusted key, no linked install executor, and
+  forbidden packages. It also checks that the license notices list every
+  installed package.
 - `licenses.map`, `notices.sh` and `notices-selftest.sh`: the license
   label map, the generator of `/usr/share/doc/deneb/` and its self-test.
   The self-test also covers `corresponding-source.sh`, which assembles the

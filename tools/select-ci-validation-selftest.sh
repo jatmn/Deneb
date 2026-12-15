@@ -117,6 +117,11 @@ git -C "$repo" add .
 git -C "$repo" commit -qm host-version-name
 assert_lanes true true false "$(run_selector pull_request)"
 
+printf '/* executor */\n' > "$repo/common/print/image_install.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm image-install-executor
+assert_lanes true true false "$(run_selector pull_request)"
+
 mkdir -p "$repo/assets/branding"
 printf 'branding\n' > "$repo/assets/branding/splash.png"
 git -C "$repo" add .

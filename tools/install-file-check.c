@@ -127,22 +127,13 @@ static int layout(const char *path)
     return 0;
 }
 
-/* Compare an installed version with an offered one, component by component. */
+/* The touchscreen's version rule: upgrade only to a newer version. */
 static int decision(const char *installed, const char *offered)
 {
-    if (!install_file_version_valid(installed) || !install_file_version_valid(offered))
+    int order = install_file_version_compare(installed, offered);
+    if (order == INSTALL_FILE_VERSION_INVALID)
         return refused("expected three bounded decimal version components");
-    for (int i = 0; i < 3; ++i) {
-        char *installed_end, *offered_end;
-        unsigned long old = strtoul(installed, &installed_end, 10), new = strtoul(offered, &offered_end, 10);
-        if (new != old) {
-            puts(new > old ? "upgrade" : "keep");
-            return 0;
-        }
-        installed = installed_end + 1;
-        offered = offered_end + 1;
-    }
-    puts("keep");
+    puts(order > 0 ? "upgrade" : "keep");
     return 0;
 }
 

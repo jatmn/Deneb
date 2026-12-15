@@ -5,7 +5,8 @@
 # Proves that a clean rootfs passes and that AP/mesh-capable wpa_supplicant,
 # missing WPA3-SAE support, static non-loopback networking, AP wireless mode,
 # enabled dropbear, an empty root password, a baked-in private key, button
-# actions and the PWM driver each fail the policy check.
+# actions, the PWM driver and a linked image install executor each fail
+# the policy check.
 #
 # usage: image/check-image-policy-selftest.sh
 
@@ -664,6 +665,29 @@ for marker in /usr/bin/usign /usr/share/deneb/update-key.pub; do
     cp "$tmp/ui.saved" "$installed/usr/bin/deneb-ui"
 done
 expect_pass "installed update verifier restored" "$installed" "$imf"
+# No program may link the install executor or call sysupgrade. Tie the
+# marker to the real source: the executor object fails, the default build
+# of the same file passes.
+for case in deneb-ui:deneb-image-install-executor deneb-api:deneb-image-install-executor \
+        deneb-printsvc:/sbin/sysupgrade; do
+    program=$installed/usr/bin/${case%%:*}
+    cp "$program" "$tmp/program.saved"
+    echo "${case#*:}" >> "$program"
+    expect_fail "${case%%:*} with ${case#*:}" "image install executor linked in /usr/bin/${case%%:*}" "$installed" "$imf"
+    cp "$tmp/program.saved" "$program"
+done
+cp "$installed/usr/bin/deneb-ui" "$tmp/program.saved"
+for define in -DDENEB_IMAGE_INSTALL -UDENEB_IMAGE_INSTALL; do
+    cc -std=gnu11 -c -I"$script_dir/../common/print" "$define" \
+        -o "$tmp/image_install.o" "$script_dir/../common/print/image_install.c"
+    cat "$tmp/image_install.o" >> "$installed/usr/bin/deneb-ui"
+    if [[ $define == -D* ]]; then
+        expect_fail "deneb-ui with the install executor" "image install executor linked in /usr/bin/deneb-ui" "$installed" "$imf"
+    else
+        expect_pass "deneb-ui with the install flow but no executor" "$installed" "$imf"
+    fi
+    cp "$tmp/program.saved" "$installed/usr/bin/deneb-ui"
+done
 macros=("$installed$macrodir"/*.gcode)
 echo changed >> "${macros[0]}"
 expect_fail "changed installed macro" "missing or changed print macro" "$installed" "$imf"

@@ -56,11 +56,23 @@ names and refuses OpenWrt images without a Deneb signature, old `.deneb`
 packages and files built for another printer or flash layout. A file that
 matches a recorded checksum of UltiMaker 1.5.3 firmware gets a red
 warning. Checking a signature or such a file reads all of it, so a scan
-can take several seconds and can report **USB scan incomplete**. This
-screen cannot return the printer to UltiMaker firmware. Test images trust
-only a test key, so they refuse every Deneb image, and no release key
-exists yet. Installation is disabled. This scan has been tested on a
-computer only.
+can take several seconds and can report **USB scan incomplete**. Test
+images trust only a test key, so they refuse every Deneb image, and no
+release key exists yet.
+
+On the installed image, **Install** follows the scan and lists up to three
+files it found. Installation is disabled in every image: the screen says
+**Installation is disabled until recovery is proven.** and its install
+button stays off, so this screen cannot update the printer or return it to
+UltiMaker firmware. Once enabled, it will copy the chosen file into the
+printer's memory, check that copy again and ask you to confirm. A newer
+Deneb image keeps your settings, passwords and card files. UltiMaker
+firmware gets a red warning, because installing it erases Deneb and all
+its settings. The same or an older Deneb version, the UltiMaker download
+archive (use the `omega2.bin` inside it), OpenWrt images without a Deneb
+signature and old `.deneb` packages are refused, and nothing starts during
+a print, an upload or a pending Stop. The RAM preview has no **Install**
+step. The scan and the install screen have been tested on a computer only.
 
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen

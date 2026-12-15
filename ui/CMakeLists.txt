@@ -320,6 +320,11 @@ if(DENEB_IMAGE_STORAGE)
         list(APPEND DENEB_SOURCES src/screens/screen_image_update.c src/screens/screen_image_reset.c
             ../common/print/install_file.c ../common/print/install_file_verify.c
             ../common/print/install_file_usign.c)
+        # The installed image offers installation from a private copy. No
+        # image defines DENEB_IMAGE_INSTALL, so none has the executor.
+        if(NOT DENEB_RAM_PREVIEW)
+            list(APPEND DENEB_SOURCES src/screens/screen_image_install.c ../common/print/image_install.c)
+        endif()
     endif()
 else()
     list(APPEND DENEB_SOURCES src/screens/screen_update.c src/screens/screen_factory_reset.c)
@@ -540,6 +545,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_executable(deneb-setup-tests
         tests/test_setup.c
         tests/test_image_maintenance.c
+        src/screens/screen_image_install.c
+        ../common/print/image_install.c
         ../common/print/install_file.c
         ../common/print/install_file_verify.c
         ../common/print/install_file_usign.c
@@ -614,6 +621,32 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-sd-format-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-sd-format-tests COMMAND deneb-sd-format-tests)
     set_tests_properties(deneb-sd-format-tests PROPERTIES TIMEOUT 30)
+
+    # The install flow on a simulated stick, with private storage in the
+    # test directory. The test includes the scan and install screens and
+    # image_install.c. Only the first target links the executor, with a
+    # stand-in for sysupgrade. The disabled target builds the screen as
+    # every image does.
+    foreach(install_test deneb-image-install-tests deneb-image-install-disabled-tests)
+        add_executable(${install_test} tests/test_image_install.c
+            ../common/print/install_file.c ../common/print/install_file_verify.c
+            ../common/print/install_file_usign.c ../common/print/sha256.c
+            ../common/print/background_action.c
+            src/app_fonts.c src/screen_mgr.c src/locale.c
+            src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
+            src/fonts/deneb_font_i18n_16.c)
+        target_include_directories(${install_test} PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+        target_compile_definitions(${install_test} PRIVATE
+            DENEB_IMAGE_STORAGE DENEB_INSTALL_DIR="install" DENEB_INSTALL_MEMINFO="meminfo"
+            DENEB_SETUP_LOCK="maintenance.lock" DENEB_INSTALLED_OS="1.2.0"
+            DENEB_USIGN="./usign" DENEB_UPDATE_KEY="update-key.pub" LOCALE_DIR="."
+            ${DENEB_SYNTHETIC_STOCK})
+        target_link_libraries(${install_test} PRIVATE deneb-lvgl m pthread)
+        add_test(NAME ${install_test} COMMAND ${install_test})
+        set_tests_properties(${install_test} PROPERTIES TIMEOUT 60)
+    endforeach()
+    target_compile_definitions(deneb-image-install-tests PRIVATE
+        DENEB_IMAGE_INSTALL DENEB_SYSUPGRADE="./sysupgrade")
 
     add_executable(deneb-usb-tests tests/test_usb_media.c ../common/print/diagnostics_export.c
         ../common/print/material_catalog.c)
