@@ -6,6 +6,7 @@
 #include "install_file.h"
 #include "install_file_internal.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -57,6 +58,45 @@ bool install_file_version_valid(const char *text)
             return false;
     }
     return !text[i];
+}
+
+bool install_file_version_release(const char *version)
+{
+    return install_file_version_valid(version) && strcmp(version, "0.0.0");
+}
+
+bool install_file_version_test(const char *version)
+{
+    static const char prefix[] = "0.0.0-test+";
+    if (strncmp(version, prefix, sizeof(prefix) - 1))
+        return false;
+    version += sizeof(prefix) - 1;
+    for (int i = 0; i < 12; ++i)
+        if (!((version[i] >= '0' && version[i] <= '9') || (version[i] >= 'a' && version[i] <= 'f')))
+            return false;
+    return !version[12] || !strcmp(version + 12, ".dirty");
+}
+
+bool install_file_read_version(const char *path, char out[INSTALL_FILE_VERSION_SIZE])
+{
+    char text[INSTALL_FILE_VERSION_SIZE + 1];
+    out[0] = '\0';
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0)
+        return false;
+    struct stat st;
+    ssize_t n = -1;
+    /* One byte more than the limit shows a longer file. */
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size <= INSTALL_FILE_VERSION_SIZE)
+        n = read(fd, text, sizeof(text));
+    close(fd);
+    if (n < 2 || n > INSTALL_FILE_VERSION_SIZE || text[n - 1] != '\n')
+        return false;
+    text[n - 1] = '\0';
+    if (strlen(text) != (size_t)n - 1 || !(install_file_version_release(text) || install_file_version_test(text)))
+        return false;
+    memcpy(out, text, (size_t)n);
+    return true;
 }
 
 int install_file_version_compare(const char *installed, const char *offered)

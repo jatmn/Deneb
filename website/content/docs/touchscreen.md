@@ -71,7 +71,9 @@ firmware gets a red warning, because installing it erases Deneb and all
 its settings. The same or an older Deneb version, the UltiMaker download
 archive (use the `omega2.bin` inside it), OpenWrt images without a Deneb
 signature and old `.deneb` packages are refused, and nothing starts during
-a print, an upload or a pending Stop. The RAM preview has no **Install**
+a print, an upload or a pending Stop. Only a release build can offer a
+Deneb update: current builds are test builds, which refuse every Deneb
+image. The RAM preview has no **Install**
 step. The scan and the install screen have been tested on a computer only.
 
 The diagnostic monitors the controller. If the controller

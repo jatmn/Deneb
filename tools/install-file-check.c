@@ -9,6 +9,8 @@
  *   layout FILE                           the SquashFS offset
  *   decision INSTALLED OFFERED            upgrade or keep, for two versions
  *   metadata OS CONTROLLER                the signed metadata record
+ *   version-file FILE                     an image version file as the
+ *                                         touchscreen reads it
  *   controller-digest                     the pinned controller SHA-256
  * Exit 0 on a pass, 1 on a refusal with the reason on stdout, 2 on misuse.
  */
@@ -165,13 +167,24 @@ int main(int argc, char **argv)
         result = decision(argv[2], argv[3]);
     } else if (argc == 4 && !strcmp(argv[1], "metadata")) {
         result = metadata(argv[2], argv[3]);
+    } else if (argc == 3 && !strcmp(argv[1], "version-file")) {
+        /* The touchscreen's reading of an image version file: whether it
+         * is a release, and the version, or exit 1. */
+        char version[INSTALL_FILE_VERSION_SIZE];
+        if (install_file_read_version(argv[2], version)) {
+            printf("%s %s\n", install_file_version_release(version) ? "release" : "test", version);
+            result = 0;
+        } else {
+            result = 1;
+        }
     } else if (argc == 2 && !strcmp(argv[1], "controller-digest")) {
         puts(install_file_controller_sha256);
         result = 0;
     } else {
         fputs("usage: install-file-check classify FILE PUBLIC_KEY.der SCRATCH |\n"
               "       classify-usign FILE USIGN KEY.pub | layout FILE |\n"
-              "       decision INSTALLED OFFERED | metadata OS CONTROLLER | controller-digest\n", stderr);
+              "       decision INSTALLED OFFERED | metadata OS CONTROLLER | version-file FILE |\n"
+              "       controller-digest\n", stderr);
     }
     return fflush(stdout) || ferror(stdout) ? 2 : result;
 }

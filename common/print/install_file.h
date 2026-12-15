@@ -77,9 +77,28 @@ bool install_file_version_valid(const char *version);
 /* The version rule: compare component by component. Returns 1 when
  * offered is newer than installed, 0 when they are the same, -1 when
  * offered is older, and INSTALL_FILE_VERSION_INVALID when either is not a
- * valid version, such as a development build named by its commit. */
+ * valid version, such as a test build. */
 #define INSTALL_FILE_VERSION_INVALID (-2)
 int install_file_version_compare(const char *installed, const char *offered);
+
+/* The image version rules of image/version.sh. A release is a valid version
+ * other than 0.0.0. A test build is 0.0.0-test+ and 12 lowercase hex digits
+ * of its commit, then .dirty for a checkout with changes. Test images sign
+ * as 0.0.0, which is older than every release. */
+bool install_file_version_release(const char *version);
+bool install_file_version_test(const char *version);
+
+/* The version file an image carries, image/version.sh's deneb_version_file. */
+#ifndef DENEB_VERSION_FILE
+#define DENEB_VERSION_FILE "/etc/deneb/version"
+#endif
+#define INSTALL_FILE_VERSION_SIZE 64
+
+/* Read an image version file as deneb_version_read does: a regular file,
+ * not a link, of at most 64 bytes, holding one release or test version and
+ * a newline. Copies the version to out and returns true, or returns false
+ * with out empty. */
+bool install_file_read_version(const char *path, char out[INSTALL_FILE_VERSION_SIZE]);
 
 /* The controller firmware version every valid file carries. */
 extern const char install_file_controller_version[];

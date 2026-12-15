@@ -286,6 +286,46 @@ static void check_versions(void)
         assert(install_file_version_compare("1.2.0", invalid[i]) == INSTALL_FILE_VERSION_INVALID);
     }
     assert(install_file_version_compare(NULL, "1.2.0") == INSTALL_FILE_VERSION_INVALID);
+    /* image/version.sh: a release is valid and not 0.0.0; a test build is
+     * 0.0.0-test+ and 12 lowercase hex digits, then .dirty or nothing. */
+    assert(install_file_version_release("1.2.0") && install_file_version_release("0.0.1"));
+    assert(!install_file_version_release("0.0.0") && !install_file_version_release("0.0.0-test+319359d207d3"));
+    assert(install_file_version_test("0.0.0-test+319359d207d3"));
+    assert(install_file_version_test("0.0.0-test+319359d207d3.dirty"));
+    const char *not_test[] = {"0.0.0-test+319359d207d", "0.0.0-test+319359d207d3a", "0.0.0-test+319359D207D3",
+                              "0.0.0-test+319359d207d3-dirty", "0.0.0-test+319359d207d3.dirty.dirty",
+                              "1.2.3-test+319359d207d3", "0.0.0-test+", "1.2.0"};
+    for (size_t i = 0; i < sizeof(not_test) / sizeof(*not_test); ++i)
+        assert(!install_file_version_test(not_test[i]));
+    /* The version file: one version and a newline, as image/version.sh
+     * writes and reads it. */
+    char version[INSTALL_FILE_VERSION_SIZE];
+    const char *files[] = {"1.2.0\n", "0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n"};
+    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i) {
+        write_text("version", files[i]);
+        assert(install_file_read_version("version", version));
+        assert(strlen(version) + 1 == strlen(files[i]) && !strncmp(version, files[i], strlen(version)));
+    }
+    const char *bad_files[] = {"1.2.0", "1.2.0\n\n", "\n1.2.0\n", " 1.2.0\n", "1.2.0\r\n", "0.0.0\n", "01.2.0\n",
+                               "v1.2.0\n", "0.0.0-test+319359d207d3.other\n", "\n", "",
+                               "1.2.0\n                                                                \n"};
+    for (size_t i = 0; i < sizeof(bad_files) / sizeof(*bad_files); ++i) {
+        write_text("version", bad_files[i]);
+        assert(!install_file_read_version("version", version) && !version[0]);
+    }
+    write_file("version", "1.2.0\0\n", 7);
+    assert(!install_file_read_version("version", version));
+    write_file("version", "1.2.0\n\0", 7);
+    assert(!install_file_read_version("version", version));
+    write_text("release", "1.2.0\n");
+    assert(!unlink("version") && !symlink("release", "version"));
+    assert(!install_file_read_version("version", version));
+    assert(!unlink("version") && !mkdir("version", 0700));
+    assert(!install_file_read_version("version", version));
+    assert(!rmdir("version"));
+    assert(!install_file_read_version("version", version));
+    assert(!unlink("release"));
+    write_text("version", "1.2.0\n");
 }
 
 static void check_copy_failures(void)
@@ -367,9 +407,18 @@ static void check_verdicts(void)
     assert(judge("usb/update.deneb", 0, "0.0.0-test+319359d207d3", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     assert(judge("usb/update.deneb", 0, "0.0.0-test+319359d207d3.dirty", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     assert(judge("usb/update.deneb", 0, "abcdef012345", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
+    assert(judge("usb/update.deneb", 0, "0.0.0", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
+    assert(judge("usb/update.deneb", 0, "", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
+    assert(judge("usb/update.deneb", 0, NULL, "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     /* Newer controller firmware: the image cannot program it yet. */
     assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.3") == IMAGE_INSTALL_CONTROLLER);
     assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.5") == IMAGE_INSTALL_CONTROLLER);
+    /* A test image signs as 0.0.0, older than every release. */
+    deneb_update("ultimaker_um2-connect", "0.0.0");
+    write_file("usb/test-build.deneb", data, used);
+    assert(judge("usb/test-build.deneb", 0, "0.0.1", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
+    assert(judge("usb/test-build.deneb", 0, "0.0.0-test+319359d207d3", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
+    assert(!unlink("usb/test-build.deneb"));
     deneb_update("ultimaker_other", "1.3.0");
     write_file("usb/other.deneb", data, used);
     assert(judge("usb/other.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD);
@@ -589,6 +638,41 @@ static void check_prepared_update(void)
     assert(strstr(text, "1.3.0") && strstr(text, "2022.4.4"));
     assert(!strcmp(lv_label_get_text(ui.confirm_label), locale_get("install.confirm")));
     assert(!access(DENEB_INSTALL_FILE, F_OK));
+}
+
+/* The installer reads the installed version from the image's version
+ * file, as image/version.sh writes it. A release offers a newer release; a
+ * test build, or a missing or malformed file, offers nothing. */
+static void check_installed_version(void)
+{
+    screen_mgr_push(&screen_update);
+    tap(scan_button);
+    for (int i = 0; i < 5000 && atomic_load(&result) == SCANNING; i++)
+        usleep(1000);
+    screen_update.refresh();
+    /* Open the installer once so it lists the stick's files. */
+    tap(install_button);
+    tap(ui.cancel);
+    write_text("version", "1.2.999999\n");
+    check_prepared_update();
+    leave_installer();
+    write_text("version", "1.3.0\n");
+    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
+    leave_installer();
+    const char *refused[] = {"0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n", "0.0.0\n",
+                             "1.2.0", "1.2.0\n\n", "v1.2.0\n", ""};
+    for (size_t i = 0; i <= sizeof(refused) / sizeof(*refused); ++i) {
+        if (i < sizeof(refused) / sizeof(*refused))
+            write_text("version", refused[i]);
+        else
+            assert(!unlink("version"));
+        assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NO_VERSION);
+        assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.no_version")));
+        assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+        leave_installer();
+    }
+    write_text("version", "1.2.0\n");
+    screen_mgr_pop();
 }
 
 #ifdef DENEB_IMAGE_INSTALL
@@ -866,6 +950,7 @@ int main(void)
     assert(mkdtemp(root) && !chdir(root));
     assert(!mkdir("usb", 0700));
     write_text("update-key.pub", trusted_key);
+    write_text("version", "1.2.0\n");
     memory(65536);
 
     check_versions();
@@ -873,6 +958,7 @@ int main(void)
     check_verdicts();
     check_swap_after_copy();
     check_offer();
+    check_installed_version();
 #ifdef DENEB_IMAGE_INSTALL
     check_refusals();
     check_update_install();

@@ -128,12 +128,17 @@ static void remember(int fd, struct image_install_plan *plan)
     plan->mtime_nsec = st.st_mtim.tv_nsec;
 }
 
-/* The version rule for both parts. The OS must be newer. The controller
- * firmware is replaced only when it is older, and the image cannot program
- * the controller yet, so any other controller version is refused. */
+/* The version rule for both parts. The installed OS must be a release, as
+ * image/version.sh defines it: a test build cannot be ordered. The offered
+ * OS must be newer; a test image signs as 0.0.0, older than every release.
+ * The controller firmware is replaced only when it is older, and the image
+ * cannot program the controller yet, so any other controller version is
+ * refused. */
 static enum image_install_verdict decide(const char *installed_os, const char *installed_controller,
                                          const struct install_file_report *report)
 {
+    if (!installed_os || !install_file_version_release(installed_os))
+        return IMAGE_INSTALL_NO_VERSION;
     int os = install_file_version_compare(installed_os, report->os);
     int controller = install_file_version_compare(installed_controller, report->controller);
     if (os == INSTALL_FILE_VERSION_INVALID || controller == INSTALL_FILE_VERSION_INVALID)

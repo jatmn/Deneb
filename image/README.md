@@ -420,9 +420,13 @@ RAM, after checking that `MemAvailable` holds the file plus 16 MiB. It
 then checks only that copy with the
 [shared rules](../common/print/image_install.c): signature, layout and
 printer, then the version. A Deneb update must be newer than the installed
-version and carry the same controller version. Same or older versions, a
-test build without a release version, the UltiMaker download
-archive, raw OpenWrt images and old `.deneb` packages are refused.
+version and carry the same controller version. The installed version is
+the one in `/etc/deneb/version`, read with the rules of
+[`version.sh`](version.sh): only a release can be ordered, so a test
+build, or a missing or malformed file, offers no Deneb update. A test
+image signs as `0.0.0` and is never newer than a release. Same or older
+versions, the UltiMaker download archive, raw OpenWrt images and old
+`.deneb` packages are refused.
 UltiMaker `omega2.bin` gets a red warning and needs its own confirmation.
 
 Nothing starts during a print, an upload or a pending Stop. On confirm the

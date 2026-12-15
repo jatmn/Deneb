@@ -27,8 +27,10 @@ the printer.
    file, which it checks by device and inode. The child has 60 seconds and
    is stopped after that, or when the user leaves the screen.
 4. Only the copy is checked: signature first with `usign` and the trusted
-   key, then the layout and printer profile, then the version. The USB file
-   is never read again.
+   key, then the layout and printer profile, then the version. The
+   installed version is the one the image reports in `/etc/deneb/version`,
+   read with the rules of [`image/version.sh`](../../image/version.sh).
+   The USB file is never read again.
 5. The screen names what will be installed. A Deneb update names its
    version, says that settings, passwords and card files are kept and that
    the controller firmware stays. UltiMaker firmware shows a red warning
@@ -62,7 +64,8 @@ and the factory reset button sampler do not run.
 | --- | --- | --- |
 | Newer Deneb image, same controller version | Offered | The version rule |
 | Same or older Deneb image | Refused | No owner decision on reinstall or downgrade. Recorded in the roadmap's open decisions |
-| Installed build has no release version (a test build is named `0.0.0-test+COMMIT`) | Refused | The version rule cannot order it. A release build carries `DENEB_RELEASE_VERSION`, the version it signs ([version identity](VERSION_IDENTITY_2026-12-14.md)) |
+| Installed build is a test build (`0.0.0-test+COMMIT` in `/etc/deneb/version`), or the file is missing or malformed | Refused | Only a release can be ordered. A release build's file holds its `DENEB_RELEASE_VERSION`, the version it signs ([version identity](VERSION_IDENTITY_2026-12-14.md)) |
+| A Deneb test image (signed as `0.0.0`) on a release build | Refused | `0.0.0` is older than every release |
 | Different controller version | Refused | The format pins controller 2022.4.4, and the image cannot program the controller yet |
 | UltiMaker `omega2.bin` (uImage) | Offered with the red warning | Return to stock, after an exact SHA-256 match |
 | UltiMaker download archive | Refused, use the `omega2.bin` inside | The archive is never unpacked on the printer |
@@ -117,7 +120,16 @@ The MIPS size was not measured: no OpenWrt SDK was available.
 arguments. `deneb-image-install-disabled-tests` builds it as the images
 do. Both run under `ctest` with the rest of the UI tests.
 
-- Versions: newer, same, older, invalid, a commit name.
+- Versions: newer, same, older, invalid, a commit name, a test build name
+  and `0.0.0`. The C rules for a release, a test build and the version
+  file.
+- The installed version through the screen: from a version file holding a
+  release, a newer release is offered and the same one is refused. Two
+  test build names, `0.0.0`, a file without its newline or with two, a
+  `v` prefix, an empty file and no file each give "no version".
+  `tools/image-version-selftest.sh` reads 180 version files with both the
+  installer's C reader and `image/version.sh` and requires the same
+  answer.
 - Copy: a read error halfway, a cancel, too little RAM, no
   `MemAvailable`, a full RAM disk, a directory, a file larger than the
   firmware partition, a shared private directory. Each failure leaves an
@@ -162,9 +174,10 @@ puts the marker in a library under another name, and appends `image_install.c` c
   first three.
 - The 60-second copy limit is not measured. A slow stick reports a failed
   copy.
-- A test build names itself `0.0.0-test+COMMIT`, so it refuses every Deneb
-  file as "no version". Only a release build, with `DENEB_RELEASE_VERSION`,
-  can offer an update.
+- Only a release build can offer a Deneb update. A test build, which
+  every build without `DENEB_RELEASE_VERSION` is, refuses every Deneb file
+  as "no version". A release build also needs the release key, which does
+  not exist yet.
 
 ## Open
 

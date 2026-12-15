@@ -37,12 +37,6 @@
 #ifndef DENEB_SETUP_LOCK
 #define DENEB_SETUP_LOCK "/tmp/deneb-maintenance.lock"
 #endif
-/* The release this build is. A test build is named 0.0.0-test+COMMIT
- * (image/version.sh), so the version rule cannot order it and no update
- * is offered. */
-#ifndef DENEB_INSTALLED_OS
-#define DENEB_INSTALLED_OS DENEB_VERSION
-#endif
 /* Copying reads the whole file from USB. The printer time is not measured. */
 #ifndef DENEB_INSTALL_COPY_TIMEOUT_MS
 #define DENEB_INSTALL_COPY_TIMEOUT_MS 60000
@@ -175,8 +169,12 @@ static void *prepare(void *unused)
     if (plan.verdict == IMAGE_INSTALL_COPIED) {
         struct install_file_usign usign = {DENEB_USIGN, DENEB_UPDATE_KEY, false};
         const struct install_file_verifier verifier = {install_file_usign_verify, &usign};
-        image_install_check(fd, &verifier, &usign.error, DENEB_INSTALLED_OS, install_file_controller_version,
-                            &plan);
+        /* The installed version is the one the image reports in
+         * DENEB_VERSION_FILE. Only a release can be ordered: a test build,
+         * or a missing or malformed file, offers no update. */
+        char installed[INSTALL_FILE_VERSION_SIZE];
+        install_file_read_version(DENEB_VERSION_FILE, installed);
+        image_install_check(fd, &verifier, &usign.error, installed, install_file_controller_version, &plan);
     }
     if (plan.verdict != IMAGE_INSTALL_UPDATE && plan.verdict != IMAGE_INSTALL_STOCK) {
         image_install_discard(fd);

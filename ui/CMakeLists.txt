@@ -638,7 +638,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         target_include_directories(${install_test} PRIVATE ${DENEB_UI_INCLUDE_DIRS})
         target_compile_definitions(${install_test} PRIVATE
             DENEB_IMAGE_STORAGE DENEB_INSTALL_DIR="install" DENEB_INSTALL_MEMINFO="meminfo"
-            DENEB_SETUP_LOCK="maintenance.lock" DENEB_INSTALLED_OS="1.2.0"
+            DENEB_SETUP_LOCK="maintenance.lock" DENEB_VERSION_FILE="version"
             DENEB_USIGN="./usign" DENEB_UPDATE_KEY="update-key.pub" LOCALE_DIR="."
             ${DENEB_SYNTHETIC_STOCK})
         target_link_libraries(${install_test} PRIVATE deneb-lvgl m pthread)
