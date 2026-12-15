@@ -17,11 +17,13 @@
 #include <stdio.h>
 #include <string.h>
 
-/* One switch. The Deneb image mounts no USB drive yet, so its touchscreen
- * points to the Web download instead. Define this for the image too once
- * installed USB media handling exists. */
-#ifndef DENEB_IMAGE_STORAGE
+/* One switch. An image saves only through the installed touchscreen's own
+ * short writable USB mount. The read-only RAM preview never writes. */
+#if !defined(DENEB_IMAGE_STORAGE) || (defined(DENEB_USB_MEDIA) && !defined(DENEB_RAM_PREVIEW))
 #define DIAGNOSTICS_USB_EXPORT
+#endif
+#ifdef DENEB_USB_MEDIA
+#include "usb_media.h"
 #endif
 
 static lv_obj_t *diagnostics_screen = NULL;
@@ -198,7 +200,13 @@ static void fan_toggle_cb(lv_event_t *e)
 static void *write_summary(void *unused)
 {
     (void)unused;
+#ifdef DENEB_USB_MEDIA
+    char json[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
+    deneb_export_result_t result = deneb_diagnostics_summary(&snapshot, json, sizeof(json)) < 0 ?
+        DENEB_EXPORT_FAILED : (deneb_export_result_t)usb_media_export(json);
+#else
     deneb_export_result_t result = deneb_diagnostics_export_usb(&snapshot);
+#endif
     memset(&snapshot, 0, sizeof(snapshot));
     atomic_store(&export_state, result);
     return NULL;
@@ -239,11 +247,7 @@ static lv_obj_t *diagnostics_create(void)
     lv_obj_set_style_pad_gap(telem_card, 5, 0);
 
     lv_obj_t *info = lv_label_create(telem_card);
-#if defined(DIAGNOSTICS_USB_EXPORT) || defined(DENEB_RAM_PREVIEW)
     lv_label_set_text(info, locale_get("diagnostics.message"));
-#else
-    lv_label_set_text(info, locale_get("diagnostics.web_only"));
-#endif
     lv_obj_set_width(info, 276);
     lv_label_set_long_mode(info, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(info, lv_color_hex(UI_COLOR_TEXT_DIM), 0);

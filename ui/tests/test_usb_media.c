@@ -98,6 +98,16 @@ static int mock_stat(const char *path, struct stat *st)
 }
 static int source_set, readonly;
 static bool utf8_set, mask_set, swap_disk, fail_create;
+/* Export and print-mount fixtures. */
+static bool writable, publishing, swap_at_sync, fail_move;
+static int volume_fd = -1;
+static unsigned syncs, moves, detaches;
+static int mock_umount2(const char *target, int flags)
+{
+    assert(!strcmp(target, "/mnt/sda1") && flags == (MNT_DETACH | UMOUNT_NOFOLLOW));
+    ++detaches;
+    return 0;
+}
 static int mock_open(const char *path, int flags)
 {
     assert(!strcmp(path, "/dev/sda1"));
@@ -146,7 +156,7 @@ static long mock_syscall(long call, ...)
         assert(va_arg(args, int) >= 0);
         int op = va_arg(args, int);
         if (op == FSCONFIG_CMD_CREATE) {
-            assert(source_set && readonly && utf8_set && mask_set);
+            assert(source_set && readonly == !writable && utf8_set && mask_set);
             if (fail_create)
                 rc = -1;
         } else {
@@ -171,13 +181,15 @@ static long mock_syscall(long call, ...)
             }
         }
     } else if (call == SYS_fsmount) {
-        assert(source_set && readonly && utf8_set && mask_set && fcntl(source_fd, F_GETFD) >= 0);
+        assert(source_set && readonly == !writable && utf8_set && mask_set &&
+               fcntl(source_fd, F_GETFD) >= 0);
         assert(va_arg(args, int) >= 0 && va_arg(args, int) == FSMOUNT_CLOEXEC);
-        assert(va_arg(args, int) == (MOUNT_ATTR_RDONLY | MOUNT_ATTR_NODEV |
+        /* Never executable, set-ID or device files. Only the export writes. */
+        assert(va_arg(args, int) == ((writable ? 0 : MOUNT_ATTR_RDONLY) | MOUNT_ATTR_NODEV |
                                      MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOEXEC));
         if (swap_disk)
             sequence_text = "101\n";
-        rc = fcntl(usb_file, F_DUPFD_CLOEXEC, 0);
+        rc = volume_fd = fcntl(usb_file, F_DUPFD_CLOEXEC, 0);
     } else if (call == SYS_statx) {
         int fd = va_arg(args, int);
         assert(!*va_arg(args, const char *));
@@ -185,8 +197,23 @@ static long mock_syscall(long call, ...)
         assert(va_arg(args, unsigned) == STATX_MNT_ID_UNIQUE);
         *va_arg(args, struct statx *) = (struct statx){.stx_mask=STATX_MNT_ID_UNIQUE,
             .stx_mnt_id=on_usb(fd) ? unique_id : 999};
+    } else if (call == SYS_syncfs) {
+        /* Only the export flushes, through its directory on the live mount. */
+        int fd = va_arg(args, int);
+        assert(writable && on_usb(fd) && fcntl(volume_fd, F_GETFD) >= 0);
+        ++syncs;
+        if (swap_at_sync)
+            sequence_text = "101\n";
+    } else if (call == SYS_move_mount) {
+        int fd = va_arg(args, int);
+        assert(publishing && readonly && fd == volume_fd && on_usb(fd));
+        assert(!*va_arg(args, const char *) && va_arg(args, int) == AT_FDCWD);
+        assert(!strcmp(va_arg(args, const char *), "/mnt/sda1"));
+        assert(va_arg(args, unsigned) == MOVE_MOUNT_F_EMPTY_PATH);
+        ++moves;
+        rc = fail_move ? -1 : 0;
     } else {
-        assert(0 && "The scanner must never attach or unmount a filesystem");
+        assert(0 && "A scanner never attaches, flushes or unmounts a filesystem");
     }
     va_end(args);
     return rc;
@@ -200,6 +227,7 @@ static long mock_syscall(long call, ...)
 #define fstat mock_fstat
 #define ioctl mock_ioctl
 #define syscall mock_syscall
+#define umount2 mock_umount2
 #include "../src/usb_media.c"
 #undef open
 
@@ -280,11 +308,168 @@ static void check_identity_timeout(void)
     alarm(0);
 }
 
+static unsigned open_fds(void)
+{
+    DIR *dir = opendir("/proc/self/fd");
+    assert(dir);
+    unsigned count = 0;
+    while (readdir(dir))
+        ++count;
+    assert(!closedir(dir));
+    return count;
+}
+
+/* Each export or publish runs in a fresh child with the drive present. */
+static void fresh_child(const char *table)
+{
+    scan_mount = scan_disk = 0;
+    mount_table = table;
+    sequence_text = "100\n";
+    sequence = 100;
+    volume_fd = -1;
+    syncs = moves = 0;
+    swap_disk = swap_at_sync = fail_create = fail_move = false;
+}
+
+/* The child kept no descriptor for the volume, so nothing holds it mounted. */
+static void expect_released(void)
+{
+    errno = 0;
+    assert(volume_fd >= 0 && fcntl(volume_fd, F_GETFD) == -1 && errno == EBADF);
+}
+
+static const char summary[] = "{\"schema\":1,\"connected\":0}\n";
+
+static void expect_summary(const char *name)
+{
+    char text[sizeof(summary) + 1];
+    int fd = open(name, O_RDONLY | O_NOFOLLOW);
+    assert(fd >= 0 && read(fd, text, sizeof(text)) == sizeof(summary) - 1 && !close(fd));
+    assert(!memcmp(text, summary, sizeof(summary) - 1) && !unlink(name));
+}
+
+static void check_export(void)
+{
+    char dir[] = "./export-XXXXXX", name[64];
+    assert(mkdtemp(dir));
+    snprintf(name, sizeof(name), "%s/" DENEB_DIAGNOSTICS_FILENAME, dir);
+    alternate_mount = -1;
+    usb_file = open(dir, O_RDONLY | O_DIRECTORY);
+    assert(usb_file >= 0);
+    writable = true;
+    unsigned fds = open_fds();
+
+    /* Writable, flushed while mounted, unmounted before the result. */
+    fresh_child(ROOT);
+    assert(usb_media_write(summary) == DENEB_EXPORT_SAVED);
+    expect_released();
+    assert(syncs == 1 && !scan_mount && open_fds() == fds);
+    expect_summary(name);
+
+    /* Never replace a file. The failed export still unmounts. */
+    assert(!close(open(name, O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    fresh_child(ROOT);
+    assert(usb_media_write(summary) == DENEB_EXPORT_EXISTS);
+    expect_released();
+    assert(!syncs && !scan_mount && open_fds() == fds && !unlink(name));
+
+    /* A drive replaced during the flush is a failure, never a success. */
+    fresh_child(ROOT);
+    swap_at_sync = true;
+    assert(usb_media_write(summary) == DENEB_EXPORT_FAILED);
+    expect_released();
+    assert(syncs == 1 && !scan_mount && open_fds() == fds && !unlink(name));
+
+    /* Replaced while mounting, not FAT, absent or already mounted: no
+     * file is created and nothing stays mounted. */
+    for (int i = 0; i < 4; ++i) {
+        fresh_child(i == 3 ? MOUNTED : ROOT);
+        swap_disk = i == 0;
+        fail_create = i == 1;
+        if (i == 2)
+            sequence_text = NULL;
+        assert(usb_media_write(summary) == DENEB_EXPORT_NO_USB);
+        assert(i ? volume_fd == -1 : (expect_released(), true));
+        assert(!syncs && !scan_mount && open_fds() == fds && access(name, F_OK) && errno == ENOENT);
+    }
+
+    /* Only the redacted summary shape is written. It is never mounted. */
+    char long_summary[DENEB_DIAGNOSTICS_SUMMARY_SIZE + 1];
+    memset(long_summary, 'a', sizeof(long_summary) - 2);
+    long_summary[sizeof(long_summary) - 2] = '\n';
+    long_summary[sizeof(long_summary) - 1] = '\0';
+    const char *bad[] = {"", "{}", "{\"ip\":\"192.0.2.1\"}\n", "/x\n", long_summary};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        fresh_child(ROOT);
+        assert(usb_media_write(bad[i]) == DENEB_EXPORT_FAILED && volume_fd == -1);
+    }
+
+    /* The UI side reports only what the exited child sent. */
+    assert(!chdir(dir));
+    assert(usb_media_export(summary) == DENEB_EXPORT_SAVED && !export_pending);
+    expect_summary(DENEB_DIAGNOSTICS_FILENAME);
+    assert(!close(open(DENEB_DIAGNOSTICS_FILENAME, O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    assert(usb_media_export(summary) == DENEB_EXPORT_EXISTS && !export_pending);
+    assert(!unlink(DENEB_DIAGNOSTICS_FILENAME));
+    assert(usb_media_export("{}") == DENEB_EXPORT_FAILED && !export_pending);
+    assert(!chdir("..") && !close(usb_file) && !rmdir(dir));
+    writable = false;
+}
+
+static void check_publish(void)
+{
+    usb_file = open(".", O_RDONLY | O_DIRECTORY);
+    assert(usb_file >= 0);
+    publishing = true;
+    unsigned fds = open_fds();
+    /* Read-only and never executable at the print path. The child keeps
+     * no descriptor: the named mount is the only reference left. */
+    fresh_child(ROOT);
+    assert(!usb_publish_child() && moves == 1);
+    expect_released();
+    fresh_child(ROOT);
+    fail_move = true;
+    assert(usb_publish_child() && moves == 1);
+    expect_released();
+    /* A replaced, non-FAT, absent or busy drive is never named. */
+    for (int i = 0; i < 4; ++i) {
+        fresh_child(i == 3 ? MOUNTED : ROOT);
+        swap_disk = i == 0;
+        fail_create = i == 1;
+        if (i == 2)
+            sequence_text = NULL;
+        assert(usb_publish_child() && !moves);
+        assert(i ? volume_fd == -1 : (expect_released(), true));
+    }
+    assert(open_fds() == fds);
+    publishing = false;
+
+    /* Detaching never waits for the drive and always replaces the old name. */
+    detaches = 0;
+    usb_media_unpublish();
+    assert(detaches == 1);
+    atomic_bool cancel = false;
+    usb_media_publish(&cancel);
+    assert(detaches == 2 && !publish_pending && open_fds() == fds);
+    assert(!close(usb_file));
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--usb-identity")) {
         identity_fixture = true;
         return usb_identity_child();
+    }
+    /* Children start from the fixture's defaults in the caller's directory. */
+    if ((argc == 3 && !strcmp(argv[1], "--usb-export")) ||
+        (argc == 2 && !strcmp(argv[1], "--usb-publish"))) {
+        FILE *device = tmpfile();
+        assert(device);
+        partition_file = fileno(device);
+        usb_file = open(".", O_RDONLY | O_DIRECTORY);
+        writable = argc == 3;
+        publishing = !writable;
+        return writable ? usb_export_child(argv[2]) : usb_publish_child();
     }
     check_identity_timeout();
     char path[128];
@@ -348,5 +533,8 @@ int main(int argc, char **argv)
     assert(!usb_media_id(fd) && !disk_sequence());
     sequence_text = "102\n";
     assert(!usb_media_id(fd) && disk_sequence() == 102);
-    assert(!close(fd) && !close(usb_file) && !fclose(device) && !fclose(other));
+    assert(!close(fd) && !close(usb_file) && !fclose(other));
+    check_export();
+    check_publish();
+    assert(!fclose(device));
 }

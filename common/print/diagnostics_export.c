@@ -58,7 +58,12 @@ deneb_export_result_t deneb_diagnostics_export_at(
 {
     char json[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
     int count = deneb_diagnostics_summary(state, json, sizeof(json));
-    if (count < 0 || dir < 0)
+    return count < 0 ? DENEB_EXPORT_FAILED : deneb_diagnostics_write_at(dir, json, count);
+}
+
+deneb_export_result_t deneb_diagnostics_write_at(int dir, const char *json, int count)
+{
+    if (!json || count <= 0 || dir < 0)
         return DENEB_EXPORT_FAILED;
     int fd = openat(dir, DENEB_DIAGNOSTICS_FILENAME,
                     O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);

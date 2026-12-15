@@ -59,7 +59,7 @@ ui/
     locale.c / locale.h                 JSON i18n loader
     screen_mgr.c / screen_mgr.h         Navigation stack
     backend_comm.c / backend_comm.h     ZMQ IPC client
-    usb_media.c / usb_media.h           RAM preview USB identity and read-only mounts
+    usb_media.c / usb_media.h           Image USB identity and the only USB mounts
     net_utils.c / net_utils.h           Shared USB network config helpers
     wifi_setup.c / wifi_setup.h         wifi.txt import and UCI apply logic
     eth_setup.c / eth_setup.h           eth.txt import and UCI apply logic

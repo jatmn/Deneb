@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=deneb-ui
 PKG_VERSION:=1
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_LICENSE:=MPL-2.0 MIT Zlib
 PKG_BUILD_FLAGS:=no-mips16
 
@@ -44,6 +44,7 @@ define Package/deneb-ui/install
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-ui $(1)/usr/bin/
 	$(INSTALL_BIN) ./files/deneb-ui.init $(1)/etc/init.d/deneb-ui
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/ui/locales/*.json $(1)/etc/deneb/locales/
+	$(if $(filter ON,$(DENEB_INSTALLED)),$(INSTALL_DIR) $(1)/mnt/sda1)
 endef
 
 $(eval $(call BuildPackage,deneb-ui))

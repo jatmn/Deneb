@@ -385,6 +385,12 @@ web_conf="$preview/etc/deneb/lighttpd.conf"
 sed -i '/"MinProtocol" => "TLSv1.2"/d' "$web_conf"
 expect_fail "TLS 1.3-only dashboard" 'missing "MinProtocol" => "TLSv1.2"' "$preview" "$tmp/interactive.manifest"
 cp "$script_dir/packages/deneb-web/files/preview.conf" "$web_conf"
+for marker in --usb-export --usb-publish; do
+    echo "$marker" >> "$preview/usr/bin/deneb-ui"
+    expect_fail "preview with $marker" "writable or named USB mount in the RAM preview" \
+        "$preview" "$tmp/interactive.manifest"
+    sed -i '$d' "$preview/usr/bin/deneb-ui"
+done
 install -m0755 "$script_dir/../tools/sample-image-services.sh" "$preview/usr/bin/deneb-sample-services"
 expect_fail "sampler outside wired preview" "unexpected manual service sampler" "$preview" "$tmp/interactive.manifest"
 profile_args=(--ethernet-ram)
@@ -423,8 +429,11 @@ install -m0755 "$script_dir/packages/deneb-printsvc/files/deneb-printsvc-install
 echo '<body>' > "$installed/www/deneb/index.html"
 echo '/sbin/wifi' > "$installed/usr/bin/deneb-api"
 echo 'setup-v1.complete /tmp/deneb-admin.lock' > "$installed/usr/bin/deneb-ui"
-# Diagnostics download markers: shared formatter, route and button.
+# Diagnostics export markers: shared formatter, touchscreen USB export,
+# route and button. Print from USB names its mount at an empty directory.
 diag_summary='{"schema":1,"connected":1,"printing":%d'
+printf '%s\n' "$diag_summary" --usb-export --usb-publish >> "$installed/usr/bin/deneb-ui"
+mkdir -p "$installed/mnt/sda1"
 printf '%s\n' "$diag_summary" '/api/v1/deneb/admin/diagnostics' >> "$installed/usr/bin/deneb-api"
 mkdir -p "$installed/www/deneb/assets"
 printf '%s\n' 'onclick="Deneb.network.download()"' "return Deneb.api.get('/deneb/admin/diagnostics')" \
@@ -481,21 +490,37 @@ sed -i '$d' "$installed/usr/bin/deneb-printsvc"
 echo 'Read-only RAM preview' >> "$installed/usr/bin/deneb-api"
 expect_fail "installed preview API" "expected installed setup" "$installed" "$imf"
 sed -i '$d' "$installed/usr/bin/deneb-api"
-# Each piece of the diagnostics download is required on its own.
-for missing in 'usr/bin/deneb-api|"schema":1' 'usr/bin/deneb-api|/admin/diagnostics' \
+# Each piece of the diagnostics export is required on its own.
+for missing in 'usr/bin/deneb-ui|"schema":1' 'usr/bin/deneb-ui|--usb-export' \
+               'usr/bin/deneb-api|"schema":1' 'usr/bin/deneb-api|/admin/diagnostics' \
                "www/deneb/assets/0123abcd.js|'/deneb/admin/diagnostics'" \
                'www/deneb/assets/0123abcd.js|Deneb.network.download()'; do
     file="$installed/${missing%%|*}"
     cp "$file" "$tmp/diagnostics.saved"
     grep -vF -- "${missing#*|}" "$tmp/diagnostics.saved" > "$file"
     expect_fail "installed ${missing%%|*} without ${missing#*|}" \
-        "missing installed diagnostics download" "$installed" "$imf"
+        "missing installed diagnostics export" "$installed" "$imf"
     cp "$tmp/diagnostics.saved" "$file"
 done
 mv "$installed/www/deneb/assets" "$tmp/diagnostics.assets"
-expect_fail "installed Web UI without assets" "missing installed diagnostics download" "$installed" "$imf"
+expect_fail "installed Web UI without assets" "missing installed diagnostics export" "$installed" "$imf"
 mv "$tmp/diagnostics.assets" "$installed/www/deneb/assets"
-expect_pass "installed diagnostics download restored" "$installed" "$imf"
+expect_pass "installed diagnostics export restored" "$installed" "$imf"
+# The print mount needs its child and an empty, real mount point.
+cp "$installed/usr/bin/deneb-ui" "$tmp/diagnostics.saved"
+grep -vF -- --usb-publish "$tmp/diagnostics.saved" > "$installed/usr/bin/deneb-ui"
+expect_fail "installed UI without the print mount" "missing installed USB print mount" "$installed" "$imf"
+cp "$tmp/diagnostics.saved" "$installed/usr/bin/deneb-ui"
+touch "$installed/mnt/sda1/unrelated"
+expect_fail "occupied USB mount point" "missing installed USB print mount" "$installed" "$imf"
+rm -r "$installed/mnt/sda1"
+expect_fail "no USB mount point" "missing installed USB print mount" "$installed" "$imf"
+mkdir "$tmp/usb-target"
+ln -s "$tmp/usb-target" "$installed/mnt/sda1"
+expect_fail "linked USB mount point" "missing installed USB print mount" "$installed" "$imf"
+rm "$installed/mnt/sda1"
+mkdir "$installed/mnt/sda1"
+expect_pass "installed USB print mount restored" "$installed" "$imf"
 macros=("$installed$macrodir"/*.gcode)
 echo changed >> "${macros[0]}"
 expect_fail "changed installed macro" "missing or changed print macro" "$installed" "$imf"

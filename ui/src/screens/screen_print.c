@@ -20,6 +20,9 @@ static bool scanning, discard_scan, retry_listing, retry_review;
 static bool start_scan(const char *name);
 static bool listing_blocked(void);
 static void load_usb_page(unsigned long long drive, unsigned offset, bool deferred);
+#elif defined(DENEB_USB_MEDIA)
+#include "usb_media.h"
+#define PRINT_USB_MOUNT
 #endif
 #include "misc/cache/instance/lv_image_cache.h"
 #include "print_state_rules.h"
@@ -242,10 +245,18 @@ static struct {
 } device_page;
 
 static bool local_files, device_running, device_queued, queued_refresh;
+#ifdef PRINT_USB_MOUNT
+/* Only this screen names the drive, while it is open. */
+static atomic_bool print_closed;
+#endif
 
 static void *scan_device_page(void *unused)
 {
     (void)unused;
+#ifdef PRINT_USB_MOUNT
+    if (device_page.refresh)
+        usb_media_publish(&print_closed);
+#endif
     /* Only a fresh listing chooses the source. Reaching the end of a
      * USB page must never switch the operator to the local spool. */
     int count = scan_print_files(device_page.local ? DENEB_PRINT_JOB_LOCAL_SCAN_DIR :
@@ -256,6 +267,11 @@ static void *scan_device_page(void *unused)
         count = scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR, device_page.entries,
                                  0, 0, &device_page.info);
     }
+#ifdef PRINT_USB_MOUNT
+    /* A closed screen keeps no name for the drive. */
+    if (atomic_load(&print_closed))
+        usb_media_unpublish();
+#endif
     device_page.count = count;
     atomic_store(&device_page.done, true);
     return NULL;
@@ -1008,6 +1024,9 @@ static void refresh_btn_cb(lv_event_t *e)
 
 static lv_obj_t *print_create(void)
 {
+#ifdef PRINT_USB_MOUNT
+    atomic_store(&print_closed, false);
+#endif
     print_screen = ui_create_screen(6, 4, false);
     lv_obj_set_flex_flow(print_screen, LV_FLEX_FLOW_COLUMN);
 
@@ -1107,6 +1126,11 @@ static lv_obj_t *print_create(void)
 
 static void print_destroy(void)
 {
+#ifdef PRINT_USB_MOUNT
+    /* A started print already holds its file. Detaching never stops it. */
+    atomic_store(&print_closed, true);
+    usb_media_unpublish();
+#endif
 #ifdef DENEB_RAM_PREVIEW
     listed_drive = 0;
     missed_lookup = false;

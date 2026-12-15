@@ -355,6 +355,11 @@ if(DENEB_RAM_PREVIEW)
         message(FATAL_ERROR "RAM preview requires the monitor and interactive image settings")
     endif()
     target_compile_definitions(deneb-ui PRIVATE DENEB_RAM_PREVIEW)
+endif()
+# The touchscreen owns USB mounting wherever it scans for image updates:
+# the RAM preview and the installed image.
+if(DENEB_IMAGE_STORAGE AND (NOT DENEB_STATUS_ONLY OR DENEB_RAM_PREVIEW))
+    target_compile_definitions(deneb-ui PRIVATE DENEB_USB_MEDIA)
     target_sources(deneb-ui PRIVATE src/usb_media.c)
 endif()
 if(DENEB_IMAGE_ADMIN)
@@ -573,9 +578,9 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     endforeach()
     target_compile_definitions(deneb-factory-reset-tests PRIVATE DENEB_RESET_CONTROLLER_FIXTURE)
 
-    add_executable(deneb-usb-tests tests/test_usb_media.c)
+    add_executable(deneb-usb-tests tests/test_usb_media.c ../common/print/diagnostics_export.c)
     target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
-    target_link_libraries(deneb-usb-tests PRIVATE pthread)
+    target_link_libraries(deneb-usb-tests PRIVATE m pthread)
     add_test(NAME deneb-usb-tests COMMAND deneb-usb-tests)
 
     add_executable(deneb-preview-tests tests/test_ram_preview.c src/screens/screen_admin.c
@@ -593,7 +598,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
         ../common/print/background_action.c)
     target_include_directories(deneb-preview-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
-    target_compile_definitions(deneb-preview-tests PRIVATE DENEB_RAM_PREVIEW DENEB_STATUS_ONLY
+    target_compile_definitions(deneb-preview-tests PRIVATE DENEB_RAM_PREVIEW DENEB_USB_MEDIA DENEB_STATUS_ONLY
         DENEB_IMAGE_ADMIN DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE
         DENEB_PRINT_JOB_USB_SCAN_DIR="usb"
         DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
@@ -653,7 +658,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-screen-presentation-tests
         ../common/print/print_job_review.c ../common/print/sha256.c
-        ../common/print/diagnostics_export.c src/screens/screen_diagnostics.c
+        ../common/print/diagnostics_export.c src/screens/screen_diagnostics.c src/usb_media.c
         tests/test_screen_presentation.c tests/no_material_card.c
         src/locale.c
         src/screen_mgr.c
@@ -675,13 +680,14 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/print_string.c
         ../common/print/status_state.c
         ../common/print/system_language.c)
-    target_compile_definitions(deneb-screen-presentation-tests PRIVATE DENEB_IMAGE_STORAGE)
+    target_compile_definitions(deneb-screen-presentation-tests PRIVATE DENEB_IMAGE_STORAGE DENEB_USB_MEDIA)
     target_include_directories(deneb-screen-presentation-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-screen-presentation-tests PRIVATE LOCALE_DIR="."
         DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-pending.json")
     target_compile_options(deneb-screen-presentation-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-screen-presentation-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system
-        -Wl,--wrap=deneb_pending_job_file_finish_locked)
+        -Wl,--wrap=deneb_pending_job_file_finish_locked
+        -Wl,--wrap=usb_media_publish -Wl,--wrap=usb_media_unpublish)
     target_link_libraries(deneb-screen-presentation-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-screen-presentation-tests
         COMMAND deneb-screen-presentation-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")

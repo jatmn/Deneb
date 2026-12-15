@@ -21,6 +21,8 @@ typedef enum {
 /* Borrow a pinned, already verified directory. Never accepts a filename. */
 deneb_export_result_t deneb_diagnostics_export_at(
     int dir, const deneb_backend_status_state_t *state);
+/* Write an already formatted summary the same way. */
+deneb_export_result_t deneb_diagnostics_write_at(int dir, const char *json, int count);
 
 /* Pick one verified USB mount and keep it open through the final flush. */
 deneb_export_result_t deneb_diagnostics_export_usb(

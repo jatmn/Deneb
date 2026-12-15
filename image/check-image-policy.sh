@@ -9,8 +9,10 @@
 #     without CONFIG_AP or CONFIG_MESH, no AP mode, no AP-capable Wi-Fi daemon,
 #     no DHCP/DNS server).
 #   - No button hotplug driver, reset-related handlers or MT7628 PWM driver.
-#   - The installed filesystem carries the paired HTTPS download of the
-#     redacted diagnostics summary.
+#   - The installed filesystem carries the redacted diagnostics export on
+#     the touchscreen and the paired HTTPS download, and the touchscreen's
+#     empty USB print mount point. The RAM preview never writes to or names
+#     a USB mount.
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
@@ -329,6 +331,10 @@ if (( preview )); then
        ! grep -aFq 'setup-v1.complete' "$rootfs/usr/bin/deneb-ui"; then
         fail "missing interactive setup or read-only Web preview"
     fi
+    # The preview mounts USB drives read-only and never names a mount.
+    if grep -aFq -e '--usb-export' -e '--usb-publish' "$rootfs/usr/bin/deneb-ui"; then
+        fail "writable or named USB mount in the RAM preview"
+    fi
 elif [[ -e $session || -L $session ]]; then
     fail "unexpected manual storage helper"
 fi
@@ -402,15 +408,24 @@ if (( installed )); then
        grep -Fq 'data-ram-preview' "$rootfs/www/deneb/index.html"; then
         fail "expected installed setup, administration and Web controls"
     fi
-    # The redacted diagnostics summary: the shared formatter, the paired HTTPS
-    # route and the Web download button. The touchscreen USB export stays off
-    # until the installed image mounts USB drives.
+    # The redacted diagnostics summary: the shared formatter, the touchscreen
+    # export through its own short writable USB mount, the paired HTTPS route
+    # and the Web download button.
     summary='{"schema":1,"connected":1,"printing":'
-    if ! grep -aFq "$summary" "$rootfs/usr/bin/deneb-api" ||
+    if ! grep -aFq "$summary" "$rootfs/usr/bin/deneb-ui" ||
+       ! grep -aFq -- '--usb-export' "$rootfs/usr/bin/deneb-ui" ||
+       ! grep -aFq "$summary" "$rootfs/usr/bin/deneb-api" ||
        ! grep -aFq '/api/v1/deneb/admin/diagnostics' "$rootfs/usr/bin/deneb-api" ||
        ! grep -rFq "'/deneb/admin/diagnostics'" "$rootfs/www/deneb/assets" ||
        ! grep -rFq 'Deneb.network.download()' "$rootfs/www/deneb/assets"; then
-        fail "missing installed diagnostics download"
+        fail "missing installed diagnostics export"
+    fi
+    # Print from USB names one read-only mount at an empty mount point that
+    # ships in the image, so nothing creates a directory on flash.
+    if ! grep -aFq -- '--usb-publish' "$rootfs/usr/bin/deneb-ui" ||
+       [[ ! -d $rootfs/mnt/sda1 || -L $rootfs/mnt || -L $rootfs/mnt/sda1 ]] ||
+       [[ -n $(find "$rootfs/mnt/sda1" -mindepth 1 -print -quit) ]]; then
+        fail "missing installed USB print mount"
     fi
     if ! cmp -s "$script_dir/packages/deneb-printsvc/files/deneb-printsvc-installed.init" "$rootfs/etc/init.d/deneb-printsvc" ||
        ! grep -aFq '/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex' "$rootfs/usr/bin/deneb-printsvc" ||

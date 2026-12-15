@@ -42,8 +42,10 @@ If the wait continues, unplug and reinsert the stick. Deneb
 can scan it again while one earlier read is still stuck. If two reads
 stall, the next scan waits for one to finish.
 
-In the interactive RAM preview, choose **Maintenance → Update Firmware → Scan USB**
-to check the first FAT partition for install files. The scan is read-only.
+On the installed image and in the interactive RAM preview, choose
+**Maintenance → Update Firmware → Scan USB** to check the first FAT
+partition for install files. The touchscreen mounts the stick read-only
+for the scan and releases it afterwards.
 Keep at most 128 files and folders at the top level of the stick, including
 unrelated items. If you see **USB scan incomplete**, check the stick and
 tap **Scan USB** again. The scan looks at each file's content, not its
@@ -51,7 +53,7 @@ name. It names the kinds it finds and refuses them: Deneb images, OpenWrt
 images without a Deneb signature, old `.deneb` packages and files built for
 another printer or flash layout. A file that matches a recorded checksum of
 UltiMaker 1.5.3 firmware gets a red warning. Checking such a file reads all
-of it, so the preview can report **USB scan incomplete** instead. This
+of it, so the scan can report **USB scan incomplete** instead. This
 screen cannot return the printer to UltiMaker firmware. It cannot yet check
 a Deneb signature, so it cannot confirm that an update is genuine.
 Installation is disabled. This scan has been tested on a computer only.
@@ -307,7 +309,7 @@ These screens have computer tests only.
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings. The Deneb image cannot save it to USB yet. Download it from the Web settings instead.">
+  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings. The RAM preview cannot save it.">
     <div class="deneb-bezel">
       <img src="/images/screens/diagnostics.png" width="320" height="240" alt="Diagnostics screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -317,7 +319,7 @@ These screens have computer tests only.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Diagnostics</h3>
-    <p>Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings. The Deneb image cannot save it to USB yet. Download it from the Web settings instead.</p>
+    <p>Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings. The RAM preview cannot save it.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

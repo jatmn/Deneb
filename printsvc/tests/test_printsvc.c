@@ -1384,6 +1384,32 @@ static void test_job_streamer_policy(void)
     assert(status.time_total == 0);
     assert(status.time_left == 0);
 
+    /* A USB job read from a removed drive fails on its open descriptor.
+     * The job stops with a storage fault and sends nothing further. The
+     * fault shutdown test below covers the heater-off commands. */
+    deneb_status_init(&status);
+    deneb_flow_init(&flow);
+    deneb_heater_wait_init(&wait);
+    assert(deneb_gcode_stream_open(&stream, path) == 0);
+    int unreadable = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(unreadable >= 0 && dup2(unreadable, stream.fd) == stream.fd && !close(unreadable));
+    deneb_job_lifecycle_start(&status, path, DENEB_PRINT_USB_JOB_SOURCE,
+                              "stream-unplugged", "", 0.0f, 0.0f);
+    job_active = 1;
+    job_prepare_stage = 0;
+    abort_requested = 0;
+    finish_cleanup_pending = 0;
+    wait.active = 1;
+    serial_ready = 1;
+    unsigned int sent_before_unplug = flow.sent_count;
+    assert(deneb_job_streamer_poll(&streamer) == -1);
+    assert(!job_active && !finish_cleanup_pending && !wait.active);
+    assert(stream.fd < 0 && deneb_flow_inflight(&flow) == 0);
+    assert(flow.sent_count == sent_before_unplug);
+    assert(status.fault && status.state == DENEB_PRINT_STATE_ERROR);
+    assert(status.error.code == DENEB_ERROR_STORAGE);
+    assert(strstr(status.error.detail, "job stream read failed") != NULL);
+
     f = fopen(path, "wb");
     assert(f != NULL);
     fclose(f);

@@ -204,14 +204,25 @@ It never runs at boot. The host tests use a simulated controller. The
 installer still needs to program the board and supervise verification
 on hardware. Do not create a receipt from the bundled file to enable motion.
 
+The touchscreen is the only service that mounts USB drives, and only the
+first FAT partition. **Update Firmware → Scan USB** uses the preview's
+private read-only mount. **Save summary to USB** mounts the drive
+`rw,nosuid,nodev,noexec` for that one file. It flushes and unmounts the
+drive before it reports success. **Print from USB** names a read-only
+`nosuid,nodev,noexec` mount at `/mnt/sda1` while its screen is open. The
+print service streams the job from the descriptor it opened, so closing
+the screen does not stop a running print. Removing the drive during a
+print stops the job with a storage fault, which turns the heaters off.
+Network files and material profiles on USB are not mounted yet. See the
+[host evidence](../docs/evidence/INSTALLED_USB_MEDIA_2026-12-14.md).
+
 The filesystem check rejects preview components, preloaded owner state,
-unexpected service startup, missing or changed macros and a missing
-Web diagnostics download. The touchscreen USB export stays off until the
-installed image mounts USB drives. Booting from
-flash, retaining settings across power loss, automatic USB media handling
-on the installed system, controller recovery and printing still need
-integration and hardware tests. The existing install candidate remains
-restricted to verification.
+unexpected service startup, missing or changed macros, a missing
+diagnostics export on the touchscreen or Web, and a missing or occupied
+USB mount point. Booting from flash, retaining settings across power
+loss, USB media on the installed system, controller recovery and
+printing still need integration and hardware tests. The existing
+install candidate remains restricted to verification.
 
 ### Rehearse the full firmware layout
 
@@ -613,7 +624,8 @@ scan reads headers and trailers. A file with the exact size and magic of
 the recorded UltiMaker 1.5.3 download or its `omega2.bin` is read in
 full, and only a matching SHA-256 shows the red UltiMaker warning. That
 hash is estimated, not measured, at about 2–3 seconds per such file on
-the printer. In the RAM preview the whole scan has 4 seconds, so a stick
+the printer. The whole scan has 4 seconds, in the RAM preview and on the
+installed image, so a stick
 with UltiMaker firmware can report **USB scan incomplete**. The scan
 authenticates no Deneb file, and the image has no Ed25519 verifier, so
 every Deneb file stays refused. This host-tested preview installs nothing. See

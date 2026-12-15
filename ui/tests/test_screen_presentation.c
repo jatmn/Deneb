@@ -11,6 +11,8 @@
 
 #include <assert.h>
 #include <inttypes.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -178,21 +180,100 @@ static unsigned tick_count(unsigned steps)
     return state_reads - initial;
 }
 
-/* The image mounts no USB drive yet. Its touchscreen points to the Web
- * download and never starts a USB export, even on a forced click. */
-static void check_diagnostics_web_only(void)
+/* The installed image mounts USB for the export itself. The host stub
+ * reports no drive, so a click must start one export and then name it. */
+static void check_diagnostics_usb_export(void)
 {
     screen_mgr_push(&screen_diagnostics);
-    assert(find_label(lv_screen_active(), locale_get("diagnostics.web_only")));
-    assert(!find_label(lv_screen_active(), locale_get("diagnostics.message")));
+    assert(find_label(lv_screen_active(), locale_get("diagnostics.message")));
+    assert(!find_label(lv_screen_active(), locale_get("diagnostics.web_only")));
     lv_obj_t *button = visible_button(locale_get("diagnostics.export_logs"));
-    assert(lv_obj_has_state(button, LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(button, LV_STATE_DISABLED));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-    tick_count(2);
-    assert(lv_obj_has_state(button, LV_STATE_DISABLED));
-    assert(!find_label(lv_screen_active(), locale_get("diagnostics.export_started")));
-    assert(!find_label(lv_screen_active(), locale_get("diagnostics.usb_required")));
+    for (int i = 0; i < 200 && !find_label(lv_screen_active(), locale_get("diagnostics.usb_required")); i++) {
+        usleep(5000);
+        tick_count(2);
+    }
+    assert(find_label(lv_screen_active(), locale_get("diagnostics.usb_required")));
+    assert(!lv_obj_has_state(button, LV_STATE_DISABLED));
     screen_mgr_pop();
+}
+
+/* A model of the named print mount at /mnt/sda1. A held publish stands
+ * for a mount child that is still running when the screen closes. It
+ * lands even if cancelled, which is the worst case for the screen. */
+static pthread_mutex_t mount_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t mount_moved = PTHREAD_COND_INITIALIZER;
+static bool named, hold_publish, publishing;
+static unsigned publishes;
+static const atomic_bool *publish_cancel;
+
+void __wrap_usb_media_publish(const atomic_bool *cancel)
+{
+    pthread_mutex_lock(&mount_lock);
+    publishes++;
+    publish_cancel = cancel;
+    publishing = true;
+    pthread_cond_broadcast(&mount_moved);
+    while (hold_publish)
+        pthread_cond_wait(&mount_moved, &mount_lock);
+    named = true;
+    publishing = false;
+    pthread_mutex_unlock(&mount_lock);
+}
+
+void __wrap_usb_media_unpublish(void)
+{
+    pthread_mutex_lock(&mount_lock);
+    named = false;
+    pthread_mutex_unlock(&mount_lock);
+}
+
+static bool mount_state(bool *busy)
+{
+    pthread_mutex_lock(&mount_lock);
+    bool result = named;
+    if (busy)
+        *busy = publishing;
+    pthread_mutex_unlock(&mount_lock);
+    return result;
+}
+
+/* Closing Print while its publish is in flight must leave no name for
+ * the drive, and nothing may publish it again after the screen is gone. */
+static void check_print_mount_on_close(void)
+{
+    bool busy = false;
+    for (int i = 0; i < 400 && (mount_state(&busy) || busy); i++)
+        usleep(5000);
+    assert(!mount_state(&busy) && !busy);
+
+    pthread_mutex_lock(&mount_lock);
+    hold_publish = true;
+    unsigned before = publishes;
+    pthread_mutex_unlock(&mount_lock);
+    screen_mgr_push(&screen_print);
+    for (int i = 0; i < 400 && !busy; i++) {
+        mount_state(&busy);
+        if (!busy) {
+            usleep(5000);
+            tick_count(1);
+        }
+    }
+    assert(busy && publishes == before + 1);
+    screen_mgr_pop();
+    assert(atomic_load(publish_cancel));
+
+    pthread_mutex_lock(&mount_lock);
+    hold_publish = false;
+    pthread_cond_broadcast(&mount_moved);
+    pthread_mutex_unlock(&mount_lock);
+    for (int i = 0; i < 400 && (mount_state(&busy) || busy); i++)
+        usleep(5000);
+    assert(!mount_state(&busy) && !busy);
+    tick_count(8);
+    usleep(50000);
+    assert(!mount_state(NULL) && publishes == before + 1);
 }
 
 static void check_temperature_readings(void)
@@ -591,7 +672,8 @@ int main(int argc, char **argv)
     assert(locale_set("en") == 0);
     test_print_conflict();
     check_temperature_readings();
-    check_diagnostics_web_only();
+    check_diagnostics_usb_export();
+    check_print_mount_on_close();
     lv_display_delete(display);
     locale_deinit();
     lv_deinit();

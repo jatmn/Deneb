@@ -20,7 +20,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
 #include "usb_child.h"
 #include "usb_media.h"
 #elif !defined(DENEB_USB_ROOTS)
@@ -66,7 +66,7 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
             close(fd);
             return -1;
         }
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
         if (usb_media_id(fd) != drive) {
             close(fd);
             return -1;
@@ -110,7 +110,7 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
             bool valid = !fstat(file, &opened) && candidate_size(&opened) &&
                 opened.st_dev == st.st_dev && opened.st_ino == st.st_ino &&
                 opened.st_size == st.st_size &&
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
                 usb_media_on_mount(file) &&
 #endif
                 pread(file, marker, sizeof(marker), st.st_size - trailer) == sizeof(marker);
@@ -126,7 +126,7 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 kinds |= 1 << kind;
             }
         }
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
         if (usb_media_id(fd) != drive)
             count = -1;
 #endif
@@ -136,8 +136,8 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
     return count | kinds << KIND_SHIFT;
 }
 
-#ifdef DENEB_RAM_PREVIEW
-/* The print browser never publishes its mount. Acquire a separate detached
+#ifdef DENEB_USB_MEDIA
+/* Never publish this mount. Acquire a separate detached
  * read-only mount in the same kind of short-lived child for this scan. */
 int usb_update_child(const char *drive)
 {
@@ -251,7 +251,7 @@ static void *read_usb(void *unused)
 
 static void start_reader(void)
 {
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
     /* A cold identity helper may need more than the first 10 ms poll.
      * Retry once on the next UI tick, before opening any volume. */
     bool ready = usb_media_lookup(&update_drive);
@@ -276,12 +276,12 @@ static void start_reader(void)
 
 static void refresh_scan(void)
 {
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
     if (atomic_load(&result) == CHECKING)
         start_reader();
 #endif
     int count = atomic_load(&result);
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
     if (count != SCANNING)
         usb_child_finished(&update_pending);
     if (requested && count >= 0) {
@@ -314,7 +314,7 @@ static void refresh_scan(void)
     lv_obj_remove_state(scan_button, LV_STATE_DISABLED);
     if (!requested)
         lv_label_set_text(label, locale_get("update.hint"));
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
     else if (count == NO_DRIVE)
         lv_label_set_text(label, locale_get("preview.no_usb"));
 #endif
@@ -335,7 +335,7 @@ static void scan_usb(lv_event_t *event)
         return;
     requested = true;
     displayed = UNDISPLAYED;
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
     update_late = false;
     atomic_store(&result, CHECKING);
 #else
@@ -374,7 +374,7 @@ static lv_obj_t *update_create(void)
 
 const screen_ops_t screen_update = {
     .name = "maintenance.update_firmware", .create = update_create, .show_back = true,
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
     .destroy = cancel_update,
 #endif
     .refresh = refresh_scan, .refresh_period_ms = 250,

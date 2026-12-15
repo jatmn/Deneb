@@ -27,7 +27,7 @@
 #include "sd_card.h"
 #endif
 #include "backend_comm.h"
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
 #include "usb_media.h"
 #endif
 #if defined(DENEB_IMAGE_BOOT) && (!defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW))
@@ -325,13 +325,22 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 
 int main(int argc, char *argv[])
 {
-#ifdef DENEB_RAM_PREVIEW
+#ifdef DENEB_USB_MEDIA
     if (argc == 2 && !strcmp(argv[1], "--usb-identity"))
         return usb_identity_child();
     if (argc == 3 && !strcmp(argv[1], "--scan-usb-updates"))
         return usb_update_child(argv[2]);
+#ifdef DENEB_RAM_PREVIEW
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb"))
         return usb_scan_child(argv[2], argv[3], argv[4]);
+#else
+    if (argc == 3 && !strcmp(argv[1], "--usb-export"))
+        return usb_export_child(argv[2]);
+    if (argc == 2 && !strcmp(argv[1], "--usb-publish"))
+        return usb_publish_child();
+    /* Clear a print mount left by an earlier instance. */
+    usb_media_unpublish();
+#endif
 #endif
     const char *lang = NULL;
     const char *screenshot_dir = NULL;

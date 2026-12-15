@@ -40,6 +40,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 
 - [Setup, splash timing and panel checks](OPENWRT_STARTUP_2026-12-11.md)
 - [One USB file reviewed and removed in RAM](USB_REVIEW_2026-12-14.md)
+- [USB mounts on the installed image](INSTALLED_USB_MEDIA_2026-12-14.md)
 - [Three stopped transfers and one interactive boot](INTERACTIVE_RAM_2026-12-13.md)
 - [Card selection, leases and simulated formatting](OPENWRT_SD_STORAGE_2026-12-11.md)
 - [Tap and reset measurements on `961ed38`](OPENWRT_25.12.6_DIAGNOSTICS_2026-12-12.md)
