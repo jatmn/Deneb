@@ -210,6 +210,30 @@ The host reports both package sizes and removes the test key and packages
 on exit. No archive member runs. This provides no release signature or
 printer-side authentication.
 
+### Compare a saved Deneb preboot readback
+
+On a Linux host, use the signed update, an independently trusted public
+key and two separate, private 32 MiB whole-chip dumps in flash order.
+The second dump must have been captured before Linux first booted.
+Establish capture timing separately. Keep both dumps outside Git.
+
+```sh
+bash tools/check-image-update.sh --compare-preboot UPDATE.deneb PUBLIC_KEY BEFORE.bin PREBOOT.bin
+```
+
+The checker authenticates the update and checks its board, layout and
+controller file. It compares every signed firmware payload byte starting
+at offset `0x50000`, including the OpenWrt trailer. The bootloader,
+environment, factory data and user partition must match the earlier dump.
+The remaining firmware space, including any separate stock compatibility
+trailer, is unchecked.
+
+Record the payload SHA-256 and the final line on success.
+`payload=changed_to_deneb` means the previous payload differed and the
+later one matches. `payload=unchanged` gives no evidence of a write.
+Neither result proves a clean wipe, a successful boot or
+[recovery to stock](#compare-saved-recovery-dumps).
+
 ## Settings during an in-place update
 
 OpenWrt's normal settings backup includes UCI configuration, Dropbear
