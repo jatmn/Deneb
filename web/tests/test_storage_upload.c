@@ -10,12 +10,20 @@
 
 static int storage_fd;
 static unsigned free_blocks;
+static bool consume_space;
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
     if (fd != storage_fd) return -1;
     *fs = (struct statvfs) { .f_frsize = 4096, .f_bavail = free_blocks };
+    if (consume_space) free_blocks = 255; /* Another writer dips into the reserve. */
     return 0;
 }
+
+#ifdef DENEB_IMAGE_ADMIN
+static char key[UPLOAD_KEY_LEN + 1];
+void api_admin_execute(http_response_t *resp) { (void)resp; assert(0); }
+void api_admin_abandon(http_response_t *resp) { (void)resp; assert(0); }
+#endif
 
 static deneb_sd_state_t storage = DENEB_SD_MISSING;
 static unsigned enroll_attempts, ready_attempts;
@@ -79,10 +87,11 @@ void __wrap_api_print_job_release_upload(const api_print_upload_t *upload)
     __real_api_print_job_release_upload(upload);
 }
 
-static void expect_unavailable(int fd)
+static void expect_status(int fd, const char *status)
 {
     char buf[1024] = {0};
-    assert(read(fd, buf, sizeof(buf) - 1) > 0 && strstr(buf, "503 Service Unavailable"));
+    assert(recv(fd, buf, sizeof(buf) - 1, MSG_WAITALL) > 0);
+    assert(!strncmp(buf, "HTTP/1.1 ", 9) && !strncmp(buf + 9, status, strlen(status)));
     assert(!close(fd));
     assert(!deneb_background_action_running("lock"));
 }
@@ -108,6 +117,10 @@ static void stage(int pair[2])
         "filename=\"job.gcode\"\r\n\r\n; fixture\n\r\n--fixture--\r\n";
     http_request_t req = { .method = "POST", .path = "/api/v1/print_job",
         .is_multipart = 1, .multipart_boundary = "fixture", .content_length = sizeof(body) - 1 };
+#ifdef DENEB_IMAGE_ADMIN
+    req.image_https = 1;
+    memcpy(req.upload_key, key, sizeof(key));
+#endif
     assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair) && !watch_fd(pair[0]));
     assert(!start_upload(pair[0], &req, body, sizeof(body) - 1));
     upload_t *upload = find_upload(pair[0]);
@@ -115,7 +128,31 @@ static void stage(int pair[2])
     upload->request->storage.volume = storage_fd;
     start_print_preparation();
     assert(preparation.upload == upload && !pthread_join(preparation.thread, NULL));
-    assert(preparation.prepared && !access(preparation.files.staged_gcode, F_OK));
+    assert(preparation.prepared == !consume_space);
+    assert(!access(preparation.files.staged_gcode, F_OK));
+#ifdef DENEB_IMAGE_ADMIN
+    /* A refused stage already saved its retryable result. Successful
+     * preparation must hold the claim until the event loop collects it. */
+    assert((preparation.receipt.fd >= 0) == preparation.prepared);
+    if (preparation.prepared) {
+        upload_receipt_t other;
+        assert(upload_claim(storage_fd, key, &other) == 503);
+    }
+#endif
+}
+
+static void collect(void)
+{
+    assert(!collect_print_upload(false));
+#ifdef DENEB_IMAGE_ADMIN
+    if (preparation.upload) {
+        /* A disconnect or card change after staging still needs the receipt worker. */
+        assert(deneb_background_action_running("lock"));
+        assert(!pthread_join(preparation.thread, NULL));
+        assert(!collect_print_upload(false));
+    }
+#endif
+    assert(!preparation.upload && !deneb_background_action_running("lock"));
 }
 
 #define JOB DENEB_PRINT_JOB_SPOOL_DIR "/job.gcode"
@@ -246,12 +283,14 @@ int main(void)
     char tmp[] = "./upload-XXXXXX";
     int pair[2];
     assert(mkdtemp(tmp) && !chdir(tmp));
+#ifndef DENEB_IMAGE_ADMIN
     /* Even with storage ready, the status-only build cannot serve history. */
     http_response_t response = {0};
     storage = DENEB_SD_READY;
     api_deneb_print_jobs_get(&(http_request_t){0}, &response);
     assert(response.status_code == 403);
     free(response.body);
+#endif
     storage = DENEB_SD_MISSING;
     const char *paths[] = {CLUSTER_MATERIALS_PATH, CLUSTER_MATERIALS_PATH "/",
                            CLUSTER_MATERIALS_PATH "/profile"};
@@ -286,7 +325,7 @@ int main(void)
     storage = DENEB_SD_MISSING;
     start(pair);
     assert(!find_upload(pair[0]));
-    expect_unavailable(pair[1]);
+    expect_status(pair[1], "503 Service Unavailable");
 
     /* A browser cancel closes the connection mid-body. The partial body is
      * deleted and the card lease is released. */
@@ -300,20 +339,34 @@ int main(void)
     assert(access(partial, F_OK) && errno == ENOENT);
     assert(!close(pair[1]) && !deneb_background_action_running("lock"));
 
-    /* Disconnect once the worker has staged the file but before collection.
-     * The commit wrapper aborts if the job reaches the print service. */
     assert(!mkdir("card", 0700));
     storage_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     epoll_fd = epoll_create1(EPOLL_CLOEXEC);
     assert(storage_fd >= 0 && epoll_fd >= 0);
+#ifdef DENEB_IMAGE_ADMIN
+    /* Reuse one browser reservation after the space refusal and disconnect. */
+    assert(!upload_reserve(storage_fd, key));
+#endif
+    /* The file fits at preflight but the reserve is gone after copying.
+     * The commit wrapper aborts if any attempt reaches the print service. */
+    consume_space = true;
+    free_blocks = 257;
+    stage(pair);
+    snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
+    collect();
+    expect_status(pair[1], "507 Insufficient Storage");
+    assert(access(partial, F_OK) && errno == ENOENT);
+    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
+
+    /* Disconnect once the worker has staged the file but before collection. */
+    consume_space = false;
     free_blocks = 257;
     stage(pair);
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
     close_client(pair[0]);
     assert(preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
     assert(deneb_background_action_running("lock") && !access(partial, F_OK));
-    assert(!collect_print_upload(false));
-    assert(!preparation.upload && !deneb_background_action_running("lock"));
+    collect();
     assert(access(partial, F_OK) && errno == ENOENT);
     /* Closing the spool descriptor alone makes the /proc path disappear.
      * Removing the empty spool also proves the staged tree is gone. */
@@ -324,8 +377,11 @@ int main(void)
     stage(pair);
     assert(deneb_background_action_running("lock"));
     storage = DENEB_SD_CHANGED;
-    assert(!collect_print_upload(false));
-    expect_unavailable(pair[1]);
+    collect();
+    expect_status(pair[1], "503 Service Unavailable");
+#ifdef DENEB_IMAGE_ADMIN
+    assert(!unlinkat(storage_fd, ".deneb-web-receipts", 0));
+#endif
     assert(!close(epoll_fd) && !close(storage_fd));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
     storage = DENEB_SD_READY;
