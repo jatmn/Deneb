@@ -20,10 +20,48 @@ be32 "0x$(crc32 header)" | dd of=header bs=1 seek=4 conv=notrunc status=none
 path=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
 mkdir -p "root/$(dirname "$path")"
 cp "$here/../motion-controller/stock/cygnus-marlin.hex" "root/$path"
-mksquashfs root fs -noappend -no-progress -processors 1 >/dev/null
-cat header kernel fs info > image
-seal
+mkdir -p root/{usr/bin,usr/sbin,etc/init.d}
+for member in usr/bin/deneb-{printsvc,storage-status,ui,api,mdns,dfsvc} usr/sbin/deneb-motion-firmware-verify \
+              etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc}; do
+    printf 'fixture %s\n' "$member" > "root/$member"
+    chmod 755 "root/$member"
+done
+pack_candidate() {
+    mksquashfs root fs -noappend -no-progress -processors 1 >/dev/null
+    cat header kernel fs info > image
+    seal
+}
+reject_payload() {
+    if bash "$here/check-install-candidate.sh" image raw tree root >log 2>&1; then
+        fail "expected rejection for $1"
+    fi
+    grep -Fq "$1" log || { cat log >&2; fail "expected $1"; }
+}
+member=usr/bin/deneb-printsvc
+mv "root/$member" saved
+pack_candidate
+mv saved "root/$member"
+reject_payload "cannot read SquashFS member: $member"
+pack_candidate
 bash "$here/check-install-candidate.sh" image raw tree
+bash "$here/check-install-candidate.sh" image raw tree root
+mv "root/$member" saved
+reject_payload "expected regular installed file: $member"
+mv saved "root/$member"
+chmod 644 "root/$member"
+reject_payload "installed file is not executable: $member"
+chmod 755 "root/$member"
+# The embedded file has one extra byte after a matching prefix.
+cp -p "root/$member" saved
+head -c -1 saved > "root/$member"
+reject_payload "installed payload mismatch: $member"
+mv saved "root/$member"
+for member in usr/bin/deneb-printsvc etc/init.d/deneb-web usr/sbin/deneb-motion-firmware-verify; do
+    cp -p "root/$member" saved
+    printf 'changed\n' >> "root/$member"
+    reject_payload "installed payload mismatch: $member"
+    mv saved "root/$member"
+done
 if bash "$here/check-install-candidate.sh" image raw raw >log 2>&1; then fail 'wrong DTB'; fi
 grep -q 'unexpected kernel or DTB' log
 openssl genpkey -algorithm ED25519 -out private

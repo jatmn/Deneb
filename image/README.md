@@ -180,6 +180,26 @@ on the installed system, controller recovery and printing still need
 integration and hardware tests. The existing install candidate remains
 restricted to verification.
 
+### Rehearse the full firmware layout
+
+Select only `installed_layout` in the manual image workflow or run
+`bash image/build.sh --installed-layout` with a fresh work directory.
+This includes the installed filesystem checks above. OpenWrt also builds
+a private SquashFS sysupgrade file in the work directory. **Never install
+this file or copy it to recovery media.** The board still marks every
+flash partition read-only. The workflow uploads no artifacts and the
+build exports only the same filesystem and metadata as `--installed-rootfs`.
+
+The rehearsal checks the partition limit, image framing, board metadata,
+controller firmware, compressed kernel and exact device tree. It compares
+the embedded print service, storage tool, UI, API, discovery service,
+Digital Factory connector, controller verifier
+and six startup scripts with the files in the audited build directory.
+`installed_layout_bytes` records the whole candidate size. The gap to
+the partition end is an upper bound on space for storage. Erase-block
+alignment and filesystem overhead reduce usable space. This check cannot
+prove that an installed system boots, retains settings or recovers.
+
 ## Settings during an in-place update
 
 OpenWrt's normal settings backup includes UCI configuration, Dropbear
