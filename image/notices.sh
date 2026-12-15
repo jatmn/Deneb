@@ -111,7 +111,7 @@ linux_text() {
         mkdir "$tmp/linux"
         tar -xf "$REPLY" -C "$tmp/linux" --no-same-owner --no-same-permissions \
             --wildcards '*/LICENSES/*' 2>/dev/null || true
-        linux_licenses=$(find "$tmp/linux" -mindepth 2 -maxdepth 2 -type d -name LICENSES | head -n 1)
+        linux_licenses=$(find "$tmp/linux" -mindepth 2 -maxdepth 2 -type d -name LICENSES -print -quit)
         [[ -n $linux_licenses ]] || die "no LICENSES directory in $archive"
     fi
     # Drop the kernel's metadata header that precedes License-Text:.

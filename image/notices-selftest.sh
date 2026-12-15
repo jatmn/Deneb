@@ -289,10 +289,15 @@ for archive in linux-6.1.tar.xz musl-1.tar.gz util-2.tar.xz tool-1.tar.gz; do
     cmp -s "$tmp/cs/dl/$archive" "$work/dl/$archive" || fail "missing archive $archive"
 done
 [[ $(find "$tmp/cs/dl" -type f | wc -l) == 4 ]] || fail 'unexpected archives'
-tar -tzf "$tmp/cs/openwrt-$openwrt.tar.gz" | grep -Fxq openwrt/package/base-files/Makefile
-tar -tzf "$tmp/cs/openwrt-packages-$feed.tar.gz" | grep -Fxq packages/net/Makefile
-tar -tzf "$tmp/cs/lvgl-$lvgl.tar.gz" | grep -Fxq lvgl/src/lv.c
-if tar -tzf "$tmp/cs/lvgl-$lvgl.tar.gz" | grep -Fq README.md; then fail 'LVGL subset differs from the build'; fi
+# List each archive in full before searching it: grep -q stops reading at
+# the first match, and tar then fails on the closed pipe under pipefail.
+listing=$(tar -tzf "$tmp/cs/openwrt-$openwrt.tar.gz")
+grep -Fxq openwrt/package/base-files/Makefile <<< "$listing" || fail 'OpenWrt tree missing'
+listing=$(tar -tzf "$tmp/cs/openwrt-packages-$feed.tar.gz")
+grep -Fxq packages/net/Makefile <<< "$listing" || fail 'packages feed missing'
+listing=$(tar -tzf "$tmp/cs/lvgl-$lvgl.tar.gz")
+grep -Fxq lvgl/src/lv.c <<< "$listing" || fail 'LVGL sources missing'
+if grep -Fq README.md <<< "$listing"; then fail 'LVGL subset differs from the build'; fi
 cmp -s "$tmp/cs/SOURCE-OFFER.txt" "$tmp/nt/deneb/SOURCE-OFFER.txt"
 for name in deneb-$deneb_rev.tar.gz openwrt.config kernel.config controller-notice.md README.txt; do
     [[ -s $tmp/cs/$name ]] || fail "missing $name"
