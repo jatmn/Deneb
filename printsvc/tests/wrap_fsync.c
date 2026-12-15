@@ -8,10 +8,11 @@ int __real_fsync(int fd);
 
 int __wrap_fsync(int fd)
 {
-    const char *fail_dir = getenv("DENEB_TEST_FAIL_DIR_FSYNC");
-    if (fail_dir && strcmp(fail_dir, "1") == 0) {
+    const char *fault = getenv("DENEB_TEST_FAIL_DIR_FSYNC");
+    if (fault) {
         struct stat st;
-        if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
+        if (fstat(fd, &st) == 0 && ((S_ISDIR(st.st_mode) && !strcmp(fault, "1")) ||
+                                   (S_ISREG(st.st_mode) && !strcmp(fault, "file")))) {
             errno = EIO;
             return -1;
         }

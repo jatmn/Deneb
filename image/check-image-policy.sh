@@ -365,7 +365,7 @@ fi
 # The installed Web service starts its own API after creating the TLS key.
 # Only the installed filesystem advertises the printer to Cura.
 if (( installed )); then
-    for state in setup-v1.complete card.cid web-auth.conf motion-controller-firmware.sha256; do
+    for state in setup-v1.complete card.cid web-auth.conf motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
         if [[ -e $rootfs/etc/deneb/$state || -L $rootfs/etc/deneb/$state ]]; then
             fail "preinstalled owner state: $state"
         fi
@@ -406,6 +406,14 @@ fi
 # the installed path in its database and in a one-line package inventory.
 verifier="$rootfs/usr/sbin/deneb-motion-firmware-verify"
 [[ -f $verifier && ! -L $verifier ]] || fail "expected regular controller verifier"
+if (( installed )); then
+    for marker in '--inspect or --verify-installed' '/dev/ttyS1' '/sys/class/gpio/deneb-avr-reset/value' \
+        '/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex' 'motion-controller-firmware.sha256'; do
+        grep -aFq -- "$marker" "$verifier" || fail "missing installed controller verifier"
+    done
+elif grep -aFq -- '--verify-installed' "$verifier" || [[ $? != 1 ]]; then
+    fail "unexpected installed controller verifier"
+fi
 if (( avr_program )); then
     for marker in '--inspect | --probe | --program-stock | --recover-stock' \
         '76f7ae033620434e99989a02cf73962fa08104a31404522115e60c1131aa6e82' \
@@ -417,13 +425,15 @@ elif grep -aFq -e '--program-stock' -e '--recover-stock' "$verifier" || [[ $? !=
 elif (( avr_probe )); then
     grep -aFq -- '--probe (readback only)' "$verifier" || fail "missing readback-only controller probe"
 else
-    grep -aFq -- '--inspect 3<IMAGE.hex (inspection only)' "$verifier" || fail "missing inspection-only controller verifier"
+    if (( ! installed )); then
+        grep -aFq -- '--inspect 3<IMAGE.hex (inspection only)' "$verifier" || fail "missing inspection-only controller verifier"
+    fi
     if grep -aFq -- '--probe' "$verifier" || [[ $? != 1 ]]; then
         fail "unexpected controller probe"
     fi
 fi
 if grep -aFq -e '--write-flash' -e '--reset' -e '--session' -e '--cache-fd' -e '--baud' "$verifier"; then
-    fail "controller access in RAM verifier"
+    fail "unrestricted controller access in verifier"
 elif [[ $? != 1 ]]; then
     fail "could not inspect controller verifier"
 fi

@@ -3,14 +3,19 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=deneb-avr
 PKG_VERSION:=1
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 PKG_LICENSE:=MPL-2.0
 PKG_BUILD_FLAGS:=no-mips16
 
 include $(INCLUDE_DIR)/package.mk
+include $(TOPDIR)/package/deneb/interactive.mk
 
 DENEB_AVR_MODE:=DENEB_AVR_INSPECT_ONLY
-ifeq ($(DENEB_AVR_MODE),DENEB_AVR_PROGRAM_STOCK)
+ifeq ($(DENEB_INSTALLED),ON)
+  DENEB_AVR_MODE:=DENEB_AVR_VERIFY_INSTALLED
+  DENEB_AVR_FLAGS:=-DDENEB_IMAGE_STORAGE
+endif
+ifneq ($(filter DENEB_AVR_PROGRAM_STOCK DENEB_AVR_VERIFY_INSTALLED,$(DENEB_AVR_MODE)),)
   DENEB_AVR_HASH:=$(TOPDIR)/deneb-src/common/print/sha256.c
 endif
 
@@ -27,7 +32,7 @@ define Build/Prepare
 endef
 
 define Build/Compile
-	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) -D$(DENEB_AVR_MODE) -I$(TOPDIR)/deneb-src/common/print $(TARGET_LDFLAGS) \
+	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) -D$(DENEB_AVR_MODE) $(DENEB_AVR_FLAGS) -I$(TOPDIR)/deneb-src/common/print $(TARGET_LDFLAGS) \
 		-o $(PKG_BUILD_DIR)/deneb-motion-firmware-verify $(PKG_BUILD_DIR)/motion_firmware_verify.c $(DENEB_AVR_HASH)
 endef
 

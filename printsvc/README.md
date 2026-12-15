@@ -208,6 +208,37 @@ low. It reports the ATmega2560 signature separately before comparing
 each byte specified in the HEX. It cannot program flash or update a
 receipt.
 
+#### Installed controller receipt
+
+Only the installed filesystem builds the verifier with
+`DENEB_AVR_VERIFY_INSTALLED`. It accepts `--inspect` for offline checks
+and `--verify-installed` for supervised readback. It has no flash writer
+or startup hook. The supervisor must supply the same UART and GPIO
+descriptors as the RAM probe and the installed stock HEX on fd 3. The
+verifier checks all three bindings, the file digest and the parsed
+application before reset. The controller must return the ATmega2560
+signature and match all 281 application pages, including 120 zero bytes
+at the end. The bootloader region is outside this comparison.
+
+Only after a successful leave reply and UART restoration does the verifier
+write the first receipt in `/etc/deneb` while holding both serial locks.
+It syncs a private staging file, renames it without replacing an existing
+entry, then syncs the directory. Stop for review on any failure. A running
+service stays latched in its existing fault state.
+
+- Exit 14 means the receipt directory failed validation or the verifier
+  could not write the receipt.
+- Exit 16 means the receipt is visible but its persistence is uncertain.
+- Exit 17 means a receipt or staging entry already exists. The verifier
+  leaves it in place. If present at the initial check, it blocks reset.
+
+**HOST only.** The simulated readback checks the handoff to the service's
+receipt reader. The installed kernel still needs the named reset export.
+First-install programming, supervised reset and readback, recovery and
+subsequent service startup still need separate hardware acceptance.
+
+#### Manual RAM programmer
+
 The separate [manual RAM programmer](../image/README.md#step-3-stock-application-programmer)
 uses `DENEB_AVR_PROGRAM_STOCK`. Every operation requires the exact
 parsed stock application on fd 3. For live operations it also compares

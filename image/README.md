@@ -148,6 +148,14 @@ build, audits and settings rehearsal without uploading the filesystem or
 generating the RAM image inventory. This profile permits a host toolchain
 cache and requires a fresh target build.
 
+The build checks the raw kernel and compiled printer device tree separately
+in the work directory. The installed layout requires Ethernet and the
+switch, plus a fixed controller reset output on GPIO 17 that starts low
+(released). The display, touch and passive reset button checks still apply.
+All flash partitions stay read-only. The kernel and device tree stay out of
+the exported filesystem archive. Only the wired preview requires the
+extra memory sampling counters.
+
 The startup links select the full print service with microSD diagnostics,
 the touchscreen with first-run setup and saved settings, the HTTPS Web
 service and Cura discovery. The Web service starts the API. SSH and
@@ -158,10 +166,12 @@ has no receipt, so the service publishes a `controller_unverified` fault
 and refuses commands. It does the same if the file or receipt cannot be
 checked. The service cannot create a receipt or run the old programmer.
 
-This check compares local files only. It cannot establish which firmware
-is running on the controller. A trusted way to verify the controller and
-record that result is still required before first use. Do not create a
-receipt from the bundled file to enable motion.
+The startup check compares local files only. The installed profile also
+includes a [manual readback verifier](../printsvc/README.md#installed-controller-receipt)
+that can create the first receipt after a complete controller comparison.
+It never runs at boot. The host tests use a simulated controller. The
+installer still needs to program the board and supervise verification
+on hardware. Do not create a receipt from the bundled file to enable motion.
 
 The filesystem check rejects preview components, preloaded owner state,
 unexpected service startup and missing or changed macros. Booting from
@@ -176,7 +186,9 @@ OpenWrt's normal settings backup includes UCI configuration, Dropbear
 keys and the system password file. The [Deneb settings list](files/lib/upgrade/keep.d/deneb)
 adds the setup marker, card receipt, Web sign-in settings, TLS identity,
 Web visibility link and enabled SSH startup links. Keep these archives
-private. Card files remain on the card.
+private. Card files remain on the card. The controller receipt and its
+staging file stay out of the settings list. The updated system must
+verify the controller again before normal service startup.
 
 The [host rehearsal](../tools/check-image-update-selftest.sh) restores
 synthetic settings with SSH both on and off. It uses the current Web

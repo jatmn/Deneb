@@ -749,9 +749,10 @@ for dts_file in "${dts_files[@]}"; do
     cp -- "$dts_file" "$work_dir/target/linux/ramips/dts/"
 done
 
-if (( avr_probe || avr_program )); then
+if (( avr_probe || avr_program || installed_rootfs )); then
     cat "$script_dir/avr-probe.dtsi" >> "$ramips/dts/mt7628an_ultimaker_um2-connect.dts"
-elif (( ethernet_ram )); then
+fi
+if (( ethernet_ram || installed_rootfs )); then
     cat "$script_dir/ethernet-ram.dtsi" >> "$ramips/dts/mt7628an_ultimaker_um2-connect.dts"
 fi
 
@@ -794,6 +795,7 @@ record_stage world "$t0"
 # 7. Run mandatory post-build audits on the finished rootfs and manifest.
 t0=$(date +%s)
 rootfs_dir="$work_dir/build_dir/target-mipsel_24kc_musl/root-ramips"
+kernel_build_dir="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8"
 target_bin_dir="$work_dir/bin/targets/ramips/mt76x8"
 
 if [ ! -d "$rootfs_dir" ]; then
@@ -808,7 +810,7 @@ fi
 shopt -s nullglob
 manifests=("$target_bin_dir"/*ultimaker_um2-connect*.manifest)
 images=("$target_bin_dir"/*ultimaker_um2-connect*initramfs-ramboot.bin)
-dtc_candidates=("$work_dir"/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/linux-*/scripts/dtc/dtc)
+dtc_candidates=("$kernel_build_dir"/linux-*/scripts/dtc/dtc)
 shopt -u nullglob
 
 if [ "${#manifests[@]}" -ne 1 ]; then
@@ -836,29 +838,36 @@ if (( ethernet_ram || installed_rootfs )); then
     done
 fi
 
+if [ "${#dtc_candidates[@]}" -ne 1 ] || [ ! -x "${dtc_candidates[0]}" ]; then
+    printf 'FAIL: expected 1 built OpenWrt dtc binary under %s, found %d\n' \
+        "$kernel_build_dir" "${#dtc_candidates[@]}" >&2
+    exit 1
+fi
+dtc_bin=${dtc_candidates[0]}
+dtb_file="$kernel_build_dir/image-mt7628an_ultimaker_um2-connect.dtb"
+# OpenWrt v25.12.6 include/kernel.mk defines LINUX_KERNEL here. Kernel/CopyImage
+# in include/kernel-defaults.mk converts linux-*/vmlinux (ELF) to this raw
+# file with objcopy -O binary. The stripped ELF is vmlinux.elf.
+raw_kernel="$kernel_build_dir/vmlinux"
 if (( installed_rootfs )); then
     # The pinned OpenWrt Image/mkfs/targz produces the filesystem alone.
-    archive="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/root.targz"
+    archive="$kernel_build_dir/root.targz"
     if (( ${#images[@]} )) || [[ ! -s $archive || -L $archive ]]; then
         echo 'FAIL: expected only an installed filesystem archive' >&2
         exit 1
     fi
     tar -tzf "$archive" >/dev/null
+    # Check the board and drivers in place. Never join or export these files.
+    bash "$script_dir/check-ramboot.sh" --installed-components \
+        --kernel "$raw_kernel" --dtb "$dtb_file" --dtc "$dtc_bin"
 else
     if [ "${#images[@]}" -ne 1 ]; then
         printf 'FAIL: expected 1 ultimaker_um2-connect initramfs RAM-boot image in %s, found %d\n' \
             "$target_bin_dir" "${#images[@]}" >&2
         exit 1
     fi
-    if [ "${#dtc_candidates[@]}" -ne 1 ] || [ ! -x "${dtc_candidates[0]}" ]; then
-        printf 'FAIL: expected 1 built OpenWrt dtc binary under %s, found %d\n' \
-            "$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8" "${#dtc_candidates[@]}" >&2
-        exit 1
-    fi
     ramboot_image=${images[0]}
-    kernel_bin="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/vmlinux-initramfs"
-    dtb_file="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/image-mt7628an_ultimaker_um2-connect.dtb"
-    dtc_bin=${dtc_candidates[0]}
+    kernel_bin="$raw_kernel-initramfs"
 
     if [ ! -s "$kernel_bin" ]; then
         printf 'FAIL: raw initramfs kernel binary not found or empty: %s\n' "$kernel_bin" >&2
@@ -892,7 +901,7 @@ else
         [[ ${#candidates[@]} == 1 ]] || { echo 'FAIL: expected one printer SquashFS image' >&2; exit 1; }
         # Verify the actual compressed kernel against this build and the DTB
         # already audited in the sibling RAM image. Never execute the payload.
-        bash "$repo_root/tools/check-install-candidate.sh" "${candidates[0]}" "${kernel_bin%-initramfs}" "$dtb_file"
+        bash "$repo_root/tools/check-install-candidate.sh" "${candidates[0]}" "$raw_kernel" "$dtb_file"
     fi
 fi
 
