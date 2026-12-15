@@ -123,5 +123,14 @@
   "web.upload.free": "microSD 卡可用打印空间：",
   "web.upload.free_unknown": "可用打印空间未知。打印机会在收到文件时检查。",
   "web.upload.too_large": "此 G-code 文件大于可用打印空间。未发送任何内容。",
-  "web.upload.may_not_fit": "解压后的 G-code 可能放不下可用打印空间。打印机会在收到文件时检查。"
+  "web.upload.may_not_fit": "解压后的 G-code 可能放不下可用打印空间。打印机会在收到文件时检查。",
+  "web.sd.warning": "格式化会清除整张存储卡：打印文件、打印历史、材料目录、日志以及卡上的所有其他文件。",
+  "web.sd.format": "格式化 microSD",
+  "web.sd.disabled": "此版本不提供格式化功能。",
+  "web.sd.confirm": "清除整张 microSD 卡？打印文件、打印历史、材料目录、日志以及卡上的所有其他文件都将丢失。",
+  "web.sd.cancelled": "未清除任何内容。",
+  "web.sd.running": "正在格式化。请勿关闭打印机。",
+  "web.sd.done": "存储卡已格式化，可以使用。",
+  "web.sd.busy": "现在无法格式化。请检查存储卡，并等待打印、上传或停止完成。",
+  "web.sd.failed": "格式化失败。请重新格式化或使用其他存储卡。"
 }

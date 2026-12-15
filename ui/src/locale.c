@@ -19,7 +19,7 @@
 #define LOCALE_DIR      "/etc/deneb/locales"
 #endif
 #define MAX_FILE_SIZE   32768
-#define MAX_ENTRIES     352
+#define MAX_ENTRIES     384
 #define MAX_KEY_LEN     48
 #define MAX_VAL_LEN     128
 #define MAX_LANG_LEN    16
@@ -372,6 +372,18 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"digital_factory.status_disconnect_failed", "Disconnect failed"},
     {"usb.busy", "Close Print from USB, then try again."},
     {"usb.read_failed", "USB read failed. Check the drive and try again."},
+    {"admin.format", "Reformat microSD"},
+    {"admin.format_note", "Reformatting erases the whole card, including print files, logs and your own files."},
+    {"format.scope", "Erase the whole microSD card? Print files, print history, material catalog, logs and all your other files on it are lost."},
+    {"format.confirm", "Erase and format"},
+    {"format.after", "No print or upload can start until formatting ends."},
+    {"format.checking", "Checking the card..."},
+    {"format.disabled", "Formatting is not available in this build."},
+    {"format.unavailable", "Cannot format now. Check the card and finish any print, upload or Stop, then open this page again."},
+    {"format.expired", "Confirmation expired. Open this page again."},
+    {"format.running", "Formatting. Do not switch off or remove the card."},
+    {"format.done", "Card formatted and ready."},
+    {"format.failed", "Formatting failed. Format again or use another card."},
 };
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };

@@ -123,5 +123,14 @@
   "web.upload.free": "Vrije printopslag op de microSD-kaart:",
   "web.upload.free_unknown": "Vrije printopslag onbekend. De printer controleert bij ontvangst van het bestand.",
   "web.upload.too_large": "Dit G-code-bestand is groter dan de vrije printopslag. Er is niets verzonden.",
-  "web.upload.may_not_fit": "De uitgepakte G-code past mogelijk niet in de vrije printopslag. De printer controleert bij ontvangst van het bestand."
+  "web.upload.may_not_fit": "De uitgepakte G-code past mogelijk niet in de vrije printopslag. De printer controleert bij ontvangst van het bestand.",
+  "web.sd.warning": "Formatteren wist de hele kaart: printbestanden, printgeschiedenis, materiaalcatalogus, logs en al je andere bestanden erop.",
+  "web.sd.format": "microSD formatteren",
+  "web.sd.disabled": "Formatteren is niet beschikbaar in deze versie.",
+  "web.sd.confirm": "De hele microSD-kaart wissen? Printbestanden, printgeschiedenis, materiaalcatalogus, logs en al je andere bestanden erop gaan verloren.",
+  "web.sd.cancelled": "Er is niets gewist.",
+  "web.sd.running": "Bezig met formatteren. Zet de printer niet uit.",
+  "web.sd.done": "Kaart geformatteerd en klaar.",
+  "web.sd.busy": "Formatteren kan nu niet. Controleer de kaart en rond een print, upload of stop af.",
+  "web.sd.failed": "Formatteren mislukt. Formatteer opnieuw of gebruik een andere kaart."
 }

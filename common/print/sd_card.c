@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
 #include <sys/syscall.h>
@@ -522,8 +523,56 @@ static deneb_sd_state_t accept_first(const char *expected)
     return publish_receipt(cid, NULL, -1);
 }
 
-#ifdef DENEB_SD_FORMAT_FIXTURE
+#if defined(DENEB_SD_FORMAT_FIXTURE) || defined(DENEB_SD_FORMAT_BACKEND)
 #include "sd_card_format.h"
+#endif
+
+int deneb_sd_format_lock(void)
+{
+    return deneb_background_action_exclusive(SD_LOCK);
+}
+
+/* No image build has a block-device backend: no partition writer and no
+ * mkfs. Until one exists and is proven on disposable media, both screens
+ * show the option as unavailable and nothing here can erase a card. */
+#ifdef DENEB_SD_FORMAT_BACKEND
+bool DENEB_SD_FORMAT_BACKEND(void *ctx, format_step_t step, uint64_t diskseq,
+                             const deneb_sd_layout_t *layout);
+
+bool deneb_sd_format_supported(void)
+{
+    return true;
+}
+
+uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
+{
+    return offer_format(layout);
+}
+
+deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
+{
+    if (!execute_confirmed(token, lock, DENEB_SD_FORMAT_BACKEND, NULL))
+        return DENEB_SD_UNKNOWN;
+    return deneb_sd_inspect(NULL, false);
+}
+#else
+bool deneb_sd_format_supported(void)
+{
+    return false;
+}
+
+uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
+{
+    *layout = (deneb_sd_layout_t){0};
+    return 0;
+}
+
+deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
+{
+    (void)token;
+    (void)lock;
+    return DENEB_SD_UNKNOWN;
+}
 #endif
 
 /* The single-threaded UI holds one offer. Neither identity appears in the

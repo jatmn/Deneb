@@ -391,6 +391,29 @@ overlay through the filesystem. They never write a flash device. Enabling
 the steps needs proven recovery, that command and an owner decision. See
 the [host checks and open items](../docs/evidence/IMAGE_FACTORY_RESET_2026-12-14.md).
 
+## Reformatting the microSD card
+
+Formatting is unavailable in every image. The installed image offers
+**Reformat microSD** under **Settings → Access and storage** on the
+touchscreen and on the **Settings** page of the Web UI over HTTPS. Both
+show a red warning that the whole card is erased: print files, print
+history, the material catalog, logs and the owner's other files. Both
+report that formatting is not available in this build, because no image
+has a block-device backend that writes the partition table and creates
+the filesystems.
+
+The operation has one owner, [`sd_card.c`](../common/print/sd_card.c). It
+offers a single-use confirmation bound to the card it found, and formats
+only with that confirmation while the caller holds the exclusive
+maintenance lock. The lock keeps print admission, uploads and other card
+work out until the card has Deneb's layout (a 1 GiB log partition and a
+print-file partition with the rest) and is accepted again, without a
+restart. Both screens refuse during a print, pause, error or pending
+Stop, and while an upload holds the card. The Web route needs HTTPS and
+the same paired or signed-in session as the other settings, and formats
+only after a second request carrying the confirmation. See the
+[host checks and open items](../docs/evidence/SD_CARD_REFORMAT_2026-12-14.md).
+
 ## Step 4 first-install development
 
 The manual `install_candidate` workflow input (locally

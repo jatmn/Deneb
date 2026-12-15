@@ -123,5 +123,14 @@
   "web.upload.free": "Espace d’impression libre sur la carte microSD :",
   "web.upload.free_unknown": "Espace d’impression libre inconnu. L’imprimante vérifie à la réception du fichier.",
   "web.upload.too_large": "Ce fichier G-code dépasse l’espace d’impression libre. Rien n’a été envoyé.",
-  "web.upload.may_not_fit": "Le G-code décompressé risque de ne pas tenir dans l’espace d’impression libre. L’imprimante vérifie à la réception du fichier."
+  "web.upload.may_not_fit": "Le G-code décompressé risque de ne pas tenir dans l’espace d’impression libre. L’imprimante vérifie à la réception du fichier.",
+  "web.sd.warning": "Le formatage efface toute la carte : fichiers d'impression, historique, catalogue de matériaux, journaux et tous vos autres fichiers.",
+  "web.sd.format": "Formater la microSD",
+  "web.sd.disabled": "Le formatage n'est pas disponible dans cette version.",
+  "web.sd.confirm": "Effacer toute la carte microSD ? Les fichiers d'impression, l'historique, le catalogue de matériaux, les journaux et tous vos autres fichiers seront perdus.",
+  "web.sd.cancelled": "Rien n'a été effacé.",
+  "web.sd.running": "Formatage en cours. N'éteignez pas l'imprimante.",
+  "web.sd.done": "Carte formatée et prête.",
+  "web.sd.busy": "Formatage impossible pour l'instant. Vérifiez la carte et terminez toute impression, tout envoi ou tout arrêt.",
+  "web.sd.failed": "Échec du formatage. Formatez à nouveau ou utilisez une autre carte."
 }

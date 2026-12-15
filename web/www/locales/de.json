@@ -123,5 +123,14 @@
   "web.upload.free": "Freier Druckspeicher auf der microSD-Karte:",
   "web.upload.free_unknown": "Freier Druckspeicher unbekannt. Der Drucker prüft beim Empfang der Datei.",
   "web.upload.too_large": "Diese G-Code-Datei ist größer als der freie Druckspeicher. Nichts wurde gesendet.",
-  "web.upload.may_not_fit": "Der entpackte G-Code passt eventuell nicht in den freien Druckspeicher. Der Drucker prüft beim Empfang der Datei."
+  "web.upload.may_not_fit": "Der entpackte G-Code passt eventuell nicht in den freien Druckspeicher. Der Drucker prüft beim Empfang der Datei.",
+  "web.sd.warning": "Formatieren löscht die ganze Karte: Druckdateien, Druckverlauf, Materialkatalog, Logs und alle anderen Dateien darauf.",
+  "web.sd.format": "microSD formatieren",
+  "web.sd.disabled": "Formatieren ist in dieser Version nicht verfügbar.",
+  "web.sd.confirm": "Die ganze microSD-Karte löschen? Druckdateien, Druckverlauf, Materialkatalog, Logs und alle anderen Dateien darauf gehen verloren.",
+  "web.sd.cancelled": "Nichts wurde gelöscht.",
+  "web.sd.running": "Wird formatiert. Drucker nicht ausschalten.",
+  "web.sd.done": "Karte formatiert und bereit.",
+  "web.sd.busy": "Formatieren jetzt nicht möglich. Karte prüfen und Druck, Upload oder Stopp abschließen.",
+  "web.sd.failed": "Formatieren fehlgeschlagen. Erneut formatieren oder eine andere Karte verwenden."
 }
