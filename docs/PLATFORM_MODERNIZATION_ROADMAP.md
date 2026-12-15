@@ -185,15 +185,18 @@ Pending as of 2026-12-15, all left open by the [factory reset steps](evidence/IM
   would write the controller's EEPROM. Until the owner approves a
   command, the reset prompt never offers Confirm.
 - **Lock after a failed step.** If a reset step fails, the touchscreen
-  keeps the exclusive maintenance lock for the rest of its process. The
-  lock is released when that process exits: a printer restart, or a procd
-  respawn of the touchscreen. While it is held, print jobs and uploads
-  cannot take their shared card leases. SSH is off only if the failure
-  came after the first step switched it off. Decide whether to keep the
-  lock, or to release it with a service warning.
+  keeps the exclusive maintenance lock for the rest of its process.
+  While it is held, print jobs and uploads cannot take their shared card
+  leases. The lock is released when that process exits. A procd respawn
+  of the touchscreen does not take the lock again, so after a crash or
+  respawn printing and uploads can start again on a half-reset printer
+  without a printer restart. SSH may be on or off after a failure: the
+  first step saves the preference, disables and stops Dropbear, and can
+  fail after any of these. Decide whether to keep the lock, to release it
+  with a service warning, or to keep it across a respawn.
 - **Enabling reset in images.** No image links the reset steps. Enable
-  them only after recovery is proven on hardware (step 2) and the
-  controller command above is decided.
+  them only after recovery is proven on hardware (step 2) and both the
+  controller command and the lock policy above are decided.
 
 Engineering choices include driver selection, linking, storage layout and
 the handoff to both installer menus. Measure and record the choices in
