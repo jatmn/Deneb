@@ -477,7 +477,7 @@ void api_deneb_notices_get(const http_request_t *req, http_response_t *resp)
 #ifdef DENEB_IMAGE_STORAGE
     deneb_update_notice_t update;
     int dir = open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (dir >= 0 && deneb_update_notice_read(dir, DENEB_VERSION, &update) == 1) {
+    if (dir >= 0 && deneb_update_notice_read(dir, &update) == 1) {
         json_key(&w, "update");
         json_obj_open(&w);
         json_str(&w, "version", update.version);

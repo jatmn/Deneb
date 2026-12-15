@@ -251,7 +251,7 @@ Clients using additional touchscreen labels must bundle the matching
   used as the history entry's `finished_at`. The record is saved only
   when progress moves, so after a pause it can be much older than the
   interruption. `update` is reported by the installed image only, for
-  the running version.
+  the running version in `/etc/deneb/version`.
 - `POST /api/v1/deneb/notices/dismiss` (authenticated) — body
   `{"notice":"print_interrupted"}` or, on the installed image,
   `{"notice":"update"}`. Replies 200 `Dismissed`, 400 for a missing or

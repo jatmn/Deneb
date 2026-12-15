@@ -68,15 +68,22 @@ because it never reaches the controller. The Web API adds
 ([WEB_UI.md](../WEB_UI.md#deneb-extensions)); SSE carries
 `print_interrupted`.
 
-**Update notice.** The touchscreen compares its compiled version with
-`/etc/deneb/booted-version` once per start
-([`update_notice.c`](../../common/print/update_notice.c)). A different
-version writes `/etc/deneb/update-notice` first, then the new version. A
-missing or unreadable version file means a first start: the version is
-recorded and nothing is shown. In-place updates keep `booted-version`
+**Update notice.** Once per start, the touchscreen reads the running
+version from the image's `/etc/deneb/version`, the file
+[`image/version.sh`](../../image/version.sh) names and the image build
+checks against the programs. It compares that version with
+`/etc/deneb/booted-version`
+([`update_notice.c`](../../common/print/update_notice.c)). The Web API
+reads the same file. Without a valid version file, as on a host build,
+nothing is shown or recorded. A different version writes
+`/etc/deneb/update-notice` first, then the new version. A missing or
+unreadable `booted-version` means a first start: the version is recorded
+and nothing is shown. In-place updates keep `booted-version` but not the
+old image's `version`
 ([keep list](../../image/files/lib/upgrade/keep.d/deneb)); first
-installation and factory reset wipe it, so neither shows a notice. A
-notice for another version is removed. **Dismiss** removes the file.
+installation and factory reset wipe `booted-version`, so neither shows a
+notice. A notice for another version is removed. **Dismiss** removes the
+file.
 
 **Screen.** [`screen_notice.c`](../../ui/src/screens/screen_notice.c)
 opens from the main loop when a notice is pending, but not over setup,
@@ -139,6 +146,7 @@ size was not measured.
 - `build/ci-ui` (`BACKEND_COMM_STUB=ON`): 26 of 26 passed. The new
   [`deneb-notice-tests`](../../ui/tests/test_notice.c) cover:
   - a first start, the same version, and a new version;
+  - a missing, invalid, linked or directory version file;
   - a respawn before dismissal, dismissal, and factory reset;
   - torn, corrupt and empty version records;
   - ignored staging files and a stale notice;
@@ -147,11 +155,13 @@ size was not measured.
   - dismissal sends only `DISMISS_NOTICE {}`;
   - a refused dismissal keeps the screen;
   - no reopening while the next status frame is pending.
-  Four mutations were caught. The main-loop test checks that a notice
+  Eleven mutations were caught. The main-loop test checks that a notice
   opens once and a print conflict still comes first. The factory reset
   test checks that the records go and that similar owner files remain.
 - The interactive image, RAM preview and status-only touchscreen builds
-  compiled. The image update and image policy self-tests passed.
+  compiled. The image update and image policy self-tests passed. The
+  update self-test also checks that an in-place update leaves the old
+  image's `/etc/deneb/version` behind.
 
 ## Limits
 

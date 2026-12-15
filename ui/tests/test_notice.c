@@ -63,50 +63,75 @@ static void expect_booted(int dir, const char *version)
     assert(!strcmp(value, version));
 }
 
+/* The image's version file, as image/build.sh writes it. */
+static void running(int dir, const char *version)
+{
+    char text[128];
+    snprintf(text, sizeof(text), "%s\n", version);
+    put(dir, DENEB_IMAGE_VERSION_NAME, text);
+}
+
+static int check(int dir, const char *version, deneb_update_notice_t *n)
+{
+    running(dir, version);
+    return deneb_update_notice_check(dir, n);
+}
+
+static int notice_for(int dir, const char *version, deneb_update_notice_t *n)
+{
+    running(dir, version);
+    return deneb_update_notice_read(dir, n);
+}
+
 static void test_update_records(int dir)
 {
     deneb_update_notice_t n;
 
     /* First start after installation or factory reset: silent. */
     memset(&n, 0x5a, sizeof(n));
-    assert(deneb_update_notice_check(dir, "1.0.0", &n) == 0);
+    assert(check(dir, "1.0.0", &n) == 0);
     expect_booted(dir, "1.0.0");
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
-    assert(deneb_update_notice_check(dir, "1.0.0", &n) == 0);
+    assert(check(dir, "1.0.0", &n) == 0);
 
     /* A newer image shows one notice naming both versions. */
-    assert(deneb_update_notice_check(dir, "1.1.0", &n) == 1);
+    assert(check(dir, "1.1.0", &n) == 1);
     assert(!strcmp(n.version, "1.1.0") && !strcmp(n.previous, "1.0.0"));
     expect_booted(dir, "1.1.0");
     /* A touchscreen respawn before dismissal shows it again. */
     memset(&n, 0, sizeof(n));
-    assert(deneb_update_notice_check(dir, "1.1.0", &n) == 1);
+    assert(check(dir, "1.1.0", &n) == 1);
     assert(!strcmp(n.version, "1.1.0") && !strcmp(n.previous, "1.0.0"));
-    assert(deneb_update_notice_read(dir, "1.1.0", NULL) == 1);
-    assert(deneb_update_notice_read(dir, "1.0.0", NULL) == 0);
-    assert(deneb_update_notice_read(dir, NULL, NULL) == 0);
+    assert(notice_for(dir, "1.1.0", NULL) == 1);
+    assert(notice_for(dir, "1.0.0", NULL) == 0);
+    /* Without the image's version file nothing is shown or recorded. */
+    assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
+    assert(deneb_update_notice_read(dir, &n) == 0);
+    assert(deneb_update_notice_check(dir, &n) == 0);
+    assert(exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    expect_booted(dir, "1.1.0");
 
     /* Dismissal removes it for good. */
     assert(!deneb_update_notice_dismiss(dir) && !exists(dir, DENEB_UPDATE_NOTICE_NAME));
     assert(!deneb_update_notice_dismiss(dir));
-    assert(deneb_update_notice_check(dir, "1.1.0", &n) == 0);
-    assert(deneb_update_notice_read(dir, "1.1.0", &n) == 0);
+    assert(check(dir, "1.1.0", &n) == 0);
+    assert(notice_for(dir, "1.1.0", &n) == 0);
 
     /* Factory reset wipes both files: the next start is a first start. */
     assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
-    assert(deneb_update_notice_check(dir, "1.2.0", &n) == 0);
+    assert(check(dir, "1.2.0", &n) == 0);
     expect_booted(dir, "1.2.0");
 
     /* A torn or corrupt version record is replaced without a notice. */
     put(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=0.9.0\n");
-    assert(deneb_update_notice_check(dir, "1.2.0", &n) == 0);
+    assert(check(dir, "1.2.0", &n) == 0);
     expect_booted(dir, "1.2.0");
     put(dir, DENEB_BOOTED_VERSION_NAME, "garbage\nversion=0.9.0\nend=1\n");
-    assert(deneb_update_notice_check(dir, "1.2.0", &n) == 0);
+    assert(check(dir, "1.2.0", &n) == 0);
     put(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=\nend=1\n");
-    assert(deneb_update_notice_check(dir, "1.2.0", &n) == 0);
+    assert(check(dir, "1.2.0", &n) == 0);
     put(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=0.9");
-    assert(deneb_update_notice_check(dir, "1.2.0", &n) == 0);
+    assert(check(dir, "1.2.0", &n) == 0);
     expect_booted(dir, "1.2.0");
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
 
@@ -115,35 +140,62 @@ static void test_update_records(int dir)
         "deneb-booted-version 1\nversion=0.1.0\nend=1\n");
     put(dir, "." DENEB_UPDATE_NOTICE_NAME ".tmp",
         "deneb-update-notice 1\nversion=1.2.0\nprevious=0.1.0\nend=1\n");
-    assert(deneb_update_notice_check(dir, "1.2.0", &n) == 0);
+    assert(check(dir, "1.2.0", &n) == 0);
     assert(!exists(dir, "." DENEB_BOOTED_VERSION_NAME ".tmp"));
     assert(!exists(dir, "." DENEB_UPDATE_NOTICE_NAME ".tmp"));
 
     /* A notice for another version is stale: removed, never shown. */
     put(dir, DENEB_UPDATE_NOTICE_NAME,
         "deneb-update-notice 1\nversion=1.1.0\nprevious=1.0.0\nend=1\n");
-    assert(deneb_update_notice_read(dir, "1.2.0", &n) == 0);
-    assert(deneb_update_notice_check(dir, "1.2.0", &n) == 0);
+    assert(notice_for(dir, "1.2.0", &n) == 0);
+    assert(check(dir, "1.2.0", &n) == 0);
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
 
     /* A crash after the notice but before the version record repeats the
      * step with the same result. */
     put(dir, DENEB_UPDATE_NOTICE_NAME,
         "deneb-update-notice 1\nversion=1.3.0\nprevious=1.2.0\nend=1\n");
-    assert(deneb_update_notice_check(dir, "1.3.0", &n) == 1);
+    assert(check(dir, "1.3.0", &n) == 1);
     assert(!strcmp(n.version, "1.3.0") && !strcmp(n.previous, "1.2.0"));
     expect_booted(dir, "1.3.0");
 
     /* An undismissed notice gives way to the next update's notice. */
-    assert(deneb_update_notice_check(dir, "1.4.0", &n) == 1);
+    assert(check(dir, "1.4.0", &n) == 1);
     assert(!strcmp(n.version, "1.4.0") && !strcmp(n.previous, "1.3.0"));
     assert(!deneb_update_notice_dismiss(dir));
 
-    /* A missing version or an unreadable directory changes nothing. */
-    assert(deneb_update_notice_check(dir, "", &n) == -1);
-    assert(deneb_update_notice_check(dir, NULL, &n) == -1);
-    assert(deneb_update_notice_check(-1, "9.9.9", &n) == -1);
+    /* An invalid version file or an unreadable directory changes nothing. */
+    static const char *const invalid[] = {
+        "", "\n", "1.5.0", "1.5.0\n\n", "1.5 0\n", "1.5.0/\n", "1.5.0\r\n",
+        "1234567890123456789012345678901234567890123456789012345678901234\n",
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        put(dir, DENEB_IMAGE_VERSION_NAME, invalid[i]);
+        assert(deneb_update_notice_check(dir, &n) == 0);
+        assert(deneb_update_notice_read(dir, &n) == 0);
+    }
+    int fd = openat(dir, DENEB_IMAGE_VERSION_NAME, O_WRONLY | O_TRUNC | O_CLOEXEC);
+    assert(fd >= 0 && write(fd, "1.5\0.0\n", 7) == 7 && !close(fd));
+    assert(deneb_update_notice_check(dir, &n) == 0);
+    char version[64];
+    /* The longest accepted version fills the buffer. */
+    put(dir, DENEB_IMAGE_VERSION_NAME,
+        "123456789012345678901234567890123456789012345678901234567890123\n");
+    assert(deneb_update_notice_version(dir, version) == 1 && strlen(version) == 63);
+    assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
+    put(dir, "other-version", "1.5.0\n");
+    assert(!symlinkat("other-version", dir, DENEB_IMAGE_VERSION_NAME));
+    assert(deneb_update_notice_version(dir, version) == -2 && !version[0]);
+    assert(deneb_update_notice_check(dir, &n) == 0);
+    assert(!unlinkat(dir, "other-version", 0));
+    assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
+    assert(!mkdirat(dir, DENEB_IMAGE_VERSION_NAME, 0700));
+    assert(deneb_update_notice_check(dir, &n) == 0);
+    assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, AT_REMOVEDIR));
+    running(dir, "9.9.9");
+    assert(deneb_update_notice_check(-1, &n) == -1);
     expect_booted(dir, "1.4.0");
+    assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
 }
 
 static lv_obj_t *dismiss_button(lv_obj_t *page)
@@ -223,12 +275,14 @@ static void test_interrupted_screen(void)
 
 static void test_update_screen(int dir)
 {
+    /* The running version comes from the image's version file. */
+    running(dir, "0.0.0-test+0123456789ab");
     booted(dir, "0.0.1-old");
     notice_screen_check_update();
     assert(notice_screen_pending());
     lv_obj_t *page = screen_notice.create();
     char expected[256];
-    locale_format_ss(expected, sizeof(expected), "notice.updated_fmt", DENEB_VERSION, "0.0.1-old");
+    locale_format_ss(expected, sizeof(expected), "notice.updated_fmt", "0.0.0-test+0123456789ab", "0.0.1-old");
     assert(!strcmp(body_text(page, 0), expected));
     lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
     assert(pops == 3 && sends == 3); /* Nothing goes to the print service. */
@@ -238,7 +292,7 @@ static void test_update_screen(int dir)
     /* The next touchscreen start shows nothing. */
     notice_screen_check_update();
     assert(!notice_screen_pending());
-    expect_booted(dir, DENEB_VERSION);
+    expect_booted(dir, "0.0.0-test+0123456789ab");
 }
 
 int main(void)
@@ -257,7 +311,8 @@ int main(void)
     test_interrupted_screen();
     test_update_screen(dir);
 
-    assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0) && !close(dir));
+    assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0) && !unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
+    assert(!close(dir));
     assert(!rmdir(DENEB_UPDATE_NOTICE_DIR) && !chdir("..") && !rmdir(tmp));
     puts("notice tests passed");
     return 0;

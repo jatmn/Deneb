@@ -2,8 +2,13 @@
 #include "update_notice.h"
 #include "record_file.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define BOOTED_HEADER "deneb-booted-version 1\n"
 #define NOTICE_HEADER "deneb-update-notice 1\n"
@@ -38,7 +43,37 @@ static int read_text(int dir, const char *name, const char *header,
     return 1;
 }
 
-int deneb_update_notice_read(int dir, const char *version, deneb_update_notice_t *out)
+int deneb_update_notice_version(int dir, char out[64])
+{
+    char text[65];
+    struct stat st;
+    out[0] = '\0';
+    int fd = openat(dir, DENEB_IMAGE_VERSION_NAME, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return errno == ENOENT ? 0 : errno == ELOOP ? -2 : -1;
+    bool regular = !fstat(fd, &st) && S_ISREG(st.st_mode);
+    ssize_t n = regular ? read(fd, text, sizeof(text)) : 0;
+    close(fd);
+    if (!regular)
+        return -2;
+    if (n < 0)
+        return -1;
+    /* One line of the characters a version may hold, as image/build.sh
+     * writes it. image/version.sh owns the grammar. */
+    if (n < 2 || n > 64 || text[n - 1] != '\n')
+        return -2;
+    for (ssize_t i = 0; i < n - 1; ++i) {
+        char c = text[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              c == '.' || c == '+' || c == '-'))
+            return -2;
+    }
+    memcpy(out, text, (size_t)n - 1);
+    out[n - 1] = '\0';
+    return 1;
+}
+
+static int read_notice(int dir, const char *version, deneb_update_notice_t *out)
 {
     deneb_update_notice_t notice;
     int rc = read_text(dir, DENEB_UPDATE_NOTICE_NAME, NOTICE_HEADER,
@@ -53,11 +88,23 @@ int deneb_update_notice_read(int dir, const char *version, deneb_update_notice_t
     return 1;
 }
 
-int deneb_update_notice_check(int dir, const char *version, deneb_update_notice_t *out)
+int deneb_update_notice_read(int dir, deneb_update_notice_t *out)
 {
-    char booted[64];
-    if (!version || !version[0])
-        return -1;
+    char version[64];
+    int rc = deneb_update_notice_version(dir, version);
+    return rc == 1 ? read_notice(dir, version, out) : rc == -1 ? -1 : 0;
+}
+
+int deneb_update_notice_check(int dir, deneb_update_notice_t *out)
+{
+    char version[64], booted[64];
+    int current = deneb_update_notice_version(dir, version);
+    if (current != 1) {
+        /* Not an image, or a damaged one: show nothing, record nothing. */
+        if (current == -2)
+            fputs("deneb-update-notice: invalid image version file\n", stderr);
+        return current == -1 ? -1 : 0;
+    }
     int rc = read_text(dir, DENEB_BOOTED_VERSION_NAME, BOOTED_HEADER, booted, NULL);
     if (rc == -1)
         return -1;
@@ -69,7 +116,7 @@ int deneb_update_notice_check(int dir, const char *version, deneb_update_notice_
         if (write_text(dir, DENEB_UPDATE_NOTICE_NAME, NOTICE_HEADER, version, booted) ||
             write_text(dir, DENEB_BOOTED_VERSION_NAME, BOOTED_HEADER, version, NULL))
             return -1;
-        return deneb_update_notice_read(dir, version, out);
+        return read_notice(dir, version, out);
     }
     if (rc != 1) {
         /* First start after installation or reset, or an unreadable
@@ -79,7 +126,7 @@ int deneb_update_notice_check(int dir, const char *version, deneb_update_notice_
         deneb_record_file_remove(dir, DENEB_UPDATE_NOTICE_NAME);
         return write_text(dir, DENEB_BOOTED_VERSION_NAME, BOOTED_HEADER, version, NULL) ? -1 : 0;
     }
-    int shown = deneb_update_notice_read(dir, version, out);
+    int shown = read_notice(dir, version, out);
     if (shown == 0)
         deneb_record_file_remove(dir, DENEB_UPDATE_NOTICE_NAME);
     return shown;

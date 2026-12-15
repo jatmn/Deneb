@@ -35,7 +35,7 @@ void notice_screen_check_update(void)
     int dir = open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dir < 0)
         return;
-    update_pending = deneb_update_notice_check(dir, DENEB_VERSION, &update) == 1;
+    update_pending = deneb_update_notice_check(dir, &update) == 1;
     close(dir);
 #endif
 }
