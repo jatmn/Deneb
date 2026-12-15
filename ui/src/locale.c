@@ -309,6 +309,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"network.eth_status_dhcp_fmt", "%s (DHCP)"},
     {"network.not_connected", "not connected"},
     {"diagnostics.message", "Save temperatures and printer status to USB. No names, logs or settings."},
+    {"diagnostics.web_only", "Download this summary in Web settings. Saving to USB comes later."},
     {"diagnostics.export_logs", "Save summary to USB"},
     {"diagnostics.export_started", "Saving summary…"},
     {"diagnostics.export_saved", "Saved deneb-diagnostics.json"},

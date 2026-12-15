@@ -9,6 +9,8 @@
 #     without CONFIG_AP or CONFIG_MESH, no AP mode, no AP-capable Wi-Fi daemon,
 #     no DHCP/DNS server).
 #   - No button hotplug driver, reset-related handlers or MT7628 PWM driver.
+#   - The installed filesystem carries the paired HTTPS download of the
+#     redacted diagnostics summary.
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
@@ -384,6 +386,16 @@ if (( installed )); then
        grep -aFq 'Read-only RAM preview' "$rootfs/usr/bin/deneb-api" ||
        grep -Fq 'data-ram-preview' "$rootfs/www/deneb/index.html"; then
         fail "expected installed setup, administration and Web controls"
+    fi
+    # The redacted diagnostics summary: the shared formatter, the paired HTTPS
+    # route and the Web download button. The touchscreen USB export stays off
+    # until the installed image mounts USB drives.
+    summary='{"schema":1,"connected":1,"printing":'
+    if ! grep -aFq "$summary" "$rootfs/usr/bin/deneb-api" ||
+       ! grep -aFq '/api/v1/deneb/admin/diagnostics' "$rootfs/usr/bin/deneb-api" ||
+       ! grep -rFq "'/deneb/admin/diagnostics'" "$rootfs/www/deneb/assets" ||
+       ! grep -rFq 'Deneb.network.download()' "$rootfs/www/deneb/assets"; then
+        fail "missing installed diagnostics download"
     fi
     if ! cmp -s "$script_dir/packages/deneb-printsvc/files/deneb-printsvc-installed.init" "$rootfs/etc/init.d/deneb-printsvc" ||
        ! grep -aFq '/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex' "$rootfs/usr/bin/deneb-printsvc" ||

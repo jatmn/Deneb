@@ -21,6 +21,7 @@ extern const screen_ops_t screen_material;
 extern const screen_ops_t screen_material_workflow;
 extern const screen_ops_t screen_language;
 extern const screen_ops_t screen_temp;
+extern const screen_ops_t screen_diagnostics;
 
 const screen_ops_t screen_set_material = {0};
 lv_font_t deneb_font_12;
@@ -175,6 +176,23 @@ static unsigned tick_count(unsigned steps)
         lv_timer_handler();
     }
     return state_reads - initial;
+}
+
+/* The image mounts no USB drive yet. Its touchscreen points to the Web
+ * download and never starts a USB export, even on a forced click. */
+static void check_diagnostics_web_only(void)
+{
+    screen_mgr_push(&screen_diagnostics);
+    assert(find_label(lv_screen_active(), locale_get("diagnostics.web_only")));
+    assert(!find_label(lv_screen_active(), locale_get("diagnostics.message")));
+    lv_obj_t *button = visible_button(locale_get("diagnostics.export_logs"));
+    assert(lv_obj_has_state(button, LV_STATE_DISABLED));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    tick_count(2);
+    assert(lv_obj_has_state(button, LV_STATE_DISABLED));
+    assert(!find_label(lv_screen_active(), locale_get("diagnostics.export_started")));
+    assert(!find_label(lv_screen_active(), locale_get("diagnostics.usb_required")));
+    screen_mgr_pop();
 }
 
 static void check_temperature_readings(void)
@@ -573,6 +591,7 @@ int main(int argc, char **argv)
     assert(locale_set("en") == 0);
     test_print_conflict();
     check_temperature_readings();
+    check_diagnostics_web_only();
     lv_display_delete(display);
     locale_deinit();
     lv_deinit();

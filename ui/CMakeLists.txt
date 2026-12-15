@@ -612,6 +612,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-screen-presentation-tests
         ../common/print/print_job_review.c ../common/print/sha256.c
+        ../common/print/diagnostics_export.c src/screens/screen_diagnostics.c
         tests/test_screen_presentation.c tests/no_material_card.c
         src/locale.c
         src/screen_mgr.c

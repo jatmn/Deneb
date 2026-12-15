@@ -178,6 +178,7 @@
   "network.printer": "Printer",
   "network.addresses": "IPv4-adressen",
   "diagnostics.message": "Bewaar temperaturen en printerstatus op USB. Geen namen, logboeken of instellingen.",
+  "diagnostics.web_only": "Download dit overzicht via de webinstellingen. Opslaan op USB volgt later.",
   "diagnostics.export_logs": "Overzicht opslaan op USB",
   "diagnostics.export_started": "Overzicht opslaan…",
   "diagnostics.export_saved": "deneb-diagnostics.json opgeslagen",

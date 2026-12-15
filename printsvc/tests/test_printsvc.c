@@ -3759,6 +3759,59 @@ static void test_diagnostics_export_helpers(void)
     assert(strstr(buffer, "\"bed_deci_c\":null,\"volume_deci_c\":null"));
 }
 
+/* Every text field holds an address, network name, serial, secret or token
+ * shape. None may reach the summary, which carries only fixed keys and
+ * integers. The largest possible summary must fit the fixed buffer. */
+static void test_diagnostics_export_redaction_and_bound(void)
+{
+    static const char *const secrets[] = {
+        "192.0.2.10", "2001:db8::10", "02:00:5e:00:53:01", "Example-SSID",
+        "SN-TEST-000001", "pw-test-secret", "Bearer tok-test", "123456789"
+    };
+    deneb_backend_status_state_t state = {
+        .connected = true, .is_printing = true, .is_paused = true, .has_error = true,
+        .topcap_present = true, .pcb_id = 123456789, .pcb_id_valid = true,
+        .nozzle_temp_cur = -99.96f, .bed_temp_cur = -99.96f, .topcap_temp_cur = -99.96f,
+        .flow_sent = INT_MIN, .flow_ack = INT_MIN, .flow_resend = INT_MIN,
+        .flow_reject = INT_MIN, .flow_inflight = INT_MAX, .job_line_number = INT_MAX,
+        .manual_id = UINT64_MAX, .time_total = INT_MAX, .time_left = INT_MAX
+    };
+    char *const fields[] = {
+        state.filename, state.source, state.uuid, state.cloud_job_id, state.firmware,
+        state.machine_type, state.error_key, state.error_category, state.error_detail,
+        state.flow_last_response, state.current_req
+    };
+    const size_t sizes[] = {
+        sizeof(state.filename), sizeof(state.source), sizeof(state.uuid),
+        sizeof(state.cloud_job_id), sizeof(state.firmware), sizeof(state.machine_type),
+        sizeof(state.error_key), sizeof(state.error_category), sizeof(state.error_detail),
+        sizeof(state.flow_last_response), sizeof(state.current_req)
+    };
+    char buffer[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
+    for (size_t s = 0; s < sizeof(secrets) / sizeof(secrets[0]); s++) {
+        for (size_t f = 0; f < sizeof(fields) / sizeof(fields[0]); f++)
+            snprintf(fields[f], sizes[f], "%s", secrets[s]);
+        for (int connected = 0; connected < 2; connected++) {
+            state.connected = connected;
+            int n = deneb_diagnostics_summary(&state, buffer, sizeof(buffer));
+            assert(n > 0 && (size_t)n < sizeof(buffer) && buffer[n - 1] == '\n');
+            for (size_t k = 0; k < sizeof(secrets) / sizeof(secrets[0]); k++)
+                assert(!strstr(buffer, secrets[k]));
+            /* No dot, letter outside key names, space, slash or at sign. */
+            assert(strspn(buffer, "{}\":,_-0123456789abcdefghijklmnopqrstuvwxyz\n") == (size_t)n);
+        }
+    }
+    const char largest[] =
+        "{\"schema\":1,\"connected\":1,\"printing\":1,\"paused\":1,\"fault\":1,"
+        "\"air_manager\":1,\"nozzle_deci_c\":-1000,\"bed_deci_c\":-1000,\"volume_deci_c\":-1000,"
+        "\"sent\":-2147483648,\"ack\":-2147483648,\"resend\":-2147483648,"
+        "\"reject\":-2147483648}\n";
+    assert(sizeof(largest) <= DENEB_DIAGNOSTICS_SUMMARY_SIZE);
+    assert(deneb_diagnostics_summary(&state, buffer, sizeof(buffer)) == (int)strlen(largest));
+    assert(!strcmp(buffer, largest));
+    assert(deneb_diagnostics_summary(&state, buffer, strlen(largest)) < 0 && !buffer[0]);
+}
+
 static void test_manual_motion_helpers(void)
 {
     deneb_manual_motion_plan_t plan;
@@ -9172,6 +9225,7 @@ int main(int argc, char **argv)
     test_frame_light_helpers();
     test_parse_int_helpers();
     test_diagnostics_export_helpers();
+    test_diagnostics_export_redaction_and_bound();
     test_manual_motion_helpers();
     test_buildplate_level_helpers();
     test_material_workflow_helpers();

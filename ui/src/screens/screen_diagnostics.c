@@ -17,6 +17,13 @@
 #include <stdio.h>
 #include <string.h>
 
+/* One switch. The Deneb image mounts no USB drive yet, so its touchscreen
+ * points to the Web download instead. Define this for the image too once
+ * installed USB media handling exists. */
+#ifndef DENEB_IMAGE_STORAGE
+#define DIAGNOSTICS_USB_EXPORT
+#endif
+
 static lv_obj_t *diagnostics_screen = NULL;
 static lv_obj_t *status_label = NULL;
 static lv_obj_t *air_label = NULL;
@@ -200,7 +207,7 @@ static void *write_summary(void *unused)
 static void export_summary_cb(lv_event_t *e)
 {
     (void)e;
-#ifdef DENEB_RAM_PREVIEW
+#ifndef DIAGNOSTICS_USB_EXPORT
     return;
 #endif
     if (atomic_load(&export_state) == EXPORT_BUSY)
@@ -232,7 +239,11 @@ static lv_obj_t *diagnostics_create(void)
     lv_obj_set_style_pad_gap(telem_card, 5, 0);
 
     lv_obj_t *info = lv_label_create(telem_card);
+#if defined(DIAGNOSTICS_USB_EXPORT) || defined(DENEB_RAM_PREVIEW)
     lv_label_set_text(info, locale_get("diagnostics.message"));
+#else
+    lv_label_set_text(info, locale_get("diagnostics.web_only"));
+#endif
     lv_obj_set_width(info, 276);
     lv_label_set_long_mode(info, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(info, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
@@ -262,6 +273,8 @@ static lv_obj_t *diagnostics_create(void)
 
 #ifdef DENEB_RAM_PREVIEW
     lv_obj_add_state(fan_btn, LV_STATE_DISABLED);
+#endif
+#ifndef DIAGNOSTICS_USB_EXPORT
     lv_obj_add_state(export_button, LV_STATE_DISABLED);
 #endif
     status_label = lv_label_create(diagnostics_screen);

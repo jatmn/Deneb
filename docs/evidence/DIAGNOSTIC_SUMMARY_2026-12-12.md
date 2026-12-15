@@ -49,3 +49,45 @@ both locale test suites passed.
 export, duplicate handling, a full or read-only drive, unplug during
 export and continued UI responsiveness on the interactive image. Inspect
 the output privately. The RAM monitor has no interactive export screen.
+
+## Installed image
+
+2026-12-14 · **SOURCE + HOST**. No printer, image build or USB drive was
+used.
+
+The touchscreen export writes only to a drive already mounted at
+`/mnt/sda1`, `/mnt/usb` or `/media/usb`. The Deneb image mounts no USB
+drive automatically, and its touchscreen does not mount one itself, so
+the export could never succeed there. Every Deneb image build now turns
+the touchscreen USB export off with one switch in
+[the screen](../../ui/src/screens/screen_diagnostics.c). The button is
+disabled. Outside the RAM preview the screen says to download the summary
+in the Web settings. Installed USB media handling must turn the switch
+back on. The [presentation test](../../ui/tests/test_screen_presentation.c)
+checks the message, the disabled button and that a forced click starts
+no export.
+
+`deneb-api` serves the summary at `GET /api/v1/deneb/admin/diagnostics`
+after setup, over HTTPS, to a paired session. The Web settings card
+offers **Download redacted diagnostics**. The installed lighttpd
+configuration sends `/api/` to the API over HTTPS only. The
+[HTTPS test](../../web/tests/test_image_https.cjs) starts lighttpd with
+that configuration and the API source with installed administration on,
+using host paths. The route refuses plain HTTP and requests before
+setup. After setup the test compares the complete JSON returned. Once a
+printer password is set, the route needs the session token.
+The [Web client test](../../web/tests/test_network.cjs) checks that the
+button requests this route and saves `deneb-diagnostics.json`.
+
+The [image policy check](../../image/check-image-policy.sh) now fails an
+installed filesystem when `deneb-api` lacks the formatter or the route,
+or the Web assets lack the download. The selftest removes each piece in
+turn. An optimized host build kept every string the check looks for.
+This is a packaging check. It cannot show that a string is reachable.
+The tests above cover the route.
+
+A new print service test fills every text field with an address, MAC,
+network name, serial, password, token or number shape. No such value
+reached the summary in either connection state. It contained only key
+names, digits, signs and JSON punctuation. The largest possible summary
+is 219 bytes with its newline and fits the 384-byte buffer.

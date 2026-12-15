@@ -178,6 +178,7 @@
   "network.printer": "打印机",
   "network.addresses": "IPv4 地址",
   "diagnostics.message": "将温度和打印机状态保存到 USB。不包含名称、日志或设置。",
+  "diagnostics.web_only": "请在 Web 设置中下载。暂不能保存到 USB。",
   "diagnostics.export_logs": "保存摘要到 USB",
   "diagnostics.export_started": "正在保存摘要…",
   "diagnostics.export_saved": "已保存 deneb-diagnostics.json",

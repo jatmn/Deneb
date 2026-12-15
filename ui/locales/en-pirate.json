@@ -156,6 +156,7 @@
   "network.wifi_disconnected": "WiFi cut loose",
   "network.eth_reset": "Ethernet reset to DHCP, arrr",
   "diagnostics.message": "Stow temperatures and ship status on USB. No names, logs or settings.",
+  "diagnostics.web_only": "Fetch this summary from the Web settings. Stowin' on USB comes later.",
   "diagnostics.export_logs": "Stow Summary on USB",
   "diagnostics.export_started": "Stowing summary…",
   "diagnostics.export_saved": "Stowed deneb-diagnostics.json",
