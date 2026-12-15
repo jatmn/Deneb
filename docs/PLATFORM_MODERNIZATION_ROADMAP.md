@@ -267,6 +267,29 @@ Also pending, left open by the Check for update button:
   the release process sets a version (Phase 4 item 8), so the button would
   show the newest release and say that it cannot compare.
 
+Also pending, left open by the
+[image update signatures](evidence/IMAGE_UPDATE_SIGNATURES_2026-12-14.md):
+
+- **Verifier for Deneb image signatures (needs acknowledgement,
+  2026-12-14).** The touchscreen checks Deneb files with OpenWrt's `usign`,
+  which the image already carried for package signatures. It adds no
+  dependency and about 2.4 kB of Deneb code, where compiling an Ed25519
+  verifier into Deneb would add about 8 kB of cryptographic code to
+  review. The signature format is unchanged. Default builds trust a
+  test-only key that nothing can sign for. Veto to choose another
+  verifier. See the [measurements](evidence/IMAGE_UPDATE_SIGNATURES_2026-12-14.md).
+- **Reinstalling or downgrading Deneb from the touchscreen (open,
+  2026-12-14).** The touchscreen installer offers only a Deneb image newer
+  than the installed one. It refuses the same version and older versions,
+  so a damaged install cannot be repaired and a bad release cannot be
+  rolled back from USB. Decide whether either should be offered, and with
+  what warning. See the [install flow](evidence/IMAGE_INSTALL_FLOW_2026-12-14.md).
+- **Enabling the touchscreen install (open, 2026-12-14).** The write is
+  compiled only with `DENEB_IMAGE_INSTALL`, which no image defines, and the
+  image policy check enforces that. Enabling it needs recovery after a
+  failed install proven on hardware (step 2) and the install itself proven
+  on hardware (step 4), then the owner's approval to define it in images.
+
 Engineering choices include driver selection, linking, storage layout and
 the handoff to both installer menus. Measure and record the choices in
 [evidence](evidence/README.md) where the acceptance criteria require it.

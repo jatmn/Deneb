@@ -318,7 +318,13 @@ if(DENEB_IMAGE_STORAGE)
         list(APPEND DENEB_SOURCES src/screens/screen_image_maintenance.c)
     else()
         list(APPEND DENEB_SOURCES src/screens/screen_image_update.c src/screens/screen_image_reset.c
-            ../common/print/install_file.c)
+            ../common/print/install_file.c ../common/print/install_file_verify.c
+            ../common/print/install_file_usign.c)
+        # The installed image offers installation from a private copy. No
+        # image defines DENEB_IMAGE_INSTALL, so none has the executor.
+        if(NOT DENEB_RAM_PREVIEW)
+            list(APPEND DENEB_SOURCES src/screens/screen_image_install.c ../common/print/image_install.c)
+        endif()
     endif()
 else()
     list(APPEND DENEB_SOURCES src/screens/screen_update.c src/screens/screen_factory_reset.c)
@@ -419,8 +425,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         STOCK_ARCHIVE_SHA256="12f953df3fbbe1355c804a2bb3ac1d9d22130138568b34d5385d4a5c26994036"
         STOCK_PAYLOAD_SIZE=4160ULL
         STOCK_PAYLOAD_SHA256="37526eae73ce4e99b2bde9d03debce8f82e5c456b341815fb9c322c15ea95f29")
-    # The tests include install_file_verify.c, the verify half that is
-    # staged on purpose and stays out of deneb-ui.
+    # The tests include install_file_verify.c and install_file_usign.c.
     foreach(install_test IN ITEMS deneb-install-file-tests deneb-install-file-stock-tests)
         add_executable(${install_test} tests/test_install_file.c ../common/print/sha256.c)
         target_include_directories(${install_test} PRIVATE ../common/print)
@@ -540,7 +545,11 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_executable(deneb-setup-tests
         tests/test_setup.c
         tests/test_image_maintenance.c
+        src/screens/screen_image_install.c
+        ../common/print/image_install.c
         ../common/print/install_file.c
+        ../common/print/install_file_verify.c
+        ../common/print/install_file_usign.c
         ../common/print/sha256.c
         src/settings_store.c
         ../common/print/release_check.c
@@ -566,6 +575,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_RESET_INPUT="reset-input"
         DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=500
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR="."
+        DENEB_USIGN="./usign" DENEB_UPDATE_KEY="update-key.pub"
         ${DENEB_SYNTHETIC_STOCK})
     target_compile_options(deneb-setup-tests PRIVATE -ffunction-sections)
     target_link_options(deneb-setup-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system
@@ -612,6 +622,32 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-sd-format-tests COMMAND deneb-sd-format-tests)
     set_tests_properties(deneb-sd-format-tests PROPERTIES TIMEOUT 30)
 
+    # The install flow on a simulated stick, with private storage in the
+    # test directory. The test includes the scan and install screens and
+    # image_install.c. Only the first target links the executor, with a
+    # stand-in for sysupgrade. The disabled target builds the screen as
+    # every image does.
+    foreach(install_test deneb-image-install-tests deneb-image-install-disabled-tests)
+        add_executable(${install_test} tests/test_image_install.c
+            ../common/print/install_file.c ../common/print/install_file_verify.c
+            ../common/print/install_file_usign.c ../common/print/sha256.c
+            ../common/print/background_action.c
+            src/app_fonts.c src/screen_mgr.c src/locale.c
+            src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
+            src/fonts/deneb_font_i18n_16.c)
+        target_include_directories(${install_test} PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+        target_compile_definitions(${install_test} PRIVATE
+            DENEB_IMAGE_STORAGE DENEB_INSTALL_DIR="install" DENEB_INSTALL_MEMINFO="meminfo"
+            DENEB_SETUP_LOCK="maintenance.lock" DENEB_VERSION_FILE="version"
+            DENEB_USIGN="./usign" DENEB_UPDATE_KEY="update-key.pub" LOCALE_DIR="."
+            ${DENEB_SYNTHETIC_STOCK})
+        target_link_libraries(${install_test} PRIVATE deneb-lvgl m pthread)
+        add_test(NAME ${install_test} COMMAND ${install_test})
+        set_tests_properties(${install_test} PROPERTIES TIMEOUT 60)
+    endforeach()
+    target_compile_definitions(deneb-image-install-tests PRIVATE
+        DENEB_IMAGE_INSTALL DENEB_SYSUPGRADE="./sysupgrade")
+
     add_executable(deneb-usb-tests tests/test_usb_media.c ../common/print/diagnostics_export.c
         ../common/print/material_catalog.c)
     target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
@@ -624,6 +660,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/screens/screen_home.c src/screens/screen_settings.c src/screens/screen_maintenance.c
         src/screens/screen_material.c src/screens/screen_network.c src/screens/screen_temp.c
         src/screens/screen_image_reset.c ../common/print/install_file.c
+        ../common/print/install_file_verify.c ../common/print/install_file_usign.c
         src/assets/ic_nozzle_16.c src/assets/ic_bed_16.c
         ../common/print/print_job_file.c ../common/print/print_job_review.c
         ../common/print/sha256.c ../common/print/print_profile.c
@@ -637,7 +674,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_IMAGE_ADMIN DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE
         DENEB_PRINT_JOB_USB_SCAN_DIR="usb"
         DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
-        DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR=".")
+        DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR="."
+        DENEB_USIGN="./usign" DENEB_UPDATE_KEY="update-key.pub")
     target_compile_options(deneb-preview-tests PRIVATE -ffunction-sections -fdata-sections -fno-builtin-realloc)
     target_link_options(deneb-preview-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir
         -Wl,--wrap=realloc

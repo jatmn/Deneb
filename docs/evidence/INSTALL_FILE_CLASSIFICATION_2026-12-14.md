@@ -4,6 +4,11 @@
 host checks now sort a USB file by its content, never by its name. No
 printer ran this code. Nothing was installed, written or executed.
 
+**Later the same day** the touchscreen scan gained the verify half, with
+OpenWrt's `usign` and a trusted key from the image build. The sections
+below describe the identification-only scan. See
+[the signature record](IMAGE_UPDATE_SIGNATURES_2026-12-14.md).
+
 ## Before this change
 
 | Roadmap requirement (Phase 4 item 2) | Image touchscreen | Host shell (`check-image-update.sh`) |
@@ -114,10 +119,11 @@ bash tools/check-image-update-selftest.sh
 
 ## Remaining work
 
-An Ed25519 verifier and a trusted key on the image are still missing. So
-are an installer that copies the file to private storage before
-verification, the return-to-stock confirmation and installation itself.
-The verifier would be a new dependency or Deneb's own cryptographic code,
-so it needs review before it is added. Installation from either menu and
-both recovery routes remain unproven on hardware. The time to hash a
-stock-sized file on the printer still needs a measurement.
+The image's verifier and trust anchor are in
+[the signature record](IMAGE_UPDATE_SIGNATURES_2026-12-14.md). The copy
+to private storage, the check of that copy and the return-to-stock
+confirmation are in [the install flow record](IMAGE_INSTALL_FLOW_2026-12-14.md),
+with the write compiled out of every image.
+Installation from either menu and both recovery routes remain unproven
+on hardware. The time to hash a stock-sized file on the printer still
+needs a measurement.

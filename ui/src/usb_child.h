@@ -56,7 +56,7 @@ static inline bool usb_child_finished(pid_t *pending)
     return !*pending;
 }
 
-static inline bool usb_child_wait(pid_t pid, pid_t *pending, const atomic_bool *cancel)
+static inline bool usb_child_wait_for(pid_t pid, pid_t *pending, const atomic_bool *cancel, long long limit_ms)
 {
     long long start = usb_milliseconds();
     for (;;) {
@@ -70,7 +70,7 @@ static inline bool usb_child_wait(pid_t pid, pid_t *pending, const atomic_bool *
             return false;
         }
         long long now = usb_milliseconds();
-        if (start < 0 || now < start || now - start >= DENEB_USB_TIMEOUT_MS ||
+        if (start < 0 || now < start || now - start >= limit_ms ||
             (cancel && atomic_load(cancel)))
             break;
         usleep(10000);
@@ -82,9 +82,15 @@ static inline bool usb_child_wait(pid_t pid, pid_t *pending, const atomic_bool *
     return false;
 }
 
-/* Worker only. Return the result socket after a clean scanner exit.
- * Callers read complete packets without blocking, then close it. */
-static inline int usb_child_scan(char *const args[], pid_t *pending, const atomic_bool *cancel)
+static inline bool usb_child_wait(pid_t pid, pid_t *pending, const atomic_bool *cancel)
+{
+    return usb_child_wait_for(pid, pending, cancel, DENEB_USB_TIMEOUT_MS);
+}
+
+/* Worker only. Return the result socket after a clean scanner exit within
+ * limit_ms. Callers read complete packets without blocking, then close it. */
+static inline int usb_child_scan_for(char *const args[], pid_t *pending, const atomic_bool *cancel,
+                                     long long limit_ms)
 {
     int pair[2];
     if (!usb_child_finished(pending) ||
@@ -102,9 +108,14 @@ static inline int usb_child_scan(char *const args[], pid_t *pending, const atomi
         posix_spawn_file_actions_destroy(&actions);
     }
     close(pair[1]);
-    if (pid > 0 && usb_child_wait(pid, pending, cancel))
+    if (pid > 0 && usb_child_wait_for(pid, pending, cancel, limit_ms))
         return pair[0];
     close(pair[0]);
     return -1;
+}
+
+static inline int usb_child_scan(char *const args[], pid_t *pending, const atomic_bool *cancel)
+{
+    return usb_child_scan_for(args, pending, cancel, DENEB_USB_TIMEOUT_MS);
 }
 #endif

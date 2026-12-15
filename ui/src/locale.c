@@ -19,7 +19,7 @@
 #define LOCALE_DIR      "/etc/deneb/locales"
 #endif
 #define MAX_FILE_SIZE   32768
-#define MAX_ENTRIES     384
+#define MAX_ENTRIES     416
 #define MAX_KEY_LEN     48
 #define MAX_VAL_LEN     128
 #define MAX_LANG_LEN    16
@@ -384,6 +384,30 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"format.done", "Card formatted and ready."},
     {"format.failed", "Formatting failed. Format again or use another card."},
     {"print.no_preview", "No preview"},
+    {"update.signed", "Deneb image with a valid signature"},
+    {"update.bad_signature", "Deneb image with an invalid signature"},
+    {"install.open", "Install"},
+    {"install.title", "Install from USB"},
+    {"install.updating", "Updating"},
+    {"install.choose", "Choose the file to install."},
+    {"install.disabled", "Installation is disabled until recovery is proven."},
+    {"install.preparing", "Copying the file into memory and checking the copy..."},
+    {"install.update_fmt", "Deneb %s replaces this version. Settings, passwords and SD card files are kept. Controller firmware %s stays."},
+    {"install.stock_warning", "UltiMaker firmware. Installing it removes Deneb and erases all Deneb settings and passwords."},
+    {"install.confirm", "Install"},
+    {"install.confirm_stock", "Install UltiMaker"},
+    {"install.copy_failed", "The file could not be copied from USB. Nothing was installed."},
+    {"install.no_space", "Not enough free memory to copy the file. Nothing was installed."},
+    {"install.not_newer", "Refused: this Deneb version is not newer than the installed one."},
+    {"install.no_version", "Refused: this build has no release version to compare."},
+    {"install.controller", "Refused: the image carries other controller firmware, which this printer cannot program yet."},
+    {"install.stock_archive", "This is the UltiMaker download. Put the omega2.bin it contains on the USB drive instead."},
+    {"install.unknown", "Refused: the file was not recognized."},
+    {"install.check_error", "The copy could not be checked. Nothing was installed."},
+    {"install.busy", "Not available during a print, an upload or a pending Stop."},
+    {"install.installing", "Installing. Do not switch the printer off. It restarts by itself when the installation is done."},
+    {"install.failed", "The installation failed. Restart the printer before trying again."},
+    {"install.not_started", "The installation did not start. Nothing was changed."},
 };
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };

@@ -1,12 +1,16 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Read-only discovery. Files are identified by content, never by name, with
- * the identification pass of the shared classifier. It reads headers and
- * trailers, and hashes in full only a file with the exact size and magic of
- * a recorded UltiMaker release. It authenticates no Deneb file, so a result
- * never permits extraction, installation or execution from here.
+ * the shared classifier. It reads headers and trailers, and hashes in full
+ * only a file with the exact size and magic of a recorded UltiMaker
+ * release. A Deneb file is authenticated with usign and the image's trusted
+ * key before its record, metadata or payload is read. No result permits extraction,
+ * installation or execution from here. The installed image offers the
+ * files that may be installed to screen_image_install.c, which copies the
+ * chosen file and decides again on that copy.
  */
 #include "install_file.h"
 #include "locale.h"
+#include "screen_image_install.h"
 #include "screen_mgr.h"
 #include "ui_theme.h"
 
@@ -30,12 +34,21 @@
 #define DENEB_USB_ROOTS "/mnt/sda1", "/mnt/usb", "/media/usb"
 #endif
 #endif
+/* Authenticating a Deneb file reads all of it. Allow more time than the
+ * other USB children: the printer time is estimated, not measured. */
+#ifndef DENEB_UPDATE_SCAN_TIMEOUT_MS
+#define DENEB_UPDATE_SCAN_TIMEOUT_MS 30000
+#endif
 
 enum { SCANNING = -2, UNDISPLAYED = -3, NO_DRIVE = -4, CHECKING = -5, UPDATE_LIMIT = 128 };
 /* A result holds the number of recognized files in the low byte and a mask
  * of the install_file kinds found above it. */
 enum { KIND_SHIFT = 8, COUNT_MASK = 0xff };
 static atomic_int result;
+/* Installable files of the last scan. The worker owns scan_choices until it
+ * publishes result. offered belongs to the UI thread. */
+static struct install_choice scan_choices[INSTALL_CHOICES], offered[INSTALL_CHOICES];
+static int scan_choice_count, offered_count;
 
 static bool scan_result_valid(int value)
 {
@@ -52,9 +65,10 @@ static bool candidate_size(const struct stat *st)
 }
 
 static int count_roots(const char *const *roots, size_t length, unsigned long long drive,
-                       struct stat *scanned)
+                       struct stat *opened_roots)
 {
     int count = 0, kinds = 0, remaining = UPDATE_LIMIT;
+    scan_choice_count = 0;
     for (size_t i = 0; i < length; ++i) {
         int fd = open(roots[i], O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (fd < 0) {
@@ -62,7 +76,7 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 continue;
             return -1;
         }
-        if (scanned && fstat(fd, &scanned[i])) {
+        if (opened_roots && fstat(fd, &opened_roots[i])) {
             close(fd);
             return -1;
         }
@@ -116,6 +130,16 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 pread(file, marker, sizeof(marker), st.st_size - trailer) == sizeof(marker);
             enum install_file_kind kind = valid ? install_file_identify(file, (uint64_t)st.st_size)
                                                 : INSTALL_FILE_UNKNOWN;
+            /* The classifier checks the signature before it reads the
+             * record, metadata or payload of a Deneb file. A check that cannot run gives no
+             * verdict: the scan is incomplete. */
+            if (kind == INSTALL_FILE_DENEB_UNVERIFIED) {
+                struct install_file_usign usign = {DENEB_USIGN, DENEB_UPDATE_KEY, false};
+                const struct install_file_verifier verifier = {install_file_usign_verify, &usign};
+                kind = install_file_classify(file, &verifier, NULL);
+                if (usign.error)
+                    kind = INSTALL_FILE_READ_ERROR;
+            }
             close(file);
             if (!valid || kind == INSTALL_FILE_READ_ERROR) {
                 count = -1;
@@ -124,6 +148,12 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
             if (kind != INSTALL_FILE_UNKNOWN) {
                 ++count;
                 kinds |= 1 << kind;
+                /* Remember the first few that may be installed. */
+                if (install_choice_kind(kind) && scan_choice_count < INSTALL_CHOICES && install_choice_name(name)) {
+                    struct install_choice *choice = &scan_choices[scan_choice_count++];
+                    *choice = (struct install_choice){.kind = kind, .root = drive ? NULL : roots[i], .drive = drive};
+                    snprintf(choice->name, sizeof(choice->name), "%s", name);
+                }
             }
         }
 #ifdef DENEB_USB_MEDIA
@@ -137,6 +167,11 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
 }
 
 #ifdef DENEB_USB_MEDIA
+struct choice_packet {
+    int count, kinds[INSTALL_CHOICES];
+    char names[INSTALL_CHOICES][INSTALL_NAME];
+};
+
 /* Never publish this mount. Acquire a separate detached
  * read-only mount in the same kind of short-lived child for this scan. */
 int usb_update_child(const char *drive)
@@ -147,8 +182,15 @@ int usb_update_child(const char *drive)
         return 1;
     const char *path = root;
     int count = count_roots(&path, 1, expected, NULL);
+    /* A second packet names the files that may be installed. */
+    struct choice_packet packet = {.count = scan_choice_count};
+    for (int i = 0; i < scan_choice_count; ++i) {
+        packet.kinds[i] = scan_choices[i].kind;
+        memcpy(packet.names[i], scan_choices[i].name, INSTALL_NAME);
+    }
     return count < 0 || send(STDOUT_FILENO, &count, sizeof(count), MSG_NOSIGNAL | MSG_DONTWAIT)
-        != sizeof(count);
+        != sizeof(count) || send(STDOUT_FILENO, &packet, sizeof(packet), MSG_NOSIGNAL | MSG_DONTWAIT)
+        != sizeof(packet);
 }
 
 static unsigned long long update_drive;
@@ -156,18 +198,42 @@ static pid_t update_pending;
 static atomic_bool update_cancel;
 static bool update_late;
 
+/* Every named file must be a kind the count reports, with a plain name. */
+static bool choices_valid(const struct choice_packet *packet, int count)
+{
+    if (packet->count < 0 || packet->count > INSTALL_CHOICES)
+        return false;
+    for (int i = 0; i < packet->count; ++i)
+        if (!install_choice_kind(packet->kinds[i]) || !(count >> KIND_SHIFT & 1 << packet->kinds[i]) ||
+            !memchr(packet->names[i], 0, INSTALL_NAME) || !install_choice_name(packet->names[i]))
+            return false;
+    return true;
+}
+
 static int count_candidates(void)
 {
     char id[32];
     snprintf(id, sizeof(id), "%llu", update_drive);
     char *const args[] = {"deneb-ui", "--scan-usb-updates", id, NULL};
-    int fd = usb_child_scan(args, &update_pending, &update_cancel);
+    scan_choice_count = 0;
+    int fd = usb_child_scan_for(args, &update_pending, &update_cancel, DENEB_UPDATE_SCAN_TIMEOUT_MS);
     if (fd < 0)
         return -1;
     int count;
-    bool ok = recv(fd, &count, sizeof(count), MSG_DONTWAIT | MSG_TRUNC) == sizeof(count);
+    struct choice_packet packet;
+    bool ok = recv(fd, &count, sizeof(count), MSG_DONTWAIT | MSG_TRUNC) == sizeof(count) &&
+              scan_result_valid(count) &&
+              recv(fd, &packet, sizeof(packet), MSG_DONTWAIT | MSG_TRUNC) == sizeof(packet) &&
+              choices_valid(&packet, count);
     close(fd);
-    return ok && scan_result_valid(count) ? count : -1;
+    if (!ok)
+        return -1;
+    for (int i = 0; i < packet.count; ++i) {
+        scan_choices[i] = (struct install_choice){.kind = packet.kinds[i], .drive = update_drive};
+        memcpy(scan_choices[i].name, packet.names[i], INSTALL_NAME);
+    }
+    scan_choice_count = packet.count;
+    return count;
 }
 
 static void cancel_update(void)
@@ -207,13 +273,41 @@ static int count_candidates(void)
 static bool requested;
 static int displayed;
 static lv_obj_t *label, *notice, *scan_button;
+#ifndef DENEB_RAM_PREVIEW
+/* The installed image offers the files it may install. A RAM preview never
+ * installs. */
+#define OFFER_INSTALL 1
+static lv_obj_t *install_button;
+
+static void open_installer(lv_event_t *event)
+{
+    (void)event;
+    if (offered_count > 0)
+        image_install_offer(offered, offered_count);
+}
+
+static void offer(int count)
+{
+    /* A published result means the worker has finished with the list. */
+    offered_count = 0;
+    if (count >= 0) {
+        offered_count = scan_choice_count;
+        memcpy(offered, scan_choices, sizeof(offered));
+    }
+    if (offered_count > 0)
+        lv_obj_remove_state(install_button, LV_STATE_DISABLED);
+    else
+        lv_obj_add_state(install_button, LV_STATE_DISABLED);
+}
+#endif
 
 /* Name each refused kind found. UltiMaker firmware is a return to stock,
- * so it replaces the notice with a red warning. Nothing here can install. */
+ * so it replaces the notice with a red warning. Nothing here installs: the
+ * install screen copies the chosen file and decides on that copy. */
 static void show_found(int found)
 {
     static const struct { enum install_file_kind kind; const char *key; } refused[] = {
-        {INSTALL_FILE_DENEB_UNVERIFIED, "update.deneb"},
+        {INSTALL_FILE_DENEB_BAD_SIGNATURE, "update.bad_signature"},
         {INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, "update.wrong_board"},
         {INSTALL_FILE_RAW_OPENWRT, "update.openwrt"},
         {INSTALL_FILE_LEGACY_DENEB_PACKAGE, "update.legacy"},
@@ -221,6 +315,9 @@ static void show_found(int found)
     char text[512];
     int kinds = found >> KIND_SHIFT;
     int used = snprintf(text, sizeof(text), "%s  %d", locale_get("update.count"), found & COUNT_MASK);
+    /* A valid signature only names the file. Installation stays off. */
+    if (kinds & 1 << INSTALL_FILE_DENEB_SIGNED_VALID && used >= 0 && (size_t)used < sizeof(text))
+        used += snprintf(text + used, sizeof(text) - (size_t)used, "\n%s", locale_get("update.signed"));
     const char *separator = "\n";
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
         if (!(kinds & 1 << refused[i].kind) || used < 0 || (size_t)used >= sizeof(text))
@@ -303,6 +400,9 @@ static void refresh_scan(void)
     if (count == displayed)
         return;
     displayed = count;
+#ifdef OFFER_INSTALL
+    offer(requested ? count : -1);
+#endif
     lv_label_set_text(notice, locale_get("update.disabled"));
     lv_obj_set_style_text_color(notice, lv_color_hex(UI_COLOR_WARN), 0);
     if (count == SCANNING || count == CHECKING) {
@@ -366,9 +466,19 @@ static lv_obj_t *update_create(void)
     lv_obj_set_style_text_font(notice, &deneb_font_12, 0);
     lv_obj_set_style_text_color(notice, lv_color_hex(UI_COLOR_WARN), 0);
     lv_obj_align(notice, LV_ALIGN_TOP_LEFT, 2, 70);
+#ifdef OFFER_INSTALL
+    scan_button = ui_create_btn(screen, 142, 40, locale_get("update.rescan"),
+                                &deneb_font_14, UI_BTN_DEFAULT, scan_usb, NULL, NULL);
+    lv_obj_align(scan_button, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    install_button = ui_create_btn(screen, 142, 40, locale_get("install.open"),
+                                   &deneb_font_14, UI_BTN_PRIMARY, open_installer, NULL, NULL);
+    lv_obj_align(install_button, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+    offer(-1);
+#else
     scan_button = ui_create_btn(screen, 292, 40, locale_get("update.rescan"),
                                 &deneb_font_14, UI_BTN_DEFAULT, scan_usb, NULL, NULL);
     lv_obj_align(scan_button, LV_ALIGN_BOTTOM_MID, 0, 0);
+#endif
     return screen;
 }
 

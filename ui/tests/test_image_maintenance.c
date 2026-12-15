@@ -113,6 +113,19 @@ static void check_release_button(void)
     assert(!unlink("release-reply") && !unlink("mock-release"));
 }
 
+/* A stand-in for usign that gives the verdict, and the key it is given.
+ * Real signatures are checked in test_install_file.c and against real
+ * usign in tools/check-image-update-selftest.sh. */
+static const char trusted_key[] = "untrusted comment: test key\n"
+                                  "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n";
+static void usign_exits(int status)
+{
+    char script[64];
+    int length = snprintf(script, sizeof(script), "#!/bin/sh\ncat > /dev/null\nexit %d\n", status);
+    write_fixture("usign", script, (size_t)length);
+    assert(!chmod("usign", 0700));
+}
+
 static void scan_and_wait(lv_obj_t *scan)
 {
     lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
@@ -134,8 +147,24 @@ static void check_usb(void)
     write_fixture("usb/old.deneb", image, sizeof(image));
     assert(!symlink("omega2.bin", "usb/link.deneb"));
     assert(!mkfifo("usb/pipe.deneb", 0600));
-    /* Identified by content: a Deneb envelope under the recovery file name. */
-    assert(count_candidates() == (1 | 1 << INSTALL_FILE_DENEB_UNVERIFIED << KIND_SHIFT));
+    /* Identified by content: a Deneb envelope under the recovery file name.
+     * After the envelope marker identifies it, usign decides the signature
+     * before the record, metadata or payload is read. */
+    usign_exits(1);
+    assert(count_candidates() == (1 | 1 << INSTALL_FILE_DENEB_BAD_SIGNATURE << KIND_SHIFT));
+    /* A valid signature over an invalid record still refuses the file. */
+    usign_exits(0);
+    assert(count_candidates() == (1 | 1 << INSTALL_FILE_WRONG_BOARD_OR_LAYOUT << KIND_SHIFT));
+    /* A check that cannot run, or ends abnormally, is no verdict. */
+    usign_exits(2);
+    assert(count_candidates() == -1);
+    assert(!unlink("usign"));
+    assert(count_candidates() == -1);
+    usign_exits(1);
+    assert(!rename("update-key.pub", "key.saved"));
+    assert(count_candidates() == -1);
+    assert(!rename("key.saved", "update-key.pub"));
+    assert(count_candidates() == (1 | 1 << INSTALL_FILE_DENEB_BAD_SIGNATURE << KIND_SHIFT));
     /* Model a detached reader across Back and reopen. The global scan
      * slot stays occupied, but the old count belongs to neither new view. */
     screen_mgr_push(&screen_update);
@@ -274,11 +303,34 @@ static void check_usb_kinds(void)
     const char *text = lv_label_get_text(found);
     assert(strstr(text, "USB install files  5"));
     assert(strstr(text, locale_get("update.refused")));
-    const char *keys[] = {"update.deneb", "update.wrong_board", "update.openwrt", "update.legacy"};
+    const char *keys[] = {"update.bad_signature", "update.wrong_board", "update.openwrt", "update.legacy"};
     for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i)
         assert(strstr(text, locale_get(keys[i])));
     assert(!strcmp(lv_label_get_text(notice), locale_get("update.stock_warning")));
     assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_DANGER)));
+    assert(lv_obj_get_y2(found) < lv_obj_get_y(notice));
+    assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
+    assert(!strstr(text, locale_get("update.signed")));
+    /* A valid signature is named on its own line, above every refused
+     * kind, and the text still fits above the button. */
+    int every = 6;
+    const enum install_file_kind all[] = {
+        INSTALL_FILE_DENEB_SIGNED_VALID, INSTALL_FILE_DENEB_BAD_SIGNATURE, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT,
+        INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_LEGACY_DENEB_PACKAGE,
+    };
+    for (size_t i = 0; i < sizeof(all) / sizeof(*all); ++i)
+        every |= 1 << all[i] << KIND_SHIFT;
+    assert(scan_result_valid(every));
+    atomic_store(&result, every);
+    screen_update.refresh();
+    lv_obj_update_layout(screen);
+    text = lv_label_get_text(found);
+    char line[96];
+    snprintf(line, sizeof(line), "USB install files  6\n%s\n%s", locale_get("update.signed"),
+             locale_get("update.refused"));
+    assert(strstr(text, line));
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i)
+        assert(strstr(text, locale_get(keys[i])));
     assert(lv_obj_get_y2(found) < lv_obj_get_y(notice));
     assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
 
@@ -530,8 +582,10 @@ static void check_interrupted_reset(int step)
 void test_image_maintenance(void)
 {
     check_release_button();
+    write_fixture("update-key.pub", trusted_key, sizeof(trusted_key) - 1);
     check_usb();
     check_usb_kinds();
+    assert(!unlink("usign") && !unlink("update-key.pub"));
     write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
     check_refusals();
     assert(!mkdir("card", 0700));

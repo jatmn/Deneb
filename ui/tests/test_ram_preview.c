@@ -970,22 +970,30 @@ static void check_update_scan(lv_obj_t *scan, const char *expected)
     assert(has_text(root(), locale_get("update.disabled")));
 }
 
-/* Every fixture carries only the Deneb envelope marker. */
+/* Every fixture carries only the Deneb envelope marker, and the stand-in
+ * usign refuses its signature. */
 static const char *deneb_found(int count)
 {
     static char text[160];
     snprintf(text, sizeof(text), "%s  %d\n%s%s", locale_get("update.count"), count,
              locale_get("update.refused"),
-             locale_get("update.deneb"));
+             locale_get("update.bad_signature"));
     return text;
 }
 
 static void check_update_info(void)
 {
     assert(!mkdir("usb", 0700));
+    static const char usign[] = "#!/bin/sh\nexit 1\n";
+    static const char key[] = "untrusted comment: test key\n"
+                              "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n";
+    int fd = open("usign", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
+    assert(fd >= 0 && write(fd, usign, sizeof(usign) - 1) == sizeof(usign) - 1 && !close(fd));
+    fd = open("update-key.pub", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    assert(fd >= 0 && write(fd, key, sizeof(key) - 1) == sizeof(key) - 1 && !close(fd));
     char image[100] = "preview";
     memcpy(image + sizeof(image) - 72, "DENEB002", 8);
-    int fd = open("usb/test.bin", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    fd = open("usb/test.bin", O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0 && write(fd, image, sizeof(image)) == sizeof(image) && !close(fd));
     select_row(5, 1, "maintenance.update_firmware");
     assert(has_text(root(), locale_get("update.disabled")));
@@ -1053,6 +1061,7 @@ static void check_update_info(void)
     assert(!unlink("hold-scan") && !unlink("reading"));
     usb_present = false;
     assert(!unlink("usb/test.bin") && !rmdir("usb"));
+    assert(!unlink("usign") && !unlink("update-key.pub"));
 }
 
 static void wait_for_storage(lv_obj_t *web, const char *message)

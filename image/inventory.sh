@@ -312,7 +312,8 @@ identity=$(sha "$out/build.json")
 # Each Deneb recipe at the build revision names the Deneb sources it copies
 # or installs as $(TOPDIR)/deneb-src/PATH. The staged tree keeps repository
 # paths, so these are paths at the Deneb revision. The build writes
-# deneb-src/version itself, and a path under a named directory adds nothing.
+# deneb-src/version and deneb-src/update-key.pub itself, from the trusted
+# key input, and a path under a named directory adds nothing.
 deneb_sources=$(jq -r '.[].recipe | select(startswith("deneb:")) | ltrimstr("deneb:")' "$out/sources.json" |
     sort -u | while IFS= read -r recipe; do
         if ! makefile=$(git -C "$root" cat-file blob "$commit:$recipe/Makefile" 2>/dev/null); then
@@ -320,7 +321,7 @@ deneb_sources=$(jq -r '.[].recipe | select(startswith("deneb:")) | ltrimstr("den
             exit 1
         fi
         mapfile -t paths < <(grep -oE '[$][(]TOPDIR[)]/deneb-src/[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*' <<< "$makefile" |
-            sed 's|^[$](TOPDIR)/deneb-src/||' | grep -vx version | LC_ALL=C sort -u |
+            sed 's|^[$](TOPDIR)/deneb-src/||' | grep -vxE "version|update-key[.]pub" | LC_ALL=C sort -u |
             awk '{ for (i = 1; i <= n; i++) if (index($0, kept[i] "/") == 1) next; kept[++n] = $0; print }')
         if (( ${#paths[@]} == 0 )); then
             echo "no Deneb sources named by $recipe" >&2

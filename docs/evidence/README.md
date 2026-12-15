@@ -8,6 +8,8 @@ or a RAM boot cannot establish that an installed image works on hardware.
 
 - [Installed filesystem, sizes and host restore limits](INSTALLED_LAYOUT_2026-12-14.md)
 - [USB install files sorted by content, no installer](INSTALL_FILE_CLASSIFICATION_2026-12-14.md)
+- [Deneb signatures in the update scan, usign, host only](IMAGE_UPDATE_SIGNATURES_2026-12-14.md)
+- [Touchscreen install from USB, disabled in every image](IMAGE_INSTALL_FLOW_2026-12-14.md)
 - [One-file stock console check without menu installation](FIRST_INSTALL_2026-12-13.md)
 - [Image layout and rejected generic profiles](INSTALL_REHEARSAL_2026-12-11.md)
 - [Signed update framing and component versions](IMAGE_UPDATE_FORMAT_2026-12-11.md)

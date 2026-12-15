@@ -16,7 +16,7 @@ define Package/deneb-ui
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=Deneb touchscreen
-  DEPENDS:=+libzmq-nc +libpthread $(DENEB_ADMIN_DEPS)
+  DEPENDS:=+libzmq-nc +libpthread +usign $(DENEB_ADMIN_DEPS)
 endef
 
 define Package/deneb-ui/conffiles
@@ -39,11 +39,14 @@ define Build/Prepare
 endef
 
 define Package/deneb-ui/install
-	$(INSTALL_DIR) $(1)/home/3D $(1)/usr/bin $(1)/etc/init.d $(1)/etc/deneb/locales $(1)/etc/config
+	$(INSTALL_DIR) $(1)/home/3D $(1)/usr/bin $(1)/etc/init.d $(1)/etc/deneb/locales $(1)/etc/config \
+		$(1)/usr/share/deneb
 	$(INSTALL_CONF) ./files/deneb.config $(1)/etc/config/deneb
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-ui $(1)/usr/bin/
 	$(INSTALL_BIN) ./files/deneb-ui.init $(1)/etc/init.d/deneb-ui
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/ui/locales/*.json $(1)/etc/deneb/locales/
+	# The update scan checks Deneb files with usign and this trusted key.
+	$(INSTALL_DATA) $(TOPDIR)/deneb-src/update-key.pub $(1)/usr/share/deneb/update-key.pub
 	$(if $(filter ON,$(DENEB_INSTALLED)),$(INSTALL_DIR) $(1)/mnt/sda1)
 endef
 

@@ -4,9 +4,13 @@
  * it. Ed25519 goes through the host openssl command. Offline only.
  *   classify FILE PUBLIC_KEY.der SCRATCH  kind, reason, payload, squashfs, os
  *                                         and controller lines
+ *   classify-usign FILE USIGN KEY.pub     the same, with the printer's usign
+ *                                         verifier and its key file
  *   layout FILE                           the SquashFS offset
  *   decision INSTALLED OFFERED            upgrade or keep, for two versions
  *   metadata OS CONTROLLER                the signed metadata record
+ *   version-file FILE                     an image version file as the
+ *                                         touchscreen reads it
  *   controller-digest                     the pinned controller SHA-256
  * Exit 0 on a pass, 1 on a refusal with the reason on stdout, 2 on misuse.
  */
@@ -89,15 +93,18 @@ static int refused(const char *reason)
     return 1;
 }
 
-static int classify(const char *path)
+static int classify(const char *path, const struct install_file_verifier *verifier, const bool *error)
 {
     int fd = open_regular(path, NULL);
     if (fd < 0)
         return 2;
-    const struct install_file_verifier verifier = {openssl_verify, NULL};
     struct install_file_report report;
-    enum install_file_kind kind = install_file_classify(fd, &verifier, &report);
+    enum install_file_kind kind = install_file_classify(fd, verifier, &report);
     close(fd);
+    if (error && *error) {
+        puts("kind=read-error\nreason=signature check could not run");
+        return 2;
+    }
     printf("kind=%s\n", install_file_kind_name(kind));
     if (kind != INSTALL_FILE_DENEB_SIGNED_VALID) {
         printf("reason=%s\n", report.reason ? report.reason : "unknown file");
@@ -122,22 +129,13 @@ static int layout(const char *path)
     return 0;
 }
 
-/* Compare an installed version with an offered one, component by component. */
+/* The touchscreen's version rule: upgrade only to a newer version. */
 static int decision(const char *installed, const char *offered)
 {
-    if (!install_file_version_valid(installed) || !install_file_version_valid(offered))
+    int order = install_file_version_compare(installed, offered);
+    if (order == INSTALL_FILE_VERSION_INVALID)
         return refused("expected three bounded decimal version components");
-    for (int i = 0; i < 3; ++i) {
-        char *installed_end, *offered_end;
-        unsigned long old = strtoul(installed, &installed_end, 10), new = strtoul(offered, &offered_end, 10);
-        if (new != old) {
-            puts(new > old ? "upgrade" : "keep");
-            return 0;
-        }
-        installed = installed_end + 1;
-        offered = offered_end + 1;
-    }
-    puts("keep");
+    puts(order > 0 ? "upgrade" : "keep");
     return 0;
 }
 
@@ -157,19 +155,36 @@ int main(int argc, char **argv)
     if (argc == 5 && !strcmp(argv[1], "classify")) {
         public_key = argv[3];
         scratch = argv[4];
-        result = classify(argv[2]);
+        const struct install_file_verifier verifier = {openssl_verify, NULL};
+        result = classify(argv[2], &verifier, NULL);
+    } else if (argc == 5 && !strcmp(argv[1], "classify-usign")) {
+        struct install_file_usign usign = {argv[3], argv[4], false};
+        const struct install_file_verifier verifier = {install_file_usign_verify, &usign};
+        result = classify(argv[2], &verifier, &usign.error);
     } else if (argc == 3 && !strcmp(argv[1], "layout")) {
         result = layout(argv[2]);
     } else if (argc == 4 && !strcmp(argv[1], "decision")) {
         result = decision(argv[2], argv[3]);
     } else if (argc == 4 && !strcmp(argv[1], "metadata")) {
         result = metadata(argv[2], argv[3]);
+    } else if (argc == 3 && !strcmp(argv[1], "version-file")) {
+        /* The touchscreen's reading of an image version file: whether it
+         * is a release, and the version, or exit 1. */
+        char version[INSTALL_FILE_VERSION_SIZE];
+        if (install_file_read_version(argv[2], version)) {
+            printf("%s %s\n", install_file_version_release(version) ? "release" : "test", version);
+            result = 0;
+        } else {
+            result = 1;
+        }
     } else if (argc == 2 && !strcmp(argv[1], "controller-digest")) {
         puts(install_file_controller_sha256);
         result = 0;
     } else {
-        fputs("usage: install-file-check classify FILE PUBLIC_KEY.der SCRATCH | layout FILE |\n"
-              "       decision INSTALLED OFFERED | metadata OS CONTROLLER | controller-digest\n", stderr);
+        fputs("usage: install-file-check classify FILE PUBLIC_KEY.der SCRATCH |\n"
+              "       classify-usign FILE USIGN KEY.pub | layout FILE |\n"
+              "       decision INSTALLED OFFERED | metadata OS CONTROLLER | version-file FILE |\n"
+              "       controller-digest\n", stderr);
     }
     return fflush(stdout) || ferror(stdout) ? 2 : result;
 }

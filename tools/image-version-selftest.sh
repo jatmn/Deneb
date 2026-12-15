@@ -183,6 +183,41 @@ for program in "${deneb_version_programs[@]##*/}"; do
 done
 echo 'PASS: the version file and every program that prints the version must report the build version'
 
+# 4b. The touchscreen installer reads /etc/deneb/version with
+# install_file_read_version(). It must accept exactly the files
+# deneb_version_read accepts, and call only releases orderable.
+c_read=0
+version_file_case() {
+    local name=$1 shell_version c_result
+    shell_version=$(deneb_version_read "$name") || shell_version=''
+    c_result=$(install_file_check scratch version-file "$name") || c_result=''
+    if [[ -z $shell_version ]]; then
+        [[ -z $c_result ]] || fail "C reader accepted $name ($c_result) and version.sh refused it"
+    elif deneb_version_release "$shell_version"; then
+        [[ $c_result == "release $shell_version" ]] || fail "C reader gave '$c_result' for release $shell_version"
+    else
+        [[ $c_result == "test $shell_version" ]] || fail "C reader gave '$c_result' for test build $shell_version"
+    fi
+    c_read=$((c_read + 1))
+}
+i=0
+for v in "${good[@]}" "$test_id" "$test_id.dirty" "${bad[@]}" "${leading[@]}" "${overflow[@]}" 0.0.0 \
+         "$test_id.other" "${test_id^^}" "${test_id%?}" "${test_id}0"; do
+    printf '%s\n' "$v" > "vf-$i"
+    printf '%s' "$v" > "vf-$i-bare"
+    printf '%s\n\n' "$v" > "vf-$i-twice"
+    for name in "vf-$i" "vf-$i-bare" "vf-$i-twice"; do version_file_case "$name"; done
+    i=$((i + 1))
+done
+printf '1.2.3\0\n' > vf-nul
+printf '1.2.3\n%64s\n' '' > vf-long
+: > vf-empty
+ln -s vf-0 vf-link
+mkdir vf-dir
+for name in vf-nul vf-long vf-empty vf-link vf-dir vf-missing; do version_file_case "$name"; done
+[[ $(install_file_check scratch version-file vf-0) == "release ${good[0]}" ]] || fail 'C reader refused a release'
+echo "PASS: the installer reads $c_read version files exactly as image/version.sh does"
+
 # 5. Signed metadata carries the version the image reports, both when it is
 # made and when it is verified.
 openssl genpkey -algorithm ED25519 -out private

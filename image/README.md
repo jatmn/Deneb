@@ -318,9 +318,46 @@ its [verifier](../common/print/install_file_verify.c). It checks
 Ed25519 through host `openssl` before it reads the metadata record,
 uImage and fwtool CRCs, SquashFS start, printer profile or controller
 pin. The shell only reads the controller file inside SquashFS and
-compares it with that pin. The verifier is staged on purpose. It stays
-out of the touchscreen build until the image has an Ed25519 verifier and
-a trusted key.
+compares it with that pin.
+
+The touchscreen uses the same classifier and verifier. On the printer the
+[verifier hook](../common/print/install_file_usign.c) passes the signed
+bytes to OpenWrt's `usign`, which the image already carried for package
+signatures, with the trusted key below. The signature format is the one
+the host tools make and check. The hook refuses a signature whose `S` is
+not below the group order, as `openssl` does and `usign` does not. Set
+`DENEB_USIGN` to a `usign` binary to make
+[`check-image-update-selftest.sh`](../tools/check-image-update-selftest.sh)
+compare both verifiers on every fixture. The image workflow does this with
+the host `usign` that the OpenWrt build makes from the image's `usign`
+source. See the [verifier choice and measurements](../docs/evidence/IMAGE_UPDATE_SIGNATURES_2026-12-14.md).
+
+### Trusted update key
+
+The image trusts one Ed25519 public key, installed by `deneb-ui` at
+`/usr/share/deneb/update-key.pub` in `usign`'s format. It comes from the
+build, never from the file being checked. Supply the key's public half
+in PEM form, the same file the host checkers take, before the build:
+
+```sh
+DENEB_UPDATE_KEY=/path/to/release-public.pem bash image/build.sh ...
+```
+
+[`update-key.sh`](update-key.sh) converts it and refuses anything but one
+Ed25519 public key. Without `DENEB_UPDATE_KEY` the build installs
+[the test-only key](keys/test-only-update-key.pub). Its private half was
+discarded when it was made, so a default build refuses every Deneb file
+as an invalid signature. The installed file's comment says
+`TEST-ONLY`, and the image policy check prints a note for it. To test a
+valid file on a developer build, build with your own key and sign with
+[`prepare-image-update.sh`](../tools/prepare-image-update.sh).
+
+No release key exists yet. When one is made, keep its private half
+offline and outside this repository and every workflow. Sign releases on
+that offline machine. A workflow would receive only the public key, for
+example from a repository variable written to a file and passed as
+`DENEB_UPDATE_KEY`. Nothing here creates, stores or publishes a release
+key or a signature.
 
 ### Compare a saved Deneb preboot readback
 
@@ -369,6 +406,41 @@ The test checks the function's digest before redirecting its inputs.
 Review changes to that function when updating OpenWrt. A real upgrade,
 settings migration across versions and card retention still need printer
 tests. First installation and factory reset do not use this backup.
+The [touchscreen install](#install-from-usb-on-the-touchscreen) keeps
+these settings for a Deneb update and none for UltiMaker firmware.
+
+## Install from USB on the touchscreen
+
+On the installed image, **Install** follows **Maintenance → Update
+Firmware → Scan USB** and lists up to three installable files: Deneb
+images with a valid signature and recorded UltiMaker firmware. The RAM
+preview never compiles it. The [installer](../ui/src/screens/screen_image_install.c)
+copies the chosen file into `/tmp/deneb-install/image`, a private file in
+RAM, after checking that `MemAvailable` holds the file plus 16 MiB. It
+then checks only that copy with the
+[shared rules](../common/print/image_install.c): signature, layout and
+printer, then the version. A Deneb update must be newer than the installed
+version and carry the same controller version. The installed version is
+the one in `/etc/deneb/version`, read with the rules of
+[`version.sh`](version.sh): only a release can be ordered, so a test
+build, or a missing or malformed file, offers no Deneb update. A test
+image signs as `0.0.0` and is never newer than a release. Same or older
+versions, the UltiMaker download archive, raw OpenWrt images and old
+`.deneb` packages are refused.
+UltiMaker `omega2.bin` gets a red warning and needs its own confirmation.
+
+Nothing starts during a print, an upload or a pending Stop. On confirm the
+screen takes the exclusive maintenance lock, checks that the copy is
+unchanged and shows **Updating**, which cannot be left. The write runs
+`sysupgrade` with the copy: without flags for a Deneb update, which keeps
+the settings above, and with `-n -F` for UltiMaker firmware. If
+`sysupgrade` cannot start, the screen returns to the installer. If it
+runs and fails, the screen stays until a restart. That write is
+compiled only with `DENEB_IMAGE_INSTALL`. No image defines it, and
+`check-image-policy.sh` fails an image with the executor in any file, or
+with a Deneb program that names `/sbin/sysupgrade`. Every image shows **Installation is disabled
+until recovery is proven.** See the
+[install flow record](../docs/evidence/IMAGE_INSTALL_FLOW_2026-12-14.md).
 
 ## Factory reset
 
@@ -685,22 +757,29 @@ done. The browser detects a replacement drive and clears the old selection.
 **Maintenance → Update Firmware → Scan USB** uses a separate temporary
 read-only mount. It identifies each regular root file by its content, not
 by its name, with the [shared classifier](../common/print/install_file.c).
-It counts Deneb images, UltiMaker firmware, raw OpenWrt images, old
-`.deneb` packages and files too large for this printer, and it lists the
+It verifies each Deneb image with `usign` and the
+[trusted update key](#trusted-update-key) before it reads the record,
+metadata or payload. It counts Deneb images with a valid or an invalid signature,
+UltiMaker firmware, raw OpenWrt images, old `.deneb` packages and files
+too large or built for another printer or layout, and it lists the
 refused kinds. Return to stock is not offered. More than 128 root
-entries, a drive change, a failed open, stat or trailer read, or a read
-error in the header or the hash of a file of a recorded UltiMaker size
-invalidates the count. Any other file that cannot be identified is not counted. The
-scan reads headers and trailers. A file with the exact size and magic of
-the recorded UltiMaker 1.5.3 download or its `omega2.bin` is read in
-full, and only a matching SHA-256 shows the red UltiMaker warning. That
-hash is estimated, not measured, at about 2–3 seconds per such file on
-the printer. The whole scan has 4 seconds, in the RAM preview and on the
-installed image, so a stick
-with UltiMaker firmware can report **USB scan incomplete**. The scan
-authenticates no Deneb file, and the image has no Ed25519 verifier, so
-every Deneb file stays refused. This host-tested preview installs nothing. See
-the [classification record](../docs/evidence/INSTALL_FILE_CLASSIFICATION_2026-12-14.md).
+entries, a drive change, a failed open, stat or trailer read, a read
+error in the header or the hash of a file of a recorded UltiMaker size,
+or a signature check that cannot run invalidates the count. Any other file
+that cannot be identified is not counted. A file with the exact size and
+magic of the recorded UltiMaker 1.5.3 download or its `omega2.bin` is
+read in full, and only a matching SHA-256 shows the red UltiMaker
+warning. Signature checks also read the whole file. Neither time is
+measured on the printer: the estimate is about 2–3 seconds per UltiMaker
+file and a few seconds per Deneb image. The update scan has 30 seconds,
+in the RAM preview and on the installed image, and other USB scans keep
+4 seconds. A slower stick reports **USB scan incomplete**. A default
+build trusts only the test-only key, so it refuses every Deneb file as an
+invalid signature. The RAM preview installs nothing; see
+[Install from USB on the touchscreen](#install-from-usb-on-the-touchscreen)
+for the installed image. See the
+[classification record](../docs/evidence/INSTALL_FILE_CLASSIFICATION_2026-12-14.md)
+and the [signature record](../docs/evidence/IMAGE_UPDATE_SIGNATURES_2026-12-14.md).
 
 The preview never prepares a microSD card at startup. With separate owner
 permission to write to an existing, backed-up card, the console command
@@ -970,6 +1049,9 @@ bash tools/check-stock-recovery-selftest.sh
   the external sources in OpenWrt's package rebuild decision.
 - `version.sh`: the [image version](#image-version) rules and the
   `build-info.json` record. `tools/image-version-selftest.sh` tests them.
+- `update-key.sh` writes the trusted update key in `usign`'s format from
+  `DENEB_UPDATE_KEY`, or from `keys/test-only-update-key.pub` when unset.
+  See [Trusted update key](#trusted-update-key).
 - `build.sh`: single build entry point run by both developers and
   `.github/workflows/image.yml`.
 - `build-archives.sh` and `build-archives-selftest.sh`: the functions behind
@@ -980,7 +1062,10 @@ bash tools/check-stock-recovery-selftest.sh
 - `check-image-policy.sh` and `check-image-policy-selftest.sh`: post-build
   audit (and self-test) for SSH-off-at-boot, non-empty `root` password hash,
   client-only networking, WPA3-capable `wpa_supplicant` built without AP or
-  mesh support, absence of reset-related button handlers, and forbidden packages. It also checks that the license notices list every installed package.
+  mesh support, absence of reset-related button handlers, the update
+  signature verifier and trusted key, no linked install executor, and
+  forbidden packages. It also checks that the license notices list every
+  installed package.
 - `licenses.map`, `notices.sh` and `notices-selftest.sh`: the license
   label map, the generator of `/usr/share/doc/deneb/` and its self-test.
   The self-test also covers `corresponding-source.sh`, which assembles the

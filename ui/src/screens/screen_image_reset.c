@@ -207,8 +207,10 @@ static bool held_then_released(int value, uint32_t now)
 static void sample_reset(lv_timer_t *timer)
 {
     (void)timer;
+    /* Never cover the updating state of screen_image_install.c. */
     if (held_then_released(button_value(), lv_tick_get()) && dialog.lock < 0 && reset_allowed() &&
-        screen_mgr_depth() > 0 && strcmp(screen_mgr_current_name(), screen_factory_reset.name))
+        screen_mgr_depth() > 0 && strcmp(screen_mgr_current_name(), screen_factory_reset.name) &&
+        strcmp(screen_mgr_current_name(), "install.updating"))
         screen_mgr_push(&screen_factory_reset);
 }
 

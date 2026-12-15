@@ -50,10 +50,40 @@ refuse() {
 # the kind as well as the message, through the same host driver.
 openssl pkey -pubin -in public -outform DER -out public.der
 mkdir classifier-scratch
+# The printer verifies with OpenWrt's usign and the image's key file. With
+# DENEB_USIGN naming a usign binary, such as the one the OpenWrt build makes
+# from the image's usign source, every file below must get the same full
+# result from both verifiers.
+usign=${DENEB_USIGN:-}
+usign_checks=0
+if [[ -n $usign ]]; then
+    [[ -f $usign && -x $usign ]] || fail "DENEB_USIGN is not an executable file: $usign"
+    bash "$here/../image/update-key.sh" public 'Deneb update test key' > public.usign
+fi
 classified() {
-    local result
+    local result usign_result
     result=$(install_file_check classifier-scratch classify "$1" public.der classifier-scratch) || true
     grep -Fxq "kind=$2" <<< "$result" || fail "C classifier: $1 is ${result%%$'\n'*}, expected $2"
+    if [[ -n $usign ]]; then
+        usign_result=$(install_file_check classifier-scratch classify-usign "$1" "$usign" public.usign) || true
+        [[ $usign_result == "$result" ]] ||
+            fail "usign verifier: $1 is ${usign_result%%$'\n'*}, openssl gives ${result%%$'\n'*}"
+        usign_checks=$((usign_checks + 1))
+    fi
+}
+# Add the group order L to the signature's S. usign alone accepts the
+# result. RFC 8032 and openssl refuse it, and so must the printer.
+malleate() {
+    local -a s l=(237 211 245 92 26 99 18 88 214 156 247 162 222 249 222 20 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 16)
+    local carry=0 out='' i v
+    read -ra s <<< "$(tail -c 32 "$1" | od -An -v -tu1 | tr '\n' ' ')"
+    for ((i = 0; i < 32; i++)); do
+        v=$((s[i] + l[i] + carry))
+        carry=$((v >> 8))
+        out+=$(printf '\\x%02x' $((v & 255)))
+    done
+    head -c -32 "$1"
+    printf '%b' "$out"
 }
 product ultimaker_um2-connect
 bash "$here/prepare-image-update.sh" image private 1.10.0 2022.4.4 output
@@ -64,6 +94,42 @@ cp update notes.txt
 classified notes.txt deneb-signed-valid
 cp image Deneb.deneb
 classified Deneb.deneb raw-openwrt
+# A damaged, cut or malleated signature, and a signature by another key.
+cp update signature-flipped.deneb
+printf '%b' "\\$(printf '%03o' "$(( $(tail -c 1 update | od -An -tu1) ^ 1 ))")" |
+    dd of=signature-flipped.deneb bs=1 seek=$(( $(stat -c %s update) - 1 )) conv=notrunc status=none
+classified signature-flipped.deneb deneb-bad-signature
+head -c -1 update > signature-cut.deneb
+classified signature-cut.deneb unknown
+{ head -c -64 update; head -c 64 /dev/zero; } > signature-zero.deneb
+classified signature-zero.deneb deneb-bad-signature
+malleate update > signature-malleated.deneb
+classified signature-malleated.deneb deneb-bad-signature
+openssl genpkey -algorithm ED25519 -out other
+head -c -64 update > other-signed
+openssl pkeyutl -sign -inkey other -rawin -in other-signed -out other-signature
+cat other-signed other-signature > other-key.deneb
+classified other-key.deneb deneb-bad-signature
+# Replay: an older signed release renamed as the newer one keeps its own
+# signed version, so the version rule still sees the older release. The
+# older image reports its own version, as prepare-image-update.sh requires.
+mv image image-1.10.0
+echo 1.9.0 > tree/etc/deneb/version
+product ultimaker_um2-connect
+bash "$here/prepare-image-update.sh" image private 1.9.0 2022.4.4 older
+echo 1.10.0 > tree/etc/deneb/version
+mv image-1.10.0 image
+cp older/test.deneb Deneb-1.10.0.deneb
+classified Deneb-1.10.0.deneb deneb-signed-valid
+grep -Fxq os=1.9.0 <<< "$(install_file_check classifier-scratch classify Deneb-1.10.0.deneb public.der classifier-scratch)" ||
+    fail 'renamed release changed its signed version'
+check Deneb-1.10.0.deneb public 1.9.9 2022.4.4 || { cat result; fail 'renamed older release refused'; }
+grep -Fq 'OS=keep controller=keep' result || fail 'renamed older release offered as an upgrade'
+if [[ -n $usign ]]; then
+    # A verifier that cannot run gives no verdict on the file.
+    usign_result=$(install_file_check classifier-scratch classify-usign update "$usign" missing.pub) && fail 'missing key accepted'
+    grep -Fxq kind=read-error <<< "$usign_result" || fail 'missing key gave a verdict'
+fi
 check update public 1.9.9 2022.4.4
 grep -Fq 'OS=upgrade controller=keep' result
 check update public 1.10.1 1.9.9
@@ -137,6 +203,11 @@ product ultimaker_um2-connect
 sign_fixture ultimaker,um2-connect 1.10.0
 if check update public 1.9.9 2022.4.4; then fail 'accepted missing controller'; fi
 echo 'PASS: signed offline update framing, independent versions and refusal cases'
+if (( usign_checks )); then
+    echo "PASS: usign and openssl gave the same result for all $usign_checks files"
+else
+    echo 'SKIP: comparing the printer'\''s usign verifier requires DENEB_USIGN'
+fi
 
 # Rehearse the Deneb contribution to OpenWrt's normal config backup. Use
 # synthetic files only. These fixtures must never select paths on the host.
