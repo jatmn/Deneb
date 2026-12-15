@@ -240,6 +240,7 @@ set(DENEB_SOURCES
     src/net_utils.c
     src/wifi_setup.c
     src/eth_setup.c
+    src/tls_fingerprint.c
     src/screens/screen_home.c
     src/screens/screen_status.c
     src/assets/deneb_logo_116.c
@@ -485,6 +486,15 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-locale-tests
         COMMAND deneb-locale-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
 
+    # Fixture certificates in a temporary directory. No network and no
+    # printer path is read.
+    add_executable(deneb-tls-fingerprint-tests tests/test_tls_fingerprint.c
+        src/tls_fingerprint.c ../common/print/sha256.c)
+    target_include_directories(deneb-tls-fingerprint-tests PRIVATE src ../common/print)
+    target_link_options(deneb-tls-fingerprint-tests PRIVATE -Wl,--wrap=read -Wl,--wrap=close)
+    add_test(NAME deneb-tls-fingerprint-tests COMMAND deneb-tls-fingerprint-tests)
+    set_tests_properties(deneb-tls-fingerprint-tests PROPERTIES TIMEOUT 10)
+
     foreach(network_test IN ITEMS deneb-network-locale-tests deneb-image-network-locale-tests
             deneb-installed-network-locale-tests)
         add_executable(${network_test}
@@ -656,7 +666,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-preview-tests tests/test_ram_preview.c src/screens/screen_admin.c
         src/screens/screen_set_material.c
-        src/wifi_setup.c src/eth_setup.c
+        src/wifi_setup.c src/eth_setup.c src/tls_fingerprint.c
         src/screens/screen_home.c src/screens/screen_settings.c src/screens/screen_maintenance.c
         src/screens/screen_material.c src/screens/screen_network.c src/screens/screen_temp.c
         src/screens/screen_image_reset.c ../common/print/install_file.c
@@ -675,7 +685,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_PRINT_JOB_USB_SCAN_DIR="usb"
         DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR="."
-        DENEB_USIGN="./usign" DENEB_UPDATE_KEY="update-key.pub")
+        DENEB_USIGN="./usign" DENEB_UPDATE_KEY="update-key.pub"
+        DENEB_WEB_TLS_DIR="tls")
     target_compile_options(deneb-preview-tests PRIVATE -ffunction-sections -fdata-sections -fno-builtin-realloc)
     target_link_options(deneb-preview-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=readdir
         -Wl,--wrap=realloc

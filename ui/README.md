@@ -63,6 +63,7 @@ ui/
     net_utils.c / net_utils.h           Shared USB network config helpers
     wifi_setup.c / wifi_setup.h         wifi.txt import and UCI apply logic
     eth_setup.c / eth_setup.h           eth.txt import and UCI apply logic
+    tls_fingerprint.c / tls_fingerprint.h  Web UI certificate fingerprint (read-only)
     ui_theme.h                          Cygnus Observatory palette and style helpers
     drivers/
       fb_driver.c / fb_driver.h         /dev/fb0 mmap (Linux target)
@@ -87,7 +88,7 @@ ui/
       screen_image_update.c             Read-only image discovery
       screen_image_reset.c              Image reset confirmation
       screen_update.c                   Retired test-package updater
-      screen_network.c                  Network status/setup actions
+      screen_network.c                  Network status/setup actions, certificate fingerprint
       screen_digital_factory.c          Digital Factory controls
       screen_level.c                    Build plate leveling macros
       screen_diagnostics.c              Diagnostics/log export

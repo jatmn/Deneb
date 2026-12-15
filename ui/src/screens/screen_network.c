@@ -10,6 +10,7 @@
 #include "wifi_setup.h"
 #include "eth_setup.h"
 #include "net_utils.h"
+#include "tls_fingerprint.h"
 #include "ui_theme.h"
 #include "preview_menu.h"
 #include "lvgl.h"
@@ -419,6 +420,46 @@ static void create_wifi_switch(lv_obj_t *parent)
 }
 #endif
 
+/* The owner compares this with the browser's certificate viewer on the
+ * first visit. The file is read once per visit to this screen. */
+static void create_certificate_card(lv_obj_t *parent)
+{
+    lv_obj_t *card = ui_create_card(parent, 300, LV_SIZE_CONTENT, 7);
+    lv_obj_set_style_pad_hor(card, 10, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_gap(card, 4, 0);
+
+    lv_obj_t *title = lv_label_create(card);
+    lv_label_set_text(title, locale_get("network.web_cert_label"));
+    lv_obj_set_width(title, 278);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(title, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+    lv_obj_set_style_text_font(title, &deneb_font_12, 0);
+
+    uint8_t digest[32];
+    char text[TLS_FINGERPRINT_TEXT_SIZE];
+    tls_fingerprint_result_t result = TLS_FINGERPRINT_ABSENT;
+#ifdef BACKEND_COMM_STUB
+    if (!catalog_placeholder_mode)
+#endif
+        result = tls_fingerprint_read(DENEB_WEB_TLS_DIR, DENEB_WEB_TLS_FILE, digest);
+
+    lv_obj_t *value = lv_label_create(card);
+    if (result == TLS_FINGERPRINT_OK) {
+        tls_fingerprint_format(digest, text);
+        lv_label_set_text(value, text);
+        lv_obj_set_style_text_font(value, &deneb_font_14, 0);
+    } else {
+        lv_label_set_text(value, locale_get(result == TLS_FINGERPRINT_ABSENT ?
+                                            "network.web_cert_absent" :
+                                            "network.web_cert_invalid"));
+        lv_obj_set_style_text_font(value, &deneb_font_12, 0);
+    }
+    lv_obj_set_width(value, 278);
+    lv_label_set_long_mode(value, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(value, lv_color_hex(UI_COLOR_TEXT), 0);
+}
+
 static lv_obj_t *network_create(void)
 {
     char name[96];
@@ -494,6 +535,7 @@ static lv_obj_t *network_create(void)
     refresh_buttons();
 
 #endif
+    create_certificate_card(network_screen);
     return network_screen;
 }
 

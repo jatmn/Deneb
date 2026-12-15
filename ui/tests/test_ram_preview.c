@@ -7,6 +7,7 @@ static void thumbnail_published(void);
 #include "../src/screens/screen_print.c"
 #include "backend_comm.h"
 #include "net_utils.h"
+#include "tls_fixture.h"
 #include "usb_media.h"
 
 #include <assert.h>
@@ -412,6 +413,28 @@ static void check_material_pages(void)
     }
     assert(!rmdir("profiles"));
     screen_mgr_pop();
+}
+
+static void write_certificate(const char *data)
+{
+    FILE *file = fopen("tls/server.pem", "w");
+    assert(file && fputs(data, file) >= 0 && !fclose(file));
+}
+
+/* Network reads the certificate again each time it opens. */
+static void check_certificate_card(const char *title)
+{
+    assert(!mkdir("tls", 0700));
+    write_certificate(tls_fixture);
+    screen_mgr_pop();
+    select_row(9, 2, "settings.network");
+    assert(has_pair(root(), title, tls_fixture_display));
+    write_certificate("-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n");
+    screen_mgr_pop();
+    select_row(9, 2, "settings.network");
+    assert(has_pair(root(), title, locale_get("network.web_cert_invalid")));
+    assert(!has_text(root(), tls_fixture_display));
+    assert(!unlink("tls/server.pem") && !rmdir("tls"));
 }
 
 static void locked(int row, const char *key)
@@ -1145,19 +1168,22 @@ int main(int argc, char **argv)
     select_row(7, 6, "menu.settings");
     select_row(9, 2, "settings.network");
     assert(has_text(root(), "Connecting to Fixture...") && has_text(root(), "not connected"));
+    const char *cert_title = locale_get("network.web_cert_label");
+    assert(has_pair(root(), cert_title, "Not created yet"));
     link_up = true;
-    select_row(7, 2, "settings.network");
+    select_row(8, 2, "settings.network");
     assert(has_text(root(), "Connected to Fixture (radio)") && has_text(root(), "192.0.2.42 (static)"));
     wired_dhcp = true;
-    select_row(7, 2, "settings.network");
+    select_row(8, 2, "settings.network");
     assert(has_text(root(), "192.0.2.42 (DHCP)"));
     link_up = false;
-    select_row(7, 2, "settings.network");
+    select_row(8, 2, "settings.network");
     assert(!has_text(root(), "192.0.2.42") && has_text(root(), "not connected"));
     locked(3, "network.wifi_power");
     locked(4, "network.import_wifi");
     locked(5, "network.import_eth");
     locked(6, "network.reset_eth");
+    check_certificate_card(cert_title);
     screen_mgr_pop();
     locked(4, "settings.digital_factory");
     locked(5, "settings.frame_lighting");

@@ -198,5 +198,8 @@
   "factory_reset.started": "F4c70ry r3537 574r73d",
   "digital_factory.title": "D1g174l F4c70ry",
   "digital_factory.cluster": "Clu573r",
-  "digital_factory.service": "53rv1c3"
+  "digital_factory.service": "53rv1c3",
+  "network.web_cert_label": "W3b UI c3r7 SHA-256",
+  "network.web_cert_absent": "N07 m4d3 y37",
+  "network.web_cert_invalid": "C4n'7 r34d 7h3 c3r7"
 }

@@ -165,11 +165,18 @@ still encrypted. The warning means your browser cannot confirm that the
 other end is your printer.
 
 - Before you set a password, compare the SHA-256 fingerprint in your
-  browser's certificate viewer with the printer's own. On development
-  builds, print the certificate on the printer console with the
+  browser's certificate viewer with the printer's own. On the
+  touchscreen, open **Settings → Network** and scroll to the bottom. The
+  **Web UI certificate SHA-256** card shows the fingerprint as 32 pairs
+  of letters and digits in four rows. Some browsers separate the pairs
+  with spaces instead of colons; the pairs must match in the same order.
+  The card says **Not created yet** until the Web UI has started once.
+  If it says **Cannot read the certificate**, do not enter a password.
+  On development builds you can also print the certificate on the
+  printer console with the
   [certificate step in the image guide](https://github.com/jatmn/Deneb/blob/main/image/README.md#checking-four-live-connections),
   then run `openssl x509 -noout -fingerprint -sha256 -in public-cert.pem`
-  on your computer. The touchscreen does not show the fingerprint yet.
+  on your computer.
 - Continue past the warning only on a network you trust.
 - The certificate lasts ten years from the day the printer makes it. The
   printer does not make one while its clock reads a date before 2025, so

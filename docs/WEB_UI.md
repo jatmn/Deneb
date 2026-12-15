@@ -30,7 +30,8 @@ install uses a separate [HTTP-only configuration](../web/lighttpd.conf).
 ### Local network control
 
 Use a trusted, isolated LAN. The first Web service start creates a self-signed
-certificate. Verify its fingerprint locally before entering a password.
+certificate. Verify its fingerprint locally before entering a password: the
+touchscreen shows it at the bottom of **Settings → Network**.
 RAM previews lose that identity at reboot.
 
 - Use [HTTPS on port 443](evidence/WEB_HTTPS_2026-12-11.md) for pages and
