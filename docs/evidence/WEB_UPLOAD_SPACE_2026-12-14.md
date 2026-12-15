@@ -78,9 +78,16 @@ a free-space read that meets a busy worker gets 503 and shows as unknown.
 
 `ctest --test-dir build/ci-web --output-on-failure` passed all 19 tests.
 
+**HOST** on 2026-12-15. The [card reader test](../../web/tests/test_admin_storage.c)
+runs the image storage handler and worker with a simulated card. It checks
+that the worker measures the leased volume and releases the lease even when
+the measurement fails. With 4 KiB blocks, 255 and 256 available blocks both
+yield zero usable bytes and 258 yield 8192. A missing, unavailable or
+read-only card and a failed measurement each return 503. This test and the
+storage upload, browser network and HTTPS tests passed.
+
 ## Open
 
 **BLOCKED** for target proof. On the installed image, compare the
 displayed value with the card's free space and confirm that an oversized
-G-code file is refused without a transfer. The image's card branch of the
-reading compiles in the host preview fixture but no host test runs it.
+G-code file is refused without a transfer.
