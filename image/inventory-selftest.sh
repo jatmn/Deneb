@@ -573,8 +573,10 @@ jq 'reverse' original > query.json
 collect 0 > build/packages.json
 echo 'total_seconds=100' >> build/build-metadata.txt
 seal_build
-# A different build host can set Git line endings and gzip compression.
-# Neither setting may change the source archive or the identity it feeds.
+# A host attributes file can request CRLF even when core.eol is pinned.
+# Leave other text files subject to the separate core.eol check.
+printf '%s\n' 'config.seed text eol=crlf' > "$tmp/host-attributes"
+git -C "$repo" config core.attributesFile "$tmp/host-attributes"
 git -C "$repo" config core.eol crlf
 (cd build && GZIP=-9 bash "$here/inventory.sh" . ../b)
 diff -r a b
