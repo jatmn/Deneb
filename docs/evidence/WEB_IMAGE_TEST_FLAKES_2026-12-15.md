@@ -126,8 +126,10 @@ It now requires the blank line and checks the body byte count against
 cuts now fail with the request, reply headers and both server logs.
 The complete reply passes.
 
-The cause is still open. The next failure prints the reply head, or says
-that the connection ended with no bytes, followed by both server logs.
+The cause is still open. A reset, timeout or close without EOF now also
+reports the request and any reply headers received before the failure,
+followed by both server logs. The fixture injects a reset after headers
+and a close without data. Neither case retries the request.
 
 ## Validation
 
