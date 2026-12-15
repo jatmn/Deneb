@@ -184,10 +184,13 @@ Pending as of 2026-12-15, all left open by the [factory reset steps](evidence/IM
   firmware, including whether either command can move or heat. `M500`
   would write the controller's EEPROM. Until the owner approves a
   command, the reset prompt never offers Confirm.
-- **Lock after a failed step.** If a reset step fails, the maintenance
-  lock stays held and SSH stays off until the printer restarts. Decide
-  whether to keep that, which blocks printing and other maintenance until
-  the printer restarts, or to release the lock with a service warning.
+- **Lock after a failed step.** If a reset step fails, the touchscreen
+  keeps the exclusive maintenance lock for the rest of its process. The
+  lock is released when that process exits: a printer restart, or a procd
+  respawn of the touchscreen. While it is held, print jobs and uploads
+  cannot take their shared card leases. SSH is off only if the failure
+  came after the first step switched it off. Decide whether to keep the
+  lock, or to release it with a service warning.
 - **Enabling reset in images.** No image links the reset steps. Enable
   them only after recovery is proven on hardware (step 2) and the
   controller command above is decided.

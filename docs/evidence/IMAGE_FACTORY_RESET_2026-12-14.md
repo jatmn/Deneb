@@ -73,10 +73,13 @@ turn, and a test failed each time.
 
 - No image links the steps. Enabling them needs proven recovery, a safe
   controller-defaults command and an owner decision.
-- After a failed step the lock stays held and SSH stays off until the
-  printer restarts. `reset.incomplete` says service is required, but not
-  that the printer stays locked. The lock policy after a failure is an
-  owner question.
+- After a failed step the touchscreen keeps the exclusive maintenance
+  lock until its process exits, at a printer restart or a procd respawn
+  of the touchscreen. Jobs and uploads cannot take shared card leases
+  meanwhile. SSH is off only if the failure came after the first step
+  switched it off. `reset.incomplete` says service is required, but not
+  that printing is blocked. The lock policy after a failure is an owner
+  question.
 - Without an accepted card the prompt refuses, so a printer without a
   usable card cannot be reset from the touchscreen.
 - An SSH session that is already open can outlive the Dropbear stop until
