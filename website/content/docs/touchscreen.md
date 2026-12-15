@@ -101,13 +101,16 @@ or the modal buttons to step through the filtered gallery.
 ## Interactive development screens
 
 In the interactive build, open **Material → Set Material** and choose
-a brand, type and color. Page arrows appear when there are more than
-16 choices. Tap the brand or material heading to go back one level.
+a brand, type and color. Brands, types and colors are listed
+alphabetically, ignoring upper and lower case. Page arrows appear when
+there are more than 16 choices. Tap the brand or material heading to go
+back one level.
 The refresh icon reloads the
 catalog and returns to the first page of brands without changing your
 selection. The picker supports the built-in materials and up to 256
 profiles on the approved microSD card. Only valid profiles with
-displayable brand, type and color appear.
+displayable brand, type and color appear. A profile that lacks one of
+those names is still saved, but it is not listed.
 If the card becomes unavailable or memory runs low, you can still
 choose a built-in material. **Unknown** means the saved profile could
 not be found. Reinsert the approved card and tap the refresh icon to look

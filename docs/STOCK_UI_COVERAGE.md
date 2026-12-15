@@ -30,7 +30,7 @@ below the table describes earlier packages.
 | Status and fault pages | Missing temperatures show dashes. Real zero readings remain visible | Check startup, faults and recovery on the installed panel |
 | Recovered print and update success | Missing durable records | Reconnect reports uncertainty. No automatic motion or success claim |
 | USB job choice and preparation | Paged listing and material and nozzle review. [Job admission](evidence/JOB_ADMISSION_2026-12-14.md) has host tests | Installed USB handling, media changes and actual printing |
-| Brand, type and color | Present for supported imported labels and built-ins | Validate on the actual card and screen |
+| Brand, type and color | Present for built-ins and imported profiles with all three names, in alphabetical order. [Grouping, order, paging and saving](evidence/MATERIAL_BROWSER_2026-12-14.md) have host tests | Validate on the actual card and screen |
 | Leveling, material change and diagnostics | Replaced by guarded actions and summary export | Supervised application checks |
 | Digital Factory | Present with local reconnect coverage | Live clients, pairing, remote prints and sustained load |
 | Wi-Fi without USB | Replaced by client settings over Ethernet and HTTPS | Real association and fallback |
@@ -112,7 +112,11 @@ as a safety or release blocker does.
 3. Material browser depth
 
    Stock browses materials by brand, type, and color. Deneb sets Generic
-   materials and imports profiles from USB.
+   materials and imports profiles from USB. Development builds now browse
+   the Generic and imported profiles the same way, in alphabetical order,
+   and save the choice through Set Material. This is **HOST** evidence
+   ([record](evidence/MATERIAL_BROWSER_2026-12-14.md)); it still needs a
+   check on the image with a real card.
 
 4. Startup and status pages
 

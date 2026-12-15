@@ -65,8 +65,9 @@ The RAM monitor cannot accept a replacement or prepare a blank card.
 
 The first image will not do everything UltiMaker firmware does. Known gaps
 are print thumbnails, local print warnings when the material or nozzle does not
-match a print file, the material browser by brand, type, and color, and
-UltiMaker's welcome, recovered-print, and fault pages. Closing those gaps, and
+match a print file, and UltiMaker's welcome, recovered-print, and fault
+pages. Development builds already choose materials by brand, type, and
+color; that has not been tested on a printer yet. Closing those gaps, and
 finishing the features Deneb adds, is step 7 of the
 [progress table](#progress). It starts when steps 1 to 6 are done.
 
