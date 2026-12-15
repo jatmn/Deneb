@@ -606,7 +606,9 @@ by its name, with the [shared classifier](../common/print/install_file.c).
 It counts Deneb images, UltiMaker firmware, raw OpenWrt images, old
 `.deneb` packages and files too large for this printer, and it lists the
 refused kinds. Return to stock is not offered. More than 128 root
-entries, a read failure or a drive change invalidates the count. The
+entries, a drive change, a failed open, stat or trailer read, or a read
+error while a file of a recorded UltiMaker size is hashed invalidates the
+count. Any other file that cannot be identified is not counted. The
 scan reads headers and trailers. A file with the exact size and magic of
 the recorded UltiMaker 1.5.3 download or its `omega2.bin` is read in
 full, and only a matching SHA-256 shows the red UltiMaker warning. That
