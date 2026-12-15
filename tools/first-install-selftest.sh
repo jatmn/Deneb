@@ -184,6 +184,35 @@ cat > expected-call <<'CALL'
 CALL
 grep 'sysupgrade' "$script" | grep -v '^check ' | diff -u expected-call -
 
+# A receiving host with both signed inputs can bind the transferred files
+# to one independently authenticated rebuild. Nothing on stdout on refusal.
+reject_handoff() {
+    local reason=$1
+    shift
+    if compare --handoff "$@" >members 2>log; then fail "accepted $reason"; fi
+    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
+    [[ ! -s members ]] || fail 'published member digests on rejection'
+}
+reject_handoff 'usage:' copy.img "$sig" public
+reject_handoff 'separate files' copy.img "$sig" signed/test.deneb alias.img
+reject_handoff "$invalid" copy.img bad.sig signed/test.deneb public
+reject_handoff 'invalid signature' copy.img "$sig" image public
+reject_handoff "$differs" copy.img "$sig" newer/test.deneb public
+if compare --handoff copy.img "$sig" signed/test.deneb public >/dev/full 2>log || grep -q '^PASS:' log; then
+    fail 'reported success when the handoff manifest could not be saved'
+fi
+TAR_OPTIONS=--invalid-option compare --handoff copy.img "$sig" signed/test.deneb public >members 2>log
+grep -Fq "matches signature and rebuild ($(stat -c %s copy.img) bytes, SHA-256 $sha)" log
+(
+    cd verify/extracted
+    sha256sum update.sh manifest.txt firmware.bin legacy.info | cmp - ../../members
+    sha256sum --strict --check ../../members
+    cp update.sh ../original
+    printf X | dd of=update.sh bs=1 conv=notrunc status=none
+    if sha256sum --strict --check ../../members >/dev/null 2>&1; then fail 'changed staged entry'; fi
+    mv ../original update.sh
+)
+
 # Change a single byte of each member without altering the tar headers.
 for member in update.sh firmware.bin; do
     offset=$(tar --block-number -tf "$archive" "$member" | awk 'NR == 1 { print ($2+1)*512 }')
