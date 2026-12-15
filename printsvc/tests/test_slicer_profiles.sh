@@ -78,8 +78,8 @@ check_templates() {
         render "$end" "$1" "$2" "$tmp/end.gcode"
         "$tool" "$tmp/start.gcode" >/dev/null || fail "$label start G-code at $temps"
         "$tool" "$tmp/end.gcode" >/dev/null || fail "$label end G-code at $temps"
-        # Both slicers write this preamble after the start G-code. Include
-        # one extrusion move and the end G-code without a preview by default.
+        # Assemble the job without a preview. Set units and positioning
+        # after the start G-code, then add one extrusion and the end G-code.
         {
             cat "$tmp/start.gcode"
             printf 'G21\nG90\nM82\nG92 E0\nG1 Z0.2 F720\nG1 X100 Y100 E1 F1200\n'
