@@ -27,16 +27,16 @@ decision() {
 # The package date follows PKG_VERSION of deneb-controller-firmware. Controller
 # bytes are pinned independently of the package and the signing key.
 controller_digest=84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5
-read_squashfs_member() (
-    local image=$1 member=$2 offset
+read_squashfs() (
+    local image=$1 mode=$2 member=$3 offset
     offset=$(word 12)
     ulimit -v 262144
     timeout -k 2 15 unsquashfs -processors 1 -data-queue 4 -frag-queue 4 \
-        -no-wildcards -offset "$((64 + offset))" -cat "$image" "$member"
+        -no-wildcards -offset "$((64 + offset))" "$mode" "$image" "$member"
 )
 verify_controller() {
     local scratch=$2
-    read_squashfs_member "$1" usr/share/deneb/motion-controller/stock/cygnus-marlin.hex |
+    read_squashfs "$1" -cat usr/share/deneb/motion-controller/stock/cygnus-marlin.hex |
         head -c 262145 > "$scratch/controller" || fail 'cannot read controller file'
     [[ $(sha256sum < "$scratch/controller" | cut -c1-64) == "$controller_digest" ]] ||
         fail 'unexpected controller content'
