@@ -69,6 +69,34 @@ together with its origin, license text, notice and source-request routing,
 recorded in [Source Provenance](docs/SOURCE_PROVENANCE.md). UltiMaker's
 printer firmware image stays linked, never attached.
 
+## Image Notices and Corresponding Source
+
+Every Deneb image carries its notices in `/usr/share/doc/deneb/`. The build
+generates them from the installed packages and fails without output when a
+license label has no text, or a license that requires notices has no
+copyright notice in the package's sources.
+
+- `README.txt` lists each installed package, its version, its license label
+  and the files that apply to it.
+- `licenses/` holds every distinct license text once, from `LICENSES/` or
+  from the Linux kernel archive the build used.
+- `notices/` holds the license files and copyright lines from the sources of
+  each package under BSD, ISC, MIT, X11 or Apache-2.0 terms.
+- `SOURCE-OFFER.txt` names the revisions and every upstream archive with its
+  SHA-256, and states where the corresponding source is.
+
+[image/licenses.map](image/licenses.map) maps each label word to a text and
+says whether it requires notices. The `deneb-corresponding-source` artifact
+of the image workflow holds the complete corresponding source of the image
+from the same run. It keeps the same retention as the image. An image
+release must attach that same source, or a written offer that meets the GPL
+terms, next to the image. Until a release exists, the offer states that the
+image is a developer test build.
+
+The stock motion-controller firmware is the one exception. Its offer routes
+source requests to UltiMaker as described above, and the image policy check
+rejects an offer that does not route it to that notice.
+
 ## Official Firmware Escape Hatch
 
 Deneb should preserve a documented way for a user to intentionally install official UltiMaker firmware. Deneb signatures must never be presented as UltiMaker signatures.

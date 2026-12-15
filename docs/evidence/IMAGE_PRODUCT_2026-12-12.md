@@ -152,6 +152,81 @@ missing `sources.json`, a missing Deneb recipe and records with a
 missing recipe or change flag, an archive without a digest, an extra or
 missing package or an extra field.
 
+### Licence notices and corresponding source on 2026-12-14
+
+Status: **HOST** only. Local builds of the RAM profile ran on Linux.
+Nothing was published and no printer was used.
+
+[notices.sh](../../image/notices.sh) ran offline on the 100 packages of
+the CI artifact of `1c6f9ad` with the archives they record. It took
+8.6 seconds. Their labels use 14 words. The map gives each a text from
+`LICENSES/` or from the `LICENSES/` folder of the kernel archive. The C
+library is labelled GPL-2.0 by OpenWrt but is musl, which is MIT, so the
+map adds MIT and its notice. The bundle of the local build below holds 11
+license texts, the GCC runtime library exception among them, and 18
+notice files for the 35 packages under BSD, ISC, MIT or Apache-2.0 terms.
+`deneb-ui` carries the license files of LVGL and its bundled libraries.
+
+A local build of the working tree on `319359d` then built the RAM image
+with the bundle in `/usr/share/doc/deneb/`. Collecting the packages and
+writing the bundle took 15 seconds, and the second `make world` that
+installs it took 69 seconds. The second pass installed the same packages,
+and the rootfs held exactly the generated bundle. The policy, Python and
+RAM-boot checks passed.
+
+| Measure | Bytes |
+| --- | ---: |
+| Bundle, uncompressed | 256,272 |
+| Bundle, `notices.tar.gz` in the image artifact | 69,272 |
+| Bundle, tar with xz -9e | 43,488 |
+| SquashFS growth with OpenWrt's xz options and 256 KiB blocks | 46,855 |
+| RAM image, this build | 10,595,585 |
+| RAM image, CI build of `1c6f9ad` | 10,564,545 |
+
+The image compresses the bundle already, so the build does not compress
+it again. Its GPL-3.0 text is the same file as
+`/usr/share/deneb/LICENSES/GPL-3.0-or-later.txt`, which SquashFS stores
+once. The 31,040-byte RAM image difference also includes the dirty-tree
+version strings.
+
+A clean build of `5b8ec6d` in the same tree then rebuilt the image with
+the same result. Its bundle took 16 seconds and the second pass 49
+seconds, and it grew the SquashFS by 46,911 bytes. From that build and its
+inventory, [corresponding-source.sh](../../image/corresponding-source.sh)
+assembled the corresponding source in 9.4 seconds. It holds 379,280,570
+bytes, of which 332 MiB are the 38 upstream archives. Linux (142 MiB), GCC
+(91 MiB, for the compiler runtime libraries) and U-Boot (33 MiB, for
+`uboot-envtools`) are the largest. The Git archives of the OpenWrt tree,
+the packages feed, LVGL and Deneb add 11, 14, 4 and 1.3 MB. The archives
+are compressed already, so the workflow uploads the artifact without
+compressing it again.
+
+The review of the change kept copyright lines that also name a license,
+and read `libzmq-nc` as MPL-2.0 only. Run on the packages of that clean
+build, the bundle then held 256,523 bytes and three more copyright lines,
+and the offer no longer counted `libzmq-nc` among the GPL packages.
+
+
+[The notices self-test](../../image/notices-selftest.sh) passed with
+synthetic archives, a kernel archive, recipes and Git trees. It checked
+the index lines, the stripped kernel license header, top-level license
+files, copyright lines, `paths` and `adds` entries, the offer and
+reproducible output. It rejected an unknown or filtered label word, a
+missing or empty Deneb text, a missing kernel text, a notice license
+without a copyright line in an archive, a recipe or Deneb paths, a missing
+recipe or path, an unknown map entry, a changed, missing or linked
+archive, disagreeing records and an existing destination. Every Deneb
+text the real map names exists. The corresponding-source part rejected a
+changed or missing archive, a changed build output and another feed
+revision. [The policy self-test](../../image/check-image-policy-selftest.sh)
+rejected a rootfs without the index, with a package missing or at another
+version, with a missing notice file, and with an offer that does not route
+the stock controller firmware to its notice.
+
+The touchscreen and Web settings do not show the notices yet. The Web
+server denies `.txt` files and has no alias for `/usr/share/doc`, so a
+route needs its own change. That stays a follow-up.
+
 
 ## Remaining gates
 

@@ -384,7 +384,9 @@ See COMPLIANCE.md and docs/SOURCE_PROVENANCE.md at that Deneb revision.
 packages.json records installed APK declarations. Review compound and
 filtered labels in packages.spdx.json before relying on the inventory.
 The stock controller source is incomplete upstream. See the enclosed notice.
-No release or complete corresponding-source offer is available for this build.
+This is not a release. The deneb-corresponding-source artifact of the same
+run holds the complete corresponding source. The image carries the offer in
+/usr/share/doc/deneb/SOURCE-OFFER.txt.
 Do not install. Recovery and rollback remain unproven.
 
 Installed packages: name, version, license label, source location and notes.
@@ -393,9 +395,10 @@ its recipe pins. The kernel locates target/linux, and the C library and
 compiler runtime locate toolchain/, at the OpenWrt revision. A note says
 when Deneb's image/patches or image/build.sh change that tree. Changes
 outside it, such as to package/Makefile or the target base files, are not
-noted per package. The archives are not part of this artifact. Deneb
-packages locate the Deneb revision and list the paths their recipes take
-from it. "Recipe files only" means the recipe downloads no archive.
+noted per package. The archives are in the deneb-corresponding-source
+artifact, not this one. Deneb packages locate the Deneb revision and list
+the paths their recipes take from it. "Recipe files only" means the recipe
+downloads no archive.
 EOF2
 jq -nr --slurpfile installed "$out/packages.json" --slurpfile sources "$out/sources.json" \
     --arg os "$openwrt" --arg feed "$packages" --arg commit "$commit" --argjson deneb "$deneb_sources" "$locate"'

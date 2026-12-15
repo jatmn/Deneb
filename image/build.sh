@@ -813,11 +813,49 @@ fi
 (cd "$work_dir" && make -j"$jobs" DISABLED_SERVICES="$disabled_services" "${make_opts[@]}")
 record_stage world "$t0"
 
-# 7. Run mandatory post-build audits on the finished rootfs and manifest.
-t0=$(date +%s)
 rootfs_dir="$work_dir/build_dir/target-mipsel_24kc_musl/root-ramips"
 kernel_build_dir="$work_dir/build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8"
 target_bin_dir="$work_dir/bin/targets/ramips/mt76x8"
+installed_db="$work_dir/build_dir/target-mipsel_24kc_musl/root.orig-ramips"
+apk="$work_dir/staging_dir/host/bin/apk"
+find_manifest() {
+    shopt -s nullglob
+    manifests=("$target_bin_dir"/*ultimaker_um2-connect*.manifest)
+    shopt -u nullglob
+    if [ "${#manifests[@]}" -ne 1 ]; then
+        printf 'FAIL: expected 1 ultimaker_um2-connect manifest in %s, found %d\n' \
+            "$target_bin_dir" "${#manifests[@]}" >&2
+        exit 1
+    fi
+    manifest_file=${manifests[0]}
+}
+
+# 6c. Write the licence notices and the source offer of the installed
+# packages (image/notices.sh) into the root filesystem overlay. OpenWrt
+# then assembles the root filesystem and the images again with them; every
+# package is already built. Image/Manifest queries TARGET_DIR_ORIG before
+# rootfs cleanup, so read that same installed database. The EXIT trap owns
+# the stage until the final directory swap.
+t0=$(date +%s)
+find_manifest
+stage_dir=$(mktemp -d "$(dirname -- "$output_dir")/.image-stage.XXXXXX")
+bash "$script_dir/inventory.sh" --collect "$apk" "$installed_db" "$manifest_file" > "$stage_dir/packages.json"
+# Record each package's recipe and the upstream archive the build used.
+bash "$script_dir/inventory.sh" --sources "$apk" "$installed_db" "$work_dir" "$stage_dir/packages.json" \
+    > "$stage_dir/sources.json"
+notices_dir="$work_dir/files/usr/share/doc/deneb"
+rm -rf -- "$notices_dir"
+mkdir -p -- "$(dirname -- "$notices_dir")"
+bash "$script_dir/notices.sh" "$stage_dir/packages.json" "$stage_dir/sources.json" "$work_dir" "$repo_root" \
+    "$notices_dir" "$deneb_commit" "$OPENWRT_COMMIT" "$OPENWRT_PACKAGES_FEED_COMMIT" "$lvgl_commit"
+record_stage notices "$t0"
+t0=$(date +%s)
+printf '==> Assembling the root filesystem and images with the licence notices\n'
+(cd "$work_dir" && make -j"$jobs" DISABLED_SERVICES="$disabled_services" "${make_opts[@]}")
+record_stage world_notices "$t0"
+
+# 7. Run mandatory post-build audits on the finished rootfs and manifest.
+t0=$(date +%s)
 
 if [ ! -d "$rootfs_dir" ]; then
     printf 'FAIL: finished rootfs directory not found: %s\n' "$rootfs_dir" >&2
@@ -829,17 +867,23 @@ if [ ! -d "$target_bin_dir" ]; then
 fi
 
 shopt -s nullglob
-manifests=("$target_bin_dir"/*ultimaker_um2-connect*.manifest)
 images=("$target_bin_dir"/*ultimaker_um2-connect*initramfs-ramboot.bin)
 dtc_candidates=("$kernel_build_dir"/linux-*/scripts/dtc/dtc)
+kernel_configs=("$kernel_build_dir"/linux-*/.config)
 shopt -u nullglob
+find_manifest
 
-if [ "${#manifests[@]}" -ne 1 ]; then
-    printf 'FAIL: expected 1 ultimaker_um2-connect manifest in %s, found %d\n' \
-        "$target_bin_dir" "${#manifests[@]}" >&2
+# The second pass must install the same packages and exactly these notices.
+bash "$script_dir/inventory.sh" --collect "$apk" "$installed_db" "$manifest_file" > "$stage_dir/packages.check"
+if ! cmp -s "$stage_dir/packages.json" "$stage_dir/packages.check"; then
+    echo 'FAIL: the installed packages changed when the notices were added' >&2
     exit 1
 fi
-manifest_file=${manifests[0]}
+rm -- "$stage_dir/packages.check"
+if ! diff -r -- "$notices_dir" "$rootfs_dir/usr/share/doc/deneb"; then
+    echo 'FAIL: the root filesystem does not hold the generated licence notices' >&2
+    exit 1
+fi
 
 printf '==> Checking finished rootfs and manifest for Python\n'
 bash "$script_dir/check-no-python.sh" --rootfs "$rootfs_dir" --manifest "$manifest_file"
@@ -933,17 +977,29 @@ if (( install_candidate || installed_layout )); then
     bash "$repo_root/tools/check-install-candidate.sh" "${check_args[@]}"
 fi
 
-# Image/Manifest queries TARGET_DIR_ORIG before rootfs cleanup. Reconcile
-# that same installed database before caching the tree or copying images.
-# The EXIT trap owns the stage until the final directory swap.
-stage_dir=$(mktemp -d "$(dirname -- "$output_dir")/.image-stage.XXXXXX")
-bash "$script_dir/inventory.sh" --collect "$work_dir/staging_dir/host/bin/apk" \
-    "$work_dir/build_dir/target-mipsel_24kc_musl/root.orig-ramips" "$manifest_file" \
-    > "$stage_dir/packages.json"
-# Record each package's recipe and the upstream archive the build used.
-bash "$script_dir/inventory.sh" --sources "$work_dir/staging_dir/host/bin/apk" \
-    "$work_dir/build_dir/target-mipsel_24kc_musl/root.orig-ramips" "$work_dir" "$stage_dir/packages.json" \
-    > "$stage_dir/sources.json"
+# Measure what the notices add to a SquashFS root filesystem, with
+# OpenWrt's compression options for this target, with and without them.
+notices_bytes=$(du -sb --apparent-size -- "$notices_dir" | cut -f1)
+notices_squashfs_bytes=unmeasured
+mksquashfs="$work_dir/staging_dir/host/bin/mksquashfs4"
+if [[ -x $mksquashfs ]]; then
+    block=$(sed -n 's/^CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=//p' "$work_dir/.config")
+    squashfs_bytes() {
+        "$mksquashfs" "$rootfs_dir" "$stage_dir/size.sqfs" -nopad -noappend -root-owned -no-xattrs \
+            -comp xz -Xpreset 9 -Xe -Xlc 0 -Xlp 2 -Xpb 2 -b "${block:-256}k" -quiet -no-progress "$@" >/dev/null
+        stat -c %s -- "$stage_dir/size.sqfs"
+    }
+    with_notices=$(squashfs_bytes)
+    without_notices=$(squashfs_bytes -e usr/share/doc/deneb)
+    notices_squashfs_bytes=$((with_notices - without_notices))
+    rm -f -- "$stage_dir/size.sqfs"
+fi
+printf '==> Licence notices: %s bytes, %s bytes in SquashFS\n' "$notices_bytes" "$notices_squashfs_bytes"
+if [ "${#kernel_configs[@]}" -ne 1 ]; then
+    printf 'FAIL: expected 1 kernel configuration under %s, found %d\n' \
+        "$kernel_build_dir" "${#kernel_configs[@]}" >&2
+    exit 1
+fi
 record_stage checks "$t0"
 
 # 7b. Write the build tree archive. Only a build that built the kernel and
@@ -969,6 +1025,10 @@ if (( install_candidate )); then
 fi
 cp -- "$manifest_file" "$stage_dir/"
 cp -- "$work_dir/.config" "$stage_dir/openwrt.config"
+cp -- "${kernel_configs[0]}" "$stage_dir/kernel.config"
+# The notices exactly as installed, as one reproducible archive.
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
+    -C "$(dirname -- "$notices_dir")" -cf - deneb | gzip -9n > "$stage_dir/notices.tar.gz"
 
 total_seconds=$(( $(date +%s) - build_start ))
 {
@@ -997,6 +1057,8 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'lvgl_commit=%s\n' "$lvgl_commit"
     printf 'host_tools_source=%s\n' "$host_tools_source"
     printf 'target_build_source=%s\n' "$target_build_source"
+    printf 'notices_bytes=%s\n' "$notices_bytes"
+    printf 'notices_squashfs_bytes=%s\n' "$notices_squashfs_bytes"
     cat "$timings_file"
     printf 'total_seconds=%d\n' "$total_seconds"
 } > "$stage_dir/build-metadata.txt"
