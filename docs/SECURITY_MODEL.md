@@ -132,7 +132,9 @@ the network, which can send any header. lighttpd allows eight connections
 and 30-second idle limits.
 
 *Checked.* Request body limits in KiB. Only multipart POSTs get the larger
-limits; every other request keeps the default.
+limits; every other request keeps the default. The check fails on a
+limit set under any other condition than an exact URL, and on any limit
+in the preview configuration other than its default.
 
 <!-- check-security-model:upload-limits -->
 | Request | KiB | Use |

@@ -361,15 +361,38 @@ check_facts() {
 
 # Request body limits in KiB: the default, and each URL that lighttpd allows
 # a larger multipart POST.
-check_limits() {
-    local conf=$root/image/packages/deneb-web/files/lighttpd.conf rows
-    rows="default $(one 'lighttpd request limit' "$(conf_value "$conf" server.max-request-size)")"$'\n'
-    rows+=$(awk '
+# Every request body limit in lighttpd.conf must be the top-level default
+# or sit directly under an exact URL rule. A limit under any other condition
+# (a prefix or regex URL, a header, a socket) would change what a route
+# accepts without a row in the model, so it fails instead of being skipped.
+# The preview configuration may set only its top-level default.
+# limit_rules FILE NAME CLAIM: CLAIM 1 lets exact URL rules set limits.
+limit_rules() {
+    awk -v name="$2" -v claim="$3" '
         /\$HTTP\["url"\] == "/ { url = $0; sub(/^[^"]*"[^"]*"[^"]*"/, "", url); sub(/".*/, "", url); next }
-        url != "" && /server\.max-request-size = [0-9]+/ { n = $0; sub(/.*= /, "", n); print url, n; url = ""; next }
+        /server\.max-request-size[[:space:]]*=/ {
+            if (claim && url != "" && $0 ~ /^[[:space:]]+server\.max-request-size = [0-9]+$/) {
+                n = $0; sub(/.*= /, "", n); print url, n
+            } else if ($0 !~ /^server\.max-request-size = [0-9]+$/) {
+                print "unclaimed", name ":" NR
+            }
+            url = ""; next
+        }
         { url = "" }
-    ' "$conf")
-    compare upload-limits 2 "$rows"
+    ' "$1"
+}
+check_limits() {
+    local files=$root/image/packages/deneb-web/files rows found line
+    rows="default $(one 'lighttpd request limit' "$(conf_value "$files/lighttpd.conf" server.max-request-size)")"$'\n'
+    found=$(limit_rules "$files/lighttpd.conf" lighttpd.conf 1; limit_rules "$files/preview.conf" preview.conf 0 | grep '^unclaimed ' || true)
+    while IFS= read -r line; do
+        if [[ $line == unclaimed\ * ]]; then
+            fail "upload-limits: ${line#unclaimed } sets a request body limit outside the top level or an exact \$HTTP[\"url\"] == rule"
+        elif [[ -n $line ]]; then
+            rows+=$line$'\n'
+        fi
+    done <<<"$found"
+    compare upload-limits 2 "${rows%$'\n'}"
 }
 
 check() {
@@ -486,6 +509,16 @@ selftest() {
     seed material-limit
     sed -i 's/server.max-request-size = 128$/server.max-request-size = 256/' "$fixture/image/packages/deneb-web/files/lighttpd.conf"
     expect_failure 'another material upload limit' "upload-limits: the sources have '/cluster-api/v1/materials 256'"
+
+    seed prefix-limit
+    printf '%s\n' '$HTTP["url"] =^ "/cluster-api/v1/materials" {' '    server.max-request-size = 65536' '}' \
+        >>"$fixture/image/packages/deneb-web/files/lighttpd.conf"
+    expect_failure 'an upload limit under a prefix URL rule' 'upload-limits: lighttpd.conf:'
+
+    seed preview-limit
+    printf '%s\n' '$HTTP["url"] == "/api/v1/print_job" {' '    server.max-request-size = 51200' '}' \
+        >>"$fixture/image/packages/deneb-web/files/preview.conf"
+    expect_failure 'an upload limit in the preview configuration' 'upload-limits: preview.conf:'
 
     seed badge
     sed -i 's/now\.tv_sec - stamp < 15;/now.tv_sec - stamp < 30;/' "$fixture/common/print/remote_activity.h"
