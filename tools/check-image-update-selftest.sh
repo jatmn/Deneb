@@ -238,5 +238,7 @@ if [[ -n $rootfs ]]; then
     for path in "${excluded[@]}"; do
         grep -Fxq "+$path" unexpected || fail "missed unexpected backup path /$path"
     done
+    echo 'PASS: the installed settings selector exposed every extra package selection'
+else
+    echo 'SKIP: checking the installed settings selector requires --rootfs DIR'
 fi
-echo 'PASS: extra package selections are visible and prior controller receipts stay out of the restore'
