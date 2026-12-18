@@ -19,8 +19,10 @@ bash scripts/build.sh
 
 From the repository root, use `bash website/scripts/build.sh` instead.
 
-`scripts/prepare-assets.sh` uses Bun's frozen import of `package-lock.json`
-without lifecycle scripts, verifies the bundle's SHA-256, and copies it to
+`scripts/prepare-assets.sh` uses a temporary Bun lock migrated from
+`package-lock.json`. It checks the package versions and integrity hashes,
+runs a frozen install without lifecycle scripts, verifies the bundle's
+SHA-256, and copies it to
 the ignored `assets/js/vendor/` directory. Update the bundle hash and source
 provenance with any FlexSearch version bump.
 

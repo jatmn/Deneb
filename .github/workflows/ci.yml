@@ -177,6 +177,7 @@ jobs:
       - name: Lint browser JavaScript
         run: |
           bash tools/install-host-js.sh tools/eslint
+          bash tools/install-host-js-selftest.sh
           bash tools/eslint-web-selftest.sh
 
       - name: Check dependency notices and provenance

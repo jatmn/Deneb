@@ -63,6 +63,25 @@ When a dependency version or generated dataset changes:
 4. Run `reuse lint`, the publication-boundary check, and the full-history secret
    scan before publication or release.
 
+## Host JavaScript tooling
+
+The owner requested Bun adoption across compatible host tools in December
+2026. Bun 1.5.0 runs the JavaScript lint, dependency notice checks and site
+tests. The printer and published site do not run Bun. Keep Node for the
+authorization tests that exercise the Actions environment and for the native
+Web CTests that rely on Node VM behavior.
+
+On Linux x64, the median time to install the same host lint dependencies
+and run the browser lint self-test fell from 1.97 seconds to 0.29 seconds
+over three warm-cache runs per toolchain. That includes lock conversion,
+checks and installation. It excludes runtime setup and runner queue time.
+
+The npm v3 locks remain the reviewed source for Dependabot and the notices.
+The installer migrates each lock in a temporary directory and verifies the
+manifest, package versions and integrity hashes before a frozen install.
+The cache path includes the lock digest. Run `bash tools/install-host-js-selftest.sh`
+to check that a competing lock, changed range and invalid digest fail.
+
 ## Stock motion-controller firmware
 
 Recorded 2026-12-09.
