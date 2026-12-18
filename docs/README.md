@@ -37,6 +37,7 @@ explain how the project works now, not preserve a running diary.
 | Cura discovery and local printing internals | [CURA_INTEGRATION.md](CURA_INTEGRATION.md) |
 | Touchscreen parity | [STOCK_UI_COVERAGE.md](STOCK_UI_COVERAGE.md) |
 | Touchscreen host-capture procedure | [TOUCHSCREEN_SCREEN_CATALOG.md](TOUCHSCREEN_SCREEN_CATALOG.md) |
+| Touchscreen checks on a printer, driven from the console | [TOUCHSCREEN_CONSOLE_TESTING.md](TOUCHSCREEN_CONSOLE_TESTING.md) |
 | Native UI/backend protocol | [BACKEND_IPC_PROTOCOL.md](BACKEND_IPC_PROTOCOL.md) |
 | Fault handling policy | [FAULT_POLICY.md](FAULT_POLICY.md) |
 | Source, license, and generated-data provenance | [SOURCE_PROVENANCE.md](SOURCE_PROVENANCE.md) |
