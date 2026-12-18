@@ -101,8 +101,9 @@ again. Serial adapters do drop bytes, see
 [unreliable USB serial adapters](../image/README.md#unreliable-usb-serial-adapters).
 The log is treated as data. Nothing in it is run.
 
-A full screen is about 150 kB. Compressed and printed in hexadecimal, a
-capture is typically 5 to 25 kB, about two seconds at 115200 baud.
+A full screen is 153,600 bytes. `gzip` shrinks it before it is printed,
+and each remaining byte takes two characters. At 115200 baud the console
+carries about 11,500 characters a second.
 
 ## A typical round
 
