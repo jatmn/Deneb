@@ -89,6 +89,8 @@ else
             ui/*)
                 native=true
                 ;;
+            tools/ci-setup-bun.sh|tools/install-host-js.sh|tools/install-host-js-selftest.sh|tools/check-upstream-pins.sh)
+                ;;
             tools/eslint/*|tools/eslint-web-selftest.sh|tools/check-shell-scripts.sh|tools/select-ci-validation.sh|tools/select-ci-validation-selftest.sh|tools/check-publication-boundary.sh|tools/check-markdown-links.sh|tools/build-get-started.sh|tools/ssh-bootstrap-patch-selftest.sh|tools/build-cura-plugin.sh|tools/inspect-cura-plugin-package.sh|tools/inspect-cura-plugin-package-selftest.sh|tools/get-started-source-paths.txt)
                 ;;
             tools/*)

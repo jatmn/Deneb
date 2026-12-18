@@ -212,6 +212,13 @@ git -C "$repo" add .
 git -C "$repo" commit -qm eslint-web-selftest
 assert_lanes false true false "$(run_selector pull_request)"
 
+for script in ci-setup-bun install-host-js install-host-js-selftest check-upstream-pins; do
+    printf '#!/usr/bin/env bash\n' > "$repo/tools/$script.sh"
+    git -C "$repo" add .
+    git -C "$repo" commit -qm "$script"
+    assert_lanes false true false "$(run_selector pull_request)"
+done
+
 printf '#!/usr/bin/env bash\n' > "$repo/tools/check-shell-scripts.sh"
 git -C "$repo" add .
 git -C "$repo" commit -qm shell-script-check
