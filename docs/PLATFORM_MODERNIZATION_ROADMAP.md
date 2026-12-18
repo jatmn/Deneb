@@ -268,16 +268,8 @@ Also pending, left open by the Check for update button:
   show the newest release and say that it cannot compare.
 
 Also pending, left open by the
-[image update signatures](evidence/IMAGE_UPDATE_SIGNATURES_2026-12-14.md):
+[touchscreen install flow](evidence/IMAGE_INSTALL_FLOW_2026-12-14.md):
 
-- **Verifier for Deneb image signatures (needs acknowledgement,
-  2026-12-14).** The touchscreen checks Deneb files with OpenWrt's `usign`,
-  which the image already carried for package signatures. It adds no
-  dependency and about 2.4 kB of Deneb code, where compiling an Ed25519
-  verifier into Deneb would add about 8 kB of cryptographic code to
-  review. The signature format is unchanged. Default builds trust a
-  test-only key that nothing can sign for. Veto to choose another
-  verifier. See the [measurements](evidence/IMAGE_UPDATE_SIGNATURES_2026-12-14.md).
 - **Reinstalling or downgrading Deneb from the touchscreen (open,
   2026-12-14).** The touchscreen installer offers only a Deneb image newer
   than the installed one. It refuses the same version and older versions,
@@ -303,6 +295,15 @@ Also pending, from the third-party slicer work:
   effect after the job. Until then admission only warns, so no job that
   is accepted today is refused
   ([slicer compatibility](SLICER_COMPATIBILITY.md#job-checks-in-the-full-print-service)).
+- **Material and nozzle of PrusaSlicer and OrcaSlicer jobs (open,
+  2026-12-18).** Neither slicer writes the keys the touchscreen review
+  compares, so their jobs show **Unknown / ?** and never raise the
+  mismatch warning
+  ([RAM boot](evidence/SLICER_PREVIEW_MATERIAL_RAM_2026-12-18.md#target--usb-list-and-review),
+  [issue 362](https://github.com/jatmn/Deneb/issues/362)). Decide whether
+  the profiles declare these values, whether the review reads the
+  slicers' own keys, or whether the limit is only documented. A filament
+  type alone does not identify one material profile.
 
 Also pending, from the [interrupted-print notice](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md):
 
@@ -827,7 +828,11 @@ Phase 3 item 6 is step 4.
    old `.deneb` update packages. Before it writes or runs anything, the
    installer verifies the signature of a Deneb file, and checks that any image
    is built for this printer's board and flash layout; it refuses a file that
-   fails either check. An image without a Deneb signature is handled as the
+   fails either check. On the printer the signature is checked with
+   OpenWrt's `usign`, which the image already carries for package
+   signatures (owner decision, 2026-12-18: accepted for now). It adds no
+   dependency, and the signature format is unchanged; see the
+   [measurements](evidence/IMAGE_UPDATE_SIGNATURES_2026-12-14.md). An image without a Deneb signature is handled as the
    owner decided (2026-12-10). An UltiMaker firmware image is accepted as a
    return to UltiMaker firmware: the installer names what it is, warns in
    red text, and installs it only after the user confirms. A raw OpenWrt
