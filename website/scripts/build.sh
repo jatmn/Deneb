@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Build the public Deneb site with Hugo, Go and npm.
+# Build the public Deneb site with Hugo, Go and Bun.
 
 set -euo pipefail
 
@@ -24,7 +24,7 @@ if [[ "$got" != "hugo v${hugo_version}"[-+[:space:]]* ]]; then
 fi
 
 bash "${root}/scripts/prepare-assets.sh"
-node --test "${root}/../scripts/website-lightbox.test.mjs"
+bun test "${root}/../scripts/website-lightbox.test.mjs"
 (
     cd "$root"
     HUGO_ENVIRONMENT=production "$hugo_bin" --gc --minify

@@ -16,7 +16,7 @@ fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/flexsearch.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 cp "${root}/package.json" "${root}/package-lock.json" "$work/"
-npm ci --prefix "$work" --ignore-scripts --no-audit --no-fund
+bash "${root}/../tools/install-host-js.sh" "$work"
 bundle="${work}/node_modules/flexsearch/dist/flexsearch.bundle.min.js"
 actual="$(sha256sum "$bundle" | awk '{print $1}')"
 if [[ "$actual" != "$expected" ]]; then

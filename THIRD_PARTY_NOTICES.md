@@ -30,6 +30,11 @@ See docs/SOURCE_PROVENANCE.md for the audited source boundary.
 
 ### ESLint host checker
 
+- [Bun 1.5.0](https://github.com/oven-sh/bun/releases/tag/bun-v1.5.0)
+  runs the configured rules and website tests on the host. See the
+  [source and license record](docs/SOURCE_PROVENANCE.md). Deneb does not
+  distribute Bun.
+
 - ESLint 10.16.0, with `@eslint/js` 10.0.1 and `globals` 17.15.0, checks the
   existing browser JavaScript and host-side Node.js scripts and tests during
   CI. Versions are locked in `tools/eslint/package-lock.json`.

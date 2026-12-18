@@ -8,7 +8,7 @@ This tree is not a printer runtime.
 ## Build
 
 Requires Hugo 0.171.0 (see `vendor-pins/hugo.version`), Go for the
-Hextra v0.13.0 module, and Node.js 22 with npm to stage FlexSearch.
+Hextra v0.13.0 module, and Bun 1.5.0 for FlexSearch and the lightbox tests.
 
 Run from this directory (`website/`):
 
@@ -19,7 +19,7 @@ bash scripts/build.sh
 
 From the repository root, use `bash website/scripts/build.sh` instead.
 
-`scripts/prepare-assets.sh` installs FlexSearch from `package-lock.json`
+`scripts/prepare-assets.sh` uses Bun's frozen import of `package-lock.json`
 without lifecycle scripts, verifies the bundle's SHA-256, and copies it to
 the ignored `assets/js/vendor/` directory. Update the bundle hash and source
 provenance with any FlexSearch version bump.
