@@ -5,14 +5,11 @@ describes how to do that from the printer's root shell, so the person at
 the printer is asked only for what needs hands or approval. Operator
 screen descriptions live at https://deneb3d.dev/docs/touchscreen/.
 
-**Status.** The method passed on one UltiMaker 2+ Connect in the wired
-RAM preview on 2026-12-18 (**TARGET**): taps typed as shell commands
-landed where they were aimed, a list scrolled under a drag, and a capture
-after each step showed the resulting screen
+**Evidence.** The method has **TARGET** evidence from one printer in the
+RAM preview
 ([record](https://github.com/jatmn/Deneb/blob/eb63657f/docs/evidence/SLICER_PREVIEW_MATERIAL_RAM_2026-12-18.md#target--material-picker)).
-The two tools below were written afterwards from those commands. They
-have **HOST** tests only, and the capture tool reproduced one capture
-from that session exactly. They have not been run on an installed image.
+The two tools below have **HOST** tests only. They have not run on a
+printer or against an installed image.
 
 ## What it does and does not check
 
@@ -104,9 +101,8 @@ again. Serial adapters do drop bytes, see
 [unreliable USB serial adapters](../image/README.md#unreliable-usb-serial-adapters).
 The log is treated as data. Nothing in it is run.
 
-A full screen is about 150 kB. Compressed and printed in hexadecimal,
-the captures of that session were 5 to 24 kB, up to about two seconds
-each at 115200 baud.
+A full screen is about 150 kB. Compressed and printed in hexadecimal, a
+capture is typically 5 to 25 kB, about two seconds at 115200 baud.
 
 ## A typical round
 
