@@ -874,8 +874,9 @@ Phase 3 item 6 is step 4.
    `/etc/deneb/version`, build records and SPDX inventory.
    [Two clean builds](evidence/VERSION_IDENTITY_2026-12-14.md#two-runner-build-comparison)
    of one revision had identical build records but different image digests.
-   Every file in the images matched except the per-build APK key and two
-   APK database files (**HOST**). On a [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
+   Every initramfs entry matched except the per-build APK key and two APK
+   database files, and the kernel image outside the initramfs differed in
+   six bytes (**HOST**). On a [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
    one printer's version file and Web API reported the version
    (**TARGET**). Its About page showed only parts of it in a scrolling
    row. The whole string on the About page and the same checks on an
