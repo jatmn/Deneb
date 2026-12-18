@@ -36,9 +36,15 @@ Keep these settings:
 
 The profiles leave thumbnails off. The touchscreen shows a preview from
 `; thumbnail begin` PNG blocks, and the checker and Deneb skip those
-comment lines, so you may turn on PNG thumbnails. Slicer-made previews
-are untested: the PrusaSlicer command line wrote no thumbnail even with
-one set.
+comment lines, so you may turn on PNG thumbnails, for example
+`116x116/PNG`. Export from the slicer's window: the command lines of
+PrusaSlicer 2.9.2 and OrcaSlicer 2.5.4 wrote none. One printer showed
+[previews from both slicers](../docs/evidence/SLICER_PREVIEW_MATERIAL_RAM_2026-12-18.md)
+in a RAM boot. QOI thumbnails show **No preview**.
+
+Neither slicer writes the material and nozzle that the touchscreen review
+compares, so the review shows **Unknown / ?** for these jobs and cannot
+warn about a mismatch ([issue 362](https://github.com/jatmn/Deneb/issues/362)).
 
 Check every exported file before you upload it:
 

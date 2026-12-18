@@ -256,10 +256,12 @@ Clients using additional touchscreen labels must bundle the matching
   `{"notice":"print_interrupted"}` or, on the installed image,
   `{"notice":"update"}`. Replies 200 `Dismissed`, 400 for a missing or
   unknown notice, 409 when the print service is unreachable, refuses or
-  has no notice, and 500 when the update notice cannot be removed. Dismissal only
-  forgets the notice: nothing resumes, moves or heats. A touchscreen
-  already showing the notice keeps it until its own **Dismiss**.
-  Design and evidence:
+  has no notice, and 500 when the update notice cannot be removed.
+  Dismissal never resumes a print, moves the printer or heats it. The
+  touchscreen closes an open notice when the service confirms the
+  interruption has cleared or the update record disappears from an
+  accessible settings directory. It keeps the notice open while the
+  service reconnects or checks the card. See
   [RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md).
 - `GET /api/v1/deneb/locale/{lang}` — browser labels (`web.*` and `status.heating`).
 - `GET /api/v1/deneb/version` — actual Deneb build version

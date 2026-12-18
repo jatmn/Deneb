@@ -162,6 +162,8 @@ static void run_main_loop(void)
                 /* The new screen can schedule timers earlier than lvgl_wait. */
                 continue;
             }
+            if (!strcmp(current, "notice.title") && notice_screen_close_if_cleared())
+                continue;
             /* Inform only. A notice never resumes, moves or heats. */
             if (strcmp(current, "notice.title") != 0 &&
                 strcmp(current, "print_conflict.title") != 0 && prompt_allowed(current) &&

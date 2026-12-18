@@ -275,6 +275,7 @@ void deneb_print_service_poll_record(deneb_print_service_t *svc, long long now_m
         return;
     deneb_print_record_tracker_poll(&svc->record, &svc->status, now_ms, wall_s);
     svc->status.print_interrupted = svc->record.notice;
+    svc->status.print_interrupted_known = svc->record.moved;
 }
 
 int deneb_print_service_dismiss_notice(deneb_print_service_t *svc)

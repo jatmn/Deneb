@@ -33,7 +33,7 @@ static struct work work = {.lock = -1};
 static struct {
     uint64_t token;
     uint32_t opened;
-    bool formatting;
+    bool formatting, awaiting_offer;
     lv_obj_t *warning, *status, *plan, *confirm, *cancel;
 } dialog;
 
@@ -137,9 +137,10 @@ static void refresh(void)
         work = WORK_IDLE;
     pthread_mutex_unlock(&mutex);
 
-    if (done && job == OFFER && !dialog.formatting)
+    if (done && job == OFFER && dialog.awaiting_offer) {
+        dialog.awaiting_offer = false;
         show_offer(token, &layout);
-    else if (done && job == FORMAT)
+    } else if (done && job == FORMAT)
         show_result(state);
     if (dialog.token && lv_tick_elaps(dialog.opened) >= FORMAT_CONFIRM_MS)
         refuse("format.expired");
@@ -157,6 +158,9 @@ static void cancel_format(lv_event_t *event)
 static void confirm_format(lv_event_t *event)
 {
     (void)event;
+    /* Only a previously displayed offer can authorize this click. */
+    if (!dialog.token)
+        return;
     refresh();
     uint64_t token = dialog.token;
     if (!token || dialog.formatting)
@@ -212,8 +216,9 @@ static lv_obj_t *format_create(void)
     dialog.token = 0;
     dialog.formatting = false;
     lv_obj_add_state(dialog.confirm, LV_STATE_DISABLED);
-    /* An offer from an earlier visit is stale once collected. A format
-     * started on an earlier visit keeps the screen until it reports. */
+    /* A cancelled visit may still own the worker. Drain its offer without
+     * enabling this dialog. A running format still owns the screen. */
+    dialog.awaiting_offer = false;
     pthread_mutex_lock(&mutex);
     if (work.job == OFFER && work.done)
         work = WORK_IDLE;
@@ -225,9 +230,10 @@ static lv_obj_t *format_create(void)
         lv_label_set_text(dialog.status, locale_get("format.running"));
     } else if (!deneb_sd_format_supported()) {
         refuse("format.disabled");
-    } else if (!format_allowed() || (pending == NO_JOB && !start(OFFER, 0, -1))) {
+    } else if (pending != NO_JOB || !format_allowed() || !start(OFFER, 0, -1)) {
         refuse("format.unavailable");
     } else {
+        dialog.awaiting_offer = true;
         lv_label_set_text(dialog.status, locale_get("format.checking"));
     }
     return root;
@@ -235,6 +241,7 @@ static lv_obj_t *format_create(void)
 
 static void close_prompt(void)
 {
+    dialog.awaiting_offer = false;
     dialog.token = 0;
 }
 

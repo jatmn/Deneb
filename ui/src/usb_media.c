@@ -24,7 +24,7 @@ int usb_export_child(const char *summary) { (void)summary; return 1; }
 #endif
 int usb_media_import_root(void) { return USB_MEDIA_ABSENT; }
 void usb_media_import_done(int root) { (void)root; }
-void usb_media_publish(const atomic_bool *cancel) { (void)cancel; }
+bool usb_media_publish(const atomic_bool *cancel) { (void)cancel; return true; }
 int usb_publish_child(void) { return 1; }
 void usb_media_unpublish(void) {}
 #else
@@ -418,6 +418,11 @@ int usb_media_export(const char *summary)
 
 int usb_publish_child(void)
 {
+    /* No partition is an empty listing only when the previous mount is
+     * gone. A disk that is present but cannot be verified is a failure. */
+    struct stat st;
+    if (lstat(DEVICE, &st))
+        return errno == ENOENT && partition_free() ? 0 : 1;
     int volume = attach(disk_sequence(), false);
     if (volume < 0)
         return 1;
@@ -434,13 +439,15 @@ void usb_media_unpublish(void)
 
 /* Replace any earlier mount, so a fresh listing always names the drive
  * that is present now. Without one the empty mount point lists nothing. */
-void usb_media_publish(const atomic_bool *cancel)
+bool usb_media_publish(const atomic_bool *cancel)
 {
     usb_media_unpublish();
     char *const args[] = {"deneb-ui", "--usb-publish", NULL};
     int fd = usb_child_scan(args, &publish_pending, cancel);
-    if (fd >= 0)
-        close(fd);
+    if (fd < 0)
+        return false;
+    close(fd);
+    return true;
 }
 #endif
 #endif

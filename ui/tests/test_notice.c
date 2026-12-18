@@ -222,6 +222,7 @@ static void test_interrupted_screen(void)
     assert(!close(cwd));
     assert(!notice_screen_pending());
     state.print_interrupted = true;
+    state.print_interrupted_known = true;
     assert(!notice_screen_pending()); /* Only with a live service. */
     state.connected = true;
     assert(notice_screen_pending());
@@ -254,12 +255,25 @@ static void test_interrupted_screen(void)
     state.print_interrupted = true;
     assert(notice_screen_pending());
 
-    /* A notice cleared elsewhere closes on Dismiss even if the send fails. */
+    /* A failed tap cannot dismiss the notice while the link is down or
+     * the service is still reading the card after reconnecting. */
     page = screen_notice.create();
-    state.print_interrupted = false;
+    assert(!notice_screen_close_if_cleared());
     send_rc = -1;
+    state.connected = false;
+    state.print_interrupted = false;
+    assert(!notice_screen_close_if_cleared());
     lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
-    assert(sends == 3 && pops == 2);
+    assert(sends == 3 && pops == 1);
+    state.print_interrupted_known = false;
+    state.connected = true;
+    assert(!notice_screen_close_if_cleared());
+    lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
+    assert(sends == 4 && pops == 1);
+    /* A confirmed clear closes the notice without another command. */
+    state.print_interrupted_known = true;
+    assert(notice_screen_close_if_cleared());
+    assert(sends == 4 && pops == 2);
     screen_notice.destroy();
     lv_obj_delete(page);
 
@@ -275,6 +289,7 @@ static void test_interrupted_screen(void)
 
 static void test_update_screen(int dir)
 {
+    sends = pops = 0;
     /* The running version comes from the image's version file. */
     running(dir, "0.0.0-test+0123456789ab");
     booted(dir, "0.0.1-old");
@@ -285,7 +300,7 @@ static void test_update_screen(int dir)
     locale_format_ss(expected, sizeof(expected), "notice.updated_fmt", "0.0.0-test+0123456789ab", "0.0.1-old");
     assert(!strcmp(body_text(page, 0), expected));
     lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
-    assert(pops == 3 && sends == 3); /* Nothing goes to the print service. */
+    assert(pops == 1 && sends == 0); /* Nothing goes to the print service. */
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending());
     screen_notice.destroy();
     lv_obj_delete(page);
@@ -293,6 +308,19 @@ static void test_update_screen(int dir)
     notice_screen_check_update();
     assert(!notice_screen_pending());
     expect_booted(dir, "0.0.0-test+0123456789ab");
+
+    running(dir, "1.0.0");
+    notice_screen_check_update();
+    page = screen_notice.create();
+    assert(!notice_screen_close_if_cleared());
+    assert(!rename(DENEB_UPDATE_NOTICE_DIR, "offline"));
+    assert(!notice_screen_close_if_cleared());
+    assert(!rename("offline", DENEB_UPDATE_NOTICE_DIR));
+    assert(!deneb_update_notice_dismiss(dir)); /* Same operation as the API. */
+    assert(notice_screen_close_if_cleared() && !notice_screen_pending());
+    assert(pops == 2 && sends == 0);
+    screen_notice.destroy();
+    lv_obj_delete(page);
 }
 
 int main(void)

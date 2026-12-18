@@ -157,16 +157,21 @@ material or nozzle differs from what is installed, the review says
 one. **Cancel** returns to the review. **Continue Anyway** starts the
 job if the file and settings have not changed since you opened the
 review. Neither page heats or moves the printer before you continue.
-These pages have computer tests only.
+One printer showed PrusaSlicer and OrcaSlicer previews and the **Print
+mismatch** line in a RAM test. The page that compares each value has
+computer tests only. Jobs from those two slicers do not state their
+material or nozzle, so their review shows **Unknown / ?** and no
+mismatch.
 
 The normal Print screen also shows 32 printable files per page. It rereads
 the directory on each page, so adding or removing files can move a job
 to another page. After changing USB sticks or switching between USB and
 local storage, tap the refresh icon to start at page one.
 
-If it cannot check an individual file, it keeps the
-other files visible and warns that the scan is incomplete. If it cannot
+If it cannot check an individual file, it keeps the other files visible
+and warns that the scan is incomplete. If it cannot mount the drive or
 read the directory, it hides the list. Neither error switches to local jobs.
+With no USB partition or an empty USB listing, a refresh can show local jobs.
 
 In the installed build, **Status** shows `-- / --` for a missing sensor
 reading and its target. **Temperature** shows `--` for the reading and
@@ -209,7 +214,9 @@ In the installed build, two notices can appear on their own:
   version, and names the previous version. It does not appear after the
   first installation or a factory reset.
 
-Both have computer tests only. They have not been checked on the printer.
+If you dismiss either notice through the API, the touchscreen closes it
+when it sees the change. Both notices have computer tests only. They have
+not been checked on the printer.
 
 ## Screen catalog
 

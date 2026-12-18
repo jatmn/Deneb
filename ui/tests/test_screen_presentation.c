@@ -204,11 +204,11 @@ static void check_diagnostics_usb_export(void)
  * lands even if cancelled, which is the worst case for the screen. */
 static pthread_mutex_t mount_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t mount_moved = PTHREAD_COND_INITIALIZER;
-static bool named, hold_publish, publishing;
+static bool named, hold_publish, publishing, stale_mount;
 static unsigned publishes;
 static const atomic_bool *publish_cancel;
 
-void __wrap_usb_media_publish(const atomic_bool *cancel)
+bool __wrap_usb_media_publish(const atomic_bool *cancel)
 {
     pthread_mutex_lock(&mount_lock);
     publishes++;
@@ -219,7 +219,9 @@ void __wrap_usb_media_publish(const atomic_bool *cancel)
         pthread_cond_wait(&mount_moved, &mount_lock);
     named = true;
     publishing = false;
+    bool refreshed = !stale_mount;
     pthread_mutex_unlock(&mount_lock);
+    return refreshed;
 }
 
 void __wrap_usb_media_unpublish(void)
@@ -237,6 +239,27 @@ static bool mount_state(bool *busy)
         *busy = publishing;
     pthread_mutex_unlock(&mount_lock);
     return result;
+}
+
+static void check_stale_mount(void)
+{
+    pthread_mutex_lock(&mount_lock);
+    stale_mount = true;
+    pthread_mutex_unlock(&mount_lock);
+    screen_mgr_push(&screen_print);
+    const char *warning = locale_get("update.incomplete");
+    for (int i = 0; i < 400 && !find_label(lv_screen_active(), warning); ++i) {
+        usleep(5000);
+        tick_count(1);
+    }
+    lv_obj_t *notice = find_label(lv_screen_active(), warning);
+    assert(notice);
+    /* The warning must be the only row, with no stale USB or local jobs. */
+    assert(lv_obj_get_child_count(lv_obj_get_parent(notice)) == 1);
+    screen_mgr_pop();
+    pthread_mutex_lock(&mount_lock);
+    stale_mount = false;
+    pthread_mutex_unlock(&mount_lock);
 }
 
 /* Closing Print while its publish is in flight must leave no name for
@@ -673,6 +696,7 @@ int main(int argc, char **argv)
     test_print_conflict();
     check_temperature_readings();
     check_diagnostics_usb_export();
+    check_stale_mount();
     check_print_mount_on_close();
     lv_display_delete(display);
     locale_deinit();

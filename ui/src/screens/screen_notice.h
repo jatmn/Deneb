@@ -10,5 +10,7 @@
 /* Once at startup, before the first screen. Records the running version. */
 void notice_screen_check_update(void);
 bool notice_screen_pending(void);
+/* Poll only while the real notice is the visible screen. */
+bool notice_screen_close_if_cleared(void);
 
 #endif

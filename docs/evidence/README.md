@@ -43,6 +43,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 
 - [Setup, splash timing and panel checks](OPENWRT_STARTUP_2026-12-11.md)
 - [One USB file reviewed and removed in RAM](USB_REVIEW_2026-12-14.md)
+- [Slicer previews, mismatch line and built-in materials in RAM](SLICER_PREVIEW_MATERIAL_RAM_2026-12-18.md)
 - [USB mounts on the installed image](INSTALLED_USB_MEDIA_2026-12-14.md)
 - [Three stopped transfers and one interactive boot](INTERACTIVE_RAM_2026-12-13.md)
 - [Card selection, leases and simulated formatting](OPENWRT_SD_STORAGE_2026-12-11.md)

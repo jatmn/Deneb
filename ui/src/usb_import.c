@@ -106,13 +106,13 @@ static int read_text(const char *name, struct text_reply *reply)
     int root = usb_media_import_root();
     if (root < 0)
         return reply->status = root == USB_MEDIA_BUSY ? USB_IMPORT_BUSY : USB_IMPORT_NO_DRIVE;
-    unsigned long long drive = usb_media_id(root);
     int status = read_file(root, name, reply);
 #ifdef DENEB_USB_IMPORT_TEST_HOOK
     DENEB_USB_IMPORT_TEST_HOOK();
 #endif
-    /* Never pass on bytes from a drive replaced during the read. */
-    if (status == USB_IMPORT_OK && usb_media_id(root) != drive)
+    /* usb_media_id checks the disk pinned when the mount was opened.
+     * Zero means it disappeared or changed, even if the read succeeded. */
+    if (status == USB_IMPORT_OK && !usb_media_id(root))
         status = USB_IMPORT_FAILED;
     usb_media_import_done(root);
     if (status != USB_IMPORT_OK) {
@@ -256,13 +256,12 @@ static void read_materials(usb_material_import_t *out)
         out->status = root == USB_MEDIA_BUSY ? USB_IMPORT_BUSY : USB_IMPORT_NO_DRIVE;
         return;
     }
-    unsigned long long drive = usb_media_id(root);
     unsigned budget = USB_IMPORT_MATERIAL_ENTRIES;
     walk(root, DENEB_MATERIAL_IMPORT_MAX_DEPTH, &budget, out);
 #ifdef DENEB_USB_IMPORT_TEST_HOOK
     DENEB_USB_IMPORT_TEST_HOOK();
 #endif
-    out->status = usb_media_id(root) == drive ? USB_IMPORT_OK : USB_IMPORT_FAILED;
+    out->status = usb_media_id(root) ? USB_IMPORT_OK : USB_IMPORT_FAILED;
     if (out->status != USB_IMPORT_OK)
         out->count = out->refused = 0;
     usb_media_import_done(root);

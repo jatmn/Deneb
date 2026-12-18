@@ -37,8 +37,9 @@ enum { USB_MEDIA_ABSENT = -1, USB_MEDIA_BUSY = -2 };
 int usb_media_import_root(void);
 void usb_media_import_done(int root);
 /* The print service opens a USB job by path and streams it from that
- * descriptor, so Print from USB names one read-only mount while it is open. */
-void usb_media_publish(const atomic_bool *cancel);
+ * descriptor, so Print from USB names one read-only mount while it is open.
+ * A failed refresh leaves the path untrusted. Do not scan it. */
+bool usb_media_publish(const atomic_bool *cancel);
 int usb_publish_child(void);
 /* Never blocks on the drive. An open print descriptor keeps its volume. */
 void usb_media_unpublish(void);

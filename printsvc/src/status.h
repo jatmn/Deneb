@@ -73,6 +73,7 @@ typedef struct {
     bool fault;
     deneb_error_t error;
     bool print_interrupted;
+    bool print_interrupted_known;
 } deneb_status_t;
 
 void deneb_status_init(deneb_status_t *status);

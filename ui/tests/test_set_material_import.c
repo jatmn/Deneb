@@ -194,6 +194,45 @@ int main(void)
     assert(saved("10000000-0000-0000-0000-000000000002") &&
            saved("10000000-0000-0000-0000-000000000003"));
 
+    /* A second import can finish after the user chooses a color. The check
+     * mark hides the current-material summary, never the import error. */
+    FILE *uci = fopen("uci", "wx");
+    assert(uci && fprintf(uci, "#!/bin/sh\n"
+                          "case $4 in\n"
+                          "set) test \"$5\" = '%s=%s' ;;\n"
+                          "commit) test \"$5\" = '%s' ;;\n"
+                          "*) exit 1 ;;\nesac\n",
+                          DENEB_PROFILE_MATERIAL_KEY, reply.records[1].guid, DENEB_PROFILE_CONFIG) > 0);
+    assert(!fclose(uci) && !chmod("uci", 0700));
+    next_reply = (usb_material_import_t){.status = USB_IMPORT_FAILED};
+    import_material_cb(NULL);
+    wait_reading();
+    lv_obj_send_event(lv_obj_get_child(material_list, -1), LV_EVENT_CLICKED, NULL); /* Sample */
+    lv_obj_send_event(lv_obj_get_child(material_list, 0), LV_EVENT_CLICKED, NULL);  /* PETG */
+    assert(lv_obj_get_child_count(material_list) == 2);
+    lv_obj_t *blue = lv_obj_get_child(material_list, 1);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 0)), "2. Blue"));
+    lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label));
+    release_reply();
+    save_usb_materials(import_timer);
+    assert(!lv_obj_is_hidden(status_label) && !strcmp(shown(), locale_get("usb.read_failed")));
+    blue = lv_obj_get_child(material_list, 1);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 0)), LV_SYMBOL_OK));
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 1)), "2. Blue"));
+    /* A later selection supersedes the error. A subsequent successful
+     * import still needs to show the count when the worker returns. */
+    next_reply = reply;
+    import_material_cb(NULL);
+    wait_reading();
+    lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_is_hidden(status_label));
+    release_reply();
+    save_usb_materials(import_timer);
+    assert(!lv_obj_is_hidden(status_label) && !strcmp(shown(), expected));
+    assert(!strcmp(current_guid, reply.records[1].guid));
+    assert(!unlink("uci") && !leases);
+
     /* Profiles the child refused, or a record the catalog refuses, make the
      * import incomplete. The valid record is still saved. */
     reply.count = 2;
@@ -250,7 +289,7 @@ int main(void)
     assert(atomic_load(&import_state) == IMPORT_READ);
     set_material_destroy();
     assert(!import_timer && atomic_load(&import_state) == IMPORT_IDLE &&
-           !saved("10000000-0000-0000-0000-000000000006") && reads == 11);
+           !saved("10000000-0000-0000-0000-000000000006") && reads == 13);
 
     locale_deinit();
     assert(!system("rm -rf profiles") && !fchdir(original) && !close(original) && !rmdir(directory));

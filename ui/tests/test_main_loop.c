@@ -51,6 +51,14 @@ const screen_ops_t screen_notice = {.name = "notice.title"};
 static bool notice_waiting;
 static unsigned notice_checks;
 static unsigned notice_prompts;
+static bool cleared;
+
+bool notice_screen_close_if_cleared(void)
+{
+    assert(notice_prompts == 1 && !conflict_prompts);
+    cleared = true;
+    return true;
+}
 
 bool notice_screen_pending(void)
 {
@@ -177,7 +185,13 @@ int main(void)
     reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
     notice_waiting = true;
     run_main_loop();
-    assert(notice_checks == 1 && notice_prompts == 1 && conflict_prompts == 1);
+    assert(notice_checks == 1 && notice_prompts == 1 && conflict_prompts == 1 && !cleared);
+
+    /* A visible notice gets a dismissal check when no conflict takes priority. */
+    reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+    notice_prompts = 1;
+    run_main_loop();
+    assert(cleared && !notice_checks && !conflict_prompts);
 
     /* Event-driven mode wakes immediately from poll() on readable touch input. */
     int pfd[2];

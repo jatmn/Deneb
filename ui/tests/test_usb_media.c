@@ -97,9 +97,14 @@ static char *mock_path(const char *path, char *out)
     assert(snprintf(out, PATH_MAX, "%s", sys_path) < PATH_MAX);
     return out;
 }
+static bool no_partition;
 static int mock_stat(const char *path, struct stat *st)
 {
     assert(!strcmp(path, "/dev/sda1"));
+    if (no_partition) {
+        errno = ENOENT;
+        return -1;
+    }
     *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, 1)};
     return 0;
 }
@@ -244,6 +249,16 @@ static void import_hook(void)
 }
 #define DENEB_USB_IMPORT_TEST_HOOK import_hook
 #include "../src/usb_media.c"
+/* Lose the drive just after the last root check. The detached mount can
+ * still serve cached data, but sysfs no longer names this disk. */
+static bool unplug_after_open;
+static int mock_import_root(void)
+{
+    int root = usb_media_import_root();
+    if (root >= 0 && unplug_after_open)
+        sequence_text = NULL;
+    return root;
+}
 /* Change a name between its check and its open, once. */
 static void (*before_open)(void);
 static int mock_openat(int dir, const char *name, int flags)
@@ -255,7 +270,9 @@ static int mock_openat(int dir, const char *name, int flags)
     return openat(dir, name, flags);
 }
 #define openat mock_openat
+#define usb_media_import_root mock_import_root
 #include "../src/usb_import.c"
+#undef usb_media_import_root
 #undef openat
 #undef open
 #undef fopen
@@ -474,13 +491,28 @@ static void check_publish(void)
     assert(open_fds() == fds);
     publishing = false;
 
+    /* With no device, an empty mount point permits local jobs. A stale
+     * mount at the same path must never count as an empty mount point. */
+    no_partition = true;
+    fresh_child(ROOT);
+    assert(!usb_publish_child() && !moves);
+    fresh_child(MOUNTED);
+    assert(usb_publish_child() && !moves);
+    no_partition = false;
+
     /* Detaching never waits for the drive and always replaces the old name. */
     detaches = 0;
     usb_media_unpublish();
     assert(detaches == 1);
     atomic_bool cancel = false;
-    usb_media_publish(&cancel);
+    assert(usb_media_publish(&cancel));
     assert(detaches == 2 && !publish_pending && open_fds() == fds);
+    char dir[] = "./publish-XXXXXX";
+    assert(mkdtemp(dir) && !chdir(dir));
+    assert(!close(open("stale-mount", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    assert(!usb_media_publish(&cancel));
+    assert(detaches == 3 && !publish_pending && open_fds() == fds);
+    assert(!unlink("stale-mount") && !chdir("..") && !rmdir(dir));
     assert(!close(usb_file));
 }
 
@@ -552,6 +584,14 @@ static void check_text_import(void)
     expect_unmounted(fds, true);
     fresh_child(ROOT);
     assert(read_text("eth.txt", &reply) == USB_IMPORT_OK && reply.length == 14);
+    expect_unmounted(fds, true);
+
+    fresh_child(ROOT);
+    unplug_after_open = true;
+    assert(read_text("wifi.txt", &reply) == USB_IMPORT_FAILED && !reply.length);
+    unplug_after_open = false;
+    for (size_t i = 0; i < sizeof(reply.data); ++i)
+        assert(!reply.data[i]);
     expect_unmounted(fds, true);
 
     for (int i = 0; i < 4; ++i) {
@@ -721,6 +761,13 @@ static void check_material_import(void)
     assert(find_record(&reply, GUID_B)->version == 2 && find_record(&reply, GUID_C)->version == 1);
     expect_unmounted(fds, true);
 
+    fresh_child(ROOT);
+    unplug_after_open = true;
+    read_materials(&reply);
+    unplug_after_open = false;
+    assert(reply.status == USB_IMPORT_FAILED && !reply.count && !reply.refused);
+    expect_unmounted(fds, true);
+
     for (int i = 0; i < 4; ++i) {
         fail_mount(i);
         read_materials(&reply);
@@ -813,6 +860,8 @@ int main(int argc, char **argv)
         usb_file = open(".", O_RDONLY | O_DIRECTORY);
         writable = argc == 3;
         publishing = !writable;
+        if (publishing && !access("stale-mount", F_OK))
+            mount_table = MOUNTED;
         return writable ? usb_export_child(argv[2]) : usb_publish_child();
     }
     if ((argc == 3 && !strcmp(argv[1], "--usb-read")) ||

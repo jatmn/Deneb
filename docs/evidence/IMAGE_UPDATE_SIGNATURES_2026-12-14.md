@@ -25,8 +25,9 @@ in `config.seed`.
 
 **Chosen:** `usign`, already in the image. `deneb-ui` now states the
 dependency (`DEPENDS:=+usign`), so it no longer rests on the default of
-another package. This adds no dependency to the image. The owner can veto
-the choice; see the roadmap's open decisions.
+another package. This adds no dependency to the image. The owner
+accepted the choice for now on 2026-12-18; the roadmap records it under
+[Phase 4 item 2](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product).
 
 Sizes for `mipsel_24kc`, measured with the pinned OpenWrt SDK's GCC 14.3.0
 and musl at `-Os -mips32r2 -mtune=24kc`, are `.text` bytes of each object:

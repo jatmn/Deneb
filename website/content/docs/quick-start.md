@@ -69,9 +69,11 @@ print, Deneb shows a notice and records the print as interrupted. It never
 resumes it
 ([touchscreen notices](/docs/touchscreen/#notices-after-a-restart-or-update)).
 The image includes the brand, type, and color material picker of the
-interactive build; it has not been tested on a printer yet. Print previews,
-the interrupted-print notice and the local warning when the material or
-nozzle does not match a print file are built but have computer tests only.
+interactive build. One printer showed its built-in materials and print
+previews in a RAM test; imported materials have not been tested on a
+printer. The interrupted-print notice and the page that compares the
+material and nozzle with a print file are built but have computer tests
+only.
 Closing those gaps, and
 finishing the features Deneb adds, is step 7 of the
 [progress table](#progress). It starts when steps 1 to 6 are done.
