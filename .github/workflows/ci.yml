@@ -522,6 +522,7 @@ jobs:
             "bash tools/deneb-web-ui-xss-selftest.sh"
             "sh tools/deneb-state-transitions-selftest.sh"
             "sh tools/ppm-to-png-selftest.sh"
+            "bash tools/panel-touch-selftest.sh"
           )
           logs=$(mktemp -d)
           trap 'rm -rf "$logs"' EXIT

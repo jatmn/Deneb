@@ -182,6 +182,15 @@ When hardware work is explicitly authorized:
   Stop on explicit errors, conflicting results or unresolved uncertainty.
   If captures and a simulator are available, replay the exact failure
   and test the fix offline before asking the owner to retry.
+- **Do not ask a person to step through screens or to watch them for
+  you.** Ask once for what needs hands or approval: media in or out,
+  power, the reset button and each action that needs authorization. Ask
+  in a way that waits for the answer, and say what you will check
+  afterwards. Then open and read the screens yourself with
+  [console taps and captures](docs/TOUCHSCREEN_CONSOLE_TESTING.md). A
+  console tap needs the same authorization as the control it touches.
+  Ask a person to touch or look only when the finger or the glass is
+  what is being tested, such as touch accuracy or the backlight.
 - Never move any axis before homing the required axes.
 - Treat every limit-switch, endstop, controller, or thermal alert as an absolute
   stop condition, never informational noise.
@@ -279,6 +288,7 @@ bash tools/deneb-printsvc-native-audit-selftest.sh
 bash tools/deneb-printsvc-integration-audit-selftest.sh
 bash tools/deneb-web-ui-xss-selftest.sh
 sh tools/ppm-to-png-selftest.sh
+bash tools/panel-touch-selftest.sh
 ```
 
 Native host builds:
