@@ -682,6 +682,9 @@ touch changed
         const full = await request(true, '/api/v1/deneb/events');
         assert.equal(full.status, 503, 'fifth stream must receive an explicit rejection');
         assert.match(full.headers['cache-control'], /no-store/);
+        // The refusal reaches the client before the API closes that
+        // connection. Callers count descriptors next, so wait for the close.
+        await until(() => descriptors(owner) === base + 4, 'the refused fifth stream stayed open');
         return streams;
     }
     await until(() => descriptors(owner) === base && sockets(proxy) === proxyBase,
