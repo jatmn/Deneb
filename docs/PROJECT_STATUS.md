@@ -47,6 +47,13 @@ summarizes what owners can use.
   The programs, `/etc/deneb/version`, signed metadata, `build-info.json` and
   the inventory carry the same string. Test builds are named
   `0.0.0-test+COMMIT` and never order above a release (**HOST**).
+  [Two clean builds](evidence/VERSION_IDENTITY_2026-12-14.md#two-runner-build-comparison)
+  of one revision had the same build records but different image digests.
+  Every initramfs entry matched except the per-build APK key and two APK
+  database files, and the kernel image outside the initramfs differed in
+  six bytes (**HOST**). On a [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
+  one printer's version file and Web API reported that version
+  (**TARGET**). The About page showed only parts of it.
 
 ## Status vocabulary
 
@@ -88,7 +95,7 @@ requires all four conditions. Publication remains **BLOCKED**.
 - **Open.** Prove installation and both recovery routes on hardware.
 - **Open.** Close the [safety and release blockers](#known-defects-and-safety-blocks) on the installed image.
 - **Documented.** Keep the [network security page](../website/content/docs/network-security.md), the [trusted LAN, Cura and SSH guidance](../website/content/docs/quick-start.md#what-is-being-built) and [Open Access limits](../website/content/docs/web-ui.md) current. The [security model](SECURITY_MODEL.md) has a **HOST** inventory check; the installed image is not checked.
-- **Partial.** Verify [HTTPS](evidence/WEB_HTTPS_2026-12-11.md) on the installed system and measure its resource cost. The [route audit](evidence/WEB_HTTPS_ROUTES_2026-12-14.md) has **HOST** tests and a planned measurement procedure. The touchscreen shows the [certificate fingerprint](evidence/WEB_HTTPS_ROUTES_2026-12-14.md#touchscreen-fingerprint) under **Settings → Network** (**HOST**).
+- **Partial.** Verify [HTTPS](evidence/WEB_HTTPS_2026-12-11.md) on the installed system and measure its resource cost. The [route audit](evidence/WEB_HTTPS_ROUTES_2026-12-14.md) has **HOST** tests and a planned measurement procedure. The touchscreen shows the [certificate fingerprint](evidence/WEB_HTTPS_ROUTES_2026-12-14.md#touchscreen-fingerprint) under **Settings → Network** (**HOST**). On a [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#certificate) it matched the certificate a LAN client received (**TARGET**). The installed system is not checked.
 
 ## Known defects and safety blocks
 

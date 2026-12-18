@@ -90,6 +90,17 @@ slash-separated labels with unknown terms appear as `[filtered]` to keep
 paths out of the inventory. Review these packages, compound labels and
 `NOASSERTION` entries against their sources before distribution.
 
+To check a repeat build, keep the two image output directories separate
+and run `bash image/inventory.sh --compare FIRST_BUILD SECOND_BUILD` from
+the matching checkout. This regenerates both inventories, checks their
+inputs, refuses different RAM profiles and shows the changed fields of
+`build.json`. Timing differences are ignored. The image digest still
+changes between builds: each build generates its APK key, and
+[two clean builds](../docs/evidence/VERSION_IDENTITY_2026-12-14.md#two-runner-build-comparison)
+also recorded different archive checksums for nine packages whose
+installed files were identical. The command compares the supplied
+outputs and cannot establish that they came from independent runners.
+
 Both artifacts also carry `sources.json`. For each installed package it
 records the source tree and, when that tree fetches one, the upstream
 archive and the SHA-256 of the copy the build used. The build finds the
@@ -700,7 +711,9 @@ Access and storage**, switch on the Web UI. From another computer, open
 `https://PRINTER_IP/` using that address. Check live readings against
 the touchscreen, then switch the Web UI off and confirm a fresh connection
 fails. Anyone on the LAN can read the dashboard while it is on.
-This test still needs printer verification.
+[One printer](../docs/evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md)
+has run this test, except the comparison of readings with the
+touchscreen.
 
 #### Checking four live connections
 

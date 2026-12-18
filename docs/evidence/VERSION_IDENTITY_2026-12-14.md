@@ -2,9 +2,12 @@
 
 **SOURCE + HOST · 2026-12-14 · Roadmap Phase 4 item 8.** One build input
 now names the image version, and every place that reports or compares a
-version gets the same string. No image was built for this record, no
-printer ran it, and nothing was tagged, signed with a release key or
-published.
+version gets the same string. The original tests used host fixtures.
+The follow-up below inspects one CI development image. Neither run used
+a printer. On 2026-12-17 two pairs of clean builds were
+[compared](#two-runner-build-comparison), and a wired RAM preview
+[showed the version on one printer](#printer-check) (**TARGET**). No
+release was tagged, signed with a release key or published.
 
 ## Before this change
 
@@ -104,11 +107,82 @@ Run on a Debian host with squashfs-tools 4.6.1, OpenSSL 3 and GCC.
 The connector was configured to the point where the host lacks `libzmq`.
 Its build and tests run in the CI native lane.
 
-## Remaining proof
+## CI artifact check
 
-- Build an image in CI and inspect `/etc/deneb/version`, `build-info.json`
-  and the inventory. This record has no image build.
-- Show the version on the printer's About screen and in the Web API.
+**HOST.** [Run 49609040674](https://github.com/jatmn/Deneb/actions/runs/49609040674)
+built `b4647b9bde608dc534b11d9b9208718d4a293a37`. The development image
+(artifact 16913198347) matched the RAM SHA-256 in the inventory
+(16915051151), `a3425893e850125426f56db0bb0f58a5513f62eb2614e2f19e81349282d5d7b4`.
+The inventory checksums passed and both copies of `build-info.json`
+matched byte for byte. The version was `0.0.0-test+b4647b9bde60` in that
+record, `build.json`, the Deneb SPDX entry and the embedded
+`/etc/deneb/version`. The UI, API and Digital Factory binaries each
+contained the same complete version string. None was executed.
+
+The kernel banner used `builder@buildhost`. All 100 package names matched
+their source records and had license labels. All 89 named source archives
+had SHA-256 values. This is one build.
+
+## Two-runner build comparison
+
+**HOST · 2026-12-17.** The shared test revision
+`422e8d40559b0d41f6dd0bd89c6c7d1e3cf07dd1` was built twice for each of two
+profiles. All four builds ran on separate GitHub-hosted runners with no
+target cache. `bash image/inventory.sh --compare` ran from a checkout of
+that revision on downloaded artifacts. No image was executed on the host.
+
+| Profile | Builds | RAM image SHA-256 and size |
+| --- | --- | --- |
+| Development | [first](https://github.com/jatmn/Deneb/actions/runs/50208868305) | `4ecaffb095b3facafee755802b062672c5d7826f283340cbb7ed233f625ac2cf`, 10,602,849 bytes |
+| | [second](https://github.com/jatmn/Deneb/actions/runs/50208871359) | `7a6a2700485f544c5b2cf6f4d24f1543367509ba85be7084a5bbc63aaf9b8537`, 10,603,137 bytes |
+| Wired preview | [first](https://github.com/jatmn/Deneb/actions/runs/50210159515) | `66a09bb34cd02402660672d45f998da77e4ac665de3151861b37b78d1c1ff038`, 11,010,457 bytes |
+| | [second](https://github.com/jatmn/Deneb/actions/runs/50210165537) | `b5c26d908c5d43e6301840520df02cd716bd377fb76ca515f89b6c9c17ffe5a2`, 11,009,497 bytes |
+
+For both pairs the command exited 1 and reported one changed field,
+`sha256.ramboot`. `build-info.json`, `kernel.config`, `openwrt.config`,
+`packages.json`, `sources.json`, `notices.tar.gz` and the package manifest
+were identical, and so was the version, `0.0.0-test+422e8d40559b`.
+
+The images were then unpacked on the host to find what differed. The
+initramfs held 846 entries in the development pair and 885 in the wired
+pair. Within each pair every entry had the same path, mode, owner, time,
+size and SHA-256 except three:
+
+| File | Difference |
+| --- | --- |
+| `etc/apk/keys/public-key.pem` | The APK signing key each build generates |
+| `lib/apk/db/installed` | Nine packages record a different archive checksum, most with an archive size 1 to 3 bytes apart. Their installed sizes are equal |
+| `lib/apk/db/scripts.tar.gz` | Same members and contents. The member names of those nine packages carry the archive checksum |
+
+The nine packages were the same in both pairs, out of 100 and 109:
+`base-files`, `deneb-avr`, `deneb-controller-firmware`, `deneb-dfsvc`,
+`deneb-printsvc`, `deneb-ui`, `deneb-web`, `mtd` and `swconfig`. Every file
+they install was identical, so the difference is in the package archives
+and not in their contents. Its cause was not found. Outside the initramfs
+each pair differed in six bytes of the kernel image, consistent with the
+different initramfs length.
+
+Two builds of one revision therefore carry the same programs and files,
+apart from the three entries above, but do not share an image digest.
+
+## Printer check
+
+**TARGET · 2026-12-17.** The first wired preview build above was started
+from RAM on one printer. `/etc/deneb/version` and
+`GET /api/v1/deneb/version` reported `0.0.0-test+422e8d40559b`, and the
+image that booted had the SHA-256 in `build.json`. The touchscreen About
+page showed only parts of the same name in a scrolling row, so the About
+check stays open. The [record](WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
+has the detail.
+
+## Remaining proof
+- Show the whole version on the About page. No single capture held the
+  test name.
+- Show the version on an installed image. The printer check used a RAM
+  preview.
+- Find why nine package archives differ between two builds of one
+  revision, and decide whether a release needs one image digest per
+  revision.
 - The release process of Phase 4 item 9 sets the input, ties it to a tag
   and signs with a release key. None of those exist yet.
 - The printer's update scan cannot read SquashFS, so it trusts the signed

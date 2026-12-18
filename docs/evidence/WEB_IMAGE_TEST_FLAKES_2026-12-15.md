@@ -1,7 +1,8 @@
 # Image route and HTTPS tests under parallel load
 
-2026-12-15 · Issue #340 · **HOST**, with one **FAILED** reproduction.
-There was no printer access. Nothing here changes the image or the API.
+2026-12-15, with [CI load runs](#ci-load-runs) on 2026-12-17 · Issue #340 ·
+**HOST**, with one **FAILED** reproduction. There was no printer access.
+Nothing here changes the image or the API.
 
 The [route test](../../web/tests/test_image_routes.cjs) and the
 [HTTPS test](../../web/tests/test_image_https.cjs) start the API fixture
@@ -41,6 +42,11 @@ and from the rest of the Web suite (`ctest -j8`) running beside them.
    volume, the space sometimes went down and back up during the request,
    and the API's correct answer fell outside the two readings, for example
    `9285255168 9285246976 9285255168`.
+4. **Refused fifth stream.** Found in the [CI load runs](#ci-load-runs).
+   The HTTPS test opens four event streams, checks that a fifth is
+   refused with `503`, then counts the API's descriptors. The refusal
+   reaches the client before the API closes that connection, so the
+   count was sometimes one too high (`14 !== 13`).
 
 ### Startup time
 
@@ -80,6 +86,8 @@ The wait was left as it was.
 - On failure, the route test names the reply it got (status line and
   headers) or says that the connection ended with no bytes. Both tests
   then print the API and lighttpd stderr.
+- After the refused fifth stream, the HTTPS test waits up to 6 s for the
+  API's descriptor count to return to four streams before it goes on.
 
 ## Loops before and after
 
@@ -126,10 +134,24 @@ It now requires the blank line and checks the body byte count against
 cuts now fail with the request, reply headers and both server logs.
 The complete reply passes.
 
-The cause is still open. The next failure prints the reply head, or says
-that the connection ended with no bytes, followed by both server logs.
+The cause of the missing Content-Type is still open. The route fixture
+uses a Node `EventEmitter` to simulate a reset after headers and a close
+without data. It checks the error message and never retries the request.
 
 ## Validation
+
+**HOST · 2026-12-15.** All 22 Web tests passed on Node 24.22.2. On each
+of lighttpd 1.4.74 and 1.4.79, six pairs of route and HTTPS tests passed
+with up to three pairs running concurrently. Version 1.4.74 skips the
+TLS 1.2 refusal check because it predates the TLS 1.3 default.
+
+A separate temporary loopback server sent headers and a marked body to
+the route test's reply reader. After the client received the bytes, the
+server reset the TCP connection in one run and held it open past the
+three-second deadline in another. Both failures printed the request
+line, reply headers and API and lighttpd logs. Neither printed the body
+marker. The [CI load runs](#ci-load-runs) repeated both under parallel
+load on CI runners.
 
 ```sh
 cmake --build build/ci-web --parallel
@@ -137,7 +159,75 @@ ctest --test-dir build/ci-web --output-on-failure -R 'image-(routes|https)|proxy
 bash tools/check-security-model.sh
 ```
 
+## CI load runs
+
+**HOST · 2026-12-17.** GitHub-hosted runners with 4 CPUs, Node 22.23.5
+and lighttpd 1.4.74. No printer was used.
+
+The ordinary CI lanes ran by manual dispatch with every validation job
+enabled. All five runs passed, including the 27 Web tests:
+[`5fad69c`](https://github.com/jatmn/Deneb/actions/runs/50208873981)
+[three](https://github.com/jatmn/Deneb/actions/runs/50209324666)
+[times](https://github.com/jatmn/Deneb/actions/runs/50209597699),
+the [shared test revision `422e8d4`](https://github.com/jatmn/Deneb/actions/runs/50208876769)
+once and [`084161a`](https://github.com/jatmn/Deneb/actions/runs/50212544861)
+once.
+
+A temporary harness on a throwaway branch then loaded three runners at
+once. It built the Web tests and both Digital Factory configurations as
+CI does. The branch was not merged. It carried one extra test hook, a
+loopback relay in the route test that resets or stalls the first HTTP
+`GET /cluster-api/v1/materials` reply after its headers.
+[Run 1](https://github.com/jatmn/Deneb/actions/runs/50209290027) used
+`5fad69c`. [Run 2](https://github.com/jatmn/Deneb/actions/runs/50210802935)
+added the fifth-stream wait and doubled the HTTPS loops. Each job is
+marked successful because it only collected results. The counts below
+come from each runner's summary.
+
+| Phase | Load on each runner | Run 1 | Run 2 |
+| --- | --- | --- | --- |
+| A | Ten rounds shaped like CI: the Web suite in random order with CI's parallel setting, beside both Digital Factory suites | 0 of 30 rounds failed | 0 of 30 |
+| B, routes | Four copies of the route test, 300 runs each, four HTTPS copies and a looping Web suite beside them | **FAILED** 25 of 3,600 | **FAILED** 41 of 3,600 |
+| B, HTTPS | Four copies of the HTTPS test beside the above, 40 runs each in run 1 and 80 in run 2 | **FAILED** 2 of 480 | **FAILED** 2 of 960 |
+| C | Five forced resets and five forced stalls of the materials reply under the phase B load | 30 of 30 reports complete | 30 of 30 |
+
+A complete phase C report names the request line and the reply headers,
+prints both server logs and leaves out the body.
+
+Phase B runs eight copies of the two tests and a third suite on four
+CPUs, well beyond what CI does. Its failures were:
+
+- **Routes.** All 66 failed the same way: a request `replied nothing
+  before the connection ended (response deadline exceeded)`, with nothing
+  in the API or lighttpd log. The requests were mixed: static files,
+  refused methods on `/`, and API routes over HTTP and HTTPS. On a runner
+  the failures came in bursts at the same loop count in all four copies,
+  for example runs 169 to 176 of 300. Each run starts its own servers, so
+  the bursts fit a short pause of the whole runner longer than the test's
+  3 s reply deadline. The deadline was left at 3 s. No run in phase A or
+  in the ordinary lanes came near it.
+- **HTTPS, run 1.** Both failures, and one of 42 in the looping Web
+  suite, were `14 !== 13` at the descriptor count after the refused fifth
+  stream. This is cause 4 above.
+- **HTTPS, run 2.** With the wait in place there was no `14 !== 13` in
+  960 runs. Two runs on one runner hit the 35 s limit of the whole test at
+  the same moment.
+- **Other Web tests in the looping suite.** `deneb-proxy-upload-tests`,
+  `deneb-preview-dashboard-tests` and `deneb-preview-client-tests` each
+  failed at least once in phase B. They are not part of this change. The
+  suite's own copy of the route test failed once in run 2.
+
+The first symptom of #340, a materials reply without `Content-Type`, did
+not appear in any run.
+
+Every passing HTTPS run also counted the calls to the mock release
+lookup: none at startup or for a refused request, one for each permitted
+check, and a new one after a failed or timed-out lookup.
+
 ## Remaining
 
 - If the route test fails again in CI, read the reply head and the two
   logs it prints. Then fix the product or the test.
+- Under the phase B overload the route test's 3 s reply deadline and
+  three other Web tests still fail now and then. CI does not load a
+  runner that way.

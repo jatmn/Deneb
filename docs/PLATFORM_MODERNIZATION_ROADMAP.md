@@ -869,14 +869,22 @@ Phase 3 item 6 is step 4.
    and optional Digital Factory, with clean-room provenance documented.
 8. Add SBOM, license/source-offer artifacts, deterministic version identity,
    signed releases, rollback metadata, and factory/official restore instructions.
-   Version identity has **HOST** checks
-   ([record](evidence/VERSION_IDENTITY_2026-12-14.md)). The one build input
-   `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` is checked before the build.
-   Without it, a build is a test build named `0.0.0-test+COMMIT`, which never
-   orders above a release. The programs, `/etc/deneb/version`, signed update
-   metadata, the inventory and a byte-stable `build-info.json` carry the same
-   string. The release process of item 9 sets the input; it still needs a
-   tag rule, a release signing key and an image build that shows the version.
+   **HOST** [version checks](evidence/VERSION_IDENTITY_2026-12-14.md#ci-artifact-check)
+   confirmed the same test version in one CI image's programs,
+   `/etc/deneb/version`, build records and SPDX inventory.
+   [Two clean builds](evidence/VERSION_IDENTITY_2026-12-14.md#two-runner-build-comparison)
+   of one revision had identical build records but different image digests.
+   Every initramfs entry matched except the per-build APK key and two APK
+   database files, and the kernel image outside the initramfs differed in
+   six bytes (**HOST**). On a [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
+   one printer's version file and Web API reported the version
+   (**TARGET**). Its About page showed only parts of it in a scrolling
+   row. The whole string on the About page and the same checks on an
+   installed image remain open.
+   The build validates `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` before it
+   starts. Without it, the test version is `0.0.0-test+COMMIT` and signed
+   update metadata uses `0.0.0`, older than any release. Item 9 still
+   needs a tag rule and a release signing key.
 9. Build the image's release process new: scheduled builds, release
    publication, and release channels. Nothing from the old `get-started`
    release workflow or the `.deneb` package channels is reused. There are
