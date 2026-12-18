@@ -873,10 +873,13 @@ Phase 3 item 6 is step 4.
    confirmed the same test version in one CI image's programs,
    `/etc/deneb/version`, build records and SPDX inventory.
    [Two clean builds](evidence/VERSION_IDENTITY_2026-12-14.md#two-runner-build-comparison)
-   of one revision had identical records and installed files but different
-   image digests (**HOST**). A [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md)
-   showed the version on one printer's About page and in the Web API
-   (**TARGET**). The same check on an installed image remains open.
+   of one revision had identical build records but different image digests.
+   Every file in the images matched except the per-build APK key and two
+   APK database files (**HOST**). On a [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
+   one printer's version file and Web API reported the version
+   (**TARGET**). Its About page showed only parts of it in a scrolling
+   row. The whole string on the About page and the same checks on an
+   installed image remain open.
    The build validates `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` before it
    starts. Without it, the test version is `0.0.0-test+COMMIT` and signed
    update metadata uses `0.0.0`, older than any release. Item 9 still

@@ -1,8 +1,9 @@
 # Version, certificate and HTTPS on the wired RAM preview, 2026-12-17
 
 **TARGET · PASSED** on one UltiMaker 2+ Connect, for a RAM boot only.
-The wired preview reported one version on the touchscreen, in its files
-and over HTTPS. The certificate fingerprint on the touchscreen matched the
+The wired preview reported one version in its files and over HTTPS. The
+touchscreen About page showed only parts of that version, so that check
+stays open. The certificate fingerprint on the touchscreen matched the
 certificate a LAN client received. Nothing was installed. The
 [installed-image checks](#not-covered) stay open.
 
@@ -139,7 +140,8 @@ The image that booted had the SHA-256 in `build.json`.
 The touchscreen **About** page showed **Deneb RAM** and `OpenWrt 25.12.6 /
 Linux 6.12.112`. Its version line scrolls because the test name is wider
 than the row. Three captures showed overlapping parts of the same name.
-No single capture held the whole string.
+No single capture held the whole string, so the About page is not
+confirmed to show the full version.
 
 ## Web UI off and return
 
@@ -158,6 +160,7 @@ firmware. The writable overlay is excluded.
 
 - An installed image. Persistence of the certificate and the version
   across a reboot was not tested.
+- The whole version string on the About page.
 - A boot with no network time.
 - The full Web service: the route matrix, pairing, Cura material upload,
   browser uploads, their cancel and disconnect cases and free space

@@ -48,9 +48,11 @@ summarizes what owners can use.
   the inventory carry the same string. Test builds are named
   `0.0.0-test+COMMIT` and never order above a release (**HOST**).
   [Two clean builds](evidence/VERSION_IDENTITY_2026-12-14.md#two-runner-build-comparison)
-  of one revision had the same records and installed files but different
-  image digests (**HOST**). A [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
-  reported that version on one printer (**TARGET**).
+  of one revision had the same build records but different image digests.
+  Every file in the images matched except the per-build APK key and two
+  APK database files (**HOST**). On a [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
+  one printer's version file and Web API reported that version
+  (**TARGET**). The About page showed only parts of it.
 
 ## Status vocabulary
 

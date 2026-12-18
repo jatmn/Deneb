@@ -162,8 +162,8 @@ and not in their contents. Its cause was not found. Outside the initramfs
 each pair differed in six bytes of the kernel image, consistent with the
 different initramfs length.
 
-Two builds of one revision therefore run the same programs and files but
-do not share an image digest.
+Two builds of one revision therefore carry the same programs and files,
+apart from the three entries above, but do not share an image digest.
 
 ## Printer check
 
@@ -171,12 +171,15 @@ do not share an image digest.
 from RAM on one printer. `/etc/deneb/version` and
 `GET /api/v1/deneb/version` reported `0.0.0-test+422e8d40559b`, and the
 image that booted had the SHA-256 in `build.json`. The touchscreen About
-page showed parts of the same name in a scrolling row. The
-[record](WIRED_PREVIEW_IDENTITY_2026-12-17.md#version) has the detail.
+page showed only parts of the same name in a scrolling row, so the About
+check stays open. The [record](WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
+has the detail.
 
 ## Remaining proof
+- Show the whole version on the About page. No single capture held the
+  test name.
 - Show the version on an installed image. The printer check used a RAM
-  preview, and no single About capture held the whole test name.
+  preview.
 - Find why nine package archives differ between two builds of one
   revision, and decide whether a release needs one image digest per
   revision.
