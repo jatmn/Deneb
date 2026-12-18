@@ -61,7 +61,15 @@ filament type of your filament preset:
 
 The type must match exactly. With any other type, such as `ASA` or
 `PLA+`, the review shows **Unknown** for the material and compares only
-the nozzle. Keep the two lines as written. Both slicers copy the
+the nozzle.
+
+The job names that one Generic material, and the review warns whenever
+the printer's material is any other one. A `PLA` job therefore shows a
+mismatch while the printer is set to Generic Tough PLA or to an imported
+PLA of some brand, as a Cura job sliced for Generic PLA does. The
+mismatch page still lets you continue.
+
+Keep the two lines as written. Both slicers copy the
 template to the end of each file, and the `{initial_extruder}`
 placeholder stops Deneb from reading that copy. Deneb reads the first
 128 KiB of a file for these lines, so very large thumbnails can hide

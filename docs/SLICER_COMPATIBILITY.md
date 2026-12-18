@@ -136,9 +136,14 @@ the header lines of a Cura job (owner decision, 2026-12-18). The nozzle
 is the preset's. The material is the Generic material for the filament
 type `PLA`, `PETG`, `ABS`, `CPE`, `PA` or `NYLON`, `PC`, `PP` or `TPU`,
 and empty for any other type, which the review shows as **Unknown**. The
-review reader returned the expected values for files from both slicers
-in the [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md), and
-the profile test reads them for every preset. No printer has shown them.
+match is by filament type alone: a `PLA` job names Generic PLA, so the
+review warns while the printer is set to any other material, Generic
+Tough PLA or an imported PLA included.
+
+The review reader returned the expected values for files from both
+slicers in the [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md),
+and the profile test reads them for every preset. No printer has shown
+them.
 
 Settings outside the printer preset can still add commands. A PrusaSlicer
 or OrcaSlicer print preset with nonzero accelerations writes `M204`, a

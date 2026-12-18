@@ -84,8 +84,17 @@ touchscreen review can warn when they differ from what is installed. The
 material follows the filament type of your filament preset: `PLA`,
 `PETG`, `ABS`, `CPE`, `PA` or `NYLON`, `PC`, `PP` and `TPU` select the
 Generic material of that kind. With any other type the review shows
-**Unknown** for the material. Computer tests read these values from
-files of both slicers. No printer has shown them yet.
+**Unknown** for the material.
+
+The match is by filament type alone, and the job names that one Generic
+material. The review warns whenever the printer is set to any other
+material. A `PLA` job shows a mismatch while the printer is set to
+Generic Tough PLA or to an imported PLA of some brand, as a Cura job
+sliced for Generic PLA does. You can still continue from the mismatch
+page.
+
+Computer tests read these values from files of both slicers. No printer
+has shown them yet.
 
 When a job reaches the printer, Deneb still refuses `G10`, `G11`, `M302`
 and malformed lines, and names the command and line. Other commands
