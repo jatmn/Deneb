@@ -189,7 +189,8 @@ All 25 print-service tests passed. The new and changed ones:
   116x116/PNG` set, the PrusaSlicer 2.9.2 command line still wrote no
   `; thumbnail begin` block, so slicer-made previews for the touchscreen
   are untested. The profile test puts a thumbnail block before the start
-  G-code and the checker skips it.
+  G-code and the checker skips it. A [later record](SLICER_PREVIEW_MATERIAL_RAM_2026-12-18.md)
+  covers previews exported from both slicers' windows.
 - No print, heat or motion. The bed-clip cut-outs, the retraction and the
   combined start sequence need a supervised print.
 - The slicers' GUI import was not run. The CLIs loaded the same files.

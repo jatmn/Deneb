@@ -120,4 +120,6 @@ mismatch page uses the same layout as the
 No real slicer file, USB stick, panel or printer was used. Whether
 common slicers' headers decode, how long a large header takes on the
 printer's CPU and how the page looks on the panel remain **PLANNED**
-target checks on the installed image.
+target checks on the installed image. A [RAM boot on 2026-12-18](SLICER_PREVIEW_MATERIAL_RAM_2026-12-18.md)
+later showed previews from both slicers and the mismatch line on one
+printer. It could not reach the mismatch page.
