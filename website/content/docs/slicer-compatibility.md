@@ -76,8 +76,16 @@ it. The checker names each command it rejects, with its line.
 
 The profiles leave thumbnails off, so the touchscreen shows **No preview**
 for these jobs. You can turn on PNG thumbnails in the printer preset: the
-checker and Deneb skip those comment lines. Previews made that way have
-not been tested.
+checker and Deneb skip those comment lines. One printer showed previews
+made that way in a RAM test.
+
+Each job states its nozzle and material, as a Cura job does, so the
+touchscreen review can warn when they differ from what is installed. The
+material follows the filament type of your filament preset: `PLA`,
+`PETG`, `ABS`, `CPE`, `PA` or `NYLON`, `PC`, `PP` and `TPU` select the
+Generic material of that kind. With any other type the review shows
+**Unknown** for the material. Computer tests read these values from
+files of both slicers. No printer has shown them yet.
 
 When a job reaches the printer, Deneb still refuses `G10`, `G11`, `M302`
 and malformed lines, and names the command and line. Other commands

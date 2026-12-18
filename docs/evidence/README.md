@@ -76,6 +76,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Remote activity, guarded jog and slicer output](PRODUCT_PARITY_2026-12-12.md)
 - [Plain G-code profile checks](SLICER_PREFLIGHT_2026-12-11.md)
 - [PrusaSlicer and OrcaSlicer profiles and admission command report](SLICER_PROFILES_2026-12-14.md)
+- [Material and nozzle in PrusaSlicer and OrcaSlicer jobs](SLICER_MATERIAL_NOZZLE_2026-12-18.md)
 - [Startup and priming without generated retracts](GENERATED_G10_2026-12-11.md)
 
 ## Web, Cura and Digital Factory

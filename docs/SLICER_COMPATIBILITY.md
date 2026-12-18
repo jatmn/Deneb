@@ -95,7 +95,7 @@ geometry guarantee. See [the synthetic tests](evidence/PRODUCT_PARITY_2026-12-12
 
 ## Third-party printer profiles
 
-[`slicer-profiles/`](../slicer-profiles/README.md) holds version 1 of the
+[`slicer-profiles/`](../slicer-profiles/README.md) holds version 2 of the
 Deneb printer profiles: one PrusaSlicer config bundle and four OrcaSlicer
 machine presets, for the 0.25, 0.4, 0.6 and 0.8 mm nozzles, plus an
 OrcaSlicer base process with every acceleration at 0. They are
@@ -129,6 +129,16 @@ owns those steps. Every job made with these profiles in the
 `deneb-slicer-preflight --absolute-profile` with no rejected line.
 `printsvc/tests/test_slicer_profiles.sh` checks the profile values and
 runs the templates through the checker at three temperature pairs.
+
+Since version 2 the start G-code also writes
+`;EXTRUDER_TRAIN.0.NOZZLE.DIAMETER` and `;EXTRUDER_TRAIN.0.MATERIAL.GUID`,
+the header lines of a Cura job (owner decision, 2026-12-18). The nozzle
+is the preset's. The material is the Generic material for the filament
+type `PLA`, `PETG`, `ABS`, `CPE`, `PA` or `NYLON`, `PC`, `PP` or `TPU`,
+and empty for any other type, which the review shows as **Unknown**. The
+review reader returned the expected values for files from both slicers
+in the [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md), and
+the profile test reads them for every preset. No printer has shown them.
 
 Settings outside the printer preset can still add commands. A PrusaSlicer
 or OrcaSlicer print preset with nonzero accelerations writes `M204`, a

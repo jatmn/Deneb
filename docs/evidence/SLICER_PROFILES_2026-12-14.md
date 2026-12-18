@@ -78,6 +78,10 @@ two entries.
 | `slicer-profiles/orcaslicer/deneb-um2plus-connect-0.8.json` | `5f8c0beacc1ec574841c7d012be970f18960a2e88143976b878fff3e4f97714b` |
 | `slicer-profiles/orcaslicer/deneb-um2plus-connect-process.json` | `52c883aa80c7284afdf0d619863bd91fb8f560eab2cd32bac3e09b4ecc82c851` |
 
+These are the files of version 1.
+[Version 2](SLICER_MATERIAL_NOZZLE_2026-12-18.md) adds the nozzle and
+material lines to the start G-code.
+
 Values and where they come from:
 
 | Value | Source |

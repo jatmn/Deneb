@@ -52,14 +52,55 @@ expect() {
     [ "$2" = "$3" ] || fail "$1: expected '$3', got '$2'"
 }
 
-# Expand only the two newline escapes the templates use. Any other escape,
-# quote or unreplaced placeholder fails before the preflight runs.
+# Expand the newline escape, the temperature placeholders and the three
+# expressions of the two review lines: the first extruder's index, its
+# nozzle and one if/elsif chain on its filament type. Both slicers match
+# the whole type against each pattern. Any other escape, quote, expression
+# or unreplaced placeholder fails before the preflight runs.
 render() {
-    template=$1 bed=$2 nozzle=$3 out=$4
+    template=$1 bed=$2 nozzle=$3 out=$4 diameter=$5 type=$6
     case $template in
         *\"*) fail "quote in template" ;;
     esac
-    printf '%s\n' "$template" | sed 's/\\n/\
+    printf '%s\n' "$template" | awk -v diameter="$diameter" -v type="$type" '
+        # A brace left in the result fails the check below.
+        function chain(body,    lead, parts, alts, rest, n, m, k, a, e, value, found) {
+            lead = "filament_type[initial_extruder]=~/"
+            value = ""
+            found = 0
+            n = split(body, parts, "{elsif ")
+            for (k = 1; k <= n; k++) {
+                if (substr(parts[k], 1, length(lead)) != lead)
+                    return "{"
+                rest = substr(parts[k], length(lead) + 1)
+                e = index(rest, "/}")
+                if (!e || substr(rest, 1, e - 1) !~ /^[A-Z]+([|][A-Z]+)*$/)
+                    return "{"
+                m = split(substr(rest, 1, e - 1), alts, "|")
+                for (a = 1; a <= m; a++) {
+                    if (!found && alts[a] == type) {
+                        value = substr(rest, e + 2)
+                        found = 1
+                    }
+                }
+            }
+            return value
+        }
+        {
+            line = $0
+            out = ""
+            while ((i = index(line, "{if ")) > 0) {
+                j = index(line, "{endif}")
+                if (j < i)
+                    break
+                out = out substr(line, 1, i - 1) chain(substr(line, i + 4, j - i - 4))
+                line = substr(line, j + 7)
+            }
+            line = out line
+            gsub(/[{]nozzle_diameter[[]initial_extruder[]][}]/, diameter, line)
+            gsub(/[{]initial_extruder[}]/, "0", line)
+            print line
+        }' | sed 's/\\n/\
 /g' | sed "s/\\[first_layer_bed_temperature\\]/$bed/g;
                s/\\[first_layer_temperature\\]/$nozzle/g;
                s/\\[bed_temperature_initial_layer_single\\]/$bed/g;
@@ -69,13 +110,38 @@ render() {
     fi
 }
 
+awk 'BEGIN { for (i = 1; i <= 400; i++)
+    printf "G1 X%d Y%d E%.2f F1200\n", 100 + i % 2 * 10, 100 + int(i / 20), i * 0.33 }' \
+    >"$tmp/moves.gcode"
+
+# Render the start G-code for one filament type and read the job as the
+# touchscreen review does. Both slicers end a file with their settings,
+# which repeat the template: the review must not read the material there.
+check_review() {
+    label=$1 start=$2 end=$3 diameter=$4 type=$5 guid=$6 material=$7
+    render "$start" 60 210 "$tmp/start.gcode" "$diameter" "$type"
+    render "$end" 60 210 "$tmp/end.gcode" "$diameter" "$type"
+    {
+        cat "$tmp/start.gcode"
+        printf 'G21\nG90\nM82\nG92 E0\nG1 Z0.2 F720\n'
+        # Enough moves to put the settings in a later block of the scan.
+        cat "$tmp/moves.gcode"
+        cat "$tmp/end.gcode"
+        printf '; start_gcode = %s\n; end_gcode = %s\n' "$start" "$end"
+    } >"$tmp/review.gcode"
+    "$tool" --absolute-profile "$tmp/review.gcode" >/dev/null ||
+        fail "$label job for $type filament"
+    "$preview" --review "$tmp/review.gcode" "$guid" "$diameter" "$material" ||
+        fail "$label review of $type filament"
+}
+
 check_templates() {
-    label=$1 start=$2 end=$3
+    label=$1 start=$2 end=$3 diameter=$4
     for temps in '60 210' '0 0' '110 260'; do
         # shellcheck disable=SC2086
         set -- $temps
-        render "$start" "$1" "$2" "$tmp/start.gcode"
-        render "$end" "$1" "$2" "$tmp/end.gcode"
+        render "$start" "$1" "$2" "$tmp/start.gcode" "$diameter" PLA
+        render "$end" "$1" "$2" "$tmp/end.gcode" "$diameter" PLA
         "$tool" "$tmp/start.gcode" >/dev/null || fail "$label start G-code at $temps"
         "$tool" "$tmp/end.gcode" >/dev/null || fail "$label end G-code at $temps"
         # Assemble the job without a preview. Set units and positioning
@@ -104,6 +170,28 @@ check_templates() {
     if printf '%s\n' "$end" | grep -Eq 'G28|M84|M18|G280'; then
         fail "$label end G-code duplicates Deneb's finish"
     fi
+    # Slicer filament type, then the material Deneb lists for it in
+    # common/print/print_profile.c.
+    while IFS=: read -r type guid material <&3; do
+        check_review "$label" "$start" "$end" "$diameter" "$type" "$guid" "$material"
+    done 3<<'MATERIALS'
+PLA:506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9:Generic PLA
+PETG:1cbfaeb3-1906-4b26-b2e7-6f777a8c197a:Generic PETG
+ABS:60636bb4-518f-42e7-8237-fe77b194ebe0:Generic ABS
+CPE:12f41353-1a33-415e-8b4f-a775a6c70cc6:Generic CPE
+PA:28fb4162-db74-49e1-9008-d05f1e8bef5c:Generic Nylon
+NYLON:28fb4162-db74-49e1-9008-d05f1e8bef5c:Generic Nylon
+PC:98c05714-bf4e-4455-ba27-57d74fe331e4:Generic PC
+PP:aa22e9c7-421f-4745-afc2-81851694394a:Generic PP
+TPU:1d52b2be-a3a2-41de-a8b1-3bcdb5618695:Generic TPU 95A
+MATERIALS
+    # Deneb lists no material for these types, so the job names none.
+    for type in ASA PET FLEX PLA+ PLA-CF pla; do
+        check_review "$label" "$start" "$end" "$diameter" "$type" '' ''
+    done
+    # The nozzle line differs between presets; nothing else may.
+    render "$start" 60 210 "$tmp/start.gcode" 0 PLA
+    render "$end" 60 210 "$tmp/end.gcode" 0 PLA
     cat "$tmp/start.gcode" "$tmp/end.gcode" >"$tmp/$label.templates"
 }
 
@@ -126,7 +214,7 @@ for n in $nozzles; do
         color_change_gcode pause_print_gcode template_custom_gcode; do
         grep -qx "$key =" "$p" || fail "PrusaSlicer $n $key must be empty"
     done
-    check_templates "prusa-$n" "$(ini_value "$p" start_gcode)" "$(ini_value "$p" end_gcode)"
+    check_templates "prusa-$n" "$(ini_value "$p" start_gcode)" "$(ini_value "$p" end_gcode)" "$n"
     cmp -s "$tmp/prusa-0.25.templates" "$tmp/prusa-$n.templates" ||
         fail "PrusaSlicer $n templates differ"
 done
@@ -153,7 +241,7 @@ for n in $nozzles; do
         grep -q "^    \"$key\": \"\",\\{0,1\\}\$" "$j" || fail "OrcaSlicer $n $key must be empty"
     done
     check_templates "orca-$n" "$(json_value "$j" machine_start_gcode)" \
-        "$(json_value "$j" machine_end_gcode)"
+        "$(json_value "$j" machine_end_gcode)" "$n"
     # Both slicers carry the same reviewed sequence.
     cmp -s "$tmp/prusa-$n.templates" "$tmp/orca-$n.templates" ||
         fail "OrcaSlicer $n templates differ from PrusaSlicer"
@@ -192,12 +280,22 @@ if [ -z "${DENEB_PROFILE_MUTANT:-}" ]; then
     mutate "$p" 's/^remaining_times = 0$/remaining_times = 1/'
     mutate "$p" 's/^start_gcode = /&G28\\n/'
     mutate "$p" 's/^layer_gcode =$/layer_gcode = G1 Z5/'
+    # The review lines: a key the settings at the end of a file would
+    # repeat, a wrong material, a lost alias, an unlisted type and a fixed
+    # nozzle.
+    mutate "$p" 's/TRAIN\.{initial_extruder}\.MATERIAL/TRAIN.0.MATERIAL/'
+    mutate "$p" 's/1cbfaeb3-1906/1cbfaeb3-1907/'
+    mutate "$p" 's/=~\/PA|NYLON\/}/=~\/PA\/}/'
+    mutate "$p" 's/=~\/PLA\/}/=~\/PLA|ASA\/}/'
+    mutate "$p" 's/DIAMETER:{nozzle_diameter\[initial_extruder\]}/DIAMETER:0.4/'
     mutate "$p" 's/^\[printer:Deneb UM2+ Connect 0.8 nozzle\]$/[printer:Deneb 0.8]/'
     mutate "$o-0.6.json" 's/"printable_height": "205"/"printable_height": "210"/'
     mutate "$o-0.25.json" 's/"use_firmware_retraction": "0"/"use_firmware_retraction": "1"/'
     mutate "$o-0.4.json" '/"version"/d'
     mutate "$o-0.4.json" 's/\(machine_start_gcode": "\)/\1G10\\n/'
     mutate "$o-0.8.json" 's/\\nM107"/\\nM107\\nM84"/'
+    mutate "$o-0.6.json" 's/;EXTRUDER_TRAIN[^;]*NOZZLE[^;]*;/;/'
+    mutate "$o-0.25.json" 's/{elsif filament_type\[initial_extruder\]=~\/TPU\/}[0-9a-f-]*//'
     mutate "$o-process.json" 's/"travel_acceleration": "0"/"travel_acceleration": "500"/'
 fi
 

@@ -1,6 +1,6 @@
 # Deneb slicer profiles
 
-Version 1. Printer profiles for an UltiMaker 2+ Connect running Deneb.
+Version 2. Printer profiles for an UltiMaker 2+ Connect running Deneb.
 They are **HOST**-tested only. No print has been made with them, so they
 are development profiles, not a released or supported slicer path. See
 [slicer compatibility](../docs/SLICER_COMPATIBILITY.md#third-party-printer-profiles)
@@ -42,9 +42,32 @@ PrusaSlicer 2.9.2 and OrcaSlicer 2.5.4 wrote none. One printer showed
 [previews from both slicers](../docs/evidence/SLICER_PREVIEW_MATERIAL_RAM_2026-12-18.md)
 in a RAM boot. QOI thumbnails show **No preview**.
 
-Neither slicer writes the material and nozzle that the touchscreen review
-compares, so the review shows **Unknown / ?** for these jobs and cannot
-warn about a mismatch ([issue 362](https://github.com/jatmn/Deneb/issues/362)).
+The start G-code also writes two header lines that state the job's
+nozzle and material, as a Cura job does (owner decision, 2026-12-18). The
+touchscreen review compares them with what is installed and warns about
+a mismatch. The nozzle is the preset's. The material follows the
+filament type of your filament preset:
+
+| Filament type | Material on the printer |
+| --- | --- |
+| `PLA` | Generic PLA |
+| `PETG` | Generic PETG |
+| `ABS` | Generic ABS |
+| `CPE` | Generic CPE |
+| `PA`, `NYLON` | Generic Nylon |
+| `PC` | Generic PC |
+| `PP` | Generic PP |
+| `TPU` | Generic TPU 95A |
+
+The type must match exactly. With any other type, such as `ASA` or
+`PLA+`, the review shows **Unknown** for the material and compares only
+the nozzle. Keep the two lines as written. Both slicers copy the
+template to the end of each file, and the `{initial_extruder}`
+placeholder stops Deneb from reading that copy. Deneb reads the first
+128 KiB of a file for these lines, so very large thumbnails can hide
+them. [Host runs](../docs/evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md)
+read the values from files of both slicers. No printer has shown them
+yet.
 
 Check every exported file before you upload it:
 

@@ -127,6 +127,8 @@ confirmed that no print could be started.
 Neither slicer writes the material or nozzle keys the review reads, so
 their files show **Unknown / ?** and cannot raise the mismatch line.
 [Issue 362](https://github.com/jatmn/Deneb/issues/362) records that.
+[Version 2 of the profiles](SLICER_MATERIAL_NOZZLE_2026-12-18.md) adds
+those lines. No file on this stick had them.
 
 ## TARGET · Material picker
 
