@@ -871,8 +871,12 @@ Phase 3 item 6 is step 4.
    signed releases, rollback metadata, and factory/official restore instructions.
    **HOST** [version checks](evidence/VERSION_IDENTITY_2026-12-14.md#ci-artifact-check)
    confirmed the same test version in one CI image's programs,
-   `/etc/deneb/version`, build records and SPDX inventory. Independent
-   rebuilds and checks on the printer's About screen and Web API remain open.
+   `/etc/deneb/version`, build records and SPDX inventory.
+   [Two clean builds](evidence/VERSION_IDENTITY_2026-12-14.md#two-runner-build-comparison)
+   of one revision had identical records and installed files but different
+   image digests (**HOST**). A [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md)
+   showed the version on one printer's About page and in the Web API
+   (**TARGET**). The same check on an installed image remains open.
    The build validates `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` before it
    starts. Without it, the test version is `0.0.0-test+COMMIT` and signed
    update metadata uses `0.0.0`, older than any release. Item 9 still
