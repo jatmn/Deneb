@@ -832,7 +832,8 @@ Phase 3 item 6 is step 4.
    OpenWrt's `usign`, which the image already carries for package
    signatures (owner decision, 2026-12-18: accepted for now). It adds no
    dependency, and the signature format is unchanged; see the
-   [measurements](evidence/IMAGE_UPDATE_SIGNATURES_2026-12-14.md). An image without a Deneb signature is handled as the
+   [measurements](evidence/IMAGE_UPDATE_SIGNATURES_2026-12-14.md). Default
+   builds trust a test-only key that nothing can sign for. An image without a Deneb signature is handled as the
    owner decided (2026-12-10). An UltiMaker firmware image is accepted as a
    return to UltiMaker firmware: the installer names what it is, warns in
    red text, and installs it only after the user confirms. A raw OpenWrt
