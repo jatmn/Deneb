@@ -2,8 +2,9 @@
 
 **TARGET · PARTIAL** on one UltiMaker 2+ Connect, for a RAM boot only.
 The touchscreen showed the previews that PrusaSlicer 2.9.2 and OrcaSlicer
-2.5.4 wrote, pixel for pixel as the host decoder produced them, and
-**No preview** for the files without a usable one. The **Print mismatch**
+2.5.4 wrote. Apart from the 69 pixels under the touch marker, every
+pixel equalled the host decoder's output. Files without a usable preview
+showed **No preview**. The **Print mismatch**
 line appeared for a file that declared another material and nozzle. The
 built-in material list was walked through, one choice was saved and
 restored, and pulling the stick emptied the job list.
