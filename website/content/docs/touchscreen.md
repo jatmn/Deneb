@@ -159,9 +159,10 @@ job if the file and settings have not changed since you opened the
 review. Neither page heats or moves the printer before you continue.
 One printer showed PrusaSlicer and OrcaSlicer previews and the **Print
 mismatch** line in a RAM test. The page that compares each value has
-computer tests only. Jobs from those two slicers do not state their
-material or nozzle, so their review shows **Unknown / ?** and no
-mismatch.
+computer tests only. Jobs made with version 2 of the Deneb profiles for
+those two slicers state their nozzle, and their material for common
+filament types. Computer tests read those values. No printer has shown
+them yet.
 
 The normal Print screen also shows 32 printable files per page. It rereads
 the directory on each page, so adding or removing files can move a job

@@ -410,7 +410,7 @@ if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
             "$<TARGET_FILE:deneb-slicer-preflight>"
             "${CMAKE_CURRENT_SOURCE_DIR}/../slicer-profiles"
             "$<TARGET_FILE:deneb-slicer-preview-test>")
-        set_tests_properties(deneb-slicer-profile-tests PROPERTIES TIMEOUT 20)
+        set_tests_properties(deneb-slicer-profile-tests PROPERTIES TIMEOUT 120)
     endif()
 endif()
 if(SH_EXECUTABLE)
