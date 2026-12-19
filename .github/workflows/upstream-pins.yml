@@ -2,7 +2,7 @@
 name: Upstream pins
 
 # Monthly report for pins Dependabot does not update: native sources, the
-# OpenWrt toolchain, the LVGL submodule, Hugo, Gitleaks, reuse, Pullfrog,
+# OpenWrt toolchain, the LVGL submodule, Hugo, Bun, Gitleaks, reuse, Pullfrog,
 # ESLint tooling, FlexSearch, and Hextra. When a pin needs
 # review, one open issue titled "Upstream pin review" is created or updated.
 # A later clean run rewrites that issue to say nothing needs review; it is
@@ -17,6 +17,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - tools/check-upstream-pins.sh
+      - tools/ci-setup-bun.sh
       - .github/workflows/upstream-pins.yml
 
 permissions:

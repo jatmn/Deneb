@@ -52,7 +52,7 @@ ere_escape() {
 
 # npm lockfile v3: the installed version of a top-level package.
 npm_locked() {
-    node -e '
+    bun -e '
         const lock = require(process.argv[1]);
         const entry = (lock.packages || {})["node_modules/" + process.argv[2]];
         if (!entry || !entry.version) process.exit(1);
@@ -248,7 +248,7 @@ selftest() {
 
     # set_npm_lock FILE PACKAGE VERSION: a Dependabot-style lockfile edit.
     set_npm_lock() {
-        node -e '
+        bun -e '
             const fs = require("fs");
             const [path, name, version] = process.argv.slice(1);
             const lock = JSON.parse(fs.readFileSync(path, "utf8"));
@@ -259,7 +259,7 @@ selftest() {
 
     # locked_version FILE PACKAGE: the version locked in the fixture.
     locked_version() {
-        node -p 'require(process.argv[1]).packages["node_modules/" + process.argv[2]].version' \
+        bun -p 'require(process.argv[1]).packages["node_modules/" + process.argv[2]].version' \
             "$fixture/$1" "$2"
     }
 
@@ -314,7 +314,7 @@ selftest() {
 
     # A record that ends with the locked version (110.0.1 vs 10.0.1).
     seed suffix
-    version=$(node -p 'require(process.argv[1]).packages["node_modules/eslint"].version' "$fixture/tools/eslint/package-lock.json")
+    version=$(bun -p 'require(process.argv[1]).packages["node_modules/eslint"].version' "$fixture/tools/eslint/package-lock.json")
     sed -i "s/${BT}eslint${BT} $version/${BT}eslint${BT} 1$version/" "$fixture/docs/SOURCE_PROVENANCE.md"
     expect_failure "record version that ends with the locked version" "has '${BT}eslint${BT} 1$version'"
 
@@ -449,8 +449,8 @@ case "${1:-}" in
     *) usage ;;
 esac
 
-if ! command -v node >/dev/null 2>&1; then
-    printf '%s\n' "FAIL: node is required to read npm lockfiles" >&2
+if [[ "$(bun --version)" != 1.5.0 ]]; then
+    printf '%s\n' "FAIL: Bun 1.5.0 is required to read npm lockfiles" >&2
     exit 1
 fi
 

@@ -8,6 +8,7 @@ original Deneb work. It is an engineering inventory, not legal advice.
 | Path or component | Source | Revision/version | License | Treatment |
 | --- | --- | --- | --- | --- |
 | jq | Distribution package of [jq](https://github.com/jqlang/jq) | Build host version | MIT | Parses image metadata and writes the build inventory on the host. No jq binary is bundled in the verification package |
+| Bun | [oven-sh/bun](https://github.com/oven-sh/bun/releases/tag/bun-v1.5.0) | 1.5.0, Linux x64 ZIP SHA-256 `a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e` | [MIT and bundled component licenses](https://github.com/oven-sh/bun/blob/bun-v1.5.0/LICENSE.md) | Host-only frozen package installs, ESLint rules, provenance and website tests. No binary shipped to the printer or site |
 | squashfs-tools | Distribution package of Squashfs-tools | Build host version | GPL-2.0-or-later | The update and first-install checks use mksquashfs and unsquashfs on the host. Neither utility enters the image |
 | Original Deneb files | This repository | Current tree | MPL-2.0 | Default declared by `REUSE.toml` |
 | Cura integration plugin | Deneb adapter for UltiMaker Cura | Tested with Cura 5.13 | LGPL-3.0-or-later | Separate override; no Cura source is copied |
@@ -61,6 +62,25 @@ When a dependency version or generated dataset changes:
 3. Update `REUSE.toml`, `LICENSES/`, this inventory, and release notices.
 4. Run `reuse lint`, the publication-boundary check, and the full-history secret
    scan before publication or release.
+
+## Host JavaScript tooling
+
+The owner requested Bun adoption across compatible host tools in December
+2026. Bun 1.5.0 runs the JavaScript lint, dependency notice checks and site
+tests. The printer and published site do not run Bun. Keep Node for the
+authorization tests that exercise the Actions environment and for the native
+Web CTests that rely on Node VM behavior.
+
+On Linux x64, the median time to install the same host lint dependencies
+and run the browser lint self-test fell from 1.97 seconds to 0.29 seconds
+over three warm-cache runs per toolchain. That includes lock conversion,
+checks and installation. It excludes runtime setup and runner queue time.
+
+The npm v3 locks remain the reviewed source for Dependabot and the notices.
+The installer migrates each lock in a temporary directory and verifies the
+manifest, package versions and integrity hashes before a frozen install.
+The cache path includes the lock digest. Run `bash tools/install-host-js-selftest.sh`
+to check that a competing lock, changed range and invalid digest fail.
 
 ## Stock motion-controller firmware
 

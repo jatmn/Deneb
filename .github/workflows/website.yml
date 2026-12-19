@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - "website/**"
+      - "tools/ci-setup-bun.sh"
+      - "tools/install-host-js.sh"
       - "assets/branding/**"
       - "docs/touchscreen-screens/**"
       - ".github/workflows/website.yml"
@@ -13,6 +15,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - "website/**"
+      - "tools/ci-setup-bun.sh"
+      - "tools/install-host-js.sh"
       - "assets/branding/**"
       - "docs/touchscreen-screens/**"
       - ".github/workflows/website.yml"
@@ -43,10 +47,8 @@ jobs:
           go-version: "1.25.x"
           cache-dependency-path: website/go.sum
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
+      - name: Install verified Bun
+        run: bash tools/ci-setup-bun.sh
 
       - name: Cache Hugo binary
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

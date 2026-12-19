@@ -17,7 +17,8 @@ cd "$repo_root"
 # image. Link text and target may span lines.
 list_links() {
     # shellcheck disable=SC2016
-    find . -type d \( -name .git -o -name 'build*' -o -name dist \) -prune \
+    find . -type d \( -name .git -o -name 'build*' -o -name dist \
+        -o -path ./tools/eslint/node_modules \) -prune \
         -o -type f -name '*.md' -print0 |
         sort -z |
         xargs -0 -r awk '

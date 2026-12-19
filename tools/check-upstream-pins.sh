@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # Report pins that Dependabot does not update: native sources, the OpenWrt
-# toolchain, the LVGL submodule, Hugo, Gitleaks, reuse, Pullfrog, ESLint
+# toolchain, the LVGL submodule, Hugo, Bun, Gitleaks, reuse, Pullfrog, ESLint
 # tooling, FlexSearch, and Hextra. Each current version is read from the file
 # that pins it. Prints a Markdown table.
 #
@@ -398,6 +398,27 @@ check_reuse() {
     esac
 }
 
+# Only read literal assignments. Do not execute the CI installer here.
+check_bun() {
+    local installer="$REPO_ROOT/tools/ci-setup-bun.sh" version digest upstream
+    local source='oven-sh/bun releases, linux-x64 ZIP, tools/ci-setup-bun.sh'
+    version=$(sed -n 's/^version=//p' "$installer" 2>/dev/null) || version=
+    digest=$(sed -n 's/^sha256=//p' "$installer" 2>/dev/null) || digest=
+    if [[ -z "$version" || -z "$digest" ]]; then
+        add_row Bun '?' '-' "$source" missing
+    elif ! valid_version "$version" || [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+        add_row Bun "$version" '-' "$source" invalid
+    elif ! upstream=$(fetch_gh "repos/oven-sh/bun/releases/tags/bun-v$version" |
+        jq -er '.assets[] | select(.name == "bun-linux-x64.zip") | .digest | strings') ||
+        [[ ! "$upstream" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        add_row Bun "$version" '?' "$source" "lookup failed"
+    elif [[ "$upstream" != "sha256:$digest" ]]; then
+        add_row Bun "$version @ ${digest:0:8}" "$version @ ${upstream:7:8}" "$source" disagree
+    else
+        check_version Bun "$version" "$source" gh_latest oven-sh/bun bun-v .
+    fi
+}
+
 check_pullfrog() {
     local result version sha tag_sha
     result=$(resolve_pullfrog_pin \
@@ -472,6 +493,7 @@ run_live() {
     fi
 
     check_lvgl
+    check_bun
     check_version Hugo "$hugo" "gohugoio/hugo releases; pin: website/vendor-pins/hugo.version" gh_latest gohugoio/hugo v .
     check_version Gitleaks "$gitleaks" "gitleaks/gitleaks releases; pin: ci.yml" gh_latest gitleaks/gitleaks v .
     check_reuse
@@ -560,6 +582,23 @@ pullfrog_row_with_stubs() (
     ROWS=() behind=0 failed=0
     check_pullfrog
     echo "${ROWS[0]} $behind $failed"
+)
+
+bun_status_with_stubs() (
+    REPO_ROOT=$1
+    local sha=$2
+    fetch_gh() {
+        [[ "$1" == repos/oven-sh/bun/releases/tags/bun-v1.5.0 ]] || return 1
+        printf '{"assets":[{"name":"bun-linux-x64.zip","digest":"sha256:%s"}]}\n' "$sha"
+    }
+    # shellcheck disable=SC2317  # Invoked indirectly via check_version.
+    gh_latest() {
+        [[ "$*" == "oven-sh/bun bun-v ." ]] || return 1
+        echo 1.5.1
+    }
+    ROWS=() behind=0 failed=0
+    check_bun
+    printf '%s\n' "${ROWS[0]% |}" | awk -F' [|] ' '{ print $5 }'
 )
 
 run_selftest() {
@@ -780,6 +819,14 @@ run_selftest() {
     expect "Pullfrog failed tag SHA lookup reports lookup failed" \
         "| Pullfrog | 0.1.149 @ 6c7f71f | ? | pullfrog/pullfrog v0.1.149 tag | lookup failed | 0 1" "" \
         pullfrog_row_with_stubs "$dir/pf-repo" "" 0.1.149
+
+    local bun_hash
+    printf -v bun_hash '%064d' 1
+    mkdir -p "$dir/bun-repo/tools"
+    printf 'version=1.5.0\nsha256=%s\n' "$bun_hash" > "$dir/bun-repo/tools/ci-setup-bun.sh"
+    expect "Bun release update" behind "" bun_status_with_stubs "$dir/bun-repo" "$bun_hash"
+    expect "Bun archive digest changed" disagree "" bun_status_with_stubs "$dir/bun-repo" "${bun_hash%1}2"
+    expect "Bun archive digest unavailable" "lookup failed" "" bun_status_with_stubs "$dir/bun-repo" ""
 
     # npm lockfile and go.mod readers.
     printf '{"packages":{"node_modules/eslint":{"version":"10.16.0"},"node_modules/@eslint/js":{"version":"10.0.1"}}}\n' > "$dir/package-lock.json"
