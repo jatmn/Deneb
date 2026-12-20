@@ -132,6 +132,15 @@ void deneb_gcode_control_refresh_manual_status(deneb_print_service_t *svc)
         svc->status.state == DENEB_PRINT_STATE_ERROR || svc->status.fault)
         return;
 
+    /* A lost wizard may never send Next or Cancel. Retire only a drained
+     * point at a proven deadline. A failed clock read returns -1. */
+    if (svc->next_level_step && svc->status.manual_state == DENEB_MANUAL_COMPLETE &&
+        svc->manual_deadline_ms > 0 &&
+        deneb_service_context_monotonic_ms() >= svc->manual_deadline_ms) {
+        svc->next_level_step = 0;
+        svc->status.manual_state = DENEB_MANUAL_CANCELLED;
+    }
+
     if (deneb_gcode_control_heater_targets_active(svc)) {
         svc->status.time_total = 0;
         svc->status.time_left = 0;
