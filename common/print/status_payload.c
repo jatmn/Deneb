@@ -4,6 +4,7 @@
 #include "json_field.h"
 #include "pending_job_file.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -118,7 +119,8 @@ typedef enum {
     STATUS_STOP_ALLOWED,
     STATUS_ERROR_KEY,
     STATUS_FAULTS,
-    STATUS_STATE
+    STATUS_STATE,
+    STATUS_FILE_REFUSAL_ID
 } status_value_kind_t;
 
 typedef struct {
@@ -169,6 +171,7 @@ static const status_field_t status_fields[] = {
     FIELD("cloud_job_id", TEXT, cloud_job_id),
     FIELD("flowInflight", INT, flow_inflight),
     FIELD("denebErrorKey", ERROR_KEY, error_key),
+    SPECIAL("fileRefusalId", FILE_REFUSAL_ID),
     SPECIAL("frameLightPct", FRAME_LIGHT),
     FIELD("jobLineNumber", INT, job_line_number),
     SPECIAL("received_faults", FAULTS),
@@ -210,9 +213,34 @@ static int find_status_field(const char *name, size_t size)
     return -1;
 }
 
+/* Only accept a quoted, canonical decimal token. The generic scalar decoder
+ * also accepts numbers and escapes, which can lose the exact identity. */
+static uint64_t refusal_id(const char *p, size_t size)
+{
+    const char *end = p + size;
+    while (p < end && isspace((unsigned char)*p)) ++p;
+    if (p == end || *p++ != ':') return 0;
+    while (p < end && isspace((unsigned char)*p)) ++p;
+    if (p == end || *p++ != '"' || p == end || *p == '0') return 0;
+    char digits[21];
+    size_t n = 0;
+    while (p < end && *p >= '0' && *p <= '9' && n < sizeof(digits) - 1)
+        digits[n++] = *p++;
+    if (p == end || *p++ != '"') return 0;
+    while (p < end && isspace((unsigned char)*p)) ++p;
+    if (p == end || (*p != ',' && *p != '}')) return 0;
+    digits[n] = '\0';
+    return deneb_manual_id_parse(digits);
+}
+
+struct refusal_context {
+    const char *expected_req;
+    int no_faults;
+};
+
 static void parse_status_field(const status_field_t *field, const char *value,
                                size_t size, deneb_status_payload_t *payload,
-                               char *name)
+                               char *name, struct refusal_context *refusal)
 {
     char decoded[64];
     char *target = (char *)payload + field->offset;
@@ -264,8 +292,16 @@ static void parse_status_field(const status_field_t *field, const char *value,
         payload->has_native_stop_allowed = 1;
         payload->native_stop_allowed = deneb_json_value_is_truthy(decoded);
         break;
-    case STATUS_FAULTS: payload->has_error |= json_value_has_faults(decoded); break;
-    case STATUS_STATE: payload->has_error |= string_equals_ci(decoded, "error"); break;
+    case STATUS_FILE_REFUSAL_ID: payload->file_refusal_id = refusal_id(value, size); break;
+    case STATUS_FAULTS:
+        payload->has_error |= json_value_has_faults(decoded);
+        refusal->no_faults = !strcmp(decoded, "[]");
+        break;
+    case STATUS_STATE:
+        payload->has_error |= string_equals_ci(decoded, "error");
+        if (!strcmp(decoded, "idle")) refusal->expected_req = DENEB_PRINT_REQ_IDLE;
+        if (!strcmp(decoded, "finished")) refusal->expected_req = DENEB_PRINT_REQ_COMPLETE;
+        break;
     case STATUS_ERROR_KEY:
         payload->has_error |= decoded[0] && !string_equals_ci(decoded, DENEB_PRINT_NONE_VALUE);
         break;
@@ -280,6 +316,7 @@ int deneb_status_payload_parse_span(const char *json, size_t size,
 
     char name[sizeof(payload->file)] = "";
     unsigned char seen[STATUS_FIELD_COUNT] = {0};
+    struct refusal_context refusal = {0};
     deneb_status_payload_init(payload);
     const char *end = json + size;
     const char *previous_quote = NULL;
@@ -293,7 +330,9 @@ int deneb_status_payload_parse_span(const char *json, size_t size,
             if (field >= 0 && !seen[field]) {
                 seen[field] = 1;
                 parse_status_field(&status_fields[field], p + 1,
-                                   (size_t)(end - p - 1), payload, name);
+                                   (size_t)(end - p - 1), payload, name, &refusal);
+            } else if (field >= 0 && status_fields[field].kind == STATUS_FILE_REFUSAL_ID) {
+                payload->file_refusal_id = 0;
             }
         }
         previous_quote = p;
@@ -318,6 +357,15 @@ int deneb_status_payload_parse_span(const char *json, size_t size,
         0 : deneb_print_observation_has_context(&payload->observation);
     if (payload->has_native_active)
         payload->is_printing = payload->native_active;
+    if (payload->file_refusal_id &&
+        (!refusal.no_faults || !refusal.expected_req || strcmp(refusal.expected_req, payload->req) ||
+         !payload->has_native_active || payload->native_active ||
+         !payload->has_native_stop_allowed || payload->native_stop_allowed ||
+         payload->bed_temp_set != 0 || payload->nozzle_temp_set != 0 ||
+         payload->manual_state == DENEB_MANUAL_RUNNING || payload->manual_state == DENEB_MANUAL_CANCELLING ||
+         payload->manual_state == DENEB_MANUAL_ERROR || !payload->error_detail[0] ||
+         strcmp(payload->error_key, "command_fault") || strcmp(payload->error_category, "command")))
+        payload->file_refusal_id = 0;
     return 0;
 }
 

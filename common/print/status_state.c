@@ -194,6 +194,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
               payload.error_category);
     copy_text(state->error_detail, sizeof(state->error_detail),
               payload.error_detail);
+    state->file_refusal_id = payload.file_refusal_id;
     copy_text(state->job_warning, sizeof(state->job_warning), payload.job_warning);
     copy_text(state->flow_last_response, sizeof(state->flow_last_response),
               payload.flow_last_response);
@@ -265,6 +266,7 @@ int deneb_status_state_expire(deneb_backend_status_state_t *state, uint32_t now_
     if (state && state->connected &&
         (uint32_t)(now_ms - state->last_update_ms) >= DENEB_STATUS_STALE_MS) {
         state->connected = false;
+        state->file_refusal_id = 0;
         return 1;
     }
     return 0;

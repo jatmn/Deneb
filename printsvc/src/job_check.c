@@ -3,6 +3,7 @@
 #include "job_check.h"
 #include "print_job_review.h"
 #include "record_file.h"
+#include "manual_request.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -248,6 +249,17 @@ int deneb_job_check_poll(deneb_print_service_t *svc, deneb_job_check_result_t *r
     svc->job_check = NULL;
     int failed = check->error.code != DENEB_ERROR_NONE;
     if (failed) {
+        /* Both immediate and deferred refusals pass here, before preparation.
+         * Keep the token on this exact error so any replacement retires it. */
+        if (check->error.code == DENEB_ERROR_COMMAND && !svc->status.fault &&
+            svc->status.head_t_set == 0 && svc->status.bed_t_set == 0) {
+            uint64_t id = deneb_manual_request_now();
+            if (id && svc->last_file_refusal_id < UINT64_MAX) {
+                if (id <= svc->last_file_refusal_id)
+                    id = svc->last_file_refusal_id + 1;
+                check->error.file_refusal_id = svc->last_file_refusal_id = id;
+            }
+        }
         svc->status.error = check->error;
     } else {
         *result = check->result;

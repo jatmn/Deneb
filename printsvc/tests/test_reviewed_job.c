@@ -221,6 +221,105 @@ static int finish_check(void)
     return result;
 }
 
+static void acknowledge(uint64_t id, int expected)
+{
+    char request[64], reply[128];
+    snprintf(request, sizeof(request), "ACK_FILE_REJECT<%llu", (unsigned long long)id);
+    int rc = deneb_printsvc_ipc_handle_frame(&svc, request, reply, sizeof(reply));
+    assert((rc == 0) == (expected == 0));
+    assert(deneb_command_reply_result(reply, strlen(reply)) == expected);
+    assert(!svc.flow.sent_count && !svc.job_active && !svc.job_prepare_stage);
+}
+
+static deneb_backend_status_state_t observe(void)
+{
+    char frame[1536], retained[128] = "";
+    deneb_backend_status_state_t state;
+    deneb_status_state_init(&state);
+    deneb_print_service_refresh_diagnostics(&svc);
+    assert(deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)) > 0);
+    assert(!deneb_status_state_apply_json(&state, NULL, frame + 6, retained,
+                                         sizeof(retained), NULL, 42));
+    return state;
+}
+
+static void check_file_refusal(const char *job)
+{
+    char frame[1536], reply[128];
+    const char *invalid[] = {"", "0", "01", "-1", "+1", "1 ", " 1", "1<2", "\"1\"",
+                             "{}", "18446744073709551616"};
+    uint64_t first = observe().file_refusal_id;
+    assert(first && first == svc.status.error.file_refusal_id);
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
+        snprintf(frame, sizeof(frame), "ACK_FILE_REJECT<%s", invalid[i]);
+        assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) < 0);
+        assert(strstr(reply, "bad command") && svc.status.error.file_refusal_id == first);
+    }
+    /* An identical rejection, even on the same clock tick, supersedes it. */
+    refuse(job);
+    uint64_t id = observe().file_refusal_id;
+    assert(id && id != first);
+    acknowledge(first, DENEB_COMMAND_STALE);
+    int n = deneb_status_serialize_frame(&svc.status, frame, sizeof(frame));
+    assert(n > 0 && strstr(frame, "\"fileRefusalId\":\""));
+    char *field = strstr(frame, "\"fileRefusalId\":");
+    const char *bad_values[] = {"0", "1", "\"0\"", "\"01\"", "\"+1\"", "\"1x\"", "\"1",
+                                "\"18446744073709551616\"", "\"1\",\"fileRefusalId\":\"2\""};
+    for (size_t i = 0; i < sizeof(bad_values) / sizeof(*bad_values); ++i) {
+        snprintf(field, sizeof(frame) - (field - frame), "\"fileRefusalId\":%s}", bad_values[i]);
+        deneb_status_payload_t payload;
+        assert(!deneb_status_payload_parse(frame + 6, &payload));
+        assert(payload.has_error && !payload.file_refusal_id);
+    }
+    assert(deneb_status_serialize_frame(&svc.status, frame, n) > 0);
+    assert(!strstr(frame, "fileRefusalId") && strstr(frame, "command_fault"));
+
+    svc.status.fault = true;
+    assert(!observe().file_refusal_id);
+    acknowledge(id, DENEB_COMMAND_STALE);
+    assert(svc.status.fault);
+    svc.status.fault = false;
+    svc.status.head_t_set = 175;
+    assert(!observe().file_refusal_id);
+    acknowledge(id, DENEB_COMMAND_STALE);
+    assert(svc.status.head_t_set == 175);
+    svc.status.head_t_set = 0;
+    svc.status.manual_state = DENEB_MANUAL_RUNNING;
+    assert(!observe().file_refusal_id);
+    acknowledge(id, DENEB_COMMAND_STALE);
+    assert(svc.status.manual_state == DENEB_MANUAL_RUNNING);
+    svc.status.manual_state = DENEB_MANUAL_NONE;
+    svc.heater_wait.active = 1;
+    acknowledge(id, DENEB_COMMAND_STALE);
+    assert(svc.heater_wait.active);
+    svc.heater_wait.active = 0;
+    svc.status.state = DENEB_PRINT_STATE_COMPLETE;
+    strcpy(svc.status.req, DENEB_PRINT_REQ_COMPLETE);
+    svc.record.notice = svc.status.print_interrupted = true;
+    assert(observe().file_refusal_id == id);
+    acknowledge(id, 0);
+    assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && svc.record.notice &&
+           svc.status.print_interrupted && !observe().has_error && !observe().file_refusal_id);
+    acknowledge(id, DENEB_COMMAND_STALE);
+    svc.record.notice = svc.status.print_interrupted = false;
+    svc.status.state = DENEB_PRINT_STATE_IDLE;
+    strcpy(svc.status.req, DENEB_PRINT_REQ_IDLE);
+
+    refuse(job);
+    id = observe().file_refusal_id;
+    assert(id);
+    /* Neither matching words nor a matching error class grant permission. */
+    svc.status.error = deneb_error_make(DENEB_ERROR_COMMAND, svc.status.error.detail);
+    acknowledge(id, DENEB_COMMAND_STALE);
+    assert(!observe().file_refusal_id && svc.status.error.code == DENEB_ERROR_COMMAND);
+    fail_start = 1;
+    refuse(job);
+    fail_start = 0;
+    assert(!observe().file_refusal_id && svc.status.error.code == DENEB_ERROR_STORAGE);
+    acknowledge(id, DENEB_COMMAND_STALE);
+    assert(svc.status.error.code == DENEB_ERROR_STORAGE);
+}
+
 static int dispatch_upload(const deneb_pending_job_t *upload, deneb_start_attempt_t attempt,
                            const char *error)
 {
@@ -301,6 +400,13 @@ static void check_queued_upload(void)
     for (int busy = 1; busy >= 0; --busy) {
         assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt));
         assert(!submit_upload(&upload, attempt) && svc.job_check);
+        deneb_backend_status_state_t checking = observe();
+        assert(checking.is_printing && !checking.file_refusal_id);
+#ifndef DENEB_IMAGE_STORAGE
+        svc.record.dir = ".";
+        deneb_print_service_poll_record(&svc, 1000, 1700000000);
+        assert(svc.record.tracking && !access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
+#endif
         if (!busy)
             assert(!close(fd));
         assert(finish_check() < 0 && !svc.job_active && !svc.flow.sent_count);
@@ -315,13 +421,24 @@ static void check_queued_upload(void)
         assert(!strcmp(svc.status.error.detail, "unsupported G-code M401 on line 3"));
         assert(!svc.heater_wait.active && !svc.job_prepare_stage);
         assert(!svc.status.bed_t_set && !svc.status.head_t_set);
-        char frame[1536], retained[128] = "";
-        deneb_backend_status_state_t state;
-        deneb_status_state_init(&state);
-        assert(deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)) > 0);
-        assert(!deneb_status_state_apply_json(&state, NULL, frame + 6, retained,
-                                             sizeof(retained), NULL, 42));
+        deneb_backend_status_state_t state = observe();
         assert(!strcmp(state.error_detail, svc.status.error.detail) && !state.job_warning[0]);
+        assert(state.file_refusal_id && state.has_error && !state.is_printing);
+#ifndef DENEB_IMAGE_STORAGE
+        acknowledge(state.file_refusal_id, DENEB_COMMAND_STALE);
+        deneb_print_service_poll_record(&svc, 2000, 1700000001);
+        assert(!svc.record.tracking && access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
+#endif
+        acknowledge(state.file_refusal_id, 0);
+        deneb_backend_status_state_t cleared = observe();
+        deneb_status_transition_t transition;
+        assert(!deneb_status_state_transition_from_pair(&transition, &checking, &state));
+        assert(transition.print_ended && !strcmp(transition.completion_label, "error"));
+        assert(!deneb_status_state_transition_from_pair(&transition, &state, &cleared));
+        assert(!transition.print_started && !transition.print_ended);
+        assert(!cleared.has_error && !cleared.file_refusal_id);
+        assert(deneb_status_state_expire(&state, 42 + DENEB_STATUS_STALE_MS));
+        assert(!state.file_refusal_id);
     }
 
     /* Continue rewrites the conflict record after the RPC. The same
@@ -604,8 +721,11 @@ static void check_admission(void)
     int reviewed = open("sample.gcode", O_RDONLY);
     assert(reviewed >= 0 && deneb_print_job_review(reviewed, &meta, token) >= 0 && !close(reviewed));
     assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
+    hold_deadline = 1;
     refuse(frame);
     assert(!strcmp(svc.status.error.detail, "job policy refused G28 on line 3"));
+    check_file_refusal(frame);
+    hold_deadline = 0;
     assert(!svc.status.job_warning[0] && !svc.heater_wait.active && !svc.flow.sent_count);
     long_fixture("M204 S600 ; private\n");
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)) && svc.job_check);
@@ -613,6 +733,10 @@ static void check_admission(void)
     assert(finish_check() < 0 && !svc.job_active && svc.job_stream.fd < 0);
     assert(!strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
     assert(!svc.job_prepare_stage && !svc.heater_wait.active && !svc.flow.sent_count);
+    uint64_t refused = observe().file_refusal_id;
+    assert(refused);
+    acknowledge(refused, 0);
+    assert(!observe().has_error && !svc.job_active && !svc.heater_wait.active);
     long_fixture("G100\nM401\n");
     refuse(job);
     assert(!strcmp(svc.status.error.detail, "unsupported G-code M401 on line 4"));

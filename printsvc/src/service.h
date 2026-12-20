@@ -37,6 +37,7 @@ typedef struct {
     long long manual_deadline_ms;
     int material_move_target;
     uint64_t last_ui_request;
+    uint64_t last_file_refusal_id;
     unsigned next_level_step; /* zero means a fresh homing step is required */
     int serial_ready;
     int fault_shutdown_started;

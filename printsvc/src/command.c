@@ -2,6 +2,7 @@
 #include "config.h"
 #include "command.h"
 #include "command_format.h"
+#include "manual_operation.h"
 #include "json_field.h"
 #include "print_state_rules.h"
 
@@ -20,6 +21,7 @@ static deneb_command_type_t command_type_from_verb(const char *verb)
     if (strcmp(verb, DENEB_COMMAND_VERB_RESUME) == 0) return DENEB_COMMAND_RESUME;
     if (strcmp(verb, DENEB_COMMAND_VERB_CHECK_IDLE) == 0) return DENEB_COMMAND_CHECK_IDLE;
     if (strcmp(verb, DENEB_COMMAND_VERB_DISMISS_NOTICE) == 0) return DENEB_COMMAND_DISMISS_NOTICE;
+    if (strcmp(verb, DENEB_COMMAND_VERB_ACK_FILE_REFUSAL) == 0) return DENEB_COMMAND_ACK_FILE_REFUSAL;
     return DENEB_COMMAND_UNKNOWN;
 }
 
@@ -35,6 +37,7 @@ const char *deneb_command_type_name(deneb_command_type_t type)
         case DENEB_COMMAND_RESUME: return DENEB_COMMAND_VERB_RESUME;
         case DENEB_COMMAND_CHECK_IDLE: return DENEB_COMMAND_VERB_CHECK_IDLE;
         case DENEB_COMMAND_DISMISS_NOTICE: return DENEB_COMMAND_VERB_DISMISS_NOTICE;
+        case DENEB_COMMAND_ACK_FILE_REFUSAL: return DENEB_COMMAND_VERB_ACK_FILE_REFUSAL;
         default: return "UNKNOWN";
     }
 }
@@ -163,6 +166,10 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
                                          sizeof(out->macro));
     } else if (out->type == DENEB_COMMAND_GCODE) {
         return parse_gcode_array(out->payload, out);
+    } else if (out->type == DENEB_COMMAND_ACK_FILE_REFUSAL) {
+        out->file_refusal_id = deneb_manual_id_parse(out->payload);
+        if (!out->file_refusal_id || out->payload[0] == '0')
+            return -1;
     } else if ((out->type == DENEB_COMMAND_PAUSE || out->type == DENEB_COMMAND_RESUME ||
                 out->type == DENEB_COMMAND_ABORT) && strcmp(out->payload, "{}")) {
         /* Only the existing empty frame is unscoped. Never downgrade a
