@@ -24,6 +24,7 @@ static unsigned sent_jobs, forbidden;
 static char sent_token[65];
 
 const printer_state_t *backend_get_state(void) { return &observed; }
+int backend_has_abort_print_context(void) { return 0; }
 int backend_has_active_print_context(void) { return 0; }
 int backend_print_start_allowed(void) { return 1; }
 int backend_is_stop_print_inflight(void) { return 0; }
@@ -505,6 +506,22 @@ static void write_job(const char *name, const char *guid, const char *nozzle, co
     free(b.data);
 }
 
+static void select_during_pause(void)
+{
+    for (int i = 0; i < 5000 && (device_running || device_queued); ++i) {
+        usleep(1000);
+        screen_print.refresh();
+    }
+    observed.is_paused = true;
+    observed.time_left = 3666;
+    click("match.gcode");
+    screen_print.refresh();
+    assert(shown("Left 1:01:06") && !strcmp(lv_label_get_text(preview_label), "match.gcode"));
+    observed.is_paused = false;
+    screen_print.refresh();
+    assert(shown("Left --:--") && !strcmp(selected_path, "usb/match.gcode"));
+}
+
 static void open_file(const char *name)
 {
     snprintf(selected_name, sizeof(selected_name), "%s", name);
@@ -558,7 +575,9 @@ static void check_pages(const char *dir)
     screen_mgr_push(&screen_print);
 
     /* A matching file with a preview starts straight from the review. */
-    open_file("match.gcode");
+    select_during_pause();
+    click(locale_get("print.review"));
+    assert(!strcmp(screen_mgr_current_name(), "print.review"));
     assert(picture.data && count_images(lv_screen_active()) == 1);
     assert(!shown(locale_get("print.no_preview")) && !shown(locale_get("print_conflict.title")));
     click(locale_get("print.start"));

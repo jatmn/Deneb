@@ -795,6 +795,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/screens/screen_print.c
         src/screens/screen_print_conflict.c
         src/screens/screen_temp.c
+        src/app_fonts.c src/fonts/deneb_font_i18n_12.c
+        src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
         src/assets/ic_nozzle_16.c src/assets/ic_bed_16.c
         ../common/print/print_profile.c
         ../common/print/material_catalog.c

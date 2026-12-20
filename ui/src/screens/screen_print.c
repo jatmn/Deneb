@@ -47,6 +47,7 @@ static lv_obj_t *file_list = NULL;
 static lv_obj_t *status_msg = NULL;
 static lv_obj_t *preview_label = NULL;
 #ifndef DENEB_RAM_PREVIEW
+#define TIME_LEFT_WIDTH 94
 static lv_obj_t *time_left_label = NULL;
 #endif
 
@@ -83,31 +84,26 @@ static void set_label_if_changed(lv_obj_t *label, const char *text)
         lv_label_set_text(label, text);
 }
 
-static void format_duration(int seconds, char *out, size_t out_sz)
+static void set_time_left(int seconds)
 {
-    int hours;
-    int minutes;
-
-    if (!out || out_sz == 0)
-        return;
-    if (seconds <= 0) {
-        snprintf(out, out_sz, "--:--");
-        return;
+    char duration[16], text[32];
+    locale_format_duration(duration, sizeof(duration), seconds);
+    int n = snprintf(text, sizeof(text), "%s %s", locale_get("status.left"), duration);
+    /* The full estimate takes priority over its caption on long jobs. */
+    if (n > 0 && (size_t)n < sizeof(text)) {
+        lv_point_t size;
+        lv_text_get_size(&size, text, &deneb_font_12, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        if (size.x <= TIME_LEFT_WIDTH) {
+            set_label_if_changed(time_left_label, text);
+            return;
+        }
     }
-
-    hours = seconds / 3600;
-    minutes = (seconds % 3600) / 60;
-    if (hours > 0)
-        snprintf(out, out_sz, "%d:%02d", hours, minutes);
-    else
-        snprintf(out, out_sz, "%d min", minutes > 0 ? minutes : 1);
+    set_label_if_changed(time_left_label, duration);
 }
 
 static void update_print_runtime(void)
 {
     const printer_state_t *s;
-    char duration[16];
-    char text[24];
 
     if (!time_left_label)
         return;
@@ -118,14 +114,9 @@ static void update_print_runtime(void)
         draw_file_list(notice);
     }
     s = backend_get_state();
-    if (!s || (!backend_has_active_print_context() && !s->is_paused)) {
-        set_label_if_changed(time_left_label, "Left --:--");
-        return;
-    }
-
-    format_duration(s->time_left, duration, sizeof(duration));
-    snprintf(text, sizeof(text), "Left %s", duration);
-    set_label_if_changed(time_left_label, text);
+    bool active = s && s->connected && !s->has_error && !backend_has_abort_print_context() &&
+                  (backend_has_active_print_context() || s->is_paused);
+    set_time_left(active ? s->time_left : 0);
 }
 #endif
 
@@ -1179,11 +1170,11 @@ static lv_obj_t *print_create(void)
     lv_obj_set_flex_align(top_row, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    lv_obj_t *sel_card = ui_create_card(top_row, 192, 28, 4);
-    lv_obj_set_style_pad_hor(sel_card, 8, 0);
+    lv_obj_t *sel_card = ui_create_card(top_row, 176, 28, 4);
+    lv_obj_set_style_pad_hor(sel_card, 3, 0);
     preview_label = lv_label_create(sel_card);
     lv_label_set_text(preview_label, locale_get("print.select_usb_file"));
-    lv_obj_set_width(preview_label, 174);
+    lv_obj_set_width(preview_label, lv_pct(100));
     lv_label_set_long_mode(preview_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_color(preview_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(preview_label, &deneb_font_12, 0);
@@ -1191,15 +1182,15 @@ static lv_obj_t *print_create(void)
 
 #ifdef DENEB_RAM_PREVIEW
     lv_obj_set_width(sel_card, 266);
-    lv_obj_set_width(preview_label, 248);
+    lv_obj_set_style_pad_hor(sel_card, 8, 0);
 #else
     time_left_label = lv_label_create(top_row);
-    lv_label_set_text(time_left_label, "Left --:--");
-    lv_obj_set_width(time_left_label, 74);
+    lv_obj_set_width(time_left_label, TIME_LEFT_WIDTH);
     lv_label_set_long_mode(time_left_label, LV_LABEL_LONG_MODE_CLIP);
     lv_obj_set_style_text_color(time_left_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(time_left_label, &deneb_font_12, 0);
     lv_obj_set_style_text_align(time_left_label, LV_TEXT_ALIGN_RIGHT, 0);
+    set_time_left(0);
 #endif
 
     lv_obj_t *refresh_btn = ui_create_btn(top_row, 34, 28, LV_SYMBOL_REFRESH,
