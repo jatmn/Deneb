@@ -59,6 +59,8 @@
   "plate.removed": "Print verwijderd",
   "status.nozzle": "Tuit",
   "status.bed": "Bed",
+  "status.total": "Totaal",
+  "status.left": "Nog",
   "status.no_file": "Geen bestand geladen",
   "print.no_files": "Geen afdrukbare bestanden gevonden",
   "print.local_incomplete": "Lokale scan onvolledig",

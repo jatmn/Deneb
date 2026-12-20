@@ -59,6 +59,8 @@
   "plate.removed": "Druckteil entfernt",
   "status.nozzle": "Düse",
   "status.bed": "Bett",
+  "status.total": "Gesamt",
+  "status.left": "Rest",
   "status.no_file": "Keine Datei geladen",
   "print.no_files": "Keine druckbaren Dateien gefunden",
   "print.local_incomplete": "Lokaler Dateiscan unvollständig",

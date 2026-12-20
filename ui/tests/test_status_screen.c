@@ -15,7 +15,6 @@
 #include <syslog.h>
 
 static printer_state_t observed;
-static bool translated;
 static unsigned pauses;
 static unsigned resumes;
 static unsigned stops;
@@ -50,15 +49,10 @@ int backend_pause_print(void) { pauses++; return reply; }
 int backend_resume_print(void) { resumes++; return reply; }
 int backend_stop_print(void) { stops++; stopping = reply >= 0; return reply; }
 
-const char *locale_get(const char *key)
+static void assert_no_job_details(void)
 {
-    if (translated && strcmp(key, WAIT_KEY) == 0)
-        return "Verbinden";
-    if (translated && strcmp(key, "status.no_file") == 0)
-        return "Geen bestand";
-    if (translated && strcmp(key, "status.idle") == 0)
-        return "Gereed";
-    return key;
+    assert(!lv_obj_is_visible(material_label) && !lv_obj_is_visible(time_total_label));
+    assert(!strcmp(lv_label_get_text(time_left_label), "--:--"));
 }
 
 static unsigned flush_delay, slow_pages, slow_renders;
@@ -200,6 +194,51 @@ static void check_refusal(lv_display_t *display)
     assert(screen_mgr_depth() == 1 && !pauses && !resumes && !stops);
 }
 #endif
+
+static void check_job_details(lv_display_t *display)
+{
+    static const struct { const char *code, *total, *left; } languages[] = {
+        {"en", "Total", "Left"}, {"de", "Gesamt", "Rest"},
+        {"en-1337", "T0t4l", "L3ft"}, {"en-pirate", "Voyage", "To go"},
+        {"fr", "Total", "Reste"}, {"nl", "Totaal", "Nog"},
+        {"zh-Hans", "从开始到完成", "待完成"},
+    };
+    observed.time_total = 2147483647;
+    strcpy(observed.job_material, "PETG");
+    for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); ++i) {
+        assert(!locale_set(languages[i].code));
+        screen_mgr_rebuild_stack();
+        tick(display);
+        lv_obj_t *values[] = {material_label, time_total_label, time_left_label};
+        const char *captions[] = {locale_get("menu.material"), languages[i].total, languages[i].left};
+        lv_area_t card, previous;
+        lv_obj_get_content_coords(lv_obj_get_parent(lv_obj_get_parent(material_label)), &card);
+        lv_obj_get_coords(bed_temp_label, &previous);
+        for (size_t j = 0; j < 3; ++j) {
+            lv_obj_t *caption = lv_obj_get_child(lv_obj_get_parent(values[j]), 0);
+            assert_label(caption, captions[j]);
+            lv_area_t key, value;
+            lv_obj_get_coords(caption, &key);
+            lv_obj_get_coords(values[j], &value);
+            assert(lv_obj_is_visible(values[j]) && lv_obj_is_visible(caption));
+            assert(key.x1 >= card.x1 && key.x2 < value.x1 && value.x2 <= card.x2);
+            assert(previous.y2 < key.y1 && previous.y2 < value.y1);
+            assert(key.y2 <= card.y2 && value.y2 <= card.y2);
+            previous = value;
+        }
+        assert_label(material_label, "PETG");
+        assert_label(time_total_label, "596523:14:07");
+        assert_label(time_left_label, "1:01:06");
+    }
+    locale_deinit();
+    screen_mgr_rebuild_stack();
+    observed.time_total = 0;
+    observed.job_material[0] = 0;
+    tick(display);
+    assert_label(material_label, "--");
+    assert_label(time_total_label, "--:--");
+    assert_label(time_left_label, "1:01:06");
+}
 
 static void assert_steady(lv_display_t *display)
 {
@@ -384,7 +423,7 @@ int main(void)
     tick(display);
     assert_label(state_label, "status.printing");
     assert_label(file_label, "calibration.ufp");
-    assert_label(time_left_label, "Left 1:01:06");
+    assert_label(time_left_label, "1:01:06");
     assert_label(progress_label, "42%");
     assert(lv_bar_get_value(progress_bar) == 42);
 #ifdef DENEB_STATUS_ONLY
@@ -394,6 +433,12 @@ int main(void)
     assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
 #endif
+    check_job_details(display);
+    observed.time_total = 7200;
+    strcpy(observed.job_material, "Extra long imported material profile");
+    tick(display);
+    assert(strstr(lv_label_get_text(material_label), "..."));
+    assert_label(time_total_label, "2:00:00");
     observed.progress = 42.9f;
     observed.nozzle_temp_cur = 197.4f;
     assert_steady(display);
@@ -405,7 +450,7 @@ int main(void)
     assert_label(nozzle_temp_label, "198 / 205 \u00b0C");
     assert_label(progress_label, "43%");
     assert(lv_bar_get_value(progress_bar) == 43);
-    assert_label(time_left_label, "Left 1:01:05");
+    assert_label(time_left_label, "1:01:05");
 
 #ifndef DENEB_STATUS_ONLY
     assert(lv_obj_is_hidden(cloud_badge));
@@ -432,6 +477,7 @@ int main(void)
     memset(observed.error_detail, 'W', sizeof(observed.error_detail) - 1);
     tick(display);
     assert(screen_mgr_depth() == 1 && lv_obj_is_hidden(warning_btn));
+    assert_no_job_details();
     assert_label(state_label, "error.details");
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
@@ -458,6 +504,7 @@ int main(void)
 #endif
     observed.connected = false;
     tick(display);
+    assert_no_job_details();
 #ifndef DENEB_STATUS_ONLY
     assert_label(state_label, "status.lost");
     assert_label(file_label, "status.unknown_job");
@@ -594,6 +641,7 @@ int main(void)
     strcpy(observed.current_req, "Abort");
     tick(display);
     assert_label(state_label, "status.cooling");
+    assert_no_job_details();
 #ifndef DENEB_STATUS_ONLY
     assert_label(file_label, "print.queue_uncleared");
 #endif
@@ -620,16 +668,16 @@ int main(void)
     observed = (printer_state_t){0};
     stopping = false;
     stops = 0;
-    translated = true;
+    assert(!locale_set("nl"));
     screen_mgr_rebuild_stack();
-    assert_label(state_label, "Verbinden");
-    assert_label(file_label, "Geen bestand");
+    assert_label(state_label, locale_get(WAIT_KEY));
+    assert_label(file_label, "Geen bestand geladen");
     tick(display);
-    assert_label(state_label, "Verbinden");
+    assert_label(state_label, locale_get(WAIT_KEY));
     observed.connected = true;
     tick(display);
-    assert_label(state_label, "Gereed");
-    assert_label(file_label, "Geen bestand");
+    assert_label(state_label, "Inactief");
+    assert_label(file_label, "Geen bestand geladen");
     assert_steady(display);
 
     /* A delayed synchronous flush is part of both the transition and
@@ -652,6 +700,7 @@ int main(void)
     screen_mgr_pop();
 
     screen_status.destroy();
+    locale_deinit();
     lv_display_delete(display);
     lv_deinit();
     return 0;

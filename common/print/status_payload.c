@@ -169,6 +169,7 @@ static const status_field_t status_fields[] = {
     FIELD("pcbIdValid", TRUTH, pcb_id_valid),
     SPECIAL("denebActive", ACTIVE),
     FIELD("headMissing", TRUTH, nozzle_temp_missing),
+    FIELD("jobMaterial", TEXT, job_material),
     FIELD("machineType", TEXT, machine_type),
     SPECIAL("manualState", MANUAL_STATE),
     FIELD("cloud_job_id", TEXT, cloud_job_id),

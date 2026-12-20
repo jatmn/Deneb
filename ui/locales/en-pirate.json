@@ -60,6 +60,8 @@
   "plate.removed": "Deck cleared",
   "status.nozzle": "Cannon",
   "status.bed": "Deck",
+  "status.total": "Voyage",
+  "status.left": "To go",
   "status.no_file": "No treasure map loaded",
   "print.no_files": "No scrolls found in the hold",
   "print.local_incomplete": "Hold search unfinished",

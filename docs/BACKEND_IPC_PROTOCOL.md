@@ -68,6 +68,9 @@ Frame format: "10001<{json_payload}"
 - source: print source (string)
 - Ttot: total time estimate (int, seconds)
 - Tleft: time remaining (int, seconds)
+- The optional string `jobMaterial` names the material type requested by
+  the active file (up to 39 bytes). It says nothing about the loaded spool.
+  Treat it as unknown when absent, including on older or full frames.
 - req: current request type (string, e.g. "Paused", "Resume")
 - received_faults: fault list from Marlin (array)
 - The optional string `fileRefusalId` identifies a rejected file check.
