@@ -26,6 +26,7 @@ static char shown[128];
 #endif
 
 static bool testing_reset;
+static bool fail_network_restart;
 static bool ethernet_static;
 
 static void hold_worker(void)
@@ -76,6 +77,8 @@ int __wrap_system(const char *command)
     assert(command);
     if (!testing_reset)
         hold_worker();
+    if (fail_network_restart && strstr(command, "/etc/init.d/network restart"))
+        return 1;
     if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='static'"))
         ethernet_static = true;
     if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='dhcp'"))
@@ -425,6 +428,14 @@ int main(void)
     expect_uci_call("uci delete " EXPECTED_ETH ".netmask 2>/dev/null\n");
     expect_uci_call("uci delete " EXPECTED_ETH ".gateway 2>/dev/null\n");
     expect_uci_call("uci delete " EXPECTED_ETH ".dns 2>/dev/null\n");
+
+    /* A failed restart after a successful commit is not a pending import. */
+    fail_network_restart = true;
+    start(import_wifi_cb);
+    finish("WiFi saved. Network restart failed.");
+    start(import_eth_cb);
+    finish("Ethernet saved. Network restart failed.");
+    fail_network_restart = false;
 
     worker_usb_result = NET_USB_CONFIG_NO_FILE;
     start(import_wifi_cb);
