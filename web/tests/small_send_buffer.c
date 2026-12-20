@@ -42,6 +42,20 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
     return __real_pthread_create(thread, attr, start, arg);
 }
 
+/* Use the same idle check for external commands and for the backend's
+ * own pending cancellation, which bypasses linker wrapping. */
+int test_pending_idle(void)
+{
+    /* A second descriptor must not be able to claim the queue here. */
+    if (deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)
+        _exit(1);
+    if (unlink("service-busy") == 0)
+        return DENEB_COMMAND_STALE;
+    if (unlink("idle-reply-lost") == 0)
+        return DENEB_COMMAND_UNCONFIRMED;
+    return 0;
+}
+
 int __real_deneb_print_job_file_metadata_load(const char *path,
                                              deneb_print_job_file_metadata_t *meta);
 
@@ -89,13 +103,7 @@ int __wrap_backend_zmq_send_command(const char *cmd, const char *args)
         return unlink("interrupted");
     }
     if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE)) {
-        /* A second descriptor must not be able to claim the queue here. */
-        if (deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)
-            _exit(1);
-        if (unlink("service-busy") == 0)
-            return DENEB_COMMAND_STALE;
-        if (unlink("idle-reply-lost") == 0)
-            return DENEB_COMMAND_UNCONFIRMED;
+        return test_pending_idle();
     }
     return __real_backend_zmq_send_command(cmd, args);
 }
