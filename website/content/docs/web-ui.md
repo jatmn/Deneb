@@ -99,6 +99,12 @@ including refusals. It does not identify a user.
   The response confirms only that the printer accepted the request.
   **Cooldown** requests zero for both heaters and reports each reply
   separately. If either reply is unconfirmed, check the touchscreen.
+  While **Pause** or **Resume** waits for a reply, **Cancel Print**
+  stays available. If the printer refuses the request or no reply arrives
+  within ten seconds, Control shows an unconfirmed message and continues
+  to display live status. Check the printer before trying again. If the
+  nozzle target was off when you paused, the printer cannot resume.
+  Use **Cancel Print** to end that job.
 
 <div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
   <div class="deneb-arch-node">
