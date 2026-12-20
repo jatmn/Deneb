@@ -74,11 +74,29 @@ static void observe_resume_probe(deneb_resume_probe_t *probe, const char *line,
     }
 }
 
+/* Require both Connect sensor pairs and zero output in the same M105
+ * response. A partial bed report must not reuse a previous zero target. */
+static bool cold_response(const deneb_status_t *s, const char *line, int end)
+{
+    const char *bed = strstr(line + end, " B");
+    float current, target;
+    int n = 0;
+    return s->head_t_cur > 0 && s->head_t_cur < 50 && s->head_report_target == 0 &&
+           !strncmp(line + end, "@0", 2) &&
+           (line[end + 2] == 'f' || line[end + 2] == ' ') &&
+           bed && !strstr(bed + 2, " B") &&
+           sscanf(bed, " B%f/%f@0%n", &current, &target, &n) == 2 && n > 0 &&
+           (!bed[n] || bed[n] == 't' || isspace((unsigned char)bed[n])) &&
+           current > 0 && current < 50 && current == s->bed_t_cur && target == 0;
+}
+
 /* Bind a complete Connect T0 pair to the following numbered M105 ACK.
  * Date it from the request so a delayed reply cannot refresh stale heat. */
 static void observe_material_probe(deneb_status_t *s, const char *line,
-                                   bool head, bool acknowledged)
+                                   bool head, bool bed, bool acknowledged)
 {
+    if (bed || head || strstr(line, " B") || strstr(line, "T0:"))
+        s->cold_report = false;
     if (head || strstr(line, "T0:") || strstr(line, "T:")) {
         s->material_sample_ms = 0;
         int end = 0;
@@ -89,6 +107,7 @@ static void observe_material_probe(deneb_status_t *s, const char *line,
             !strstr(line + end, "T0:") && !strstr(line + end, "T:") &&
             current == s->head_t_cur && target == s->head_report_target) {
             s->material_probe_seen = true;
+            s->cold_report = bed && cold_response(s, line, end);
             return;
         }
     }
@@ -129,6 +148,7 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
     for (;;) {
         int n = deneb_serial_read_line(runtime->serial, line, sizeof(line));
         if (n < 0) {
+            deneb_status_invalidate_probe(runtime->status);
             if ((manual_pending || deneb_status_has_active_print(runtime->status)) &&
                 !runtime->status->fault &&
                 runtime->status->state != DENEB_PRINT_STATE_ERROR) {
@@ -149,6 +169,7 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
             runtime->status, runtime->heater_wait, runtime->flow, line,
             &resend_sequence);
         observe_material_probe(runtime->status, line, status->head_report_count != heads,
+                               status->bed_report_count != beds,
                                runtime->flow->ack_count != acks);
         /* Faults dominate all subsequent transport recovery, including lines
          * in this same read batch. ACKs/temperatures may still be observed. */
