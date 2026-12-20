@@ -641,6 +641,7 @@ touch changed
     for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
         const uncertain = JSON.parse((await reserve()).data).key;
         const before = commands();
+        fs.writeFileSync(path.join(root, 'spool', cause + '.gcode'), 'previous job\n');
         fs.writeFileSync(path.join(root, cause), '');
         const lost = await submit(uncertain, model, cause + '.gcode');
         assert.equal(lost.status, 503);
