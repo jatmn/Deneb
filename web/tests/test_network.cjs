@@ -160,6 +160,19 @@ async function run() {
     assert.equal(transfers.length, 0);
     assert.equal(field('upload-start').disabled, true);
     delete context.Deneb.ui.lastStatus.plate_waiting;
+    // An idle printer can start another job during the free-space read.
+    field('upload-file').value = file.name;
+    const beforeCheck = questions.length;
+    const checking = client.upload();
+    context.Deneb.ui.lastStatus.status = 'printing';
+    await checking;
+    assert.equal(questions.length, beforeCheck);
+    assert.equal(transfers.length, 0);
+    assert.equal(client.transfer, null);
+    assert.equal(field('upload-result').textContent, 'web.upload.not_sent');
+    assert.equal(field('upload-file').value, file.name);
+    context.Deneb.ui.lastStatus.status = 'idle';
+
     const reserveUpload = client.reserveUpload;
     let checked = false;
     client.reserveUpload = async () => {
@@ -172,7 +185,8 @@ async function run() {
     assert.ok(checked);
     assert.equal(transfers.length, 0);
     assert.equal(client.transfer, null);
-    assert.equal(client.lastResult, '');
+    assert.equal(field('upload-result').textContent, 'web.upload.not_sent');
+    assert.equal(field('upload-file').value, file.name);
     assert.equal(field('upload-file').files[0], file);
     client.reserveUpload = reserveUpload;
     delete context.Deneb.ui.lastStatus.plate_waiting;

@@ -377,7 +377,7 @@ Deneb.network = {
             return this.renderTransfer();
         }
         var ufp = /\.ufp$/i.test(file.name);
-        var declined = {}, tooLarge = {};
+        var declined = {}, blocked = {}, tooLarge = {};
         var req = new XMLHttpRequest();
         var data = new FormData();
         data.append('file', file);
@@ -411,12 +411,12 @@ Deneb.network = {
         armTimeout(30000);
         this.lastResult = '';
         this.renderTransfer();
-        function finish(key) {
+        function finish(key, keepFile) {
             if (Deneb.network.transfer !== task) return;
             clearTimeout(timer);
             Deneb.network.transfer = null;
             Deneb.network.lastResult = key;
-            if (key) input.value = '';
+            if (!keepFile) input.value = '';
             Deneb.network.renderTransfer();
             if (Deneb.ui.currentPage === 'jobs') Deneb.loadJobs();
         }
@@ -459,7 +459,8 @@ Deneb.network = {
          * stages at its own size. A UFP unpacks to a size the browser cannot
          * see, so only warn. The printer checks both again when it stages. */
         return this.loadSpace(controller.signal).then(function(free) {
-            if (controller.signal.aborted || !Deneb.network.canPrint()) throw declined;
+            if (controller.signal.aborted) throw declined;
+            if (!Deneb.network.canPrint()) throw blocked;
             var question = Deneb.i18n.t('web.upload.confirm') + '\n' + file.name;
             if (free !== null && file.size > free) {
                 if (!ufp) throw tooLarge;
@@ -479,7 +480,7 @@ Deneb.network = {
         }).then(function(key) {
             if (controller.signal.aborted || Deneb.network.transfer !== task) return;
             // The plate can become occupied during hashing or reservation.
-            if (!Deneb.network.canPrint()) throw declined;
+            if (!Deneb.network.canPrint()) throw blocked;
             receipt = key;
             if (!/^[0-9a-f]{32}$/.test(receipt) || localStorage.getItem(slot) !== receipt)
                 throw new Error('Upload reservation unavailable');
@@ -494,7 +495,8 @@ Deneb.network = {
             req.send(data);
         }).catch(function(error) {
             if (error === tooLarge) finish('web.upload.too_large');
-            else if (error === declined) finish('');
+            else if (error === blocked) finish('web.upload.not_sent', true);
+            else if (error === declined) finish('', true);
             else interrupted();
         });
     },
