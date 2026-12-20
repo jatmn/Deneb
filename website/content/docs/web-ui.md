@@ -33,6 +33,10 @@ status permits them. You can still request Cancel or Cooldown in
 If the Web service itself fails to return status within 2.5 seconds, the
 dashboard hides Status, Jobs and Control and shows connection help.
 
+When the printer reports an error, **Status** shows the fault code and
+details it received, with guidance for that type of fault. The report
+disappears if live readings stop. Check the printer before using it again.
+
 The following controls belong to the full interactive development build.
 They have computer tests and still need verification on the printer.
 
