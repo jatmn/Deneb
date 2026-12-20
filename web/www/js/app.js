@@ -276,7 +276,7 @@ Deneb.scanFirmware = function() {
         return card && !card.hidden && read === Deneb.settingsRead &&
             card === document.getElementById('firmware-card');
     }
-    if (!current() || button.disabled || window.location.protocol !== 'https:') return;
+    if (!current() || card.scan || window.location.protocol !== 'https:') return;
     function line(key, count) {
         var row = document.createElement('p');
         if (key === 'web.firmware.stock' || key === 'web.firmware.older') row.className = 'error';
@@ -287,7 +287,7 @@ Deneb.scanFirmware = function() {
         row.appendChild(label);
         result.appendChild(row);
     }
-    button.disabled = true;
+    button.setAttribute('aria-disabled', 'true');
     result.textContent = '';
     line('web.firmware.scanning');
     var controller = new window.AbortController();
@@ -325,7 +325,7 @@ Deneb.scanFirmware = function() {
     }).finally(function() {
         window.clearTimeout(timer);
         card.scan = null;
-        button.disabled = false;
+        button.setAttribute('aria-disabled', 'false');
     });
 };
 
