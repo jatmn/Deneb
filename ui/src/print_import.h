@@ -26,7 +26,7 @@ static inline bool print_card_current(const deneb_sd_lease_t *lease, const struc
 }
 
 /* Copy all request data before starting the worker. It owns the duplicate
- * archive descriptor and hands off a pinned saved review or an error. */
+ * USB descriptor and hands off a pinned saved review or an error. */
 typedef struct {
     int source;
     char relative[128];
@@ -38,7 +38,7 @@ typedef struct {
     struct stat published;
     deneb_sd_lease_t card;
     int reader;
-    print_preview_t review;
+    print_preview_t review; /* USB token on entry, saved review on success. */
     unsigned char *pixels;
 } print_import_t;
 

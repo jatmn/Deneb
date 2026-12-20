@@ -930,7 +930,7 @@ static void check_usb_review(void)
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(has_text(root(), "Parts/test.gcode") && has_text(root(), locale_get("preview.read_only")));
-    assert(!has_text(root(), locale_get("print.start")));
+    assert(!has_text(root(), locale_get("print.import")) && !has_text(root(), locale_get("print.start")));
     screen_mgr_pop();
     assert(!rename("usb/Parts/test.gcode", "usb/Parts/test.ufp"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
