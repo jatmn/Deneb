@@ -196,6 +196,9 @@ endif()
 target_link_libraries(deneb-api PRIVATE m pthread crypt)
 
 if(BUILD_HOST_STUB)
+    if(DENEB_SD_EXT4)
+        message(FATAL_ERROR "DENEB_SD_EXT4 requires a live controller backend")
+    endif()
     target_compile_definitions(deneb-api PRIVATE BACKEND_ZMQ_STUB)
 elseif(DENEB_IMAGE_ADMIN AND NOT DENEB_RAM_PREVIEW)
     target_compile_definitions(deneb-api PRIVATE DENEB_WEB_RESTART DENEB_WEB_USB)
@@ -257,6 +260,12 @@ target_compile_definitions(deneb-admin-format-tests PRIVATE DENEB_IMAGE_ADMIN)
 target_compile_options(deneb-admin-format-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
 target_link_options(deneb-admin-format-tests PRIVATE -Wl,--gc-sections)
 add_test(NAME deneb-admin-format-tests COMMAND deneb-admin-format-tests)
+add_test(NAME deneb-admin-format-rejects-stub
+    COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_SOURCE_DIR}" -B admin-format-stub
+        -DCMAKE_SYSTEM_NAME=Linux -DBUILD_HOST_STUB=ON
+        -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DDENEB_SD_EXT4=ON)
+set_tests_properties(deneb-admin-format-rejects-stub PROPERTIES
+    PASS_REGULAR_EXPRESSION "CMake Error.*DENEB_SD_EXT4 requires a live controller backend")
 add_executable(deneb-admin-storage-tests tests/test_admin_storage.c src/api_http.c src/api_print_job.c src/upload_spool.c
     src/json_writer.c ../common/print/print_job_file.c ../common/print/print_job_review.c
     ../common/print/print_profile.c ../common/print/print_state_rules.c ../common/print/material_catalog.c
