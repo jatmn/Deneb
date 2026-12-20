@@ -108,6 +108,9 @@ int backend_zmq_init(void)
 {
     fprintf(stderr, "backend_zmq: stub mode\n");
     deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
+#ifdef DENEB_TEST_TRACE_PENDING
+    state.plate_id = access("fixture-occupied-plate", F_OK) == 0 ? 1 : 0;
+#endif
     state.connected = true;
     return 0;
 }

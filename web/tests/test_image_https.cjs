@@ -712,6 +712,21 @@ touch changed
     await until(() => descriptors(owner) === base && sockets(proxy) === proxyBase,
         'first disconnect did not release API and proxy descriptors');
 
+    async function checkTravel(occupied) {
+        const position = '/api/v1/printer/heads/0/position';
+        const state = JSON.parse((await request(true, '/api/v1/printer')).data);
+        assert.equal(state.plate_waiting, occupied);
+        assert.equal(state.manual_action_allowed, true);
+        assert.equal((await request(true, position)).status, 200);
+        for (const [method, body] of [['PUT', {x: 1}], ['POST', {action: 'home'}],
+            ['POST', {action: 'bed_up'}]]) {
+            const reply = await request(true, position, method, JSON.stringify(body), web);
+            assert.equal(reply.status, occupied ? 409 : 200, reply.data);
+            if (occupied) assert.match(JSON.parse(reply.data).message, /plate.*touchscreen/);
+        }
+    }
+    await checkTravel(false);
+    const plateMarker = path.join(root, 'fixture-occupied-plate');
     for (const signal of ['SIGTERM', 'SIGKILL']) {
         const interrupted = await connectFour();
         const stopped = once(owner, 'exit');
@@ -725,7 +740,10 @@ touch changed
         await until(() => interrupted.every(stream => stream.destroyed) &&
             sockets(proxy) === proxyBase, signal + ' retained a stream');
 
+        if (signal === 'SIGTERM') fs.writeFileSync(plateMarker, '');
+        else fs.unlinkSync(plateMarker);
         owner = await startApi();
+        await checkTravel(signal === 'SIGTERM');
         const reconnected = await connectFour();
         const inode = fs.statSync(socket).ino;
         const duplicate = spawnSync(api, [], {

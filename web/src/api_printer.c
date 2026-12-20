@@ -15,10 +15,21 @@
 #include <stdio.h>
 #include <string.h>
 
-static void set_motion_blocked(http_response_t *resp)
+static bool position_allowed(http_response_t *resp)
 {
-    resp->status_code = 409;
-    api_http_set_body_str(resp, "{\"message\":\"Motion unavailable while printer is disconnected, printing, paused, or in error\"}");
+    if (!backend_zmq_manual_action_allowed()) {
+        resp->status_code = 409;
+        api_http_set_body_str(resp, "{\"message\":\"Motion unavailable while printer is disconnected, printing, paused, or in error\"}");
+        return false;
+    }
+    /* Only axis travel requires clearance. The service also checks at
+     * dispatch in case the cached status predates the end of a print. */
+    if (backend_zmq_get_state()->plate_id) {
+        resp->status_code = 409;
+        api_http_set_body_str(resp, "{\"message\":\"Confirm build plate clearance on the touchscreen\"}");
+        return false;
+    }
+    return true;
 }
 
 static void set_motion_failed(http_response_t *resp)
@@ -397,10 +408,7 @@ void api_printer_position_put(const http_request_t *req, http_response_t *resp)
     deneb_gcode_motion_plan_t plan;
     int rc;
 
-    if (!backend_zmq_manual_action_allowed()) {
-        set_motion_blocked(resp);
-        return;
-    }
+    if (!position_allowed(resp)) return;
 
     rc = deneb_gcode_plan_motion_from_json(req->body, &plan);
     if (rc != DENEB_GCODE_MOTION_PLAN_OK) {
@@ -420,10 +428,7 @@ void api_printer_position_post(const http_request_t *req, http_response_t *resp)
     deneb_manual_motion_plan_t plan;
     int rc;
 
-    if (!backend_zmq_manual_action_allowed()) {
-        set_motion_blocked(resp);
-        return;
-    }
+    if (!position_allowed(resp)) return;
 
     rc = deneb_manual_motion_plan_request(req->body, &plan);
     if (rc != DENEB_MANUAL_MOTION_PLAN_OK) {
