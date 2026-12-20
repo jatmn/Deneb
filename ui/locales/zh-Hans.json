@@ -33,6 +33,8 @@
   "status.heating": "加热中",
   "status.cooling": "冷却中",
   "status.error": "错误",
+  "status.job_warning": "G-code 检查",
+  "status.job_advice": "打印文件已确认。请在下次打印前检查 G-code 文件。",
   "status.complete": "完成",
   "status.preparing": "准备中",
   "status.nozzle": "喷嘴",

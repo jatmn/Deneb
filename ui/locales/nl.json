@@ -33,6 +33,8 @@
   "status.heating": "Opwarmen",
   "status.cooling": "Afkoelen",
   "status.error": "Fout",
+  "status.job_warning": "G-codewaarschuwing",
+  "status.job_advice": "Taak geaccepteerd. Ga terug voor de bediening. Controleer de slicerinstellingen voor je opnieuw print.",
   "status.complete": "Voltooid",
   "status.preparing": "Voorbereiden",
   "status.nozzle": "Tuit",
