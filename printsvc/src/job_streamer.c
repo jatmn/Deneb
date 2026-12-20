@@ -452,7 +452,7 @@ int deneb_job_streamer_poll(deneb_job_streamer_t *streamer)
     /* Capture non-blocking M104/M140 too, including an explicit off before
      * Pause, without waiting for a later temperature poll. */
     if (*line == 'M' || *line == 'm')
-        deneb_gcode_apply_heater_target(streamer->status, line);
+        deneb_gcode_note_sent(streamer->status, line);
     {
         int wait_bed = 0;
         int wait_nozzle = 0;
