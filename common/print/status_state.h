@@ -20,6 +20,7 @@ typedef struct {
     uint64_t material_sample_ms; /* acknowledged probe, CLOCK_MONOTONIC */
     float topcap_temp_cur;
     bool topcap_present;
+    int frame_light_pct;
 
     float pos_x;
     float pos_y;
@@ -35,6 +36,7 @@ typedef struct {
     char error_key[32];
     char error_category[32];
     char error_detail[128];
+    char job_warning[128];
     char flow_last_response[128];
     int pcb_id;
     bool pcb_id_valid;
