@@ -144,7 +144,7 @@
   "factory_reset.tap_again": "再次点击以清除设置",
   "digital_factory.request_running": "Digital Factory 请求已在运行",
   "digital_factory.requesting_pin": "正在请求配对 PIN...",
-  "digital_factory.tap_disconnect": "再次点击以断开连接",
+  "digital_factory.confirm_disconnect": "确认断开连接?",
   "digital_factory.disconnect_requested": "已请求断开连接",
   "digital_factory.pair_show_pin": "Connect",
   "digital_factory.disconnect": "断开连接",

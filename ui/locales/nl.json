@@ -131,7 +131,7 @@
   "factory_reset.tap_again": "Tik nogmaals om instellingen te wissen",
   "digital_factory.request_running": "Digital Factory-verzoek loopt al",
   "digital_factory.requesting_pin": "Koppelings-PIN aanvragen...",
-  "digital_factory.tap_disconnect": "Tik nogmaals om te verbreken",
+  "digital_factory.confirm_disconnect": "Cloudkoppeling verbreken?",
   "digital_factory.disconnect_requested": "Verbreken aangevraagd",
   "digital_factory.pair_show_pin": "Connect",
   "digital_factory.disconnect": "Verbreken",

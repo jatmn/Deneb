@@ -131,7 +131,7 @@
   "factory_reset.tap_again": "74p 4g41n 70 3r453 53771ng5",
   "digital_factory.request_running": "D1g174l F4c70ry r3qu357 4lr34dy runn1ng",
   "digital_factory.requesting_pin": "R3qu3571ng p41r1ng P1N...",
-  "digital_factory.tap_disconnect": "74p 4g41n 70 d15c0nn3c7",
+  "digital_factory.confirm_disconnect": "3nd cl0ud p41r1ng?",
   "digital_factory.disconnect_requested": "D15c0nn3c7 r3qu3573d",
   "digital_factory.pair_show_pin": "Connect",
   "digital_factory.disconnect": "D15c0nn3c7",
