@@ -1013,6 +1013,7 @@ static void check_first_setup(void)
 {
     model_t model = {.blank = true};
     confirmed_model = &model;
+    int previous_disk = fake_disk;
     fake_disk = 1;
     field_t saved;
     int fd = open(SD_DEVICE, O_RDWR | O_TRUNC);
@@ -1075,7 +1076,7 @@ static void check_first_setup(void)
     await_setup();
     assert(refreshes == 3 && model.calls == 6 && !receipt_field(saved) && saved[0] == 'a');
     assert(deneb_sd_prepare() == DENEB_SD_READY && refreshes == 3);
-    fake_disk = 0;
+    fake_disk = previous_disk;
     confirmed_model = NULL;
 }
 
