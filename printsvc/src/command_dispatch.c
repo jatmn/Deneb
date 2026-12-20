@@ -42,6 +42,14 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
 
         case DENEB_COMMAND_DISMISS_NOTICE:
             /* Only forgets the notice. The job stays over: no resume, motion or heat. */
+            if (cmd->review[0]) {
+                char current[65];
+                deneb_print_record_review(&svc->record.interrupted, current);
+                if (!svc->record.notice || strcmp(current, cmd->review)) {
+                    deneb_command_reply_json(reply, reply_sz, "stale", "Notice changed");
+                    return -1;
+                }
+            }
             if (deneb_print_service_dismiss_notice(svc)) {
                 deneb_command_reply_error(reply, reply_sz, "no notice");
                 return -1;

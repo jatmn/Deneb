@@ -65,9 +65,29 @@ int __wrap_deneb_print_job_file_metadata_load(const char *path,
     return __real_deneb_print_job_file_metadata_load(path, meta);
 }
 
+const printer_state_t *__real_backend_zmq_get_state(void);
+const printer_state_t *__wrap_backend_zmq_get_state(void)
+{
+    const printer_state_t *state = __real_backend_zmq_get_state();
+    if (access("interrupted", F_OK))
+        return state;
+    static printer_state_t interrupted;
+    interrupted = *state;
+    interrupted.print_interrupted = true;
+    return &interrupted;
+}
+
 int __real_backend_zmq_send_command(const char *cmd, const char *args);
 int __wrap_backend_zmq_send_command(const char *cmd, const char *args)
 {
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_DISMISS_NOTICE) && !access("interrupted", F_OK)) {
+        FILE *log = fopen("notice-command", "a");
+        if (!log || fprintf(log, "%s\n", args) < 0 || fclose(log))
+            _exit(1);
+        if (!unlink("lose-dismissal"))
+            return DENEB_COMMAND_UNCONFIRMED;
+        return unlink("interrupted");
+    }
     if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE)) {
         /* A second descriptor must not be able to claim the queue here. */
         if (deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)

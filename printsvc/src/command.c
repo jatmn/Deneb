@@ -108,6 +108,16 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
     memcpy(out->payload, sep + 1, payload_len);
     out->payload[payload_len] = '\0';
 
+    if (out->type == DENEB_COMMAND_DISMISS_NOTICE && strcmp(out->payload, "{}")) {
+        /* Keep the touchscreen's {} form. Never downgrade a malformed review. */
+        const char prefix[] = "{\"review\":\"";
+        const char *id = out->payload + sizeof(prefix) - 1;
+        if (strncmp(out->payload, prefix, sizeof(prefix) - 1) ||
+            strspn(id, "0123456789abcdef") != 64 || strcmp(id + 64, "\"}"))
+            return -1;
+        memcpy(out->review, id, 64);
+        return 0;
+    }
     if (out->type == DENEB_COMMAND_CHECK_IDLE || out->type == DENEB_COMMAND_DISMISS_NOTICE)
         return strcmp(out->payload, "{}") == 0 ? 0 : -1;
     if (!strcmp(out->verb, DENEB_COMMAND_VERB_REVIEWED_JOB)) {
