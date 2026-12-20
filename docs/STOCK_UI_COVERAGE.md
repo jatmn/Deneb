@@ -109,8 +109,10 @@ as a safety or release blocker does.
    The USB review shows the preview from a G-code header or a UFP archive,
    or a No preview frame. For a G-code file whose material or nozzle differs,
    Start opens the same comparison page with Cancel and Continue Anyway
-   ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). A UFP file still
-   cannot start a local print. This is **SOURCE + HOST** evidence. The
+   ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). On the installed
+   build, Save G-code extracts a USB UFP model to the approved card and
+   opens its saved job review. Starting remains a separate action. RAM
+   keeps UFP preview only. This is **SOURCE + HOST** evidence. The
    comparison still needs repetition on the image with real slicer files.
 
 3. Material browser depth

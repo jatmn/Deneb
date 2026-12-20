@@ -22,7 +22,7 @@ In the preview and the installed build, tap a folder to open it. The row
 with the up arrow shows the current folder. Tap it to go up one level.
 Swipe up to see more entries. **Review print** shows the path from the USB
 root so you can tell files with the same name apart. Back returns to the
-folder. UFP files are for preview only.
+folder. In the RAM preview you can view a UFP file but cannot save or print it.
 
 Use the left and right page arrows to browse 32 files and folders at a
 time. Changing folders or pages clears the selection. The refresh icon
@@ -151,8 +151,18 @@ from USB** first; while it is open, the import asks you to. If any profile
 is refused, the import reports how many were saved.
 
 Review the material and nozzle before confirming a USB job.
-A question mark means the file did not provide that value. UFP previews
-cannot start a local print. Export plain G-code for local use.
+A question mark means the file did not provide that value.
+
+On the installed build, select a USB **UFP** file, tap **Review print**
+and choose **Save G-code**. Deneb copies the model to **Saved jobs** on
+the approved microSD card. Keep both devices in place until the saved
+G-code review opens. Check the material and nozzle there before tapping
+**Start Print**. Saving alone never starts a print.
+
+Back cancels a copy still in progress. A completed copy stays on the card.
+The file keeps its original name with a `.gcode` extension, even when it
+came from a folder. Deneb never replaces an existing file during this
+import. If the name is taken, rename the UFP on USB and refresh the list.
 
 The review shows the file's preview beside the requirements. For G-code,
 Deneb reads a PNG preview stored in the file's opening comments as
