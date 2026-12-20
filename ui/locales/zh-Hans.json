@@ -249,7 +249,7 @@
   "diagnostics.export_exists": "文件已存在。请移走后重试。",
   "diagnostics.export_failed": "保存失败。请检查 USB 上的文件是否完整。",
   "level.message": "按顺序运行每个调平步骤，然后完成。",
-  "level.plate": "请在状态中确认已清空打印平台。",
+  "level.plate": "请确认打印平台已清空。",
   "level.step1": "调平步骤 1",
   "level.step2": "调平步骤 2",
   "level.step3": "调平步骤 3",
