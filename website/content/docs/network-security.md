@@ -85,6 +85,9 @@ UltiMaker account on the touchscreen, whoever controls that account can
 start, pause, resume and abort prints and rename the printer from outside
 your network. Disconnect it on the touchscreen to stop this.
 
+Renaming changes the printer name and hostname. Your saved Wi-Fi network
+and password stay the same.
+
 If the cloud connection opens but Digital Factory sends no confirmation
 or pairing prompt within 30 seconds, the printer retries automatically.
 You can leave **Settings → Digital Factory** open to watch for a PIN or

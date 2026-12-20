@@ -487,6 +487,8 @@ for tool in uci wifi; do cp "$tmp/wpa_clean" "$installed/sbin/$tool"; done
 ln -s ../init.d/deneb-web "$installed/etc/rc.d/S98deneb-web"
 ln -s ../init.d/deneb-mdns "$installed/etc/rc.d/S99deneb-mdns"
 cp "$script_dir/packages/deneb-ui/files/deneb.config" "$installed/etc/config/deneb"
+identity="$installed/etc/config/ultimaker"
+install -m0600 "$script_dir/packages/deneb-dfsvc/files/ultimaker.config" "$identity"
 install -m0755 "$script_dir/packages/deneb-ui/files/deneb-ui.init" "$installed/etc/init.d/deneb-ui"
 for svc in deneb-api deneb-mdns; do
     install -m0755 "$script_dir/../web/init/$svc.init" "$installed/etc/init.d/$svc"
@@ -529,6 +531,12 @@ for option in --probe --program-stock --recover-stock --reset --write-flash --ca
     [[ $status == 2 ]] || exit 1
 done
 expect_pass "installed service filesystem" "$installed" "$imf"
+chmod 0644 "$identity"
+expect_fail "readable pairing file" "private Digital Factory defaults" "$installed" "$imf"
+chmod 0600 "$identity"
+echo "option cluster_id 'fixture'" >> "$identity"
+expect_fail "preconfigured pairing" "private Digital Factory defaults" "$installed" "$imf"
+install -m0600 "$script_dir/packages/deneb-dfsvc/files/ultimaker.config" "$identity"
 # The installed LAN dashboard keeps lighttpd's TLS 1.3-only default.
 web_conf="$installed/etc/deneb/lighttpd.conf"
 for override in 'ssl.openssl.ssl-conf-cmd = ( "MinProtocol" => "TLSv1.2" )' 'ssl.cipher-list = "HIGH"'; do
