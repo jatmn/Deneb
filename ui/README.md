@@ -222,8 +222,9 @@ The [image package](../image/packages/deneb-dfsvc/Makefile) installs
 `/etc/init.d/deneb-dfsvc`, disabled by default. On **Connect**, the API
 creates the pairing request, enables the service and starts it. A status
 check leaves the service alone. [Disconnect](src/screens/screen_digital_factory.c)
-takes two taps. After a successful disconnect, the touchscreen clears the
-cluster setting, stops the service and disables it.
+opens a warning. Choose **Disconnect** above **Cancel** to confirm.
+Tapping the same spot again cancels. After a successful disconnect, the
+touchscreen clears the cluster setting, stops the service and disables it.
 See [project status](../docs/PROJECT_STATUS.md) for target coverage.
 
 ## Screen Navigation

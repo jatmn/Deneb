@@ -35,9 +35,13 @@ static int pending_dispatch_start_allowed(void *ctx)
     return backend_zmq_print_start_allowed();
 }
 
-static int pending_dispatch_abort(void *ctx)
+static int pending_confirm_idle(void *ctx)
 {
-    return backend_zmq_send_job_action(ctx, DENEB_COMMAND_VERB_ABORT);
+    (void)ctx;
+    /* The dispatcher has matched the UUID under the queue lock. Losing a
+     * read-only reply must leave Cancel retryable, even after a lost JOB. */
+    int rc = backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}");
+    return rc == DENEB_COMMAND_UNCONFIRMED ? -1 : rc;
 }
 
 static int pending_dispatch_job(void *ctx,
@@ -52,9 +56,9 @@ static int pending_dispatch_job(void *ctx,
 int backend_zmq_send_pending_instruction(const char *uuid, const char *instruction)
 {
     deneb_pending_job_dispatch_ops_t ops = {
-        (void *)uuid,
+        NULL,
         pending_dispatch_start_allowed,
-        pending_dispatch_abort,
+        pending_confirm_idle,
         pending_dispatch_job
     };
 
@@ -78,6 +82,8 @@ int backend_zmq_send_job_action(const char *uuid, const char *verb)
 
 #ifdef DENEB_TEST_TRACE_PENDING
 #include <unistd.h>
+int test_pending_idle(void);
+
 static int trace_command(const char *command)
 {
     FILE *trace = fopen("accepted-commands", "a");
@@ -116,9 +122,9 @@ bool backend_zmq_poll(void) { return false; }
 const printer_state_t *backend_zmq_get_state(void) { return &state; }
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
-    static const char event[] = "data: {\"status\":\"idle\""
+    static const char event[] = "data: {\"status\":\"idle\",\"connected\":true"
 #ifdef DENEB_RAM_PREVIEW
-        ",\"connected\":true,\"has_error\":false,\"nozzle_temp_cur\":0,\"bed_temp_cur\":0"
+        ",\"has_error\":false,\"nozzle_temp_cur\":0,\"bed_temp_cur\":0"
 #endif
         "}\n\n";
     *len = sizeof(event) - 1;
@@ -215,6 +221,8 @@ const char *backend_zmq_get_print_backend_command_url(void) { return backend_rou
 int backend_zmq_send_command(const char *cmd, const char *args)
 {
 #ifdef DENEB_TEST_TRACE_PENDING
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE))
+        return test_pending_idle();
     if (!strcmp(cmd, DENEB_COMMAND_VERB_ABORT))
         return backend_zmq_abort();
     if (!strcmp(cmd, DENEB_COMMAND_VERB_RESUME))
@@ -272,7 +280,8 @@ void backend_zmq_deinit(void) {}
  * limit, every float at -FLT_MAX, every int at INT_MIN and a full route
  * (test_worst_case_status_event). An event that does not fit is not served,
  * which drops every SSE client. */
-#define STATUS_EVENT_CAP (2048 + sizeof("data: \n\n") - 1)
+/* Allow for three escaped fault strings and their JSON keys. */
+#define STATUS_EVENT_CAP (2048 + 512 + sizeof("data: \n\n") - 1)
 
 static deneb_print_backend_route_t backend_route;
 
@@ -471,6 +480,9 @@ static bool status_fields_changed(const printer_state_t *prev)
            state.pcb_id != prev->pcb_id || state.pcb_id_valid != prev->pcb_id_valid ||
            state.is_printing != prev->is_printing || state.is_paused != prev->is_paused ||
            state.has_error != prev->has_error || state.connected != prev->connected ||
+           (state.has_error && (strcmp(state.error_key, prev->error_key) ||
+                                strcmp(state.error_category, prev->error_category) ||
+                                strcmp(state.error_detail, prev->error_detail))) ||
            (state.has_native_active && state.native_active) !=
                (prev->has_native_active && prev->native_active) ||
            (state.has_native_stop_allowed && state.native_stop_allowed) !=
@@ -484,8 +496,19 @@ static size_t serialize_status_event(char *event)
     char escaped_firmware[sizeof(state.firmware) * 2 + 1];
     char escaped_machine_type[sizeof(state.machine_type) * 2 + 1];
     char route_fields[256];
+    char fault[512] = "";
     const char *status = backend_zmq_get_status_label();
 
+    if (state.has_error) {
+        char key[sizeof(state.error_key) * 2], category[sizeof(state.error_category) * 2];
+        char detail[sizeof(state.error_detail) * 2];
+        deneb_json_escape_string(state.error_key, key, sizeof(key));
+        deneb_json_escape_string(state.error_category, category, sizeof(category));
+        deneb_json_escape_string(state.error_detail, detail, sizeof(detail));
+        snprintf(fault, sizeof(fault),
+                 "\"diagnostics\":{\"error_key\":\"%s\",\"error_category\":\"%s\","
+                 "\"error_detail\":\"%s\"},", key, category, detail);
+    }
     deneb_json_escape_string(state.filename, escaped_filename, sizeof(escaped_filename));
     deneb_json_escape_string(state.firmware, escaped_firmware,
                              sizeof(escaped_firmware));
@@ -508,7 +531,7 @@ static size_t serialize_status_event(char *event)
         "\"controller_identity\":\"%s\","
         "\"is_printing\":%s,\"is_paused\":%s,\"has_error\":%s,"
         "\"connected\":%s,\"native_active\":%s,"
-        "\"native_stop_allowed\":%s,\"manual_action_allowed\":%s,%s}\n\n",
+        "\"native_stop_allowed\":%s,\"manual_action_allowed\":%s,%s%s}\n\n",
         state.nozzle_temp_cur, state.nozzle_temp_set,
         state.bed_temp_cur, state.bed_temp_set,
         state.nozzle_temp_missing ? "\"nozzle_temp_missing\":true," : "",
@@ -533,7 +556,7 @@ static size_t serialize_status_event(char *event)
         state.has_native_stop_allowed && state.native_stop_allowed ?
             "true" : "false",
         backend_zmq_manual_action_allowed() ? "true" : "false",
-        route_fields);
+        fault, route_fields);
 
     return n > 0 && (size_t)n < STATUS_EVENT_CAP ? (size_t)n : 0;
 }
@@ -575,10 +598,10 @@ int backend_zmq_init(void)
     /* RPC REQ socket */
     if (create_rpc_socket() < 0) goto fail;
 
-    fprintf(stderr, "backend_zmq: selected %s print backend, connected to %s (status) and %s (rpc)\n",
+    fprintf(stderr, "backend_zmq: selected %s print backend, using %s (status) and %s (rpc)\n",
             deneb_print_backend_name(backend_route.backend),
             backend_route.status_url, backend_route.command_url);
-    state.connected = true;
+    /* Only a valid status frame confirms the printer is online. */
     ++status_revision;
     return 0;
 

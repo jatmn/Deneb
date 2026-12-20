@@ -35,6 +35,11 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 }
 
 static bool approved = true;
+deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
+{
+    assert(!out && !deep);
+    return DENEB_SD_READY;
+}
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY | O_CLOEXEC); }
 bool deneb_sd_approval_current(int pin) { return pin >= 0 && approved; }
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease) { return lease->volume == volume; }
@@ -56,6 +61,14 @@ static void check_files(void)
     const char *id = strstr(resp.body, "\"id\":\"");
     assert(id);
     snprintf(resp.file_request, sizeof(resp.file_request), "%.64s\npart.gcode", id + 6);
+    api_print_upload_t saved = { .volume_fd = open(".", O_RDONLY | O_DIRECTORY), .spool_fd = -1 };
+    assert(saved.volume_fd >= 0);
+    assert(api_admin_prepare_reprint(resp.file_request, &saved, &resp));
+    int writer = open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY);
+    assert(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB));
+    api_print_job_release_upload(&saved);
+    assert(!flock(writer, LOCK_EX | LOCK_NB) && !close(writer));
+    assert(!access(path, F_OK));
     resp.admin_action = ADMIN_REMOVE;
     int job = open(".", O_DIRECTORY | O_RDONLY);
     assert(job >= 0 && !flock(job, LOCK_SH));
@@ -69,11 +82,16 @@ static void check_files(void)
             assert(!close(open("receipt", O_CREAT | O_WRONLY, 0600)));
         }
         resp.status_code = 200;
-        resp.remove_lock = open(".", O_DIRECTORY | O_RDONLY);
-        assert(resp.remove_lock >= 0);
+        resp.queue_lock = open(".", O_DIRECTORY | O_RDONLY);
+        assert(resp.queue_lock >= 0);
         stored_files(&resp);
         assert(resp.status_code == 409 && !access(path, F_OK) && volume < 0);
+        if (attempt > 0) {
+            assert(!api_admin_prepare_reprint(resp.file_request, &saved, &resp));
+            api_print_job_release_upload(&saved);
+        }
     }
+    assert(!close(saved.volume_fd));
     free(resp.body);
     assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
     assert(!unlink("receipt") && !unlink("old") && !chdir("..") && !rmdir(root));

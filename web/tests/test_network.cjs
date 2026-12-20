@@ -62,7 +62,6 @@ const context = {
     },
     Deneb: {
         i18n: {t: key => key},
-        ui: {lastStatus: null},
         api: {
             token: 'fixture',
             async post(url, body) {
@@ -76,6 +75,7 @@ const context = {
             },
             get(url) {
                 if (url === '/deneb/config') return Promise.resolve({image_admin: admin});
+                if (url === '/deneb/notices') return Promise.resolve({print_interrupted: null, update: null});
                 if (url === '/deneb/admin/storage') return storage();
                 assert.equal(url, '/deneb/admin/diagnostics');
                 return Promise.resolve({schema: 1, connected: 0});
@@ -83,7 +83,8 @@ const context = {
         }
     }
 };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/network.js'), 'utf8'), context);
+for (const name of ['ui', 'network'])
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/' + name + '.js'), 'utf8'), context);
 const client = context.Deneb.network;
 
 async function run() {
@@ -313,6 +314,26 @@ async function run() {
     assert.deepEqual(directions, ['feed', 'retract']);
     assert.deepEqual(calls.at(-1), ['/deneb/admin/jog', request]);
     assert.equal(field('jog-result').textContent, 'web.jog.accepted');
+    const live = context.Deneb.ui.lastStatus;
+    const offer = client.jog(false);
+    assert.ok(field('jog-feed').disabled && field('jog-retract').disabled);
+    context.Deneb.ui.lastStatus = {...live, connected: false};
+    await offer;
+    assert.equal(calls.length, count + 1, 'no confirmation PUT after losing the printer');
+    assert.ok(field('jog-feed').disabled && field('jog-retract').disabled);
+    await client.jog(true);
+    assert.deepEqual(directions, ['feed', 'retract', 'retract']);
+    context.Deneb.ui.lastStatus = live;
+    client.updateJogControls();
+    assert.ok(!field('jog-feed').disabled && !field('jog-retract').disabled);
+    const expired = client.jog(true);
+    context.Deneb.ui.lastStatus = {...live, connected: false};
+    client.updateJogControls();
+    context.Deneb.ui.lastStatus = live;
+    client.updateJogControls();
+    await expired;
+    assert.equal(calls.length, count + 1, 'recovery must not revive an earlier jog offer');
+    assert.equal(field('jog-feed').disabled, false);
     assert.ok(!field('upload-start').disabled);
 
     // Open saved uploads, page through them and confirm only the displayed file.
@@ -321,7 +342,7 @@ async function run() {
     list.appendChild = row => { list.row = row; };
     context.document.createElement = () => ({setAttribute(key, value) { this[key] = value; }});
     context.Deneb.ui.createJobsItem = (name, size) => ({
-        name, size, replaceChild(button) { this.button = button; }
+        name, size, replaceChild(print) { this.print = print; }, appendChild(button) { this.button = button; }
     });
     const offsets = [];
     context.Deneb.api.post = async (url, offset) => {
@@ -337,6 +358,39 @@ async function run() {
     assert.ok(field('stored-next').hidden);
     await field('stored-prev').onclick();
     assert.deepEqual(offsets, ['0', '8', '0']);
+    const listing = context.Deneb.api.post;
+    const prints = [];
+    let updates = 0;
+    context.Deneb.loadJobs = () => { ++updates; };
+    context.localStorage.setItem = (key, value) => receipts.set(key, value);
+    context.Deneb.api.post = async (url, body) => {
+        if (url === '/deneb/admin/upload') return post(url, body);
+        assert.equal(url, '/deneb/admin/reprint');
+        prints.push(body);
+        if (prints.length === 1) throw new Error('Lost response');
+        return {accepted: true, replayed: true};
+    };
+    confirmed = false;
+    await list.row.print.onclick();
+    assert.equal(questions.at(-1), 'web.upload.confirm\n' + item.name);
+    assert.equal(prints.length, 0);
+    confirmed = true;
+    const printing = list.row.print.onclick();
+    await list.row.print.onclick();
+    await printing;
+    assert.equal(field('stored-result').textContent, 'web.files.check');
+    assert.equal(prints.length, 1);
+    assert.deepEqual(prints[0].split('\n').slice(1), [item.id, item.name]);
+    await list.row.print.onclick();
+    assert.deepEqual(prints, [prints[0], prints[0]]);
+    assert.equal(updates, 1);
+    assert.equal(field('stored-result').textContent, 'web.upload.accepted');
+    const interrupted = list.row.print.onclick();
+    context.Deneb.ui.lastStatus.connected = false;
+    await interrupted;
+    assert.equal(prints.length, 2);
+    context.Deneb.ui.lastStatus.connected = true;
+    context.Deneb.api.post = listing;
     confirmed = false;
     const before = calls.length;
     await list.row.button.onclick();

@@ -9,12 +9,14 @@
 #include "md5.h"
 #include "json_writer.h"
 #include "print_string.h"
+#include "record_file.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <fcntl.h>
+#include <sys/random.h>
 #include <unistd.h>
 #include <crypt.h>
 
@@ -47,8 +49,11 @@ static int setup_complete = 0;
 static char password_hash[128] = "";
 
 /* MD5 HA1 for Digest auth: MD5(username:realm:password) */
-static char digest_ha1[33] = "";
-static char digest_username[64] = "operator";
+typedef struct {
+    char ha1[33];
+    char username[64];
+} digest_credentials_t;
+static digest_credentials_t cura = {.username = "operator"};
 
 static session_token_t tokens[MAX_TOKENS];
 static int token_count = 0;
@@ -63,21 +68,15 @@ static uint64_t retry_at;
 static digest_nonce_t nonces[MAX_NONCES];
 static int nonce_count = 0;
 
-static void generate_random_hex(char *out, size_t len)
+static int generate_random_hex(char *out, size_t len)
 {
-    int fd = open("/dev/urandom", O_RDONLY);
-    if (fd < 0) {
-        fprintf(stderr, "api_auth: /dev/urandom unavailable!\n");
-        for (size_t i = 0; i < len - 1; i++) out[i] = '0';
-    } else {
-        unsigned char buf[64];
-        ssize_t r = read(fd, buf, sizeof(buf));
-        close(fd);
-        if (r < 0) r = 0;
-        for (size_t i = 0; i < len - 1 && i < (size_t)r; i++)
-            out[i] = "0123456789abcdef"[buf[i] & 0x0f];
-    }
+    unsigned char buf[64];
+    if (len < 2 || len - 1 > sizeof(buf) || getrandom(buf, len - 1, 0) != (ssize_t)(len - 1))
+        return 0;
+    for (size_t i = 0; i < len - 1; i++)
+        out[i] = "0123456789abcdef"[buf[i] & 0x0f];
     out[len - 1] = '\0';
+    return 1;
 }
 
 static void load_config(void)
@@ -101,9 +100,9 @@ static void load_config(void)
         } else if (strncmp(line, "password=", 9) == 0)
             snprintf(password_hash, sizeof(password_hash), "%s", line + 9);
         else if (strncmp(line, "digest_ha1=", 11) == 0)
-            snprintf(digest_ha1, sizeof(digest_ha1), "%s", line + 11);
+            snprintf(cura.ha1, sizeof(cura.ha1), "%s", line + 11);
         else if (strncmp(line, "digest_user=", 12) == 0)
-            snprintf(digest_username, sizeof(digest_username), "%s", line + 12);
+            snprintf(cura.username, sizeof(cura.username), "%s", line + 12);
     }
     fclose(f);
 
@@ -112,18 +111,38 @@ static void load_config(void)
     }
 }
 
-static void save_config(void)
+static int save_config(int complete, int disabled, const char *hash, const digest_credentials_t *digest)
 {
-    int fd = open(DENEB_API_AUTH_CONFIG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) return;
-    FILE *f = fdopen(fd, "w");
-    if (!f) { close(fd); return; }
-    fprintf(f, "setup_complete=%d\n", setup_complete);
-    fprintf(f, "auth_disabled=%d\n", auth_disabled);
-    fprintf(f, "password=%s\n", password_hash);
-    fprintf(f, "digest_ha1=%s\n", digest_ha1);
-    fprintf(f, "digest_user=%s\n", digest_username);
-    fclose(f);
+    char text[512];
+    int n = snprintf(text, sizeof(text),
+        "setup_complete=%d\nauth_disabled=%d\npassword=%s\ndigest_ha1=%s\ndigest_user=%s\n",
+        complete, disabled, hash, digest->ha1, digest->username);
+    if (n <= 0 || (size_t)n >= sizeof(text))
+        return DENEB_RECORD_FILE_IO;
+    char path[] = DENEB_API_AUTH_CONFIG_PATH;
+    char *name = strrchr(path, '/');
+    const char *parent = ".";
+    if (name) {
+        *name++ = '\0';
+        parent = path[0] ? path : "/";
+    } else {
+        name = path;
+    }
+    int dir = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dir < 0)
+        return DENEB_RECORD_FILE_IO;
+    int result = deneb_record_file_write(dir, name, text, (size_t)n);
+    close(dir);
+    return result;
+}
+
+static int save_error(http_response_t *resp, int result)
+{
+    resp->status_code = 503;
+    api_http_set_body_str(resp, result == DENEB_RECORD_FILE_UNCONFIRMED ?
+        "{\"message\":\"Access changed. Save unconfirmed. Check access after restart.\",\"outcome\":\"unknown\"}" :
+        "{\"message\":\"Access unchanged. Could not save settings.\",\"outcome\":\"rejected\"}");
+    return 0;
 }
 
 static digest_nonce_t *create_nonce(void)
@@ -143,8 +162,10 @@ static digest_nonce_t *create_nonce(void)
         nonce_count = MAX_NONCES - 1;
     }
 
-    digest_nonce_t *n = &nonces[nonce_count++];
-    generate_random_hex(n->nonce, sizeof(n->nonce));
+    digest_nonce_t *n = &nonces[nonce_count];
+    if (!generate_random_hex(n->nonce, sizeof(n->nonce)))
+        return NULL;
+    nonce_count++;
     n->created = now;
     n->nc = 0;
     return n;
@@ -162,24 +183,24 @@ static int validate_nonce(const char *nonce)
     return 0;
 }
 
-static void set_digest_credentials(const char *username, const char *password)
+static void set_digest_credentials(digest_credentials_t *out, const char *username, const char *password)
 {
-    snprintf(digest_username, sizeof(digest_username), "%s", username);
+    snprintf(out->username, sizeof(out->username), "%s", username);
 
     md5_ctx_t ctx;
     uint8_t digest[16];
     md5_init(&ctx);
-    md5_update(&ctx, digest_username, strlen(digest_username));
+    md5_update(&ctx, out->username, strlen(out->username));
     md5_update(&ctx, ":", 1);
     md5_update(&ctx, DIGEST_REALM, strlen(DIGEST_REALM));
     md5_update(&ctx, ":", 1);
     md5_update(&ctx, password, strlen(password));
     md5_final(&ctx, digest);
     for (int i = 0; i < 16; i++) {
-        digest_ha1[i*2]   = "0123456789abcdef"[digest[i] >> 4];
-        digest_ha1[i*2+1] = "0123456789abcdef"[digest[i] & 0x0f];
+        out->ha1[i*2]   = "0123456789abcdef"[digest[i] >> 4];
+        out->ha1[i*2+1] = "0123456789abcdef"[digest[i] & 0x0f];
     }
-    digest_ha1[32] = '\0';
+    out->ha1[32] = '\0';
 }
 
 /* Extract a quoted field value from a string: field="value" */
@@ -234,10 +255,19 @@ void api_auth_request_post(const http_request_t *req, http_response_t *resp)
 
     char id[33];
     char key[33];
-    generate_random_hex(id, sizeof(id));
-    generate_random_hex(key, sizeof(key));
-    set_digest_credentials(id, key);
-    if (setup_complete) save_config();
+    if (!generate_random_hex(id, sizeof(id)) || !generate_random_hex(key, sizeof(key))) {
+        save_error(resp, DENEB_RECORD_FILE_IO);
+        return;
+    }
+    digest_credentials_t candidate;
+    set_digest_credentials(&candidate, id, key);
+    int result = save_config(setup_complete, auth_disabled, password_hash, &candidate);
+    if (!result || result == DENEB_RECORD_FILE_UNCONFIRMED)
+        cura = candidate;
+    if (result) {
+        save_error(resp, result);
+        return;
+    }
 
     char buf[256];
     json_writer_t w;
@@ -266,7 +296,7 @@ void api_auth_check_get(const http_request_t *req, http_response_t *resp)
         return;
     }
 
-    if (strcmp(id, digest_username) == 0 && digest_ha1[0] != '\0') {
+    if (strcmp(id, cura.username) == 0 && cura.ha1[0] != '\0') {
         api_http_set_body_str(resp, "{\"message\":\"authorized\"}");
         return;
     }
@@ -304,7 +334,7 @@ int api_auth_validate_token(const char *token)
 int api_auth_validate_digest(const char *digest_header, const char *method, const char *path)
 {
     if (auth_disabled || !setup_complete) return 1;
-    if (digest_ha1[0] == '\0') return 0;  /* no password set */
+    if (cura.ha1[0] == '\0') return 0;  /* no password set */
 
     /* Parse Digest header fields */
     char username[64], realm[64], nonce[64], uri[256], response[64];
@@ -323,7 +353,7 @@ int api_auth_validate_digest(const char *digest_header, const char *method, cons
     int has_cnonce = (extract_quoted(digest_header, "cnonce", cnonce, sizeof(cnonce)) == 0);
 
     /* Validate username matches */
-    if (strcmp(username, digest_username) != 0) return 0;
+    if (strcmp(username, cura.username) != 0) return 0;
 
     /* Validate nonce is still valid */
     if (!validate_nonce(nonce)) return 0;
@@ -339,7 +369,7 @@ int api_auth_validate_digest(const char *digest_header, const char *method, cons
         md5_ctx_t ctx;
         uint8_t digest[16];
         md5_init(&ctx);
-        md5_update(&ctx, digest_ha1, 32);
+        md5_update(&ctx, cura.ha1, 32);
         md5_update(&ctx, ":", 1);
         md5_update(&ctx, nonce, strlen(nonce));
         md5_update(&ctx, ":", 1);
@@ -361,7 +391,7 @@ int api_auth_validate_digest(const char *digest_header, const char *method, cons
         md5_ctx_t ctx;
         uint8_t digest[16];
         md5_init(&ctx);
-        md5_update(&ctx, digest_ha1, 32);
+        md5_update(&ctx, cura.ha1, 32);
         md5_update(&ctx, ":", 1);
         md5_update(&ctx, nonce, strlen(nonce));
         md5_update(&ctx, ":", 1);
@@ -412,23 +442,24 @@ int api_auth_add_session_token(const char *token, int expiry_days)
     return 0;
 }
 
-static void set_password(const char *password)
+int api_auth_apply_setup(int disabled, const char *password, http_response_t *resp)
 {
-    /* SHA-256 hash for web UI login */
-    char salt[24];
-    generate_random_hex(salt + 3, 16);
-    salt[0] = '$'; salt[1] = '5'; salt[2] = '$';
-    salt[19] = '$'; salt[20] = '\0';
-    const char *hashed = crypt(password, salt);
-    if (hashed) {
-        snprintf(password_hash, sizeof(password_hash), "%s", hashed);
+    char hash[sizeof(password_hash)];
+    digest_credentials_t digest = cura;
+    if (password) {
+        char salt[19] = "$5$";
+        if (!generate_random_hex(salt + 3, sizeof(salt) - 3))
+            return save_error(resp, DENEB_RECORD_FILE_IO);
+        const char *hashed = crypt(password, salt);
+        if (!hashed || strncmp(hashed, "$5$", 3) || strlen(hashed) >= sizeof(hash))
+            return save_error(resp, DENEB_RECORD_FILE_IO);
+        strcpy(hash, hashed);
+        set_digest_credentials(&digest, "operator", password);
     }
-
-    set_digest_credentials("operator", password);
-}
-
-void api_auth_apply_setup(int disabled, const char *password)
-{
+    int result = save_config(1, disabled, password ? hash : password_hash, &digest);
+    if (result && result != DENEB_RECORD_FILE_UNCONFIRMED)
+        return save_error(resp, result);
+    /* After rename, follow the visible record even if the directory sync failed. */
     if (password || disabled != api_auth_is_disabled()) {
         failures = 0;
         retry_at = 0;
@@ -438,10 +469,11 @@ void api_auth_apply_setup(int disabled, const char *password)
         session_reset_pending = 1;
     }
     if (password)
-        set_password(password);
+        strcpy(password_hash, hash);
+    cura = digest;
     auth_disabled = disabled;
     setup_complete = 1;
-    save_config();
+    return result ? save_error(resp, result) : 1;
 }
 
 int api_auth_take_session_reset(void)
@@ -505,5 +537,5 @@ int api_auth_check_password(const char *password, http_response_t *resp)
 
 int api_auth_has_password(void)
 {
-    return password_hash[0] != '\0' && digest_ha1[0] != '\0';
+    return password_hash[0] != '\0' && cura.ha1[0] != '\0';
 }

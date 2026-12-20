@@ -22,19 +22,33 @@ Deneb.network = {
         }).catch(function() { card.hidden = true; });
     },
 
+    jogAllowed: function() {
+        var data = Deneb.ui.lastStatus;
+        return Deneb.ui.controlsAvailable(data) && !data.is_printing && !data.is_paused &&
+            !data.nozzle_temp_missing && !data.bed_temp_missing;
+    },
+
+    updateJogControls: function() {
+        var allowed = this.jogAllowed();
+        if (!allowed && this.pendingJog) this.pendingJog.cancelled = true;
+        var disabled = !!this.pendingJog || !allowed;
+        Deneb.ui.setDisabled(document.getElementById('jog-feed'), disabled);
+        Deneb.ui.setDisabled(document.getElementById('jog-retract'), disabled);
+    },
+
     jog: function(feed) {
         var card = document.getElementById('jog-card');
-        if (!card || card.hidden || this.jogBusy || window.location.protocol !== 'https:') return;
-        var first = document.getElementById('jog-feed');
-        var second = document.getElementById('jog-retract');
+        if (!card || card.hidden || this.pendingJog || !this.jogAllowed() || window.location.protocol !== 'https:') return;
         var result = document.getElementById('jog-result');
         var action = feed ? 'feed' : 'retract';
         var sent = false;
         var route = '/deneb/admin/jog';
-        first.disabled = second.disabled = this.jogBusy = true;
+        var offer = this.pendingJog = {cancelled: false};
+        this.updateJogControls();
         result.textContent = '';
         return Deneb.api.post(route, action).then(function(data) {
-            if (card !== document.getElementById('jog-card') || card.hidden ||
+            if (offer.cancelled || card !== document.getElementById('jog-card') || card.hidden ||
+                    !Deneb.network.jogAllowed() ||
                     typeof data.request !== 'string' || !/^[0-9]{19,20}$/.test(data.request) ||
                     !Number.isInteger(data.target)) return;
             if (!confirm(Deneb.i18n.t('web.jog.' + action) + ' (' + data.target + ' °C)?')) return;
@@ -46,12 +60,17 @@ Deneb.network = {
         }).catch(function() {
             result.textContent = Deneb.i18n.t(sent ? 'web.jog.check' : 'web.jog.ready');
         }).finally(function() {
-            first.disabled = second.disabled = Deneb.network.jogBusy = false;
+            Deneb.network.pendingJog = null;
+            Deneb.network.updateJogControls();
         });
     },
 
     uploadControls: function() {
-        return '<section id="upload-card" class="card" hidden>' +
+        return '<section id="jobs-notices" class="card" hidden>' +
+            '<h2 class="card-title" data-i18n="web.notice.title">Printer notices</h2>' +
+            '<p id="notice-result" role="status"></p><div id="notice-list"></div>' +
+            '<button onclick="Deneb.loadJobs()" data-i18n="web.jobs.refresh">Refresh Jobs</button></section>' +
+            '<section id="upload-card" class="card" hidden>' +
             '<label for="upload-file" data-i18n="web.upload.file">G-code or UFP file</label>' +
             '<input id="upload-file" class="input" type="file" accept=".gcode,.ufp" aria-describedby="upload-space">' +
             '<p id="upload-space"></p>' +
@@ -73,7 +92,9 @@ Deneb.network = {
     loadUpload: function() {
         var card = document.getElementById('upload-card');
         if (!card || window.location.protocol !== 'https:') return;
-        return Deneb.api.get('/deneb/config').then(function(config) {
+        var settings = Deneb.api.get('/deneb/config');
+        this.loadNotices(settings);
+        return settings.then(function(config) {
             if (config.image_admin && card === document.getElementById('upload-card')) {
                 card.hidden = false;
                 document.getElementById('stored-card').hidden = false;
@@ -81,6 +102,93 @@ Deneb.network = {
                 return Deneb.network.loadSpace();
             }
         }).catch(function() { card.hidden = true; });
+    },
+
+    /* Share the installed, setup-complete gate with uploads. A refresh
+     * invalidates both old replies and their button handlers immediately. */
+    loadNotices: function(settings, feedback, dismissed) {
+        var card = document.getElementById('jobs-notices');
+        if (!card || card.dismissing || window.location.protocol !== 'https:') return;
+        var result = document.getElementById('notice-result');
+        var list = document.getElementById('notice-list');
+        var route = '/deneb/notices';
+        var t = function(key) { return Deneb.i18n.t('web.notice.' + key); };
+        var current = function() {
+            return card === document.getElementById('jobs-notices') && card.read === current;
+        };
+        card.read = current;
+        card.hidden = !feedback;
+        list.textContent = '';
+        result.textContent = feedback || '';
+
+        function show(kind, record) {
+            if (record === null) return;
+            if (!record || typeof record !== 'object' || Array.isArray(record)) throw Error();
+            /* Status may still describe the service iteration before the reply. */
+            if (dismissed && record.review === dismissed) return;
+            var interrupted = kind === 'print_interrupted';
+            var title = t(interrupted ? 'interrupted' : 'updated');
+            var details;
+            if (interrupted && !Object.keys(record).length) {
+                details = t('missing');
+            } else if (interrupted && typeof record.name === 'string' && record.name &&
+                    Number.isFinite(record.progress) && record.progress >= 0 && record.progress <= 100) {
+                var saved = Deneb.ui.historyTime(record.last_saved_at);
+                details = record.name + ' · ' + record.progress + '%' +
+                    (record.source ? ' · ' + record.source : '') +
+                    (saved ? '\n' + t('saved') + ' ' + saved : '');
+            } else if (!interrupted && typeof record.previous === 'string' && record.previous &&
+                    typeof record.version === 'string' && record.version) {
+                details = record.previous + ' → ' + record.version;
+            } else {
+                throw Error();
+            }
+            var text = document.createElement('p');
+            text.className = 'job-changes';
+            text.textContent = title + '\n' + details;
+            list.appendChild(text);
+            if (typeof record.review !== 'string' || !/^[0-9a-f]{64}$/.test(record.review)) return;
+            var button = document.createElement('button');
+            button.textContent = t('dismiss');
+            button.setAttribute('aria-label', t('dismiss') + ' · ' + title);
+            button.onclick = function() {
+                if (!current() || card.dismissing || Deneb.network.dismissing ||
+                        !confirm(text.textContent + '\n\n' + t('confirm'))) return;
+                card.dismissing = true;
+                list.textContent = '';
+                result.textContent = Deneb.i18n.t('web.files.busy');
+                var body = {notice: kind, review: record.review};
+                var accepted;
+                Deneb.network.dismissing = Deneb.api.post(route + '/dismiss', body).then(function(reply) {
+                    if (!reply || reply.message !== 'Dismissed') throw Error();
+                    accepted = record.review;
+                    return t('done');
+                }).catch(function(error) {
+                    return error.rejected ? t('changed') : t('unknown');
+                }).then(function(message) {
+                    Deneb.network.dismissing = null;
+                    card.dismissing = false;
+                    if (current()) return Deneb.network.loadNotices(Deneb.api.get('/deneb/config'), message, accepted);
+                });
+                return Deneb.network.dismissing;
+            };
+            list.appendChild(button);
+        }
+
+        return window.Promise.all([settings, this.dismissing]).then(function(values) {
+            if (!current() || !values[0].image_admin) return;
+            return Deneb.api.get(route).then(function(data) {
+                if (!current()) return;
+                show('print_interrupted', data.print_interrupted);
+                show('update', data.update);
+                card.hidden = !feedback && !list.firstChild;
+            });
+        }).catch(function() {
+            if (!current()) return;
+            list.textContent = '';
+            result.textContent = (feedback ? feedback + ' ' : '') + t('unavailable');
+            card.hidden = false;
+        });
     },
 
     /* Load on demand. The storage reader and upload reservations use the
@@ -112,12 +220,17 @@ Deneb.network = {
             if (!Array.isArray(reply.files)) throw new Error();
             reply.files.forEach(function(file) {
                 var row = Deneb.ui.createJobsItem(file.name, file.bytes.toLocaleString() + ' B', '');
+                var print = document.createElement('button');
+                print.textContent = t('print');
+                print.setAttribute('aria-label', t('print') + ' ' + file.name);
+                print.onclick = function() { return Deneb.network.reprint(card, file); };
                 var button = document.createElement('button');
                 button.className = 'btn-warn';
                 button.textContent = t('delete');
                 button.setAttribute('aria-label', t('delete') + ' ' + file.name);
                 button.onclick = function() { return Deneb.network.files(offset, file); };
-                row.replaceChild(button, row.lastChild);
+                row.replaceChild(print, row.lastChild);
+                row.appendChild(button);
                 list.appendChild(row);
             });
             prev.hidden = !offset;
@@ -130,6 +243,50 @@ Deneb.network = {
             result.textContent = t(remove ? 'unknown' : 'unavailable');
         }).finally(function() {
             card.busy = read.disabled = false;
+        });
+    },
+
+    canPrint: function() {
+        var state = Deneb.ui.lastStatus;
+        return state && state.connected && state.status === 'idle' && !state.native_active &&
+            !state.has_error && !state.is_printing && !state.is_paused;
+    },
+
+    reprint: function(card, file) {
+        if (card !== document.getElementById('stored-card') || card.hidden || card.busy ||
+                this.transfer || this.reprinting || window.location.protocol !== 'https:') return;
+        var result = document.getElementById('stored-result');
+        if (!this.canPrint()) {
+            result.textContent = Deneb.i18n.t('web.upload.busy');
+            return;
+        }
+        if (!confirm(Deneb.i18n.t('web.upload.confirm') + '\n' + file.name)) return;
+        var slot = 'deneb-reprint-' + file.id;
+        var controller = new window.AbortController();
+        var timeout = setTimeout(function() { controller.abort(); }, 30000);
+        var receipt;
+        this.reprinting = card.busy = true;
+        result.textContent = Deneb.i18n.t('web.files.busy');
+        return window.Promise.resolve().then(function() {
+            return Deneb.network.reserveUpload(slot, controller.signal);
+        }).then(function(key) {
+            if (controller.signal.aborted || card !== document.getElementById('stored-card') ||
+                    card.hidden || !Deneb.network.canPrint() || !/^[0-9a-f]{32}$/.test(key) ||
+                    localStorage.getItem(slot) !== key) throw new Error();
+            receipt = key;
+            return Deneb.api.post('/deneb/admin/reprint',
+                key + '\n' + file.id + '\n' + file.name, controller.signal);
+        }).then(function(reply) {
+            if (!reply || (!reply.uuid && reply.accepted !== true)) throw new Error();
+            if (localStorage.getItem(slot) === receipt) localStorage.removeItem(slot);
+            result.textContent = Deneb.i18n.t('web.upload.accepted');
+            if (card === document.getElementById('stored-card')) Deneb.loadJobs();
+        }).catch(function(error) {
+            result.textContent = Deneb.i18n.t(receipt && !error.rejected ?
+                'web.files.check' : 'web.files.rejected');
+        }).finally(function() {
+            clearTimeout(timeout);
+            Deneb.network.reprinting = card.busy = false;
         });
     },
 
@@ -198,16 +355,14 @@ Deneb.network = {
 
     upload: function() {
         var card = document.getElementById('upload-card');
-        if (!card || card.hidden || window.location.protocol !== 'https:' || this.transfer) return;
+        if (!card || card.hidden || window.location.protocol !== 'https:' || this.transfer || this.reprinting) return;
         var input = document.getElementById('upload-file');
         var file = input.files[0];
-        var state = Deneb.ui.lastStatus;
         if (!file || !/\.(gcode|ufp)$/i.test(file.name) || !file.size || file.size >= 50 * 1024 * 1024) {
             this.lastResult = 'web.upload.invalid';
             return this.renderTransfer();
         }
-        if (!state || !state.connected || state.status !== 'idle' || state.native_active ||
-                state.has_error || state.is_printing || state.is_paused) {
+        if (!this.canPrint()) {
             this.lastResult = 'web.upload.busy';
             return this.renderTransfer();
         }

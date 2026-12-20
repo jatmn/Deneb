@@ -56,9 +56,9 @@ typedef struct {
 #ifdef DENEB_IMAGE_ADMIN
     enum { ADMIN_NONE, ADMIN_BUSY, ADMIN_READ, ADMIN_RESERVE, ADMIN_STORAGE, ADMIN_RELEASE, ADMIN_SSH_ON, ADMIN_SSH_OFF,
            ADMIN_PASSWORD, ADMIN_PAIRED_PASSWORD, ADMIN_WPA2, ADMIN_WPA3,
-           ADMIN_FORMAT_OFFER, ADMIN_FORMAT, ADMIN_FILES, ADMIN_REMOVE } admin_action;
+           ADMIN_FORMAT_OFFER, ADMIN_FORMAT, ADMIN_FILES, ADMIN_REMOVE, ADMIN_RESTART } admin_action;
     char file_request[65 + 128];
-    int remove_lock;
+    int queue_lock, restart_lock, upload_active;
     char admin_password[64];
     char admin_ssid[33];
 #endif
@@ -86,6 +86,11 @@ void api_http_init(void);
  * ready once the headers arrive so their bodies can stream to disk. */
 enum { HTTP_PARSE_ERROR = -1, HTTP_PARSE_READY = 0, HTTP_PARSE_MORE = 1 };
 int api_http_parse(http_request_t *req, const char *raw, size_t len);
+
+#ifdef DENEB_IMAGE_ADMIN
+/* Check Web printer writes before dispatch and before taking upload storage. */
+int api_http_reject_unconfigured(const http_request_t *req, http_response_t *resp);
+#endif
 
 /* Route a parsed request to the appropriate handler. */
 void api_http_route(const http_request_t *req, http_response_t *resp);

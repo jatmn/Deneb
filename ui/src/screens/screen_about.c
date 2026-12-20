@@ -39,7 +39,13 @@ static lv_obj_t *about_create(void)
     lv_obj_set_style_pad_gap(hero_card, 4, 0);
 
     lv_obj_t *top_line = ui_create_transparent_box(hero_card, 278, LV_SIZE_CONTENT);
+#ifdef DENEB_IMAGE_BOOT
+    /* Give a long build name its own line so the full version stays visible. */
+    lv_obj_set_flex_flow(top_line, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_row(top_line, 4, 0);
+#else
     lv_obj_set_flex_flow(top_line, LV_FLEX_FLOW_ROW);
+#endif
     lv_obj_set_flex_align(top_line, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
@@ -54,9 +60,7 @@ static lv_obj_t *about_create(void)
 
     lv_obj_t *ver_lbl = lv_label_create(top_line);
 #ifdef DENEB_IMAGE_BOOT
-    lv_obj_set_width(ver_lbl, 154);
-    lv_label_set_long_mode(ver_lbl, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    lv_obj_set_style_text_align(ver_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_max_width(ver_lbl, lv_pct(100), 0);
     lv_label_set_text(ver_lbl, DENEB_VERSION);
 #else
     lv_label_set_text_fmt(ver_lbl, "v%s", DENEB_VERSION);

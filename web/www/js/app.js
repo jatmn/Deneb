@@ -75,7 +75,8 @@ Deneb.init = function() {
 Deneb.route = function() {
     var hash = window.location.hash || '#/status';
     var page = hash.replace('#/', '') || 'status';
-    if (Deneb.ramPreview && page !== 'about') page = 'status';
+    if (!Object.prototype.hasOwnProperty.call(Deneb.ui.pages, page) ||
+        (Deneb.ramPreview && page !== 'about')) page = 'status';
     if (Deneb.ui.pages[page]) {
         Deneb.ui.showPage(page);
         /* Load page-specific data */
@@ -114,6 +115,8 @@ Deneb.loadSettings = function() {
     toggle.disabled = true;
     retry.hidden = true;
     var ssh = document.getElementById('ssh-card');
+    var restart = document.getElementById('restart-card');
+    if (restart) restart.hidden = true;
     var release = document.getElementById('release-card');
     if (release) release.hidden = true;
     if (Deneb.network) Deneb.network.show(false);
@@ -138,6 +141,10 @@ Deneb.loadSettings = function() {
         if (release) release.hidden = data.release_check !== true;
         return Deneb.api.get('/deneb/admin').then(function(state) {
             if (!current()) return;
+            if (restart && state.restart === true) {
+                restart.hidden = false;
+                Deneb.updateRestart();
+            }
             document.getElementById('sd-card').hidden = false;
             document.getElementById('sd-preview').textContent = state.data_mib > 0 ?
                 state.data_mib + ' MiB / ' + state.logs_mib + ' MiB' : Deneb.i18n.t('web.sd.unavailable');
@@ -159,6 +166,79 @@ Deneb.loadSettings = function() {
         });
     }).catch(function() {
         if (current()) retry.hidden = false;
+    });
+};
+
+Deneb.restartReady = function() {
+    var data = Deneb.ui.lastStatus;
+    if (!data || data.connected !== true || data.status !== 'idle' ||
+            data.manual_action_allowed !== true || data.native_active || data.has_error ||
+            data.is_printing || data.is_paused || data.serviceUnavailable) return false;
+    function cold(sensor, component) {
+        var reading = component && component.temperature;
+        var current = reading ? reading.current : data[sensor + '_temp_cur'];
+        var target = reading ? reading.target : data[sensor + '_temp_set'];
+        return !data[sensor + '_temp_missing'] && Number.isFinite(current) &&
+            current > 0 && current < 50 && target === 0;
+    }
+    var head = data.heads && data.heads[0];
+    var extruder = head && head.extruders && head.extruders[0];
+    return cold('nozzle', extruder && extruder.hotend) && cold('bed', data.bed);
+};
+
+Deneb.updateRestart = function() {
+    var button = document.getElementById('restart-button');
+    if (!button) return;
+    button.disabled = !!Deneb.restartBusy || !!Deneb.restartSent || !Deneb.restartReady();
+    if (Deneb.restartMessage)
+        Deneb.ui.readout('restart-result', Deneb.i18n.t(Deneb.restartMessage));
+};
+
+Deneb.restartPrinter = function() {
+    var card = document.getElementById('restart-card');
+    var route = '/deneb/admin/restart';
+    var read = Deneb.settingsRead;
+    function ready() {
+        return card && !card.hidden && card === document.getElementById('restart-card') &&
+            window.location.protocol === 'https:' && Deneb.ui.currentPage === 'settings' &&
+            window.location.hash === '#/settings' && read === Deneb.settingsRead &&
+            !Deneb.savingAccess && Deneb.restartReady();
+    }
+    if (Deneb.restartBusy || Deneb.restartSent || !ready()) return;
+    function send(method, body) {
+        var controller = new window.AbortController();
+        var timer = window.setTimeout(function() { controller.abort(); }, 10000);
+        return Deneb.api.request(method, route, body, controller.signal)
+            .finally(function() { window.clearTimeout(timer); });
+    }
+    var start = Date.now();
+    Deneb.restartBusy = true;
+    Deneb.restartMessage = 'web.restart.check';
+    Deneb.updateRestart();
+    return send('POST', 'prepare').then(function(offer) {
+        function valid() {
+            var elapsed = Date.now() - start;
+            return ready() && offer && typeof offer.confirm === 'string' &&
+                /^[0-9a-f]{32}$/.test(offer.confirm) && Number.isFinite(offer.expires) &&
+                elapsed >= 0 && elapsed < offer.expires * 1000;
+        }
+        if (!valid()) throw new Error();
+        if (!confirm(Deneb.i18n.t('web.restart.confirm', 'Restart the printer now? All connections will close.'))) {
+            Deneb.restartMessage = 'web.restart.cancelled';
+            return;
+        }
+        if (!valid()) throw new Error();
+        Deneb.restartSent = true;
+        return send('PUT', offer.confirm).then(function(result) {
+            if (!result || result.accepted !== true) throw new Error();
+            Deneb.restartMessage = 'web.restart.accepted';
+        });
+    }).catch(function(error) {
+        if (error && (error.rejected || error.outcome === 'expired')) Deneb.restartSent = false;
+        Deneb.restartMessage = Deneb.restartSent ? 'web.restart.unknown' : 'web.restart.refused';
+    }).finally(function() {
+        Deneb.restartBusy = false;
+        Deneb.updateRestart();
     });
 };
 
@@ -242,16 +322,38 @@ Deneb.formatCard = function() {
 };
 
 Deneb.loadJobs = function() {
+    var snapshot = Deneb.ui.lastStatus;
     if (Deneb.network) Deneb.network.loadUpload();
+    // A refresh during a read needs a later snapshot. Never let replies
+    // arrive out of order and restore an old pending decision.
+    if (Deneb.readingJobs) {
+        Deneb.refreshJobs = true;
+        return;
+    }
+    Deneb.readingJobs = true;
+    // Only a read begun after the reply can offer the same choice again.
+    var choices = Deneb.ui.conflictChoices;
+    Object.keys(choices).forEach(function(id) {
+        if (choices[id].done) delete choices[id];
+    });
     Deneb.api.get('/deneb/print_jobs').then(function(data) {
+        // History is still useful if a new status superseded the current job.
+        if (Deneb.ui.lastStatus !== snapshot) data.current = null;
         Deneb.ui.updateJobsPage(data);
     }).catch(function() {
-        Deneb.ui.updateJobsPage({});
+        Deneb.ui.updateJobsPage({readFailed: true});
+    }).finally(function() {
+        Deneb.readingJobs = false;
+        if (Deneb.refreshJobs) {
+            Deneb.refreshJobs = false;
+            if (Deneb.ui.currentPage === 'jobs') Deneb.loadJobs();
+        }
     });
 };
 
 /* Commands */
 Deneb.cmd = function(action) {
+    if (!Deneb.ui.printActionAllowed(action)) return;
     Deneb.api.request('PUT', '/print_job/state', action).then(function() {
         Deneb.api.pollStatus();
     });
@@ -269,24 +371,52 @@ Deneb.cmdAbort = function() {
     }
 };
 
+Deneb.heaters = {};
+Deneb.sendHeat = function(sensor, cooldown) {
+    var prior = Deneb.heaters[sensor];
+    var input = document.getElementById(sensor + '-val');
+    var output = document.getElementById(sensor + '-result');
+    var bed = sensor === 'bed';
+    var value = 0;
+    if (!cooldown) {
+        if (prior || !input || !Deneb.ui.controlsAvailable(Deneb.ui.lastStatus)) return;
+        var max = bed ? 110 : 260;
+        if (!/^[0-9]{1,3}$/.test(input.value) || Number(input.value) > max) {
+            output.textContent = Deneb.i18n.t('web.heat.range', 'Enter a whole number') + ' (0–' + max + ' °C)';
+            return;
+        }
+        value = Number(input.value);
+    }
+    // Always send both cooldown requests, even when a previous Set has no
+    // reply. An older response must never replace the cooldown outcome.
+    var request = Deneb.heaters[sensor] = new window.AbortController();
+    var timer = setTimeout(function() { request.abort(); }, 10000);
+    function report(key, fallback) {
+        if (Deneb.heaters[sensor] === request && output)
+            output.textContent = value + ' °C · ' + Deneb.i18n.t('web.heat.' + key, fallback);
+    }
+    report('sending', 'Sending…');
+    var path = bed ? '/printer/bed/temperature' : '/printer/heads/0/extruders/0/hotend/temperature';
+    return Deneb.api.put(path, {temperature: value}, request.signal).then(function(reply) {
+        if (prior || !reply || reply.message !== 'OK') throw new Error();
+        report('accepted', 'Request accepted. Check the live target.');
+    }).catch(function() {
+        report('unknown', 'Unconfirmed. Check the printer.');
+    }).finally(function() {
+        clearTimeout(timer);
+        if (Deneb.heaters[sensor] === request) delete Deneb.heaters[sensor];
+    });
+};
+
 Deneb.cmdCooldown = function() {
-    Deneb.api.put('/printer/bed/temperature', {temperature: 0});
-    Deneb.api.put('/printer/heads/0/extruders/0/hotend/temperature', {temperature: 0});
+    return window.Promise.all([Deneb.sendHeat('bed', true), Deneb.sendHeat('nozzle', true)]);
 };
 
-Deneb.setNozzle = function() {
-    var val = parseInt(document.getElementById('nozzle-slider').value, 10);
-    if (val > 260) val = 260;
-    Deneb.api.put('/printer/heads/0/extruders/0/hotend/temperature', {temperature: val});
-};
-
-Deneb.setBed = function() {
-    var val = parseInt(document.getElementById('bed-slider').value, 10);
-    if (val > 110) val = 110;
-    Deneb.api.put('/printer/bed/temperature', {temperature: val});
-};
+Deneb.setNozzle = function() { return Deneb.sendHeat('nozzle', false); };
+Deneb.setBed = function() { return Deneb.sendHeat('bed', false); };
 
 Deneb.runMotion = function(fn) {
+    if (!Deneb.ui.motionAllowed(Deneb.ui.lastStatus)) return;
     fn().then(function() {
         Deneb.api.pollStatus();
     }).catch(function(err) {
@@ -330,6 +460,17 @@ Deneb.bedDown = function() {
     });
 };
 
+/* The printer may boot offline with a build-date clock. Its absolute
+ * expiry is in that clock's seconds. Bound local storage to the same
+ * 30-day lifetime from receipt. The API still decides on every request. */
+Deneb.acceptSession = function(data) {
+    if (!data || typeof data.token !== 'string' || !data.token ||
+            !Number.isFinite(data.expires) || data.expires <= 0) return false;
+    Deneb.api.setToken(data.token, Math.floor(Date.now() / 1000) + 30 * 86400);
+    Deneb.api.connectSSE();
+    return true;
+};
+
 /* Sign in without changing credentials or replaying a denied action. */
 Deneb.signIn = function() {
     var password = document.getElementById('login-password');
@@ -345,10 +486,7 @@ Deneb.signIn = function() {
     var waiting = false;
     return Deneb.api.post('/deneb/auth', body).then(function(data) {
         if (submit !== document.getElementById('login-submit')) return;
-        if (!data || typeof data.token !== 'string' || !data.token ||
-                !Number.isFinite(data.expires) || data.expires <= Date.now() / 1000) throw Error();
-        Deneb.api.setToken(data.token, data.expires);
-        Deneb.api.connectSSE();
+        if (!Deneb.acceptSession(data)) throw Error();
         window.location.hash = Deneb.api.afterLogin || '#/status';
         Deneb.api.afterLogin = null;
     }).catch(function(error) {
@@ -387,15 +525,24 @@ Deneb.saveAccess = function(body, done) {
     var code = document.getElementById('pair-code');
     if (code && code.value) body.pairing_code = code.value.trim();
     return Deneb.api.post('/deneb/setup', body).then(function(data) {
-        if (code) code.value = '';
-        if (data.token) {
-            Deneb.api.setToken(data.token, data.expires);
-            Deneb.api.connectSSE();
-        }
+        if (!Deneb.acceptSession(data))
+            throw new Error(Deneb.i18n.t('web.ssh.unknown', 'Outcome unknown. Check the settings before retrying.'));
         if (done) done();
     }).catch(function(error) {
         Deneb.ui.showError(error.message);
+        // An unconfirmed first save applied access without issuing a session.
+        function onSetup() {
+            return window.location.hash === '#/setup' && code && code === document.getElementById('pair-code');
+        }
+        if (error.outcome === 'unknown' && onSetup()) {
+            return Deneb.api.get('/deneb/config').then(function(data) {
+                if (onSetup() && typeof data.auth_enabled === 'boolean')
+                    window.location.hash = data.auth_enabled ? '#/login' : '#/status';
+            }).catch(function() {}); // Keep the original warning if the read fails.
+        }
     }).finally(function() {
+        // A one-use invitation may already be spent when the save fails.
+        if (code && code.value.trim() === body.pairing_code) code.value = '';
         Deneb.savingAccess = false;
         return Deneb.loadSettings();
     });
@@ -434,7 +581,7 @@ Deneb.setup = function(withAuth) {
         Deneb.ui.showError('Passwords do not match');
         return;
     }
-    Deneb.saveAccess({
+    return Deneb.saveAccess({
         password: withAuth ? pw : '',
         auth_required: withAuth
     }, function() {

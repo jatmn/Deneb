@@ -365,8 +365,8 @@ int main(int argc, char *argv[])
     if (argc == 3 && !strcmp(argv[1], "--scan-usb-updates"))
         return usb_update_child(argv[2]);
 #ifdef DENEB_RAM_PREVIEW
-    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb"))
-        return usb_scan_child(argv[2], argv[3], argv[4]);
+    if ((argc == 5 || argc == 6) && !strcmp(argv[1], "--scan-usb"))
+        return usb_scan_child(argv[2], argv[3], argv[4], argv[5]);
 #else
     if (argc == 3 && !strcmp(argv[1], "--usb-export"))
         return usb_export_child(argv[2]);
