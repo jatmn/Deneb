@@ -266,6 +266,17 @@ do not prepare blank cards.
 
 ## Notices after a restart or update
 
+The installed printer remembers when a print may still be on the build
+plate, including after Stop or a restart. **Check build plate** shows
+the last nozzle and bed readings. Wait for both to cool and check the
+plate in person. Tap **Print removed** only when the plate is empty.
+The button needs both readings below 60 °C and both targets off. Those
+readings cannot tell you the temperature of the part itself.
+
+Back leaves the reminder in place. Return to Status or Print to finish.
+Until you confirm on the printer, new print jobs cannot start. Dismissing
+an interruption notice does not clear the plate.
+
 In the installed build, two notices can appear on their own:
 
 - **Print interrupted** appears after the printer restarted or lost power
