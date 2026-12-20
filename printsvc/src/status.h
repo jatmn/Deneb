@@ -82,6 +82,7 @@ typedef struct {
 } deneb_status_t;
 
 void deneb_status_init(deneb_status_t *status);
+uint64_t deneb_status_file_refusal_id(const deneb_status_t *status);
 const char *deneb_status_state_name(deneb_print_state_t state);
 int deneb_status_has_active_print(const deneb_status_t *status);
 bool deneb_status_material_sample_ready(const deneb_status_t *status);

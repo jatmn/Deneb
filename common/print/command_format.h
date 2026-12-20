@@ -18,6 +18,7 @@
 #define DENEB_COMMAND_VERB_CHECK_COLD "CHECK_COLD"
 /* Removes the interrupted-print notice. Never resumes, moves or heats. */
 #define DENEB_COMMAND_VERB_DISMISS_NOTICE "DISMISS_NOTICE"
+#define DENEB_COMMAND_VERB_ACK_FILE_REFUSAL "ACK_FILE_REJECT"
 
 /* A stale UUID is a definitive refusal. A missing or malformed reply
  * leaves the outcome unknown, so the client must not retry. */

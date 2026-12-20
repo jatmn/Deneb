@@ -3,6 +3,7 @@
 #define DENEB_PRINTSVC_ERROR_MAP_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 typedef enum {
     DENEB_ERROR_NONE = 0,
@@ -21,6 +22,8 @@ typedef struct {
     const char *key;
     const char *category;
     char detail[128];
+    /* Only a completed file check can tag its own command refusal. */
+    uint64_t file_refusal_id;
 } deneb_error_t;
 
 void deneb_error_clear(deneb_error_t *error);

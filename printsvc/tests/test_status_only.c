@@ -210,7 +210,7 @@ int main(void)
     svc.serial.fd = wire[0];
     svc.serial_ready = 1;
 
-    const char *frames[] = {"JOB<{}", "ABORT<{}", "GCODE<{\"gcode\":[\"G28\"]}"};
+    const char *frames[] = {"JOB<{}", "ABORT<{}", "ACK_FILE_REJECT<123", "GCODE<{\"gcode\":[\"G28\"]}"};
     for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); i++) {
         assert(deneb_printsvc_ipc_handle_frame(&svc, frames[i], reply, sizeof(reply)) < 0);
         assert(strstr(reply, "controller status only"));

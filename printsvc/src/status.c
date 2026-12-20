@@ -46,6 +46,18 @@ int deneb_status_has_active_print(const deneb_status_t *status)
         deneb_print_control_phase_from_state(status->state));
 }
 
+uint64_t deneb_status_file_refusal_id(const deneb_status_t *s)
+{
+    if (!s || s->fault || s->error.code != DENEB_ERROR_COMMAND ||
+        (s->state != DENEB_PRINT_STATE_IDLE && s->state != DENEB_PRINT_STATE_COMPLETE) ||
+        (s->req[0] && strcmp(s->req, deneb_status_state_name(s->state))) ||
+        s->head_t_set != 0 || s->bed_t_set != 0 ||
+        s->manual_state == DENEB_MANUAL_RUNNING || s->manual_state == DENEB_MANUAL_CANCELLING ||
+        s->manual_state == DENEB_MANUAL_ERROR)
+        return 0;
+    return s->error.file_refusal_id;
+}
+
 static const char *safe_file(const char *file)
 {
     return file && file[0] ? file : DENEB_PRINT_NONE_VALUE;
@@ -193,6 +205,15 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
         if (added < 0)
             return -1;
         n += added - 1;
+    }
+    uint64_t refusal = deneb_status_file_refusal_id(status);
+    if (refusal) {
+        char field[48];
+        int added = snprintf(field, sizeof(field), ",\"fileRefusalId\":\"%" PRIu64 "\"}", refusal);
+        if (added > 0 && (size_t)added < sizeof(field) && (size_t)added <= out_sz - (size_t)n) {
+            memcpy(out + n - 1, field, (size_t)added + 1);
+            n += added - 1;
+        }
     }
     /* An advisory must fit in full alongside the existing telemetry. */
     if (status->job_warning[0] && deneb_status_has_active_print(status) &&

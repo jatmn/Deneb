@@ -70,6 +70,10 @@ Frame format: "10001<{json_payload}"
 - Tleft: time remaining (int, seconds)
 - req: current request type (string, e.g. "Paused", "Resume")
 - received_faults: fault list from Marlin (array)
+- The optional string `fileRefusalId` identifies a rejected file check.
+  Its value is a nonzero unsigned 64-bit integer in decimal with no
+  leading zeros. Discard it when missing from the latest status or
+  when the connection expires.
 
 ## Command Protocol (REQ on port 5556)
 
@@ -85,6 +89,7 @@ lines that exceed the parser's bounds before dispatch.
 - JOB<{"file":"/mnt/sda1/file.gcode","source":"USB","uuid":"0"} - Start print
 - REVIEWED_JOB<{"file":"/mnt/sda1/file.gcode","review":"<64 lowercase hex digits>"} - Start a touchscreen-reviewed G-code file
 - ABORT<{}                               - Abort current print
+- ACK_FILE_REJECT<123                    - Acknowledge the matching file refusal
 - CANCEL_MANUAL<{"operation":"<id>"}     - Cancel an active manual/macro operation by token
 - PAUSE<{}                               - Pause print
 - RESUME<{}                              - Resume print
@@ -122,6 +127,14 @@ interrupted-print notice, which status reports as `"printInterrupted":true`,
 and replies `no notice` when there is none. It never resumes, moves or
 heats, and is the only command accepted while the controller firmware is
 unverified.
+
+Send `ACK_FILE_REJECT` with the exact digits of `fileRefusalId` after
+operator acknowledgement. The service accepts it only for the current
+preflight command refusal in Idle or Complete with no active work,
+heater target or controller fault. A successful reply clears only that
+refusal. It never retries a file, changes admission checks or sends
+controller commands. A changed or retired refusal returns `stale`.
+After a lost reply wait for fresh status before taking another action.
 
 The touchscreen uses `REVIEWED_JOB` for local files. The service sets
 the USB source and default job UUID. It requires the exact shared frame
