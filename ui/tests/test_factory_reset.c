@@ -13,9 +13,12 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 static bool printing, stopping, disconnected;
 int backend_manual_action_allowed(void) { return !disconnected; }
@@ -218,6 +221,7 @@ static void check_disabled(void)
 }
 #else
 static bool controller_available = true, controller_works = true;
+static bool crash_in_controller;
 static unsigned controller_applied;
 
 /* Stands in for a controller-defaults command that does not exist yet. */
@@ -228,6 +232,8 @@ bool deneb_reset_controller_fixture(bool apply)
     /* Runs after SSH is off and before anything is erased. */
     assert(!exists("ssh-running") && exists(HOME "deneb-print-history.json") &&
            exists("overlay/upper/etc/shadow"));
+    if (crash_in_controller)
+        raise(SIGKILL);
     ++controller_applied;
     return controller_works;
 }
@@ -353,6 +359,54 @@ static void check_preflight(void)
     refused(image_marker, no_image_marker);
 }
 
+/* If the boot guard cannot be written, no reset step may start. */
+static void check_guard_failure(void)
+{
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        screen_mgr_push(&screen_factory_reset);
+        assert(dialog.card == 7);
+        struct rlimit limit = {0, 0};
+        assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR && !setrlimit(RLIMIT_FSIZE, &limit));
+        tap(dialog.confirm);
+        assert(!dialog.card && dialog.lock < 0);
+        _exit(0);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+    assert_untouched();
+    assert(!deneb_background_action_running(DENEB_SETUP_LOCK));
+}
+
+/* Kill the UI inside a step, after SSH is off but before any failure
+ * handler. The parent has no inherited lock or in-memory reset state. */
+static void check_ui_crash(void)
+{
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        crash_in_controller = true;
+        screen_mgr_push(&screen_factory_reset);
+        tap(dialog.confirm);
+        _exit(1);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+    assert(!exists("ssh-running") && !exists("ssh-enabled") && !exists("rebooted"));
+    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
+    assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
+    /* A surviving guard is not proof of a live exclusive owner. */
+    assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
+    screen_mgr_push(&screen_factory_reset);
+    assert(!dialog.card && dialog.lock < 0 && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.blocked")));
+    tap(dialog.confirm);
+    tap(dialog.cancel);
+    assert_card(true);
+    assert_overlay_intact();
+}
+
 /* A step that fails after Confirm: SSH is already off, nothing else has
  * changed, and the lock stays held until the restart. */
 static void check_failed_controller_step(void)
@@ -372,6 +426,8 @@ static void check_failed_controller_step(void)
     screen_mgr_pop();
     assert(!close(dialog.lock));
     dialog.lock = -1;
+    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
+    assert(!unlink(DENEB_SETUP_LOCK)); /* Fresh /tmp for the next trial. */
     controller_works = true;
     controller_applied = 0;
 }
@@ -521,6 +577,10 @@ int main(void)
     check_no_erase_before_confirmation();
     check_exclusions();
     check_preflight();
+    check_ui_crash();
+    leave_root();
+    enter_root();
+    check_guard_failure();
     check_failed_controller_step();
     check_steps();
     leave_root();

@@ -759,7 +759,20 @@ static void check_maintenance(void)
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     assert(deneb_sd_acquire_ready(&upload) == DENEB_SD_LEASE_UNAVAILABLE);
     assert(upload.lock == -1 && upload.volume == -1);
+    assert(!deneb_background_action_seal(maintenance));
     assert(!close(maintenance));
+    /* A reset owner exited. Neither enrollment nor a ready-only upload
+     * may use this otherwise healthy card until a new boot. */
+    assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
+    assert(deneb_sd_acquire(&job) < 0 && job.lock == -1 && job.volume == -1);
+    assert(deneb_sd_acquire_ready(&upload) == DENEB_SD_LEASE_UNAVAILABLE);
+    assert(upload.lock == -1 && upload.volume == -1);
+    assert(deneb_background_action_start(SD_LOCK, ":", "./tmp/test-log", &child) < 0);
+    assert(!child && deneb_background_action_running(SD_LOCK));
+    assert(!unlink(SD_LOCK)); /* Simulate a fresh /tmp. */
+    assert(!deneb_sd_acquire(&job) && !deneb_sd_acquire_ready(&upload));
+    deneb_sd_release(&job);
+    deneb_sd_release(&upload);
     mounted = 0;
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     assert(!deneb_background_action_running(SD_LOCK));
