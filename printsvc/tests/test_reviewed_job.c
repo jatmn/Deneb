@@ -530,7 +530,14 @@ static void check_plate(void)
     char reply[256], clear[64], payload[1536], retained[128] = "";
     deneb_backend_status_state_t state;
     deneb_status_state_init(&state);
+    assert(!deneb_plate_restore(&svc, "settings"));
     assert(!mkdir("settings", 0700));
+    assert(!deneb_plate_claim(&svc));
+    assert(!mkdir("settings/plate-occupied", 0700));
+    assert(!deneb_plate_restore(&svc, "settings"));
+    assert(!rmdir("settings/plate-occupied"));
+    assert(!deneb_plate_claim(&svc));
+    assert(!deneb_plate_clear(&svc, 1));
     assert(deneb_plate_restore(&svc, "settings") && !svc.status.plate_id);
     long_fixture("G11\n");
     refuse(job);
