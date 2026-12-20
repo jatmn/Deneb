@@ -64,7 +64,8 @@ static int competing_writer;
 static dev_t mounted;
 static int fake_disk;
 static int stalled_read = -1;
-static int disk_fd = -1;
+static _Thread_local int disk_fd = -1;
+static atomic_int marker_gate = -1;
 static unsigned candidate;
 static unsigned tried[2];
 static int swap_on_mount, wrong_device;
@@ -73,6 +74,11 @@ static const char *volume_path[] = {NULL, "./volume1", "./volume2"};
 
 static ssize_t fixture_read(int fd, void *buf, size_t size)
 {
+    if (fd == disk_fd && size == 8) {
+        int gate = atomic_exchange(&marker_gate, -1);
+        if (gate >= 0)
+            return read(gate, buf, size);
+    }
     if (fd == disk_fd && stalled_read >= 0)
         return read(stalled_read, buf, size);
     return read(fd, buf, size);
@@ -767,6 +773,34 @@ static void check_split_unavailable(void)
     assert(lease.lock == -1 && lease.volume == -1);
 }
 
+static void check_marker_stall(deneb_sd_lease_t *lease)
+{
+    int gate[2];
+    assert(!pipe(gate));
+    atomic_store(&marker_gate, gate[0]);
+    alarm(2);
+    assert(!deneb_sd_lease_current(lease));
+    assert(atomic_load(&marker_gate) == -1);
+    /* A second reader would see an ordinary, usable card. Deny admission
+     * while the first read is stuck, without starting another one. */
+    deneb_sd_lease_t other;
+    assert(deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN);
+    assert(deneb_sd_acquire_ready(&other) == DENEB_SD_LEASE_UNAVAILABLE);
+    assert(other.lock == -1 && other.volume == -1);
+
+    /* The delayed ordinary marker must not mask a newly split card. */
+    put(SD_DEVICE, "DENEBSD1");
+    assert(write(gate[1], "ordinary", 8) == 8);
+    int marker;
+    while ((marker = layout_marker(makedev(179, 0))) < 0)
+        usleep(1000);
+    assert(marker == 1 && !deneb_sd_lease_current(lease));
+    put(SD_DEVICE, "ordinary");
+    assert(deneb_sd_lease_current(lease));
+    alarm(0);
+    assert(!close(gate[0]) && !close(gate[1]));
+}
+
 static void check_mount(void)
 {
     deneb_sd_layout_t layout;
@@ -845,6 +879,7 @@ static void check_mount(void)
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     assert(!deneb_sd_acquire_ready(&lease));
+    check_marker_stall(&lease);
     deneb_sd_release(&lease);
 
     /* A restart between the two moves leaves deneb-logs on the print volume. */

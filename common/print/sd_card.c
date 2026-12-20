@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +21,7 @@
 #include <sys/sysmacros.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #if defined(DENEB_IMAGE_BOOT) && defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
@@ -260,7 +262,7 @@ static bool writable_directory(const char *path, dev_t dev, bool optional)
 /* The first eight bytes of the reserved MBR boot area distinguish a
  * Deneb layout from an ordinary two-partition card. Never fall back to
  * using the log partition for data after an interrupted format. */
-static int layout_marker(dev_t disk)
+static int read_layout_marker(dev_t disk)
 {
     int fd = open(SD_DEVICE, SD_READ);
     if (fd < 0)
@@ -273,6 +275,99 @@ static int layout_marker(dev_t disk)
     if (!ok || (!memcmp(tag, "DENEBSD", 7) && tag[7] != '1'))
         return -1;
     return !memcmp(tag, "DENEBSD1", 8);
+}
+
+/* O_NONBLOCK does not bound block-device I/O. Keep one reader per process
+ * for recurring lease checks. Never hold the mutex or a caller's lease in
+ * the reader, and never reuse a result for another inspection. */
+static struct {
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    enum { MARKER_OFF, MARKER_IDLE, MARKER_REQUEST, MARKER_READING,
+           MARKER_DONE, MARKER_EXPIRED } state;
+    dev_t disk;
+    int result;
+} marker = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static void *marker_worker(void *unused)
+{
+    (void)unused;
+    pthread_mutex_lock(&marker.lock);
+    for (;;) {
+        while (marker.state != MARKER_REQUEST)
+            pthread_cond_wait(&marker.changed, &marker.lock);
+        dev_t disk = marker.disk;
+        marker.state = MARKER_READING;
+        pthread_mutex_unlock(&marker.lock);
+        int result = read_layout_marker(disk);
+        pthread_mutex_lock(&marker.lock);
+        if (marker.state == MARKER_EXPIRED)
+            marker.state = MARKER_IDLE;
+        else {
+            marker.result = result;
+            marker.state = MARKER_DONE;
+        }
+        pthread_cond_broadcast(&marker.changed);
+    }
+    return NULL;
+}
+
+static bool start_marker_worker(void)
+{
+    pthread_condattr_t attr;
+    if (pthread_condattr_init(&attr))
+        return false;
+    bool ok = !pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) &&
+              !pthread_cond_init(&marker.changed, &attr);
+    pthread_condattr_destroy(&attr);
+    if (!ok)
+        return false;
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, marker_worker, NULL)) {
+        pthread_cond_destroy(&marker.changed);
+        return false;
+    }
+    pthread_detach(thread);
+    marker.state = MARKER_IDLE;
+    return true;
+}
+
+static int layout_marker(dev_t disk)
+{
+    /* Share one 25 ms budget between contention and the read itself. */
+    struct timespec until;
+    if (clock_gettime(CLOCK_MONOTONIC, &until))
+        return -1;
+    until.tv_nsec += 25000000L;
+    if (until.tv_nsec >= 1000000000L) {
+        until.tv_sec++;
+        until.tv_nsec -= 1000000000L;
+    }
+    int result = -1;
+    pthread_mutex_lock(&marker.lock);
+    if (marker.state == MARKER_OFF && !start_marker_worker())
+        goto out;
+    while (marker.state != MARKER_IDLE) {
+        if (marker.state == MARKER_EXPIRED ||
+            pthread_cond_timedwait(&marker.changed, &marker.lock, &until))
+            goto out;
+    }
+    marker.disk = disk;
+    marker.state = MARKER_REQUEST;
+    pthread_cond_broadcast(&marker.changed);
+    while (marker.state != MARKER_DONE) {
+        if (pthread_cond_timedwait(&marker.changed, &marker.lock, &until))
+            goto release;
+    }
+    result = marker.result;
+release:
+    /* Cancel an unstarted request. A stalled read owns the slot until
+     * the worker discards its late result, so retries cannot pile up. */
+    marker.state = marker.state == MARKER_READING ? MARKER_EXPIRED : MARKER_IDLE;
+    pthread_cond_broadcast(&marker.changed);
+out:
+    pthread_mutex_unlock(&marker.lock);
+    return result;
 }
 
 static bool plan_layout(const deneb_sd_info_t *info, deneb_sd_layout_t *layout);
