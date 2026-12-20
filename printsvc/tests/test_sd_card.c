@@ -58,6 +58,22 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
 #undef fsync
 #undef fstatat
 
+/* Simulate a flush stuck in kernel I/O past the timeout and SIGKILL. */
+static bool stall_flush;
+static int format_sync(int fd)
+{
+    if (stall_flush) {
+        alarm(4);
+        for (;;) pause();
+    }
+    return fsync(fd);
+}
+
+static int stop_worker(pid_t child, int sig)
+{
+    return stall_flush ? 0 : kill(child, sig);
+}
+
 #define DENEB_MKFS_TIMEOUT_MS 150
 /* Exercise the Linux claim, scan and table writer on regular files.
  * The filesystem and mount steps always use the in-process model. */
@@ -65,9 +81,13 @@ static int block_ioctl(int fd, unsigned long request, ...);
 static deneb_sd_state_t short_scan(dev_t disk, uint64_t sectors, int exclusive);
 #define ioctl block_ioctl
 #define fstat fixture_stat
+#define fsync format_sync
+#define kill stop_worker
 #define scan_bounded short_scan
 #include "../../common/print/sd_card_ext4.h"
 #undef scan_bounded
+#undef kill
+#undef fsync
 #undef fstat
 #undef ioctl
 
@@ -347,31 +367,31 @@ static uint32_t le_sector(const unsigned char *p)
 
 static void check_mkfs_wait(void)
 {
-    assert(mkfs_idle() && !finish_mkfs(-1));
+    assert(format_io_idle() && !finish_format_io(-1));
     alarm(5);
     pid_t child = fork();
     assert(child >= 0);
     if (!child) {
         for (;;) pause();
     }
-    pending_mkfs = child;
-    assert(!mkfs_idle());
-    pending_mkfs = 0;
+    pending_format_io = child;
+    assert(!format_io_idle());
+    pending_format_io = 0;
     struct timespec start, end;
     assert(!clock_gettime(CLOCK_MONOTONIC, &start));
-    assert(!finish_mkfs(child));
+    assert(!finish_format_io(child));
     assert(!clock_gettime(CLOCK_MONOTONIC, &end));
     long elapsed = (end.tv_sec - start.tv_sec) * 1000L +
                    (end.tv_nsec - start.tv_nsec) / 1000000L;
     assert(elapsed >= DENEB_MKFS_TIMEOUT_MS - 1 && elapsed < 3000);
-    assert(mkfs_idle() && waitpid(child, NULL, WNOHANG) == -1 && errno == ECHILD);
+    assert(format_io_idle() && waitpid(child, NULL, WNOHANG) == -1 && errno == ECHILD);
     for (int result = 1; result >= 0; --result) {
         child = fork();
         assert(child >= 0);
         if (!child)
             _exit(result);
-        assert(finish_mkfs(child) == !result);
-        assert(mkfs_idle());
+        assert(finish_format_io(child) == !result);
+        assert(format_io_idle());
     }
     alarm(0);
 }
@@ -384,9 +404,22 @@ static void check_partition_table(void)
     deneb_sd_layout_t layout;
     assert(plan_layout(&info, &layout));
     assert(!verify_block(fd, makedev(179, 0), 12, info.sectors));
-    assert(write_layout(fd, &layout));
+    int lock = deneb_sd_format_lock();
+    assert(lock >= 0);
+    stall_flush = true;
+    alarm(3);
+    assert(!write_layout(fd, lock, &layout));
+    stall_flush = false;
+    assert(!close(lock) && !format_io_idle() && deneb_sd_format_lock() < 0);
+    assert(pending_format_io > 0 && !kill(pending_format_io, SIGKILL));
+    while (!format_io_idle())
+        usleep(1000);
+    alarm(0);
+    lock = deneb_sd_format_lock();
+    assert(lock >= 0);
+    assert(write_layout(fd, lock, &layout));
     unsigned char sector[513];
-    assert(pread(fd, sector, sizeof(sector), 0) == 512 && !close(fd));
+    assert(pread(fd, sector, sizeof(sector), 0) == 512);
     assert(!memcmp(sector, "DENEBSD!", 8));
     assert(sector[510] == 0x55 && sector[511] == 0xaa);
     assert(sector[450] == 0x83 && sector[466] == 0x83);
@@ -394,6 +427,12 @@ static void check_partition_table(void)
     assert(le_sector(sector + 470) == 2099200 && le_sector(sector + 474) == 29150801);
     for (int i = 478; i < 510; ++i)
         assert(!sector[i]);
+    int ro = open("fixture.mbr", O_RDONLY);
+    assert(ro >= 0 && !commit_block(ro, lock, "1", 1, 7) && !close(ro));
+    assert(commit_block(fd, lock, NULL, 0, 0));
+    assert(commit_block(fd, lock, "1", 1, 7));
+    assert(pread(fd, sector, 8, 0) == 8 && !memcmp(sector, "DENEBSD1", 8));
+    assert(!close(fd) && !close(lock));
     struct format_context ctx = {.pin = -1, .published = -1, .lock = -1};
     assert(!format_ext4(&ctx, SD_DETACH, 12, &layout));
     assert(ctx.pin >= 0 && !close(ctx.pin));

@@ -126,35 +126,23 @@ static void partition_entry(unsigned char *entry, uint64_t start, uint64_t count
     }
 }
 
-/* Write the table with an unfinished marker. A new boot must not pick
- * an old filesystem at one of the new offsets as its writable volume. */
-static bool write_layout(int fd, const deneb_sd_layout_t *layout)
-{
-    unsigned char mbr[512] = "DENEBSD!";
-    partition_entry(mbr + 446, layout->log_start, layout->log_sectors);
-    partition_entry(mbr + 462, layout->data_start, layout->data_sectors);
-    mbr[510] = 0x55;
-    mbr[511] = 0xaa;
-    return pwrite(fd, mbr, sizeof(mbr), 0) == sizeof(mbr) && !fsync(fd);
-}
-
 /* Only the exclusive maintenance owner can start or reap this worker.
  * A killed task in kernel I/O may outlive the timeout. It must keep the
  * inherited lock until it actually exits, even across a UI restart. */
-static pid_t pending_mkfs;
+static pid_t pending_format_io;
 
-static bool mkfs_idle(void)
+static bool format_io_idle(void)
 {
-    if (pending_mkfs) {
-        pid_t done = waitpid(pending_mkfs, NULL, WNOHANG);
+    if (pending_format_io) {
+        pid_t done = waitpid(pending_format_io, NULL, WNOHANG);
         if (!done || (done < 0 && errno != ECHILD))
             return false;
-        pending_mkfs = 0;
+        pending_format_io = 0;
     }
     return true;
 }
 
-static bool finish_mkfs(pid_t child)
+static bool finish_format_io(pid_t child)
 {
     if (child <= 0)
         return false;
@@ -172,8 +160,42 @@ static bool finish_mkfs(pid_t child)
     int status;
     pid_t done = waitpid(child, &status, WNOHANG);
     if (!done || (done < 0 && errno != ECHILD))
-        pending_mkfs = child;
+        pending_format_io = child;
     return exited && done == child && WIFEXITED(status) && !WEXITSTATUS(status);
+}
+
+/* The write and its flush share one deadline. A stalled child keeps the
+ * verified device description and maintenance lock, but no UI or API
+ * sockets, pipes or unrelated locks. A zero length only flushes mke2fs. */
+static bool commit_block(int fd, int lock, const void *data, size_t size, off_t offset)
+{
+    if (fd < 0 || lock < 0 || fd == lock)
+        return false;
+    pid_t child = fork();
+    if (!child) {
+        unsigned low = fd < lock ? fd : lock;
+        unsigned high = fd < lock ? lock : fd;
+        if ((low && syscall(SYS_close_range, 0U, low - 1, 0)) ||
+            (low + 1 < high && syscall(SYS_close_range, low + 1, high - 1, 0)) ||
+            syscall(SYS_close_range, high + 1, ~0U, 0))
+            _exit(1);
+        if (size && pwrite(fd, data, size, offset) != (ssize_t)size)
+            _exit(1);
+        _exit(fsync(fd) ? 1 : 0);
+    }
+    return finish_format_io(child);
+}
+
+/* Write the table with an unfinished marker. A new boot must not pick
+ * an old filesystem at one of the new offsets as its writable volume. */
+static bool write_layout(int fd, int lock, const deneb_sd_layout_t *layout)
+{
+    unsigned char mbr[512] = "DENEBSD!";
+    partition_entry(mbr + 446, layout->log_start, layout->log_sectors);
+    partition_entry(mbr + 462, layout->data_start, layout->data_sectors);
+    mbr[510] = 0x55;
+    mbr[511] = 0xaa;
+    return commit_block(fd, lock, mbr, sizeof(mbr), 0);
 }
 
 static bool make_volume(const partition_t *part, uint64_t seq, uint64_t sectors, int lock)
@@ -197,8 +219,8 @@ static bool make_volume(const partition_t *part, uint64_t seq, uint64_t sectors,
             execve(SD_MKE2FS, args, env);
             _exit(127);
         }
-        ok = finish_mkfs(child) && verify_block(block, part->dev, seq, sectors) &&
-             !fsync(block);
+        ok = finish_format_io(child) && verify_block(block, part->dev, seq, sectors) &&
+             commit_block(block, lock, NULL, 0, 0);
     }
     close(block);
     return ok;
@@ -226,7 +248,7 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
                scan_bounded(dev, sectors, ctx->exclusive) == DENEB_SD_EMPTY;
     }
     if (step == SD_DETACH) {
-        if (!mkfs_idle())
+        if (!format_io_idle())
             return false;
         ctx->pin = open(SD_DEVICE, SD_READ);
         return ctx->pin >= 0 && verify_block(ctx->pin, dev, seq, sectors) &&
@@ -246,7 +268,7 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
             return false;
         ok = verify_block(disk, dev, seq, sectors) && !ioctl(disk, BLKRRPART) &&
              (!ctx->first || (first_target(ctx) && verify_block(disk, dev, seq, sectors))) &&
-             write_layout(disk, layout) && !ioctl(disk, BLKRRPART);
+             write_layout(disk, ctx->lock, layout) && !ioctl(disk, BLKRRPART);
         close(disk);
         ctx->exclusive = -1;
         return ok;
@@ -266,7 +288,7 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
     if (disk < 0)
         return false;
     ok = verify_block(disk, dev, seq, sectors) &&
-         pwrite(disk, "1", 1, 7) == 1 && !fsync(disk);
+         commit_block(disk, ctx->lock, "1", 1, 7);
     close(disk);
     const format_card_t *card = ctx->first ? ctx->first : &proposed;
     const char *previous = card->saved[0] && strcmp(card->cid, card->saved) ?
