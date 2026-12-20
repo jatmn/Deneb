@@ -6,6 +6,7 @@
 #include "pending_job.h"
 #include "print_job_review.h"
 #include "print_state_rules.h"
+#include "record_file.h"
 #include "status_state.h"
 
 #include <assert.h>
@@ -592,6 +593,55 @@ static void check_admission(void)
     refuse(job);
     assert(!strcmp(svc.status.error.detail, "unsupported or malformed G-code on line 1"));
 
+    /* A service preference can promote the existing advisory to a refusal
+     * before any preparation, including at the end of a deferred check. */
+    svc.job_policy_dir = ".";
+    const char *setting = "reject-job-warnings";
+    int root = open(".", O_DIRECTORY | O_RDONLY);
+    assert(root >= 0 && !deneb_record_file_write(root, setting, "1\n", 2));
+    FILE *policy = fopen("sample.gcode", "w");
+    assert(policy && fputs("; private\nM104 S175\nG28\nM204 S600\n", policy) >= 0 && !fclose(policy));
+    int reviewed = open("sample.gcode", O_RDONLY);
+    assert(reviewed >= 0 && deneb_print_job_review(reviewed, &meta, token) >= 0 && !close(reviewed));
+    assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
+    refuse(frame);
+    assert(!strcmp(svc.status.error.detail, "job policy refused G28 on line 3"));
+    assert(!svc.status.job_warning[0] && !svc.heater_wait.active && !svc.flow.sent_count);
+    long_fixture("M204 S600 ; private\n");
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)) && svc.job_check);
+    assert(!svc.status.bed_t_set && !svc.status.head_t_set && !svc.flow.sent_count);
+    assert(finish_check() < 0 && !svc.job_active && svc.job_stream.fd < 0);
+    assert(!strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
+    assert(!svc.job_prepare_stage && !svc.heater_wait.active && !svc.flow.sent_count);
+    long_fixture("G100\nM401\n");
+    refuse(job);
+    assert(!strcmp(svc.status.error.detail, "unsupported G-code M401 on line 4"));
+    assert(!svc.heater_wait.active && !svc.flow.sent_count);
+
+    fixture(1);
+    assert(!deneb_record_file_write(root, setting, "0", 1));
+    refuse(job);
+    assert(!strcmp(svc.status.error.detail, "job policy refused M105 on line 2"));
+    assert(!unlink(setting) && !symlink("sample.gcode", setting));
+    refuse(job);
+    assert(!unlink(setting) && !svc.flow.sent_count);
+    assert(!deneb_record_file_write(root, setting, "0\n", 2));
+    assert(!link(setting, "alias"));
+    refuse(job);
+    assert(!unlink("alias") && !unlink(setting) && !svc.flow.sent_count);
+    for (int explicit_off = 0; explicit_off <= 1; ++explicit_off) {
+        if (explicit_off)
+            assert(!deneb_record_file_write(root, setting, "0\n", 2));
+        svc.job_policy_dir = ".";
+        assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+        assert(!finish_check() && svc.job_active && strstr(svc.status.job_warning, "M105"));
+        deneb_print_service_close(&svc);
+        deneb_print_service_init(&svc);
+    }
+    svc.job_policy_dir = ".";
+    assert(!deneb_record_file_write(root, setting, "1\n", 2));
+    assert(!close(root));
+
     /* Split the first CRLF across 64 KiB reads, then stream two commands. */
     FILE *crlf = fopen("sample.gcode", "w");
     assert(crlf && fprintf(crlf, ";%65534s\r\nG1 X1\r\nG1 X2\r\n", "") > 0 && !fclose(crlf));
@@ -601,6 +651,7 @@ static void check_admission(void)
     assert(!strcmp(line, "G1 X1") && svc.job_stream.line_number == 2);
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
     assert(!strcmp(line, "G1 X2") && svc.job_stream.line_number == 3);
+    assert(!unlink(setting));
     assert(!svc.status.job_warning[0]);
     assert(!deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)));
     deneb_print_service_close(&svc);
