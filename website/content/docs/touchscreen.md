@@ -171,6 +171,11 @@ those two slicers state their nozzle, and their material for common
 filament types. Computer tests read those values. No printer has shown
 them yet.
 
+When **Review print** finds a G-code duration, it shows the estimate
+beside the filename in hours, minutes and seconds. For example,
+**~0:04:01** means about four minutes. A slicer estimate can take a
+moment to appear. An archive preview alone has no time estimate.
+
 On the installed build, refresh after changing USB sticks or switching
 between USB and local storage. If Deneb cannot check an individual file
 or folder, it keeps the other entries visible and warns that the scan

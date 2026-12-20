@@ -499,6 +499,8 @@ static void write_job(const char *name, const char *guid, const char *nozzle, co
     put_text(&b, line);
     if (png)
         put_block(&b, png, 116, 116, 0, 78, "\n");
+    if (!strcmp(name, "match.gcode"))
+        put_text(&b, ";PRINT.TIME:3905\n");
     put_text(&b, "G28\n");
     FILE *f = fopen(path, "w");
     assert(f && fwrite(b.data, 1, b.size, f) == b.size && !fclose(f));
@@ -511,6 +513,17 @@ static void open_file(const char *name)
     snprintf(selected_path, sizeof(selected_path), "usb/%s", name);
     click(locale_get("print.review"));
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
+}
+
+static void wait_for_estimate(void)
+{
+    for (int i = 0; i < 5000 && estimate_timer; ++i) {
+        lv_tick_inc(100);
+        lv_timer_handler();
+        usleep(1000);
+    }
+    assert(!estimate_timer);
+    lv_obj_update_layout(lv_screen_active());
 }
 
 /* Check one comparison row: its title, the installed and the file value. */
@@ -600,7 +613,7 @@ static void check_pages(const char *dir)
     put_text(&broken, "; material_guid: ");
     put_text(&broken, pla);
     put_text(&broken, "\n; nozzle_size: 0.4\n; thumbnail begin 116x116 8\n; AAAAAAAA\n"
-             "; thumbnail end\nG28\n");
+             "; thumbnail end\nG28\n; estimated printing time (normal mode) = 4m 1s\n");
     FILE *f = fopen("usb/broken.gcode", "w");
     assert(f && fwrite(broken.data, 1, broken.size, f) == broken.size && !fclose(f));
     free(broken.data);
@@ -611,14 +624,36 @@ static void check_pages(const char *dir)
     open_file("match.gcode");
     assert(picture.data && count_images(lv_screen_active()) == 1);
     assert(!shown(locale_get("print.no_preview")) && !shown(locale_get("print_conflict.title")));
+    assert(shown("~1:05:05"));
     click(locale_get("print.start"));
     assert(sent_jobs == 1 && !strcmp(screen_mgr_current_name(), "menu.print"));
     assert(!picture.data && preview_fd < 0);
+
+    /* Leave a pending read, then review a file changed before its read.
+     * Neither result may appear on the new page. */
+    open_file("broken.gcode");
+    lv_tick_inc(100);
+    lv_timer_handler();
+    assert(estimate_requested);
+    click(LV_SYMBOL_LEFT);
+    assert(!estimate_timer);
+    open_file("nozzle.gcode");
+    write_text("usb/nozzle.gcode", "G1 X1\n; estimated printing time (normal mode) = 2h\n");
+    wait_for_estimate();
+    assert(!shown("~0:04:01") && !shown("~2:00:00") && sent_jobs == 1);
+    click(LV_SYMBOL_LEFT);
+    write_job("nozzle.gcode", pla, "0.6", &red);
 
     /* A malformed preview falls back to the frame and still allows a start. */
     open_file("broken.gcode");
     assert(!picture.data && count_images(lv_screen_active()) == 0);
     assert(shown(locale_get("print.no_preview")));
+    wait_for_estimate();
+    assert(shown("~0:04:01") && shown("broken.gcode") && sent_jobs == 1);
+    lv_area_t name, time;
+    lv_obj_get_coords(find_label(lv_screen_active(), "broken.gcode"), &name);
+    lv_obj_get_coords(find_label(lv_screen_active(), "~0:04:01"), &time);
+    assert(name.x1 >= 0 && name.x2 < time.x1 && time.x2 < 320);
     click(locale_get("print.start"));
     assert(sent_jobs == 2);
 

@@ -36,8 +36,8 @@ int deneb_print_job_review_init(deneb_sha256_t *sha, const struct stat *s)
     return 0;
 }
 
-int deneb_print_job_review(int fd, deneb_print_job_file_metadata_t *meta,
-                           char token[65])
+static int read_review(int fd, deneb_print_job_file_metadata_t *meta,
+                       char token[65], int worker)
 {
     char proc[48];
     struct stat original;
@@ -66,11 +66,24 @@ int deneb_print_job_review(int fd, deneb_print_job_file_metadata_t *meta,
     /* Reopen this descriptor with its own offset, never the directory entry. */
     snprintf(proc, sizeof(proc), "/proc/self/fd/%d", fd);
     deneb_print_job_file_metadata_init(meta);
-    int rc = deneb_print_job_file_metadata_load(proc, meta);
+    int rc = worker ? deneb_print_job_file_metadata_fd(fd, meta) :
+                      deneb_print_job_file_metadata_load(proc, meta);
     if (rc < 0 || !deneb_print_job_identity_current(fd, &original))
         return -1;
     uint8_t digest[32];
     deneb_sha256_final(&sha, digest);
     deneb_sha256_hex(digest, token);
     return rc;
+}
+
+int deneb_print_job_review(int fd, deneb_print_job_file_metadata_t *meta,
+                           char token[65])
+{
+    return read_review(fd, meta, token, 0);
+}
+
+int deneb_print_job_review_worker(int fd, deneb_print_job_file_metadata_t *meta,
+                                  char token[65])
+{
+    return read_review(fd, meta, token, 1);
 }

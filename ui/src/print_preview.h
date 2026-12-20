@@ -72,7 +72,12 @@ static int preview_open_on_drive(const char *root, const char *path, print_previ
         return fd;
     }
 
+#ifdef DENEB_RAM_PREVIEW
+    /* Already in the isolated USB child. */
+    if (deneb_print_job_review_worker(fd, &p->required, p->token) < 0)
+#else
     if (deneb_print_job_review(fd, &p->required, p->token) < 0)
+#endif
         goto fail;
     deneb_print_profile_read_loaded_material_guid(p->loaded, sizeof(p->loaded));
     deneb_print_profile_read_loaded_nozzle_size(p->nozzle, sizeof(p->nozzle));
