@@ -52,6 +52,7 @@ typedef struct {
     int keep_alive;
     int prepare_print_upload;
     int catalog_read_only;
+    unsigned retry_after;      /* Seconds, zero omits the header. */
 #ifdef DENEB_IMAGE_ADMIN
     enum { ADMIN_NONE, ADMIN_BUSY, ADMIN_READ, ADMIN_RESERVE, ADMIN_STORAGE, ADMIN_RELEASE, ADMIN_SSH_ON, ADMIN_SSH_OFF,
            ADMIN_TOUCH_SOUND_ON, ADMIN_TOUCH_SOUND_OFF,
@@ -87,6 +88,11 @@ void api_http_init(void);
  * ready once the headers arrive so their bodies can stream to disk. */
 enum { HTTP_PARSE_ERROR = -1, HTTP_PARSE_READY = 0, HTTP_PARSE_MORE = 1 };
 int api_http_parse(http_request_t *req, const char *raw, size_t len);
+
+#ifdef DENEB_IMAGE_ADMIN
+/* Check Web printer writes before dispatch and before taking upload storage. */
+int api_http_reject_unconfigured(const http_request_t *req, http_response_t *resp);
+#endif
 
 /* Route a parsed request to the appropriate handler. */
 void api_http_route(const http_request_t *req, http_response_t *resp);
