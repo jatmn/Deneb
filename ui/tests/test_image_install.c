@@ -997,6 +997,107 @@ static void check_disabled(void)
 }
 #endif
 
+static void check_caption(lv_obj_t *button)
+{
+    lv_obj_t *caption = lv_obj_get_child(button, 0);
+    assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(button));
+    assert(lv_obj_get_height(caption) <= lv_obj_get_content_height(button));
+}
+
+static void check_confirmation(enum image_install_verdict verdict, const char *button,
+                               const char *first, const char *second)
+{
+    ui.plan.verdict = verdict;
+    show_plan();
+    lv_refr_now(NULL);
+    const char *text = lv_label_get_text(ui.text);
+    if (first) {
+        const char *a = strstr(text, first), *b = strstr(text, second);
+        assert(a && b && a < b);
+    } else {
+        assert(!strcmp(text, locale_get("install.stock_warning")));
+    }
+    assert(lv_obj_get_y2(ui.text) < lv_obj_get_y(executor ? ui.confirm : ui.notice));
+    assert(!strcmp(lv_label_get_text(ui.confirm_label), locale_get(button)));
+    check_caption(ui.confirm);
+}
+
+/* Exercise the largest scan and offer without starting a scan, copy or write. */
+static void check_install_locales(void)
+{
+    static const char *const langs[] = {"en", "de", "fr", "nl", "zh-Hans", "en-1337", "en-pirate"};
+    static const char *const warnings[] = {
+        "update.stock_warning", "update.disabled", "install.disabled", "install.update_fmt",
+        "install.stock_warning", "install.installing", "install.failed", "install.not_started",
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+        "install.reinstall_fmt", "install.downgrade_fmt",
+#endif
+    };
+    char english[sizeof(warnings) / sizeof(*warnings)][128];
+    for (size_t i = 0; i < sizeof(langs) / sizeof(*langs); i++) {
+        assert(!locale_set(langs[i]));
+        for (size_t j = 0; j < sizeof(warnings) / sizeof(*warnings); j++) {
+            const char *value = locale_get(warnings[j]);
+            assert(*value && strcmp(value, warnings[j]));
+            if (!i)
+                snprintf(english[j], sizeof(english[j]), "%s", value);
+            else
+                assert(strcmp(value, english[j])); /* No silent fallback. */
+        }
+        assert(strcmp(locale_get("install.failed"), locale_get("install.not_started")));
+        assert(strstr(locale_get("install.stock_archive"), "omega2.bin"));
+
+        screen_mgr_push(&screen_update);
+        int kinds = (1 << INSTALL_FILE_DENEB_SIGNED_VALID) | (1 << INSTALL_FILE_DENEB_BAD_SIGNATURE) |
+                    (1 << INSTALL_FILE_WRONG_BOARD_OR_LAYOUT) | (1 << INSTALL_FILE_RAW_OPENWRT) |
+                    (1 << INSTALL_FILE_LEGACY_DENEB_PACKAGE);
+        for (int stock = 0; stock <= 1; stock++) {
+            kinds |= stock << INSTALL_FILE_STOCK_ULTIMAKER;
+            show_found(UPDATE_LIMIT | (kinds << KIND_SHIFT));
+            place_notice();
+            lv_refr_now(NULL);
+            check_caption(scan_button);
+            check_caption(install_button);
+            assert(strstr(lv_label_get_text(label), locale_get("update.legacy")));
+            assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
+            assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan_button));
+        }
+        screen_mgr_pop();
+
+        struct install_choice choices[INSTALL_CHOICES] = {
+            {.name = "update.deneb"}, {.name = "previous.deneb"}, {.name = "omega2.bin"},
+        };
+        image_install_offer(choices, INSTALL_CHOICES);
+        lv_refr_now(NULL);
+        assert(lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.files[0]));
+        assert(lv_obj_get_y2(ui.files[INSTALL_CHOICES - 1]) < lv_obj_get_y(executor ? ui.cancel : ui.notice));
+        for (int j = 0; j < INSTALL_CHOICES; j++)
+            lv_obj_set_hidden(ui.files[j], true);
+        strcpy(ui.plan.os, "999999.999999.999998");
+        strcpy(ui.plan.controller, "2022.4.4");
+        check_confirmation(IMAGE_INSTALL_UPDATE, "install.confirm", ui.plan.os, ui.plan.controller);
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+        check_confirmation(IMAGE_INSTALL_REINSTALL, "install.confirm_reinstall", ui.plan.os, ui.plan.controller);
+        strcpy(ui.plan.installed_os, "999999.999999.999999");
+        check_confirmation(IMAGE_INSTALL_DOWNGRADE, "install.confirm_downgrade", ui.plan.installed_os, ui.plan.os);
+#endif
+        check_confirmation(IMAGE_INSTALL_STOCK, "install.confirm_stock", NULL, NULL);
+        refuse("install.not_started");
+        lv_refr_now(NULL);
+        assert(lv_obj_get_y2(ui.text) < lv_obj_get_y(executor ? ui.confirm : ui.notice));
+        screen_mgr_pop();
+
+        screen_mgr_push(&screen_image_installing);
+        lv_refr_now(NULL);
+        assert(lv_obj_get_y(installing_status) >= 0);
+        lv_label_set_text(installing_status, locale_get("install.failed"));
+        lv_refr_now(NULL);
+        assert(lv_obj_get_y(installing_status) >= 0);
+        screen_mgr_pop();
+    }
+    assert(!locale_set("en"));
+}
+
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     (void)area;
@@ -1017,8 +1118,7 @@ int main(int argc, char **argv)
     if (argc == 5 && !strcmp(argv[1], "--copy-usb-install"))
         return usb_install_copy_child(argv[2], argv[3], argv[4]);
 #endif
-    (void)argv;
-    assert(argc == 1);
+    assert(argc == 2);
     static uint16_t draw_buffer[320 * 40];
     lv_init();
     deneb_fonts_init();
@@ -1031,6 +1131,10 @@ int main(int argc, char **argv)
     screen_mgr_init();
     static const screen_ops_t home = {.name = "home", .create = home_create};
     screen_mgr_push(&home);
+    int cwd = open(".", O_RDONLY | O_DIRECTORY);
+    assert(cwd >= 0 && !chdir(argv[1]));
+    check_install_locales();
+    assert(!fchdir(cwd) && !close(cwd));
 
     char root[] = "./image-install-XXXXXX";
     assert(mkdtemp(root) && !chdir(root));
