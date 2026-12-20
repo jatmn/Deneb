@@ -62,6 +62,12 @@ including refusals. It does not identify a user.
   If deletion is unconfirmed, use **Show files** again before retrying.
   The card must be accepted, writable and have some free space.
   With Open Access, anyone on the trusted LAN can list, print and delete uploads.
+  If a job is waiting for a different material or nozzle, **Pending Jobs**
+  compares the printer settings with the file. Check the actual filament,
+  nozzle and build plate before choosing **Continue anyway**. It can start
+  the job immediately. **Cancel Print** removes the waiting job. Both
+  choices require confirmation. If the reply is missing or someone else
+  changed the queue, check the printer and choose **Refresh Jobs**.
   To see saved history, finish Web setup and open Jobs over HTTPS.
   Sign in with the printer password unless you chose Open Access.
   Anyone on the trusted network can read history in Open Access.

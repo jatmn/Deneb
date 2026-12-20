@@ -49,6 +49,15 @@ static int pending_dispatch_job(void *ctx,
     return backend_zmq_send_job(plan);
 }
 
+int backend_zmq_resolve_conflict(const deneb_pending_job_file_t *shown, bool start)
+{
+    deneb_pending_job_dispatch_ops_t ops = {
+        (void *)shown->uuid, pending_dispatch_start_allowed, pending_dispatch_abort, pending_dispatch_job
+    };
+    return deneb_pending_job_dispatch_conflict(shown,
+        start ? DENEB_PRINT_REQ_PREPARE : DENEB_COMMAND_VERB_ABORT, &ops);
+}
+
 int backend_zmq_send_pending_instruction(const char *uuid, const char *instruction)
 {
     deneb_pending_job_dispatch_ops_t ops = {

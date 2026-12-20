@@ -243,10 +243,23 @@ Deneb.formatCard = function() {
 
 Deneb.loadJobs = function() {
     if (Deneb.network) Deneb.network.loadUpload();
+    // A refresh during a read needs a later snapshot. Never let replies
+    // arrive out of order and restore an old pending decision.
+    if (Deneb.readingJobs) {
+        Deneb.refreshJobs = true;
+        return;
+    }
+    Deneb.readingJobs = true;
     Deneb.api.get('/deneb/print_jobs').then(function(data) {
         Deneb.ui.updateJobsPage(data);
     }).catch(function() {
-        Deneb.ui.updateJobsPage({});
+        Deneb.ui.updateJobsPage({readFailed: true});
+    }).finally(function() {
+        Deneb.readingJobs = false;
+        if (Deneb.refreshJobs) {
+            Deneb.refreshJobs = false;
+            if (Deneb.ui.currentPage === 'jobs') Deneb.loadJobs();
+        }
     });
 };
 

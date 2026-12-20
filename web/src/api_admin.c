@@ -14,6 +14,7 @@
 #include "diagnostics_export.h"
 #include "json_writer.h"
 #include "pending_job_file.h"
+#include "pending_job_dispatch.h"
 #include "print_job_review.h"
 #include "print_utf8.h"
 #include "sd_card.h"
@@ -245,6 +246,34 @@ static bool maintenance_idle(void)
     const printer_state_t *s = backend_zmq_get_state();
     return s && backend_zmq_print_start_allowed() && !backend_zmq_has_active_job() &&
            !s->native_active && !deneb_status_state_has_abort_context(s, 0);
+}
+
+void api_admin_conflict(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (strspn(req->body, "0123456789abcdef") != 64 || req->body[64] != '\n' ||
+        (strcmp(req->body + 65, "continue") && strcmp(req->body + 65, "cancel"))) {
+        reject(resp, 400);
+        return;
+    }
+    char json[8192], id[65];
+    deneb_pending_job_file_t shown;
+    deneb_pending_job_file_read_default_array_or_empty(json, sizeof(json));
+    if (!maintenance_idle() || deneb_pending_job_file_review(json, &shown, id) ||
+        memcmp(req->body, id, 64)) {
+        reject(resp, 409);
+        return;
+    }
+    /* Never fall back to an active-job command if the queue changes. */
+    int rc = backend_zmq_resolve_conflict(&shown, !strcmp(req->body + 65, "continue"));
+    if (rc == DENEB_COMMAND_UNCONFIRMED || rc == DENEB_PENDING_CONFLICT_CLEANUP_FAILED) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+    } else if (rc) {
+        reject(resp, 409);
+    } else {
+        api_http_set_body_str(resp, "{\"accepted\":true}");
+    }
 }
 
 /* The upload worker converts UFP to G-code before publication. Never

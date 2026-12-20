@@ -399,6 +399,12 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
     /* Pending jobs */
     deneb_pending_job_file_read_default_array_or_empty(file_buf, PRINT_JOBS_FILE_CAP);
     json_raw(&w, "pending", file_buf);
+#ifdef DENEB_IMAGE_ADMIN
+    deneb_pending_job_file_t shown;
+    char id[65];
+    if (!summary.active && !deneb_pending_job_file_review(file_buf, &shown, id))
+        json_str(&w, "conflict_id", id);
+#endif
 
     /* History */
     int history_flags = deneb_print_history_read_default_array_or_empty(

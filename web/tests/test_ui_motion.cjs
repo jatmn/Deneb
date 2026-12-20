@@ -167,6 +167,27 @@ assert.equal(fields['jobs-current'].firstChild.className, 'jobs-empty');
 writes = 0;
 ui.updateStatus(idle);
 assert.equal(writes, 0);
+// A disconnected printer or a refreshed list retires both choices.
+fields['jobs-pending'] = element();
+context.window.location = {protocol: 'https:'};
+const priorNetwork = context.Deneb.network;
+context.Deneb.network = {canPrint: () => ui.lastStatus.connected};
+const conflict = {name: 'review.gcode', status: 'wait_user_action',
+    configuration_changes_required: [
+        {type_of_change: 'material_change', origin_name: '<PLA>', target_name: 'PETG'},
+        {type_of_change: 'print_core_change', origin_name: '0.4 mm', target_name: '0.8 mm'}
+    ]};
+ui.updateJobsPage({pending: [conflict], conflict_id: 'a'.repeat(64)});
+const [, description, choices] = fields['jobs-pending'].childNodes;
+assert.match(description.textContent, /<PLA> → PETG\n.*0.4 mm → 0.8 mm/);
+assert.ok(choices.childNodes.every(button => !button.disabled));
+ui.updateStatus({connected: false, status: 'offline'});
+assert.ok(choices.childNodes.every(button => button.disabled));
+ui.updateStatus(idle);
+ui.updateJobsPage({pending: []});
+for (const button of choices.childNodes) button.onclick();
+context.Deneb.network = priorNetwork;
+delete fields['jobs-pending'];
 fields['jobs-history'] = element();
 ui.updateJobsPage({history: [], history_blocked: true});
 assert.match(fields['jobs-history'].firstChild.textContent, /microSD/);

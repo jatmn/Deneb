@@ -14,6 +14,7 @@
 #include "print_backend_route.h"
 #include "print_job_summary.h"
 #include "print_job_file.h"
+#include "pending_job_file.h"
 #include "printer_status_response.h"
 #include "status_state.h"
 
@@ -48,6 +49,7 @@ int backend_zmq_send_gcodes(const char *const *gcodes, size_t count);
 int backend_zmq_send_macro(const char *macro);
 int backend_zmq_send_job(const deneb_print_job_start_plan_t *plan);
 int backend_zmq_send_pending_instruction(const char *uuid, const char *instruction);
+int backend_zmq_resolve_conflict(const deneb_pending_job_file_t *shown, bool start);
 int backend_zmq_send_job_action(const char *uuid, const char *verb);
 
 /* Convenience: pause/resume/abort print. */
