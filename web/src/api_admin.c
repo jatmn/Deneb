@@ -12,10 +12,18 @@
 #include "api_print_job.h"
 #include "backend_zmq.h"
 #include "diagnostics_export.h"
+#include "json_writer.h"
+#include "pending_job_file.h"
+#include "print_job_review.h"
+#include "print_utf8.h"
 #include "sd_card.h"
 #include "web_pairing.h"
 
 #include <fcntl.h>
+#include <dirent.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <sys/file.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
@@ -232,11 +240,197 @@ static time_t monotonic_seconds(void)
 /* No print, pause, error, pending Stop or manual work, and the printer
  * link is up. Uploads and job admission are excluded by the lock. The
  * printer state belongs to the event loop, so only it calls this. */
-static bool format_idle(void)
+static bool maintenance_idle(void)
 {
     const printer_state_t *s = backend_zmq_get_state();
     return s && backend_zmq_print_start_allowed() && !backend_zmq_has_active_job() &&
            !s->native_active && !deneb_status_state_has_abort_context(s, 0);
+}
+
+/* The upload worker converts UFP to G-code before publication. Never
+ * expose private staging directories, card records or arbitrary paths. */
+static bool stored_name(const char *name)
+{
+    if (!*name || *name == '.' || strlen(name) >= 128 || strpbrk(name, "/\\") ||
+        !deneb_print_job_file_has_extension(name, ".gcode"))
+        return false;
+    for (const unsigned char *p = (const unsigned char *)name; *p;) {
+        if (*p < 32 || *p == 127) return false;
+        size_t n = *p < 128 ? 1 : utf8_character_length(p);
+        if (!n) return false;
+        p += n;
+    }
+    return true;
+}
+
+void api_admin_files(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (!strcmp(req->method, "POST")) {
+        if (!req->body_len || req->body_len > 9 || req->body[strspn(req->body, "0123456789")]) {
+            reject(resp, 400);
+            return;
+        }
+        resp->admin_action = ADMIN_FILES;
+    } else {
+        if (req->body_len <= 65 || req->body[64] != '\n' ||
+            strspn(req->body, "0123456789abcdef") != 64 || !stored_name(req->body + 65)) {
+            reject(resp, 400);
+            return;
+        }
+        /* The status feed may lag. Check with the print service while
+         * holding the queue lock and keep it through the worker's unlink. */
+        int lock = deneb_pending_job_file_lock_empty_default();
+        if (lock < 0 || !maintenance_idle() ||
+            backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}") != 0) {
+            if (lock >= 0) close(lock);
+            reject(resp, 409);
+            return;
+        }
+        resp->remove_lock = lock;
+        resp->admin_action = ADMIN_REMOVE;
+    }
+    memcpy(resp->file_request, req->body, req->body_len + 1);
+}
+
+/* A selection identifies the file and the card approval at listing time.
+ * The receipt is replaced when a different card is accepted. Never send
+ * its contents, or trust a directory offset as authority to delete. */
+static bool stored_id(int dir, const struct stat *approval, const char *name,
+                      struct stat *entry, char id[65])
+{
+    deneb_sha256_t hash;
+    if (fstatat(dir, name, entry, AT_SYMLINK_NOFOLLOW) || entry->st_nlink != 1 ||
+        deneb_print_job_review_init(&hash, entry))
+        return false;
+    uint64_t identity[] = { approval->st_dev, approval->st_ino,
+                            approval->st_ctim.tv_sec, approval->st_ctim.tv_nsec };
+    deneb_sha256_update(&hash, (const uint8_t *)identity, sizeof(identity));
+    deneb_sha256_update(&hash, (const uint8_t *)name, strlen(name));
+    uint8_t digest[32];
+    deneb_sha256_final(&hash, digest);
+    deneb_sha256_hex(digest, id);
+    return true;
+}
+
+static bool list_files(DIR *dir, const struct stat *approval, http_response_t *resp)
+{
+    unsigned skip = (unsigned)atoi(resp->file_request), count = 0;
+    /* Eight names, each at most 127 bytes doubled by JSON escaping. */
+    char body[4096];
+    json_writer_t w;
+    json_init(&w, body, sizeof(body));
+    json_obj_open(&w);
+    json_key(&w, "files");
+    json_arr_open(&w);
+    bool more = false;
+    for (;;) {
+        errno = 0;
+        struct dirent *item = readdir(dir);
+        if (!item) {
+            if (errno) return false;
+            break;
+        }
+        struct stat st;
+        char id[65];
+        if (!stored_name(item->d_name)) continue;
+        errno = 0;
+        if (!stored_id(dirfd(dir), approval, item->d_name, &st, id)) {
+            if (errno) return false;
+            continue;
+        }
+        if (skip) {
+            --skip;
+            continue;
+        }
+        if (count++ == 8) {
+            more = true;
+            break;
+        }
+        json_obj_open(&w);
+        json_str(&w, "name", item->d_name);
+        json_int(&w, "bytes", st.st_size);
+        json_str(&w, "id", id);
+        json_obj_close(&w);
+    }
+    json_arr_close(&w);
+    json_bool(&w, "more", more);
+    json_obj_close(&w);
+    api_http_set_body(resp, body, json_len(&w));
+    return true;
+}
+
+static void stored_files(http_response_t *resp)
+{
+    bool remove = resp->admin_action == ADMIN_REMOVE;
+    int failure = 503;
+    int pin = -1, fd = -1;
+    DIR *dir = NULL;
+    struct stat approval, volume, spool;
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+#ifdef DENEB_IMAGE_STORAGE
+    if (deneb_sd_acquire_ready(&lease)) goto done;
+    /* Every admitted print and upload holds a shared lease. Upgrading can
+     * drop our shared lock, so check the volume again after the upgrade. */
+    if (remove && flock(lease.lock, LOCK_EX | LOCK_NB)) {
+        failure = 409;
+        goto done;
+    }
+    if (!deneb_sd_lease_current(&lease)) goto done;
+    pin = deneb_sd_pin_approval();
+    if (pin < 0 || fstat(pin, &approval)) goto done;
+    fd = openat(lease.volume, DENEB_PRINT_JOB_SPOOL_NAME,
+                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+#else
+    /* HTTPS host fixture uses a private working directory. */
+    lease.volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (lease.volume < 0 || fstat(lease.volume, &approval)) goto done;
+    approval.st_ctim = (struct timespec){0}; /* Other fixtures write here. */
+    fd = openat(lease.volume, DENEB_PRINT_JOB_SPOOL_DIR,
+                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+#endif
+    if (fd < 0) {
+        if (errno == ENOENT && !remove) {
+            api_http_set_body_str(resp, "{\"files\":[],\"more\":false}");
+            failure = 0;
+        }
+        goto done;
+    }
+    if (fstat(lease.volume, &volume) || fstat(fd, &spool) || spool.st_dev != volume.st_dev ||
+        flock(fd, (remove ? LOCK_EX : LOCK_SH) | LOCK_NB)) goto done;
+    if (remove) {
+        failure = 409;
+        const char *name = resp->file_request + 65;
+        struct stat st;
+        char id[65];
+#ifdef DENEB_IMAGE_STORAGE
+        if (!deneb_sd_lease_current(&lease) || !deneb_sd_approval_current(pin)) goto done;
+#endif
+        if (!stored_id(fd, &approval, name, &st, id) || memcmp(id, resp->file_request, 64))
+            goto done;
+        failure = 503;
+        if (unlinkat(fd, name, 0)) goto done;
+        if (fsync(fd)) {
+            resp->status_code = 503;
+            api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+        } else {
+            api_http_set_body_str(resp, "{\"deleted\":true}");
+        }
+    } else {
+        dir = fdopendir(fd);
+        if (!dir || !list_files(dir, &approval, resp)) goto done;
+#ifdef DENEB_IMAGE_STORAGE
+        if (!deneb_sd_lease_current(&lease) || !deneb_sd_approval_current(pin)) goto done;
+#endif
+    }
+    failure = 0;
+done:
+    if (remove) close(resp->remove_lock);
+    if (dir) closedir(dir);
+    else if (fd >= 0) close(fd);
+    if (pin >= 0) close(pin);
+    deneb_sd_release(&lease);
+    if (failure) reject(resp, failure);
 }
 
 static void forget_format(void)
@@ -258,7 +452,7 @@ void api_admin_format_post(const http_request_t *req, http_response_t *resp)
     forget_format();
     if (strcmp(req->body, "prepare"))
         reject(resp, 400);
-    else if (!deneb_sd_format_supported() || !format_idle())
+    else if (!deneb_sd_format_supported() || !maintenance_idle())
         refuse_format(resp);
     else
         resp->admin_action = ADMIN_FORMAT_OFFER;
@@ -286,7 +480,7 @@ void api_admin_format_put(const http_request_t *req, http_response_t *resp)
      * The worker inherits the lock; api_admin_abandon() drops it if the
      * worker never starts. */
     format.lock = deneb_sd_format_lock();
-    if (format.lock < 0 || !format_idle()) {
+    if (format.lock < 0 || !maintenance_idle()) {
         forget_format();
         refuse_format(resp);
         return;
@@ -297,6 +491,7 @@ void api_admin_format_put(const http_request_t *req, http_response_t *resp)
 
 void api_admin_abandon(http_response_t *resp)
 {
+    if (resp->admin_action == ADMIN_REMOVE) close(resp->remove_lock);
     if (resp->admin_action == ADMIN_FORMAT) forget_format();
 }
 
@@ -359,6 +554,10 @@ void api_admin_execute(http_response_t *resp)
         return;
     case ADMIN_STORAGE:
         read_storage(resp);
+        return;
+    case ADMIN_FILES:
+    case ADMIN_REMOVE:
+        stored_files(resp);
         return;
 #ifdef DENEB_RELEASE_CHECK
     case ADMIN_RELEASE:

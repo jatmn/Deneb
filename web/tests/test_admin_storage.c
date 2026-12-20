@@ -21,6 +21,8 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     assert(volume >= 0);
     lease->volume = volume;
+    lease->lock = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB));
     return 0;
 }
 
@@ -28,7 +30,53 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 {
     assert(lease->volume == volume);
     if (volume >= 0) assert(!close(volume));
+    if (lease->lock >= 0) assert(!close(lease->lock));
     volume = lease->volume = -1;
+}
+
+static bool approved = true;
+int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY | O_CLOEXEC); }
+bool deneb_sd_approval_current(int pin) { return pin >= 0 && approved; }
+bool deneb_sd_lease_current(const deneb_sd_lease_t *lease) { return lease->volume == volume; }
+
+static void check_files(void)
+{
+    char root[] = "files-XXXXXX";
+    const char *path = DENEB_PRINT_JOB_SPOOL_NAME "/part.gcode";
+    assert(mkdtemp(root) && !chdir(root));
+    assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
+    assert(!close(open("receipt", O_CREAT | O_WRONLY, 0600)));
+    int file = open(path, O_CREAT | O_WRONLY, 0600);
+    assert(file >= 0 && write(file, ";test", 5) == 5 && !close(file));
+    http_response_t resp;
+    api_http_response_init(&resp);
+    resp.admin_action = ADMIN_FILES;
+    stored_files(&resp);
+    assert(resp.status_code == 200);
+    const char *id = strstr(resp.body, "\"id\":\"");
+    assert(id);
+    snprintf(resp.file_request, sizeof(resp.file_request), "%.64s\npart.gcode", id + 6);
+    resp.admin_action = ADMIN_REMOVE;
+    int job = open(".", O_DIRECTORY | O_RDONLY);
+    assert(job >= 0 && !flock(job, LOCK_SH));
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (attempt == 1) {
+            assert(!close(job));
+            approved = false;
+        } else if (attempt == 2) {
+            approved = true;
+            assert(!rename("receipt", "old"));
+            assert(!close(open("receipt", O_CREAT | O_WRONLY, 0600)));
+        }
+        resp.status_code = 200;
+        resp.remove_lock = open(".", O_DIRECTORY | O_RDONLY);
+        assert(resp.remove_lock >= 0);
+        stored_files(&resp);
+        assert(resp.status_code == 409 && !access(path, F_OK) && volume < 0);
+    }
+    free(resp.body);
+    assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
+    assert(!unlink("receipt") && !unlink("old") && !chdir("..") && !rmdir(root));
 }
 
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
@@ -62,6 +110,7 @@ static void check_storage(unsigned blocks, const char *expected)
 
 int main(void)
 {
+    check_files();
     /* 256 blocks are reserved for metadata. */
     check_storage(255, "{\"free_bytes\":0}");
     check_storage(256, "{\"free_bytes\":0}");

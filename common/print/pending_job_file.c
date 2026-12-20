@@ -482,6 +482,16 @@ int deneb_pending_job_file_lock(const char *path)
     return fd;
 }
 
+int deneb_pending_job_file_lock_empty_default(void)
+{
+    int fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    if (fd >= 0 && deneb_pending_job_file_state_default() != DENEB_PENDING_JOB_ABSENT) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 /* The existing lock file lives beside exactly one queue. Store the tracker
  * plus one (zero means unset), never the printer job contents. A distinct
  * Stop slot lets an accepted emergency abort invalidate the queued start

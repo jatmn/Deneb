@@ -314,6 +314,44 @@ async function run() {
     assert.deepEqual(calls.at(-1), ['/deneb/admin/jog', request]);
     assert.equal(field('jog-result').textContent, 'web.jog.accepted');
     assert.ok(!field('upload-start').disabled);
+
+    // Open saved uploads, page through them and confirm only the displayed file.
+    const item = {name: '<part>.gcode', bytes: 123, id: '1'.repeat(64)};
+    const list = field('stored-list');
+    list.appendChild = row => { list.row = row; };
+    context.document.createElement = () => ({setAttribute(key, value) { this[key] = value; }});
+    context.Deneb.ui.createJobsItem = (name, size) => ({
+        name, size, replaceChild(button) { this.button = button; }
+    });
+    const offsets = [];
+    context.Deneb.api.post = async (url, offset) => {
+        assert.equal(url, '/deneb/admin/files');
+        offsets.push(offset);
+        return offset === '0' ? {files: Array(8).fill(item), more: true} : {files: [item], more: false};
+    };
+    await client.files(0);
+    assert.equal(list.row.name, item.name);
+    assert.equal(list.row.size, '123 B');
+    assert.ok(!field('stored-next').hidden);
+    await field('stored-next').onclick();
+    assert.ok(field('stored-next').hidden);
+    await field('stored-prev').onclick();
+    assert.deepEqual(offsets, ['0', '8', '0']);
+    confirmed = false;
+    const before = calls.length;
+    await list.row.button.onclick();
+    assert.equal(questions.at(-1), 'web.files.confirm\n' + item.name);
+    assert.equal(calls.length, before);
+    confirmed = true;
+    reply = {deleted: true};
+    storage = async () => ({free_bytes: 1234});
+    await list.row.button.onclick();
+    assert.deepEqual(calls.at(-1), ['/deneb/admin/files', item.id + '\n' + item.name]);
+    assert.equal(field('stored-result').textContent, 'web.files.deleted');
+    assert.equal(client.space, 1234);
+    context.Deneb.api.post = async () => { throw new Error(); };
+    await client.files(0);
+    assert.equal(field('stored-result').textContent, 'web.files.unavailable');
 }
 
 run().catch(err => { console.error(err); process.exitCode = 1; });
