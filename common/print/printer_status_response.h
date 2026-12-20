@@ -5,7 +5,13 @@
 #include <stddef.h>
 
 /* Allow for JSON escaping in the filename, firmware and fault diagnostics. */
-enum { DENEB_PRINTER_ROOT_CAP = 3072 };
+enum { DENEB_PRINTER_ROOT_CAP = 3072, DENEB_PRINTER_MATERIAL_CAP = 128 };
+
+/* Configured values, independent of controller telemetry and job history. */
+typedef struct {
+    const char *nozzle_id;
+    const char *material_guid;
+} deneb_printer_profile_t;
 
 typedef struct {
     float nozzle_temp_cur;
@@ -30,6 +36,7 @@ typedef struct {
     int plate_waiting;
     int topcap_present;
     float topcap_temp_cur;
+    deneb_printer_profile_t profile;
     const char *firmware;
     const char *machine_type;
     int pcb_id;
@@ -119,7 +126,8 @@ int deneb_printer_status_response_format_um_hotend(
     char *out,
     size_t out_sz);
 int deneb_printer_status_response_format_um_feeder(char *out, size_t out_sz);
-int deneb_printer_status_response_format_um_material(char *out,
+int deneb_printer_status_response_format_um_material(const char *guid,
+                                                     char *out,
                                                      size_t out_sz);
 int deneb_printer_status_response_format_um_led(int level, char *out, size_t out_sz);
 int deneb_printer_status_response_format_um_led_brightness(int level, char *out,

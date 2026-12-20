@@ -86,7 +86,7 @@ static void publish_manual_until(void *pub, deneb_manual_state_t manual_state)
     publish_until(pub, frame, manual_state);
 }
 
-/* The REST response also includes the configured nozzle diameter. */
+/* Print job summaries read the configured nozzle diameter. */
 void deneb_print_profile_read_loaded_nozzle_id(char *out, size_t out_sz)
 {
     snprintf(out, out_sz, "0.4");
@@ -178,6 +178,7 @@ static uint64_t test_missing_readings(void *pub, uint64_t previous)
         publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
         deneb_printer_status_response_t response;
         backend_zmq_get_printer_status_response(&response);
+        response.profile.nozzle_id = "0.4";
         assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
         assert(strstr(rest, "\"bed\":{\"temperature\":{\"current\":0.0,"));
         assert(strstr(rest, "\"hotend\":{\"id\":\"0.4\",\"serial\":\"\",\"temperature\":{\"current\":0.0,"));
@@ -306,6 +307,7 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     assert(!strcmp(value, filename));
     deneb_printer_status_response_t response;
     backend_zmq_get_printer_status_response(&response);
+    response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     char rest[DENEB_PRINTER_ROOT_CAP];
     int bytes = deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest));
     assert(bytes >= 2048 && (size_t)bytes == strlen(rest));

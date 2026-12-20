@@ -4,6 +4,7 @@
  * Printer endpoint implementations. Maps printer_state_t to UM API v1 format.
  */
 
+#include "api_cluster.h"
 #include "api_printer.h"
 #include "api_auth.h"
 #include "backend_zmq.h"
@@ -110,6 +111,7 @@ void api_printer_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     if (deneb_printer_status_response_format_um_root(&status, buf,
                                                      sizeof(buf)) < 0) {
         resp->status_code = 500;
@@ -218,6 +220,7 @@ void api_printer_extruders_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
         deneb_printer_status_response_format_um_extruders(&status, buf,
@@ -232,6 +235,7 @@ void api_printer_extruder_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
         deneb_printer_status_response_format_um_extruder(&status, buf,
@@ -246,6 +250,7 @@ void api_printer_hotend_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
         deneb_printer_status_response_format_um_hotend(&status, 1, buf,
@@ -279,10 +284,12 @@ void api_printer_feeder_get(const http_request_t *req, http_response_t *resp)
 void api_printer_material_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    char buf[80];
+    char buf[DENEB_PRINTER_MATERIAL_CAP];
+    deneb_printer_profile_t profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
-        deneb_printer_status_response_format_um_material(buf, sizeof(buf)),
+        deneb_printer_status_response_format_um_material(
+            profile.material_guid, buf, sizeof(buf)),
         buf, "{\"message\":\"Printer material response too large\"}");
 }
 
