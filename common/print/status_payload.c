@@ -179,6 +179,7 @@ static const status_field_t status_fields[] = {
     SPECIAL("frameLightPct", FRAME_LIGHT),
     FIELD("jobLineNumber", INT, job_line_number),
     SPECIAL("received_faults", FAULTS),
+    FIELD("resumeNeedsStop", TRUTH, resume_needs_stop),
     FIELD("topcapIsPresent", TRUTH, topcap_present),
     SPECIAL("materialSampleMs", MATERIAL_SAMPLE),
     FIELD("denebErrorDetail", TEXT, error_detail),

@@ -122,6 +122,10 @@ static int poll_pause_position_probe(deneb_print_service_t *svc)
     svc->paused_e = svc->status.e;
     svc->paused_r0 = svc->status.r0;
     svc->paused_position_valid = 1;
+    /* Pause itself has already turned the nozzle off. Only the saved
+     * target can tell the operator that Resume would be refused. */
+    svc->status.resume_needs_stop =
+        !deneb_motion_policy_resume_target_valid(svc->paused_nozzle_setpoint);
     return deneb_pause_resume_pause(&svc->status);
 }
 
