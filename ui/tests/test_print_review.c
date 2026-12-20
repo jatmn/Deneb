@@ -34,6 +34,7 @@ bool usb_media_print_current(const usb_print_mount_t *receipt, int fd)
     return !atomic_load(&removed) && receipt->disk == 123 && receipt->mount == 456 && fd >= 0;
 }
 void usb_media_unpublish(void) {}
+unsigned long long usb_media_id(int fd) { (void)fd; abort(); } /* Never use a private mount here. */
 
 /* Substitute only the approved card and its receipt. Listing and review
  * use real descriptors, including when a receipt or file is replaced. */
