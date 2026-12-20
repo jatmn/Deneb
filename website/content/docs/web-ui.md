@@ -240,9 +240,12 @@ asks the printer for a one-time confirmation, shows the warning again and
 formats only after you accept. It works only over HTTPS, after Web setup,
 and with your password when one is set. In Open Access, anyone on your
 network can request it. The printer refuses during a print, a pause, an
-error or a pending Stop, and while an upload is using the card. No Deneb
-build can format a card yet, so the page says that formatting is not
-available in this build. This page has computer tests only.
+error or a pending Stop, and while an upload is using the card. Standard
+images report that formatting is unavailable. In experimental builds
+with the formatter, reformatting prepares separate volumes for logs and
+prints. It is not a secure erase. If the connection drops during
+formatting, check the printer before trying again. Tests used a virtual
+card only.
 
 ## The first browser warning
 

@@ -353,6 +353,13 @@ endif()
 
 
 option(DENEB_IMAGE_ADMIN "Installed image administration" OFF)
+option(DENEB_SD_EXT4 "Experimental microSD executor for isolated Linux images" OFF)
+if(DENEB_SD_EXT4)
+    if(NOT CMAKE_CROSSCOMPILING OR NOT DENEB_IMAGE_ADMIN OR DENEB_RAM_PREVIEW OR DENEB_STATUS_ONLY)
+        message(FATAL_ERROR "The microSD executor requires a full cross-built administration image")
+    endif()
+    target_compile_definitions(deneb-ui PRIVATE DENEB_SD_EXT4)
+endif()
 # The owner has not named the release source or how its answer is trusted
 # (roadmap Open Owner Decisions). No image sets this.
 option(DENEB_RELEASE_CHECK "Check for update button in Settings" OFF)

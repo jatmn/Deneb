@@ -125,6 +125,13 @@ endif()
 
 option(DENEB_RAM_PREVIEW "Read-only dashboard on the interactive RAM image" OFF)
 option(DENEB_IMAGE_ADMIN "Installed image administration over the image HTTPS proxy" OFF)
+option(DENEB_SD_EXT4 "Experimental microSD executor for isolated Linux images" OFF)
+if(DENEB_SD_EXT4)
+    if(NOT CMAKE_CROSSCOMPILING OR NOT DENEB_IMAGE_ADMIN OR DENEB_RAM_PREVIEW)
+        message(FATAL_ERROR "The microSD executor requires a full cross-built administration image")
+    endif()
+    target_compile_definitions(deneb-api PRIVATE DENEB_SD_EXT4)
+endif()
 # The owner has not named the release source or how its answer is trusted
 # (roadmap Open Owner Decisions). No image sets this.
 option(DENEB_RELEASE_CHECK "Check for update route for the Web UI" OFF)
