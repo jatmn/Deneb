@@ -6,7 +6,7 @@
 # must list exactly what this script derives from the sources:
 #
 #   listeners     network listeners: the lighttpd configurations, the mDNS
-#                 port, the Dropbear defaults and the image build's boot
+#                 port and init default, the Dropbear defaults and boot
 #                 services for the installed image and the RAM preview
 #   loopback      loopback-only listeners from the ZeroMQ endpoints
 #   open-writes   API routes other than GET with no route authentication
@@ -185,6 +185,19 @@ check_listeners() {
         fi
     done
 
+    # A boot link starts discovery only if the init script defaults to
+    # enabled and no shipped section named mdns overrides that default.
+    if ! awk '$1 == "config" && $3 ~ /^["\047]?mdns["\047]?([;#]|$)/ { exit 1 }' \
+            "$root/image/packages/deneb-ui/files/deneb.config"; then
+        fail 'listeners: cannot confirm the mDNS init default with the shipped deneb.config'
+    fi
+    local mdns_rule
+    mdns_rule=$(sed -n 's/^[[:space:]]*//; /^#/d; /mdns_enabled/p' "$root/web/init/deneb-mdns.init")
+    if [[ $mdns_rule != 'local mdns_enabled
+mdns_enabled=$(uci -q get deneb.mdns.enabled 2>/dev/null || echo "1")
+[ "$mdns_enabled" = "1" ] || return 0' ]]; then
+        fail 'listeners: unreviewed mDNS startup rule in web/init/deneb-mdns.init'
+    fi
     port=$(one 'mDNS port' "$(sed -n 's/^#define MDNS_PORT \([0-9]\{1,\}\)$/\1/p' "$mdns")")
     host=unknown
     if grep -Fq 'bind_addr.sin_addr.s_addr = htonl(INADDR_ANY);' "$mdns"; then host=0.0.0.0; fi
@@ -460,6 +473,8 @@ selftest() {
         cp "$root/docs/SECURITY_MODEL.md" "$fixture/docs/"
         cp "$root/image/packages/deneb-web/files/lighttpd.conf" "$root/image/packages/deneb-web/files/preview.conf" \
            "$fixture/image/packages/deneb-web/files/"
+        mkdir -p "$fixture/image/packages/deneb-ui/files"
+        cp "$root/image/packages/deneb-ui/files/deneb.config" "$fixture/image/packages/deneb-ui/files/"
         cp "$root/image/files/etc/config/dropbear" "$fixture/image/files/etc/config/"
         cp "$root/image/files/etc/shadow" "$fixture/image/files/etc/"
         cp "$root/image/build.sh" "$root/image/check-image-policy.sh" "$root/image/stage-packages.sh" "$fixture/image/"
@@ -473,7 +488,8 @@ selftest() {
         cp -R "$root/printsvc/src" "$fixture/printsvc/"
         cp -R "$root/dfsvc/src" "$fixture/dfsvc/"
         cp -R "$root/web/src" "$fixture/web/"
-        mkdir -p "$fixture/web/tests"
+        mkdir -p "$fixture/web/init" "$fixture/web/tests"
+        cp "$root/web/init/deneb-mdns.init" "$fixture/web/init/"
         cp "$root/web/tests/test_image_routes.cjs" "$fixture/web/tests/"
         cp -R "$root/ui/src" "$fixture/ui/"
     }
@@ -518,6 +534,14 @@ selftest() {
     seed mdns-off
     sed -i 's/^\([[:space:]]\{1,\}disabled_services="\)/\1deneb-mdns /' "$fixture/image/build.sh"
     expect_failure 'discovery off on the installed image' "listeners: the sources have 'udp/5353 deneb-mdns 0.0.0.0 off off'"
+
+    seed mdns-init-off
+    sed -i '/deneb\.mdns\.enabled/s/echo "1"/echo "0"/' "$fixture/web/init/deneb-mdns.init"
+    expect_failure 'discovery off by default in the init script' 'listeners: unreviewed mDNS startup rule'
+
+    seed mdns-config-off
+    printf '%s\n' 'config mdns "mdns"' '    option enabled "0"' >> "$fixture/image/packages/deneb-ui/files/deneb.config"
+    expect_failure 'discovery disabled in the shipped configuration' 'listeners: cannot confirm the mDNS init default'
 
     seed open-route
     sed -i 's|^\(    {"PUT",  "/api/v1/print_job/state",.*\),[[:space:]]*1},|\1, 0},|' "$fixture/web/src/api_http.c"
