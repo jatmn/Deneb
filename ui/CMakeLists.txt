@@ -535,14 +535,17 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(deneb-ui-watchdog-tests PROPERTIES TIMEOUT 15)
 
     add_executable(deneb-about-tests tests/test_about.c src/screens/screen_about.c
+        ../common/print/printer_identity.c
         ../common/print/print_state_rules.c ../common/print/print_string.c
         src/app_fonts.c src/locale.c src/fonts/deneb_font_i18n_12.c
         src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
     target_include_directories(deneb-about-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-about-tests PRIVATE DENEB_IMAGE_BOOT DENEB_RAM_PREVIEW
-        DENEB_OS_RELEASE="openwrt_release" LOCALE_DIR=".")
+        DENEB_OS_RELEASE="openwrt_release" LOCALE_DIR="."
+        DENEB_CLUSTER_UCI_CONFIG_DIR="." DENEB_CLUSTER_UCI_DELTA_DIR="."
+        DENEB_CLUSTER_UCI_OVERRIDE_DIR=".")
     target_link_libraries(deneb-about-tests PRIVATE deneb-lvgl m pthread)
-    target_link_options(deneb-about-tests PRIVATE -Wl,--wrap=read)
+    target_link_options(deneb-about-tests PRIVATE -Wl,--wrap=read,--wrap=popen,--wrap=pclose)
     add_test(NAME deneb-about-tests COMMAND deneb-about-tests)
 
     add_executable(deneb-touch-settings-tests tests/test_touch_settings.c
