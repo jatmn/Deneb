@@ -30,7 +30,7 @@
 }
 
 * { margin: 0; box-sizing: border-box; }
-html { scroll-padding-top: 80px; }
+html { scroll-padding: 80px 0 5px; }
 body {
     background: var(--bg);
     color: var(--text);
