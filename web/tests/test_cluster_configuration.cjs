@@ -84,6 +84,9 @@ async function checkPendingActions(socketPath, tmp) {
         await action('cancel', 409, id);
         await remove(id, 409);
     }
+    await action('continue', 409, guid + '/preview_image');
+    await action('cancel', 409, guid + '/preview_image');
+    await remove(guid + '/preview_image', 409);
     assert.equal(fs.readFileSync(file, 'utf8'), original);
     assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
     mark(marker);

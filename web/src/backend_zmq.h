@@ -33,6 +33,8 @@ bool backend_zmq_poll(void);
 const printer_state_t *backend_zmq_get_state(void);
 const char *backend_zmq_get_status_label(void);
 void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary);
+/* Invalidates job-scoped data even when the client skipped an idle report. */
+uint64_t backend_zmq_job_generation(void);
 void backend_zmq_get_printer_status_response(
     deneb_printer_status_response_t *status);
 int backend_zmq_has_active_job(void);

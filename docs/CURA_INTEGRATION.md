@@ -61,7 +61,10 @@ upload, and basic print-job actions:
 - `POST /cluster-api/v1/print_jobs/`
 - `PUT /cluster-api/v1/print_jobs/{uuid}/action`
 - `DELETE /cluster-api/v1/print_jobs/{uuid}`
-- `GET /cluster-api/v1/print_jobs/{uuid}/preview`
+- `GET /cluster-api/v1/print_jobs/{uuid}/preview_image` (also `/preview`)
+  returns the current local Cura UFP thumbnail as a 116×116 RGB565 bitmap.
+  The API keeps one preview in memory. A missing image, stale UUID or API
+  restart gives HTTP 404. The read is public like the cluster job list.
 
 The UM API v1-shaped web endpoints also include:
 

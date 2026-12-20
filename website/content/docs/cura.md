@@ -123,6 +123,12 @@ entry is selected when you want to send a job to Deneb.
 You do not need to start a print just to check that the plugin is installed
 and the printer is connected.
 
+Cura **Monitor** can show a thumbnail for the current local Cura upload
+if the UFP includes one. Anyone who can reach the printer's Cura interface
+can see that preview, even with a Web password. Use a trusted network.
+Restarting the printer's API clears the preview. A missing image does
+not mean the upload failed.
+
 ## If something does not work
 
 If Cura reports an upload failure, check **Monitor** and the printer

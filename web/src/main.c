@@ -707,6 +707,8 @@ static void *prepare_print_upload(void *unused)
 {
     (void)unused;
     const upload_request_t *request = preparation.upload->request;
+    preparation.files.cluster_upload = !strcmp(request->path, "/cluster-api/v1/print_jobs") ||
+                                       !strcmp(request->path, "/cluster-api/v1/print_jobs/");
 #ifdef DENEB_IMAGE_STORAGE
     if (deneb_sd_inspect(NULL, false) != DENEB_SD_READY) {
         preparation.prepared = 0;

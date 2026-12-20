@@ -49,6 +49,13 @@ static int pending_dispatch_job(void *ctx,
     return backend_zmq_send_job(plan);
 }
 
+static uint64_t job_generation;
+
+uint64_t backend_zmq_job_generation(void)
+{
+    return job_generation;
+}
+
 int backend_zmq_send_pending_instruction(const char *uuid, const char *instruction)
 {
     deneb_pending_job_dispatch_ops_t ops = {
@@ -653,6 +660,9 @@ bool backend_zmq_poll(void)
 
             if (status_fields_changed(&prev))
                 ++status_revision;
+            if (!prev.connected || (prev.native_active &&
+                (!state.native_active || strcmp(prev.uuid, state.uuid))))
+                ++job_generation;
             log_status_transition(&state);
         }
 
