@@ -366,6 +366,34 @@ Deneb.cmdAbort = function() {
     }
 };
 
+Deneb.setLight = function(off) {
+    var slider = document.getElementById('light-slider');
+    var output = document.getElementById('light-result');
+    var status = Deneb.ui.lastStatus;
+    if (!slider || Deneb.lightPending || !Deneb.ui.lightSupported(status) ||
+        !Deneb.ui.controlsAvailable(status)) return;
+    var value = off ? 0 : Number(slider.value);
+    if (!Number.isInteger(value) || value < 0 || value > 100) return;
+    var request = new window.AbortController();
+    var timer = setTimeout(function() { request.abort(); }, 10000);
+    Deneb.lightPending = true;
+    Deneb.ui.updateFrameLight(status);
+    function report(key, fallback) {
+        output.textContent = value + '% · ' + Deneb.i18n.t(key, fallback);
+    }
+    report('web.heat.sending', 'Sending…');
+    return Deneb.api.put('/printer/led/brightness', value, request.signal).then(function() {
+        report('web.light.accepted', 'Request accepted.');
+    }).catch(function(error) {
+        if (error && error.rejected) report('web.light.rejected', 'Request refused.');
+        else report('web.heat.unknown', 'Unconfirmed. Check the printer.');
+    }).finally(function() {
+        clearTimeout(timer);
+        Deneb.lightPending = false;
+        Deneb.ui.updateFrameLight(Deneb.ui.lastStatus);
+    });
+};
+
 Deneb.heaters = {};
 Deneb.sendHeat = function(sensor, cooldown) {
     var prior = Deneb.heaters[sensor];
