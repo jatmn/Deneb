@@ -48,6 +48,7 @@ uint32_t backend_status_expiry_wait_ms(uint32_t now)
 
 const screen_ops_t screen_print_conflict = {0};
 const screen_ops_t screen_notice = {.name = "notice.title"};
+bool plate_screen_poll(const char *current) { (void)current; return false; }
 static bool notice_waiting;
 static unsigned notice_checks;
 static unsigned notice_prompts;
