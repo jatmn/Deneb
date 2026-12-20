@@ -454,6 +454,8 @@ if (( installed )); then
        [[ -n $(find "$rootfs/mnt/sda1" -mindepth 1 -print -quit) ]]; then
         fail "missing installed USB print mount"
     fi
+    [[ $(readlink "$rootfs/usr/bin/unzip") == ../../bin/busybox ]] ||
+        fail "missing installed UFP extractor"
     # wifi.txt, eth.txt and material profiles come through the touchscreen's
     # own short read-only mounts. Nothing looks for them at a shared path.
     if ! grep -aFq -- '--usb-read' "$rootfs/usr/bin/deneb-ui" ||
