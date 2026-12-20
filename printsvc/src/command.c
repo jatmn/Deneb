@@ -20,6 +20,7 @@ static deneb_command_type_t command_type_from_verb(const char *verb)
     if (strcmp(verb, DENEB_COMMAND_VERB_PAUSE) == 0) return DENEB_COMMAND_PAUSE;
     if (strcmp(verb, DENEB_COMMAND_VERB_RESUME) == 0) return DENEB_COMMAND_RESUME;
     if (strcmp(verb, DENEB_COMMAND_VERB_CHECK_IDLE) == 0) return DENEB_COMMAND_CHECK_IDLE;
+    if (strcmp(verb, DENEB_COMMAND_VERB_CHECK_COLD) == 0) return DENEB_COMMAND_CHECK_COLD;
     if (strcmp(verb, DENEB_COMMAND_VERB_DISMISS_NOTICE) == 0) return DENEB_COMMAND_DISMISS_NOTICE;
     return DENEB_COMMAND_UNKNOWN;
 }
@@ -35,6 +36,7 @@ const char *deneb_command_type_name(deneb_command_type_t type)
         case DENEB_COMMAND_PAUSE: return DENEB_COMMAND_VERB_PAUSE;
         case DENEB_COMMAND_RESUME: return DENEB_COMMAND_VERB_RESUME;
         case DENEB_COMMAND_CHECK_IDLE: return DENEB_COMMAND_VERB_CHECK_IDLE;
+        case DENEB_COMMAND_CHECK_COLD: return DENEB_COMMAND_VERB_CHECK_COLD;
         case DENEB_COMMAND_DISMISS_NOTICE: return DENEB_COMMAND_VERB_DISMISS_NOTICE;
         default: return "UNKNOWN";
     }
@@ -118,7 +120,8 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
         memcpy(out->review, id, 64);
         return 0;
     }
-    if (out->type == DENEB_COMMAND_CHECK_IDLE || out->type == DENEB_COMMAND_DISMISS_NOTICE)
+    if (out->type == DENEB_COMMAND_CHECK_IDLE || out->type == DENEB_COMMAND_CHECK_COLD ||
+        out->type == DENEB_COMMAND_DISMISS_NOTICE)
         return strcmp(out->payload, "{}") == 0 ? 0 : -1;
     if (!strcmp(out->verb, DENEB_COMMAND_VERB_REVIEWED_JOB)) {
         /* Never downgrade a malformed touchscreen request to plain JOB. */

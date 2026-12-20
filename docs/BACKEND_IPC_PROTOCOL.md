@@ -84,6 +84,7 @@ lines that exceed the parser's bounds before dispatch.
 - PAUSE<{}                               - Pause print
 - RESUME<{}                              - Resume print
 - CHECK_IDLE<{}                          - Check for idle before clearing a queued job
+- CHECK_COLD<{}                          - Confirm cold idle under maintenance exclusion
 - DISMISS_NOTICE<{}                      - Forget the interrupted-print notice
 
 Cluster PAUSE, RESUME and ABORT requests carry `{"uuid":"<job UUID>"}`
@@ -91,6 +92,15 @@ in place of the empty object. The service returns `"status":"stale"` if
 the active UUID differs. CHECK_IDLE is a read-only service query. It
 returns OK only in Idle or Complete with no fault or active work. A busy
 reply uses the same stale status. Neither refusal changes the job.
+
+`CHECK_COLD` is read-only. It requires a live controller, both targets and
+heater outputs off, and both sensors above 0 and below 50 °C in one
+fresh Connect temperature report with its numbered acknowledgement.
+It refuses active, pending, manual, fault or undrained work. The caller
+holds the queue and exclusive maintenance locks. On installed builds
+maintenance blocks new commands that could start work. Stop and manual
+cancellation remain available. A restart owner can mark the maintenance
+lock in `/tmp` to keep work excluded until the next boot.
 
 `DISMISS_NOTICE` accepts only the payload `{}`. It forgets the
 interrupted-print notice, which status reports as `"printInterrupted":true`,

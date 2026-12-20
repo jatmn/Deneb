@@ -14,6 +14,7 @@
 #define DENEB_COMMAND_VERB_PAUSE "PAUSE"
 #define DENEB_COMMAND_VERB_RESUME "RESUME"
 #define DENEB_COMMAND_VERB_CHECK_IDLE "CHECK_IDLE"
+#define DENEB_COMMAND_VERB_CHECK_COLD "CHECK_COLD"
 /* Removes the interrupted-print notice. Never resumes, moves or heats. */
 #define DENEB_COMMAND_VERB_DISMISS_NOTICE "DISMISS_NOTICE"
 
