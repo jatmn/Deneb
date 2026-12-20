@@ -3365,6 +3365,29 @@ static void test_status_payload_filename_resolution(void)
     assert(retained[0] == '\0');
 }
 
+static void test_media_filename(void)
+{
+    deneb_backend_status_state_t state = {0};
+    char retained[128] = "";
+    assert(!deneb_status_state_apply_json(&state, NULL,
+        "{\"file\":\"" DENEB_PRINT_JOB_USB_SCAN_DIR "/Lenses/Macro Lens.GCODE\","
+        "\"source\":\"USB\",\"denebActive\":true,\"req\":\"JOB\"}",
+        retained, sizeof(retained), NULL, 1));
+    assert(!strcmp(state.filename, "Macro Lens.GCODE"));
+    const char *reports[] = {
+        "{\"file\":\"unknown_macro.gcode\",\"source\":\"USB\",\"req\":\"PREHEATING\"}",
+        "{\"file\":\"another_macro.gcode\",\"source\":\"local\",\"denebActive\":true}",
+        "{\"file\":\"" DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD "\",\"source\":\"USB\",\"denebActive\":true}",
+        "{\"file\":\"/home/cygnus/marlindriver/gcode/internal_macro.gcode\","
+        "\"source\":\"USB\",\"denebActive\":true}"
+    };
+    for (size_t i = 0; i < sizeof(reports) / sizeof(*reports); ++i) {
+        assert(!deneb_status_state_apply_json(&state, NULL, reports[i],
+            retained, sizeof(retained), NULL, 1));
+        assert(!strcmp(state.filename, "Macro Lens.GCODE"));
+    }
+}
+
 static void test_status_payload_pending_file_opens(void)
 {
     deneb_status_filename_context_t curr = {0};
@@ -9367,6 +9390,7 @@ int main(int argc, char **argv)
     test_printer_status_response();
     test_json_field_helpers();
     test_status_payload_filename_resolution();
+    test_media_filename();
     test_status_payload_pending_file_opens();
     test_gcode_command_helpers();
     test_frame_light_helpers();

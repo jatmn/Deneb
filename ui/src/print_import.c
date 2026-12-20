@@ -135,7 +135,7 @@ bool print_import_plan(const char *leaf, deneb_print_job_upload_storage_plan_t *
     } else if (!deneb_print_job_file_has_extension(leaf, ".gcode")) {
         return false;
     }
-    return print_saved_leaf(leaf) && deneb_print_file_is_candidate(leaf) &&
+    return print_saved_leaf(leaf) && !deneb_print_file_is_motion_macro(leaf) &&
            !deneb_print_job_file_upload_storage_plan(leaf, plan) && !strcmp(leaf, plan->filename);
 }
 
