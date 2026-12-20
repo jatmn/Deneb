@@ -149,7 +149,7 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
     for (;;) {
         int n = deneb_serial_read_line(runtime->serial, line, sizeof(line));
         if (n < 0) {
-            runtime->status->cold_report = false;
+            deneb_status_invalidate_probe(runtime->status);
             if ((manual_pending || deneb_status_has_active_print(runtime->status)) &&
                 !runtime->status->fault &&
                 runtime->status->state != DENEB_PRINT_STATE_ERROR) {

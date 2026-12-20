@@ -119,7 +119,9 @@ reply uses the same stale status. Neither refusal changes the job.
 `CHECK_COLD` is read-only. It requires a live controller, both targets and
 heater outputs off, and both sensors above 0 and below 50 °C in one
 fresh Connect temperature report with its numbered acknowledgement.
-It refuses active, pending, manual, fault or undrained work. The caller
+Unread controller input, including a partial line, prevents clearance.
+A link error invalidates the sample and any outstanding temperature probe.
+The service refuses active, pending, manual, fault or undrained work. The caller
 holds the queue and exclusive maintenance locks. On installed builds
 maintenance blocks new commands that could start work. Stop and manual
 cancellation remain available. A restart owner can mark the maintenance

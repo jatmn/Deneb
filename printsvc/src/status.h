@@ -83,6 +83,15 @@ typedef struct {
     bool print_interrupted_known;
 } deneb_status_t;
 
+/* Neither the cached reading nor a late reply to an outstanding M105
+ * can establish cold idle across a link error. */
+static inline void deneb_status_invalidate_probe(deneb_status_t *s)
+{
+    s->cold_report = false;
+    s->material_sample_ms = 0;
+    s->material_probe_ms = 0;
+}
+
 void deneb_status_init(deneb_status_t *status);
 uint64_t deneb_status_file_refusal_id(const deneb_status_t *status);
 const char *deneb_status_state_name(deneb_print_state_t state);
