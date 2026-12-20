@@ -12,6 +12,7 @@
 #include "api_print_job.h"
 #include "backend_zmq.h"
 #include "diagnostics_export.h"
+#include "json_writer.h"
 #include "sd_card.h"
 #include "web_pairing.h"
 
@@ -65,12 +66,37 @@ static void read_settings(http_response_t *resp)
     }
     int ssh = deneb_ssh_running();
     char buf[192];
-    snprintf(buf, sizeof(buf),
-             "{\"ssh\":%s,\"data_mib\":%llu,\"logs_mib\":%llu,\"format\":%s}",
-             ssh < 0 ? "null" : ssh ? "true" : "false", data, logs,
-             deneb_sd_format_supported() ? "true" : "false");
-    api_http_set_body_str(resp, buf);
+    json_writer_t w;
+    json_init(&w, buf, sizeof(buf));
+    json_obj_open(&w);
+    if (ssh < 0) json_null(&w, "ssh");
+    else json_bool(&w, "ssh", ssh);
+    json_int(&w, "data_mib", data);
+    json_int(&w, "logs_mib", logs);
+    json_bool(&w, "format", deneb_sd_format_supported());
+#ifndef DENEB_RAM_PREVIEW
+    if (deneb_web_pages_enabled() == 1) {
+        int reject_jobs = deneb_reject_job_warnings();
+        if (reject_jobs < 0) json_null(&w, "reject_job_warnings");
+        else json_bool(&w, "reject_job_warnings", reject_jobs);
+    }
+#endif
+    json_obj_close(&w);
+    api_http_set_body(resp, buf, json_len(&w));
 }
+
+#ifndef DENEB_RAM_PREVIEW
+void api_admin_job_policy_put(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (!strcmp(req->body, "on"))
+        resp->admin_action = ADMIN_REJECT_WARNINGS;
+    else if (!strcmp(req->body, "off"))
+        resp->admin_action = ADMIN_ALLOW_WARNINGS;
+    else
+        reject(resp, 400);
+}
+#endif
 
 void api_upload_reserve_post(const http_request_t *req, http_response_t *resp)
 {
@@ -357,6 +383,22 @@ void api_admin_execute(http_response_t *resp)
     case ADMIN_RESERVE:
         reserve_upload(resp);
         return;
+#ifndef DENEB_RAM_PREVIEW
+    case ADMIN_REJECT_WARNINGS:
+    case ADMIN_ALLOW_WARNINGS: {
+        if (deneb_web_pages_enabled() != 1) {
+            reject(resp, 403);
+            return;
+        }
+        bool enabled = resp->admin_action == ADMIN_REJECT_WARNINGS;
+        saved = deneb_set_reject_job_warnings(enabled);
+        if (!saved) break;
+        api_http_set_body_str(resp, enabled ?
+            "{\"saved\":true,\"reject_job_warnings\":true}" :
+            "{\"saved\":true,\"reject_job_warnings\":false}");
+        return;
+    }
+#endif
     case ADMIN_STORAGE:
         read_storage(resp);
         return;

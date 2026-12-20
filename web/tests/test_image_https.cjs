@@ -360,6 +360,12 @@ touch changed
     const jog = (method, value) => request(true, admin + '/jog', method, value,
         { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await jog('POST', 'feed')).status, 403);
+    const policy = path.join(root, 'etc/deneb/reject-job-warnings');
+    const setPolicy = (value, headers = {}, tls = true) => request(tls, admin + '/reject-job-warnings',
+        'PUT', value, {...web, 'Content-Type': 'text/plain', ...headers});
+    const readPolicy = async (headers = {}) =>
+        JSON.parse((await request(true, admin, 'GET', '', {...web, ...headers})).data).reject_job_warnings;
+    assert.equal((await setPolicy('on')).status, 403);
     const diagnostics = admin + '/diagnostics';
     const wifi = (body, headers = {}, secure = true) =>
         request(secure, admin + '/wifi', 'PUT', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
@@ -593,6 +599,30 @@ touch changed
     // Reformat: HTTPS only, an explicit prepare step, and a confirmation.
     // This fixture, like every image build, has no block-device backend.
     assert.equal(JSON.parse((await request(true, admin)).data).format, false);
+    assert.equal(await readPolicy(), false);
+    for (const tls of [false, null]) assert.equal((await setPolicy('on', {}, tls)).status, 403);
+    for (const invalid of ['', 'ON', '1', 'on\n', 'off\0on'])
+        assert.equal((await setPolicy(invalid)).status, 400);
+    assert.equal((await setPolicy('on', {'Content-Type': 'application/json'})).status, 400);
+    fs.writeFileSync(path.join(root, 'fail-worker-start'), '');
+    const unstarted = await setPolicy('on');
+    assert.equal(unstarted.status, 503);
+    assert.equal(JSON.parse(unstarted.data).outcome, 'rejected');
+    assert.equal(fs.existsSync(policy), false);
+    fs.writeFileSync(policy, 'invalid\n', {mode: 0o600});
+    assert.equal(await readPolicy(), null);
+    const blockedWrite = path.join(root, 'etc/deneb/.reject-job-warnings.tmp');
+    fs.mkdirSync(blockedWrite);
+    const notSaved = await setPolicy('on');
+    assert.equal(notSaved.status, 503);
+    assert.deepEqual(JSON.parse(notSaved.data), {outcome: 'unknown'});
+    assert.equal(fs.readFileSync(policy, 'utf8'), 'invalid\n');
+    fs.rmdirSync(blockedWrite);
+    const strict = await setPolicy('on');
+    assert.equal(strict.status, 200);
+    assert.deepEqual(JSON.parse(strict.data), {saved: true, reject_job_warnings: true});
+    assert.equal(fs.readFileSync(policy, 'utf8'), '1\n');
+    assert.equal(await readPolicy(), true);
     for (const [secure, headers] of [[false, {}], [false, {'X-Deneb-HTTPS': '1'}]]) {
         assert.equal((await sdFormat('POST', 'prepare', secure, headers)).status, 403);
         assert.equal((await sdFormat('PUT', confirmation, secure, headers)).status, 403);
@@ -647,6 +677,8 @@ touch changed
         assert.equal(spawnSync(pages, [visible ? 'on' : 'off'], { cwd: root }).status, 0);
         assert.equal((await request(true, '/index.html')).status, visible ? 200 : 404);
         assert.equal((await request(true, admin)).status, 200);
+        assert.equal(await readPolicy(), visible ? true : undefined);
+        if (!visible) assert.equal((await setPolicy('off')).status, 403);
         assert.equal((await request(false, cluster)).data, '[]');
     }
     // Use the installed configuration. All four TLS streams must coexist
@@ -699,6 +731,7 @@ touch changed
     // The helper is waiting for this test. No response can depend on its exit.
     const busy = await request(true, admin);
     assert.equal(busy.status, 503);
+    assert.equal((await setPolicy('off')).status, 503);
     assert.equal(JSON.parse(busy.data).outcome, 'rejected');
     const keepalive = Promise.all(streams.map(stream => once(stream, 'data')));
     const [rest, cura] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
@@ -768,6 +801,14 @@ touch changed
     assert.equal((await release('check', true, {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '....');
     assert.equal((await wifi(fixture)).status, 401);
+    for (const headers of [{}, {Authorization: 'Bearer invalid'}])
+        assert.equal((await setPolicy('off', headers)).status, 401);
+    assert.equal(await readPolicy(session), true, 'policy must survive API restart');
+    const restoreWarnings = await setPolicy('off', session);
+    assert.equal(restoreWarnings.status, 200);
+    assert.deepEqual(JSON.parse(restoreWarnings.data), {saved: true, reject_job_warnings: false});
+    assert.equal(await readPolicy(session), false);
+    assert.equal(fs.readFileSync(policy, 'utf8'), '0\n');
     assert.equal((await request(true, diagnostics)).status, 401);
     for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
         const denied = await request(true, jobs, 'GET', '', headers);

@@ -108,6 +108,9 @@ static const api_route_t routes[] = {
 #endif
     {"PUT",  "/api/v1/deneb/admin/ssh",                            api_admin_ssh_put,         1},
     {"PUT",  "/api/v1/deneb/admin/password",                       api_admin_password_put,    1},
+#ifndef DENEB_RAM_PREVIEW
+    {"PUT",  "/api/v1/deneb/admin/reject-job-warnings",            api_admin_job_policy_put,  1},
+#endif
     {"PUT",  "/api/v1/deneb/admin/wifi",                           api_admin_wifi_put,        1},
     {"GET",  "/api/v1/deneb/admin/diagnostics",                    api_admin_diagnostics_get, 1},
     {"POST", "/api/v1/deneb/admin/format",                         api_admin_format_post,     1},
