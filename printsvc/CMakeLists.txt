@@ -398,6 +398,11 @@ if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
     add_executable(deneb-slicer-preflight tools/slicer_preflight.c src/gcode_report.c
         src/gcode_rewrite.c)
     target_include_directories(deneb-slicer-preflight PRIVATE src ../common/print)
+    add_executable(deneb-slicer-replay-tests tests/test_slicer_replay.c)
+    target_compile_options(deneb-slicer-replay-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-slicer-replay-tests PRIVATE deneb-printsvc-core)
+    add_test(NAME deneb-slicer-replay-tests COMMAND deneb-slicer-replay-tests)
+    set_tests_properties(deneb-slicer-replay-tests PROPERTIES TIMEOUT 10)
     if(SH_EXECUTABLE)
         add_test(NAME deneb-slicer-preflight-tests COMMAND "${SH_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_slicer_preflight.sh"
