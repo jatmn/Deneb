@@ -51,6 +51,8 @@
   "web.wifi.reload": "Saved, but Wi-Fi could not restart. Check the printer.",
   "web.wifi.unconfirmed": "Save unconfirmed. Check the printer before trying again.",
   "web.diagnostics": "Download redacted diagnostics",
+  "web.sound.label": "Touch sounds",
+  "web.sound.help": "Play a short tone for taps, swipes and slider changes on the printer.",
   "web.ssh.allow": "Allow SSH logins",
   "web.release.check": "Check for update",
   "web.release.info": "Contact deneb3d.dev once. No firmware is installed.",

@@ -51,6 +51,8 @@
   "web.wifi.reload": "Enregistré, mais le Wi-Fi n’a pas redémarré. Vérifiez l’imprimante.",
   "web.wifi.unconfirmed": "Enregistrement non confirmé. Vérifiez l’imprimante avant de réessayer.",
   "web.diagnostics": "Télécharger le diagnostic anonymisé",
+  "web.sound.label": "Sons tactiles",
+  "web.sound.help": "Émettre un son bref en touchant l’écran, en balayant ou en déplaçant un curseur sur l’imprimante.",
   "web.ssh.allow": "Autoriser les connexions SSH",
   "web.release.check": "Rechercher une mise à jour",
   "web.release.info": "Une requête à deneb3d.dev sans installation.",
