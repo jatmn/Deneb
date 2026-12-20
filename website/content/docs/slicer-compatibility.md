@@ -102,10 +102,10 @@ Before homing or heating for a print, Deneb refuses files containing
 commands it may give only the line number. Check the slicer's start and
 end G-code and profile settings, then export the job again.
 
-On builds with **Settings → G-code warnings**, **Reject job** refuses
-files with other commands outside the checked set, such as `G28`, `M73`
-or `M204`, before homing or heating. Changing this setting applies to
-the next file check. It never permits a command listed above.
+If the printer is configured to reject warnings, Deneb also refuses
+files with commands outside the checked set, such as `G28`, `M73` or
+`M204`, before homing or heating. It checks this policy for each new
+file. The commands listed above are always refused.
 
 In the default **Warn** mode Deneb sends those other commands and
 writes the first one and its line to the printer's system
