@@ -526,6 +526,52 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
     Object.assign(context.Deneb.i18n, {strings, lang});
 }
 
+function checkCancelFocus() {
+    const header = {offsetHeight: 138};
+    const style = {};
+    const listeners = {};
+    let resize;
+    const document = {
+        body: {hasAttribute: () => false},
+        documentElement: {style},
+        querySelector: selector => selector === 'header' ? header : null,
+        addEventListener(type, listener) { listeners[type] = listener; }
+    };
+    const dashboard = {
+        document, location: {hash: '#/control'}, addEventListener() {},
+        CSS: {supports: selector => selector === 'selector(:focus-visible)'},
+        ResizeObserver: class {
+            constructor(callback) { this.callback = callback; }
+            observe(target) { assert.equal(target, header); resize = this.callback; }
+        },
+        Deneb: {
+            api: {get: async () => ({setup_complete: true}), connectSSE() {}, onStatus() {}, pollStatus() {}},
+            i18n: {load() {}}, ui
+        }
+    };
+    dashboard.window = dashboard;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), dashboard);
+    listeners.DOMContentLoaded();
+    assert.equal(fields['cancel-notice'].hidden, false);
+    assert.equal(fields['cancel-dismiss'].hidden, false);
+    assert.equal(fields['pause-print-btn'].disabled, false);
+
+    // Tab from Dismiss to Pause with the timeout notice still expanded.
+    document.activeElement = {...fields['cancel-dismiss'], matches: () => false};
+    resize();
+    const scrolls = [];
+    document.activeElement = {
+        ...fields['pause-print-btn'],
+        matches: selector => selector.includes('main :focus-visible'),
+        scrollIntoView({block, inline}) { scrolls.push([style.scrollPaddingTop, block, inline]); }
+    };
+    listeners.focusin();
+    assert.deepEqual(scrolls, [['143px', 'nearest', 'nearest']]);
+    header.offsetHeight = 118; // Rotate while Pause still has focus.
+    resize();
+    assert.deepEqual(scrolls[1], ['123px', 'nearest', 'nearest']);
+}
+
 async function checkRecovery(app) {
     context.window.AbortController = AbortController;
     context.setTimeout = setTimeout;
@@ -648,6 +694,8 @@ async function checkRecovery(app) {
     assert.equal(fields['abort-print-btn'].disabled, false);
     assert.equal(fields['cancel-dismiss'].hidden, false);
     assert.equal(cancelledResult.textContent, app.i18n.t('web.control.cancel_unknown'));
+    checkCancelFocus();
+    ui.currentPage = 'status';
     for (const [response, key] of [
         [{}, 'cancel_unknown'], [{message: 'invalid'}, 'cancel_unknown'],
         [{accepted: true, queue_cleared: false}, 'cancel_queue']
