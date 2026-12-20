@@ -3255,12 +3255,14 @@ static void test_printer_status_response(void)
     assert(strcmp(json, "{\"GUID\":\"\",\"guid\":\"\","
                         "\"length_remaining\":-1}") == 0);
     assert(deneb_printer_status_response_format_um_led(
-               json, sizeof(json)) > 0);
+               35, json, sizeof(json)) > 0);
     assert(strcmp(json, "{\"hue\":0.0,\"saturation\":0.0,"
-                        "\"brightness\":100.0}") == 0);
+                        "\"brightness\":35.0}") == 0);
     assert(deneb_printer_status_response_format_um_led_brightness(
-               json, sizeof(json)) > 0);
-    assert(strcmp(json, "100") == 0);
+               0, json, sizeof(json)) > 0);
+    assert(strcmp(json, "0") == 0);
+    assert(deneb_printer_status_response_format_um_led(-1, json, sizeof(json)) < 0);
+    assert(deneb_printer_status_response_format_um_led_brightness(101, json, sizeof(json)) < 0);
     assert(deneb_printer_status_response_format_um_led_hue(
                json, sizeof(json)) > 0);
     assert(strcmp(json, "0") == 0);
