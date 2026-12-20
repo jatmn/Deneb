@@ -8,11 +8,14 @@
 #define clock_gettime test_clock_gettime
 #define fopen test_fopen
 #define sysconf test_sysconf
+/* Static musl ships syslog with openlog and closelog in the same object. */
+#define syslog test_syslog
 #define usleep test_usleep
 #define main deneb_main
 #include "../src/main.c"
 #undef main
 #undef usleep
+#undef syslog
 #undef sysconf
 #undef fopen
 #undef clock_gettime
@@ -34,7 +37,7 @@ long test_sysconf(int key)
     return 4096;
 }
 
-void syslog(int level, const char *format, ...)
+void test_syslog(int level, const char *format, ...)
 {
     assert(level == LOG_WARNING);
     va_list args;
