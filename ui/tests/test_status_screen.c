@@ -71,6 +71,98 @@ static void assert_label(lv_obj_t *label, const char *text)
     assert(strcmp(lv_label_get_text(label), text) == 0);
 }
 
+#ifndef DENEB_STATUS_ONLY
+static unsigned acknowledgements;
+static int ack_result;
+
+int backend_ack_file_refusal(uint64_t id)
+{
+    assert(id == UINT64_MAX && id == observed.file_refusal_id);
+    acknowledgements++;
+    return ack_result;
+}
+
+static lv_obj_t *open_refusal(void)
+{
+    lv_obj_send_event(state_badge, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "refusal.title"));
+    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
+    assert_label(lv_obj_get_child(page, 0), observed.error_detail);
+    lv_obj_t *ack = lv_obj_get_child(page, -1);
+    assert_label(lv_obj_get_child(ack, 0), "refusal.ack");
+    assert(lv_obj_get_y(ack) + lv_obj_get_height(ack) <= lv_obj_get_content_height(page));
+    return ack;
+}
+
+static void check_refusal(lv_display_t *display)
+{
+    printer_state_t idle = observed;
+    observed.has_error = true;
+    strcpy(observed.error_key, "command_fault");
+    strcpy(observed.error_category, "command");
+    strcpy(observed.error_detail, "Line 21: unreviewed G-code");
+    tick(display);
+    lv_obj_send_event(state_badge, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "error.title")); /* No ID. */
+    screen_mgr_pop();
+
+    observed.file_refusal_id = 123;
+    tick(display);
+    lv_obj_t *ack = open_refusal();
+    observed.file_refusal_id = UINT64_MAX; /* Identical text, different check. */
+    lv_obj_send_event(ack, LV_EVENT_CLICKED, NULL);
+    assert(screen_mgr_depth() == 1 && !acknowledgements);
+    ack = open_refusal();
+    observed.connected = false;
+    tick(display);
+    assert(screen_mgr_depth() == 1 && !acknowledgements);
+    observed.connected = true;
+    tick(display);
+    ack = open_refusal();
+    assert(!lv_obj_has_state(ack, LV_STATE_DISABLED));
+    screen_mgr_pop();
+    assert(observed.has_error && !acknowledgements);
+
+    ack = open_refusal();
+    ack_result = DENEB_COMMAND_UNCONFIRMED;
+    lv_obj_send_event(ack, LV_EVENT_CLICKED, NULL);
+    tick(display);
+    assert_label(lv_obj_get_child(lv_obj_get_parent(ack), 1), "refusal.unconfirmed");
+    lv_obj_send_event(ack, LV_EVENT_CLICKED, NULL);
+    screen_mgr_pop();
+    ack = open_refusal();
+    assert(lv_obj_has_state(ack, LV_STATE_DISABLED) && acknowledgements == 1);
+    observed.last_update_ms++;
+    tick(display);
+    assert(lv_obj_has_state(ack, LV_STATE_DISABLED) && acknowledgements == 1);
+    screen_mgr_pop();
+    ack = open_refusal();
+    ack_result = DENEB_COMMAND_STALE;
+    lv_obj_send_event(ack, LV_EVENT_CLICKED, NULL);
+    assert_label(lv_obj_get_child(lv_obj_get_parent(ack), 1), "refusal.failed");
+    observed.last_update_ms++;
+    screen_mgr_pop();
+    ack = open_refusal();
+    ack_result = 0;
+    lv_obj_send_event(ack, LV_EVENT_CLICKED, NULL);
+    tick(display);
+    assert_label(lv_obj_get_child(lv_obj_get_parent(ack), 1), "refusal.wait");
+    assert(observed.has_error && acknowledgements == 3);
+    observed.file_refusal_id = 0;
+    strcpy(observed.error_key, "thermal_fault");
+    strcpy(observed.error_category, "thermal");
+    tick(display);
+    assert(screen_mgr_depth() == 1 && observed.has_error);
+    lv_obj_send_event(state_badge, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "error.title"));
+    screen_mgr_pop();
+    assert(observed.has_error && acknowledgements == 3);
+    observed = idle;
+    tick(display);
+    assert(screen_mgr_depth() == 1 && !pauses && !resumes && !stops);
+}
+#endif
+
 static void assert_steady(lv_display_t *display)
 {
     /* Finish any style transition from entering this state before sampling. */
@@ -126,6 +218,9 @@ int main(void)
     tick(display);
     assert_label(state_label, "status.idle");
     assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
+#ifndef DENEB_STATUS_ONLY
+    check_refusal(display);
+#endif
     observed.nozzle_temp_cur = 21.4f;
     assert_steady(display);
 

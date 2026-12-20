@@ -180,6 +180,13 @@ keeps the slider setting visible to the right of the arrow. If the link
 to the print service drops, both screens hide both readings. A reported
 zero still appears as **0 °C**.
 
+If Deneb refuses a file before printing, tap **Error - tap for details**
+on **Status**. When **File refused** appears, read the reason and tap
+**Acknowledge** to clear only that message. **Back** leaves it in place.
+If the request fails or is unconfirmed, check **Status** again. Deneb
+does not retry or start a print. Correct the file before selecting it
+again. Printer faults have no **Acknowledge** button.
+
 If an amber **G-code** button appears on **Status**, tap it to see the
 first command outside the reviewed set, its line, the reason and the
 number of affected lines. The [example warning](/images/screens/job-warning.png)

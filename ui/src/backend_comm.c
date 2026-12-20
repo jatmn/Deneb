@@ -777,3 +777,17 @@ void backend_deinit(void)
 }
 
 #endif /* BACKEND_COMM_STUB */
+
+#ifndef DENEB_STATUS_ONLY
+int backend_ack_file_refusal(uint64_t shown)
+{
+    /* Drain pending status and expire a lost link before submitting the ID.
+     * The service checks it again when it processes the request. */
+    backend_poll();
+    if (!shown || !state.connected || state.file_refusal_id != shown)
+        return DENEB_COMMAND_STALE;
+    char payload[21];
+    snprintf(payload, sizeof(payload), "%" PRIu64, shown);
+    return backend_send_command(DENEB_COMMAND_VERB_ACK_FILE_REFUSAL, payload);
+}
+#endif

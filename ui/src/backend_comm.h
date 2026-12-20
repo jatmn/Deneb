@@ -99,6 +99,11 @@ int backend_send_command(const char *cmd, const char *args_json);
 int backend_abort_print(void);
 int backend_cancel_manual(uint64_t operation);
 
+#ifndef DENEB_STATUS_ONLY
+/* Acknowledge only the file refusal shown to the operator. */
+int backend_ack_file_refusal(uint64_t shown);
+#endif
+
 /**
  * Force-stop the current print, cool down nozzle/bed, and home axes.
  */
