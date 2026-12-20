@@ -75,7 +75,8 @@ Deneb.init = function() {
 Deneb.route = function() {
     var hash = window.location.hash || '#/status';
     var page = hash.replace('#/', '') || 'status';
-    if (Deneb.ramPreview && page !== 'about') page = 'status';
+    if (!Object.prototype.hasOwnProperty.call(Deneb.ui.pages, page) ||
+        (Deneb.ramPreview && page !== 'about')) page = 'status';
     if (Deneb.ui.pages[page]) {
         Deneb.ui.showPage(page);
         /* Load page-specific data */
@@ -106,7 +107,7 @@ Deneb.showPairing = function(data) {
 };
 
 Deneb.settingsRead = 0;
-Deneb.loadSettings = function() {
+Deneb.loadSettings = function(savedCard) {
     var toggle = document.getElementById('auth-toggle');
     if (!toggle || Deneb.savingAccess) return;
     var read = ++Deneb.settingsRead;
@@ -115,9 +116,9 @@ Deneb.loadSettings = function() {
     retry.hidden = true;
     var ssh = document.getElementById('ssh-card');
     var sound = document.getElementById('sound-card');
-    if (sound) sound.hidden = true;
+    if (sound && sound !== savedCard) sound.hidden = true;
     var policy = document.getElementById('policy-card');
-    if (policy) policy.hidden = true;
+    if (policy && policy !== savedCard) policy.hidden = true;
     var restart = document.getElementById('restart-card');
     if (restart) restart.hidden = true;
     var release = document.getElementById('release-card');
@@ -147,6 +148,7 @@ Deneb.loadSettings = function() {
             if (sound && typeof state.touch_sound === 'boolean') {
                 var buttonSound = document.getElementById('sound-toggle');
                 buttonSound.setAttribute('aria-pressed', String(state.touch_sound));
+                buttonSound.setAttribute('aria-disabled', 'false');
                 buttonSound.disabled = false;
                 sound.hidden = false;
             } else if (state.touch_sound === null) {
@@ -155,6 +157,7 @@ Deneb.loadSettings = function() {
             if (policy && typeof state.reject_job_warnings === 'boolean') {
                 var policyButton = document.getElementById('policy-toggle');
                 policyButton.setAttribute('aria-pressed', String(state.reject_job_warnings));
+                policyButton.setAttribute('aria-disabled', 'false');
                 policyButton.disabled = false;
                 policy.hidden = false;
             } else if (state.reject_job_warnings === null) {
@@ -273,6 +276,7 @@ Deneb.savePreference = function(id, route, field) {
     var card = document.getElementById(id + '-card');
     var toggle = document.getElementById(id + '-toggle');
     if (!card || card.hidden || !toggle || toggle.disabled || Deneb.savingAccess ||
+            toggle.getAttribute('aria-disabled') === 'true' ||
             window.location.protocol !== 'https:') return;
     var result = document.getElementById(id + '-result');
     var enabled = toggle.getAttribute('aria-pressed') !== 'true';
@@ -280,7 +284,9 @@ Deneb.savePreference = function(id, route, field) {
     var controller = new window.AbortController();
     var timer = window.setTimeout(function() { controller.abort(); }, 10000);
     Deneb.settingsRead++;
-    Deneb.savingAccess = toggle.disabled = true;
+    // Keep the switch focusable while the write and read-back block repeat input.
+    Deneb.savingAccess = true;
+    toggle.setAttribute('aria-disabled', 'true');
     result.textContent = Deneb.i18n.t('web.files.busy');
     return Deneb.api.put('/deneb/admin/' + route, enabled ? 'on' : 'off', controller.signal).then(function(data) {
         if (!data || data.saved !== true || data[field] !== enabled) throw Error();
@@ -291,7 +297,10 @@ Deneb.savePreference = function(id, route, field) {
         window.clearTimeout(timer);
         Deneb.savingAccess = false;
         // Read the shared preference again. An ambiguous write is never replayed.
-        return Deneb.loadSettings();
+        return Deneb.loadSettings(card);
+    }).finally(function() {
+        // An unavailable preference stays hidden until a successful retry.
+        if (toggle.getAttribute('aria-disabled') === 'true') card.hidden = true;
     });
 };
 
@@ -375,6 +384,7 @@ Deneb.formatCard = function() {
 };
 
 Deneb.loadJobs = function() {
+    var snapshot = Deneb.ui.lastStatus;
     if (Deneb.network) Deneb.network.loadUpload();
     // A refresh during a read needs a later snapshot. Never let replies
     // arrive out of order and restore an old pending decision.
@@ -383,7 +393,14 @@ Deneb.loadJobs = function() {
         return;
     }
     Deneb.readingJobs = true;
+    // Only a read begun after the reply can offer the same choice again.
+    var choices = Deneb.ui.conflictChoices;
+    Object.keys(choices).forEach(function(id) {
+        if (choices[id].done) delete choices[id];
+    });
     Deneb.api.get('/deneb/print_jobs').then(function(data) {
+        // History is still useful if a new status superseded the current job.
+        if (Deneb.ui.lastStatus !== snapshot) data.current = null;
         Deneb.ui.updateJobsPage(data);
     }).catch(function() {
         Deneb.ui.updateJobsPage({readFailed: true});
@@ -398,13 +415,31 @@ Deneb.loadJobs = function() {
 
 /* Commands */
 Deneb.cmd = function(action) {
-    Deneb.api.request('PUT', '/print_job/state', action).then(function() {
+    if (!Deneb.ui.printActionAllowed(action)) return;
+    var command = Deneb.printCommand = {action: action, pending: true, state: Deneb.ui.lastStatus.status};
+    var request = new window.AbortController();
+    var timer = setTimeout(function() { request.abort(); }, 10000);
+    Deneb.ui.updateMotionState();
+    return Deneb.api.request('PUT', '/print_job/state', action, request.signal).then(function(reply) {
+        command.accepted = reply && reply.message === 'OK';
+    }).catch(function() {
+        // A refusal and a lost reply can both leave the action unconfirmed.
+        command.accepted = false;
+    }).finally(function() {
+        clearTimeout(timer);
+        command.pending = false;
+        if (command.accepted || command.superseded) Deneb.printCommand = null;
+        if (Deneb.ui.currentPage === 'control') Deneb.ui.updateMotionState();
         Deneb.api.pollStatus();
     });
 };
 
 Deneb.cmdAbort = function() {
     if (confirm(Deneb.i18n.t('web.control.confirm_abort') || 'Cancel the print?')) {
+        // Never wait for Pause or Resume before sending Cancel.
+        if (Deneb.printCommand && Deneb.printCommand.pending) Deneb.printCommand.superseded = true;
+        else Deneb.printCommand = null;
+        if (Deneb.ui.currentPage === 'control') Deneb.ui.updateMotionState();
         Deneb.api.request('PUT', '/print_job/state', 'abort').then(function(reply) {
             if (reply && reply.message && reply.message !== 'OK')
                 Deneb.ui.showError(reply.message);
@@ -415,24 +450,80 @@ Deneb.cmdAbort = function() {
     }
 };
 
+Deneb.setLight = function(off) {
+    var slider = document.getElementById('light-slider');
+    var output = document.getElementById('light-result');
+    var status = Deneb.ui.lastStatus;
+    if (!slider || Deneb.lightPending || !Deneb.ui.lightSupported(status) ||
+        !Deneb.ui.controlsAvailable(status)) return;
+    var value = off ? 0 : Number(slider.value);
+    if (!Number.isInteger(value) || value < 0 || value > 100) return;
+    var request = new window.AbortController();
+    var timer = setTimeout(function() { request.abort(); }, 10000);
+    Deneb.lightPending = true;
+    Deneb.ui.updateFrameLight(status);
+    function report(key, fallback) {
+        output.textContent = value + '% · ' + Deneb.i18n.t(key, fallback);
+    }
+    report('web.heat.sending', 'Sending…');
+    return Deneb.api.put('/printer/led/brightness', value, request.signal).then(function() {
+        report('web.light.accepted', 'Request accepted.');
+    }).catch(function(error) {
+        if (error && error.rejected) report('web.light.rejected', 'Request refused.');
+        else report('web.heat.unknown', 'Unconfirmed. Check the printer.');
+    }).finally(function() {
+        clearTimeout(timer);
+        Deneb.lightPending = false;
+        Deneb.ui.updateFrameLight(Deneb.ui.lastStatus);
+    });
+};
+
+Deneb.heaters = {};
+Deneb.sendHeat = function(sensor, cooldown) {
+    var prior = Deneb.heaters[sensor];
+    var input = document.getElementById(sensor + '-val');
+    var output = document.getElementById(sensor + '-result');
+    var bed = sensor === 'bed';
+    var value = 0;
+    if (!cooldown) {
+        if (prior || !input || !Deneb.ui.controlsAvailable(Deneb.ui.lastStatus)) return;
+        var max = bed ? 110 : 260;
+        if (!/^[0-9]{1,3}$/.test(input.value) || Number(input.value) > max) {
+            output.textContent = Deneb.i18n.t('web.heat.range', 'Enter a whole number') + ' (0–' + max + ' °C)';
+            return;
+        }
+        value = Number(input.value);
+    }
+    // Always send both cooldown requests, even when a previous Set has no
+    // reply. An older response must never replace the cooldown outcome.
+    var request = Deneb.heaters[sensor] = new window.AbortController();
+    var timer = setTimeout(function() { request.abort(); }, 10000);
+    function report(key, fallback) {
+        if (Deneb.heaters[sensor] === request && output)
+            output.textContent = value + ' °C · ' + Deneb.i18n.t('web.heat.' + key, fallback);
+    }
+    report('sending', 'Sending…');
+    var path = bed ? '/printer/bed/temperature' : '/printer/heads/0/extruders/0/hotend/temperature';
+    return Deneb.api.put(path, {temperature: value}, request.signal).then(function(reply) {
+        if (prior || !reply || reply.message !== 'OK') throw new Error();
+        report('accepted', 'Request accepted. Check the live target.');
+    }).catch(function() {
+        report('unknown', 'Unconfirmed. Check the printer.');
+    }).finally(function() {
+        clearTimeout(timer);
+        if (Deneb.heaters[sensor] === request) delete Deneb.heaters[sensor];
+    });
+};
+
 Deneb.cmdCooldown = function() {
-    Deneb.api.put('/printer/bed/temperature', {temperature: 0});
-    Deneb.api.put('/printer/heads/0/extruders/0/hotend/temperature', {temperature: 0});
+    return window.Promise.all([Deneb.sendHeat('bed', true), Deneb.sendHeat('nozzle', true)]);
 };
 
-Deneb.setNozzle = function() {
-    var val = parseInt(document.getElementById('nozzle-slider').value, 10);
-    if (val > 260) val = 260;
-    Deneb.api.put('/printer/heads/0/extruders/0/hotend/temperature', {temperature: val});
-};
-
-Deneb.setBed = function() {
-    var val = parseInt(document.getElementById('bed-slider').value, 10);
-    if (val > 110) val = 110;
-    Deneb.api.put('/printer/bed/temperature', {temperature: val});
-};
+Deneb.setNozzle = function() { return Deneb.sendHeat('nozzle', false); };
+Deneb.setBed = function() { return Deneb.sendHeat('bed', false); };
 
 Deneb.runMotion = function(fn) {
+    if (!Deneb.ui.motionAllowed(Deneb.ui.lastStatus)) return;
     fn().then(function() {
         Deneb.api.pollStatus();
     }).catch(function(err) {
@@ -476,6 +567,17 @@ Deneb.bedDown = function() {
     });
 };
 
+/* The printer may boot offline with a build-date clock. Its absolute
+ * expiry is in that clock's seconds. Bound local storage to the same
+ * 30-day lifetime from receipt. The API still decides on every request. */
+Deneb.acceptSession = function(data) {
+    if (!data || typeof data.token !== 'string' || !data.token ||
+            !Number.isFinite(data.expires) || data.expires <= 0) return false;
+    Deneb.api.setToken(data.token, Math.floor(Date.now() / 1000) + 30 * 86400);
+    Deneb.api.connectSSE();
+    return true;
+};
+
 /* Sign in without changing credentials or replaying a denied action. */
 Deneb.signIn = function() {
     var password = document.getElementById('login-password');
@@ -488,19 +590,36 @@ Deneb.signIn = function() {
     submit.disabled = true;
     var body = {password: password.value};
     password.value = '';
+    var waiting = false;
     return Deneb.api.post('/deneb/auth', body).then(function(data) {
         if (submit !== document.getElementById('login-submit')) return;
-        if (!data || typeof data.token !== 'string' || !data.token ||
-                !Number.isFinite(data.expires) || data.expires <= Date.now() / 1000) throw Error();
-        Deneb.api.setToken(data.token, data.expires);
-        Deneb.api.connectSSE();
+        if (!Deneb.acceptSession(data)) throw Error();
         window.location.hash = Deneb.api.afterLogin || '#/status';
         Deneb.api.afterLogin = null;
-    }).catch(function() {
-        if (submit === document.getElementById('login-submit'))
+    }).catch(function(error) {
+        if (submit !== document.getElementById('login-submit')) return;
+        var wait = document.getElementById('login-wait');
+        if (!wait || !error.retryAfter) {
             Deneb.ui.showError(Deneb.i18n.t('web.login.failed', 'Sign-in failed. Check your password and connection.'));
+            return;
+        }
+        waiting = true;
+        var deadline = performance.now() + error.retryAfter * 1000;
+        function update() {
+            if (submit !== document.getElementById('login-submit')) return;
+            var remaining = deadline - performance.now();
+            if (remaining <= 0) {
+                wait.textContent = '';
+                submit.disabled = false;
+                return;
+            }
+            wait.textContent = Deneb.i18n.t('web.login.wait', 'Too many attempts. Try again in {seconds} s.')
+                .replace('{seconds}', Math.ceil(remaining / 1000));
+            setTimeout(update, Math.min(1000, remaining));
+        }
+        update();
     }).finally(function() {
-        submit.disabled = false;
+        if (!waiting) submit.disabled = false;
     });
 };
 
@@ -513,15 +632,24 @@ Deneb.saveAccess = function(body, done) {
     var code = document.getElementById('pair-code');
     if (code && code.value) body.pairing_code = code.value.trim();
     return Deneb.api.post('/deneb/setup', body).then(function(data) {
-        if (code) code.value = '';
-        if (data.token) {
-            Deneb.api.setToken(data.token, data.expires);
-            Deneb.api.connectSSE();
-        }
+        if (!Deneb.acceptSession(data))
+            throw new Error(Deneb.i18n.t('web.ssh.unknown', 'Outcome unknown. Check the settings before retrying.'));
         if (done) done();
     }).catch(function(error) {
         Deneb.ui.showError(error.message);
+        // An unconfirmed first save applied access without issuing a session.
+        function onSetup() {
+            return window.location.hash === '#/setup' && code && code === document.getElementById('pair-code');
+        }
+        if (error.outcome === 'unknown' && onSetup()) {
+            return Deneb.api.get('/deneb/config').then(function(data) {
+                if (onSetup() && typeof data.auth_enabled === 'boolean')
+                    window.location.hash = data.auth_enabled ? '#/login' : '#/status';
+            }).catch(function() {}); // Keep the original warning if the read fails.
+        }
     }).finally(function() {
+        // A one-use invitation may already be spent when the save fails.
+        if (code && code.value.trim() === body.pairing_code) code.value = '';
         Deneb.savingAccess = false;
         return Deneb.loadSettings();
     });
@@ -560,7 +688,7 @@ Deneb.setup = function(withAuth) {
         Deneb.ui.showError('Passwords do not match');
         return;
     }
-    Deneb.saveAccess({
+    return Deneb.saveAccess({
         password: withAuth ? pw : '',
         auth_required: withAuth
     }, function() {

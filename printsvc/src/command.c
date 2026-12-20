@@ -3,6 +3,7 @@
 #include "command.h"
 #include "command_format.h"
 #include "json_field.h"
+#include "print_job_review.h"
 #include "print_state_rules.h"
 
 #include <stdlib.h>
@@ -133,7 +134,7 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
                                                sizeof(canonical)) < 0 ||
             strcmp(canonical, frame))
             return -1;
-        strcpy(out->source, DENEB_PRINT_USB_JOB_SOURCE);
+        strcpy(out->source, deneb_print_job_saved_name(out->file) ? "SD" : DENEB_PRINT_USB_JOB_SOURCE);
         strcpy(out->uuid, DENEB_PRINT_DEFAULT_JOB_UUID);
         return 0;
     }

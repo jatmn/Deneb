@@ -12,6 +12,7 @@ Deneb.api = {
     sseSource: null,
     sseTimer: null,
     sseHasSnapshot: false,
+    liveStatus: null,
     statusPoll: null,
     statusCallbacks: [],
 
@@ -58,6 +59,9 @@ Deneb.api = {
                         error.outcome = typeof data.outcome === 'string' ? data.outcome : '';
                         error.reason = typeof data.reason === 'string' ? data.reason : '';
                         error.pairingConsumed = error.rejected && data.pairing_consumed === true;
+                        if (path === '/deneb/auth' && r.status === 429 &&
+                                Number.isInteger(data.retry_after) && data.retry_after > 0 && data.retry_after <= 60)
+                            error.retryAfter = data.retry_after;
                         throw error;
                     }
                     return data;
@@ -112,6 +116,11 @@ Deneb.api = {
         function reconnect() {
             if (self.sseSource !== source) return;
             self.disconnectSSE();
+            // Retire the last live readings now, even if the GET stalls.
+            // Keep the Stop flags until the API supplies a new snapshot.
+            if (self.liveStatus) {
+                self.publishStatus(Object.assign({}, self.liveStatus, {status: 'offline', connected: false}));
+            }
             self.pollStatus();
             self.sseTimer = setTimeout(function() {
                 self.sseTimer = null;
@@ -141,9 +150,7 @@ Deneb.api = {
             armDeadline();
             self.cancelStatusPoll();
             self.sseHasSnapshot = true;
-            for (var i = 0; i < self.statusCallbacks.length; i++) {
-                self.statusCallbacks[i](data);
-            }
+            self.publishStatus(data);
         };
     },
 
@@ -162,6 +169,13 @@ Deneb.api = {
 
     onStatus: function(callback) {
         this.statusCallbacks.push(callback);
+    },
+
+    publishStatus: function(data) {
+        this.liveStatus = data.connected === true ? data : null;
+        for (var i = 0; i < this.statusCallbacks.length; i++) {
+            this.statusCallbacks[i](data);
+        }
     },
 
     setToken: function(token, expires) {
@@ -194,9 +208,7 @@ Deneb.api = {
             if (self.statusPoll !== poll) return;
             clearTimeout(poll.timer);
             self.statusPoll = null;
-            for (var i = 0; i < self.statusCallbacks.length; i++) {
-                self.statusCallbacks[i](data);
-            }
+            self.publishStatus(data);
         }
         function unavailable() {
             show({status: 'offline', connected: false, serviceUnavailable: true});
