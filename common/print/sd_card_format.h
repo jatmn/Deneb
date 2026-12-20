@@ -80,15 +80,7 @@ static bool same_card(const format_card_t *a, const format_card_t *b)
 
 static bool accept_layout(const format_card_t *card)
 {
-    int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
-    if (volume < 0)
-        return false;
-    int logs = openat(volume, "deneb-logs", SD_READ | O_DIRECTORY);
-    bool valid = logs >= 0 && matches_layout(&card->info, &card->layout, volume, logs);
-    if (logs >= 0)
-        close(logs);
-    close(volume);
-    if (!valid || access(SD_SPOOL, F_OK))
+    if (!mounted_layout(&card->info, &card->layout) || access(SD_SPOOL, F_OK))
         return false;
     if (!card->saved[0] || !strcmp(card->saved, card->cid))
         return accept_first(card->cid) == DENEB_SD_READY;
