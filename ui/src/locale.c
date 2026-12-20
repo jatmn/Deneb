@@ -229,6 +229,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"settings.frame_lighting", "Frame Lighting"},
     {"settings.touch_sound", "Touch sounds"},
     {"touch_sound.hint", "Play a short tone for taps, swipes and slider moves."},
+    {"settings.startup_sound", "Startup melody"},
+    {"startup_sound.hint", "Play a short melody at startup when Touch sounds are on."},
     {"settings.job_warnings", "G-code warnings"},
     {"job_warnings.hint", "For new jobs with unreviewed G-code. Jobs already being checked or printed keep their setting."},
     {"job_warnings.warn", "Warn"},

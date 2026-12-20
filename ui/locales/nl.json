@@ -187,6 +187,8 @@
   "settings.frame_lighting": "Frameverlichting",
   "settings.touch_sound": "Aanraakgeluiden",
   "touch_sound.hint": "Een korte toon bij tikken, vegen en het bewegen van schuifknoppen.",
+  "settings.startup_sound": "Opstartmelodie",
+  "startup_sound.hint": "Speel bij het opstarten een korte melodie als Aanraakgeluiden aanstaan.",
   "settings.job_warnings": "G-codewaarschuwingen",
   "job_warnings.hint": "Voor nieuwe taken met ongecontroleerde G-code. Lopende controles en afdrukken blijven ongewijzigd.",
   "job_warnings.warn": "Waarschuw",

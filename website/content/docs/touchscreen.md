@@ -266,9 +266,15 @@ or **off** for brief tones on taps, swipes and slider moves. The check mark
 shows the setting read back from storage. If a save is unconfirmed, tap
 **Refresh** to check the saved setting.
 
-Touch sounds are off after a fresh installation or factory reset. Your
-choice survives a restart. The settings backup for an in-place Deneb
-update also keeps your choice. A computer test restored both **on** and
+For a short four-note melody when the printer starts, turn on both
+**Touch sounds** and **Settings → Startup melody**. Turn off **Startup melody**
+to keep just the touch feedback. The melody plays once when the panel
+receives a prompt, idle status on the normal startup screen. It stays
+silent during setup and when the touchscreen app restarts.
+
+Both sound settings are off after a fresh installation or factory reset.
+They survive a restart. The settings backup for an in-place Deneb
+update also keeps your choices. A computer test restored both **on** and
 **off**. An update on the printer still needs testing.
 
 On installed builds with the matching print service, open

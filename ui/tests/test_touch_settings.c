@@ -19,6 +19,7 @@ const screen_ops_t screen_about, screen_admin, screen_digital_factory, screen_fa
                    screen_frame_lighting, screen_language, screen_network, screen_nozzle_size;
 
 #define RECORD "etc/deneb/touch-sound"
+#define STARTUP "etc/deneb/startup-sound"
 #define WARNINGS "etc/deneb/reject-job-warnings"
 static atomic_bool hold, external_change;
 static atomic_uint writes;
@@ -110,7 +111,9 @@ static void wait_readback(int expected, bool warning)
     if (expected == -1 && !warning)
         assert(find(lv_screen_active(), locale_get("diagnostics.unknown")));
     assert(lv_obj_get_scroll_bottom(lv_obj_get_parent(refresh)) <= 0);
-    assert((jobs ? deneb_reject_job_warnings() : deneb_touch_sound_enabled()) == expected);
+    bool melody = !strcmp(screen_mgr_current_name(), "settings.startup_sound");
+    assert((jobs ? deneb_reject_job_warnings() :
+            melody ? deneb_startup_sound_enabled() : deneb_touch_sound_enabled()) == expected);
 }
 
 static void open_page(const char *key)
@@ -122,7 +125,8 @@ static void open_page(const char *key)
     lv_obj_scroll_to_view(row, LV_ANIM_OFF);
     lv_obj_update_layout(row);
     visible(row);
-    assert(find(row, !strcmp(key, "settings.touch_sound") ? LV_SYMBOL_VOLUME_MID : LV_SYMBOL_WARNING));
+    assert(find(row, !strcmp(key, "settings.touch_sound") ? LV_SYMBOL_VOLUME_MID :
+                     !strcmp(key, "settings.startup_sound") ? LV_SYMBOL_AUDIO : LV_SYMBOL_WARNING));
     click(row);
     assert(!strcmp(screen_mgr_current_name(), key));
 }
@@ -154,6 +158,10 @@ int main(int argc, char **argv)
     assert(!locale_init("en"));
     screen_mgr_init();
     screen_mgr_push(&screen_settings);
+    open_page("settings.startup_sound");
+    wait_readback(0, false);
+    assert(access(STARTUP, F_OK));
+    screen_mgr_pop();
     open_page("settings.touch_sound");
     wait_readback(0, false);
     assert(!writes && access(RECORD, F_OK));
@@ -197,6 +205,19 @@ int main(int argc, char **argv)
     assert(writes == 4);
     screen_mgr_pop();
 
+    /* Neither a damaged preference nor a link to Touch sounds grants consent. */
+    file = fopen(STARTUP, "w");
+    assert(file && fputs("1\nX", file) >= 0 && !fclose(file));
+    open_page("settings.startup_sound");
+    wait_readback(-1, false);
+    click(button("diagnostics.off"));
+    wait_readback(0, false);
+    assert(!unlink(STARTUP) && !symlink("touch-sound", STARTUP));
+    click(button("diagnostics.on"));
+    wait_readback(-1, true);
+    assert(!unlink(STARTUP) && deneb_touch_sound_enabled() == 0);
+    screen_mgr_pop();
+
     open_page("settings.job_warnings");
     wait_readback(1, false);
     lock = deneb_background_action_exclusive("tmp/deneb-maintenance.lock");
@@ -233,6 +254,7 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         assert(!locale_set(languages[i]));
         assert(!strcmp(locale_get("settings.touch_sound"), "Touch sounds") == (i == 0));
+        assert(!strcmp(locale_get("settings.startup_sound"), "Startup melody") == (i == 0));
         assert(!strcmp(locale_get("settings.job_warnings"), "G-code warnings") == (i == 0));
         screen_mgr_rebuild_stack();
         open_page("settings.touch_sound");
@@ -245,6 +267,21 @@ int main(int argc, char **argv)
         assert(!close(held));
         click(button("diagnostics.on"));
         wait_readback(1, false);
+        assert(deneb_startup_sound_enabled() == 0);
+        click(button("diagnostics.off"));
+        wait_readback(0, false);
+        screen_mgr_pop();
+        open_page("settings.startup_sound");
+        wait_readback(0, false);
+        visible(find(lv_screen_active(), locale_get("startup_sound.hint")));
+        held = deneb_background_action_exclusive("tmp/deneb-maintenance.lock");
+        assert(held >= 0);
+        click(button("diagnostics.on"));
+        wait_readback(0, true);
+        assert(!close(held));
+        click(button("diagnostics.on"));
+        wait_readback(1, false);
+        assert(deneb_touch_sound_enabled() == 0);
         click(button("diagnostics.off"));
         wait_readback(0, false);
         screen_mgr_pop();
@@ -267,7 +304,8 @@ int main(int argc, char **argv)
     lv_display_delete(display);
     locale_deinit();
     lv_deinit();
-    assert(!unlink(RECORD) && !unlink(WARNINGS) && !rmdir("etc/deneb") && !rmdir("etc"));
+    assert(!unlink(RECORD) && !unlink(STARTUP) && !unlink(WARNINGS));
+    assert(!rmdir("etc/deneb") && !rmdir("etc"));
     assert(!unlink("tmp/deneb-maintenance.lock") && !unlink("tmp/deneb-admin.lock") && !rmdir("tmp"));
     assert(!unlink("locales") && !chdir("..") && !rmdir(dir));
     return 0;

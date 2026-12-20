@@ -105,6 +105,8 @@
   "settings.frame_lighting": "Lanterns",
   "settings.touch_sound": "Deck sounds",
   "touch_sound.hint": "Hear a short pip when ye tap, swipe or move a slider.",
+  "settings.startup_sound": "Wake-up shanty",
+  "startup_sound.hint": "Play a short shanty at startup when Deck sounds be on.",
   "settings.job_warnings": "G-code alerts",
   "job_warnings.hint": "For new jobs with uncharted G-code. Jobs ye be checkin' or printin' keep their orders.",
   "job_warnings.warn": "Warn me",

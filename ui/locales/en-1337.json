@@ -191,6 +191,8 @@
   "settings.frame_lighting": "Fr4m3 L1gh71ng",
   "settings.touch_sound": "70uch 50und5",
   "touch_sound.hint": "Pl4y 4 5h0r7 70n3 f0r 74p5, 5w1p35 4nd 5l1d3r m0v35.",
+  "settings.startup_sound": "574r7up m3l0dy",
+  "startup_sound.hint": "Pl4y 4 5h0r7 m3l0dy 47 574r7up wh3n 70uch 50und5 4r3 0n.",
   "settings.job_warnings": "G-c0d3 w4rn1ng5",
   "job_warnings.hint": "F0r n3w j0b5 w17h unr3v13w3d G-c0d3. J0b5 4lr34dy b31ng ch3ck3d 0r pr1n73d k33p 7h31r 53771ng.",
   "job_warnings.warn": "W4rn",
