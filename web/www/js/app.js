@@ -56,6 +56,11 @@ Deneb.liveStatus = function(data) {
         typeof data.history_revision === 'number' &&
         data.history_revision !== Deneb.ui.lastStatus.history_revision;
     var previous = Deneb.jobPhase(Deneb.ui.lastStatus);
+    var ack = Deneb.fileAck;
+    if (ack && !ack.pending && Deneb.jobPhase(data) !== 'offline') {
+        if (data.file_refusal_id === ack.id) ack.fresh = true;
+        else Deneb.fileAck = null;
+    }
     Deneb.ui.updateStatus(data);
     if (Deneb.ui.currentPage !== 'jobs') return;
     var phase = Deneb.jobPhase(data);
@@ -395,8 +400,59 @@ Deneb.formatCard = function() {
     });
 };
 
+// The identifier is opaque. A JavaScript number cannot represent every uint64.
+Deneb.displayedRefusal = function() {
+    var s = Deneb.ui.lastStatus;
+    var fault = document.getElementById('jobs-fault');
+    var detail = document.getElementById('jobs-fault-detail');
+    if (Deneb.ramPreview || Deneb.ui.currentPage !== 'jobs' || window.location.hash !== '#/jobs' ||
+            window.location.protocol !== 'https:' || !window.AbortController ||
+            !fault || fault.hidden || !detail || !detail.textContent.trim() ||
+            !s || s.connected !== true || s.serviceUnavailable || s.status !== 'error' ||
+            s.has_error !== true || s.native_active !== false || s.is_printing !== false ||
+            s.is_paused !== false || s.native_stop_allowed || !s.diagnostics ||
+            s.diagnostics.error_detail !== detail.textContent ||
+            (s.diagnostics.error_key && s.diagnostics.error_key !== 'command_fault') ||
+            (s.diagnostics.error_category && s.diagnostics.error_category !== 'command')) return '';
+    var id = s.file_refusal_id;
+    return typeof id === 'string' && /^[1-9][0-9]{0,19}$/.test(id) &&
+        (id.length < 20 || id <= '18446744073709551615') ? id : '';
+};
+
+Deneb.ackFileRefusal = function(button) {
+    var box = document.getElementById('jobs-refusal');
+    var id = Deneb.displayedRefusal();
+    if (!id || document.hidden || !box || box.firstChild !== button || button.disabled ||
+            button.refusal !== id || button.detail !== Deneb.ui.lastStatus.diagnostics.error_detail ||
+            (Deneb.fileAck && Deneb.fileAck.pending)) return;
+    var ack = Deneb.fileAck = {id: id, pending: true, result: 'web.files.busy'};
+    Deneb.ui.showFileRefusal();
+    var controller = new window.AbortController();
+    var timer = window.setTimeout(function() { controller.abort(); }, 10000);
+    return Deneb.api.post('/deneb/admin/ack-file-refusal', id, controller.signal).then(function(reply) {
+        if (controller.signal.aborted || !reply || reply.acknowledged !== true ||
+                Object.keys(reply).length !== 1) throw new Error();
+        ack.result = 'web.jobs.ack_sent';
+    }).catch(function(error) {
+        ack.result = error && (error.rejected || error.outcome === 'stale') ?
+            'web.jobs.ack_rejected' : 'web.jobs.ack_unknown';
+    }).finally(function() {
+        window.clearTimeout(timer);
+        ack.pending = false;
+        Deneb.ui.showFileRefusal();
+        if (Deneb.displayedRefusal() === id) Deneb.api.pollStatus();
+    });
+};
+
 Deneb.loadJobs = function() {
     var snapshot = Deneb.ui.lastStatus;
+    // An unchanged stream may only send pings. Refresh Jobs can request
+    // another snapshot after a lost reply, never another acknowledgment.
+    var ack = Deneb.fileAck;
+    if (ack && !ack.pending && !ack.fresh && Deneb.displayedRefusal() === ack.id) {
+        if (Deneb.api.sseHasSnapshot) Deneb.api.connectSSE();
+        Deneb.api.pollStatus();
+    }
     if (Deneb.network) Deneb.network.loadUpload();
     Deneb.readJobs(snapshot);
 };
