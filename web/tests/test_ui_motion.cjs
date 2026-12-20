@@ -1580,6 +1580,11 @@ async function jobsLogin() {
     assert.deepEqual(errors, ['web.login.failed']);
 
     const wait = elements['login-wait'] = {};
+    const notices = [];
+    elements['login-status'] = {
+        get textContent() { return notices.at(-1) || ''; },
+        set textContent(value) { notices.push(value); }
+    };
     app.i18n.t = (key, fallback) => key === 'web.login.wait' ? fallback : key;
     let elapsed = 0, retries = 0, tick;
     client.performance = {now: () => elapsed};
@@ -1590,20 +1595,32 @@ async function jobsLogin() {
     };
     password.value = 'test';
     await app.signIn();
-    assert.match(app.ui.pages.login(), /id="login-wait"/);
+    assert.match(app.ui.pages.login(), /role="status" id="login-status"><\/div>/);
+    assert.match(app.ui.pages.login(), /role="timer" id="login-wait"/);
     assert.equal(password.value, '');
     assert.equal(submit.disabled, true);
     assert.match(wait.textContent, /15/);
+    assert.deepEqual(notices, ['web.login.paused']);
     password.value = 'test';
     app.signIn();
     elapsed = 14200;
     tick();
     assert.match(wait.textContent, /\b1\b/);
+    assert.deepEqual(notices, ['web.login.paused'], 'ticks stay out of the live region');
     elapsed = 15000;
     tick();
     assert.equal(submit.disabled, false);
     assert.equal(wait.textContent, '');
+    assert.deepEqual(notices, ['web.login.paused', 'web.login.ready']);
     assert.equal(retries, 1, 'never resubmit a password when the timer expires');
+
+    // The next pause belongs to a form that leaves the page before expiry.
+    await app.signIn();
+    assert.deepEqual(notices.slice(-2), ['', 'web.login.paused']);
+    elements['login-submit'] = {};
+    elapsed += 15000;
+    tick();
+    assert.equal(notices.at(-1), 'web.login.paused', 'no late notice from the old form');
 
     let posts = 0;
     const token = 'a'.repeat(63);
