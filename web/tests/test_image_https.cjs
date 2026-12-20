@@ -608,7 +608,17 @@ touch changed
     assert.equal((await reprint(receipt, listed[0])).status, 409);
     assert.equal((await reprint(receipt, {...selection, name: 'link.gcode'})).status, 409);
     const savedPath = path.join(spool, selection.name);
-    const original = fs.statSync(savedPath);
+    const savedFile = () => {
+        const fd = fs.openSync(savedPath, 'r');
+        try {
+            const {dev, ino} = fs.fstatSync(fd);
+            return {dev, ino, contents: fs.readFileSync(fd, 'utf8')};
+        } finally {
+            fs.closeSync(fd);
+        }
+    };
+    const original = savedFile();
+    assert.equal(original.contents, model);
     fs.writeFileSync(pendingPath, 'corrupt');
     const conflict = await reprint(receipt, selection);
     assert.equal(conflict.status, 409);
@@ -622,7 +632,7 @@ touch changed
         const busy = await reprint(receipt, selection);
         assert.equal(busy.status, 503);
         assert.equal(JSON.parse(busy.data).outcome, 'rejected');
-        assert.equal(fs.statSync(savedPath).ino, original.ino);
+        assert.deepEqual(savedFile(), original);
     } finally {
         fs.closeSync(busyQueue);
     }
@@ -635,8 +645,7 @@ touch changed
     fs.unlinkSync(pendingPath);
     assert.deepEqual(JSON.parse((await reprint(receipt, selection)).data), {replayed: true, accepted: true});
     assert.equal(commands(), 'JOB\nJOB\nJOB\n');
-    assert.equal(fs.statSync(savedPath).ino, original.ino);
-    assert.equal(fs.readFileSync(savedPath, 'utf8'), model);
+    assert.deepEqual(savedFile(), original);
     // Lost service reply after accepting Print again. The original
     // reservation remains closed even when the job leaves the queue.
     const finishReprint = uuid => {
