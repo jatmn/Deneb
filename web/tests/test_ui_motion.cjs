@@ -109,6 +109,22 @@ for (const data of [streamed, polled]) {
     assert.equal(fields['bed-target'].textContent, ' → 50°C');
 }
 assert.match(ui.pages.status(), /abort-print-btn/);
+assert.match(ui.pages.status(), /id="job-warning"[^>]*hidden/);
+fields['job-warning'] = {};
+fields['job-warning-text'] = {};
+const warned = {...idle, status: 'pre_print', native_active: true, job_warning: 'T1 on line 2'};
+for (const status of [warned, {...warned, status: 'printing'}, {...warned, status: 'paused'}]) {
+    ui.updateStatus(status);
+    assert.equal(fields['job-warning'].hidden, false);
+    assert.equal(fields['job-warning-text'].textContent, warned.job_warning);
+}
+for (const change of [{job_warning: undefined}, {connected: false}, {status: 'error'}, {status: 'offline'},
+    {has_error: true}, {native_active: false}, {job_warning: {}}]) {
+    ui.updateStatus(warned);
+    ui.updateStatus({...warned, ...change});
+    assert.equal(fields['job-warning'].hidden, true);
+    assert.equal(fields['job-warning-text'].textContent, '');
+}
 // Render with the exact Web resources served by the locale endpoint.
 context.localStorage = {getItem: () => null};
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);

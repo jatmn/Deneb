@@ -142,6 +142,53 @@ static uint64_t test_missing_readings(void *pub, uint64_t previous)
     return previous;
 }
 
+/* A delayed check can finish while every other field stays unchanged. */
+static uint64_t test_job_warning(void *pub, uint64_t previous)
+{
+    static const struct {
+        const char *fields;
+        int visible;
+    } samples[] = {
+        {"\"denebActive\":true", 0},
+        {"\"denebActive\":true,\"jobWarning\":\"T1 on line 2\"", 1},
+        {"\"denebActive\":true,\"jobWarning\":\"T1 on line 3\"", 1},
+        {"\"denebActive\":true", 0},
+        {"\"denebActive\":true,\"jobWarning\":\"T1\"", 1},
+        {"\"denebActive\":true,\"jobWarning\":\"T1\",\"received_faults\":[1]", 0},
+        {"\"denebActive\":false,\"jobWarning\":\"T1\"", 0}
+    };
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
+        char frame[256], rest[DENEB_PRINTER_ROOT_CAP];
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":%d,"
+                 "\"req\":\"PREPARE\",%s}", (int)DENEB_MANUAL_COMPLETE, samples[i].fields);
+        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && revision > previous && len == strlen(event));
+        assert(!strcmp(event + len - 3, "}\n\n"));
+        previous = revision;
+        deneb_printer_status_response_t response;
+        backend_zmq_get_printer_status_response(&response);
+        int n = deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest));
+        assert(n > 0 && (size_t)n == strlen(rest));
+        const char *views[] = {event + strlen("data: "), rest};
+        for (size_t j = 0; j < 2; ++j) {
+            char value[128];
+            int found = !deneb_json_get_value(views[j], "job_warning", value, sizeof(value));
+            assert(found == samples[i].visible);
+            if (found)
+                assert(!strcmp(value, state.job_warning));
+        }
+        /* A tight response loses only the optional warning. */
+        if (samples[i].visible) {
+            int tight = deneb_printer_status_response_format_um_root(&response, rest, (size_t)n);
+            assert(tight > 0 && rest[tight - 1] == '}' && !strstr(rest, "job_warning"));
+        }
+    }
+    return previous;
+}
+
 static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
 {
     char filename[128], firmware[64], machine[16];
@@ -236,8 +283,16 @@ static void test_worst_case_status_event(void)
     assert(deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route)) == 255);
 
     assert(!strcmp(backend_zmq_get_status_label(), DENEB_PRINT_PHASE_NAME_PRE_PRINT));
+    memset(state.job_warning, '"', sizeof(state.job_warning) - 1);
+    state.job_warning[sizeof(state.job_warning) - 1] = '\0';
     size_t len = serialize_status_event(event);
     assert(len > 0 && len == strlen(event));
+    assert(!strcmp(event + len - 3, "}\n\n"));
+    if (strstr(event, "\"job_warning\"")) {
+        char value[sizeof(state.job_warning)];
+        assert(!deneb_json_get_value(event + strlen("data: "), "job_warning", value, sizeof(value)));
+        assert(!strcmp(value, state.job_warning));
+    }
     assert(strstr(event, "\"controller_identity\":\"complete\","));
     assert(strstr(event, "\"print_interrupted\":true,"));
     state = saved;
@@ -324,6 +379,7 @@ static void test_status_projects_manual_ownership(void)
         assert(current_revision == revision);
     }
     revision = test_missing_readings(pub, revision);
+    revision = test_job_warning(pub, revision);
     revision = test_long_status_event(pub, revision);
     test_worst_case_status_event();
     revision = test_controller_identity(pub, revision);

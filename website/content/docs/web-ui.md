@@ -31,6 +31,12 @@ need to confirm what the printer is doing.
 The following controls belong to the full interactive development build.
 They have computer tests and still need verification on the printer.
 
+During a print, **Status** can show a **G-code warning** below the progress
+bar. It names the first command outside the reviewed set, its line, the
+reason and how many lines were flagged. The job has already been accepted.
+Check the [slicer settings](/docs/slicer-compatibility/) before printing
+the file again. A full status message can leave out the warning.
+
 **Use a trusted network.** In Open Access anyone on the network can
 change Wi-Fi, interrupt connectivity or request a print. A password
 protects Web actions. Cura routes still accept unauthenticated requests.
