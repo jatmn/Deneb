@@ -550,14 +550,17 @@ Deneb.ui = {
         document.getElementById('motion-note').classList.toggle('is-disabled', disabled);
 
         var stepInput = document.getElementById('motion-step-input');
-        if (stepInput && document.activeElement !== stepInput && stepInput.value !== String(Deneb.motion.currentStep())) {
-            stepInput.value = String(Deneb.motion.currentStep());
-        }
+        if (!stepInput) return;
+        // Describe the accepted distance, even while editing a new step.
+        var step = String(Deneb.motion.currentStep());
+        this.readout('motion-distance', step);
+        if (document.activeElement !== stepInput && stepInput.value !== step) stepInput.value = step;
 
         var presetButtons = document.querySelectorAll('[data-motion-step]');
         for (var j = 0; j < presetButtons.length; j++) {
-            var preset = parseInt(presetButtons[j].getAttribute('data-motion-step'), 10);
-            presetButtons[j].classList.toggle('is-active', preset === Deneb.motion.currentStep());
+            var pressed = String(presetButtons[j].getAttribute('data-motion-step') === step);
+            if (presetButtons[j].getAttribute('aria-pressed') !== pressed)
+                presetButtons[j].setAttribute('aria-pressed', pressed);
         }
     },
 
@@ -838,39 +841,40 @@ Deneb.ui = {
                 '<button id="light-set" class="btn-primary" aria-labelledby="light-set light-title" disabled onclick="Deneb.setLight(false)" data-i18n="web.control.set">Set</button>' +
                 '</div><div id="light-result" role="status"></div></div>' +
                 '<div class="card motion-card">' +
-                '<div class="card-title" data-i18n="web.control.motion">Manual Control</div>' +
+                '<h2 class="card-title" data-i18n="web.control.motion">Manual Control</h2>' +
                 '<div class="motion-layout">' +
                 '<div class="motion-jog">' +
-                '<button class="motion-up" data-motion-btn aria-label="Y+" onclick="Deneb.jog(\'Y\', 1)">&#9650;</button>' +
-                '<button class="motion-left" data-motion-btn aria-label="X−" onclick="Deneb.jog(\'X\', -1)">&#9664;</button>' +
+                '<button class="motion-up" data-motion-btn aria-describedby="step-label motion-distance" aria-label="Y+" onclick="Deneb.jog(\'Y\', 1)">&#9650;</button>' +
+                '<button class="motion-left" data-motion-btn aria-describedby="step-label motion-distance" aria-label="X−" onclick="Deneb.jog(\'X\', -1)">&#9664;</button>' +
                 '<button class="btn-primary motion-home" data-motion-btn onclick="Deneb.home()" data-i18n="web.control.home">Home</button>' +
-                '<button class="motion-right" data-motion-btn aria-label="X+" onclick="Deneb.jog(\'X\', 1)">&#9654;</button>' +
-                '<button class="motion-down" data-motion-btn aria-label="Y−" onclick="Deneb.jog(\'Y\', -1)">&#9660;</button>' +
+                '<button class="motion-right" data-motion-btn aria-describedby="step-label motion-distance" aria-label="X+" onclick="Deneb.jog(\'X\', 1)">&#9654;</button>' +
+                '<button class="motion-down" data-motion-btn aria-describedby="step-label motion-distance" aria-label="Y−" onclick="Deneb.jog(\'Y\', -1)">&#9660;</button>' +
                 '</div>' +
                 '<div class="motion-side">' +
                 '<div class="motion-axis-group">' +
                 '<div class="motion-axis-label">Z</div>' +
                 '<div class="control-group motion-vertical">' +
-                '<button data-motion-btn aria-label="Z−" onclick="Deneb.jog(\'Z\', -1)">&#9650;</button>' +
-                '<button data-motion-btn aria-label="Z+" onclick="Deneb.jog(\'Z\', 1)">&#9660;</button>' +
+                '<button data-motion-btn aria-describedby="step-label motion-distance" aria-label="Z−" onclick="Deneb.jog(\'Z\', -1)">&#9650;</button>' +
+                '<button data-motion-btn aria-describedby="step-label motion-distance" aria-label="Z+" onclick="Deneb.jog(\'Z\', 1)">&#9660;</button>' +
                 '<button data-motion-btn onclick="Deneb.zHome()" data-i18n="web.control.z_home">Z Home</button>' +
                 '</div></div>' +
                 '<div class="motion-axis-group">' +
-                '<div class="motion-axis-label" data-i18n="web.control.build_plate">Build Plate</div>' +
+                '<div class="motion-axis-label" id="plate-label" data-i18n="web.control.build_plate">Build Plate</div>' +
                 '<div class="control-group motion-vertical">' +
-                '<button data-motion-btn onclick="Deneb.bedUp()" data-i18n="web.control.bed_up">Up</button>' +
-                '<button data-motion-btn onclick="Deneb.bedDown()" data-i18n="web.control.bed_down">Down</button>' +
+                '<button data-motion-btn id="plate-up" aria-labelledby="plate-label plate-up" onclick="Deneb.bedUp()" data-i18n="web.control.bed_up">Up</button>' +
+                '<button data-motion-btn id="plate-down" aria-labelledby="plate-label plate-down" onclick="Deneb.bedDown()" data-i18n="web.control.bed_down">Down</button>' +
                 '</div></div>' +
                 '</div></div>' +
                 '<div class="motion-toolbar">' +
                 '<div class="motion-step-row">' +
-                '<label for="motion-step-input" data-i18n="web.control.step_input">Step (mm)</label>' +
+                '<label id="step-label" for="motion-step-input" data-i18n="web.control.step_input">Step (mm)</label>' +
+                '<span id="motion-distance" hidden></span>' +
                 '<input class="input motion-step-input" id="motion-step-input" type="text" inputmode="numeric" value="10" onblur="Deneb.motion.setStepFromInput()">' +
                 '</div>' +
                 '<div class="motion-presets">' +
-                '<button type="button" data-motion-step="1" onclick="Deneb.setMotionStep(1)">1</button>' +
-                '<button type="button" data-motion-step="10" onclick="Deneb.setMotionStep(10)">10</button>' +
-                '<button type="button" data-motion-step="50" onclick="Deneb.setMotionStep(50)">50</button>' +
+                '<button type="button" data-motion-step="1" id="step-1" aria-labelledby="step-label step-1" onclick="Deneb.setMotionStep(1)">1</button>' +
+                '<button type="button" data-motion-step="10" id="step-10" aria-labelledby="step-label step-10" onclick="Deneb.setMotionStep(10)">10</button>' +
+                '<button type="button" data-motion-step="50" id="step-50" aria-labelledby="step-label step-50" onclick="Deneb.setMotionStep(50)">50</button>' +
                 '</div>' +
                 '<div class="motion-position">' +
                 '<span>X <strong id="motion-pos-x">--</strong></span>' +

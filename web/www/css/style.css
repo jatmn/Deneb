@@ -178,7 +178,8 @@ button, .input {
 button { font-weight: 600; cursor: pointer; }
 button:disabled { opacity: .55; cursor: not-allowed; }
 button:enabled:hover { border-color: currentColor; }
-.btn-primary, .is-active, :is(#auth-toggle, #ssh-toggle, #sound-toggle, #policy-toggle)[aria-pressed=true] { background: var(--accent); color: var(--card); }
+.btn-primary, [data-motion-step][aria-pressed=true],
+:is(#auth-toggle, #ssh-toggle, #sound-toggle, #policy-toggle)[aria-pressed=true] { background: var(--accent); color: var(--card); }
 .btn-warn { background: var(--card); border-color: currentColor; }
 .input, .btn-block { width: 100%; margin-top: 6px; }
 .input { background: var(--bg); }
@@ -217,6 +218,7 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 .motion-position strong { color: var(--text); }
 .motion-note { font-size: 13px; }
 .motion-presets button { min-width: 40px; }
+.motion-presets [aria-pressed=true] { text-decoration: underline; text-underline-offset: .2em; }
 
 /* Settings, setup and about */
 .toggle, .jobs-item { justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); }
