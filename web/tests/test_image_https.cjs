@@ -357,6 +357,9 @@ touch changed
     const stored = (value, method = 'POST') => request(true, admin + '/files', method,
         value, { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await stored('0')).status, 403);
+    const reprint = (key, file, secure = true) => request(secure, admin + '/reprint', 'POST',
+        key + '\n' + file.id + '\n' + file.name, { ...web, 'Content-Type': 'text/plain' });
+    assert.equal((await reprint('bad', {})).status, 403);
     const release = (text, secure = true, headers = {}) =>
         request(secure, admin + '/release', 'POST', text, { ...web, ...headers, 'Content-Type': 'text/plain' });
     assert.equal((await release('check')).status, 403);
@@ -571,6 +574,15 @@ touch changed
     const refreshedFiles = JSON.parse((await stored('0')).data).files;
     assert.equal(refreshedFiles.length, 2);
     const actual = refreshedFiles.find(entry => entry.name === listed[0].name);
+    const receipt = JSON.parse((await reserve()).data).key;
+    const invalid = path.join(spool, 'invalid.gcode');
+    fs.writeFileSync(invalid, ';PRINT.MAX.X:999\n' + model);
+    const invalidFile = JSON.parse((await stored('0')).data).files.find(entry => entry.name === 'invalid.gcode');
+    const blocked = await reprint(receipt, invalidFile);
+    assert.equal(blocked.status, 422, blocked.data);
+    assert.equal(JSON.parse(blocked.data).outcome, 'rejected');
+    assert.equal(fs.readFileSync(invalid, 'utf8'), ';PRINT.MAX.X:999\n' + model);
+    fs.unlinkSync(invalid);
     for (const condition of ['service-busy', 'idle-reply-lost']) {
         fs.writeFileSync(path.join(root, condition), '');
         assert.equal((await remove(actual)).status, 409);
@@ -589,6 +601,42 @@ touch changed
     assert.equal(last.more, false);
     assert.deepEqual(page.files.concat(last.files).map(entry => entry.name).sort(),
         [...extra, 'other.gcode'].sort());
+    const selection = refreshedFiles.find(entry => entry.name === 'other.gcode');
+    assert.equal((await reprint(receipt, selection, false)).status, 403);
+    assert.equal((await reprint('bad', selection)).status, 400);
+    assert.equal((await reprint(receipt, {...selection, name: '../other.gcode'})).status, 400);
+    assert.equal((await reprint(receipt, listed[0])).status, 409);
+    assert.equal((await reprint(receipt, {...selection, name: 'link.gcode'})).status, 409);
+    const savedPath = path.join(spool, selection.name);
+    const original = fs.statSync(savedPath);
+    fs.writeFileSync(pendingPath, 'corrupt');
+    const conflict = await reprint(receipt, selection);
+    assert.equal(conflict.status, 409);
+    assert.equal(JSON.parse(conflict.data).outcome, 'rejected');
+    fs.unlinkSync(pendingPath);
+    // Registration must not roll back the saved file if the queue is locked.
+    const busyQueue = fs.openSync(pendingPath + '.lock', 'a', 0o600);
+    try {
+        assert.equal(spawnSync('flock', ['-xn', '3'],
+            {stdio: ['ignore', 'ignore', 'ignore', busyQueue]}).status, 0);
+        const busy = await reprint(receipt, selection);
+        assert.equal(busy.status, 503);
+        assert.equal(JSON.parse(busy.data).outcome, 'rejected');
+        assert.equal(fs.statSync(savedPath).ino, original.ino);
+    } finally {
+        fs.closeSync(busyQueue);
+    }
+    const printed = await reprint(receipt, selection);
+    assert.equal(printed.status, 201, printed.data);
+    const [job] = JSON.parse((await request(true, cluster)).data);
+    assert.equal(job.name, selection.name);
+    assert.notEqual(job.uuid, JSON.parse(accepted.data).uuid);
+    assert.equal((await reprint(JSON.parse((await reserve()).data).key, selection)).status, 409);
+    fs.unlinkSync(pendingPath);
+    assert.deepEqual(JSON.parse((await reprint(receipt, selection)).data), {replayed: true, accepted: true});
+    assert.equal(commands(), 'JOB\nJOB\nJOB\n');
+    assert.equal(fs.statSync(savedPath).ino, original.ino);
+    assert.equal(fs.readFileSync(savedPath, 'utf8'), model);
     // The service may already be printing in either failure case.
     for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
         const uncertain = JSON.parse((await reserve()).data).key;

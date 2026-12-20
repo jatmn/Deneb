@@ -127,12 +127,17 @@ Deneb.network = {
             if (!Array.isArray(reply.files)) throw new Error();
             reply.files.forEach(function(file) {
                 var row = Deneb.ui.createJobsItem(file.name, file.bytes.toLocaleString() + ' B', '');
+                var print = document.createElement('button');
+                print.textContent = t('print');
+                print.setAttribute('aria-label', t('print') + ' ' + file.name);
+                print.onclick = function() { return Deneb.network.reprint(card, file); };
                 var button = document.createElement('button');
                 button.className = 'btn-warn';
                 button.textContent = t('delete');
                 button.setAttribute('aria-label', t('delete') + ' ' + file.name);
                 button.onclick = function() { return Deneb.network.files(offset, file); };
-                row.replaceChild(button, row.lastChild);
+                row.replaceChild(print, row.lastChild);
+                row.appendChild(button);
                 list.appendChild(row);
             });
             prev.hidden = !offset;
@@ -145,6 +150,50 @@ Deneb.network = {
             result.textContent = t(remove ? 'unknown' : 'unavailable');
         }).finally(function() {
             card.busy = read.disabled = false;
+        });
+    },
+
+    canPrint: function() {
+        var state = Deneb.ui.lastStatus;
+        return state && state.connected && state.status === 'idle' && !state.native_active &&
+            !state.has_error && !state.is_printing && !state.is_paused;
+    },
+
+    reprint: function(card, file) {
+        if (card !== document.getElementById('stored-card') || card.hidden || card.busy ||
+                this.transfer || this.reprinting || window.location.protocol !== 'https:') return;
+        var result = document.getElementById('stored-result');
+        if (!this.canPrint()) {
+            result.textContent = Deneb.i18n.t('web.upload.busy');
+            return;
+        }
+        if (!confirm(Deneb.i18n.t('web.upload.confirm') + '\n' + file.name)) return;
+        var slot = 'deneb-reprint-' + file.id;
+        var controller = new window.AbortController();
+        var timeout = setTimeout(function() { controller.abort(); }, 30000);
+        var receipt;
+        this.reprinting = card.busy = true;
+        result.textContent = Deneb.i18n.t('web.files.busy');
+        return window.Promise.resolve().then(function() {
+            return Deneb.network.reserveUpload(slot, controller.signal);
+        }).then(function(key) {
+            if (controller.signal.aborted || card !== document.getElementById('stored-card') ||
+                    card.hidden || !Deneb.network.canPrint() || !/^[0-9a-f]{32}$/.test(key) ||
+                    localStorage.getItem(slot) !== key) throw new Error();
+            receipt = key;
+            return Deneb.api.post('/deneb/admin/reprint',
+                key + '\n' + file.id + '\n' + file.name, controller.signal);
+        }).then(function(reply) {
+            if (!reply || (!reply.uuid && reply.accepted !== true)) throw new Error();
+            if (localStorage.getItem(slot) === receipt) localStorage.removeItem(slot);
+            result.textContent = Deneb.i18n.t('web.upload.accepted');
+            if (card === document.getElementById('stored-card')) Deneb.loadJobs();
+        }).catch(function(error) {
+            result.textContent = Deneb.i18n.t(receipt && !error.rejected ?
+                'web.files.check' : 'web.files.rejected');
+        }).finally(function() {
+            clearTimeout(timeout);
+            Deneb.network.reprinting = card.busy = false;
         });
     },
 
@@ -213,16 +262,14 @@ Deneb.network = {
 
     upload: function() {
         var card = document.getElementById('upload-card');
-        if (!card || card.hidden || window.location.protocol !== 'https:' || this.transfer) return;
+        if (!card || card.hidden || window.location.protocol !== 'https:' || this.transfer || this.reprinting) return;
         var input = document.getElementById('upload-file');
         var file = input.files[0];
-        var state = Deneb.ui.lastStatus;
         if (!file || !/\.(gcode|ufp)$/i.test(file.name) || !file.size || file.size >= 50 * 1024 * 1024) {
             this.lastResult = 'web.upload.invalid';
             return this.renderTransfer();
         }
-        if (!state || !state.connected || state.status !== 'idle' || state.native_active ||
-                state.has_error || state.is_printing || state.is_paused) {
+        if (!this.canPrint()) {
             this.lastResult = 'web.upload.busy';
             return this.renderTransfer();
         }
