@@ -13,13 +13,20 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Optional base branch or ref (e.g. main) for diff-based lane selection; leave empty for full validation"
+        type: string
+        required: false
+        default: ""
 
 concurrency:
-  # A delayed main push must not cancel validation for a different commit.
-  group: ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number || github.ref }}
+  # Cancel superseded runs for the same PR or branch (including rapid merges to main).
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -31,13 +38,21 @@ jobs:
     timeout-minutes: 5
     outputs:
       native: ${{ steps.changes.outputs.native }}
+      native_builds: ${{ steps.changes.outputs.native_builds }}
+      native_builds_matrix: ${{ steps.changes.outputs.native_builds_matrix }}
+      native_printsvc: ${{ steps.changes.outputs.native_printsvc }}
+      native_ui: ${{ steps.changes.outputs.native_ui }}
+      native_web: ${{ steps.changes.outputs.native_web }}
+      native_dfsvc: ${{ steps.changes.outputs.native_dfsvc }}
+      native_selftests: ${{ steps.changes.outputs.native_selftests }}
       shell: ${{ steps.changes.outputs.shell }}
       bootstrap: ${{ steps.changes.outputs.bootstrap }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && inputs.base_ref != '' && '0' || 2 }}
+          filter: ${{ github.event_name == 'workflow_dispatch' && inputs.base_ref != '' && 'blob:none' || '' }}
           submodules: false
           persist-credentials: false
 
@@ -45,6 +60,7 @@ jobs:
         id: changes
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.base_ref || '' }}
         run: bash tools/select-ci-validation.sh
 
   policy-validation:
@@ -59,23 +75,171 @@ jobs:
           fetch-depth: 0
           submodules: false
 
+      - name: Detect policy-validation scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.base_ref || '' }}
+          BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          diff_base=""
+          push_base=""
+          needs_site_build=false
+          needs_cura=false
+          needs_js_lint=false
+          needs_pullfrog=false
+          needs_dep_notices=false
+          needs_dep_notices_selftest=false
+          needs_security_model_selftest=false
+          needs_printsvc_audits=false
+
+          if [[ "$EVENT_NAME" == "pull_request" ]] || [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$BASE_REF" ]]; then
+            changed_files=$(mktemp)
+            trap 'rm -f "$changed_files"' EXIT
+            if [[ "$EVENT_NAME" == "pull_request" ]]; then
+              # Compare the checked-out PR merge commit to its base parent so
+              # base-only changes on the target branch do not trigger unrelated steps.
+              git diff --no-renames --name-only -z HEAD^1 HEAD > "$changed_files"
+            else
+              if [[ "$BASE_REF" == -* || "$BASE_REF" == *[[:space:]]* ]] ||
+                 ! git check-ref-format --allow-onelevel "$BASE_REF" >/dev/null 2>&1; then
+                echo "Invalid base_ref: $BASE_REF" >&2
+                exit 1
+              fi
+              if base_commit=$(git rev-parse --verify --quiet "${BASE_REF}^{commit}" 2>/dev/null); then
+                :
+              elif base_commit=$(git rev-parse --verify --quiet "refs/remotes/origin/${BASE_REF}^{commit}" 2>/dev/null); then
+                :
+              else
+                git fetch --no-tags --filter=blob:none origin -- "${BASE_REF#origin/}" >/dev/null
+                base_commit=$(git rev-parse --verify "FETCH_HEAD^{commit}")
+              fi
+              diff_base=$(git merge-base "$base_commit" HEAD)
+              git diff --no-renames --name-only -z "$diff_base" HEAD > "$changed_files"
+            fi
+            while IFS= read -r -d '' path; do
+              [[ -n "$path" ]] || continue
+              case "$path" in
+                website/*|assets/branding/*|docs/touchscreen-screens/*|.github/workflows/website.yml|.github/workflows/ci.yml|tools/ci-setup-bun.sh|tools/install-host-js.sh|tools/check-publication-boundary.sh|tools/check-markdown-links.sh)
+                  needs_site_build=true
+                  ;;
+              esac
+              case "$path" in
+                cura/*|tools/build-cura-plugin.sh|tools/inspect-cura-plugin-package.sh|tools/inspect-cura-plugin-package-selftest.sh|.github/workflows/cura-plugin.yml|.github/workflows/ci.yml)
+                  needs_cura=true
+                  ;;
+              esac
+              case "$path" in
+                *.js|*.mjs|*.cjs|*.ts|web/www/*|web/tests/*|website/*|scripts/*|tools/eslint/*|tools/eslint-web-selftest.sh|tools/ci-setup-bun.sh|tools/install-host-js.sh|tools/install-host-js-selftest.sh|tools/deneb-web-ui-xss-selftest.sh|notices/ESLINT-*|THIRD_PARTY_NOTICES.md|REUSE.toml|docs/SOURCE_PROVENANCE.md|.github/workflows/ci.yml)
+                  needs_js_lint=true
+                  ;;
+              esac
+              case "$path" in
+                .github/workflows/ci.yml|.github/workflows/pullfrog.yml|scripts/pullfrog-command-check.mjs|scripts/pullfrog-command-check.test.mjs)
+                  needs_pullfrog=true
+                  ;;
+              esac
+              case "$path" in
+                tools/eslint/package-lock.json|website/package-lock.json|website/vendor-pins/flexsearch.bundle.min.js.sha256|website/go.mod|website/go.sum|docs/SOURCE_PROVENANCE.md|THIRD_PARTY_NOTICES.md|REUSE.toml|notices/*|tools/check-dependency-notices.sh|tools/ci-setup-bun.sh|.github/workflows/ci.yml)
+                  needs_dep_notices=true
+                  ;;
+              esac
+              case "$path" in
+                tools/check-dependency-notices.sh|.github/workflows/ci.yml)
+                  needs_dep_notices_selftest=true
+                  ;;
+              esac
+              case "$path" in
+                tools/check-security-model.sh|.github/workflows/ci.yml)
+                  needs_security_model_selftest=true
+                  ;;
+              esac
+              case "$path" in
+                ui/*|web/*|printsvc/*|dfsvc/*|common/*|tools/*|UM2C_MODDING_CHECKLIST.md|docs/PRINTSVC_EVIDENCE_LEDGER.md|docs/PRINTSVC_INTEGRATION_AUDIT.md|.github/workflows/ci.yml)
+                  needs_printsvc_audits=true
+                  ;;
+              esac
+            done < "$changed_files"
+          else
+            needs_site_build=true
+            needs_cura=true
+            needs_js_lint=true
+            needs_pullfrog=true
+            needs_dep_notices=true
+            needs_dep_notices_selftest=true
+            needs_security_model_selftest=true
+            needs_printsvc_audits=true
+            if [[ "$EVENT_NAME" == "push" ]]; then
+              if [ -n "${BEFORE_SHA:-}" ] &&
+                 [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] &&
+                 git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+                push_base="$BEFORE_SHA"
+              fi
+              # When rapid pushes cancel an earlier CI run on the same branch,
+              # expand the push range back to the last successful CI push so
+              # whitespace and Gitleaks still cover every intermediate commit.
+              if [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
+                last_success=$(gh api \
+                  "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=push&branch=${GITHUB_REF_NAME}&status=success&per_page=1" \
+                  --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)
+                if [ -n "$last_success" ] &&
+                   git cat-file -e "${last_success}^{commit}" 2>/dev/null &&
+                   git merge-base --is-ancestor "$last_success" HEAD 2>/dev/null; then
+                  if [ -z "$push_base" ] || git merge-base --is-ancestor "$last_success" "$push_base" 2>/dev/null; then
+                    push_base="$last_success"
+                  fi
+                fi
+              fi
+            fi
+          fi
+
+          needs_bun=false
+          if [[ "$needs_site_build" == true || "$needs_js_lint" == true || "$needs_dep_notices" == true ]]; then
+            needs_bun=true
+          fi
+
+          {
+            printf 'diff_base=%s\n' "$diff_base"
+            printf 'push_base=%s\n' "$push_base"
+            printf 'needs_site_build=%s\n' "$needs_site_build"
+            printf 'needs_cura=%s\n' "$needs_cura"
+            printf 'needs_js_lint=%s\n' "$needs_js_lint"
+            printf 'needs_bun=%s\n' "$needs_bun"
+            printf 'needs_pullfrog=%s\n' "$needs_pullfrog"
+            printf 'needs_dep_notices=%s\n' "$needs_dep_notices"
+            printf 'needs_dep_notices_selftest=%s\n' "$needs_dep_notices_selftest"
+            printf 'needs_security_model_selftest=%s\n' "$needs_security_model_selftest"
+            printf 'needs_printsvc_audits=%s\n' "$needs_printsvc_audits"
+          } >> "$GITHUB_OUTPUT"
+          printf 'Policy scope: site=%s cura=%s js=%s pullfrog=%s dep=%s dep_selftest=%s sec_selftest=%s printsvc_audits=%s push_base=%s\n' \
+            "$needs_site_build" "$needs_cura" "$needs_js_lint" "$needs_pullfrog" \
+            "$needs_dep_notices" "$needs_dep_notices_selftest" "$needs_security_model_selftest" \
+            "$needs_printsvc_audits" "${push_base:-none}"
+
       - name: Confirm policy tools
+        env:
+          NEEDS_CURA: ${{ steps.scope.outputs.needs_cura }}
         run: |
           packages=()
           if ! command -v pipx >/dev/null; then
             packages+=(pipx)
           fi
-          if ! command -v zip >/dev/null; then
-            packages+=(zip)
-          fi
-          if ! command -v unzip >/dev/null; then
-            packages+=(unzip)
+          if [ "$NEEDS_CURA" = true ]; then
+            if ! command -v zip >/dev/null; then
+              packages+=(zip)
+            fi
+            if ! command -v unzip >/dev/null; then
+              packages+=(unzip)
+            fi
           fi
           if [ "${#packages[@]}" -gt 0 ]; then
             sh tools/ci-apt-install.sh "${packages[@]}"
           fi
 
       - name: Build and inspect Cura plugin package
+        if: steps.scope.outputs.needs_cura == 'true'
         run: |
           set -euo pipefail
           bash tools/build-cura-plugin.sh
@@ -88,61 +252,26 @@ jobs:
       - name: Check the logo source and both approved exports
         run: sha256sum --strict --check assets/branding/deneb-mark.sha256
 
-      - name: Detect public site changes
-        id: site
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          needs=false
-          public_site_path() {
-            case "$1" in
-              website/*|assets/branding/*|docs/touchscreen-screens/*) return 0 ;;
-              .github/workflows/website.yml) return 0 ;;
-              tools/ci-setup-bun.sh|tools/install-host-js.sh) return 0 ;;
-              tools/check-publication-boundary.sh|tools/check-markdown-links.sh) return 0 ;;
-            esac
-            return 1
-          }
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            changed_files=$(mktemp)
-            trap 'rm -f "$changed_files"' EXIT
-            git diff --no-renames --name-only -z "$PR_BASE_SHA" "$PR_HEAD_SHA" > "$changed_files"
-            while IFS= read -r -d '' path; do
-              [[ -n "$path" ]] || continue
-              if public_site_path "$path"; then needs=true; break; fi
-            done < "$changed_files"
-          else
-            needs=true
-          fi
-          printf 'needs_site_build=%s\n' "$needs" >> "$GITHUB_OUTPUT"
-          if [[ "$needs" == true ]]; then
-            printf '%s\n' 'Public site: full Hugo build selected for this revision range.'
-          else
-            printf '%s\n' 'Public site: skipping Hugo build (no website-impacting paths in range).'
-          fi
-
       - name: Set up Go
-        if: steps.site.outputs.needs_site_build == 'true'
+        if: steps.scope.outputs.needs_site_build == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: "1.25.x"
           cache-dependency-path: website/go.sum
 
       - name: Install verified Bun
+        if: steps.scope.outputs.needs_bun == 'true'
         run: bash tools/ci-setup-bun.sh
 
       - name: Cache Hugo binary
-        if: steps.site.outputs.needs_site_build == 'true'
+        if: steps.scope.outputs.needs_site_build == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deneb-ci/hugo
           key: ci-hugo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('website/vendor-pins/hugo.version', 'website/vendor-pins/hugo_linux-amd64.tar.gz.sha256') }}
 
       - name: Build public site (Hugo + post-build link check)
-        if: steps.site.outputs.needs_site_build == 'true'
+        if: steps.scope.outputs.needs_site_build == 'true'
         run: |
           hugo_dir="$HOME/.cache/deneb-ci/hugo"
           if [ ! -x "$hugo_dir/hugo" ]; then
@@ -160,6 +289,13 @@ jobs:
             rm -f /tmp/hugo.tgz
           fi
           export HUGO_BIN="$hugo_dir/hugo"
+          bash -n website/scripts/prepare-assets.sh
+          bash -n website/scripts/build.sh
+          bash -n website/scripts/check-site-links.sh
+          bash -n website/scripts/check-site-links-selftest.sh
+          bash -n website/scripts/bunny-storage-base.sh
+          bash -n website/scripts/bunny-storage-base-selftest.sh
+          bash website/scripts/bunny-storage-base-selftest.sh
           bash website/scripts/build.sh
 
       - name: Cache pipx reuse environment
@@ -175,60 +311,70 @@ jobs:
             pipx run --spec reuse==6.3.0 reuse lint
 
       - name: Lint browser JavaScript
+        if: steps.scope.outputs.needs_js_lint == 'true'
         run: |
           bash tools/install-host-js.sh tools/eslint
           bash tools/install-host-js-selftest.sh
           bash tools/eslint-web-selftest.sh
+          bash tools/deneb-web-ui-xss-selftest.sh
+
+      - name: Check print-service source audits
+        if: steps.scope.outputs.needs_printsvc_audits == 'true'
+        run: |
+          sh tools/deneb-printsvc-native-audit.sh --source .
+          sh tools/deneb-printsvc-integration-audit.sh --source .
 
       - name: Check dependency notices and provenance
+        if: steps.scope.outputs.needs_dep_notices == 'true'
+        env:
+          RUN_SELFTEST: ${{ steps.scope.outputs.needs_dep_notices_selftest }}
         run: |
-          bash tools/check-dependency-notices.sh --selftest
+          if [ "$RUN_SELFTEST" = true ]; then
+            bash tools/check-dependency-notices.sh --selftest
+          fi
           bash tools/check-dependency-notices.sh
 
       - name: Check the network security model against the sources
+        env:
+          RUN_SELFTEST: ${{ steps.scope.outputs.needs_security_model_selftest }}
         run: |
-          bash tools/check-security-model.sh --selftest
+          if [ "$RUN_SELFTEST" = true ]; then
+            bash tools/check-security-model.sh --selftest
+          fi
           bash tools/check-security-model.sh
 
       - name: Set up Node.js for the Pullfrog authorization tests
+        if: steps.scope.outputs.needs_pullfrog == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           package-manager-cache: false
 
       - name: Test Pullfrog command authorization
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            # Compare the checked-out PR merge commit to its base parent.
-            changes=$(git diff --no-renames --name-only HEAD^1 HEAD -- \
-              .github/workflows/ci.yml .github/workflows/pullfrog.yml \
-              scripts/pullfrog-command-check.mjs scripts/pullfrog-command-check.test.mjs)
-            if [ -z "$changes" ]; then
-              echo "No Pullfrog authorization inputs changed"
-              exit 0
-            fi
-          fi
-          node --test scripts/pullfrog-command-check.test.mjs
+        if: steps.scope.outputs.needs_pullfrog == 'true'
+        run: node --test scripts/pullfrog-command-check.test.mjs
 
       - name: Check changed-file whitespace
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          DIFF_BASE_SHA: ${{ steps.scope.outputs.diff_base }}
+          PUSH_BASE_SHA: ${{ steps.scope.outputs.push_base }}
         run: |
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            diff_range="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+            if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+              diff_range="HEAD^1..HEAD"
+            else
+              diff_range="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+            fi
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$DIFF_BASE_SHA" ]; then
+            diff_range="${DIFF_BASE_SHA}..HEAD"
           elif [ "$EVENT_NAME" = "merge_group" ]; then
             diff_range="${MERGE_BASE_SHA:?missing merge group base}..HEAD"
-          elif [ "$EVENT_NAME" = "push" ] &&
-               [ -n "$BEFORE_SHA" ] &&
-               [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] &&
-               git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            diff_range="${BEFORE_SHA}..HEAD"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BASE_SHA" ]; then
+            diff_range="${PUSH_BASE_SHA}..HEAD"
           elif git rev-parse --verify HEAD^ >/dev/null 2>&1; then
             diff_range="HEAD^..HEAD"
           else
@@ -247,10 +393,11 @@ jobs:
           GITLEAKS_VERSION: 8.30.1
           GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          DIFF_BASE_SHA: ${{ steps.scope.outputs.diff_base }}
+          PUSH_BASE_SHA: ${{ steps.scope.outputs.push_base }}
         run: |
           gitleaks_dir="$HOME/.cache/deneb-ci/gitleaks"
           if [ ! -x "$gitleaks_dir/gitleaks" ]; then
@@ -263,13 +410,12 @@ jobs:
           fi
           if [ "$EVENT_NAME" = "pull_request" ]; then
             log_opts="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$DIFF_BASE_SHA" ]; then
+            log_opts="${DIFF_BASE_SHA}..HEAD"
           elif [ "$EVENT_NAME" = "merge_group" ]; then
             log_opts="--diff-merges=first-parent ${MERGE_BASE_SHA:?missing merge group base}..HEAD"
-          elif [ "$EVENT_NAME" = "push" ] &&
-               [ -n "$BEFORE_SHA" ] &&
-               [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] &&
-               git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            log_opts="${BEFORE_SHA}..HEAD"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BASE_SHA" ]; then
+            log_opts="${PUSH_BASE_SHA}..HEAD"
           else
             log_opts="--all"
           fi
@@ -350,11 +496,12 @@ jobs:
             "bash image/check-no-python-selftest.sh"
             "sh tools/ssh-bootstrap-patch-selftest.sh"
             "bash tools/select-ci-validation-selftest.sh"
+            "bash tools/select-codeql-languages-selftest.sh"
             "sh tools/ci-apt-install.sh --selftest"
             "sh tools/write-package-checksum-selftest.sh"
             "sh tools/sample-image-services-selftest.sh"
             "sh tools/compare-image-services-selftest.sh"
-            "shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-mbedtls.sh tools/setup-mbedtls-selftest.sh tools/setup-lvgl.sh tools/setup-lvgl-selftest.sh tools/build-get-started.sh tools/build-update-release.sh tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh"
+            "shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-mbedtls.sh tools/setup-mbedtls-selftest.sh tools/setup-lvgl.sh tools/setup-lvgl-selftest.sh tools/build-get-started.sh tools/build-update-release.sh tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh tools/select-codeql-languages.sh tools/select-codeql-languages-selftest.sh tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh"
             "shellcheck tools/check-stock-recovery.sh tools/check-stock-recovery-selftest.sh tools/check-install-layout.sh tools/fwtool-trailer.sh tools/check-install-candidate.sh tools/rehearse-install.sh tools/rehearse-install-selftest.sh tools/prepare-image-update.sh tools/check-image-update.sh tools/check-image-update-selftest.sh tools/build-first-install.sh tools/check-first-install.sh tools/first-install-selftest.sh packages/first-install/update.sh tools/image-version-selftest.sh image/version.sh"
             "shellcheck image/ram-profile.sh image/inventory.sh image/inventory-selftest.sh image/notices.sh image/notices-selftest.sh image/corresponding-source.sh tools/sample-image-services.sh tools/sample-image-services-selftest.sh tools/compare-image-services.sh tools/compare-image-services-selftest.sh tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh tools/render-deneb-mark.sh image/version.sh"
             "shellcheck image/stage-packages.sh image/update-key.sh image/openwrt-pin.sh image/build-archives.sh image/build-archives-selftest.sh image/build.sh image/check-no-python.sh image/check-no-python-selftest.sh image/check-image-policy.sh image/check-image-policy-selftest.sh image/check-ramboot.sh image/check-ramboot-selftest.sh image/splash/prepare.sh image/splash/selftest.sh image/stock-ram/selftest.sh image/version.sh"
@@ -486,7 +633,7 @@ jobs:
 
   native-selftests:
     needs: select-validation
-    if: needs.select-validation.outputs.native == 'true'
+    if: needs.select-validation.outputs.native_selftests == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -559,16 +706,19 @@ jobs:
 
   native-builds:
     needs: select-validation
-    if: needs.select-validation.outputs.native == 'true'
+    if: needs.select-validation.outputs.native_builds == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         # Web tests and Digital Factory share the ZeroMQ installation.
-        component: [printsvc, ui, web-dfsvc]
+        # Guard with a non-empty fallback so skipped runs never evaluate an empty matrix.
+        component: ${{ fromJSON(needs.select-validation.outputs.native_builds == 'true' && needs.select-validation.outputs.native_builds_matrix || '["printsvc"]') }}
     env:
       COMPONENT: ${{ matrix.component }}
+      RUN_WEB: ${{ needs.select-validation.outputs.native_web }}
+      RUN_DFSVC: ${{ needs.select-validation.outputs.native_dfsvc }}
     steps:
       - name: Validate native component
         run: |
@@ -592,7 +742,13 @@ jobs:
         run: |
           packages=()
           if [ "$COMPONENT" = web-dfsvc ]; then
-            packages+=(bzip2 libzmq3-dev lighttpd lighttpd-mod-openssl openssl unzip)
+            packages+=(libzmq3-dev)
+            if [ "$RUN_WEB" = true ]; then
+              packages+=(lighttpd lighttpd-mod-openssl openssl unzip)
+            fi
+            if [ "$RUN_DFSVC" = true ]; then
+              packages+=(bzip2)
+            fi
           elif [ "$COMPONENT" = ui ]; then
             packages+=(unzip)
           fi
@@ -619,14 +775,14 @@ jobs:
       # Only the installed prefix is cached. setup-mbedtls.sh still checks its
       # source receipt and rebuilds from the pinned archive when it is absent.
       - name: Restore pinned Mbed TLS build
-        if: matrix.component == 'web-dfsvc'
+        if: matrix.component == 'web-dfsvc' && needs.select-validation.outputs.native_dfsvc == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ci-mbedtls
           key: ci-mbedtls-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('tools/native-dependency-pins.sh', 'tools/setup-mbedtls.sh') }}
 
       - name: Build pinned Mbed TLS
-        if: matrix.component == 'web-dfsvc'
+        if: matrix.component == 'web-dfsvc' && needs.select-validation.outputs.native_dfsvc == 'true'
         run: sh tools/setup-mbedtls.sh "$PWD/build/ci-mbedtls"
 
       - name: Finish installing native host libraries
@@ -669,7 +825,10 @@ jobs:
           s_rest_ci=0; s_rest_img=0; s_ci=0; s_img=0
           ctest --test-dir build/ci-printsvc -E '^deneb-motion-firmware-verify-tests$' \
             --output-on-failure --no-tests=error --parallel "$(nproc)" --schedule-random || s_rest_ci=$?
-          ctest --test-dir build/printsvc-image -E '^deneb-motion-firmware-verify-tests$' \
+          # Skip binary-independent shell selftests/audits in printsvc-image since
+          # build/ci-printsvc already ran those identical scripts above.
+          ctest --test-dir build/printsvc-image \
+            -E '^(deneb-motion-firmware-verify-tests|deneb-printsvc-smoke-selftest|deneb-printsvc-stability-selftest|deneb-printsvc-init-selftest|deneb-printsvc-depython-audit|deneb-printsvc-native-audit-selftest|deneb-printsvc-integration-audit|deneb-printsvc-integration-audit-selftest|deneb-printsvc-release-gate-selftest)$' \
             --output-on-failure --no-tests=error --parallel "$(nproc)" --schedule-random || s_rest_img=$?
 
           wait "$pid_ci" || s_ci=$?
@@ -723,52 +882,71 @@ jobs:
           gen=()
           if command -v ninja >/dev/null; then gen=(-G Ninja); fi
           cpus=$(nproc)
-          web_jobs=$(( cpus > 2 ? cpus - 2 : 1 ))
+          if [ "$RUN_WEB" = true ] && [ "$RUN_DFSVC" = true ]; then
+            web_jobs=$(( cpus > 2 ? cpus - 2 : 1 ))
+          else
+            web_jobs=$cpus
+          fi
           logs=$(mktemp -d)
           trap 'rm -rf "$logs"' EXIT
 
-          # Build all targets first at full parallelism so compilers never contend
-          # with dfsvc wall-clock test assertions, then run the three isolated
+          # Build selected targets first at full parallelism so compilers never contend
+          # with dfsvc wall-clock test assertions, then run selected isolated
           # CTest suites concurrently within the runner vCPU budget.
-          cmake "${gen[@]}" -S web -B build/ci-web -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build/ci-web --parallel
-          ctest --test-dir build/ci-web -N -R '^deneb-proxy-upload-tests$' | grep -F deneb-proxy-upload-tests
-          cmake "${gen[@]}" -S web -B build/interactive -DBUILD_HOST_STUB=ON \
-            -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build/interactive --target deneb-api --parallel
-          cmake "${gen[@]}" -S dfsvc -B build/ci-dfsvc -DDENEB_IMAGE_STORAGE=OFF \
-            -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
-          cmake --build build/ci-dfsvc --parallel
-          cmake "${gen[@]}" -S dfsvc -B build/ci-dfsvc-image -DDENEB_IMAGE_STORAGE=ON \
-            -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
-          cmake --build build/ci-dfsvc-image --parallel
-
-          ctest --test-dir build/ci-web --output-on-failure --no-tests=error \
-            --parallel "$web_jobs" --schedule-random > "$logs/web.log" 2>&1 < /dev/null &
-          pid_web=$!
-          ctest --test-dir build/ci-dfsvc --output-on-failure --no-tests=error \
-            --parallel 1 > "$logs/dfsvc-off.log" 2>&1 < /dev/null &
-          pid_df_off=$!
-          ctest --test-dir build/ci-dfsvc-image --output-on-failure --no-tests=error \
-            --parallel 1 > "$logs/dfsvc-on.log" 2>&1 < /dev/null &
-          pid_df_on=$!
+          if [ "$RUN_WEB" = true ]; then
+            cmake "${gen[@]}" -S web -B build/ci-web -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
+            cmake --build build/ci-web --parallel
+            ctest --test-dir build/ci-web -N -R '^deneb-proxy-upload-tests$' | grep -F deneb-proxy-upload-tests
+            cmake "${gen[@]}" -S web -B build/interactive -DBUILD_HOST_STUB=ON \
+              -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
+            cmake --build build/interactive --target deneb-api --parallel
+          fi
+          if [ "$RUN_DFSVC" = true ]; then
+            cmake "${gen[@]}" -S dfsvc -B build/ci-dfsvc -DDENEB_IMAGE_STORAGE=OFF \
+              -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
+            cmake --build build/ci-dfsvc --parallel
+            cmake "${gen[@]}" -S dfsvc -B build/ci-dfsvc-image -DDENEB_IMAGE_STORAGE=ON \
+              -DCMAKE_BUILD_TYPE=Debug -DMBEDTLS_ROOT="$PWD/build/ci-mbedtls"
+            cmake --build build/ci-dfsvc-image --parallel
+          fi
 
           s_web=0; s_off=0; s_on=0
-          wait "$pid_web" || s_web=$?
-          echo "::group::ctest build/ci-web (exit $s_web)"
-          cat "$logs/web.log"
-          echo "::endgroup::"
-          wait "$pid_df_off" || s_off=$?
-          echo "::group::ctest build/ci-dfsvc DENEB_IMAGE_STORAGE=OFF (exit $s_off)"
-          cat "$logs/dfsvc-off.log"
-          echo "::endgroup::"
-          wait "$pid_df_on" || s_on=$?
-          echo "::group::ctest build/ci-dfsvc-image DENEB_IMAGE_STORAGE=ON (exit $s_on)"
-          cat "$logs/dfsvc-on.log"
-          echo "::endgroup::"
+          pid_web=""; pid_df_off=""; pid_df_on=""
+          if [ "$RUN_WEB" = true ]; then
+            ctest --test-dir build/ci-web --output-on-failure --no-tests=error \
+              --parallel "$web_jobs" --schedule-random > "$logs/web.log" 2>&1 < /dev/null &
+            pid_web=$!
+          fi
+          if [ "$RUN_DFSVC" = true ]; then
+            ctest --test-dir build/ci-dfsvc --output-on-failure --no-tests=error \
+              --parallel 1 > "$logs/dfsvc-off.log" 2>&1 < /dev/null &
+            pid_df_off=$!
+            ctest --test-dir build/ci-dfsvc-image --output-on-failure --no-tests=error \
+              --parallel 1 > "$logs/dfsvc-on.log" 2>&1 < /dev/null &
+            pid_df_on=$!
+          fi
+
+          if [ -n "$pid_web" ]; then
+            wait "$pid_web" || s_web=$?
+            echo "::group::ctest build/ci-web (exit $s_web)"
+            cat "$logs/web.log"
+            echo "::endgroup::"
+          fi
+          if [ -n "$pid_df_off" ]; then
+            wait "$pid_df_off" || s_off=$?
+            echo "::group::ctest build/ci-dfsvc DENEB_IMAGE_STORAGE=OFF (exit $s_off)"
+            cat "$logs/dfsvc-off.log"
+            echo "::endgroup::"
+          fi
+          if [ -n "$pid_df_on" ]; then
+            wait "$pid_df_on" || s_on=$?
+            echo "::group::ctest build/ci-dfsvc-image DENEB_IMAGE_STORAGE=ON (exit $s_on)"
+            cat "$logs/dfsvc-on.log"
+            echo "::endgroup::"
+          fi
           [ "$s_web" -eq 0 ] && [ "$s_off" -eq 0 ] && [ "$s_on" -eq 0 ]
 
-  # Enforce both results unless the entire workflow was cancelled.
+  # Enforce selected native results unless the entire workflow was cancelled.
   native-validation:
     needs: [select-validation, native-selftests, native-builds]
     if: >-
@@ -780,8 +958,36 @@ jobs:
     steps:
       - name: Enforce native results
         env:
+          SELECT_RESULT: ${{ needs.select-validation.result }}
+          SELFTESTS_SELECTED: ${{ needs.select-validation.outputs.native_selftests }}
           SELFTESTS: ${{ needs.native-selftests.result }}
+          BUILDS_SELECTED: ${{ needs.select-validation.outputs.native_builds }}
           BUILDS: ${{ needs.native-builds.result }}
         run: |
-          printf 'native-selftests=%s native-builds=%s\n' "$SELFTESTS" "$BUILDS"
-          [[ "$SELFTESTS" == success && "$BUILDS" == success ]]
+          require_result() {
+            label=$1
+            actual=$2
+            expected=$3
+            if [ "$actual" != "$expected" ]; then
+              printf '%s result was %s; expected %s\n' "$label" "$actual" "$expected" >&2
+              exit 1
+            fi
+          }
+
+          printf 'select=%s native-selftests=%s(selected=%s) native-builds=%s(selected=%s)\n' \
+            "$SELECT_RESULT" "$SELFTESTS" "$SELFTESTS_SELECTED" "$BUILDS" "$BUILDS_SELECTED"
+          require_result selector "$SELECT_RESULT" success
+          if [ "$SELFTESTS_SELECTED" != true ] && [ "$BUILDS_SELECTED" != true ]; then
+            printf 'native-validation ran with neither native_selftests nor native_builds selected\n' >&2
+            exit 1
+          fi
+          if [ "$SELFTESTS_SELECTED" = true ]; then
+            require_result native-selftests "$SELFTESTS" success
+          else
+            require_result native-selftests "$SELFTESTS" skipped
+          fi
+          if [ "$BUILDS_SELECTED" = true ]; then
+            require_result native-builds "$BUILDS" success
+          else
+            require_result native-builds "$BUILDS" skipped
+          fi

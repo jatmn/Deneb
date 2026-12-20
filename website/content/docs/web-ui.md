@@ -28,8 +28,10 @@ Cura routes, pairing or printer controls in that preview.
 **Connection recovery has passed computer tests and still needs testing
 on the printer.** If the live connection fails or stays silent for five
 seconds, the dashboard clears the readings, requests status once and
-retries the live connection three seconds later. Background tabs can
-delay these checks.
+retries the live connection three seconds later. When you hide the tab,
+the dashboard releases its live connection. When you return, it waits
+for fresh readings before enabling heating, motion, Pause or Resume.
+Hiding the tab does not pause or cancel a print.
 
 If the Web service reports **Offline**, you can still read saved history
 in **Jobs**. Heating, motion, Pause and Resume are disabled until fresh
@@ -37,6 +39,13 @@ status permits them. You can still request Cancel or Cooldown in
 **Control**. Check the touchscreen to confirm what the printer is doing.
 If the Web service itself fails to return status within 2.5 seconds, the
 dashboard hides Status, Jobs and Control and shows connection help.
+
+After you confirm **Cancel Print** on **Status** or **Control**, a notice
+stays visible even if those pages become unavailable. An accepted request
+does not prove that motion has stopped. Check the printer. If the queue
+was not cleared, check **Jobs** and do not retry. If the request fails or
+no reply arrives within ten seconds, the notice says **Cancel unconfirmed**.
+Check the printer immediately. **Dismiss** only hides this notice.
 
 When the printer reports an error, **Status** shows the fault code and
 details it received, with guidance for that type of fault. The report
@@ -55,6 +64,10 @@ including refusals. It does not identify a user.
   summary. A **Check for update** button, which looks for a newer Deneb
   release only when you press it and never installs, has computer tests
   but is not in any image yet. Where it looks is still to be decided.
+  **Touch sounds** controls the printer's feedback tones for taps, swipes
+  and slider changes. The switch starts off after installation or factory
+  reset. It shares the touchscreen setting and survives a restart. Reopen
+  Settings to see a change made on the printer.
 - **Jobs** shows transfer progress, in MiB sent, and what the upload is
   doing. You can cancel while the browser is sending. The printer then
   deletes the partial file. A file that arrived just before you cancelled
@@ -143,6 +156,12 @@ including refusals. It does not identify a user.
   The response confirms only that the printer accepted the request.
   **Cooldown** requests zero for both heaters and reports each reply
   separately. If either reply is unconfirmed, check the touchscreen.
+  While **Pause** or **Resume** waits for a reply, **Cancel Print**
+  stays available. If the printer refuses the request or no reply arrives
+  within ten seconds, Control shows an unconfirmed message and continues
+  to display live status. Check the printer before trying again. If the
+  nozzle target was off when you paused, the printer cannot resume.
+  Use **Cancel Print** to end that job.
 
 <div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
   <div class="deneb-arch-node">
@@ -228,9 +247,32 @@ asks the printer for a one-time confirmation, shows the warning again and
 formats only after you accept. It works only over HTTPS, after Web setup,
 and with your password when one is set. In Open Access, anyone on your
 network can request it. The printer refuses during a print, a pause, an
-error or a pending Stop, and while an upload is using the card. No Deneb
-build can format a card yet, so the page says that formatting is not
-available in this build. This page has computer tests only.
+error or a pending Stop, and while an upload is using the card. Standard
+images report that formatting is unavailable. In experimental builds
+with the formatter, reformatting prepares separate volumes for logs and
+prints. It is not a secure erase. If the connection drops during
+formatting, check the printer before trying again. Tests used a virtual
+card only.
+
+## Check firmware on a USB drive
+
+After setup, open **Settings → USB firmware check** over HTTPS on an
+installed image with the USB scanner. The card shows the running Deneb
+build and platform. Place the files at the top level of a FAT USB drive
+with at most 128 entries, plug it into the printer and choose **Scan USB**.
+The printer reads the drive once. It never downloads or installs firmware
+from this screen. If a scan is incomplete, check the drive and its file
+count before scanning again. Scan again after changing drives.
+
+The results count files by content. Deneb flags invalid signatures,
+incompatible layouts, unsigned OpenWrt files and old packages. A valid
+signature alone cannot establish that the version and controller match.
+The red UltiMaker 1.5.3 warning covers both the download archive and the
+firmware image inside it. **Restoring stock firmware would remove Deneb
+and erase its settings and passwords.** Installation is disabled on test
+images. Review the drive on the [touchscreen](/docs/touchscreen/) under
+**Maintenance → Update Firmware → Scan USB**. **Printer notices** opens
+Jobs to check for any recorded update. This workflow has computer tests only.
 
 ## The first browser warning
 
@@ -292,6 +334,10 @@ include `nozzle_temp_missing` or `bed_temp_missing` when a reading is
 unavailable. Ignore both temperatures when `connected` is false.
 The individual bed and hotend endpoints keep Cura's numeric format and
 omit these flags. Use the full printer response to check availability.
+
+Both interfaces can report `controller_identity` as `partial` even when
+`pcb_id_valid` is true. A controller can report its board number and
+firmware build without a machine name. In that case `machine_type` is empty.
 
 In Settings, choose English, Dutch,
 German, French or Simplified Chinese. The browser remembers your choice

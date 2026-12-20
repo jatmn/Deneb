@@ -158,7 +158,7 @@ touchscreen does not show the code.
 | REST printer writes | Cancellation only | Anyone | Session |
 | Saved print history | Refused | Anyone | Session |
 | Interrupted-print and update notices: read or dismiss | Anyone | Anyone | Session |
-| Administration: Wi-Fi, SSH on or off, diagnostics, free storage, saved uploads, USB print files, update check, upload reservation, extruder jog, microSD reformat, restart | Refused | Anyone | Session |
+| Administration: Wi-Fi, SSH on or off, touch sound, diagnostics, free storage, saved uploads, USB print files, update check, upload reservation, extruder jog, microSD reformat, restart | Refused | Anyone | Session |
 | Set the Web password or choose Open Access | Pairing code | Pairing code | Session |
 | Change the SSH password | Refused | Pairing code | Session |
 
@@ -171,8 +171,13 @@ touchscreen does not show the code.
 - The Web password is stored as a SHA-256 crypt hash in
   `/etc/deneb/web-auth.conf` (mode `0600`). An MD5 Digest hash of the
   same password is stored for UltiMaker API compatibility.
-- Sign-in has no attempt limit; only the eight-connection limit slows
-  guessing. The Web password only has to be non-empty. The SSH password
+- Five failed Web sign-ins within 60 seconds pause new sign-ins for
+  15 seconds across all clients. The API counts failures in memory
+  against the single Web password. A successful sign-in, a change of
+  password or access mode, or an API restart clears them. Retries
+  during a pause return HTTP 429 without extending it. Existing
+  sessions, pairing and Cura keep working during the pause.
+- The Web password only has to be non-empty. The SSH password
   must be 8 to 63 printable ASCII characters.
 - The browser keeps the session in the HTTPS origin's local storage. The
   event stream carries it as a query parameter. Access logging is off.
@@ -235,7 +240,8 @@ administration. They also need HTTPS and a finished setup.
 <!-- check-security-model:admin-routes -->
 | Route | What it does |
 | --- | --- |
-| `GET /api/v1/deneb/admin` | SSH state and SD card layout |
+| `GET /api/v1/deneb/admin` | SSH state, SD card layout, restart availability and touch sound |
+| `PUT /api/v1/deneb/admin/touch-sound` | Save the touchscreen feedback preference on the visible installed Web UI. Never plays a tone |
 | `PUT /api/v1/deneb/admin/ssh` | Switch SSH on or off |
 | `PUT /api/v1/deneb/admin/password` | Change the SSH `root` password |
 | `PUT /api/v1/deneb/admin/wifi` | Join another Wi-Fi network. Refused during a print |
@@ -244,7 +250,7 @@ administration. They also need HTTPS and a finished setup.
 | `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
 | `POST /api/v1/deneb/admin/files` | List stored G-code uploads, eight at a time |
 | `PUT /api/v1/deneb/admin/files` | Delete a selected upload while idle |
-| `POST /api/v1/deneb/admin/usb` | List up to eight USB print files and folders on the visible installed Web UI. No file contents |
+| `POST /api/v1/deneb/admin/usb` | List up to eight USB print files and folders or count firmware verdicts on the visible installed Web UI. The firmware scan accepts no path, returns no file names and cannot install |
 | `PUT /api/v1/deneb/admin/usb` | Save a selected USB print file to the approved card while idle. No overwrite or print |
 | `POST /api/v1/deneb/admin/reprint` | Submit a saved G-code upload with a printer-issued reservation |
 | `PUT /api/v1/deneb/admin/conflict` | Continue or cancel the displayed waiting job after a configuration mismatch |
@@ -361,7 +367,9 @@ Part B goal of knowing who controls the printer remotely is not met.
 - Anyone on the network cancelling through the REST API before setup,
   using all controls in Open Access and taking SSH in Open Access until the
   default password changes.
-- Password guessing: there is no attempt limit or lockout.
+- Password guessing outside the Web sign-in limit, including through
+  the separate Digest interface. Another client can trigger a pause
+  for everyone on the network.
 - A first visit to a certificate the user did not compare.
 - Programs on the printer: the loopback buses have no credentials.
 - Anyone with the Digital Factory account while the connector is paired.

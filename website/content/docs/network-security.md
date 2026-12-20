@@ -73,9 +73,19 @@ With a Web password, the Web UI's controls, its settings, the live status
 feed and the saved print history need you to sign in. The password is
 only accepted over HTTPS.
 
+On an installed printer with Web pages enabled, **Open Access** lets
+anyone on your network turn touchscreen sounds on or off over HTTPS.
+Set a Web password to require sign-in for this change.
+
 It does **not** protect Cura printing, material uploads or reading the
-printer's state. There is no limit on wrong password attempts. A
-sign-in lasts up to 30 days.
+printer's state. A sign-in lasts up to 30 days.
+
+Five wrong passwords within a minute pause new Web sign-ins for
+15 seconds for everyone on the network. The sign-in page counts down
+and enables **Sign in** again. The page announces the start and end of
+the pause to screen readers. Enter your password and try again.
+Trying sooner does not restart the timer. Signed-in browsers, the
+touchscreen and Cura keep working.
 
 Changing the Web password or switching to or from Open Access ends
 previous sign-ins and live status feeds. The tab that saved the setting

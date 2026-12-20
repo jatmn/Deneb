@@ -161,6 +161,7 @@ static const status_field_t status_fields[] = {
     SPECIAL("denebState", STATE),
     FIELD("flowReject", INT, flow_reject),
     FIELD("flowResend", INT, flow_resend),
+    FIELD("jobWarning", TEXT, job_warning),
     FIELD("pcbIdValid", TRUTH, pcb_id_valid),
     SPECIAL("denebActive", ACTIVE),
     FIELD("headMissing", TRUTH, nozzle_temp_missing),

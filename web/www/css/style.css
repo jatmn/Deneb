@@ -30,7 +30,7 @@
 }
 
 * { margin: 0; box-sizing: border-box; }
-html { scroll-padding-top: 80px; }
+html { scroll-padding: 80px 0 5px; }
 body {
     background: var(--bg);
     color: var(--text);
@@ -91,6 +91,7 @@ main {
 }
 main[hidden] { display: none; }
 #connection-help { padding: var(--gap); text-align: center; }
+#cancel-notice { order: 2; flex-basis: 100%; text-align: center; padding-bottom: var(--gap); }
 #connection-help a { color: var(--warn); }
 #printer-fault { grid-column: 1 / -1; border-color: var(--error); }
 #printer-fault h2 { color: var(--error); }
@@ -156,9 +157,9 @@ button, .input {
     font: inherit;
 }
 button { font-weight: 600; cursor: pointer; }
-button:disabled { opacity: .55; cursor: not-allowed; }
+button:disabled, button[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 button:enabled:hover { border-color: currentColor; }
-.btn-primary, .is-active, :is(#auth-toggle, #ssh-toggle)[aria-pressed=true] { background: var(--accent); color: var(--card); }
+.btn-primary, .is-active, :is(#auth-toggle, #ssh-toggle, #sound-toggle)[aria-pressed=true] { background: var(--accent); color: var(--card); }
 .btn-warn { background: var(--card); border-color: currentColor; }
 .input, .btn-block { width: 100%; margin-top: 6px; }
 .input { background: var(--bg); }
@@ -200,11 +201,14 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 
 /* Settings, setup and about */
 .toggle, .jobs-item { justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); }
-:is(#auth-toggle, #ssh-toggle) { min-height: 0; width: 46px; padding: 3px; border-radius: 20px; }
-:is(#auth-toggle, #ssh-toggle)::after { content: ""; display: block; width: 19px; height: 19px; background: currentColor; border-radius: 50%; }
-:is(#auth-toggle, #ssh-toggle)[aria-pressed=true]::after { margin-left: auto; }
+:is(#auth-toggle, #ssh-toggle, #sound-toggle) { min-height: 0; width: 46px; padding: 3px; border-radius: 20px; }
+:is(#auth-toggle, #ssh-toggle, #sound-toggle)::after { content: ""; display: block; width: 19px; height: 19px; background: currentColor; border-radius: 50%; }
+:is(#auth-toggle, #ssh-toggle, #sound-toggle)[aria-pressed=true]::after { margin-left: auto; }
 .setup-page { grid-column: 1 / -1; width: min(100%, 420px); justify-self: center; }
 .about-info { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; }
+#firmware-card p, #firmware-card a { display: block; margin-top: 8px; }
+#firmware-card a { color: var(--accent); }
+#firmware-result p { padding: 6px 0; border-bottom: 1px solid var(--line); }
 
 .toast {
     position: fixed;

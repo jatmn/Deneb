@@ -218,7 +218,7 @@ Deneb.ui = {
         var abort = document.getElementById('abort-print-btn');
         var disabled = !(data.is_printing || data.is_paused ||
             ((!live || data.status === 'heating') && data.native_stop_allowed));
-        this.setDisabled(abort, disabled);
+        this.setDisabled(abort, disabled || !!Deneb.cancelling);
     },
 
     conflictChoices: {},
@@ -424,12 +424,23 @@ Deneb.ui = {
 
     updateMotionState: function() {
         var data = this.lastStatus || {};
+        var command = Deneb.printCommand;
+        if (command && !command.pending && this.hasTelemetry(data) && data.status !== command.state)
+            command = Deneb.printCommand = null;
+        var feedback = '';
+        if (command && !command.superseded) {
+            if (command.pending) feedback = Deneb.i18n.t('web.heat.sending');
+            else feedback = Deneb.i18n.t(command.action === 'pause' ?
+                'web.control.pause_unknown' : 'web.control.resume_unknown');
+        }
+        this.readout('print-command-result', feedback);
         this.updateTemperatures(data);
         this.readout('motion-pos-x', this.position(data, 'x'));
         this.readout('motion-pos-y', this.position(data, 'y'));
         this.readout('motion-pos-z', this.position(data, 'z'));
         this.setDisabled(document.getElementById('pause-print-btn'), !this.printActionAllowed('pause'));
         this.setDisabled(document.getElementById('resume-print-btn'), !this.printActionAllowed('resume'));
+        this.setDisabled(document.getElementById('abort-print-btn'), !!Deneb.cancelling);
         var heatDisabled = !this.controlsAvailable(data);
         var heat = document.querySelectorAll('.heat input, .heat button');
         for (var h = 0; h < heat.length; h++) this.setDisabled(heat[h], heatDisabled);
@@ -492,6 +503,7 @@ Deneb.ui = {
 
     printActionAllowed: function(action) {
         var data = this.lastStatus;
+        if (Deneb.cancelling || (Deneb.printCommand && Deneb.printCommand.pending)) return false;
         return this.controlsAvailable(data) &&
             ((action === 'pause' && data.status === 'printing' && !data.is_paused) ||
              (action === 'resume' && data.status === 'paused'));
@@ -612,8 +624,8 @@ Deneb.ui = {
                 '<div class="control-group">' +
                 '<button id="pause-print-btn" disabled onclick="Deneb.cmd(\'pause\')" data-i18n="web.control.pause">Pause</button>' +
                 '<button id="resume-print-btn" disabled onclick="Deneb.cmd(\'resume\')" data-i18n="web.control.resume">Resume</button>' +
-                '<button class="btn-warn" onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel</button>' +
-                '</div></div>' +
+                '<button class="btn-warn" id="abort-print-btn" onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel</button>' +
+                '</div><span id="print-command-result" role="status"></span></div>' +
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.control.temperature">Temperature</div>' +
                 '<div class="heat">' +
@@ -704,6 +716,11 @@ Deneb.ui = {
                 '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
                 '</div>' +
                 (Deneb.network ? Deneb.network.controls() : "") +
+                '<section class="card" id="sound-card" hidden>' +
+                '<div class="toggle"><span id="sound-label" data-i18n="web.sound.label">Touch sounds</span>' +
+                '<button id="sound-toggle" disabled aria-pressed="false" aria-labelledby="sound-label" onclick="Deneb.saveTouchSound()"></button></div>' +
+                '<p data-i18n="web.sound.help">Play a short tone for taps, swipes and slider changes on the printer.</p>' +
+                '<p id="sound-result" role="status"></p></section>' +
                 '<section class="card" id="ssh-card" hidden>' +
                 '<div class="card-title">SSH</div>' +
                 '<div class="toggle">' +
@@ -729,6 +746,13 @@ Deneb.ui = {
                 '<p data-i18n="web.restart.ready">Finish all work and wait for the nozzle and bed to cool below 50 °C.</p>' +
                 '<button class="btn-warn btn-block" id="restart-button" disabled onclick="Deneb.restartPrinter()" data-i18n="web.restart.button">Restart printer</button>' +
                 '<p id="restart-result" role="status"></p></section>' +
+                '<section class="card" id="firmware-card" hidden>' +
+                '<h2 class="card-title" data-i18n="web.firmware.title">USB firmware check</h2>' +
+                '<strong id="firmware-build"></strong>' +
+                '<p data-i18n="web.firmware.info">Place files at the top of a FAT USB drive. This check installs nothing.</p>' +
+                '<button id="firmware-scan" class="btn-primary btn-block" onclick="Deneb.scanFirmware()" data-i18n="web.firmware.scan">Scan USB</button>' +
+                '<div id="firmware-result" role="status" aria-atomic="true"></div>' +
+                '<a href="#/jobs" data-i18n="web.notice.title">Printer notices</a></section>' +
                 (Deneb.releaseCard ? Deneb.releaseCard() : '') +
                 '<div class="card">' +
                 '<label class="card-title" for="lang-select" data-i18n="web.settings.language">Language</label>' +
@@ -758,7 +782,9 @@ Deneb.ui = {
             return '<form class="card setup-page" onsubmit="event.preventDefault(); Deneb.signIn()">' +
                 '<h1 data-i18n="web.login.submit">Sign in</h1>' +
                 '<label for="login-password" data-i18n="web.login.password">Web password</label>' +
-                '<input type="password" class="input" id="login-password" required autocomplete="current-password">' +
+                '<input type="password" class="input" id="login-password" required autocomplete="current-password" aria-describedby="login-wait">' +
+                '<div role="status" id="login-status"></div>' +
+                '<div role="timer" id="login-wait"></div>' +
                 '<button type="submit" id="login-submit" class="btn-primary btn-block" data-i18n="web.login.submit">Sign in</button>' +
                 '</form>';
         },

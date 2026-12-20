@@ -249,11 +249,8 @@ void api_deneb_auth_post(const http_request_t *req, http_response_t *resp)
         return;
     }
 
-    if (!api_auth_check_password(password)) {
-        resp->status_code = 401;
-        api_http_set_body_str(resp, "{\"message\":\"Invalid password\"}");
+    if (!api_auth_check_password(password, resp))
         return;
-    }
 
     char token[64];
     if (!generate_token(token, resp))
@@ -341,9 +338,10 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
 #ifdef DENEB_IMAGE_ADMIN
     json_bool(&w, "image_admin", req->image_https && api_auth_is_setup_complete());
 #ifdef DENEB_WEB_USB
-    if (req->image_https && api_auth_is_setup_complete() &&
-        api_http_check_auth(req) && admin_usb_available())
-        json_bool(&w, "usb_jobs", true);
+    if (req->image_https && api_auth_is_setup_complete() && api_http_check_auth(req)) {
+        if (admin_usb_available(false)) json_bool(&w, "usb_jobs", true);
+        if (admin_usb_available(true)) json_bool(&w, "usb_updates", true);
+    }
 #endif
 #endif
 #ifdef DENEB_RELEASE_CHECK

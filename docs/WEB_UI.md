@@ -70,6 +70,13 @@ Check the printer to confirm it joined the network. USB setup remains
 available. **Download redacted diagnostics** saves a local JSON file with
 connection and print state, temperatures and controller counters.
 
+When installed Web pages are visible, `GET /api/v1/deneb/admin` reports
+`touch_sound` as a boolean. A missing setting means off. `null` means
+the setting could not be read. PUT exactly `on` or `off` as plain text
+to `/api/v1/deneb/admin/touch-sound` over HTTPS to save the preference.
+The reply contains `saved: true` and the new `touch_sound` value. If the
+reply is lost or `unknown`, read settings again. The API never plays a tone.
+
 In **Jobs**, select a G-code or UFP file. Confirm **Upload and print**
 only after checking the build plate. The printer may start immediately.
 The 50 MiB request limit includes multipart headers. The card shows the
@@ -115,6 +122,18 @@ Known media refusals return 409 with outcome `rejected` and reason
 `unknown` outcome, check saved uploads before taking further action.
 The worker waits up to seven seconds to list or 25 seconds to save,
 limits the reply to 4095 bytes and never retries.
+
+**USB firmware preflight** uses the same HTTPS and setup requirements.
+When `GET /api/v1/deneb/config` includes `usb_updates: true`, POST exactly
+`updates` as plain text without a newline to `/api/v1/deneb/admin/usb`.
+The installed media owner checks up to 128 root entries on a private
+read-only mount and releases it before reporting counts. The six fields
+are `signed`, `bad_signature`, `wrong_board` (includes wrong layout),
+`stock` (recognized UltiMaker archive or payload), `raw` (OpenWrt) and
+`legacy`. Unrecognized files do not count. A signed file still requires
+version and controller checks on the printer. No file is selected or
+installed. An absent or busy drive returns 409. A failed or incomplete
+scan, including the 25-second timeout, returns 503 without any counts.
 
 **Settings → Restart printer** requires visible installed Web pages and
 completed setup. Over HTTPS, POST `prepare` as plain text to
@@ -258,7 +277,7 @@ proof yet.
 | Upload cleanup | **SOURCE + HOST, partial.** The API releases incomplete uploads after a disconnect or 30 seconds without progress. Jobs can remove a confirmed G-code upload from an approved card while the printer is idle. |
 | Job history | **SOURCE + HOST.** Jobs lists print history, newest first, with each result in the browser language, its local end time and the save warnings ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [history test](../web/tests/test_print_history.cjs)). A print cut short by a restart or power loss is listed as **Interrupted**, with a warning style. It is never added twice, but in rare cases it is missing, for example after a crash just as it is saved, or when the card was unavailable or refused the write. The [interrupted-print limits](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md#limits) list every case. |
 | Local and USB file management | **SOURCE + HOST, partial.** Jobs lists, reprints and deletes saved microSD uploads. When the installed service advertises `usb_jobs`, [Browse USB](../web/tests/test_network.cjs) lists folders and print files eight at a time. Save to microSD requests a copy. Printing needs a separate confirmation. |
-| Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** The [written model](SECURITY_MODEL.md) has a host check against the sources. Expiring bearer sessions, [revocation on a password or access change](../web/tests/test_image_https.cjs), the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. Sign-in has no rate limit and the activity record names no user. |
+| Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** The [written model](SECURITY_MODEL.md) has a host check against the sources. Expiring bearer sessions, [sign-in cooldown and revocation on an access change](../web/tests/test_image_https.cjs), the [browser countdown](../web/tests/test_ui_motion.cjs), the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. The activity record names no user. |
 | Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download and [confirmed restart](../web/tests/check_restart.cjs) exist. The host test substitutes a recorder for reboot. A manual release check is built, but no image includes it until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The Web UI has no update install or rollback. |
 | Authoritative printer identity and safe motion controls | **SOURCE + HOST, partial.** Identity comes only from `M115`. Motion follows `manual_action_allowed`, and the [jog guard](evidence/PRODUCT_PARITY_2026-12-12.md) checks temperature. |
 | Responsive, keyboard-usable, accessible presentation with readable errors across the supported browser matrix | **SOURCE, partial.** Native controls with labels, visible focus, status announcements, the system color scheme and stacked panels on small screens. No browser matrix is defined or tested. |
@@ -312,7 +331,11 @@ Clients using additional touchscreen labels must bundle the matching
 - `GET /api/v1/deneb/print_backend` — backend name, status and command
   endpoint URLs, `native_printsvc` and `native_only_route`
 - `POST /api/v1/deneb/setup` — First-connect setup
-- `POST /api/v1/deneb/auth` — Session authentication
+- `POST /api/v1/deneb/auth` — Sign in. Five failed Web passwords in
+  60 seconds pause new sign-ins for 15 seconds. The fifth failure and
+  attempts during the pause return HTTP 429 with `Retry-After` and JSON
+  `retry_after` in whole seconds, rounded up. Retrying does not extend
+  the pause. The browser counts down without resending the password.
 
 ## Configuration
 

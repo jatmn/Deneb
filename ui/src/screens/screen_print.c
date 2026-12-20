@@ -502,7 +502,8 @@ static void file_click_cb(lv_event_t *e)
 #ifdef DENEB_IMAGE_STORAGE
 static void populate_file_list(void);
 #ifndef DENEB_STATUS_ONLY
-static uint64_t card_offer;
+extern const screen_ops_t screen_print;
+static storage_offer_t card_offer;
 
 static void use_card(lv_event_t *event)
 {
@@ -510,7 +511,6 @@ static void use_card(lv_event_t *event)
         populate_file_list();
         return;
     }
-    lv_obj_set_hidden(lv_event_get_current_target_obj(event), true);
     lv_label_set_text(lv_event_get_user_data(event), locale_get("storage.failed"));
 }
 #endif
@@ -1361,9 +1361,8 @@ static void load_file_page(unsigned offset, bool refresh)
         lv_obj_set_style_text_color(warning, lv_color_hex(UI_COLOR_WARN), 0);
         lv_label_set_text(warning, prompt);
 #ifndef DENEB_STATUS_ONLY
-        if (card_offer)
-            ui_create_btn(file_list, 284, 30, locale_get("storage.use"), &deneb_font_12,
-                          UI_BTN_DEFAULT, use_card, warning, NULL);
+        storage_choices(&card_offer, &screen_print, file_list, warning,
+                        284, 30, &deneb_font_12, use_card);
 #endif
         return;
     }

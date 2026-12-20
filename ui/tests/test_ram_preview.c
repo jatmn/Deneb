@@ -1201,6 +1201,7 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     screen_mgr_pop();
     select_row(7, 6, "menu.settings");
+    assert(!has_text(root(), locale_get("settings.touch_sound")));
     select_row(9, 2, "settings.network");
     assert(has_text(root(), "Connecting to Fixture...") && has_text(root(), "not connected"));
     const char *cert_title = locale_get("network.web_cert_label");
