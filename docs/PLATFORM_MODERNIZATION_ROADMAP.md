@@ -860,10 +860,13 @@ Phase 3 item 6 is step 4.
    (**TARGET**). Its About page showed only parts of it in a scrolling
    row. The whole string on the About page and the same checks on an
    installed image remain open.
-   The build validates `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` before it
-   starts. Without it, the test version is `0.0.0-test+COMMIT` and signed
-   update metadata uses `0.0.0`, older than any release. Item 9 still
-   needs a tag rule and a release signing key.
+   The [build and inventory](../image/README.md#image-version) require
+   `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` to match a local
+   `vMAJOR.MINOR.PATCH` tag at the build commit. Without the input,
+   even a tagged commit produces `0.0.0-test+COMMIT` and signed update
+   metadata uses `0.0.0`, older than any release. The inventory records
+   the stock recovery file hashes. Rollback remains blocked and the
+   release process still needs a signing key.
 9. Build the image's release process new: scheduled builds, release
    publication, and release channels. Nothing from the old `get-started`
    release workflow or the `.deneb` package channels is reused. There are
