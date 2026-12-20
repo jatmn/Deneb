@@ -477,7 +477,7 @@ async function main() {
         await withinDeadline('Four SSE streams did not deliver initial status and ping through lighttpd', () =>
             clients.every((client) => {
                 if (client.error) throw client.error;
-                return client.events === 1 && client.lastEvent === 'data: {"status":"idle"}' && client.ping;
+                return client.events === 1 && client.lastEvent === 'data: {"status":"idle","connected":true}' && client.ping;
             }));
         const active = [api.pid, proxy.pid].map(countDescriptors);
         assert.ok(active[0] >= baseline[1] + SSE_CLIENTS, 'API accepted four SSE clients');

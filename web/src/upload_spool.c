@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "api_print_job.h"
+#include "print_spool_space.h"
 #include "sd_card.h"
 #include "print_job_review.h"
 
@@ -33,15 +34,9 @@ bool api_upload_spool_current(const api_print_upload_t *upload)
            same_directory(upload->spool_fd, DENEB_PRINT_JOB_SPOOL_DIR, volume.st_dev);
 }
 
-/* Called by the staging worker. Check the pinned volume in allocation units
- * to avoid overflowing a byte counter on the 32-bit target. */
 int api_upload_spool_space(const api_print_upload_t *upload, size_t bytes)
 {
-    long long units;
-    unsigned long unit;
-    if (api_upload_room(upload->volume_fd, &units, &unit))
-        return -1;
-    return units >= 0 && (unsigned long long)units >= bytes / unit + (bytes % unit != 0);
+    return deneb_print_spool_space(upload->volume_fd, bytes);
 }
 
 int api_upload_spool_stage(api_print_upload_t *upload)
