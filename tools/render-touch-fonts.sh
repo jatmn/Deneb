@@ -23,9 +23,10 @@ SHA256
 )
 
 cd "$(dirname "$0")/.."
-# Keep both sets of Home, import, plate and fault labels during the transition.
+# Include the Home, import, plate, fault and maintenance prompts while
+# the corresponding locale files are landing separately.
 # The primary Montserrat faces already supply ASCII, degrees and bullets.
-symbols=$(jq -jrs --arg labels '主占回型摸显核模示至被触许足返部题高' '
+symbols=$(jq -jrs --arg labels 'â主人他任传何作修像其内别副功化占历及史号同向员器回型它少张当您扫拒拔括描提摸操放效旧显替束松核模测现电留示禁符签系绝统缺联自至被触许识足返通部键镜闪降题验高？' '
     [(.[][], $labels) | explode[] | select(. > 127 and . != 176 and . != 8226)]
     | unique | implode' ui/locales/*.json)
 for size in 12 14 16; do
