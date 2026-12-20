@@ -64,9 +64,11 @@ identity.
   and rejects every command until restart. A fresh installation has no
   receipt. The check alone cannot verify the physical controller.
 - The service tries `M115` up to six times per connection. A firmware name
-  alone leaves the machine and board unknown. A complete Connect reply
+  alone leaves the machine and board unknown. The carried 1.5.3 controller
+  reports only `PCB_ID:` and `BUILD:` under emulation. Both are published
+  as a partial identity. A reply that also starts with `MACHINE_TYPE:`
   supplies all three fields. The parser accepts leading whitespace and an
-  optional `echo:` before `MACHINE_TYPE:`. Only whitespace may follow
+  optional `echo:` before either form. Only whitespace may follow
   the closing quote of `BUILD`. Retries wait for idle time and leave
   recurring `M105`/`M114` polling in place. Unreported fields are
   published empty, never as a placeholder, and a reply that arrives after

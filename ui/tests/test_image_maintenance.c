@@ -532,6 +532,9 @@ static void simulate_power_cycle(void)
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     assert(!close(dialog.lock));
     dialog.lock = -1;
+    /* Losing the process is insufficient. Only a fresh /tmp admits work. */
+    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
+    assert(!unlink(DENEB_SETUP_LOCK));
     assert(!deneb_background_action_running(DENEB_SETUP_LOCK));
 }
 

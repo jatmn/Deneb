@@ -4,7 +4,7 @@
 set -euo pipefail
 export LC_ALL=C
 export GIT_NO_REPLACE_OBJECTS=1
-known_id='^(MIT|Zlib|MPL-2\.0|Apache-2\.0|BSD-[23]-Clause|ISC|0BSD|OpenSSL|L?GPL-(2\.0|3\.0)-(only|or-later)|LGPL-2\.1-(only|or-later))\z'
+known_id='^(MIT|Zlib|OFL-1\.1|MPL-2\.0|Apache-2\.0|BSD-[23]-Clause|ISC|0BSD|OpenSSL|L?GPL-(2\.0|3\.0)-(only|or-later)|LGPL-2\.1-(only|or-later))\z'
 # Use the same projection on collection and when consuming the artifact.
 # The APK database can also contain local paths and maintainer addresses.
 project() {
@@ -244,6 +244,11 @@ if ! deneb_version_record "$version" "$commit" "$(sed -n 's/^OPENWRT_TAG=//p' <<
     echo 'version identity disagrees with the build' >&2
     exit 1
 fi
+release_tag=$(deneb_version_tag "$version" "$commit" "$root")
+if [[ -n $release_tag ]] || grep -q '^deneb_release_tag=' "$out/build-metadata.txt"; then
+    recorded_tag=$(field deneb_release_tag '^v[0-9.]+$')
+    [[ $recorded_tag == "$release_tag" ]] || { echo 'release tag disagrees with the build' >&2; exit 1; }
+fi
 created=$(git -C "$root" show -s --format=%ct "$commit")
 created=$(date -u -d "@$created" +%FT%TZ)
 # Match build.sh's effective flags. The candidate shares the interactive
@@ -318,10 +323,23 @@ bash "$out/source-tree.sh" archive "$root" "$commit" |
     env -u GZIP gzip -n > "$out/deneb-source.tar.gz"
 rm -- "$out/source-tree.sh"
 source_digest=$(sha "$out/deneb-source.tar.gz")
+# The USB classifier and the offline recovery check must name the same
+# archive and payload at the build revision. Read both as data only.
+classifier=$(git -C "$root" cat-file blob "$commit:common/print/install_file.c")
+stock_archive=$(sed -n 's/^#define STOCK_ARCHIVE_SHA256 "\([0-9a-f]*\)"$/\1/p' <<< "$classifier")
+stock_payload=$(sed -n 's/^#define STOCK_PAYLOAD_SHA256 "\([0-9a-f]*\)"$/\1/p' <<< "$classifier")
+# Join the continued verify_archive call and read its two digest arguments.
+recovery_pins=$(git -C "$root" cat-file blob "$commit:tools/check-stock-recovery.sh" |
+    sed -z 's/\\\n/ /g' | awk '$1 == "verify_archive" {print $4, $6}')
+[[ $recovery_pins == "$stock_archive $stock_payload" && $stock_archive =~ ^[0-9a-f]{64}$ &&
+   $stock_payload =~ ^[0-9a-f]{64}$ ]] || { echo 'stock recovery digests disagree' >&2; exit 1; }
 jq -nS --arg deneb "$commit" --arg os "$openwrt" --arg feed "$packages" --arg lvgl "$lvgl" --arg version "$version" \
+    --arg tag "$release_tag" --arg stock_archive "$stock_archive" --arg stock_payload "$stock_payload" \
     --arg metadata "$metadata" --arg sources "$sources_digest" --arg source "$source_digest" \
     --arg candidate "$candidate" --arg binary "$digest" --arg manifest "$manifest_digest" --arg config "$config_digest" --arg info "$info_digest" \
     '{channel:"development",installable:false,rollback:"blocked",board:"ultimaker,um2-connect",version:$version,
+      release_tag:(if $tag == "" then null else $tag end),
+      recovery:{method:"bootloader-usb",proven:false,stock_archive_sha256:$stock_archive,stock_payload_sha256:$stock_payload},
       revisions:{deneb:$deneb,openwrt:$os,packages:$feed,lvgl:$lvgl},
       sha256:{ramboot:$binary,manifest:$manifest,config:$config,packages:$metadata,sources:$sources,
               deneb_source:$source,build_info:$info}} |
@@ -420,6 +438,8 @@ This is not a release. The deneb-corresponding-source artifact of the same
 run holds the complete corresponding source. The image carries the offer in
 /usr/share/doc/deneb/SOURCE-OFFER.txt.
 Do not install. Recovery and rollback remain unproven.
+The stock archive and embedded omega2.bin hashes in build.json identify
+files only. Use tools/check-stock-recovery.sh from this revision offline.
 
 Installed packages: name, version, license label, source location and notes.
 An archive is the upstream archive the build used, which matched the hash

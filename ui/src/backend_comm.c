@@ -670,10 +670,13 @@ static int pending_dispatch_start_allowed(void *ctx)
     return backend_print_start_allowed();
 }
 
-static int pending_dispatch_abort(void *ctx)
+static int pending_confirm_idle(void *ctx)
 {
     (void)ctx;
-    return backend_abort_print();
+    /* Only discard the displayed record. A lost read-only reply is safe
+     * to retry, so let the dispatcher release the cancellation claim. */
+    int rc = backend_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}");
+    return rc == DENEB_COMMAND_UNCONFIRMED ? -1 : rc;
 }
 
 static int pending_dispatch_job(void *ctx,
@@ -693,7 +696,7 @@ int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
     deneb_pending_job_dispatch_ops_t ops = {
         NULL,
         pending_dispatch_start_allowed,
-        pending_dispatch_abort,
+        pending_confirm_idle,
         pending_dispatch_job
     };
 
