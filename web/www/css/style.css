@@ -90,6 +90,9 @@ main {
 main[hidden] { display: none; }
 #connection-help { padding: var(--gap); text-align: center; }
 #connection-help a { color: var(--warn); }
+#printer-fault { grid-column: 1 / -1; border-color: var(--error); }
+#printer-fault h2 { color: var(--error); }
+#fault-help { margin-top: 6px; }
 /* The active tab already names the page visually. */
 main > h1 { position: absolute; clip-path: inset(50%); }
 h1 { font-size: 22px; letter-spacing: -.04em; line-height: 1.2; }

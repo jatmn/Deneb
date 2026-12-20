@@ -188,6 +188,7 @@ Deneb.ui = {
     },
 
     updateStatusPage: function(data) {
+        this.updateFault(data);
         this.updateTemperatures(data);
         this.readout('pos-x', this.position(data, 'x'));
         this.readout('pos-y', this.position(data, 'y'));
@@ -328,6 +329,20 @@ Deneb.ui = {
         }
     },
 
+    updateFault: function(data) {
+        var panel = document.getElementById('printer-fault');
+        if (!panel) return;
+        var active = this.hasTelemetry(data) && (data.has_error === true || data.status === 'error');
+        var fault = active && data.diagnostics || {};
+        var category = ['thermal', 'motion', 'serial', 'storage'].includes(fault.error_category)
+            ? fault.error_category : 'other';
+        panel.hidden = !active;
+        this.readout('fault-key', typeof fault.error_key === 'string' && fault.error_key !== 'none'
+            ? fault.error_key : '');
+        this.readout('fault-detail', typeof fault.error_detail === 'string' ? fault.error_detail : '');
+        this.readout('fault-help', active ? Deneb.i18n.t('web.fault.' + category) : '');
+    },
+
     updateMotionState: function() {
         var data = this.lastStatus || {};
         this.updateTemperatures(data);
@@ -439,6 +454,10 @@ Deneb.ui = {
         status: function() {
             return '<h1 data-i18n="web.nav.status">Status</h1>' +
                 (Deneb.ramPreview ? '<p>RAM preview · Read-only</p>' : '') +
+                '<section class="card" id="printer-fault" role="alert" hidden>' +
+                '<h2 class="card-title" data-i18n="web.status.error">Error</h2>' +
+                '<strong id="fault-key"></strong><div id="fault-detail"></div>' +
+                '<div id="fault-help"></div></section>' +
                 '<div class="card progress">' +
                 '<div class="card-title" data-i18n="web.status.progress">Print Progress</div>' +
                 '<div id="progress-text">--</div>' +

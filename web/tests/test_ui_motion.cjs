@@ -114,6 +114,33 @@ assert.equal(fields['connection-help'].hidden, false);
 ui.updateStatus(idle);
 assert.equal(fields.content.hidden, false);
 assert.equal(fields['connection-help'].hidden, true);
+assert.match(ui.pages.status(), /id="printer-fault" role="alert" hidden/);
+for (const id of ['printer-fault', 'fault-key', 'fault-detail', 'fault-help']) fields[id] = {};
+const fault = {...idle, status: 'error', has_error: true, diagnostics: {
+    error_key: 'serial_fault', error_category: 'serial', error_detail: '<img src=x> "head"'
+}};
+const oldTranslate = context.Deneb.i18n.t;
+context.Deneb.i18n.t = key => key;
+ui.updateStatus(fault);
+assert.equal(fields['printer-fault'].hidden, false);
+assert.equal(fields['fault-key'].textContent, 'serial_fault');
+assert.equal(fields['fault-detail'].textContent, fault.diagnostics.error_detail);
+assert.equal(fields['fault-help'].textContent, 'web.fault.serial');
+for (const category of ['motion', 'thermal', 'storage', 'constructor', 'other']) {
+    ui.updateStatus({...fault, diagnostics: {error_category: category}});
+    assert.equal(fields['fault-help'].textContent, 'web.fault.' + (category === 'constructor' ? 'other' : category));
+    assert.equal(fields['fault-key'].textContent, '');
+    assert.equal(fields['fault-detail'].textContent, '');
+}
+ui.updateStatus({...fault, diagnostics: null});
+assert.equal(fields['fault-help'].textContent, 'web.fault.other');
+for (const clear of [{...fault, connected: false}, {...idle, diagnostics: fault.diagnostics}, idle]) {
+    ui.updateStatus(fault);
+    ui.updateStatus(clear);
+    assert.equal(fields['printer-fault'].hidden, true);
+    assert.equal(fields['fault-detail'].textContent, '');
+}
+context.Deneb.i18n.t = oldTranslate;
 ui.updateStatus({...running, heads: [{position: {x: 0}}]});
 assert.equal(fields['pos-x'].textContent, '0.0');
 assert.equal(fields['progress-text'].textContent, '40%');
