@@ -311,16 +311,45 @@ static int read_layout_marker(dev_t disk)
     return !memcmp(tag, "DENEBSD1", 8);
 }
 
-/* O_NONBLOCK does not bound block-device I/O. Keep one reader per process
- * for recurring lease checks. Never hold the mutex or a caller's lease in
- * the reader, and never reuse a result for another inspection. */
+/* A task in block I/O can delay reaping its entire thread group. Isolate
+ * the device and drop every inherited lease, socket and pipe before open.
+ * Only the worker waits for this child, so caller exit remains independent
+ * and a late probe is reaped even if there are no further inspections. */
+static int probe_layout_marker(dev_t disk)
+{
+    pid_t child = fork();
+    if (child < 0)
+        return -1;
+    if (!child) {
+        if (syscall(SYS_close_range, 0U, ~0U, 0))
+            _exit(2);
+        int result = read_layout_marker(disk);
+        _exit(result < 0 ? 2 : result);
+    }
+    int status;
+    pid_t done;
+    do {
+        done = waitpid(child, &status, 0);
+    } while (done < 0 && errno == EINTR);
+    if (done != child || !WIFEXITED(status) || WEXITSTATUS(status) > 1)
+        return -1;
+    return WEXITSTATUS(status);
+}
+
+/* Serve recurring checks in arrival order. A caller owns its request until
+ * it is removed under the lock. Only the device number leaves the lock. */
+struct marker_request {
+    struct marker_request *next;
+    dev_t disk;
+    int result;
+    bool done;
+};
+
 static struct {
     pthread_mutex_t lock;
     pthread_cond_t changed;
-    enum { MARKER_OFF, MARKER_IDLE, MARKER_REQUEST, MARKER_READING,
-           MARKER_DONE, MARKER_EXPIRED } state;
-    dev_t disk;
-    int result;
+    enum { MARKER_OFF, MARKER_IDLE, MARKER_READING, MARKER_EXPIRED } state;
+    struct marker_request *first;
 } marker = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
 static void *marker_worker(void *unused)
@@ -328,19 +357,19 @@ static void *marker_worker(void *unused)
     (void)unused;
     pthread_mutex_lock(&marker.lock);
     for (;;) {
-        while (marker.state != MARKER_REQUEST)
+        while (!marker.first)
             pthread_cond_wait(&marker.changed, &marker.lock);
-        dev_t disk = marker.disk;
+        dev_t disk = marker.first->disk;
         marker.state = MARKER_READING;
         pthread_mutex_unlock(&marker.lock);
-        int result = read_layout_marker(disk);
+        int result = probe_layout_marker(disk);
         pthread_mutex_lock(&marker.lock);
-        if (marker.state == MARKER_EXPIRED)
-            marker.state = MARKER_IDLE;
-        else {
-            marker.result = result;
-            marker.state = MARKER_DONE;
+        if (marker.state != MARKER_EXPIRED) {
+            marker.first->result = result;
+            marker.first->done = true;
+            marker.first = marker.first->next;
         }
+        marker.state = MARKER_IDLE;
         pthread_cond_broadcast(&marker.changed);
     }
     return NULL;
@@ -377,31 +406,39 @@ static int layout_marker(dev_t disk)
         until.tv_sec++;
         until.tv_nsec -= 1000000000L;
     }
-    int result = -1;
+    struct marker_request request = {.disk = disk, .result = -1};
+    /* A cancelled wait must not strand the mutex or a stack request. */
+    int cancel, rc = 0;
+    if (pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel))
+        return -1;
     pthread_mutex_lock(&marker.lock);
-    if (marker.state == MARKER_OFF && !start_marker_worker())
+    if (marker.state == MARKER_EXPIRED ||
+        (marker.state == MARKER_OFF && !start_marker_worker()))
         goto out;
-    while (marker.state != MARKER_IDLE) {
-        if (marker.state == MARKER_EXPIRED ||
-            pthread_cond_timedwait(&marker.changed, &marker.lock, &until))
-            goto out;
+    struct marker_request **slot = &marker.first;
+    while (*slot)
+        slot = &(*slot)->next;
+    *slot = &request;
+    if (marker.state == MARKER_IDLE)
+        pthread_cond_broadcast(&marker.changed);
+    while (!request.done && marker.state != MARKER_EXPIRED && !rc)
+        rc = pthread_cond_timedwait(&marker.changed, &marker.lock, &until);
+    if (!request.done) {
+        /* Discard an in-flight read even if another caller is waiting for
+         * the same disk. No new probes may start until the child exits. */
+        if (marker.first == &request && marker.state == MARKER_READING) {
+            marker.state = MARKER_EXPIRED;
+            pthread_cond_broadcast(&marker.changed);
+        }
+        slot = &marker.first;
+        while (*slot != &request)
+            slot = &(*slot)->next;
+        *slot = request.next;
     }
-    marker.disk = disk;
-    marker.state = MARKER_REQUEST;
-    pthread_cond_broadcast(&marker.changed);
-    while (marker.state != MARKER_DONE) {
-        if (pthread_cond_timedwait(&marker.changed, &marker.lock, &until))
-            goto release;
-    }
-    result = marker.result;
-release:
-    /* Cancel an unstarted request. A stalled read owns the slot until
-     * the worker discards its late result, so retries cannot pile up. */
-    marker.state = marker.state == MARKER_READING ? MARKER_EXPIRED : MARKER_IDLE;
-    pthread_cond_broadcast(&marker.changed);
 out:
     pthread_mutex_unlock(&marker.lock);
-    return result;
+    pthread_setcancelstate(cancel, NULL);
+    return rc ? -1 : request.result;
 }
 
 static bool plan_layout(const deneb_sd_info_t *info, deneb_sd_layout_t *layout);
