@@ -2,6 +2,7 @@
 #ifndef DENEB_API_ADMIN_H
 #define DENEB_API_ADMIN_H
 #include "api_http.h"
+#include "api_print_job.h"
 /* Runs on one transient worker. The event loop has already authorized
  * the action and consumed any required one-use invitation. */
 void api_admin_execute(http_response_t *resp);
@@ -11,6 +12,9 @@ void api_admin_get(const http_request_t *req, http_response_t *resp);
 void api_upload_reserve_post(const http_request_t *req, http_response_t *resp);
 void api_admin_storage_get(const http_request_t *req, http_response_t *resp);
 void api_admin_files(const http_request_t *req, http_response_t *resp);
+void api_admin_reprint(const http_request_t *req, http_response_t *resp);
+bool api_admin_prepare_reprint(const char *selection, api_print_upload_t *upload,
+                               http_response_t *resp);
 #ifdef DENEB_RELEASE_CHECK
 void api_admin_release_post(const http_request_t *req, http_response_t *resp);
 #endif

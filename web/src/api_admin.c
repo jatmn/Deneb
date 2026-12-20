@@ -263,6 +263,24 @@ static bool stored_name(const char *name)
     return true;
 }
 
+static bool stored_selection(const char *selection)
+{
+    return strspn(selection, "0123456789abcdef") == 64 &&
+           selection[64] == '\n' && stored_name(selection + 65);
+}
+
+void api_admin_reprint(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (req->body_len <= UPLOAD_KEY_LEN || req->body[UPLOAD_KEY_LEN] != '\n' ||
+        strspn(req->body, "0123456789abcdef") != UPLOAD_KEY_LEN ||
+        !stored_selection(req->body + UPLOAD_KEY_LEN + 1)) {
+        reject(resp, 400);
+        return;
+    }
+    resp->prepare_print_upload = 1;
+}
+
 void api_admin_files(const http_request_t *req, http_response_t *resp)
 {
     if (!allowed(req, resp)) return;
@@ -273,8 +291,7 @@ void api_admin_files(const http_request_t *req, http_response_t *resp)
         }
         resp->admin_action = ADMIN_FILES;
     } else {
-        if (req->body_len <= 65 || req->body[64] != '\n' ||
-            strspn(req->body, "0123456789abcdef") != 64 || !stored_name(req->body + 65)) {
+        if (!stored_selection(req->body)) {
             reject(resp, 400);
             return;
         }
@@ -311,6 +328,54 @@ static bool stored_id(int dir, const struct stat *approval, const char *name,
     deneb_sha256_final(&hash, digest);
     deneb_sha256_hex(digest, id);
     return true;
+}
+
+/* Use the upload worker's existing lease. Keep the spool locked until
+ * the event loop has registered or refused the job and saved its receipt. */
+bool api_admin_prepare_reprint(const char *selection, api_print_upload_t *upload,
+                               http_response_t *resp)
+{
+    const char *name = selection + 65;
+    int pin = -1, dir = -1, fd = -1, failure = 503;
+    struct stat approval;
+    char id[65];
+#ifdef DENEB_IMAGE_STORAGE
+    pin = deneb_sd_pin_approval();
+    if (pin < 0 || fstat(pin, &approval)) goto done;
+    dir = upload->spool_fd = openat(upload->volume_fd, DENEB_PRINT_JOB_SPOOL_NAME,
+                                    O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (!api_upload_spool_current(upload)) goto done;
+#else
+    if (stat(".", &approval)) goto done;
+    approval.st_ctim = (struct timespec){0};
+    dir = open(DENEB_PRINT_JOB_SPOOL_DIR, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+#endif
+    if (dir < 0 || flock(dir, LOCK_EX | LOCK_NB)) goto done;
+    failure = 409;
+    if (deneb_print_job_file_upload_storage_plan(name, &upload->storage) ||
+        strcmp(name, upload->storage.filename) ||
+        !stored_id(dir, &approval, name, &upload->original, id) ||
+        memcmp(id, selection, 64)) goto done;
+    fd = openat(dir, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0 || !deneb_print_job_identity_current(fd, &upload->original)) goto done;
+    deneb_print_job_file_metadata_init(&upload->metadata);
+    failure = 503;
+    if (deneb_print_job_file_metadata_fd(fd, &upload->metadata) < 0 ||
+        !deneb_print_job_identity_current(fd, &upload->original)) goto done;
+#ifdef DENEB_IMAGE_STORAGE
+    if (!deneb_sd_approval_current(pin)) goto done;
+#endif
+    /* Native registration checks the build volume and material profile. */
+    upload->reprint = true;
+    failure = 0;
+done:
+    if (fd >= 0) close(fd);
+    if (pin >= 0) close(pin);
+#ifndef DENEB_IMAGE_STORAGE
+    if (dir >= 0) close(dir);
+#endif
+    if (failure) reject(resp, failure);
+    return !failure;
 }
 
 static bool list_files(DIR *dir, const struct stat *approval, http_response_t *resp)

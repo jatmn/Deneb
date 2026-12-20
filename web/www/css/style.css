@@ -213,6 +213,9 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 /* Jobs */
 .jobs-item:last-child { border: 0; }
 .jobs-item-main { flex: 1; min-width: 0; }
+#stored-list .jobs-item { flex-wrap: wrap; }
+#stored-list .jobs-item-main { flex-basis: 100%; }
+#stored-list button { flex: auto; }
 .jobs-item-name { font-weight: 600; }
 .jobs-item-status { max-width: 40%; }
 .jobs-progress-bar { margin-top: 6px; }

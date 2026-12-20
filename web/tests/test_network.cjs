@@ -341,7 +341,7 @@ async function run() {
     list.appendChild = row => { list.row = row; };
     context.document.createElement = () => ({setAttribute(key, value) { this[key] = value; }});
     context.Deneb.ui.createJobsItem = (name, size) => ({
-        name, size, replaceChild(button) { this.button = button; }
+        name, size, replaceChild(print) { this.print = print; }, appendChild(button) { this.button = button; }
     });
     const offsets = [];
     context.Deneb.api.post = async (url, offset) => {
@@ -357,6 +357,39 @@ async function run() {
     assert.ok(field('stored-next').hidden);
     await field('stored-prev').onclick();
     assert.deepEqual(offsets, ['0', '8', '0']);
+    const listing = context.Deneb.api.post;
+    const prints = [];
+    let updates = 0;
+    context.Deneb.loadJobs = () => { ++updates; };
+    context.localStorage.setItem = (key, value) => receipts.set(key, value);
+    context.Deneb.api.post = async (url, body) => {
+        if (url === '/deneb/admin/upload') return post(url, body);
+        assert.equal(url, '/deneb/admin/reprint');
+        prints.push(body);
+        if (prints.length === 1) throw new Error('Lost response');
+        return {accepted: true, replayed: true};
+    };
+    confirmed = false;
+    await list.row.print.onclick();
+    assert.equal(questions.at(-1), 'web.upload.confirm\n' + item.name);
+    assert.equal(prints.length, 0);
+    confirmed = true;
+    const printing = list.row.print.onclick();
+    await list.row.print.onclick();
+    await printing;
+    assert.equal(field('stored-result').textContent, 'web.files.check');
+    assert.equal(prints.length, 1);
+    assert.deepEqual(prints[0].split('\n').slice(1), [item.id, item.name]);
+    await list.row.print.onclick();
+    assert.deepEqual(prints, [prints[0], prints[0]]);
+    assert.equal(updates, 1);
+    assert.equal(field('stored-result').textContent, 'web.upload.accepted');
+    const interrupted = list.row.print.onclick();
+    context.Deneb.ui.lastStatus.connected = false;
+    await interrupted;
+    assert.equal(prints.length, 2);
+    context.Deneb.ui.lastStatus.connected = true;
+    context.Deneb.api.post = listing;
     confirmed = false;
     const before = calls.length;
     await list.row.button.onclick();
