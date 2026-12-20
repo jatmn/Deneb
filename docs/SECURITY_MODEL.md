@@ -30,9 +30,10 @@ expose it to the internet. The image has no firewall.
 - **Reads are open.** Printer state, the current job, system information
   including the last 20 lines of the system log, materials and the Cura
   job list need no sign-in, also when a Web password is set.
-- **Open Access, and the time before the first Web setup, open the REST
-  API.** Anyone on the network can heat, move, switch the lights, upload
-  and control prints over HTTPS. With Open Access they can also change
+- **Before Web setup**, the REST API allows cancellation but refuses
+  other printer controls and print uploads. Cura routes stay open.
+- **Open Access** lets anyone on the network heat, move, upload
+  and control prints over HTTPS. They can also change
   Wi-Fi, switch SSH on and log in as `root` with the public default
   password `deneb` until the owner changes it.
 - **A Web password** protects REST writes, the event stream, saved print
@@ -54,14 +55,6 @@ expose it to the internet. The image has no firewall.
 | The Web pages are on after an install. Switching them off on the touchscreen leaves the REST API and Cura working | 2026-12-10 | [Part B](PLATFORM_MODERNIZATION_ROADMAP.md#part-b---denebs-own-features) |
 | Open Access would let anyone on the LAN request SD card formatting. Formatting needs confirmation and a red warning and is refused during a print. No build has a formatter yet ([open decision](PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions)) | 2026-12-10 | Part B |
 | Networking is client only: no access point, DHCP server or DNS server | 2026-12-09 | Part A, dropped functions |
-
-One choice is open: whether the REST API should refuse printer writes
-before the first Web setup. It is listed under
-[Open Owner Decisions](PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions)
-and, until decided, as a release blocker in
-[PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks):
-the owner's acceptance of Open Access covers a mode the user chooses,
-not the state before anyone chooses.
 
 ## Network listeners
 
@@ -162,21 +155,29 @@ touchscreen does not show the code.
 | Browser pages | Anyone | Anyone | Anyone; the page asks for the password |
 | REST reads, including the log tail | Anyone | Anyone | Anyone |
 | Event stream | Anyone | Anyone | Session |
-| REST printer writes | Anyone | Anyone | Session |
+| REST printer writes | Cancellation only | Anyone | Session |
 | Saved print history | Refused | Anyone | Session |
 | Interrupted-print and update notices: read or dismiss | Anyone | Anyone | Session |
-| Administration: Wi-Fi, SSH on or off, diagnostics, free storage, update check, upload reservation, extruder jog, microSD reformat | Refused | Anyone | Session |
+| Administration: Wi-Fi, SSH on or off, touch sound, diagnostics, free storage, saved uploads, USB print files, update check, upload reservation, extruder jog, microSD reformat, restart | Refused | Anyone | Session |
 | Set the Web password or choose Open Access | Pairing code | Pairing code | Session |
 | Change the SSH password | Refused | Pairing code | Session |
 
 - A session comes from signing in with the Web password over HTTPS. It
   lasts 30 days. The API keeps the eight newest in memory, and a restart
-  of the API ends them all. Changing the password does not end them.
+  of the API ends them all. Changing the Web password or switching access
+  mode ends previous sessions and live feeds. Setup issues a fresh token.
+  The API discards Web print uploads awaiting dispatch. Already dispatched
+  actions and Cura uploads continue.
 - The Web password is stored as a SHA-256 crypt hash in
   `/etc/deneb/web-auth.conf` (mode `0600`). An MD5 Digest hash of the
   same password is stored for UltiMaker API compatibility.
-- Sign-in has no attempt limit; only the eight-connection limit slows
-  guessing. The Web password only has to be non-empty. The SSH password
+- Five failed Web sign-ins within 60 seconds pause new sign-ins for
+  15 seconds across all clients. The API counts failures in memory
+  against the single Web password. A successful sign-in, a change of
+  password or access mode, or an API restart clears them. Retries
+  during a pause return HTTP 429 without extending it. Existing
+  sessions, pairing and Cura keep working during the pause.
+- The Web password only has to be non-empty. The SSH password
   must be 8 to 63 printable ASCII characters.
 - The browser keeps the session in the HTTPS origin's local storage. The
   event stream carries it as a query parameter. Access logging is off.
@@ -201,8 +202,10 @@ the rule in the last column.
 <!-- /check-security-model -->
 
 *Checked.* Routes that need a session when a Web password is set.
-Unconfigured and Open Access printers accept them from anyone over HTTPS,
-except saved history before setup.
+Open Access accepts them from anyone over HTTPS. Before setup, the
+REST API refuses saved history and returns HTTP 403 for printer writes
+except `stop`, `abort` and `cancel`. A Web print upload is refused as
+soon as its headers arrive, before it can acquire a card or a spool file.
 
 <!-- check-security-model:auth-routes -->
 | Route | What it does |
@@ -237,17 +240,26 @@ administration. They also need HTTPS and a finished setup.
 <!-- check-security-model:admin-routes -->
 | Route | What it does |
 | --- | --- |
-| `GET /api/v1/deneb/admin` | SSH state and SD card layout |
+| `GET /api/v1/deneb/admin` | SSH state, SD card layout, restart availability and touch sound |
+| `PUT /api/v1/deneb/admin/touch-sound` | Save the touchscreen feedback preference on the visible installed Web UI. Never plays a tone |
 | `PUT /api/v1/deneb/admin/ssh` | Switch SSH on or off |
 | `PUT /api/v1/deneb/admin/password` | Change the SSH `root` password |
 | `PUT /api/v1/deneb/admin/wifi` | Join another Wi-Fi network. Refused during a print |
 | `GET /api/v1/deneb/admin/diagnostics` | Redacted diagnostics summary |
 | `POST /api/v1/deneb/admin/upload` | Reserve an upload key |
 | `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
+| `POST /api/v1/deneb/admin/files` | List stored G-code uploads, eight at a time |
+| `PUT /api/v1/deneb/admin/files` | Delete a selected upload while idle |
+| `POST /api/v1/deneb/admin/usb` | List up to eight USB print files and folders or count firmware verdicts on the visible installed Web UI. The firmware scan accepts no path, returns no file names and cannot install |
+| `PUT /api/v1/deneb/admin/usb` | Save a selected USB print file to the approved card while idle. No overwrite or print |
+| `POST /api/v1/deneb/admin/reprint` | Submit a saved G-code upload with a printer-issued reservation |
+| `PUT /api/v1/deneb/admin/conflict` | Continue or cancel the displayed waiting job after a configuration mismatch |
 | `POST /api/v1/deneb/admin/jog` | Prepare a 1 mm feed or retraction |
 | `PUT /api/v1/deneb/admin/jog` | Confirm it within five seconds |
 | `POST /api/v1/deneb/admin/format` | Offer to reformat the microSD card: a one-use confirmation for 60 seconds. Refused during a print and in every build today, which has no formatter |
 | `PUT /api/v1/deneb/admin/format` | Confirm the reformat, which erases the card |
+| `POST /api/v1/deneb/admin/restart` | Prepare a restart for 15 seconds on a visible installed Web UI with completed setup and verified cold idle |
+| `PUT /api/v1/deneb/admin/restart` | Spend the one-use confirmation with the same Web credentials. Recheck cold idle and exclude new work through restart |
 <!-- /check-security-model -->
 
 *Checked.* Routes behind a build switch that no image sets. They are
@@ -330,7 +342,7 @@ port 80. Multicast DNS stays on the local link. Setting
 This is what exists today. It is not an audit log.
 
 - `deneb-api` appends a record for every matched POST, PUT or DELETE
-  route, accepted or refused by route authentication. Cura material saves,
+  route, including denials before Web setup. Cura material saves,
   `/api/v1/auth/` routes and sign-in are left out.
 - A record holds a monotonic time, `routed` or `denied`, a group
   (`cluster`, `settings`, `job` or `printer`) and the method. It holds no
@@ -352,11 +364,12 @@ Part B goal of knowing who controls the printer remotely is not met.
 - Anyone on the network using the Cura routes, reading status, job
   names and the log tail, or watching and changing Cura's plain HTTP
   traffic.
-- Anyone on the network using the REST API while the printer is
-  unconfigured or in Open Access, and taking SSH in Open Access until the
+- Anyone on the network cancelling through the REST API before setup,
+  using all controls in Open Access and taking SSH in Open Access until the
   default password changes.
-- Password guessing: there is no attempt limit or lockout.
-- A session that outlives a password change.
+- Password guessing outside the Web sign-in limit, including through
+  the separate Digest interface. Another client can trigger a pause
+  for everyone on the network.
 - A first visit to a certificate the user did not compare.
 - Programs on the printer: the loopback buses have no credentials.
 - Anyone with the Digital Factory account while the connector is paired.

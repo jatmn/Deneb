@@ -54,6 +54,24 @@ git -C "$repo" commit -qm original
 commit=$(git -C "$repo" rev-parse HEAD)
 unrelated=$(git -C "$repo" commit-tree 'HEAD^{tree}' -m unrelated)
 [[ -z $(bash "$here/source-tree.sh" status "$repo" "$commit") ]]
+# Stop the actual build just after version selection, before any fetch.
+mkdir interrupted
+touch interrupted/.deneb-archive-extract-unfinished
+preflight() {
+    if GIT_ALLOW_PROTOCOL='' DENEB_RELEASE_VERSION=$1 bash "$here/build.sh" \
+        --work-dir "$tmp/interrupted" --output-dir "$tmp/output" > preflight.log 2>&1; then
+        exit 1
+    fi
+    grep -Fxq "$2" preflight.log || { cat preflight.log >&2; exit 1; }
+}
+tag_error="version: expected refs/tags/v1.2.3 at $commit"
+git -C "$repo" branch v1.2.3
+preflight 1.2.3 "$tag_error"
+git -C "$repo" -c tag.gpgSign=false tag v1.2.3 "$unrelated"
+preflight 1.2.3 "$tag_error"
+git -C "$repo" -c tag.gpgSign=false tag -fa -m rehearsal v1.2.3 "$commit"
+preflight 1.2.3 '==> Deneb version 1.2.3'
+preflight '' "==> Deneb version 0.0.0-test+${commit:0:12}"
 # Exercise local preflight and direct staging with a real submodule worktree.
 mkdir local-work local-work/package
 touch local-work/rules.mk
@@ -104,7 +122,11 @@ done
 # A newer checkout omits a notice and a package tree from its path list.
 # The old build and inventory must still include both.
 sed -i -e '/^THIRD_PARTY_NOTICES.md$/d' -e '/^printsvc$/d' "$here/source-paths.txt"
+# The later revision also disagrees about the stock archive. It must
+# neither change the earlier inventory nor pass its own recovery check.
+sed -i '/^#define STOCK_ARCHIVE_SHA256 /s/"77/"00/' "$repo/common/print/install_file.c"
 git -C "$repo" commit -qam newer
+bad_recovery=$(git -C "$repo" rev-parse HEAD)
 [[ $(git -C "$repo" rev-parse HEAD) != "$commit" ]]
 # Materialize the build side after HEAD moved. Only the build gets the HEX
 # and the pinned LVGL files. Stage the packages without fetching OpenWrt.
@@ -457,16 +479,41 @@ jq -e --arg version "$version" --arg info "$info_sum" '.version == $version and 
 jq -e --arg version "$version" --arg commit "$commit" '.packages[0] | .versionInfo == $version and
     .downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)"' a/packages.spdx.json >/dev/null
 grep -Fxq "Deneb version $version (build-info.json)" a/SOURCES.txt
-# A release build of the same commit: every artifact names 1.2.3.
+developer_inventory() {
+    jq -e '.channel == "development" and .installable == false and .rollback == "blocked" and
+        .recovery.method == "bootloader-usb" and .recovery.proven == false and
+        .recovery.stock_archive_sha256 == "774632587fc8b434f78efdde01f040483d1eb4616ddb38bcf3f216e322c939c7" and
+        .recovery.stock_payload_sha256 == "064f8343140225303648b448c7c69475af84079a28fafc712a305a9717e7a2bc"' \
+        "$1/build.json" >/dev/null
+}
+developer_inventory a
+jq -e 'has("release_tag") and .release_tag == null' a/build.json >/dev/null
+# A tagged version at the build revision, not the current checkout.
 cp build/build-metadata.txt backup
+echo 'deneb_release_tag=v1.2.3' >> build/build-metadata.txt
+seal_build
+reject_new tagged_test 'release tag disagrees with the build'
 sed -i 's/^deneb_version=.*/deneb_version=1.2.3/' build/build-metadata.txt
 info "$commit" 1.2.3 > build/build-info.json
 seal_build
+git -C "$repo" -c tag.gpgSign=false tag -f v1.2.3 HEAD
+reject_new moved_tag "$tag_error"
+git -C "$repo" -c tag.gpgSign=false tag -f v1.2.3 "$commit"
 run release
-jq -e '.version == "1.2.3"' release/build.json >/dev/null
+developer_inventory release
+jq -e '.version == "1.2.3" and .release_tag == "v1.2.3"' release/build.json >/dev/null
 jq -e '.packages[0].versionInfo == "1.2.3"' release/packages.spdx.json >/dev/null
 jq -e '.release == true and .version == "1.2.3"' release/build-info.json >/dev/null
 grep -Fxq 'Deneb version 1.2.3 (build-info.json)' release/SOURCES.txt
+sed -i 's/^deneb_release_tag=.*/deneb_release_tag=v1.2.4/' build/build-metadata.txt
+seal_build
+reject_new wrong_release_tag 'release tag disagrees with the build'
+cp backup build/build-metadata.txt
+bad_version="0.0.0-test+${bad_recovery:0:12}"
+sed -i -e "s/^deneb_commit=.*/deneb_commit=$bad_recovery/" -e "s/^deneb_version=.*/deneb_version=$bad_version/" build/build-metadata.txt
+info "$bad_recovery" "$bad_version" > build/build-info.json
+seal_build
+reject_new wrong_recovery 'stock recovery digests disagree'
 mv backup build/build-metadata.txt
 cp a/build-info.json build/
 seal_build

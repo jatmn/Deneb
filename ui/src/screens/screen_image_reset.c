@@ -7,6 +7,7 @@
 #include "locale.h"
 #include "ui_theme.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <string.h>
 #include <unistd.h>
@@ -112,17 +113,18 @@ static void confirm_reset(lv_event_t *event)
     expire_prompt();
     if (!dialog.card || dialog.lock >= 0)
         return;
+    /* Seal only after the final checks, before even the first change.
+     * A UI crash releases the flock but must not admit jobs this boot. */
     int lock = deneb_background_action_exclusive(DENEB_SETUP_LOCK);
     if (lock < 0 || button_value() != 0 || !reset_allowed() ||
-        executor->idle_card() != dialog.card) {
+        executor->idle_card() != dialog.card || deneb_background_action_seal(lock)) {
         if (lock >= 0)
             close(lock);
         refuse("reset.unavailable");
         return;
     }
 
-    /* Keep the lock for the rest of this process, even after partial
-     * failure. It cannot prevent a new attempt after a restart. */
+    /* The steps also require a live exclusive owner. */
     dialog.lock = lock;
     uint64_t card = dialog.card;
     dialog.card = 0;
@@ -164,8 +166,9 @@ static lv_obj_t *reset_create(void)
         refuse("reset.incomplete");
     } else if (!executor) {
         refuse("reset.disabled");
-    } else if (!reset_allowed() || deneb_background_action_running(DENEB_SETUP_LOCK) ||
-               !(dialog.card = executor->idle_card())) {
+    } else if (deneb_background_action_running(DENEB_SETUP_LOCK)) {
+        refuse(errno == EBUSY ? "reset.blocked" : "reset.unavailable");
+    } else if (!reset_allowed() || !(dialog.card = executor->idle_card())) {
         refuse("reset.unavailable");
     } else {
         lv_label_set_text(dialog.status, locale_get("reset.after"));
