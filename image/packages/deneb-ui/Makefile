@@ -51,6 +51,8 @@ define Package/deneb-ui/install
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/ui/locales/*.json $(1)/etc/deneb/locales/
 	# The update scan checks Deneb files with usign and this trusted key.
 	$(INSTALL_DATA) $(TOPDIR)/deneb-src/update-key.pub $(1)/usr/share/deneb/update-key.pub
+	$(if $(DENEB_FULL_ADMIN),if grep -aFq -- '--web-usb-updates' $(1)/usr/bin/deneb-ui; \
+		then touch $(1)/usr/share/deneb/usb-updates; fi)
 	$(if $(filter ON,$(DENEB_INSTALLED)),$(INSTALL_DIR) $(1)/mnt/sda1)
 endef
 
