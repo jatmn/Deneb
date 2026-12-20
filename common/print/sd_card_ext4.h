@@ -8,6 +8,19 @@
 #include <linux/fs.h>
 #include <sys/ioctl.h>
 
+/* OpenWrt's musl declares statx without the mount ID field. Use the
+ * kernel layout for the raw syscall without redefining libc's types. */
+#ifndef STATX_MNT_ID
+#define statx sd_kernel_statx
+#define statx_timestamp sd_kernel_statx_timestamp
+#include <linux/stat.h>
+#undef statx_timestamp
+#undef statx
+typedef struct sd_kernel_statx format_statx_t;
+#else
+typedef struct statx format_statx_t;
+#endif
+
 #define SD_MKE2FS "/usr/sbin/mke2fs"
 #ifndef DENEB_MKFS_TIMEOUT_MS
 #define DENEB_MKFS_TIMEOUT_MS 120000
@@ -23,6 +36,41 @@ static bool verify_block(int fd, dev_t device, uint64_t seq, uint64_t sectors)
            !ioctl(fd, BLKGETSIZE64, &size) && size == sectors * 512 &&
            !ioctl(fd, BLKSSZGET, &sector_size) && sector_size == 512 &&
            !ioctl(fd, BLKROGET, &ro) && !ro;
+}
+
+#ifndef STATX_MNT_ID_UNIQUE
+#define STATX_MNT_ID_UNIQUE 0x00004000U
+#endif
+
+/* A replacement mount of the same filesystem can reuse both dev and ino. */
+static uint64_t format_mount_id(int fd)
+{
+    format_statx_t st;
+    if (syscall(SYS_statx, fd, "", AT_EMPTY_PATH, STATX_MNT_ID_UNIQUE, &st) ||
+        !(st.stx_mask & STATX_MNT_ID_UNIQUE))
+        return 0;
+    return st.stx_mnt_id;
+}
+
+/* The original data descriptor had to close for unmount. Restore only on
+ * that same mount and never cover a file or another mounted directory. */
+static void restore_logs(int logs, uint64_t mount_id)
+{
+    int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
+    if (volume < 0)
+        return;
+    int folder = openat(volume, "deneb-logs", SD_READ | O_DIRECTORY);
+    uint64_t seq;
+    if (folder >= 0 && format_mount_id(volume) == mount_id &&
+        format_mount_id(folder) == mount_id &&
+        matches_layout(&proposed.info, &proposed.layout, volume, logs) &&
+        empty_folder(folder) && same_volume(volume) &&
+        read_sequence(&seq) && seq == proposed.diskseq)
+        (void)syscall(SYS_move_mount, logs, "", folder, "",
+                      MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH);
+    if (folder >= 0)
+        close(folder);
+    close(volume);
 }
 
 /* Unmount only Deneb's approved sources. No lazy or forced detach. A
@@ -46,13 +94,27 @@ static bool detach_card(void)
               same_volume(volume) && !fstat(volume, &data_st) &&
               (absent || (logs >= 0 && !fstat(logs, &log_st)));
     bool separate = ok && !absent && data_st.st_dev != log_st.st_dev;
-    if (separate)
-        ok = matches_layout(&proposed.info, &proposed.layout, volume, logs);
+    int backup = -1;
+    uint64_t mount_id = 0;
+    if (separate) {
+        mount_id = format_mount_id(volume);
+        if (mount_id && matches_layout(&proposed.info, &proposed.layout, volume, logs))
+            backup = syscall(SYS_open_tree, logs, "", OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | AT_EMPTY_PATH);
+        ok = backup >= 0;
+    }
     if (logs >= 0)
         close(logs);
+    if (ok && separate)
+        ok = !umount2(SD_DATA "/deneb-logs", UMOUNT_NOFOLLOW) && same_volume(volume);
     close(volume);
-    return ok && (!separate || !umount2(SD_DATA "/deneb-logs", UMOUNT_NOFOLLOW)) &&
-           !umount2(SD_DATA, UMOUNT_NOFOLLOW);
+    if (ok && umount2(SD_DATA, UMOUNT_NOFOLLOW)) {
+        if (separate)
+            restore_logs(backup, mount_id);
+        ok = false;
+    }
+    if (backup >= 0)
+        close(backup);
+    return ok;
 }
 
 static void partition_entry(unsigned char *entry, uint64_t start, uint64_t count)
