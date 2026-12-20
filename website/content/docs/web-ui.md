@@ -328,6 +328,10 @@ unavailable. Ignore both temperatures when `connected` is false.
 The individual bed and hotend endpoints keep Cura's numeric format and
 omit these flags. Use the full printer response to check availability.
 
+Both interfaces can report `controller_identity` as `partial` even when
+`pcb_id_valid` is true. A controller can report its board number and
+firmware build without a machine name. In that case `machine_type` is empty.
+
 In Settings, choose English, Dutch,
 German, French or Simplified Chinese. The browser remembers your choice
 independently of the touchscreen. If the password setting cannot be read,
