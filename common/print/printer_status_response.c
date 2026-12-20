@@ -476,6 +476,7 @@ int deneb_printer_status_response_format_um_root(
         "{"
         "\"bed\":{\"temperature\":{\"current\":%.1f,\"target\":%.1f},"
         "\"type\":\"glass\",\"pre_heat\":{\"active\":%s}},"
+        "\"history_revision\":%u,"
         "\"topcap\":{\"present\":%s,\"temperature\":{\"current\":%.1f}},"
         "%s\"firmware\":\"%s\",\"machine_type\":\"%s\","
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
@@ -508,6 +509,7 @@ int deneb_printer_status_response_format_um_root(
         "}",
         status->bed_temp_cur, status->bed_temp_set,
         bool_text(bed_preheat_active(status)),
+        status->history_revision,
         bool_text(status->topcap_present), status->topcap_temp_cur,
         refusal, firmware, machine_type, status->pcb_id,
         bool_text(status->pcb_id_valid),

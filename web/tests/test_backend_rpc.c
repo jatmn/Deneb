@@ -455,6 +455,7 @@ static void test_worst_case_status_event(void)
     snprintf(state.current_req, sizeof(state.current_req), "%s", DENEB_PRINT_REQ_PREPARE);
     state.has_error = state.is_paused = state.topcap_present = false;
     state.pcb_id_valid = true;
+    history_revision = UINT_MAX;
     /* Pad the route URL until the route fields fill their 255-byte buffer. */
     backend_route.status_url = url;
     backend_route.command_url = "";
@@ -475,6 +476,11 @@ static void test_worst_case_status_event(void)
         assert(!strcmp(value, state.job_warning));
     }
     assert(strstr(event, "\"controller_identity\":\"complete\","));
+    assert(strstr(event, "\"history_revision\":4294967295,"));
+    deneb_printer_status_response_t response;
+    backend_zmq_get_printer_status_response(&response);
+    assert(response.history_revision == UINT_MAX);
+    history_revision = 0;
     assert(strstr(event, "\"print_interrupted\":true,"));
     assert(!strstr(event, "\"diagnostics\""));
     state.has_error = true;

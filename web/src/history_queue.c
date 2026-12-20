@@ -22,6 +22,7 @@ static struct completion jobs[CAPACITY];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static bool writing, abandoned, unconfirmed;
 static unsigned count, overflow_dropped, approval_dropped;
+static unsigned retired;
 static int active = -1;
 static time_t next_retry;
 
@@ -129,8 +130,10 @@ static void *flush_one(void *unused)
         unconfirmed = true;
     if (approval_lost && !abandoned)
         record_approval_loss();
-    if (result >= 0 || abandoned)
+    if (result >= 0 || abandoned) {
+        if (!abandoned) ++retired;
         remove_job(0);
+    }
     writing = abandoned = false;
     pthread_mutex_unlock(&lock);
     return NULL;
@@ -180,14 +183,16 @@ void history_queue_finish(const deneb_print_history_entry_t *entry)
         fprintf(stderr, "deneb-api: history buffer full, dropped oldest waiting completion\n");
 }
 
-void history_queue_retry(time_t now)
+unsigned history_queue_retry(time_t now)
 {
     pthread_mutex_lock(&lock);
     if (count && !writing && now >= next_retry) {
         next_retry = now + 5;
         start_writer();
     }
+    unsigned revision = retired;
     pthread_mutex_unlock(&lock);
+    return revision;
 }
 
 void history_queue_close(void)

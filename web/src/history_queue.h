@@ -10,7 +10,8 @@
  * replays completions against the receipt pinned for the original print. */
 void history_queue_begin(void);
 void history_queue_finish(const deneb_print_history_entry_t *entry);
-void history_queue_retry(time_t now);
+/* Changes once per asynchronous retirement, including an approval loss. */
+unsigned history_queue_retry(time_t now);
 void history_queue_close(void);
 unsigned history_queue_pending(void);
 bool history_queue_flushing(void);

@@ -323,6 +323,7 @@ static printer_state_t state;
 static char *status_event;
 static size_t status_event_len;
 static uint64_t status_revision = 1;
+static unsigned history_revision;
 static uint64_t serialized_revision;
 static int had_previous_status = 0;
 static printer_state_t previous_state;
@@ -614,6 +615,7 @@ static size_t serialize_status_event(char *event)
     int n = snprintf(event, STATUS_EVENT_CAP,
         "data: {\"nozzle_temp_cur\":%.1f,\"nozzle_temp_set\":%.1f,"
         "\"bed_temp_cur\":%.1f,\"bed_temp_set\":%.1f,%s%s%s"
+        "\"history_revision\":%u,"
         "\"topcap_temp_cur\":%.1f,\"topcap_present\":%s,"
         "\"frame_light_pct\":%d,"
         "\"pos_x\":%.1f,\"pos_y\":%.1f,\"pos_z\":%.1f,"
@@ -631,6 +633,7 @@ static size_t serialize_status_event(char *event)
         state.nozzle_temp_missing ? "\"nozzle_temp_missing\":true," : "",
         state.bed_temp_missing ? "\"bed_temp_missing\":true," : "",
         state.print_interrupted ? "\"print_interrupted\":true," : "",
+        history_revision,
         state.topcap_temp_cur, state.topcap_present ? "true" : "false",
         state.frame_light_pct, state.pos_x, state.pos_y, state.pos_z,
         state.progress, state.time_total, state.time_left,
@@ -733,7 +736,11 @@ bool backend_zmq_poll(void)
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
 #ifdef DENEB_IMAGE_STORAGE
-    history_queue_retry(now.tv_sec);
+    unsigned retired = history_queue_retry(now.tv_sec);
+    if (retired != history_revision) {
+        history_revision = retired;
+        ++status_revision;
+    }
 #endif
     if (deneb_status_state_expire(&state, (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000)))
         ++status_revision;
@@ -880,6 +887,7 @@ void backend_zmq_get_printer_status_response(
     status->error_detail = state.error_detail;
     status->job_warning = live_job_warning(&state);
     status->flow_last_response = state.flow_last_response;
+    status->history_revision = history_revision;
     status->flow_inflight = state.flow_inflight;
     status->flow_sent = state.flow_sent;
     status->flow_ack = state.flow_ack;
