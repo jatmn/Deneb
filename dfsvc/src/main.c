@@ -37,6 +37,7 @@
 #include <zmq.h>
 
 #include "digital_factory_service.h"
+#include "digital_factory_transfer.h"
 #include "file_write.h"
 #include "print_job_file.h"
 #include "print_profile.h"
@@ -2323,6 +2324,34 @@ static void handle_print_job_action_request(ws_client_t *ws, const char *msg)
     (void)ws_send_text(ws, api_body);
 }
 
+/* Only the connector holding the publisher port writes here. Use a fresh
+ * inode per transition. Its lock proves liveness even after an abrupt exit. */
+static void report_transfer(deneb_df_transfer_t state)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    static int live = -1;
+    if (live >= 0) {
+        close(live);
+        live = -1;
+    }
+    unlink(DENEB_DF_TRANSFER_FILE);
+    struct timespec now;
+    if (g_stop || state == DENEB_DF_TRANSFER_NONE || clock_gettime(CLOCK_MONOTONIC, &now))
+        return;
+
+    deneb_df_transfer_record_t record = {state, (uint32_t)now.tv_sec};
+    int fd = open(DENEB_DF_TRANSFER_FILE,
+                  O_WRONLY | O_CREAT | O_EXCL | O_NONBLOCK | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    if (!flock(fd, LOCK_EX | LOCK_NB) && write(fd, &record, sizeof(record)) == sizeof(record))
+        live = fd;
+    else
+        close(fd);
+#else
+    (void)state;
+#endif
+}
+
 static DF_NOINLINE void handle_print_request(ws_client_t *ws, const char *msg)
 {
     char job_id[96] = "";
@@ -2376,6 +2405,8 @@ static DF_NOINLINE void handle_print_request(ws_client_t *ws, const char *msg)
                                    "missing_download_url";
     } else {
         bool is_ufp = filename_ends_with_ci(file_name, ".ufp");
+        deneb_df_transfer_t transfer = DENEB_DF_TRANSFER_FAILED;
+        report_transfer(DENEB_DF_TRANSFER_RECEIVING);
         model_fd = open_job_file();
         if (model_fd < 0) {
             reason = "staging_failed";
@@ -2426,29 +2457,22 @@ static DF_NOINLINE void handle_print_request(ws_client_t *ws, const char *msg)
         if (code >= 200 && code < 300) {
             reason = "queued";
             status = "queued";
+            transfer = DENEB_DF_TRANSFER_NONE;
         } else {
             reason = "local_upload_failed";
+            transfer = DENEB_DF_TRANSFER_UNCONFIRMED;
         }
-    }
 report:
+        report_transfer(transfer);
+    }
     if (archive_fd >= 0)
         close(archive_fd);
     if (model_fd >= 0)
         close(model_fd);
     logf_line("info",
               "Digital Factory print request result status=%s reason=%s "
-              "api_code=%d download_rc=%d extract_rc=%d job_id=%d job_name=%d "
-              "job_instance_uuid=%d download_url=%d download_url_len=%zu "
-              "material_guid=%d print_core_id=%d file=%s upload_file=%s "
-              "validation=%.160s api_body=%.180s",
-              status, reason, code, download_rc, extract_rc,
-              job_id[0] ? 1 : 0,
-              job_name[0] ? 1 : 0, job_instance_uuid[0] ? 1 : 0,
-              has_download_url && download_url[0] ? 1 : 0,
-              strlen(download_url), material_guid[0] ? 1 : 0,
-              print_core_id[0] ? 1 : 0, file_name, upload_name,
-              validation_error[0] ? validation_error : "-",
-              api_body[0] ? api_body : "-");
+              "api_code=%d download_rc=%d extract_rc=%d",
+              status, reason, code, download_rc, extract_rc);
     json_escape_string(job_id, safe_job_id, sizeof(safe_job_id));
     snprintf(response, sizeof(response),
              "{\"payload\":{\"job_id\":\"%s\",\"status\":\"%s\"},"
@@ -3014,6 +3038,7 @@ int main(int argc, char **argv)
         }
     }
 
+    report_transfer(DENEB_DF_TRANSFER_NONE);
     publish_status(pub, DF_STATE_DISCONNECTED, "");
     zmq_close(sub);
     zmq_close(pub);

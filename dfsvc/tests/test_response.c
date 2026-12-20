@@ -18,6 +18,7 @@ static int fixture_sethostname(const char *name, size_t len);
 #undef mbedtls_ssl_write
 #undef sethostname
 #include <assert.h>
+#include "digital_factory_transfer.h"
 
 #ifdef DENEB_IMAGE_STORAGE
 #include "sd_card.h"
@@ -84,6 +85,22 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
         char start[128];
         snprintf(start, sizeof(start), "%s %s HTTP/1.1\r\n", reply->method, reply->path);
         assert(strncmp(request, start, strlen(start)) == 0);
+        if (!strcmp(reply->method, "POST")) {
+#ifdef DENEB_IMAGE_STORAGE
+            assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
+#endif
+            const char *length = strstr(request, "Content-Length: ");
+            assert(length);
+            size_t end = (strstr(request, "\r\n\r\n") + 4 - request) +
+                         strtoul(length + strlen("Content-Length: "), NULL, 10);
+            assert(end < sizeof(request));
+            while (used < end) {
+                ssize_t n = read(fd, request + used, end - used);
+                assert(n > 0);
+                used += (size_t)n;
+            }
+            assert(strstr(request, ";TIME:1"));
+        }
         if (strcmp(reply->method, "PUT") == 0) {
             char *body = strstr(request, "\r\n\r\n") + 4;
             size_t got = strlen(body);
@@ -315,6 +332,77 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
     return PSA_SUCCESS;
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+static void test_transfer_lifetime(void)
+{
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+        report_transfer(DENEB_DF_TRANSFER_RECEIVING);
+        assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
+        _exit(0); /* No normal shutdown. */
+    }
+    int status;
+    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
+    int fd = open(DENEB_DF_TRANSFER_FILE, O_WRONLY | O_CLOEXEC);
+    struct stat st;
+    assert(fd >= 0 && !fstat(fd, &st) && (st.st_mode & 0777) == 0600 && st.st_size == 8);
+    assert(!flock(fd, LOCK_EX | LOCK_NB));
+    struct timespec now;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
+    deneb_df_transfer_record_t stale = {DENEB_DF_TRANSFER_FAILED, (uint32_t)now.tv_sec - 60};
+    assert(write(fd, &stale, sizeof(stale)) == sizeof(stale));
+    assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
+    assert(!close(fd) && !unlink(DENEB_DF_TRANSFER_FILE));
+    assert(!mkfifo(DENEB_DF_TRANSFER_FILE, 0600));
+    assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
+    assert(!unlink(DENEB_DF_TRANSFER_FILE));
+}
+#endif
+
+static void test_transfer(void)
+{
+    const local_reply_t replies[] = {
+        {"GET", STATUS, 200, "printing", 0, false},
+        {"GET", STATUS, 200, "idle", 0, false},
+        {"GET", STATUS, 200, "idle", 0, false},
+        {"POST", JOBS, 503, "{\"outcome\":\"unknown\"}", 0, false},
+        {"GET", STATUS, 200, "idle", 0, false},
+        {"POST", JOBS, 201, "{}", 0, false}
+    };
+    const deneb_df_transfer_t expected[] = {
+        DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
+        DENEB_DF_TRANSFER_UNCONFIRMED, DENEB_DF_TRANSFER_NONE
+    };
+    ws_client_t ws = {0};
+    pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(*replies));
+    FILE *wget = fopen("wget", "w");
+    assert(wget);
+    fputs("#!/bin/sh\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n", wget);
+    assert(!fclose(wget) && !chmod("wget", 0700) && !setenv("PATH", ".", 1));
+    fail_after = sizeof(captured);
+    for (size_t i = 0; i < sizeof(expected) / sizeof(*expected); ++i) {
+        assert(!setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1));
+        capture_size = 0;
+        handle_print_request(&ws, "{\"job_id\":\"fixture\",\"job_name\":\"private.gcode\","
+            "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}");
+        char reply[128];
+        int n = snprintf(reply, sizeof(reply), "{\"payload\":{\"job_id\":\"fixture\","
+                         "\"status\":\"%s\"},\"type\":\"print_response\"}", i == 3 ? "queued" : "failed");
+        assert(n > 0 && n < 126 && capture_size == (size_t)n + 6);
+        for (int j = 0; j < n; ++j)
+            assert((captured[j + 6] ^ captured[2 + j % 4]) == reply[j]);
+#ifdef DENEB_IMAGE_STORAGE
+        assert(deneb_df_transfer_read() == expected[i]);
+#else
+        assert(access(DENEB_DF_TRANSFER_FILE, F_OK) < 0 && errno == ENOENT);
+#endif
+    }
+    assert(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"));
+    finish_replies(pid);
+}
+
 static void test_masked_frames(void)
 {
     ws_client_t ws = {0};
@@ -510,8 +598,12 @@ int main(void)
     test_coalesced_reply(true);
     test_status_json();
     test_plate_removal();
+#ifdef DENEB_IMAGE_STORAGE
+    test_transfer_lifetime();
+#endif
     test_profile_fallback();
     test_masked_frames();
+    test_transfer();
     test_action_confirmation();
     test_printer_rename();
     test_firmware_action();
