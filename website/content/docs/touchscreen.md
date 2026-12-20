@@ -562,7 +562,7 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/factory-reset.png" data-title="Factory Reset" data-caption="Tap Reset, then tap again to clear local settings and reboot.">
+  <a class="deneb-zoom" href="/images/screens/factory-reset.png" data-title="Factory Reset" data-caption="This is an earlier screen. Factory reset is disabled in all current Deneb images.">
     <div class="deneb-bezel">
       <img src="/images/screens/factory-reset.png" width="320" height="240" alt="Factory Reset screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -572,7 +572,8 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Factory Reset</h3>
-    <p>Tap Reset, then tap again to clear local settings and reboot.</p>
+    <p>Factory reset is disabled in all current Deneb images. This screenshot shows an earlier screen.</p>
+    <p>If a test build reports <strong>Reset incomplete</strong> or <strong>Maintenance incomplete</strong>, stop and request service. Prints and uploads stay blocked even if the touchscreen restarts. Restarting the printer clears the block but cannot undo a partial reset.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
