@@ -249,6 +249,7 @@ set(DENEB_SOURCES
     src/screens/screen_print.c
     src/screens/screen_print_conflict.c
     src/screens/screen_notice.c
+    src/screens/screen_plate.c
     src/screens/screen_maintenance.c
     src/screens/screen_material.c
     src/screens/screen_set_material.c
@@ -468,6 +469,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-storage-prompt-tests COMMAND deneb-storage-prompt-tests)
 
     add_executable(deneb-notice-tests tests/test_notice.c src/screens/screen_notice.c
+        src/screens/screen_plate.c
         ../common/print/print_record.c ../common/print/record_file.c
         ../common/print/update_notice.c src/app_fonts.c src/locale.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
