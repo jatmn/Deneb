@@ -459,6 +459,57 @@ async function checkRecovery(app) {
     await pendingHeat;
     assert.equal(fields['bed-result'].textContent, off);
 
+    const lamp = fields['light-card'] = {};
+    const slider = fields['light-slider'] = {dataset: {}, value: '50'};
+    const target = fields['light-target'] = {};
+    const result = fields['light-result'] = {};
+    const level = {...idle, frame_light_pct: 25};
+    const writes = [];
+    let settle;
+    app.api.put = (path, body) => new Promise(resolve => {
+        writes.push([path, body]);
+        settle = resolve;
+    });
+    for (const bad of [idle, {...idle, frame_light_pct: 101}, {...idle, frame_light_pct: null}]) {
+        ui.updateStatus(bad);
+        assert.ok(lamp.hidden);
+        app.setLight(false);
+    }
+    ui.updateStatus({...idle, frame_light_pct: -1});
+    assert.ok(!lamp.hidden && !slider.disabled);
+    assert.equal(target.textContent, '—');
+    ui.updateStatus(level);
+    assert.equal(slider.value, '25');
+    slider.dataset.edited = '1';
+    slider.value = '70';
+    for (const bad of [{...level, has_error: true}, {...level, connected: false}]) {
+        ui.updateStatus(bad);
+        assert.ok(slider.disabled);
+        assert.equal(target.textContent, '—');
+        app.setLight(true);
+    }
+    ui.updateStatus({...running, frame_light_pct: 40});
+    assert.equal(target.textContent, '40%');
+    assert.equal(slider.value, '70');
+    const change = app.setLight(false);
+    app.setLight(true);
+    assert.ok(slider.disabled);
+    assert.deepEqual(writes, [['/printer/led/brightness', 70]]);
+    settle({});
+    await change;
+    assert.ok(!slider.disabled);
+    assert.equal(result.textContent, '70% · ' + app.i18n.t('web.light.accepted'));
+    assert.equal(target.textContent, '40%');
+    for (const rejected of [true, false]) {
+        app.api.put = async (path, body) => {
+            writes.push([path, body]);
+            throw Object.assign(new Error(), {rejected});
+        };
+        await app.setLight(true);
+        assert.equal(result.textContent, '0% · ' + app.i18n.t(rejected ? 'web.light.rejected' : 'web.heat.unknown'));
+    }
+    assert.deepEqual(writes.map(pair => pair[1]), [70, 0, 0]);
+
     ui.currentPage = 'jobs';
     ui.updateStatus(running);
     let finish;
