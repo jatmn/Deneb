@@ -52,6 +52,7 @@ ethernet_ram=0
 install_candidate=0
 installed_rootfs=0
 installed_layout=0
+release_check=0
 avr_probe=0
 avr_program=0
 jobs=$(nproc 2>/dev/null || echo 1)
@@ -77,6 +78,7 @@ usage: image/build.sh [OPTIONS]
   --install-candidate  Full interactive preview plus a read-only SquashFS candidate
   --installed-rootfs  Build the installed services as a filesystem archive only
   --installed-layout  Check firmware fit and both signed formats without exporting them
+  --release-check     Enable manual stable version checks in either installed profile
   --interactive-ram  Full build with interactive menus and a read-only Web dashboard
   --ethernet-ram     Separate interactive RAM preview with wired DHCP at boot
   --stock-ram-verifier  Build the Step 2 diagnostic in a fresh work directory
@@ -140,6 +142,10 @@ while [ "$#" -gt 0 ]; do
             installed_layout=1
             shift
             ;;
+        --release-check)
+            release_check=1
+            shift
+            ;;
         --interactive-ram)
             interactive_ram=1
             shift
@@ -181,6 +187,10 @@ if (( interactive_ram + install_candidate + ethernet_ram + installed_rootfs + in
     exit 2
 fi
 if (( installed_layout )); then installed_rootfs=1; fi
+if (( release_check && !installed_rootfs )); then
+    echo 'FAIL: --release-check requires --installed-rootfs or --installed-layout' >&2
+    exit 2
+fi
 if (( install_candidate || ethernet_ram )); then
     interactive_ram=1
 fi
@@ -544,6 +554,11 @@ if (( installed_rootfs )); then
     sed -i 's/^DENEB_INSTALLED:=OFF$/DENEB_INSTALLED:=ON/' "$work_dir/package/deneb/interactive.mk"
     grep -Fxq 'DENEB_INSTALLED:=ON' "$work_dir/package/deneb/interactive.mk"
     profile_args+=(--installed-rootfs)
+    if (( release_check )); then
+        sed -i 's/^override DENEB_STABLE_CHECK:=OFF$/override DENEB_STABLE_CHECK:=ON/' "$work_dir/package/deneb/interactive.mk"
+        grep -Fxq 'override DENEB_STABLE_CHECK:=ON' "$work_dir/package/deneb/interactive.mk"
+        profile_args+=(--release-check)
+    fi
 elif (( interactive_ram )); then
     touch "$work_dir/.deneb-interactive-ram"
     sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$work_dir/package/deneb/interactive.mk"
@@ -1070,6 +1085,7 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'device=ultimaker_um2-connect\n'
     if (( installed_rootfs )); then
         printf 'installed_rootfs=deneb-installed-rootfs.tar.gz\n'
+        printf 'release_check=%s\n' "$release_check"
         if (( installed_layout )); then
             printf 'installed_layout_bytes=%s\n' "$(stat -c %s -- "${candidates[0]}")"
         fi

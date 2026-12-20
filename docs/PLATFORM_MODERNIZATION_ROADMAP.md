@@ -259,13 +259,11 @@ Also pending, left open by the Check for update button:
     key of Phase 4 item 8, so that whoever serves the file cannot name a
     release.
 
-  Until both are decided, no image sets the `DENEB_RELEASE_CHECK` build
-  option. The image policy check fails an image that carries the request
-  ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The security
-  model lists its route as absent from every image. Ordered results also
-  need a release build. Builds are test builds, `0.0.0-test+COMMIT`, until
-  the release process sets a version (Phase 4 item 8), so the button would
-  show the newest release and say that it cannot compare.
+  The decision above concerns enabling the check by default. Only
+  [installed developer builds](../image/README.md#installed-service-filesystem)
+  can opt in with `--release-check`. They use the fixed site and verified
+  HTTPS for display only. A test build shows the stable version but
+  cannot compare it to its own commit.
 
 Also pending, left open by the
 [touchscreen install flow](evidence/IMAGE_INSTALL_FLOW_2026-12-14.md):

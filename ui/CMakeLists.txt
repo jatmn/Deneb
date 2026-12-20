@@ -354,7 +354,7 @@ endif()
 
 option(DENEB_IMAGE_ADMIN "Installed image administration" OFF)
 # The owner has not named the release source or how its answer is trusted
-# (roadmap Open Owner Decisions). No image sets this.
+# for public builds. Installed developer builds can opt in with --release-check.
 option(DENEB_RELEASE_CHECK "Check for update button in Settings" OFF)
 if(DENEB_RAM_PREVIEW)
     if(NOT DENEB_STATUS_ONLY OR NOT DENEB_IMAGE_ADMIN)

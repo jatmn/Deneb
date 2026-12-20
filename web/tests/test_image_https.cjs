@@ -15,7 +15,8 @@ const { handshake, refuses, PROTOCOL_VERSION } = require('./tls_probe.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const server = require('./image_server.cjs');
 
-const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin-pages-fixture')] = process.argv.slice(2);
+const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin-pages-fixture'),
+    releaseCheck = '0'] = process.argv.slice(2);
 const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-tls-'));
 const children = [];
@@ -307,12 +308,14 @@ touch changed
     assert.equal(index.headers['cache-control'], 'no-store');
     assert.equal(index.headers['referrer-policy'], 'no-referrer');
     const assets = [...index.data.matchAll(/"(assets\/([a-f0-9]{64})\.(?:css|js))"/g)];
-    // No image sets the release check switch, so its script is left out.
-    assert.equal(assets.length, 6);
+    assert.equal(assets.length, 6 + Number(releaseCheck));
+    let releaseScripts = 0;
     assert.equal(index.data.includes('release'), false);
     for (const [, asset, digest] of assets) {
         const file = await request(true, '/' + asset);
-        assert.equal(file.data.includes('/deneb/admin/release'), false);
+        const hasCheck = file.data.includes('/deneb/admin/release');
+        assert.equal(file.data.includes('id="release-card"'), hasCheck);
+        if (hasCheck) releaseScripts++;
         assert.equal(createHash('sha256').update(file.data).digest('hex'), digest);
         assert.match(file.headers['cache-control'], /immutable/);
         const head = await request(true, '/' + asset, 'HEAD');
@@ -322,6 +325,7 @@ touch changed
             'If-None-Match': head.headers.etag
         })).status, 304);
     }
+    assert.equal(releaseScripts, Number(releaseCheck));
     assert.equal((await request(true, '/test.conf')).status, 403);
     const web = { 'X-Deneb-Request': '1', Origin: 'https://deneb.local', 'Sec-Fetch-Site': 'same-origin' };
     const foreign = { Origin: 'https://other.invalid' };

@@ -28,7 +28,7 @@ set(ZMQ_STATIC_PATH "" CACHE PATH "Path to static libzmq.a")
 set(ZMQ_INCLUDE_DIR "" CACHE PATH "Path to directory containing zmq.h")
 
 # The owner has not named the release source or how its answer is trusted
-# (roadmap Open Owner Decisions). No image sets this.
+# for public builds. Installed developer builds can opt in with --release-check.
 option(DENEB_RELEASE_CHECK "Add the --check-release command" OFF)
 option(DENEB_IMAGE_STORAGE "Read the Deneb image print profile" OFF)
 set(PROFILE_SOURCES

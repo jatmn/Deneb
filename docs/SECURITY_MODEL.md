@@ -100,10 +100,12 @@ trusts the marker because no other user can reach the socket.
 The printer also makes outgoing connections. These open no port:
 
 - DHCP on Ethernet and the Wi-Fi station, and NTP to the OpenWrt pool.
-- No image has **Check for update**. A build with the `DENEB_RELEASE_CHECK`
-  switch fetches `https://deneb3d.dev/firmware/stable.txt` once per press
-  and installs nothing. No image sets the switch until the owner decides
-  where it looks ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)).
+- Only an installed developer build with `--release-check` offers **Check
+  for update**. Each press requests `https://deneb3d.dev/firmware/stable.txt`
+  once, with no printer identifier or credentials. The connector verifies
+  the hostname and certificate chain against the system CA bundle and
+  refuses redirects. The site can name a version or report `none`. This
+  information is unsigned and never authorizes a download or installation.
 - The Digital Factory connector, when paired (below).
 
 ## Transport rules
@@ -250,15 +252,15 @@ administration. They also need HTTPS and a finished setup.
 | `PUT /api/v1/deneb/admin/format` | Confirm the reformat, which erases the card |
 <!-- /check-security-model -->
 
-*Checked.* Routes behind a build switch that no image sets. They are
-absent from every image. The check fails if an image build file names the
-switch, and the [image policy](../image/check-image-policy.sh) fails an
-image that carries the route. Built, they are administration routes.
+*Checked.* Optional administration routes also require their own build
+switch. The [image policy](../image/check-image-policy.sh) requires the
+release route, both clients and the connector together only with the
+installed build opt-in. It rejects these features in all other profiles.
 
-<!-- check-security-model:unbuilt-routes -->
+<!-- check-security-model:optional-routes -->
 | Route | Switch | What it does |
 | --- | --- | --- |
-| `POST /api/v1/deneb/admin/release` | `DENEB_RELEASE_CHECK` | Check for a stable release, until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)) |
+| `POST /api/v1/deneb/admin/release` | `DENEB_RELEASE_CHECK` | Check the stable version on demand from HTTPS Settings |
 <!-- /check-security-model -->
 
 Every other route in the [route table](../web/src/api_http.c) is a GET
@@ -287,7 +289,8 @@ with no route authentication.
 | `activity-records` | `128` | Records the activity file holds |
 | `route-matrix-table` | `web/src/api_http.c` | The route table the HTTPS route matrix tests |
 | `route-matrix-material-kib` | `128` | The material limit the route matrix tests |
-| `unbuilt-switch-builds` | `none` | Image build files that name the switch of an unbuilt route |
+| `release-check-builds` | `image/packages/interactive.mk` | Image build files that name the CMake release check switch |
+| `release-check-default` | `OFF` | Manual release check before explicit installed build selection |
 <!-- /check-security-model -->
 
 ## SSH
