@@ -71,6 +71,13 @@ including refusals. It does not identify a user.
   If deletion is unconfirmed, use **Show files** again before retrying.
   The card must be accepted, writable and have some free space.
   With Open Access, anyone on the trusted LAN can list, print and delete uploads.
+  On printers with **Browse USB**, open a folder on the printer's USB drive,
+  choose **Save to microSD** and confirm the filename. This saves a copy
+  without starting a print. It leaves the USB drive unchanged. For UFP
+  archives, the copy contains the extracted G-code. Deneb will refuse to
+  replace a file of the same name. Choose **Show files** to check the
+  copy, including after a lost reply. With Open Access, anyone on the
+  trusted LAN can see these folders and print filenames and save copies.
   If a job is waiting for a different material or nozzle, **Pending Jobs**
   compares the printer settings with the file. Check the actual filament,
   nozzle and build plate before choosing **Continue anyway**. It can start
