@@ -126,6 +126,15 @@ The file is carried in the repository only. No `.deneb` package or release
 includes it yet. See
 [Source Provenance](docs/SOURCE_PROVENANCE.md#stock-motion-controller-firmware).
 
+## Optional AVR comparison tools
+
+The [host comparison](docs/SOURCE_PROVENANCE.md#optional-connect-comparison-on-debian-13-amd64)
+uses UltiMaker Marlin and simavr 1.6 (GPL-3.0-or-later), Debian's AVR
+GCC 14.2 and binutils 2.43 packages, avr-libc 2.2.1 and Arduino AVR core
+1.8.7. Debian supplies the individual copyright and license records in
+each package under `usr/share/doc`. These tools and the resulting test
+program stay out of Deneb packages and firmware.
+
 ## Package Inventory Reconciliation
 
 `.deneb` packages built from this source tree redistribute Deneb's MPL-2.0
