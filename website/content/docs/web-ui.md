@@ -28,8 +28,10 @@ Cura routes, pairing or printer controls in that preview.
 **Connection recovery has passed computer tests and still needs testing
 on the printer.** If the live connection fails or stays silent for five
 seconds, the dashboard clears the readings, requests status once and
-retries the live connection three seconds later. Background tabs can
-delay these checks.
+retries the live connection three seconds later. When you hide the tab,
+the dashboard releases its live connection. When you return, it waits
+for fresh readings before enabling heating, motion, Pause or Resume.
+Hiding the tab does not pause or cancel a print.
 
 If the Web service reports **Offline**, you can still read saved history
 in **Jobs**. Heating, motion, Pause and Resume are disabled until fresh

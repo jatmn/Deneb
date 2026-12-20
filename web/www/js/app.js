@@ -58,8 +58,6 @@ Deneb.init = function() {
         }
     }).catch(function() {});
 
-    /* Connect SSE for live status */
-    Deneb.api.connectSSE();
     Deneb.api.onStatus(function(data) {
         Deneb.ui.updateStatus(data);
     });
@@ -68,8 +66,23 @@ Deneb.init = function() {
     window.addEventListener('hashchange', Deneb.route);
     Deneb.route();
 
-    /* Initial status poll */
-    Deneb.api.pollStatus();
+    // A browser can freeze timers or restore a cached page. Release the
+    // stream before suspension and wait for a fresh reading on return.
+    function watchStatus(event) {
+        var hidden = !!document.hidden || !!(event && event.type === 'pagehide');
+        if (Deneb.api.statusHidden === hidden) return;
+        Deneb.api.statusHidden = hidden;
+        if (hidden) {
+            Deneb.api.retireStatus();
+        } else {
+            Deneb.api.connectSSE();
+            Deneb.api.pollStatus();
+        }
+    }
+    document.addEventListener('visibilitychange', watchStatus);
+    window.addEventListener('pagehide', watchStatus);
+    window.addEventListener('pageshow', watchStatus);
+    watchStatus();
 };
 
 Deneb.route = function() {
