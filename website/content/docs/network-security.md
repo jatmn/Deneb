@@ -77,6 +77,12 @@ protection is on. Check the printer before retrying a Web upload.
 The printer discards uploads still awaiting dispatch, but a print
 already sent to the print service continues. Cura uploads also continue.
 
+If the printer reports **Access unchanged**, the previous settings still
+apply. Get a new pairing code if the change requires one. **Save
+unconfirmed** means the change is active, but it might be lost on a power
+cut. Check access after the next restart. If Cura pairing failed at this
+stage, pair again to get new credentials.
+
 ## HTTPS and the browser warning
 
 The Web UI uses HTTPS with a certificate the printer makes itself, so

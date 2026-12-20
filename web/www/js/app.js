@@ -337,6 +337,17 @@ Deneb.bedDown = function() {
     });
 };
 
+/* The printer may boot offline with a build-date clock. Its absolute
+ * expiry is in that clock's seconds. Bound local storage to the same
+ * 30-day lifetime from receipt. The API still decides on every request. */
+Deneb.acceptSession = function(data) {
+    if (!data || typeof data.token !== 'string' || !data.token ||
+            !Number.isFinite(data.expires) || data.expires <= 0) return false;
+    Deneb.api.setToken(data.token, Math.floor(Date.now() / 1000) + 30 * 86400);
+    Deneb.api.connectSSE();
+    return true;
+};
+
 /* Sign in without changing credentials or replaying a denied action. */
 Deneb.signIn = function() {
     var password = document.getElementById('login-password');
@@ -351,10 +362,7 @@ Deneb.signIn = function() {
     password.value = '';
     return Deneb.api.post('/deneb/auth', body).then(function(data) {
         if (submit !== document.getElementById('login-submit')) return;
-        if (!data || typeof data.token !== 'string' || !data.token ||
-                !Number.isFinite(data.expires) || data.expires <= Date.now() / 1000) throw Error();
-        Deneb.api.setToken(data.token, data.expires);
-        Deneb.api.connectSSE();
+        if (!Deneb.acceptSession(data)) throw Error();
         window.location.hash = Deneb.api.afterLogin || '#/status';
         Deneb.api.afterLogin = null;
     }).catch(function() {
@@ -374,15 +382,24 @@ Deneb.saveAccess = function(body, done) {
     var code = document.getElementById('pair-code');
     if (code && code.value) body.pairing_code = code.value.trim();
     return Deneb.api.post('/deneb/setup', body).then(function(data) {
-        if (code) code.value = '';
-        if (data.token) {
-            Deneb.api.setToken(data.token, data.expires);
-            Deneb.api.connectSSE();
-        }
+        if (!Deneb.acceptSession(data))
+            throw new Error(Deneb.i18n.t('web.ssh.unknown', 'Outcome unknown. Check the settings before retrying.'));
         if (done) done();
     }).catch(function(error) {
         Deneb.ui.showError(error.message);
+        // An unconfirmed first save applied access without issuing a session.
+        function onSetup() {
+            return window.location.hash === '#/setup' && code && code === document.getElementById('pair-code');
+        }
+        if (error.outcome === 'unknown' && onSetup()) {
+            return Deneb.api.get('/deneb/config').then(function(data) {
+                if (onSetup() && typeof data.auth_enabled === 'boolean')
+                    window.location.hash = data.auth_enabled ? '#/login' : '#/status';
+            }).catch(function() {}); // Keep the original warning if the read fails.
+        }
     }).finally(function() {
+        // A one-use invitation may already be spent when the save fails.
+        if (code && code.value.trim() === body.pairing_code) code.value = '';
         Deneb.savingAccess = false;
         return Deneb.loadSettings();
     });
@@ -421,7 +438,7 @@ Deneb.setup = function(withAuth) {
         Deneb.ui.showError('Passwords do not match');
         return;
     }
-    Deneb.saveAccess({
+    return Deneb.saveAccess({
         password: withAuth ? pw : '',
         auth_required: withAuth
     }, function() {

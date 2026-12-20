@@ -49,6 +49,11 @@ RAM previews lose that identity at reboot.
   within five minutes, even when choosing Open Access. Keep the code private.
   A new code invalidates the last one. An existing Web password protects
   later changes.
+- Web setup and Cura pairing replace the access file only after syncing a
+  complete record. A storage error returns HTTP 503 without a session or
+  pairing credentials. An `outcome` of `rejected` leaves prior access
+  unchanged. With `unknown`, the replacement is active but the directory
+  sync failed. Check access after restart. A consumed code stays spent.
 - In Open Access, anyone on the LAN can change Wi-Fi, switch on SSH or
   submit a print. Set a Web password before sharing the network. The
   [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) and Status badge

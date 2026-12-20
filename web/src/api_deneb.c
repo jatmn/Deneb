@@ -207,7 +207,9 @@ void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
 #endif
 
     /* Store password when supplied; auth-only updates can reuse the current hash. */
-    api_auth_apply_setup(!auth_required, auth_required && has_password && password[0] ? password : NULL);
+    const char *new_password = auth_required && has_password && password[0] ? password : NULL;
+    if (!api_auth_apply_setup(!auth_required, new_password, resp))
+        return;
 
     api_auth_add_session_token(token, 30);
 
