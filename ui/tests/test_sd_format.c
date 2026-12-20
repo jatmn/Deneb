@@ -253,6 +253,9 @@ static void check_busy(void)
         *flags[i] = true;
         tap(dialog.confirm);
         assert(status_is("format.unavailable") && !confirm_enabled() && !formats);
+        /* The capacity preview stays visible when a busy printer invalidates the offer. */
+        lv_obj_update_layout(dialog.status);
+        assert(lv_obj_get_y2(dialog.plan) < lv_obj_get_y(dialog.status));
         *flags[i] = false;
         tap(dialog.confirm);
         assert(!formats);
