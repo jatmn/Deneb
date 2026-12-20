@@ -155,6 +155,12 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
     /* Never displace the core status from an already full frame. */
+    static const char stopped[] = ",\"resumeNeedsStop\":true}";
+    if (status->state == DENEB_PRINT_STATE_PAUSED && status->resume_needs_stop &&
+        out_sz - (size_t)n >= sizeof(stopped) - 1) {
+        memcpy(out + n - 1, stopped, sizeof(stopped));
+        n += (int)sizeof(stopped) - 2;
+    }
     if (status->frame_light_pct >= 0 && status->frame_light_pct <= 100 &&
         out_sz - (size_t)n >= sizeof(",\"frameLightPct\":100")) {
         int added = snprintf(out + n - 1, out_sz - (size_t)n + 1,

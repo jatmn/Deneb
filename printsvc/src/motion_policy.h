@@ -4,6 +4,7 @@
 
 #include "config.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #define DENEB_MOTION_POLICY_CMD_MAX 64
@@ -16,6 +17,7 @@ typedef struct {
 void deneb_motion_policy_abort(deneb_motion_policy_t *policy);
 void deneb_motion_policy_finish(deneb_motion_policy_t *policy);
 void deneb_motion_policy_pause(deneb_motion_policy_t *policy);
+bool deneb_motion_policy_resume_target_valid(float nozzle_setpoint);
 int deneb_motion_policy_resume(deneb_motion_policy_t *policy, float nozzle_setpoint);
 int deneb_motion_policy_contains_xy_home(const deneb_motion_policy_t *policy);
 

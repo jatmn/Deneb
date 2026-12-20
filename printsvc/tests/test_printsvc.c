@@ -694,6 +694,7 @@ static void test_pause_resume_control_policy(void)
     assert(svc.paused_x == 121.0f);
     assert(svc.paused_y == 81.0f);
     assert(svc.paused_nozzle_setpoint == 210.0f);
+    assert(!svc.status.resume_needs_stop);
     assert(!deneb_pause_resume_control_busy(&svc));
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
     assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) == 0);
@@ -6949,6 +6950,8 @@ static void test_shutdown_once_per_fault(void)
 
 static void test_pause_after_nozzle_off(void)
 {
+    deneb_backend_status_state_t state;
+    char payload[1536], retained[128] = "";
     char path[] = "/tmp/deneb-pause-XXXXXX";
     const char job[] = "M104 S195\nM104 S0\nG1 X20\n";
     int fd = mkstemp(path);
@@ -6976,6 +6979,24 @@ static void test_pause_after_nozzle_off(void)
     deneb_flow_clear_inflight(&svc.flow);
     svc.status.position_report_count++;
     assert(deneb_pause_resume_control_poll(&svc) == 1);
+    assert(svc.status.resume_needs_stop);
+    int len = deneb_status_serialize_payload(&svc.status, payload, sizeof(payload));
+    assert(len > 0 && strstr(payload, "\"resumeNeedsStop\":true"));
+    deneb_status_state_init(&state);
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                           sizeof(retained), NULL, 42));
+    assert(state.is_paused && state.resume_needs_stop && state.native_stop_allowed);
+    /* Older or size-constrained publishers can omit the hint. A missing
+     * hint must clear the previous value and cannot override service checks. */
+    svc.status.frame_light_pct = -1;
+    len = deneb_status_serialize_payload(&svc.status, payload, sizeof(payload));
+    assert(len > 0 && deneb_status_serialize_payload(&svc.status, payload, (size_t)len + 1) == len);
+    assert(strstr(payload, "\"resumeNeedsStop\":true"));
+    assert(deneb_status_serialize_payload(&svc.status, payload, (size_t)len) > 0);
+    assert(!strstr(payload, "resumeNeedsStop"));
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                           sizeof(retained), NULL, 43));
+    assert(state.is_paused && !state.resume_needs_stop && state.native_stop_allowed);
     assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) < 0);
     assert(strstr(reply, "no valid saved nozzle target"));
     assert(svc.paused_position_valid && svc.status.state == DENEB_PRINT_STATE_PAUSED);
@@ -6983,6 +7004,8 @@ static void test_pause_after_nozzle_off(void)
     assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
     assert(!svc.job_active && !svc.paused_position_valid && svc.job_stream.fd < 0);
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
+    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+    assert(!strstr(payload, "resumeNeedsStop"));
     deneb_print_service_close(&svc);
 }
 

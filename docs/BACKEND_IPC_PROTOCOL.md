@@ -368,7 +368,10 @@ for pending work, `M400`, `M104 S0` and the fresh `M114` report and ACK.
 Resume requires a matching position and a valid positive saved nozzle target.
 A missing, zero or invalid target returns `no valid saved nozzle target. Use Stop.`
 and leaves the job paused with position monitoring active. Only Stop can end
-that pause. A changed position faults the job, including when detected by
+that pause. While paused, the optional status flag `resumeNeedsStop=true`
+reports this condition. The live nozzle target is zero in both kinds of
+pause. A missing flag gives no assurance that Resume will be accepted.
+A changed position faults the job, including when detected by
 Resume itself. An accepted Resume enters Preparing. Reheating must be
 confirmed within ten minutes before the job continues.
 Preparation and in-file heater prerequisites survive Pause. Neither
