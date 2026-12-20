@@ -225,9 +225,10 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 #notice-list p::first-line { font-weight: 600; }
 .jobs-item:last-child { border: 0; }
 .jobs-item-main { flex: 1; min-width: 0; }
-#stored-list .jobs-item { flex-wrap: wrap; }
-#stored-list .jobs-item-main { flex-basis: 100%; }
-#stored-list button { flex: auto; }
+:is(#stored-list, #usb-list) .jobs-item { flex-wrap: wrap; }
+:is(#stored-list, #usb-list) .jobs-item-main { flex-basis: 100%; }
+:is(#stored-list, #usb-list) button { flex: auto; }
+#usb-path { margin-bottom: 6px; overflow-wrap: anywhere; }
 .jobs-item-name { font-weight: 600; }
 .job-changes { white-space: pre-line; overflow-wrap: anywhere; }
 .jobs-item-status { max-width: 40%; }
