@@ -64,7 +64,7 @@
   "web.firmware.wrong_board": "Imprimante ou disposition de la mémoire flash incompatible.",
   "web.firmware.raw": "Image OpenWrt sans signature Deneb.",
   "web.firmware.legacy": "Ancien paquet Deneb.",
-  "web.firmware.review": "Vérifiez les fichiers sur l’imprimante dans Maintenance → Mettre à jour le firmware → Analyser la clé USB.",
+  "web.firmware.review": "Vérifiez les fichiers sur l’imprimante dans Maintenance → Mettre à jour le firmware → Scan USB.",
   "web.firmware.empty": "Aucun micrologiciel reconnu. Vérifiez la racine de la clé.",
   "web.firmware.busy": "Clé USB utilisée. Attendez la fin de la tâche en cours.",
   "web.firmware.failed": "Analyse incomplète. Vérifiez la clé, limitez la racine à 128 éléments et relancez l’analyse.",

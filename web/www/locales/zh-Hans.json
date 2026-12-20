@@ -64,7 +64,7 @@
   "web.firmware.wrong_board": "打印机型号或闪存布局不匹配。",
   "web.firmware.raw": "缺少 Deneb 签名的 OpenWrt 镜像。",
   "web.firmware.legacy": "旧版 Deneb 安装包。",
-  "web.firmware.review": "请在打印机上选择“维护 → 更新固件 → 扫描 U 盘”以查看文件。",
+  "web.firmware.review": "请在打印机上选择“维护 → 更新固件 → Scan USB”以查看文件。",
   "web.firmware.empty": "未识别到固件。请检查 U 盘根目录。",
   "web.firmware.busy": "U 盘正在使用中。请等待当前任务结束。",
   "web.firmware.failed": "扫描未完成。请检查 U 盘，确保根目录下不超过 128 项，然后重新扫描。",
