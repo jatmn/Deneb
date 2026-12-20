@@ -172,6 +172,8 @@ int main(void)
     svc.serial_ready = 1;
     assert(action("unload", 209, 209) < 0);
     assert(action("feed", 209, 209) < 0);
+    /* Removal confirmation gates XYZ travel, not filament-only service or Stop. */
+    svc.status.plate_id = 27;
     for (int direction = 0; direction < 2; direction++) {
         assert(!action(direction ? "feed" : "retract", 210, 210));
         assert(!strcmp(svc.gcode_queue[0], "G92 E0"));
@@ -215,6 +217,7 @@ int main(void)
     assert(action("set", 0, 190) < 0);
     assert(!action("set", 0, 210));
     assert(!svc.status.head_t_set);
+    assert(svc.status.plate_id == 27);
     close(wire[0]);
     close(wire[1]);
     return 0;
