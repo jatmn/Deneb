@@ -99,7 +99,10 @@ Web actions are refused.
 Digital Factory is off after an install. If you pair the printer with an
 UltiMaker account on the touchscreen, whoever controls that account can
 start, pause, resume and abort prints and rename the printer from outside
-your network. Disconnect it on the touchscreen to stop this.
+your network. Choose **Disconnect** on the touchscreen and wait for
+**Disconnected**. Once the printer accepts the disconnect, it discards
+unread messages from that session. Disconnecting does not cancel a print
+that has already started.
 
 ## Knowing when someone used it
 
