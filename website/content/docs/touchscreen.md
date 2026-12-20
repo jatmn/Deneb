@@ -118,6 +118,14 @@ or the modal buttons to step through the filtered gallery.
 
 ## Interactive development screens
 
+Open **Material → Load / Change Material**, choose the nozzle temperature
+and tap **Set**. The displayed temperature can already match the target
+while **Load** and **Unload** are still disabled. **Waiting for status**
+means the screen needs a fresh reading confirmed by the controller.
+For a change, tap **Unload** and wait for the prompt to replace the
+filament. Then tap **Load** and check the flow when the move finishes.
+Tap **Stop** to cool down or to cancel a move and start cooling.
+
 In the interactive build, open **Material → Set Material** and choose
 a brand, type and color. Brands, types and colors are listed
 alphabetically, ignoring upper and lower case. Page arrows appear when

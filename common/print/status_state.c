@@ -169,6 +169,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     bool unavailable = !strcmp(payload.error_key, "controller_unavailable");
     state->nozzle_temp_missing = unavailable || payload.nozzle_temp_missing;
     state->bed_temp_missing = unavailable || payload.bed_temp_missing;
+    state->material_sample_ms = payload.material_sample_ms;
     state->topcap_temp_cur = payload.topcap_temp_cur;
     state->topcap_present = payload.topcap_present != 0;
     state->pos_x = payload.pos_x;

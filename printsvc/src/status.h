@@ -79,6 +79,7 @@ typedef struct {
 void deneb_status_init(deneb_status_t *status);
 const char *deneb_status_state_name(deneb_print_state_t state);
 int deneb_status_has_active_print(const deneb_status_t *status);
+bool deneb_status_material_sample_ready(const deneb_status_t *status);
 int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size_t out_sz);
 int deneb_status_serialize_frame(const deneb_status_t *status, char *out, size_t out_sz);
 
