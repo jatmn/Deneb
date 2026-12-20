@@ -62,9 +62,11 @@ The LAN request badge on the touchscreen reports recent attempts,
 including refusals. It does not identify a user.
 
 - **Settings** offers client Wi-Fi setup over Ethernet and a diagnostic
-  summary. A **Check for update** button, which looks for a newer Deneb
-  release only when you press it and never installs, has computer tests
-  but is not in any image yet. Where it looks is still to be decided.
+  summary. **Check for update** is off by default. Installed developer
+  builds can include it with `--release-check`. Each press asks
+  `https://deneb3d.dev/firmware/stable.txt` for the stable version.
+  The printer verifies the TLS certificate and hostname. The answer
+  is for display only. It never downloads or installs firmware.
   **Touch sounds** controls the printer's feedback tones for taps, swipes
   and slider changes. The switch starts off after installation or factory
   reset. It shares the touchscreen setting and survives a restart. Reopen
