@@ -7,13 +7,31 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "backend_zmq.h"
+#include "background_action.h"
 #include "command_format.h"
 #include "pending_job_file.h"
 #include "print_job_file.h"
 #include "upload_receipt.h"
+
+/* Advance only the boot clock in the Web sign-in scenario. Leave the
+ * event loop's monotonic timeouts and real-time token expiration alone. */
+int __real_clock_gettime(clockid_t, struct timespec *);
+int __wrap_clock_gettime(clockid_t id, struct timespec *now)
+{
+    FILE *file = id == CLOCK_BOOTTIME ? fopen("login-clock-ms", "r") : NULL;
+    if (!file)
+        return __real_clock_gettime(id, now);
+    long ms;
+    if (fscanf(file, "%ld", &ms) != 1)
+        _exit(1);
+    fclose(file);
+    *now = (struct timespec){ .tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000 };
+    return 0;
+}
 
 ssize_t __real_getrandom(void *, size_t, unsigned);
 ssize_t __wrap_getrandom(void *buf, size_t len, unsigned flags)
@@ -42,6 +60,20 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
     return __real_pthread_create(thread, attr, start, arg);
 }
 
+/* Use the same idle check for external commands and for the backend's
+ * own pending cancellation, which bypasses linker wrapping. */
+int test_pending_idle(void)
+{
+    /* A second descriptor must not be able to claim the queue here. */
+    if (deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)
+        _exit(1);
+    if (unlink("service-busy") == 0)
+        return DENEB_COMMAND_STALE;
+    if (unlink("idle-reply-lost") == 0)
+        return DENEB_COMMAND_UNCONFIRMED;
+    return 0;
+}
+
 int __real_deneb_print_job_file_metadata_load(const char *path,
                                              deneb_print_job_file_metadata_t *meta);
 
@@ -65,17 +97,61 @@ int __wrap_deneb_print_job_file_metadata_load(const char *path,
     return __real_deneb_print_job_file_metadata_load(path, meta);
 }
 
+/* Never execute a restart, including in an accidentally misconfigured
+ * fixture. The queue and the sealed maintenance file must both be held. */
+bool __wrap_deneb_reset_restart(void)
+{
+    FILE *lock = fopen("./tmp/deneb-maintenance.lock", "r");
+    if (!lock || fgetc(lock) == EOF || fclose(lock) ||
+        deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)
+        _exit(1);
+    FILE *log = fopen("simulated-restarts", "a");
+    if (!log || fputs("accepted\n", log) < 0 || fclose(log))
+        _exit(1);
+    return unlink("restart-uncertain") < 0;
+}
+
+const printer_state_t *__real_backend_zmq_get_state(void);
+const printer_state_t *__wrap_backend_zmq_get_state(void)
+{
+    const printer_state_t *state = __real_backend_zmq_get_state();
+    if (access("interrupted", F_OK))
+        return state;
+    static printer_state_t interrupted;
+    interrupted = *state;
+    interrupted.print_interrupted = true;
+    return &interrupted;
+}
+
 int __real_backend_zmq_send_command(const char *cmd, const char *args);
 int __wrap_backend_zmq_send_command(const char *cmd, const char *args)
 {
-    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE)) {
-        /* A second descriptor must not be able to claim the queue here. */
-        if (deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !access("usb-test", F_OK)) {
+        int lock = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+        if (lock < 0 || strcmp(args, "{}")) _exit(1);
+        close(lock);
+        if (!unlink("usb-busy")) return DENEB_COMMAND_STALE;
+        if (!unlink("usb-lost")) return DENEB_COMMAND_UNCONFIRMED;
+        return 0;
+    }
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_COLD)) {
+        if (strcmp(args, "{}") || deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0 ||
+            deneb_background_action_share("./tmp/deneb-maintenance.lock") >= 0)
             _exit(1);
-        if (unlink("service-busy") == 0)
-            return DENEB_COMMAND_STALE;
-        if (unlink("idle-reply-lost") == 0)
+        if (!unlink("cold-busy")) return DENEB_COMMAND_STALE;
+        if (!unlink("cold-lost")) return DENEB_COMMAND_UNCONFIRMED;
+        return 0;
+    }
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_DISMISS_NOTICE) && !access("interrupted", F_OK)) {
+        FILE *log = fopen("notice-command", "a");
+        if (!log || fprintf(log, "%s\n", args) < 0 || fclose(log))
+            _exit(1);
+        if (!unlink("lose-dismissal"))
             return DENEB_COMMAND_UNCONFIRMED;
+        return unlink("interrupted");
+    }
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE)) {
+        return test_pending_idle();
     }
     return __real_backend_zmq_send_command(cmd, args);
 }

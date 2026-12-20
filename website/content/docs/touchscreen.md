@@ -22,7 +22,7 @@ In the preview and the installed build, tap a folder to open it. The row
 with the up arrow shows the current folder. Tap it to go up one level.
 Swipe up to see more entries. **Review print** shows the path from the USB
 root so you can tell files with the same name apart. Back returns to the
-folder. UFP files are for preview only.
+folder. In the RAM preview you can view a UFP file but cannot save or print it.
 
 Use the left and right page arrows to browse 32 files and folders at a
 time. Changing folders or pages clears the selection. The refresh icon
@@ -151,8 +151,23 @@ from USB** first; while it is open, the import asks you to. If any profile
 is refused, the import reports how many were saved.
 
 Review the material and nozzle before confirming a USB job.
-A question mark means the file did not provide that value. UFP previews
-cannot start a local print. Export plain G-code for local use.
+A question mark means the file did not provide that value.
+
+On the installed build, select a USB file and tap **Review print**.
+For plain G-code, **Start Print** uses the USB drive directly. Leave it
+connected throughout the print.
+
+To remove the drive before printing, choose **Save G-code**. Deneb copies
+the G-code file, or extracts the model from a UFP archive, into **Saved jobs**
+on the approved microSD card. Keep both devices in place until the new
+review shows `deneb-uploads/` before the filename. You can now remove the
+USB drive. Check the material and nozzle before tapping **Start Print**.
+Saving alone never starts a print.
+
+Back cancels a copy still in progress. A completed copy stays on the card.
+The copy keeps its filename without the USB folder path. UFP files get a
+`.gcode` extension. Deneb never replaces an existing file during this
+import. If the name is taken, rename the file on USB and refresh the list.
 
 The review shows the file's preview beside the requirements. For G-code,
 Deneb reads a PNG preview stored in the file's opening comments as
@@ -196,6 +211,12 @@ keeps the slider setting visible to the right of the arrow. If the link
 to the print service drops, both screens hide both readings. A reported
 zero still appears as **0 °C**.
 
+If an amber **G-code** button appears on **Status**, tap it to see the
+first command outside the reviewed set, its line, the reason and the
+number of affected lines. The [example warning](/images/screens/job-warning.png)
+shows a file that requests a second tool. The print continues
+while you read the report. Tap **Back** for the print controls.
+
 Tap a fault for details. If the link drops during a print, check the
 printer before taking action. Reconnection alone cannot confirm whether
 a print finished. The LAN request badge shows recent control attempts
@@ -204,17 +225,27 @@ update** button for Settings, which looks for a newer Deneb release only
 when you tap it and never installs, has computer tests but is not in any
 image yet. Where it looks is still to be decided.
 
+On the installed build, open **Settings → Touch sounds** and choose **on**
+or **off** for brief tones on taps, swipes and slider moves. The check mark
+shows the setting read back from storage. If a save is unconfirmed, tap
+**Refresh** to check the saved setting.
+
+Touch sounds are off after a fresh installation or factory reset. Your
+choice survives a restart. The settings backup for an in-place Deneb
+update also keeps your choice. A computer test restored both **on** and
+**off**. An update on the printer still needs testing.
+
 In the installed build, **Settings → Access and storage → Reformat
 microSD** opens a red warning: formatting erases the whole card, including
 print files, print history, the material catalog, logs and any other files
 you keep on it. Nothing is erased until you tap **Erase and format**.
 Formatting is refused during a print, a pause, an error or a pending
 Stop, and while an upload is using the card. No print or upload can start
-until it ends. No Deneb build can format a card yet, so the screen says
-that formatting is not available in this build. Once a build can format
-a card, the card is ready for print files and logs afterwards without a
-restart. This screen has
-computer tests only.
+until it ends. The standard images report that formatting is unavailable.
+An experimental build with the formatter prepares separate log and print
+volumes without a restart. Reformatting is not a secure erase. If the
+operation fails, check the card before starting a new format. Do not
+remove a card during formatting. Tests used a virtual card only.
 
 ## Notices after a restart or update
 
@@ -502,7 +533,7 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/digital-factory.png" data-title="Digital Factory" data-caption="Tap Connect to request a PIN. To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.">
+  <a class="deneb-zoom" href="/images/screens/digital-factory.png" data-title="Digital Factory" data-caption="Tap Connect and enter the PIN in Digital Factory. Retry connection requests another connection without first removing the saved pairing.">
     <div class="deneb-bezel">
       <img src="/images/screens/digital-factory.png" width="320" height="240" alt="Digital Factory screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -512,7 +543,8 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Digital Factory</h3>
-    <p>Tap Connect to request a PIN. To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.</p>
+    <p>Sign in to Digital Factory, tap Connect on the printer and enter the PIN in your account. Wait for Connected. If the code expires or you see Request unconfirmed, check the network and the latest status. Retry connection requests another connection without first removing the saved pairing.</p>
+    <p>To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -530,7 +562,7 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/factory-reset.png" data-title="Factory Reset" data-caption="Tap Reset, then tap again to clear local settings and reboot.">
+  <a class="deneb-zoom" href="/images/screens/factory-reset.png" data-title="Factory Reset" data-caption="This is an earlier screen. Factory reset is disabled in all current Deneb images.">
     <div class="deneb-bezel">
       <img src="/images/screens/factory-reset.png" width="320" height="240" alt="Factory Reset screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -540,7 +572,8 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Factory Reset</h3>
-    <p>Tap Reset, then tap again to clear local settings and reboot.</p>
+    <p>Factory reset is disabled in all current Deneb images. This screenshot shows an earlier screen.</p>
+    <p>If a test build reports <strong>Reset incomplete</strong> or <strong>Maintenance incomplete</strong>, stop and request service. Prints and uploads stay blocked even if the touchscreen restarts. Restarting the printer clears the block but cannot undo a partial reset.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -559,7 +592,7 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/error.png" data-title="Error" data-caption="Blocking recovery prompt with an ER code, description, recommended action, and OK to dismiss.">
+  <a class="deneb-zoom" href="/images/screens/error.png" data-title="Error" data-caption="Status shows the current fault, a suggested check and the controller message. A recognized report also shows its UltiMaker ER code.">
     <div class="deneb-bezel">
       <img src="/images/screens/error.png" width="320" height="240" alt="Error screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -569,7 +602,8 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Error</h3>
-    <p>Blocking recovery prompt with an ER code, description, recommended action, and OK to dismiss.</p>
+    <p>Tap the fault on Status. Read the suggested check and scroll for the complete report. Recognized controller messages include the UltiMaker ER code. This example shows ER203 for an invalid bed temperature.</p>
+    <p>The page updates if the report changes. Status lost means the printer state is unknown. Even if no fault is reported, check the printer and job before use. OK closes the page without clearing a fault or resuming a print.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

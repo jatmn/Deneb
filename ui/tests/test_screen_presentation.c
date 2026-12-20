@@ -8,6 +8,7 @@
 #include "print_state_rules.h"
 #include "screen_mgr.h"
 #include "sd_card.h"
+#include "usb_media.h"
 
 #include <assert.h>
 #include <inttypes.h>
@@ -34,6 +35,22 @@ static unsigned root_refreshes;
 static deneb_sd_state_t card = DENEB_SD_READY;
 static uint64_t card_token;
 static unsigned card_accepts;
+static unsigned warnings;
+static bool compatible = true;
+
+bool deneb_sd_format_supported(void) { return true; }
+uint64_t deneb_sd_replacement_choices(uint64_t *reformat)
+{
+    *reformat = card_token;
+    return compatible ? card_token : 0;
+}
+
+void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
+{
+    assert(replacement == card_token && origin == &screen_print);
+    ++warnings;
+    screen_mgr_replace(origin); /* Cancel returns to a newly checked browser. */
+}
 
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
 {
@@ -208,8 +225,9 @@ static bool named, hold_publish, publishing, stale_mount;
 static unsigned publishes;
 static const atomic_bool *publish_cancel;
 
-bool __wrap_usb_media_publish(const atomic_bool *cancel)
+bool __wrap_usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *receipt)
 {
+    *receipt = (usb_print_mount_t){0};
     pthread_mutex_lock(&mount_lock);
     publishes++;
     publish_cancel = cancel;
@@ -622,15 +640,30 @@ int main(int argc, char **argv)
     observed.is_printing = false;
     card = DENEB_SD_CHANGED;
     card_token = 123;
+    compatible = false;
     click(LV_SYMBOL_REFRESH);
+    assert(!find_label(lv_screen_active(), locale_get("storage.use")));
+    assert(find_label(lv_screen_active(), locale_get("storage.reformat")));
+    compatible = true;
+    click(locale_get("admin.format"));
+    assert(warnings == 1 && !card_accepts);
+    click(locale_get("admin.format"));
+    assert(warnings == 2 && !card_accepts);
     assert(!card_accepts);
     lv_obj_t *use = visible_button(locale_get("storage.use"));
     lv_obj_update_layout(use);
-    assert(lv_obj_get_y2(use) < lv_obj_get_content_height(lv_obj_get_parent(use)));
+    lv_obj_t *row = lv_obj_get_parent(use);
+    lv_obj_t *format = visible_button(locale_get("admin.format"));
+    assert(lv_obj_get_y2(row) < lv_obj_get_content_height(lv_obj_get_parent(row)));
+    assert(lv_obj_get_y2(use) <= lv_obj_get_content_height(row));
+    assert(lv_obj_get_y2(format) <= lv_obj_get_content_height(row));
+    assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
+    assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
     card_token++;
     click(locale_get("storage.use"));
     assert(card_accepts == 1 && card == DENEB_SD_CHANGED);
     assert(find_label(lv_screen_active(), locale_get("storage.failed")));
+    assert(!find_label(lv_screen_active(), locale_get("admin.format")));
     assert(!find_label(lv_screen_active(), locale_get("storage.use")));
     click(LV_SYMBOL_REFRESH);
     click(locale_get("storage.use"));
