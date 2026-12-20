@@ -736,6 +736,12 @@ profile_args=()
 root="$tmp/rootfs"
 
 seed_clean "$root"
+# Early matches must still pass when the package list exceeds a pipe buffer.
+cp "$manifest" "$tmp/large.manifest"
+awk 'BEGIN { for (i = 1; i <= 16384; i++) print "fixture-" i " - 1" }' >> "$tmp/large.manifest"
+expect_pass "required packages at the start of a long manifest" "$root" "$tmp/large.manifest"
+sed '/^lighttpd /d' "$manifest" > "$tmp/modules-only.manifest"
+expect_fail "proxy modules without lighttpd" "required package missing from manifest: lighttpd" "$root" "$tmp/modules-only.manifest"
 expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
 notices="$root/usr/share/doc/deneb"
 keep_notices=1
