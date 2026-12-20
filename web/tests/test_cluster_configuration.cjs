@@ -299,6 +299,8 @@ exit 1
         'ultimaker.option.nozzle_size=0.4\n' + firmware;
     store('config/ultimaker', config);
     store('config/deneb', 'deneb.system.guid=' + fallbackGuid + '\n');
+    // The paused-job check also sends a REST Resume, which needs Web setup.
+    store('web-auth.conf', 'setup_complete=1\nauth_disabled=1\n');
     const socketPath = path.join(tmp, 'api.sock');
     const api = spawn(apiBinary, [], {
         cwd: tmp,

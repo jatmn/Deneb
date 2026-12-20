@@ -78,7 +78,7 @@ async function run() {
 
     const socket = path.join(root, 'api.sock');
     const www = path.join(root, 'www');
-    for (const name of ['tmp', 'catalog'])
+    for (const name of ['tmp', 'catalog', 'spool'])
         fs.mkdirSync(path.join(root, name));
     const staged = path.resolve(path.dirname(api), 'image-www');
     fs.cpSync(staged, www, { recursive: true });
@@ -295,9 +295,43 @@ async function run() {
     const unpaired = await request(true, '/api/v1/deneb/setup', 'POST', password, browser);
     assert.equal(unpaired.status, 403);
     reachedApi(unpaired, 'HTTPS setup');
+
+    // Before setup, the Web API still reports status and can stop a job.
+    // All other printer controls must be refused before reaching the backend.
+    const formatHeaders = { ...browser, 'Content-Type': 'text/plain' };
+    const printState = '/api/v1/print_job/state';
+    const bed = '/api/v1/printer/bed/temperature';
+    const job = '/api/v1/print_job';
+    const commands = path.join(root, 'accepted-commands');
+    const heat = '{"target":35}';
+    const model = '--b\r\nContent-Disposition: form-data; name="file"; filename="part.gcode"\r\n\r\n;TIME:12\r\n--b--\r\n';
+    const multipart = { 'Content-Type': 'multipart/form-data; boundary=b' };
+    assert.equal((await request(true, '/api/v1/printer/status')).status, 200);
+    for (const [method, target, body, headers = browser] of [
+        ['PUT', bed, heat],
+        ['PUT', '/api/v1/printer/bed/pre_heat', heat],
+        ['PUT', '/api/v1/printer/heads/0/extruders/0/hotend/temperature', heat],
+        ['PUT', '/api/v1/printer/heads/0/position', '{"x":1}'],
+        ['POST', '/api/v1/printer/heads/0/position', '{"command":"home"}'],
+        ['PUT', '/api/v1/printer/led', '{}'],
+        ['PUT', '/api/v1/printer/led/brightness', '50'],
+        ['POST', job, 'x'],
+        ['POST', job, model, { ...browser, ...multipart }],
+        ['PUT', printState, 'pause'],
+        ['PUT', printState, '{"action":"resume"}', { ...browser, Authorization: 'Bearer invalid' }]
+    ]) {
+        const rejected = await request(true, target, method, body, headers);
+        assert.equal(rejected.status, 403, method + ' ' + target);
+        assert.equal(JSON.parse(rejected.body).outcome, 'rejected');
+    }
+    assert.equal(fs.existsSync(commands), false);
+    assert.match(fs.readFileSync(path.join(root, 'deneb-remote.activity'), 'utf8'), /denied job post/);
+    for (const action of ['stop', '"abort"', '{"action":"cancel"}'])
+        assert.equal((await request(true, printState, 'PUT', action, formatHeaders)).status, 200);
+    assert.equal(fs.readFileSync(commands, 'utf8'), 'ABORT\nABORT\nABORT\n');
+
     // The reformat route reaches the API over HTTPS with the Web header,
     // which refuses it before Web setup.
-    const formatHeaders = { ...browser, 'Content-Type': 'text/plain' };
     for (const [method, body] of [['POST', 'prepare'], ['PUT', CONFIRMATION]]) {
         const reply = await request(true, FORMAT, method, body, formatHeaders);
         assert.equal(reply.status, 403, 'HTTPS ' + method + ' ' + FORMAT + ' before setup');
@@ -322,6 +356,9 @@ async function run() {
         }
     }
     assert.equal(JSON.parse((await request(false, '/cluster-api/v1/print_jobs')).body).length, 0);
+    const cura = await request(false, '/cluster-api/v1/print_jobs', 'POST', model, multipart);
+    assert.equal(cura.status, 201, cura.body);
+    assert.match(fs.readFileSync(commands, 'utf8'), /JOB\n$/);
 
     // Stock Cura uploads full material files without a Deneb session.
     // UltiMaker's material files reach about 12 KiB, well above the 4 KiB
@@ -334,7 +371,6 @@ async function run() {
         return '--b\r\nContent-Disposition: form-data; name="file"; filename="test.xml.fdm_material"\r\n' +
             'Content-Type: application/x-ultimaker-material-profile\r\n\r\n' + padded + '\r\n--b--\r\n';
     };
-    const multipart = { 'Content-Type': 'multipart/form-data; boundary=b' };
     const profile = path.join(root, 'catalog', guid + '.json');
     async function save(secure, target, version, size) {
         const reply = await request(secure, target, 'POST', material(version, size), multipart);
@@ -368,6 +404,9 @@ async function run() {
     const login = await request(true, '/api/v1/deneb/auth', 'POST', password, browser);
     assert.equal(login.status, 200);
     const session = { ...formatHeaders, Authorization: 'Bearer ' + JSON.parse(login.body).token };
+    assert.equal((await request(true, printState, 'PUT', 'abort', formatHeaders)).status, 401);
+    assert.equal((await request(true, bed, 'PUT', heat, formatHeaders)).status, 401);
+    assert.equal((await request(true, bed, 'PUT', heat, session)).status, 200);
     // With a password, the reformat route needs the session over HTTPS and
     // is still refused over HTTP with it. No build has a formatter, so a
     // signed-in preparation is refused and a never-issued value is expired.
@@ -386,6 +425,11 @@ async function run() {
     assert.equal((await request(false, '/cluster-api/v1/materials/', 'POST', material(5, 1024),
         { ...multipart, Authorization: 'Bearer x' })).status, 403);
     assert.deepEqual(JSON.parse(fs.readFileSync(profile)), { guid, version: 4 });
+
+    // Explicit Open Access permits the same command without a session.
+    const open = await request(true, '/api/v1/deneb/setup', 'POST', '{"auth_required":false}', session);
+    assert.equal(open.status, 200, open.body);
+    assert.equal((await request(true, bed, 'PUT', heat, formatHeaders)).status, 200);
 }
 
 run().catch(error => {
