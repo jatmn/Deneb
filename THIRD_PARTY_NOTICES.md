@@ -83,13 +83,14 @@ corresponding libzmq source.
 
 ### LVGL bundled helpers used by the selected runtime subset
 
-LVGL's selected runtime subset includes small bundled helper implementations
-under `ui/lib/lvgl/src/stdlib/builtin`:
+The selected LVGL runtime uses the following bundled helpers.
 
 - `printf`, MIT license, notice in
   `ui/lib/lvgl/src/stdlib/builtin/LICENSE_SPRINTF.txt`
 - `tlsf`, BSD-style license, notice in
   `ui/lib/lvgl/src/stdlib/builtin/LICENSE_TLSF.txt`
+- Project Nayuki QR Code generator, MIT license, notice in
+  `ui/lib/lvgl/src/libs/qrcode/LICENSE.txt`
 
 These notices are retained in the LVGL submodule and included in release
 packages.

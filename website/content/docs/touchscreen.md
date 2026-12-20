@@ -543,7 +543,7 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>About Deneb</h3>
-    <p>Open Settings → About Deneb to see the full Deneb version, OpenWrt release and running Linux version. Long build names move to a second line so you can read the whole version at once. Swipe up for the printer ID and certifications.</p>
+    <p>Open Settings → About Deneb to see the full Deneb version, OpenWrt release and running Linux version. Long build names move to a second line so you can read the whole version at once. Swipe up for the printer ID and certifications. If the printer has a valid UUID, scan the QR code to copy that ID. A fallback network address appears as text only.</p>
     <p>Test builds show <code>0.0.0-test+</code> followed by the commit and never count as newer than a release. A release will show a number such as 1.2.3. The interactive preview says Deneb RAM. The older overlay shown here lists its stock base.</p>
   </div>
 </article>

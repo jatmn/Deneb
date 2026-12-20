@@ -3,6 +3,7 @@
 #include "app_fonts.h"
 #include "image_platform.h"
 #include "locale.h"
+#include "printer_identity.h"
 #include "screen_mgr.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -10,6 +11,8 @@
 extern const screen_ops_t screen_about;
 static unsigned read_calls;
 static int fragment;
+static const char *identity = "Fixture";
+static uint16_t pixels[240][320];
 ssize_t __real_read(int fd, void *data, size_t length);
 ssize_t __wrap_read(int fd, void *data, size_t length)
 {
@@ -26,7 +29,44 @@ ssize_t __wrap_read(int fd, void *data, size_t length)
 
 void deneb_printer_identity_display_id(char *out, size_t size)
 {
-    snprintf(out, size, "Fixture");
+    snprintf(out, size, "%s", identity);
+}
+
+static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *data)
+{
+    (void)area;
+    (void)data;
+    lv_display_flush_ready(display);
+}
+
+static void check_id(const char *id, bool expect_code)
+{
+    identity = id;
+    lv_obj_t *page = screen_about.create();
+    lv_obj_update_layout(page);
+    lv_obj_t *card = lv_obj_get_child(page, 1);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(card, 1)), id));
+    assert(lv_obj_get_child_count(card) == (expect_code ? 6 : 5));
+    if (expect_code) {
+        lv_obj_t *frame = lv_obj_get_child(card, 2);
+        lv_obj_t *qr = lv_obj_get_child(frame, 0);
+        assert(lv_obj_check_type(qr, &lv_qrcode_class) && lv_qrcode_is_render_valid(qr));
+        lv_obj_scroll_to_view_recursive(frame, LV_ANIM_OFF);
+        lv_refr_now(NULL);
+        lv_area_t box;
+        lv_obj_get_coords(frame, &box);
+        assert(box.x1 >= 0 && box.x2 < 320 && box.y1 >= 32 && box.y2 < 240);
+        /* A white quiet zone and the first black finder square must survive
+         * the indexed bitmap to RGB565 conversion on the actual display. */
+        for (int x = 0; x < 16; ++x)
+            assert(pixels[box.y1 + 16][box.x1 + x] == 0xffff);
+        assert(pixels[box.y1 + 16][box.x1 + 16] == 0);
+    }
+    lv_obj_t *cert = lv_obj_get_child(card, -1);
+    lv_obj_scroll_to_view_recursive(cert, LV_ANIM_OFF);
+    assert(lv_obj_is_visible(cert) && strstr(lv_label_get_text(cert), "R-R-UVB-2PC"));
+    screen_about.destroy();
+    lv_obj_delete(page);
 }
 
 static void check(const char *content, const char *prefix)
@@ -78,6 +118,9 @@ int main(void)
     assert(!locale_init("en"));
     lv_display_t *display = lv_display_create(320, 240);
     assert(display);
+    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_FULL);
+    lv_display_set_flush_cb(display, flush);
     fragment = 1;
     check("DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\nDISTRIB_EXTRA='extra'\n",
           "OpenWrt 25.12.6  /  Linux ");
@@ -91,6 +134,12 @@ int main(void)
     assert(!strcmp(locale_get("about.description"), "Description en français"));
     check("DISTRIB_RELEASE='25.12.6'\n", "OpenWrt 25.12.6  /  Linux ");
     assert(!unlink("fr.json"));
+    check_id("00000000-0000-0000-0000-021122334455", true);
+    check_id("02:11:22:33:44:55", false);
+    check_id(DENEB_PRINTER_DEFAULT_GUID, false);
+    check_id(DENEB_PRINTER_UNAVAILABLE_ID, false);
+    check_id("00000000-0000-0000-0000-021122334455-extra", false);
+    check_id("f10db942-d39b-4666-b2b1-6302c7cd58f9", true);
     locale_deinit();
     lv_deinit();
     assert(!chdir("..") && !rmdir(tmp));
