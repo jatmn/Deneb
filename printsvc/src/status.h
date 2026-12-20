@@ -44,6 +44,7 @@ typedef struct {
     float bed_t_cur;
     float topcap_t_cur;
     bool topcap_present;
+    int frame_light_pct; /* Last white target sent on this link, -1 if unknown. */
     float x;
     float y;
     float z;
