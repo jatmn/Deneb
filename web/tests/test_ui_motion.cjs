@@ -381,18 +381,40 @@ async function settings() {
         sound = true;
         return {saved: true, touch_sound: sound};
     };
+    const getSettings = app.api.get;
+    let finishRead;
+    app.api.get = async url => {
+        if (url === '/deneb/admin') await new Promise(resolve => { finishRead = resolve; });
+        return getSettings(url);
+    };
     const soundWrite = app.saveTouchSound();
-    await app.saveTouchSound();
-    assert.ok(soundButton.disabled);
+    // Native disabling or hiding the focused switch drops keyboard focus.
+    assert.equal(soundButton.disabled, false);
+    assert.equal(soundButton['aria-disabled'], 'true');
+    assert.equal(app.saveTouchSound(), undefined);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof finishRead, 'function');
+    assert.equal(soundCard.hidden, false);
+    assert.equal(soundButton.disabled, false);
+    assert.equal(soundButton['aria-disabled'], 'true');
+    assert.equal(app.saveTouchSound(), undefined);
+    finishRead();
     await soundWrite;
+    app.api.get = getSettings;
+    assert.equal(soundButton['aria-disabled'], 'false');
     assert.equal(soundButton['aria-pressed'], 'true');
     assert.equal(soundResult.textContent, app.i18n.t('web.ssh.saved'));
     await app.saveTouchSound();
     assert.equal(soundResult.textContent, app.i18n.t('web.ssh.unknown'));
     assert.equal(soundButton['aria-pressed'], 'true');
     assert.deepEqual(sounds, [['/deneb/admin/touch-sound', 'on'], ['/deneb/admin/touch-sound', 'off']]);
+    sound = null;
+    await app.saveTouchSound();
+    assert.ok(soundCard.hidden && !retry.hidden);
+    assert.equal(app.saveTouchSound(), undefined);
     sound = false;
     await app.loadSettings();
+    assert.equal(soundButton['aria-disabled'], 'false');
     assert.equal(soundButton['aria-pressed'], 'false');
     app.api.put = put;
     // A build without the release switch has no route, so no button.
