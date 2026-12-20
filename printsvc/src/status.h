@@ -61,6 +61,7 @@ typedef struct {
     char flow_last_response[96];
     unsigned int job_queue_depth;
     unsigned int job_line_number;
+    char job_warning[128]; /* First advisory from admission, never a controller fault. */
     unsigned int command_latency_ms;
     unsigned int planner_starvation_count;
     unsigned int bed_report_count;

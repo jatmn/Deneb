@@ -70,6 +70,7 @@ int print_conflict_has_pending(void);
 extern const screen_ops_t screen_print_conflict_example;
 extern const screen_ops_t screen_print_review_example;
 extern const screen_ops_t screen_notice_interrupted_example, screen_notice_update_example;
+extern const screen_ops_t screen_job_warning_example;
 extern const screen_ops_t screen_material_brand_example, screen_material_color_example;
 void screen_network_set_catalog_placeholder_mode(int enabled);
 #endif
@@ -290,6 +291,9 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 
     const screenshot_screen_t screens[] = {
         {"status", &screen_status, NULL, NULL, NULL},
+#ifndef DENEB_STATUS_ONLY
+        {"job-warning", &screen_job_warning_example, NULL, NULL, NULL},
+#endif
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
         {"print-review", &screen_print_review_example, NULL, NULL, NULL},
         {"print-conflict", &screen_print_conflict_example, NULL, NULL, NULL},

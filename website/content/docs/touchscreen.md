@@ -180,6 +180,12 @@ keeps the slider setting visible to the right of the arrow. If the link
 to the print service drops, both screens hide both readings. A reported
 zero still appears as **0 °C**.
 
+If an amber **G-code** button appears on **Status**, tap it to see the
+first command outside the reviewed set, its line, the reason and the
+number of affected lines. The [example warning](/images/screens/job-warning.png)
+shows a file that requests a second tool. The print continues
+while you read the report. Tap **Back** for the print controls.
+
 Tap a fault for details. If the link drops during a print, check the
 printer before taking action. Reconnection alone cannot confirm whether
 a print finished. The LAN request badge shows recent control attempts

@@ -33,6 +33,8 @@
   "status.heating": "Aufheizen",
   "status.cooling": "Abkühlen",
   "status.error": "Fehler",
+  "status.job_warning": "G-Code-Warnung",
+  "status.job_advice": "Auftrag angenommen. Zurück zur Drucksteuerung. Vor dem nächsten Druck die Slicer-Einstellungen prüfen.",
   "status.complete": "Fertig",
   "status.preparing": "Vorbereiten",
   "status.nozzle": "Düse",

@@ -104,6 +104,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"status.heating", "Heating"},
     {"status.cooling", "Cooling"},
     {"status.error", "Error"},
+    {"status.job_warning", "G-code warning"},
+    {"status.job_advice", "Job accepted. Go back for print controls. Check the slicer settings before printing this file again."},
     {"status.complete", "Complete"},
     {"status.preparing", "Preparing"},
     {"status.nozzle", "Nozzle"},
