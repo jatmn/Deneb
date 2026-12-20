@@ -12,6 +12,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+#include "digital_factory_transfer.h"
+static deneb_df_transfer_t transfer;
+#endif
+
 static const screen_ops_t *stack[SCREEN_STACK_MAX];
 static lv_obj_t *screen_objs[SCREEN_STACK_MAX];
 static int stack_top = -1;
@@ -232,6 +237,35 @@ int screen_mgr_depth(void)
     return stack_top + 1;
 }
 
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+void screen_mgr_update_transfer(bool idle)
+{
+    const char *page = screen_mgr_current_name();
+    if (strcmp(page, "app.name") && strcmp(page, "menu.status") &&
+        strcmp(page, "settings.digital_factory"))
+        return;
+
+    deneb_df_transfer_t next = idle ? deneb_df_transfer_read() : DENEB_DF_TRANSFER_NONE;
+    if (next == transfer) return;
+    if (next == DENEB_DF_TRANSFER_NONE) {
+        update_header();
+        return;
+    }
+
+    transfer = next;
+    const char *key = next == DENEB_DF_TRANSFER_RECEIVING ? "digital_factory.receiving" :
+                      next == DENEB_DF_TRANSFER_FAILED ? "digital_factory.receive_failed" :
+                      "digital_factory.check_jobs";
+    lv_obj_set_style_text_font(header_title, &deneb_font_12, 0);
+    lv_obj_set_style_text_color(header_title, lv_color_hex(
+        next == DENEB_DF_TRANSFER_RECEIVING ? UI_COLOR_CYAN : UI_COLOR_WARN), 0);
+    /* Center the message in the space to the right of Back. */
+    if (stack_top > 0 && stack[stack_top]->show_back)
+        lv_obj_align(header_title, LV_ALIGN_CENTER, lv_obj_get_width(back_btn) / 2, 0);
+    lv_label_set_text_fmt(header_title, "%s - %s", locale_get("digital_factory.title"), locale_get(key));
+}
+#endif
+
 static void update_header(void)
 {
     if (stack_top < 0) {
@@ -239,6 +273,13 @@ static void update_header(void)
         return;
     }
 
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+    if (transfer != DENEB_DF_TRANSFER_NONE) {
+        transfer = DENEB_DF_TRANSFER_NONE;
+        lv_obj_set_style_text_font(header_title, &deneb_font_14, 0);
+        lv_obj_set_style_text_color(header_title, lv_color_hex(UI_COLOR_TEXT), 0);
+    }
+#endif
     lv_obj_remove_flag(header_bar, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(header_title, locale_get(stack[stack_top]->name));
 
