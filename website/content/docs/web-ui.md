@@ -83,9 +83,10 @@ clear, idle and ready.
   to new checks only. Blocked commands are always refused.
   If Deneb cannot read the saved choice, Web Settings hides the switch
   and offers a retry. The printer refuses files with unreviewed commands
-  until it can read the setting. Follow the [touchscreen guide](/docs/touchscreen/)
-  to replace a damaged choice. In Open Access anyone on your trusted
-  network can change this setting.
+  until it can read the setting. To replace a damaged choice, open
+  **Settings → G-code warnings** on the touchscreen and select **Warn**
+  or **Reject job**. In Open Access anyone on your trusted network can
+  change this setting.
 - **Jobs** shows transfer progress, in MiB sent, and what the upload is
   doing. You can cancel while the browser is sending. The printer then
   deletes the partial file. A file that arrived just before you cancelled
