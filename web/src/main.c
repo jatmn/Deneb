@@ -89,6 +89,7 @@ typedef struct {
 #ifdef DENEB_IMAGE_ADMIN
     int image_https;
     char upload_key[UPLOAD_KEY_LEN + 1];
+    char selection[sizeof(((http_response_t *)0)->file_request)];
 #endif
     char upload_path[sizeof(UPLOAD_FILE_TEMPLATE)];
     char multipart_boundary[HTTP_MULTIPART_BOUNDARY_SIZE];
@@ -447,7 +448,8 @@ static void release_upload(upload_t *upload)
 {
     if (upload->temp_fd >= 0)
         close(upload->temp_fd);
-    unlink(upload->request->upload_path);
+    if (upload->request->upload_path[0])
+        unlink(upload->request->upload_path);
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_release(&upload->request->storage);
 #endif
@@ -486,7 +488,8 @@ static void close_previous_web_clients(void)
     for (int i = 0; i < MAX_PENDING_UPLOADS; ++i) {
         upload_t *upload = &uploads[i];
         if (upload->request && upload->client_fd >= 0 &&
-            !strcmp(upload->request->path, "/api/v1/print_job"))
+            (!strcmp(upload->request->path, "/api/v1/print_job") ||
+             !strcmp(upload->request->path, "/api/v1/deneb/admin/reprint")))
             close_client(upload->client_fd);
     }
 }
@@ -716,11 +719,15 @@ static void *prepare_print_upload(void *unused)
         wake_event_loop();
         return NULL;
     }
+    if (request->selection[0])
+        preparation.prepared = api_admin_prepare_reprint(request->selection,
+            &preparation.files, &preparation.response);
+    else
 #endif
-    preparation.prepared = api_print_job_prepare_upload(
-        request->multipart_boundary, request->upload_path,
-        &preparation.files, &preparation.response,
-        &preparation.cancelled) == 0;
+        preparation.prepared = api_print_job_prepare_upload(
+            request->multipart_boundary, request->upload_path,
+            &preparation.files, &preparation.response,
+            &preparation.cancelled) == 0;
 #ifdef DENEB_IMAGE_ADMIN
     if (!preparation.prepared && preparation.receipt.fd >= 0) {
         if (preparation.response.status_code < 400)
@@ -856,6 +863,16 @@ static int route_completed_upload(upload_t *upload, http_response_t *resp)
     return 0;
 }
 
+static int queue_preparation(upload_t *upload)
+{
+    /* Only receive full disconnects while waiting to send the reply. */
+    struct epoll_event ev = { .data.fd = upload->client_fd };
+    if (epoll_ctl(epoll_fd, EPOLL_CTL_MOD, upload->client_fd, &ev) < 0)
+        return -1;
+    upload->preparation_order = ++next_preparation_order;
+    return 0;
+}
+
 static void finish_upload(upload_t *upload, int complete)
 {
     int fd = upload->client_fd;
@@ -864,14 +881,8 @@ static void finish_upload(upload_t *upload, int complete)
 
     if (complete && route_completed_upload(upload, &resp) == 0) {
         if (resp.prepare_print_upload) {
-            /* Only receive full disconnects while waiting to send the reply. */
-            struct epoll_event ev = { .data.fd = fd };
-            if (epoll_ctl(epoll_fd, EPOLL_CTL_MOD, fd, &ev) < 0) {
-                set_upload_failed(&resp);
-            } else {
-                upload->preparation_order = ++next_preparation_order;
-                return;
-            }
+            if (!queue_preparation(upload)) return;
+            set_upload_failed(&resp);
         }
     } else {
         set_upload_failed(&resp);
@@ -922,7 +933,7 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     if (!upload || req->content_length > available)
         return -1;
 
-    upload_request_t *saved = malloc(sizeof(*saved));
+    upload_request_t *saved = calloc(1, sizeof(*saved));
     if (!saved)
         return -1;
     snprintf(saved->path, sizeof(saved->path), "%s", req->path);
@@ -944,10 +955,24 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     /* Stock Cura uploads without a Web session. A profile upload can
      * use an approved volume but must never enroll a card. */
     saved->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
-    if (material ? deneb_sd_acquire_ready(&saved->storage) < 0
+    if ((material || !req->is_multipart) ? deneb_sd_acquire_ready(&saved->storage) < 0
                  : deneb_sd_acquire(&saved->storage) < 0) {
         free(saved);
         return -2;
+    }
+#endif
+#ifdef DENEB_IMAGE_ADMIN
+    if (!req->is_multipart) {
+        /* The router authorized and validated a saved selection. It needs
+         * a normal upload receipt and registration, but no temporary file. */
+        saved->upload_path[0] = 0;
+        memcpy(saved->upload_key, req->body, UPLOAD_KEY_LEN);
+        const char *selection = req->body + UPLOAD_KEY_LEN + 1;
+        memcpy(saved->selection, selection, strlen(selection) + 1);
+        *upload = (upload_t){ .client_fd = fd, .temp_fd = -1, .request = saved };
+        if (!queue_preparation(upload)) return 0;
+        release_upload(upload);
+        return -1;
     }
 #endif
     int temp_fd = mkostemp(saved->upload_path, O_CLOEXEC);
@@ -1072,7 +1097,18 @@ static void handle_client(int fd)
         api_http_route(&req, &resp);
         check_stream_capacity(&resp);
 #ifdef DENEB_IMAGE_ADMIN
-        if (start_admin(fd, &resp)) {
+        if (resp.prepare_print_upload) {
+            int result = start_upload(fd, &req, NULL, 0);
+            if (result == 0) {
+                free(fragment);
+                return;
+            }
+#ifdef DENEB_IMAGE_STORAGE
+            if (result == -2) set_storage_unavailable(&resp);
+            else
+#endif
+                set_upload_failed(&resp);
+        } else if (start_admin(fd, &resp)) {
             free(fragment);
             return;
         }

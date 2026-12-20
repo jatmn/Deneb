@@ -52,12 +52,16 @@ including refusals. It does not identify a user.
   is unpacked on the printer, so Jobs only warns when the file itself is
   larger. The printer checks the space again when the file arrives.
   Use **Show files** to see saved G-code uploads and their sizes, eight
-  at a time. For UFP uploads you see the extracted G-code. To free space,
+  at a time. For UFP uploads you see the extracted G-code. To reuse a file,
+  clear the build plate, choose **Print again** and confirm the filename.
+  Printing can start immediately. Check Jobs before retrying after a lost
+  reply. Retrying from the same browser reuses the pending request.
+  To free space,
   wait for prints and uploads to finish, choose **Delete** and confirm
   the filename. This permanently removes that copy and keeps print history.
   If deletion is unconfirmed, use **Show files** again before retrying.
   The card must be accepted, writable and have some free space.
-  With Open Access, anyone on the trusted LAN can list and delete uploads.
+  With Open Access, anyone on the trusted LAN can list, print and delete uploads.
   To see saved history, finish Web setup and open Jobs over HTTPS.
   Sign in with the printer password unless you chose Open Access.
   Anyone on the trusted network can read history in Open Access.
