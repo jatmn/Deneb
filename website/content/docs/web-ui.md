@@ -115,7 +115,9 @@ clear, idle and ready.
   and stated build limits. A dash means the nozzle, material or time
   is unavailable. Inspect says when the header declares no bounds.
   It flags incomplete or invalid bounds and bounds outside the build
-  volume. Even a declared fit cannot verify the tool path.
+  volume. For complete bounds within the build volume, Inspect shows
+  the declared X, Y and Z dimensions in millimetres. These values come
+  from the header and cannot verify the tool path.
   To reuse a file,
   clear the build plate, choose **Print again** and confirm the filename.
   Printing can start immediately. Check Jobs before retrying after a lost

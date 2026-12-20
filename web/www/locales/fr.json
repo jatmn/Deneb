@@ -6,6 +6,7 @@
   "web.files.inspect": "Examiner",
   "web.files.hide": "Masquer les détails",
   "web.files.estimate": "Durée estimée",
+  "web.files.size": "Dimensions indiquées (X × Y × Z)",
   "web.files.bounds_inside": "Les limites indiquées respectent le volume d’impression.",
   "web.files.bounds_outside": "Les limites indiquées sont incomplètes, incorrectes ou hors du volume d’impression.",
   "web.files.bounds_unknown": "L’en-tête du fichier ne précise aucune limite.",
