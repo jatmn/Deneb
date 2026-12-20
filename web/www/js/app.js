@@ -162,7 +162,7 @@ Deneb.showPairing = function(data) {
 };
 
 Deneb.settingsRead = 0;
-Deneb.loadSettings = function(savedCard) {
+Deneb.loadSettings = function() {
     var toggle = document.getElementById('auth-toggle');
     if (!toggle || Deneb.savingAccess) return;
     var read = ++Deneb.settingsRead;
@@ -171,9 +171,9 @@ Deneb.loadSettings = function(savedCard) {
     retry.hidden = true;
     var ssh = document.getElementById('ssh-card');
     var sound = document.getElementById('sound-card');
-    if (sound && sound !== savedCard) sound.hidden = true;
+    if (sound) sound.hidden = true;
     var policy = document.getElementById('policy-card');
-    if (policy && policy !== savedCard) policy.hidden = true;
+    if (policy) policy.hidden = true;
     var restart = document.getElementById('restart-card');
     if (restart) restart.hidden = true;
     var release = document.getElementById('release-card');
@@ -421,11 +421,11 @@ Deneb.savePreference = function(id, route, field) {
     if (!enabled && id === 'policy' && !confirm(Deneb.i18n.t('web.policy.confirm'))) return;
     var controller = new window.AbortController();
     var timer = window.setTimeout(function() { controller.abort(); }, 10000);
-    Deneb.settingsRead++;
-    // Keep the switch focusable while the write and read-back block repeat input.
+    // Keep the switch focusable and leave unrelated Settings reads in flight.
     Deneb.savingAccess = true;
     toggle.setAttribute('aria-disabled', 'true');
     result.textContent = Deneb.i18n.t('web.files.busy');
+    result.scrollIntoView({block: 'nearest'});
     return Deneb.api.put('/deneb/admin/' + route, enabled ? 'on' : 'off', controller.signal).then(function(data) {
         if (!data || data.saved !== true || data[field] !== enabled) throw Error();
         result.textContent = Deneb.i18n.t('web.ssh.saved');
@@ -433,12 +433,25 @@ Deneb.savePreference = function(id, route, field) {
         result.textContent = Deneb.i18n.t(error && error.rejected ? 'web.settings.retry' : 'web.ssh.unknown');
     }).finally(function() {
         window.clearTimeout(timer);
-        Deneb.savingAccess = false;
-        // Read the shared preference again. An ambiguous write is never replayed.
-        return Deneb.loadSettings(card);
+        if (card !== document.getElementById(id + '-card')) return;
+        // Refresh only this switch. Hiding adjacent cards during a full
+        // reload can scroll the focused switch and its result off screen.
+        var read = new window.AbortController();
+        timer = window.setTimeout(function() { read.abort(); }, 10000);
+        return Deneb.api.get('/deneb/admin', read.signal).then(function(state) {
+            if (!state || typeof state[field] !== 'boolean') throw Error();
+            toggle.setAttribute('aria-pressed', String(state[field]));
+            toggle.setAttribute('aria-disabled', 'false');
+        }).catch(function() {
+            if (card !== document.getElementById(id + '-card')) return;
+            card.hidden = true;
+            document.getElementById('settings-retry').hidden = false;
+        });
     }).finally(function() {
-        // An unavailable preference stays hidden until a successful retry.
-        if (toggle.getAttribute('aria-disabled') === 'true') card.hidden = true;
+        window.clearTimeout(timer);
+        Deneb.savingAccess = false;
+        // A newly opened Settings page deferred its load during the save.
+        if (card !== document.getElementById(id + '-card')) return Deneb.loadSettings();
     });
 };
 
