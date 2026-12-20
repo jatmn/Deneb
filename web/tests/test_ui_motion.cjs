@@ -660,8 +660,25 @@ async function checkRecovery(app) {
     await pendingHeat;
     assert.equal(fields['bed-result'].textContent, off);
 
+    // Readings describe the controls without renaming them on every live event.
+    const control = ui.pages.control();
+    const input = id => control.match(new RegExp('<input [^>]*id="' + id + '"[^>]*>'))[0];
+    for (const sensor of ['nozzle', 'bed']) {
+        assert.ok(control.includes('<strong id="' + sensor + '-reading"><span id="' + sensor + '-temp">'));
+        for (const kind of ['slider', 'val']) {
+            const field = input(sensor + '-' + kind);
+            assert.ok(field.includes('aria-labelledby="' + sensor + '-label"'));
+            assert.ok(field.includes('aria-describedby="' + sensor + '-reading"'));
+        }
+    }
+    assert.match(control, /<h2 [^>]*id="light-title"/);
+    const light = input('light-slider');
+    assert.match(light, /aria-labelledby="light-label"/);
+    assert.match(light, /aria-describedby="light-target-label light-target"/);
+    assert.match(light, /aria-valuetext="50%"/);
     const lamp = fields['light-card'] = {};
-    const slider = fields['light-slider'] = {dataset: {}, value: '50'};
+    const slider = fields['light-slider'] = Object.assign(element(), {dataset: {}, value: '50'});
+    const value = fields['light-value'] = {};
     const target = fields['light-target'] = {};
     const result = fields['light-result'] = {};
     const level = {...idle, frame_light_pct: 25};
@@ -681,8 +698,13 @@ async function checkRecovery(app) {
     assert.equal(target.textContent, '—');
     ui.updateStatus(level);
     assert.equal(slider.value, '25');
-    slider.dataset.edited = '1';
+    assert.equal(slider.getAttribute('aria-valuetext'), '25%');
     slider.value = '70';
+    const oninput = light.match(/oninput="([^"]+)"/)[1];
+    vm.runInContext('(function(){' + oninput + '})', context).call(slider);
+    assert.equal(slider.getAttribute('aria-valuetext'), '70%');
+    assert.equal(value.textContent, '70%');
+    assert.deepEqual(writes, []);
     for (const bad of [{...level, has_error: true}, {...level, connected: false}]) {
         ui.updateStatus(bad);
         assert.ok(slider.disabled);
@@ -692,6 +714,8 @@ async function checkRecovery(app) {
     ui.updateStatus({...running, frame_light_pct: 40});
     assert.equal(target.textContent, '40%');
     assert.equal(slider.value, '70');
+    assert.equal(slider.getAttribute('aria-valuetext'), '70%');
+    assert.equal(value.textContent, '70%');
     const change = app.setLight(false);
     app.setLight(true);
     assert.ok(slider.disabled);
