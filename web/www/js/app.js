@@ -291,24 +291,49 @@ Deneb.cmdAbort = function() {
     }
 };
 
+Deneb.heaters = {};
+Deneb.sendHeat = function(sensor, cooldown) {
+    var prior = Deneb.heaters[sensor];
+    var input = document.getElementById(sensor + '-val');
+    var output = document.getElementById(sensor + '-result');
+    var bed = sensor === 'bed';
+    var value = 0;
+    if (!cooldown) {
+        if (prior || !input || !Deneb.ui.controlsAvailable(Deneb.ui.lastStatus)) return;
+        var max = bed ? 110 : 260;
+        if (!/^[0-9]{1,3}$/.test(input.value) || Number(input.value) > max) {
+            output.textContent = Deneb.i18n.t('web.heat.range', 'Enter a whole number') + ' (0–' + max + ' °C)';
+            return;
+        }
+        value = Number(input.value);
+    }
+    // Always send both cooldown requests, even when a previous Set has no
+    // reply. An older response must never replace the cooldown outcome.
+    var request = Deneb.heaters[sensor] = new window.AbortController();
+    var timer = setTimeout(function() { request.abort(); }, 10000);
+    function report(key, fallback) {
+        if (Deneb.heaters[sensor] === request && output)
+            output.textContent = value + ' °C · ' + Deneb.i18n.t('web.heat.' + key, fallback);
+    }
+    report('sending', 'Sending…');
+    var path = bed ? '/printer/bed/temperature' : '/printer/heads/0/extruders/0/hotend/temperature';
+    return Deneb.api.put(path, {temperature: value}, request.signal).then(function(reply) {
+        if (prior || !reply || reply.message !== 'OK') throw new Error();
+        report('accepted', 'Request accepted. Check the live target.');
+    }).catch(function() {
+        report('unknown', 'Unconfirmed. Check the printer.');
+    }).finally(function() {
+        clearTimeout(timer);
+        if (Deneb.heaters[sensor] === request) delete Deneb.heaters[sensor];
+    });
+};
+
 Deneb.cmdCooldown = function() {
-    Deneb.api.put('/printer/bed/temperature', {temperature: 0});
-    Deneb.api.put('/printer/heads/0/extruders/0/hotend/temperature', {temperature: 0});
+    return window.Promise.all([Deneb.sendHeat('bed', true), Deneb.sendHeat('nozzle', true)]);
 };
 
-Deneb.setNozzle = function() {
-    if (!Deneb.ui.controlsAvailable(Deneb.ui.lastStatus)) return;
-    var val = parseInt(document.getElementById('nozzle-slider').value, 10);
-    if (val > 260) val = 260;
-    Deneb.api.put('/printer/heads/0/extruders/0/hotend/temperature', {temperature: val});
-};
-
-Deneb.setBed = function() {
-    if (!Deneb.ui.controlsAvailable(Deneb.ui.lastStatus)) return;
-    var val = parseInt(document.getElementById('bed-slider').value, 10);
-    if (val > 110) val = 110;
-    Deneb.api.put('/printer/bed/temperature', {temperature: val});
-};
+Deneb.setNozzle = function() { return Deneb.sendHeat('nozzle', false); };
+Deneb.setBed = function() { return Deneb.sendHeat('bed', false); };
 
 Deneb.runMotion = function(fn) {
     if (!Deneb.ui.motionAllowed(Deneb.ui.lastStatus)) return;

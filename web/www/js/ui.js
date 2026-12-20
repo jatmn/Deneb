@@ -180,11 +180,15 @@ Deneb.ui = {
         if (el && el.disabled !== disabled) el.disabled = disabled;
     },
 
-    updateStatusPage: function(data) {
+    updateTemperatures: function(data) {
         var head = data.heads && data.heads[0];
         var extruder = head && head.extruders && head.extruders[0];
         this.temperatureReadout(data, 'nozzle', extruder && extruder.hotend);
         this.temperatureReadout(data, 'bed', data.bed);
+    },
+
+    updateStatusPage: function(data) {
+        this.updateTemperatures(data);
         this.readout('pos-x', this.position(data, 'x'));
         this.readout('pos-y', this.position(data, 'y'));
         this.readout('pos-z', this.position(data, 'z'));
@@ -396,6 +400,7 @@ Deneb.ui = {
 
     updateMotionState: function() {
         var data = this.lastStatus || {};
+        this.updateTemperatures(data);
         this.readout('motion-pos-x', this.position(data, 'x'));
         this.readout('motion-pos-y', this.position(data, 'y'));
         this.readout('motion-pos-z', this.position(data, 'z'));
@@ -560,14 +565,18 @@ Deneb.ui = {
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.control.temperature">Temperature</div>' +
                 '<div class="heat">' +
-                '<label for="nozzle-slider" data-i18n="web.control.set_nozzle">Nozzle (\u00b0C)</label>' +
-                '<input type="range" class="input" id="nozzle-slider" min="0" max="260" value="0" oninput="document.getElementById(\'nozzle-val\').textContent=this.value">' +
-                '<span><span id="nozzle-val">0</span>\u00b0C</span>' +
-                '<button class="btn-primary" onclick="Deneb.setNozzle()" data-i18n="web.control.set">Set</button>' +
-                '<label for="bed-slider" data-i18n="web.control.set_bed">Bed (\u00b0C)</label>' +
-                '<input type="range" class="input" id="bed-slider" min="0" max="110" value="0" oninput="document.getElementById(\'bed-val\').textContent=this.value">' +
-                '<span><span id="bed-val">0</span>\u00b0C</span>' +
-                '<button class="btn-primary" onclick="Deneb.setBed()" data-i18n="web.control.set">Set</button>' +
+                '<label for="nozzle-val"><span id="nozzle-label" data-i18n="web.control.set_nozzle">Nozzle (°C)</span> ' +
+                '<strong><span id="nozzle-temp">--</span>°C<span id="nozzle-target"></span></strong></label>' +
+                '<input type="range" class="input" id="nozzle-slider" min="0" max="260" value="0" aria-labelledby="nozzle-label" oninput="document.getElementById(\'nozzle-val\').value=this.value">' +
+                '<input type="number" inputmode="numeric" class="input" id="nozzle-val" min="0" max="260" value="0" required oninput="if(this.validity.valid)document.getElementById(\'nozzle-slider\').value=this.value">' +
+                '<button class="btn-primary" id="nozzle-set" aria-labelledby="nozzle-set nozzle-label" onclick="Deneb.setNozzle()" data-i18n="web.control.set">Set</button>' +
+                '<span id="nozzle-result" role="status"></span>' +
+                '<label for="bed-val"><span id="bed-label" data-i18n="web.control.set_bed">Bed (°C)</span> ' +
+                '<strong><span id="bed-temp">--</span>°C<span id="bed-target"></span></strong></label>' +
+                '<input type="range" class="input" id="bed-slider" min="0" max="110" value="0" aria-labelledby="bed-label" oninput="document.getElementById(\'bed-val\').value=this.value">' +
+                '<input type="number" inputmode="numeric" class="input" id="bed-val" min="0" max="110" value="0" required oninput="if(this.validity.valid)document.getElementById(\'bed-slider\').value=this.value">' +
+                '<button class="btn-primary" id="bed-set" aria-labelledby="bed-set bed-label" onclick="Deneb.setBed()" data-i18n="web.control.set">Set</button>' +
+                '<span id="bed-result" role="status"></span>' +
                 '</div>' +
                 '<button class="btn-block" onclick="Deneb.cmdCooldown()" data-i18n="web.control.cooldown">Cooldown</button>' +
                 '</div>' +

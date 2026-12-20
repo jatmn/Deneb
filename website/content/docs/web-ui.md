@@ -107,6 +107,11 @@ including refusals. It does not identify a user.
   target is off and nozzle feedback matches its hot target. Confirm
   within five seconds. The control never starts heating. If the result
   is uncertain, check the printer before another request.
+  Control also shows each heater’s live reading and its active target.
+  Use the slider or enter a whole number in °C, then choose **Set**.
+  The response confirms only that the printer accepted the request.
+  **Cooldown** requests zero for both heaters and reports each reply
+  separately. If either reply is unconfirmed, check the touchscreen.
 
 <div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
   <div class="deneb-arch-node">
