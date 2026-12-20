@@ -129,6 +129,7 @@ profile directly.
 | --- | --- | --- |
 | <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/deneb/version` | Real Deneb firmware build version |
 | <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/print_job` | Current print job metadata |
+| <span class="deneb-method deneb-method-post">POST</span> | `/api/v1/printer/validate_header` | Check G-code header fields, build volume and loaded profile |
 | <span class="deneb-method deneb-method-post">POST</span> | `/api/v1/print_job` | Upload and start a local job |
 | <span class="deneb-method deneb-method-put">PUT</span> | `/api/v1/print_job/state` | Pause, resume, or abort via Web UI |
 | <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/materials` | Installed/catalog material metadata |
@@ -138,6 +139,17 @@ profile directly.
   <p>Stock Cura sends print jobs and job controls without Deneb credentials. The Deneb Web UI and UM API v1 write endpoints follow the printer's access settings.</p>
   <p>Stock Cura can save material profiles over HTTP without signing in. Anyone who can reach the printer can add or update profiles, even with a Web UI password. Use a trusted local network. Uploads cannot approve a card. The RAM preview stays read-only.</p>
 </div>
+
+For a header check, send one `file` field as `application/x-www-form-urlencoded`
+over HTTPS with the usual `X-Deneb-Request: 1` header. Send only the plain
+UTF-8 G-code header, up to 100 lines and 4095 bytes for the encoded form.
+Include the Griffin 0.1 or UltiGCode flavor and all six print bounds.
+Multipart uploads, compressed files and UFP archives are unsupported here.
+
+An empty JSON array means the declared header passed. Check each returned
+`ERROR` before printing and compare any `WARNING` with the loaded material
+and nozzle. This check does not inspect toolpath moves, queue a job or start
+the printer.
 
 Uploads require an approved writable card. A missing, changed or
 write-protected card returns HTTP 503 on upload.

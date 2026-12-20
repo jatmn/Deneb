@@ -49,6 +49,7 @@ set(DENEB_API_SOURCES
     src/api_multipart.c
     src/api_http.c
     src/api_printer.c
+    src/api_validate.c
     src/api_print_job.c
     src/api_system.c
     src/api_materials.c
