@@ -7382,6 +7382,12 @@ static void test_status_parser(void)
 
     const char *invalid[] = {
         "unrelated MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"today\"",
+        "other PCB_ID:4 BUILD:\"today\"",
+        "MACHINE_TYPE: PCB_ID:4 BUILD:\"today\"",
+        "PCB_ID:4 BUILD:\"today\" extra",
+        "PCB_ID:4 BUILD:\"today",
+        "PCB_ID:4",
+        "PCB_ID:4294967297 BUILD:\"today\"",
         "MACHINE_TYPE:E\xff PCB_ID:4 BUILD:\"today\"",
         "MACHINE_TYPE:E2 PCB_ID:-4 BUILD:\"today\"",
         "MACHINE_TYPE:E2 PCB_ID:2147483648 BUILD:\"today\"",
@@ -7757,7 +7763,9 @@ static void test_controller_identity_states(void)
     assert_api_identity(&status, "Jan 01 2000 00:00:00", "E2", 4, 1,
                         DENEB_CONTROLLER_IDENTITY_COMPLETE);
 
-    /* A later banner cannot downgrade a complete report. */
+    /* Later partial reports cannot downgrade a complete report. */
+    assert(deneb_status_parse_marlin_line(&status,
+        " PCB_ID:4 BUILD:\"Apr  4 2022 13:13:25\"") == DENEB_PARSE_VERSION);
     assert(deneb_status_parse_marlin_line(&status, "FIRMWARE_NAME:Marlin") ==
            DENEB_PARSE_VERSION);
     assert_api_identity(&status, "Jan 01 2000 00:00:00", "E2", 4, 1,
@@ -7801,6 +7809,19 @@ static void test_service_late_m115_updates_identity(void)
     assert(deneb_print_service_poll_motion(&svc) > 0);
     assert(svc.firmware_probe_pending);
     assert_api_identity(&svc.status, "Marlin", "", 0, 0,
+                        DENEB_CONTROLLER_IDENTITY_PARTIAL);
+
+    /* Stock 1.5.3 under simavr sends this two-field M115 response. Do
+     * not borrow the missing machine name from a profile or PCB ID. */
+    const char first[] = " PCB_ID:4 BUILD:\"Apr  4 ";
+    controller_send(wire[1], first, sizeof(first) - 1);
+    assert(deneb_print_service_poll_motion(&svc) >= 0);
+    assert(!svc.status.pcb_id_valid);
+    const char tail[] = "2022 13:13:25\"\n";
+    controller_send(wire[1], tail, sizeof(tail) - 1);
+    assert(deneb_print_service_poll_motion(&svc) >= 0);
+    assert(svc.firmware_probe_pending);
+    assert_api_identity(&svc.status, "Apr  4 2022 13:13:25", "", 4, 1,
                         DENEB_CONTROLLER_IDENTITY_PARTIAL);
 
     /* Retries are exhausted: the service stops asking. */
