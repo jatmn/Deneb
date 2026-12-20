@@ -818,7 +818,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(deneb-screen-presentation-tests PROPERTIES TIMEOUT 10)
 
     add_executable(deneb-print-review-tests tests/test_print_review.c
-        src/print_import.c
+        src/print_import.c src/app_fonts.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
         src/locale.c src/screen_mgr.c src/screens/screen_print_conflict.c
         ../common/print/print_job_file.c ../common/print/print_job_review.c
         ../common/print/sha256.c ../common/print/print_profile.c
@@ -835,7 +836,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_options(deneb-print-review-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-print-review-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs)
     target_link_libraries(deneb-print-review-tests PRIVATE deneb-lvgl m pthread)
-    add_test(NAME deneb-print-review-tests COMMAND deneb-print-review-tests)
+    add_test(NAME deneb-print-review-tests COMMAND deneb-print-review-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     set_tests_properties(deneb-print-review-tests PROPERTIES TIMEOUT 60)
 endif()
 

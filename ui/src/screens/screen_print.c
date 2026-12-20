@@ -343,7 +343,7 @@ static void *scan_device_page(void *unused)
     if (device_page.refresh) {
         ready = usb_media_publish(&print_closed, &device_page.mount);
 #ifdef PRINT_SAVED_JOBS
-        /* Bind the eventual archive copy to the card accepted at listing. */
+        /* Bind a USB copy to the card accepted at listing. */
         int pin = deneb_sd_pin_approval();
         if (pin < 0 || fstat(pin, &device_page.approval))
             device_page.approval = (struct stat){0};
@@ -519,7 +519,7 @@ static int preview_fd = -1;
 static deneb_sd_lease_t review_card = DENEB_SD_LEASE_INIT;
 static print_import_t copy;
 static bool copying, imported;
-static lv_obj_t *copy_notice;
+static lv_obj_t *copy_notice, *usb_start;
 
 static bool saved_selection_current(void)
 {
@@ -614,7 +614,7 @@ static void close_review(void)
 #ifdef PRINT_SAVED_JOBS
     if (copying)
         print_import_cancel(&copy);
-    copy_notice = NULL;
+    copy_notice = usb_start = NULL;
     deneb_sd_release(&review_card);
 #endif
 #endif
@@ -697,7 +697,8 @@ static const screen_ops_t screen_print_mismatch = {
 
 static void confirm_job(lv_event_t *e)
 {
-    (void)e;
+    if (lv_obj_has_state(lv_event_get_target(e), LV_STATE_DISABLED))
+        return;
     if (review.mismatch && preview_fd >= 0) {
         screen_mgr_push(&screen_print_mismatch);
         return;
@@ -758,6 +759,7 @@ static const screen_ops_t screen_review;
 
 static void save_gcode(lv_event_t *event)
 {
+    lv_obj_set_hidden(copy_notice, false);
     if (copying || !backend_print_start_allowed()) {
         lv_label_set_text(copy_notice, locale_get("material.busy"));
         return;
@@ -773,6 +775,7 @@ static void save_gcode(lv_event_t *event)
     copy.listed = file_entries[selected_idx].identity;
     copy.approval = device_page.approval;
     copy.mount = device_page.mount;
+    memcpy(copy.review.token, review.token, sizeof(copy.review.token));
     atomic_store(&copy.cancel, false);
     atomic_store(&copy.handoff, false);
     atomic_store(&copy.done, false);
@@ -785,6 +788,8 @@ static void save_gcode(lv_event_t *event)
     }
     pthread_detach(worker);
     copying = true;
+    if (usb_start)
+        lv_obj_add_state(usb_start, LV_STATE_DISABLED);
     lv_obj_add_state(lv_event_get_target(event), LV_STATE_DISABLED);
     lv_label_set_text(copy_notice, locale_get("print.importing"));
 }
@@ -797,6 +802,8 @@ static void refresh_copy(void)
     if (atomic_load(&copy.cancel) || !copy_notice)
         return;
     if (copy.error) {
+        if (usb_start)
+            lv_obj_remove_state(usb_start, LV_STATE_DISABLED);
         lv_label_set_text(copy_notice, locale_get(copy.error));
         return;
     }
@@ -847,6 +854,20 @@ static lv_obj_t *render_review(bool ready, bool ufp)
 #ifdef DENEB_RAM_PREVIEW
     preview_notice(page);
 #else
+#if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
+    if (!local_files && !imported) {
+        copy_notice = review_label(page, 292, "", UI_COLOR_WARN);
+        lv_obj_set_hidden(copy_notice, true);
+        lv_obj_t *actions = ui_create_transparent_box(page, 304, 36);
+        lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(actions, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        usb_start = ui_create_btn(actions, 148, 36, locale_get("print.start"),
+                                  &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
+        ui_create_btn(actions, 148, 36, locale_get("print.import"),
+                      &deneb_font_12, UI_BTN_DEFAULT, save_gcode, NULL, NULL);
+        return page;
+    }
+#endif
     ui_create_btn(page, 252, 36, locale_get("print.start"),
                   &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
 #endif
