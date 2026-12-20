@@ -8,8 +8,15 @@ var Deneb = Deneb || {};
 Deneb.ui = {
     lastStatus: null,
 
+    focusPage: function() {
+        var content = document.getElementById('content');
+        window.scrollTo(0, 0);
+        (content.hidden ? document.getElementById('connection-link') : content).focus({preventScroll: true});
+    },
+
     showPage: function(name) {
         var content = document.getElementById('content');
+        var navigating = !!this.currentPage;
         var navBtns = document.querySelectorAll('nav a');
         var html;
 
@@ -46,11 +53,12 @@ Deneb.ui = {
             return;
         }
         this.setTrustedStaticHtml(content, html);
+        content.querySelector('h1').id = 'page-heading';
         this.currentPage = name;
-        window.scrollTo(0, 0);
         Deneb.i18n.apply();
         if (this.lastStatus) this.updateStatus(this.lastStatus);
         else if (name === 'control') this.updateMotionState();
+        if (navigating) this.focusPage();
     },
 
     /* Parse compile-time page templates. Untrusted data must not reach this. */
@@ -637,7 +645,7 @@ Deneb.ui = {
 
         login: function() {
             return '<form class="card setup-page" onsubmit="event.preventDefault(); Deneb.signIn()">' +
-                '<h1>Deneb</h1>' +
+                '<h1 data-i18n="web.login.submit">Sign in</h1>' +
                 '<label for="login-password" data-i18n="web.login.password">Web password</label>' +
                 '<input type="password" class="input" id="login-password" required autocomplete="current-password">' +
                 '<button type="submit" id="login-submit" class="btn-primary btn-block" data-i18n="web.login.submit">Sign in</button>' +
@@ -646,8 +654,7 @@ Deneb.ui = {
 
         setup: function() {
             return '<div class="card setup-page">' +
-                '<h1>Deneb</h1>' +
-                '<p data-i18n="web.setup.subtitle">Set up access to your printer\'s web interface</p>' +
+                '<h1 data-i18n="web.setup.subtitle">Set up access to your printer\'s web interface</h1>' +
                 '<label id="pair-label" hidden><span data-i18n="web.setup.pair">Pairing code from deneb-api --pair</span>' +
                 '<input type="password" class="input" id="pair-code" autocomplete="off" maxlength="16"></label>' +
                 '<label for="setup-password" data-i18n="web.setup.password">Choose a password</label>' +
