@@ -221,6 +221,10 @@ void backend_deinit(void) {}
 int backend_get_status_fd(void) { return -1; }
 bool backend_status_readable(void) { return false; }
 uint32_t backend_status_expiry_wait_ms(uint32_t now) { (void)now; return 0; }
+int backend_print_start_allowed(void) { return 0; }
+const printer_state_t *backend_get_state(void) { static const printer_state_t offline; return &offline; }
+int backend_has_stoppable_print_context(void) { return 0; }
+int backend_has_abort_print_context(void) { return 0; }
 void fb_driver_present(void) {}
 void fb_driver_deinit(void) {}
 

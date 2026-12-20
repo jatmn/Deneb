@@ -50,8 +50,12 @@ int main(int argc, char **argv)
         assert(!strcmp(lv_label_get_text(title), locale_get(status.name)));
         for (int state = DENEB_DF_TRANSFER_RECEIVING; state <= DENEB_DF_TRANSFER_UNCONFIRMED; state++) {
             publish(fd, state);
-            screen_mgr_update_transfer(true);
-            screen_mgr_update_transfer(true);
+            for (int poll = 0; poll < 2; poll++) {
+                lv_tick_inc(60000);
+                assert(lv_display_get_inactive_time(lv_display_get_default()) >= 60000);
+                screen_mgr_update_transfer(true);
+                assert(lv_display_get_inactive_time(lv_display_get_default()) == 0);
+            }
             lv_refr_now(NULL);
             assert(strstr(lv_label_get_text(title), locale_get("digital_factory.title")));
             const char *message = locale_get(keys[state]);
