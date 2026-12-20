@@ -525,6 +525,14 @@ async function liveJobs(app) {
     await finish();
     assert.equal(replies.length, 1, 'one newer snapshot after the earlier read');
     assert.equal(queue.childNodes.length, 0, 'never restore a superseded pending decision');
+    replies.shift()({history: [], history_pending: 1});
+    await finish();
+    assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_pending');
+    for (let i = 0; i < 100; i++) {
+        app.liveStatus({...error, history_revision: 1, bed_temp_cur: 30 + i});
+        assert.equal(detail.textContent, '<M204> line 7125');
+    }
+    assert.equal(replies.length, 1, 'one refresh when the writer finishes');
     replies.shift()({history: [{name: 'failed.gcode', state: 'error'}]});
     await finish();
     assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.textContent, 'failed.gcode');

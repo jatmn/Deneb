@@ -160,7 +160,7 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     int n = snprintf(frame, sizeof(frame),
         "10001<{\"file\":\"%s\",\"firmware\":\"%s\",\"machineType\":\"%s\","
         "\"denebErrorKey\":\"controller_unavailable\",\"denebErrorDetail\":\"%s\","
-        "\"flowLastResponse\":\"%s\","
+        "\"denebErrorCategory\":\"serial\",\"flowLastResponse\":\"%s\","
         "\"headTcur\":197.5,\"headTset\":198,\"bedTcur\":63,\"bedTset\":65,"
         "\"topcapTemperature\":45,\"topcapIsPresent\":true,"
         "\"X\":182.5,\"Y\":183.5,\"Z\":184.5,\"Ttot\":2147483647,\"Tleft\":1987654321,"
@@ -185,6 +185,10 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     assert(strstr(json, "\"controller_identity\":\"complete\","));
 
     /* Escaped diagnostics and both missing flags must fit the REST fallback. */
+    assert(strstr(json, "\"diagnostics\":{\"error_key\":\"controller_unavailable\""));
+    assert(strstr(json, "\"error_category\":\"serial\""));
+    assert(deneb_json_get_value(json, "error_detail", value, sizeof(value)) == 0);
+    assert(!strcmp(value, filename));
     deneb_printer_status_response_t response;
     backend_zmq_get_printer_status_response(&response);
     char rest[DENEB_PRINTER_ROOT_CAP];
@@ -227,6 +231,7 @@ static void test_worst_case_status_event(void)
     snprintf(state.current_req, sizeof(state.current_req), "%s", DENEB_PRINT_REQ_PREPARE);
     state.has_error = state.is_paused = state.topcap_present = false;
     state.pcb_id_valid = true;
+    history_revision = UINT_MAX;
     /* Pad the route URL until the route fields fill their 255-byte buffer. */
     backend_route.status_url = url;
     backend_route.command_url = "";
@@ -239,7 +244,32 @@ static void test_worst_case_status_event(void)
     size_t len = serialize_status_event(event);
     assert(len > 0 && len == strlen(event));
     assert(strstr(event, "\"controller_identity\":\"complete\","));
+    assert(strstr(event, "\"history_revision\":4294967295,"));
+    deneb_printer_status_response_t response;
+    backend_zmq_get_printer_status_response(&response);
+    assert(response.history_revision == UINT_MAX);
+    history_revision = 0;
     assert(strstr(event, "\"print_interrupted\":true,"));
+    assert(!strstr(event, "\"diagnostics\""));
+    state.has_error = true;
+    printer_state_t previous = state;
+    memset(state.error_detail, '"', sizeof(state.error_detail) - 1);
+    state.error_detail[sizeof(state.error_detail) - 1] = '\0';
+    assert(status_fields_changed(&previous));
+    previous = state;
+    memset(state.error_key, '"', sizeof(state.error_key) - 1);
+    state.error_key[sizeof(state.error_key) - 1] = '\0';
+    assert(status_fields_changed(&previous));
+    previous = state;
+    memset(state.error_category, '"', sizeof(state.error_category) - 1);
+    state.error_category[sizeof(state.error_category) - 1] = '\0';
+    assert(status_fields_changed(&previous));
+    assert(!status_fields_changed(&state));
+    len = serialize_status_event(event);
+    assert(len > 0 && len == strlen(event));
+    char detail[sizeof(state.error_detail)];
+    assert(deneb_json_get_value(event + strlen("data: "), "error_detail", detail, sizeof(detail)) == 0);
+    assert(!strcmp(detail, state.error_detail));
     state = saved;
     backend_route = saved_route;
 }

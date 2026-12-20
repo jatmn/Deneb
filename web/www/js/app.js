@@ -51,11 +51,15 @@ Deneb.jobPhase = function(data) {
 };
 
 Deneb.liveStatus = function(data) {
+    // A detached card writer may finish after the first terminal snapshot.
+    var historyChanged = data && Deneb.ui.lastStatus &&
+        typeof data.history_revision === 'number' &&
+        data.history_revision !== Deneb.ui.lastStatus.history_revision;
     var previous = Deneb.jobPhase(Deneb.ui.lastStatus);
     Deneb.ui.updateStatus(data);
     if (Deneb.ui.currentPage !== 'jobs') return;
     var phase = Deneb.jobPhase(data);
-    if (phase !== 'offline' && phase !== previous) Deneb.readJobs(Deneb.ui.lastStatus);
+    if (phase !== 'offline' && (phase !== previous || historyChanged)) Deneb.readJobs(Deneb.ui.lastStatus);
 };
 
 Deneb.init = function() {
