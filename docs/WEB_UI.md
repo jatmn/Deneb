@@ -118,6 +118,18 @@ Known media refusals return 409 with outcome `rejected` and reason
 The worker waits up to seven seconds to list or 25 seconds to save,
 limits the reply to 4095 bytes and never retries.
 
+**USB firmware preflight** uses the same HTTPS and setup requirements.
+When `GET /api/v1/deneb/config` includes `usb_updates: true`, POST exactly
+`updates` as plain text without a newline to `/api/v1/deneb/admin/usb`.
+The installed media owner checks up to 128 root entries on a private
+read-only mount and releases it before reporting counts. The six fields
+are `signed`, `bad_signature`, `wrong_board` (includes wrong layout),
+`stock` (recognized UltiMaker archive or payload), `raw` (OpenWrt) and
+`legacy`. Unrecognized files do not count. A signed file still requires
+version and controller checks on the printer. No file is selected or
+installed. An absent or busy drive returns 409. A failed or incomplete
+scan, including the 25-second timeout, returns 503 without any counts.
+
 **Settings → Restart printer** requires visible installed Web pages and
 completed setup. Over HTTPS, POST `prepare` as plain text to
 `/api/v1/deneb/admin/restart`, then PUT the exact `confirm` string to

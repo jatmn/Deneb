@@ -48,6 +48,41 @@ module.exports = async function checkUsb(root, request, session, until) {
     assert.equal((await save(selection)).status, 503);
     assert.equal(fs.existsSync(calls), false);
 
+    // The preflight has a single literal request. It cannot take a path,
+    // run through the save action, or return a file name to the client.
+    const scan = () => send('POST', 'updates');
+    for (const tls of [false, null])
+        assert.equal((await send('POST', 'updates', tls)).status, 403);
+    assert.equal((await save('updates')).status, 400);
+    for (const value of ['updates\n', 'updates\nx', 'updates\0x'])
+        assert.equal((await send('POST', value)).status, 400);
+    assert.equal(fs.existsSync(calls), false);
+    const report = {signed: 1, bad_signature: 2, wrong_board: 3, stock: 4, raw: 5, legacy: 113};
+    const text = JSON.stringify(report);
+    supply(0, text);
+    expect(await scan(), 200, report);
+    assert.equal(fs.readFileSync(calls, 'utf8'), '--web-usb-updates\nupdates\n');
+    for (const bad of [text.slice(0, -1), text + '\0', text.replace('113', '114'),
+        text.replace('113', '01'), text.replace('113', '-1'), text.replace('113', '1.0'),
+        JSON.stringify({...report, name: 'secret'}), '{"files":[],"more":false}']) {
+        supply(0, bad);
+        expect(await scan(), 503, unknown);
+    }
+    supply(2);
+    expect(await scan(), 409, {outcome: 'rejected', reason: 'absent'});
+    supply(3);
+    expect(await scan(), 409, busy);
+    supply(5);
+    expect(await scan(), 503, unknown);
+    supply(0, text);
+    fs.writeFileSync(file('usb-timeout'), '');
+    const stuck = scan();
+    await until(() => !fs.existsSync(file('usb-timeout')), 'USB preflight did not start');
+    assert.equal((await request(true, '/api/v1/printer')).status, 200);
+    assert.equal((await scan()).status, 503);
+    expect(await stuck, 503, unknown);
+    expect(await scan(), 200, report);
+
     const empty = {files: [], more: false};
     supply(0, JSON.stringify(empty));
     expect(await list('99992\n' + 'é'.repeat(63) + 'x'), 200, empty);

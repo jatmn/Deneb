@@ -57,7 +57,7 @@ typedef struct {
            ADMIN_TOUCH_SOUND_ON, ADMIN_TOUCH_SOUND_OFF,
            ADMIN_PASSWORD, ADMIN_PAIRED_PASSWORD, ADMIN_WPA2, ADMIN_WPA3,
            ADMIN_FORMAT_OFFER, ADMIN_FORMAT, ADMIN_FILES, ADMIN_REMOVE, ADMIN_RESTART,
-           ADMIN_USB_LIST, ADMIN_USB_SAVE } admin_action;
+           ADMIN_USB_LIST, ADMIN_USB_SAVE, ADMIN_USB_UPDATES } admin_action;
     char file_request[65 + 128];
     int queue_lock, restart_lock, upload_active;
     char admin_password[64];
