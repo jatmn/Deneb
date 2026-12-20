@@ -16,7 +16,7 @@ unsigned long long usb_media_id(int fd);
 bool usb_media_on_mount(int fd);
 /* One call per scanner. Return the verified disk sequence or zero. */
 unsigned long long usb_media_root(const char *drive, char *path, size_t size);
-int usb_scan_child(const char *drive, const char *offset, const char *name);
+int usb_scan_child(const char *drive, const char *offset, const char *folder, const char *name);
 int usb_update_child(const char *drive);
 
 /* Installed image only. Worker threads may wait up to the child timeout.
@@ -39,7 +39,12 @@ void usb_media_import_done(int root);
 /* The print service opens a USB job by path and streams it from that
  * descriptor, so Print from USB names one read-only mount while it is open.
  * A failed refresh leaves the path untrusted. Do not scan it. */
-bool usb_media_publish(const atomic_bool *cancel);
+typedef struct {
+    unsigned long long disk, mount;
+} usb_print_mount_t;
+bool usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *receipt);
+/* Worker only. Match both the published mount and the live USB disk. */
+bool usb_media_print_current(const usb_print_mount_t *receipt, int fd);
 int usb_publish_child(void);
 /* Never blocks on the drive. An open print descriptor keeps its volume. */
 void usb_media_unpublish(void);
