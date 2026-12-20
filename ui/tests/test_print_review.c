@@ -526,6 +526,56 @@ static void check_row(const char *type, const char *loaded, const char *target)
 static lv_obj_t *root_create(void) { return lv_obj_create(lv_screen_active()); }
 static const screen_ops_t root = { .name = "root", .create = root_create };
 
+static void wait_for_files(void)
+{
+    for (int i = 0; i < 5000 && (device_running || device_queued); ++i) {
+        usleep(1000);
+        screen_print.refresh();
+    }
+    assert(!device_running && !device_queued);
+}
+
+static void check_folders(const char *pla)
+{
+    unsigned before = sent_jobs;
+    assert(!mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/Blue", 0700));
+    write_job("Parts/Blue/match.gcode", pla, "0.4", NULL);
+    write_text("usb/Parts/Blue/model.ufp", "archive");
+    assert(!symlink("Parts", "usb/link"));
+    screen_mgr_push(&screen_print);
+    wait_for_files();
+    assert(shown("Parts") && !shown("link"));
+    click("match.gcode");
+    click("Parts");
+    wait_for_files();
+    assert(!selected_path[0] && !shown("match.gcode"));
+    click("Blue");
+    wait_for_files();
+    click("model.ufp");
+    click(locale_get("print.review"));
+    assert(shown(locale_get("print.archive")) && !shown(locale_get("print.start")));
+    click(LV_SYMBOL_LEFT);
+    click("match.gcode");
+    click(locale_get("print.review"));
+    assert(shown("Parts/Blue/match.gcode") && shown(locale_get("print.start")));
+    assert(!rename("usb/Parts", "usb/moved") && !symlink("moved", "usb/Parts"));
+    click(locale_get("print.start"));
+    assert(shown(locale_get("print.changed")) && sent_jobs == before);
+    assert(!unlink("usb/Parts") && !rename("usb/moved", "usb/Parts"));
+    click(locale_get("print.review"));
+    click(locale_get("print.start"));
+    assert(sent_jobs == before + 1 && !strcmp(selected_path, "usb/Parts/Blue/match.gcode"));
+    click(LV_SYMBOL_UP);
+    wait_for_files();
+    assert(!selected_path[0] && shown("Blue"));
+    click(LV_SYMBOL_UP);
+    wait_for_files();
+    assert(shown("Parts") && !shown(LV_SYMBOL_UP));
+    screen_mgr_pop();
+    assert(!unlink("usb/link") && !unlink("usb/Parts/Blue/match.gcode"));
+    assert(!unlink("usb/Parts/Blue/model.ufp") && !rmdir("usb/Parts/Blue") && !rmdir("usb/Parts"));
+}
+
 static void check_pages(const char *dir)
 {
     const char *pla = deneb_print_profile_material_choice(0)->guid;
@@ -624,6 +674,7 @@ static void check_pages(const char *dir)
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && sent_jobs == 3);
 
     screen_mgr_pop();
+    check_folders(pla);
     assert(forbidden == 0);
     free(red.data);
     const char *names[] = { "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",
