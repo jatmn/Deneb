@@ -23,6 +23,14 @@
 
 #if defined(DENEB_IMAGE_BOOT) && defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
 #define SD_INTERACTIVE
+#endif
+#ifdef DENEB_SD_EXT4
+#if !defined(DENEB_IMAGE_STORAGE) || !defined(DENEB_IMAGE_ADMIN) || defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW)
+#error The SD executor is restricted to full administration workers
+#endif
+#define DENEB_SD_FORMAT_BACKEND format_ext4
+#endif
+#if defined(SD_INTERACTIVE) || defined(DENEB_SD_EXT4)
 #include <sys/mount.h>
 #include <linux/mount.h>
 #endif
@@ -466,7 +474,7 @@ bool deneb_sd_log_partition_current(const deneb_sd_lease_t *lease, int logs)
            deneb_sd_lease_current(lease);
 }
 
-#ifdef SD_INTERACTIVE
+#if defined(SD_INTERACTIVE) || defined(DENEB_SD_EXT4)
 #include "sd_card_mount.h"
 #endif
 
@@ -539,28 +547,49 @@ int deneb_sd_format_lock(void)
     return deneb_background_action_exclusive(SD_LOCK);
 }
 
-/* No image build has a block-device backend: no partition writer and no
- * mkfs. Until one exists and is proven on disposable media, both screens
- * show the option as unavailable and nothing here can erase a card. */
+/* No shipping image enables the experimental executor. */
 #ifdef DENEB_SD_FORMAT_BACKEND
+#ifdef DENEB_SD_EXT4
+#include "sd_card_ext4.h"
+#else
 bool DENEB_SD_FORMAT_BACKEND(void *ctx, format_step_t step, uint64_t diskseq,
                              const deneb_sd_layout_t *layout);
+#endif
 
 bool deneb_sd_format_supported(void)
 {
+#ifdef DENEB_SD_EXT4
+    return access(SD_MKE2FS, X_OK) == 0;
+#else
     return true;
+#endif
 }
 
 uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
 {
+    if (!deneb_sd_format_supported()) {
+        format_token = 0;
+        *layout = (deneb_sd_layout_t){0};
+        return 0;
+    }
     return offer_format(layout);
 }
 
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 {
+#ifdef DENEB_SD_EXT4
+    struct format_context ctx = {.pin = -1, .published = -1, .lock = lock};
+    bool ok = execute_confirmed(token, lock, format_ext4, &ctx);
+    deneb_sd_state_t result = ok ? deneb_sd_inspect(NULL, false) : DENEB_SD_UNKNOWN;
+    finish_mount(ctx.published, result);
+    if (ctx.pin >= 0)
+        close(ctx.pin);
+    return result;
+#else
     if (!execute_confirmed(token, lock, DENEB_SD_FORMAT_BACKEND, NULL))
         return DENEB_SD_UNKNOWN;
     return deneb_sd_inspect(NULL, false);
+#endif
 }
 #else
 bool deneb_sd_format_supported(void)

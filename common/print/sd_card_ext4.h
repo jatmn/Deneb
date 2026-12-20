@@ -1,0 +1,173 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Linux executor for the confirmed operation in sd_card_format.h. The
+ * maintenance lock is held by the caller until both mounts are accepted.
+ * Never open a disk name, partition number or command supplied by a user. */
+#ifndef DENEB_SD_CARD_EXT4_H
+#define DENEB_SD_CARD_EXT4_H
+
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+
+#define SD_MKE2FS "/usr/sbin/mke2fs"
+
+struct format_context {
+    int pin, published, lock;
+};
+
+static bool verify_block(int fd, dev_t device, uint64_t seq, uint64_t sectors)
+{
+    struct stat st;
+    uint64_t current, size;
+    int sector_size, ro;
+    return !fstat(fd, &st) && S_ISBLK(st.st_mode) && st.st_rdev == device &&
+           !ioctl(fd, BLKGETDISKSEQ, &current) && current == seq &&
+           !ioctl(fd, BLKGETSIZE64, &size) && size == sectors * 512 &&
+           !ioctl(fd, BLKSSZGET, &sector_size) && sector_size == 512 &&
+           !ioctl(fd, BLKROGET, &ro) && !ro;
+}
+
+/* Unmount only Deneb's approved sources. No lazy or forced detach. A
+ * missing mount is eligible only if there is nothing to hide below it. */
+static bool detach_card(void)
+{
+    int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
+    if (volume < 0)
+        return false;
+    bool empty = empty_target(volume);
+    if (empty) {
+        close(volume);
+        return true;
+    }
+    int logs = openat(volume, "deneb-logs", SD_READ | O_DIRECTORY);
+    bool absent = logs < 0 && errno == ENOENT;
+    struct stat data_st, log_st;
+    format_card_t now;
+    bool ok = format_snapshot(&now) && same_card(&proposed, &now) &&
+              now.info.data_partition && now.info.data_partition == proposed.info.data_partition &&
+              same_volume(volume) && !fstat(volume, &data_st) &&
+              (absent || (logs >= 0 && !fstat(logs, &log_st)));
+    bool separate = ok && !absent && data_st.st_dev != log_st.st_dev;
+    if (separate)
+        ok = matches_layout(&proposed.info, &proposed.layout, volume, logs);
+    if (logs >= 0)
+        close(logs);
+    close(volume);
+    return ok && (!separate || !umount2(SD_DATA "/deneb-logs", UMOUNT_NOFOLLOW)) &&
+           !umount2(SD_DATA, UMOUNT_NOFOLLOW);
+}
+
+static void partition_entry(unsigned char *entry, uint64_t start, uint64_t count)
+{
+    entry[4] = 0x83;
+    for (unsigned i = 0; i < 4; ++i) {
+        entry[8 + i] = (unsigned char)(start >> (8 * i));
+        entry[12 + i] = (unsigned char)(count >> (8 * i));
+    }
+}
+
+/* Write the table with an unfinished marker. A new boot must not pick
+ * an old filesystem at one of the new offsets as its writable volume. */
+static bool write_layout(int fd, const deneb_sd_layout_t *layout)
+{
+    unsigned char mbr[512] = "DENEBSD!";
+    partition_entry(mbr + 446, layout->log_start, layout->log_sectors);
+    partition_entry(mbr + 462, layout->data_start, layout->data_sectors);
+    mbr[510] = 0x55;
+    mbr[511] = 0xaa;
+    return pwrite(fd, mbr, sizeof(mbr), 0) == sizeof(mbr) && !fsync(fd);
+}
+
+static bool make_volume(const partition_t *part, uint64_t seq, uint64_t sectors, int lock)
+{
+    int block = open_partition(part);
+    if (block < 0)
+        return false;
+    bool ok = false;
+    if (verify_block(block, part->dev, seq, sectors)) {
+        char path[48];
+        snprintf(path, sizeof(path), "/proc/self/fd/%d", block);
+        pid_t child = fork();
+        if (!child) {
+            /* Retain the card and lock if the parent goes away. One -F
+             * skips the signature prompt, never the in-use protection. */
+            if (fcntl(block, F_SETFD, 0) || fcntl(lock, F_SETFD, 0))
+                _exit(126);
+            char *const env[] = {"LC_ALL=C", NULL};
+            char *const args[] = {SD_MKE2FS, "-q", "-F", "-t", "ext4", "-E", "nodiscard", "-L",
+                                  part->number == 1 ? "deneb-logs" : "deneb-data", path, NULL};
+            execve(SD_MKE2FS, args, env);
+            _exit(127);
+        }
+        if (child > 0) {
+            int status;
+            pid_t done;
+            do {
+                done = waitpid(child, &status, 0);
+            } while (done < 0 && errno == EINTR);
+            ok = done == child && WIFEXITED(status) && !WEXITSTATUS(status) &&
+                 verify_block(block, part->dev, seq, sectors) && !fsync(block);
+        }
+    }
+    close(block);
+    return ok;
+}
+
+static bool format_ext4(void *context, format_step_t step, uint64_t seq,
+                        const deneb_sd_layout_t *layout)
+{
+    struct format_context *ctx = context;
+    uint64_t sectors = layout->data_start + layout->data_sectors;
+    dev_t dev;
+    int dir = open(SD_SYS, O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+    if (dir < 0)
+        return false;
+    bool ok = read_dev(dir, &dev);
+    close(dir);
+    if (!ok || step == SD_CHECK_ZERO)
+        return false;
+    if (step == SD_DETACH) {
+        ctx->pin = open(SD_DEVICE, SD_READ);
+        return ctx->pin >= 0 && verify_block(ctx->pin, dev, seq, sectors) &&
+               deneb_sd_format_supported() && detach_card();
+    }
+    if (!verify_block(ctx->pin, dev, seq, sectors))
+        return false;
+    if (step == SD_PARTITION) {
+        /* Fail before writing if any partition remains busy, including
+         * mounts elsewhere. Re-read the new table before opening p1/p2. */
+        int disk = open(SD_DEVICE, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_EXCL);
+        if (disk < 0)
+            return false;
+        ok = verify_block(disk, dev, seq, sectors) && !ioctl(disk, BLKRRPART) &&
+             write_layout(disk, layout) && !ioctl(disk, BLKRRPART);
+        close(disk);
+        return ok;
+    }
+
+    partition_t logs = {.number = 1}, data = {.number = 2};
+    if (!layout_devices(layout, &logs.dev, &data.dev))
+        return false;
+    if (step == SD_LOG_FS)
+        return make_volume(&logs, seq, layout->log_sectors, ctx->lock);
+    if (step == SD_DATA_FS)
+        return make_volume(&data, seq, layout->data_sectors, ctx->lock);
+    if (step != SD_MOUNT_BOTH)
+        return false;
+
+    int disk = open(SD_DEVICE, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_EXCL);
+    if (disk < 0)
+        return false;
+    ok = verify_block(disk, dev, seq, sectors) &&
+         pwrite(disk, "1", 1, 7) == 1 && !fsync(disk);
+    close(disk);
+    const char *previous = proposed.saved[0] && strcmp(proposed.cid, proposed.saved) ?
+                           proposed.saved : NULL;
+    int target = open(SD_DATA, SD_READ | O_DIRECTORY);
+    if (target < 0)
+        return false;
+    ok = ok && split_layout() == 1 &&
+         select_split(target, proposed.cid, previous, &ctx->published);
+    close(target);
+    return ok;
+}
+#endif

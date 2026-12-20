@@ -477,14 +477,21 @@ the [host checks and open items](../docs/evidence/IMAGE_FACTORY_RESET_2026-12-14
 
 ## Reformatting the microSD card
 
-Formatting is unavailable in every image. The installed image offers
+Formatting is disabled in the image recipes. The installed image offers
 **Reformat microSD** under **Settings → Access and storage** on the
 touchscreen and on the **Settings** page of the Web UI over HTTPS. Both
 show a red warning that the whole card is erased: print files, print
 history, the material catalog, logs and the owner's other files. Both
-report that formatting is not available in this build, because no image
-has a block-device backend that writes the partition table and creates
-the filesystems.
+report that formatting is unavailable in the standard builds.
+
+The experimental Linux executor requires a full cross-built administration
+profile with `DENEB_SD_EXT4` and OpenWrt's `/usr/sbin/mke2fs`. It runs in
+the requesting worker. It pins the SD disk, checks the kernel disk sequence
+and sector size, refuses busy mounts and writes a DOS partition table
+marked unfinished until both ext4 filesystems have been created. This
+prepares a new filesystem layout. It does not securely erase old data.
+An interrupted format needs a fresh confirmation. The executor has been
+tested on a virtual SD card only.
 
 The operation has one owner, [`sd_card.c`](../common/print/sd_card.c). It
 offers a single-use confirmation bound to the card it found, and formats
