@@ -125,6 +125,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"storage.changed", "Card changed. No data erased. Switch off and reinstall the accepted microSD card."},
     {"storage.empty", "Blank card verified. This test image cannot prepare it. Switch off and fit another card.\n4 GB minimum, 8 GB recommended."},
     {"storage.replace", "Card changed. Use this card and keep its files?"},
+    {"storage.reformat", "Card changed. Back up its files before formatting or use a different card."},
     {"storage.use", "Use as is"},
     {"storage.failed", "Card not accepted. Check the card and try again."},
     {"storage.volume", "Cannot write to this card. Use another microSD card or back up your files before reformatting.\n4 GB minimum, 8 GB recommended."},

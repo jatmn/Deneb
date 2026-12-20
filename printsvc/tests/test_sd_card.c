@@ -591,6 +591,46 @@ static void check_job(void)
     assert(!deneb_background_action_running(SD_LOCK));
 }
 
+static void check_replacement_warning(void)
+{
+    deneb_sd_layout_t plan;
+    uint64_t ref, format;
+    assert(deneb_sd_replacement_choices(&ref) && !ref); /* no disk sequence */
+    put(SD_SYS "/diskseq", "12");
+    assert(deneb_sd_replacement_choices(&ref) && ref);
+    put(SD_SYS "/diskseq", "13");
+    format = deneb_sd_format_offer(&plan);
+    assert(format && !deneb_sd_replacement_matches(ref, format));
+
+    assert(deneb_sd_replacement_choices(&ref) && ref);
+    identity(CID, 'd');
+    format = deneb_sd_format_offer(&plan);
+    assert(format && !deneb_sd_replacement_matches(ref, format));
+    identity(CID, 'c');
+    assert(deneb_sd_replacement_choices(&ref) && ref);
+    identity(SD_RECEIPT, 'd');
+    format = deneb_sd_format_offer(&plan);
+    assert(format && !deneb_sd_replacement_matches(ref, format));
+    identity(SD_RECEIPT, 'a');
+
+    assert(deneb_sd_replacement_choices(&ref) && ref);
+    uint64_t stale = ref;
+    uint64_t use = deneb_sd_replacement_choices(&ref);
+    format = deneb_sd_format_offer(&plan);
+    assert(use && format && !deneb_sd_replacement_matches(stale, format));
+    assert(deneb_sd_replacement_matches(ref, format));
+    assert(!deneb_sd_replacement_matches(ref, format));
+    assert(deneb_sd_accept_replacement(use) == DENEB_SD_UNKNOWN);
+
+    mounted = 0;
+    assert(!deneb_sd_replacement_choices(&ref) && ref);
+    assert(deneb_sd_accept_replacement(ref) == DENEB_SD_UNKNOWN);
+    format = deneb_sd_format_offer(&plan);
+    assert(format && deneb_sd_replacement_matches(ref, format));
+    mounted = makedev(179, 2);
+    assert(!unlink(SD_SYS "/diskseq"));
+}
+
 static void check_replacement(void)
 {
     deneb_sd_lease_t lease;
@@ -624,6 +664,7 @@ static void check_replacement(void)
     put(P2 "/ro", "0");
 
     /* A swap on either side of the prompt invalidates the confirmation. */
+    check_replacement_warning();
     token = deneb_sd_offer_replacement();
     identity(CID, 'b');
     assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);

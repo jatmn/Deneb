@@ -630,7 +630,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/background_action.c)
     target_include_directories(deneb-setup-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-setup-tests PRIVATE
-        DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE DENEB_SETTINGS_UCI="./uci"
+        DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE DENEB_IMAGE_ADMIN DENEB_SETTINGS_UCI="./uci"
         DENEB_SETTINGS_TMPDIR="." DENEB_SETTINGS_TIMEOUT_MS=350
         DENEB_RESET_INPUT="reset-input"
         DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=500
@@ -677,7 +677,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
         src/fonts/deneb_font_i18n_16.c)
     target_include_directories(deneb-sd-format-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
-    target_compile_definitions(deneb-sd-format-tests PRIVATE DENEB_IMAGE_STORAGE LOCALE_DIR=".")
+    target_compile_definitions(deneb-sd-format-tests PRIVATE DENEB_IMAGE_STORAGE DENEB_IMAGE_ADMIN LOCALE_DIR=".")
     target_link_libraries(deneb-sd-format-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-sd-format-tests COMMAND deneb-sd-format-tests)
     set_tests_properties(deneb-sd-format-tests PROPERTIES TIMEOUT 30)
@@ -848,7 +848,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/print_string.c
         ../common/print/status_state.c
         ../common/print/system_language.c)
-    target_compile_definitions(deneb-screen-presentation-tests PRIVATE DENEB_IMAGE_STORAGE DENEB_USB_MEDIA)
+    target_compile_definitions(deneb-screen-presentation-tests PRIVATE DENEB_IMAGE_STORAGE DENEB_IMAGE_ADMIN DENEB_USB_MEDIA)
     target_include_directories(deneb-screen-presentation-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-screen-presentation-tests PRIVATE LOCALE_DIR="."
         DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-pending.json")
