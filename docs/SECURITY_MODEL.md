@@ -250,6 +250,8 @@ administration. They also need HTTPS and a finished setup.
 | `PUT /api/v1/deneb/admin/jog` | Confirm it within five seconds |
 | `POST /api/v1/deneb/admin/format` | Offer to reformat the microSD card: a one-use confirmation for 60 seconds. Refused during a print and in every build today, which has no formatter |
 | `PUT /api/v1/deneb/admin/format` | Confirm the reformat, which erases the card |
+| `POST /api/v1/deneb/admin/restart` | Prepare a restart for 15 seconds on a visible installed Web UI with completed setup and verified cold idle |
+| `PUT /api/v1/deneb/admin/restart` | Spend the one-use confirmation with the same Web credentials. Recheck cold idle and exclude new work through restart |
 <!-- /check-security-model -->
 
 *Checked.* Routes behind a build switch that no image sets. They are

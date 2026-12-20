@@ -18,6 +18,7 @@ int deneb_wifi_client(const char *ssid, const char *password, bool sae);
 /* Factory reset only. The caller already holds the exclusive maintenance
  * lock. Switching SSH off takes only the admin lock. */
 bool deneb_reset_ssh_off(void);
+/* Caller has confirmed the restart and holds exclusive maintenance. */
 bool deneb_reset_restart(void);
 
 #endif
