@@ -283,6 +283,10 @@ German, French or Simplified Chinese. The browser remembers your choice
 independently of the touchscreen. If the password setting cannot be read,
 use **Retry** before changing it.
 
+Use **Tab** to move forward and **Shift+Tab** to move back through the
+controls. On narrow screens the navigation bar can take two lines. The
+dashboard keeps the focused control below the bar as you move back.
+
 For integrations, `GET /api/v1/deneb/locale/{lang}` now returns the browser
 labels (`web.*` and `status.heating`). Clients that used the extra touchscreen
 labels should bundle the corresponding

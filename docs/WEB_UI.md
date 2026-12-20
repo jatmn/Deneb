@@ -251,6 +251,10 @@ The [check](../web/tests/check_browsers.cjs) runs offline. It serves the
 generated image assets over loopback HTTPS with the host API stub, a
 temporary certificate and a saved error in the fixture's print history.
 It allows only GET requests to this server.
+In German and French it also follows Shift+Tab from the step field back
+to Cancel Print at 360×740, 320×740 and 320×568. It rotates to 740×320
+with a button focused and checks that each control stays in view below
+the navigation bar. No printer button is activated.
 
 ```sh
 cmake -S web -B build/ci-web -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug

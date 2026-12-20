@@ -66,6 +66,22 @@ Deneb.init = function() {
     /* Load locale */
     Deneb.i18n.load();
 
+    // Translated links and live status can wrap the sticky header. Leave
+    // room for the focus outline even when rotating with a control focused.
+    if (window.ResizeObserver && CSS.supports('selector(:focus-visible)')) {
+        var header = document.querySelector('header');
+        var revealControl = function() {
+            var el = document.activeElement;
+            if (el && el.matches('main :focus-visible, aside :focus-visible'))
+                el.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        };
+        new ResizeObserver(function() {
+            document.documentElement.style.scrollPaddingTop = (header.offsetHeight + 5) + 'px';
+            revealControl();
+        }).observe(header);
+        document.addEventListener('focusin', revealControl);
+    }
+
     Deneb.ramPreview = document.body.hasAttribute('data-ram-preview');
     if (Deneb.ramPreview) {
         document.querySelectorAll('nav a').forEach(function(link) {
