@@ -280,9 +280,8 @@ void api_admin_files(const http_request_t *req, http_response_t *resp)
         }
         /* The status feed may lag. Check with the print service while
          * holding the queue lock and keep it through the worker's unlink. */
-        int lock = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+        int lock = deneb_pending_job_file_lock_empty_default();
         if (lock < 0 || !maintenance_idle() ||
-            deneb_pending_job_file_state_default() != DENEB_PENDING_JOB_ABSENT ||
             backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}") != 0) {
             if (lock >= 0) close(lock);
             reject(resp, 409);
