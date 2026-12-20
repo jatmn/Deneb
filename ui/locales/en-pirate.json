@@ -21,6 +21,8 @@
   "menu.jog": "Swab the Deck",
   "menu.temp": "Furnace Control",
   "menu.settings": "Captain's Orders",
+  "home.no_link": "No signal",
+  "digital_factory.status_connected": "Aboard",
   "preview.locked": "Off duty in RAM preview",
   "preview.read_only": "RAM preview - Look only",
   "preview.card_info_fmt": "%s, %s partition(s)",

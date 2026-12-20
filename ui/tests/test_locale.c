@@ -91,7 +91,7 @@ int main(int argc, char **argv)
         {"en-pirate", "Home Port", "Chart"},
         {"fr", "Accueil", "Page"},
         {"nl", "Startpagina", "Pagina"},
-        {"zh-Hans", "主页", "#"},
+        {"zh-Hans", "状态", "#"},
     };
     const char key[] = "menu.status";
     assert(locale_get(key) == key);
