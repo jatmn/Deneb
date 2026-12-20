@@ -454,6 +454,8 @@ touch changed
     const fixture = "psk2\nTest ' station\nSynthetic key";
     assert.equal((await wifi(fixture)).status, 403);
     assert.equal((await request(true, diagnostics)).status, 403);
+    const activity = admin + '/activity';
+    assert.equal((await request(true, activity)).status, 403);
     const changeSSH = (body, headers = {}) =>
         request(true, admin + '/ssh', 'PUT', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
     const sound = path.join(root, 'etc/deneb/touch-sound');
@@ -571,6 +573,12 @@ touch changed
     fs.rmdirSync(historyFile);
     fs.writeFileSync(historyFile, JSON.stringify(saved));
     assert.equal((await wifi(fixture, {'X-Deneb-HTTPS': '1'}, false)).status, 403);
+    assert.equal((await request(true, activity)).status, 200);
+    assert.equal((await request(false, activity, 'GET', '', marker)).status, 403);
+    assert.equal((await request(null, activity)).status, 403);
+    assert.equal((await request(true, activity + '?limit=6')).status, 400);
+    for (const method of ['PUT', 'POST', 'DELETE'])
+        assert.equal((await request(true, activity, method, '', web)).status, 405);
     assert.equal((await request(false, diagnostics)).status, 403);
     assert.equal((await request(false, setupProfile)).status, 403);
     assert.equal((await request(true, setupProfile + '?file=other')).status, 400);
@@ -1301,6 +1309,7 @@ touch changed
         assert.equal(denied.status, 401);
         assert.doesNotMatch(denied.data, /private\.gcode/);
     }
+    await require('./check_activity.cjs')(root, request, web, session);
     const ownerJobs = await request(true, jobs, 'GET', '', {Authorization: 'Bearer ' + token});
     assert.equal(ownerJobs.status, 200);
     assert.deepEqual(JSON.parse(ownerJobs.data).history, saved);

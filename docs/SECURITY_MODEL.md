@@ -159,6 +159,7 @@ touchscreen does not show the code.
 | Event stream | Anyone | Anyone | Session |
 | REST printer writes | Cancellation only | Anyone | Session |
 | Saved print history | Refused | Anyone | Session |
+| Recent LAN activity | Refused | Anyone | Session |
 | Interrupted-print and update notices: read or dismiss | Anyone | Anyone | Session |
 | Administration: Wi-Fi, SSH on or off, touch sound, diagnostics, free storage, saved uploads, USB print files, update check, upload reservation, extruder jog, microSD reformat, restart | Refused | Anyone | Session |
 | Set the Web password or choose Open Access | Pairing code | Pairing code | Session |
@@ -248,6 +249,7 @@ administration. They also need HTTPS and a finished setup.
 | `PUT /api/v1/deneb/admin/password` | Change the SSH `root` password |
 | `PUT /api/v1/deneb/admin/reject-job-warnings` | Reject or allow warnings on the next job check. Only available with installed Web pages enabled. Mandatory refusals always apply |
 | `PUT /api/v1/deneb/admin/wifi` | Join another Wi-Fi network. Refused during a print |
+| `GET /api/v1/deneb/admin/activity` | Up to five recent LAN write attempts, newest first |
 | `GET /api/v1/deneb/admin/diagnostics` | Redacted diagnostics summary |
 | `GET /api/v1/deneb/admin/profile` | Configured nozzle size and material labels, read on the settings worker |
 | `POST /api/v1/deneb/admin/upload` | Reserve an upload key |
@@ -370,6 +372,9 @@ This is what exists today. It is not an audit log.
   **Maintenance → Diagnostics → LAN requests**. The five newest available
   records show age, group, method and routing decision. **Cura API**
   labels the cluster route group. It does not identify the client.
+- Installed [Web administration](WEB_UI.md#api-compatibility) reads the
+  same five most recent available records over HTTPS after setup.
+  Reading them adds no record and does not extend the LAN badge.
 - Not recorded: reads, requests lighttpd refuses, unknown routes, SSH
   logins and the touchscreen's own actions.
 

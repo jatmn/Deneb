@@ -247,6 +247,14 @@ main status and job routes.
 - `GET /api/v1/system` — system information
 - `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send
   `reserve` as plain text to obtain a key for one submission.
+- `GET /api/v1/deneb/admin/activity` — installed HTTPS administration after
+  setup, with the same access as diagnostics. Returns `{"events":[]}` when
+  no usable [LAN records](SECURITY_MODEL.md#activity-record-and-lan-badge)
+  are available. Otherwise `events` holds up to five attempts, newest first.
+  Each has `age_seconds` (nonnegative integer), `group` (`printer`, `cluster`,
+  `settings` or `job`), `method` (`PUT`, `POST` or `DELETE`) and `denied`
+  (boolean). A false value means the request reached its handler. It
+  gives no result or client identity. Reading the record adds no entry.
 - `GET /api/v1/deneb/admin/storage` — `{"free_bytes":N}`, the bytes a
   staged print file may use now: available space less 1 MiB, by the
   stager's own rule. HTTPS only, after setup; 503 if the card cannot be read.
