@@ -233,10 +233,10 @@ command set`. In the default mode the service writes that line to the
 system log as `deneb-printsvc: job file warning: ...` and accepts the job.
 Active-job status includes the same warning as
 `jobWarning` when the full report fits alongside the existing telemetry.
-The installed touchscreen shows it from Status after acceptance. A
-pre-start warning and changes to the default refusals remain an
-[open owner decision](PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).
-Until it is made, run the offline checker before uploading.
+The installed touchscreen shows it from Status after acceptance.
+See the [roadmap](PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions)
+for the open decisions on commands outside the reviewed set. Run the
+offline checker before uploading.
 
 When you review a G-code file, the touchscreen creates a token from the
 file identity and the first 128 KiB plus one lookahead byte. During
