@@ -515,6 +515,8 @@ cp "$script_dir"/../printsvc/macros/*.gcode "$installed$macrodir/"
 (cd "$installed" && printf '/%s\n' etc/init.d/deneb-printsvc usr/bin/deneb-{printsvc,storage-status} \
     etc/deneb/marlindriver/gcode/*.gcode > lib/apk/packages/deneb-printsvc.list)
 installed_verifier="$installed/usr/sbin/deneb-motion-firmware-verify"
+expect_fail "installed without unzip" "missing installed UFP extractor" "$installed" "$imf"
+ln -s ../../bin/busybox "$installed/usr/bin/unzip"
 expect_fail "offline inspection only on installed system" "missing installed controller verifier" "$installed" "$imf"
 cp "$tmp/verify" "$installed_verifier"
 "$installed_verifier" --inspect 3<"$hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages,'
