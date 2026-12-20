@@ -98,6 +98,7 @@ static const api_route_t routes[] = {
 
     /* Deneb extensions */
 #ifdef DENEB_IMAGE_ADMIN
+    {"POST", "/api/v1/deneb/admin/ack-file-refusal",               api_admin_ack_file_refusal,1},
     {"POST", "/api/v1/deneb/admin/jog",                            api_jog_prepare,           1},
     {"PUT",  "/api/v1/deneb/admin/jog",                            api_jog_submit,            1},
     {"GET",  "/api/v1/deneb/admin",                                api_admin_get,             1},

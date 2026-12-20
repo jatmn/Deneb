@@ -246,6 +246,7 @@ administration. They also need HTTPS and a finished setup.
 | `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
 | `POST /api/v1/deneb/admin/jog` | Prepare a 1 mm feed or retraction |
 | `PUT /api/v1/deneb/admin/jog` | Confirm it within five seconds |
+| `POST /api/v1/deneb/admin/ack-file-refusal` | Acknowledge the current file rejection using the exact decimal string `file_refusal_id` from live printer status. Leaves other faults and print history intact. |
 | `POST /api/v1/deneb/admin/format` | Offer to reformat the microSD card: a one-use confirmation for 60 seconds. Refused during a print and in every build today, which has no formatter |
 | `PUT /api/v1/deneb/admin/format` | Confirm the reformat, which erases the card |
 <!-- /check-security-model -->

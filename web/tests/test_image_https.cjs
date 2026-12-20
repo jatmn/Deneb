@@ -357,6 +357,9 @@ touch changed
     const release = (text, secure = true, headers = {}) =>
         request(secure, admin + '/release', 'POST', text, { ...web, ...headers, 'Content-Type': 'text/plain' });
     assert.equal((await release('check')).status, 403);
+    const ack = (body, headers = {}, secure = true) =>
+        request(secure, admin + '/ack-file-refusal', 'POST', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
+    assert.equal((await ack('1')).status, 403);
     const jog = (method, value) => request(true, admin + '/jog', method, value,
         { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await jog('POST', 'feed')).status, 403);
@@ -462,6 +465,9 @@ touch changed
         {saved: true, reload: false});
     fs.unlinkSync(path.join(root, 'fail-reload'));
     assert.equal(fs.readFileSync(path.join(root, 'committed-mode'), 'utf8'), 'sae');
+    assert.equal((await ack('1')).status, 409);
+    assert.equal((await ack('1\0')).status, 400);
+    assert.equal((await ack('1', {}, false)).status, 403);
     assert.equal((await jog('POST', 'load')).status, 400);
     assert.equal((await jog('POST', 'feed')).status, 409);
     assert.equal((await jog('PUT', '123')).status, 409);
@@ -762,6 +768,8 @@ touch changed
     assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 5});
     assert.equal((await material(true, session, '', 6)).status, 200);
     assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 6});
+    assert.equal((await ack('1')).status, 401);
+    assert.equal((await ack('1', session)).status, 409);
     assert.equal((await jog('POST', 'feed')).status, 401);
     assert.equal((await release('check')).status, 401);
     assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '...');

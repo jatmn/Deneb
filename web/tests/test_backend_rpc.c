@@ -244,6 +244,38 @@ static void test_worst_case_status_event(void)
     backend_route = saved_route;
 }
 
+static uint64_t test_file_refusal(void *pub, uint64_t previous)
+{
+    const char *ids[] = {"18446744073709551615", "18446744073709551614"};
+    for (size_t i = 0; i < 2; ++i) {
+        char frame[384], rest[DENEB_PRINTER_ROOT_CAP], expected[48];
+        snprintf(frame, sizeof(frame),
+                 "10001<{\"manualId\":\"9\",\"manualState\":0,\"denebState\":\"idle\","
+                 "\"denebActive\":false,\"denebStopAllowed\":false,\"req\":\"Idle\","
+                 "\"denebErrorKey\":\"command_fault\",\"denebErrorCategory\":\"command\","
+                 "\"denebErrorDetail\":\"Line 5\",\"received_faults\":[],\"fileRefusalId\":\"%s\"}",
+                 ids[i]);
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && len == strlen(event) && revision > previous);
+        previous = revision;
+        deneb_printer_status_response_t response;
+        backend_zmq_get_printer_status_response(&response);
+        assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+        snprintf(expected, sizeof(expected), "\"file_refusal_id\":\"%s\"", ids[i]);
+        assert(strstr(event, expected) && strstr(rest, expected));
+    }
+    state.last_update_ms -= DENEB_STATUS_STALE_MS;
+    backend_zmq_poll();
+    size_t len;
+    uint64_t revision;
+    const char *event = backend_zmq_get_status_event(&len, &revision);
+    assert(event && revision > previous && !strstr(event, "file_refusal_id"));
+    return revision;
+}
+
 /* Identity reaches SSE and REST only as reported by M115: missing, partial,
  * populated, then empty again when a later status reports no identity. */
 static uint64_t test_controller_identity(void *pub, uint64_t previous)
@@ -325,6 +357,7 @@ static void test_status_projects_manual_ownership(void)
     }
     revision = test_missing_readings(pub, revision);
     revision = test_long_status_event(pub, revision);
+    revision = test_file_refusal(pub, revision);
     test_worst_case_status_event();
     revision = test_controller_identity(pub, revision);
     zmq_close(status_sock);

@@ -7,6 +7,7 @@
 
 #include "backend_zmq.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -176,6 +177,7 @@ void backend_zmq_get_printer_status_response(
     status->topcap_present = state.topcap_present;
     status->topcap_temp_cur = state.topcap_temp_cur;
     status->firmware = state.firmware;
+    status->file_refusal_id = state.file_refusal_id;
     status->machine_type = state.machine_type;
     status->pcb_id = state.pcb_id;
     status->pcb_id_valid = state.pcb_id_valid;
@@ -466,6 +468,7 @@ static bool status_fields_changed(const printer_state_t *prev)
            state.time_total != prev->time_total || state.time_left != prev->time_left ||
            strcmp(state.filename, prev->filename) != 0 ||
            strcmp(state.current_req, prev->current_req) != 0 ||
+           state.file_refusal_id != prev->file_refusal_id ||
            strcmp(state.firmware, prev->firmware) != 0 ||
            strcmp(state.machine_type, prev->machine_type) != 0 ||
            state.pcb_id != prev->pcb_id || state.pcb_id_valid != prev->pcb_id_valid ||
@@ -481,12 +484,16 @@ static bool status_fields_changed(const printer_state_t *prev)
 static size_t serialize_status_event(char *event)
 {
     char escaped_filename[sizeof(state.filename) * 2 + 1];
+    char refusal[48] = "";
     char escaped_firmware[sizeof(state.firmware) * 2 + 1];
     char escaped_machine_type[sizeof(state.machine_type) * 2 + 1];
     char route_fields[256];
     const char *status = backend_zmq_get_status_label();
 
     deneb_json_escape_string(state.filename, escaped_filename, sizeof(escaped_filename));
+    if (state.connected && state.has_error && state.file_refusal_id)
+        snprintf(refusal, sizeof(refusal), "\"file_refusal_id\":\"%" PRIu64 "\",",
+                 state.file_refusal_id);
     deneb_json_escape_string(state.firmware, escaped_firmware,
                              sizeof(escaped_firmware));
     deneb_json_escape_string(state.machine_type, escaped_machine_type,
@@ -503,7 +510,7 @@ static size_t serialize_status_event(char *event)
         "\"pos_x\":%.1f,\"pos_y\":%.1f,\"pos_z\":%.1f,"
         "\"progress\":%.1f,\"time_total\":%d,\"time_left\":%d,"
         "\"filename\":\"%s\",\"status\":\"%s\","
-        "\"firmware\":\"%s\",\"machine_type\":\"%s\","
+        "%s\"firmware\":\"%s\",\"machine_type\":\"%s\","
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
         "\"controller_identity\":\"%s\","
         "\"is_printing\":%s,\"is_paused\":%s,\"has_error\":%s,"
@@ -519,7 +526,7 @@ static size_t serialize_status_event(char *event)
         state.progress, state.time_total, state.time_left,
         escaped_filename,
         status,
-        escaped_firmware,
+        refusal, escaped_firmware,
         escaped_machine_type,
         state.pcb_id,
         state.pcb_id_valid ? "true" : "false",
@@ -748,6 +755,7 @@ void backend_zmq_get_printer_status_response(
     status->time_left = state.time_left;
     status->filename = state.filename;
     status->status_label = backend_zmq_get_status_label();
+    status->file_refusal_id = state.file_refusal_id;
     status->error_key = state.error_key;
     status->error_category = state.error_category;
     status->error_detail = state.error_detail;
