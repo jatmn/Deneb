@@ -125,6 +125,26 @@ void lv_timer_delete(lv_timer_t *timer)
     active_timer = NULL;
 }
 
+static void test_level_plate(void)
+{
+    observed.plate_id = 71;
+    level_next_cb(NULL);
+    assert(!level_sends && !active_timer && !strcmp(level_status_text(), "level.plate"));
+    observed.plate_id = 0;
+    admitted_operation = 90;
+    level_next_cb(NULL);
+    assert(active_timer && level_sends == 1 && !level_sent_previous);
+    observed.manual_id = admitted_operation;
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    active_timer(NULL);
+    assert(level_workflow.step_count == 1);
+    observed.plate_id = 72;
+    level_next_cb(NULL);
+    assert(level_sends == 1 && !level_previous_id && !level_workflow.step_count);
+    assert(!strcmp(level_status_text(), "level.plate"));
+    observed.plate_id = 0;
+}
+
 static void test_level_restart(void)
 {
     for (unsigned attempt = 0; attempt < 5; ++attempt) {
@@ -492,6 +512,7 @@ static void test_jog_rejection_feedback(void)
 int main(void)
 {
     observed.connected = true;
+    test_level_plate();
     test_level_restart();
     test_level_failed_abort(false);
     test_level_failed_abort(true);

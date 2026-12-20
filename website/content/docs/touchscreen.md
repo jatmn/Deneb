@@ -535,7 +535,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Level Build Plate</h3>
-    <p>In computer tests, Cancel or Back clears progress. Restarting begins with homing. A move may still be finishing after cancellation. Physical stopping remains unverified.</p>
+    <p>If a print is waiting for removal, return to Home and confirm the plate is clear before leveling. Cancel or Back clears progress. Wait for the current move and cancellation to finish. Starting Step 1 again homes the printer. Physical stopping remains unverified.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
