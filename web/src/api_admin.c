@@ -735,6 +735,12 @@ static bool list_files(DIR *dir, const struct stat *approval, http_response_t *r
     return true;
 }
 
+/* Only called on finite, ordered coordinates within the build volume. */
+static int span_um(float min_mm, float max_mm)
+{
+    return (int)(((double)max_mm - min_mm) * 1000.0 + 0.5);
+}
+
 static void describe_file(const deneb_print_job_file_metadata_t *meta, http_response_t *resp)
 {
     deneb_material_record_t record;
@@ -754,15 +760,19 @@ static void describe_file(const deneb_print_job_file_metadata_t *meta, http_resp
     }
     /* Report the native decision on declared bounds, without inferring a
      * fit from missing bounds or treating this as approval to print. */
-    const char *bounds = !meta->has_bounds ? "unknown" :
-        deneb_print_job_file_check_build_volume(meta, NULL, 0) ? "outside" : "inside";
+    bool inside = meta->has_bounds && !deneb_print_job_file_check_build_volume(meta, NULL, 0);
     json_writer_t w;
     json_init(&w, body, sizeof(body));
     json_obj_open(&w);
     json_str(&w, "nozzle_mm", nozzle);
     json_str(&w, "material", material ? material : "");
     json_int(&w, "print_time_seconds", meta->print_time_seconds);
-    json_str(&w, "bounds", bounds);
+    json_str(&w, "bounds", !meta->has_bounds ? "unknown" : inside ? "inside" : "outside");
+    if (inside && meta->bounds_field_mask) {
+        json_int(&w, "size_x_um", span_um(meta->min_x, meta->max_x));
+        json_int(&w, "size_y_um", span_um(meta->min_y, meta->max_y));
+        json_int(&w, "size_z_um", span_um(meta->min_z, meta->max_z));
+    }
     json_obj_close(&w);
     api_http_set_body(resp, body, json_len(&w));
 }
