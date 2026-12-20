@@ -280,7 +280,8 @@ void backend_zmq_deinit(void) {}
  * limit, every float at -FLT_MAX, every int at INT_MIN and a full route
  * (test_worst_case_status_event). An event that does not fit is not served,
  * which drops every SSE client. */
-#define STATUS_EVENT_CAP (2048 + sizeof("data: \n\n") - 1)
+/* Allow for three escaped fault strings and their JSON keys. */
+#define STATUS_EVENT_CAP (2048 + 512 + sizeof("data: \n\n") - 1)
 
 static deneb_print_backend_route_t backend_route;
 
@@ -479,6 +480,9 @@ static bool status_fields_changed(const printer_state_t *prev)
            state.pcb_id != prev->pcb_id || state.pcb_id_valid != prev->pcb_id_valid ||
            state.is_printing != prev->is_printing || state.is_paused != prev->is_paused ||
            state.has_error != prev->has_error || state.connected != prev->connected ||
+           (state.has_error && (strcmp(state.error_key, prev->error_key) ||
+                                strcmp(state.error_category, prev->error_category) ||
+                                strcmp(state.error_detail, prev->error_detail))) ||
            (state.has_native_active && state.native_active) !=
                (prev->has_native_active && prev->native_active) ||
            (state.has_native_stop_allowed && state.native_stop_allowed) !=
@@ -492,8 +496,19 @@ static size_t serialize_status_event(char *event)
     char escaped_firmware[sizeof(state.firmware) * 2 + 1];
     char escaped_machine_type[sizeof(state.machine_type) * 2 + 1];
     char route_fields[256];
+    char fault[512] = "";
     const char *status = backend_zmq_get_status_label();
 
+    if (state.has_error) {
+        char key[sizeof(state.error_key) * 2], category[sizeof(state.error_category) * 2];
+        char detail[sizeof(state.error_detail) * 2];
+        deneb_json_escape_string(state.error_key, key, sizeof(key));
+        deneb_json_escape_string(state.error_category, category, sizeof(category));
+        deneb_json_escape_string(state.error_detail, detail, sizeof(detail));
+        snprintf(fault, sizeof(fault),
+                 "\"diagnostics\":{\"error_key\":\"%s\",\"error_category\":\"%s\","
+                 "\"error_detail\":\"%s\"},", key, category, detail);
+    }
     deneb_json_escape_string(state.filename, escaped_filename, sizeof(escaped_filename));
     deneb_json_escape_string(state.firmware, escaped_firmware,
                              sizeof(escaped_firmware));
@@ -516,7 +531,7 @@ static size_t serialize_status_event(char *event)
         "\"controller_identity\":\"%s\","
         "\"is_printing\":%s,\"is_paused\":%s,\"has_error\":%s,"
         "\"connected\":%s,\"native_active\":%s,"
-        "\"native_stop_allowed\":%s,\"manual_action_allowed\":%s,%s}\n\n",
+        "\"native_stop_allowed\":%s,\"manual_action_allowed\":%s,%s%s}\n\n",
         state.nozzle_temp_cur, state.nozzle_temp_set,
         state.bed_temp_cur, state.bed_temp_set,
         state.nozzle_temp_missing ? "\"nozzle_temp_missing\":true," : "",
@@ -541,7 +556,7 @@ static size_t serialize_status_event(char *event)
         state.has_native_stop_allowed && state.native_stop_allowed ?
             "true" : "false",
         backend_zmq_manual_action_allowed() ? "true" : "false",
-        route_fields);
+        fault, route_fields);
 
     return n > 0 && (size_t)n < STATUS_EVENT_CAP ? (size_t)n : 0;
 }
