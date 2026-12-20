@@ -451,6 +451,14 @@ async function run() {
     assert.match(await inspectFile({...sampleFile, bounds: 'outside'}), /bounds_outside$/);
     assert.match(await inspectFile({material: '', nozzle_mm: '', print_time_seconds: 0, bounds: 'unknown'}),
         /nozzle · —\n.*material · —\n.*estimate · —\n.*bounds_unknown$/);
+    // The service reports a missing declaration separately from a failed check.
+    const translate = context.Deneb.i18n.t;
+    const english = JSON.parse(fs.readFileSync(path.join(__dirname, '../www/locales/en.json'), 'utf8'));
+    context.Deneb.i18n.t = key => english[key] || key;
+    assert.match(await inspectFile({...sampleFile, bounds: 'unknown'}), /declares no bounds\.$/);
+    assert.match(await inspectFile({...sampleFile, bounds: 'outside'}),
+        /incomplete, invalid or outside the build volume\.$/);
+    context.Deneb.i18n.t = translate;
     for (const bad of [{material: null}, {bounds: 'same'}, {nozzle_mm: 0.4},
         {print_time_seconds: -1}, {print_time_seconds: 1.5}]) {
         assert.equal(await inspectFile({...sampleFile, ...bad}), 'web.files.inspect_failed');
