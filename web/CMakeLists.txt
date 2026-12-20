@@ -490,6 +490,7 @@ if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
                 ../common/print/print_timing_rules.c
                 ../common/print/printer_status_response.c
                 ../common/print/status_payload.c)
+            target_include_directories(deneb-${client}-rpc-tests PRIVATE ../printsvc/src)
         endif()
         add_test(NAME deneb-${client}-rpc-tests COMMAND deneb-${client}-rpc-tests)
         set_tests_properties(deneb-${client}-rpc-tests PROPERTIES TIMEOUT 10)

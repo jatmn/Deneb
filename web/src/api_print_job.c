@@ -108,15 +108,43 @@ enum { BMP_HEADER = 66, PIXEL_BYTES = DENEB_THUMB_TARGET_SIZE * DENEB_THUMB_TARG
 struct cura_preview {
     char uuid[64], path[256], source[32];
     int tracker;
-    uint64_t generation;
+    bool seen_active;
     unsigned char bmp[BMP_HEADER + PIXEL_BYTES];
 };
 static struct cura_preview *published_preview;
+static void publish_preview(struct cura_preview *next);
+
+static bool preview_matches_active(const struct cura_preview *p, const printer_state_t *state)
+{
+    char name[128];
+    return state->has_native_active && state->native_active && !state->cloud_job_id[0] &&
+           !strcmp(state->uuid, p->uuid) && !strcmp(state->source, p->source) &&
+           !deneb_pending_job_file_display_value(p->path, name, sizeof(name)) &&
+           !strcmp(state->filename, name);
+}
+
+static void observe_preview_job(const printer_state_t *state)
+{
+    /* An unrelated print can run while this job waits for approval. Only
+     * retire on an observed end or replacement of this particular print.
+     * Status expiry alone hides the image until a fresh report arrives. */
+    if (preview_matches_active(published_preview, state))
+        published_preview->seen_active = true;
+    else if (published_preview->seen_active)
+        publish_preview(NULL);
+}
+
+static void publish_preview(struct cura_preview *next)
+{
+    free(published_preview);
+    published_preview = next;
+    backend_zmq_set_job_observer(next ? observe_preview_job : NULL);
+}
 
 bool api_print_job_cura_preview(const char *uuid, http_response_t *resp)
 {
     const struct cura_preview *p = published_preview;
-    if (!p || strcmp(uuid, p->uuid) || p->generation != backend_zmq_job_generation())
+    if (!p || strcmp(uuid, p->uuid))
         return false;
     const printer_state_t *state = backend_zmq_get_state();
     if (!state->connected)
@@ -124,11 +152,7 @@ bool api_print_job_cura_preview(const char *uuid, http_response_t *resp)
     deneb_print_job_summary_t current;
     backend_zmq_get_job_summary(&current);
     if (current.active) {
-        char name[128];
-        if (!state->has_native_active || !state->native_active || state->cloud_job_id[0] ||
-            strcmp(state->uuid, uuid) || strcmp(state->source, p->source) ||
-            deneb_pending_job_file_display_value(p->path, name, sizeof(name)) ||
-            strcmp(state->filename, name))
+        if (!preview_matches_active(p, state))
             return false;
     } else {
         deneb_pending_job_file_t job;
@@ -193,7 +217,6 @@ static int register_native_print(const api_print_upload_t *upload,
         strcpy(upload->preview->source, registration.should_start_immediately ?
                registration.job.source : DENEB_PRINT_DEFAULT_JOB_SOURCE);
         upload->preview->tracker = registration.job.tracker;
-        upload->preview->generation = backend_zmq_job_generation();
     }
     int result = -1;
     int start_lock = -1;
@@ -770,11 +793,8 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
                               &validation_status_code);
     /* An accepted or ambiguous replacement retires the previous image
      * even if the sender reused its UUID or provided no thumbnail. */
-    if (result >= 0 || result == DENEB_COMMAND_UNCONFIRMED) {
-        free(published_preview);
-        published_preview = NULL;
-    }
     if (result == DENEB_COMMAND_UNCONFIRMED) {
+        publish_preview(NULL);
         resp->status_code = 503;
         api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
         return UPLOAD_UNCONFIRMED;
@@ -792,7 +812,7 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
     }
     if (upload->staged_thumbnail[0])
         (void)rename(upload->staged_thumbnail, DENEB_ACTIVE_THUMB_PATH);
-    published_preview = upload->preview;
+    publish_preview(upload->preview);
     upload->preview = NULL;
     fprintf(stderr, "deneb-api: native registration accepted and print metadata prepared for %s\n",
             storage->filename);
