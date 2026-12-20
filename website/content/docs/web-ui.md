@@ -209,6 +209,26 @@ error or a pending Stop, and while an upload is using the card. No Deneb
 build can format a card yet, so the page says that formatting is not
 available in this build. This page has computer tests only.
 
+## Check firmware on a USB drive
+
+After setup, open **Settings → USB firmware check** over HTTPS on an
+installed image with the USB scanner. The card shows the running Deneb
+build and platform. Place the files at the top level of a FAT USB drive
+with at most 128 entries, plug it into the printer and choose **Scan USB**.
+The printer reads the drive once. It never downloads or installs firmware
+from this screen. If a scan is incomplete, check the drive and its file
+count before scanning again. Scan again after changing drives.
+
+The results count files by content. Deneb flags invalid signatures,
+incompatible layouts, unsigned OpenWrt files and old packages. A valid
+signature alone cannot establish that the version and controller match.
+The red UltiMaker 1.5.3 warning covers both the download archive and the
+firmware image inside it. **Restoring stock firmware would remove Deneb
+and erase its settings and passwords.** Installation is disabled on test
+images. Review the drive on the [touchscreen](/docs/touchscreen/) under
+**Maintenance → Update Firmware → Scan USB**. **Printer notices** opens
+Jobs to check for any recorded update. This workflow has computer tests only.
+
 ## The first browser warning
 
 The printer makes its own certificate the first time its Web UI starts.

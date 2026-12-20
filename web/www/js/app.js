@@ -120,6 +120,12 @@ Deneb.loadSettings = function() {
     if (restart) restart.hidden = true;
     var release = document.getElementById('release-card');
     if (release) release.hidden = true;
+    var firmware = document.getElementById('firmware-card');
+    if (firmware) {
+        if (firmware.scan) firmware.scan.abort();
+        firmware.hidden = true;
+        document.getElementById('firmware-result').textContent = '';
+    }
     if (Deneb.network) Deneb.network.show(false);
     if (ssh) {
         ssh.hidden = true;
@@ -140,6 +146,18 @@ Deneb.loadSettings = function() {
         if (!ssh || !data.image_admin || window.location.protocol !== 'https:') return;
         if (Deneb.network) Deneb.network.show(true);
         if (release) release.hidden = data.release_check !== true;
+        if (firmware && data.image_admin === true && data.usb_updates === true) {
+            firmware.hidden = false;
+            var build = document.getElementById('firmware-build');
+            build.textContent = '';
+            var controller = new window.AbortController();
+            var timer = window.setTimeout(function() { controller.abort(); }, 8000);
+            Deneb.api.get('/deneb/version', controller.signal).then(function(version) {
+                if (!current() || typeof version.deneb_version !== 'string') return;
+                build.textContent = 'Deneb ' + version.deneb_version +
+                    (typeof version.image_platform === 'string' ? ' · ' + version.image_platform : '');
+            }).catch(function() {}).finally(function() { window.clearTimeout(timer); });
+        }
         return Deneb.api.get('/deneb/admin').then(function(state) {
             if (!current()) return;
             if (sound && typeof state.touch_sound === 'boolean') {
@@ -175,6 +193,62 @@ Deneb.loadSettings = function() {
         });
     }).catch(function() {
         if (current()) retry.hidden = false;
+    });
+};
+
+/* One explicit read of the drive in the printer. A new Settings view or
+ * capability refresh must never inherit a previous drive's verdicts. */
+Deneb.scanFirmware = function() {
+    var card = document.getElementById('firmware-card');
+    var button = document.getElementById('firmware-scan');
+    var result = document.getElementById('firmware-result');
+    var read = Deneb.settingsRead;
+    function current() {
+        return card && !card.hidden && read === Deneb.settingsRead &&
+            card === document.getElementById('firmware-card');
+    }
+    if (!current() || button.disabled || window.location.protocol !== 'https:') return;
+    function line(key, count) {
+        var row = document.createElement('p');
+        if (key === 'web.firmware.stock') row.className = 'error';
+        if (count) row.textContent = count + ' × ';
+        var label = document.createElement('span');
+        label.setAttribute('data-i18n', key);
+        label.textContent = Deneb.i18n.t(key);
+        row.appendChild(label);
+        result.appendChild(row);
+    }
+    button.disabled = true;
+    result.textContent = '';
+    line('web.firmware.scanning');
+    var controller = new window.AbortController();
+    card.scan = controller;
+    var timer = window.setTimeout(function() { controller.abort(); }, 28000);
+    return Deneb.api.post('/deneb/admin/usb', 'updates', controller.signal).then(function(report) {
+        if (!current()) return;
+        var keys = ['stock', 'signed', 'bad_signature', 'wrong_board', 'raw', 'legacy'];
+        if (!report || Object.keys(report).length !== keys.length) throw Error();
+        var total = 0;
+        keys.forEach(function(key) {
+            if (!Number.isInteger(report[key]) || report[key] < 0) throw Error();
+            total += report[key];
+        });
+        if (total > 128 || controller.signal.aborted) throw Error();
+        result.textContent = '';
+        keys.forEach(function(key) {
+            if (report[key]) line('web.firmware.' + key, report[key]);
+        });
+        line(total ? 'web.firmware.review' : 'web.firmware.empty');
+    }).catch(function(error) {
+        if (!current()) return;
+        result.textContent = '';
+        if (error && error.rejected && error.reason === 'absent') line('web.usb.absent');
+        else if (error && error.rejected && error.reason === 'busy') line('web.firmware.busy');
+        else line('web.firmware.failed');
+    }).finally(function() {
+        window.clearTimeout(timer);
+        card.scan = null;
+        button.disabled = false;
     });
 };
 

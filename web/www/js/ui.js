@@ -648,6 +648,13 @@ Deneb.ui = {
                 '<p data-i18n="web.restart.ready">Finish all work and wait for the nozzle and bed to cool below 50 °C.</p>' +
                 '<button class="btn-warn btn-block" id="restart-button" disabled onclick="Deneb.restartPrinter()" data-i18n="web.restart.button">Restart printer</button>' +
                 '<p id="restart-result" role="status"></p></section>' +
+                '<section class="card" id="firmware-card" hidden>' +
+                '<h2 class="card-title" data-i18n="web.firmware.title">USB firmware check</h2>' +
+                '<strong id="firmware-build"></strong>' +
+                '<p data-i18n="web.firmware.info">Place files at the top of a FAT USB drive. This check installs nothing.</p>' +
+                '<button id="firmware-scan" class="btn-primary btn-block" onclick="Deneb.scanFirmware()" data-i18n="web.firmware.scan">Scan USB</button>' +
+                '<div id="firmware-result" role="status" aria-atomic="true"></div>' +
+                '<a href="#/jobs" data-i18n="web.notice.title">Printer notices</a></section>' +
                 (Deneb.releaseCard ? Deneb.releaseCard() : '') +
                 '<div class="card">' +
                 '<label class="card-title" for="lang-select" data-i18n="web.settings.language">Language</label>' +
