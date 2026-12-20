@@ -716,10 +716,21 @@ int main(int argc, char **argv)
     tick_count(1);
     assert(strcmp(screen_mgr_current_name(), screen_material_workflow.name) == 0);
     lv_obj_t *load = visible_button(locale_get("material.load_short"));
+    /* Residual heat and the commanded setpoint alone cannot confirm a probe. */
+    assert(lv_obj_has_state(load, LV_STATE_DISABLED));
+    assert(lv_obj_has_state(visible_button(locale_get("material.unload_short")), LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
+    assert(find_label(lv_screen_active(), locale_get("status.wait")));
+    observed.material_sample_ms = lv_tick_get();
+    tick_count(1);
     click(locale_get("material.unload_short"));
     assert(lv_obj_has_state(load, LV_STATE_DISABLED));
     screen_mgr_push(&screen_language);
     observed.manual_state = DENEB_MANUAL_COMPLETE;
+    lv_tick_inc(DENEB_STATUS_STALE_MS);
+    tick_count(1);
+    assert(lv_obj_has_state(load, LV_STATE_DISABLED));
+    observed.material_sample_ms = lv_tick_get();
     tick_count(1);
     assert(!lv_obj_has_state(load, LV_STATE_DISABLED));
     click(LV_SYMBOL_LEFT);
@@ -731,6 +742,7 @@ int main(int argc, char **argv)
     observed.manual_state = DENEB_MANUAL_CANCELLED;
     observed.nozzle_temp_cur = 100.0f;
     observed.nozzle_temp_set = 0;
+    observed.material_sample_ms = 0;
     observed.current_req[0] = 0;
     tick_count(1);
     click(LV_SYMBOL_LEFT);
@@ -744,6 +756,8 @@ int main(int argc, char **argv)
     click(locale_get("temp.set"));
     observed.nozzle_temp_set = 210;
     strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    tick_count(1);
+    observed.material_sample_ms = lv_tick_get();
     tick_count(1);
     load = visible_button(locale_get("material.load_short"));
     click(locale_get("material.load_short"));

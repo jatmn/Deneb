@@ -348,6 +348,14 @@ setpoint and only acknowledges the command. For `load` or `unload` both
 temperatures must equal the current setpoint and the service requires fresh
 controller feedback. Raw manual extrusion is refused.
 
+During standalone heating, `materialSampleMs` is the decimal string
+of the local monotonic time in milliseconds when the service requested
+a fresh, in-range T0 reading confirmed by the matching numbered M105 ACK.
+The touchscreen requires a probe newer than the last accepted Set and
+less than five seconds old at the tap. A missing field (including an older
+service or a full frame) clears readiness. Stop remains available. The
+service independently rechecks admission and movement at dispatch.
+
 The interactive Web API may request `feed` or `retract` with the same
 material fields, using the service host clock. Each moves only 1 mm
 at the existing material load rate. The Web server retains the request

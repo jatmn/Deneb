@@ -14,6 +14,7 @@ typedef struct {
     float bed_temp_set;
     int nozzle_temp_missing;
     int bed_temp_missing;
+    uint64_t material_sample_ms;
     float topcap_temp_cur;
     int topcap_present;
     int frame_light_pct;
