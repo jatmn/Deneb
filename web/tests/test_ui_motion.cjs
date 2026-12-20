@@ -640,6 +640,9 @@ async function settings() {
     const policyCard = fields['policy-card'] = element();
     const policyButton = fields['policy-toggle'] = element();
     const policyResult = fields['policy-result'] = element();
+    soundResult.scrollIntoView = policyResult.scrollIntoView = options => {
+        assert.equal(options.block, 'nearest');
+    };
     let formatSupported = false;
     let releaseBuilt = false;
     app.api.get = async (url) => {
@@ -713,6 +716,7 @@ async function settings() {
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(typeof finishRead, 'function');
     assert.equal(soundCard.hidden, false);
+    assert.equal(fields['ssh-card'].hidden, false, 'read-back keeps the Settings layout');
     assert.equal(soundButton.disabled, false);
     assert.equal(soundButton['aria-disabled'], 'true');
     assert.equal(app.saveTouchSound(), undefined);
@@ -765,6 +769,9 @@ async function settings() {
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(typeof finishRead, 'function');
     assert.equal(policyCard.hidden, false);
+    assert.equal(soundCard.hidden, false, 'the card above the active switch stays in place');
+    assert.equal(fields['ssh-card'].hidden, false, 'the page does not collapse below the switch');
+    assert.equal(app.saveTouchSound(), undefined);
     assert.equal(policyButton.disabled, false);
     assert.equal(policyButton['aria-disabled'], 'true');
     assert.equal(app.saveJobPolicy(), undefined);
@@ -785,6 +792,25 @@ async function settings() {
     assert.equal(policyButton['aria-pressed'], 'false');
     assert.equal(confirmations, 3);
     assert.equal(sounds.length, soundWrites, 'changing the warning policy never saves sound');
+    let expirePreference;
+    context.window.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expirePreference = fn; };
+    app.api.get = (url, signal) => new Promise((resolve, reject) => {
+        assert.equal(url, '/deneb/admin');
+        signal.addEventListener('abort', reject);
+    });
+    const stalledPreference = app.saveJobPolicy();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(policyCard.hidden, false);
+    assert.equal(policyButton['aria-disabled'], 'true');
+    expirePreference();
+    await stalledPreference;
+    assert.ok(policyCard.hidden && !retry.hidden);
+    assert.equal(policies.length, 4, 'a read timeout never repeats a write');
+    context.window.setTimeout = setTimeout;
+    app.api.get = getSettings;
+    policy = false;
+    await app.loadSettings();
+    assert.equal(policyCard.hidden, false);
     app.api.put = async () => {
         policy = null;
         return {saved: true, reject_job_warnings: true};
