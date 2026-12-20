@@ -538,10 +538,23 @@ void api_cluster_printers_get(const http_request_t *req, http_response_t *resp)
     json_obj_close(&w);
     json_key(&w, "faults");
     json_arr_open(&w);
+    const backend_cluster_fault_t *fault = backend_zmq_get_cluster_fault();
+    if (fault) {
+        json_obj_open(&w);
+        json_str(&w, "code", fault->code);
+        json_str(&w, "severity", "CRITICAL");
+        json_str(&w, "message", fault->message);
+        json_str(&w, "timestamp", fault->timestamp);
+        json_str(&w, "uuid", fault->uuid);
+        json_obj_close(&w);
+    }
     json_arr_close(&w);
     json_obj_close(&w);
     json_arr_close(&w);
-    json_len(&w);
+    if (json_len(&w) >= sizeof(buf) - 1) {
+        set_json_message(resp, 503, "Printer status too large");
+        return;
+    }
     api_http_set_body_str(resp, buf);
 }
 

@@ -7,6 +7,7 @@
 
 #include "screen_mgr.h"
 #include "backend_comm.h"
+#include "controller_fault.h"
 #include "locale.h"
 #include "ui_theme.h"
 #include "lvgl.h"
@@ -22,47 +23,6 @@ static void dismiss_btn_cb(lv_event_t *e)
 {
     (void)e;
     screen_mgr_pop();
-}
-
-/* Connect v1 stop markers and their UltiMaker 2+ Connect support codes.
- * Neither the service category nor the numerical stop ID is an ER code.
- * Match the native key and the beginning of a controller error, never a
- * mention buried in a file name, command or unrelated diagnostic. */
-static const struct fault_reference {
-    const char *key, *marker, *code, *advice;
-} references[] = {
-    {"thermal_fault", "EXTRUDER_MAXTEMP_ERROR:0", "ER201", "error.nozzle"},
-    {"thermal_fault", "EXTRUDER_MINTEMP_ERROR:0", "ER201", "error.nozzle"},
-    {"thermal_fault", "HEATER_ERROR:0", "ER202", "error.heater"},
-    {"thermal_fault", "BED_MAXTEMP_ERROR", "ER203", "error.bed"},
-    {"endstop_fault", "Z_ENDSTOP_ERROR", "ER204", "error.z"},
-    {"endstop_fault", "XY_ENDSTOP_ERROR", "ER205", "error.xy"},
-    {"marlin_fault", "POSITION_ERROR", "ER206", "error.position"},
-    {"serial_fault", "SERIAL_INPUT_TIMEOUT", "ER207", "error.serial"},
-    {"marlin_fault", "I2C_COMM_ERROR", "ER208", "error.electronics"},
-    {"marlin_fault", "PCB INIT: POWERFAIL", "ER209", "error.electronics"},
-    {"marlin_fault", "PCB INIT: HP output voltage", "ER209", "error.electronics"},
-    {"marlin_fault", "PCB INIT: Voltage level", "ER209", "error.electronics"},
-    {"marlin_fault", "PCB INIT: Unsupported board type", "ER209", "error.electronics"},
-    {"marlin_fault", "POWERFAIL line did not signal good", "ER209", "error.electronics"},
-    {"marlin_fault", "24V power check failed", "ER210", "error.power"},
-    {"marlin_fault", "I2C_BED_COMM_ERROR", "ER211", "error.sensor_link"},
-};
-
-static const struct fault_reference *fault_reference(const char *key, const char *detail)
-{
-    if (strncmp(detail, "Error:", 6))
-        return NULL;
-    const char *message = detail + 6;
-    message += strspn(message, " \t");
-    for (size_t i = 0; i < sizeof(references) / sizeof(references[0]); ++i) {
-        const struct fault_reference *ref = &references[i];
-        size_t n = strlen(ref->marker);
-        if (!strcmp(key, ref->key) && !strncmp(message, ref->marker, n) &&
-            (!message[n] || strchr(": \t\r\n!", message[n])))
-            return ref;
-    }
-    return NULL;
 }
 
 static const char *fault_help(const printer_state_t *s)
@@ -106,7 +66,7 @@ static void refresh_fault(void)
     } else if (!s->has_error) {
         show_report(locale_get("error.cleared"), "", "error.recheck");
     } else {
-        const struct fault_reference *ref = fault_reference(s->error_key, s->error_detail);
+        const deneb_controller_fault_t *ref = deneb_controller_fault(s->error_key, s->error_detail);
         if (ref) {
             char heading[sizeof(s->error_key) + 7];
             snprintf(heading, sizeof(heading), "%s  %s", ref->code, ref->key);

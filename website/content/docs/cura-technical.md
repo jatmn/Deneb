@@ -111,6 +111,14 @@ profile directly.
 
 ### Cluster API v1 (polled by Cura 5.13)
 
+The printer snapshot includes the current recognized controller fault
+(ER201–ER211) for Cura and Digital Factory. The code, short description
+and severity identify the stop without sending the controller log. The
+timestamp counts seconds since boot when Deneb first observed the fault.
+The ID stays the same while that fault remains active. A lost connection
+also clears the report, so an empty list alone does not mean the printer
+is ready.
+
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/materials` | List built-in and available saved profiles. A write-protected microSD card shows only built-ins. |
