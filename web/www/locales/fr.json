@@ -45,7 +45,7 @@
   "web.jobs.plate_waiting": "Vérifiez le plateau de l’imprimante. Confirmez le retrait sur l’écran tactile avant de relancer une impression.",
   "web.upload.busy": "Attendez que l’imprimante soit connectée et inactive.",
   "web.upload.confirm": "L’impression peut démarrer immédiatement. Le plateau est-il libre ?",
-  "web.upload.accepted": "Tâche acceptée ou déjà en attente. Vérifiez les tâches.",
+  "web.upload.accepted": "Demande reçue. Consultez le résultat dans Tâches.",
   "web.upload.space": "Espace insuffisant. Libérez de l’espace avant de réessayer.",
   "web.upload.not_sent": "Fichier non envoyé.",
   "web.upload.unknown": "Envoi non confirmé. Vérifiez les tâches avant de réessayer.",
