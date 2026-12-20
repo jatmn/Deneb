@@ -96,6 +96,8 @@
   "web.control.print": "Drucksteuerung",
   "web.control.pause": "Pause",
   "web.control.resume": "Fortsetzen",
+  "web.control.pause_unknown": "Pause nicht bestätigt. Prüfe den Drucker.",
+  "web.control.resume_unknown": "Fortsetzen nicht bestätigt. Prüfe den Drucker. War die Düse beim Pausieren aus, brich den Druck ab.",
   "web.control.cancel": "Druck abbrechen",
   "web.control.confirm_abort": "Druck wirklich abbrechen?",
   "web.light.title": "Gehäusebeleuchtung",

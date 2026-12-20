@@ -96,6 +96,8 @@
   "web.control.print": "打印控制",
   "web.control.pause": "暂停",
   "web.control.resume": "继续",
+  "web.control.pause_unknown": "暂停未确认。请检查打印机。",
+  "web.control.resume_unknown": "继续打印未确认。请检查打印机。如果暂停时喷嘴加热已关闭，请取消打印。",
   "web.control.cancel": "取消打印",
   "web.control.confirm_abort": "确定要取消打印吗？",
   "web.light.title": "机架照明",
