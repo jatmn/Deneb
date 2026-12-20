@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_status.c"
+#include "command_format.h"
 #ifndef DENEB_STATUS_ONLY
 #include "../src/screens/screen_error.c"
 #define WAIT_KEY "status.wait"
@@ -16,6 +17,9 @@ static bool translated;
 static unsigned pauses;
 static unsigned resumes;
 static unsigned stops;
+static int reply;
+static bool stopping;
+static bool lose_link;
 static unsigned flushes;
 
 #ifdef DENEB_IMAGE_ADMIN
@@ -24,6 +28,7 @@ void open_lan_history(lv_event_t *e) { (void)e; history_opens++; }
 #endif
 
 const printer_state_t *backend_get_state(void) { return &observed; }
+void backend_poll(void) { if (lose_link) observed.connected = false; }
 int backend_has_active_print_context(void)
 {
     return observed.is_printing || observed.is_paused;
@@ -33,15 +38,15 @@ deneb_print_context_flags_t backend_get_print_display_context(char *out, size_t 
     snprintf(out, size, "%s", observed.filename);
     return (deneb_print_context_flags_t){
         .has_active_context = backend_has_active_print_context(),
-        .has_stoppable_context = observed.is_printing,
+        .has_stoppable_context = backend_has_active_print_context(),
     };
 }
-int backend_has_stoppable_print_context(void) { return observed.is_printing; }
-int backend_has_abort_print_context(void) { return stops != 0; }
-int backend_is_stop_print_inflight(void) { return stops != 0; }
-int backend_pause_print(void) { pauses++; return 0; }
-int backend_resume_print(void) { resumes++; return 0; }
-int backend_stop_print(void) { stops++; return BACKEND_STOP_QUEUE_UNCLEARED; }
+int backend_has_stoppable_print_context(void) { return backend_has_active_print_context(); }
+int backend_has_abort_print_context(void) { return stopping || deneb_print_req_is_abort(observed.current_req); }
+int backend_is_stop_print_inflight(void) { return stopping; }
+int backend_pause_print(void) { pauses++; return reply; }
+int backend_resume_print(void) { resumes++; return reply; }
+int backend_stop_print(void) { stops++; stopping = reply >= 0; return reply; }
 
 const char *locale_get(const char *key)
 {
@@ -284,28 +289,95 @@ int main(void)
     assert_steady(display);
 
 #ifndef DENEB_STATUS_ONLY
+    /* A lost Pause reply and unchanged status must not both enable Pause
+     * again and erase the warning. Stop stays independent. */
+    reply = DENEB_COMMAND_UNCONFIRMED;
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    tick(display);
+    assert_label(state_label, "status.printing");
+    assert_label(file_label, "print.pause - print.unconfirmed");
+    assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
     assert(pauses == 1);
+    lose_link = true;
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    lose_link = false;
+    tick(display);
+    assert_label(state_label, "status.lost");
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    assert(!stops);
+    observed.connected = true;
+    observed.last_update_ms++;
+    tick(display);
+    assert_label(file_label, "print.pause - print.unconfirmed");
+    assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    reply = -1;
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    tick(display);
+    assert_label(file_label, "print.pause - print.failed");
+    strcpy(observed.uuid, "replacement");
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    assert(!stops);
+    tick(display);
+    assert(strstr(lv_label_get_text(file_label), "..."));
+
+    reply = 0;
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    observed.last_update_ms++;
+    tick(display);
     assert_label(state_label, "print.pausing");
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    assert(pauses == 3 && !lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    observed.last_update_ms += DENEB_STATUS_STALE_MS;
+    tick(display);
+    assert_label(file_label, "print.pause - print.unconfirmed");
+    assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    strcpy(observed.current_req, "Pausing");
+    tick(display);
+    assert_label(state_label, "status.pausing");
+    assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    strcpy(observed.current_req, "Paused");
     observed.is_printing = false;
     observed.is_paused = true;
     tick(display);
     assert_label(state_label, "status.paused");
     assert_label(pause_resume_label, "print.resume");
+    reply = -1;
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
-    assert(resumes == 1);
+    observed.last_update_ms++;
+    tick(display);
+    assert_label(file_label, "print.resume - print.failed");
+    assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    reply = 0;
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    tick(display);
+    assert(resumes == 2);
     assert_label(state_label, "print.resuming");
+    strcpy(observed.current_req, "Prepare");
     observed.is_printing = true;
     observed.is_paused = false;
+    /* A tap on the old Resume button must not become Pause. */
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    assert(pauses == 3 && resumes == 2);
     tick(display);
+    reply = DENEB_COMMAND_UNCONFIRMED;
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
-    assert(stops == 1 && lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    tick(display);
+    assert_label(file_label, "print.stop - print.unconfirmed");
+    assert_label(state_label, "status.printing");
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    assert(stops == 1);
+    observed.last_update_ms++;
+    tick(display);
+    assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    reply = BACKEND_STOP_QUEUE_UNCLEARED;
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    assert(stops == 2 && lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     assert_label(state_label, "print.stopping");
     assert_label(file_label, "print.queue_uncleared");
-#else
-    /* Simulate a backend abort without sending a UI command. */
-    stops = 1;
 #endif
+    strcpy(observed.current_req, "Abort");
     tick(display);
     assert_label(state_label, "status.cooling");
 #ifndef DENEB_STATUS_ONLY
@@ -319,7 +391,20 @@ int main(void)
     assert_label(state_label, "error.details");
 #endif
 
+#ifndef DENEB_STATUS_ONLY
+    /* Queue cleanup failed independently of aborting the print. Keep the
+     * warning through idle, then retire it for the next job. */
+    observed = (printer_state_t){.connected = true};
+    stopping = false;
+    tick(display);
+    assert_label(file_label, "print.queue_uncleared");
+    observed.is_printing = true;
+    strcpy(observed.filename, "new.gcode");
+    tick(display);
+    assert_label(file_label, "new.gcode");
+#endif
     observed = (printer_state_t){0};
+    stopping = false;
     stops = 0;
     translated = true;
     screen_mgr_rebuild_stack();

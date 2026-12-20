@@ -57,10 +57,13 @@ int backend_has_active_print_context(void) { return observed.is_printing; }
 int backend_is_ready(void) { return 1; }
 int backend_manual_action_allowed(void) { return !observed.is_printing; }
 int backend_print_start_allowed(void) { return 0; }
+void backend_poll(void) {}
+int backend_has_stoppable_print_context(void) { return observed.is_printing; }
 int backend_is_stop_print_inflight(void) { return 0; }
-int backend_pause_print(void) { return -1; }
+static unsigned pauses, stops;
+int backend_pause_print(void) { pauses++; return DENEB_COMMAND_UNCONFIRMED; }
 int backend_resume_print(void) { return -1; }
-int backend_stop_print(void) { return -1; }
+int backend_stop_print(void) { stops++; return -1; }
 int backend_send_reviewed_job(const char *path, const char *review)
 {
     (void)path;
@@ -603,6 +606,23 @@ int main(int argc, char **argv)
     unsigned visible = tick_count(8);
     assert(find_label(lv_screen_active(), "Left 2 min"));
 
+    click(locale_get("print.pause"));
+    tick_count(2);
+    assert(find_label(lv_screen_active(), "Pause - unconfirmed"));
+    assert(lv_obj_has_state(visible_button(locale_get("print.pause")), LV_STATE_DISABLED));
+    click(locale_get("print.stop"));
+    tick_count(2);
+    assert(pauses == 1 && stops == 1 && find_label(lv_screen_active(), "Stop - failed"));
+    observed.connected = false;
+    tick_count(1);
+    assert(find_label(lv_screen_active(), "Left --:--"));
+    assert(lv_obj_has_state(visible_button(locale_get("print.stop")), LV_STATE_DISABLED));
+    observed.connected = true;
+    observed.is_printing = false;
+    tick_count(1);
+    assert(!find_label(lv_screen_active(), "Stop - failed"));
+    assert(lv_obj_has_state(visible_button(locale_get("print.stop")), LV_STATE_DISABLED));
+    observed.is_printing = true;
     click(locale_get("menu.material"));
     assert(strcmp(screen_mgr_current_name(), screen_material.name) == 0);
     observed.time_left = 240;

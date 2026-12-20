@@ -174,6 +174,14 @@ and warns that the scan is incomplete. If it cannot mount the drive or
 read the directory, it hides the list. Neither error switches to local jobs.
 With no USB partition or an empty USB listing, a refresh can show local jobs.
 
+On **Status** and **Print from USB**, **Pause**, **Resume** and **Stop**
+report whether the printer accepted the request. **Failed** means the
+request could not be sent or the printer refused it. **Unconfirmed**
+means it may have acted. Check the printer and live status before trying
+again. Deneb never retries for you. **Stop** stays available during a
+pause or resume while live status allows it. If the nozzle target was off when you paused,
+the printer cannot resume. Use **Stop** to end that print.
+
 In the installed build, **Status** shows `-- / --` for a missing sensor
 reading and its target. **Temperature** shows `--` for the reading and
 keeps the slider setting visible to the right of the arrow. If the link
