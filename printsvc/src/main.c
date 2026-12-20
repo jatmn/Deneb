@@ -144,6 +144,9 @@ int main(int argc, char **argv)
 #endif
     int rc = 0;
     deneb_print_service_init(&svc);
+#ifdef DENEB_IMAGE_STORAGE
+    svc.job_policy_dir = "/etc/deneb";
+#endif
     if (deneb_diagnostics_log_open(NULL))
         fputs("deneb-printsvc: diagnostics unavailable at startup\n", stderr);
     if (stopping)

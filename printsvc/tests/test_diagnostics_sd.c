@@ -503,6 +503,7 @@ int __wrap_deneb_print_service_open_motion(deneb_print_service_t *svc)
 
 int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic_t *stop)
 {
+    assert(svc->job_policy_dir && !strcmp(svc->job_policy_dir, "/etc/deneb"));
     assert(!svc->serial_ready && !*stop && deneb_sd_log_running() == !fail_queue);
     ++status_runs;
     if (blocked_reason) {
