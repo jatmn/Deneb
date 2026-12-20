@@ -3,6 +3,8 @@
 #include "command_format.h"
 #include "ipc_zmq.h"
 #include "job_control.h"
+#include "plate.h"
+#include <inttypes.h>
 #include "pending_job.h"
 #include "print_job_review.h"
 #include "print_state_rules.h"
@@ -522,6 +524,78 @@ static void check_thumbnails(void)
     deneb_print_service_init(&svc);
 }
 
+static void check_plate(void)
+{
+    const char *job = "JOB<{\"file\":\"sample.gcode\"}";
+    char reply[256], clear[64], payload[1536], retained[128] = "";
+    deneb_backend_status_state_t state;
+    deneb_status_state_init(&state);
+    assert(!mkdir("settings", 0700));
+    assert(deneb_plate_restore(&svc, "settings") && !svc.status.plate_id);
+    long_fixture("G11\n");
+    refuse(job);
+    assert(!svc.status.plate_id && access("settings/plate-occupied", F_OK));
+    /* A valid file with no writable settings must not reach preparation. */
+    assert(!rmdir("settings"));
+    fixture(1);
+    refuse(job);
+    assert(svc.status.error.code == DENEB_ERROR_STORAGE && !svc.flow.sent_count);
+    assert(!mkdir("settings", 0700));
+    long_fixture("M105\n");
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(svc.job_check && !svc.status.plate_id && !finish_check());
+    uint64_t token = svc.status.plate_id;
+    assert(token && !access("settings/plate-occupied", F_OK));
+    snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", token);
+    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+    assert(!strstr(payload, "plateId"));
+    assert(deneb_printsvc_ipc_handle_frame(&svc, clear, reply, sizeof(reply)) < 0);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
+    assert(!svc.job_active && svc.status.plate_id == token);
+    refuse(job);
+    /* Simulate a separate service that has lost all in-memory state. */
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+    assert(deneb_plate_restore(&svc, "settings"));
+    assert(svc.status.plate_id && svc.status.plate_id != token);
+    refuse(clear);
+    refuse("PLATE_CLEAR<{}");
+    refuse("PLATE_CLEAR<{\"id\":\"18446744073709551616\"}");
+    refuse("PLATE_CLEAR<{\"id\":\"01\"}");
+    refuse(job);
+    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                          sizeof(retained), NULL, 42));
+    assert(state.plate_id == svc.status.plate_id && state.plate_id);
+    snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", state.plate_id);
+    svc.status.fault = true;
+    refuse(clear);
+    svc.status.fault = false;
+    svc.status.bed_t_set = 60;
+    refuse(clear);
+    svc.status.bed_t_set = 0;
+    svc.finish_cleanup_pending = 1;
+    refuse(clear);
+    svc.finish_cleanup_pending = 0;
+    svc.status.state = DENEB_PRINT_STATE_COMPLETE;
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, clear, reply, sizeof(reply)));
+    assert(!svc.status.plate_id && access("settings/plate-occupied", F_OK));
+    assert(!svc.flow.sent_count);
+    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                          sizeof(retained), NULL, 43));
+    assert(!state.plate_id);
+    fixture(1);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(!finish_check() && svc.status.plate_id);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
+    refuse(clear);
+    deneb_print_service_close(&svc);
+    assert(!unlink("settings/plate-occupied") && !rmdir("settings"));
+    assert(!unlink("sample.gcode"));
+    deneb_print_service_init(&svc);
+}
+
 static void check_admission(void)
 {
     const char *job = "JOB<{\"file\":\"sample.gcode\",\"uuid\":\"check\","
@@ -845,6 +919,7 @@ int main(void)
     char directory[] = "/tmp/deneb-reviewed-job-XXXXXX";
     assert(mkdtemp(directory) && !chdir(directory));
     deneb_print_service_init(&svc);
+    check_plate();
     check_queued_upload();
     check_thumbnails();
     check_admission();

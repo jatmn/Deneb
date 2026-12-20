@@ -87,6 +87,7 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     src/heater_wait.c
     src/ipc_frame.c
     src/job_check.c
+    src/plate.c
     src/job_control.c
     src/job_lifecycle.c
     src/job_streamer.c

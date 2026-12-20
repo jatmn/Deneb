@@ -70,6 +70,7 @@ typedef struct {
     unsigned int finish_drain_ticks;
     unsigned int finish_stable_reports;
     uint64_t manual_id;
+    uint64_t plate_id; /* nonzero identifies the removal confirmation */
     deneb_manual_state_t manual_state;
     int time_total;
     int time_left;
