@@ -536,17 +536,18 @@ async function firmwareSettings(app) {
     const result = fields['firmware-result'] = element();
     const api = app.api;
     const report = {signed: 0, bad_signature: 0, wrong_board: 0, stock: 0, raw: 0, legacy: 0};
-    let available = false, scans = 0;
+    let available = false, versions = false, scans = 0;
     let answer = async () => ({...report, stock: 2, signed: 1});
     app.api = {
         get: async url => {
-            if (url === '/deneb/config') return {auth_enabled: true, image_admin: true, pairing_required: true, usb_updates: available};
+            if (url === '/deneb/config') return {auth_enabled: true, image_admin: true, pairing_required: true,
+                usb_updates: available, usb_versions: versions};
             if (url === '/deneb/version') return {deneb_version: '1.2.3', image_platform: 'UM2C'};
             return api.get(url);
         },
         post(url, body, signal) {
             assert.equal(url, '/deneb/admin/usb');
-            assert.equal(body, 'updates');
+            assert.equal(body, versions ? 'versions' : 'updates');
             ++scans;
             return answer(signal);
         }
@@ -572,6 +573,30 @@ async function firmwareSettings(app) {
     assert.equal(result.firstChild.textContent, '2 × ');
     assert.equal(result.firstChild.firstChild.textContent, app.i18n.t('web.firmware.stock'));
     assert.equal(result.childNodes[2].firstChild.textContent, app.i18n.t('web.firmware.review'));
+    const split = {...report, signed: 6, older: 2, same: 1, newer: 2, unordered: 1};
+    for (const legacy of [false, true]) {
+        available = legacy;
+        versions = true;
+        await app.loadSettings();
+        assert.equal(firmware.hidden, false);
+        answer = async () => split;
+        await app.scanFirmware();
+        assert.equal(result.childNodes.length, 5);
+        for (const key of ['older', 'same', 'newer', 'unordered']) {
+            const row = result.childNodes.find(x => x.firstChild['data-i18n'] === 'web.firmware.' + key);
+            assert.equal(row.textContent, split[key] + ' × ');
+            if (key === 'older') assert.equal(row.className, 'error');
+        }
+    }
+    for (const invalid of [report, {...split, signed: 5}, {...split, newer: -1, same: 4},
+        {...split, older: '2'}, {...split, newer: 125, signed: 129}]) {
+        answer = async () => invalid;
+        await app.scanFirmware();
+        assert.equal(result.childNodes.length, 1);
+        assert.equal(result.firstChild.firstChild.textContent, app.i18n.t('web.firmware.failed'));
+    }
+    versions = false;
+    await app.loadSettings();
     for (const [reply, message] of [
         [report, 'web.firmware.empty'], [{signed: 1}, 'web.firmware.failed'],
         [{...report, signed: 128, raw: 1}, 'web.firmware.failed'],
