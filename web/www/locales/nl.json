@@ -96,6 +96,8 @@
   "web.control.print": "Afdruk bedienen",
   "web.control.pause": "Pauzeren",
   "web.control.resume": "Hervatten",
+  "web.control.pause_unknown": "Pauze niet bevestigd. Controleer de printer.",
+  "web.control.resume_unknown": "Hervatten niet bevestigd. Controleer de printer. Annuleer de afdruk als de nozzle uit stond toen je pauzeerde.",
   "web.control.cancel": "Afdruk annuleren",
   "web.control.confirm_abort": "Weet je zeker dat je de afdruk wilt annuleren?",
   "web.light.title": "Frameverlichting",
