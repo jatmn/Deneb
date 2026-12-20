@@ -844,8 +844,25 @@ async function testThumbnailUploads() {
         await withinDeadline('deneb-api preview socket did not start', () => fs.existsSync(apiSocket));
 
         const overBudget = upFilteredRgbaPng(1024, 1025, [0xff000080]);
-        const skipped = await halfClosedUpload(apiSocket, makeArchive([overBudget]), 'large-preview.ufp');
+        const archive = makeArchive([overBudget]);
+        const spool = path.join(root, 'spool');
+        const saved = path.join(spool, 'large-preview.gcode');
+        fs.mkdirSync(spool);
+        fs.writeFileSync(saved, 'earlier job\n');
+        const original = fs.statSync(saved);
+        // Deny queue registration after UFP extraction and publication.
+        fs.mkdirSync(pendingJob + '.lock');
+        const rejected = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
+        assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+        assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
+        assert.equal(fs.statSync(saved).ino, original.ino);
+        assert.equal(fs.readFileSync(saved, 'utf8'), 'earlier job\n');
+        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json.lock']);
+        assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
+        fs.rmdirSync(pendingJob + '.lock');
+        const skipped = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
         assert.match(skipped, /^HTTP\/1\.1 201 Created\r\n/);
+        assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
         assert.equal(fs.existsSync(thumbnailPath), false);
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         assert.equal(fs.readFileSync(path.join(root, 'spool/large-preview.gcode'), 'utf8'), gcode);

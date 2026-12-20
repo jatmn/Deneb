@@ -83,7 +83,7 @@ void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
     resp->prepare_print_upload = 1;
 }
 
-upload_result_t __wrap_api_print_job_commit_upload(const api_print_upload_t *upload, http_response_t *resp)
+upload_result_t __wrap_api_print_job_commit_upload(api_print_upload_t *upload, http_response_t *resp)
 {
     (void)upload;
     (void)resp;
@@ -230,15 +230,15 @@ static void swap_volume(void)
     assert(fd >= 0 && write(fd, "safe", 4) == 4 && !close(fd));
 }
 
-int __real_renameat(int from, const char *src, int to, const char *dest);
-int __wrap_renameat(int from, const char *src, int to, const char *dest)
+int __real_renameat2(int from, const char *src, int to, const char *dest, unsigned flags);
+int __wrap_renameat2(int from, const char *src, int to, const char *dest, unsigned flags)
 {
-    if (swap_during_rename)
+    if (swap_during_rename && flags == RENAME_NOREPLACE)
         swap_volume();
-    return __real_renameat(from, src, to, dest);
+    return __real_renameat2(from, src, to, dest, flags);
 }
 
-static void check_spool(int swap)
+static void check_spool(int swap, bool existing)
 {
     assert(!mkdir("card", 0700));
     api_print_upload_t upload = {
@@ -268,6 +268,10 @@ static void check_spool(int swap)
     assert(api_upload_spool_space(&(api_print_upload_t){ .volume_fd = -1 }, 4) < 0);
     int fd = open(upload.staged_gcode, O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0 && write(fd, "data", 4) == 4 && !close(fd));
+    if (existing) {
+        fd = open(JOB, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        assert(fd >= 0 && write(fd, "kept", 4) == 4 && !close(fd));
+    }
     if (swap == 1)
         swap_volume();
     swap_during_rename = swap == 2;
@@ -275,6 +279,8 @@ static void check_spool(int swap)
     if (!swap) {
         assert(api_upload_spool_stage(&other) < 0);
         api_upload_spool_release(&other);
+        if (existing)
+            assert(!api_upload_spool_rollback(&upload));
     }
     assert(!strcmp(upload.storage.dest_path, JOB));
     api_upload_spool_release(&upload);
@@ -288,12 +294,50 @@ static void check_spool(int swap)
     fd = open(JOB, O_RDONLY);
     char data[4];
     assert(fd >= 0 && read(fd, data, 4) == 4 && !close(fd));
-    assert(!memcmp(data, swap ? "safe" : "data", 4));
+    assert(!memcmp(data, swap ? "safe" : existing ? "kept" : "data", 4));
     assert(!unlink(JOB) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
     if (swap) {
+        if (existing) {
+            const char *old = "detached/" DENEB_PRINT_JOB_SPOOL_NAME "/job.gcode";
+            fd = open(old, O_RDONLY);
+            assert(fd >= 0 && read(fd, data, 4) == 4 && !close(fd));
+            assert(!memcmp(data, "kept", 4) && !unlink(old));
+        }
         assert(!rmdir("detached/" DENEB_PRINT_JOB_SPOOL_NAME));
         assert(!rmdir("detached"));
     }
+}
+
+/* Make restoration impossible. Releasing the worker must still preserve
+ * the original file for recovery and leave the blocking directory alone. */
+static void check_failed_restore(void)
+{
+    assert(!mkdir("card", 0700));
+    api_print_upload_t upload = {
+        .volume_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC),
+        .spool_fd = -1,
+        .storage = { .filename = "job.gcode", .dest_path = JOB }
+    };
+    swap_during_rename = 0;
+    assert(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload));
+    int fd = open(JOB, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0 && write(fd, "kept", 4) == 4 && !close(fd));
+    fd = open(upload.staged_gcode, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0 && !close(fd));
+    int stage = open(upload.staged_directory, O_RDONLY | O_DIRECTORY);
+    int spool = dup(upload.spool_fd);
+    assert(stage >= 0 && spool >= 0 && !api_upload_spool_publish(&upload));
+    assert(!unlink(JOB) && !mkdir(JOB, 0700));
+    assert(api_upload_spool_rollback(&upload) < 0);
+    api_upload_spool_release(&upload);
+    char data[4];
+    fd = openat(stage, "job", O_RDONLY);
+    assert(fd >= 0 && read(fd, data, 4) == 4 && !close(fd) && !memcmp(data, "kept", 4));
+    assert(!unlinkat(stage, "job", 0) && !close(stage));
+    const char *dir = strrchr(upload.staged_directory, '/');
+    assert(dir && !unlinkat(spool, dir + 1, AT_REMOVEDIR));
+    assert(!close(spool) && !close(upload.volume_fd));
+    assert(!rmdir(JOB) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
 
 int main(void)
@@ -414,8 +458,11 @@ int main(void)
     storage = DENEB_SD_READY;
     check_ufp_space(RESERVE_BLOCKS + 1, false);
     check_ufp_space(RESERVE_BLOCKS + 2, true);
-    for (int swap = 0; swap < 3; swap++)
-        check_spool(swap);
+    for (int swap = 0; swap < 3; swap++) {
+        check_spool(swap, false);
+        check_spool(swap, true);
+    }
+    check_failed_restore();
     assert(!unlink("lock") && !chdir("..") && !rmdir(tmp));
     return 0;
 }

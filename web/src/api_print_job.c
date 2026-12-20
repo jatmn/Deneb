@@ -593,19 +593,12 @@ done:
 
 void api_print_job_release_upload(const api_print_upload_t *upload)
 {
-#ifdef DENEB_IMAGE_STORAGE
     api_upload_spool_release(upload);
-#else
-    if (upload->staged_gcode[0])
-        unlink(upload->staged_gcode);
-    if (upload->staged_directory[0])
-        rmdir(upload->staged_directory);
-#endif
     if (upload->staged_thumbnail[0])
         unlink(upload->staged_thumbnail);
 }
 
-upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload,
+upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
                                   http_response_t *resp)
 {
     const deneb_print_job_upload_storage_plan_t *storage = &upload->storage;
@@ -660,19 +653,15 @@ upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload,
         uuid = generated;
     }
 
-#ifdef DENEB_IMAGE_STORAGE
     if (!upload->reprint && api_upload_spool_publish(upload) < 0) {
+#ifdef DENEB_IMAGE_STORAGE
         set_message_response(resp, 503, "Print storage unavailable");
-        return UPLOAD_RETRYABLE;
-    }
 #else
-    if (!upload->reprint && rename(upload->staged_gcode, storage->dest_path) < 0) {
         fprintf(stderr, "deneb-api: failed to save print file to %s\n", storage->dest_path);
         set_message_response(resp, 500, "Failed to save file");
+#endif
         return UPLOAD_RETRYABLE;
     }
-
-#endif
     fprintf(stderr, "deneb-api: print file at %s%s\n", storage->dest_path,
             upload->ufp_normalized ? " (extracted from UFP)" : "");
     fprintf(stderr, "deneb-api: registration request sent for %s (%s)\n",
@@ -694,11 +683,10 @@ upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload,
     if (result < 0) {
         fprintf(stderr, "deneb-api: failed to register print natively for %s\n",
                 storage->dest_path);
-#ifdef DENEB_IMAGE_STORAGE
-        if (!upload->reprint) unlinkat(upload->spool_fd, storage->filename, 0);
-#else
-        if (!upload->reprint) unlink(storage->dest_path);
-#endif
+        if (!upload->reprint && api_upload_spool_rollback(upload) < 0) {
+            set_message_response(resp, 503, "Print file cleanup failed. Check storage.");
+            return UPLOAD_RETRYABLE;
+        }
         set_message_response(resp, validation_status_code > 0 ? validation_status_code : 503,
                              validation_message[0] ? validation_message : "Failed to start print");
         return UPLOAD_RETRYABLE;

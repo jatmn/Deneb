@@ -51,6 +51,7 @@ set(DENEB_API_SOURCES
     src/api_printer.c
     src/api_validate.c
     src/api_print_job.c
+    src/upload_spool.c
     src/api_system.c
     src/api_materials.c
     src/api_cluster.c
@@ -117,7 +118,7 @@ target_include_directories(deneb-api PRIVATE ${DENEB_API_INCLUDE_DIRS})
 
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 if(DENEB_IMAGE_STORAGE)
-    target_sources(deneb-api PRIVATE src/history_queue.c src/upload_spool.c ../common/print/sd_card.c ../common/print/background_action.c)
+    target_sources(deneb-api PRIVATE src/history_queue.c ../common/print/sd_card.c ../common/print/background_action.c)
     target_compile_definitions(deneb-api PRIVATE DENEB_IMAGE_STORAGE
         DENEB_WEB_PAIR_PATH="/var/run/deneb-web-pair")
 endif()
@@ -325,7 +326,7 @@ foreach(upload_test IN ITEMS deneb-storage-upload-tests deneb-browser-storage-up
     target_link_options(${upload_test} PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route
         -Wl,--wrap=api_print_job_commit_upload -Wl,--wrap=api_print_job_release_upload
         -Wl,--wrap=deneb_print_job_file_extract_ufp_model_gcode
-        -Wl,--wrap=renameat -Wl,--wrap=fstatvfs)
+        -Wl,--wrap=renameat2 -Wl,--wrap=fstatvfs)
     target_link_libraries(${upload_test} PRIVATE m pthread)
     add_test(NAME ${upload_test} COMMAND ${upload_test})
     set_tests_properties(${upload_test} PROPERTIES TIMEOUT 5)
@@ -349,7 +350,7 @@ if(NODE_EXECUTABLE)
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_ui_motion.cjs")
     if(BUILD_HOST_STUB)
         add_executable(deneb-preview-api-fixture ${DENEB_API_SOURCES}
-            src/upload_spool.c src/api_admin.c src/upload_receipt.c src/history_queue.c
+            src/api_admin.c src/upload_receipt.c src/history_queue.c
             ../common/print/admin_settings.c
             ../common/print/sd_card.c ../common/print/background_action.c)
         target_compile_definitions(deneb-preview-api-fixture PRIVATE

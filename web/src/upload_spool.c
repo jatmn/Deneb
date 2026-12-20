@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifdef DENEB_IMAGE_STORAGE
 /* The path passed over IPC must work in the print service. Only the API's
  * private staging paths can refer to its own descriptors. */
 static bool same_directory(int fd, const char *path, dev_t device)
@@ -62,15 +63,59 @@ int api_upload_spool_stage(api_print_upload_t *upload)
     return 0;
 }
 
-int api_upload_spool_publish(const api_print_upload_t *upload)
+#endif
+
+static int destination(const api_print_upload_t *upload, const char **name)
 {
-    if (!api_upload_spool_current(upload) ||
-        renameat(AT_FDCWD, upload->staged_gcode, upload->spool_fd, upload->storage.filename) != 0)
+#ifdef DENEB_IMAGE_STORAGE
+    *name = upload->storage.filename;
+    return upload->spool_fd;
+#else
+    *name = upload->storage.dest_path;
+    return AT_FDCWD;
+#endif
+}
+
+int api_upload_spool_rollback(api_print_upload_t *upload)
+{
+    const char *name;
+    int dir = destination(upload, &name);
+    if (!upload->replaced)
+        return unlinkat(dir, name, 0);
+    if (!renameat(AT_FDCWD, upload->staged_gcode, dir, name))
+        return 0;
+
+    /* A media error must not turn release into deletion of the old copy. */
+    fprintf(stderr, "deneb-api: could not restore %s from %s: %s\n",
+            name, upload->staged_gcode, strerror(errno));
+    upload->staged_gcode[0] = '\0';
+    return -1;
+}
+
+int api_upload_spool_publish(api_print_upload_t *upload)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    if (!api_upload_spool_current(upload))
         return -1;
+#endif
+    const char *name;
+    int dir = destination(upload, &name);
+    /* Retain the previous regular file in the private staging directory
+     * until registration settles. Never fall back to destructive replacement. */
+    if (renameat2(AT_FDCWD, upload->staged_gcode, dir, name, RENAME_NOREPLACE)) {
+        struct stat st;
+        if (errno != EEXIST || fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) ||
+            !S_ISREG(st.st_mode) ||
+            renameat2(AT_FDCWD, upload->staged_gcode, dir, name, RENAME_EXCHANGE))
+            return -1;
+        upload->replaced = true;
+    }
+#ifdef DENEB_IMAGE_STORAGE
     if (!api_upload_spool_current(upload)) {
-        unlinkat(upload->spool_fd, upload->storage.filename, 0);
+        api_upload_spool_rollback(upload);
         return -1;
     }
+#endif
     return 0;
 }
 
@@ -80,6 +125,8 @@ void api_upload_spool_release(const api_print_upload_t *upload)
         unlink(upload->staged_gcode);
     if (upload->staged_directory[0])
         rmdir(upload->staged_directory);
+#ifdef DENEB_IMAGE_STORAGE
     if (upload->spool_fd >= 0)
         close(upload->spool_fd);
+#endif
 }
