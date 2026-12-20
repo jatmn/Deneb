@@ -94,7 +94,15 @@ including refusals. It does not identify a user.
   target is off and nozzle feedback matches its hot target. Confirm
   within five seconds. The control never starts heating. If the result
   is uncertain, check the printer before another request.
-  Control also shows each heater’s live reading and its active target.
+- In **Control → Frame light**, use the **Temporary brightness** slider
+  to pick a level from 0 to 100%, then choose **Set**. Moving the slider
+  alone sends nothing. **Off** requests 0% immediately. Neither action
+  changes the saved startup brightness.
+  **Last target** shows the last brightness sent to the controller.
+  A dash means the value is unavailable. If you see **Unconfirmed**,
+  check the light on the printer before trying again. Older versions
+  that lack light status hide this card.
+- **Control** also shows each heater’s live reading and its active target.
   Use the slider or enter a whole number in °C, then choose **Set**.
   The response confirms only that the printer accepted the request.
   **Cooldown** requests zero for both heaters and reports each reply
