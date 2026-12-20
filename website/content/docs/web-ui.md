@@ -38,9 +38,11 @@ The LAN request badge on the touchscreen reports recent attempts,
 including refusals. It does not identify a user.
 
 - **Settings** offers client Wi-Fi setup over Ethernet and a diagnostic
-  summary. A **Check for update** button, which looks for a newer Deneb
-  release only when you press it and never installs, has computer tests
-  but is not in any image yet. Where it looks is still to be decided.
+  summary. **Check for update** is off by default. Installed developer
+  builds can include it with `--release-check`. Each press asks
+  `https://deneb3d.dev/firmware/stable.txt` for the stable version.
+  The printer verifies the TLS certificate and hostname. The answer
+  is for display only. It never downloads or installs firmware.
 - **Jobs** shows transfer progress, in MiB sent, and what the upload is
   doing. You can cancel while the browser is sending. The printer then
   deletes the partial file. A file that arrived just before you cancelled
