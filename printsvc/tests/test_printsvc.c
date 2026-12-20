@@ -1672,6 +1672,8 @@ static void test_gcode_stream_rewrite_policy(void)
         "G1 0", "G1 1", "g01\t0", "N7G1 1*4", "n42 G0 10", "G 11", "G+010",
         "G65546", "N 7G10", "N7 1G11",
         "M302 S0", "N4m0302s0*7", "M3 02 S0", "M+302", "M65838",
+        "M290 P10", "n2m0401*4", "M405", "M406", "m407S0", "T0M401",
+        "M29E1", "M4010E-1", "M4011e-1", "M04010E-1", "M4070E-1 S0", "M3020E-1",
         "G1 X1 G10", "G1X1g011", "G1X1m302s0", "T0 M302", "M109 S205 G11",
         "G1 X1 G1 0", "G1 X1 M105", "N7M117 G10", "G1 X1 (M302 S0)",
         "M3(comment)02 S0", "(note) G11"
@@ -1684,13 +1686,15 @@ static void test_gcode_stream_rewrite_policy(void)
         deneb_gcode_stream_close(&stream);
     }
     f = fopen(path, "wb");
-    assert(f && fputs("N7G1X1*102\nN8G90*56\ng001\tX0\nG100\nG1 X123456789", f) >= 0);
+    assert(f && fputs("N7G1X1*102\nN8G90*56\ng001\tX0\nG100\nM29 E1\nM201E500\nG1 X123456789", f) >= 0);
     assert(fclose(f) == 0);
     assert(deneb_gcode_stream_open(&stream, path) == 0);
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "N7G1X1*102"));
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "N8G90*56"));
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "g001\tX0"));
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "G100"));
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "M29 E1"));
+    assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "M201E500"));
     assert(deneb_gcode_stream_next(&stream, line, 10) < 0);
     deneb_gcode_stream_close(&stream);
     f = fopen(path, "wb");
@@ -6532,6 +6536,24 @@ static void expect_controller_quiet(int fd)
     assert(read(fd, &byte, 1) < 0 && errno == EAGAIN);
 }
 
+static void test_manual_material_stop(void)
+{
+    /* The same M401 refused in a file must still reach Connect here. */
+    deneb_print_service_t svc;
+    char frame[128], reply[256];
+    int wire[2];
+    const char *stop[] = {DENEB_GCODE_STOP_MATERIAL};
+    start_active_controller_fixture(&svc, wire);
+    svc.job_active = 0;
+    svc.status.state = DENEB_PRINT_STATE_IDLE;
+    assert(deneb_command_format_gcode(stop, 1, frame, sizeof(frame)) > 0);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!deneb_gcode_control_poll(&svc));
+    expect_controller_command(wire[1], "M401");
+    close(wire[1]);
+    deneb_print_service_close(&svc);
+}
+
 static void test_standalone_heat_stop_and_fault(void)
 {
     for (int fault = 0; fault <= 1; ++fault) {
@@ -9457,6 +9479,7 @@ int main(int argc, char **argv)
     test_repeated_jobs_release_terminal_state(0, 0);
     test_repeated_jobs_release_terminal_state(0, 1);
     test_standalone_heat_stop_and_fault();
+    test_manual_material_stop();
     test_shutdown_once_per_fault();
     test_stationary_pause_wire_protocol();
     test_resume_requires_fresh_heat_confirmation();
