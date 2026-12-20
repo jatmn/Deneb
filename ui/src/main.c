@@ -367,6 +367,8 @@ int main(int argc, char *argv[])
      * a print mount held by another instance. */
     if (argc > 1 && !strncmp(argv[1], "--web-usb-", 10)) {
 #if defined(DENEB_USB_MEDIA) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+        if (argc == 3 && !strcmp(argv[1], "--web-usb-updates") && !strcmp(argv[2], "updates"))
+            return usb_web_updates_child();
         return usb_jobs_child(argc, argv);
 #else
         return 4;
