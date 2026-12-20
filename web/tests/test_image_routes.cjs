@@ -15,7 +15,10 @@ const path = require('node:path');
 const tls = require('node:tls');
 const server = require('./image_server.cjs');
 
-const [api, lighttpd, px5g] = process.argv.slice(2);
+const browsers = process.argv[2] === '--browsers';
+const [api, lighttpd, px5g] = browsers
+    ? [path.resolve(process.argv[3], 'deneb-api-upload-fixture'), 'lighttpd']
+    : process.argv.slice(2);
 const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
 const routeTable = fs.readFileSync(path.resolve(__dirname, '../src/api_http.c'), 'utf8');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-routes-'));
@@ -92,8 +95,16 @@ async function run() {
         .replace('/www/deneb', www)
         .replaceAll('/var/run/deneb-api.sock', socket)
         .replace('mod_mbedtls', px5g ? 'mod_mbedtls' : 'mod_openssl');
+    if (browsers) {
+        // Open Access in the private host fixture only. No setup or job writes.
+        fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
+        fs.cpSync(path.resolve(__dirname, '../www/locales'), path.join(root, 'locales'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'tmp/deneb-print-history.json'),
+            JSON.stringify([{ name: 'sample.gcode', state: 'error' }]));
+    }
     await start(api, [], log => log.includes('deneb-api: listening on api.sock'));
     const { port, tlsPort } = await server.startProxy(root, children, lighttpd, configure);
+    if (browsers) return require('./check_browsers.cjs')(tlsPort);
 
     // A reset or timeout bypasses parseReply. Keep the response head for
     // those failures too, never the request headers or either body.

@@ -232,7 +232,36 @@ proof yet.
 | Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** The [written model](SECURITY_MODEL.md) has a host check against the sources. Expiring bearer sessions, [revocation on a password or access change](../web/tests/test_image_https.cjs), the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. Sign-in has no rate limit and the activity record names no user. |
 | Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download and [confirmed restart](../web/tests/check_restart.cjs) exist. The host test substitutes a recorder for reboot. A manual release check is built, but no image includes it until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The Web UI has no update install or rollback. |
 | Authoritative printer identity and safe motion controls | **SOURCE + HOST, partial.** Identity comes only from `M115`. Motion follows `manual_action_allowed`, and the [jog guard](evidence/PRODUCT_PARITY_2026-12-12.md) checks temperature. |
-| Responsive, keyboard-usable, accessible presentation with readable errors across the supported browser matrix | **SOURCE, partial.** Native controls with labels, visible focus, status announcements, the system color scheme and stacked panels on small screens. No browser matrix is defined or tested. |
+| Responsive, keyboard-usable, accessible presentation with readable errors across the supported browser matrix | **SOURCE + HOST, partial.** The [browser smoke test](#optional-browser-smoke-test) checks keyboard navigation, focus, layout and translated error history in Chromium, Firefox and WebKit. Full accessibility and installed-image verification remain open. |
+
+### Optional browser smoke test
+
+Run from the repository root on Linux with the Web host build tools, Node.js
+22, lighttpd with `mod_proxy` and `mod_openssl`, OpenSSL and the browser
+system libraries. Install the optional browsers once on the host. Normal
+CTest and CI runs do not need Playwright.
+
+```sh
+npm install --prefix build/browser-tools --no-save --no-package-lock --ignore-scripts playwright@1.66.1
+build/browser-tools/node_modules/.bin/playwright install chromium firefox webkit
+```
+
+The [check](../web/tests/check_browsers.cjs) runs offline. It serves the
+generated image assets over loopback HTTPS with the host API stub, a
+temporary certificate and a saved error in the fixture's print history.
+It allows only GET requests to this server.
+
+```sh
+cmake -S web -B build/ci-web -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/ci-web --target deneb-api-upload-fixture
+NODE_PATH="$PWD/build/browser-tools/node_modules" node web/tests/test_image_routes.cjs --browsers build/ci-web
+```
+
+Expect six `PASS` lines, each giving the engine version, viewport and five
+languages. At 360×740 and 1280×800 the check reads idle status, tabs to
+Settings, opens it with Enter, confirms reformatting is disabled and changes
+the language. It opens Jobs in each language and checks the saved error
+and empty current job. A failed check exits nonzero.
 
 ## Browser languages and locale compatibility
 
