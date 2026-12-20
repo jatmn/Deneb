@@ -149,8 +149,11 @@ int main(int argc, char **argv)
         goto out;
 #ifdef DENEB_IMAGE_STORAGE
 #ifndef DENEB_PRINTSVC_STATUS_ONLY
-    if (!dry_run && !deneb_plate_restore(&svc, "/etc/deneb"))
+    if (!dry_run && !deneb_plate_restore(&svc, "/etc/deneb")) {
         fputs("deneb-printsvc: build plate record unavailable\n", stderr);
+        rc = 1;
+        goto out;
+    }
 #endif
     /* The receipt and bundled file must both match the installed verifier's
      * pin. Physical readback belongs to the separate maintenance tool. */

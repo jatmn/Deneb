@@ -347,6 +347,18 @@ static void update_file_selection_styles(void)
     }
 }
 
+#ifndef DENEB_RAM_PREVIEW
+static bool ready_to_start(void)
+{
+    if (backend_print_start_allowed())
+        return true;
+    const printer_state_t *s = backend_get_state();
+    bool occupied = s && s->connected && !s->has_error && s->plate_id;
+    lv_label_set_text(status_msg, locale_get(occupied ? "plate.title" : "material.busy"));
+    return false;
+}
+#endif
+
 static void file_click_cb(lv_event_t *e)
 {
 #ifdef DENEB_RAM_PREVIEW
@@ -375,10 +387,8 @@ static void file_click_cb(lv_event_t *e)
 #ifdef DENEB_RAM_PREVIEW
     lv_label_set_text(status_msg, "");
 #else
-    const printer_state_t *s = backend_get_state();
-    lv_label_set_text(status_msg,
-                      s && s->connected ? locale_get("print.ready")
-                                        : locale_get("material.busy"));
+    if (ready_to_start())
+        lv_label_set_text(status_msg, locale_get("print.ready"));
     fprintf(stderr, "touch-ui: file selected for print: %s (%s)\n", selected_name, selected_path);
 #endif
 }
@@ -421,10 +431,8 @@ static void start_reviewed_job(void)
         lv_label_set_text(status_msg, locale_get("print.select_first"));
         return;
     }
-    if (!backend_print_start_allowed()) {
-        lv_label_set_text(status_msg, locale_get("material.busy"));
+    if (!ready_to_start())
         return;
-    }
 
     if (backend_send_reviewed_job(selected_path, review.token) == 0) {
         lv_label_set_text_fmt(status_msg, locale_get("print.starting_fmt"),
@@ -525,7 +533,10 @@ static void confirm_job(lv_event_t *e)
 {
     (void)e;
     if (review.mismatch && preview_fd >= 0) {
-        screen_mgr_push(&screen_print_mismatch);
+        if (ready_to_start())
+            screen_mgr_push(&screen_print_mismatch);
+        else
+            screen_mgr_pop();
         return;
     }
     send_if_current();
@@ -743,9 +754,7 @@ static void review_cb(lv_event_t *e)
     else
         request_review();
 #else
-    else if (!backend_print_start_allowed())
-        lv_label_set_text(status_msg, locale_get("material.busy"));
-    else
+    else if (ready_to_start())
         screen_mgr_push(&screen_review);
 #endif
 }
