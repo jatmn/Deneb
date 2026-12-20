@@ -655,7 +655,8 @@ fi
 # 4. Installed package manifest checks.
 pkgs=$(awk '{ print $1 }' "$manifest")
 for required_pkg in ubus jsonfilter dropbear usign wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy lighttpd-mod-mbedtls px5g-mbedtls libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
-    if ! printf '%s\n' "$pkgs" | grep -Fxq "$required_pkg"; then
+    # With pipefail, grep -q can close a producer pipe before printf finishes.
+    if ! grep -Fxq "$required_pkg" <<< "$pkgs"; then
         fail "required package missing from manifest: $required_pkg"
     fi
 done
