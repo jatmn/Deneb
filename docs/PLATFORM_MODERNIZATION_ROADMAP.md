@@ -1064,9 +1064,8 @@ Three rules hold for the whole phase:
      for a trusted local network, and the trust-model statement on the site
      (Phase 4 item 9) names it. Like the rest of the Web UI, the page is
      served over HTTPS (Phase 4 item 12), so the Wi-Fi password is not sent
-     unencrypted. Setup on the touchscreen would need an
-     on-screen keyboard, which Deneb does not have; that is on the wishlist
-     of Part B.
+     unencrypted. See the on-screen keyboard row in Part B for
+     touchscreen Wi-Fi setup in client mode.
    - Telling the owner that a newer firmware exists. UltiMaker firmware
      checked for updates by itself and showed a notice. Old Deneb does not
      use that notice and does not install UltiMaker updates, and a Deneb
@@ -1130,8 +1129,6 @@ priority and no order, their details are settled when someone picks one up,
 and they are not part of the exit gate. An item gets a row in the table
 before work on it starts:
 
-- an on-screen keyboard for the touchscreen, and with it Wi-Fi setup on the
-  touchscreen;
 - more than the "Check for update" button of Part A item 3.
 
 Exit gate: the repeated comparison shows every stock function as present,
