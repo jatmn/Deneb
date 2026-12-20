@@ -10,6 +10,7 @@
 lv_font_t deneb_font_16;
 static uint32_t tick;
 static int manual_commands;
+static int launch_result;
 
 static uint32_t read_tick(void)
 {
@@ -31,8 +32,13 @@ int __wrap_system(const char *command)
     assert(!strstr(command, "deneb-df-pair-request"));
     assert(strstr(command, manual_commands < 2 ? "/usr/bin/deneb-api digital-factory connect " :
                                                 "/usr/bin/deneb-api digital-factory disconnect "));
+    if (manual_commands >= 2) {
+        char report[64];
+        read_status(report, sizeof(report));
+        assert(bridge_is_busy() && !strcmp(report, "state=disconnecting"));
+    }
     manual_commands++;
-    return 0;
+    return launch_result;
 }
 
 /* This executable doubles as the local uci process in the fixture directory. */
@@ -161,12 +167,13 @@ int main(int argc, char **argv)
     assert(manual_commands == 3);
     assert(lv_obj_has_state(connect_button, LV_STATE_DISABLED));
     assert(lv_obj_has_state(disconnect_button, LV_STATE_DISABLED));
-    write_file(DF_STATUS_FILE, "state=disconnecting\n");
+    /* The refresh can already be due as the callback returns, before
+     * the background API has run. The screen must publish its own marker. */
     const char *pending = locale_get("digital_factory.disconnect_requested");
-    expect_status(26000, false, false, pending, 7);
+    expect_status(25000, false, false, pending, 7);
+    assert(bridge_is_busy());
 
     /* Redirecting the command output clears the marker before UCI is updated. */
-    assert(mkdir(DF_LOCK_DIR, 0700) == 0);
     write_file(DF_STATUS_FILE, "");
     expect_status(27000, false, false, pending, 7);
 
@@ -175,11 +182,28 @@ int main(int argc, char **argv)
     assert(rmdir(DF_LOCK_DIR) == 0);
     expect_status(28000, true, false, offline, 8);
 
+    /* A shell launch failure cannot strand a lock or a pending status. */
+    write_file(DF_STATUS_FILE, "state=connected\n");
+    expect_status(29000, false, true, locale_get("digital_factory.status_connected"), 8);
+    launch_result = -1;
+    lv_obj_send_event(disconnect_button, LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(confirm_button, LV_EVENT_CLICKED, NULL);
+    assert(manual_commands == 4 && !bridge_is_busy());
+    assert(!strcmp(lv_label_get_text(status_label), locale_get("digital_factory.status_disconnect_failed")));
+    refresh_status();
+    assert(!lv_obj_has_state(connect_button, LV_STATE_DISABLED));
+    assert(strcmp(lv_label_get_text(status_label), pending));
+
+    /* No command may start if the marker cannot be written. */
+    assert(mkdir(DF_STATUS_FILE, 0700) == 0);
+    assert(!start_disconnect() && manual_commands == 4 && !bridge_is_busy());
+    assert(rmdir(DF_STATUS_FILE) == 0);
+
     df_destroy();
     lv_display_delete(display);
     locale_deinit();
     lv_deinit();
-    assert(unlink(DF_STATUS_FILE) == 0 && unlink("uci") == 0 && unlink("uci-calls") == 0);
+    assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
     assert(fchdir(cwd) == 0 && close(cwd) == 0 && rmdir(directory) == 0);
     return 0;
 }

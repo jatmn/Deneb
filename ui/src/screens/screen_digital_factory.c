@@ -5,6 +5,7 @@
  */
 
 #include "digital_factory_service.h"
+#include "file_write.h"
 #include "screen_mgr.h"
 #include "locale.h"
 #include "ui_theme.h"
@@ -316,6 +317,36 @@ static void cancel_cb(lv_event_t *e)
     refresh_status();
 }
 
+/* A refresh may be due before the background shell gets its first turn.
+ * Own the lock and publish the pending report before launching it. */
+static bool start_disconnect(void)
+{
+    if (mkdir(DF_LOCK_DIR, 0700) != 0)
+        return false;
+
+    FILE *marker = deneb_fopen_write(DF_STATUS_FILE, 0644);
+    if (marker) {
+        int written = fputs("state=disconnecting\n", marker);
+        int closed = fclose(marker);
+        if (written >= 0 && closed == 0 &&
+            system("exec >/tmp/deneb-df.log 2>&1 || exit 1; "
+                   "(trap 'rmdir " DF_LOCK_DIR "' 0; "
+                   "if /usr/bin/deneb-api digital-factory disconnect --timeout 10 "
+                   ">" DF_STATUS_FILE " 2>&1; then "
+                   "uci -q delete ultimaker.option.cluster_id; "
+                   "uci -q commit ultimaker; "
+                   DENEB_DF_INIT " stop; "
+                   DENEB_DF_INIT " disable; "
+                   "printf 'state=disconnected\n' >" DF_STATUS_FILE "; "
+                   "fi) &") == 0)
+            return true;
+        unlink(DF_STATUS_FILE);
+    }
+    /* The worker takes responsibility for cleanup only after launch. */
+    rmdir(DF_LOCK_DIR);
+    return false;
+}
+
 static void confirm_cb(lv_event_t *e)
 {
     (void)e;
@@ -327,18 +358,13 @@ static void confirm_cb(lv_event_t *e)
     if (lv_obj_has_state(confirm_button, LV_STATE_DISABLED))
         return;
     show_confirmation(false);
+    if (!start_disconnect()) {
+        refresh_status();
+        lv_label_set_text(status_label, locale_get(bridge_is_busy() ?
+                          "digital_factory.request_running" : "digital_factory.status_disconnect_failed"));
+        return;
+    }
     update_button_states("state=disconnecting");
-    system("(mkdir " DF_LOCK_DIR " 2>/dev/null || exit 0; "
-           "printf 'state=disconnecting\n' >/tmp/deneb-df-status; "
-           "if /usr/bin/deneb-api digital-factory disconnect --timeout 10 "
-           ">/tmp/deneb-df-status 2>&1; then "
-           "uci -q delete ultimaker.option.cluster_id; "
-           "uci -q commit ultimaker; "
-           DENEB_DF_INIT " stop; "
-           DENEB_DF_INIT " disable; "
-           "printf 'state=disconnected\n' >/tmp/deneb-df-status; "
-           "fi; "
-           "rmdir " DF_LOCK_DIR " 2>/dev/null) >/tmp/deneb-df.log 2>&1 &");
     lv_label_set_text(status_label,
                       locale_get("digital_factory.disconnect_requested"));
 }

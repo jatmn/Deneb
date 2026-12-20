@@ -190,12 +190,13 @@ navigation or safety-related actions.
    Deneb uses the native `deneb-api digital-factory` command bridge for
    status/connect/disconnect and packages `deneb-dfsvc` as the long-running
    native connector service. The current native Digital Factory screen exposes a
-   `Connect` action that starts the service and requests pairing, plus a guarded
-   two-tap `Disconnect` action when the status says a disconnectable cloud state
-   is active. Pairing, reconnect, disconnect, rename, representative remote
-   printing, and print actions have bounded target evidence for their named
-   packages. Broader client and soak coverage remains open; current blockers
-   are maintained in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+   `Connect` action that starts the service and requests pairing. For an active
+   connection or saved binding, `Disconnect` opens a warning. The upper button
+   confirms and the original tap position cancels. A changed report or busy
+   bridge disables confirmation. Pairing, reconnect, disconnect, rename,
+   representative remote printing, and print actions have bounded target
+   evidence for their named packages. Broader client and soak coverage remains
+   open. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for current blockers.
 
 7. Print-state controls
 
