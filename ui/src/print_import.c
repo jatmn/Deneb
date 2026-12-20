@@ -12,7 +12,7 @@
 #include <string.h>
 #include <sys/file.h>
 
-static bool archive_current(const print_import_t *job)
+static bool source_current(const print_import_t *job)
 {
     if (!usb_media_print_current(&job->mount, job->source) ||
         !deneb_print_job_identity_current(job->source, &job->listed))
@@ -38,21 +38,57 @@ static bool spool_current(int spool, const deneb_sd_lease_t *lease, const struct
            held.st_dev == named.st_dev && held.st_ino == named.st_ino;
 }
 
-static const char *extract_model(print_import_t *job, const deneb_sd_lease_t *lease,
-                                 int spool, int stage, const char *temporary)
+/* Match the reviewed USB identity and metadata window against the bytes
+ * actually copied. The saved review later uses the new file's identity. */
+static const char *copy_gcode(const print_import_t *job, int stage, size_t size)
+{
+    deneb_sha256_t hash;
+    if (deneb_print_job_review_init(&hash, &job->listed))
+        return "print.changed";
+    uint8_t data[8192];
+    for (size_t offset = 0; offset < size;) {
+        if (atomic_load(&job->cancel))
+            return "print.changed";
+        size_t left = size - offset;
+        ssize_t n = pread(job->source, data, left < sizeof(data) ? left : sizeof(data), (off_t)offset);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0 || write(stage, data, (size_t)n) != n)
+            return "print.import_failed";
+        if (offset < DENEB_REVIEW_BYTES) {
+            size_t header = DENEB_REVIEW_BYTES - offset;
+            deneb_sha256_update(&hash, data, (size_t)n < header ? (size_t)n : header);
+        }
+        offset += (size_t)n;
+    }
+    uint8_t digest[32];
+    char token[65];
+    deneb_sha256_final(&hash, digest);
+    deneb_sha256_hex(digest, token);
+    return strcmp(token, job->review.token) ? "print.changed" : NULL;
+}
+
+static const char *stage_model(print_import_t *job, const deneb_sd_lease_t *lease,
+                               int spool, int stage, const char *temporary, bool ufp)
 {
     /* The unzip child has its own descriptor table. Point it at the
      * worker's pinned source, never at the removable drive's pathname. */
     char archive[64], output[48];
     snprintf(archive, sizeof(archive), "/proc/%ld/fd/%d", (long)getpid(), job->source);
     snprintf(output, sizeof(output), "/proc/self/fd/%d", stage);
-    size_t size = deneb_print_job_file_ufp_model_size(archive);
+    size_t size = ufp ? deneb_print_job_file_ufp_model_size(archive) : (size_t)job->listed.st_size;
     if (!size)
         return "print.import_failed";
     if (deneb_print_spool_space(lease->volume, size) != 1)
         return "print.space";
-    if (deneb_print_job_file_extract_ufp_model_gcode(archive, output, size, &job->cancel) != DENEB_UFP_MODEL_OK)
-        return "print.import_failed";
+    if (ufp) {
+        if (deneb_print_job_file_extract_ufp_model_gcode(archive, output, size, &job->cancel) != DENEB_UFP_MODEL_OK)
+            return "print.import_failed";
+    } else {
+        const char *error = copy_gcode(job, stage, size);
+        if (error)
+            return error;
+    }
 
     struct stat validated;
     deneb_print_job_file_metadata_t meta;
@@ -63,7 +99,7 @@ static const char *extract_model(print_import_t *job, const deneb_sd_lease_t *le
     if (deneb_print_spool_space(lease->volume, 0) != 1)
         return "print.space";
     struct stat named;
-    if (!archive_current(job) || !spool_current(spool, lease, &job->approval) ||
+    if (!source_current(job) || !spool_current(spool, lease, &job->approval) ||
         fstatat(spool, temporary, &named, AT_SYMLINK_NOFOLLOW) ||
         !S_ISREG(named.st_mode) || named.st_nlink != 1 || named.st_size != (off_t)size ||
         named.st_dev != validated.st_dev || named.st_ino != validated.st_ino ||
@@ -80,17 +116,24 @@ static const char *extract_model(print_import_t *job, const deneb_sd_lease_t *le
     return NULL;
 }
 
-static const char *save_archive(print_import_t *job)
+static const char *save_job(print_import_t *job)
 {
     const char *leaf = strrchr(job->relative, '/');
     leaf = leaf ? leaf + 1 : job->relative;
-    char name[sizeof(job->saved.filename)];
-    if (!deneb_print_job_file_has_extension(leaf, ".ufp") || !print_saved_leaf(leaf) ||
-        deneb_print_job_file_replace_extension(leaf, ".gcode", name, sizeof(name)) ||
-        !deneb_print_file_is_candidate(name) ||
-        deneb_print_job_file_upload_storage_plan(name, &job->saved) || strcmp(name, job->saved.filename))
+    bool ufp = deneb_print_job_file_has_extension(leaf, ".ufp");
+    char model[sizeof(job->saved.filename)];
+    if (ufp) {
+        if (deneb_print_job_file_replace_extension(leaf, ".gcode", model, sizeof(model)))
+            return "print.import_failed";
+        leaf = model;
+    } else if (!deneb_print_job_file_has_extension(leaf, ".gcode") ||
+               job->listed.st_size <= 0 || (uintmax_t)job->listed.st_size > SIZE_MAX) {
         return "print.import_failed";
-    if (atomic_load(&job->cancel) || !archive_current(job))
+    }
+    if (!print_saved_leaf(leaf) || !deneb_print_file_is_candidate(leaf) ||
+        deneb_print_job_file_upload_storage_plan(leaf, &job->saved) || strcmp(leaf, job->saved.filename))
+        return "print.import_failed";
+    if (atomic_load(&job->cancel) || !source_current(job))
         return "print.changed";
 
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
@@ -118,7 +161,7 @@ static const char *save_archive(print_import_t *job)
     error = "print.import_failed";
     if (stage >= 0) {
         const char *temporary = strrchr(path, '/') + 1;
-        error = extract_model(job, &lease, spool, stage, temporary);
+        error = stage_model(job, &lease, spool, stage, temporary, ufp);
         struct stat leftover;
         if (!fstatat(spool, temporary, &leftover, AT_SYMLINK_NOFOLLOW) &&
             deneb_print_job_identity_current(stage, &leftover))
@@ -159,7 +202,7 @@ void *print_import_worker(void *request)
     job->card = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
     job->reader = -1;
     job->pixels = NULL;
-    job->error = save_archive(job);
+    job->error = save_job(job);
     close(job->source);
     if (!job->error && !atomic_load(&job->cancel)) {
         char proc[48];

@@ -153,16 +153,21 @@ is refused, the import reports how many were saved.
 Review the material and nozzle before confirming a USB job.
 A question mark means the file did not provide that value.
 
-On the installed build, select a USB **UFP** file, tap **Review print**
-and choose **Save G-code**. Deneb copies the model to **Saved jobs** on
-the approved microSD card. Keep both devices in place until the saved
-G-code review opens. Check the material and nozzle there before tapping
-**Start Print**. Saving alone never starts a print.
+On the installed build, select a USB file and tap **Review print**.
+For plain G-code, **Start Print** uses the USB drive directly. Leave it
+connected throughout the print.
+
+To remove the drive before printing, choose **Save G-code**. Deneb copies
+the G-code file, or extracts the model from a UFP archive, into **Saved jobs**
+on the approved microSD card. Keep both devices in place until the new
+review shows `deneb-uploads/` before the filename. You can now remove the
+USB drive. Check the material and nozzle before tapping **Start Print**.
+Saving alone never starts a print.
 
 Back cancels a copy still in progress. A completed copy stays on the card.
-The file keeps its original name with a `.gcode` extension, even when it
-came from a folder. Deneb never replaces an existing file during this
-import. If the name is taken, rename the UFP on USB and refresh the list.
+The copy keeps its filename without the USB folder path. UFP files get a
+`.gcode` extension. Deneb never replaces an existing file during this
+import. If the name is taken, rename the file on USB and refresh the list.
 
 The review shows the file's preview beside the requirements. For G-code,
 Deneb reads a PNG preview stored in the file's opening comments as

@@ -14,8 +14,6 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
-lv_font_t deneb_font_12;
-lv_font_t deneb_font_14;
 const screen_ops_t screen_material = { .name = "menu.material" };
 
 /* The review pages may only send the reviewed job. Any other command
@@ -618,7 +616,7 @@ static void check_folders(const char *pla)
     assert(!unlink("usb/Parts/Blue/model.ufp") && !rmdir("usb/Parts/Blue") && !rmdir("usb/Parts"));
 }
 
-/* Stop the worker at the second space check, after the real unzip call
+/* Stop the worker at the second space check, after the real copy
  * and metadata validation but before the file can become visible. */
 static atomic_bool hold_copy, copy_waiting;
 static int space_checks;
@@ -649,9 +647,13 @@ static void begin_copy(bool pause)
     if (!*selected_path)
         click("gear.ufp");
     click(locale_get("print.review"));
-    assert(shown("Parts/gear.ufp") && !shown(locale_get("print.start")));
+    bool archive = shown("Parts/gear.ufp");
+    assert(archive != shown(locale_get("print.start")));
     click(locale_get("print.import"));
     assert(copying && shown(locale_get("print.importing")));
+    if (!archive)
+        assert(lv_obj_has_state(lv_obj_get_parent(find_label(lv_screen_active(),
+                                locale_get("print.start"))), LV_STATE_DISABLED));
     if (pause) {
         for (int i = 0; i < 5000 && !atomic_load(&copy_waiting) && !atomic_load(&copy.done); ++i)
             usleep(1000);
@@ -668,7 +670,7 @@ static void finish_copy(const char *message)
     }
     assert(!copying && (!message || shown(locale_get(message))));
     if (message && !imported) {
-        assert(!shown(locale_get("print.start")));
+        assert(shown(locale_get("print.start")) == shown("Parts/gear.gcode"));
         click(LV_SYMBOL_LEFT);
     }
 }
@@ -786,6 +788,65 @@ static void check_import(void)
     assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("local"));
 }
 
+static void check_plain_copy(void)
+{
+    unsigned before = sent_jobs;
+    const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/gear.gcode";
+    assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700));
+    write_text("receipt", "approved");
+    FILE *file = fopen("usb/Parts/gear.gcode", "w");
+    assert(file && fputs("G1 X1\n", file) >= 0);
+    for (int i = 0; i < 24000; ++i)
+        assert(fputs("G1 X2\n", file) >= 0);
+    assert(!fclose(file));
+    screen_mgr_push(&screen_print);
+    wait_for_files();
+    click("Parts");
+    wait_for_files();
+    click("gear.gcode");
+    begin_copy(false);
+    finish_copy("print.space");
+    free_blocks = 320;
+    /* A stale review token must fail even if the FAT timestamps match. */
+    click(locale_get("print.review"));
+    review.token[0] ^= 1;
+    click(locale_get("print.import"));
+    finish_copy("print.changed");
+    assert(access(path, F_OK));
+    begin_copy(true);
+    click(locale_get("print.start"));
+    assert(sent_jobs == before && copying);
+    click(LV_SYMBOL_LEFT);
+    finish_copy(NULL);
+    assert(access(path, F_OK));
+    begin_copy(true);
+    atomic_store(&removed, true);
+    finish_copy("print.changed");
+    assert(access(path, F_OK));
+    atomic_store(&removed, false);
+    write_text(path, "existing");
+    begin_copy(false);
+    finish_copy("print.exists");
+    assert(!unlink(path));
+    begin_copy(false);
+    finish_copy("print.start");
+    assert(sent_jobs == before && shown("deneb-uploads/gear.gcode"));
+    assert(!shown(locale_get("print.import")));
+    assert(!unlink("usb/Parts/gear.gcode") && !rmdir("usb/Parts"));
+    atomic_store(&removed, true);
+    file = fopen(path, "r");
+    char line[16];
+    assert(file && fgets(line, sizeof(line), file) && !strcmp(line, "G1 X1\n"));
+    for (int i = 0; i < 24000; ++i)
+        assert(fgets(line, sizeof(line), file) && !strcmp(line, "G1 X2\n"));
+    assert(fgetc(file) == EOF && !ferror(file) && !fclose(file));
+    click(locale_get("print.start"));
+    assert(sent_jobs == before + 1 && !strcmp(sent_path, path) && strlen(sent_token) == 64);
+    screen_mgr_pop();
+    atomic_store(&removed, false);
+    assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("local") && !unlink("receipt"));
+}
+
 static void check_saved_jobs(void)
 {
     unsigned before = sent_jobs;
@@ -816,7 +877,7 @@ static void check_saved_jobs(void)
         wait_for_files();
         click("Macro Lens Cap.gcode");
         click(locale_get("print.review"));
-        assert(shown(locale_get("print.start")));
+        assert(shown(locale_get("print.start")) && !shown(locale_get("print.import")));
         if (!step) {
             assert(!rename("receipt", "old-receipt"));
             write_text("receipt", "accepted");
@@ -945,6 +1006,7 @@ static void check_pages(const char *dir)
     check_folders(pla);
     check_saved_jobs();
     check_import();
+    check_plain_copy();
     assert(forbidden == 0);
     free(red.data);
     const char *names[] = { "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",
@@ -954,14 +1016,46 @@ static void check_pages(const char *dir)
     assert(!rmdir("usb"));
 }
 
-int main(void)
+static void check_action_layout(const char *locales)
+{
+    int cwd = open(".", O_RDONLY | O_DIRECTORY);
+    assert(cwd >= 0 && !chdir(locales));
+    const char *languages[] = {"en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337"};
+    review.mismatch = true;
+    for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); i++) {
+        assert(!locale_set(languages[i]));
+        assert((!strcmp(locale_get("print.import"), "Save G-code")) == (i == 0));
+        lv_obj_t *page = render_review(true, false);
+        lv_obj_update_layout(page);
+        const char *actions[] = {"print.start", "print.import"};
+        lv_area_t buttons[2];
+        for (int n = 0; n < 2; ++n) {
+            lv_obj_t *text = find_label(page, locale_get(actions[n]));
+            assert(text);
+            lv_obj_t *button = lv_obj_get_parent(text);
+            lv_obj_get_coords(button, &buttons[n]);
+            assert(buttons[n].x1 >= 0 && buttons[n].x2 < 320 &&
+                   buttons[n].y1 >= UI_HEADER_H && buttons[n].y2 < 240);
+            assert(lv_obj_get_width(text) <= lv_obj_get_content_width(button));
+        }
+        assert(buttons[0].x2 < buttons[1].x1);
+        lv_label_set_text(copy_notice, locale_get("print.importing"));
+        lv_obj_set_hidden(copy_notice, false);
+        lv_obj_update_layout(page);
+        assert(lv_obj_get_scroll_bottom(page) <= 0);
+        close_review();
+        lv_obj_delete(page);
+    }
+    assert(!locale_set("en") && !fchdir(cwd) && !close(cwd));
+}
+
+int main(int argc, char **argv)
 {
     check_reader();
 
     static uint16_t draw_buffer[320 * 40];
     lv_init();
-    deneb_font_12 = lv_font_montserrat_12;
-    deneb_font_14 = lv_font_montserrat_14;
+    deneb_fonts_init();
     lv_display_t *display = lv_display_create(320, 240);
     assert(display && locale_init("en") == 0);
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
@@ -970,6 +1064,8 @@ int main(void)
     lv_display_set_flush_cb(display, flush_frame);
     screen_mgr_init();
     screen_mgr_push(&root);
+    assert(argc == 2);
+    check_action_layout(argv[1]);
 
     char dir[] = "print-review-XXXXXX", cwd[PATH_MAX];
     assert(mkdtemp(dir) && chdir(dir) == 0 && getcwd(cwd, sizeof(cwd)));
