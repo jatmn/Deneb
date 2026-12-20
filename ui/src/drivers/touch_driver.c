@@ -13,6 +13,20 @@
 #include "lvgl.h"
 #include "lvgl/drivers/indev/lv_evdev.h"
 
+#ifdef DENEB_TOUCH_SOUND
+#include "touch_sound.h"
+
+static void sound_on_release(lv_event_t *event)
+{
+    lv_obj_t *target = lv_event_get_param(event);
+    if (!target || lv_obj_has_state(target, LV_STATE_DISABLED)) return;
+    if (lv_indev_get_scroll_obj(lv_event_get_target(event)))
+        touch_sound_submit(SOUND_SWIPE);
+    else
+        touch_sound_submit(lv_obj_check_type(target, &lv_slider_class) ? SOUND_SLIDER : SOUND_TAP);
+}
+#endif
+
 #define TOUCH_READ_PERIOD_MS  8
 #define TOUCH_SCROLL_LIMIT_PX 6
 #define TOUCH_SCROLL_THROW    10
@@ -96,6 +110,10 @@ int touch_driver_init(void)
     lv_indev_set_scroll_limit(indev, TOUCH_SCROLL_LIMIT_PX);
     lv_indev_set_scroll_throw(indev, TOUCH_SCROLL_THROW);
     lv_indev_add_event_cb(indev, touch_marker_cb, LV_EVENT_ALL, NULL);
+#ifdef DENEB_TOUCH_SOUND
+    touch_sound_start();
+    lv_indev_add_event_cb(indev, sound_on_release, LV_EVENT_RELEASED, NULL);
+#endif
     create_touch_marker();
 
     fprintf(stderr,
@@ -123,6 +141,9 @@ void touch_driver_service_events(void)
 
 void touch_driver_deinit(void)
 {
+#ifdef DENEB_TOUCH_SOUND
+    touch_sound_stop();
+#endif
     if (indev) {
         lv_evdev_delete(indev);
         indev = NULL;
