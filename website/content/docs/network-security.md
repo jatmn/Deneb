@@ -59,6 +59,13 @@ console. Changing the SSH password under Open Access needs the same code.
 
 ## What a Web password protects
 
+On installed builds with USB browsing and the Web pages enabled,
+**Open Access** lets anyone on your network use HTTPS to browse folders
+and see print filenames on the printer's USB drive. After an idle check,
+they can save a copy to the approved microSD card. Saving a copy does
+not start a print. Set a Web password to require sign-in for browsing
+and copying.
+
 With a Web password, the Web UI's controls, its settings, the live status
 feed and the saved print history need you to sign in. The password is
 only accepted over HTTPS.
