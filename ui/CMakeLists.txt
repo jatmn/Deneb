@@ -549,6 +549,16 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-lvgl-png-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-lvgl-png-tests COMMAND deneb-lvgl-png-tests)
 
+    add_executable(deneb-transfer-header-tests tests/test_transfer_header.c
+        src/app_fonts.c src/screen_mgr.c src/locale.c src/drivers/fb_driver_stub.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
+    target_include_directories(deneb-transfer-header-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-transfer-header-tests PRIVATE DENEB_IMAGE_ADMIN LOCALE_DIR="."
+        DENEB_DF_TRANSFER_FILE="${CMAKE_CURRENT_BINARY_DIR}/transfer-fixture")
+    target_link_libraries(deneb-transfer-header-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-transfer-header-tests
+        COMMAND deneb-transfer-header-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
+
     add_executable(deneb-lvgl-compatibility-tests tests/test_lvgl_compatibility.c)
     target_include_directories(deneb-lvgl-compatibility-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_link_libraries(deneb-lvgl-compatibility-tests PRIVATE deneb-lvgl m pthread)
