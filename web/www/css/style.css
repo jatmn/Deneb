@@ -39,6 +39,8 @@ body {
     accent-color: var(--accent);
 }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#skip-nav { position: fixed; top: 6px; left: 6px; z-index: 2; }
+#skip-nav:not(:focus) { transform: translateY(-150%); }
 header, nav, .brand, .state, .toggle, .control-group, .motion-toolbar,
 .motion-step-row, .motion-presets, .motion-position, .jobs-item {
     display: flex;

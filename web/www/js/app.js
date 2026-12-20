@@ -75,7 +75,8 @@ Deneb.init = function() {
 Deneb.route = function() {
     var hash = window.location.hash || '#/status';
     var page = hash.replace('#/', '') || 'status';
-    if (Deneb.ramPreview && page !== 'about') page = 'status';
+    if (!Object.prototype.hasOwnProperty.call(Deneb.ui.pages, page) ||
+        (Deneb.ramPreview && page !== 'about')) page = 'status';
     if (Deneb.ui.pages[page]) {
         Deneb.ui.showPage(page);
         /* Load page-specific data */
