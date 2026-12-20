@@ -711,7 +711,9 @@ touch changed
     assert.equal((await remove(listed[0])).status, 409, 'must retain a pending job');
     assert.equal(commands(), 'JOB\n');
     const nextKey = JSON.parse((await reserve()).data).key;
-    assert.equal((await submit(nextKey, model, 'other.gcode')).status, 409);
+    const occupied = await submit(nextKey, model, 'other.gcode');
+    assert.equal(occupied.status, 409);
+    assert.notEqual(JSON.parse(occupied.data).outcome, 'reservation_closed');
     // Simulate a completed job before retrying after a lost response.
     fs.unlinkSync(pendingPath);
     const retry = await submit(key, model);
@@ -869,7 +871,9 @@ touch changed
         assert.match(JSON.parse(again.data).message, /unconfirmed/);
         assert.equal(commands(), before + 'JOB\n');
         fs.unlinkSync(pendingPath);
-        assert.equal((await submit(uncertain, model, cause + '.gcode')).status, 409);
+        const closedUpload = await submit(uncertain, model, cause + '.gcode');
+        assert.equal(closedUpload.status, 409);
+        assert.equal(JSON.parse(closedUpload.data).outcome, 'reservation_closed');
         assert.equal(commands(), before + 'JOB\n');
     }
     // Register real mismatches. A second browser or the panel can change

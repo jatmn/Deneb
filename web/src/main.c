@@ -682,7 +682,7 @@ static int claim_upload(const upload_request_t *request)
         const char *body = "{\"message\":\"Check previous upload\"}";
         if (status == 201 || status == 200)
             body = "{\"replayed\":true,\"accepted\":true}";
-        else if (status == 409 && request->selection[0])
+        else if (status == 409)
             body = "{\"message\":\"Check previous print\",\"outcome\":\"reservation_closed\"}";
         api_http_set_body_str(&preparation.response, body);
     }

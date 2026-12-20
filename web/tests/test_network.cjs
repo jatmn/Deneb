@@ -87,6 +87,92 @@ for (const name of ['ui', 'network'])
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/' + name + '.js'), 'utf8'), context);
 const client = context.Deneb.network;
 
+async function closedUploads() {
+    // Reload the production clients while retaining only the browser journal.
+    const reload = () => {
+        for (const name of ['api', 'network'])
+            vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/' + name + '.js'), 'utf8'), context);
+    };
+    reload();
+    location.hash = '#/jobs';
+    context.Deneb.api.setToken('fixture');
+    context.Deneb.ui.lastStatus = {connected: true, status: 'idle'};
+    const account = field('upload-account');
+    const file = {name: 'test.gcode', size: 10, arrayBuffer: async () => Buffer.from('fresh part')};
+    let issued = 0;
+    const queue = {current: null, pending: []};
+    context.fetch = async url => {
+        const data = url === '/api/v1/deneb/admin/storage' ? {free_bytes: 1000} :
+            url === '/api/v1/deneb/print_jobs' ? queue :
+            url === '/api/v1/deneb/admin/upload' ? {key: (++issued).toString().repeat(32)} : assert.fail(url);
+        return {ok: true, json: async () => data};
+    };
+    async function submit(status, response) {
+        confirmed = true;
+        field('upload-file').files = [file];
+        const count = transfers.length;
+        await context.Deneb.network.upload();
+        assert.equal(transfers.length, count + 1);
+        const xhr = transfers.at(-1);
+        xhr.status = status;
+        xhr.response = response;
+        xhr.onload();
+        return xhr.headers['Idempotency-Key'];
+    }
+    const key = await submit(503, {outcome: 'unknown'});
+    const slot = [...receipts.keys()].find(k => receipts.get(k) === key);
+    assert.match(slot, /^deneb-upload-/);
+    const other = 'deneb-reprint-fixture';
+    receipts.set(other, 'f'.repeat(32));
+    reload();
+    file.name = 'renamed.gcode';
+    const closed = {outcome: 'reservation_closed'};
+    for (const [status, data] of [[409, {}], [409, null], [200, null], [503, closed], [401, closed]]) {
+        assert.equal(await submit(status, data), key);
+        assert.ok(account.hidden);
+        assert.equal(receipts.get(slot), key);
+    }
+    assert.equal(location.hash, '#/login');
+    assert.equal(context.Deneb.api.afterLogin, '#/jobs');
+    context.Deneb.api.setToken('replacement');
+    location.hash = '#/jobs';
+    assert.equal(await submit(409, closed), key);
+    assert.equal(account.hidden, false);
+    const oldAction = account.onclick;
+    field('upload-file').onchange();
+    assert.ok(account.hidden);
+    assert.equal(await submit(409, closed), key);
+    const requests = transfers.length, prompts = questions.length;
+    await oldAction();
+    queue.pending = [{}];
+    await account.onclick();
+    queue.pending = [];
+    context.Deneb.ui.lastStatus.plate_waiting = true;
+    await account.onclick();
+    context.Deneb.ui.lastStatus.plate_waiting = false;
+    assert.equal(questions.length, prompts);
+    confirmed = false;
+    await account.onclick();
+    assert.equal(questions.at(-1), 'web.files.account_prompt\n' + file.name);
+    assert.equal(receipts.get(slot), key);
+    confirmed = true;
+    const stale = account.onclick();
+    receipts.set(slot, 'b'.repeat(32));
+    await stale;
+    assert.equal(receipts.get(slot), 'b'.repeat(32));
+    receipts.set(slot, key);
+    await account.onclick();
+    context.Deneb.network.renderTransfer();
+    assert.equal(field('upload-result').textContent, 'web.files.accounted');
+    assert.ok(account.hidden);
+    assert.equal(receipts.has(slot), false);
+    assert.equal(receipts.get(other), 'f'.repeat(32));
+    assert.equal(transfers.length, requests);
+    assert.equal(issued, 1);
+    assert.notEqual(await submit(201, {uuid: 'new job'}), key);
+    assert.equal(receipts.has(slot), false);
+}
+
 async function run() {
     assert.match(client.controls(), /type="password"/);
     // Byte counts describe the bar outside the status region, which only
@@ -326,6 +412,9 @@ async function run() {
     assert.equal(field('upload-result').textContent, 'web.upload.cancelled');
     assert.equal(field('upload-bytes').textContent, '');
     assert.equal(client.transfer, null);
+    transfers[0].status = 201;
+    transfers[0].response = {uuid: 'late'};
+    transfers[0].onload();
     file.name = 'fixture.gcode';
     await client.upload();
     assert.equal(transfers[1].headers['Idempotency-Key'], first);
@@ -353,6 +442,7 @@ async function run() {
     assert.equal(transfers[3].headers['Idempotency-Key'], first);
     assert.equal(reserved, 1);
     transfers[3].status = 201;
+    transfers[3].response = {replayed: true, accepted: true};
     transfers[3].onload();
     assert.equal(receipts.size, 0);
     assert.equal(client.lastResult, 'web.upload.accepted');
@@ -591,9 +681,9 @@ async function run() {
     assert.equal(questions.at(-1), 'web.files.account_prompt\n' + item.name);
     assert.equal(receipts.get(slot), issued);
     confirmed = true;
-    const stale = account.onclick();
+    const staleResolution = account.onclick();
     receipts.set(slot, 'f'.repeat(32));
-    await stale;
+    await staleResolution;
     assert.equal(receipts.get(slot), 'f'.repeat(32));
     receipts.set(slot, issued);
     const resolving = account.onclick();
@@ -710,4 +800,4 @@ async function run() {
     assert.equal(result.textContent, 'new visit');
 }
 
-run().catch(err => { console.error(err); process.exitCode = 1; });
+run().then(closedUploads).catch(err => { console.error(err); process.exitCode = 1; });
