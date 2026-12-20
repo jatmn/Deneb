@@ -550,6 +550,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-font-tests PRIVATE deneb-lvgl m pthread)
     file(GLOB catalogs RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/locales"
         CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.json")
+    # locale_init uses embedded English. The font test checks every default directly.
+    list(REMOVE_ITEM catalogs "en.json")
     add_test(NAME deneb-font-tests COMMAND deneb-font-tests ${catalogs}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/locales")
 
