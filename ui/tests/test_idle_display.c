@@ -121,6 +121,25 @@ int main(void)
     strcpy(status.current_req, "Prepare");
     page = "menu.status";
     assert(advance(180000) == 0xffff && taps == 1);
+
+    /* A finished job retains Complete even after both heaters cool. */
+    strcpy(status.current_req, DENEB_PRINT_REQ_COMPLETE);
+    for (unsigned home = 0; home < 2; ++home) {
+        page = home ? "app.name" : "menu.status";
+        status.nozzle_temp_cur = 50;
+        assert(advance(180000) == 0xffff);
+        status.nozzle_temp_cur = 23;
+        assert(advance(59750) == 0xffff);
+        assert(advance(250) == first);
+        assert(advance(60000) == second);
+        assert(advance(60000) == third);
+        status.bed_temp_cur = 50;
+        assert(advance(250) == 0xffff);
+        status.bed_temp_cur = 23;
+        status.nozzle_temp_missing = true;
+        assert(advance(180000) == 0xffff);
+        status.nozzle_temp_missing = false;
+    }
     lv_deinit();
     return 0;
 }

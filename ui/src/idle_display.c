@@ -41,7 +41,8 @@ static bool quiet(void)
            s->nozzle_temp_set == 0 && s->bed_temp_set == 0 &&
            s->nozzle_temp_cur >= 0 && s->nozzle_temp_cur < 50 &&
            s->bed_temp_cur >= 0 && s->bed_temp_cur < 50 &&
-           !strcmp(s->current_req, DENEB_PRINT_REQ_IDLE) && backend_print_start_allowed() &&
+           (!strcmp(s->current_req, DENEB_PRINT_REQ_IDLE) ||
+            !strcmp(s->current_req, DENEB_PRINT_REQ_COMPLETE)) && backend_print_start_allowed() &&
            !backend_is_stop_print_inflight() && !backend_has_stoppable_print_context();
 }
 
