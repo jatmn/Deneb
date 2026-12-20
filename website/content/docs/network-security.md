@@ -33,14 +33,17 @@ These need no password, even when you set one for the Web UI:
   with its name, address and an identifier made from its network
   hardware address.
 
-## Open Access, and before you finish setup
+## Before setup and in Open Access
 
 The first time you open the Web UI you choose a password or **Open
-Access**. Until you do, the printer behaves almost like Open Access.
+Access**. Until you choose, the REST API lets anyone on your network
+check status and cancel a print. It refuses other printer controls,
+print uploads and changes to Wi-Fi or SSH. **Cura can still start
+prints**, so keep the printer on a trusted network from the start.
 
 With Open Access, anyone on your network can also:
 
-- heat the bed and nozzle, move the print head, switch the lights, and
+- heat the bed and nozzle, move the print head, and
   upload, start, pause and cancel prints from a browser or a script;
 - change the Wi-Fi network the printer uses, which can take it off your
   network;
@@ -49,10 +52,6 @@ With Open Access, anyone on your network can also:
 - **switch SSH on and log in as `root` with the public default password
   `deneb`**, which gives full control of the printer. SSH is off after
   an install. Change the SSH password before you switch it on.
-
-Before setup is finished, the Wi-Fi, SSH and other settings are refused,
-but heating, moving and printing are not. This is a release blocker: no
-image will be offered while it holds unless the owner decides to keep it.
 
 Choosing a password or Open Access needs a one-use code from the printer's
 console. Changing the SSH password under Open Access needs the same code.
