@@ -62,7 +62,6 @@ const context = {
     },
     Deneb: {
         i18n: {t: key => key},
-        ui: {lastStatus: null},
         api: {
             token: 'fixture',
             async post(url, body) {
@@ -84,7 +83,8 @@ const context = {
         }
     }
 };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/network.js'), 'utf8'), context);
+for (const name of ['ui', 'network'])
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/' + name + '.js'), 'utf8'), context);
 const client = context.Deneb.network;
 
 async function run() {
@@ -318,6 +318,26 @@ async function run() {
     assert.deepEqual(directions, ['feed', 'retract']);
     assert.deepEqual(calls.at(-1), ['/deneb/admin/jog', request]);
     assert.equal(field('jog-result').textContent, 'web.jog.accepted');
+    const live = context.Deneb.ui.lastStatus;
+    const offer = client.jog(false);
+    assert.ok(field('jog-feed').disabled && field('jog-retract').disabled);
+    context.Deneb.ui.lastStatus = {...live, connected: false};
+    await offer;
+    assert.equal(calls.length, count + 1, 'no confirmation PUT after losing the printer');
+    assert.ok(field('jog-feed').disabled && field('jog-retract').disabled);
+    await client.jog(true);
+    assert.deepEqual(directions, ['feed', 'retract', 'retract']);
+    context.Deneb.ui.lastStatus = live;
+    client.updateJogControls();
+    assert.ok(!field('jog-feed').disabled && !field('jog-retract').disabled);
+    const expired = client.jog(true);
+    context.Deneb.ui.lastStatus = {...live, connected: false};
+    client.updateJogControls();
+    context.Deneb.ui.lastStatus = live;
+    client.updateJogControls();
+    await expired;
+    assert.equal(calls.length, count + 1, 'recovery must not revive an earlier jog offer');
+    assert.equal(field('jog-feed').disabled, false);
     assert.ok(!field('upload-start').disabled);
 
     // Open saved uploads, page through them and confirm only the displayed file.

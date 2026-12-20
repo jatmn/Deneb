@@ -19,6 +19,7 @@ typedef struct {
     bool bed_temp_missing;
     float topcap_temp_cur;
     bool topcap_present;
+    int frame_light_pct;
 
     float pos_x;
     float pos_y;

@@ -5,7 +5,9 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "backend_zmq.h"
@@ -14,6 +16,22 @@
 #include "pending_job_file.h"
 #include "print_job_file.h"
 #include "upload_receipt.h"
+
+/* Advance only the boot clock in the Web sign-in scenario. Leave the
+ * event loop's monotonic timeouts and real-time token expiration alone. */
+int __real_clock_gettime(clockid_t, struct timespec *);
+int __wrap_clock_gettime(clockid_t id, struct timespec *now)
+{
+    FILE *file = id == CLOCK_BOOTTIME ? fopen("login-clock-ms", "r") : NULL;
+    if (!file)
+        return __real_clock_gettime(id, now);
+    long ms;
+    if (fscanf(file, "%ld", &ms) != 1)
+        _exit(1);
+    fclose(file);
+    *now = (struct timespec){ .tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000 };
+    return 0;
+}
 
 ssize_t __real_getrandom(void *, size_t, unsigned);
 ssize_t __wrap_getrandom(void *buf, size_t len, unsigned flags)
@@ -40,6 +58,20 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
     if (unlink("fail-worker-start") == 0)
         return EAGAIN;
     return __real_pthread_create(thread, attr, start, arg);
+}
+
+/* Use the same idle check for external commands and for the backend's
+ * own pending cancellation, which bypasses linker wrapping. */
+int test_pending_idle(void)
+{
+    /* A second descriptor must not be able to claim the queue here. */
+    if (deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)
+        _exit(1);
+    if (unlink("service-busy") == 0)
+        return DENEB_COMMAND_STALE;
+    if (unlink("idle-reply-lost") == 0)
+        return DENEB_COMMAND_UNCONFIRMED;
+    return 0;
 }
 
 int __real_deneb_print_job_file_metadata_load(const char *path,
@@ -94,6 +126,14 @@ const printer_state_t *__wrap_backend_zmq_get_state(void)
 int __real_backend_zmq_send_command(const char *cmd, const char *args);
 int __wrap_backend_zmq_send_command(const char *cmd, const char *args)
 {
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !access("usb-test", F_OK)) {
+        int lock = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+        if (lock < 0 || strcmp(args, "{}")) _exit(1);
+        close(lock);
+        if (!unlink("usb-busy")) return DENEB_COMMAND_STALE;
+        if (!unlink("usb-lost")) return DENEB_COMMAND_UNCONFIRMED;
+        return 0;
+    }
     if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_COLD)) {
         if (strcmp(args, "{}") || deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0 ||
             deneb_background_action_share("./tmp/deneb-maintenance.lock") >= 0)
@@ -111,15 +151,26 @@ int __wrap_backend_zmq_send_command(const char *cmd, const char *args)
         return unlink("interrupted");
     }
     if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE)) {
-        /* A second descriptor must not be able to claim the queue here. */
-        if (deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)
-            _exit(1);
-        if (unlink("service-busy") == 0)
-            return DENEB_COMMAND_STALE;
-        if (unlink("idle-reply-lost") == 0)
-            return DENEB_COMMAND_UNCONFIRMED;
+        return test_pending_idle();
     }
     return __real_backend_zmq_send_command(cmd, args);
+}
+
+/* Exercise both sides of the access record's publication boundary. */
+int __real_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+    struct stat target, actual;
+    if (!fstat(fd, &actual)) {
+        int directory = S_ISDIR(actual.st_mode);
+        if (!stat(directory ? "." : ".web-auth.conf.tmp", &target) &&
+            actual.st_ino == target.st_ino && actual.st_dev == target.st_dev &&
+            !unlink(directory ? "fail-auth-directory-sync" : "fail-auth-file-sync")) {
+            errno = EIO;
+            return -1;
+        }
+    }
+    return __real_fsync(fd);
 }
 
 int __real_accept4(int fd, struct sockaddr *addr, socklen_t *addrlen, int flags);

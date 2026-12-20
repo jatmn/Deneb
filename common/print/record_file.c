@@ -54,7 +54,7 @@ int deneb_record_file_write(int dir, const char *name, const char *text, size_t 
         unlinkat(dir, temp, 0);
         return -1;
     }
-    return fsync(dir) ? -1 : 0;
+    return fsync(dir) ? DENEB_RECORD_FILE_UNCONFIRMED : 0;
 }
 
 int deneb_record_file_read(int dir, const char *name, char *out, size_t out_sz)
