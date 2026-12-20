@@ -3,6 +3,7 @@
 #include "api_print_job.h"
 #include "print_spool_space.h"
 #include "sd_card.h"
+#include "print_job_review.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -64,6 +65,34 @@ int api_upload_spool_stage(api_print_upload_t *upload)
 }
 
 #endif
+
+bool api_upload_spool_reprint_current(const api_print_upload_t *upload)
+{
+    /* The native JOB needs a public path, but the worker reviewed one
+     * entry in the locked spool. Require both to name that same entry. */
+    const char *name = upload->storage.filename;
+    char path[sizeof(upload->storage.dest_path)];
+    if (!*name || *name == '.' || strchr(name, '/') || strchr(name, '\\') ||
+        deneb_print_job_file_spool_path(name, path, sizeof(path)) ||
+        strcmp(path, upload->storage.dest_path))
+        return false;
+#ifdef DENEB_IMAGE_STORAGE
+    if (!api_upload_spool_current(upload))
+        return false;
+    int dir = upload->spool_fd;
+#else
+    int dir = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dir < 0)
+        return false;
+#endif
+    int fd = openat(dir, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+#ifndef DENEB_IMAGE_STORAGE
+    close(dir);
+#endif
+    bool current = fd >= 0 && deneb_print_job_identity_current(fd, &upload->original);
+    if (fd >= 0) close(fd);
+    return current;
+}
 
 static int destination(const api_print_upload_t *upload, const char **name)
 {

@@ -108,6 +108,21 @@ static void check_files(void)
     api_print_upload_t saved = { .volume_fd = open(".", O_RDONLY | O_DIRECTORY), .spool_fd = -1 };
     assert(saved.volume_fd >= 0);
     assert(api_admin_prepare_reprint(resp.file_request, &saved, &resp));
+    assert(api_upload_spool_reprint_current(&saved));
+    /* The public path still reaches the same file through this alias,
+     * but the spool is no longer the directory we locked by that name. */
+    assert(!rename(DENEB_PRINT_JOB_SPOOL_NAME, "moved"));
+    assert(!symlink("moved", DENEB_PRINT_JOB_SPOOL_NAME));
+    assert(!api_upload_spool_reprint_current(&saved));
+    assert(!unlink(DENEB_PRINT_JOB_SPOOL_NAME));
+    assert(!rename("moved", DENEB_PRINT_JOB_SPOOL_NAME));
+    strcpy(saved.storage.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/other.gcode");
+    assert(!api_upload_spool_reprint_current(&saved));
+    strcpy(saved.storage.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/part.gcode");
+    strcpy(saved.storage.filename, "./part.gcode");
+    assert(!api_upload_spool_reprint_current(&saved));
+    strcpy(saved.storage.filename, "part.gcode");
+    assert(api_upload_spool_reprint_current(&saved));
     int writer = open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY);
     assert(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB));
     inspect(resp.file_request, 503);

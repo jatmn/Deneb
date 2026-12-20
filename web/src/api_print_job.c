@@ -14,7 +14,6 @@
 #include "pending_job_registration.h"
 #include "print_action_dispatch.h"
 #include "print_job_file.h"
-#include "print_job_review.h"
 #include "print_job_summary.h"
 #include "print_state_rules.h"
 
@@ -720,12 +719,8 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
 {
     const deneb_print_job_upload_storage_plan_t *storage = &upload->storage;
     if (upload->reprint) {
-        /* Metadata came from this exact file. Recheck the public path
-         * after the worker handoff before using it in the native JOB. */
-        int fd = open(storage->dest_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-        bool current = fd >= 0 && deneb_print_job_identity_current(fd, &upload->original);
-        if (fd >= 0) close(fd);
-        if (!current || !backend_zmq_print_start_allowed() || backend_zmq_has_active_job() ||
+        if (!api_upload_spool_reprint_current(upload) ||
+            !backend_zmq_print_start_allowed() || backend_zmq_has_active_job() ||
             deneb_pending_job_file_state_default() != DENEB_PENDING_JOB_ABSENT) {
             set_message_response(resp, 409, "Check printer and refresh saved files");
             return UPLOAD_RETRYABLE;
