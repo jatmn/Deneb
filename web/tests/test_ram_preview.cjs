@@ -152,6 +152,11 @@ esac
             assert.equal(await request('GET', url), 404, url);
         for (const method of ['PUT', 'DELETE', 'POST'])
             assert.equal(await request(method, '/api/v1/print_job', {'Content-Length': 2}, '{}'), 405);
+        assert.equal(await request('GET', '/api/v1/deneb/admin'), 404);
+        assert.equal(await request('PUT', '/api/v1/deneb/admin/touch-sound', {
+            'Content-Length': 2, 'Content-Type': 'text/plain'
+        }, 'on'), 405);
+        assert.equal(fs.existsSync(path.join(cwd, 'etc/deneb/touch-sound')), false);
         for (const method of ['POST', 'PUT'])
             assert.equal(await request(method, '/api/v1/deneb/admin/restart', {
                 'Content-Length': 7, 'Content-Type': 'text/plain'

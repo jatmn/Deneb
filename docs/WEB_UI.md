@@ -65,6 +65,13 @@ Check the printer to confirm it joined the network. USB setup remains
 available. **Download redacted diagnostics** saves a local JSON file with
 connection and print state, temperatures and controller counters.
 
+When installed Web pages are visible, `GET /api/v1/deneb/admin` reports
+`touch_sound` as a boolean. A missing setting means off. `null` means
+the setting could not be read. PUT exactly `on` or `off` as plain text
+to `/api/v1/deneb/admin/touch-sound` over HTTPS to save the preference.
+The reply contains `saved: true` and the new `touch_sound` value. If the
+reply is lost or `unknown`, read settings again. The API never plays a tone.
+
 In **Jobs**, select a G-code or UFP file. Confirm **Upload and print**
 only after checking the build plate. The printer may start immediately.
 The 50 MiB request limit includes multipart headers. The card shows the
