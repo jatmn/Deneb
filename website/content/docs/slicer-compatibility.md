@@ -102,15 +102,19 @@ Computer tests read these values from files of both slicers. No printer
 has shown them yet.
 
 Before homing or heating for a print, Deneb refuses files containing
-`G10`, `G11`, `M302` or the conflicting commands `M290`, `M401`, `M405`,
+`G10`, `G11`, `M92`, `M302` or the conflicting commands `M290`, `M401`, `M405`,
 `M406` and `M407`. It reports the command and line number. For malformed
 commands it may give only the line number. Check the slicer's start and
 end G-code and profile settings, then export the job again.
 
+Remove `M92` from the slicer profile. It changes how far an axis or the
+feeder moves, even in later prints. Keep `G92 E0` in the supplied profiles.
+It resets the extrusion coordinate without changing the calibration.
+
 If the printer is configured to reject warnings, Deneb also refuses
 files with commands outside the checked set, such as `G28`, `M73` or
 `M204`, before homing or heating. It checks this policy for each new
-file. The commands listed above are always refused.
+file. Changing the warning setting never enables calibration commands.
 
 In the default **Warn** mode Deneb sends those other commands and
 writes the first one and its line to the printer's system
@@ -173,6 +177,7 @@ matches that source is not yet proven on a printer.
 <div class="deneb-chip-panel">
   <p class="deneb-chip-panel-head">Do not emit from generic printer profiles</p>
   <div class="deneb-chip-group">
+    <span class="deneb-chip deneb-chip-danger">M92</span>
     <span class="deneb-chip deneb-chip-danger">M290</span>
     <span class="deneb-chip deneb-chip-danger">M302</span>
     <span class="deneb-chip deneb-chip-danger">M401</span>
@@ -212,7 +217,7 @@ is approved for release, including the Deneb profiles above.
 4. `M104`, `M140`, `M109`, `M190`, `M106`, `M107`, `M82`, `M83`, `M400`, `G0`/`G1`, `G2`/`G3`, `G21`,
    `G90`, `G91`, and `G92` are within the current intended Deneb boundary. This is not yet
    a complete allowlist or third-party-profile proof.
-5. Do not emit `M290`, `M401`, `M405`, `M406`, `M407`, `M998`, or `M12000`-series commands
+5. Do not emit `M92`, `M290`, `M401`, `M405`, `M406`, `M407`, `M998`, or `M12000`-series commands
    from a generic printer profile.
 6. Do not add lighting, top-cap, homing, probing, or controller-configuration
    commands to ordinary print-job start/end G-code.

@@ -15,9 +15,11 @@
 
 static int m_allowed(unsigned code, deneb_gcode_source_t source)
 {
-    /* Neither source may override the minimum extrusion temperature.
+    /* M92 changes the distance per step even for subsequent jobs. Neither
+     * source may set calibration or override the cold extrusion guard.
      * Deneb still needs M401 to stop motion and cancel material. */
-    return code != 302 && (source != DENEB_GCODE_JOB || !deneb_gcode_job_collision(code));
+    return code != 92 && code != 302 &&
+           (source != DENEB_GCODE_JOB || !deneb_gcode_job_collision(code));
 }
 
 static int opcode_allowed(const char *word, deneb_gcode_source_t source)
