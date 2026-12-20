@@ -33,6 +33,25 @@ static void check_light_format(const char *format, bool has_state)
     assert(percent && !strcmp(percent, "%d%%"));
 }
 
+static void check_storage_and_notices(bool english)
+{
+    /* Formatting erases the card. Reset only removes Deneb's files from it. */
+    assert(strstr(locale_get("format.scope"), "microSD"));
+    assert(strstr(locale_get("reset.scope"), "Deneb"));
+    assert(strstr(locale_get("reset.scope"), "SD"));
+    assert(strstr(locale_get("reset.after"), "SSH"));
+    assert(strcmp(locale_get("format.confirm"), locale_get("reset.confirm")));
+    assert((!strcmp(locale_get("format.confirm"), "Erase and format")) == english);
+    assert((!strcmp(locale_get("reset.confirm"), "Erase and reset")) == english);
+    assert((!strcmp(locale_get("notice.interrupted_title"), "Print interrupted")) == english);
+    char line[256];
+    assert(!locale_format_s(line, sizeof(line), "notice.interrupted_progress_fmt", "73%"));
+    assert(strstr(line, "73%"));
+    assert(!locale_format_ss(line, sizeof(line), "notice.updated_fmt", "2.0", "1.9"));
+    const char *current = strstr(line, "2.0"), *previous = strstr(line, "1.9");
+    assert(current && previous && current < previous);
+}
+
 static void test_overlay(void)
 {
     char directory[] = "./deneb-locale-XXXXXX";
@@ -137,6 +156,7 @@ int main(int argc, char **argv)
         const char *setting = locale_get("frame_lighting.setting_fmt");
         const char *saved = locale_get("frame_lighting.status_fmt");
         const char *brightness = locale_get("frame_lighting.brightness_fmt");
+        check_storage_and_notices(english);
         check_light_format(setting, true);
         check_light_format(saved, true);
         check_light_format(brightness, false);
