@@ -35,9 +35,13 @@ static int pending_dispatch_start_allowed(void *ctx)
     return backend_zmq_print_start_allowed();
 }
 
-static int pending_dispatch_abort(void *ctx)
+static int pending_confirm_idle(void *ctx)
 {
-    return backend_zmq_send_job_action(ctx, DENEB_COMMAND_VERB_ABORT);
+    (void)ctx;
+    /* The dispatcher has matched the UUID under the queue lock. Losing a
+     * read-only reply must leave Cancel retryable, even after a lost JOB. */
+    int rc = backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}");
+    return rc == DENEB_COMMAND_UNCONFIRMED ? -1 : rc;
 }
 
 static int pending_dispatch_job(void *ctx,
@@ -52,9 +56,9 @@ static int pending_dispatch_job(void *ctx,
 int backend_zmq_send_pending_instruction(const char *uuid, const char *instruction)
 {
     deneb_pending_job_dispatch_ops_t ops = {
-        (void *)uuid,
+        NULL,
         pending_dispatch_start_allowed,
-        pending_dispatch_abort,
+        pending_confirm_idle,
         pending_dispatch_job
     };
 
@@ -78,6 +82,8 @@ int backend_zmq_send_job_action(const char *uuid, const char *verb)
 
 #ifdef DENEB_TEST_TRACE_PENDING
 #include <unistd.h>
+int test_pending_idle(void);
+
 static int trace_command(const char *command)
 {
     FILE *trace = fopen("accepted-commands", "a");
@@ -215,6 +221,8 @@ const char *backend_zmq_get_print_backend_command_url(void) { return backend_rou
 int backend_zmq_send_command(const char *cmd, const char *args)
 {
 #ifdef DENEB_TEST_TRACE_PENDING
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE))
+        return test_pending_idle();
     if (!strcmp(cmd, DENEB_COMMAND_VERB_ABORT))
         return backend_zmq_abort();
     if (!strcmp(cmd, DENEB_COMMAND_VERB_RESUME))

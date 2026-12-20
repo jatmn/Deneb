@@ -190,21 +190,22 @@ the print.
 
 ### When a job still appears pending after Continue or Cancel
 
-If the print service accepts **Continue** or **Cancel** but the cluster API
-cannot update the queue file, the action endpoint returns HTTP 200 with
+The print service can accept **Continue** or confirm idle for **Cancel**
+even if the cluster API cannot update the queue file. In that case the
+action endpoint returns HTTP 200 with
 `Command accepted. Check job status. Do not retry.` Check the printer’s
 actual state before taking further action. Acceptance alone does not confirm
 that printing has started or stopped.
 
-If the print service reply is lost or the action was already claimed, the
+If the reply to **Continue** is lost or the action was already claimed, the
 API returns HTTP 200 with `Command unconfirmed. Check job status. Do not retry.`
 The touchscreen shows **Unconfirmed. Check job status.** The printer may
 already have acted. Check its actual state before making another choice.
 
 The touchscreen and API block a second **Continue** for the same job,
-even when the printer appears idle. You can still cancel a started job.
-A sent **Cancel** blocks both commands even if its reply is lost. An
-explicit refusal because a previous check is still stopping leaves
+even when the printer appears idle. If **Cancel** passed the idle check
+but cleanup failed, both actions stay blocked. An explicit refusal
+because a previous check is still stopping leaves
 **Continue** available once that check exits. A file that fails validation
 must be corrected and uploaded again.
 
@@ -213,18 +214,17 @@ remain even after the service reports idle. Deneb keeps the claim to
 avoid starting the job twice. Check the printer and the job outcome
 before using the same recovery steps as for an unconfirmed **Continue**.
 
-If **Continue** is unconfirmed and no print starts, **Cancel** can fail
-because there is no active print to cancel. The touchscreen cannot clear
-this entry. Wait until the original request has settled and verify that
-the printer is idle and the same job is still queued. Only then can a
-local client clear the queue with `DELETE /cluster-api/v1/print_jobs/{uuid}`.
-**This request aborts a matching active print.** Never
-automate this step or use it while the job status is uncertain.
+If no print starts, wait for the original request to settle and verify
+that the printer is idle. You can then choose **Cancel** on the matching
+touchscreen prompt or in Cura. Deneb asks the print service to confirm
+idle before removing the queued job. A busy reply returns HTTP 409.
+A missing reply returns HTTP 503. Both leave the entry queued. Check
+the printer and refresh the job list before trying again.
 
-Before clearing a queue entry, Deneb checks with the print service. If
-the printer became busy, the request returns HTTP 409. If the service
-cannot confirm its state, it returns HTTP 503. In both cases the entry
-stays queued. Check the printer before deciding what to do next.
+A local client can also clear a queued job with
+`DELETE /cluster-api/v1/print_jobs/{uuid}`. **Both Cura Cancel and DELETE
+abort a matching active print.** Never automate a retry or use either
+while the job status is uncertain.
 
 Use the UUID from the upload reply or the cluster job list. Deneb assigns
 one if the upload has no usable job ID. Give each new job a distinct ID.

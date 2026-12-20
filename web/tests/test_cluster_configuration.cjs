@@ -102,25 +102,28 @@ async function checkPendingActions(socketPath, tmp) {
     assert.ok(JSON.parse(fs.readFileSync(file))[0].configuration_changes_handled);
     // Cancel an independent job that has never received Continue.
     queue(3, material);
+    const refused = path.join(tmp, 'refuse-idle-abort');
+    mark(refused);
     mark(marker);
     assert.deepEqual(await action('cancel'), warning);
+    fs.unlinkSync(refused); // An idle ABORT would have consumed this flag.
     assertAbsent(marker);
     assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
     assert.deepEqual(await action('continue'), unknown);
     assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
     assert.deepEqual(await action('cancel'), unknown);
-    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT']);
+    assert.deepEqual(accepted(), ['JOB', 'JOB']);
     queue(4, material);
     assert.deepEqual(await action('continue'), {message: 'OK'});
     assert.deepEqual(await action('continue'), unknown);
-    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB']);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB']);
 
     queue(5, material);
     mark(path.join(tmp, 'block-stop-cleanup'));
     const cancel = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"abort"', 200);
     assert.match(cancel.message, /Cancel accepted. Queue not cleared/);
     assert.deepEqual(await action('continue'), unknown);
-    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT']);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB', 'ABORT']);
 
     queue(6, material);
     mark(path.join(tmp, 'block-stop-cleanup'));
@@ -134,28 +137,36 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(await action('continue'), unknown);
     assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
-    mark(lost);
-    assert.deepEqual(await action('cancel'), unknown);
-    assert.deepEqual(await action('cancel'), unknown);
+    // An unanswered idle check is safe to repeat. The earlier start is not.
+    const idleLost = path.join(tmp, 'idle-reply-lost');
+    mark(idleLost);
+    assert.equal((await action('cancel', 503)).message, 'Failed to cancel print');
+    assertAbsent(idleLost);
+    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
     assert.deepEqual(await action('continue'), unknown);
-    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT', 'ABORT', 'JOB', 'ABORT']);
+    assert.deepEqual(await action('cancel'), {message: 'OK'});
+    assertAbsent(file);
+    assert.equal(fs.statSync(file + '.lock').size, 0);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB', 'ABORT', 'ABORT', 'JOB']);
 
-    // Lost Continue, then Cancel refused because there is no active print.
+    // The service can be busy even while Cura's snapshot still says idle.
     queue(8, material);
     mark(lost);
     assert.deepEqual(await action('continue'), unknown);
-    const refused = path.join(tmp, 'refuse-idle-abort');
-    mark(refused);
-    assert.equal((await action('cancel', 503)).message, 'Failed to cancel print');
-    assertAbsent(refused);
+    const queued = fs.readFileSync(file);
+    const claims = fs.readFileSync(file + '.lock');
+    const busy = path.join(tmp, 'service-busy');
+    mark(busy);
+    await action('cancel', 409);
+    assertAbsent(busy);
+    assert.deepEqual(fs.readFileSync(file), queued);
+    assert.deepEqual(fs.readFileSync(file + '.lock'), claims);
     assert.deepEqual(await action('continue'), unknown);
     const beforeClear = accepted();
-    assert.equal(beforeClear.length, 9);
+    assert.equal(beforeClear.length, 7);
     assert.equal(beforeClear.at(-1), 'JOB');
     // The Web snapshot is idle, but the service may already be preparing
     // the job. A busy service or lost confirmation must preserve the claim.
-    const queued = fs.readFileSync(file);
-    const claims = fs.readFileSync(file + '.lock');
     for (const [flag, status] of [['service-busy', 409], ['idle-reply-lost', 503]]) {
         const check = path.join(tmp, flag);
         mark(check);
