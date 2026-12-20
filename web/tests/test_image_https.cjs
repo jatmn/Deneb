@@ -690,14 +690,23 @@ touch changed
             assert.equal(JSON.parse(lost.data).outcome, 'unknown');
             assert.equal((await decision(next, 'continue')).status, 503);
         } else {
+            if (action === 'cancel') {
+                for (const condition of ['service-busy', 'idle-reply-lost']) {
+                    fs.writeFileSync(path.join(root, condition), '');
+                    assert.equal((await decision(next, action)).status, 409);
+                    assert.equal((await review()).conflict_id, next);
+                }
+                fs.writeFileSync(path.join(root, 'refuse-idle-abort'), '');
+            }
             assert.equal((await decision(next, action)).status, 200);
+            if (action === 'cancel') fs.unlinkSync(path.join(root, 'refuse-idle-abort'));
             assert.equal((await decision(next, action)).status, 409);
             assert.equal((await review()).conflict_id, undefined);
         }
         if (action !== 'cancel') fs.unlinkSync(pendingPath);
         else assert.equal(fs.existsSync(pendingPath), false);
     }
-    assert.equal(commands(), beforeReview + 'ABORT\nJOB\nJOB\n');
+    assert.equal(commands(), beforeReview + 'JOB\nJOB\n');
     assert.equal((await release('check', false)).status, 403);
     assert.equal((await release('https://other.invalid')).status, 400);
     assert.equal((await release('check\x00')).status, 400);

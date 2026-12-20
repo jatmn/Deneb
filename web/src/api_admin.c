@@ -248,6 +248,27 @@ static bool maintenance_idle(void)
            !s->native_active && !deneb_status_state_has_abort_context(s, 0);
 }
 
+static int conflict_start_allowed(void *ctx)
+{
+    (void)ctx;
+    return maintenance_idle();
+}
+
+static int conflict_start(void *ctx, const deneb_print_job_start_plan_t *plan)
+{
+    (void)ctx;
+    return backend_zmq_send_job(plan);
+}
+
+static int conflict_cancel(void *ctx)
+{
+    (void)ctx;
+    /* No active job to abort. While the dispatcher holds the queue lock,
+     * require a fresh idle reply before it removes the reviewed record.
+     * A lost read-only reply leaves the cancellation safe to retry. */
+    return backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}") == 0 ? 0 : -1;
+}
+
 void api_admin_conflict(const http_request_t *req, http_response_t *resp)
 {
     if (!allowed(req, resp)) return;
@@ -265,7 +286,14 @@ void api_admin_conflict(const http_request_t *req, http_response_t *resp)
         return;
     }
     /* Never fall back to an active-job command if the queue changes. */
-    int rc = backend_zmq_resolve_conflict(&shown, !strcmp(req->body + 65, "continue"));
+    const deneb_pending_job_dispatch_ops_t ops = {
+        .start_allowed = conflict_start_allowed,
+        .send_abort = conflict_cancel,
+        .send_job = conflict_start,
+    };
+    int rc = deneb_pending_job_dispatch_conflict(&shown,
+        !strcmp(req->body + 65, "continue") ? DENEB_PRINT_REQ_PREPARE : DENEB_COMMAND_VERB_ABORT,
+        &ops);
     if (rc == DENEB_COMMAND_UNCONFIRMED || rc == DENEB_PENDING_CONFLICT_CLEANUP_FAILED) {
         resp->status_code = 503;
         api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
