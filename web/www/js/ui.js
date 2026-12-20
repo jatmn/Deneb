@@ -424,6 +424,13 @@ Deneb.ui = {
             data.frame_light_pct >= -1 && data.frame_light_pct <= 100;
     },
 
+    showLightValue: function(slider) {
+        var percent = slider.value + '%';
+        this.readout('light-value', percent);
+        if (slider.getAttribute('aria-valuetext') !== percent)
+            slider.setAttribute('aria-valuetext', percent);
+    },
+
     updateFrameLight: function(data) {
         var card = document.getElementById('light-card');
         if (!card) return;
@@ -434,7 +441,7 @@ Deneb.ui = {
         var slider = document.getElementById('light-slider');
         if (known && !slider.dataset.edited) {
             slider.value = String(data.frame_light_pct);
-            this.readout('light-value', slider.value + '%');
+            this.showLightValue(slider);
         }
         var disabled = !available || !!Deneb.lightPending;
         this.setDisabled(slider, disabled);
@@ -584,27 +591,32 @@ Deneb.ui = {
                 '<div class="card-title" data-i18n="web.control.temperature">Temperature</div>' +
                 '<div class="heat">' +
                 '<label for="nozzle-val"><span id="nozzle-label" data-i18n="web.control.set_nozzle">Nozzle (°C)</span> ' +
-                '<strong><span id="nozzle-temp">--</span>°C<span id="nozzle-target"></span></strong></label>' +
-                '<input type="range" class="input" id="nozzle-slider" min="0" max="260" value="0" aria-labelledby="nozzle-label" oninput="document.getElementById(\'nozzle-val\').value=this.value">' +
-                '<input type="number" inputmode="numeric" class="input" id="nozzle-val" min="0" max="260" value="0" required oninput="if(this.validity.valid)document.getElementById(\'nozzle-slider\').value=this.value">' +
+                '<strong id="nozzle-reading"><span id="nozzle-temp">--</span>°C<span id="nozzle-target"></span></strong></label>' +
+                '<input type="range" class="input" id="nozzle-slider" min="0" max="260" value="0" ' +
+                'aria-labelledby="nozzle-label" aria-describedby="nozzle-reading" oninput="document.getElementById(\'nozzle-val\').value=this.value">' +
+                '<input type="number" inputmode="numeric" class="input" id="nozzle-val" min="0" max="260" value="0" required ' +
+                'aria-labelledby="nozzle-label" aria-describedby="nozzle-reading" oninput="if(this.validity.valid)document.getElementById(\'nozzle-slider\').value=this.value">' +
                 '<button class="btn-primary" id="nozzle-set" aria-labelledby="nozzle-set nozzle-label" onclick="Deneb.setNozzle()" data-i18n="web.control.set">Set</button>' +
                 '<span id="nozzle-result" role="status"></span>' +
                 '<label for="bed-val"><span id="bed-label" data-i18n="web.control.set_bed">Bed (°C)</span> ' +
-                '<strong><span id="bed-temp">--</span>°C<span id="bed-target"></span></strong></label>' +
-                '<input type="range" class="input" id="bed-slider" min="0" max="110" value="0" aria-labelledby="bed-label" oninput="document.getElementById(\'bed-val\').value=this.value">' +
-                '<input type="number" inputmode="numeric" class="input" id="bed-val" min="0" max="110" value="0" required oninput="if(this.validity.valid)document.getElementById(\'bed-slider\').value=this.value">' +
+                '<strong id="bed-reading"><span id="bed-temp">--</span>°C<span id="bed-target"></span></strong></label>' +
+                '<input type="range" class="input" id="bed-slider" min="0" max="110" value="0" ' +
+                'aria-labelledby="bed-label" aria-describedby="bed-reading" oninput="document.getElementById(\'bed-val\').value=this.value">' +
+                '<input type="number" inputmode="numeric" class="input" id="bed-val" min="0" max="110" value="0" required ' +
+                'aria-labelledby="bed-label" aria-describedby="bed-reading" oninput="if(this.validity.valid)document.getElementById(\'bed-slider\').value=this.value">' +
                 '<button class="btn-primary" id="bed-set" aria-labelledby="bed-set bed-label" onclick="Deneb.setBed()" data-i18n="web.control.set">Set</button>' +
                 '<span id="bed-result" role="status"></span>' +
                 '</div>' +
                 '<button class="btn-block" onclick="Deneb.cmdCooldown()" data-i18n="web.control.cooldown">Cooldown</button>' +
                 '</div>' +
                 '<div class="card" id="light-card" hidden>' +
-                '<div class="card-title" id="light-title" data-i18n="web.light.title">Frame light</div>' +
-                '<span data-i18n="web.light.target">Last target</span> <strong id="light-target">—</strong>' +
-                '<label for="light-slider"><span data-i18n="web.light.level">Temporary brightness</span> ' +
+                '<h2 class="card-title" id="light-title" data-i18n="web.light.title">Frame light</h2>' +
+                '<span id="light-target-label" data-i18n="web.light.target">Last target</span> <strong id="light-target">—</strong>' +
+                '<label for="light-slider"><span id="light-label" data-i18n="web.light.level">Temporary brightness</span> ' +
                 '<strong id="light-value">50%</strong></label>' +
                 '<input type="range" class="input" id="light-slider" min="0" max="100" value="50" disabled ' +
-                'oninput="this.dataset.edited=1;Deneb.ui.readout(\'light-value\',this.value+\'%\')">' +
+                'aria-labelledby="light-label" aria-describedby="light-target-label light-target" aria-valuetext="50%" ' +
+                'oninput="this.dataset.edited=1;Deneb.ui.showLightValue(this)">' +
                 '<div class="control-group">' +
                 '<button id="light-off" aria-labelledby="light-off light-title" disabled onclick="Deneb.setLight(true)" data-i18n="web.light.off">Off</button>' +
                 '<button id="light-set" class="btn-primary" aria-labelledby="light-set light-title" disabled onclick="Deneb.setLight(false)" data-i18n="web.control.set">Set</button>' +
