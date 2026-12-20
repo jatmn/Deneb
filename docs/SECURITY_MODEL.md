@@ -158,7 +158,7 @@ touchscreen does not show the code.
 | REST printer writes | Cancellation only | Anyone | Session |
 | Saved print history | Refused | Anyone | Session |
 | Interrupted-print and update notices: read or dismiss | Anyone | Anyone | Session |
-| Administration: Wi-Fi, SSH on or off, diagnostics, free storage, saved uploads, USB print files, update check, upload reservation, extruder jog, microSD reformat, restart | Refused | Anyone | Session |
+| Administration: Wi-Fi, SSH on or off, touch sound, diagnostics, free storage, saved uploads, USB print files, update check, upload reservation, extruder jog, microSD reformat, restart | Refused | Anyone | Session |
 | Set the Web password or choose Open Access | Pairing code | Pairing code | Session |
 | Change the SSH password | Refused | Pairing code | Session |
 
@@ -240,7 +240,8 @@ administration. They also need HTTPS and a finished setup.
 <!-- check-security-model:admin-routes -->
 | Route | What it does |
 | --- | --- |
-| `GET /api/v1/deneb/admin` | SSH state and SD card layout |
+| `GET /api/v1/deneb/admin` | SSH state, SD card layout, restart availability and touch sound |
+| `PUT /api/v1/deneb/admin/touch-sound` | Save the touchscreen feedback preference on the visible installed Web UI. Never plays a tone |
 | `PUT /api/v1/deneb/admin/ssh` | Switch SSH on or off |
 | `PUT /api/v1/deneb/admin/password` | Change the SSH `root` password |
 | `PUT /api/v1/deneb/admin/wifi` | Join another Wi-Fi network. Refused during a print |

@@ -404,7 +404,10 @@ async function checkRecovery(app) {
     const commands = [];
     const record = async (path, body) => { commands.push([path, body]); };
     app.api = {
-        put: record, request: (method, path, body) => record(path, body),
+        put: record, request: async (method, path, body) => {
+            await record(path, body);
+            return {message: 'OK'};
+        },
         pollStatus() {}, jog: (axis, step) => record(axis, step)
     };
     fields['nozzle-slider'] = {value: '200'};
@@ -426,11 +429,53 @@ async function checkRecovery(app) {
     await app.cmdCooldown();
     assert.deepEqual(commands.map(([, body]) => body.temperature ?? body), ['abort', 0, 0]);
 
+    const feedback = fields['print-command-result'] = {};
     ui.updateStatus(running);
+    const pausing = app.cmd('pause');
+    assert.ok(fields['pause-print-btn'].disabled);
     app.cmd('pause');
     app.cmd('resume');
+    await pausing;
+    assert.equal(feedback.textContent, '');
     ui.updateStatus({...running, status: 'paused', is_paused: true});
-    app.cmd('resume');
+    await app.cmd('resume');
+    const send = app.api.request;
+    const paused = {...running, status: 'paused', is_paused: true};
+    for (const refuse of [async () => { throw Error('503'); }, async () => ({})]) {
+        app.api.request = refuse;
+        await app.cmd('resume');
+        ui.updateStatus(paused);
+        assert.equal(feedback.textContent, app.i18n.t('web.control.resume_unknown'));
+        assert.ok(!fields['resume-print-btn'].disabled);
+    }
+    ui.updateStatus(running);
+    assert.equal(feedback.textContent, '');
+    let expire;
+    context.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expire = fn; return 42; };
+    context.clearTimeout = id => assert.equal(id, 42);
+    app.api.request = (method, path, action, signal) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Error('deadline')));
+    });
+    const stalled = app.cmd('pause');
+    expire();
+    await stalled;
+    assert.equal(feedback.textContent, app.i18n.t('web.control.pause_unknown'));
+    const superseded = app.cmd('pause');
+    let cancelled = false;
+    app.api.request = async (method, path, action) => {
+        cancelled = action === 'abort';
+        return {message: 'OK'};
+    };
+    app.cmdAbort();
+    assert.ok(cancelled);
+    assert.ok(fields['pause-print-btn'].disabled);
+    assert.equal(feedback.textContent, '');
+    expire();
+    await superseded;
+    assert.equal(feedback.textContent, '');
+    context.setTimeout = setTimeout;
+    context.clearTimeout = clearTimeout;
+    app.api.request = send;
     ui.updateStatus(idle);
     await app.setNozzle();
     await app.setBed();
@@ -587,6 +632,10 @@ async function settings() {
     let read = 0;
     const updates = [];
     let ssh = false;
+    let sound;
+    const soundCard = fields['sound-card'] = element();
+    const soundButton = fields['sound-toggle'] = element();
+    const soundResult = fields['sound-result'] = element();
     let formatSupported = false;
     let releaseBuilt = false;
     app.api.get = async (url) => {
@@ -597,7 +646,7 @@ async function settings() {
         }
         assert.equal(url, '/deneb/admin');
         read++;
-        return {ssh, data_mib: 4096, logs_mib: 256, format: formatSupported};
+        return {ssh, touch_sound: sound, data_mib: 4096, logs_mib: 256, format: formatSupported};
     };
     app.api.put = async (url, value) => {
         updates.push([url, value]);
@@ -625,6 +674,61 @@ async function settings() {
     context.window.location.protocol = 'https:';
     await app.loadSettings();
     assert.equal(fields['ssh-card'].hidden, false);
+    assert.ok(soundCard.hidden);
+    await app.saveTouchSound();
+    assert.equal(updates.length, 0);
+    sound = null;
+    await app.loadSettings();
+    assert.ok(soundCard.hidden && !retry.hidden);
+    sound = false;
+    await app.loadSettings();
+    assert.equal(soundCard.hidden, false);
+    assert.equal(soundButton['aria-pressed'], 'false');
+    Object.assign(context.window, {AbortController, setTimeout, clearTimeout});
+    const put = app.api.put;
+    const sounds = [];
+    app.api.put = async (url, value) => {
+        sounds.push([url, value]);
+        if (value === 'off') throw new Error('lost');
+        sound = true;
+        return {saved: true, touch_sound: sound};
+    };
+    const getSettings = app.api.get;
+    let finishRead;
+    app.api.get = async url => {
+        if (url === '/deneb/admin') await new Promise(resolve => { finishRead = resolve; });
+        return getSettings(url);
+    };
+    const soundWrite = app.saveTouchSound();
+    // Native disabling or hiding the focused switch drops keyboard focus.
+    assert.equal(soundButton.disabled, false);
+    assert.equal(soundButton['aria-disabled'], 'true');
+    assert.equal(app.saveTouchSound(), undefined);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof finishRead, 'function');
+    assert.equal(soundCard.hidden, false);
+    assert.equal(soundButton.disabled, false);
+    assert.equal(soundButton['aria-disabled'], 'true');
+    assert.equal(app.saveTouchSound(), undefined);
+    finishRead();
+    await soundWrite;
+    app.api.get = getSettings;
+    assert.equal(soundButton['aria-disabled'], 'false');
+    assert.equal(soundButton['aria-pressed'], 'true');
+    assert.equal(soundResult.textContent, app.i18n.t('web.ssh.saved'));
+    await app.saveTouchSound();
+    assert.equal(soundResult.textContent, app.i18n.t('web.ssh.unknown'));
+    assert.equal(soundButton['aria-pressed'], 'true');
+    assert.deepEqual(sounds, [['/deneb/admin/touch-sound', 'on'], ['/deneb/admin/touch-sound', 'off']]);
+    sound = null;
+    await app.saveTouchSound();
+    assert.ok(soundCard.hidden && !retry.hidden);
+    assert.equal(app.saveTouchSound(), undefined);
+    sound = false;
+    await app.loadSettings();
+    assert.equal(soundButton['aria-disabled'], 'false');
+    assert.equal(soundButton['aria-pressed'], 'false');
+    app.api.put = put;
     // A build without the release switch has no route, so no button.
     assert.equal(release.hidden, true);
     app.checkRelease();

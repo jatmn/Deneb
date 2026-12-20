@@ -1258,11 +1258,12 @@ writes it, so every incremental build is one step away from a full build.
 `built` for a full build, `build-cache` for an incremental one, or
 `work-dir` for a work directory that was built in before).
 
-In `.github/workflows/image.yml`, pull requests get incremental builds from
-the tree that the newest full build on `main` saved. A push to `main` gets a
-full build and saves its tree. A manual run is a full build unless it asks
-for an incremental one. With the caches off it builds everything from the
-pin (owner decision, 2026-12-11).
+In `.github/workflows/image.yml`, pull requests targeting `main` get
+incremental builds from the tree that the newest full build on `main` saved
+(stacked PRs targeting other branches wait until retargeted to `main`). A push
+to `main` gets a full build and saves its tree. A manual run is a full build
+unless it asks for an incremental one. With the caches off it builds everything
+from the pin (owner decision, 2026-12-11).
 
 A pull request that changes `openwrt-pin.sh`, a patch or any input
 to the panel driver cannot use the tree of `main`. Its first build builds the kernel

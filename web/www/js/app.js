@@ -107,7 +107,7 @@ Deneb.showPairing = function(data) {
 };
 
 Deneb.settingsRead = 0;
-Deneb.loadSettings = function() {
+Deneb.loadSettings = function(savedSoundCard) {
     var toggle = document.getElementById('auth-toggle');
     if (!toggle || Deneb.savingAccess) return;
     var read = ++Deneb.settingsRead;
@@ -115,6 +115,8 @@ Deneb.loadSettings = function() {
     toggle.disabled = true;
     retry.hidden = true;
     var ssh = document.getElementById('ssh-card');
+    var sound = document.getElementById('sound-card');
+    if (sound && sound !== savedSoundCard) sound.hidden = true;
     var restart = document.getElementById('restart-card');
     if (restart) restart.hidden = true;
     var release = document.getElementById('release-card');
@@ -141,6 +143,15 @@ Deneb.loadSettings = function() {
         if (release) release.hidden = data.release_check !== true;
         return Deneb.api.get('/deneb/admin').then(function(state) {
             if (!current()) return;
+            if (sound && typeof state.touch_sound === 'boolean') {
+                var buttonSound = document.getElementById('sound-toggle');
+                buttonSound.setAttribute('aria-pressed', String(state.touch_sound));
+                buttonSound.setAttribute('aria-disabled', 'false');
+                buttonSound.disabled = false;
+                sound.hidden = false;
+            } else if (state.touch_sound === null) {
+                retry.hidden = false;
+            }
             if (restart && state.restart === true) {
                 restart.hidden = false;
                 Deneb.updateRestart();
@@ -239,6 +250,37 @@ Deneb.restartPrinter = function() {
     }).finally(function() {
         Deneb.restartBusy = false;
         Deneb.updateRestart();
+    });
+};
+
+Deneb.saveTouchSound = function() {
+    var card = document.getElementById('sound-card');
+    var toggle = document.getElementById('sound-toggle');
+    if (!card || card.hidden || !toggle || toggle.disabled || Deneb.savingAccess ||
+            toggle.getAttribute('aria-disabled') === 'true' ||
+            window.location.protocol !== 'https:') return;
+    var result = document.getElementById('sound-result');
+    var enabled = toggle.getAttribute('aria-pressed') !== 'true';
+    var controller = new window.AbortController();
+    var timer = window.setTimeout(function() { controller.abort(); }, 10000);
+    Deneb.settingsRead++;
+    // Keep the switch focusable while the write and read-back block repeat input.
+    Deneb.savingAccess = true;
+    toggle.setAttribute('aria-disabled', 'true');
+    result.textContent = Deneb.i18n.t('web.files.busy');
+    return Deneb.api.put('/deneb/admin/touch-sound', enabled ? 'on' : 'off', controller.signal).then(function(data) {
+        if (!data || data.saved !== true || data.touch_sound !== enabled) throw Error();
+        result.textContent = Deneb.i18n.t('web.ssh.saved');
+    }).catch(function(error) {
+        result.textContent = Deneb.i18n.t(error && error.rejected ? 'web.settings.retry' : 'web.ssh.unknown');
+    }).finally(function() {
+        window.clearTimeout(timer);
+        Deneb.savingAccess = false;
+        // Read the shared preference again. An ambiguous write is never replayed.
+        return Deneb.loadSettings(card);
+    }).finally(function() {
+        // An unavailable preference stays hidden until a successful retry.
+        if (toggle.getAttribute('aria-disabled') === 'true') card.hidden = true;
     });
 };
 
@@ -354,13 +396,30 @@ Deneb.loadJobs = function() {
 /* Commands */
 Deneb.cmd = function(action) {
     if (!Deneb.ui.printActionAllowed(action)) return;
-    Deneb.api.request('PUT', '/print_job/state', action).then(function() {
+    var command = Deneb.printCommand = {action: action, pending: true, state: Deneb.ui.lastStatus.status};
+    var request = new window.AbortController();
+    var timer = setTimeout(function() { request.abort(); }, 10000);
+    Deneb.ui.updateMotionState();
+    return Deneb.api.request('PUT', '/print_job/state', action, request.signal).then(function(reply) {
+        command.accepted = reply && reply.message === 'OK';
+    }).catch(function() {
+        // A refusal and a lost reply can both leave the action unconfirmed.
+        command.accepted = false;
+    }).finally(function() {
+        clearTimeout(timer);
+        command.pending = false;
+        if (command.accepted || command.superseded) Deneb.printCommand = null;
+        if (Deneb.ui.currentPage === 'control') Deneb.ui.updateMotionState();
         Deneb.api.pollStatus();
     });
 };
 
 Deneb.cmdAbort = function() {
     if (confirm(Deneb.i18n.t('web.control.confirm_abort') || 'Cancel the print?')) {
+        // Never wait for Pause or Resume before sending Cancel.
+        if (Deneb.printCommand && Deneb.printCommand.pending) Deneb.printCommand.superseded = true;
+        else Deneb.printCommand = null;
+        if (Deneb.ui.currentPage === 'control') Deneb.ui.updateMotionState();
         Deneb.api.request('PUT', '/print_job/state', 'abort').then(function(reply) {
             if (reply && reply.message && reply.message !== 'OK')
                 Deneb.ui.showError(reply.message);

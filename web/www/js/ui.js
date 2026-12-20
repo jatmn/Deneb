@@ -424,6 +424,16 @@ Deneb.ui = {
 
     updateMotionState: function() {
         var data = this.lastStatus || {};
+        var command = Deneb.printCommand;
+        if (command && !command.pending && this.hasTelemetry(data) && data.status !== command.state)
+            command = Deneb.printCommand = null;
+        var feedback = '';
+        if (command && !command.superseded) {
+            if (command.pending) feedback = Deneb.i18n.t('web.heat.sending');
+            else feedback = Deneb.i18n.t(command.action === 'pause' ?
+                'web.control.pause_unknown' : 'web.control.resume_unknown');
+        }
+        this.readout('print-command-result', feedback);
         this.updateTemperatures(data);
         this.readout('motion-pos-x', this.position(data, 'x'));
         this.readout('motion-pos-y', this.position(data, 'y'));
@@ -492,6 +502,7 @@ Deneb.ui = {
 
     printActionAllowed: function(action) {
         var data = this.lastStatus;
+        if (Deneb.printCommand && Deneb.printCommand.pending) return false;
         return this.controlsAvailable(data) &&
             ((action === 'pause' && data.status === 'printing' && !data.is_paused) ||
              (action === 'resume' && data.status === 'paused'));
@@ -613,7 +624,7 @@ Deneb.ui = {
                 '<button id="pause-print-btn" disabled onclick="Deneb.cmd(\'pause\')" data-i18n="web.control.pause">Pause</button>' +
                 '<button id="resume-print-btn" disabled onclick="Deneb.cmd(\'resume\')" data-i18n="web.control.resume">Resume</button>' +
                 '<button class="btn-warn" onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel</button>' +
-                '</div></div>' +
+                '</div><span id="print-command-result" role="status"></span></div>' +
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.control.temperature">Temperature</div>' +
                 '<div class="heat">' +
@@ -704,6 +715,11 @@ Deneb.ui = {
                 '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
                 '</div>' +
                 (Deneb.network ? Deneb.network.controls() : "") +
+                '<section class="card" id="sound-card" hidden>' +
+                '<div class="toggle"><span id="sound-label" data-i18n="web.sound.label">Touch sounds</span>' +
+                '<button id="sound-toggle" disabled aria-pressed="false" aria-labelledby="sound-label" onclick="Deneb.saveTouchSound()"></button></div>' +
+                '<p data-i18n="web.sound.help">Play a short tone for taps, swipes and slider changes on the printer.</p>' +
+                '<p id="sound-result" role="status"></p></section>' +
                 '<section class="card" id="ssh-card" hidden>' +
                 '<div class="card-title">SSH</div>' +
                 '<div class="toggle">' +

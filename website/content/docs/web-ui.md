@@ -55,6 +55,10 @@ including refusals. It does not identify a user.
   summary. A **Check for update** button, which looks for a newer Deneb
   release only when you press it and never installs, has computer tests
   but is not in any image yet. Where it looks is still to be decided.
+  **Touch sounds** controls the printer's feedback tones for taps, swipes
+  and slider changes. The switch starts off after installation or factory
+  reset. It shares the touchscreen setting and survives a restart. Reopen
+  Settings to see a change made on the printer.
 - **Jobs** shows transfer progress, in MiB sent, and what the upload is
   doing. You can cancel while the browser is sending. The printer then
   deletes the partial file. A file that arrived just before you cancelled
@@ -143,6 +147,12 @@ including refusals. It does not identify a user.
   The response confirms only that the printer accepted the request.
   **Cooldown** requests zero for both heaters and reports each reply
   separately. If either reply is unconfirmed, check the touchscreen.
+  While **Pause** or **Resume** waits for a reply, **Cancel Print**
+  stays available. If the printer refuses the request or no reply arrives
+  within ten seconds, Control shows an unconfirmed message and continues
+  to display live status. Check the printer before trying again. If the
+  nozzle target was off when you paused, the printer cannot resume.
+  Use **Cancel Print** to end that job.
 
 <div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
   <div class="deneb-arch-node">
