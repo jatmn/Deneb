@@ -171,7 +171,10 @@ touchscreen does not show the code.
 
 - A session comes from signing in with the Web password over HTTPS. It
   lasts 30 days. The API keeps the eight newest in memory, and a restart
-  of the API ends them all. Changing the password does not end them.
+  of the API ends them all. Changing the Web password or switching access
+  mode ends previous sessions and live feeds. Setup issues a fresh token.
+  The API discards Web print uploads awaiting dispatch. Already dispatched
+  actions and Cura uploads continue.
 - The Web password is stored as a SHA-256 crypt hash in
   `/etc/deneb/web-auth.conf` (mode `0600`). An MD5 Digest hash of the
   same password is stored for UltiMaker API compatibility.
@@ -356,7 +359,6 @@ Part B goal of knowing who controls the printer remotely is not met.
   unconfigured or in Open Access, and taking SSH in Open Access until the
   default password changes.
 - Password guessing: there is no attempt limit or lockout.
-- A session that outlives a password change.
 - A first visit to a certificate the user did not compare.
 - Programs on the printer: the loopback buses have no credentials.
 - Anyone with the Digital Factory account while the connector is paired.

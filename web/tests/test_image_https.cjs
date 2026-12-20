@@ -798,9 +798,42 @@ touch changed
     assert.ok(audit.length <= 8192 && audit.length % 64 === 0);
     for (const line of audit.trimEnd().split('\n'))
         assert.match(line, /^\d+ (denied|routed) (settings|printer|cluster|job) (post|put|delete) *$/);
-    const event = await request(true, '/api/v1/deneb/events?token=' + encodeURIComponent(token));
+    const events = '/api/v1/deneb/events?token=';
+    const event = await request(true, events + encodeURIComponent(token), 'GET', '', {}, true, true);
     assert.equal(event.status, 200);
     assert.match(event.data, /^data: /);
+    const second = await request(true, auth, 'POST', body, web);
+    assert.equal(second.status, 200);
+    const otherSession = { Authorization: 'Bearer ' + JSON.parse(second.data).token };
+    const next = JSON.stringify({ password: randomBytes(16).toString('hex') });
+    assert.equal((await request(true, setup, 'POST', next, web)).status, 401);
+    fs.writeFileSync(path.join(root, 'short-random-read'), '');
+    const failedChange = await request(true, setup, 'POST', next, { ...web, ...session });
+    assert.equal(failedChange.status, 503);
+    assert.equal(JSON.parse(failedChange.data).token, undefined);
+    assert.equal((await request(true, jobs, 'GET', '', session)).status, 200);
+    assert.equal((await request(true, jobs, 'GET', '', otherSession)).status, 200);
+    assert.equal(event.res.destroyed, false);
+
+    const changed = await request(true, setup, 'POST', next, { ...web, ...session });
+    assert.equal(changed.status, 200);
+    const replacement = { Authorization: 'Bearer ' + JSON.parse(changed.data).token };
+    for (const old of [session, otherSession])
+        assert.equal((await request(true, jobs, 'GET', '', old)).status, 401);
+    assert.equal((await request(true, events + token)).status, 401);
+    assert.equal((await request(true, jobs, 'GET', '', replacement)).status, 200);
+    assert.equal((await request(true, auth, 'POST', body, web)).status, 401);
+    assert.equal((await request(true, auth, 'POST', next, web)).status, 200);
+    await until(() => event.res.destroyed, 'prior live status feed stayed open');
+
+    // Restoring password protection must not restore tokens issued before
+    // or during Open Access, even when the stored password is reused.
+    const unlocked = await request(true, setup, 'POST', JSON.stringify(open), { ...web, ...replacement });
+    assert.equal(unlocked.status, 200);
+    assert.equal((await request(true, jobs)).status, 200);
+    assert.equal(await pair({ auth_required: true }, issue()), 200);
+    assert.equal((await request(true, jobs, 'GET', '', replacement)).status, 401);
+    assert.equal((await request(true, events + JSON.parse(unlocked.data).token)).status, 401);
     assert.equal((await request(true, cluster)).data, '[]');
 }
 

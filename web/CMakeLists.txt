@@ -359,7 +359,7 @@ if(NODE_EXECUTABLE)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_WIFI_PROFILE)
         target_include_directories(deneb-api-upload-fixture PRIVATE tests/fake-uci)
         target_link_options(deneb-api-upload-fixture PRIVATE
-            -Wl,--wrap=pthread_create -Wl,--wrap=upload_finish
+            -Wl,--wrap=pthread_create -Wl,--wrap=upload_finish -Wl,--wrap=getrandom
             -Wl,--wrap=deneb_print_job_file_metadata_load
             -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
