@@ -171,6 +171,7 @@ void backend_zmq_get_printer_status_response(
     status->pos_y = state.pos_y;
     status->pos_z = state.pos_z;
     status->connected = state.connected;
+    status->plate_waiting = state.connected && state.plate_id;
     status->is_printing = state.is_printing;
     status->is_paused = state.is_paused;
     status->has_error = state.has_error;
@@ -200,7 +201,7 @@ int backend_zmq_has_active_job(void)
 }
 int backend_zmq_print_start_allowed(void)
 {
-    return !deneb_status_state_manual_busy(&state) &&
+    return !state.plate_id && !deneb_status_state_manual_busy(&state) &&
         deneb_print_start_allowed(state.connected, state.has_error,
                                      state.is_paused, state.is_printing);
 }
@@ -466,6 +467,7 @@ static bool status_fields_changed(const printer_state_t *prev)
            state.nozzle_temp_missing != prev->nozzle_temp_missing ||
            state.bed_temp_missing != prev->bed_temp_missing ||
            state.print_interrupted != prev->print_interrupted ||
+           !!state.plate_id != !!prev->plate_id ||
            status_number_changed(state.topcap_temp_cur, prev->topcap_temp_cur) ||
            state.topcap_present != prev->topcap_present ||
            status_number_changed(state.pos_x, prev->pos_x) ||
@@ -525,6 +527,7 @@ static size_t serialize_status_event(char *event)
         "\"topcap_temp_cur\":%.1f,\"topcap_present\":%s,"
         "\"pos_x\":%.1f,\"pos_y\":%.1f,\"pos_z\":%.1f,"
         "\"progress\":%.1f,\"time_total\":%d,\"time_left\":%d,"
+        "\"plate_waiting\":%s,"
         "\"filename\":\"%s\",\"status\":\"%s\","
         "\"firmware\":\"%s\",\"machine_type\":\"%s\","
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
@@ -540,6 +543,7 @@ static size_t serialize_status_event(char *event)
         state.topcap_temp_cur, state.topcap_present ? "true" : "false",
         state.pos_x, state.pos_y, state.pos_z,
         state.progress, state.time_total, state.time_left,
+        state.connected && state.plate_id ? "true" : "false",
         escaped_filename,
         status,
         escaped_firmware,
@@ -752,6 +756,7 @@ void backend_zmq_get_printer_status_response(
     status->pos_y = state.pos_y;
     status->pos_z = state.pos_z;
     status->connected = state.connected;
+    status->plate_waiting = state.connected && state.plate_id;
     status->is_printing = state.is_printing;
     status->is_paused = state.is_paused;
     status->has_error = state.has_error;
@@ -793,7 +798,7 @@ int backend_zmq_has_active_job(void)
 
 int backend_zmq_print_start_allowed(void)
 {
-    return !deneb_status_state_manual_busy(&state) &&
+    return !state.plate_id && !deneb_status_state_manual_busy(&state) &&
         deneb_print_start_allowed(state.connected, state.has_error,
                                      state.is_paused, state.is_printing);
 }
