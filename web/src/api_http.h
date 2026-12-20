@@ -55,9 +55,9 @@ typedef struct {
 #ifdef DENEB_IMAGE_ADMIN
     enum { ADMIN_NONE, ADMIN_BUSY, ADMIN_READ, ADMIN_RESERVE, ADMIN_STORAGE, ADMIN_RELEASE, ADMIN_SSH_ON, ADMIN_SSH_OFF,
            ADMIN_PASSWORD, ADMIN_PAIRED_PASSWORD, ADMIN_WPA2, ADMIN_WPA3,
-           ADMIN_FORMAT_OFFER, ADMIN_FORMAT, ADMIN_FILES, ADMIN_REMOVE } admin_action;
+           ADMIN_FORMAT_OFFER, ADMIN_FORMAT, ADMIN_FILES, ADMIN_REMOVE, ADMIN_RESTART } admin_action;
     char file_request[65 + 128];
-    int remove_lock;
+    int queue_lock, restart_lock, upload_active;
     char admin_password[64];
     char admin_ssid[33];
 #endif

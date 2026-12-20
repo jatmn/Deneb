@@ -166,6 +166,7 @@ Deneb.ui = {
         if (this.currentPage === 'status') this.updateStatusPage(this.lastStatus);
         else if (this.currentPage === 'control') this.updateMotionState();
         else if (this.currentPage === 'jobs') this.updateJobsPage();
+        else if (this.currentPage === 'settings' && Deneb.updateRestart) Deneb.updateRestart();
     },
 
     /* Avoid replacing unchanged text nodes on each live event. */
@@ -638,6 +639,10 @@ Deneb.ui = {
                 '<output id="sd-preview"></output>' +
                 '<button id="sd-format" class="btn-warn btn-block" disabled onclick="Deneb.formatCard()" data-i18n="web.sd.format">Reformat microSD</button>' +
                 '<p id="sd-result" role="status"></p></section>' +
+                '<section class="card" id="restart-card" hidden>' +
+                '<p data-i18n="web.restart.ready">Finish all work and wait for the nozzle and bed to cool below 50 °C.</p>' +
+                '<button class="btn-warn btn-block" id="restart-button" disabled onclick="Deneb.restartPrinter()" data-i18n="web.restart.button">Restart printer</button>' +
+                '<p id="restart-result" role="status"></p></section>' +
                 (Deneb.releaseCard ? Deneb.releaseCard() : '') +
                 '<div class="card">' +
                 '<label class="card-title" for="lang-select" data-i18n="web.settings.language">Language</label>' +

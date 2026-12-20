@@ -4,6 +4,7 @@
 #include "release_check.h"
 #endif
 #include "admin_settings.h"
+#include "background_action.h"
 #include "manual_request.h"
 #include "material_workflow.h"
 #include "command_format.h"
@@ -73,11 +74,15 @@ static void read_settings(http_response_t *resp)
         logs = layout.log_sectors / 2048;
     }
     int ssh = deneb_ssh_running();
+    bool restart = false;
+#ifdef DENEB_WEB_RESTART
+    restart = deneb_web_pages_enabled() == 1;
+#endif
     char buf[192];
     snprintf(buf, sizeof(buf),
-             "{\"ssh\":%s,\"data_mib\":%llu,\"logs_mib\":%llu,\"format\":%s}",
+             "{\"ssh\":%s,\"data_mib\":%llu,\"logs_mib\":%llu,\"format\":%s,\"restart\":%s}",
              ssh < 0 ? "null" : ssh ? "true" : "false", data, logs,
-             deneb_sd_format_supported() ? "true" : "false");
+             deneb_sd_format_supported() ? "true" : "false", restart ? "true" : "false");
     api_http_set_body_str(resp, buf);
 }
 
@@ -248,6 +253,101 @@ static bool maintenance_idle(void)
            !s->native_active && !deneb_status_state_has_abort_context(s, 0);
 }
 
+#ifdef DENEB_WEB_RESTART
+#ifndef DENEB_RESTART_CONFIRM_SECONDS
+#define DENEB_RESTART_CONFIRM_SECONDS 15
+#endif
+
+/* Only the event loop owns the offer. Never hold a lease while waiting
+ * for a person to decide, or keep a copy of their bearer credential. */
+static struct {
+    char confirm[33];
+    uint8_t session[32];
+    time_t issued;
+} restart;
+
+void api_admin_forget_restart(void)
+{
+    memset(&restart, 0, sizeof(restart));
+}
+
+void api_admin_restart(const http_request_t *req, http_response_t *resp)
+{
+    bool prepare = !strcmp(req->method, "POST");
+    time_t issued = restart.issued;
+    restart.issued = 0; /* Every authorized attempt spends the previous offer. */
+    if (!allowed(req, resp)) return;
+    if (req->authorization[0] && strncasecmp(req->authorization, "Bearer ", 7)) {
+        reject(resp, 403);
+        return;
+    }
+    deneb_sha256_t hash;
+    uint8_t session[32];
+    deneb_sha256_init(&hash);
+    deneb_sha256_update(&hash, (const uint8_t *)req->authorization, strlen(req->authorization));
+    deneb_sha256_final(&hash, session);
+    time_t now = monotonic_seconds();
+    if (prepare && strcmp(req->body, "prepare")) {
+        reject(resp, 400);
+        return;
+    }
+    if (!prepare && (!issued || now < issued || now - issued >= DENEB_RESTART_CONFIRM_SECONDS ||
+                     strcmp(restart.confirm, req->body) ||
+                     memcmp(session, restart.session, sizeof(session)))) {
+        resp->status_code = 409;
+        api_http_set_body_str(resp, "{\"outcome\":\"expired\"}");
+        return;
+    }
+
+    /* Both checks take the same exclusive lease as card maintenance.
+     * This excludes all image uploads, including bodies still arriving,
+     * panel changes to Web visibility, and new print or manual commands. */
+    int lock = deneb_sd_format_lock();
+    int queue = lock < 0 ? -1 : deneb_pending_job_file_lock_empty_default();
+    if (queue < 0 || resp->upload_active || !now || deneb_web_pages_enabled() != 1 ||
+        backend_zmq_get_print_backend() != DENEB_PRINT_BACKEND_NATIVE ||
+        !maintenance_idle() || backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_COLD, "{}")) {
+        reject(resp, 409);
+    } else if (!prepare) {
+        resp->restart_lock = lock;
+        resp->queue_lock = queue;
+        resp->admin_action = ADMIN_RESTART;
+        return;
+    } else {
+        unsigned char bytes[16];
+        if (getrandom(bytes, sizeof(bytes), GRND_NONBLOCK) != (ssize_t)sizeof(bytes)) {
+            reject(resp, 503);
+        } else {
+            for (size_t i = 0; i < sizeof(bytes); ++i)
+                snprintf(restart.confirm + 2 * i, 3, "%02x", bytes[i]);
+            memcpy(restart.session, session, sizeof(session));
+            restart.issued = now;
+            char body[80];
+            snprintf(body, sizeof(body), "{\"confirm\":\"%s\",\"expires\":%d}",
+                     restart.confirm, DENEB_RESTART_CONFIRM_SECONDS);
+            api_http_set_body_str(resp, body);
+        }
+    }
+    if (queue >= 0) close(queue);
+    if (lock >= 0) close(lock);
+}
+
+static void restart_printer(http_response_t *resp)
+{
+    /* Seal before the fixed handoff. Even if the helper times out, or the
+     * API dies, this boot must not admit work while init might restart. */
+    if (deneb_background_action_seal(resp->restart_lock)) {
+        reject(resp, 503);
+    } else if (deneb_reset_restart()) {
+        api_http_set_body_str(resp, "{\"accepted\":true}");
+    } else {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+    }
+    api_admin_abandon(resp);
+}
+#endif
+
 static int conflict_start_allowed(void *ctx)
 {
     (void)ctx;
@@ -361,7 +461,7 @@ void api_admin_files(const http_request_t *req, http_response_t *resp)
             reject(resp, 409);
             return;
         }
-        resp->remove_lock = lock;
+        resp->queue_lock = lock;
         resp->admin_action = ADMIN_REMOVE;
     }
     memcpy(resp->file_request, req->body, req->body_len + 1);
@@ -547,7 +647,7 @@ static void stored_files(http_response_t *resp)
     }
     failure = 0;
 done:
-    if (remove) close(resp->remove_lock);
+    if (remove) close(resp->queue_lock);
     if (dir) closedir(dir);
     else if (fd >= 0) close(fd);
     if (pin >= 0) close(pin);
@@ -613,7 +713,9 @@ void api_admin_format_put(const http_request_t *req, http_response_t *resp)
 
 void api_admin_abandon(http_response_t *resp)
 {
-    if (resp->admin_action == ADMIN_REMOVE) close(resp->remove_lock);
+    if (resp->admin_action == ADMIN_REMOVE || resp->admin_action == ADMIN_RESTART)
+        close(resp->queue_lock);
+    if (resp->admin_action == ADMIN_RESTART) close(resp->restart_lock);
     if (resp->admin_action == ADMIN_FORMAT) forget_format();
 }
 
@@ -662,6 +764,11 @@ void api_admin_execute(http_response_t *resp)
 {
     bool saved;
     switch (resp->admin_action) {
+#ifdef DENEB_WEB_RESTART
+    case ADMIN_RESTART:
+        restart_printer(resp);
+        return;
+#endif
     case ADMIN_FORMAT_OFFER:
         offer_format_card(resp);
         return;

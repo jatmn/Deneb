@@ -176,6 +176,17 @@ the same browser and printer address. The browser keeps the request key
 after a lost response so the printer can report an earlier acceptance.
 Clearing site data or switching browsers can start a second print.
 
+On the installed image, **Settings → Restart printer** works over HTTPS
+after Web setup. In Open Access, anyone on the network can request it.
+Finish all work and uploads, clear the queue and wait for the nozzle and
+bed to cool below 50 °C with heating off. Confirm within 15 seconds.
+The printer checks again before it accepts. A restart closes all connections.
+Wait for the printer to start, then reload the page.
+
+If the result is unclear, check the printer screen instead of trying again.
+After Deneb hands off the request, it blocks new work until the next boot,
+even if the restart fails. This feature has computer tests only.
+
 In the installed image, the microSD card on the Settings page warns in red
 that reformatting erases the whole card: print files, print history, the
 material catalog, logs and any other files on it. **Reformat microSD**

@@ -188,6 +188,8 @@ target_link_libraries(deneb-api PRIVATE m pthread crypt)
 
 if(BUILD_HOST_STUB)
     target_compile_definitions(deneb-api PRIVATE BACKEND_ZMQ_STUB)
+elseif(DENEB_IMAGE_ADMIN AND NOT DENEB_RAM_PREVIEW)
+    target_compile_definitions(deneb-api PRIVATE DENEB_WEB_RESTART)
 endif()
 
 install(TARGETS deneb-api deneb-mdns DESTINATION /usr/bin)
@@ -358,6 +360,7 @@ if(NODE_EXECUTABLE)
             ../common/print/admin_settings.c ../common/print/background_action.c
             ../common/print/sd_card.c)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
+            DENEB_WEB_RESTART DENEB_RESTART_CONFIRM_SECONDS=3
             DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT="." DENEB_SD_ROOT="."
             DENEB_ACTIVITY_PATH="./deneb-remote.activity")
         target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_WIFI_PROFILE)
@@ -365,6 +368,7 @@ if(NODE_EXECUTABLE)
         target_link_options(deneb-api-upload-fixture PRIVATE
             -Wl,--wrap=pthread_create -Wl,--wrap=upload_finish -Wl,--wrap=getrandom
             -Wl,--wrap=deneb_print_job_file_metadata_load
+            -Wl,--wrap=deneb_reset_restart
             -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=backend_zmq_get_state
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
