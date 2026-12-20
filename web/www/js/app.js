@@ -45,6 +45,22 @@ Deneb.init = function() {
     /* Load locale */
     Deneb.i18n.load();
 
+    // Translated links and live status can wrap the sticky header. Leave
+    // room for the focus outline even when rotating with a control focused.
+    if (window.ResizeObserver && CSS.supports('selector(:focus-visible)')) {
+        var header = document.querySelector('header');
+        var revealControl = function() {
+            var el = document.activeElement;
+            if (el && el.matches('main :focus-visible, aside :focus-visible'))
+                el.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        };
+        new ResizeObserver(function() {
+            document.documentElement.style.scrollPaddingTop = (header.offsetHeight + 5) + 'px';
+            revealControl();
+        }).observe(header);
+        document.addEventListener('focusin', revealControl);
+    }
+
     Deneb.ramPreview = document.body.hasAttribute('data-ram-preview');
     if (Deneb.ramPreview) {
         document.querySelectorAll('nav a').forEach(function(link) {
@@ -428,19 +444,38 @@ Deneb.cmd = function(action) {
 };
 
 Deneb.cmdAbort = function() {
-    if (confirm(Deneb.i18n.t('web.control.confirm_abort') || 'Cancel the print?')) {
-        // Never wait for Pause or Resume before sending Cancel.
-        if (Deneb.printCommand && Deneb.printCommand.pending) Deneb.printCommand.superseded = true;
-        else Deneb.printCommand = null;
+    if (Deneb.cancelling || !confirm(Deneb.i18n.t('web.control.confirm_abort', 'Cancel the print?'))) return;
+    // Never wait for Pause or Resume before sending Cancel.
+    if (Deneb.printCommand && Deneb.printCommand.pending) Deneb.printCommand.superseded = true;
+    else Deneb.printCommand = null;
+    function report(key, fallback) {
+        // Connection loss can hide both Status and Control.
+        var result = document.getElementById('cancel-result');
+        document.getElementById('cancel-notice').hidden = false;
+        document.getElementById('cancel-dismiss').hidden = Deneb.cancelling;
+        result.setAttribute('data-i18n', key);
+        result.textContent = Deneb.i18n.t(key, fallback);
         if (Deneb.ui.currentPage === 'control') Deneb.ui.updateMotionState();
-        Deneb.api.request('PUT', '/print_job/state', 'abort').then(function(reply) {
-            if (reply && reply.message && reply.message !== 'OK')
-                Deneb.ui.showError(reply.message);
-            Deneb.api.pollStatus();
-        }).catch(function(err) {
-            Deneb.ui.showError(err.message || 'Failed to abort print');
-        });
+        if (Deneb.ui.currentPage === 'status' && Deneb.ui.lastStatus)
+            Deneb.ui.updateStatusPage(Deneb.ui.lastStatus);
     }
+    var request = new window.AbortController();
+    var timer = setTimeout(function() { request.abort(); }, 10000);
+    Deneb.cancelling = true;
+    report('web.control.cancel_sending', 'Sending Cancel…');
+    return Deneb.api.request('PUT', '/print_job/state', 'abort', request.signal)
+        .catch(function() { return null; })
+        .then(function(reply) {
+            clearTimeout(timer);
+            Deneb.cancelling = false;
+            if (reply && reply.accepted === true && reply.queue_cleared === false)
+                report('web.control.cancel_queue', 'Cancel accepted. Queue not cleared. Check Jobs. Do not retry.');
+            else if (reply && reply.message === 'OK')
+                report('web.control.cancel_accepted', 'Cancel accepted. Check that the printer stops.');
+            else
+                report('web.control.cancel_unknown', 'Cancel unconfirmed. Check the printer now.');
+            Deneb.api.pollStatus();
+        });
 };
 
 Deneb.setLight = function(off) {

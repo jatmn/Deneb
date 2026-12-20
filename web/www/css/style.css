@@ -30,7 +30,7 @@
 }
 
 * { margin: 0; box-sizing: border-box; }
-html { scroll-padding-top: 80px; }
+html { scroll-padding: 80px 0 5px; }
 body {
     background: var(--bg);
     color: var(--text);
@@ -91,6 +91,7 @@ main {
 }
 main[hidden] { display: none; }
 #connection-help { padding: var(--gap); text-align: center; }
+#cancel-notice { order: 2; flex-basis: 100%; text-align: center; padding-bottom: var(--gap); }
 #connection-help a { color: var(--warn); }
 #printer-fault { grid-column: 1 / -1; border-color: var(--error); }
 #printer-fault h2 { color: var(--error); }

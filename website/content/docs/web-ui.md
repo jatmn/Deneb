@@ -40,6 +40,13 @@ status permits them. You can still request Cancel or Cooldown in
 If the Web service itself fails to return status within 2.5 seconds, the
 dashboard hides Status, Jobs and Control and shows connection help.
 
+After you confirm **Cancel Print** on **Status** or **Control**, a notice
+stays visible even if those pages become unavailable. An accepted request
+does not prove that motion has stopped. Check the printer. If the queue
+was not cleared, check **Jobs** and do not retry. If the request fails or
+no reply arrives within ten seconds, the notice says **Cancel unconfirmed**.
+Check the printer immediately. **Dismiss** only hides this notice.
+
 When the printer reports an error, **Status** shows the fault code and
 details it received, with guidance for that type of fault. The report
 disappears if live readings stop. Check the printer before using it again.
