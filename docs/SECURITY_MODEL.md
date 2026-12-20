@@ -313,10 +313,11 @@ account can start prints, pause, resume and abort them and rename the
 printer, from outside the LAN. The connector sends print actions to the
 API over its socket as Cura routes. It handles rename locally by updating
 the printer name, system hostname and Wi-Fi DHCP hostname. It leaves
-the wireless station settings alone. It publishes firmware update requests on
-loopback only; no image service installs anything from them. **SOURCE**
-and **HOST** ([record](evidence/DF_CLIENT_SOAK_2026-12-12.md)); a real
-account has not been tested on the image.
+the wireless station settings alone. The installed connector omits the
+firmware update capability and replies with a failure if asked to update.
+The stock bridge forwards those requests to the stock menu only while
+the printer is idle. **SOURCE** and **HOST** ([record](evidence/DF_CLIENT_SOAK_2026-12-12.md)).
+The image has not been tested with a real account.
 
 ## Discovery
 

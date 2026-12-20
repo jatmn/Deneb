@@ -323,7 +323,7 @@ static void test_masked_frames(void)
     assert(ws_send_text(&ws, text) == -1 && capture_size == fail_after && masks == 6);
 }
 
-static void check_action_status(bool success)
+static const char *check_action_status(bool success)
 {
     assert(capture_size > 6 && captured[0] == 0x81 && (captured[1] & 0x80));
     size_t len = captured[1] & 0x7f;
@@ -332,12 +332,79 @@ static void check_action_status(bool success)
         len = (size_t)captured[2] * 256 + captured[3];
         mask = 4;
     }
-    char response[256];
+    static char response[256];
     assert(len < sizeof(response) && capture_size == len + mask + 4);
     for (size_t j = 0; j < len; ++j)
         response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]);
     response[len] = 0;
     assert(strstr(response, success ? "\"status\":\"success\"" : "\"status\":\"failed\""));
+    return response;
+}
+
+static void check_update_rpc(void *peer)
+{
+    zmq_msg_t message;
+    assert(!zmq_msg_init(&message));
+    assert(zmq_msg_recv(&message, peer, 0) > 0 && zmq_msg_more(&message));
+    char action[32] = "", source[32] = "", target[96] = "";
+    assert(!read_key_parts(&message, action, sizeof(action), source, sizeof(source),
+                           target, sizeof(target)));
+    assert(!strcmp(action, "rpc-request") && !strcmp(source, "connector"));
+    assert(strstr(target, "coordinator::digitalfactory::handling@execute|D") == target);
+    assert(zmq_msg_recv(&message, peer, 0) > 0 && !zmq_msg_more(&message));
+    mp_reader_t payload = {zmq_msg_data(&message), zmq_msg_size(&message), 0};
+    assert(!mp_skip_value(&payload) && payload.pos == payload.len);
+    assert(!zmq_msg_close(&message));
+}
+
+static void test_firmware_action(void)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    const bool stock = false;
+#else
+    const bool stock = true;
+#endif
+    char connection[2048];
+    build_connection_request(connection, sizeof(connection));
+    assert(strstr(connection, "\"rename\"") && strstr(connection, "\"print_job_action\""));
+    const local_reply_t replies[] = {
+        {"GET", STATUS, 200, "\"idle\"", 0, false},
+        {"GET", STATUS, 200, "\"idle\"", 0, false},
+        {"GET", STATUS, 200, "\"printing\"", 0, false}
+    };
+    pid_t pid = serve_replies(replies, 3);
+    void *ctx = zmq_ctx_new();
+    void *pub = zmq_socket(ctx, ZMQ_PAIR), *peer = zmq_socket(ctx, ZMQ_PAIR);
+    assert(pub && peer && !zmq_bind(pub, "inproc://update"));
+    assert(!zmq_connect(peer, "inproc://update"));
+    ws_client_t ws = {0};
+    fail_after = sizeof(captured);
+    for (int i = 0; i < 3; ++i) {
+        char request[512];
+        snprintf(request, sizeof(request), "{\"type\":\"printer_action_request\","
+                 "\"payload\":{\"cluster_printer_id\":\"fixture\",\"action_id\":\"" JOB_UUID "\","
+                 "\"action\":\"update_firmware\",\"action_details\":{\"type\":\"update_firmware\","
+                 "\"value\":{\"schedule_update\":%s}}}}", i ? "true" : "false");
+        capture_size = 0;
+        handle_printer_action_request(pub, &ws, request);
+        bool forwarded = stock && i < 2;
+        const char *response = check_action_status(forwarded);
+        assert(strstr(response, "\"type\":\"printer_action_response\""));
+        assert(strstr(response, "\"action_id\":\"" JOB_UUID "\""));
+        assert(strstr(response, "\"cluster_printer_id\":\"fixture\""));
+        /* A marker makes an unexpected publication observable without a timeout. */
+        assert(zmq_send(pub, "!", 1, 0) == 1);
+        if (forwarded)
+            check_update_rpc(peer);
+        char marker;
+        assert(zmq_recv(peer, &marker, 1, 0) == 1 && marker == '!');
+        /* The image must reject even with an idle API and a listening peer. */
+        if (!stock)
+            assert(df_printer_is_idle() == (i < 2));
+    }
+    assert(!zmq_close(peer) && !zmq_close(pub) && !zmq_ctx_term(ctx));
+    finish_replies(pid);
+    assert((strstr(connection, "\"update_firmware\"") != NULL) == stock);
 }
 
 static void test_action_confirmation(void)
@@ -420,6 +487,7 @@ int main(void)
     test_masked_frames();
     test_action_confirmation();
     test_printer_rename();
+    test_firmware_action();
     assert(chdir("/") == 0 && rmdir(dir) == 0);
     return 0;
 }
