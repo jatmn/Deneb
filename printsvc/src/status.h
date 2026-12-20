@@ -39,6 +39,7 @@ typedef struct {
     long long material_probe_ms;
     uint8_t material_probe_sequence;
     bool material_probe_seen;
+    bool cold_report; /* Both heaters off in this numbered temperature sample. */
     float bed_t_set;
     float bed_t_cur;
     float topcap_t_cur;

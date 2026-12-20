@@ -2,12 +2,39 @@
 #include "command_dispatch.h"
 
 #include "command_reply.h"
+#include "background_action.h"
 #include "gcode_control.h"
 #include "job_control.h"
 #include "macro_control.h"
 #include "pause_resume_control.h"
+#include "service_context.h"
+#include "status_state.h"
 
 #include <string.h>
+#include <unistd.h>
+
+/* Called by the maintenance owner under the queue and maintenance locks.
+ * Only an actual controller sample can authorize restart, never the
+ * periodically republished status frame or an idle-looking boot state. */
+static bool cold_idle(const deneb_print_service_t *svc)
+{
+    const deneb_status_t *s = &svc->status;
+    long long now = deneb_service_context_monotonic_ms();
+    return svc->serial_ready && !svc->startup_status_probe_pending &&
+           !svc->job_check && !svc->upload.attempt.high && !svc->abort_requested &&
+           !svc->next_level_step &&
+           !deneb_print_service_has_active_work(svc) && !svc->gcode_queue_count &&
+           !deneb_flow_inflight(&svc->flow) && !svc->flow.handling_resend &&
+           (s->state == DENEB_PRINT_STATE_IDLE || s->state == DENEB_PRINT_STATE_COMPLETE) &&
+           (!s->req[0] || !strcmp(s->req, deneb_status_state_name(s->state))) &&
+           (s->manual_state == DENEB_MANUAL_NONE || s->manual_state == DENEB_MANUAL_COMPLETE ||
+            s->manual_state == DENEB_MANUAL_CANCELLED) &&
+           !s->fault && s->error.code == DENEB_ERROR_NONE &&
+           s->head_t_set == 0 && s->bed_t_set == 0 && s->cold_report &&
+           s->material_sample_ms > 0 && now >= s->material_sample_ms &&
+           now - s->material_sample_ms < DENEB_STATUS_STALE_MS &&
+           deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT;
+}
 
 int deneb_command_dispatch_handle(deneb_print_service_t *svc,
                                   const deneb_command_t *cmd,
@@ -30,7 +57,29 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
         deneb_command_reply_error(reply, reply_sz, "checking job file");
         return -1;
     }
+    if (cmd->type == DENEB_COMMAND_GCODE || cmd->type == DENEB_COMMAND_MACRO ||
+        cmd->type == DENEB_COMMAND_JOB || cmd->type == DENEB_COMMAND_RESUME) {
+#ifdef DENEB_MAINTENANCE_LOCK
+        /* Service dispatch is serialized. An owner taking exclusion after
+         * this probe cannot obtain CHECK_COLD until this command has run.
+         * Emergency abort and cancellation always bypass this gate. */
+        int lock = deneb_background_action_share(DENEB_MAINTENANCE_LOCK);
+        if (lock < 0) {
+            deneb_command_reply_error(reply, reply_sz, "maintenance active");
+            return -1;
+        }
+        close(lock);
+#endif
+        svc->status.cold_report = false;
+    }
     switch (cmd->type) {
+        case DENEB_COMMAND_CHECK_COLD:
+            if (!cold_idle(svc)) {
+                deneb_command_reply_json(reply, reply_sz, "stale", "Cold idle not confirmed");
+                return -1;
+            }
+            return deneb_command_reply_ok(reply, reply_sz, "cold idle");
+
         case DENEB_COMMAND_CHECK_IDLE:
             if (svc->status.fault || deneb_print_service_has_active_work(svc) ||
                 (svc->status.state != DENEB_PRINT_STATE_IDLE &&
