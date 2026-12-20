@@ -81,6 +81,20 @@ int backend_send_gcodes(const char *const *gcodes, size_t count)
     return 0;
 }
 
+static pthread_t display_thread;
+static atomic_bool hold_selection;
+static atomic_uint selections;
+static const char *selected_guid;
+
+void __wrap_deneb_print_profile_read_loaded_material_guid(char *out, size_t size)
+{
+    assert(!pthread_equal(display_thread, pthread_self()));
+    snprintf(out, size, "%s", selected_guid);
+    atomic_fetch_add(&selections, 1);
+    while (atomic_load(&hold_selection))
+        usleep(1000);
+}
+
 static unsigned material_requests;
 uint64_t backend_new_manual_request(void)
 {
@@ -89,8 +103,8 @@ uint64_t backend_new_manual_request(void)
 int backend_send_command(const char *verb, const char *payload)
 {
     static const struct { const char *action; int target, previous; } moves[] = {
-        {"set", 210, 0}, {"unload", 210, 210}, {"load", 210, 210},
-        {"set", 210, 0}, {"feed", 210, 210}, {"retract", 210, 210}, {"set", 0, 210},
+        {"set", 245, 0}, {"unload", 245, 245}, {"load", 245, 245},
+        {"set", 230, 0}, {"feed", 230, 230}, {"retract", 230, 230}, {"set", 0, 230},
         {"set", 210, 0}, {"load", 210, 210}, {"set", 0, 210}
     };
     unsigned i = material_requests - 1;
@@ -169,6 +183,31 @@ static void click(const char *text)
     lv_obj_t *button = visible_button(text);
     assert(!lv_obj_has_state(button, LV_STATE_DISABLED));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+}
+
+static lv_obj_t *material_slider(void)
+{
+    lv_obj_t *panel = lv_obj_get_parent(visible_button(locale_get("temp.set")));
+    lv_obj_t *slider = lv_obj_get_child_by_type(panel, 0, &lv_slider_class);
+    assert(slider && lv_obj_is_visible(slider));
+    return slider;
+}
+
+static void expect_proposal(int degrees)
+{
+    lv_obj_t *set = visible_button(locale_get("temp.set"));
+    for (int i = 0; i < 300 && lv_obj_has_state(set, LV_STATE_DISABLED); ++i) {
+        usleep(1000);
+        lv_tick_inc(5);
+        lv_timer_handler();
+    }
+    assert(!lv_obj_has_state(set, LV_STATE_DISABLED));
+    char value[16];
+    snprintf(value, sizeof(value), "%d\u00b0C", degrees);
+    lv_obj_t *target = find_label(lv_obj_get_parent(set), value);
+    lv_obj_update_layout(set);
+    assert(target && lv_obj_is_visible(target));
+    assert(lv_slider_get_value(material_slider()) == degrees);
 }
 
 static unsigned tick_count(unsigned steps)
@@ -637,12 +676,35 @@ int main(int argc, char **argv)
     assert(card_accepts == 2 && card == DENEB_SD_READY);
     assert(!find_label(lv_screen_active(), locale_get("storage.use")));
 
-    observed.nozzle_temp_cur = 210.0f;
+    display_thread = pthread_self();
+    observed.nozzle_temp_cur = 100.0f;
     click(locale_get("menu.material"));
+
+    /* A read may outlive its page. Pending Set cannot heat, even if a
+     * click is delivered directly. An operator edit beats a late result. */
+    selected_guid = "60636bb4-518f-42e7-8237-fe77b194ebe0";
+    atomic_store(&hold_selection, true);
+    click(locale_get("material.move"));
+    while (!atomic_load(&selections))
+        usleep(1000);
+    lv_obj_t *set = visible_button(locale_get("temp.set"));
+    assert(lv_obj_has_state(set, LV_STATE_DISABLED));
+    lv_obj_send_event(set, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *manual = material_slider();
+    lv_slider_set_value(manual, 205, LV_ANIM_OFF);
+    lv_obj_send_event(manual, LV_EVENT_VALUE_CHANGED, NULL);
+    tick_count(1);
+    expect_proposal(205);
+    click(LV_SYMBOL_LEFT);
+    selected_guid = "1CBFAEB3-1906-4B26-B2E7-6F777A8C197A";
     click(locale_get("material.load_change"));
+    atomic_store(&hold_selection, false);
+    expect_proposal(245);
+    assert(atomic_load(&selections) == 2 && !material_requests);
+    observed.nozzle_temp_cur = 245.0f;
     assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
     click(locale_get("temp.set"));
-    observed.nozzle_temp_set = 210;
+    observed.nozzle_temp_set = 245;
     strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
     tick_count(1);
     assert(strcmp(screen_mgr_current_name(), screen_material_workflow.name) == 0);
@@ -682,13 +744,20 @@ int main(int argc, char **argv)
     click(LV_SYMBOL_LEFT);
 
     /* The short-move page shares the heater and operation guards. */
+    selected_guid = "98c05714-bf4e-4455-ba27-57d74fe331e4";
     click(locale_get("material.move"));
-    observed.nozzle_temp_cur = 210.0f;
+    expect_proposal(260);
+    assert(material_requests == 3);
+    manual = material_slider();
+    lv_slider_set_value(manual, 230, LV_ANIM_OFF);
+    lv_obj_send_event(manual, LV_EVENT_VALUE_CHANGED, NULL);
+    expect_proposal(230);
+    observed.nozzle_temp_cur = 230.0f;
     lv_obj_t *feed = visible_button(locale_get("material.feed"));
     lv_obj_t *retract = visible_button(locale_get("material.retract"));
     assert(lv_obj_has_state(feed, LV_STATE_DISABLED));
     click(locale_get("temp.set"));
-    observed.nozzle_temp_set = 210;
+    observed.nozzle_temp_set = 230;
     strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
     tick_count(1);
     assert(lv_obj_has_state(retract, LV_STATE_DISABLED));
@@ -709,8 +778,32 @@ int main(int argc, char **argv)
     observed.nozzle_temp_set = 0;
     observed.material_sample_ms = 0;
     observed.current_req[0] = 0;
+    /* A stalled settings read must eventually leave the original
+     * manual target available. It cannot heat or revise the fallback. */
+    atomic_store(&hold_selection, true);
+    click(locale_get("material.move"));
+    while (atomic_load(&selections) < 4)
+        usleep(1000);
+    tick_count(3);
+    expect_proposal(210);
+    atomic_store(&hold_selection, false);
+    tick_count(1);
+    expect_proposal(210);
+    assert(material_requests == 7);
+    click(LV_SYMBOL_LEFT);
+
+    /* Neither a missing selection, a free-form type nor an imported
+     * identity with no stored temperature can pick a built-in preset. */
+    const char *unknown[] = {"", "PETG", "11111111-0000-0000-0000-000000000001"};
+    for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); ++i) {
+        selected_guid = unknown[i];
+        click(locale_get("material.load_change"));
+        expect_proposal(210);
+        assert(material_requests == 7);
+        if (i + 1 < sizeof(unknown) / sizeof(unknown[0]))
+            click(LV_SYMBOL_LEFT);
+    }
     observed.nozzle_temp_cur = 210.0f;
-    click(locale_get("material.load_change"));
     assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
     click(locale_get("temp.set"));
     observed.nozzle_temp_set = 210;
