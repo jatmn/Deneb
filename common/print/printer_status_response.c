@@ -497,7 +497,7 @@ int deneb_printer_status_response_format_um_root(
         "\"max_speed\":{\"x\":300.0,\"y\":300.0,\"z\":40.0}}],"
         "\"frame_light_pct\":%d,"
         "\"status\":\"%s\",\"connected\":%s,\"is_printing\":%s,"
-        "\"is_paused\":%s,\"has_error\":%s,\"progress\":%.1f,%s%s"
+        "\"is_paused\":%s,%s\"has_error\":%s,\"progress\":%.1f,%s%s"
         "\"native_active\":%s,\"native_stop_allowed\":%s,"
         "\"manual_action_allowed\":%s,\"plate_waiting\":%s,"
         "\"time_total\":%d,\"time_left\":%d,\"filename\":\"%s\","
@@ -519,7 +519,10 @@ int deneb_printer_status_response_format_um_root(
         status->nozzle_temp_cur, status->nozzle_temp_set, status->pos_x,
         status->pos_y, status->pos_z, status->frame_light_pct, status_label,
         bool_text(status->connected), bool_text(status->is_printing),
-        bool_text(status->is_paused), bool_text(status->has_error),
+        bool_text(status->is_paused),
+        status->connected && status->is_paused && status->resume_needs_stop ?
+            "\"resume_needs_stop\":true," : "",
+        bool_text(status->has_error),
         status->progress,
         status->nozzle_temp_missing ? "\"nozzle_temp_missing\":true," : "",
         status->bed_temp_missing ? "\"bed_temp_missing\":true," : "",
