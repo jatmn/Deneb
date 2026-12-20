@@ -257,13 +257,30 @@ Deneb.loadJobs = function() {
 /* Commands */
 Deneb.cmd = function(action) {
     if (!Deneb.ui.printActionAllowed(action)) return;
-    Deneb.api.request('PUT', '/print_job/state', action).then(function() {
+    var command = Deneb.printCommand = {action: action, pending: true, state: Deneb.ui.lastStatus.status};
+    var request = new window.AbortController();
+    var timer = setTimeout(function() { request.abort(); }, 10000);
+    Deneb.ui.updateMotionState();
+    return Deneb.api.request('PUT', '/print_job/state', action, request.signal).then(function(reply) {
+        command.accepted = reply && reply.message === 'OK';
+    }).catch(function() {
+        // A refusal and a lost reply can both leave the action unconfirmed.
+        command.accepted = false;
+    }).finally(function() {
+        clearTimeout(timer);
+        command.pending = false;
+        if (command.accepted || command.superseded) Deneb.printCommand = null;
+        if (Deneb.ui.currentPage === 'control') Deneb.ui.updateMotionState();
         Deneb.api.pollStatus();
     });
 };
 
 Deneb.cmdAbort = function() {
     if (confirm(Deneb.i18n.t('web.control.confirm_abort') || 'Cancel the print?')) {
+        // Never wait for Pause or Resume before sending Cancel.
+        if (Deneb.printCommand && Deneb.printCommand.pending) Deneb.printCommand.superseded = true;
+        else Deneb.printCommand = null;
+        if (Deneb.ui.currentPage === 'control') Deneb.ui.updateMotionState();
         Deneb.api.request('PUT', '/print_job/state', 'abort').then(function(reply) {
             if (reply && reply.message && reply.message !== 'OK')
                 Deneb.ui.showError(reply.message);
