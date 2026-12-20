@@ -198,6 +198,8 @@ Deneb.ui = {
         if (abort && abort.disabled !== disabled) abort.disabled = disabled;
     },
 
+    conflictChoices: {},
+
     showConflict: function(pending, job, id) {
         var changes = job.configuration_changes_required;
         if (!Array.isArray(changes) || !changes.length || job.status !== 'wait_user_action' ||
@@ -217,27 +219,33 @@ Deneb.ui = {
         actions.className = 'control-group';
         var message = document.createElement('p');
         message.setAttribute('role', 'status');
-        var sent = false;
+        var choices = this.conflictChoices;
+        var choice = choices[id];
+        function finish(text) {
+            choice.text = text;
+            choice.done = true;
+            var current = document.getElementById('jobs-pending');
+            if (current && current.updateChoice) current.updateChoice();
+        }
         function button(start) {
             var control = document.createElement('button');
             control.textContent = start ? t('continue') : Deneb.i18n.t('web.control.cancel');
             if (start) control.className = 'btn-warn';
             control.onclick = function() {
-                if (sent || !Deneb.network.canPrint() || pending !== document.getElementById('jobs-pending') ||
+                if (choice || !Deneb.network.canPrint() || pending !== document.getElementById('jobs-pending') ||
                         pending.updateChoice !== update) return;
                 var question = start ? t('continue') + '? ' + Deneb.i18n.t('web.upload.confirm') :
                     Deneb.i18n.t('web.control.confirm_abort');
                 if (!confirm(summary.join('\n') + '\n\n' + question)) return;
-                sent = true;
+                choice = choices[id] = {text: Deneb.i18n.t('web.files.busy')};
                 update();
-                message.textContent = Deneb.i18n.t('web.files.busy');
                 return Deneb.api.put('/deneb/admin/conflict', id + (start ? '\ncontinue' : '\ncancel'))
                     .then(function(reply) {
                         if (!reply || reply.accepted !== true) throw new Error();
-                        message.textContent = t('decided');
+                        finish(t('decided'));
                         if (pending === document.getElementById('jobs-pending')) Deneb.loadJobs();
                     }).catch(function(error) {
-                        message.textContent = error.rejected ? t('refresh_needed') : Deneb.i18n.t('web.files.check');
+                        finish(error.rejected ? t('refresh_needed') : Deneb.i18n.t('web.files.check'));
                     });
             };
             actions.appendChild(control);
@@ -246,7 +254,8 @@ Deneb.ui = {
         var cancel = button(false);
         var proceed = button(true);
         function update() {
-            cancel.disabled = proceed.disabled = sent || !Deneb.network.canPrint();
+            cancel.disabled = proceed.disabled = !!choice || !Deneb.network.canPrint();
+            if (choice && message.textContent !== choice.text) message.textContent = choice.text;
         }
         pending.updateChoice = update;
         pending.appendChild(actions);
