@@ -68,6 +68,7 @@
   "web.control.pause": "暂停",
   "web.control.resume": "继续",
   "web.control.pause_unknown": "暂停未确认。请检查打印机。",
+  "web.control.resume_blocked": "没有可用的喷嘴目标温度。请选择取消打印。",
   "web.control.resume_unknown": "继续打印未确认。请检查打印机。如果暂停时喷嘴加热已关闭，请取消打印。",
   "web.control.cancel": "取消打印",
   "web.control.cancel_sending": "正在发送取消请求…",

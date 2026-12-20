@@ -68,6 +68,7 @@
   "web.control.pause": "Pause",
   "web.control.resume": "Resume",
   "web.control.pause_unknown": "Pause unconfirmed. Check the printer.",
+  "web.control.resume_blocked": "N0 s4v3d n0zzl3 t4rg3t. Us3 C4nc3l Pr1nt.",
   "web.control.resume_unknown": "Resume unconfirmed. Check the printer. If the nozzle was off when you paused, use Cancel.",
   "web.control.cancel": "Cancel Print",
   "web.control.cancel_sending": "Sending Cancel…",

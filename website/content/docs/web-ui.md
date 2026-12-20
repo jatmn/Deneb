@@ -111,7 +111,8 @@ including refusals. It does not identify a user.
   within ten seconds, Control shows an unconfirmed message and continues
   to display live status. Check the printer before trying again. If the
   nozzle target was off when you paused, the printer cannot resume.
-  Use **Cancel Print** to end that job.
+  Control disables **Resume** when the printer reports that it has no
+  usable saved nozzle target. Use **Cancel Print** to end that job.
 
 <div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
   <div class="deneb-arch-node">

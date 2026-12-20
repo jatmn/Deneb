@@ -68,6 +68,7 @@
   "web.control.pause": "Pause",
   "web.control.resume": "Fortsetzen",
   "web.control.pause_unknown": "Pause nicht bestätigt. Prüfe den Drucker.",
+  "web.control.resume_blocked": "Kein gespeichertes Düsen-Soll. Druck abbrechen.",
   "web.control.resume_unknown": "Fortsetzen nicht bestätigt. Prüfe den Drucker. War die Düse beim Pausieren aus, brich den Druck ab.",
   "web.control.cancel": "Druck abbrechen",
   "web.control.cancel_sending": "Abbruch wird gesendet…",

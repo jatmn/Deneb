@@ -357,7 +357,10 @@ Deneb.ui = {
         if (command && !command.pending && this.hasTelemetry(data) && data.status !== command.state)
             command = Deneb.printCommand = null;
         var feedback = '';
-        if (command && !command.superseded) {
+        if (this.controlsAvailable(data) && data.status === 'paused' && data.resume_needs_stop === true &&
+            !Deneb.cancelling && !(command && command.pending)) {
+            feedback = Deneb.i18n.t('web.control.resume_blocked');
+        } else if (command && !command.superseded) {
             if (command.pending) feedback = Deneb.i18n.t('web.heat.sending');
             else feedback = Deneb.i18n.t(command.action === 'pause' ?
                 'web.control.pause_unknown' : 'web.control.resume_unknown');
@@ -435,7 +438,7 @@ Deneb.ui = {
         if (Deneb.cancelling || (Deneb.printCommand && Deneb.printCommand.pending)) return false;
         return this.controlsAvailable(data) &&
             ((action === 'pause' && data.status === 'printing' && !data.is_paused) ||
-             (action === 'resume' && data.status === 'paused'));
+             (action === 'resume' && data.status === 'paused' && data.resume_needs_stop !== true));
     },
 
     motionAllowed: function(data) {

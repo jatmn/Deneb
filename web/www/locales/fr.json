@@ -68,6 +68,7 @@
   "web.control.pause": "Pause",
   "web.control.resume": "Reprendre",
   "web.control.pause_unknown": "Pause non confirmée. Vérifiez l’imprimante.",
+  "web.control.resume_blocked": "Aucune consigne de buse valide. Choisissez Annuler l’impression.",
   "web.control.resume_unknown": "Reprise non confirmée. Vérifiez l’imprimante. Si la buse était éteinte au moment de la pause, annulez l’impression.",
   "web.control.cancel": "Annuler l’impression",
   "web.control.cancel_sending": "Envoi de la demande d’annulation…",
