@@ -504,7 +504,7 @@ Deneb.ui = {
             return '<h1 data-i18n="web.nav.status">Status</h1>' +
                 (Deneb.ramPreview ? '<p>RAM preview · Read-only</p>' : '') +
                 '<div class="card progress">' +
-                '<div class="card-title" data-i18n="web.status.progress">Print Progress</div>' +
+                '<h2 class="card-title" data-i18n="web.status.progress">Print Progress</h2>' +
                 '<div id="progress-text">0%</div>' +
                 '<div id="filename">--</div>' +
                 '<div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>' +
@@ -512,13 +512,13 @@ Deneb.ui = {
                 (Deneb.ramPreview ? '' : '<button class="btn-warn" id="abort-print-btn" disabled onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel Print</button>') +
                 '</div>' +
                 '<div class="card">' +
-                '<div class="card-title" data-i18n="web.status.temperatures">Temperatures</div>' +
+                '<h2 class="card-title" data-i18n="web.status.temperatures">Temperatures</h2>' +
                 '<div class="status-grid">' +
                 '<div><span data-i18n="web.status.nozzle">Nozzle</span><div class="value"><span id="nozzle-temp">--</span>°C</div><span id="nozzle-target"></span></div>' +
                 '<div><span data-i18n="web.status.bed">Bed</span><div class="value"><span id="bed-temp">--</span>°C</div><span id="bed-target"></span></div>' +
                 '</div></div>' +
                 '<div class="card">' +
-                '<div class="card-title"><span data-i18n="web.status.position">Position</span> (mm)</div>' +
+                '<h2 class="card-title"><span data-i18n="web.status.position">Position</span> (mm)</h2>' +
                 '<div class="status-grid">' +
                 '<div>X<div class="value" id="pos-x">--</div></div>' +
                 '<div>Y<div class="value" id="pos-y">--</div></div>' +
@@ -530,7 +530,7 @@ Deneb.ui = {
             return '<h1 data-i18n="web.nav.jobs">Jobs</h1>' +
                 (Deneb.network ? Deneb.network.uploadControls() : '') +
                 '<div class="card jobs-current-card">' +
-                '<div class="card-title" data-i18n="web.jobs.current">Current Print Job</div>' +
+                '<h2 class="card-title" data-i18n="web.jobs.current">Current Print Job</h2>' +
                 '<div id="jobs-fault" role="alert" hidden>' +
                 '<strong data-i18n="web.status.error">Error</strong>' +
                 '<p id="jobs-fault-detail" class="job-changes"></p>' +
@@ -539,13 +539,13 @@ Deneb.ui = {
                 '<div class="jobs-empty" data-i18n="web.jobs.no_current">No active print job</div>' +
                 '</div></div>' +
                 '<div class="card">' +
-                '<div class="card-title" data-i18n="web.jobs.pending">Pending Jobs</div>' +
+                '<h2 class="card-title" data-i18n="web.jobs.pending">Pending Jobs</h2>' +
                 '<button type="button" onclick="Deneb.loadJobs()" data-i18n="web.jobs.refresh">Refresh Jobs</button>' +
                 '<div id="jobs-pending">' +
                 '<div class="jobs-empty" data-i18n="web.jobs.no_pending">No pending jobs</div>' +
                 '</div></div>' +
                 '<div class="card">' +
-                '<div class="card-title" data-i18n="web.jobs.history">Print History</div>' +
+                '<h2 class="card-title" data-i18n="web.jobs.history">Print History</h2>' +
                 '<div id="jobs-history">' +
                 '<div class="jobs-empty" data-i18n="web.jobs.no_history">No print history yet</div>' +
                 '</div></div>';
@@ -554,14 +554,14 @@ Deneb.ui = {
         control: function() {
             return '<h1 data-i18n="web.nav.control">Control</h1>' +
                 '<div class="card">' +
-                '<div class="card-title" data-i18n="web.control.print">Print Control</div>' +
+                '<h2 class="card-title" data-i18n="web.control.print">Print Control</h2>' +
                 '<div class="control-group">' +
                 '<button onclick="Deneb.cmd(\'pause\')" data-i18n="web.control.pause">Pause</button>' +
                 '<button onclick="Deneb.cmd(\'resume\')" data-i18n="web.control.resume">Resume</button>' +
                 '<button class="btn-warn" onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel</button>' +
                 '</div></div>' +
                 '<div class="card">' +
-                '<div class="card-title" data-i18n="web.control.temperature">Temperature</div>' +
+                '<h2 class="card-title" data-i18n="web.control.temperature">Temperature</h2>' +
                 '<div class="heat">' +
                 '<label for="nozzle-slider" data-i18n="web.control.set_nozzle">Nozzle (\u00b0C)</label>' +
                 '<input type="range" class="input" id="nozzle-slider" min="0" max="260" value="0" oninput="document.getElementById(\'nozzle-val\').textContent=this.value">' +
@@ -623,7 +623,7 @@ Deneb.ui = {
         settings: function() {
             return '<h1 data-i18n="web.nav.settings">Settings</h1>' +
                 '<div class="card">' +
-                '<div class="card-title" data-i18n="web.settings.auth">Authentication</div>' +
+                '<h2 class="card-title" data-i18n="web.settings.auth">Authentication</h2>' +
                 '<div class="toggle">' +
                 '<span id="auth-label" data-i18n="web.settings.require_auth">Require password</span>' +
                 '<button id="auth-toggle" disabled aria-pressed="false" aria-labelledby="auth-label" onclick="Deneb.toggleAuth()"></button>' +
@@ -647,7 +647,7 @@ Deneb.ui = {
                 '<p id="policy-help" data-i18n="web.policy.help">Refuse flagged files before homing or heating. Changes apply to new checks only.</p>' +
                 '<p id="policy-result" role="status"></p></section>' +
                 '<section class="card" id="ssh-card" hidden>' +
-                '<div class="card-title">SSH</div>' +
+                '<h2 class="card-title">SSH</h2>' +
                 '<div class="toggle">' +
                 '<span id="ssh-label" data-i18n="web.ssh.allow">Allow SSH logins</span>' +
                 '<button id="ssh-toggle" disabled aria-pressed="false" aria-labelledby="ssh-label" onclick="Deneb.saveSSH(false)"></button>' +
@@ -661,7 +661,7 @@ Deneb.ui = {
                 '<input type="password" class="input" id="ssh-pair" autocomplete="off" maxlength="16"></label>' +
                 '<button id="ssh-save" class="btn-primary btn-block" disabled onclick="Deneb.saveSSH(true)" data-i18n="web.ssh.change">Change root password</button>' +
                 '<p id="ssh-result" role="status"></p></section>' +
-                '<section class="card" id="sd-card" hidden><div class="card-title">microSD</div>' +
+                '<section class="card" id="sd-card" hidden><h2 class="card-title">microSD</h2>' +
                 '<p class="error" data-i18n="web.sd.warning">Reformatting erases the whole card: print files, print history, material catalog, logs and all your other files on it.</p>' +
                 '<p data-i18n="web.sd.preview">Preview only (data / logs)</p>' +
                 '<output id="sd-preview"></output>' +
@@ -687,7 +687,7 @@ Deneb.ui = {
         about: function() {
             return '<h1 data-i18n="web.nav.about">About</h1>' +
                 '<div class="card">' +
-                '<div class="card-title" data-i18n="web.about.title">About Deneb</div>' +
+                '<h2 class="card-title" data-i18n="web.about.title">About Deneb</h2>' +
                 '<dl class="about-info">' +
                 '<dt>Version</dt><dd><span id="about-version">--</span><div id="about-platform"></div></dd>' +
                 '<dt>Printer</dt><dd>Ultimaker 2+ Connect</dd>' +

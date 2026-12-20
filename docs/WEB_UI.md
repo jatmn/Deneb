@@ -264,7 +264,9 @@ Settings, opens it with Enter, confirms reformatting is disabled and changes
 the language. It opens Jobs in each language and checks the saved error
 and empty current job. On Control it checks the build plate button names
 and jog distances, then uses Tab, Space and Enter to select local step
-sizes without requesting motion. A failed check exits nonzero.
+sizes without requesting motion. It also checks for one page heading
+and translated section headings on all five pages. A failed check
+exits nonzero.
 
 ## Browser languages and locale compatibility
 
