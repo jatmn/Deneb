@@ -84,6 +84,11 @@ void api_http_init(void);
 enum { HTTP_PARSE_ERROR = -1, HTTP_PARSE_READY = 0, HTTP_PARSE_MORE = 1 };
 int api_http_parse(http_request_t *req, const char *raw, size_t len);
 
+#ifdef DENEB_IMAGE_ADMIN
+/* Check Web printer writes before dispatch and before taking upload storage. */
+int api_http_reject_unconfigured(const http_request_t *req, http_response_t *resp);
+#endif
+
 /* Route a parsed request to the appropriate handler. */
 void api_http_route(const http_request_t *req, http_response_t *resp);
 

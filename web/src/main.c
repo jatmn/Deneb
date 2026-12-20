@@ -1030,6 +1030,14 @@ static void handle_client(int fd)
         api_http_set_body_str(&resp, "{\"message\":\"Read-only RAM preview\"}");
 #endif
     } else if (req.is_multipart && strcmp(req.method, "POST") == 0) {
+#ifdef DENEB_IMAGE_ADMIN
+        /* The router only sees a streamed upload after the last byte. */
+        if (api_http_reject_unconfigured(&req, &resp)) {
+            free(fragment);
+            send_response(fd, &resp);
+            return;
+        }
+#endif
         int result = start_upload(fd, &req, buf + req.body_offset, used - req.body_offset);
         if (result == 0) {
             free(fragment);

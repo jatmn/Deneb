@@ -129,7 +129,7 @@ including refusals. It does not identify a user.
   <div class="deneb-compare-card is-accent">
     <span class="deneb-compare-kicker">Browser UI &amp; UM API v1</span>
     <h3>Password or Open Access</h3>
-    <p>First-visit setup lets you lock Web UI and UM API v1 write actions behind a local password, or keep Open Access on a private LAN.</p>
+    <p>Choose a password or Open Access before using printer controls or uploading prints. The REST API still lets you check status and cancel a print before setup.</p>
   </div>
   <div class="deneb-compare-card is-warn">
     <span class="deneb-compare-kicker">Cura Cluster API</span>
