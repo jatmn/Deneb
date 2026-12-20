@@ -147,7 +147,7 @@ esac
         }
         for (const url of ['/api/v1/printer', '/api/v1/deneb/version', '/api/v1/deneb/locale/en', '/api/v1/deneb/events'])
             assert.equal(await request('GET', url), 200, url);
-        for (const url of ['/api/v1/deneb/settings', '/api/v1/printer/status',
+        for (const url of ['/api/v1/deneb/settings', '/api/v1/printer/status', '/api/v1/deneb/admin/activity',
             '/cluster-api/v1/print_jobs', '/api/v1/deneb/print_jobs'])
             assert.equal(await request('GET', url), 404, url);
         for (const method of ['PUT', 'DELETE', 'POST'])

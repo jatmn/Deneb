@@ -13,6 +13,7 @@
 #include "backend_zmq.h"
 #include "diagnostics_export.h"
 #include "sd_card.h"
+#include "remote_activity.h"
 #include "web_pairing.h"
 
 #include <fcntl.h>
@@ -427,6 +428,35 @@ void api_admin_wifi_put(const http_request_t *req, http_response_t *resp)
     }
     memcpy(resp->admin_password, split + 1, strlen(split + 1) + 1);
     resp->admin_action = sae ? ADMIN_WPA3 : ADMIN_WPA2;
+}
+
+void api_admin_activity_get(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    static const char *const groups[] = {
+        [LAN_PRINTER] = "printer", [LAN_CLUSTER] = "cluster",
+        [LAN_SETTINGS] = "settings", [LAN_JOB] = "job"
+    };
+    deneb_remote_event_t events[DENEB_ACTIVITY_ROWS];
+    unsigned count = deneb_remote_history(events);
+
+    /* Both strings come from fixed vocabularies, never from the request or file. */
+    char json[512] = "{\"events\":[";
+    size_t used = strlen(json);
+    for (unsigned i = 0; i < count; i++) {
+        const deneb_remote_event_t *event = &events[i];
+        int n = snprintf(json + used, sizeof(json) - used,
+                         "%s{\"age_seconds\":%lld,\"group\":\"%s\",\"method\":\"%s\",\"denied\":%s}",
+                         i ? "," : "", event->age, groups[event->group], event->method,
+                         event->denied ? "true" : "false");
+        if (n < 0 || (size_t)n + 2 >= sizeof(json) - used) {
+            reject(resp, 503);
+            return;
+        }
+        used += (size_t)n;
+    }
+    memcpy(json + used, "]}", 2);
+    api_http_set_body(resp, json, used + 2);
 }
 
 void api_admin_diagnostics_get(const http_request_t *req, http_response_t *resp)
