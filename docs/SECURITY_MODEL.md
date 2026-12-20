@@ -254,7 +254,7 @@ administration. They also need HTTPS and a finished setup.
 | `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
 | `POST /api/v1/deneb/admin/files` | List stored G-code uploads, eight at a time |
 | `PUT /api/v1/deneb/admin/files` | Delete a selected upload while idle |
-| `POST /api/v1/deneb/admin/files/inspect` | Read a selected upload's declared nozzle, material, print time and build volume status |
+| `POST /api/v1/deneb/admin/files/inspect` | Read a selected upload's declared nozzle, material, print time and build volume status. Complete in-volume bounds include X, Y and Z spans in micrometres (`size_x_um`, `size_y_um`, `size_z_um`). |
 | `POST /api/v1/deneb/admin/usb` | List up to eight USB print files and folders or count firmware verdicts on the visible installed Web UI. The firmware scan accepts no path, returns no file names and cannot install |
 | `PUT /api/v1/deneb/admin/usb` | Save a selected USB print file to the approved card while idle. No overwrite or print |
 | `POST /api/v1/deneb/admin/reprint` | Submit a saved G-code upload with a printer-issued reservation |
