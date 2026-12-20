@@ -103,6 +103,8 @@ static const api_route_t routes[] = {
     {"GET",  "/api/v1/deneb/admin",                                api_admin_get,             1},
     {"POST", "/api/v1/deneb/admin/upload",                         api_upload_reserve_post,   1},
     {"GET",  "/api/v1/deneb/admin/storage",                        api_admin_storage_get,     1},
+    {"POST", "/api/v1/deneb/admin/files",                          api_admin_files,           1},
+    {"PUT",  "/api/v1/deneb/admin/files",                          api_admin_files,           1},
 #ifdef DENEB_RELEASE_CHECK
     {"POST", "/api/v1/deneb/admin/release",                        api_admin_release_post,    1},
 #endif

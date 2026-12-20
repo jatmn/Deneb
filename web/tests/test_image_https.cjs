@@ -354,6 +354,9 @@ touch changed
     assert.equal((await reserve()).status, 403);
     const storage = admin + '/storage';
     assert.equal((await request(true, storage)).status, 403);
+    const stored = (value, method = 'POST') => request(true, admin + '/files', method,
+        value, { ...web, 'Content-Type': 'text/plain' });
+    assert.equal((await stored('0')).status, 403);
     const release = (text, secure = true, headers = {}) =>
         request(secure, admin + '/release', 'POST', text, { ...web, ...headers, 'Content-Type': 'text/plain' });
     assert.equal((await release('check')).status, 403);
@@ -478,6 +481,8 @@ touch changed
     // Free print storage uses the stager's rule: available space less 1 MiB.
     assert.equal((await request(false, storage, 'GET', '', {'X-Deneb-HTTPS': '1'})).status, 403);
     assert.equal((await request(true, storage + '?all=1')).status, 400);
+    assert.equal((await stored('-1')).status, 400);
+    assert.deepEqual(JSON.parse((await stored('0')).data), {files: [], more: false});
     // Other writers on the host can change the volume during a request, and
     // tests running in parallel can do so on every request. An answer counts
     // when it lies between the readings just before and after it.
@@ -536,6 +541,11 @@ touch changed
     }
     const accepted = await submit(key, model);
     assert.equal(accepted.status, 201, accepted.data);
+    const listed = JSON.parse((await stored('0')).data).files;
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].bytes, Buffer.byteLength(model));
+    const remove = entry => stored(entry.id + '\n' + entry.name, 'PUT');
+    assert.equal((await remove(listed[0])).status, 409, 'must retain a pending job');
     assert.equal(commands(), 'JOB\n');
     const nextKey = JSON.parse((await reserve()).data).key;
     assert.equal((await submit(nextKey, model, 'other.gcode')).status, 409);
@@ -550,6 +560,35 @@ touch changed
     assert.equal((await submit(nextKey, model, 'other.gcode')).status, 201);
     assert.equal(commands(), 'JOB\nJOB\n');
     fs.unlinkSync(pendingPath);
+    const spool = path.join(root, 'spool');
+    const first = path.join(spool, listed[0].name);
+    fs.renameSync(first, first + '.backup');
+    fs.writeFileSync(first, 'replacement');
+    assert.equal((await remove(listed[0])).status, 409);
+    assert.equal(fs.readFileSync(first, 'utf8'), 'replacement');
+    assert.equal((await remove({...listed[0], name: '../file.gcode'})).status, 400);
+    fs.symlinkSync(first, path.join(spool, 'link.gcode'));
+    const refreshedFiles = JSON.parse((await stored('0')).data).files;
+    assert.equal(refreshedFiles.length, 2);
+    const actual = refreshedFiles.find(entry => entry.name === listed[0].name);
+    for (const condition of ['service-busy', 'idle-reply-lost']) {
+        fs.writeFileSync(path.join(root, condition), '');
+        assert.equal((await remove(actual)).status, 409);
+        assert.equal(fs.existsSync(first), true);
+    }
+    assert.deepEqual(JSON.parse((await remove(actual)).data), {deleted: true});
+    assert.equal(fs.existsSync(first), false);
+    assert.equal((await remove(actual)).status, 409);
+    assert.equal(commands(), 'JOB\nJOB\n');
+    const extra = Array.from({length: 9}, (_, i) => 'part "' + i + '".gcode');
+    for (const name of extra) fs.writeFileSync(path.join(spool, name), model);
+    const page = JSON.parse((await stored('0')).data);
+    assert.equal(page.more, true);
+    assert.equal(page.files.length, 8);
+    const last = JSON.parse((await stored('8')).data);
+    assert.equal(last.more, false);
+    assert.deepEqual(page.files.concat(last.files).map(entry => entry.name).sort(),
+        [...extra, 'other.gcode'].sort());
     // The service may already be printing in either failure case.
     for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
         const uncertain = JSON.parse((await reserve()).data).key;

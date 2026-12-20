@@ -60,7 +60,14 @@ Deneb.network = {
             '<progress id="upload-progress" max="100" value="0" aria-describedby="upload-bytes"></progress>' +
             '<p id="upload-bytes"></p>' +
             '<button id="upload-cancel" disabled onclick="Deneb.network.cancel()" data-i18n="web.upload.cancel">Cancel upload</button>' +
-            '<p role="status" id="upload-result"></p></section>';
+            '<p role="status" id="upload-result"></p></section>' +
+            '<section id="stored-card" class="card" hidden>' +
+            '<h2 class="card-title" data-i18n="web.files.title">Saved uploads on microSD</h2>' +
+            '<div class="control-group">' +
+            '<button id="stored-read" onclick="Deneb.network.files(0)" data-i18n="web.files.read">Show files</button>' +
+            '<button id="stored-prev" hidden data-i18n="web.files.prev">Previous</button>' +
+            '<button id="stored-next" hidden data-i18n="web.files.next">Next</button></div>' +
+            '<p role="status" id="stored-result"></p><div id="stored-list"></div></section>';
     },
 
     loadUpload: function() {
@@ -69,10 +76,61 @@ Deneb.network = {
         return Deneb.api.get('/deneb/config').then(function(config) {
             if (config.image_admin && card === document.getElementById('upload-card')) {
                 card.hidden = false;
+                document.getElementById('stored-card').hidden = false;
                 Deneb.network.renderTransfer();
                 return Deneb.network.loadSpace();
             }
         }).catch(function() { card.hidden = true; });
+    },
+
+    /* Load on demand. The storage reader and upload reservations use the
+     * same single worker. Discard replies to a previous visit to Jobs. */
+    files: function(offset, remove) {
+        var card = document.getElementById('stored-card');
+        if (!card || card.hidden || card.busy || window.location.protocol !== 'https:') return;
+        var list = document.getElementById('stored-list');
+        var result = document.getElementById('stored-result');
+        var read = document.getElementById('stored-read');
+        var prev = document.getElementById('stored-prev');
+        var next = document.getElementById('stored-next');
+        var route = '/deneb/admin/files';
+        var t = function(key) { return Deneb.i18n.t('web.files.' + key); };
+        if (remove && !confirm(t('confirm') + '\n' + remove.name)) return;
+        card.busy = read.disabled = true;
+        prev.hidden = next.hidden = true;
+        list.textContent = '';
+        result.textContent = t('busy');
+        var request = remove ? Deneb.api.put(route, remove.id + '\n' + remove.name) :
+            Deneb.api.post(route, String(offset));
+        return request.then(function(reply) {
+            if (card !== document.getElementById('stored-card')) return;
+            if (remove) {
+                if (!reply.deleted) throw new Error();
+                result.textContent = t('deleted');
+                return Deneb.network.loadSpace();
+            }
+            if (!Array.isArray(reply.files)) throw new Error();
+            reply.files.forEach(function(file) {
+                var row = Deneb.ui.createJobsItem(file.name, file.bytes.toLocaleString() + ' B', '');
+                var button = document.createElement('button');
+                button.className = 'btn-warn';
+                button.textContent = t('delete');
+                button.setAttribute('aria-label', t('delete') + ' ' + file.name);
+                button.onclick = function() { return Deneb.network.files(offset, file); };
+                row.replaceChild(button, row.lastChild);
+                list.appendChild(row);
+            });
+            prev.hidden = !offset;
+            prev.onclick = function() { return Deneb.network.files(Math.max(0, offset - 8)); };
+            next.hidden = !reply.more;
+            next.onclick = function() { return Deneb.network.files(offset + reply.files.length); };
+            result.textContent = reply.files.length ?
+                (offset + 1) + '–' + (offset + reply.files.length) : t('empty');
+        }).catch(function() {
+            result.textContent = t(remove ? 'unknown' : 'unavailable');
+        }).finally(function() {
+            card.busy = read.disabled = false;
+        });
     },
 
     /* Free print storage by the printer's own staging rule, or null when the

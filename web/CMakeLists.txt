@@ -83,6 +83,7 @@ set(DENEB_API_SOURCES
     ../common/print/update_notice.c
     ../common/print/print_action_dispatch.c
     ../common/print/print_job_file.c
+    ../common/print/print_job_review.c
     ../common/print/print_job_summary.c
     ../common/print/print_profile.c
     ../common/print/print_state_rules.c
@@ -244,7 +245,9 @@ target_compile_definitions(deneb-admin-format-tests PRIVATE DENEB_IMAGE_ADMIN)
 target_compile_options(deneb-admin-format-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
 target_link_options(deneb-admin-format-tests PRIVATE -Wl,--gc-sections)
 add_test(NAME deneb-admin-format-tests COMMAND deneb-admin-format-tests)
-add_executable(deneb-admin-storage-tests tests/test_admin_storage.c src/api_http.c src/api_print_job.c)
+add_executable(deneb-admin-storage-tests tests/test_admin_storage.c src/api_http.c src/api_print_job.c
+    src/json_writer.c ../common/print/print_job_file.c ../common/print/print_job_review.c
+    ../common/print/sha256.c)
 target_include_directories(deneb-admin-storage-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-admin-storage-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE)
 target_compile_options(deneb-admin-storage-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
