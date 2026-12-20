@@ -152,7 +152,10 @@ moves the filament forward and **Retract 1 mm** pulls it back. Wait
 for each move to finish before tapping again. Tap **Stop** to cool down.
 
 In the interactive build, open **Material → Set Material** and choose
-a brand, type and color. Brands, types and colors are listed
+a brand, type and color. Review the profile and tap **Confirm** to save.
+**Cancel** or the back arrow returns to the picker without saving.
+If a USB import refreshes the catalog during review, choose again.
+Brands, types and colors are listed
 alphabetically, ignoring upper and lower case. Page arrows appear when
 there are more than 16 choices. Tap the brand or material heading to go
 back one level.
@@ -502,7 +505,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Set Material</h3>
-    <p>Choose a brand and type, then tap a <a href="/images/screens/set-material-color.png">color</a>. A check mark shows the current choice. Numbers distinguish profiles only when all three names match.</p>
+    <p>Choose a brand and type, then tap a <a href="/images/screens/set-material-color.png">color</a>. Review the profile and tap Confirm. A check mark shows the current choice. Numbers distinguish profiles only when all three names match.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -642,7 +645,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Nozzle Size</h3>
-    <p>Select the installed nozzle diameter.</p>
+    <p>Select the installed nozzle diameter and tap Confirm to save. Cancel keeps the previous size.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
