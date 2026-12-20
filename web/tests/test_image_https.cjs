@@ -372,6 +372,11 @@ touch changed
         { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await jog('POST', 'feed')).status, 403);
     const diagnostics = admin + '/diagnostics';
+    const lamp = '/api/v1/printer/led';
+    const level = lamp + '/brightness';
+    const changeLight = (route, text, headers = {}) => request(true, route, 'PUT', text,
+        {...web, 'Content-Type': 'application/json', ...headers});
+    assert.equal((await changeLight(level, '52')).status, 403);
     const wifi = (body, headers = {}, secure = true) =>
         request(secure, admin + '/wifi', 'PUT', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
     const fixture = "psk2\nTest ' station\nSynthetic key";
@@ -431,6 +436,40 @@ touch changed
     await curaSave(false, '/', 2);
     assert.equal((await material(true, {Authorization: 'Bearer fake'}, '', 3)).status, 403);
     assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 2});
+    assert.equal((await request(true, lamp)).status, 503, 'no target received yet');
+    assert.equal((await request(true, level)).status, 503);
+    for (const invalid of ['-1', '101', '100.1', '050', '"13"', '0x10', '5\x00', '1.', 'NaN', '2,3'])
+        assert.equal((await changeLight(level, invalid)).status, 400, invalid);
+    for (const invalid of ['{}', '{"hue":0}', '{"brightness":0,"hue":1}',
+        '{"brightness":0,"brightness":4}', '{"brightness":4,}', '{"brightness":4} trailing'])
+        assert.equal((await changeLight(lamp, invalid)).status, 400, invalid);
+    assert.equal((await request(true, level, 'PUT', '50', foreign)).status, 403);
+    assert.equal((await changeLight(level, '50', {...foreign, 'Sec-Fetch-Site': 'cross-site'})).status, 403);
+    assert.equal((await changeLight(level, ' 49.5 ')).status, 204);
+    assert.equal(JSON.parse((await request(true, level)).data), 50);
+    assert.equal(JSON.parse((await request(true, '/api/v1/printer')).data).frame_light_pct, 50);
+    for (const cause of ['controller-fault', 'controller-offline']) {
+        fs.writeFileSync(path.join(root, cause), '');
+        const status = JSON.parse((await request(true, '/api/v1/printer')).data);
+        assert.equal(status.has_error, cause === 'controller-fault');
+        assert.equal((await changeLight(level, '3')).status, 409);
+        if (status.connected) {
+            assert.equal(JSON.parse((await request(true, level)).data), status.frame_light_pct);
+            assert.equal(JSON.parse((await request(true, lamp)).data).brightness, 50);
+        } else assert.equal((await request(true, level)).status, 503);
+        fs.unlinkSync(path.join(root, cause));
+    }
+    const full = await changeLight(lamp, '{"hue": 0, "brightness":100.0, "saturation": 0.0}');
+    assert.equal(full.status, 204);
+    assert.deepEqual(JSON.parse((await request(true, lamp)).data), {hue: 0, saturation: 0, brightness: 100});
+    fs.writeFileSync(path.join(root, 'lose-pending-reply'), '');
+    const lostLight = await changeLight(level, '0');
+    assert.equal(lostLight.status, 503);
+    assert.equal(JSON.parse(lostLight.data).outcome, 'unknown');
+    assert.equal(JSON.parse((await request(true, level)).data), 0);
+    const lightTrace = path.join(root, 'accepted-commands');
+    assert.equal(fs.readFileSync(lightTrace, 'utf8'), 'M142 w128\nM142 w255\nM142 w0\n');
+    fs.unlinkSync(lightTrace);
     // In Open Access, transport is the only barrier protecting saved history.
     const marker = {'X-Deneb-HTTPS': '1'};
     assert.deepEqual(JSON.parse((await request(null, jobs, 'GET', '', marker)).data).history, saved);
@@ -953,6 +992,9 @@ touch changed
     assert.equal((await sdFormat('POST', 'prepare')).status, 401);
     assert.equal((await sdFormat('PUT', confirmation)).status, 401);
     assert.equal((await sdFormat('PUT', confirmation, true, {Authorization: 'Bearer invalid'})).status, 401);
+    // Check the latest attempt before another write can rotate the 128 records.
+    const auditFile = path.join(root, 'deneb-remote.activity');
+    assert.match(fs.readFileSync(auditFile, 'utf8').slice(-64), /denied settings put/);
     assert.equal((await sdFormat('POST', 'prepare', true, {Authorization: 'Bearer ' + token})).status, 409);
     fs.writeFileSync(path.join(root, 'fail-worker-start'), '');
     const signedIn = await password('\ntest example', {Authorization: 'Bearer ' + token});
@@ -960,9 +1002,8 @@ touch changed
     assert.equal(JSON.parse(signedIn.data).outcome, 'rejected');
     assert.equal(JSON.parse(signedIn.data).pairing_consumed, undefined);
     assert.equal((await password('\ntest example', {Authorization: 'Bearer ' + token})).status, 200);
-    const audit = fs.readFileSync(path.join(root, 'deneb-remote.activity'), 'utf8');
-    assert.match(audit, /denied settings put/);
-    assert.match(audit, /routed settings put/);
+    const audit = fs.readFileSync(auditFile, 'utf8');
+    assert.match(audit.slice(-64), /routed settings put/);
     assert.ok(audit.length <= 8192 && audit.length % 64 === 0);
     for (const line of audit.trimEnd().split('\n'))
         assert.match(line, /^\d+ (denied|routed) (settings|printer|cluster|job) (post|put|delete) *$/);

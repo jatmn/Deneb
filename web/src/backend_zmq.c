@@ -14,6 +14,7 @@
 #include <math.h>
 #include <stdbool.h>
 #include "command_format.h"
+#include "gcode_command.h"
 #include "json_field.h"
 #include "json_string.h"
 #include "pending_job_dispatch.h"
@@ -94,6 +95,7 @@ static int trace_command(const char *command)
 #endif
 
 static printer_state_t state = {
+    .frame_light_pct = -1,
     .nozzle_temp_cur = 0, .nozzle_temp_set = 0,
     .bed_temp_cur = 0, .bed_temp_set = 0,
     .pos_x = 0, .pos_y = 0, .pos_z = 0, .pos_e = 0,
@@ -118,7 +120,14 @@ int backend_zmq_init(void)
     return 0;
 }
 int backend_zmq_get_fd(void) { return -1; }
-bool backend_zmq_poll(void) { return false; }
+bool backend_zmq_poll(void)
+{
+#ifdef DENEB_TEST_TRACE_PENDING
+    state.has_error = access("controller-fault", F_OK) == 0;
+    state.connected = access("controller-offline", F_OK) != 0;
+#endif
+    return false;
+}
 const printer_state_t *backend_zmq_get_state(void) { return &state; }
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
@@ -167,6 +176,7 @@ void backend_zmq_get_printer_status_response(
     status->bed_temp_set = state.bed_temp_set;
     status->nozzle_temp_missing = state.nozzle_temp_missing;
     status->bed_temp_missing = state.bed_temp_missing;
+    status->frame_light_pct = state.frame_light_pct;
     status->pos_x = state.pos_x;
     status->pos_y = state.pos_y;
     status->pos_z = state.pos_z;
@@ -234,7 +244,22 @@ int backend_zmq_send_command(const char *cmd, const char *args)
     (void)args;
     return 0;
 }
-int backend_zmq_send_gcode(const char *gcode) { (void)gcode; return 0; }
+int backend_zmq_send_gcode(const char *gcode)
+{
+#ifdef DENEB_TEST_TRACE_PENDING
+    char expected[32];
+    for (int level = 0; level <= 100; ++level) {
+        if (!deneb_gcode_format_frame_light(level, expected, sizeof(expected)) &&
+            !strcmp(gcode, expected)) {
+            state.frame_light_pct = level;
+            return trace_command(gcode);
+        }
+    }
+#else
+    (void)gcode;
+#endif
+    return 0;
+}
 int backend_zmq_send_gcodes(const char *const *gcodes, size_t count) { (void)gcodes; (void)count; return 0; }
 int backend_zmq_send_macro(const char *macro) { (void)macro; return 0; }
 int backend_zmq_send_job(const deneb_print_job_start_plan_t *plan)
@@ -468,6 +493,7 @@ static bool status_fields_changed(const printer_state_t *prev)
            state.print_interrupted != prev->print_interrupted ||
            status_number_changed(state.topcap_temp_cur, prev->topcap_temp_cur) ||
            state.topcap_present != prev->topcap_present ||
+           state.frame_light_pct != prev->frame_light_pct ||
            status_number_changed(state.pos_x, prev->pos_x) ||
            status_number_changed(state.pos_y, prev->pos_y) ||
            status_number_changed(state.pos_z, prev->pos_z) ||
@@ -523,6 +549,7 @@ static size_t serialize_status_event(char *event)
         "data: {\"nozzle_temp_cur\":%.1f,\"nozzle_temp_set\":%.1f,"
         "\"bed_temp_cur\":%.1f,\"bed_temp_set\":%.1f,%s%s%s"
         "\"topcap_temp_cur\":%.1f,\"topcap_present\":%s,"
+        "\"frame_light_pct\":%d,"
         "\"pos_x\":%.1f,\"pos_y\":%.1f,\"pos_z\":%.1f,"
         "\"progress\":%.1f,\"time_total\":%d,\"time_left\":%d,"
         "\"filename\":\"%s\",\"status\":\"%s\","
@@ -538,7 +565,7 @@ static size_t serialize_status_event(char *event)
         state.bed_temp_missing ? "\"bed_temp_missing\":true," : "",
         state.print_interrupted ? "\"print_interrupted\":true," : "",
         state.topcap_temp_cur, state.topcap_present ? "true" : "false",
-        state.pos_x, state.pos_y, state.pos_z,
+        state.frame_light_pct, state.pos_x, state.pos_y, state.pos_z,
         state.progress, state.time_total, state.time_left,
         escaped_filename,
         status,
@@ -575,7 +602,7 @@ static void configure_zmq_context(void *ctx)
 
 int backend_zmq_init(void)
 {
-    memset(&state, 0, sizeof(state));
+    deneb_status_state_init(&state);
     deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
     deneb_print_preheat_tracker_init(&preheat_tracker);
     backend_route = deneb_print_backend_route_detect();
@@ -748,6 +775,7 @@ void backend_zmq_get_printer_status_response(
     status->bed_temp_set = state.bed_temp_set;
     status->nozzle_temp_missing = state.nozzle_temp_missing;
     status->bed_temp_missing = state.bed_temp_missing;
+    status->frame_light_pct = state.frame_light_pct;
     status->pos_x = state.pos_x;
     status->pos_y = state.pos_y;
     status->pos_z = state.pos_z;
