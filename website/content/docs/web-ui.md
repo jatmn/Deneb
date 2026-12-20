@@ -9,6 +9,11 @@ artifact: "https://PRINTER_IP/"
 weight: 50
 ---
 
+To skip the navigation links, press **Tab** when the dashboard opens.
+When **Skip to content** appears, press **Enter** to move focus to the
+current page. If the dashboard has hidden that page, focus moves to the
+connection help link instead.
+
 The standard RAM test leaves the Web service off. In the separate
 interactive RAM preview, **Settings → Access and storage** can switch
 on a read-only HTTPS dashboard. The tested preview disabled Ethernet,
