@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "api_admin.h"
+#ifdef DENEB_WEB_USB
+#include "admin_usb.h"
+#endif
 #ifdef DENEB_RELEASE_CHECK
 #include "release_check.h"
 #endif
@@ -345,6 +348,34 @@ static void restart_printer(http_response_t *resp)
         api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
     }
     api_admin_abandon(resp);
+}
+#endif
+
+#ifdef DENEB_WEB_USB
+void api_admin_usb(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    bool save = !strcmp(req->method, "PUT");
+    if (!admin_usb_available()) {
+        reject(resp, 403);
+        return;
+    }
+    if (req->body_len >= (int)sizeof(resp->file_request) ||
+        !admin_usb_valid(save, req->body)) {
+        reject(resp, 400);
+        return;
+    }
+    /* Only the event loop can use this RPC socket. The media child takes
+     * the queue and spool locks itself before publishing a new name. */
+    if (save && (resp->upload_active || !maintenance_idle() ||
+                 backend_zmq_get_print_backend() != DENEB_PRINT_BACKEND_NATIVE ||
+                 backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}"))) {
+        resp->status_code = 409;
+        api_http_set_body_str(resp, "{\"outcome\":\"rejected\",\"reason\":\"busy\"}");
+        return;
+    }
+    memcpy(resp->file_request, req->body, req->body_len + 1);
+    resp->admin_action = save ? ADMIN_USB_SAVE : ADMIN_USB_LIST;
 }
 #endif
 
@@ -788,6 +819,12 @@ void api_admin_execute(http_response_t *resp)
     case ADMIN_REMOVE:
         stored_files(resp);
         return;
+#ifdef DENEB_WEB_USB
+    case ADMIN_USB_LIST:
+    case ADMIN_USB_SAVE:
+        admin_usb_execute(resp);
+        return;
+#endif
 #ifdef DENEB_RELEASE_CHECK
     case ADMIN_RELEASE:
         check_release(resp);

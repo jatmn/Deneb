@@ -95,6 +95,27 @@ decimal string as a plain-text PUT to the same path within five seconds.
 The one outstanding confirmation is replaced by the next preparation.
 Inspect the printer after an uncertain response. Never replay a move.
 
+**USB print files** use the visible installed HTTPS interface after setup.
+`GET /api/v1/deneb/config` sets `usb_jobs` for an authorized client when
+the media helper is available. Both requests use plain text at
+`/api/v1/deneb/admin/usb` with exactly one LF between the two fields.
+
+- POST a decimal offset in steps of eight from 0 through 99992 and a
+  relative folder, empty for the root. The `files` array holds up to eight
+  entries with a leaf `name` and either `folder: true` or `bytes` and `id`.
+  `more` indicates another page. Paths are at most 127 UTF-8 bytes.
+- PUT the file's 64-character lowercase hex `id` and its relative path to
+  save it to the approved microSD card. This requires a live idle check.
+  The media owner rechecks the selection and refuses overwrites. A
+  successful response has `saved: true` and the published G-code `name`.
+  Importing never starts a print.
+
+Known media refusals return 409 with outcome `rejected` and reason
+`absent`, `busy`, `changed`, `exists` or `space`. On a lost reply or
+`unknown` outcome, check saved uploads before taking further action.
+The worker waits up to seven seconds to list or 25 seconds to save,
+limits the reply to 4095 bytes and never retries.
+
 **Settings → Restart printer** requires visible installed Web pages and
 completed setup. Over HTTPS, POST `prepare` as plain text to
 `/api/v1/deneb/admin/restart`, then PUT the exact `confirm` string to
