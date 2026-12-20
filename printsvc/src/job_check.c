@@ -116,16 +116,37 @@ static int seal_snapshot(struct deneb_job_check *check, const struct stat *origi
 
 static deneb_error_t inspect(struct deneb_job_check *check)
 {
+    deneb_gcode_stream_t *stream = &check->stream;
 #ifdef DENEB_IMAGE_STORAGE
-    if (deneb_sd_acquire(&check->storage) < 0)
+    const char *saved = check->review[0] ? deneb_print_job_saved_name(check->path) : NULL;
+    if ((saved ? deneb_sd_acquire_ready(&check->storage) : deneb_sd_acquire(&check->storage)) < 0)
         return deneb_error_make(DENEB_ERROR_STORAGE, "storage unavailable or maintenance active");
 #endif
-    deneb_gcode_stream_t *stream = &check->stream;
-    if (atomic_load(&check->released) || deneb_gcode_stream_open(stream, check->path))
+    if (atomic_load(&check->released))
+        return deneb_error_make(DENEB_ERROR_STORAGE, "file check cancelled");
+#ifdef DENEB_IMAGE_STORAGE
+    if (saved) {
+        /* Use the service's own approved volume. The job check starts
+         * with a zeroed stream and takes ownership of this descriptor. */
+        if (!*saved || *saved == '.' || strpbrk(saved, "/\\") ||
+            strlen(saved) >= sizeof(((deneb_status_t *)0)->file))
+            return deneb_error_make(DENEB_ERROR_COMMAND, "invalid saved print file");
+        stream->fd = deneb_print_job_open_at(check->storage.volume,
+                       check->path + strlen(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/"), O_NONBLOCK);
+        if (stream->fd < 0)
+            return deneb_error_make(DENEB_ERROR_STORAGE, "failed to open saved job file");
+        snprintf(stream->path, sizeof(stream->path), "%s", check->path);
+    } else
+#endif
+    if (deneb_gcode_stream_open(stream, check->path))
         return deneb_error_make(DENEB_ERROR_STORAGE, "failed to open job file");
     struct stat original;
     if (fstat(stream->fd, &original) || !S_ISREG(original.st_mode))
         return deneb_error_make(DENEB_ERROR_STORAGE, "failed to read print job file");
+#ifdef DENEB_IMAGE_STORAGE
+    if (saved && original.st_nlink != 1)
+        return deneb_error_make(DENEB_ERROR_STORAGE, "invalid saved print file");
+#endif
     if (original.st_size > 16384)
         atomic_store(&check->large, true);
     if (deneb_gcode_stream_lease(stream->fd)) {
@@ -174,6 +195,10 @@ static deneb_error_t inspect(struct deneb_job_check *check)
     }
     if (!deneb_gcode_stream_protected(stream))
         return deneb_error_make(DENEB_ERROR_STORAGE, "print job write requested");
+#ifdef DENEB_IMAGE_STORAGE
+    if (saved && !deneb_sd_lease_current(&check->storage))
+        return deneb_error_make(DENEB_ERROR_STORAGE, "saved print storage changed");
+#endif
     return (deneb_error_t){0};
 }
 

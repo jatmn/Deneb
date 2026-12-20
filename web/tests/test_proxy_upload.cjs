@@ -473,7 +473,7 @@ async function main() {
         await withinDeadline('REST client socket did not close', () => sockets.size === 0);
         const baseline = [process.pid, api.pid, proxy.pid].map(countDescriptors);
 
-        const clients = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port));
+        let clients = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port));
         await withinDeadline('Four SSE streams did not deliver initial status and ping through lighttpd', () =>
             clients.every((client) => {
                 if (client.error) throw client.error;
@@ -621,11 +621,28 @@ async function main() {
         assert.match(halfClosed, /^HTTP\/1\.1 200 OK\r\n/);
         assert.match(halfClosed, /Print job already queued/);
 
+        // Change from Open Access while a Web job is being prepared and
+        // a Cura job is still being received. Only Cura may finish.
+        armExtraction();
+        const previous = startSocketUpload(apiSocket, archive, 'previous.ufp', { pathname: AUTH_UPLOAD_PATH });
+        const discarded = previous.finish();
+        const previousPid = await blockedExtractor();
+        const cura = startSocketUpload(apiSocket, archive, 'completed.ufp');
+        await withinDeadline('Cura body did not reach the API', () =>
+            fs.readdirSync(temp).filter(name => name.startsWith('deneb-upload-')).length === 2);
         const password = randomBytes(16).toString('hex');
         const setup = await enableAuth(port, password, root, apiSocket);
         assert.equal(setup.code, 200, setup.data);
         const credentials = JSON.parse(setup.data);
         assert.equal(credentials.auth_enabled, true);
+        assert.equal(await discarded, '');
+        await withinDeadline('Old Web upload or streams stayed active', () =>
+            !fs.existsSync('/proc/' + previousPid) && sockets.size === 1 &&
+            fs.readdirSync(spool).length === 1);
+        fs.unlinkSync(delayExtraction);
+        assert.match(await cura.finish(), /^HTTP\/1\.1 200 OK\r\n/);
+        assert.deepEqual(fs.readdirSync(spool), ['completed.gcode']);
+        clients = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, credentials.token));
 
         const loginBody = JSON.stringify({ password });
         const split = stagedRequest(apiSocket, 'POST /api/v1/deneb/auth HTTP/1.1\r\n' +

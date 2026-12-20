@@ -158,7 +158,7 @@ button, .input {
 button { font-weight: 600; cursor: pointer; }
 button:disabled { opacity: .55; cursor: not-allowed; }
 button:enabled:hover { border-color: currentColor; }
-.btn-primary, .is-active, :is(#auth-toggle, #ssh-toggle)[aria-pressed=true] { background: var(--accent); color: var(--card); }
+.btn-primary, .is-active, :is(#auth-toggle, #ssh-toggle, #sound-toggle)[aria-pressed=true] { background: var(--accent); color: var(--card); }
 .btn-warn { background: var(--card); border-color: currentColor; }
 .input, .btn-block { width: 100%; margin-top: 6px; }
 .input { background: var(--bg); }
@@ -200,9 +200,9 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 
 /* Settings, setup and about */
 .toggle, .jobs-item { justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); }
-:is(#auth-toggle, #ssh-toggle) { min-height: 0; width: 46px; padding: 3px; border-radius: 20px; }
-:is(#auth-toggle, #ssh-toggle)::after { content: ""; display: block; width: 19px; height: 19px; background: currentColor; border-radius: 50%; }
-:is(#auth-toggle, #ssh-toggle)[aria-pressed=true]::after { margin-left: auto; }
+:is(#auth-toggle, #ssh-toggle, #sound-toggle) { min-height: 0; width: 46px; padding: 3px; border-radius: 20px; }
+:is(#auth-toggle, #ssh-toggle, #sound-toggle)::after { content: ""; display: block; width: 19px; height: 19px; background: currentColor; border-radius: 50%; }
+:is(#auth-toggle, #ssh-toggle, #sound-toggle)[aria-pressed=true]::after { margin-left: auto; }
 .setup-page { grid-column: 1 / -1; width: min(100%, 420px); justify-self: center; }
 .about-info { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; }
 
@@ -219,9 +219,18 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 }
 
 /* Jobs */
+#jobs-notices { grid-column: 1 / -1; border-top: 3px solid var(--accent); }
+#notice-list:not(:empty), #notice-result:not(:empty) { margin-bottom: var(--gap); }
+#notice-list { display: grid; gap: 8px; justify-items: start; }
+#notice-list p::first-line { font-weight: 600; }
 .jobs-item:last-child { border: 0; }
 .jobs-item-main { flex: 1; min-width: 0; }
+:is(#stored-list, #usb-list) .jobs-item { flex-wrap: wrap; }
+:is(#stored-list, #usb-list) .jobs-item-main { flex-basis: 100%; }
+:is(#stored-list, #usb-list) button { flex: auto; }
+#usb-path { margin-bottom: 6px; overflow-wrap: anywhere; }
 .jobs-item-name { font-weight: 600; }
+.job-changes { white-space: pre-line; overflow-wrap: anywhere; }
 .jobs-item-status { max-width: 40%; }
 .jobs-progress-bar { margin-top: 6px; }
 

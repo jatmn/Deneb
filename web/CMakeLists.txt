@@ -49,6 +49,7 @@ set(DENEB_API_SOURCES
     src/api_multipart.c
     src/api_http.c
     src/api_printer.c
+    src/api_validate.c
     src/api_print_job.c
     src/api_system.c
     src/api_materials.c
@@ -83,6 +84,7 @@ set(DENEB_API_SOURCES
     ../common/print/update_notice.c
     ../common/print/print_action_dispatch.c
     ../common/print/print_job_file.c
+    ../common/print/print_job_review.c
     ../common/print/print_job_summary.c
     ../common/print/print_profile.c
     ../common/print/print_state_rules.c
@@ -187,6 +189,9 @@ target_link_libraries(deneb-api PRIVATE m pthread crypt)
 
 if(BUILD_HOST_STUB)
     target_compile_definitions(deneb-api PRIVATE BACKEND_ZMQ_STUB)
+elseif(DENEB_IMAGE_ADMIN AND NOT DENEB_RAM_PREVIEW)
+    target_compile_definitions(deneb-api PRIVATE DENEB_WEB_RESTART DENEB_WEB_USB)
+    target_sources(deneb-api PRIVATE src/admin_usb.c)
 endif()
 
 install(TARGETS deneb-api deneb-mdns DESTINATION /usr/bin)
@@ -244,9 +249,12 @@ target_compile_definitions(deneb-admin-format-tests PRIVATE DENEB_IMAGE_ADMIN)
 target_compile_options(deneb-admin-format-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
 target_link_options(deneb-admin-format-tests PRIVATE -Wl,--gc-sections)
 add_test(NAME deneb-admin-format-tests COMMAND deneb-admin-format-tests)
-add_executable(deneb-admin-storage-tests tests/test_admin_storage.c src/api_http.c src/api_print_job.c)
+add_executable(deneb-admin-storage-tests tests/test_admin_storage.c src/api_http.c src/api_print_job.c src/upload_spool.c
+    src/json_writer.c ../common/print/print_job_file.c ../common/print/print_job_review.c
+    ../common/print/sha256.c)
 target_include_directories(deneb-admin-storage-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
-target_compile_definitions(deneb-admin-storage-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE)
+target_compile_definitions(deneb-admin-storage-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE
+    DENEB_PRINT_JOB_LOCAL_SCAN_DIR=".")
 target_compile_options(deneb-admin-storage-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
 target_link_options(deneb-admin-storage-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs)
 add_test(NAME deneb-admin-storage-tests COMMAND deneb-admin-storage-tests)
@@ -277,6 +285,14 @@ add_executable(deneb-activity-tests tests/test_remote_activity.c)
 target_include_directories(deneb-activity-tests PRIVATE ../common/print)
 target_compile_options(deneb-activity-tests PRIVATE -UNDEBUG)
 add_test(NAME deneb-activity-tests COMMAND deneb-activity-tests)
+add_executable(deneb-touch-sound-settings-tests tests/test_touch_sound_settings.c
+    ../common/print/admin_settings.c ../common/print/background_action.c ../common/print/record_file.c)
+target_include_directories(deneb-touch-sound-settings-tests PRIVATE ../common/print)
+target_compile_definitions(deneb-touch-sound-settings-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT=".")
+target_compile_options(deneb-touch-sound-settings-tests PRIVATE -UNDEBUG)
+target_link_options(deneb-touch-sound-settings-tests PRIVATE -Wl,--wrap=fsync)
+add_test(NAME deneb-touch-sound-settings-tests COMMAND deneb-touch-sound-settings-tests)
+set_tests_properties(deneb-touch-sound-settings-tests PROPERTIES TIMEOUT 5)
 add_executable(deneb-mdns-tests tests/test_mdns.c)
 target_compile_options(deneb-mdns-tests PRIVATE -UNDEBUG)
 foreach(function popen fopen getifaddrs freeifaddrs if_nametoindex inet_ntop
@@ -307,8 +323,10 @@ foreach(upload_test IN ITEMS deneb-storage-upload-tests deneb-browser-storage-up
     add_test(NAME ${upload_test} COMMAND ${upload_test})
     set_tests_properties(${upload_test} PROPERTIES TIMEOUT 5)
 endforeach()
-target_compile_definitions(deneb-browser-storage-upload-tests PRIVATE DENEB_IMAGE_ADMIN)
-target_sources(deneb-browser-storage-upload-tests PRIVATE src/upload_receipt.c)
+target_compile_definitions(deneb-browser-storage-upload-tests PRIVATE
+    DENEB_IMAGE_ADMIN DENEB_ACTIVITY_PATH="activity")
+target_sources(deneb-browser-storage-upload-tests PRIVATE src/upload_receipt.c
+    ../common/print/print_action_rules.c ../common/print/print_string.c)
 add_executable(deneb-ufp-thumbnail-tests tests/test_ufp_thumbnail.c)
 target_include_directories(deneb-ufp-thumbnail-tests PRIVATE ../common/lodepng)
 target_compile_options(deneb-ufp-thumbnail-tests PRIVATE -ffunction-sections -fdata-sections)
@@ -350,24 +368,30 @@ if(NODE_EXECUTABLE)
         target_sources(deneb-api-upload-fixture PRIVATE ../common/print/release_check.c src/upload_receipt.c)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_RELEASE_CHECK
             DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=1500)
-        target_sources(deneb-api-upload-fixture PRIVATE src/api_admin.c
+        target_sources(deneb-api-upload-fixture PRIVATE src/api_admin.c src/admin_usb.c
             ../common/print/admin_settings.c ../common/print/background_action.c
             ../common/print/sd_card.c)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
+            DENEB_WEB_RESTART DENEB_RESTART_CONFIRM_SECONDS=3
+            DENEB_WEB_USB DENEB_USB_LIST_MS=1000 DENEB_USB_SAVE_MS=1200
             DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT="." DENEB_SD_ROOT="."
             DENEB_ACTIVITY_PATH="./deneb-remote.activity")
         target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_WIFI_PROFILE)
         target_include_directories(deneb-api-upload-fixture PRIVATE tests/fake-uci)
         target_link_options(deneb-api-upload-fixture PRIVATE
-            -Wl,--wrap=pthread_create -Wl,--wrap=upload_finish
+            -Wl,--wrap=pthread_create -Wl,--wrap=upload_finish -Wl,--wrap=getrandom -Wl,--wrap=clock_gettime
             -Wl,--wrap=deneb_print_job_file_metadata_load
+            -Wl,--wrap=deneb_reset_restart
             -Wl,--wrap=backend_zmq_send_command
+            -Wl,--wrap=backend_zmq_get_state
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
             -Wl,--wrap=deneb_pending_job_file_finish_locked
+            -Wl,--wrap=fsync
             -Wl,--wrap=deneb_pending_job_file_clear_after_stop)
         target_include_directories(deneb-api-upload-fixture PRIVATE ${DENEB_API_INCLUDE_DIRS})
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
             BACKEND_ZMQ_STUB DENEB_TEST_TRACE_PENDING
+            DENEB_UPDATE_NOTICE_DIR="etc/deneb" DENEB_PRINT_RECORD_DIR="."
             HTTP_WAIT_TIMEOUT_MS=3000
             DENEB_API_SOCKET_PATH="api.sock"
             DENEB_API_AUTH_CONFIG_PATH="web-auth.conf"

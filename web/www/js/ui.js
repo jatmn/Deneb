@@ -176,6 +176,7 @@ Deneb.ui = {
         if (this.currentPage === 'status') this.updateStatusPage(this.lastStatus);
         else if (this.currentPage === 'control') this.updateMotionState();
         else if (this.currentPage === 'jobs') this.updateJobsPage();
+        else if (this.currentPage === 'settings' && Deneb.updateRestart) Deneb.updateRestart();
     },
 
     /* Avoid replacing unchanged text nodes on each live event. */
@@ -218,6 +219,70 @@ Deneb.ui = {
         var disabled = !(data.is_printing || data.is_paused ||
             ((!live || data.status === 'heating') && data.native_stop_allowed));
         this.setDisabled(abort, disabled);
+    },
+
+    conflictChoices: {},
+
+    showConflict: function(pending, job, id) {
+        var changes = job.configuration_changes_required;
+        if (!Array.isArray(changes) || !changes.length || job.status !== 'wait_user_action' ||
+                !/^[0-9a-f]{64}$/.test(id) || window.location.protocol !== 'https:') return;
+        var t = function(key) { return Deneb.i18n.t('web.jobs.' + key); };
+        var summary = [job.name, t('comparison')];
+        changes.forEach(function(change) {
+            var label = change.type_of_change === 'material_change' ?
+                t('material') : Deneb.i18n.t('web.status.nozzle');
+            summary.push(label + '   ' + (change.origin_name || '—') + ' → ' + (change.target_name || '—'));
+        });
+        var detail = document.createElement('p');
+        detail.className = 'job-changes';
+        detail.textContent = summary.slice(1).join('\n');
+        pending.appendChild(detail);
+        var actions = document.createElement('div');
+        actions.className = 'control-group';
+        var message = document.createElement('p');
+        message.setAttribute('role', 'status');
+        var choices = this.conflictChoices;
+        var choice = choices[id];
+        function finish(text) {
+            choice.text = text;
+            choice.done = true;
+            var current = document.getElementById('jobs-pending');
+            if (current && current.updateChoice) current.updateChoice();
+        }
+        function button(start) {
+            var control = document.createElement('button');
+            control.textContent = start ? t('continue') : Deneb.i18n.t('web.control.cancel');
+            if (start) control.className = 'btn-warn';
+            control.onclick = function() {
+                if (choice || !Deneb.network.canPrint() || pending !== document.getElementById('jobs-pending') ||
+                        pending.updateChoice !== update) return;
+                var question = start ? t('continue') + '? ' + Deneb.i18n.t('web.upload.confirm') :
+                    Deneb.i18n.t('web.control.confirm_abort');
+                if (!confirm(summary.join('\n') + '\n\n' + question)) return;
+                choice = choices[id] = {text: Deneb.i18n.t('web.files.busy')};
+                update();
+                return Deneb.api.put('/deneb/admin/conflict', id + (start ? '\ncontinue' : '\ncancel'))
+                    .then(function(reply) {
+                        if (!reply || reply.accepted !== true) throw new Error();
+                        finish(t('decided'));
+                        if (pending === document.getElementById('jobs-pending')) Deneb.loadJobs();
+                    }).catch(function(error) {
+                        finish(error.rejected ? t('refresh_needed') : Deneb.i18n.t('web.files.check'));
+                    });
+            };
+            actions.appendChild(control);
+            return control;
+        }
+        var cancel = button(false);
+        var proceed = button(true);
+        function update() {
+            cancel.disabled = proceed.disabled = !!choice || !Deneb.network.canPrint();
+            if (choice && message.textContent !== choice.text) message.textContent = choice.text;
+        }
+        pending.updateChoice = update;
+        pending.appendChild(actions);
+        pending.appendChild(message);
     },
 
     updateJobsPage: function(data) {
@@ -273,7 +338,10 @@ Deneb.ui = {
         if (pending && hasJobsData) {
             var jobs = data.pending || [];
             pending.textContent = '';
-            if (jobs.length > 0) {
+            pending.updateChoice = null;
+            if (data.readFailed) {
+                pending.appendChild(this.createJobsEmpty('web.jobs.refresh_needed', 'Refresh Jobs'));
+            } else if (jobs.length > 0) {
                 for (var i = 0; i < jobs.length; i++) {
                     var job = jobs[i];
                     pending.appendChild(this.createJobsItem(
@@ -283,10 +351,13 @@ Deneb.ui = {
                         ''
                     ));
                 }
+                if (jobs.length === 1 && data.conflict_id)
+                    this.showConflict(pending, jobs[0], data.conflict_id);
             } else {
                 pending.appendChild(this.createJobsEmpty('web.jobs.no_pending', 'No pending jobs'));
             }
         }
+        if (pending && pending.updateChoice) pending.updateChoice();
 
         var history = document.getElementById('jobs-history');
         if (history && hasJobsData) {
@@ -534,6 +605,7 @@ Deneb.ui = {
                 '</div></div>' +
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.jobs.pending">Pending Jobs</div>' +
+                '<button type="button" onclick="Deneb.loadJobs()" data-i18n="web.jobs.refresh">Refresh Jobs</button>' +
                 '<div id="jobs-pending">' +
                 '<div class="jobs-empty" data-i18n="web.jobs.no_pending">No pending jobs</div>' +
                 '</div></div>' +
@@ -643,6 +715,11 @@ Deneb.ui = {
                 '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
                 '</div>' +
                 (Deneb.network ? Deneb.network.controls() : "") +
+                '<section class="card" id="sound-card" hidden>' +
+                '<div class="toggle"><span id="sound-label" data-i18n="web.sound.label">Touch sounds</span>' +
+                '<button id="sound-toggle" disabled aria-pressed="false" aria-labelledby="sound-label" onclick="Deneb.saveTouchSound()"></button></div>' +
+                '<p data-i18n="web.sound.help">Play a short tone for taps, swipes and slider changes on the printer.</p>' +
+                '<p id="sound-result" role="status"></p></section>' +
                 '<section class="card" id="ssh-card" hidden>' +
                 '<div class="card-title">SSH</div>' +
                 '<div class="toggle">' +
@@ -664,6 +741,10 @@ Deneb.ui = {
                 '<output id="sd-preview"></output>' +
                 '<button id="sd-format" class="btn-warn btn-block" disabled onclick="Deneb.formatCard()" data-i18n="web.sd.format">Reformat microSD</button>' +
                 '<p id="sd-result" role="status"></p></section>' +
+                '<section class="card" id="restart-card" hidden>' +
+                '<p data-i18n="web.restart.ready">Finish all work and wait for the nozzle and bed to cool below 50 °C.</p>' +
+                '<button class="btn-warn btn-block" id="restart-button" disabled onclick="Deneb.restartPrinter()" data-i18n="web.restart.button">Restart printer</button>' +
+                '<p id="restart-result" role="status"></p></section>' +
                 (Deneb.releaseCard ? Deneb.releaseCard() : '') +
                 '<div class="card">' +
                 '<label class="card-title" for="lang-select" data-i18n="web.settings.language">Language</label>' +
@@ -693,7 +774,8 @@ Deneb.ui = {
             return '<form class="card setup-page" onsubmit="event.preventDefault(); Deneb.signIn()">' +
                 '<h1 data-i18n="web.login.submit">Sign in</h1>' +
                 '<label for="login-password" data-i18n="web.login.password">Web password</label>' +
-                '<input type="password" class="input" id="login-password" required autocomplete="current-password">' +
+                '<input type="password" class="input" id="login-password" required autocomplete="current-password" aria-describedby="login-wait">' +
+                '<div role="timer" id="login-wait"></div>' +
                 '<button type="submit" id="login-submit" class="btn-primary btn-block" data-i18n="web.login.submit">Sign in</button>' +
                 '</form>';
         },
