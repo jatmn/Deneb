@@ -6,6 +6,7 @@
 #include "print_profile.h"
 #include "print_state_rules.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -434,6 +435,7 @@ int deneb_printer_status_response_format_um_root(
     char status_label[64];
     char firmware[128];
     char machine_type[48];
+    char refusal[48] = "";
     char error_key[64];
     char error_category[64];
     char error_detail[256];
@@ -451,6 +453,9 @@ int deneb_printer_status_response_format_um_root(
     deneb_json_escape_string(filename_raw, filename, sizeof(filename));
     deneb_json_escape_string(status->status_label ? status->status_label : "",
                              status_label, sizeof(status_label));
+    if (status->connected && status->has_error && status->file_refusal_id)
+        snprintf(refusal, sizeof(refusal), "\"file_refusal_id\":\"%" PRIu64 "\",",
+                 status->file_refusal_id);
     deneb_json_escape_string(status->firmware ? status->firmware : "",
                              firmware, sizeof(firmware));
     deneb_json_escape_string(status->machine_type ? status->machine_type : "",
@@ -472,7 +477,7 @@ int deneb_printer_status_response_format_um_root(
         "\"bed\":{\"temperature\":{\"current\":%.1f,\"target\":%.1f},"
         "\"type\":\"glass\",\"pre_heat\":{\"active\":%s}},"
         "\"topcap\":{\"present\":%s,\"temperature\":{\"current\":%.1f}},"
-        "\"firmware\":\"%s\",\"machine_type\":\"%s\","
+        "%s\"firmware\":\"%s\",\"machine_type\":\"%s\","
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
         "\"controller_identity\":\"%s\","
         "\"heads\":[{\"acceleration\":3000,"
@@ -504,7 +509,7 @@ int deneb_printer_status_response_format_um_root(
         status->bed_temp_cur, status->bed_temp_set,
         bool_text(bed_preheat_active(status)),
         bool_text(status->topcap_present), status->topcap_temp_cur,
-        firmware, machine_type, status->pcb_id,
+        refusal, firmware, machine_type, status->pcb_id,
         bool_text(status->pcb_id_valid),
         deneb_printer_status_response_identity_state(
             status->firmware, status->machine_type, status->pcb_id_valid),

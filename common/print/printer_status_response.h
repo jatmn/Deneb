@@ -3,6 +3,7 @@
 #define DENEB_PRINTER_STATUS_RESPONSE_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* Allow for JSON escaping in the filename, firmware and fault diagnostics. */
 enum { DENEB_PRINTER_ROOT_CAP = 3072, DENEB_PRINTER_MATERIAL_CAP = 128 };
@@ -46,6 +47,7 @@ typedef struct {
     int time_left;
     const char *filename;
     const char *status_label;
+    uint64_t file_refusal_id;
     const char *error_key;
     const char *error_category;
     const char *error_detail;
