@@ -221,15 +221,16 @@ bool deneb_web_pages_set(bool enabled)
 
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
 #define TOUCH_SOUND "touch-sound"
+#define REJECT_JOB_WARNINGS "reject-job-warnings"
 
 /* A damaged record can be replaced. Never follow or replace foreign links
  * or special files. The installed image provides the settings directory. */
-static int touch_sound_dir(void)
+static int preference_dir(const char *name)
 {
     int dir = open(DENEB_ADMIN_ROOT "/etc/deneb", O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0) return -1;
     struct stat st;
-    if (fstatat(dir, TOUCH_SOUND, &st, AT_SYMLINK_NOFOLLOW)) {
+    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)) {
         if (errno == ENOENT) return dir;
     } else if (S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1) {
         return dir;
@@ -238,32 +239,51 @@ static int touch_sound_dir(void)
     return -1;
 }
 
-int deneb_touch_sound_enabled(void)
+static int read_preference(const char *name)
 {
-    /* Atomic replacement lets the gesture worker read without a lock or
-     * cache, including immediately after a change from the other UI. */
-    int dir = touch_sound_dir();
+    /* Atomic replacement lets either UI read without a lock or cache. */
+    int dir = preference_dir(name);
     if (dir < 0) return -1;
     char value[4];
-    int n = deneb_record_file_read(dir, TOUCH_SOUND, value, sizeof(value));
+    int n = deneb_record_file_read(dir, name, value, sizeof(value));
     if (close(dir)) return -1;
     if (n == DENEB_RECORD_FILE_ABSENT) return 0;
     if (n != 2 || value[1] != '\n' || (value[0] != '0' && value[0] != '1')) return -1;
     return value[0] - '0';
 }
 
-bool deneb_touch_sound_set(bool enabled)
+static bool write_preference(const char *name, bool enabled)
 {
     struct locks locks;
     if (!acquire(&locks, false)) return false;
-    int dir = touch_sound_dir();
+    int dir = preference_dir(name);
     bool ok = false;
     if (dir >= 0) {
-        ok = !deneb_record_file_write(dir, TOUCH_SOUND, enabled ? "1\n" : "0\n", 2);
+        ok = !deneb_record_file_write(dir, name, enabled ? "1\n" : "0\n", 2);
         if (close(dir)) ok = false;
     }
     release(&locks);
     return ok;
+}
+
+int deneb_touch_sound_enabled(void)
+{
+    return read_preference(TOUCH_SOUND);
+}
+
+bool deneb_touch_sound_set(bool enabled)
+{
+    return write_preference(TOUCH_SOUND, enabled);
+}
+
+int deneb_reject_job_warnings(void)
+{
+    return read_preference(REJECT_JOB_WARNINGS);
+}
+
+bool deneb_set_reject_job_warnings(bool enabled)
+{
+    return write_preference(REJECT_JOB_WARNINGS, enabled);
 }
 #endif
 

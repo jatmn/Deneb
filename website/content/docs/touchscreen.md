@@ -198,6 +198,19 @@ choice survives a restart. The settings backup for an in-place Deneb
 update also keeps your choice. A computer test restored both **on** and
 **off**. An update on the printer still needs testing.
 
+On installed builds with the matching print service, open
+**Settings → G-code warnings** to choose what happens when a new job
+contains a command Deneb hasn't reviewed. **Warn** is the default.
+It allows the job to proceed with a warning if it passes the other
+checks. **Reject job** refuses it before homing or heating. Neither
+choice overrides a refusal or changes a job already being checked or
+printed.
+
+The check mark shows the saved choice. If a save is unconfirmed, tap
+**Refresh**. If the print service can't read a saved choice, it refuses
+jobs with unreviewed commands. Select a choice to replace a damaged
+setting. An in-place update keeps the saved choice.
+
 In the installed build, **Settings → Access and storage → Reformat
 microSD** opens a red warning: formatting erases the whole card, including
 print files, print history, the material catalog, logs and any other files
