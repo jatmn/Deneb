@@ -52,7 +52,6 @@ extern const screen_ops_t screen_settings;
 extern const screen_ops_t screen_update;
 extern const screen_ops_t screen_level;
 extern const screen_ops_t screen_diagnostics;
-extern const screen_ops_t screen_lan;
 extern const screen_ops_t screen_language;
 extern const screen_ops_t screen_nozzle_size;
 extern const screen_ops_t screen_network;
@@ -68,6 +67,11 @@ void error_screen_show(const char *er_code, const char *description,
                        const char *action);
 int print_conflict_has_pending(void);
 #ifdef BACKEND_COMM_STUB
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+extern const screen_ops_t screen_lan_example;
+void status_show_lan_badge_example(void);
+void diagnostics_show_lan_button(void);
+#endif
 extern const screen_ops_t screen_print_conflict_example;
 extern const screen_ops_t screen_print_review_example;
 extern const screen_ops_t screen_notice_interrupted_example, screen_notice_update_example;
@@ -264,6 +268,12 @@ static int render_screenshot_entry(const char *dir,
     int rc = 0;
 
     screen_mgr_push(screen->ops);
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+    if (screen->ops == &screen_status)
+        status_show_lan_badge_example();
+    if (screen->ops == &screen_diagnostics)
+        diagnostics_show_lan_button();
+#endif
     if (screen->er_code) {
         error_screen_show(screen->er_code, screen->er_desc,
                           screen->er_action);
@@ -306,7 +316,7 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"level-build-plate", &screen_level, NULL, NULL, NULL},
         {"diagnostics", &screen_diagnostics, NULL, NULL, NULL},
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-        {"lan-history", &screen_lan, NULL, NULL, NULL},
+        {"lan-history", &screen_lan_example, NULL, NULL, NULL},
 #endif
         {"settings", &screen_settings, NULL, NULL, NULL},
         {"language", &screen_language, NULL, NULL, NULL},

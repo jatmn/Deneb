@@ -17,6 +17,12 @@
 static lv_obj_t *remote_badge;
 #ifndef DENEB_STATUS_ONLY
 extern void open_lan_history(lv_event_t *e);
+#ifdef BACKEND_COMM_STUB
+void status_show_lan_badge_example(void)
+{
+    lv_obj_set_hidden(remote_badge, false);
+}
+#endif
 #endif
 #endif
 #include "ui_theme.h"
