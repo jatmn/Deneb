@@ -12,6 +12,9 @@ void api_admin_get(const http_request_t *req, http_response_t *resp);
 void api_upload_reserve_post(const http_request_t *req, http_response_t *resp);
 void api_admin_storage_get(const http_request_t *req, http_response_t *resp);
 void api_admin_files(const http_request_t *req, http_response_t *resp);
+#ifdef DENEB_WEB_USB
+void api_admin_usb(const http_request_t *req, http_response_t *resp);
+#endif
 void api_admin_reprint(const http_request_t *req, http_response_t *resp);
 void api_admin_conflict(const http_request_t *req, http_response_t *resp);
 bool api_admin_prepare_reprint(const char *selection, api_print_upload_t *upload,
@@ -20,6 +23,9 @@ bool api_admin_prepare_reprint(const char *selection, api_print_upload_t *upload
 void api_admin_release_post(const http_request_t *req, http_response_t *resp);
 #endif
 void api_admin_ssh_put(const http_request_t *req, http_response_t *resp);
+#ifndef DENEB_RAM_PREVIEW
+void api_admin_touch_sound_put(const http_request_t *req, http_response_t *resp);
+#endif
 void api_admin_password_put(const http_request_t *req, http_response_t *resp);
 void api_admin_wifi_put(const http_request_t *req, http_response_t *resp);
 void api_admin_diagnostics_get(const http_request_t *req, http_response_t *resp);

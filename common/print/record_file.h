@@ -15,7 +15,9 @@
 
 /* Write through ".<name>.tmp": create, write, fsync, rename over the name,
  * then fsync the directory. A crash leaves the old record or the new one,
- * never a mix. 0 on success. */
+ * never a mix. 0 on success, IO before replacement, UNCONFIRMED if
+ * the replacement is visible but syncing the directory failed. */
+#define DENEB_RECORD_FILE_UNCONFIRMED (-3)
 int deneb_record_file_write(int dir, const char *name, const char *text, size_t len);
 /* Positive length of a NUL-terminated regular file, ABSENT, IO or INVALID. */
 int deneb_record_file_read(int dir, const char *name, char *out, size_t out_sz);

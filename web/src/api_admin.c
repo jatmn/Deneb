@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "api_admin.h"
+#ifdef DENEB_WEB_USB
+#include "admin_usb.h"
+#endif
 #ifdef DENEB_RELEASE_CHECK
 #include "release_check.h"
 #endif
@@ -75,15 +78,28 @@ static void read_settings(http_response_t *resp)
     }
     int ssh = deneb_ssh_running();
     bool restart = false;
-#ifdef DENEB_WEB_RESTART
-    restart = deneb_web_pages_enabled() == 1;
-#endif
     char buf[192];
-    snprintf(buf, sizeof(buf),
-             "{\"ssh\":%s,\"data_mib\":%llu,\"logs_mib\":%llu,\"format\":%s,\"restart\":%s}",
-             ssh < 0 ? "null" : ssh ? "true" : "false", data, logs,
-             deneb_sd_format_supported() ? "true" : "false", restart ? "true" : "false");
-    api_http_set_body_str(resp, buf);
+    json_writer_t w;
+    json_init(&w, buf, sizeof(buf));
+    json_obj_open(&w);
+    if (ssh < 0) json_null(&w, "ssh");
+    else json_bool(&w, "ssh", ssh);
+    json_int(&w, "data_mib", data);
+    json_int(&w, "logs_mib", logs);
+    json_bool(&w, "format", deneb_sd_format_supported());
+#ifndef DENEB_RAM_PREVIEW
+    if (deneb_web_pages_enabled() == 1) {
+        int sound = deneb_touch_sound_enabled();
+        if (sound < 0) json_null(&w, "touch_sound");
+        else json_bool(&w, "touch_sound", sound);
+#ifdef DENEB_WEB_RESTART
+        restart = true;
+#endif
+    }
+#endif
+    json_bool(&w, "restart", restart);
+    json_obj_close(&w);
+    api_http_set_body(resp, buf, json_len(&w));
 }
 
 void api_upload_reserve_post(const http_request_t *req, http_response_t *resp)
@@ -187,6 +203,19 @@ void api_admin_ssh_put(const http_request_t *req, http_response_t *resp)
     else
         resp->admin_action = !strcmp(req->body, "on") ? ADMIN_SSH_ON : ADMIN_SSH_OFF;
 }
+
+#ifndef DENEB_RAM_PREVIEW
+void api_admin_touch_sound_put(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (!strcmp(req->body, "on"))
+        resp->admin_action = ADMIN_TOUCH_SOUND_ON;
+    else if (!strcmp(req->body, "off"))
+        resp->admin_action = ADMIN_TOUCH_SOUND_OFF;
+    else
+        reject(resp, 400);
+}
+#endif
 
 /* Two lines of text. A fresh pairing code (empty for a signed-in owner),
  * followed by the exact password. Neither value goes in the URL or argv. */
@@ -345,6 +374,39 @@ static void restart_printer(http_response_t *resp)
         api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
     }
     api_admin_abandon(resp);
+}
+#endif
+
+#ifdef DENEB_WEB_USB
+void api_admin_usb(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    bool save = !strcmp(req->method, "PUT");
+    bool updates = !strcmp(req->method, "POST") && !strcmp(req->body, "updates");
+    if (!admin_usb_available(updates)) {
+        reject(resp, 403);
+        return;
+    }
+    if (updates) {
+        resp->admin_action = ADMIN_USB_UPDATES;
+        return;
+    }
+    if (req->body_len >= (int)sizeof(resp->file_request) ||
+        !admin_usb_valid(save, req->body)) {
+        reject(resp, 400);
+        return;
+    }
+    /* Only the event loop can use this RPC socket. The media child takes
+     * the queue and spool locks itself before publishing a new name. */
+    if (save && (resp->upload_active || !maintenance_idle() ||
+                 backend_zmq_get_print_backend() != DENEB_PRINT_BACKEND_NATIVE ||
+                 backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}"))) {
+        resp->status_code = 409;
+        api_http_set_body_str(resp, "{\"outcome\":\"rejected\",\"reason\":\"busy\"}");
+        return;
+    }
+    memcpy(resp->file_request, req->body, req->body_len + 1);
+    resp->admin_action = save ? ADMIN_USB_SAVE : ADMIN_USB_LIST;
 }
 #endif
 
@@ -788,6 +850,13 @@ void api_admin_execute(http_response_t *resp)
     case ADMIN_REMOVE:
         stored_files(resp);
         return;
+#ifdef DENEB_WEB_USB
+    case ADMIN_USB_LIST:
+    case ADMIN_USB_SAVE:
+    case ADMIN_USB_UPDATES:
+        admin_usb_execute(resp);
+        return;
+#endif
 #ifdef DENEB_RELEASE_CHECK
     case ADMIN_RELEASE:
         check_release(resp);
@@ -816,6 +885,22 @@ void api_admin_execute(http_response_t *resp)
     case ADMIN_SSH_OFF:
         saved = deneb_ssh_set(resp->admin_action == ADMIN_SSH_ON);
         break;
+#ifndef DENEB_RAM_PREVIEW
+    case ADMIN_TOUCH_SOUND_ON:
+    case ADMIN_TOUCH_SOUND_OFF: {
+        if (deneb_web_pages_enabled() != 1) {
+            reject(resp, 403);
+            return;
+        }
+        bool enabled = resp->admin_action == ADMIN_TOUCH_SOUND_ON;
+        saved = deneb_touch_sound_set(enabled);
+        if (!saved) break;
+        api_http_set_body_str(resp, enabled ?
+            "{\"saved\":true,\"touch_sound\":true}" :
+            "{\"saved\":true,\"touch_sound\":false}");
+        return;
+    }
+#endif
     default:
         saved = false;
         break;

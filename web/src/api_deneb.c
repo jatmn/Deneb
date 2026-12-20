@@ -6,6 +6,9 @@
  */
 
 #include "api_deneb.h"
+#ifdef DENEB_WEB_USB
+#include "admin_usb.h"
+#endif
 #include "backend_zmq.h"
 #include "json_field.h"
 #include "json_writer.h"
@@ -210,7 +213,9 @@ void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
 #endif
 
     /* Store password when supplied; auth-only updates can reuse the current hash. */
-    api_auth_apply_setup(!auth_required, auth_required && has_password && password[0] ? password : NULL);
+    const char *new_password = auth_required && has_password && password[0] ? password : NULL;
+    if (!api_auth_apply_setup(!auth_required, new_password, resp))
+        return;
 
     api_auth_add_session_token(token, 30);
 
@@ -244,11 +249,8 @@ void api_deneb_auth_post(const http_request_t *req, http_response_t *resp)
         return;
     }
 
-    if (!api_auth_check_password(password)) {
-        resp->status_code = 401;
-        api_http_set_body_str(resp, "{\"message\":\"Invalid password\"}");
+    if (!api_auth_check_password(password, resp))
         return;
-    }
 
     char token[64];
     if (!generate_token(token, resp))
@@ -335,6 +337,12 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
     json_bool(&w, "auth_enabled", !api_auth_is_disabled());
 #ifdef DENEB_IMAGE_ADMIN
     json_bool(&w, "image_admin", req->image_https && api_auth_is_setup_complete());
+#ifdef DENEB_WEB_USB
+    if (req->image_https && api_auth_is_setup_complete() && api_http_check_auth(req)) {
+        if (admin_usb_available(false)) json_bool(&w, "usb_jobs", true);
+        if (admin_usb_available(true)) json_bool(&w, "usb_updates", true);
+    }
+#endif
 #endif
 #ifdef DENEB_RELEASE_CHECK
     json_bool(&w, "release_check", true);

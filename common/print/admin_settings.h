@@ -10,6 +10,12 @@ bool deneb_ssh_password_valid(const char *password);
 bool deneb_ssh_password_set(const char *password);
 int deneb_web_pages_enabled(void);
 bool deneb_web_pages_set(bool enabled);
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+/* Missing preference means silent. Only a result of 1 enables feedback.
+ * If a save is unconfirmed, reread before displaying the current state. */
+int deneb_touch_sound_enabled(void);
+bool deneb_touch_sound_set(bool enabled);
+#endif
 bool deneb_wifi_valid(const char *ssid, const char *password);
 /* 0 saved and reload requested, 1 saved but reload failed, -1 not confirmed,
  * -2 committed but file protection unconfirmed, reload withheld. */
