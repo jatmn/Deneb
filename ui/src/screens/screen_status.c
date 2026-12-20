@@ -9,6 +9,7 @@
 #include "screen_ram_checks.h"
 #endif
 #include "locale.h"
+#include "command_format.h"
 #include "backend_comm.h"
 #include "print_controls.h"
 #include "print_job_file.h"
@@ -204,6 +205,83 @@ static const screen_ops_t screen_job_warning = {
     .refresh = refresh_warning, .refresh_period_ms = 250
 };
 
+/* Only the service can offer a refusal ID. The same command_fault text
+ * without one is an ordinary fault, with no acknowledgement action. */
+static uint64_t shown_refusal;
+static lv_obj_t *refusal_detail, *refusal_hint, *refusal_ack;
+static struct {
+    uint64_t id;
+    uint32_t frame;
+    int result;
+} ack_request;
+
+static bool has_refusal(const printer_state_t *s)
+{
+    return s->connected && s->has_error && s->file_refusal_id &&
+           !strcmp(s->error_key, "command_fault") && !strcmp(s->error_category, "command");
+}
+
+static bool same_refusal(void)
+{
+    const printer_state_t *s = backend_get_state();
+    return has_refusal(s) && s->file_refusal_id == shown_refusal &&
+           !strcmp(s->error_detail, lv_label_get_text(refusal_detail));
+}
+
+static void refresh_refusal(void)
+{
+    if (!same_refusal()) {
+        screen_mgr_pop();
+        return;
+    }
+    if (ack_request.id == shown_refusal) {
+        const char *message = ack_request.result == 0 ? "refusal.wait" :
+            ack_request.result == DENEB_COMMAND_UNCONFIRMED ? "refusal.unconfirmed" :
+            "refusal.failed";
+        set_btn_enabled(refusal_ack, false);
+        set_label_text(refusal_hint, locale_get(message));
+    }
+}
+
+static void acknowledge_cb(lv_event_t *e)
+{
+    (void)e;
+    if (same_refusal() && ack_request.id != shown_refusal) {
+        ack_request.id = shown_refusal;
+        ack_request.result = backend_ack_file_refusal(shown_refusal);
+        ack_request.frame = backend_get_state()->last_update_ms;
+    }
+    refresh_refusal();
+}
+
+static lv_obj_t *create_refusal(void)
+{
+    const printer_state_t *s = backend_get_state();
+    shown_refusal = s->file_refusal_id;
+    /* A missing reply needs a fresh report of this refusal and an explicit
+     * new visit. Never retry on a timer, double tap or stale re-entry. */
+    if (ack_request.result != 0 && ack_request.frame != s->last_update_ms)
+        ack_request.id = 0;
+
+    lv_obj_t *page = ui_create_screen(10, 8, true);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    refusal_detail = lv_label_create(page);
+    lv_obj_set_width(refusal_detail, lv_pct(100));
+    lv_obj_set_style_text_color(refusal_detail, lv_color_hex(UI_COLOR_WARN), 0);
+    lv_label_set_text(refusal_detail, s->error_detail);
+    refusal_hint = lv_label_create(page);
+    lv_obj_set_width(refusal_hint, lv_pct(100));
+    lv_label_set_text(refusal_hint, locale_get("refusal.hint"));
+    refusal_ack = ui_create_btn(page, lv_pct(100), 40, locale_get("refusal.ack"),
+                                &deneb_font_14, UI_BTN_PRIMARY, acknowledge_cb, NULL, NULL);
+    return page;
+}
+
+static const screen_ops_t screen_file_refusal = {
+    .name = "refusal.title", .show_back = true, .create = create_refusal,
+    .refresh = refresh_refusal, .refresh_period_ms = 250
+};
+
 #ifdef BACKEND_COMM_STUB
 static lv_obj_t *warning_example(void)
 {
@@ -231,6 +309,10 @@ static void fault_details_cb(lv_event_t *e)
     const printer_state_t *s = backend_get_state();
     if (!s->connected || !s->has_error || screen_mgr_depth() >= SCREEN_STACK_MAX)
         return;
+    if (has_refusal(s)) {
+        screen_mgr_push(&screen_file_refusal);
+        return;
+    }
     screen_mgr_push(&screen_error);
 }
 
