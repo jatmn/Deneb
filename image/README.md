@@ -400,7 +400,7 @@ OpenWrt's normal settings backup includes UCI configuration, Dropbear
 keys and the system password file. The [Deneb settings list](files/lib/upgrade/keep.d/deneb)
 adds the setup marker, card receipt, Web sign-in settings, TLS identity,
 Web visibility link and enabled SSH startup links. It also keeps the
-saved preferences at `/etc/deneb/touch-sound` and
+saved preferences at `/etc/deneb/touch-sound`, `/etc/deneb/startup-sound` and
 `/etc/deneb/reject-job-warnings` when present and excludes their temporary
 files. A fresh install or factory reset starts silent and defaults to
 **Warn** for unreviewed G-code.
@@ -409,7 +409,7 @@ receipt and its staging file stay out of the settings list. The updated
 system must verify the controller again before normal service startup.
 
 The [host rehearsal](../tools/check-image-update-selftest.sh) restores
-synthetic settings with SSH and touch sounds both on and off and with
+synthetic settings with SSH, touch sounds and the startup melody on and off and with
 both G-code warning choices. It uses the current Web
 switch code to read and change both saved visibility states. A release
 that moves either Web directory must migrate the saved links.

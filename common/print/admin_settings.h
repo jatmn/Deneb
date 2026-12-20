@@ -15,6 +15,10 @@ bool deneb_web_pages_set(bool enabled);
  * If a save is unconfirmed, reread before displaying the current state. */
 int deneb_touch_sound_enabled(void);
 bool deneb_touch_sound_set(bool enabled);
+/* A separate opt-in. Playback requires both preferences to be on. */
+#define DENEB_STARTUP_SOUND 1
+int deneb_startup_sound_enabled(void);
+bool deneb_startup_sound_set(bool enabled);
 /* For new job checks only. 0 warns (including an absent record), 1 rejects
  * jobs with warnings, -1 means unavailable. Reread after saving. */
 int deneb_reject_job_warnings(void);

@@ -221,6 +221,7 @@ bool deneb_web_pages_set(bool enabled)
 
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
 #define TOUCH_SOUND "touch-sound"
+#define STARTUP_SOUND "startup-sound"
 #define REJECT_JOB_WARNINGS "reject-job-warnings"
 
 /* A damaged record can be replaced. Never follow or replace foreign links
@@ -274,6 +275,16 @@ int deneb_touch_sound_enabled(void)
 bool deneb_touch_sound_set(bool enabled)
 {
     return write_preference(TOUCH_SOUND, enabled);
+}
+
+int deneb_startup_sound_enabled(void)
+{
+    return read_preference(STARTUP_SOUND);
+}
+
+bool deneb_startup_sound_set(bool enabled)
+{
+    return write_preference(STARTUP_SOUND, enabled);
 }
 
 int deneb_reject_job_warnings(void)

@@ -1167,6 +1167,7 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     select_row(7, 6, "menu.settings");
     assert(!has_text(root(), locale_get("settings.touch_sound")));
+    assert(!has_text(root(), locale_get("settings.startup_sound")));
     assert(!has_text(root(), locale_get("settings.job_warnings")));
     select_row(9, 2, "settings.network");
     assert(has_text(root(), "Connecting to Fixture...") && has_text(root(), "not connected"));

@@ -50,6 +50,10 @@ static struct preference sound = {
     .hint = "touch_sound.hint", .choices = {"diagnostics.off", "diagnostics.on"},
     .read = deneb_touch_sound_enabled, .write = deneb_touch_sound_set
 };
+static struct preference melody = {
+    .hint = "startup_sound.hint", .choices = {"diagnostics.off", "diagnostics.on"},
+    .read = deneb_startup_sound_enabled, .write = deneb_startup_sound_set
+};
 static struct preference warnings = {
     .hint = "job_warnings.hint", .choices = {"job_warnings.warn", "job_warnings.reject"},
     .read = deneb_reject_job_warnings, .write = deneb_set_reject_job_warnings
@@ -143,10 +147,15 @@ static lv_obj_t *preference_create(struct preference *setting)
 }
 
 static lv_obj_t *sound_create(void) { return preference_create(&sound); }
+static lv_obj_t *melody_create(void) { return preference_create(&melody); }
 static lv_obj_t *warnings_create(void) { return preference_create(&warnings); }
 
 static const screen_ops_t screen_touch_sound = {
     .name = "settings.touch_sound", .create = sound_create, .show_back = true,
+    .refresh = show_preference, .refresh_period_ms = 100
+};
+static const screen_ops_t screen_startup_sound = {
+    .name = "settings.startup_sound", .create = melody_create, .show_back = true,
     .refresh = show_preference, .refresh_period_ms = 100
 };
 static const screen_ops_t screen_job_warnings = {
@@ -198,6 +207,8 @@ static lv_obj_t *settings_create(void)
 #ifdef DENEB_IMAGE_ADMIN
     create_nav_btn(settings_screen, LV_SYMBOL_VOLUME_MID, UI_COLOR_CYAN,
                    locale_get("settings.touch_sound"), &screen_touch_sound);
+    create_nav_btn(settings_screen, LV_SYMBOL_AUDIO, UI_COLOR_CYAN,
+                   locale_get("settings.startup_sound"), &screen_startup_sound);
     create_nav_btn(settings_screen, LV_SYMBOL_WARNING, UI_COLOR_WARN,
                    locale_get("settings.job_warnings"), &screen_job_warnings);
 #endif
