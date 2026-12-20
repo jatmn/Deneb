@@ -5,6 +5,37 @@ const assert = require('node:assert/strict');
 const { chromium, firefox, webkit } = require('playwright');
 const languages = ['nl', 'de', 'fr', 'zh-Hans', 'en'];
 
+// Localized navigation can wrap onto two rows. Walk back through motion
+// and heating to Cancel Print without activating any printer action.
+async function checkReverseFocus(page, strings) {
+    const original = page.viewportSize();
+    await page.getByRole('link', { name: strings['web.nav.control'], exact: true }).click();
+    for (const size of [original, { width: 320, height: 740 }, { width: 320, height: 568 },
+        { width: 740, height: 320 }]) {
+        const rotate = size.width > size.height;
+        if (!rotate) await page.setViewportSize(size);
+        await page.locator('#motion-step-input').click();
+        for (let i = 0; ; ++i) {
+            assert.ok(i < 32, 'Shift+Tab did not reach Cancel Print');
+            await page.keyboard.press('Shift+Tab');
+            const control = await page.locator('main :focus-visible').elementHandle();
+            // Rotate with focus already on a button. It must stay in view.
+            if (rotate && i === 0) await page.setViewportSize(size);
+            await page.waitForFunction(el => {
+                const doc = el.ownerDocument;
+                const rect = el.getBoundingClientRect();
+                const top = doc.querySelector('header').getBoundingClientRect().bottom;
+                return doc.activeElement === el && rect.top >= top + 3 &&
+                    rect.bottom <= doc.documentElement.clientHeight - 3;
+            }, control);
+            const cancel = await control.evaluate(el => el.dataset.i18n === 'web.control.cancel');
+            await control.dispose();
+            if (cancel) break;
+        }
+    }
+    await page.setViewportSize(original);
+}
+
 async function checkLayout(page, wide) {
     assert.ok(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth),
         'page scrolls horizontally');
@@ -82,6 +113,7 @@ async function checkPage(page, origin, wide) {
         await page.locator('html[lang="' + lang + '"]').waitFor();
         assert.equal(await page.getByLabel(strings['web.settings.language']).inputValue(), lang);
         await checkLayout(page, wide);
+        if (!wide && (lang === 'de' || lang === 'fr')) await checkReverseFocus(page, strings);
 
         await page.getByRole('link', { name: strings['web.nav.jobs'], exact: true }).click();
         await page.locator('nav [data-page=jobs][aria-current=page]').waitFor();
