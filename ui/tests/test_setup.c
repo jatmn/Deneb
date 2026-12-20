@@ -632,7 +632,7 @@ static void test_setup(void)
     click(-1, "Next");
     click(-1, "Next");
     click(-1, "Finish");
-    assert(setup_complete() && !deneb_setup_active());
+    assert(setup_complete() && !deneb_setup_active() && deneb_setup_ready());
     assert(!unlink(DENEB_SETUP_DIR "/" SETUP_MARKER));
 }
 
@@ -645,7 +645,7 @@ static void test_continue_once(void)
     click(-1, "Finish");
     click(-2, "Continue once");
     assert(!chmod(DENEB_SETUP_DIR, 0700));
-    assert(!deneb_setup_active() && !setup_complete());
+    assert(!deneb_setup_active() && !setup_complete() && !deneb_setup_ready());
     assert(!strcmp(screen_mgr_current_name(), "status"));
     fresh_process("--defaults");
 }

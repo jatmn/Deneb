@@ -373,6 +373,9 @@ if(DENEB_IMAGE_STORAGE AND (NOT DENEB_STATUS_ONLY OR DENEB_RAM_PREVIEW))
         target_sources(deneb-ui PRIVATE src/usb_import.c)
     endif()
 endif()
+if(DENEB_IMAGE_ADMIN AND NOT DENEB_RAM_PREVIEW)
+    target_sources(deneb-ui PRIVATE src/wifi_keyboard.c)
+endif()
 if(DENEB_IMAGE_ADMIN)
     if((DENEB_STATUS_ONLY AND NOT DENEB_RAM_PREVIEW) OR NOT DENEB_IMAGE_STORAGE OR NOT DENEB_IMAGE_BOOT)
         message(FATAL_ERROR "Administration requires the interactive image")
@@ -536,7 +539,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-image-network-locale-tests PRIVATE DENEB_IMAGE_BOOT)
     target_compile_definitions(deneb-installed-network-locale-tests PRIVATE DENEB_IMAGE_BOOT DENEB_USB_MEDIA)
 
-    add_executable(deneb-forget-wifi-tests tests/test_forget_wifi.c src/drivers/fb_driver_stub.c
+    add_executable(deneb-forget-wifi-tests tests/test_forget_wifi.c src/drivers/fb_driver_stub.c src/wifi_keyboard.c
         src/screen_mgr.c src/locale.c src/app_fonts.c src/screens/screen_network.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
         src/net_utils.c src/wifi_setup.c src/eth_setup.c src/tls_fingerprint.c
@@ -545,9 +548,11 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_include_directories(deneb-forget-wifi-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS} ../web/tests/fake-uci)
     target_compile_definitions(deneb-forget-wifi-tests PRIVATE DENEB_IMAGE_BOOT DENEB_IMAGE_ADMIN
         DENEB_WIFI_PROFILE DENEB_ADMIN_ROOT="." DENEB_WEB_TLS_DIR="." LOCALE_DIR=".")
-    target_link_options(deneb-forget-wifi-tests PRIVATE -Wl,--wrap=net_read_command -Wl,--wrap=system)
+    target_link_options(deneb-forget-wifi-tests PRIVATE -Wl,--wrap=net_read_command -Wl,--wrap=system
+        -Wl,--wrap=deneb_wifi_client)
     target_link_libraries(deneb-forget-wifi-tests PRIVATE deneb-lvgl m pthread)
-    add_test(NAME deneb-forget-wifi-tests COMMAND deneb-forget-wifi-tests)
+    add_test(NAME deneb-forget-wifi-tests
+        COMMAND deneb-forget-wifi-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     set_tests_properties(deneb-forget-wifi-tests PROPERTIES TIMEOUT 10)
 
     if(NOT DENEB_RAM_PREVIEW)

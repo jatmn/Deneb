@@ -291,3 +291,8 @@ bool deneb_setup_active(void)
 {
     return active;
 }
+
+bool deneb_setup_ready(void)
+{
+    return !active && setup_complete();
+}

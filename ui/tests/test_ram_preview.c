@@ -1181,6 +1181,7 @@ int main(int argc, char **argv)
     assert(!has_text(root(), "192.0.2.42") && has_text(root(), "not connected"));
     locked(3, "network.wifi_power");
     assert(!has_text(root(), locale_get("network.disconnect_wifi")));
+    assert(!has_text(root(), locale_get("network.setup_wifi")));
     locked(4, "network.import_wifi");
     locked(5, "network.import_eth");
     locked(6, "network.reset_eth");
