@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -77,6 +78,23 @@ int __wrap_backend_zmq_send_command(const char *cmd, const char *args)
             return DENEB_COMMAND_UNCONFIRMED;
     }
     return __real_backend_zmq_send_command(cmd, args);
+}
+
+/* Exercise both sides of the access record's publication boundary. */
+int __real_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+    struct stat target, actual;
+    if (!fstat(fd, &actual)) {
+        int directory = S_ISDIR(actual.st_mode);
+        if (!stat(directory ? "." : ".web-auth.conf.tmp", &target) &&
+            actual.st_ino == target.st_ino && actual.st_dev == target.st_dev &&
+            !unlink(directory ? "fail-auth-directory-sync" : "fail-auth-file-sync")) {
+            errno = EIO;
+            return -1;
+        }
+    }
+    return __real_fsync(fd);
 }
 
 int __real_accept4(int fd, struct sockaddr *addr, socklen_t *addrlen, int flags);

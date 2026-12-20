@@ -258,8 +258,9 @@ async function settings() {
             assert.equal(url, '/deneb/setup');
             assert.equal(body.auth_required, false);
             saves++;
-            return {};
-        }
+            return {token: 'fixture', expires: Date.now() / 1000 + 600};
+        },
+        setToken() {}, connectSSE() {}
     };
     const first = app.loadSettings();
     assert.equal(toggle.disabled, true);
@@ -639,6 +640,18 @@ async function jobsLogin() {
     };
     assert.deepEqual((await app.api.get('/deneb/print_jobs')).history, ['restored']);
     const previous = app.api.sseSource;
+    let confirmed = false;
+    for (const [status, reply] of [[503, {outcome: 'rejected', message: 'Access unchanged'}],
+        [503, {outcome: 'unknown', message: 'Save unconfirmed'}], [200, {}]]) {
+        elements['pair-code'] = {value: 'fixture'};
+        client.fetch = async () => ({status, ok: status === 200, json: async () => reply});
+        await app.saveAccess({password: 'updated'}, () => { confirmed = true; });
+        assert.equal(confirmed, false);
+        assert.equal(errors.at(-1), reply.message || 'web.ssh.unknown');
+        assert.equal(elements['pair-code'].value, '');
+        assert.equal(stored.get('deneb_token'), token);
+        assert.equal(app.api.sseSource, previous);
+    }
     const replacement = 'b'.repeat(63);
     client.fetch = async (url, options) => {
         assert.equal(url, '/api/v1/deneb/setup');

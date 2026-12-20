@@ -364,6 +364,7 @@ if(NODE_EXECUTABLE)
             -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
             -Wl,--wrap=deneb_pending_job_file_finish_locked
+            -Wl,--wrap=fsync
             -Wl,--wrap=deneb_pending_job_file_clear_after_stop)
         target_include_directories(deneb-api-upload-fixture PRIVATE ${DENEB_API_INCLUDE_DIRS})
         target_compile_definitions(deneb-api-upload-fixture PRIVATE

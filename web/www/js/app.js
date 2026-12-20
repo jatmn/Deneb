@@ -367,15 +367,17 @@ Deneb.saveAccess = function(body, done) {
     var code = document.getElementById('pair-code');
     if (code && code.value) body.pairing_code = code.value.trim();
     return Deneb.api.post('/deneb/setup', body).then(function(data) {
-        if (code) code.value = '';
-        if (data.token) {
-            Deneb.api.setToken(data.token, data.expires);
-            Deneb.api.connectSSE();
-        }
+        if (!data || typeof data.token !== 'string' || !data.token ||
+                !Number.isFinite(data.expires) || data.expires <= Date.now() / 1000)
+            throw new Error(Deneb.i18n.t('web.ssh.unknown', 'Outcome unknown. Check the settings before retrying.'));
+        Deneb.api.setToken(data.token, data.expires);
+        Deneb.api.connectSSE();
         if (done) done();
     }).catch(function(error) {
         Deneb.ui.showError(error.message);
     }).finally(function() {
+        // A one-use invitation may already be spent when the save fails.
+        if (code && code.value.trim() === body.pairing_code) code.value = '';
         Deneb.savingAccess = false;
         return Deneb.loadSettings();
     });
