@@ -23,6 +23,7 @@ static unsigned status_polls;
 static uint64_t last_status_ms;
 static unsigned conflict_checks;
 static unsigned conflict_prompts;
+static bool conflict_waiting;
 static uint64_t prompt_time_ms;
 static bool prompt_evaluated;
 static unsigned sleeps;
@@ -118,9 +119,17 @@ void backend_poll(void)
 {
     if (test_zmq_fd >= 0 && status_polls > 0) {
         char b;
-        (void)read(test_zmq_fd, &b, 1);
+        assert(read(test_zmq_fd, &b, 1) == 1);
         status_polls++;
-        signal_handler(SIGTERM);
+        if (b == 'z') {
+            signal_handler(SIGTERM);
+            return;
+        }
+        now_ms += 50;
+        panel.connected = true;
+        panel.print_interrupted = b == 'i';
+        notice_waiting = panel.print_interrupted;
+        conflict_waiting = b == 'c';
         return;
     }
     assert(status_polls == 0 || now_ms - last_status_ms >= 50);
@@ -140,6 +149,10 @@ int print_conflict_has_pending(void)
     if (conflict_checks++ == 0) {
         assert(now_ms - start_ms == first_frame_ms + first_poll_cost_ms);
         return 0;
+    }
+    if (test_zmq_fd >= 0) {
+        assert(now_ms - start_ms == 50);
+        return conflict_waiting;
     }
     assert(now_ms - start_ms == first_poll_cost_ms + 1000);
     return 1;
@@ -246,6 +259,21 @@ int main(void)
     test_zmq_fd = pfd[0];
     run_main_loop();
     assert(status_polls == 2 && sleeps == 0);
+
+    /* First connected report 50 ms after the initial prompt check.
+     * Interrupted print, pending conflict, then a normal report. */
+    test_touch_fd = pfd[1]; /* Idle while the status pipe is readable. */
+    const char *reports[] = {"iz", "cz", "rz"};
+    for (int i = 0; i < 3; ++i) {
+        reset_fixture(6000, 1000, LV_NO_TIMER_READY, 0);
+        panel.connected = false;
+        startup_sound = true;
+        chimes = 0;
+        assert(write(pfd[1], reports[i], 2) == 2);
+        run_main_loop();
+        assert(!startup_sound && chimes == (i == 2));
+        assert(notice_prompts == (i == 0) && conflict_prompts == (i == 1));
+    }
     test_zmq_fd = -1;
 
     close(pfd[0]);

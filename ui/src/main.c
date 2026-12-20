@@ -162,7 +162,17 @@ static void run_main_loop(void)
         }
 
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
-        if (now - last_conflict_poll >= CONFLICT_POLL_MS) {
+        bool check_prompts = now - last_conflict_poll >= CONFLICT_POLL_MS;
+#ifdef DENEB_TOUCH_SOUND
+        /* The first report can arrive between prompt checks. Consume the
+         * startup sound now so opening a prompt skips it permanently. */
+        bool first_report = startup_sound && backend_get_state()->connected;
+        if (first_report) {
+            startup_sound = false;
+            check_prompts = true;
+        }
+#endif
+        if (check_prompts) {
             last_conflict_poll = now;
             const char *current = screen_mgr_current_name();
             if (strcmp(current, "print_conflict.title") != 0 && prompt_allowed(current) &&
@@ -182,20 +192,15 @@ static void run_main_loop(void)
             }
             now = monotonic_ms();
         }
-#endif
-
 #ifdef DENEB_TOUCH_SOUND
-        /* Wait for the first service report, never for a later recovery. */
-        if (startup_sound) {
+        if (startup_sound || first_report) {
             if (!running || touch_fd < 0 || now - started >= 5000 ||
                 strcmp(screen_mgr_current_name(), screen_status.name))
                 startup_sound = false;
-            else if (backend_get_state()->connected) {
-                startup_sound = false;
-                if (backend_print_start_allowed())
-                    touch_sound_submit(SOUND_STARTUP);
-            }
+            else if (first_report && backend_print_start_allowed())
+                touch_sound_submit(SOUND_STARTUP);
         }
+#endif
 #endif
         uint32_t wait_ms;
 #if !defined(_WIN32)
