@@ -34,10 +34,16 @@ _Static_assert(DENEB_USB_SAVE_MS > CANCEL_MS, "USB save deadline must allow canc
 #define HEX "0123456789abcdef"
 #define DIGITS "0123456789"
 
-bool admin_usb_available(bool updates)
+bool admin_usb_available(enum admin_action action)
 {
-    const char *marker = updates ? DENEB_ADMIN_ROOT "/usr/share/deneb/usb-updates"
-                                 : DENEB_ADMIN_ROOT "/usr/share/deneb/usb-jobs";
+    const char *marker;
+    switch (action) {
+    case ADMIN_USB_LIST:
+    case ADMIN_USB_SAVE: marker = DENEB_ADMIN_ROOT "/usr/share/deneb/usb-jobs"; break;
+    case ADMIN_USB_UPDATES: marker = DENEB_ADMIN_ROOT "/usr/share/deneb/usb-updates"; break;
+    case ADMIN_USB_VERSIONS: marker = DENEB_ADMIN_ROOT "/usr/share/deneb/usb-versions"; break;
+    default: return false;
+    }
     return deneb_web_pages_enabled() == 1 && !access(marker, F_OK) && !access(USB_OWNER, X_OK);
 }
 
@@ -94,23 +100,29 @@ static bool leaf(const char **text, char name[128])
     return take(text, "\"") && !strchr(name, '/') && relative_path(name);
 }
 
-/* The panel scans at most 128 root entries. Require its six counters,
- * including zeros, and reject extra data such as paths or file names. */
-static bool valid_updates(const char *text)
+/* The first six counters cover at most 128 root entries. A version
+ * review must also classify every signed image exactly once. */
+static bool valid_updates(const char *text, bool versions)
 {
+    enum { FILE_COUNTS = 6 };
     static const char *const fields[] = {
         "{\"signed\":", ",\"bad_signature\":", ",\"wrong_board\":",
-        ",\"stock\":", ",\"raw\":", ",\"legacy\":"
+        ",\"stock\":", ",\"raw\":", ",\"legacy\":",
+        ",\"newer\":", ",\"same\":", ",\"older\":", ",\"unordered\":"
     };
-    unsigned total = 0;
-    for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
+    size_t count = versions ? sizeof(fields) / sizeof(*fields) : FILE_COUNTS;
+    unsigned total = 0, signed_images = 0, reviewed = 0;
+    for (size_t i = 0; i < count; ++i) {
         if (!take(&text, fields[i])) return false;
         size_t n = strspn(text, DIGITS);
         if (!n || n > 3 || (n > 1 && *text == '0')) return false;
-        total += atoi(text);
+        unsigned value = atoi(text);
+        if (!i) signed_images = value;
+        if (i < FILE_COUNTS) total += value;
+        else reviewed += value;
         text += n;
     }
-    return total <= 128 && !strcmp(text, "}");
+    return total <= 128 && (!versions || reviewed == signed_images) && !strcmp(text, "}");
 }
 
 static bool valid_reply(const char *text, const char *request, bool save)
@@ -170,14 +182,16 @@ static bool reap(int *status)
 static int run_owner(http_response_t *resp, char reply[4096])
 {
     bool save = resp->admin_action == ADMIN_USB_SAVE;
-    bool updates = resp->admin_action == ADMIN_USB_UPDATES;
-    char *request = updates ? "updates" : resp->file_request;
+    bool versions = resp->admin_action == ADMIN_USB_VERSIONS;
+    bool updates = versions || resp->admin_action == ADMIN_USB_UPDATES;
+    char *request = versions ? "versions" : updates ? "updates" : resp->file_request;
     int status, channel[2];
     if (!reap(&status)) return 3;
     if (pipe2(channel, O_CLOEXEC | O_NONBLOCK)) return -1;
     pid_t pid = fork();
     if (!pid) {
-        char *command = updates ? "--web-usb-updates" : save ? "--web-usb-save" : "--web-usb-list";
+        char *command = versions ? "--web-usb-versions" : updates ? "--web-usb-updates" :
+                        save ? "--web-usb-save" : "--web-usb-list";
         char *const args[] = {USB_OWNER, command, request, NULL};
         char *const env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
         int sink = open("/dev/null", O_RDWR);
@@ -215,7 +229,7 @@ static int run_owner(http_response_t *resp, char reply[4096])
             if (!code && n > 0 && n < 4096 && !memchr(reply, 0, n) &&
                 read(channel[0], &extra, 1) == 0) {
                 reply[n] = '\0';
-                if (updates ? valid_updates(reply) : valid_reply(reply, request, save)) result = 0;
+                if (updates ? valid_updates(reply, versions) : valid_reply(reply, request, save)) result = 0;
             }
         }
         if (pfd.fd >= 0) close(pfd.fd);

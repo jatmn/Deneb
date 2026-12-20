@@ -382,13 +382,17 @@ void api_admin_usb(const http_request_t *req, http_response_t *resp)
 {
     if (!allowed(req, resp)) return;
     bool save = !strcmp(req->method, "PUT");
-    bool updates = !strcmp(req->method, "POST") && !strcmp(req->body, "updates");
-    if (!admin_usb_available(updates)) {
+    enum admin_action action = save ? ADMIN_USB_SAVE : ADMIN_USB_LIST;
+    if (!strcmp(req->method, "POST")) {
+        if (!strcmp(req->body, "updates")) action = ADMIN_USB_UPDATES;
+        if (!strcmp(req->body, "versions")) action = ADMIN_USB_VERSIONS;
+    }
+    if (!admin_usb_available(action)) {
         reject(resp, 403);
         return;
     }
-    if (updates) {
-        resp->admin_action = ADMIN_USB_UPDATES;
+    if (action == ADMIN_USB_UPDATES || action == ADMIN_USB_VERSIONS) {
+        resp->admin_action = action;
         return;
     }
     if (req->body_len >= (int)sizeof(resp->file_request) ||
@@ -406,7 +410,7 @@ void api_admin_usb(const http_request_t *req, http_response_t *resp)
         return;
     }
     memcpy(resp->file_request, req->body, req->body_len + 1);
-    resp->admin_action = save ? ADMIN_USB_SAVE : ADMIN_USB_LIST;
+    resp->admin_action = action;
 }
 #endif
 
@@ -854,6 +858,7 @@ void api_admin_execute(http_response_t *resp)
     case ADMIN_USB_LIST:
     case ADMIN_USB_SAVE:
     case ADMIN_USB_UPDATES:
+    case ADMIN_USB_VERSIONS:
         admin_usb_execute(resp);
         return;
 #endif
