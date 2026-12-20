@@ -41,6 +41,8 @@ typedef struct {
     char staged_gcode[sizeof(DENEB_PRINT_JOB_SPOOL_DIR "/.upload-XXXXXX/job")];
 #endif
     char staged_thumbnail[128];
+    bool cluster_upload;
+    struct cura_preview *preview;
     char job_instance_uuid[96];
     char cloud_job_id[96];
     char owner[32];
@@ -73,6 +75,7 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
                                   http_response_t *resp);
 void api_print_job_release_upload(const api_print_upload_t *upload);
+bool api_print_job_cura_preview(const char *uuid, http_response_t *resp);
 int api_print_job_dispatch_action(const char *action, http_response_t *resp,
                                   const char *unknown_message);
 int api_print_job_dispatch_plan(const deneb_print_action_plan_t *plan,

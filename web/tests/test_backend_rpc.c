@@ -78,6 +78,17 @@ static void test_status_continues_after_batch(void)
     assert(state.pos_x == MAX_STATUS_MSGS);
     assert(!backend_zmq_poll());
     assert(state.pos_x == MAX_STATUS_MSGS + 1);
+
+    // A preview must expire even if an identical job returns in the same batch.
+    const char job[] = "10001<{\"denebActive\":true,\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
+    const char idle[] = "10001<{\"denebActive\":false}";
+    uint64_t generation = backend_zmq_job_generation();
+    assert(zmq_send(pub, job, sizeof(job) - 1, 0) > 0);
+    assert(zmq_send(pub, idle, sizeof(idle) - 1, 0) > 0);
+    assert(zmq_send(pub, job, sizeof(job) - 1, 0) > 0);
+    assert(!backend_zmq_poll() && state.native_active);
+    assert(backend_zmq_job_generation() == generation + 1);
+    assert(unlink("fixture-history.json") == 0);
     zmq_close(status_sock);
     status_sock = NULL;
     zmq_close(pub);

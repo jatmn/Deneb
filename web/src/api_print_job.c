@@ -102,6 +102,49 @@ static int registration_send_job(void *ctx,
     return backend_zmq_send_job(plan);
 }
 
+/* Only the API loop publishes and serves a preview. The shared panel file
+ * can be replaced by other job sources and carries no identity. */
+enum { BMP_HEADER = 66, PIXEL_BYTES = DENEB_THUMB_TARGET_SIZE * DENEB_THUMB_TARGET_SIZE * 2 };
+struct cura_preview {
+    char uuid[64], path[256], source[32];
+    int tracker;
+    uint64_t generation;
+    unsigned char bmp[BMP_HEADER + PIXEL_BYTES];
+};
+static struct cura_preview *published_preview;
+
+bool api_print_job_cura_preview(const char *uuid, http_response_t *resp)
+{
+    const struct cura_preview *p = published_preview;
+    if (!p || strcmp(uuid, p->uuid) || p->generation != backend_zmq_job_generation())
+        return false;
+    const printer_state_t *state = backend_zmq_get_state();
+    if (!state->connected)
+        return false;
+    deneb_print_job_summary_t current;
+    backend_zmq_get_job_summary(&current);
+    if (current.active) {
+        char name[128];
+        if (!state->has_native_active || !state->native_active || state->cloud_job_id[0] ||
+            strcmp(state->uuid, uuid) || strcmp(state->source, p->source) ||
+            deneb_pending_job_file_display_value(p->path, name, sizeof(name)) ||
+            strcmp(state->filename, name))
+            return false;
+    } else {
+        deneb_pending_job_file_t job;
+        if (deneb_pending_job_file_load_pending_default(&job) || job.invalid_changes ||
+            job.tracker != p->tracker || strcmp(job.uuid, uuid) ||
+            strcmp(job.path, p->path) || job.cloud_job_id[0] ||
+            (job.source[0] && strcmp(job.source, p->source)))
+            return false;
+    }
+    api_http_set_body(resp, (const char *)p->bmp, sizeof(p->bmp));
+    if (!resp->body)
+        return false;
+    strcpy(resp->content_type, "image/bmp");
+    return true;
+}
+
 static int register_native_print(const api_print_upload_t *upload,
                                  const char *source,
                                  const char *uuid,
@@ -143,6 +186,15 @@ static int register_native_print(const api_print_upload_t *upload,
     if (!api_upload_spool_current(upload))
         return -1;
 #endif
+    if (upload->preview) {
+        strcpy(upload->preview->uuid, registration.job.uuid);
+        strcpy(upload->preview->path, registration.job.path);
+        /* Deferred starts read the queue, which omits the sender's source. */
+        strcpy(upload->preview->source, registration.should_start_immediately ?
+               registration.job.source : DENEB_PRINT_DEFAULT_JOB_SOURCE);
+        upload->preview->tracker = registration.job.tracker;
+        upload->preview->generation = backend_zmq_job_generation();
+    }
     int result = -1;
     int start_lock = -1;
     int published = deneb_pending_job_registration_write_default(&registration, &start_lock);
@@ -410,17 +462,52 @@ static int write_upload_range(int input, const multipart_range_t *file,
     return rc;
 }
 
-static void prepare_upload_thumbnail(const char *archive, api_print_upload_t *upload)
+static void write_le32(unsigned char *out, uint32_t value)
+{
+    for (int i = 0; i < 4; ++i)
+        out[i] = (unsigned char)(value >> (8 * i));
+}
+
+/* Qt accepts a top-down BMP with RGB565 masks. Keep only the decoded
+ * panel pixels, without the original PNG, metadata or an extra encoder. */
+static struct cura_preview *prepare_cura_preview(int stage)
+{
+    _Static_assert(DENEB_THUMB_TARGET_SIZE % 2 == 0, "BMP rows must be word aligned");
+    struct cura_preview *p = calloc(1, sizeof(*p));
+    if (!p || pread(stage, p->bmp + BMP_HEADER, PIXEL_BYTES, 0) != PIXEL_BYTES) {
+        free(p);
+        return NULL;
+    }
+    memcpy(p->bmp, "BM", 2);
+    write_le32(p->bmp + 2, sizeof(p->bmp));
+    p->bmp[10] = BMP_HEADER;
+    p->bmp[14] = 40; /* BITMAPINFOHEADER */
+    write_le32(p->bmp + 18, DENEB_THUMB_TARGET_SIZE);
+    write_le32(p->bmp + 22, -DENEB_THUMB_TARGET_SIZE);
+    p->bmp[26] = 1;
+    p->bmp[28] = 16;
+    p->bmp[30] = 3; /* BI_BITFIELDS */
+    write_le32(p->bmp + 34, PIXEL_BYTES);
+    write_le32(p->bmp + 54, 0xf800);
+    write_le32(p->bmp + 58, 0x07e0);
+    write_le32(p->bmp + 62, 0x001f);
+    return p;
+}
+
+static void prepare_upload_thumbnail(int archive, api_print_upload_t *upload)
 {
     char path[] = DENEB_UPLOAD_TEMP_DIR "/deneb-ufp-thumb-upload-XXXXXX";
     int fd = mkostemp(path, O_CLOEXEC);
     if (fd < 0)
         return;
-    close(fd);
-    if (deneb_print_job_file_extract_ufp_thumbnail(archive, path) == 0)
+    if (deneb_print_job_file_extract_ufp_thumbnail_fd(archive, fd) == 0) {
         snprintf(upload->staged_thumbnail, sizeof(upload->staged_thumbnail), "%s", path);
-    else
+        if (upload->cluster_upload && !upload->cloud_job_id[0] && strcmp(upload->owner, "Digital Factory"))
+            upload->preview = prepare_cura_preview(fd);
+    } else {
         unlink(path);
+    }
+    close(fd);
 }
 
 int api_upload_room(int volume_fd, long long *units, unsigned long *unit)
@@ -539,7 +626,7 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
             goto done;
         }
         if (!atomic_load(cancelled))
-            prepare_upload_thumbnail(upload_path, upload);
+            prepare_upload_thumbnail(input, upload);
         upload->ufp_normalized = 1;
         fprintf(stderr, "deneb-api: normalized UFP upload to extracted G-code %s\n", job_name);
     } else if (write_upload_range(input, &file, upload->staged_gcode, cancelled) < 0) {
@@ -593,6 +680,7 @@ done:
 
 void api_print_job_release_upload(const api_print_upload_t *upload)
 {
+    free(upload->preview);
     api_upload_spool_release(upload);
     if (upload->staged_thumbnail[0])
         unlink(upload->staged_thumbnail);
@@ -675,6 +763,12 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
                               upload->cloud_job_id[0] ? upload->cloud_job_id : NULL,
                               validation_message, sizeof(validation_message),
                               &validation_status_code);
+    /* An accepted or ambiguous replacement retires the previous image
+     * even if the sender reused its UUID or provided no thumbnail. */
+    if (result >= 0 || result == DENEB_COMMAND_UNCONFIRMED) {
+        free(published_preview);
+        published_preview = NULL;
+    }
     if (result == DENEB_COMMAND_UNCONFIRMED) {
         resp->status_code = 503;
         api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
@@ -693,6 +787,8 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
     }
     if (upload->staged_thumbnail[0])
         (void)rename(upload->staged_thumbnail, DENEB_ACTIVE_THUMB_PATH);
+    published_preview = upload->preview;
+    upload->preview = NULL;
     fprintf(stderr, "deneb-api: native registration accepted and print metadata prepared for %s\n",
             storage->filename);
 

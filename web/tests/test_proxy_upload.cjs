@@ -818,6 +818,20 @@ async function testThumbnailUploads() {
     const apiSocket = path.join(root, 'api.sock');
     const thumbnailPath = path.join(root, 'deneb-active-thumb.rgb565');
     const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
+    async function preview(id, suffix = '/preview_image', code = 404, headers = {}) {
+        const request = http.get({socketPath: apiSocket, path: UPLOAD_PATH + '/' + id + suffix,
+            headers, agent: false});
+        request.setTimeout(DEADLINE_MS, () => request.destroy(new Error('preview timeout')));
+        const [response] = await once(request, 'response');
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        const body = Buffer.concat(chunks);
+        assert.equal(response.statusCode, code, suffix);
+        assert.equal(response.headers['cache-control'], 'no-store');
+        if (code === 404) assert.equal(body.length, 0);
+        if (code === 200) assert.equal(response.headers['content-type'], 'image/bmp');
+        return body;
+    }
     let api;
     try {
         fs.mkdirSync(temp);
@@ -891,8 +905,37 @@ async function testThumbnailUploads() {
         }
         assert.deepEqual(fs.readFileSync(thumbnailPath), expectedPreview);
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
+        const [queued] = JSON.parse(fs.readFileSync(pendingJob));
+        const id = queued.uuid;
+        // The panel slot can be replaced by a different source at any time.
+        fs.writeFileSync(thumbnailPath, Buffer.alloc(expectedPreview.length, 0xff));
+        const bmp = await preview(id, '/preview_image', 200);
+        assert.equal(bmp.toString('ascii', 0, 2), 'BM');
+        assert.equal(bmp.readUInt32LE(2), bmp.length);
+        assert.equal(bmp.readInt32LE(18), 116);
+        assert.equal(bmp.readInt32LE(22), -116);
+        assert.equal(bmp.readUInt16LE(28), 16);
+        assert.equal(bmp.readUInt32LE(30), 3);
+        assert.deepEqual([54, 58, 62].map(at => bmp.readUInt32LE(at)), [0xf800, 0x07e0, 0x001f]);
+        assert.deepEqual(bmp.subarray(bmp.readUInt32LE(10)), expectedPreview);
+        assert.deepEqual(await preview(id, '/preview', 200), bmp);
+        await preview(id, '/preview_image', 401, {Authorization: 'Bearer invalid'});
+        await preview('22222222-2222-4333-8aaa-bbbbbbbbbbbb');
+        for (const suffix of ['/action', '/preview/extra', '/preview_image/', '/../preview_image'])
+            await preview(id, suffix);
+        assert.deepEqual(JSON.parse(fs.readFileSync(pendingJob)), [queued]);
+        fs.writeFileSync(pendingJob, JSON.stringify([{...queued, deneb_tracker: queued.deneb_tracker + 1}]));
+        await preview(id);
+        fs.writeFileSync(pendingJob, JSON.stringify([{...queued, source: 'USB'}]));
+        await preview(id);
+        fs.writeFileSync(pendingJob, JSON.stringify([queued]));
+        await stopService(api);
+        api = startService(apiBinary, [], root, process.env);
+        await withinDeadline('restarted preview socket', () => fs.existsSync(apiSocket));
+        await preview(id);
         fs.rmSync(pendingJob);
         fs.rmSync(thumbnailPath);
+        await preview(id);
 
         const late = await halfClosedUpload(apiSocket,
             makeArchive([eligible], metadata), 'late-preview.ufp');
@@ -900,6 +943,21 @@ async function testThumbnailUploads() {
         assert.equal(fs.existsSync(thumbnailPath), false);
         assert.equal(fs.readFileSync(path.join(root, 'spool/late-preview.gcode'), 'utf8'), gcode);
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
+        await preview(JSON.parse(fs.readFileSync(pendingJob))[0].uuid);
+        // No publication for Web or Digital Factory uploads, even on UUID reuse.
+        const image = makeArchive([upFilteredRgbaPng(2, 2, [0xff0000ff])]);
+        for (const route of [UPLOAD_PATH + '/', AUTH_UPLOAD_PATH, UPLOAD_PATH]) {
+            fs.rmSync(pendingJob);
+            const field = (key, value) => '--' + boundary + '\r\nContent-Disposition: form-data; name="' +
+                key + '"\r\n\r\n' + value + '\r\n';
+            const prefix = field('job_instance_uuid', id) +
+                (route === UPLOAD_PATH ? field('cloud_job_id', 'cloud-job') : '');
+            const result = await startSocketPost(apiSocket, route, 'multipart/form-data; boundary=' + boundary,
+                Buffer.from(prefix), multipartPayload(image, 'mixed-preview.ufp')).finish();
+            assert.match(result, /^HTTP\/1\.1 201 Created\r\n/);
+            assert.equal(JSON.parse(fs.readFileSync(pendingJob))[0].uuid, id);
+            await preview(id, '/preview_image', route === UPLOAD_PATH + '/' ? 200 : 404);
+        }
     } catch (error) {
         if (api) process.stderr.write(api.log);
         throw error;
