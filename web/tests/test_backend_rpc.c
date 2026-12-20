@@ -2,7 +2,12 @@
 /* Exercise the actual transport adapters against a local in-process REP peer. */
 #ifdef TEST_WEB_BACKEND
 #include "print_profile.h"
+#include "print_backend_route.h"
+/* Exercise startup without ever connecting to the system print service. */
+#define deneb_print_backend_route_detect() ((deneb_print_backend_route_t){ \
+    DENEB_PRINT_BACKEND_NATIVE, "inproc://startup-status", "inproc://startup-commands"})
 #include "../src/backend_zmq.c"
+#undef deneb_print_backend_route_detect
 #else
 #include "../../ui/src/backend_comm.c"
 #endif
@@ -424,6 +429,17 @@ static void test_lost_continue_reply(void)
 
 int main(void)
 {
+#ifdef TEST_WEB_BACKEND
+    assert(backend_zmq_init() == 0);
+    deneb_printer_status_response_t startup;
+    backend_zmq_get_printer_status_response(&startup);
+    assert(!startup.connected && !startup.manual_action_allowed && !strcmp(startup.status_label, "offline"));
+    size_t len;
+    uint64_t revision;
+    const char *event = backend_zmq_get_status_event(&len, &revision);
+    assert(event && strstr(event, "\"connected\":false") && strstr(event, "\"status\":\"offline\""));
+    backend_zmq_deinit();
+#endif
     char dir[] = "/tmp/deneb-rpc-XXXXXX";
     assert(mkdtemp(dir) && chdir(dir) == 0);
     zmq_ctx = zmq_ctx_new();

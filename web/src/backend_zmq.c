@@ -116,9 +116,9 @@ bool backend_zmq_poll(void) { return false; }
 const printer_state_t *backend_zmq_get_state(void) { return &state; }
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
-    static const char event[] = "data: {\"status\":\"idle\""
+    static const char event[] = "data: {\"status\":\"idle\",\"connected\":true"
 #ifdef DENEB_RAM_PREVIEW
-        ",\"connected\":true,\"has_error\":false,\"nozzle_temp_cur\":0,\"bed_temp_cur\":0"
+        ",\"has_error\":false,\"nozzle_temp_cur\":0,\"bed_temp_cur\":0"
 #endif
         "}\n\n";
     *len = sizeof(event) - 1;
@@ -575,10 +575,10 @@ int backend_zmq_init(void)
     /* RPC REQ socket */
     if (create_rpc_socket() < 0) goto fail;
 
-    fprintf(stderr, "backend_zmq: selected %s print backend, connected to %s (status) and %s (rpc)\n",
+    fprintf(stderr, "backend_zmq: selected %s print backend, using %s (status) and %s (rpc)\n",
             deneb_print_backend_name(backend_route.backend),
             backend_route.status_url, backend_route.command_url);
-    state.connected = true;
+    /* Only a valid status frame confirms the printer is online. */
     ++status_revision;
     return 0;
 

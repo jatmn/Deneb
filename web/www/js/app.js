@@ -242,8 +242,11 @@ Deneb.formatCard = function() {
 };
 
 Deneb.loadJobs = function() {
+    var snapshot = Deneb.ui.lastStatus;
     if (Deneb.network) Deneb.network.loadUpload();
     Deneb.api.get('/deneb/print_jobs').then(function(data) {
+        // History is still useful if a new status superseded the current job.
+        if (Deneb.ui.lastStatus !== snapshot) data.current = null;
         Deneb.ui.updateJobsPage(data);
     }).catch(function() {
         Deneb.ui.updateJobsPage({});
@@ -252,6 +255,7 @@ Deneb.loadJobs = function() {
 
 /* Commands */
 Deneb.cmd = function(action) {
+    if (!Deneb.ui.printActionAllowed(action)) return;
     Deneb.api.request('PUT', '/print_job/state', action).then(function() {
         Deneb.api.pollStatus();
     });
@@ -275,18 +279,21 @@ Deneb.cmdCooldown = function() {
 };
 
 Deneb.setNozzle = function() {
+    if (!Deneb.ui.controlsAvailable(Deneb.ui.lastStatus)) return;
     var val = parseInt(document.getElementById('nozzle-slider').value, 10);
     if (val > 260) val = 260;
     Deneb.api.put('/printer/heads/0/extruders/0/hotend/temperature', {temperature: val});
 };
 
 Deneb.setBed = function() {
+    if (!Deneb.ui.controlsAvailable(Deneb.ui.lastStatus)) return;
     var val = parseInt(document.getElementById('bed-slider').value, 10);
     if (val > 110) val = 110;
     Deneb.api.put('/printer/bed/temperature', {temperature: val});
 };
 
 Deneb.runMotion = function(fn) {
+    if (!Deneb.ui.motionAllowed(Deneb.ui.lastStatus)) return;
     fn().then(function() {
         Deneb.api.pollStatus();
     }).catch(function(err) {

@@ -146,10 +146,13 @@ FastCGI or SCGI. Measure TLS costs on the printer before release
 | Uploads | The API streams multipart bodies after complete headers, writing up to 8 KiB per ready upload per pass. Pending bodies share 50 MiB. Disconnect or 30 seconds without progress releases an incomplete upload. One worker extracts and stages files while REST and SSE continue. The API checks pending jobs and publishes the file before native registration. |
 | SSE | Four streams. A fifth receives HTTP 503. The proxy streams events and the API releases the slot on disconnect. |
 
-If live events and REST polling both fail, the browser hides stale print
-controls and links to `/maintenance.html`. This page needs the proxy and
-Web pages enabled. It cannot confirm job state. Check the printer before
-retrying.
+On stream loss, the browser clears live readings while it requests status.
+When the API reports the printer offline, Status, Jobs and Control still
+open. The dashboard hides the current job and disables heating, motion,
+Pause and Resume. Cancel and cooldown remain available on Control. If the
+status request also fails, the browser hides these three pages and links
+to `/maintenance.html`. This page needs the proxy and Web pages enabled.
+It cannot confirm job state. Check the printer before retrying.
 
 **HOST** checks cover [concurrent uploads and cancellation](../web/tests/test_proxy_upload.cjs),
 [stalled requests and restart](evidence/WEB_API_LIFECYCLE_2026-12-11.md)
@@ -213,7 +216,7 @@ proof yet.
 | Requirement | State |
 | --- | --- |
 | Bounded concurrent SSE, polling, upload, reconnect and restart behavior | **SOURCE + HOST.** [Four clients and restarts](evidence/WEB_RECOVERY_2026-12-12.md), [stalled peers](evidence/WEB_API_LIFECYCLE_2026-12-11.md) and [silent disconnects](../web/tests/test_api_sse.cjs). |
-| Accurate print controls and stale-state recovery across failure paths | **SOURCE + HOST, partial.** When events and polling both fail, stale print controls hide and the [maintenance page](../web/www/maintenance.html) is linked. That page cannot confirm job state. |
+| Accurate print controls and stale-state recovery across failure paths | **SOURCE + HOST, partial.** [Dashboard tests](../web/tests/test_ui_motion.cjs) cover offline readings and controls, delayed job replies and recovery. [Stream tests](../web/tests/test_api_sse.cjs) cover silence and REST fallback. |
 | Upload progress and cancel | **SOURCE + HOST.** A progress bar with MiB sent, an announced phase, and **Cancel upload** until the body is sent. A cancel removes the partial file and frees the card lease. A disconnect while the file is staged commits nothing and frees both ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [browser test](../web/tests/test_network.cjs), [proxy cancellation](../web/tests/test_proxy_upload.cjs)). |
 | Free-space handling | **SOURCE + HOST.** Jobs shows free print storage. A G-code file that will not fit is refused before sending, and a UFP archive larger than the free space gets a warning. The printer checks again when it stages. Target proof is **BLOCKED** ([record](evidence/WEB_UPLOAD_SPACE_2026-12-14.md#open)). |
 | Upload cleanup | **SOURCE + HOST, partial.** The API releases incomplete uploads after a disconnect or 30 seconds without progress. No Web control removes stored print files. |
