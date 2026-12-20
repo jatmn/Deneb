@@ -92,6 +92,7 @@
   "web.control.step_input": "Schritt (mm)",
   "web.control.step_invalid": "Ganze Zahl von 1 bis 50 mm eingeben.",
   "web.control.motion_ready": "Bewegungssteuerung bereit.",
+  "web.control.motion_plate": "Vor dem Bewegen von Druckkopf oder Druckbett die Bauplatte leeren und die Entnahme am Touchscreen bestätigen.",
   "web.control.motion_unavailable": "Bewegung derzeit nicht möglich.",
   "web.control.motion_failed": "Bewegungsbefehl fehlgeschlagen",
   "web.settings.auth": "Anmeldung",

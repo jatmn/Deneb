@@ -169,6 +169,16 @@ for (const name of catalogs) {
         assert.notEqual(strings['web.control.confirm_abort'], 'Are you sure you want to cancel the print?', name);
     }
     context.Deneb.i18n.strings = strings;
+    ui.currentPage = 'control';
+    ui.updateStatus({...idle, plate_waiting: true, manual_action_allowed: true});
+    assert.ok(jog.disabled && !heat.disabled, name);
+    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_plate'], name);
+    ui.updateStatus({...idle, plate_waiting: true, connected: false});
+    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_unavailable'], name);
+    ui.updateStatus({...idle, plate_waiting: false});
+    assert.ok(!jog.disabled, name);
+    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_ready'], name);
+    ui.currentPage = 'status';
     ui.updateStatus(heating);
     assert.equal(fields['status-text'].textContent, strings['status.heating'], name);
 }
@@ -298,6 +308,9 @@ async function checkRecovery(app) {
     fields['bed-slider'] = {value: '50'};
     context.confirm = () => true;
     ui.currentPage = 'control';
+    ui.updateStatus({...idle, plate_waiting: true});
+    app.jog('X', 1);
+    assert.deepEqual(commands, [], 'dispatch must recheck removal even if a button was enabled');
     ui.updateStatus(stale);
     app.setNozzle();
     app.setBed();
