@@ -208,6 +208,9 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 :is(#auth-toggle, #ssh-toggle, #sound-toggle)[aria-pressed=true]::after { margin-left: auto; }
 .setup-page { grid-column: 1 / -1; width: min(100%, 420px); justify-self: center; }
 .about-info { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; }
+#firmware-card p, #firmware-card a { display: block; margin-top: 8px; }
+#firmware-card a { color: var(--accent); }
+#firmware-result p { padding: 6px 0; border-bottom: 1px solid var(--line); }
 
 .toast {
     position: fixed;

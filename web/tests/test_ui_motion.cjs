@@ -731,6 +731,7 @@ async function settings() {
     assert.equal(htmlWrites, 0);
     assert.deepEqual(releaseResult.childNodes, []);
     assert.equal(fields['release-check'].disabled, false);
+    await firmwareSettings(app);
     assert.equal(fields['ssh-pair-label'].hidden, false);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'false');
     assert.equal(fields['sd-preview'].textContent, '4096 MiB / 256 MiB');
@@ -841,6 +842,82 @@ async function sdFormat(app, enable) {
         assert.ok(requests.filter(r => r[0] === '/deneb/admin/format' && r[1] !== 'prepare')
             .every(r => r[1] === '0123456789abcdef0123456789abcdef'));
     }
+}
+
+async function firmwareSettings(app) {
+    // Local media has its own capability, independent of the online check.
+    assert.match(ui.pages.settings(), /id="firmware-card" hidden>.*onclick="Deneb.scanFirmware\(\)"/);
+    const firmware = fields['firmware-card'] = element();
+    const build = fields['firmware-build'] = element();
+    const scan = fields['firmware-scan'] = element();
+    const result = fields['firmware-result'] = element();
+    const api = app.api;
+    const report = {signed: 0, bad_signature: 0, wrong_board: 0, stock: 0, raw: 0, legacy: 0};
+    let available = false, scans = 0;
+    let answer = async () => ({...report, stock: 2, signed: 1});
+    app.api = {
+        get: async url => {
+            if (url === '/deneb/config') return {auth_enabled: true, image_admin: true, pairing_required: true, usb_updates: available};
+            if (url === '/deneb/version') return {deneb_version: '1.2.3', image_platform: 'UM2C'};
+            return api.get(url);
+        },
+        post(url, body, signal) {
+            assert.equal(url, '/deneb/admin/usb');
+            assert.equal(body, 'updates');
+            ++scans;
+            return answer(signal);
+        }
+    };
+    await app.loadSettings();
+    assert.ok(firmware.hidden);
+    available = true;
+    context.window.location.protocol = 'http:';
+    await app.loadSettings();
+    assert.ok(firmware.hidden);
+    app.scanFirmware();
+    context.window.location.protocol = 'https:';
+    await app.loadSettings();
+    assert.equal(firmware.hidden, false);
+    assert.equal(build.textContent, 'Deneb 1.2.3 · UM2C');
+    assert.equal(scans, 0);
+    const scanning = app.scanFirmware();
+    assert.ok(scan.disabled);
+    app.scanFirmware();
+    await scanning;
+    assert.equal(scans, 1);
+    assert.equal(result.firstChild.className, 'error');
+    assert.equal(result.firstChild.textContent, '2 × ');
+    assert.equal(result.firstChild.firstChild.textContent, app.i18n.t('web.firmware.stock'));
+    assert.equal(result.childNodes[2].firstChild.textContent, app.i18n.t('web.firmware.review'));
+    for (const [reply, message] of [
+        [report, 'web.firmware.empty'], [{signed: 1}, 'web.firmware.failed'],
+        [{...report, signed: 128, raw: 1}, 'web.firmware.failed'],
+        [{...report, stock: '<img>'}, 'web.firmware.failed'],
+        [{rejected: true, reason: 'absent'}, 'web.usb.absent'],
+        [{rejected: true, reason: 'busy'}, 'web.firmware.busy']
+    ]) {
+        answer = async () => { if (reply.rejected) throw reply; return reply; };
+        await app.scanFirmware();
+        assert.equal(result.childNodes.length, 1);
+        assert.equal(result.firstChild.firstChild.textContent, app.i18n.t(message));
+        assert.equal(scan.disabled, false);
+    }
+    let deadline, finish;
+    context.window.setTimeout = (fn, ms) => { assert.equal(ms, 28000); deadline = fn; };
+    answer = signal => new Promise((resolve, reject) => signal.addEventListener('abort', reject));
+    const stalled = app.scanFirmware();
+    deadline();
+    await stalled;
+    assert.equal(result.firstChild.firstChild.textContent, app.i18n.t('web.firmware.failed'));
+    context.window.setTimeout = setTimeout;
+    answer = () => new Promise(resolve => { finish = resolve; });
+    const previous = app.scanFirmware();
+    await app.loadSettings();
+    finish({...report, signed: 1});
+    await previous;
+    assert.equal(result.firstChild, undefined);
+    assert.equal(scan.disabled, false);
+    app.api = api;
 }
 
 async function language() {
