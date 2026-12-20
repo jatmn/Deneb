@@ -248,6 +248,27 @@ static bool writable_directory(const char *path, dev_t dev, bool optional)
     return ok;
 }
 
+/* The first eight bytes of the reserved MBR boot area distinguish a
+ * Deneb layout from an ordinary two-partition card. Never fall back to
+ * using the log partition for data after an interrupted format. */
+static int layout_marker(dev_t disk)
+{
+    int fd = open(SD_DEVICE, SD_READ);
+    if (fd < 0)
+        return -1;
+    char tag[8];
+    struct stat st;
+    bool ok = !fstat(fd, &st) && S_ISBLK(st.st_mode) && st.st_rdev == disk &&
+              read(fd, tag, sizeof(tag)) == sizeof(tag);
+    close(fd);
+    if (!ok || (!memcmp(tag, "DENEBSD", 7) && tag[7] != '1'))
+        return -1;
+    return !memcmp(tag, "DENEBSD1", 8);
+}
+
+static bool plan_layout(const deneb_sd_info_t *info, deneb_sd_layout_t *layout);
+static bool mounted_layout(const deneb_sd_info_t *info, const deneb_sd_layout_t *layout);
+
 /* Only the volume actually backing the application's paths is eligible.
  * A writable directory on the internal overlay must never pass. */
 static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
@@ -331,6 +352,12 @@ static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
         return check_blank(dir, out->sectors);
     if (!out->data_partition)
         return DENEB_SD_NO_VOLUME;
+    /* A restart between the two moves can leave just the print partition
+     * mounted, with an ordinary directory where the log mount belongs. */
+    int split = layout_marker(disk);
+    deneb_sd_layout_t layout;
+    if (split < 0 || (split && (!plan_layout(out, &layout) || !mounted_layout(out, &layout))))
+        return DENEB_SD_UNKNOWN;
     if (previous)
         return DENEB_SD_CHANGED;
     return receipt ? DENEB_SD_FIRST_USE : DENEB_SD_READY;
@@ -452,6 +479,19 @@ static bool matches_layout(const deneb_sd_info_t *info, const deneb_sd_layout_t 
     return info->partitions == 2 && info->data_partition == 2 &&
            layout_devices(layout, &log_dev, &data_dev) &&
            writable_fd(logs, log_dev) && writable_fd(volume, data_dev);
+}
+
+static bool mounted_layout(const deneb_sd_info_t *info, const deneb_sd_layout_t *layout)
+{
+    int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
+    if (volume < 0)
+        return false;
+    int logs = openat(volume, "deneb-logs", SD_READ | O_DIRECTORY);
+    bool valid = logs >= 0 && matches_layout(info, layout, volume, logs);
+    if (logs >= 0)
+        close(logs);
+    close(volume);
+    return valid;
 }
 
 /* A separate log mount must match both partitions of the accepted card.
