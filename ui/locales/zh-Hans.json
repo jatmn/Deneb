@@ -167,7 +167,7 @@
   "network.eth_label": "Ethernet：",
   "network.import_wifi": "从USB导入WiFi",
   "network.disconnect_wifi": "清除 WiFi",
-  "network.forget_note": "断开 WiFi 并清除保存的网络。请重新设置后连接。",
+  "network.forget_note": "断开 WiFi 并清除保存的网络和密码。请重新设置后连接。",
   "network.import_eth": "从USB导入Ethernet配置",
   "network.reset_eth": "Ethernet DHCP",
   "network.importing": "正在导入WiFi配置...",
