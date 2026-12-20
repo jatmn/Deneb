@@ -26,16 +26,19 @@
 #ifndef DENEB_USB_SAVE_MS
 #define DENEB_USB_SAVE_MS 25000
 #endif
+#ifndef DENEB_USB_UPDATES_MS
+#define DENEB_USB_UPDATES_MS 25000
+#endif
 #define CANCEL_MS 500
 _Static_assert(DENEB_USB_SAVE_MS > CANCEL_MS, "USB save deadline must allow cancellation");
 #define HEX "0123456789abcdef"
 #define DIGITS "0123456789"
 
-bool admin_usb_available(void)
+bool admin_usb_available(bool updates)
 {
-    return deneb_web_pages_enabled() == 1 &&
-           !access(DENEB_ADMIN_ROOT "/usr/share/deneb/usb-jobs", F_OK) &&
-           !access(USB_OWNER, X_OK);
+    const char *marker = updates ? DENEB_ADMIN_ROOT "/usr/share/deneb/usb-updates"
+                                 : DENEB_ADMIN_ROOT "/usr/share/deneb/usb-jobs";
+    return deneb_web_pages_enabled() == 1 && !access(marker, F_OK) && !access(USB_OWNER, X_OK);
 }
 
 static bool printable(const char *name)
@@ -89,6 +92,25 @@ static bool leaf(const char **text, char name[128])
     }
     name[n] = '\0';
     return take(text, "\"") && !strchr(name, '/') && relative_path(name);
+}
+
+/* The panel scans at most 128 root entries. Require its six counters,
+ * including zeros, and reject extra data such as paths or file names. */
+static bool valid_updates(const char *text)
+{
+    static const char *const fields[] = {
+        "{\"signed\":", ",\"bad_signature\":", ",\"wrong_board\":",
+        ",\"stock\":", ",\"raw\":", ",\"legacy\":"
+    };
+    unsigned total = 0;
+    for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
+        if (!take(&text, fields[i])) return false;
+        size_t n = strspn(text, DIGITS);
+        if (!n || n > 3 || (n > 1 && *text == '0')) return false;
+        total += atoi(text);
+        text += n;
+    }
+    return total <= 128 && !strcmp(text, "}");
 }
 
 static bool valid_reply(const char *text, const char *request, bool save)
@@ -145,14 +167,18 @@ static bool reap(int *status)
     return true;
 }
 
-static int run_owner(char *request, bool save, char reply[4096])
+static int run_owner(http_response_t *resp, char reply[4096])
 {
+    bool save = resp->admin_action == ADMIN_USB_SAVE;
+    bool updates = resp->admin_action == ADMIN_USB_UPDATES;
+    char *request = updates ? "updates" : resp->file_request;
     int status, channel[2];
     if (!reap(&status)) return 3;
     if (pipe2(channel, O_CLOEXEC | O_NONBLOCK)) return -1;
     pid_t pid = fork();
     if (!pid) {
-        char *const args[] = {USB_OWNER, save ? "--web-usb-save" : "--web-usb-list", request, NULL};
+        char *command = updates ? "--web-usb-updates" : save ? "--web-usb-save" : "--web-usb-list";
+        char *const args[] = {USB_OWNER, command, request, NULL};
         char *const env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
         int sink = open("/dev/null", O_RDWR);
         if (setpgid(0, 0) || sink < 0 || dup2(channel[1], STDOUT_FILENO) < 0 ||
@@ -167,7 +193,8 @@ static int run_owner(char *request, bool save, char reply[4096])
     if (pid > 0) {
         child = pid;
         struct pollfd pfd = {.fd = syscall(SYS_pidfd_open, pid, 0), .events = POLLIN};
-        int deadline = save ? DENEB_USB_SAVE_MS - CANCEL_MS : DENEB_USB_LIST_MS;
+        int deadline = updates ? DENEB_USB_UPDATES_MS :
+                       save ? DENEB_USB_SAVE_MS - CANCEL_MS : DENEB_USB_LIST_MS;
         if (pfd.fd < 0 || poll(&pfd, 1, deadline) != 1 || !(pfd.revents & POLLIN)) {
             /* Let the importer remove partial staging first. The outcome
              * remains unknown even if it exits cleanly during cancellation. */
@@ -184,11 +211,11 @@ static int run_owner(char *request, bool save, char reply[4096])
             ssize_t n = read(channel[0], reply, 4096);
             int code = WEXITSTATUS(status);
             char extra;
-            if (!n && code >= 2 && code <= 6) result = code;
+            if (!n && code >= 2 && code <= (updates ? 3 : 6)) result = code;
             if (!code && n > 0 && n < 4096 && !memchr(reply, 0, n) &&
                 read(channel[0], &extra, 1) == 0) {
                 reply[n] = '\0';
-                if (valid_reply(reply, request, save)) result = 0;
+                if (updates ? valid_updates(reply) : valid_reply(reply, request, save)) result = 0;
             }
         }
         if (pfd.fd >= 0) close(pfd.fd);
@@ -201,7 +228,7 @@ void admin_usb_execute(http_response_t *resp)
 {
     static const char *const reasons[] = {"absent", "busy", "changed", "exists", "space"};
     char body[4096];
-    int result = run_owner(resp->file_request, resp->admin_action == ADMIN_USB_SAVE, body);
+    int result = run_owner(resp, body);
     if (result < 0 || result == 1) {
         resp->status_code = 503;
         api_http_set_body_str(resp, result < 0 ? "{\"outcome\":\"rejected\"}" :

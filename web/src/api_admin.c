@@ -382,8 +382,13 @@ void api_admin_usb(const http_request_t *req, http_response_t *resp)
 {
     if (!allowed(req, resp)) return;
     bool save = !strcmp(req->method, "PUT");
-    if (!admin_usb_available()) {
+    bool updates = !strcmp(req->method, "POST") && !strcmp(req->body, "updates");
+    if (!admin_usb_available(updates)) {
         reject(resp, 403);
+        return;
+    }
+    if (updates) {
+        resp->admin_action = ADMIN_USB_UPDATES;
         return;
     }
     if (req->body_len >= (int)sizeof(resp->file_request) ||
@@ -848,6 +853,7 @@ void api_admin_execute(http_response_t *resp)
 #ifdef DENEB_WEB_USB
     case ADMIN_USB_LIST:
     case ADMIN_USB_SAVE:
+    case ADMIN_USB_UPDATES:
         admin_usb_execute(resp);
         return;
 #endif
