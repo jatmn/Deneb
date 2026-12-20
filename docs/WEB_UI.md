@@ -95,6 +95,27 @@ decimal string as a plain-text PUT to the same path within five seconds.
 The one outstanding confirmation is replaced by the next preparation.
 Inspect the printer after an uncertain response. Never replay a move.
 
+**USB print files** use the visible installed HTTPS interface after setup.
+`GET /api/v1/deneb/config` sets `usb_jobs` for an authorized client when
+the media helper is available. Both requests use plain text at
+`/api/v1/deneb/admin/usb` with exactly one LF between the two fields.
+
+- POST a decimal offset in steps of eight from 0 through 99992 and a
+  relative folder, empty for the root. The `files` array holds up to eight
+  entries with a leaf `name` and either `folder: true` or `bytes` and `id`.
+  `more` indicates another page. Paths are at most 127 UTF-8 bytes.
+- PUT the file's 64-character lowercase hex `id` and its relative path to
+  save it to the approved microSD card. This requires a live idle check.
+  The media owner rechecks the selection and refuses overwrites. A
+  successful response has `saved: true` and the published G-code `name`.
+  Importing never starts a print.
+
+Known media refusals return 409 with outcome `rejected` and reason
+`absent`, `busy`, `changed`, `exists` or `space`. On a lost reply or
+`unknown` outcome, check saved uploads before taking further action.
+The worker waits up to seven seconds to list or 25 seconds to save,
+limits the reply to 4095 bytes and never retries.
+
 **Settings → Restart printer** requires visible installed Web pages and
 completed setup. Over HTTPS, POST `prepare` as plain text to
 `/api/v1/deneb/admin/restart`, then PUT the exact `confirm` string to
@@ -236,7 +257,7 @@ proof yet.
 | Free-space handling | **SOURCE + HOST.** Jobs shows free print storage. A G-code file that will not fit is refused before sending, and a UFP archive larger than the free space gets a warning. The printer checks again when it stages. Target proof is **BLOCKED** ([record](evidence/WEB_UPLOAD_SPACE_2026-12-14.md#open)). |
 | Upload cleanup | **SOURCE + HOST, partial.** The API releases incomplete uploads after a disconnect or 30 seconds without progress. Jobs can remove a confirmed G-code upload from an approved card while the printer is idle. |
 | Job history | **SOURCE + HOST.** Jobs lists print history, newest first, with each result in the browser language, its local end time and the save warnings ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [history test](../web/tests/test_print_history.cjs)). A print cut short by a restart or power loss is listed as **Interrupted**, with a warning style. It is never added twice, but in rare cases it is missing, for example after a crash just as it is saved, or when the card was unavailable or refused the write. The [interrupted-print limits](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md#limits) list every case. |
-| Local and USB file management | **SOURCE + HOST, partial.** Jobs lists and deletes saved microSD uploads. Reprinting and USB management remain open. |
+| Local and USB file management | **SOURCE + HOST, partial.** Jobs lists, reprints and deletes saved microSD uploads. When the installed service advertises `usb_jobs`, [Browse USB](../web/tests/test_network.cjs) lists folders and print files eight at a time. Save to microSD requests a copy. Printing needs a separate confirmation. |
 | Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** The [written model](SECURITY_MODEL.md) has a host check against the sources. Expiring bearer sessions, [sign-in cooldown and revocation on an access change](../web/tests/test_image_https.cjs), the [browser countdown](../web/tests/test_ui_motion.cjs), the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. The activity record names no user. |
 | Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download and [confirmed restart](../web/tests/check_restart.cjs) exist. The host test substitutes a recorder for reboot. A manual release check is built, but no image includes it until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The Web UI has no update install or rollback. |
 | Authoritative printer identity and safe motion controls | **SOURCE + HOST, partial.** Identity comes only from `M115`. Motion follows `manual_action_allowed`, and the [jog guard](evidence/PRODUCT_PARITY_2026-12-12.md) checks temperature. |

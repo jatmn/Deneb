@@ -38,4 +38,7 @@ typedef struct {
 } usb_material_import_t;
 usb_import_result_t usb_import_materials(usb_material_import_t *result);
 int usb_materials_child(void);
+#ifdef DENEB_IMAGE_ADMIN
+int usb_jobs_child(int argc, char *argv[]);
+#endif
 #endif

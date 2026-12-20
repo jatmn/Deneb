@@ -190,7 +190,8 @@ target_link_libraries(deneb-api PRIVATE m pthread crypt)
 if(BUILD_HOST_STUB)
     target_compile_definitions(deneb-api PRIVATE BACKEND_ZMQ_STUB)
 elseif(DENEB_IMAGE_ADMIN AND NOT DENEB_RAM_PREVIEW)
-    target_compile_definitions(deneb-api PRIVATE DENEB_WEB_RESTART)
+    target_compile_definitions(deneb-api PRIVATE DENEB_WEB_RESTART DENEB_WEB_USB)
+    target_sources(deneb-api PRIVATE src/admin_usb.c)
 endif()
 
 install(TARGETS deneb-api deneb-mdns DESTINATION /usr/bin)
@@ -359,11 +360,12 @@ if(NODE_EXECUTABLE)
         target_sources(deneb-api-upload-fixture PRIVATE ../common/print/release_check.c src/upload_receipt.c)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_RELEASE_CHECK
             DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=1500)
-        target_sources(deneb-api-upload-fixture PRIVATE src/api_admin.c
+        target_sources(deneb-api-upload-fixture PRIVATE src/api_admin.c src/admin_usb.c
             ../common/print/admin_settings.c ../common/print/background_action.c
             ../common/print/sd_card.c)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
             DENEB_WEB_RESTART DENEB_RESTART_CONFIRM_SECONDS=3
+            DENEB_WEB_USB DENEB_USB_LIST_MS=1000 DENEB_USB_SAVE_MS=1200
             DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT="." DENEB_SD_ROOT="."
             DENEB_ACTIVITY_PATH="./deneb-remote.activity")
         target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_WIFI_PROFILE)

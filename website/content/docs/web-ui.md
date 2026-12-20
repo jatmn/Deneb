@@ -76,6 +76,13 @@ including refusals. It does not identify a user.
   If deletion is unconfirmed, use **Show files** again before retrying.
   The card must be accepted, writable and have some free space.
   With Open Access, anyone on the trusted LAN can list, print and delete uploads.
+  On printers with **Browse USB**, open a folder on the printer's USB drive,
+  choose **Save to microSD** and confirm the filename. This saves a copy
+  without starting a print. It leaves the USB drive unchanged. For UFP
+  archives, the copy contains the extracted G-code. Deneb will refuse to
+  replace a file of the same name. Choose **Show files** to check the
+  copy, including after a lost reply. With Open Access, anyone on the
+  trusted LAN can see these folders and print filenames and save copies.
   If a job is waiting for a different material or nozzle, **Pending Jobs**
   compares the printer settings with the file. Check the actual filament,
   nozzle and build plate before choosing **Continue anyway**. It can start
@@ -123,7 +130,15 @@ including refusals. It does not identify a user.
   target is off and nozzle feedback matches its hot target. Confirm
   within five seconds. The control never starts heating. If the result
   is uncertain, check the printer before another request.
-  Control also shows each heater’s live reading and its active target.
+- In **Control → Frame light**, use the **Temporary brightness** slider
+  to pick a level from 0 to 100%, then choose **Set**. Moving the slider
+  alone sends nothing. **Off** requests 0% immediately. Neither action
+  changes the saved startup brightness.
+  **Last target** shows the last brightness sent to the controller.
+  A dash means the value is unavailable. If you see **Unconfirmed**,
+  check the light on the printer before trying again. Older versions
+  that lack light status hide this card.
+- **Control** also shows each heater’s live reading and its active target.
   Use the slider or enter a whole number in °C, then choose **Set**.
   The response confirms only that the printer accepted the request.
   **Cooldown** requests zero for both heaters and reports each reply
@@ -288,6 +303,36 @@ labels (`web.*` and `status.heating`). Clients that used the extra touchscreen
 labels should bundle the corresponding
 [touchscreen catalog](https://github.com/jatmn/Deneb/tree/main/ui/locales)
 before updating.
+
+### Frame light API
+
+After Web setup, integrations can set the white frame light over HTTPS
+in the full interactive development build. Sign in if a password is set.
+Brightness changes are temporary. The saved startup level stays the same.
+
+Include `X-Deneb-Request: 1` on both PUT requests, even in Open Access.
+Without this header the printer returns HTTP 403. Send the body as
+`Content-Type: application/json`.
+
+- `PUT /api/v1/printer/led` takes a JSON object such as `{"brightness":50}`.
+  If you include `hue` or `saturation`, each must be zero.
+- `PUT /api/v1/printer/led/brightness` takes a number such as `50`.
+
+Both routes accept 0 to 100 percent and round to the nearest whole
+percent. Zero turns the light off. The printer refuses changes while
+the controller is offline or reporting a fault.
+
+HTTP 204 means the printer accepted the request. If the reply is lost
+or HTTP 503 returns `{"outcome":"unknown"}`, check the light on the
+printer before sending another request. Do not retry automatically.
+
+`GET` on the same routes returns the light settings object or the
+brightness number, respectively. The percentage is the last level sent
+to the controller. The printer does not measure the light output.
+Both reads return HTTP 503 if the target is unknown or the controller
+is offline. In `GET /api/v1/printer` and the live status stream,
+`frame_light_pct` is `-1` for an unknown target. Ignore any cached
+percentage when `connected` is false.
 
 ## What it can do today
 

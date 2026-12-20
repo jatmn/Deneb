@@ -433,6 +433,7 @@ Deneb.ui = {
         var heatDisabled = !this.controlsAvailable(data);
         var heat = document.querySelectorAll('.heat input, .heat button');
         for (var h = 0; h < heat.length; h++) this.setDisabled(heat[h], heatDisabled);
+        this.updateFrameLight(data);
         if (Deneb.network) Deneb.network.updateJogControls();
         var disabled = !this.motionAllowed(data);
         var buttons = document.querySelectorAll('[data-motion-btn]');
@@ -455,6 +456,29 @@ Deneb.ui = {
         }
     },
 
+
+    lightSupported: function(data) {
+        return !!data && Number.isInteger(data.frame_light_pct) &&
+            data.frame_light_pct >= -1 && data.frame_light_pct <= 100;
+    },
+
+    updateFrameLight: function(data) {
+        var card = document.getElementById('light-card');
+        if (!card) return;
+        card.hidden = !this.lightSupported(data);
+        var available = !card.hidden && this.controlsAvailable(data);
+        var known = available && data.frame_light_pct >= 0;
+        this.readout('light-target', known ? data.frame_light_pct + '%' : '—');
+        var slider = document.getElementById('light-slider');
+        if (known && !slider.dataset.edited) {
+            slider.value = String(data.frame_light_pct);
+            this.readout('light-value', slider.value + '%');
+        }
+        var disabled = !available || !!Deneb.lightPending;
+        this.setDisabled(slider, disabled);
+        this.setDisabled(document.getElementById('light-set'), disabled);
+        this.setDisabled(document.getElementById('light-off'), disabled);
+    },
 
     // A disconnected controller can retain measurements and print flags.
     hasTelemetry: function(data) {
@@ -608,6 +632,17 @@ Deneb.ui = {
                 '</div>' +
                 '<button class="btn-block" onclick="Deneb.cmdCooldown()" data-i18n="web.control.cooldown">Cooldown</button>' +
                 '</div>' +
+                '<div class="card" id="light-card" hidden>' +
+                '<div class="card-title" id="light-title" data-i18n="web.light.title">Frame light</div>' +
+                '<span data-i18n="web.light.target">Last target</span> <strong id="light-target">—</strong>' +
+                '<label for="light-slider"><span data-i18n="web.light.level">Temporary brightness</span> ' +
+                '<strong id="light-value">50%</strong></label>' +
+                '<input type="range" class="input" id="light-slider" min="0" max="100" value="50" disabled ' +
+                'oninput="this.dataset.edited=1;Deneb.ui.readout(\'light-value\',this.value+\'%\')">' +
+                '<div class="control-group">' +
+                '<button id="light-off" aria-labelledby="light-off light-title" disabled onclick="Deneb.setLight(true)" data-i18n="web.light.off">Off</button>' +
+                '<button id="light-set" class="btn-primary" aria-labelledby="light-set light-title" disabled onclick="Deneb.setLight(false)" data-i18n="web.control.set">Set</button>' +
+                '</div><div id="light-result" role="status"></div></div>' +
                 '<div class="card motion-card">' +
                 '<div class="card-title" data-i18n="web.control.motion">Manual Control</div>' +
                 '<div class="motion-layout">' +

@@ -6,6 +6,9 @@
  */
 
 #include "api_deneb.h"
+#ifdef DENEB_WEB_USB
+#include "admin_usb.h"
+#endif
 #include "backend_zmq.h"
 #include "json_field.h"
 #include "json_writer.h"
@@ -334,6 +337,11 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
     json_bool(&w, "auth_enabled", !api_auth_is_disabled());
 #ifdef DENEB_IMAGE_ADMIN
     json_bool(&w, "image_admin", req->image_https && api_auth_is_setup_complete());
+#ifdef DENEB_WEB_USB
+    if (req->image_https && api_auth_is_setup_complete() &&
+        api_http_check_auth(req) && admin_usb_available())
+        json_bool(&w, "usb_jobs", true);
+#endif
 #endif
 #ifdef DENEB_RELEASE_CHECK
     json_bool(&w, "release_check", true);
