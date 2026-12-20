@@ -225,7 +225,8 @@ static int scan_entries(int fd, const char *path, bool folders, bool saved,
         if (saved && !print_saved_leaf(ent->d_name))
             continue;
 #endif
-        bool job = deneb_print_file_is_candidate(ent->d_name) &&
+        /* Published uploads can have "macro" in an ordinary filename. */
+        bool job = (saved || deneb_print_file_is_candidate(ent->d_name)) &&
                    (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
                     (!saved && deneb_print_job_file_has_extension(ent->d_name, ".ufp")));
         if (job || (folders && (ent->d_type == DT_DIR || ent->d_type == DT_UNKNOWN))) {
