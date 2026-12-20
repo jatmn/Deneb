@@ -235,6 +235,32 @@ labels should bundle the corresponding
 [touchscreen catalog](https://github.com/jatmn/Deneb/tree/main/ui/locales)
 before updating.
 
+### Frame light API
+
+After Web setup, integrations can set the white frame light over HTTPS
+in the full interactive development build. Sign in if a password is set.
+Brightness changes are temporary. The saved startup level stays the same.
+
+- `PUT /api/v1/printer/led` takes a JSON object such as `{"brightness":50}`.
+  If you include `hue` or `saturation`, each must be zero.
+- `PUT /api/v1/printer/led/brightness` takes a number such as `50`.
+
+Both routes accept 0 to 100 percent and round to the nearest whole
+percent. Zero turns the light off. The printer refuses changes while
+the controller is offline or reporting a fault.
+
+HTTP 204 means the printer accepted the request. If the reply is lost
+or HTTP 503 returns `{"outcome":"unknown"}`, check the light on the
+printer before sending another request. Do not retry automatically.
+
+`GET` on the same routes returns the light settings object or the
+brightness number, respectively. The percentage is the last level sent
+to the controller. The printer does not measure the light output.
+Both reads return HTTP 503 if the target is unknown or the controller
+is offline. In `GET /api/v1/printer` and the live status stream,
+`frame_light_pct` is `-1` for an unknown target. Ignore any cached
+percentage when `connected` is false.
+
 ## What it can do today
 
 <div class="deneb-mini-grid">
