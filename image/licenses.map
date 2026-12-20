@@ -51,6 +51,7 @@ licence LGPL-3.0-or-later no deneb:LICENSES/LGPL-3.0-or-later.txt deneb:LICENSES
 licence Linux-syscall-note no linux:exceptions/Linux-syscall-note
 licence MIT yes deneb:LICENSES/MIT.txt
 licence MPL-2.0 no deneb:LICENSES/MPL-2.0.txt
+licence OFL-1.1 yes deneb:LICENSES/OFL-1.1.txt
 licence X11 yes linux:deprecated/X11
 licence Zlib no deneb:LICENSES/Zlib.txt
 
