@@ -128,11 +128,13 @@ static int level_point_lost(void)
     if (level_workflow.state != DENEB_BUILDPLATE_LEVEL_STATE_AT_TARGET)
         return 0;
     const printer_state_t *state = backend_get_state();
-    if (level_backend_ready() && level_previous_id &&
-        state->manual_id == level_previous_id && state->manual_state == DENEB_MANUAL_COMPLETE)
+    bool same_point = level_backend_ready() && level_previous_id &&
+                      state->manual_id == level_previous_id;
+    if (same_point && state->manual_state == DENEB_MANUAL_COMPLETE)
         return 0;
+    /* A drained point that expired did not fail its move. */
+    level_macro_rc = same_point && state->manual_state == DENEB_MANUAL_CANCELLED ? 0 : -1;
     level_previous_id = 0;
-    level_macro_rc = -1;
     deneb_buildplate_level_workflow_cancel(&level_workflow);
     return 1;
 }
