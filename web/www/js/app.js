@@ -161,6 +161,19 @@ Deneb.showPairing = function(data) {
     if (label) label.hidden = !data.pairing_required;
 };
 
+Deneb.showStorageSettings = function(state) {
+    var card = document.getElementById('sd-card');
+    card.refreshPending = false;
+    card.hidden = false;
+    document.getElementById('sd-preview').textContent = state.data_mib > 0 ?
+        state.data_mib + ' MiB / ' + state.logs_mib + ' MiB' : Deneb.i18n.t('web.sd.unavailable');
+    var format = document.getElementById('sd-format');
+    format.disabled = state.format !== true || Deneb.formattingCard === true;
+    if (state.format !== true)
+        document.getElementById('sd-result').textContent =
+            Deneb.i18n.t('web.sd.disabled', 'Formatting is not available in this build.');
+};
+
 Deneb.settingsRead = 0;
 Deneb.loadSettings = function() {
     var toggle = document.getElementById('auth-toggle');
@@ -241,14 +254,7 @@ Deneb.loadSettings = function() {
                 restart.hidden = false;
                 Deneb.updateRestart();
             }
-            document.getElementById('sd-card').hidden = false;
-            document.getElementById('sd-preview').textContent = state.data_mib > 0 ?
-                state.data_mib + ' MiB / ' + state.logs_mib + ' MiB' : Deneb.i18n.t('web.sd.unavailable');
-            var format = document.getElementById('sd-format');
-            format.disabled = state.format !== true || Deneb.formattingCard === true;
-            if (state.format !== true)
-                document.getElementById('sd-result').textContent =
-                    Deneb.i18n.t('web.sd.disabled', 'Formatting is not available in this build.');
+            Deneb.showStorageSettings(state);
             if (typeof state.ssh !== 'boolean') {
                 retry.hidden = false;
                 return;
@@ -436,9 +442,7 @@ Deneb.savePreference = function(id, route, field) {
         if (card !== document.getElementById(id + '-card')) return;
         // Refresh only this switch. Hiding adjacent cards during a full
         // reload can scroll the focused switch and its result off screen.
-        var read = new window.AbortController();
-        timer = window.setTimeout(function() { read.abort(); }, 10000);
-        return Deneb.api.get('/deneb/admin', read.signal).then(function(state) {
+        return readSettings().then(function(state) {
             if (!state || typeof state[field] !== 'boolean') throw Error();
             toggle.setAttribute('aria-pressed', String(state[field]));
             toggle.setAttribute('aria-disabled', 'false');
@@ -448,11 +452,31 @@ Deneb.savePreference = function(id, route, field) {
             document.getElementById('settings-retry').hidden = false;
         });
     }).finally(function() {
-        window.clearTimeout(timer);
         Deneb.savingAccess = false;
-        // A newly opened Settings page deferred its load during the save.
         if (card !== document.getElementById(id + '-card')) return Deneb.loadSettings();
+        // A format may have finished after the preference read began.
+        // Only a new snapshot can confirm the capacity and format action.
+        var sd = document.getElementById('sd-card');
+        if (!sd || !sd.refreshPending) return;
+        sd.refreshPending = false;
+        var generation = Deneb.settingsRead;
+        function current() {
+            return generation === Deneb.settingsRead && sd === document.getElementById('sd-card');
+        }
+        return readSettings().then(function(state) {
+            if (!state || typeof state.format !== 'boolean') throw Error();
+            if (current()) Deneb.showStorageSettings(state);
+        }).catch(function() {
+            if (current()) document.getElementById('settings-retry').hidden = false;
+        });
     });
+
+    function readSettings() {
+        var read = new window.AbortController();
+        var deadline = window.setTimeout(function() { read.abort(); }, 10000);
+        return Deneb.api.get('/deneb/admin', read.signal)
+            .finally(function() { window.clearTimeout(deadline); });
+    }
 };
 
 Deneb.saveSSH = function(changePassword) {
@@ -530,6 +554,8 @@ Deneb.formatCard = function() {
         Deneb.ui.showError(result.textContent);
     }).finally(function() {
         Deneb.formattingCard = false;
+        var storage = document.getElementById('sd-card');
+        if (Deneb.savingAccess && storage) storage.refreshPending = true;
         return Deneb.loadSettings();
     });
 };

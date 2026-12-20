@@ -1303,6 +1303,38 @@ async function sdFormat(app, enable) {
     assert.equal(result.textContent, app.i18n.t('web.sd.done'));
     assert.equal(button.disabled, false);
 
+    // A format can finish while a preference read-back still holds the
+    // pre-format snapshot. Only a subsequent read has the new capacity.
+    const get = app.api.get;
+    const put = app.api.put;
+    let finishFormat, finishRead;
+    formatted = new Promise(resolve => { finishFormat = resolve; });
+    app.api.put = (url, body) => url === '/deneb/admin/touch-sound' ?
+        Promise.resolve({saved: true, touch_sound: true}) : put(url, body);
+    let snapshots = 0;
+    app.api.get = async url => {
+        const state = await get(url);
+        if (url !== '/deneb/admin') return state;
+        if (++snapshots === 1) await new Promise(resolve => { finishRead = resolve; });
+        return {...state, touch_sound: true, data_mib: snapshots === 1 ? 4096 : 8192};
+    };
+    requests.length = 0;
+    const formatting = app.formatCard();
+    const saving = app.saveTouchSound();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof finishRead, 'function');
+    finishFormat({formatted: true});
+    await formatting;
+    assert.equal(button.disabled, true);
+    finishRead();
+    await saving;
+    assert.equal(button.disabled, false);
+    assert.equal(fields['sd-preview'].textContent, '8192 MiB / 256 MiB');
+    assert.equal(snapshots, 2);
+    assert.equal(requests.length, 3);
+    app.api.get = get;
+    app.api.put = put;
+
     for (const [prepared, done, message] of [
         [Object.assign(new Error(), {rejected: true}), {formatted: true}, 'web.sd.busy'],
         [{confirm: 'short'}, {formatted: true}, 'web.sd.busy'],
