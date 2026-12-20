@@ -606,21 +606,21 @@ static void check_folders(const char *pla)
 static void check_saved_jobs(void)
 {
     unsigned before = sent_jobs;
-    const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/match.gcode";
+    const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
     assert(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
     write_text("receipt", "accepted");
     write_text(path, "G1 X1\n");
     write_text(DENEB_PRINT_JOB_SPOOL_DIR "/.temp.gcode", "G1 X1\n");
     write_text(DENEB_PRINT_JOB_SPOOL_DIR "/file.ufp", "archive");
-    assert(!symlink("match.gcode", DENEB_PRINT_JOB_SPOOL_DIR "/link.gcode"));
+    assert(!symlink("Macro Lens Cap.gcode", DENEB_PRINT_JOB_SPOOL_DIR "/link.gcode"));
 
     screen_mgr_push(&screen_print);
     wait_for_files();
     click("match.gcode");
     click(locale_get("print.saved"));
     wait_for_files();
-    assert(!*selected_path && file_count == 1 && shown("match.gcode"));
-    click("match.gcode");
+    assert(!*selected_path && file_count == 1 && shown("Macro Lens Cap.gcode"));
+    click("Macro Lens Cap.gcode");
     assert(!strcmp(selected_path, path));
     assert(!rename(path, "previous"));
     write_text(path, "G1 X1\n");
@@ -631,7 +631,7 @@ static void check_saved_jobs(void)
     for (int step = 0; step < 5; ++step) {
         click(LV_SYMBOL_REFRESH);
         wait_for_files();
-        click("match.gcode");
+        click("Macro Lens Cap.gcode");
         click(locale_get("print.review"));
         assert(shown(locale_get("print.start")));
         if (!step) {
