@@ -380,6 +380,16 @@ Deneb.saveAccess = function(body, done) {
         if (done) done();
     }).catch(function(error) {
         Deneb.ui.showError(error.message);
+        // An unconfirmed first save applied access without issuing a session.
+        function onSetup() {
+            return window.location.hash === '#/setup' && code && code === document.getElementById('pair-code');
+        }
+        if (error.outcome === 'unknown' && onSetup()) {
+            return Deneb.api.get('/deneb/config').then(function(data) {
+                if (onSetup() && typeof data.auth_enabled === 'boolean')
+                    window.location.hash = data.auth_enabled ? '#/login' : '#/status';
+            }).catch(function() {}); // Keep the original warning if the read fails.
+        }
     }).finally(function() {
         // A one-use invitation may already be spent when the save fails.
         if (code && code.value.trim() === body.pairing_code) code.value = '';
@@ -421,7 +431,7 @@ Deneb.setup = function(withAuth) {
         Deneb.ui.showError('Passwords do not match');
         return;
     }
-    Deneb.saveAccess({
+    return Deneb.saveAccess({
         password: withAuth ? pw : '',
         auth_required: withAuth
     }, function() {

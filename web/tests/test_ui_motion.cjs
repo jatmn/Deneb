@@ -686,8 +686,29 @@ async function jobsLogin() {
     assert.equal(location.hash, '#/login');
 
     // First setup has no prior token to fall back to.
-    location.hash = '#/setup';
     elements['setup-password'] = elements['setup-confirm'] = {value: 'first'};
+    for (const [enabled, destination] of [[true, '#/login'], [false, '#/status'],
+        [null, '#/setup'], [true, '#/about']]) {
+        location.hash = '#/setup';
+        elements['pair-code'] = {value: 'spent'};
+        const requests = [];
+        client.fetch = async (url, options) => {
+            requests.push([options.method, url]);
+            if (options.method === 'POST') return {status: 503, ok: false,
+                json: async () => ({outcome: 'unknown', message: 'Save unconfirmed'})};
+            if (enabled === null) throw Error('offline');
+            if (destination === '#/about') location.hash = destination;
+            return {status: 200, ok: true, json: async () => ({auth_enabled: enabled})};
+        };
+        const count = errors.length;
+        await app.setup(true);
+        assert.deepEqual(requests, [['POST', '/api/v1/deneb/setup'], ['GET', '/api/v1/deneb/config']]);
+        assert.equal(location.hash, destination);
+        assert.deepEqual(errors.slice(count), ['Save unconfirmed']);
+        assert.equal(elements['pair-code'].value, '');
+        assert.equal(stored.has('deneb_token'), false);
+    }
+    location.hash = '#/setup';
     elements['pair-code'] = {value: 'fixture'};
     client.fetch = async (url, options) => {
         assert.equal(url, '/api/v1/deneb/setup');
@@ -695,8 +716,7 @@ async function jobsLogin() {
         assert.equal(JSON.parse(options.body).pairing_code, 'fixture');
         return {status: 200, ok: true, json: async () => ({token, expires})};
     };
-    app.setup(true);
-    await new Promise(resolve => setImmediate(resolve));
+    await app.setup(true);
     assert.equal(location.hash, '#/status');
     assert.equal(stored.get('deneb_token'), token);
     assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + token);
