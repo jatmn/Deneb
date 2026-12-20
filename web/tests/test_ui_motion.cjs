@@ -43,13 +43,6 @@ context.document = {
         selector === '.heat input, .heat button' ? [heat] : []
 };
 context.Deneb.i18n = {t: (key, fallback) => fallback};
-assert.match(ui.pages.jobs(), /id="plate-waiting"/);
-assert.match(ui.pages.status(), /id="plate-waiting"/);
-fields['plate-waiting'] = {hidden: true};
-ui.updateStatus({...idle, plate_waiting: true});
-assert.equal(fields['plate-waiting'].hidden, false);
-ui.updateStatus(idle);
-assert.equal(fields['plate-waiting'].hidden, true);
 ui.currentPage = 'control';
 ui.updateMotionState();
 assert.ok(heat.disabled && jog.disabled);
@@ -104,6 +97,14 @@ ui.updateStatus(heating);
 assert.equal(fields['abort-print-btn'].disabled, false, 'standalone heat remains stoppable');
 ui.updateStatus(idle);
 assert.equal(fields['abort-print-btn'].disabled, true);
+assert.match(ui.pages.jobs(), /id="plate-waiting"/);
+assert.match(ui.pages.status(), /id="plate-waiting"/);
+fields['plate-waiting'] = {hidden: true};
+ui.updateStatus({...idle, plate_waiting: true});
+assert.equal(fields['plate-waiting'].hidden, false);
+ui.updateStatus(idle);
+assert.equal(fields['plate-waiting'].hidden, true);
+delete fields['plate-waiting'];
 fields['connection-help'] = {};
 for (const id of ['nozzle-temp', 'nozzle-target', 'pos-x', 'progress-text', 'time-left', 'filename'])
     fields[id] = {};
