@@ -32,6 +32,13 @@ context.document = {
     querySelectorAll: selector => selector === '[data-motion-btn]' ? [jog] : []
 };
 context.Deneb.i18n = {t: (key, fallback) => fallback};
+assert.match(ui.pages.jobs(), /id="plate-waiting"/);
+assert.match(ui.pages.status(), /id="plate-waiting"/);
+fields['plate-waiting'] = {hidden: true};
+ui.updateStatus({...idle, plate_waiting: true});
+assert.equal(fields['plate-waiting'].hidden, false);
+ui.updateStatus(idle);
+assert.equal(fields['plate-waiting'].hidden, true);
 ui.currentPage = 'control';
 ui.updateStatus({...idle, pos_x: 12});
 assert.equal(jog.disabled, false);

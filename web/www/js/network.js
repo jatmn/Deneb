@@ -114,6 +114,8 @@ Deneb.network = {
                 var row = Deneb.ui.createJobsItem(file.name, file.bytes.toLocaleString() + ' B', '');
                 var print = document.createElement('button');
                 print.textContent = t('print');
+                print.setAttribute('data-reprint', '');
+                print.disabled = !Deneb.network.canPrint();
                 print.setAttribute('aria-label', t('print') + ' ' + file.name);
                 print.onclick = function() { return Deneb.network.reprint(card, file); };
                 var button = document.createElement('button');
@@ -140,8 +142,16 @@ Deneb.network = {
 
     canPrint: function() {
         var state = Deneb.ui.lastStatus;
-        return state && state.connected && state.status === 'idle' && !state.native_active &&
+        return state && state.connected && !state.plate_waiting && state.status === 'idle' && !state.native_active &&
             !state.has_error && !state.is_printing && !state.is_paused;
+    },
+
+    updatePrintButtons: function() {
+        var allowed = this.canPrint();
+        var upload = document.getElementById('upload-start');
+        if (upload) upload.disabled = !allowed || !!this.transfer;
+        var print = document.querySelectorAll('[data-reprint]');
+        for (var i = 0; i < print.length; i++) print[i].disabled = !allowed;
     },
 
     reprint: function(card, file) {
@@ -210,7 +220,7 @@ Deneb.network = {
             if (el.textContent !== text) el.textContent = text;
         }
         function mib(bytes) { return (bytes / 1048576).toFixed(1); }
-        document.getElementById('upload-start').disabled = !!active;
+        document.getElementById('upload-start').disabled = !!active || !this.canPrint();
         document.getElementById('upload-file').disabled = !!active;
         document.getElementById('upload-progress').value = active ? active.percent : 0;
         document.getElementById('upload-cancel').disabled = !active || active.sent;
@@ -341,7 +351,7 @@ Deneb.network = {
          * stages at its own size. A UFP unpacks to a size the browser cannot
          * see, so only warn. The printer checks both again when it stages. */
         return this.loadSpace(controller.signal).then(function(free) {
-            if (controller.signal.aborted) throw declined;
+            if (controller.signal.aborted || !Deneb.network.canPrint()) throw declined;
             var question = Deneb.i18n.t('web.upload.confirm') + '\n' + file.name;
             if (free !== null && file.size > free) {
                 if (!ufp) throw tooLarge;
@@ -360,6 +370,8 @@ Deneb.network = {
             return Deneb.network.reserveUpload(slot, controller.signal);
         }).then(function(key) {
             if (controller.signal.aborted || Deneb.network.transfer !== task) return;
+            // The plate can become occupied during hashing or reservation.
+            if (!Deneb.network.canPrint()) throw declined;
             receipt = key;
             if (!/^[0-9a-f]{32}$/.test(receipt) || localStorage.getItem(slot) !== receipt)
                 throw new Error('Upload reservation unavailable');
