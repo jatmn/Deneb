@@ -48,6 +48,7 @@
   "status.no_file": "No file loaded",
   "print.no_files": "No printable files found",
   "print.local_incomplete": "Local file scan incomplete",
+  "print.saved": "Saved jobs",
   "print.page": "Page",
   "storage.install": "Switch off and install a microSD card.\n4 GB minimum, 8 GB recommended.",
   "storage.changed": "Card changed. No data erased. Switch off and reinstall the accepted microSD card.",

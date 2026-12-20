@@ -23,6 +23,33 @@ static printer_state_t observed = { .connected = true };
 static unsigned sent_jobs, forbidden;
 static char sent_token[65];
 
+/* Substitute only the approved card and its receipt. Listing and review
+ * use real descriptors, including when a receipt or file is replaced. */
+static bool ready = true;
+deneb_sd_state_t deneb_sd_prepare(void) { return DENEB_SD_READY; }
+deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool empty)
+{
+    return ready ? DENEB_SD_READY : DENEB_SD_CHANGED;
+}
+uint64_t deneb_sd_offer_replacement(void) { return 0; }
+deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token) { abort(); }
+int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    lease->volume = ready ? open("local", O_RDONLY | O_DIRECTORY) : -1;
+    return lease->volume < 0 ? DENEB_SD_LEASE_ABSENT : 0;
+}
+int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY); }
+bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
+{
+    return ready && lease->volume >= 0;
+}
+void deneb_sd_release(deneb_sd_lease_t *lease)
+{
+    if (lease->volume >= 0)
+        assert(!close(lease->volume));
+    *lease = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
+}
+
 const printer_state_t *backend_get_state(void) { return &observed; }
 int backend_has_active_print_context(void) { return 0; }
 int backend_print_start_allowed(void) { return 1; }
@@ -576,6 +603,64 @@ static void check_folders(const char *pla)
     assert(!unlink("usb/Parts/Blue/model.ufp") && !rmdir("usb/Parts/Blue") && !rmdir("usb/Parts"));
 }
 
+static void check_saved_jobs(void)
+{
+    unsigned before = sent_jobs;
+    const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
+    assert(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
+    write_text("receipt", "accepted");
+    write_text(path, "G1 X1\n");
+    write_text(DENEB_PRINT_JOB_SPOOL_DIR "/.temp.gcode", "G1 X1\n");
+    write_text(DENEB_PRINT_JOB_SPOOL_DIR "/file.ufp", "archive");
+    assert(!symlink("Macro Lens Cap.gcode", DENEB_PRINT_JOB_SPOOL_DIR "/link.gcode"));
+
+    screen_mgr_push(&screen_print);
+    wait_for_files();
+    click("match.gcode");
+    click(locale_get("print.saved"));
+    wait_for_files();
+    assert(!*selected_path && file_count == 1 && shown("Macro Lens Cap.gcode"));
+    click("Macro Lens Cap.gcode");
+    assert(!strcmp(selected_path, path));
+    assert(!rename(path, "previous"));
+    write_text(path, "G1 X1\n");
+    click(locale_get("print.review"));
+    assert(shown(locale_get("print.changed")) && !shown(locale_get("print.start")));
+    click(LV_SYMBOL_LEFT);
+
+    for (int step = 0; step < 5; ++step) {
+        click(LV_SYMBOL_REFRESH);
+        wait_for_files();
+        click("Macro Lens Cap.gcode");
+        click(locale_get("print.review"));
+        assert(shown(locale_get("print.start")));
+        if (!step) {
+            assert(!rename("receipt", "old-receipt"));
+            write_text("receipt", "accepted");
+        } else if (step == 1)
+            write_text(path, "G1 X2\n");
+        else if (step == 2)
+            ready = false;
+        else if (step == 3)
+            write_text(DENEB_PENDING_JOB_PATH, "incomplete");
+        click(locale_get("print.start"));
+        assert(sent_jobs == before + (step == 4));
+        if (step == 3)
+            assert(!unlink(DENEB_PENDING_JOB_PATH));
+        ready = true;
+    }
+    assert(!strcmp(selected_path, path));
+    click(LV_SYMBOL_USB);
+    wait_for_files();
+    assert(!*selected_path && shown("nozzle.gcode"));
+    screen_mgr_pop();
+    assert(!unlink("receipt") && !unlink("old-receipt") && !unlink("previous"));
+    assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/link.gcode"));
+    assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/.temp.gcode"));
+    assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/file.ufp") && !unlink(path));
+    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("local"));
+}
+
 static void check_pages(const char *dir)
 {
     const char *pla = deneb_print_profile_material_choice(0)->guid;
@@ -675,6 +760,7 @@ static void check_pages(const char *dir)
 
     screen_mgr_pop();
     check_folders(pla);
+    check_saved_jobs();
     assert(forbidden == 0);
     free(red.data);
     const char *names[] = { "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",

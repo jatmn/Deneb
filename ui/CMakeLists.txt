@@ -456,6 +456,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-touchscreen-motion-tests COMMAND deneb-touchscreen-motion-tests)
 
     add_executable(deneb-storage-prompt-tests tests/test_storage_prompt.c src/locale.c
+        tests/no_material_card.c ../common/print/print_job_review.c
         ../common/print/print_job_file.c ../common/print/print_state_rules.c ../common/print/print_string.c)
     target_include_directories(deneb-storage-prompt-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-storage-prompt-tests PRIVATE
@@ -824,7 +825,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/command_format.c ../common/print/pending_job_dispatch.c
         ../common/print/pending_job_file.c)
     target_include_directories(deneb-print-review-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
-    target_compile_definitions(deneb-print-review-tests PRIVATE LOCALE_DIR="."
+    target_compile_definitions(deneb-print-review-tests PRIVATE LOCALE_DIR="." DENEB_IMAGE_STORAGE
         DENEB_PRINT_JOB_USB_SCAN_DIR="usb" DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local"
         DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
         DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/print-review-pending.json")
