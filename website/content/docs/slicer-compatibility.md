@@ -79,6 +79,11 @@ for these jobs. You can turn on PNG thumbnails in the printer preset: the
 checker and Deneb skip those comment lines. One printer showed previews
 made that way in a RAM test.
 
+For time remaining, Deneb uses the **normal mode** estimate that both
+slicers write near the end of the G-code. The countdown starts at the
+first layer. If there is no time in the header and the estimate is
+missing from the last 32 KiB, the duration stays unknown.
+
 Each job states its nozzle and material, as a Cura job does, so the
 touchscreen review can warn when they differ from what is installed. The
 material follows the filament type of your filament preset: `PLA`,
