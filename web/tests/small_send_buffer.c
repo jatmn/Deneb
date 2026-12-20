@@ -14,6 +14,14 @@
 #include "print_job_file.h"
 #include "upload_receipt.h"
 
+ssize_t __real_getrandom(void *, size_t, unsigned);
+ssize_t __wrap_getrandom(void *buf, size_t len, unsigned flags)
+{
+    if (!unlink("short-random-read"))
+        return 0;
+    return __real_getrandom(buf, len, flags);
+}
+
 int __real_upload_finish(upload_receipt_t *, upload_result_t);
 int __wrap_upload_finish(upload_receipt_t *claim, upload_result_t result)
 {

@@ -65,7 +65,14 @@ only accepted over HTTPS.
 
 It does **not** protect Cura printing, material uploads or reading the
 printer's state. There is no limit on wrong password attempts. A
-sign-in lasts up to 30 days, and changing the password does not end it.
+sign-in lasts up to 30 days.
+
+Changing the Web password or switching to or from Open Access ends
+previous sign-ins and live status feeds. The tab that saved the setting
+reconnects automatically. Other browsers need the new password when
+protection is on. Check the printer before retrying a Web upload.
+The printer discards uploads still awaiting dispatch, but a print
+already sent to the print service continues. Cura uploads also continue.
 
 ## HTTPS and the browser warning
 

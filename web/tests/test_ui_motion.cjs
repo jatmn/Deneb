@@ -560,8 +560,12 @@ async function jobsLogin() {
             getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
             removeItem: key => stored.delete(key)
         },
-        EventSource: function(url) { this.addEventListener = () => {}; streams.push(url); },
-        setTimeout() {},
+        EventSource: function(url) {
+            this.addEventListener = () => {};
+            this.close = () => { this.closed = true; };
+            streams.push(url);
+        },
+        setTimeout() {}, clearTimeout() {},
         fetch: async () => ({status: 401})
     };
     vm.createContext(client);
@@ -634,5 +638,16 @@ async function jobsLogin() {
         return {status: 200, ok: true, json: async () => ({history: ['restored']})};
     };
     assert.deepEqual((await app.api.get('/deneb/print_jobs')).history, ['restored']);
+    const previous = app.api.sseSource;
+    const replacement = 'b'.repeat(63);
+    client.fetch = async (url, options) => {
+        assert.equal(url, '/api/v1/deneb/setup');
+        assert.equal(options.headers.Authorization, 'Bearer ' + token);
+        return {status: 200, ok: true, json: async () => ({token: replacement, expires: Date.now() / 1000 + 600})};
+    };
+    await app.saveAccess({password: 'updated'});
+    assert.equal(stored.get('deneb_token'), replacement);
+    assert.equal(previous.closed, true);
+    assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
 }
 jobsLogin().catch(error => { console.error(error); process.exitCode = 1; });

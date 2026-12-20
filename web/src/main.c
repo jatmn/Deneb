@@ -29,6 +29,7 @@
 #endif
 
 #include "api_http.h"
+#include "api_auth.h"
 #include "api_cluster.h"
 #include "api_multipart.h"
 #include "api_print_job.h"
@@ -470,6 +471,24 @@ static void close_client(int fd)
     epoll_ctl(epoll_fd, EPOLL_CTL_DEL, fd, NULL);
     sse_remove_client(fd);
     close(fd);
+}
+
+/* These requests can outlive the session check in the router. Retire
+ * them before the next status push or print commit. Cura has no Web
+ * session, and actions already dispatched keep their existing owner. */
+static void close_previous_web_clients(void)
+{
+    while (sse_client_count)
+        close_client(sse_clients[sse_client_count - 1].fd);
+    for (int i = waiting_count - 1; i >= 0; --i)
+        if (waiting[i].response && waiting[i].response->output.sse_revision)
+            close_client(waiting[i].fd);
+    for (int i = 0; i < MAX_PENDING_UPLOADS; ++i) {
+        upload_t *upload = &uploads[i];
+        if (upload->request && upload->client_fd >= 0 &&
+            !strcmp(upload->request->path, "/api/v1/print_job"))
+            close_client(upload->client_fd);
+    }
 }
 
 static void expire_http(uint64_t now_ms)
@@ -1181,6 +1200,12 @@ int main(int argc, char *argv[])
                     resume_response(fd);
                 } else if (!upload && (ready & EPOLLIN)) {
                     handle_client(fd);
+                }
+                if (api_auth_take_session_reset()) {
+                    close_previous_web_clients();
+                    /* Remaining events may name closed descriptors. All
+                     * watches are level triggered, so poll again. */
+                    break;
                 }
             }
         }

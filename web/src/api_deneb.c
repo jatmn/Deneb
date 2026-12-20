@@ -28,6 +28,7 @@
 #include <string.h>
 #include <time.h>
 #include <fcntl.h>
+#include <sys/random.h>
 #include <unistd.h>
 
 #include "api_auth.h"
@@ -37,21 +38,18 @@
 #define DENEB_API_LOCALE_DIR "/www/deneb/locales"
 #endif
 
-static void generate_token(char *out, size_t len)
+static int generate_token(char out[64], http_response_t *resp)
 {
-    int fd = open("/dev/urandom", O_RDONLY);
-    if (fd < 0) {
-        fprintf(stderr, "api_deneb: /dev/urandom unavailable!\n");
-        for (size_t i = 0; i < len - 1; i++) out[i] = '0';
-    } else {
-        unsigned char buf[64];
-        ssize_t r = read(fd, buf, sizeof(buf));
-        close(fd);
-        if (r < 0) r = 0;
-        for (size_t i = 0; i < len - 1 && i < (size_t)r; i++)
-            out[i] = "0123456789abcdef"[buf[i] & 0x0f];
+    unsigned char bytes[63];
+    if (getrandom(bytes, sizeof(bytes), 0) != sizeof(bytes)) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"message\":\"Cannot start Web session\"}");
+        return 0;
     }
-    out[len - 1] = '\0';
+    for (size_t i = 0; i < sizeof(bytes); ++i)
+        out[i] = "0123456789abcdef"[bytes[i] & 15];
+    out[sizeof(bytes)] = '\0';
+    return 1;
 }
 
 /* SSE: /api/v1/deneb/events */
@@ -191,6 +189,10 @@ void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
         return;
     }
 
+    /* Never consume an invitation or revoke sessions without a fresh token. */
+    char token[64];
+    if (!generate_token(token, resp))
+        return;
 #ifdef DENEB_WEB_PAIR_PATH
     /* Open Access does not confer permission to choose new credentials. */
     if (api_auth_is_disabled()) {
@@ -205,15 +207,8 @@ void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
 #endif
 
     /* Store password when supplied; auth-only updates can reuse the current hash. */
-    if (auth_required && has_password && password[0] != '\0') {
-        api_auth_set_password(password);
-    }
-    api_auth_set_setup_complete();
-    api_auth_set_disabled(!auth_required);
+    api_auth_apply_setup(!auth_required, auth_required && has_password && password[0] ? password : NULL);
 
-    /* Generate session token for immediate use */
-    char token[64];
-    generate_token(token, sizeof(token));
     api_auth_add_session_token(token, 30);
 
     char buf[160];
@@ -253,7 +248,8 @@ void api_deneb_auth_post(const http_request_t *req, http_response_t *resp)
     }
 
     char token[64];
-    generate_token(token, sizeof(token));
+    if (!generate_token(token, resp))
+        return;
     api_auth_add_session_token(token, 30);
 
     char buf[160];
