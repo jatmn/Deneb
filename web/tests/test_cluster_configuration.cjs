@@ -119,6 +119,8 @@ async function checkPendingActions(socketPath, tmp) {
     mark(path.join(tmp, 'block-stop-cleanup'));
     const cancel = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"abort"', 200);
     assert.match(cancel.message, /Cancel accepted. Queue not cleared/);
+    assert.equal(cancel.accepted, true);
+    assert.equal(cancel.queue_cleared, false);
     assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT']);
 

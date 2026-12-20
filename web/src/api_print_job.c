@@ -337,9 +337,11 @@ int api_print_job_dispatch_plan(const deneb_print_action_plan_t *plan,
 
     int result = deneb_print_action_dispatch(plan, &ops);
     if (result == DENEB_PRINT_ACTION_CLEANUP_FAILED) {
-        set_message_response(resp, 200, plan->kind == DENEB_PRINT_ACTION_PLAN_ABORT ?
-            "Cancel accepted. Queue not cleared. Check job status. Do not retry." :
-            "Stop accepted. Queue not cleared. Check job status. Do not retry.");
+        resp->status_code = 200;
+        api_http_set_body_str(resp, plan->kind == DENEB_PRINT_ACTION_PLAN_ABORT ?
+            "{\"accepted\":true,\"queue_cleared\":false,\"message\":"
+            "\"Cancel accepted. Queue not cleared. Check job status. Do not retry.\"}" :
+            "{\"message\":\"Stop accepted. Queue not cleared. Check job status. Do not retry.\"}");
         return result;
     }
     if (result < 0) {

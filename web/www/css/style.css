@@ -90,7 +90,7 @@ main {
     overflow-wrap: anywhere;
 }
 main[hidden] { display: none; }
-#connection-help { padding: var(--gap); text-align: center; }
+#connection-help, #cancel-notice { padding: var(--gap); text-align: center; }
 #connection-help a { color: var(--warn); }
 #printer-fault { grid-column: 1 / -1; border-color: var(--error); }
 #printer-fault h2 { color: var(--error); }

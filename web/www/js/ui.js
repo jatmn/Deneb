@@ -217,7 +217,7 @@ Deneb.ui = {
         var abort = document.getElementById('abort-print-btn');
         var disabled = !(data.is_printing || data.is_paused ||
             ((!live || data.status === 'heating') && data.native_stop_allowed));
-        this.setDisabled(abort, disabled);
+        this.setDisabled(abort, disabled || !!Deneb.cancelling);
     },
 
     updateJobsPage: function(data) {
@@ -369,6 +369,7 @@ Deneb.ui = {
         this.readout('motion-pos-z', this.position(data, 'z'));
         this.setDisabled(document.getElementById('pause-print-btn'), !this.printActionAllowed('pause'));
         this.setDisabled(document.getElementById('resume-print-btn'), !this.printActionAllowed('resume'));
+        this.setDisabled(document.getElementById('abort-print-btn'), !!Deneb.cancelling);
         var heatDisabled = !this.controlsAvailable(data);
         var heat = document.querySelectorAll('.heat input, .heat button');
         for (var h = 0; h < heat.length; h++) this.setDisabled(heat[h], heatDisabled);
@@ -431,7 +432,7 @@ Deneb.ui = {
 
     printActionAllowed: function(action) {
         var data = this.lastStatus;
-        if (Deneb.printCommand && Deneb.printCommand.pending) return false;
+        if (Deneb.cancelling || (Deneb.printCommand && Deneb.printCommand.pending)) return false;
         return this.controlsAvailable(data) &&
             ((action === 'pause' && data.status === 'printing' && !data.is_paused) ||
              (action === 'resume' && data.status === 'paused'));
@@ -551,7 +552,7 @@ Deneb.ui = {
                 '<div class="control-group">' +
                 '<button id="pause-print-btn" disabled onclick="Deneb.cmd(\'pause\')" data-i18n="web.control.pause">Pause</button>' +
                 '<button id="resume-print-btn" disabled onclick="Deneb.cmd(\'resume\')" data-i18n="web.control.resume">Resume</button>' +
-                '<button class="btn-warn" onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel</button>' +
+                '<button class="btn-warn" id="abort-print-btn" onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel</button>' +
                 '</div><span id="print-command-result" role="status"></span></div>' +
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.control.temperature">Temperature</div>' +

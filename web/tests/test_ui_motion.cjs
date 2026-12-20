@@ -344,6 +344,10 @@ async function checkRecovery(app) {
     fields['nozzle-val'] = {value: '200'};
     fields['nozzle-result'] = {};
     fields['bed-result'] = {};
+    const cancelledResult = fields['cancel-result'] = element();
+    fields['cancel-notice'] = {hidden: true};
+    fields['cancel-dismiss'] = {};
+    fields['abort-print-btn'] = {};
     context.confirm = () => true;
     ui.currentPage = 'control';
     ui.updateStatus(stale);
@@ -353,7 +357,12 @@ async function checkRecovery(app) {
     app.cmd('resume');
     app.jog('X', 1);
     assert.deepEqual(commands, []);
+    context.confirm = () => false;
     app.cmdAbort();
+    assert.deepEqual(commands, []);
+    context.confirm = () => true;
+    await app.cmdAbort();
+    assert.equal(cancelledResult.textContent, app.i18n.t('web.control.cancel_accepted'));
     await app.cmdCooldown();
     assert.deepEqual(commands.map(([, body]) => body.temperature ?? body), ['abort', 0, 0]);
 
@@ -389,18 +398,49 @@ async function checkRecovery(app) {
     await stalled;
     assert.equal(feedback.textContent, app.i18n.t('web.control.pause_unknown'));
     const superseded = app.cmd('pause');
+    const expirePause = expire;
     let cancelled = false;
     app.api.request = async (method, path, action) => {
         cancelled = action === 'abort';
         return {message: 'OK'};
     };
-    app.cmdAbort();
+    await app.cmdAbort();
     assert.ok(cancelled);
     assert.ok(fields['pause-print-btn'].disabled);
     assert.equal(feedback.textContent, '');
-    expire();
+    expirePause();
     await superseded;
     assert.equal(feedback.textContent, '');
+    const stops = [];
+    app.api.request = (method, path, action, signal) => new Promise((resolve, reject) => {
+        stops.push({method, path, action, signal});
+        signal.addEventListener('abort', () => reject(Error('deadline')));
+    });
+    const aborting = app.cmdAbort();
+    assert.ok(fields['abort-print-btn'].disabled && fields['pause-print-btn'].disabled);
+    ui.currentPage = 'status';
+    ui.updateStatus(running);
+    assert.ok(fields['abort-print-btn'].disabled);
+    app.cmdAbort();
+    expire();
+    await aborting;
+    assert.equal(stops.length, 1);
+    assert.equal(stops[0].method, 'PUT');
+    assert.equal(stops[0].path, '/print_job/state');
+    assert.equal(stops[0].action, 'abort');
+    assert.equal(stops[0].signal.aborted, true);
+    assert.equal(fields['abort-print-btn'].disabled, false);
+    assert.equal(fields['cancel-dismiss'].hidden, false);
+    assert.equal(cancelledResult.textContent, app.i18n.t('web.control.cancel_unknown'));
+    for (const [response, key] of [
+        [{}, 'cancel_unknown'], [{message: 'invalid'}, 'cancel_unknown'],
+        [{accepted: true, queue_cleared: false}, 'cancel_queue']
+    ]) {
+        app.api.request = async () => response;
+        await app.cmdAbort();
+        assert.equal(cancelledResult.textContent, app.i18n.t('web.control.' + key));
+    }
+    ui.currentPage = 'control';
     context.setTimeout = setTimeout;
     context.clearTimeout = clearTimeout;
     app.api.request = send;
