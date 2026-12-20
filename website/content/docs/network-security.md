@@ -78,7 +78,8 @@ printer's state. A sign-in lasts up to 30 days.
 
 Five wrong passwords within a minute pause new Web sign-ins for
 15 seconds for everyone on the network. The sign-in page counts down
-and enables **Sign in** again. Enter your password and try again.
+and enables **Sign in** again. The page announces the start and end of
+the pause to screen readers. Enter your password and try again.
 Trying sooner does not restart the timer. Signed-in browsers, the
 touchscreen and Cura keep working.
 
