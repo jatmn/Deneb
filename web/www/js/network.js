@@ -82,6 +82,7 @@ Deneb.network = {
             '<p role="status" id="upload-result"></p></section>' +
             '<section id="stored-card" class="card" hidden>' +
             '<h2 class="card-title" data-i18n="web.files.title">Saved uploads on microSD</h2>' +
+            '<button id="stored-account" hidden data-i18n="web.files.account">Resolve previous request</button>' +
             '<div class="control-group">' +
             '<button id="stored-read" onclick="Deneb.network.files(0)" data-i18n="web.files.read">Show files</button>' +
             '<button id="stored-prev" hidden data-i18n="web.files.prev">Previous</button>' +
@@ -213,6 +214,7 @@ Deneb.network = {
         var route = '/deneb/admin/files';
         var t = function(key) { return Deneb.i18n.t('web.files.' + key); };
         if (remove && !confirm(t('confirm') + '\n' + remove.name)) return;
+        document.getElementById('stored-account').hidden = true;
         card.busy = read.disabled = true;
         prev.hidden = next.hidden = true;
         list.textContent = '';
@@ -447,6 +449,8 @@ Deneb.network = {
         var controller = new window.AbortController();
         var timeout = setTimeout(function() { controller.abort(); }, 30000);
         var receipt;
+        var account = document.getElementById('stored-account');
+        account.hidden = true;
         this.reprinting = card.busy = true;
         result.textContent = Deneb.i18n.t('web.files.busy');
         return window.Promise.resolve().then(function() {
@@ -464,11 +468,59 @@ Deneb.network = {
             result.textContent = Deneb.i18n.t('web.upload.accepted');
             if (card === document.getElementById('stored-card')) Deneb.loadJobs();
         }).catch(function(error) {
+            if (receipt && error.outcome === 'reservation_closed' &&
+                    card === document.getElementById('stored-card') && !card.hidden) {
+                account.hidden = false;
+                account.onclick = function resolve() {
+                    if (account.onclick === resolve)
+                        return Deneb.network.accountReprint(card, file, slot, receipt);
+                };
+            }
             result.textContent = Deneb.i18n.t(receipt && !error.rejected ?
                 'web.files.check' : 'web.files.rejected');
         }).finally(function() {
             clearTimeout(timeout);
             Deneb.network.reprinting = card.busy = false;
+        });
+    },
+
+    // Only an explicit response about a closed reservation offers this
+    // action. An empty list alone says nothing about the previous print.
+    accountReprint: function(card, file, slot, receipt) {
+        var button = document.getElementById('stored-account');
+        var result = document.getElementById('stored-result');
+        var action = button.onclick;
+        function current() {
+            return !document.hidden && window.location.protocol === 'https:' &&
+                card === document.getElementById('stored-card') && !card.hidden &&
+                !button.hidden && button.onclick === action && !Deneb.network.transfer &&
+                !Deneb.network.reprinting && Deneb.network.canPrint() &&
+                !Deneb.ui.lastStatus.plate_waiting && localStorage.getItem(slot) === receipt;
+        }
+        if (card.busy || button.disabled) return;
+        card.busy = button.disabled = true;
+        var controller = new window.AbortController();
+        var timer = setTimeout(function() { controller.abort(); }, 10000);
+        function forget() {
+            if (controller.signal.aborted || !current()) throw new Error();
+            localStorage.removeItem(slot);
+            button.hidden = true;
+            result.textContent = Deneb.i18n.t('web.files.accounted');
+        }
+        return window.Promise.resolve().then(function() {
+            if (!current()) throw new Error();
+            return Deneb.api.get('/deneb/print_jobs', controller.signal);
+        }).then(function(jobs) {
+            if (controller.signal.aborted || !current() || jobs.current !== null ||
+                    !Array.isArray(jobs.pending) || jobs.pending.length) throw new Error();
+            if (!confirm(Deneb.i18n.t('web.files.account_prompt') + '\n' + file.name)) return;
+            return window.navigator && window.navigator.locks ?
+                window.navigator.locks.request(slot, {signal: controller.signal}, forget) : forget();
+        }).catch(function() {
+            result.textContent = Deneb.i18n.t('web.files.check');
+        }).finally(function() {
+            clearTimeout(timer);
+            card.busy = button.disabled = false;
         });
     },
 

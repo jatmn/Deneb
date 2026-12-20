@@ -826,6 +826,27 @@ touch changed
     assert.equal(commands(), 'JOB\nJOB\nJOB\n');
     assert.equal(fs.statSync(savedPath).ino, original.ino);
     assert.equal(fs.readFileSync(savedPath, 'utf8'), model);
+    // Lost service reply after accepting Print again. The original
+    // reservation remains closed even when the job leaves the queue.
+    const closed = JSON.parse((await reserve()).data).key;
+    fs.writeFileSync(path.join(root, 'lose-pending-reply'), '');
+    const uncertainPrint = await reprint(closed, selection);
+    assert.equal(uncertainPrint.status, 503);
+    assert.equal(JSON.parse(uncertainPrint.data).outcome, 'unknown');
+    const [prior] = JSON.parse((await request(true, cluster)).data);
+    assert.equal(prior.name, selection.name);
+    fs.unlinkSync(pendingPath);
+    const sent = commands();
+    const old = await reprint(closed, selection);
+    assert.equal(old.status, 409);
+    assert.equal(JSON.parse(old.data).outcome, 'reservation_closed');
+    assert.equal(commands(), sent);
+    const distinct = await reprint(JSON.parse((await reserve()).data).key, selection);
+    assert.equal(distinct.status, 201, distinct.data);
+    const [later] = JSON.parse((await request(true, cluster)).data);
+    assert.notEqual(later.uuid, prior.uuid);
+    assert.equal(commands(), sent + 'JOB\n');
+    fs.unlinkSync(pendingPath);
     // The service may already be printing in either failure case.
     for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
         const uncertain = JSON.parse((await reserve()).data).key;

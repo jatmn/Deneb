@@ -679,8 +679,12 @@ static int claim_upload(const upload_request_t *request)
     int status = upload_claim(volume, request->upload_key, &preparation.receipt);
     if (status) {
         preparation.response.status_code = status;
-        api_http_set_body_str(&preparation.response, status == 201 || status == 200 ?
-            "{\"replayed\":true,\"accepted\":true}" : "{\"message\":\"Check previous upload\"}");
+        const char *body = "{\"message\":\"Check previous upload\"}";
+        if (status == 201 || status == 200)
+            body = "{\"replayed\":true,\"accepted\":true}";
+        else if (status == 409 && request->selection[0])
+            body = "{\"message\":\"Check previous print\",\"outcome\":\"reservation_closed\"}";
+        api_http_set_body_str(&preparation.response, body);
     }
     return status;
 }
