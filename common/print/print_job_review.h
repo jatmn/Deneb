@@ -21,5 +21,9 @@ int deneb_print_job_identity_current(int fd, const struct stat *original);
  * the bounded review window, not G-code beyond the metadata scanner. */
 int deneb_print_job_review(int fd, deneb_print_job_file_metadata_t *meta,
                            char token[65]);
+/* Also check the optional time at the end of the file, for display only.
+ * Same token window and offset guarantee. Use off the UI thread. */
+int deneb_print_job_review_worker(int fd, deneb_print_job_file_metadata_t *meta,
+                                  char token[65]);
 
 #endif
