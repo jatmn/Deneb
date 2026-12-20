@@ -57,8 +57,9 @@ int deneb_status_state_has_print_name(
     const deneb_backend_status_state_t *state,
     const char *display_name)
 {
-    return deneb_print_file_is_candidate(display_name) ||
-           (state && deneb_print_file_is_candidate(state->filename));
+    deneb_status_filename_context_t ctx = deneb_status_state_filename_context(state);
+    return deneb_status_filename_is_print(&ctx, display_name) ||
+           deneb_status_filename_is_print(&ctx, ctx.filename);
 }
 
 int deneb_status_state_has_print_context(
@@ -71,7 +72,7 @@ int deneb_status_state_has_print_context(
         state->current_req, state->filename, state->time_total,
         state->time_left, state->bed_temp_set, state->nozzle_temp_set,
         state->is_printing, state->is_paused,
-        deneb_print_file_is_candidate(state->filename));
+        deneb_status_state_has_print_name(state, NULL));
 }
 
 int deneb_status_state_has_abort_context(

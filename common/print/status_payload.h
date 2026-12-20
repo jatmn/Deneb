@@ -96,6 +96,8 @@ deneb_status_filename_context_t deneb_status_filename_context_from_fields(
     float nozzle_target,
     int is_printing,
     int is_paused);
+int deneb_status_filename_is_print(const deneb_status_filename_context_t *ctx,
+                                   const char *file);
 int deneb_status_payload_should_hold_filename(
     const deneb_status_filename_context_t *curr,
     const deneb_status_filename_context_t *prev);
