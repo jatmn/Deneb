@@ -246,6 +246,9 @@ void screen_mgr_update_transfer(bool idle)
         return;
 
     deneb_df_transfer_t next = idle ? deneb_df_transfer_read() : DENEB_DF_TRANSFER_NONE;
+    /* Keep the notice legible on a panel that was idle before the download. */
+    if (next != DENEB_DF_TRANSFER_NONE)
+        lv_display_trigger_activity(lv_display_get_default());
     if (next == transfer) return;
     if (next == DENEB_DF_TRANSFER_NONE) {
         update_header();
