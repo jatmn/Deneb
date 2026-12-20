@@ -288,6 +288,10 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
 }
 
 async function checkRecovery(app) {
+    context.window.AbortController = AbortController;
+    context.setTimeout = setTimeout;
+    context.clearTimeout = clearTimeout;
+    context.window.Promise = Promise;
     const commands = [];
     const record = async (path, body) => { commands.push([path, body]); };
     app.api = {
@@ -296,6 +300,10 @@ async function checkRecovery(app) {
     };
     fields['nozzle-slider'] = {value: '200'};
     fields['bed-slider'] = {value: '50'};
+    fields['bed-val'] = {value: '50'};
+    fields['nozzle-val'] = {value: '200'};
+    fields['nozzle-result'] = {};
+    fields['bed-result'] = {};
     context.confirm = () => true;
     ui.currentPage = 'control';
     ui.updateStatus(stale);
@@ -306,7 +314,7 @@ async function checkRecovery(app) {
     app.jog('X', 1);
     assert.deepEqual(commands, []);
     app.cmdAbort();
-    app.cmdCooldown();
+    await app.cmdCooldown();
     assert.deepEqual(commands.map(([, body]) => body.temperature ?? body), ['abort', 0, 0]);
 
     ui.updateStatus(running);
@@ -315,10 +323,32 @@ async function checkRecovery(app) {
     ui.updateStatus({...running, status: 'paused', is_paused: true});
     app.cmd('resume');
     ui.updateStatus(idle);
-    app.setNozzle();
-    app.setBed();
+    await app.setNozzle();
+    await app.setBed();
     app.jog('X', 1);
     assert.deepEqual(commands.slice(3).map(([, body]) => body.temperature ?? body), ['pause', 'resume', 200, 50, 10]);
+
+    for (const bad of ['', '-1', '111', '2.5', '1e2']) {
+        fields['bed-val'].value = bad;
+        await app.setBed();
+        assert.equal(commands.length, 8);
+    }
+    fields['bed-val'].value = '62';
+    let finishHeat;
+    const heating = new Promise(resolve => { finishHeat = resolve; });
+    app.api.put = async (route, body) => {
+        if (body.temperature === 62) return heating;
+        if (route.includes('bed')) return {message: 'OK'};
+        throw new Error('lost');
+    };
+    const pendingHeat = app.setBed();
+    await app.cmdCooldown();
+    const off = fields['bed-result'].textContent;
+    assert.match(off, /0 °C/);
+    assert.equal(fields['nozzle-result'].textContent, '0 °C · ' + app.i18n.t('web.heat.unknown'));
+    finishHeat({message: 'OK'});
+    await pendingHeat;
+    assert.equal(fields['bed-result'].textContent, off);
 
     ui.currentPage = 'jobs';
     ui.updateStatus(running);
