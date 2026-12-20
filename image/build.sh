@@ -633,6 +633,10 @@ if (( installed_rootfs )); then
     require_config_y CONFIG_TARGET_ROOTFS_TARGZ
     require_config_y CONFIG_PACKAGE_libuci
     require_config_y CONFIG_PACKAGE_uci
+    # Installed UFP jobs stream the model through BusyBox unzip -p.
+    forbid_config_y CONFIG_BUSYBOX_CUSTOM
+    require_config_y CONFIG_BUSYBOX_DEFAULT_UNZIP
+    require_config_y CONFIG_BUSYBOX_DEFAULT_FEATURE_UNZIP_CDF
 else
     require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
     require_config_y CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA

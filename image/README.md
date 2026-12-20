@@ -411,13 +411,15 @@ Neither result proves a clean wipe, a successful boot or
 OpenWrt's normal settings backup includes UCI configuration, Dropbear
 keys and the system password file. The [Deneb settings list](files/lib/upgrade/keep.d/deneb)
 adds the setup marker, card receipt, Web sign-in settings, TLS identity,
-Web visibility link and enabled SSH startup links. Keep these archives
-private. Card files remain on the card. The controller receipt and its
-staging file stay out of the settings list. The updated system must
-verify the controller again before normal service startup.
+Web visibility link and enabled SSH startup links. It also keeps the touch
+sound preference at `/etc/deneb/touch-sound` when present and excludes
+its temporary file. A fresh install or factory reset starts silent.
+Keep these archives private. Card files remain on the card. The controller
+receipt and its staging file stay out of the settings list. The updated
+system must verify the controller again before normal service startup.
 
 The [host rehearsal](../tools/check-image-update-selftest.sh) restores
-synthetic settings with SSH both on and off. It uses the current Web
+synthetic settings with SSH and touch sounds both on and off. It uses the current Web
 switch code to read and change both saved visibility states. A release
 that moves either Web directory must migrate the saved links.
 
@@ -478,9 +480,16 @@ they check that a controller-defaults command exists, that the flash
 overlay is mounted on `/`, and that the image's password, visible Web root
 and missing setup marker will apply after the restart. Restoring the
 controller's stored settings has no established safe command, so this
-check always fails and the prompt never offers Confirm. After Confirm the
-steps keep the exclusive maintenance lock, so no job or upload can start
-before the restart. They switch SSH off and clear only Deneb's card items
+check always fails and the prompt never offers Confirm.
+
+In the host tests, after Confirm and the final checks, the touchscreen
+marks its exclusive maintenance lock in `/tmp` before switching SSH off.
+If it cannot mark the lock, no step runs. The mark blocks new prints and
+uploads even if the touchscreen process dies and starts again. A printer
+restart clears the mark. It cannot undo a partial reset, which requires
+service.
+
+After switching SSH off, the steps clear only Deneb's card items
 (`deneb-uploads`, upload receipts, print history, `deneb-materials`,
 `deneb-logs`), keeping other card files. They then clear the writable
 overlay through the filesystem. They never write a flash device. Enabling
@@ -489,14 +498,21 @@ the [host checks and open items](../docs/evidence/IMAGE_FACTORY_RESET_2026-12-14
 
 ## Reformatting the microSD card
 
-Formatting is unavailable in every image. The installed image offers
+Formatting is disabled in the image recipes. The installed image offers
 **Reformat microSD** under **Settings → Access and storage** on the
 touchscreen and on the **Settings** page of the Web UI over HTTPS. Both
 show a red warning that the whole card is erased: print files, print
 history, the material catalog, logs and the owner's other files. Both
-report that formatting is not available in this build, because no image
-has a block-device backend that writes the partition table and creates
-the filesystems.
+report that formatting is unavailable in the standard builds.
+
+The experimental Linux executor requires a full cross-built administration
+profile with `DENEB_SD_EXT4` and OpenWrt's `/usr/sbin/mke2fs`. It runs in
+the requesting worker. It pins the SD disk, checks the kernel disk sequence
+and sector size, refuses busy mounts and writes a DOS partition table
+marked unfinished until both ext4 filesystems have been created. This
+prepares a new filesystem layout. It does not securely erase old data.
+An interrupted format needs a fresh confirmation. The executor has been
+tested on a virtual SD card only.
 
 The operation has one owner, [`sd_card.c`](../common/print/sd_card.c). It
 offers a single-use confirmation bound to the card it found, and formats
@@ -1285,11 +1301,12 @@ writes it, so every incremental build is one step away from a full build.
 `built` for a full build, `build-cache` for an incremental one, or
 `work-dir` for a work directory that was built in before).
 
-In `.github/workflows/image.yml`, pull requests get incremental builds from
-the tree that the newest full build on `main` saved. A push to `main` gets a
-full build and saves its tree. A manual run is a full build unless it asks
-for an incremental one. With the caches off it builds everything from the
-pin (owner decision, 2026-12-11).
+In `.github/workflows/image.yml`, pull requests targeting `main` get
+incremental builds from the tree that the newest full build on `main` saved
+(stacked PRs targeting other branches wait until retargeted to `main`). A push
+to `main` gets a full build and saves its tree. A manual run is a full build
+unless it asks for an incremental one. With the caches off it builds everything
+from the pin (owner decision, 2026-12-11).
 
 A pull request that changes `openwrt-pin.sh`, a patch or any input
 to the panel driver cannot use the tree of `main`. Its first build builds the kernel

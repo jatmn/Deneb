@@ -421,7 +421,7 @@ fi
 # The installed Web service starts its own API after creating the TLS key.
 # Only the installed filesystem advertises the printer to Cura.
 if (( installed )); then
-    for state in setup-v1.complete card.cid web-auth.conf booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
+    for state in setup-v1.complete card.cid web-auth.conf touch-sound booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
         if [[ -e $rootfs/etc/deneb/$state || -L $rootfs/etc/deneb/$state ]]; then
             fail "preinstalled owner state: $state"
         fi
@@ -460,6 +460,8 @@ if (( installed )); then
        [[ -n $(find "$rootfs/mnt/sda1" -mindepth 1 -print -quit) ]]; then
         fail "missing installed USB print mount"
     fi
+    [[ $(readlink "$rootfs/usr/bin/unzip") == ../../bin/busybox ]] ||
+        fail "missing installed UFP extractor"
     # wifi.txt, eth.txt and material profiles come through the touchscreen's
     # own short read-only mounts. Nothing looks for them at a shared path.
     if ! grep -aFq -- '--usb-read' "$rootfs/usr/bin/deneb-ui" ||
@@ -677,7 +679,8 @@ fi
 # 4. Installed package manifest checks.
 pkgs=$(awk '{ print $1 }' "$manifest")
 for required_pkg in ubus jsonfilter dropbear usign wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy lighttpd-mod-mbedtls px5g-mbedtls libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
-    if ! printf '%s\n' "$pkgs" | grep -Fxq "$required_pkg"; then
+    # With pipefail, grep -q can close a producer pipe before printf finishes.
+    if ! grep -Fxq "$required_pkg" <<< "$pkgs"; then
         fail "required package missing from manifest: $required_pkg"
     fi
 done
