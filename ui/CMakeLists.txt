@@ -213,9 +213,13 @@ option(BACKEND_COMM_STUB "Use stub backend (no ZMQ)" OFF)
 option(DENEB_RAM_PREVIEW "Interactive RAM menus with status-only controller access" OFF)
 option(DENEB_STATUS_ONLY "RAM bring-up: show live status without printer controls or command IPC" OFF)
 option(DENEB_IMAGE_BOOT "Show the Deneb splash and interactive first-run setup" OFF)
+option(DENEB_SD_EXT4 "Experimental microSD executor for isolated Linux images" OFF)
 
 # Platform-specific driver selection
 if(WIN32 OR MINGW OR MSYS OR BACKEND_COMM_STUB)
+    if(DENEB_SD_EXT4)
+        message(FATAL_ERROR "DENEB_SD_EXT4 requires a live controller backend")
+    endif()
     set(DRIVER_SOURCES
         src/drivers/fb_driver_stub.c
         src/drivers/touch_driver_stub.c
@@ -353,7 +357,6 @@ endif()
 
 
 option(DENEB_IMAGE_ADMIN "Installed image administration" OFF)
-option(DENEB_SD_EXT4 "Experimental microSD executor for isolated Linux images" OFF)
 if(DENEB_SD_EXT4)
     if(NOT CMAKE_CROSSCOMPILING OR NOT DENEB_IMAGE_ADMIN OR DENEB_RAM_PREVIEW OR DENEB_STATUS_ONLY)
         message(FATAL_ERROR "The microSD executor requires a full cross-built administration image")
@@ -694,6 +697,12 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-sd-format-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-sd-format-tests COMMAND deneb-sd-format-tests)
     set_tests_properties(deneb-sd-format-tests PROPERTIES TIMEOUT 30)
+    add_test(NAME deneb-sd-format-rejects-stub
+        COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_SOURCE_DIR}" -B sd-format-stub
+            -DCMAKE_SYSTEM_NAME=Linux "-DLVGL_DIR=${LVGL_DIR}" -DBACKEND_COMM_STUB=ON
+            -DDENEB_IMAGE_BOOT=ON -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DDENEB_SD_EXT4=ON)
+    set_tests_properties(deneb-sd-format-rejects-stub PROPERTIES
+        PASS_REGULAR_EXPRESSION "CMake Error.*DENEB_SD_EXT4 requires a live controller backend")
 
     # The install flow on a simulated stick, with private storage in the
     # test directory. The test includes the scan and install screens and
