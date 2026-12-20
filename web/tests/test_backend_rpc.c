@@ -199,6 +199,33 @@ static uint64_t test_long_status_event(void *pub, uint64_t previous_revision)
     return revision;
 }
 
+static uint64_t test_resume_notice(void *pub, uint64_t previous)
+{
+    /* A hint-only change must invalidate the cached event in both directions.
+     * Neither interface may infer the hint from the zero live nozzle target. */
+    for (unsigned i = 0; i < 4; ++i) {
+        char frame[256], rest[DENEB_PRINTER_ROOT_CAP];
+        snprintf(frame, sizeof(frame),
+                 "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\","
+                 "\"headTset\":0%s}", (int)DENEB_MANUAL_COMPLETE,
+                 i == 3 ? "Idle" : DENEB_PRINT_REQ_PAUSED,
+                 i & 1 ? ",\"resumeNeedsStop\":true" : "");
+        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && revision > previous && len == strlen(event));
+        previous = revision;
+        deneb_printer_status_response_t response;
+        backend_zmq_get_printer_status_response(&response);
+        assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+        const char *hint = "\"resume_needs_stop\":true,";
+        assert((strstr(event, hint) != NULL) == (i == 1));
+        assert((strstr(rest, hint) != NULL) == (i == 1));
+    }
+    return previous;
+}
+
 /* The largest possible event must still be served: an event that does not
  * fit STATUS_EVENT_CAP is dropped together with every SSE client. */
 static void test_worst_case_status_event(void)
@@ -326,6 +353,7 @@ static void test_status_projects_manual_ownership(void)
     revision = test_missing_readings(pub, revision);
     revision = test_long_status_event(pub, revision);
     test_worst_case_status_event();
+    revision = test_resume_notice(pub, revision);
     revision = test_controller_identity(pub, revision);
     zmq_close(status_sock);
     status_sock = NULL;

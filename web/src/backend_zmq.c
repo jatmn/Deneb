@@ -167,6 +167,7 @@ void backend_zmq_get_printer_status_response(
     status->connected = state.connected;
     status->is_printing = state.is_printing;
     status->is_paused = state.is_paused;
+    status->resume_needs_stop = state.resume_needs_stop;
     status->has_error = state.has_error;
     status->native_active = state.native_active;
     status->native_stop_allowed = state.native_stop_allowed;
@@ -470,6 +471,7 @@ static bool status_fields_changed(const printer_state_t *prev)
            strcmp(state.machine_type, prev->machine_type) != 0 ||
            state.pcb_id != prev->pcb_id || state.pcb_id_valid != prev->pcb_id_valid ||
            state.is_printing != prev->is_printing || state.is_paused != prev->is_paused ||
+           state.resume_needs_stop != prev->resume_needs_stop ||
            state.has_error != prev->has_error || state.connected != prev->connected ||
            (state.has_native_active && state.native_active) !=
                (prev->has_native_active && prev->native_active) ||
@@ -506,7 +508,7 @@ static size_t serialize_status_event(char *event)
         "\"firmware\":\"%s\",\"machine_type\":\"%s\","
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
         "\"controller_identity\":\"%s\","
-        "\"is_printing\":%s,\"is_paused\":%s,\"has_error\":%s,"
+        "\"is_printing\":%s,\"is_paused\":%s,%s\"has_error\":%s,"
         "\"connected\":%s,\"native_active\":%s,"
         "\"native_stop_allowed\":%s,\"manual_action_allowed\":%s,%s}\n\n",
         state.nozzle_temp_cur, state.nozzle_temp_set,
@@ -527,6 +529,8 @@ static size_t serialize_status_event(char *event)
             state.firmware, state.machine_type, state.pcb_id_valid),
         state.is_printing ? "true" : "false",
         state.is_paused ? "true" : "false",
+        state.connected && state.is_paused && state.resume_needs_stop ?
+            "\"resume_needs_stop\":true," : "",
         state.has_error ? "true" : "false",
         state.connected ? "true" : "false",
         state.has_native_active && state.native_active ? "true" : "false",
@@ -731,6 +735,7 @@ void backend_zmq_get_printer_status_response(
     status->connected = state.connected;
     status->is_printing = state.is_printing;
     status->is_paused = state.is_paused;
+    status->resume_needs_stop = state.resume_needs_stop;
     status->has_error = state.has_error;
     status->native_active = state.native_active;
     status->native_stop_allowed = state.native_stop_allowed;
