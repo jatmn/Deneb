@@ -64,7 +64,7 @@
   "web.firmware.wrong_board": "Verkeerde printer of indeling van het flashgeheugen.",
   "web.firmware.raw": "OpenWrt-image zonder Deneb-handtekening.",
   "web.firmware.legacy": "Oud Deneb-pakket.",
-  "web.firmware.review": "Bekijk de bestanden op de printer via Onderhoud → Firmware bijwerken → USB scannen.",
+  "web.firmware.review": "Bekijk de bestanden op de printer via Onderhoud → Firmware bijwerken → Scan USB.",
   "web.firmware.empty": "Geen firmware herkend. Controleer de hoofdmap van de stick.",
   "web.firmware.busy": "De USB-stick is in gebruik. Wacht tot de huidige taak is voltooid.",
   "web.firmware.failed": "Scan onvolledig. Controleer de stick, beperk de hoofdmap tot 128 items en scan opnieuw.",
