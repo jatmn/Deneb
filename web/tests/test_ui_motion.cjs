@@ -13,10 +13,18 @@ const idle = {status: 'idle', connected: true, is_printing: false, is_paused: fa
 assert.equal(ui.motionAllowed(Object.assign({}, idle, {manual_action_allowed: false})), false);
 assert.equal(ui.motionAllowed(Object.assign({}, idle, {manual_action_allowed: true})), true);
 assert.equal(ui.motionAllowed(idle), true, 'older status without the field keeps prior behavior');
+for (const invalid of [null, {}, {status: 'idle'}, {connected: true},
+    {...idle, status: 'offline'}, {...idle, serviceUnavailable: true}, {...idle, has_error: true}]) {
+    assert.equal(ui.controlsAvailable(invalid), false);
+    assert.equal(ui.motionAllowed(invalid), false);
+}
+assert.match(ui.pages.status(), /id="progress-text">--</);
+assert.doesNotMatch(ui.pages.jobs(), /No active print job/);
 
 /* Live events should update the open controls without repeatedly announcing
  * the same status. Keep the newest position when returning from another tab. */
 const jog = {disabled: true};
+const heat = {disabled: false};
 let announcements = 0;
 const fields = {
     'status-dot': {},
@@ -25,15 +33,22 @@ const fields = {
         set textContent(value) { this.value = value; announcements++; }
     },
     'motion-pos-x': {},
+    'pause-print-btn': {},
+    'resume-print-btn': {},
     'motion-note': {classList: {toggle() {}}}
 };
 context.document = {
     getElementById: id => fields[id] || null,
-    querySelectorAll: selector => selector === '[data-motion-btn]' ? [jog] : []
+    querySelectorAll: selector => selector === '[data-motion-btn]' ? [jog] :
+        selector === '.heat input, .heat button' ? [heat] : []
 };
 context.Deneb.i18n = {t: (key, fallback) => fallback};
 ui.currentPage = 'control';
+ui.updateMotionState();
+assert.ok(heat.disabled && jog.disabled);
+assert.ok(fields['pause-print-btn'].disabled && fields['resume-print-btn'].disabled);
 ui.updateStatus({...idle, pos_x: 12});
+assert.equal(heat.disabled, false);
 assert.equal(jog.disabled, false);
 assert.equal(fields['motion-pos-x'].textContent, '12.0');
 ui.updateStatus({...idle, pos_x: 13, manual_action_allowed: false});
@@ -55,6 +70,17 @@ ui.setTrustedStaticHtml = (content, html) => {
 ui.showPage('control');
 assert.equal(fields['motion-pos-x'].textContent, '14.0');
 assert.equal(jog.disabled, true);
+const running = {...idle, status: 'printing', is_printing: true, pos_x: 14, progress: 0.4,
+    filename: 'prior.gcode', time_left: 120, nozzle_temp_cur: 190, nozzle_temp_set: 195};
+const stale = {...running, connected: false};
+ui.updateStatus(running);
+assert.ok(!fields['pause-print-btn'].disabled && fields['resume-print-btn'].disabled);
+ui.updateStatus(stale);
+assert.equal(fields['motion-pos-x'].textContent, '--');
+assert.ok(heat.disabled && jog.disabled);
+assert.ok(fields['pause-print-btn'].disabled && fields['resume-print-btn'].disabled);
+ui.updateStatus({...running, status: 'paused', is_paused: true});
+assert.ok(fields['pause-print-btn'].disabled && !fields['resume-print-btn'].disabled);
 
 ui.currentPage = 'status';
 fields['progress-fill'] = {style: {}};
@@ -66,12 +92,31 @@ assert.equal(fields['abort-print-btn'].disabled, false, 'standalone heat remains
 ui.updateStatus(idle);
 assert.equal(fields['abort-print-btn'].disabled, true);
 fields['connection-help'] = {};
+for (const id of ['nozzle-temp', 'nozzle-target', 'pos-x', 'progress-text', 'time-left', 'filename'])
+    fields[id] = {};
+ui.updateStatus(running);
+assert.equal(fields['progress-text'].textContent, '40%');
+ui.updateStatus(stale);
+assert.equal(fields.content.hidden, false);
+assert.equal(fields['connection-help'].hidden, false);
+assert.equal(fields['status-text'].textContent, 'offline');
+assert.equal(fields['pos-x'].textContent, '--');
+assert.equal(fields['nozzle-temp'].textContent, '--');
+assert.equal(fields['nozzle-target'].textContent, '');
+assert.equal(fields['progress-text'].textContent, '--');
+assert.equal(fields['progress-fill'].style.width, '0%');
+assert.equal(fields['filename'].textContent, '--');
+assert.match(fields['time-left'].textContent, /^--:--/);
+assert.equal(fields['abort-print-btn'].disabled, false, 'keep the existing Stop path');
 ui.updateStatus({status: 'offline', connected: false, serviceUnavailable: true});
 assert.equal(fields.content.hidden, true);
 assert.equal(fields['connection-help'].hidden, false);
 ui.updateStatus(idle);
 assert.equal(fields.content.hidden, false);
 assert.equal(fields['connection-help'].hidden, true);
+ui.updateStatus({...running, heads: [{position: {x: 0}}]});
+assert.equal(fields['pos-x'].textContent, '0.0');
+assert.equal(fields['progress-text'].textContent, '40%');
 // Live updates also work in the read-only dashboard, which omits Stop.
 context.Deneb.ramPreview = true;
 assert.doesNotMatch(ui.pages.status(), /abort-print-btn/);
@@ -162,8 +207,13 @@ ui.updateStatus({...print, progress: 0.45, is_paused: true});
 assert.equal(fields['jobs-current'].firstChild, row);
 assert.equal(row.childNodes[1].textContent, 'paused');
 assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '45%');
+ui.updateStatus(stale);
+ui.updateJobsPage({current: print});
+assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.error.offline');
 ui.updateStatus(idle);
+ui.updateJobsPage({current: print});
 assert.equal(fields['jobs-current'].firstChild.className, 'jobs-empty');
+assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.jobs.no_current');
 writes = 0;
 ui.updateStatus(idle);
 assert.equal(writes, 0);
@@ -237,6 +287,52 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
     Object.assign(context.Deneb.i18n, {strings, lang});
 }
 
+async function checkRecovery(app) {
+    const commands = [];
+    const record = async (path, body) => { commands.push([path, body]); };
+    app.api = {
+        put: record, request: (method, path, body) => record(path, body),
+        pollStatus() {}, jog: (axis, step) => record(axis, step)
+    };
+    fields['nozzle-slider'] = {value: '200'};
+    fields['bed-slider'] = {value: '50'};
+    context.confirm = () => true;
+    ui.currentPage = 'control';
+    ui.updateStatus(stale);
+    app.setNozzle();
+    app.setBed();
+    app.cmd('pause');
+    app.cmd('resume');
+    app.jog('X', 1);
+    assert.deepEqual(commands, []);
+    app.cmdAbort();
+    app.cmdCooldown();
+    assert.deepEqual(commands.map(([, body]) => body.temperature ?? body), ['abort', 0, 0]);
+
+    ui.updateStatus(running);
+    app.cmd('pause');
+    app.cmd('resume');
+    ui.updateStatus({...running, status: 'paused', is_paused: true});
+    app.cmd('resume');
+    ui.updateStatus(idle);
+    app.setNozzle();
+    app.setBed();
+    app.jog('X', 1);
+    assert.deepEqual(commands.slice(3).map(([, body]) => body.temperature ?? body), ['pause', 'resume', 200, 50, 10]);
+
+    ui.currentPage = 'jobs';
+    ui.updateStatus(running);
+    let finish;
+    app.api.get = () => new Promise(resolve => { finish = resolve; });
+    app.loadJobs();
+    ui.updateStatus(stale);
+    ui.updateStatus({...running, filename: 'new.gcode'});
+    finish({current: print, history: [{name: 'saved.gcode'}]});
+    await Promise.resolve();
+    assert.equal(fields['jobs-current'].firstChild.readouts.name.textContent, 'new.gcode');
+    assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.textContent, 'saved.gcode');
+}
+
 async function settings() {
     context.document.addEventListener = () => {};
     // Images without the release switch leave release_check.js out: no card.
@@ -245,6 +341,7 @@ async function settings() {
     assert.match(ui.pages.settings(), /id="release-card" hidden>.*onclick="Deneb.checkRelease\(\)"/);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), context);
     const app = context.Deneb;
+    await checkRecovery(app);
     ui.currentPage = 'settings';
     const toggle = fields['auth-toggle'] = element();
     const retry = fields['settings-retry'] = element();

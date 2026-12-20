@@ -148,13 +148,15 @@ Deneb.ui = {
     },
 
     updateStatus: function(data) {
-        this.lastStatus = data || {};
-        var status = this.statusFromData(data);
+        data = data || {};
+        this.lastStatus = data;
+        var live = this.hasTelemetry(data);
+        var status = live ? data.status : 'offline';
         var help = document.getElementById('connection-help');
         if (help) {
-            help.hidden = !data.serviceUnavailable;
-            // Never leave stale print controls or an idle claim on screen.
-            document.getElementById('content').hidden = !help.hidden &&
+            help.hidden = live;
+            // A reachable API still serves history, Stop and cooldown.
+            document.getElementById('content').hidden = !!data.serviceUnavailable &&
                 (this.currentPage === 'control' || this.currentPage === 'jobs' || this.currentPage === 'status');
         }
         var dot = document.getElementById('status-dot');
@@ -174,36 +176,45 @@ Deneb.ui = {
         if (el && el.textContent !== value) el.textContent = value;
     },
 
+    setDisabled: function(el, disabled) {
+        if (el && el.disabled !== disabled) el.disabled = disabled;
+    },
+
     updateStatusPage: function(data) {
         var head = data.heads && data.heads[0];
         var extruder = head && head.extruders && head.extruders[0];
         this.temperatureReadout(data, 'nozzle', extruder && extruder.hotend);
         this.temperatureReadout(data, 'bed', data.bed);
-        this.readout('pos-x', this.formatNumber(this.position(data, 'x'), 1));
-        this.readout('pos-y', this.formatNumber(this.position(data, 'y'), 1));
-        this.readout('pos-z', this.formatNumber(this.position(data, 'z'), 1));
+        this.readout('pos-x', this.position(data, 'x'));
+        this.readout('pos-y', this.position(data, 'y'));
+        this.readout('pos-z', this.position(data, 'z'));
 
-        var progress = this.printProgress(data);
+        var live = this.hasTelemetry(data);
+        var progress = live ? this.printProgress(data) : 0;
         var fill = document.getElementById('progress-fill');
         var width = progress + '%';
         if (fill.style.width !== width) fill.style.width = width;
-        this.readout('progress-text', progress.toFixed(0) + '%');
-        this.readout('filename', data.name || data.filename || Deneb.i18n.t('web.status.no_print', 'No print active'));
+        this.readout('progress-text', live ? progress.toFixed(0) + '%' : '--');
+        var name = data.name || data.filename;
+        if (!name && data.status === 'idle') name = Deneb.i18n.t('web.status.no_print', 'No print active');
+        this.readout('filename', live && name ? name : '--');
         var tl = data.time_left;
         if (tl === undefined || tl === null) tl = data.time_total || 0;
-        this.readout('time-left', (tl > 0 ? this.formatTime(tl) : '--:--') + ' ' + Deneb.i18n.t('web.jobs.left', 'left'));
+        this.readout('time-left', (live && tl > 0 ? this.formatTime(tl) : '--:--') + ' ' + Deneb.i18n.t('web.jobs.left', 'left'));
         var abort = document.getElementById('abort-print-btn');
         var disabled = !(data.is_printing || data.is_paused ||
-            (data.status === 'heating' && data.native_stop_allowed));
-        if (abort && abort.disabled !== disabled) abort.disabled = disabled;
+            ((!live || data.status === 'heating') && data.native_stop_allowed));
+        this.setDisabled(abort, disabled);
     },
 
     updateJobsPage: function(data) {
         var hasJobsData = !!data;
         data = data || {};
         var status = this.lastStatus || {};
-        var current = data.current;
-        if (!current && (status.is_printing || status.is_paused)) {
+        // Even a fresh history response can retain a disconnected job.
+        var live = this.hasTelemetry(status);
+        var current = live && status.status !== 'idle' && data.current;
+        if (live && !current && (status.is_printing || status.is_paused)) {
             current = {
                 name: status.name || status.filename,
                 state: status.has_error ? 'error' : (status.is_paused ? 'paused' : 'printing'),
@@ -237,9 +248,12 @@ Deneb.ui = {
                 }
                 if (fields.fill.style.width !== width) fields.fill.style.width = width;
             }
-        } else if (container && (!container.firstChild || container.firstChild.className !== 'jobs-empty')) {
-            container.textContent = '';
-            container.appendChild(this.createJobsEmpty('web.jobs.no_current', 'No active print job'));
+        } else if (container && this.lastStatus) {
+            var key = live ? 'web.jobs.no_current' : 'web.error.offline';
+            if (!container.firstChild || container.firstChild.getAttribute('data-i18n') !== key) {
+                container.textContent = '';
+                container.appendChild(this.createJobsEmpty(key, live ? 'No active print job' : 'Printer offline'));
+            }
         }
 
         var pending = document.getElementById('jobs-pending');
@@ -312,16 +326,18 @@ Deneb.ui = {
 
     updateMotionState: function() {
         var data = this.lastStatus || {};
-        if (this.lastStatus) {
-            this.readout('motion-pos-x', this.formatNumber(this.position(data, 'x'), 1));
-            this.readout('motion-pos-y', this.formatNumber(this.position(data, 'y'), 1));
-            this.readout('motion-pos-z', this.formatNumber(this.position(data, 'z'), 1));
-        }
+        this.readout('motion-pos-x', this.position(data, 'x'));
+        this.readout('motion-pos-y', this.position(data, 'y'));
+        this.readout('motion-pos-z', this.position(data, 'z'));
+        this.setDisabled(document.getElementById('pause-print-btn'), !this.printActionAllowed('pause'));
+        this.setDisabled(document.getElementById('resume-print-btn'), !this.printActionAllowed('resume'));
+        var heatDisabled = !this.controlsAvailable(data);
+        var heat = document.querySelectorAll('.heat input, .heat button');
+        for (var h = 0; h < heat.length; h++) this.setDisabled(heat[h], heatDisabled);
+        if (Deneb.network) Deneb.network.updateJogControls();
         var disabled = !this.motionAllowed(data);
         var buttons = document.querySelectorAll('[data-motion-btn]');
-        for (var i = 0; i < buttons.length; i++) {
-            if (buttons[i].disabled !== disabled) buttons[i].disabled = disabled;
-        }
+        for (var i = 0; i < buttons.length; i++) this.setDisabled(buttons[i], disabled);
 
         this.readout('motion-note', !disabled ?
             Deneb.i18n.t('web.control.motion_ready', 'Motion controls are ready.') :
@@ -341,33 +357,27 @@ Deneb.ui = {
     },
 
 
-    motionAllowed: function(data) {
-        if (!data) return false;
-
-        var status = this.statusFromData(data);
-        if (status === 'offline' || status === 'printing' || status === 'paused' ||
-                status === 'heating' || status === 'error') {
-            return false;
-        }
-        /* The backend owns manual admission, including queued manual work. */
-        if (data.manual_action_allowed === false) return false;
-
-        if (typeof data.connected !== 'undefined' || typeof data.is_printing !== 'undefined' ||
-            typeof data.is_paused !== 'undefined' || typeof data.has_error !== 'undefined' || data.status) {
-            return true;
-        }
-
-        return false;
+    // A disconnected controller can retain measurements and print flags.
+    hasTelemetry: function(data) {
+        return !!data && data.connected === true && !data.serviceUnavailable &&
+            typeof data.status === 'string' && data.status !== '' && data.status !== 'offline';
     },
 
-    statusFromData: function(data) {
-        if (!data) return 'idle';
-        if (data.connected === false) return 'offline';
-        if (data.status) return data.status;
-        if (data.has_error) return 'error';
-        if (data.is_paused) return 'paused';
-        if (data.is_printing) return 'printing';
-        return 'idle';
+    controlsAvailable: function(data) {
+        return this.hasTelemetry(data) && !data.has_error && data.status !== 'error';
+    },
+
+    printActionAllowed: function(action) {
+        var data = this.lastStatus;
+        return this.controlsAvailable(data) &&
+            ((action === 'pause' && data.status === 'printing' && !data.is_paused) ||
+             (action === 'resume' && data.status === 'paused'));
+    },
+
+    motionAllowed: function(data) {
+        /* The backend owns manual admission, including queued manual work. */
+        return this.controlsAvailable(data) && data.status === 'idle' &&
+            !data.is_printing && !data.is_paused && data.manual_action_allowed !== false;
     },
 
     asNumber: function(value, fallback) {
@@ -375,16 +385,12 @@ Deneb.ui = {
         return isFinite(n) ? n : fallback;
     },
 
-    formatNumber: function(value, digits) {
-        return this.asNumber(value, 0).toFixed(digits);
-    },
-
     temperatureReadout: function(data, sensor, component) {
         // REST nests the measurements. Live status events use flat fields.
         var reading = component && component.temperature;
         var current = reading ? reading.current : data[sensor + '_temp_cur'];
         var target = reading ? reading.target : data[sensor + '_temp_set'];
-        var available = data.connected !== false && !data[sensor + '_temp_missing'] &&
+        var available = this.hasTelemetry(data) && !data[sensor + '_temp_missing'] &&
             Number.isFinite(current);
         this.readout(sensor + '-temp', available ? current.toFixed(1) : '--');
         this.readout(sensor + '-target', available && Number.isFinite(target) && target > 0
@@ -392,10 +398,10 @@ Deneb.ui = {
     },
 
     position: function(data, axis) {
-        if (data && data.heads && data.heads[0] && data.heads[0].position) {
-            return this.asNumber(data.heads[0].position[axis], 0);
-        }
-        return this.asNumber(data && data['pos_' + axis], 0);
+        if (!this.hasTelemetry(data)) return '--';
+        var position = data.heads && data.heads[0] && data.heads[0].position;
+        var value = position ? position[axis] : data['pos_' + axis];
+        return Number.isFinite(value) ? value.toFixed(1) : '--';
     },
 
     printProgress: function(data) {
@@ -430,7 +436,7 @@ Deneb.ui = {
                 (Deneb.ramPreview ? '<p>RAM preview · Read-only</p>' : '') +
                 '<div class="card progress">' +
                 '<div class="card-title" data-i18n="web.status.progress">Print Progress</div>' +
-                '<div id="progress-text">0%</div>' +
+                '<div id="progress-text">--</div>' +
                 '<div id="filename">--</div>' +
                 '<div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>' +
                 '<div id="time-left">--:-- left</div>' +
@@ -457,7 +463,7 @@ Deneb.ui = {
                 '<div class="card jobs-current-card">' +
                 '<div class="card-title" data-i18n="web.jobs.current">Current Print Job</div>' +
                 '<div id="jobs-current">' +
-                '<div class="jobs-empty" data-i18n="web.jobs.no_current">No active print job</div>' +
+                '<div class="jobs-empty">--</div>' +
                 '</div></div>' +
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.jobs.pending">Pending Jobs</div>' +
@@ -476,8 +482,8 @@ Deneb.ui = {
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.control.print">Print Control</div>' +
                 '<div class="control-group">' +
-                '<button onclick="Deneb.cmd(\'pause\')" data-i18n="web.control.pause">Pause</button>' +
-                '<button onclick="Deneb.cmd(\'resume\')" data-i18n="web.control.resume">Resume</button>' +
+                '<button id="pause-print-btn" disabled onclick="Deneb.cmd(\'pause\')" data-i18n="web.control.pause">Pause</button>' +
+                '<button id="resume-print-btn" disabled onclick="Deneb.cmd(\'resume\')" data-i18n="web.control.resume">Resume</button>' +
                 '<button class="btn-warn" onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel</button>' +
                 '</div></div>' +
                 '<div class="card">' +

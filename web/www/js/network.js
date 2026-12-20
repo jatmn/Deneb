@@ -22,19 +22,33 @@ Deneb.network = {
         }).catch(function() { card.hidden = true; });
     },
 
+    jogAllowed: function() {
+        var data = Deneb.ui.lastStatus;
+        return Deneb.ui.controlsAvailable(data) && !data.is_printing && !data.is_paused &&
+            !data.nozzle_temp_missing && !data.bed_temp_missing;
+    },
+
+    updateJogControls: function() {
+        var allowed = this.jogAllowed();
+        if (!allowed && this.pendingJog) this.pendingJog.cancelled = true;
+        var disabled = !!this.pendingJog || !allowed;
+        Deneb.ui.setDisabled(document.getElementById('jog-feed'), disabled);
+        Deneb.ui.setDisabled(document.getElementById('jog-retract'), disabled);
+    },
+
     jog: function(feed) {
         var card = document.getElementById('jog-card');
-        if (!card || card.hidden || this.jogBusy || window.location.protocol !== 'https:') return;
-        var first = document.getElementById('jog-feed');
-        var second = document.getElementById('jog-retract');
+        if (!card || card.hidden || this.pendingJog || !this.jogAllowed() || window.location.protocol !== 'https:') return;
         var result = document.getElementById('jog-result');
         var action = feed ? 'feed' : 'retract';
         var sent = false;
         var route = '/deneb/admin/jog';
-        first.disabled = second.disabled = this.jogBusy = true;
+        var offer = this.pendingJog = {cancelled: false};
+        this.updateJogControls();
         result.textContent = '';
         return Deneb.api.post(route, action).then(function(data) {
-            if (card !== document.getElementById('jog-card') || card.hidden ||
+            if (offer.cancelled || card !== document.getElementById('jog-card') || card.hidden ||
+                    !Deneb.network.jogAllowed() ||
                     typeof data.request !== 'string' || !/^[0-9]{19,20}$/.test(data.request) ||
                     !Number.isInteger(data.target)) return;
             if (!confirm(Deneb.i18n.t('web.jog.' + action) + ' (' + data.target + ' °C)?')) return;
@@ -46,7 +60,8 @@ Deneb.network = {
         }).catch(function() {
             result.textContent = Deneb.i18n.t(sent ? 'web.jog.check' : 'web.jog.ready');
         }).finally(function() {
-            first.disabled = second.disabled = Deneb.network.jogBusy = false;
+            Deneb.network.pendingJog = null;
+            Deneb.network.updateJogControls();
         });
     },
 
