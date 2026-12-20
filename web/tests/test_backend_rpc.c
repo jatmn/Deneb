@@ -367,7 +367,43 @@ static void *serve(void *socket)
     return NULL;
 }
 
-static void test_lost_continue_reply(void)
+static int send_pending(const deneb_pending_job_file_t *shown, const char *instruction)
+{
+#ifdef TEST_WEB_BACKEND
+    return backend_zmq_send_pending_instruction(shown->uuid, instruction);
+#else
+    return backend_send_pending_instruction(shown, instruction);
+#endif
+}
+
+static void expect_frame(void *peer, const char *expected)
+{
+    char request[128];
+    int n = zmq_recv(peer, request, sizeof(request), 0);
+    assert(n == (int)strlen(expected) && !memcmp(request, expected, n));
+}
+
+static void *serve_cancel(void *peer)
+{
+    const char *replies[] = {
+        "{\"status\":\"stale\",\"message\":\"Printer is busy\"}",
+        "{\"status\":\"ok\",\"message\":\"idle\"}"
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        expect_frame(peer, "CHECK_IDLE<{}");
+        assert(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
+        assert(zmq_send(peer, replies[i], strlen(replies[i]), 0) >= 0);
+    }
+#ifndef TEST_WEB_BACKEND
+    /* Explicit Stop on the touchscreen still reaches the active print. */
+    expect_frame(peer, "ABORT<{}");
+    const char ok[] = "{\"status\":\"ok\"}";
+    assert(zmq_send(peer, ok, sizeof(ok) - 1, 0) >= 0);
+#endif
+    return NULL;
+}
+
+static void test_pending_recovery(void)
 {
     FILE *job = fopen(DENEB_PENDING_JOB_PATH, "wx");
     assert(job);
@@ -382,17 +418,15 @@ static void test_lost_continue_reply(void)
     backend_route.command_url = "inproc://deneb-lost-continue";
     void *peer = zmq_socket(zmq_ctx, ZMQ_REP);
     assert(peer && zmq_bind(peer, backend_route.command_url) == 0);
+    int timeout = 2000;
+    assert(!zmq_setsockopt(peer, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
 #ifdef TEST_WEB_BACKEND
     assert(create_rpc_socket() == 0);
 #endif
+    deneb_pending_job_file_t shown;
+    assert(deneb_pending_job_file_load_conflict_default(&shown) == 0);
     for (int attempt = 0; attempt < 2; ++attempt) {
-        deneb_pending_job_file_t shown;
-        assert(deneb_pending_job_file_load_conflict_default(&shown) == 0);
-#ifdef TEST_WEB_BACKEND
-        int rc = backend_zmq_send_pending_instruction(shown.uuid, DENEB_PRINT_REQ_PREPARE);
-#else
-        int rc = backend_send_pending_instruction(&shown, DENEB_PRINT_REQ_PREPARE);
-#endif
+        int rc = send_pending(&shown, DENEB_PRINT_REQ_PREPARE);
         assert(rc == DENEB_COMMAND_UNCONFIRMED);
         char request[1024];
         int len = zmq_recv(peer, request, sizeof(request), ZMQ_DONTWAIT);
@@ -411,14 +445,46 @@ static void test_lost_continue_reply(void)
             assert(len == -1 && errno == EAGAIN);
         }
     }
+#ifndef TEST_WEB_BACKEND
+    assert(rpc_socket == NULL);
+#endif
+    assert(deneb_pending_job_file_load_conflict_default(&shown) == 0);
+    deneb_pending_job_file_t old = shown;
+#ifdef TEST_WEB_BACKEND
+    old.uuid[0] = '2';
+#else
+    old.tracker++;
+#endif
+    assert(send_pending(&old, DENEB_COMMAND_VERB_ABORT) == DENEB_COMMAND_STALE);
+    char extra;
+    assert(zmq_recv(peer, &extra, 1, ZMQ_DONTWAIT) < 0 && errno == EAGAIN);
+
+    /* The reply arrives after the idle check times out. A retry must
+     * obtain a fresh answer and leave the uncertain JOB claim intact. */
+    assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == -1);
+    expect_frame(peer, "CHECK_IDLE<{}");
+    const char idle[] = "{\"status\":\"ok\",\"message\":\"idle\"}";
+    assert(zmq_send(peer, idle, sizeof(idle) - 1, 0) >= 0);
+    assert(send_pending(&shown, DENEB_PRINT_REQ_PREPARE) == DENEB_COMMAND_UNCONFIRMED);
+    pthread_t thread;
+    assert(!pthread_create(&thread, NULL, serve_cancel, peer));
+    assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == DENEB_COMMAND_STALE);
+    assert(send_pending(&shown, DENEB_PRINT_REQ_PREPARE) == DENEB_COMMAND_UNCONFIRMED);
+    assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == 0);
+    assert(access(DENEB_PENDING_JOB_PATH, F_OK) < 0 && errno == ENOENT);
+#ifndef TEST_WEB_BACKEND
+    state.is_printing = true;
+    deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
+    assert(backend_stop_print() == 0);
+#endif
+    assert(!pthread_join(thread, NULL));
 #ifdef TEST_WEB_BACKEND
     assert(rpc_sock && zmq_close(rpc_sock) == 0);
     rpc_sock = NULL;
 #else
-    assert(rpc_socket == NULL);
+    close_rpc_socket();
 #endif
     assert(zmq_close(peer) == 0);
-    assert(unlink(DENEB_PENDING_JOB_PATH) == 0);
     assert(unlink(DENEB_PENDING_JOB_PATH ".lock") == 0);
 }
 
@@ -503,7 +569,7 @@ int main(void)
     char request[512];
     assert(zmq_recv(server, request, sizeof(request), ZMQ_DONTWAIT) > 0);
     zmq_close(server);
-    test_lost_continue_reply();
+    test_pending_recovery();
     zmq_ctx_term(zmq_ctx);
     assert(chdir("/") == 0 && rmdir(dir) == 0);
     return 0;

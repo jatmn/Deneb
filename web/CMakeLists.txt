@@ -361,7 +361,6 @@ if(NODE_EXECUTABLE)
         target_link_options(deneb-api-upload-fixture PRIVATE
             -Wl,--wrap=pthread_create -Wl,--wrap=upload_finish
             -Wl,--wrap=deneb_print_job_file_metadata_load
-            -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
             -Wl,--wrap=deneb_pending_job_file_finish_locked
             -Wl,--wrap=deneb_pending_job_file_clear_after_stop)
