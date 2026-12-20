@@ -328,7 +328,7 @@ foreach(upload_test IN ITEMS deneb-storage-upload-tests deneb-browser-storage-up
     target_link_options(${upload_test} PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route
         -Wl,--wrap=api_print_job_commit_upload -Wl,--wrap=api_print_job_release_upload
         -Wl,--wrap=deneb_print_job_file_extract_ufp_model_gcode
-        -Wl,--wrap=renameat2 -Wl,--wrap=fstatvfs)
+        -Wl,--wrap=renameat2 -Wl,--wrap=renameat -Wl,--wrap=fstatvfs)
     target_link_libraries(${upload_test} PRIVATE m pthread)
     add_test(NAME ${upload_test} COMMAND ${upload_test})
     set_tests_properties(${upload_test} PROPERTIES TIMEOUT 5)
