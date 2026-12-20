@@ -463,10 +463,3 @@ void api_printer_led_brightness_put(const http_request_t *req, http_response_t *
     resp->status_code = 501;
     api_http_set_body_str(resp, "{\"message\":\"Not implemented\"}");
 }
-
-void api_printer_validate_post(const http_request_t *req, http_response_t *resp)
-{
-    (void)req;
-    /* Stub: always valid */
-    api_http_set_body_str(resp, "{\"valid\":true}");
-}

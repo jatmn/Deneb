@@ -275,6 +275,30 @@ async function run() {
                 'HTTPS ' + method + ' ' + target + ' without the Web header');
         }
     }
+    // Header checks must stay on the small form route, even with a multipart boundary.
+    const validate = (body, type = 'application/x-www-form-urlencoded') =>
+        request(true, '/api/v1/printer/validate_header', 'POST', body, { ...browser, 'Content-Type': type });
+    for (const body of ['', 'file=', 'missing=x', 'file=x&file=y', 'file=%', 'file=%FG',
+        'file=%1F%8B', 'file=PK%03%04', 'file=%E1%83', 'file=x%00y', 'file=x'.padEnd(4096, 'x')])
+        assert.equal((await validate(body)).status, 400, body.slice(0, 20));
+    assert.equal((await validate('file=x'.padEnd(4097, 'x'))).status, 413);
+    for (const type of ['text/plain', 'application/json', 'multipart/form-data; boundary=foo']) {
+        const reply = await validate('file=x', type);
+        assert.equal(reply.status, 400, type);
+        assert.match(JSON.parse(reply.body).message, /form-encoded/);
+    }
+    const header = ';FLAVOR:UltiGCode\n;MINX:0\n;MINY:0\n;MINZ:0\n;MAXX:223\n;MAXY:220\n;MAXZ:205\n';
+    const form = new URLSearchParams({file: header}).toString();
+    const valid = await validate(form.padEnd(4095, ' '), 'application/x-www-form-urlencoded; charset=UTF-8');
+    assert.equal(valid.status, 200);
+    assert.deepEqual(JSON.parse(valid.body), []);
+    const invalid = await validate(form.replace('223', '224'));
+    assert.equal(invalid.status, 200);
+    assert.equal(JSON.parse(invalid.body)[0].fault_code, 'MACHINE_TOO_SMALL_FOR_GCODE');
+    if (fs.existsSync(path.join(root, 'spool'))) assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
+    for (const name of ['accepted-commands', 'tmp/deneb-cluster-print-job.json'])
+        assert.equal(fs.existsSync(path.join(root, name)), false, name);
+
     const events = await new Promise((resolve, reject) => {
         const conn = tls.connect({ host: '127.0.0.1', port: tlsPort, servername: 'deneb.local',
                                    ca: identity.toString() });
@@ -376,6 +400,11 @@ async function run() {
             'HTTP ' + method + ' ' + FORMAT + ' with a session');
         assert.equal((await request(true, FORMAT, method, body, formatHeaders)).status, 401, method + ' without a session');
     }
+    assert.equal((await validate(form)).status, 401);
+    const signedIn = await request(true, '/api/v1/printer/validate_header', 'POST', form,
+        { ...session, 'Content-Type': 'application/x-www-form-urlencoded' });
+    assert.equal(signedIn.status, 200);
+    assert.deepEqual(JSON.parse(signedIn.body), []);
     const prepared = await request(true, FORMAT, 'POST', 'prepare', session);
     assert.equal(prepared.status, 409, prepared.body);
     assert.equal(JSON.parse(prepared.body).outcome, 'rejected');

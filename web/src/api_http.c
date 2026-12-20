@@ -239,7 +239,8 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
                 memcpy(ct_buf, val, ct_len);
                 ct_buf[ct_len] = '\0';
                 const char *bp = strstr(ct_buf, "boundary=");
-                if (bp) {
+                /* Header validation takes a bounded form, never a streamed upload. */
+                if (bp && strcmp(req->path, "/api/v1/printer/validate_header")) {
                     bp += 9;
                     if (*bp == '"') bp++;
                     const char *bend = strchr(bp, ';');
