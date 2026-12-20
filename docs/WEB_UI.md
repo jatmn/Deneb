@@ -95,6 +95,16 @@ decimal string as a plain-text PUT to the same path within five seconds.
 The one outstanding confirmation is replaced by the next preparation.
 Inspect the printer after an uncertain response. Never replay a move.
 
+**Settings → Restart printer** requires visible installed Web pages and
+completed setup. Over HTTPS, POST `prepare` as plain text to
+`/api/v1/deneb/admin/restart`, then PUT the exact `confirm` string to
+the same path with the same credentials within 15 seconds. The single
+offer expires on use or replacement. Both steps check cold idle at the
+print service under the maintenance and queue locks. The final step seals
+maintenance until a new boot before it requests a restart. An `accepted`
+reply means the request reached the system helper. If the reply is lost
+or `unknown`, check the printer in person and do not retry.
+
 **Settings → microSD** can reformat the card. Its red warning says the
 whole card is erased: print files, print history, the material catalog,
 logs and every other file on it. POST `prepare` as plain text to
@@ -228,7 +238,7 @@ proof yet.
 | Job history | **SOURCE + HOST.** Jobs lists print history, newest first, with each result in the browser language, its local end time and the save warnings ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [history test](../web/tests/test_print_history.cjs)). A print cut short by a restart or power loss is listed as **Interrupted**, with a warning style. It is never added twice, but in rare cases it is missing, for example after a crash just as it is saved, or when the card was unavailable or refused the write. The [interrupted-print limits](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md#limits) list every case. |
 | Local and USB file management | **SOURCE + HOST, partial.** Jobs lists and deletes saved microSD uploads. Reprinting and USB management remain open. |
 | Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** The [written model](SECURITY_MODEL.md) has a host check against the sources. Expiring bearer sessions, [revocation on a password or access change](../web/tests/test_image_https.cjs), the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. Sign-in has no rate limit and the activity record names no user. |
-| Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download exists. A manual release check is built, but no image includes it until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The Web UI has no update install, reboot or rollback. |
+| Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download and [confirmed restart](../web/tests/check_restart.cjs) exist. The host test substitutes a recorder for reboot. A manual release check is built, but no image includes it until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The Web UI has no update install or rollback. |
 | Authoritative printer identity and safe motion controls | **SOURCE + HOST, partial.** Identity comes only from `M115`. Motion follows `manual_action_allowed`, and the [jog guard](evidence/PRODUCT_PARITY_2026-12-12.md) checks temperature. |
 | Responsive, keyboard-usable, accessible presentation with readable errors across the supported browser matrix | **SOURCE, partial.** Native controls with labels, visible focus, status announcements, the system color scheme and stacked panels on small screens. No browser matrix is defined or tested. |
 

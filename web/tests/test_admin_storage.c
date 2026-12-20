@@ -82,8 +82,8 @@ static void check_files(void)
             assert(!close(open("receipt", O_CREAT | O_WRONLY, 0600)));
         }
         resp.status_code = 200;
-        resp.remove_lock = open(".", O_DIRECTORY | O_RDONLY);
-        assert(resp.remove_lock >= 0);
+        resp.queue_lock = open(".", O_DIRECTORY | O_RDONLY);
+        assert(resp.queue_lock >= 0);
         stored_files(&resp);
         assert(resp.status_code == 409 && !access(path, F_OK) && volume < 0);
         if (attempt > 0) {

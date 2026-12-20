@@ -349,6 +349,8 @@ touch changed
         return (await request(true, setup, 'POST', JSON.stringify({ ...fields, pairing_code: code }), web)).status;
     }
     const admin = '/api/v1/deneb/admin';
+    assert.equal((await request(true, admin + '/restart', 'POST', 'prepare',
+        { ...web, 'Content-Type': 'text/plain' })).status, 403);
     const reserve = () => request(true, admin + '/upload', 'POST', 'reserve',
         { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await reserve()).status, 403);
@@ -539,6 +541,10 @@ touch changed
     const pendingPath = path.join(root, 'tmp/deneb-cluster-print-job.json');
     const commands = () => fs.readFileSync(path.join(root, 'accepted-commands'), 'utf8');
     // Drop the peer while the preparation worker holds the claim.
+    const restart = (method, value) => request(true, admin + '/restart', method, value,
+        {...web, 'Content-Type': 'text/plain'});
+    const beforeUpload = await restart('POST', 'prepare');
+    assert.equal(beforeUpload.status, 200);
     const hold = path.join(root, 'hold-metadata');
     fs.writeFileSync(hold, '');
     const peer = net.createConnection(socket);
@@ -548,6 +554,8 @@ touch changed
         '\r\nContent-Type: multipart/form-data; boundary=test\r\nContent-Length: ' +
         Buffer.byteLength(payload) + '\r\n\r\n' + payload);
     await until(() => !fs.existsSync(hold), 'upload never reached preparation');
+    assert.equal((await restart('PUT', JSON.parse(beforeUpload.data).confirm)).status, 409);
+    assert.equal((await restart('POST', 'prepare')).status, 409);
     peer.destroy();
     await once(peer, 'close');
     fs.writeFileSync(path.join(root, 'release-metadata'), '');
@@ -899,6 +907,14 @@ touch changed
     assert.equal(await pair(open, issue()), 401);
     assert.equal((await request(false, auth, 'POST', body)).status, 403);
     assert.equal((await request(null, auth, 'POST', body, web)).status, 403);
+    await require('./check_restart.cjs')(root, request, web, body, async freshBoot => {
+        const stopped = once(owner, 'exit');
+        owner.kill('SIGTERM');
+        assert.deepEqual(await stopped, [0, null]);
+        // Only a simulated new boot replaces the fixture's tmpfs marker.
+        if (freshBoot) fs.unlinkSync(path.join(root, 'tmp/deneb-maintenance.lock'));
+        owner = await startApi();
+    });
     const login = await request(true, auth, 'POST', body, web);
     assert.equal(login.status, 200);
     const { token } = JSON.parse(login.data);
