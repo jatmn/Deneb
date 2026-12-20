@@ -90,6 +90,10 @@ or pairing prompt within 30 seconds, the printer retries automatically.
 You can leave **Settings → Digital Factory** open to watch for a PIN or
 the **Connected** status.
 
+Once the printer shows **Connected**, automatic retries use the saved
+pairing. If Digital Factory asks for a new PIN during a later automatic
+retry, the printer disconnects. Choose **Connect** to pair again.
+
 ## Knowing when someone used it
 
 The touchscreen's Status screen shows **LAN request** for 15 seconds after

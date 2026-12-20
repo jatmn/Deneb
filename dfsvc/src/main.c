@@ -60,7 +60,9 @@
 #ifndef DF_STATUS_FILE
 #define DF_STATUS_FILE "/tmp/deneb-df-status"
 #endif
+#ifndef DF_PAIR_REQUEST_FILE
 #define DF_PAIR_REQUEST_FILE "/tmp/deneb-df-pair-request"
+#endif
 
 #define DF_STATE_DISCONNECTED 0
 #define DF_STATE_ENTER_PIN 1
@@ -2934,6 +2936,12 @@ int main(int argc, char **argv)
                 logf_line("warn", "Digital Factory websocket read failed state=%d",
                           current_state);
                 break;
+            }
+            /* A completed Connect cannot authorize a new PIN on a later
+             * automatic reconnect, even if the service restarts. */
+            if (pairing_requested && current_state == DF_STATE_CONNECTED) {
+                pairing_requested = false;
+                clear_pair_request();
             }
         }
         if (!want_connect || g_stop)

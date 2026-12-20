@@ -4,6 +4,9 @@
 #include <mbedtls/x509_crt.h>
 #include <assert.h>
 #include <time.h>
+#include <unistd.h>
+#include <zmq.h>
+#include "digital_factory_service.h"
 #include "../src/ws_upgrade_header.h"
 
 /* Redirect only transport and trust store. Hostname verification still
@@ -47,6 +50,19 @@ static int fixture_clock_gettime(clockid_t id, struct timespec *ts)
     return 0;
 }
 
+/* The full connector loop uses only the fixture directory and in-process
+ * sockets. Never invoke an installed init script or change the host name. */
+static int session_poll(zmq_pollitem_t *items, int count, long timeout);
+#undef DENEB_DF_INIT
+#define DENEB_DF_INIT "./service"
+#define DF_PAIR_REQUEST_FILE "pair"
+#define API_SOCKET_PATH "api.sock"
+#define sethostname(name, len) (0)
+#define zmq_poll session_poll
+#define zmq_bind(socket, url) zmq_bind(socket, "inproc://df-test")
+#define zmq_connect(socket, url) zmq_connect(socket, "inproc://df-test")
+#define mbedtls_x509_crt_parse_path(chain, path) mbedtls_x509_crt_parse_path(chain, \
+    strcmp(path, "/etc/ssl/certs") ? (path) : "../trusted")
 #define clock_gettime fixture_clock_gettime
 static char status_path[4096];
 #define DF_STATUS_FILE status_path
@@ -59,6 +75,11 @@ static char status_path[4096];
 #include "../src/main.c"
 #undef main
 #undef clock_gettime
+#undef mbedtls_x509_crt_parse_path
+#undef zmq_connect
+#undef zmq_bind
+#undef zmq_poll
+#undef sethostname
 #undef mbedtls_net_connect
 #undef mbedtls_x509_crt_parse_file
 #undef ws_upgrade_header_is_text
@@ -80,6 +101,7 @@ typedef struct {
     bool expect_success;
     bool reject_upgrade;
     bool unavailable;
+    unsigned sessions;
     unsigned confirmation_ms;
     unsigned cycle;
     const char *release_reply;
@@ -135,6 +157,8 @@ static void expect_client_ping(mbedtls_ssl_context *ssl)
     assert(mbedtls_ssl_read(ssl, ping, sizeof(ping)) == (int)sizeof(ping));
     assert(ping[0] == 0x89 && ping[1] == 0x80);
 }
+
+#include "session_fixture.h"
 
 static void serve_websocket(test_tls_server_t *server)
 {
@@ -204,7 +228,10 @@ static void serve_websocket(test_tls_server_t *server)
                            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                            "Sec-WebSocket-Accept: %s\r\n\r\n", accept);
         assert(len > 0 && (size_t)len < sizeof(response));
-        if (server->unavailable) {
+        if (server->sessions) {
+            assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
+            serve_session(&ssl, server->sessions);
+        } else if (server->unavailable) {
             const uint8_t busy[] = "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n";
             assert(mbedtls_ssl_write(&ssl, busy, sizeof(busy) - 1) == (int)sizeof(busy) - 1);
         } else if (server->confirmation_ms) {
@@ -412,7 +439,10 @@ static void assert_connection(test_tls_server_t *server, const char *host,
         alarm(5);
         mbedtls_psa_crypto_free();
         assert(psa_crypto_init() == PSA_SUCCESS);
-        serve_websocket(server);
+        do {
+            alarm(5);
+            serve_websocket(server);
+        } while (server->sessions && --server->sessions);
         _exit(0);
     }
     // mbedtls_net_free would shut down the child's copy of the listener.
@@ -420,6 +450,10 @@ static void assert_connection(test_tls_server_t *server, const char *host,
     df_url_t url = {.scheme = "wss", .path = "/"};
     assert(snprintf(url.host, sizeof(url.host), "%s", host) > 0);
     assert(snprintf(url.port, sizeof(url.port), "%u", (unsigned)ntohs(address.sin_port)) > 0);
+    if (server->sessions) {
+        run_sessions(url.port, server->sessions);
+        goto finished;
+    }
     if (server->release_reply) {
         assert_release_command(server, url.port);
         goto finished;
@@ -660,6 +694,12 @@ int main(int argc, char **argv)
         assert_connection(&server, "localhost", argv[3]);
         assert(open_descriptors() == baseline);
     }
+    assert(!chdir(argv[3]) && !chdir("..") && !mkdir("client", 0700) && !chdir("client"));
+    server.cert_file = "../trusted/server.crt";
+    server.key_file = "../server.key";
+    server.sessions = DF_TEST_SESSIONS;
+    assert_connection(&server, "localhost", "../trusted");
+    assert(open_descriptors() == baseline);
     mbedtls_psa_crypto_free();
     return 0;
 }
