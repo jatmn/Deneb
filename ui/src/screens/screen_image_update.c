@@ -65,7 +65,7 @@ static bool candidate_size(const struct stat *st)
 }
 
 static int count_roots(const char *const *roots, size_t length, unsigned long long drive,
-                       struct stat *opened_roots)
+                       struct stat *opened_roots, int *totals)
 {
     int count = 0, kinds = 0, remaining = UPDATE_LIMIT;
     scan_choice_count = 0;
@@ -148,6 +148,8 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
             if (kind != INSTALL_FILE_UNKNOWN) {
                 ++count;
                 kinds |= 1 << kind;
+                if (totals)
+                    ++totals[kind];
                 /* Remember the first few that may be installed. */
                 if (install_choice_kind(kind) && scan_choice_count < INSTALL_CHOICES && install_choice_name(name)) {
                     struct install_choice *choice = &scan_choices[scan_choice_count++];
@@ -167,6 +169,34 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
 }
 
 #ifdef DENEB_USB_MEDIA
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+/* A private scan for the installed Web worker. Only content verdicts
+ * cross the pipe. Never return a path, drive ID or install choice. */
+int usb_web_updates_child(void)
+{
+    int root = usb_media_import_root();
+    if (root < 0)
+        return root == USB_MEDIA_BUSY ? 3 : 2;
+    unsigned long long drive = usb_media_id(root);
+    char dir[64];
+    snprintf(dir, sizeof(dir), "/proc/self/fd/%d/.", root);
+    const char *path = dir;
+    int totals[INSTALL_FILE_KINDS] = {0};
+    int result = drive ? count_roots(&path, 1, drive, NULL, totals) : -1;
+    usb_media_import_done(root);
+    if (!scan_result_valid(result) || totals[INSTALL_FILE_DENEB_UNVERIFIED])
+        return 1;
+
+    char reply[128];
+    int n = snprintf(reply, sizeof(reply),
+        "{\"signed\":%d,\"bad_signature\":%d,\"wrong_board\":%d,\"stock\":%d,\"raw\":%d,\"legacy\":%d}",
+        totals[INSTALL_FILE_DENEB_SIGNED_VALID], totals[INSTALL_FILE_DENEB_BAD_SIGNATURE],
+        totals[INSTALL_FILE_WRONG_BOARD_OR_LAYOUT], totals[INSTALL_FILE_STOCK_ULTIMAKER],
+        totals[INSTALL_FILE_RAW_OPENWRT], totals[INSTALL_FILE_LEGACY_DENEB_PACKAGE]);
+    return n <= 0 || (size_t)n >= sizeof(reply) || write(STDOUT_FILENO, reply, n) != n;
+}
+#endif
+
 struct choice_packet {
     int count, kinds[INSTALL_CHOICES];
     char names[INSTALL_CHOICES][INSTALL_NAME];
@@ -181,7 +211,7 @@ int usb_update_child(const char *drive)
     if (!expected)
         return 1;
     const char *path = root;
-    int count = count_roots(&path, 1, expected, NULL);
+    int count = count_roots(&path, 1, expected, NULL, NULL);
     /* A second packet names the files that may be installed. */
     struct choice_packet packet = {.count = scan_choice_count};
     for (int i = 0; i < scan_choice_count; ++i) {
@@ -248,7 +278,7 @@ static int count_candidates(void)
     static const char *const roots[] = { DENEB_USB_ROOTS };
     enum { ROOT_COUNT = sizeof(roots) / sizeof(*roots) };
     struct stat scanned[ROOT_COUNT] = {0};
-    int count = count_roots(roots, ROOT_COUNT, 0, scanned);
+    int count = count_roots(roots, ROOT_COUNT, 0, scanned, NULL);
     if (count < 0)
         return -1;
     /* A reader can finish on a detached directory. Recheck all names

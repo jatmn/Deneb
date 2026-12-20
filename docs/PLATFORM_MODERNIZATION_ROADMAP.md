@@ -184,16 +184,12 @@ Pending as of 2026-12-15, all left open by the [factory reset steps](evidence/IM
   firmware, including whether either command can move or heat. `M500`
   would write the controller's EEPROM. Until the owner approves a
   command, the reset prompt never offers Confirm.
-- **Lock after a failed step.** If a reset step fails, the touchscreen
-  keeps the exclusive maintenance lock for the rest of its process.
-  While it is held, print jobs and uploads cannot take their shared card
-  leases. The lock is released when that process exits. A procd respawn
-  of the touchscreen does not take the lock again, so after a crash or
-  respawn printing and uploads can start again on a half-reset printer
-  without a printer restart. SSH may be on or off after a failure: the
-  first step saves the preference, disables and stops Dropbear, and can
-  fail after any of these. Decide whether to keep the lock, to release it
-  with a service warning, or to keep it across a respawn.
+- **Lock after a failed step.** The disabled reset path now blocks new
+  print and upload leases for the rest of the boot. **HOST** tests kill
+  the touchscreen between switching SSH off and erasing files and check
+  that reopening the prompt cannot start another reset. A failure in the
+  first step can still leave SSH on or off. Confirm this policy before
+  enabling reset and verify exclusion across a procd respawn on hardware.
 - **Enabling reset in images.** No image links the reset steps. Enable
   them only after recovery is proven on hardware (step 2) and both the
   controller command and the lock policy above are decided.
@@ -860,10 +856,13 @@ Phase 3 item 6 is step 4.
    (**TARGET**). Its About page showed only parts of it in a scrolling
    row. The whole string on the About page and the same checks on an
    installed image remain open.
-   The build validates `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` before it
-   starts. Without it, the test version is `0.0.0-test+COMMIT` and signed
-   update metadata uses `0.0.0`, older than any release. Item 9 still
-   needs a tag rule and a release signing key.
+   The [build and inventory](../image/README.md#image-version) require
+   `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` to match a local
+   `vMAJOR.MINOR.PATCH` tag at the build commit. Without the input,
+   even a tagged commit produces `0.0.0-test+COMMIT` and signed update
+   metadata uses `0.0.0`, older than any release. The inventory records
+   the stock recovery file hashes. Rollback remains blocked and the
+   release process still needs a signing key.
 9. Build the image's release process new: scheduled builds, release
    publication, and release channels. Nothing from the old `get-started`
    release workflow or the `.deneb` package channels is reused. There are
