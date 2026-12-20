@@ -191,8 +191,12 @@ image yet. Where it looks is still to be decided.
 On the installed build, open **Settings → Touch sounds** and choose **on**
 or **off** for brief tones on taps, swipes and slider moves. The check mark
 shows the setting read back from storage. If a save is unconfirmed, tap
-**Refresh** to check the saved setting. Sounds start off after installation
-or a factory reset. The setting survives a restart.
+**Refresh** to check the saved setting.
+
+Touch sounds are off after a fresh installation or factory reset. Your
+choice survives a restart. The settings backup for an in-place Deneb
+update also keeps your choice. A computer test restored both **on** and
+**off**. An update on the printer still needs testing.
 
 In the installed build, **Settings → Access and storage → Reformat
 microSD** opens a red warning: formatting erases the whole card, including
