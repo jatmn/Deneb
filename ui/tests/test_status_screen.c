@@ -106,7 +106,7 @@ static void check_fault_updates(lv_display_t *display)
         {"marlin_fault", "firmware", "Error:I2C_COMM_ERROR", "ER208  marlin_fault", "error.electronics"},
         {"marlin_fault", "firmware", "Error:PCB INIT: POWERFAIL", "ER209  marlin_fault", "error.electronics"},
         {"marlin_fault", "firmware", "Error:24V power check failed", "ER210  marlin_fault", "error.power"},
-        {"marlin_fault", "firmware", "Error:I2C_BED_COMM_ERROR", "ER211  marlin_fault", "error.bed_link"},
+        {"marlin_fault", "firmware", "Error:I2C_BED_COMM_ERROR", "ER211  marlin_fault", "error.sensor_link"},
         {"thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:1", "thermal_fault", "error.thermal"},
         {"thermal_fault", "thermal", "Error:BED_MAXTEMP_ERROR_EXTRA", "thermal_fault", "error.thermal"},
         {"controller_unverified", "firmware", "No matching controller firmware receipt", "controller_unverified", "error.unverified"},

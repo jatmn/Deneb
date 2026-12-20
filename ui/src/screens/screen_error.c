@@ -46,7 +46,7 @@ static const struct fault_reference {
     {"marlin_fault", "PCB INIT: Unsupported board type", "ER209", "error.electronics"},
     {"marlin_fault", "POWERFAIL line did not signal good", "ER209", "error.electronics"},
     {"marlin_fault", "24V power check failed", "ER210", "error.power"},
-    {"marlin_fault", "I2C_BED_COMM_ERROR", "ER211", "error.bed_link"},
+    {"marlin_fault", "I2C_BED_COMM_ERROR", "ER211", "error.sensor_link"},
 };
 
 static const struct fault_reference *fault_reference(const char *key, const char *detail)
