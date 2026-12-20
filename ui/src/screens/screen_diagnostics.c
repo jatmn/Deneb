@@ -31,10 +31,8 @@ static void lan_text(lv_obj_t *label, const char *text)
         lv_label_set_text(label, text);
 }
 
-static void refresh_lan(void)
+static void show_lan(const deneb_remote_event_t *events, unsigned n)
 {
-    deneb_remote_event_t events[DENEB_ACTIVITY_ROWS];
-    unsigned n = deneb_remote_history(events);
     lv_obj_set_hidden(lan_empty, n != 0);
     for (unsigned i = 0; i < DENEB_ACTIVITY_ROWS; i++) {
         lv_obj_set_hidden(lan_rows[i].card, i >= n);
@@ -60,6 +58,13 @@ static void refresh_lan(void)
             lv_obj_set_style_text_color(result, lv_color_hex(event->denied ? UI_COLOR_WARN : UI_COLOR_CYAN), 0);
         }
     }
+}
+
+static void refresh_lan(void)
+{
+    deneb_remote_event_t events[DENEB_ACTIVITY_ROWS];
+    unsigned n = deneb_remote_history(events);
+    show_lan(events, n);
 }
 
 static lv_obj_t *lan_create(void)
@@ -88,7 +93,26 @@ static lv_obj_t *lan_create(void)
     return page;
 }
 
-const screen_ops_t screen_lan = {
+#ifdef BACKEND_COMM_STUB
+/* Render fixed examples without consulting the host's activity file. */
+static lv_obj_t *lan_example_create(void)
+{
+    const deneb_remote_event_t events[] = {
+        {4, LAN_CLUSTER, "POST", false}, {75, LAN_JOB, "PUT", true},
+        {300, LAN_CLUSTER, "DELETE", false}, {7200, LAN_SETTINGS, "PUT", true},
+        {259200, LAN_PRINTER, "PUT", false}
+    };
+    lv_obj_t *page = lan_create();
+    show_lan(events, sizeof(events) / sizeof(events[0]));
+    return page;
+}
+
+const screen_ops_t screen_lan_example = {
+    .name = "lan.title", .create = lan_example_create, .show_back = true
+};
+#endif
+
+static const screen_ops_t screen_lan = {
     .name = "lan.title", .create = lan_create, .show_back = true,
     .refresh = refresh_lan, .refresh_period_ms = 1000
 };
@@ -110,6 +134,13 @@ void open_lan_history(lv_event_t *e)
 #endif
 
 static lv_obj_t *diagnostics_screen = NULL;
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+void diagnostics_show_lan_button(void)
+{
+    lv_obj_update_layout(diagnostics_screen);
+    lv_obj_scroll_to_y(diagnostics_screen, lv_obj_get_scroll_bottom(diagnostics_screen), LV_ANIM_OFF);
+}
+#endif
 static lv_obj_t *status_label = NULL;
 static lv_obj_t *air_label = NULL;
 static lv_obj_t *build_temp_label = NULL;
