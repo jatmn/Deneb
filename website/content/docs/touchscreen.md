@@ -188,6 +188,12 @@ update** button for Settings, which looks for a newer Deneb release only
 when you tap it and never installs, has computer tests but is not in any
 image yet. Where it looks is still to be decided.
 
+On the installed build, open **Settings → Touch sounds** and choose **on**
+or **off** for brief tones on taps, swipes and slider moves. The check mark
+shows the setting read back from storage. Tap **Refresh** to check a change
+made from the Web UI or an unconfirmed save. Sounds start off after
+installation or a factory reset. The setting survives a restart.
+
 In the installed build, **Settings → Access and storage → Reformat
 microSD** opens a red warning: formatting erases the whole card, including
 print files, print history, the material catalog, logs and any other files

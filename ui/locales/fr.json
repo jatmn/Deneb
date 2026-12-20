@@ -142,6 +142,8 @@
   "settings.nozzle_size_hint": "Sélectionnez la taille de buse installée.",
   "settings.digital_factory": "Digital Factory",
   "settings.frame_lighting": "Éclairage du cadre",
+  "settings.touch_sound": "Sons tactiles",
+  "touch_sound.hint": "Un son bref accompagne chaque appui, glissement et déplacement du curseur.",
   "settings.factory_reset": "Réinitialisation",
   "settings.save_failed": "Échec de l’enregistrement",
   "settings.save_unconfirmed": "Enregistrement non confirmé",

@@ -497,6 +497,18 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_options(deneb-about-tests PRIVATE -Wl,--wrap=read)
     add_test(NAME deneb-about-tests COMMAND deneb-about-tests)
 
+    add_executable(deneb-touch-settings-tests tests/test_touch_settings.c
+        src/screens/screen_settings.c src/screen_mgr.c src/locale.c src/app_fonts.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
+        ../common/print/admin_settings.c ../common/print/background_action.c ../common/print/record_file.c)
+    target_include_directories(deneb-touch-settings-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-touch-settings-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT="."
+        LOCALE_DIR="locales")
+    target_link_libraries(deneb-touch-settings-tests PRIVATE deneb-lvgl m pthread)
+    target_link_options(deneb-touch-settings-tests PRIVATE -Wl,--wrap=deneb_touch_sound_set)
+    add_test(NAME deneb-touch-settings-tests COMMAND deneb-touch-settings-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
+    set_tests_properties(deneb-touch-settings-tests PROPERTIES TIMEOUT 15)
+
     add_executable(deneb-locale-tests tests/test_locale.c src/locale.c)
     target_include_directories(deneb-locale-tests PRIVATE src)
     target_compile_definitions(deneb-locale-tests PRIVATE LOCALE_DIR=".")

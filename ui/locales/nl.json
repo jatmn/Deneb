@@ -142,6 +142,8 @@
   "settings.nozzle_size_hint": "Selecteer de geïnstalleerde nozzlemaat.",
   "settings.digital_factory": "Digital Factory",
   "settings.frame_lighting": "Frameverlichting",
+  "settings.touch_sound": "Aanraakgeluiden",
+  "touch_sound.hint": "Een korte toon bij tikken, vegen en het bewegen van schuifknoppen.",
   "settings.factory_reset": "Fabrieksreset",
   "settings.save_failed": "Opslaan mislukt",
   "settings.save_unconfirmed": "Opslag niet bevestigd",
