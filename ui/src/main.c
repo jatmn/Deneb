@@ -21,6 +21,7 @@
 #include "drivers/fb_driver.h"
 #include "drivers/touch_driver.h"
 #include "screen_mgr.h"
+#include "ui_watch.h"
 #include "locale.h"
 #include "system_language.h"
 #if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
@@ -88,12 +89,46 @@ static void signal_handler(int sig)
     running = 0;
 }
 
-static uint32_t monotonic_ms(void)
+static uint32_t poll_status(void)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint32_t)ts.tv_sec * 1000u + (uint32_t)(ts.tv_nsec / 1000000);
+    static ui_watch_t warning;
+    uint32_t start = monotonic_ms();
+    backend_poll();
+    uint32_t now = monotonic_ms();
+    ui_watch_elapsed(&warning, "status", start, now);
+    return now;
 }
+
+#ifndef _WIN32
+static void watch_memory(uint32_t now)
+{
+    static ui_watch_t sample;
+    static unsigned long reference;
+    if (!ui_watch_due(&sample, now))
+        return;
+
+    FILE *file = fopen("/proc/self/statm", "re");
+    if (!file)
+        return;
+    unsigned long total, resident;
+    int fields = fscanf(file, "%lu %lu", &total, &resident);
+    fclose(file);
+    long page_kib = sysconf(_SC_PAGESIZE) / 1024;
+    if (fields != 2 || !resident || resident > total || page_kib <= 0 ||
+        resident > UINT32_MAX / page_kib)
+        return;
+
+    /* Accumulate small increases. Returning to a previously reported
+     * working set after closing a page is not further growth. */
+    unsigned long kib = resident * page_kib;
+    if (!reference)
+        reference = kib;
+    if (kib > reference && kib - reference >= 1024) {
+        syslog(LOG_WARNING, "RSS grew %lu KiB to %lu KiB", kib - reference, kib);
+        reference = kib;
+    }
+}
+#endif
 
 static uint32_t time_remaining_ms(uint32_t now, uint32_t start, uint32_t period)
 {
@@ -137,19 +172,18 @@ static void run_main_loop(void)
         uint32_t lvgl_checked_at = now;
 
 #if !defined(_WIN32)
+        watch_memory(now);
         if (zmq_fd >= 0) {
             if (initial_zmq_poll || backend_status_readable() ||
                 backend_status_expiry_wait_ms(now) == 0) {
                 initial_zmq_poll = false;
-                backend_poll();
-                now = monotonic_ms();
+                now = poll_status();
             }
         } else
 #endif
         if (now - last_status_poll >= STATUS_POLL_MS) {
             last_status_poll = now;
-            backend_poll();
-            now = monotonic_ms();
+            now = poll_status();
         }
 
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
@@ -218,7 +252,7 @@ static void run_main_loop(void)
                             zmq_fd = -1;
                             last_status_poll = monotonic_ms();
                         } else if (fds[zmq_idx].revents & POLLIN) {
-                            backend_poll();
+                            poll_status();
                         }
                     }
                 }

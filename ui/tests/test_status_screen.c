@@ -9,7 +9,9 @@
 #endif
 
 #include <assert.h>
+#include <stdarg.h>
 #include <string.h>
+#include <syslog.h>
 
 static printer_state_t observed;
 static bool translated;
@@ -49,11 +51,37 @@ const char *locale_get(const char *key)
     return key;
 }
 
+static unsigned flush_delay, slow_pages, slow_renders;
+
+static lv_obj_t *slow_create(void)
+{
+    lv_tick_inc(250);
+    return lv_obj_create(lv_screen_active());
+}
+
+void syslog(int level, const char *format, ...)
+{
+    assert(level == LOG_WARNING);
+    va_list args;
+    char line[80];
+    va_start(args, format);
+    vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    if (!strcmp(line, "slow render 250 ms"))
+        slow_renders++;
+    else {
+        assert(!strcmp(line, "slow page 250 ms"));
+        slow_pages++;
+    }
+}
+
 static void flush_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     (void)area;
     (void)pixels;
     flushes++;
+    lv_tick_inc(flush_delay);
+    flush_delay = 0;
     lv_display_flush_ready(display);
 }
 
@@ -317,6 +345,25 @@ int main(void)
     assert_label(state_label, "Gereed");
     assert_label(file_label, "Geen bestand");
     assert_steady(display);
+
+    /* A delayed synchronous flush is part of both the transition and
+     * the refresh. Timer-driven redraws have no page transition. */
+    assert(!slow_pages && !slow_renders);
+    lv_tick_inc(UINT32_MAX - 100 - lv_tick_get());
+    for (int i = 0; i < 2; ++i) {
+        flush_delay = 250;
+        screen_mgr_rebuild_stack();
+        assert(slow_pages == 1 && slow_renders == 1);
+    }
+    lv_tick_inc(60000);
+    flush_delay = 250;
+    lv_obj_invalidate(lv_screen_active());
+    lv_timer_handler();
+    assert(slow_pages == 1 && slow_renders == 2);
+    const screen_ops_t page = {.name = "private title", .create = slow_create};
+    screen_mgr_push(&page);
+    assert(slow_pages == 2 && slow_renders == 2);
+    screen_mgr_pop();
 
     screen_status.destroy();
     lv_display_delete(display);

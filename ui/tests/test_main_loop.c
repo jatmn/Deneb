@@ -1,16 +1,48 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include <assert.h>
+#include <stdarg.h>
 
 /* Exercise the production loop, including conflict handling, with a fake clock. */
 #undef BACKEND_COMM_STUB
 #define clock_gettime test_clock_gettime
+#define fopen test_fopen
+#define sysconf test_sysconf
 #define usleep test_usleep
 #define main deneb_main
 #include "../src/main.c"
 #undef main
 #undef usleep
+#undef sysconf
+#undef fopen
 #undef clock_gettime
+
+static char *statm;
+static unsigned samples, warnings;
+static char last_warning[80];
+
+FILE *test_fopen(const char *path, const char *mode)
+{
+    assert(!strcmp(path, "/proc/self/statm") && mode[0] == 'r');
+    samples++;
+    return statm ? fmemopen(statm, strlen(statm), "r") : NULL;
+}
+
+long test_sysconf(int key)
+{
+    assert(key == _SC_PAGESIZE);
+    return 4096;
+}
+
+void syslog(int level, const char *format, ...)
+{
+    assert(level == LOG_WARNING);
+    va_list args;
+    va_start(args, format);
+    vsnprintf(last_warning, sizeof(last_warning), format, args);
+    va_end(args);
+    warnings++;
+}
 
 static uint64_t start_ms;
 static uint64_t now_ms;
@@ -215,5 +247,33 @@ int main(void)
 
     close(pfd[0]);
     close(pfd[1]);
+
+    /* A completed poll can cross the tick wrap. Repeated calls inside a
+     * minute do not log again or reread process memory. */
+    assert(!warnings);
+    samples = 0;
+    uint64_t start = UINT32_MAX - 100;
+    statm = "4096 1024 0 0 0 0 0\n";
+    reset_fixture(start, 251, 1, 250);
+    run_main_loop();
+    assert(samples == 1 && warnings == 1 && !strcmp(last_warning, "slow status 250 ms"));
+    reset_fixture(start + 300, 251, 1, 250);
+    run_main_loop();
+    assert(samples == 1 && warnings == 1);
+    statm = "4096 1152 0 0 0 0 0\n";
+    reset_fixture(start + 60000, 251, 1, 250);
+    run_main_loop();
+    assert(samples == 2 && warnings == 2 && !strcmp(last_warning, "slow status 250 ms"));
+
+    /* Small increases accumulate. A bad sample or a dip must not reset
+     * the baseline and turn a return to the previous level into growth. */
+    char *values[] = {NULL, "invalid", "4096 1280", "4096 512", "4096 1280"};
+    for (unsigned i = 0; i < 5; ++i) {
+        statm = values[i];
+        reset_fixture(start + (2 + i) * 60000, 1, 1, 0);
+        run_main_loop();
+        assert(samples == i + 3 && warnings == (i < 2 ? 2 : 3));
+    }
+    assert(!strcmp(last_warning, "RSS grew 1024 KiB to 5120 KiB"));
     return 0;
 }
