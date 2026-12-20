@@ -360,6 +360,9 @@ touch changed
     const reprint = (key, file, secure = true) => request(secure, admin + '/reprint', 'POST',
         key + '\n' + file.id + '\n' + file.name, { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await reprint('bad', {})).status, 403);
+    const decision = (id, action, tls = true) => request(tls, admin + '/conflict', 'PUT',
+        id + '\n' + action, { ...web, 'Content-Type': 'text/plain' });
+    assert.equal((await decision('bad', 'continue')).status, 403);
     const release = (text, secure = true, headers = {}) =>
         request(secure, admin + '/release', 'POST', text, { ...web, ...headers, 'Content-Type': 'text/plain' });
     assert.equal((await release('check')).status, 403);
@@ -404,7 +407,25 @@ touch changed
     const proposed = JSON.stringify({...JSON.parse(body), pairing_code: code});
     assert.equal((await request(null, setup, 'POST', proposed, web)).status, 403);
     assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
-    assert.equal(await pair(open, code), 200);
+    const accessFile = path.join(root, 'web-auth.conf');
+    const staging = path.join(root, '.web-auth.conf.tmp');
+    function assertNotSaved(reply, outcome) {
+        assert.equal(reply.status, 503);
+        const data = JSON.parse(reply.data);
+        assert.equal(data.outcome, outcome);
+        for (const key of ['id', 'key', 'token']) assert.equal(data[key], undefined);
+    }
+    fs.mkdirSync(staging);
+    assertNotSaved(await request(true, setup, 'POST', proposed, web), 'rejected');
+    assert.equal(fs.existsSync(accessFile), false);
+    assert.equal(fs.existsSync(pairFile), false, 'a consumed pairing code stays single use');
+    assert.equal((await reserve()).status, 403, 'failed initial save must not enable administration');
+    fs.rmdirSync(staging);
+    const pairCura = headers => request(true, '/api/v1/auth/request', 'POST', '', headers);
+    assert.equal((await pairCura(web)).status, 200);
+    assert.equal((await reserve()).status, 403, 'Cura pairing must not complete Web setup');
+    assert.equal(await pair(open, issue()), 200);
+    assert.equal(fs.statSync(accessFile).mode & 0o777, 0o600);
     await curaSave(false, '/', 2);
     assert.equal((await material(true, {Authorization: 'Bearer fake'}, '', 3)).status, 403);
     assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 2});
@@ -661,6 +682,49 @@ touch changed
         assert.equal((await submit(uncertain, model, cause + '.gcode')).status, 409);
         assert.equal(commands(), before + 'JOB\n');
     }
+    // Register real mismatches. A second browser or the panel can change
+    // the queue before this browser confirms its original selection.
+    const mismatch = ';EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.8\n' +
+        ';EXTRUDER_TRAIN.0.MATERIAL.GUID:e2409626-b5a0-4025-b73e-b58070219259\n' + model;
+    const review = async () => JSON.parse((await request(true, jobs)).data);
+    const beforeReview = commands();
+    for (const action of ['cancel', 'continue', 'lost']) {
+        const key = JSON.parse((await reserve()).data).key;
+        assert.equal((await submit(key, mismatch, 'review.gcode')).status, 201);
+        const {pending, conflict_id: id} = await review();
+        assert.match(id, /^[0-9a-f]{64}$/);
+        assert.equal(pending[0].configuration_changes_required.length, 2);
+        assert.equal((await decision(id, 'cancel', false)).status, 403);
+        assert.equal((await decision(id, 'abort')).status, 400);
+        const changed = fs.readFileSync(pendingPath, 'utf8').replace('0.8 mm', '0.6 mm');
+        fs.writeFileSync(pendingPath, changed);
+        assert.equal((await decision(id, 'continue')).status, 409);
+        const next = (await review()).conflict_id;
+        assert.notEqual(next, id);
+        if (action === 'lost') {
+            fs.writeFileSync(path.join(root, 'lose-pending-reply'), '');
+            const lost = await decision(next, 'continue');
+            assert.equal(lost.status, 503);
+            assert.equal(JSON.parse(lost.data).outcome, 'unknown');
+            assert.equal((await decision(next, 'continue')).status, 503);
+        } else {
+            if (action === 'cancel') {
+                for (const condition of ['service-busy', 'idle-reply-lost']) {
+                    fs.writeFileSync(path.join(root, condition), '');
+                    assert.equal((await decision(next, action)).status, 409);
+                    assert.equal((await review()).conflict_id, next);
+                }
+                fs.writeFileSync(path.join(root, 'refuse-idle-abort'), '');
+            }
+            assert.equal((await decision(next, action)).status, 200);
+            if (action === 'cancel') fs.unlinkSync(path.join(root, 'refuse-idle-abort'));
+            assert.equal((await decision(next, action)).status, 409);
+            assert.equal((await review()).conflict_id, undefined);
+        }
+        if (action !== 'cancel') fs.unlinkSync(pendingPath);
+        else assert.equal(fs.existsSync(pendingPath), false);
+    }
+    assert.equal(commands(), beforeReview + 'JOB\nJOB\n');
     assert.equal((await release('check', false)).status, 403);
     assert.equal((await release('https://other.invalid')).status, 400);
     assert.equal((await release('check\x00')).status, 400);
@@ -864,6 +928,7 @@ touch changed
     const ownerJobs = await request(true, jobs, 'GET', '', {Authorization: 'Bearer ' + token});
     assert.equal(ownerJobs.status, 200);
     assert.deepEqual(JSON.parse(ownerJobs.data).history, saved);
+    await require('./check_notices.cjs')(root, request, web, token);
     assert.doesNotMatch((await request(true, cluster)).data, /private\.gcode/);
     assert.equal((await wifi(fixture, {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await request(true, diagnostics, 'GET', '', {Authorization: 'Bearer ' + token})).status, 200);
@@ -922,6 +987,52 @@ touch changed
     assert.equal((await request(true, jobs, 'GET', '', replacement)).status, 401);
     assert.equal((await request(true, events + JSON.parse(unlocked.data).token)).status, 401);
     assert.equal((await request(true, cluster)).data, '[]');
+
+    async function restartApi() {
+        const exited = once(owner, 'exit');
+        owner.kill('SIGTERM');
+        assert.deepEqual(await exited, [0, null]);
+        owner = await startApi();
+    }
+    async function accessSession(password) {
+        const reply = await request(true, auth, 'POST', password, web);
+        assert.equal(reply.status, 200);
+        return { ...web, Authorization: 'Bearer ' + JSON.parse(reply.data).token };
+    }
+    const access = await accessSession(next);
+    const pairing = await pairCura(access);
+    assert.equal(pairing.status, 200);
+    const { id, key: pairingKey } = JSON.parse(pairing.data);
+    assert.ok(id && pairingKey);
+    const checkCura = async () => JSON.parse((await request(true, '/api/v1/auth/check/' + id)).data).message;
+    const accessOriginal = fs.readFileSync(accessFile);
+    fs.writeFileSync(path.join(root, 'short-random-read'), '');
+    assertNotSaved(await pairCura(access), 'rejected');
+    for (const change of [() => pairCura(access),
+        () => request(true, setup, 'POST', body, access),
+        () => request(true, setup, 'POST', JSON.stringify(open), access)]) {
+        fs.writeFileSync(path.join(root, 'fail-auth-file-sync'), '');
+        assertNotSaved(await change(), 'rejected');
+        assert.ok(accessOriginal.equals(fs.readFileSync(accessFile)));
+        assert.equal(fs.existsSync(staging), false);
+        assert.equal((await request(true, jobs)).status, 401);
+        assert.equal((await request(true, jobs, 'GET', '', access)).status, 200);
+        assert.equal(await checkCura(), 'authorized');
+    }
+    await restartApi();
+    assert.equal(await checkCura(), 'authorized');
+    const restored = await accessSession(next);
+    fs.writeFileSync(path.join(root, 'fail-auth-directory-sync'), '');
+    assertNotSaved(await request(true, setup, 'POST', body, restored), 'unknown');
+    assert.equal((await request(true, jobs, 'GET', '', restored)).status, 401);
+    assert.equal(await checkCura(), 'unauthorized');
+    await accessSession(body);
+    await restartApi();
+    const ownerSession = await accessSession(body);
+    assert.equal((await request(true, auth, 'POST', next, web)).status, 401);
+    fs.writeFileSync(path.join(root, 'fail-auth-directory-sync'), '');
+    assertNotSaved(await pairCura(ownerSession), 'unknown');
+    assert.equal((await request(true, jobs, 'GET', '', ownerSession)).status, 200);
 }
 
 run().catch(error => {

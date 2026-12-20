@@ -217,9 +217,10 @@ named with its line and a fixed reason, for example
 `G28 on line 3: homing belongs to Deneb; 3 lines outside the reviewed
 command set`. The service writes that line to the system log as
 `deneb-printsvc: job file warning: ...` and accepts the job. It does not
-refuse these commands, and the touchscreen and Web UI do not show the
-warning yet. Whether they should, and whether admission should refuse
-some of these commands, is an
+refuse these commands. Active-job status includes the same warning as
+`jobWarning` when the full report fits alongside the existing telemetry.
+The installed touchscreen shows it from Status after acceptance. A
+pre-start warning and any further command refusals remain an
 [open owner decision](PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).
 Until it is made, run the offline checker before uploading.
 

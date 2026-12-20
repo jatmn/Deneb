@@ -249,6 +249,7 @@ set(DENEB_SOURCES
     src/screens/screen_print.c
     src/screens/screen_print_conflict.c
     src/screens/screen_notice.c
+    src/screens/screen_plate.c
     src/screens/screen_maintenance.c
     src/screens/screen_material.c
     src/screens/screen_set_material.c
@@ -370,7 +371,7 @@ if(DENEB_IMAGE_STORAGE AND (NOT DENEB_STATUS_ONLY OR DENEB_RAM_PREVIEW))
     # Network and material imports read through their own short read-only
     # mounts. The RAM preview has neither import.
     if(NOT DENEB_RAM_PREVIEW)
-        target_sources(deneb-ui PRIVATE src/usb_import.c)
+        target_sources(deneb-ui PRIVATE src/usb_import.c src/print_import.c)
     endif()
 endif()
 if(DENEB_IMAGE_ADMIN)
@@ -456,6 +457,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-touchscreen-motion-tests COMMAND deneb-touchscreen-motion-tests)
 
     add_executable(deneb-storage-prompt-tests tests/test_storage_prompt.c src/locale.c
+        tests/no_material_card.c ../common/print/print_job_review.c
         ../common/print/print_job_file.c ../common/print/print_state_rules.c ../common/print/print_string.c)
     target_include_directories(deneb-storage-prompt-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-storage-prompt-tests PRIVATE
@@ -467,6 +469,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-storage-prompt-tests COMMAND deneb-storage-prompt-tests)
 
     add_executable(deneb-notice-tests tests/test_notice.c src/screens/screen_notice.c
+        src/screens/screen_plate.c
         ../common/print/print_record.c ../common/print/record_file.c
         ../common/print/update_notice.c src/app_fonts.c src/locale.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
@@ -781,6 +784,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_executable(deneb-screen-presentation-tests
         ../common/print/print_job_review.c ../common/print/sha256.c
         ../common/print/diagnostics_export.c src/screens/screen_diagnostics.c src/usb_media.c
+        src/print_import.c
         tests/test_screen_presentation.c tests/no_material_card.c
         src/locale.c
         src/screen_mgr.c
@@ -816,6 +820,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(deneb-screen-presentation-tests PROPERTIES TIMEOUT 10)
 
     add_executable(deneb-print-review-tests tests/test_print_review.c
+        src/print_import.c src/app_fonts.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
         src/locale.c src/screen_mgr.c src/screens/screen_print_conflict.c
         ../common/print/print_job_file.c ../common/print/print_job_review.c
         ../common/print/sha256.c ../common/print/print_profile.c
@@ -824,14 +830,15 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/command_format.c ../common/print/pending_job_dispatch.c
         ../common/print/pending_job_file.c)
     target_include_directories(deneb-print-review-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
-    target_compile_definitions(deneb-print-review-tests PRIVATE LOCALE_DIR="."
+    target_compile_definitions(deneb-print-review-tests PRIVATE LOCALE_DIR="." DENEB_IMAGE_STORAGE DENEB_USB_MEDIA
+        DENEB_TEST_CMAKE="${CMAKE_COMMAND}"
         DENEB_PRINT_JOB_USB_SCAN_DIR="usb" DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local"
         DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
         DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/print-review-pending.json")
     target_compile_options(deneb-print-review-tests PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(deneb-print-review-tests PRIVATE -Wl,--gc-sections)
+    target_link_options(deneb-print-review-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs)
     target_link_libraries(deneb-print-review-tests PRIVATE deneb-lvgl m pthread)
-    add_test(NAME deneb-print-review-tests COMMAND deneb-print-review-tests)
+    add_test(NAME deneb-print-review-tests COMMAND deneb-print-review-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     set_tests_properties(deneb-print-review-tests PROPERTIES TIMEOUT 60)
 endif()
 

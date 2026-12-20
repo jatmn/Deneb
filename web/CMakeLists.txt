@@ -311,8 +311,10 @@ foreach(upload_test IN ITEMS deneb-storage-upload-tests deneb-browser-storage-up
     add_test(NAME ${upload_test} COMMAND ${upload_test})
     set_tests_properties(${upload_test} PROPERTIES TIMEOUT 5)
 endforeach()
-target_compile_definitions(deneb-browser-storage-upload-tests PRIVATE DENEB_IMAGE_ADMIN)
-target_sources(deneb-browser-storage-upload-tests PRIVATE src/upload_receipt.c)
+target_compile_definitions(deneb-browser-storage-upload-tests PRIVATE
+    DENEB_IMAGE_ADMIN DENEB_ACTIVITY_PATH="activity")
+target_sources(deneb-browser-storage-upload-tests PRIVATE src/upload_receipt.c
+    ../common/print/print_action_rules.c ../common/print/print_string.c)
 add_executable(deneb-ufp-thumbnail-tests tests/test_ufp_thumbnail.c)
 target_include_directories(deneb-ufp-thumbnail-tests PRIVATE ../common/lodepng)
 target_compile_options(deneb-ufp-thumbnail-tests PRIVATE -ffunction-sections -fdata-sections)
@@ -366,12 +368,15 @@ if(NODE_EXECUTABLE)
             -Wl,--wrap=pthread_create -Wl,--wrap=upload_finish -Wl,--wrap=getrandom
             -Wl,--wrap=deneb_print_job_file_metadata_load
             -Wl,--wrap=backend_zmq_send_command
+            -Wl,--wrap=backend_zmq_get_state
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
             -Wl,--wrap=deneb_pending_job_file_finish_locked
+            -Wl,--wrap=fsync
             -Wl,--wrap=deneb_pending_job_file_clear_after_stop)
         target_include_directories(deneb-api-upload-fixture PRIVATE ${DENEB_API_INCLUDE_DIRS})
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
             BACKEND_ZMQ_STUB DENEB_TEST_TRACE_PENDING
+            DENEB_UPDATE_NOTICE_DIR="etc/deneb" DENEB_PRINT_RECORD_DIR="."
             HTTP_WAIT_TIMEOUT_MS=3000
             DENEB_API_SOCKET_PATH="api.sock"
             DENEB_API_AUTH_CONFIG_PATH="web-auth.conf"

@@ -33,14 +33,17 @@ These need no password, even when you set one for the Web UI:
   with its name, address and an identifier made from its network
   hardware address.
 
-## Open Access, and before you finish setup
+## Before setup and in Open Access
 
 The first time you open the Web UI you choose a password or **Open
-Access**. Until you do, the printer behaves almost like Open Access.
+Access**. Until you choose, the REST API lets anyone on your network
+check status and cancel a print. It refuses other printer controls,
+print uploads and changes to Wi-Fi or SSH. **Cura can still start
+prints**, so keep the printer on a trusted network from the start.
 
 With Open Access, anyone on your network can also:
 
-- heat the bed and nozzle, move the print head, switch the lights, and
+- heat the bed and nozzle, move the print head, and
   upload, start, pause and cancel prints from a browser or a script;
 - change the Wi-Fi network the printer uses, which can take it off your
   network;
@@ -50,12 +53,12 @@ With Open Access, anyone on your network can also:
   `deneb`**, which gives full control of the printer. SSH is off after
   an install. Change the SSH password before you switch it on.
 
-Before setup is finished, the Wi-Fi, SSH and other settings are refused,
-but heating, moving and printing are not. This is a release blocker: no
-image will be offered while it holds unless the owner decides to keep it.
-
 Choosing a password or Open Access needs a one-use code from the printer's
 console. Changing the SSH password under Open Access needs the same code.
+
+In Open Access, anyone on your network can list saved G-code uploads
+in **Jobs**. When the printer is idle, they can permanently delete
+those files from the microSD card.
 
 ## What a Web password protects
 
@@ -74,6 +77,12 @@ protection is on. Check the printer before retrying a Web upload.
 The printer discards uploads still awaiting dispatch, but a print
 already sent to the print service continues. Cura uploads also continue.
 
+If the printer reports **Access unchanged**, the previous settings still
+apply. Get a new pairing code if the change requires one. **Save
+unconfirmed** means the change is active, but it might be lost on a power
+cut. Check access after the next restart. If Cura pairing failed at this
+stage, pair again to get new credentials.
+
 ## HTTPS and the browser warning
 
 The Web UI uses HTTPS with a certificate the printer makes itself, so
@@ -90,7 +99,10 @@ Web actions are refused.
 Digital Factory is off after an install. If you pair the printer with an
 UltiMaker account on the touchscreen, whoever controls that account can
 start, pause, resume and abort prints and rename the printer from outside
-your network. Disconnect it on the touchscreen to stop this.
+your network. Choose **Disconnect** on the touchscreen and wait for
+**Disconnected**. Once the printer accepts the disconnect, it discards
+unread messages from that session. Disconnecting does not cancel a print
+that has already started.
 
 ## Knowing when someone used it
 

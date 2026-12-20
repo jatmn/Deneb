@@ -90,6 +90,9 @@ main {
 main[hidden] { display: none; }
 #connection-help { padding: var(--gap); text-align: center; }
 #connection-help a { color: var(--warn); }
+#printer-fault { grid-column: 1 / -1; border-color: var(--error); }
+#printer-fault h2 { color: var(--error); }
+#fault-help { margin-top: 6px; }
 /* The active tab already names the page visually. */
 main > h1 { position: absolute; clip-path: inset(50%); }
 h1 { font-size: 22px; letter-spacing: -.04em; line-height: 1.2; }
@@ -157,8 +160,11 @@ button:enabled:hover { border-color: currentColor; }
 .btn-warn { background: var(--card); border-color: currentColor; }
 .input, .btn-block { width: 100%; margin-top: 6px; }
 .input { background: var(--bg); }
-.heat { display: grid; grid-template-columns: 1fr 3.6em auto; gap: 6px; align-items: center; }
-.heat label { grid-column: 1 / -1; margin: 0; }
+.heat { display: grid; grid-template-columns: minmax(0, 1fr) 4.8em auto; gap: 6px; align-items: center; }
+.heat label, .heat [role=status] { grid-column: 1 / -1; }
+.heat label strong { float: right; color: var(--text); }
+.heat input[type=number] { margin: 0; min-width: 0; }
+.heat [role=status] { font-size: 14px; }
 input[type=range] { margin: 0; min-width: 0; padding: 0; height: 32px; }
 label, .motion-position, .setup-page p, .jobs-item-meta, .jobs-empty, dt { font-size: 13px; color: var(--muted); }
 label:not([hidden]) { display: block; margin-top: 8px; }
@@ -211,12 +217,17 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 }
 
 /* Jobs */
+#jobs-notices { grid-column: 1 / -1; border-top: 3px solid var(--accent); }
+#notice-list:not(:empty), #notice-result:not(:empty) { margin-bottom: var(--gap); }
+#notice-list { display: grid; gap: 8px; justify-items: start; }
+#notice-list p::first-line { font-weight: 600; }
 .jobs-item:last-child { border: 0; }
 .jobs-item-main { flex: 1; min-width: 0; }
 #stored-list .jobs-item { flex-wrap: wrap; }
 #stored-list .jobs-item-main { flex-basis: 100%; }
 #stored-list button { flex: auto; }
 .jobs-item-name { font-weight: 600; }
+.job-changes { white-space: pre-line; overflow-wrap: anywhere; }
 .jobs-item-status { max-width: 40%; }
 .jobs-progress-bar { margin-top: 6px; }
 

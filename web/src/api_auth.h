@@ -24,7 +24,8 @@ int api_auth_is_disabled(void);
 int api_auth_is_setup_complete(void);
 
 /* Setup management (called from api_deneb.c) */
-void api_auth_apply_setup(int disabled, const char *password);
+/* Success means durable. On error the caller sends the prepared response. */
+int api_auth_apply_setup(int disabled, const char *password, http_response_t *resp);
 int api_auth_take_session_reset(void);
 int api_auth_check_password(const char *password);
 int api_auth_has_password(void);

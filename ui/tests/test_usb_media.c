@@ -472,11 +472,11 @@ static void check_publish(void)
     /* Read-only and never executable at the print path. The child keeps
      * no descriptor: the named mount is the only reference left. */
     fresh_child(ROOT);
-    assert(!usb_publish_child() && moves == 1);
+    assert(!publish_mount() && moves == 1);
     expect_released();
     fresh_child(ROOT);
     fail_move = true;
-    assert(usb_publish_child() && moves == 1);
+    assert(publish_mount() && moves == 1);
     expect_released();
     /* A replaced, non-FAT, absent or busy drive is never named. */
     for (int i = 0; i < 4; ++i) {
@@ -485,7 +485,7 @@ static void check_publish(void)
         fail_create = i == 1;
         if (i == 2)
             sequence_text = NULL;
-        assert(usb_publish_child() && !moves);
+        assert(publish_mount() && !moves);
         assert(i ? volume_fd == -1 : (expect_released(), true));
     }
     assert(open_fds() == fds);
@@ -495,9 +495,9 @@ static void check_publish(void)
      * mount at the same path must never count as an empty mount point. */
     no_partition = true;
     fresh_child(ROOT);
-    assert(!usb_publish_child() && !moves);
+    assert(!publish_mount() && !moves);
     fresh_child(MOUNTED);
-    assert(usb_publish_child() && !moves);
+    assert(publish_mount() && !moves);
     no_partition = false;
 
     /* Detaching never waits for the drive and always replaces the old name. */
@@ -505,12 +505,19 @@ static void check_publish(void)
     usb_media_unpublish();
     assert(detaches == 1);
     atomic_bool cancel = false;
-    assert(usb_media_publish(&cancel));
+    usb_print_mount_t receipt;
+    assert(usb_media_publish(&cancel, &receipt));
+    assert(usb_media_print_current(&receipt, usb_file));
+    ++receipt.disk;
+    assert(!usb_media_print_current(&receipt, usb_file));
+    --receipt.disk;
+    ++receipt.mount;
+    assert(!usb_media_print_current(&receipt, usb_file));
     assert(detaches == 2 && !publish_pending && open_fds() == fds);
     char dir[] = "./publish-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     assert(!close(open("stale-mount", O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    assert(!usb_media_publish(&cancel));
+    assert(!usb_media_publish(&cancel, &receipt));
     assert(detaches == 3 && !publish_pending && open_fds() == fds);
     assert(!unlink("stale-mount") && !chdir("..") && !rmdir(dir));
     assert(!close(usb_file));

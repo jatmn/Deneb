@@ -4,6 +4,7 @@
 #include "command_reply.h"
 #include "gcode_control.h"
 #include "job_control.h"
+#include "plate.h"
 #include "macro_control.h"
 #include "pause_resume_control.h"
 
@@ -42,6 +43,14 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
 
         case DENEB_COMMAND_DISMISS_NOTICE:
             /* Only forgets the notice. The job stays over: no resume, motion or heat. */
+            if (cmd->review[0]) {
+                char current[65];
+                deneb_print_record_review(&svc->record.interrupted, current);
+                if (!svc->record.notice || strcmp(current, cmd->review)) {
+                    deneb_command_reply_json(reply, reply_sz, "stale", "Notice changed");
+                    return -1;
+                }
+            }
             if (deneb_print_service_dismiss_notice(svc)) {
                 deneb_command_reply_error(reply, reply_sz, "no notice");
                 return -1;
@@ -59,6 +68,13 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
 
         case DENEB_COMMAND_ABORT:
             return deneb_job_control_abort(svc, reply, reply_sz);
+
+        case DENEB_COMMAND_PLATE_CLEAR:
+            if (!deneb_plate_clear(svc, cmd->plate_id)) {
+                deneb_command_reply_error(reply, reply_sz, "plate clearance not confirmed");
+                return -1;
+            }
+            return deneb_command_reply_ok(reply, reply_sz, "plate cleared");
 
         case DENEB_COMMAND_CANCEL_MANUAL: {
             char operation[32];

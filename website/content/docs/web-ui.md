@@ -21,12 +21,21 @@ signing in. It starts off again after reboot. There are no uploads,
 Cura routes, pairing or printer controls in that preview.
 
 **Connection recovery has passed computer tests and still needs testing
-on the printer.** After five seconds of silence, the dashboard requests
-the current status once and schedules a live connection retry for three
-seconds later. If the status request fails or takes longer than 2.5
-seconds, the dashboard hides stale readings and shows connection help.
-Background tabs can delay these checks. Check the touchscreen if you
-need to confirm what the printer is doing.
+on the printer.** If the live connection fails or stays silent for five
+seconds, the dashboard clears the readings, requests status once and
+retries the live connection three seconds later. Background tabs can
+delay these checks.
+
+If the Web service reports **Offline**, you can still read saved history
+in **Jobs**. Heating, motion, Pause and Resume are disabled until fresh
+status permits them. You can still request Cancel or Cooldown in
+**Control**. Check the touchscreen to confirm what the printer is doing.
+If the Web service itself fails to return status within 2.5 seconds, the
+dashboard hides Status, Jobs and Control and shows connection help.
+
+When the printer reports an error, **Status** shows the fault code and
+details it received, with guidance for that type of fault. The report
+disappears if live readings stop. Check the printer before using it again.
 
 The following controls belong to the full interactive development build.
 They have computer tests and still need verification on the printer.
@@ -66,6 +75,12 @@ including refusals. It does not identify a user.
   If deletion is unconfirmed, use **Show files** again before retrying.
   The card must be accepted, writable and have some free space.
   With Open Access, anyone on the trusted LAN can list, print and delete uploads.
+  If a job is waiting for a different material or nozzle, **Pending Jobs**
+  compares the printer settings with the file. Check the actual filament,
+  nozzle and build plate before choosing **Continue anyway**. It can start
+  the job immediately. **Cancel Print** removes the waiting job. Both
+  choices require confirmation. If the reply is missing or someone else
+  changed the queue, check the printer and choose **Refresh Jobs**.
   To see saved history, finish Web setup and open Jobs over HTTPS.
   Sign in with the printer password unless you chose Open Access.
   Anyone on the trusted network can read history in Open Access.
@@ -93,13 +108,25 @@ including refusals. It does not identify a user.
   when the microSD card was unavailable or refused the write. The
   [evidence record](https://github.com/jatmn/Deneb/blob/main/docs/evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md#limits)
   lists every case.
-  The touchscreen shows a notice for it; the API reports
-  it at `/api/v1/deneb/notices` and dismisses it there. The browser page
-  does not show that notice yet.
+  After setup, **Jobs** shows the interrupted print and any firmware
+  update notice. **Last saved** marks the last progress save. The print
+  may have continued after that time. If Jobs cannot read the interrupted
+  print record, the warning is read-only. Check the microSD card and
+  choose **Refresh Jobs** to load the record, or dismiss the warning
+  on the touchscreen.
+  **Dismiss notice** asks you to confirm. It only clears the message.
+  It never resumes the print, heats the printer or moves it. If the
+  notice changes or confirmation fails, check the printer and refresh
+  Jobs. Deneb never retries a dismissal for you.
 - **Control** offers a single 1 mm feed or retraction when the bed
   target is off and nozzle feedback matches its hot target. Confirm
   within five seconds. The control never starts heating. If the result
   is uncertain, check the printer before another request.
+  Control also shows each heater’s live reading and its active target.
+  Use the slider or enter a whole number in °C, then choose **Set**.
+  The response confirms only that the printer accepted the request.
+  **Cooldown** requests zero for both heaters and reports each reply
+  separately. If either reply is unconfirmed, check the touchscreen.
 
 <div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
   <div class="deneb-arch-node">
@@ -144,7 +171,7 @@ including refusals. It does not identify a user.
   <div class="deneb-compare-card is-accent">
     <span class="deneb-compare-kicker">Browser UI &amp; UM API v1</span>
     <h3>Password or Open Access</h3>
-    <p>First-visit setup lets you lock Web UI and UM API v1 write actions behind a local password, or keep Open Access on a private LAN.</p>
+    <p>Choose a password or Open Access before using printer controls or uploading prints. The REST API still lets you check status and cancel a print before setup.</p>
   </div>
   <div class="deneb-compare-card is-warn">
     <span class="deneb-compare-kicker">Cura Cluster API</span>
