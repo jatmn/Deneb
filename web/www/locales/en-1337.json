@@ -81,6 +81,8 @@
   "web.status.nozzle": "Nozzle",
   "web.status.bed": "Bed",
   "web.status.progress": "Print Progress",
+  "web.status.job_warning": "G-c0d3 w4rn1ng",
+  "web.status.job_advice": "J0b 4cc3pt3d. Ch3ck th3 sl1c3r b3f0r3 r3pr1nt1ng.",
   "web.status.position": "Position",
   "web.status.no_print": "No print active",
   "web.status.idle": "Idle",

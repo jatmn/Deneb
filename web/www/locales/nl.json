@@ -81,6 +81,8 @@
   "web.status.nozzle": "Printkop",
   "web.status.bed": "Printbed",
   "web.status.progress": "Afdrukvoortgang",
+  "web.status.job_warning": "G-codewaarschuwing",
+  "web.status.job_advice": "Taak geaccepteerd. Controleer de slicerinstellingen voordat je dit bestand opnieuw print.",
   "web.status.position": "Positie",
   "web.status.no_print": "Geen actieve afdruk",
   "web.status.idle": "Inactief",

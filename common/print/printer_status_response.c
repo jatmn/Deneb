@@ -400,6 +400,24 @@ int deneb_printer_status_response_format_um_heads(
     return n;
 }
 
+size_t deneb_printer_status_response_add_warning(char *out, size_t cap, size_t len,
+                                                const char *warning)
+{
+    char escaped[256];
+    if (!warning || !*warning || strlen(warning) >= sizeof(escaped) / 2 ||
+        !out || !len || len >= cap || out[len - 1] != '}')
+        return len;
+    deneb_json_escape_string(warning, escaped, sizeof(escaped));
+    if (cap - len < sizeof(",\"job_warning\":\"\"") + strlen(escaped))
+        return len;
+    int added = snprintf(out + len - 1, cap - len + 1, ",\"job_warning\":\"%s\"}", escaped);
+    if (added < 1 || (size_t)added >= cap - len + 1) {
+        memcpy(out + len - 1, "}", 2);
+        return len;
+    }
+    return len + (size_t)added - 1;
+}
+
 int deneb_printer_status_response_format_um_root(
     const deneb_printer_status_response_t *status,
     char *out,
@@ -502,5 +520,6 @@ int deneb_printer_status_response_format_um_root(
         status->job_line_number);
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
-    return n;
+    return (int)deneb_printer_status_response_add_warning(out, out_sz, (size_t)n,
+                                                         status->job_warning);
 }

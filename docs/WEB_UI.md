@@ -217,7 +217,10 @@ main status and job routes.
   the SSE status stream). The controller's `M115` reply is the only source of
   `firmware`, `machine_type`, `pcb_id` and `pcb_id_valid`; `controller_identity`
   says whether that reply is `unknown`, `partial` or `complete`. Unreported
-  fields are empty, never invented. The SSE stream carries the same fields
+  fields are empty, never invented. An optional `job_warning` string reports
+  the first command flagged by the [slicer check](SLICER_COMPATIBILITY.md)
+  for an active job. It can be absent when the status frame is full.
+  The SSE stream carries the same fields
 - `GET /api/v1/print_job` — current print job
 - `GET /api/v1/system` — system information
 - `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send

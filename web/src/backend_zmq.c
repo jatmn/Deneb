@@ -474,6 +474,12 @@ static void configure_status_socket(void *socket)
     zmq_setsockopt(socket, ZMQ_CONFLATE, &conflate, sizeof(conflate));
 }
 
+static const char *live_job_warning(const printer_state_t *s)
+{
+    return s->connected && !s->has_error && s->has_native_active && s->native_active &&
+           !deneb_status_state_has_abort_context(s, 0) ? s->job_warning : "";
+}
+
 /* The SSE number format distinguishes positive and negative zero. */
 static bool status_number_changed(float current, float previous)
 {
@@ -500,6 +506,7 @@ static bool status_fields_changed(const printer_state_t *prev)
            status_number_changed(state.progress, prev->progress) ||
            state.time_total != prev->time_total || state.time_left != prev->time_left ||
            strcmp(state.filename, prev->filename) != 0 ||
+           strcmp(live_job_warning(&state), live_job_warning(prev)) != 0 ||
            strcmp(state.current_req, prev->current_req) != 0 ||
            strcmp(state.firmware, prev->firmware) != 0 ||
            strcmp(state.machine_type, prev->machine_type) != 0 ||
@@ -585,7 +592,13 @@ static size_t serialize_status_event(char *event)
         backend_zmq_manual_action_allowed() ? "true" : "false",
         fault, route_fields);
 
-    return n > 0 && (size_t)n < STATUS_EVENT_CAP ? (size_t)n : 0;
+    if (n <= 2 || (size_t)n >= STATUS_EVENT_CAP)
+        return 0;
+    /* Reserve both event delimiters when extending the JSON object. */
+    size_t len = deneb_printer_status_response_add_warning(
+        event, STATUS_EVENT_CAP - 2, (size_t)n - 2, live_job_warning(&state));
+    memcpy(event + len, "\n\n", 3);
+    return len + 2;
 }
 
 static void configure_zmq_context(void *ctx)
@@ -802,6 +815,7 @@ void backend_zmq_get_printer_status_response(
     status->error_key = state.error_key;
     status->error_category = state.error_category;
     status->error_detail = state.error_detail;
+    status->job_warning = live_job_warning(&state);
     status->flow_last_response = state.flow_last_response;
     status->flow_inflight = state.flow_inflight;
     status->flow_sent = state.flow_sent;

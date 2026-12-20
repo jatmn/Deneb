@@ -81,6 +81,8 @@
   "web.status.nozzle": "喷嘴",
   "web.status.bed": "热床",
   "web.status.progress": "打印进度",
+  "web.status.job_warning": "G-code 警告",
+  "web.status.job_advice": "已接受打印任务。再次打印此文件前，请检查切片设置。",
   "web.status.position": "位置",
   "web.status.no_print": "没有正在进行的打印",
   "web.status.idle": "空闲",
