@@ -22,8 +22,17 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
 
 #ifdef DENEB_IMAGE_ADMIN
 static char key[UPLOAD_KEY_LEN + 1];
+static int setup_complete;
+int api_auth_is_setup_complete(void) { return setup_complete; }
 void api_admin_execute(http_response_t *resp) { (void)resp; assert(0); }
 void api_admin_abandon(http_response_t *resp) { (void)resp; assert(0); }
+bool api_admin_prepare_reprint(const char *selection, api_print_upload_t *upload,
+                               http_response_t *resp)
+{
+    (void)selection; (void)upload; (void)resp;
+    assert(0);
+    return false;
+}
 #endif
 
 static deneb_sd_state_t storage = DENEB_SD_MISSING;
@@ -331,6 +340,15 @@ int main(void)
         assert(!close(pair[0]) && !close(pair[1]));
         assert(!enroll_attempts && ready_attempts == before + 2);
     }
+#ifdef DENEB_IMAGE_ADMIN
+    /* Refuse on headers, before a partial Web upload enrolls or leases a card. */
+    storage = DENEB_SD_READY;
+    start(pair);
+    assert(!enroll_attempts && !find_upload(pair[0]));
+    expect_status(pair[1], "403 Forbidden");
+    assert(!unlink(DENEB_ACTIVITY_PATH));
+    setup_complete = 1;
+#endif
     storage = DENEB_SD_MISSING;
     start(pair);
     assert(!find_upload(pair[0]));

@@ -11,6 +11,7 @@
 #include "upload_receipt.h"
 #include "print_job_file.h"
 #include "print_state_rules.h"
+#include <sys/stat.h>
 
 void api_print_job_get(const http_request_t *req, http_response_t *resp);
 void api_print_job_state_get(const http_request_t *req, http_response_t *resp);
@@ -44,6 +45,8 @@ typedef struct {
     char cloud_job_id[96];
     char owner[32];
     int ufp_normalized;
+    bool reprint;
+    struct stat original;
 } api_print_upload_t;
 
 /* Allocation units on a print volume that a staged file may use after the
