@@ -53,6 +53,8 @@
   "web.status.bed": "Bed",
   "web.status.progress": "Print Progress",
   "web.status.position": "Position",
+  "web.status.material": "Material",
+  "web.status.remaining": "Time left",
   "web.status.no_print": "No print active",
   "web.status.idle": "Idle",
   "web.status.printing": "Printing",

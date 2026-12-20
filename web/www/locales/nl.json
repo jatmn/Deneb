@@ -53,6 +53,8 @@
   "web.status.bed": "Printbed",
   "web.status.progress": "Afdrukvoortgang",
   "web.status.position": "Positie",
+  "web.status.material": "Materiaal",
+  "web.status.remaining": "Resterend",
   "web.status.no_print": "Geen actieve afdruk",
   "web.status.idle": "Inactief",
   "web.status.printing": "Bezig met afdrukken",

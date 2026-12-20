@@ -53,6 +53,8 @@
   "web.status.bed": "Bed",
   "web.status.progress": "Print Progress",
   "web.status.position": "Position",
+  "web.status.material": "M473r14l",
+  "web.status.remaining": "R3m41n1n6",
   "web.status.no_print": "No print active",
   "web.status.idle": "Idle",
   "web.status.printing": "Printing",

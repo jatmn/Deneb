@@ -53,6 +53,8 @@
   "web.status.bed": "Plateau",
   "web.status.progress": "Progression",
   "web.status.position": "Position",
+  "web.status.material": "Matériau",
+  "web.status.remaining": "Temps restant",
   "web.status.no_print": "Aucune impression en cours",
   "web.status.idle": "Au repos",
   "web.status.printing": "Impression",

@@ -195,6 +195,27 @@ Deneb.ui = {
         this.temperatureReadout(data, 'bed', data.bed);
     },
 
+    printDuration: function(seconds) {
+        if (!Number.isSafeInteger(seconds) || seconds <= 0) return '--:--';
+        return Math.floor(seconds / 3600) + ':' +
+            String(Math.floor(seconds / 60) % 60).padStart(2, '0') + ':' +
+            String(seconds % 60).padStart(2, '0');
+    },
+
+    updatePrintDetails: function(data) {
+        var active = this.controlsAvailable(data) &&
+            ['pre_print', 'printing', 'pausing', 'paused'].includes(data.status) &&
+            (data.native_active === true || (data.native_active === undefined &&
+                (data.is_printing === true || data.is_paused === true)));
+        var details = document.getElementById('print-details');
+        if (details && details.hidden === active) details.hidden = !active;
+        // These describe the running file, independently of the saved spool setting.
+        var material = active && typeof data.job_material === 'string' && data.job_material.trim();
+        this.readout('job-material', material || '--');
+        this.readout('time-total', this.printDuration(active && data.time_total));
+        this.readout('time-left', this.printDuration(active && data.time_left));
+    },
+
     updateStatusPage: function(data) {
         this.updateFault(data);
         this.updateTemperatures(data);
@@ -211,9 +232,7 @@ Deneb.ui = {
         var name = data.name || data.filename;
         if (!name && data.status === 'idle') name = Deneb.i18n.t('web.status.no_print', 'No print active');
         this.readout('filename', live && name ? name : '--');
-        var tl = data.time_left;
-        if (tl === undefined || tl === null) tl = data.time_total || 0;
-        this.readout('time-left', (live && tl > 0 ? this.formatTime(tl) : '--:--') + ' ' + Deneb.i18n.t('web.jobs.left', 'left'));
+        this.updatePrintDetails(data);
         var abort = document.getElementById('abort-print-btn');
         var disabled = !(data.is_printing || data.is_paused ||
             ((!live || data.status === 'heating') && data.native_stop_allowed));
@@ -510,7 +529,11 @@ Deneb.ui = {
                 '<div id="progress-text">--</div>' +
                 '<div id="filename">--</div>' +
                 '<div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>' +
-                '<div id="time-left">--:-- left</div>' +
+                '<dl id="print-details" hidden>' +
+                '<div><dt data-i18n="web.status.remaining">Remaining</dt><dd id="time-left">--:--</dd></div>' +
+                '<div><dt data-i18n="web.jobs.time_total">Total</dt><dd id="time-total">--:--</dd></div>' +
+                '<div><dt data-i18n="web.status.material">Material</dt><dd id="job-material" dir="auto">--</dd></div>' +
+                '</dl>' +
                 (Deneb.ramPreview ? '' : '<button class="btn-warn" id="abort-print-btn" disabled onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel Print</button>') +
                 '</div>' +
                 '<div class="card">' +

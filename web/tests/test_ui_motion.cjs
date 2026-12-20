@@ -154,6 +154,33 @@ context.Deneb.i18n.t = oldTranslate;
 ui.updateStatus({...running, heads: [{position: {x: 0}}]});
 assert.equal(fields['pos-x'].textContent, '0.0');
 assert.equal(fields['progress-text'].textContent, '40%');
+assert.match(ui.pages.status(), /<dl id="print-details" hidden>/);
+for (const id of ['print-details', 'time-total', 'job-material']) fields[id] = {hidden: true};
+const printingFile = {...running, native_active: true, job_material: '<b>PLA</b>', time_total: 3661, time_left: 9};
+for (const status of ['pre_print', 'printing', 'pausing', 'paused']) {
+    ui.updateStatus({...printingFile, status});
+    assert.equal(fields['print-details'].hidden, false);
+    assert.equal(fields['time-total'].textContent, '1:01:01');
+    assert.equal(fields['time-left'].textContent, '0:00:09');
+    assert.equal(fields['job-material'].textContent, '<b>PLA</b>');
+}
+ui.updateStatus({...running, time_left: undefined, time_total: 360000});
+assert.equal(fields['time-total'].textContent, '100:00:00');
+assert.equal(fields['time-left'].textContent, '--:--');
+assert.equal(fields['job-material'].textContent, '--');
+ui.updateStatus({...printingFile, time_total: -1, time_left: '3', job_material: {}});
+assert.equal(fields['time-total'].textContent, '--:--');
+assert.equal(fields['time-left'].textContent, '--:--');
+assert.equal(fields['job-material'].textContent, '--');
+for (const change of [{connected: false}, {native_active: false}, {status: 'idle'}, {status: 'aborting'},
+    {status: 'heating'}, {status: 'error'}, {has_error: true}, {serviceUnavailable: true}]) {
+    ui.updateStatus(printingFile);
+    ui.updateStatus({...printingFile, ...change});
+    assert.equal(fields['print-details'].hidden, true);
+    assert.equal(fields['job-material'].textContent, '--');
+    assert.equal(fields['time-total'].textContent, '--:--');
+    assert.equal(fields['time-left'].textContent, '--:--');
+}
 // Live updates also work in the read-only dashboard, which omits Stop.
 context.Deneb.ramPreview = true;
 assert.doesNotMatch(ui.pages.status(), /abort-print-btn/);
