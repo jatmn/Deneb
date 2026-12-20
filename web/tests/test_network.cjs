@@ -445,11 +445,23 @@ async function run() {
     }
     assert.equal(copies.length, 7);
     await client.usb(0, dir.name);
-    context.Deneb.api.put = (path, body, signal) => new Promise((resolve, reject) => {
-        signal.addEventListener('abort', () => reject(Error('timeout')));
-    });
+    // Exercise the production PUT helper all the way to the fetch boundary.
+    let saveSignal;
+    context.fetch = (url, options) => {
+        assert.equal(url, '/api/v1/deneb/admin/usb');
+        assert.equal(options.method, 'PUT');
+        saveSignal = options.signal;
+        return new Promise((resolve, reject) => {
+            saveSignal.addEventListener('abort', () => reject(Error('timeout')));
+        });
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/api.js'), 'utf8'), context);
     const stalled = usbList.row.print.onclick();
-    advance(30000);
+    assert.ok(saveSignal);
+    advance(29999);
+    assert.equal(saveSignal.aborted, false);
+    advance(1);
+    assert.equal(saveSignal.aborted, true);
     await stalled;
     assert.equal(result.textContent, 'web.usb.unknown');
     assert.equal(timers.size, 0);
