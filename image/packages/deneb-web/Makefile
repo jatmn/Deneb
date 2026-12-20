@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=deneb-web
 PKG_VERSION:=1
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=MPL-2.0 Zlib
 PKG_BUILD_FLAGS:=no-mips16
 
@@ -19,7 +19,9 @@ define Package/deneb-web
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Deneb web UI, API and discovery
-  DEPENDS:=+libzmq-nc +libpthread $(DENEB_ADMIN_DEPS) $(if $(DENEB_FULL_ADMIN),+libuci) lighttpd +lighttpd-mod-proxy +lighttpd-mod-mbedtls +px5g-mbedtls
+  DEPENDS:=+libzmq-nc +libpthread $(DENEB_ADMIN_DEPS) \
+    $(if $(DENEB_FULL_ADMIN),+libuci +@BUSYBOX_DEFAULT_UNZIP +@BUSYBOX_DEFAULT_FEATURE_UNZIP_CDF) \
+    lighttpd +lighttpd-mod-proxy +lighttpd-mod-mbedtls +px5g-mbedtls
 endef
 
 CMAKE_SOURCE_SUBDIR:=web

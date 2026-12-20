@@ -38,11 +38,15 @@ static bool ready(void)
     return !rc;
 }
 
-static void sample(const char *line, bool numbered)
+static void start_probe(void)
 {
     svc.last_status_probe_ms = 0;
     assert(deneb_print_service_poll_motion(&svc) >= 0);
     assert(svc.status.material_probe_ms > 0);
+}
+
+static void reply_to_probe(const char *line, bool numbered)
+{
     char packet[12] = "ok\n";
     if (numbered) {
         snprintf(packet, sizeof(packet), "o%02X20", svc.status.material_probe_sequence);
@@ -56,6 +60,12 @@ static void sample(const char *line, bool numbered)
     assert(!ready()); /* The position probe is still outstanding. */
     while (deneb_flow_inflight(&svc.flow))
         assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
+}
+
+static void sample(const char *line, bool numbered)
+{
+    start_probe();
+    reply_to_probe(line, numbered);
 }
 
 int main(void)
@@ -114,6 +124,22 @@ int main(void)
     svc.serial_ready = 0;
     assert(!ready());
     svc.serial_ready = 1;
+    /* A hangup must invalidate the sample even if the descriptor is
+     * usable again by the next request. */
+    assert(ready());
+    close(wire[1]);
+    assert(!ready());
+    close(wire[0]);
+    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
+    svc.serial.fd = wire[0];
+    assert(!ready());
+    /* A numbered reply to a probe from before a read error is too old. */
+    start_probe();
+    assert(write(wire[1], "\0\n", 2) == 2);
+    assert(deneb_print_service_poll_motion(&svc) < 0);
+    reply_to_probe(cold, true);
+    assert(!ready());
+    sample(cold, true);
     int lock = deneb_background_action_exclusive(DENEB_MAINTENANCE_LOCK);
     assert(lock >= 0 && ready());
     assert(send_frame("GCODE<[\"G28\"]", "maintenance active"));
@@ -125,6 +151,21 @@ int main(void)
     assert(deneb_background_action_exclusive(DENEB_MAINTENANCE_LOCK) < 0);
     assert(send_frame("GCODE<[\"M104 S200\"]", "maintenance active"));
     assert(!svc.job_active && !svc.gcode_queue_active && !svc.status.head_t_set);
+
+    /* The RPC can arrive before the normal motion tick. A blank line
+     * leaves the next bytes buffered, then only a partial line remains. */
+    assert(ready());
+    const char fault[] = "\nError:Thermal";
+    assert(write(wire[1], fault, sizeof(fault) - 1) == sizeof(fault) - 1);
+    assert(!ready());
+    assert(deneb_print_service_poll_motion(&svc) == 0);
+    assert(!ready());
+    assert(deneb_print_service_poll_motion(&svc) == 0);
+    assert(!ready());
+    const char rest[] = " runaway\n";
+    assert(write(wire[1], rest, sizeof(rest) - 1) == sizeof(rest) - 1);
+    assert(deneb_print_service_poll_motion(&svc) < 0);
+    assert(svc.status.fault && !ready());
     close(wire[1]);
     deneb_print_service_close(&svc);
     assert(!unlink(DENEB_MAINTENANCE_LOCK));

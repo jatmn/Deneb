@@ -4,8 +4,8 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=deneb-ui
 PKG_VERSION:=1
-PKG_RELEASE:=6
-PKG_LICENSE:=MPL-2.0 MIT Zlib
+PKG_RELEASE:=7
+PKG_LICENSE:=MPL-2.0 MIT Zlib OFL-1.1
 PKG_BUILD_FLAGS:=no-mips16
 
 include $(INCLUDE_DIR)/package.mk
@@ -51,6 +51,8 @@ define Package/deneb-ui/install
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/ui/locales/*.json $(1)/etc/deneb/locales/
 	# The update scan checks Deneb files with usign and this trusted key.
 	$(INSTALL_DATA) $(TOPDIR)/deneb-src/update-key.pub $(1)/usr/share/deneb/update-key.pub
+	$(if $(DENEB_FULL_ADMIN),if grep -aFq -- '--web-usb-updates' $(1)/usr/bin/deneb-ui; \
+		then touch $(1)/usr/share/deneb/usb-updates; fi)
 	$(if $(filter ON,$(DENEB_INSTALLED)),$(INSTALL_DIR) $(1)/mnt/sda1)
 endef
 

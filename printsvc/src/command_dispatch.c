@@ -10,13 +10,27 @@
 #include "service_context.h"
 #include "status_state.h"
 
+#include <poll.h>
 #include <string.h>
 #include <unistd.h>
+
+/* The RPC runs before the motion tick. Leave controller input to its
+ * normal reader, but never grant clearance over an unprocessed line. */
+static bool controller_quiet(deneb_print_service_t *svc)
+{
+    const deneb_serial_transport_t *serial = &svc->serial;
+    struct pollfd fd = {.fd = serial->fd, .events = POLLIN};
+    if (fd.fd < 0 || poll(&fd, 1, 0) < 0 || (fd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+        deneb_status_invalidate_probe(&svc->status);
+        return false;
+    }
+    return !fd.revents && !serial->rx_len && serial->rx_pending_pos == serial->rx_pending_len;
+}
 
 /* Called by the maintenance owner under the queue and maintenance locks.
  * Only an actual controller sample can authorize restart, never the
  * periodically republished status frame or an idle-looking boot state. */
-static bool cold_idle(const deneb_print_service_t *svc)
+static bool cold_idle(deneb_print_service_t *svc)
 {
     const deneb_status_t *s = &svc->status;
     long long now = deneb_service_context_monotonic_ms();
@@ -33,7 +47,8 @@ static bool cold_idle(const deneb_print_service_t *svc)
            s->head_t_set == 0 && s->bed_t_set == 0 && s->cold_report &&
            s->material_sample_ms > 0 && now >= s->material_sample_ms &&
            now - s->material_sample_ms < DENEB_STATUS_STALE_MS &&
-           deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT;
+           deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT &&
+           controller_quiet(svc);
 }
 
 int deneb_command_dispatch_handle(deneb_print_service_t *svc,
