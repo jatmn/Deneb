@@ -803,10 +803,10 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/print_string.c
         ../common/print/status_state.c
         ../common/print/system_language.c)
-    target_compile_definitions(deneb-screen-presentation-tests PRIVATE DENEB_IMAGE_STORAGE DENEB_USB_MEDIA
-        DENEB_IMAGE_ADMIN DENEB_ACTIVITY_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-activity")
+    target_compile_definitions(deneb-screen-presentation-tests PRIVATE DENEB_IMAGE_STORAGE DENEB_USB_MEDIA)
     target_include_directories(deneb-screen-presentation-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-screen-presentation-tests PRIVATE LOCALE_DIR="."
+        DENEB_IMAGE_ADMIN DENEB_ACTIVITY_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-activity"
         DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-pending.json")
     target_compile_options(deneb-screen-presentation-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-screen-presentation-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system
