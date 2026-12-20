@@ -173,6 +173,7 @@ static void collect(void)
 
 #define JOB DENEB_PRINT_JOB_SPOOL_DIR "/job.gcode"
 static int swap_during_rename;
+static bool read_only_after_exchange;
 
 static unsigned extracts;
 deneb_ufp_model_result_t __wrap_deneb_print_job_file_extract_ufp_model_gcode(
@@ -233,7 +234,20 @@ int __wrap_renameat2(int from, const char *src, int to, const char *dest, unsign
 {
     if (swap_during_rename && flags == RENAME_NOREPLACE)
         swap_volume();
-    return __real_renameat2(from, src, to, dest, flags);
+    int result = __real_renameat2(from, src, to, dest, flags);
+    if (!result && flags == RENAME_EXCHANGE && read_only_after_exchange)
+        storage = DENEB_SD_READ_ONLY;
+    return result;
+}
+
+int __real_renameat(int from, const char *src, int to, const char *dest);
+int __wrap_renameat(int from, const char *src, int to, const char *dest)
+{
+    if (storage == DENEB_SD_READ_ONLY) {
+        errno = EROFS;
+        return -1;
+    }
+    return __real_renameat(from, src, to, dest);
 }
 
 static void check_spool(int swap, bool existing)
@@ -273,7 +287,7 @@ static void check_spool(int swap, bool existing)
     if (swap == 1)
         swap_volume();
     swap_during_rename = swap == 2;
-    assert((api_upload_spool_publish(&upload) == 0) == !swap);
+    assert(api_upload_spool_publish(&upload) == (swap ? UPLOAD_PUBLISH_FAILED : UPLOAD_PUBLISHED));
     if (!swap) {
         assert(api_upload_spool_stage(&other) < 0);
         api_upload_spool_release(&other);
@@ -306,9 +320,8 @@ static void check_spool(int swap, bool existing)
     }
 }
 
-/* Make restoration impossible. Releasing the worker must still preserve
- * the original file for recovery and leave the blocking directory alone. */
-static void check_failed_restore(void)
+/* Both rejection paths must preserve the old file for recovery. */
+static void check_failed_restore(bool during_publish)
 {
     assert(!mkdir("card", 0700));
     api_print_upload_t upload = {
@@ -324,9 +337,17 @@ static void check_failed_restore(void)
     assert(fd >= 0 && !close(fd));
     int stage = open(upload.staged_directory, O_RDONLY | O_DIRECTORY);
     int spool = dup(upload.spool_fd);
-    assert(stage >= 0 && spool >= 0 && !api_upload_spool_publish(&upload));
-    assert(!unlink(JOB) && !mkdir(JOB, 0700));
-    assert(api_upload_spool_rollback(&upload) < 0);
+    assert(stage >= 0 && spool >= 0);
+    if (during_publish) {
+        read_only_after_exchange = true;
+        assert(api_upload_spool_publish(&upload) == UPLOAD_ROLLBACK_FAILED);
+        assert(storage == DENEB_SD_READ_ONLY);
+        read_only_after_exchange = false;
+    } else {
+        assert(!api_upload_spool_publish(&upload));
+        assert(!unlink(JOB) && !mkdir(JOB, 0700));
+        assert(api_upload_spool_rollback(&upload) < 0);
+    }
     api_upload_spool_release(&upload);
     char data[4];
     fd = openat(stage, "job", O_RDONLY);
@@ -335,7 +356,9 @@ static void check_failed_restore(void)
     const char *dir = strrchr(upload.staged_directory, '/');
     assert(dir && !unlinkat(spool, dir + 1, AT_REMOVEDIR));
     assert(!close(spool) && !close(upload.volume_fd));
-    assert(!rmdir(JOB) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
+    storage = DENEB_SD_READY;
+    assert(during_publish ? !unlink(JOB) : !rmdir(JOB));
+    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
 
 int main(void)
@@ -451,7 +474,8 @@ int main(void)
         check_spool(swap, false);
         check_spool(swap, true);
     }
-    check_failed_restore();
+    check_failed_restore(false);
+    check_failed_restore(true);
     assert(!unlink("lock") && !chdir("..") && !rmdir(tmp));
     return 0;
 }

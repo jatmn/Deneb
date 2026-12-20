@@ -97,11 +97,11 @@ int api_upload_spool_rollback(api_print_upload_t *upload)
     return -1;
 }
 
-int api_upload_spool_publish(api_print_upload_t *upload)
+upload_publish_result_t api_upload_spool_publish(api_print_upload_t *upload)
 {
 #ifdef DENEB_IMAGE_STORAGE
     if (!api_upload_spool_current(upload))
-        return -1;
+        return UPLOAD_PUBLISH_FAILED;
 #endif
     const char *name;
     int dir = destination(upload, &name);
@@ -112,16 +112,15 @@ int api_upload_spool_publish(api_print_upload_t *upload)
         if (errno != EEXIST || fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) ||
             !S_ISREG(st.st_mode) ||
             renameat2(AT_FDCWD, upload->staged_gcode, dir, name, RENAME_EXCHANGE))
-            return -1;
+            return UPLOAD_PUBLISH_FAILED;
         upload->replaced = true;
     }
 #ifdef DENEB_IMAGE_STORAGE
-    if (!api_upload_spool_current(upload)) {
-        api_upload_spool_rollback(upload);
-        return -1;
-    }
+    if (!api_upload_spool_current(upload))
+        return api_upload_spool_rollback(upload) < 0 ?
+            UPLOAD_ROLLBACK_FAILED : UPLOAD_PUBLISH_FAILED;
 #endif
-    return 0;
+    return UPLOAD_PUBLISHED;
 }
 
 void api_upload_spool_release(const api_print_upload_t *upload)

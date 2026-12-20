@@ -603,6 +603,12 @@ void api_print_job_release_upload(const api_print_upload_t *upload)
         unlink(upload->staged_thumbnail);
 }
 
+static upload_result_t cleanup_failed(http_response_t *resp)
+{
+    set_message_response(resp, 503, "Print file cleanup failed. Check storage.");
+    return UPLOAD_RETRYABLE;
+}
+
 upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
                                   http_response_t *resp)
 {
@@ -658,7 +664,11 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
         uuid = generated;
     }
 
-    if (!upload->reprint && api_upload_spool_publish(upload) < 0) {
+    upload_publish_result_t published = upload->reprint ? UPLOAD_PUBLISHED :
+        api_upload_spool_publish(upload);
+    if (published == UPLOAD_ROLLBACK_FAILED)
+        return cleanup_failed(resp);
+    if (published != UPLOAD_PUBLISHED) {
 #ifdef DENEB_IMAGE_STORAGE
         set_message_response(resp, 503, "Print storage unavailable");
 #else
@@ -688,10 +698,8 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
     if (result < 0) {
         fprintf(stderr, "deneb-api: failed to register print natively for %s\n",
                 storage->dest_path);
-        if (!upload->reprint && api_upload_spool_rollback(upload) < 0) {
-            set_message_response(resp, 503, "Print file cleanup failed. Check storage.");
-            return UPLOAD_RETRYABLE;
-        }
+        if (!upload->reprint && api_upload_spool_rollback(upload) < 0)
+            return cleanup_failed(resp);
         set_message_response(resp, validation_status_code > 0 ? validation_status_code : 503,
                              validation_message[0] ? validation_message : "Failed to start print");
         return UPLOAD_RETRYABLE;
