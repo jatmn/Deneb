@@ -380,7 +380,7 @@ if(DENEB_IMAGE_ADMIN)
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_ADMIN)
     target_sources(deneb-ui PRIVATE src/screens/screen_admin.c ../common/print/admin_settings.c)
     if(NOT DENEB_RAM_PREVIEW)
-        target_sources(deneb-ui PRIVATE src/screens/screen_sd_format.c)
+        target_sources(deneb-ui PRIVATE src/screens/screen_sd_format.c src/usb_jobs.c)
     endif()
     if(NOT CMAKE_CROSSCOMPILING)
         target_compile_definitions(deneb-ui PRIVATE DENEB_ADMIN_ROOT="/dev/null")
@@ -685,6 +685,19 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_link_libraries(deneb-usb-tests PRIVATE m pthread)
     add_test(NAME deneb-usb-tests COMMAND deneb-usb-tests)
+
+    add_executable(deneb-usb-jobs-tests tests/test_usb_jobs.c src/usb_jobs.c src/print_import.c
+        ../common/print/print_job_file.c ../common/print/print_job_review.c
+        ../common/print/sha256.c ../common/print/print_state_rules.c
+        ../common/print/print_string.c ../common/print/json_string.c ../common/print/json_field.c
+        ../common/print/pending_job_file.c)
+    target_include_directories(deneb-usb-jobs-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-usb-jobs-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_TEST_CMAKE="${CMAKE_COMMAND}"
+        DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local" DENEB_PENDING_JOB_PATH="pending.json")
+    target_compile_options(deneb-usb-jobs-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(deneb-usb-jobs-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs -Wl,--wrap=write)
+    add_test(NAME deneb-usb-jobs-tests COMMAND deneb-usb-jobs-tests)
+    set_tests_properties(deneb-usb-jobs-tests PROPERTIES TIMEOUT 30)
 
     add_executable(deneb-preview-tests tests/test_ram_preview.c src/screens/screen_admin.c
         src/screens/screen_set_material.c
