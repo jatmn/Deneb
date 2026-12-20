@@ -368,7 +368,10 @@ Deneb.saveAccess = function(body, done) {
     if (code && code.value) body.pairing_code = code.value.trim();
     return Deneb.api.post('/deneb/setup', body).then(function(data) {
         if (code) code.value = '';
-        if (data.token) Deneb.api.setToken(data.token, data.expires);
+        if (data.token) {
+            Deneb.api.setToken(data.token, data.expires);
+            Deneb.api.connectSSE();
+        }
         if (done) done();
     }).catch(function(error) {
         Deneb.ui.showError(error.message);

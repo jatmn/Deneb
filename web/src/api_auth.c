@@ -52,6 +52,7 @@ static char digest_username[64] = "operator";
 
 static session_token_t tokens[MAX_TOKENS];
 static int token_count = 0;
+static int session_reset_pending;
 
 static digest_nonce_t nonces[MAX_NONCES];
 static int nonce_count = 0;
@@ -405,13 +406,7 @@ int api_auth_add_session_token(const char *token, int expiry_days)
     return 0;
 }
 
-void api_auth_set_disabled(int disabled)
-{
-    auth_disabled = disabled;
-    save_config();
-}
-
-void api_auth_set_password(const char *password)
+static void set_password(const char *password)
 {
     /* SHA-256 hash for web UI login */
     char salt[24];
@@ -424,14 +419,28 @@ void api_auth_set_password(const char *password)
     }
 
     set_digest_credentials("operator", password);
+}
 
+void api_auth_apply_setup(int disabled, const char *password)
+{
+    if (password || disabled != api_auth_is_disabled()) {
+        memset(tokens, 0, sizeof(tokens));
+        token_count = 0;
+        nonce_count = 0;
+        session_reset_pending = 1;
+    }
+    if (password)
+        set_password(password);
+    auth_disabled = disabled;
+    setup_complete = 1;
     save_config();
 }
 
-void api_auth_set_setup_complete(void)
+int api_auth_take_session_reset(void)
 {
-    setup_complete = 1;
-    save_config();
+    int pending = session_reset_pending;
+    session_reset_pending = 0;
+    return pending;
 }
 
 int api_auth_check_password(const char *password)
