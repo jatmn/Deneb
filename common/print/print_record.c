@@ -3,6 +3,7 @@
 #include "print_record.h"
 #include "record_file.h"
 #include "sd_card.h"
+#include "sha256.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -10,6 +11,26 @@
 #include <unistd.h>
 
 #define RECORD_HEADER "deneb-print-record 1\n"
+
+void deneb_print_record_review(const deneb_print_record_t *r, char out[65])
+{
+    /* Strings in the on-card format are single lines. Exclude history_saved
+     * since a background history append doesn't change the interruption. */
+    char text[384];
+    int n = snprintf(text, sizeof(text), "%s\n%s\n%s\n%lld\n%lld\n%d\n%d\n%d",
+                     r->uuid, r->file, r->source, r->started_at, r->updated_at,
+                     r->progress_tenths, r->elapsed, r->time_total);
+    if (n < 0 || (size_t)n >= sizeof(text)) {
+        out[0] = '\0';
+        return;
+    }
+    deneb_sha256_t hash;
+    uint8_t digest[32];
+    deneb_sha256_init(&hash);
+    deneb_sha256_update(&hash, (const uint8_t *)text, (size_t)n);
+    deneb_sha256_final(&hash, digest);
+    deneb_sha256_hex(digest, out);
+}
 
 int deneb_print_record_save(int dir, const char *name, const deneb_print_record_t *r)
 {

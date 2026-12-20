@@ -468,7 +468,7 @@ static void test_manual_heat_not_recorded(void)
 }
 
 /* Recovery and dismissal only touch files. No command, motion or heat. */
-static void test_service_sends_nothing(void)
+static void test_service_sends_nothing(bool reviewed)
 {
     reset_dir();
     leave_interrupted_job();
@@ -501,8 +501,22 @@ static void test_service_sends_nothing(void)
     assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"G28\"]", reply, sizeof(reply)) != 0);
     assert(deneb_printsvc_ipc_handle_frame(&svc, "DISMISS_NOTICE<{\"x\":1}", reply,
                                            sizeof(reply)) != 0);
-    assert(deneb_printsvc_ipc_handle_frame(&svc, "DISMISS_NOTICE<{}", reply, sizeof(reply)) == 0);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "DISMISS_NOTICE<{\"review\":\"\"}", reply,
+                                           sizeof(reply)) != 0);
+    char id[65];
+    deneb_print_record_review(&svc.record.interrupted, id);
+    snprintf(frame, sizeof(frame), "DISMISS_NOTICE<{\"review\":\"%s\"}", id);
+    /* An action already in flight must not clear a replacement, even
+     * with the same file and job UUID. History retries are immaterial. */
+    svc.record.interrupted.updated_at++;
+    assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) != 0);
+    assert(strstr(reply, "stale") && svc.status.print_interrupted && svc.record.notice);
+    svc.record.interrupted.updated_at--;
+    svc.record.interrupted.history_saved = !svc.record.interrupted.history_saved;
+    const char *dismiss = reviewed ? frame : "DISMISS_NOTICE<{}";
+    assert(deneb_printsvc_ipc_handle_frame(&svc, dismiss, reply, sizeof(reply)) == 0);
     assert(strstr(reply, "ok") && !svc.status.print_interrupted);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) != 0);
     deneb_print_service_poll_record(&svc, 17000, 1700001016);
     assert(!exists(DENEB_PRINT_RECORD_INTERRUPTED));
     assert(deneb_printsvc_ipc_handle_frame(&svc, "DISMISS_NOTICE<{}", reply, sizeof(reply)) != 0);
@@ -533,7 +547,8 @@ int main(void)
     test_failed_revert_retried();
     test_older_notice_logged_first();
     test_manual_heat_not_recorded();
-    test_service_sends_nothing();
+    test_service_sends_nothing(false);
+    test_service_sends_nothing(true);
     reset_dir();
     assert(chdir("..") == 0 && rmdir(dir) == 0);
     puts("print record tests passed");

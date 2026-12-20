@@ -422,6 +422,52 @@ static void test_standalone_heat(void)
     assert(!deneb_print_req_is_manual_heating(svc.status.req));
 }
 
+static void test_frame_light_status(void)
+{
+    deneb_print_service_t svc;
+    deneb_backend_status_state_t state;
+    deneb_status_state_init(&state);
+    assert(state.frame_light_pct == -1);
+    char payload[1536], retained[128] = "", line[32], frame[64], reply[128];
+    deneb_print_service_init(&svc);
+    int initial = deneb_status_serialize_payload(&svc.status, payload, sizeof(payload));
+    assert(initial > 0 && !strstr(payload, "frameLightPct"));
+    for (int i = 0; i <= 100; ++i) {
+        deneb_print_service_init(&svc);
+        assert(deneb_gcode_format_frame_light(i, line, sizeof(line)) == 0);
+        snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", line);
+        assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) == 0);
+        assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+        assert(strstr(payload, "\"frameLightPct\":"));
+        assert(deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                             sizeof(retained), NULL, 42) == 0);
+        assert(state.frame_light_pct == i);
+    }
+    /* No earlier target survives a new snapshot without a usable report. */
+    const char *absent[] = {"{}", "{\"frameLightPct\":-1}", "{\"frameLightPct\":101}",
+                            "{\"frameLightPct\":\"bad\"}"};
+    for (size_t i = 0; i < sizeof(absent) / sizeof(absent[0]); i++) {
+        state.frame_light_pct = 50;
+        assert(deneb_status_state_apply_json(&state, NULL, absent[i], retained,
+                                             sizeof(retained), NULL, 43) == 0);
+        assert(state.frame_light_pct == -1);
+    }
+    deneb_status_init(&svc.status);
+    deneb_gcode_note_sent(&svc.status, "m142 W128 ; frame");
+    assert(svc.status.frame_light_pct == 50);
+    /* A small buffer must still carry the complete core status. */
+    assert(deneb_status_serialize_payload(&svc.status, payload, (size_t)initial + 1) == initial);
+    assert(!strstr(payload, "frameLightPct") && payload[initial - 1] == '}');
+    deneb_gcode_note_sent(&svc.status, "M104 S170");
+    assert(svc.status.frame_light_pct == 50 && svc.status.head_t_set == 170);
+    deneb_gcode_note_sent(&svc.status, "M142 w256");
+    assert(svc.status.frame_light_pct == -1);
+    deneb_gcode_note_sent(&svc.status, "M142 w0");
+    assert(svc.status.frame_light_pct == 0);
+    deneb_gcode_note_sent(&svc.status, "M142 w20.5");
+    assert(svc.status.frame_light_pct == -1);
+}
+
 static void test_gcode_control_policy(void)
 {
     deneb_print_service_t svc;
@@ -3209,12 +3255,14 @@ static void test_printer_status_response(void)
     assert(strcmp(json, "{\"GUID\":\"\",\"guid\":\"\","
                         "\"length_remaining\":-1}") == 0);
     assert(deneb_printer_status_response_format_um_led(
-               json, sizeof(json)) > 0);
+               35, json, sizeof(json)) > 0);
     assert(strcmp(json, "{\"hue\":0.0,\"saturation\":0.0,"
-                        "\"brightness\":100.0}") == 0);
+                        "\"brightness\":35.0}") == 0);
     assert(deneb_printer_status_response_format_um_led_brightness(
-               json, sizeof(json)) > 0);
-    assert(strcmp(json, "100") == 0);
+               0, json, sizeof(json)) > 0);
+    assert(strcmp(json, "0") == 0);
+    assert(deneb_printer_status_response_format_um_led(-1, json, sizeof(json)) < 0);
+    assert(deneb_printer_status_response_format_um_led_brightness(101, json, sizeof(json)) < 0);
     assert(deneb_printer_status_response_format_um_led_hue(
                json, sizeof(json)) > 0);
     assert(strcmp(json, "0") == 0);
@@ -9342,6 +9390,7 @@ int main(int argc, char **argv)
     test_command_reply_helpers();
     test_command_dispatch_policy();
     test_standalone_heat();
+    test_frame_light_status();
     test_gcode_control_policy();
     test_pause_resume_control_policy();
     test_command_audit_policy();
