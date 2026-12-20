@@ -58,6 +58,7 @@
   "print.space": "存储卡空间不足。",
   "print.page": "#",
   "storage.unavailable": "存储不可用。请检查存储卡并等待维护完成。",
+  "storage.preparing": "正在检查 microSD。空盘将进行设置。完成前不能关机或移除 microSD。请重新打开打印。",
   "print.start": "开始打印",
   "print.pause": "暂停",
   "print.resume": "继续",

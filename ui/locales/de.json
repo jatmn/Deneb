@@ -58,6 +58,7 @@
   "print.space": "Zu wenig Platz auf der Karte.",
   "print.page": "Seite",
   "storage.unavailable": "Speicher nicht verfügbar. Karte prüfen und Ende der Wartung abwarten.",
+  "storage.preparing": "Prüfe microSD. Leere Karte wird eingerichtet. Nicht ausschalten oder Karte entfernen. Drucken erneut öffnen.",
   "print.start": "Druck starten",
   "print.pause": "Pause",
   "print.resume": "Fortsetzen",

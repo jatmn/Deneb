@@ -138,6 +138,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"storage.failed", "Card not accepted. Check the card and try again."},
     {"storage.volume", "Cannot write to this card. Use another microSD card or back up your files before reformatting.\n4 GB minimum, 8 GB recommended."},
     {"storage.unavailable", "Storage unavailable. Check the card and wait for maintenance to finish."},
+    {"storage.preparing", "Checking the first microSD card. A blank card will be prepared. Keep power on and leave the card in. Reopen Print to check."},
     {"print.start", "Start Print"},
     {"print.stop", "Stop"},
     {"print.pause", "Pause"},
