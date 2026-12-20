@@ -355,8 +355,9 @@ async function settings() {
             assert.equal(url, '/deneb/setup');
             assert.equal(body.auth_required, false);
             saves++;
-            return {};
-        }
+            return {token: 'fixture', expires: Date.now() / 1000 + 600};
+        },
+        setToken() {}, connectSSE() {}
     };
     const first = app.loadSettings();
     assert.equal(toggle.disabled, true);
@@ -646,11 +647,16 @@ previewNavigation().catch(error => { console.error(error); process.exitCode = 1;
 
 async function jobsLogin() {
     const location = {protocol: 'https:', hash: '#/jobs'};
+    // An offline printer's clock can be months behind the browser.
+    const day = 86400;
+    let browser = Date.UTC(2026, 11, 20) / 1000;
+    const expires = browser - 90 * day + 30 * day;
     const password = {value: 'test'};
     const submit = {};
     const errors = [], streams = [], stored = new Map();
     const elements = {'login-password': password, 'login-submit': submit};
     const client = {
+        Date: {now: () => browser * 1000},
         window: {location},
         document: {addEventListener() {}, getElementById: id => elements[id]},
         localStorage: {
@@ -714,7 +720,7 @@ async function jobsLogin() {
         assert.equal(url, '/api/v1/deneb/auth');
         assert.equal(options.method, 'POST');
         assert.deepEqual(JSON.parse(options.body), {password: 'test'});
-        return {status: 200, ok: true, json: async () => ({token, expires: Date.now() / 1000 + 600})};
+        return {status: 200, ok: true, json: async () => ({token, expires})};
     };
     location.protocol = 'http:';
     password.value = 'test';
@@ -736,15 +742,64 @@ async function jobsLogin() {
     };
     assert.deepEqual((await app.api.get('/deneb/print_jobs')).history, ['restored']);
     const previous = app.api.sseSource;
+    let confirmed = false;
+    for (const [status, reply] of [[503, {outcome: 'rejected', message: 'Access unchanged'}],
+        [503, {outcome: 'unknown', message: 'Save unconfirmed'}], [200, {}],
+        [200, {token, expires: 0}], [200, {token, expires: 'bad'}]]) {
+        elements['pair-code'] = {value: 'fixture'};
+        client.fetch = async () => ({status, ok: status === 200, json: async () => reply});
+        await app.saveAccess({password: 'updated'}, () => { confirmed = true; });
+        assert.equal(confirmed, false);
+        assert.equal(errors.at(-1), reply.message || 'web.ssh.unknown');
+        assert.equal(elements['pair-code'].value, '');
+        assert.equal(stored.get('deneb_token'), token);
+        assert.equal(app.api.sseSource, previous);
+    }
     const replacement = 'b'.repeat(63);
     client.fetch = async (url, options) => {
         assert.equal(url, '/api/v1/deneb/setup');
         assert.equal(options.headers.Authorization, 'Bearer ' + token);
-        return {status: 200, ok: true, json: async () => ({token: replacement, expires: Date.now() / 1000 + 600})};
+        return {status: 200, ok: true, json: async () => ({token: replacement, expires})};
     };
     await app.saveAccess({password: 'updated'});
     assert.equal(stored.get('deneb_token'), replacement);
     assert.equal(previous.closed, true);
     assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
+
+    // Reload uses the browser's own cache clock. The printer can still
+    // revoke access sooner, for example when its service restarts.
+    function reload() {
+        app.api.disconnectSSE();
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/api.js'), 'utf8'), client);
+        app.api.connectSSE();
+    }
+    browser += day;
+    reload();
+    assert.equal(app.api.token, replacement);
+    assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
+    client.fetch = async () => ({status: 401});
+    await assert.rejects(app.api.get('/deneb/print_jobs'));
+    assert.equal(stored.has('deneb_token'), false);
+    assert.equal(location.hash, '#/login');
+
+    // First setup has no prior token to fall back to.
+    location.hash = '#/setup';
+    elements['setup-password'] = elements['setup-confirm'] = {value: 'first'};
+    elements['pair-code'] = {value: 'fixture'};
+    client.fetch = async (url, options) => {
+        assert.equal(url, '/api/v1/deneb/setup');
+        assert.equal(options.headers.Authorization, undefined);
+        assert.equal(JSON.parse(options.body).pairing_code, 'fixture');
+        return {status: 200, ok: true, json: async () => ({token, expires})};
+    };
+    app.setup(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(location.hash, '#/status');
+    assert.equal(stored.get('deneb_token'), token);
+    assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + token);
+    browser += 30 * day;
+    reload();
+    assert.equal(stored.has('deneb_token'), false);
+    assert.equal(streams.at(-1), '/api/v1/deneb/events');
 }
 jobsLogin().catch(error => { console.error(error); process.exitCode = 1; });
