@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 lv_font_t deneb_font_12;
@@ -22,6 +23,19 @@ const screen_ops_t screen_material = { .name = "menu.material" };
 static printer_state_t observed = { .connected = true };
 static unsigned sent_jobs, forbidden;
 static char sent_token[65];
+static char sent_path[ENTRY_PATH];
+
+static atomic_bool removed;
+bool usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *receipt)
+{
+    *receipt = (usb_print_mount_t){123, 456};
+    return !atomic_load(cancel);
+}
+bool usb_media_print_current(const usb_print_mount_t *receipt, int fd)
+{
+    return !atomic_load(&removed) && receipt->disk == 123 && receipt->mount == 456 && fd >= 0;
+}
+void usb_media_unpublish(void) {}
 
 /* Substitute only the approved card and its receipt. Listing and review
  * use real descriptors, including when a receipt or file is replaced. */
@@ -81,7 +95,8 @@ int backend_send_pending_instruction(const deneb_pending_job_file_t *shown, cons
 }
 int backend_send_reviewed_job(const char *path, const char *token)
 {
-    assert(!strcmp(path, selected_path));
+    assert(!strcmp(path, review_path()));
+    snprintf(sent_path, sizeof(sent_path), "%s", path);
     snprintf(sent_token, sizeof(sent_token), "%s", token);
     sent_jobs++;
     return 0;
@@ -580,7 +595,7 @@ static void check_folders(const char *pla)
     wait_for_files();
     click("model.ufp");
     click(locale_get("print.review"));
-    assert(shown(locale_get("print.archive")) && !shown(locale_get("print.start")));
+    assert(shown(locale_get("print.import")) && !shown(locale_get("print.start")));
     click(LV_SYMBOL_LEFT);
     click("match.gcode");
     click(locale_get("print.review"));
@@ -601,6 +616,174 @@ static void check_folders(const char *pla)
     screen_mgr_pop();
     assert(!unlink("usb/link") && !unlink("usb/Parts/Blue/match.gcode"));
     assert(!unlink("usb/Parts/Blue/model.ufp") && !rmdir("usb/Parts/Blue") && !rmdir("usb/Parts"));
+}
+
+/* Stop the worker at the second space check, after the real unzip call
+ * and metadata validation but before the file can become visible. */
+static atomic_bool hold_copy, copy_waiting;
+static int space_checks;
+static unsigned free_blocks = 257;
+int __wrap_fstatvfs(int fd, struct statvfs *fs)
+{
+    assert(fd >= 0);
+    if (++space_checks == 2 && atomic_load(&hold_copy)) {
+        atomic_store(&copy_waiting, true);
+        while (atomic_load(&hold_copy))
+            usleep(1000);
+    }
+    *fs = (struct statvfs){ .f_frsize = 4096, .f_bavail = free_blocks };
+    return 0;
+}
+
+static void write_archive(const char *model)
+{
+    write_text("3D/model.gcode", model);
+    assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/gear.ufp --format=zip 3D/model.gcode"));
+}
+
+static void begin_copy(bool pause)
+{
+    space_checks = 0;
+    atomic_store(&hold_copy, pause);
+    atomic_store(&copy_waiting, false);
+    if (!*selected_path)
+        click("gear.ufp");
+    click(locale_get("print.review"));
+    assert(shown("Parts/gear.ufp") && !shown(locale_get("print.start")));
+    click(locale_get("print.import"));
+    assert(copying && shown(locale_get("print.importing")));
+    if (pause) {
+        for (int i = 0; i < 5000 && !atomic_load(&copy_waiting) && !atomic_load(&copy.done); ++i)
+            usleep(1000);
+        assert(atomic_load(&copy_waiting));
+    }
+}
+
+static void finish_copy(const char *message)
+{
+    atomic_store(&hold_copy, false);
+    for (int i = 0; i < 5000 && copying; ++i) {
+        usleep(1000);
+        refresh_copy();
+    }
+    assert(!copying && (!message || shown(locale_get(message))));
+    if (message && !imported) {
+        assert(!shown(locale_get("print.start")));
+        click(LV_SYMBOL_LEFT);
+    }
+}
+
+static void check_import(void)
+{
+    unsigned before = sent_jobs;
+    const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/gear.gcode";
+    const char *model = ";FLAVOR:Griffin\n; nozzle_size: 0.6\nG1 X1\n";
+    assert(!mkdir("3D", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("local", 0700));
+    write_text("receipt", "approved");
+    write_archive(";PRINT.MAX.X:999\nG1 X1\n");
+    screen_mgr_push(&screen_print);
+    wait_for_files();
+    click("Parts");
+    wait_for_files();
+    begin_copy(false);
+    finish_copy("print.import_failed");
+    assert(access(path, F_OK));
+
+    /* Replacing even a valid archive requires a fresh listing. */
+    assert(!rename("usb/Parts/gear.ufp", "outside"));
+    write_archive(model);
+    begin_copy(false);
+    finish_copy("print.changed");
+    click(LV_SYMBOL_REFRESH);
+    wait_for_files();
+    click("Parts");
+    wait_for_files();
+
+    free_blocks = 256;
+    begin_copy(false);
+    finish_copy("print.space");
+    free_blocks = 257;
+    write_text(DENEB_PENDING_JOB_PATH, "pending");
+    begin_copy(false);
+    finish_copy("material.busy");
+    assert(!unlink(DENEB_PENDING_JOB_PATH));
+    int lock = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY);
+    assert(lock >= 0 && !flock(lock, LOCK_SH));
+    begin_copy(false);
+    finish_copy("material.busy");
+    close(lock);
+
+    begin_copy(true);
+    assert(deneb_pending_job_file_lock_empty_default() < 0);
+    click(LV_SYMBOL_LEFT);
+    assert(atomic_load(&copy.cancel) && shown("gear.ufp"));
+    finish_copy(NULL);
+    assert(!strcmp(screen_mgr_current_name(), "menu.print") && access(path, F_OK));
+    /* A same-length change after validation must not reach Saved jobs. */
+    begin_copy(true);
+    DIR *dir = opendir(DENEB_PRINT_JOB_SPOOL_DIR);
+    assert(dir);
+    struct dirent *entry;
+    while ((entry = readdir(dir)) && strncmp(entry->d_name, ".upload-", 8)) {}
+    assert(entry);
+    int stage = openat(dirfd(dir), entry->d_name, O_WRONLY | O_NOFOLLOW);
+    assert(stage >= 0 && pwrite(stage, "9", 1, strlen(model) - 2) == 1);
+    assert(!futimens(stage, (struct timespec[2]){{1, 0}, {1, 0}}));
+    assert(!close(stage) && !closedir(dir));
+    finish_copy("print.changed");
+    assert(access(path, F_OK));
+    begin_copy(true);
+    atomic_store(&removed, true);
+    finish_copy("print.changed");
+    atomic_store(&removed, false);
+    begin_copy(true);
+    assert(!rename("receipt", "original"));
+    write_text("receipt", "approved");
+    finish_copy("print.changed");
+    assert(access(path, F_OK) && !unlink("receipt") && !rename("original", "receipt"));
+    click(LV_SYMBOL_REFRESH);
+    wait_for_files();
+    click("Parts");
+    wait_for_files();
+
+    begin_copy(true);
+    write_text(path, "earlier job");
+    finish_copy("print.exists");
+    char data[128] = {0};
+    FILE *saved = fopen(path, "r");
+    assert(saved && fgets(data, sizeof(data), saved) && !strcmp(data, "earlier job"));
+    assert(!fclose(saved) && !unlink(path));
+
+    /* Back after commit but before LVGL polls keeps the copy and drops
+     * both the unpublished review and its volume lease. */
+    begin_copy(false);
+    for (int i = 0; i < 5000 && !atomic_load(&copy.done); ++i)
+        usleep(1000);
+    assert(atomic_load(&copy.done) && !copy.error);
+    int reader = copy.reader, volume = copy.card.volume;
+    assert(reader >= 0 && volume >= 0);
+    click(LV_SYMBOL_LEFT);
+    finish_copy(NULL);
+    assert(!strcmp(screen_mgr_current_name(), "menu.print") && sent_jobs == before);
+    assert(fcntl(reader, F_GETFD) < 0 && errno == EBADF);
+    assert(fcntl(volume, F_GETFD) < 0 && errno == EBADF);
+    assert(!unlink(path));
+
+    begin_copy(false);
+    finish_copy("print.start");
+    assert(imported && shown("deneb-uploads/gear.gcode") && sent_jobs == before);
+    saved = fopen(path, "r");
+    assert(saved && fread(data, 1, sizeof(data), saved) == strlen(model) &&
+           !memcmp(data, model, strlen(model)) && !fclose(saved));
+    click(locale_get("print.start"));
+    assert(sent_jobs == before && shown(locale_get("print_conflict.continue")));
+    click(locale_get("print_conflict.continue"));
+    assert(sent_jobs == before + 1 && !strcmp(sent_path, path) && strlen(sent_token) == 64);
+    assert(shown("gear.ufp") && !strcmp(selected_path, "usb/Parts/gear.ufp"));
+    screen_mgr_pop();
+    assert(!unlink("usb/Parts/gear.ufp") && !rmdir("usb/Parts") && !unlink("outside"));
+    assert(!unlink("3D/model.gcode") && !rmdir("3D") && !unlink("receipt"));
+    assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("local"));
 }
 
 static void check_saved_jobs(void)
@@ -761,6 +944,7 @@ static void check_pages(const char *dir)
     screen_mgr_pop();
     check_folders(pla);
     check_saved_jobs();
+    check_import();
     assert(forbidden == 0);
     free(red.data);
     const char *names[] = { "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",

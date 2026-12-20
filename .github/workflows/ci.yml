@@ -593,6 +593,8 @@ jobs:
           packages=()
           if [ "$COMPONENT" = web-dfsvc ]; then
             packages+=(bzip2 libzmq3-dev lighttpd lighttpd-mod-openssl openssl unzip)
+          elif [ "$COMPONENT" = ui ]; then
+            packages+=(unzip)
           fi
           if ! command -v cmake >/dev/null; then
             packages+=(cmake)
