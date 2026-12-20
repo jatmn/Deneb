@@ -4,8 +4,8 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=deneb-ui
 PKG_VERSION:=1
-PKG_RELEASE:=6
-PKG_LICENSE:=MPL-2.0 MIT Zlib
+PKG_RELEASE:=7
+PKG_LICENSE:=MPL-2.0 MIT Zlib OFL-1.1
 PKG_BUILD_FLAGS:=no-mips16
 
 include $(INCLUDE_DIR)/package.mk

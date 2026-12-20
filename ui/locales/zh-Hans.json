@@ -54,7 +54,7 @@
   "storage.changed": "存储卡已更换。未清除数据。请关机并重新插入已确认的 microSD 卡。",
   "storage.empty": "空卡。此版本无法设置此卡。请关机并更换存储卡。\n要求 4 GB 以上，8 GB 较好。",
   "storage.volume": "无法写入。请换卡，或在重设存储卡格式前另存文件。\n要求 4 GB 以上，8 GB 较好。",
-  "storage.replace": "存储卡已更换。可使用此卡并保持原有文件。",
+  "storage.replace": "存储卡已更换。使用此卡并保留原有文件？",
   "storage.use": "使用此卡",
   "storage.failed": "存储卡确认失败。请检查存储卡并重试。",
   "storage.reformat": "存储卡已更换。请先另存文件再重设存储卡格式，或使用另一存储卡。",
