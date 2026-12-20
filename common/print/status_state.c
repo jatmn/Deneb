@@ -194,6 +194,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
               payload.error_category);
     copy_text(state->error_detail, sizeof(state->error_detail),
               payload.error_detail);
+    copy_text(state->job_warning, sizeof(state->job_warning), payload.job_warning);
     copy_text(state->flow_last_response, sizeof(state->flow_last_response),
               payload.flow_last_response);
     state->pcb_id = payload.pcb_id;
