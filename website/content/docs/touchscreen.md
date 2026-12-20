@@ -190,9 +190,9 @@ image yet. Where it looks is still to be decided.
 
 On the installed build, open **Settings → Touch sounds** and choose **on**
 or **off** for brief tones on taps, swipes and slider moves. The check mark
-shows the setting read back from storage. Tap **Refresh** to check a change
-made from the Web UI or an unconfirmed save. Sounds start off after
-installation or a factory reset. The setting survives a restart.
+shows the setting read back from storage. If a save is unconfirmed, tap
+**Refresh** to check the saved setting. Sounds start off after installation
+or a factory reset. The setting survives a restart.
 
 In the installed build, **Settings → Access and storage → Reformat
 microSD** opens a red warning: formatting erases the whole card, including
