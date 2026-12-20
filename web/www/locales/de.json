@@ -51,6 +51,8 @@
   "web.wifi.reload": "Gespeichert, aber WLAN konnte nicht neu gestartet werden. Drucker prüfen.",
   "web.wifi.unconfirmed": "Speichern nicht bestätigt. Vor erneutem Versuch den Drucker prüfen.",
   "web.diagnostics": "Bereinigte Diagnosedaten herunterladen",
+  "web.sound.label": "Berührungstöne",
+  "web.sound.help": "Kurze Töne beim Tippen, Wischen und Verschieben von Reglern am Drucker.",
   "web.ssh.allow": "SSH-Anmeldung erlauben",
   "web.release.check": "Nach Update suchen",
   "web.release.info": "Einmalige Anfrage an deneb3d.dev ohne Installation.",

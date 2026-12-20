@@ -695,6 +695,11 @@ Deneb.ui = {
                 '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
                 '</div>' +
                 (Deneb.network ? Deneb.network.controls() : "") +
+                '<section class="card" id="sound-card" hidden>' +
+                '<div class="toggle"><span id="sound-label" data-i18n="web.sound.label">Touch sounds</span>' +
+                '<button id="sound-toggle" disabled aria-pressed="false" aria-labelledby="sound-label" onclick="Deneb.saveTouchSound()"></button></div>' +
+                '<p data-i18n="web.sound.help">Play a short tone for taps, swipes and slider changes on the printer.</p>' +
+                '<p id="sound-result" role="status"></p></section>' +
                 '<section class="card" id="ssh-card" hidden>' +
                 '<div class="card-title">SSH</div>' +
                 '<div class="toggle">' +

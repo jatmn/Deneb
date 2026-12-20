@@ -115,6 +115,8 @@ Deneb.loadSettings = function() {
     toggle.disabled = true;
     retry.hidden = true;
     var ssh = document.getElementById('ssh-card');
+    var sound = document.getElementById('sound-card');
+    if (sound) sound.hidden = true;
     var restart = document.getElementById('restart-card');
     if (restart) restart.hidden = true;
     var release = document.getElementById('release-card');
@@ -141,6 +143,14 @@ Deneb.loadSettings = function() {
         if (release) release.hidden = data.release_check !== true;
         return Deneb.api.get('/deneb/admin').then(function(state) {
             if (!current()) return;
+            if (sound && typeof state.touch_sound === 'boolean') {
+                var buttonSound = document.getElementById('sound-toggle');
+                buttonSound.setAttribute('aria-pressed', String(state.touch_sound));
+                buttonSound.disabled = false;
+                sound.hidden = false;
+            } else if (state.touch_sound === null) {
+                retry.hidden = false;
+            }
             if (restart && state.restart === true) {
                 restart.hidden = false;
                 Deneb.updateRestart();
@@ -239,6 +249,31 @@ Deneb.restartPrinter = function() {
     }).finally(function() {
         Deneb.restartBusy = false;
         Deneb.updateRestart();
+    });
+};
+
+Deneb.saveTouchSound = function() {
+    var card = document.getElementById('sound-card');
+    var toggle = document.getElementById('sound-toggle');
+    if (!card || card.hidden || !toggle || toggle.disabled || Deneb.savingAccess ||
+            window.location.protocol !== 'https:') return;
+    var result = document.getElementById('sound-result');
+    var enabled = toggle.getAttribute('aria-pressed') !== 'true';
+    var controller = new window.AbortController();
+    var timer = window.setTimeout(function() { controller.abort(); }, 10000);
+    Deneb.settingsRead++;
+    Deneb.savingAccess = toggle.disabled = true;
+    result.textContent = Deneb.i18n.t('web.files.busy');
+    return Deneb.api.put('/deneb/admin/touch-sound', enabled ? 'on' : 'off', controller.signal).then(function(data) {
+        if (!data || data.saved !== true || data.touch_sound !== enabled) throw Error();
+        result.textContent = Deneb.i18n.t('web.ssh.saved');
+    }).catch(function(error) {
+        result.textContent = Deneb.i18n.t(error && error.rejected ? 'web.settings.retry' : 'web.ssh.unknown');
+    }).finally(function() {
+        window.clearTimeout(timer);
+        Deneb.savingAccess = false;
+        // Read the shared preference again. An ambiguous write is never replayed.
+        return Deneb.loadSettings();
     });
 };
 
