@@ -46,6 +46,15 @@ static char previous_host[128];
 static struct timespec name_changed;
 static int previous_link;
 
+static void show_link(int live)
+{
+    if (previous_link != live) {
+        lv_label_set_text(cloud, locale_get(live ? "digital_factory.status_connected" : "home.no_link"));
+        lv_obj_set_style_text_color(cloud, lv_color_hex(live ? UI_COLOR_OK : UI_COLOR_TEXT_DIM), 0);
+        previous_link = live;
+    }
+}
+
 static void refresh_home(void)
 {
     /* Check the committed name and kernel hostname without spawning uci
@@ -62,12 +71,7 @@ static void refresh_home(void)
         snprintf(previous_host, sizeof(previous_host), "%s", host);
         name_changed = changed;
     }
-    int live = digital_factory_link_live();
-    if (previous_link != live) {
-        lv_label_set_text(cloud, locale_get(live ? "digital_factory.status_connected" : "home.no_link"));
-        lv_obj_set_style_text_color(cloud, lv_color_hex(live ? UI_COLOR_OK : UI_COLOR_TEXT_DIM), 0);
-        previous_link = live;
-    }
+    show_link(digital_factory_link_live());
 }
 
 static lv_obj_t *shortcut(lv_obj_t *row, const screen_ops_t *target)
@@ -154,3 +158,21 @@ const screen_ops_t screen_home = {
     .refresh_period_ms = 500,
 #endif
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(HOME_SHORTCUTS)
+/* Capture the installed layout without reading a host name or cloud report,
+ * even when another catalog page pops back to Home. */
+static lv_obj_t *home_example_create(void)
+{
+    lv_obj_t *screen = home_create();
+    lv_label_set_text(printer, "Studio west");
+    show_link(false);
+    return screen;
+}
+
+const screen_ops_t screen_home_example = {
+    .name = "app.name",
+    .create = home_example_create,
+    .destroy = home_destroy,
+};
+#endif

@@ -7,7 +7,7 @@ This file is the host-renderer capture procedure. Screenshots are written to
 `BACKEND_COMM_STUB=ON`. They are deterministic layout references with stub
 data, not live printer photos.
 
-The Home screen uses the capture slug `status` and the filename `status.png`.
+The root menu uses `home`. The print status view, titled Home, uses `status`.
 See [capture provenance](evidence/TOUCHSCREEN_CAPTURES_2026-12-13.md) for
 the original 21 images. The Set Material brand and color views now use the
 interactive RAM preview with sample profiles. The Review print capture
@@ -23,6 +23,12 @@ cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/ci-ui --parallel
 shots=$(mktemp -d)
 build/ci-ui/deneb-ui --lang en --screenshot-dir "$shots"
+# Replace Home with the installed shortcuts and a fixed example identity.
+cmake -S ui -B build/catalog-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release \
+    -DDENEB_IMAGE_ADMIN=ON -DDENEB_IMAGE_BOOT=ON -DDENEB_IMAGE_STORAGE=ON \
+    -DDENEB_STATUS_ONLY=OFF -DDENEB_RAM_PREVIEW=OFF
+cmake --build build/catalog-ui --parallel --target deneb-ui
+build/catalog-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen home
 sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
 rm -rf "$shots"
 ```
