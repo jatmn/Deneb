@@ -1038,6 +1038,38 @@ touch changed
     assert.equal(second.status, 200);
     const otherSession = { Authorization: 'Bearer ' + JSON.parse(second.data).token };
     const next = JSON.stringify({ password: randomBytes(16).toString('hex') });
+    const clock = path.join(root, 'login-clock-ms');
+    const advanceTo = ms => fs.writeFileSync(clock, String(ms));
+    const signIn = value => request(true, auth, 'POST', value, web);
+    async function fourFailures() {
+        for (let i = 0; i < 4; ++i)
+            assert.equal((await signIn(next)).status, 401);
+    }
+    async function limited(value, seconds) {
+        const reply = await signIn(value);
+        assert.equal(reply.status, 429);
+        assert.equal(reply.headers['retry-after'], String(seconds));
+        assert.equal(reply.headers['cache-control'], 'no-store');
+        assert.equal(JSON.parse(reply.data).retry_after, seconds);
+        assert.equal(JSON.parse(reply.data).token, undefined);
+    }
+    advanceTo(1000);
+    await fourFailures();
+    advanceTo(61000); // Old failures expire. A successful sign-in resets the count too.
+    await fourFailures();
+    assert.equal((await signIn(body)).status, 200);
+    assert.equal((await signIn('{}')).status, 400);
+    await fourFailures();
+    await limited(next, 15);
+    assert.equal((await request(false, cluster)).status, 200);
+    assert.equal((await request(true, '/api/v1/print_job/state', 'PUT', 'abort', { ...web, ...session })).status, 200);
+    assert.match(commands(), /ABORT\n$/);
+    advanceTo(75999);
+    await limited(body, 1); // Even a correct password waits, without extending the deadline.
+    advanceTo(76000);
+    assert.equal((await signIn(body)).status, 200);
+    await fourFailures();
+    await limited(next, 15);
     assert.equal((await request(true, setup, 'POST', next, web)).status, 401);
     fs.writeFileSync(path.join(root, 'short-random-read'), '');
     const failedChange = await request(true, setup, 'POST', next, { ...web, ...session });
@@ -1046,6 +1078,7 @@ touch changed
     assert.equal((await request(true, jobs, 'GET', '', session)).status, 200);
     assert.equal((await request(true, jobs, 'GET', '', otherSession)).status, 200);
     assert.equal(event.res.destroyed, false);
+    await limited(body, 15); // A refused access change cannot reset the limit.
 
     const changed = await request(true, setup, 'POST', next, { ...web, ...session });
     assert.equal(changed.status, 200);
@@ -1056,6 +1089,7 @@ touch changed
     assert.equal((await request(true, jobs, 'GET', '', replacement)).status, 200);
     assert.equal((await request(true, auth, 'POST', body, web)).status, 401);
     assert.equal((await request(true, auth, 'POST', next, web)).status, 200);
+    fs.unlinkSync(clock);
     await until(() => event.res.destroyed, 'prior live status feed stayed open');
 
     // Restoring password protection must not restore tokens issued before

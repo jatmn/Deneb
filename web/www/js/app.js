@@ -506,16 +506,36 @@ Deneb.signIn = function() {
     submit.disabled = true;
     var body = {password: password.value};
     password.value = '';
+    var waiting = false;
     return Deneb.api.post('/deneb/auth', body).then(function(data) {
         if (submit !== document.getElementById('login-submit')) return;
         if (!Deneb.acceptSession(data)) throw Error();
         window.location.hash = Deneb.api.afterLogin || '#/status';
         Deneb.api.afterLogin = null;
-    }).catch(function() {
-        if (submit === document.getElementById('login-submit'))
+    }).catch(function(error) {
+        if (submit !== document.getElementById('login-submit')) return;
+        var wait = document.getElementById('login-wait');
+        if (!wait || !error.retryAfter) {
             Deneb.ui.showError(Deneb.i18n.t('web.login.failed', 'Sign-in failed. Check your password and connection.'));
+            return;
+        }
+        waiting = true;
+        var deadline = performance.now() + error.retryAfter * 1000;
+        function update() {
+            if (submit !== document.getElementById('login-submit')) return;
+            var remaining = deadline - performance.now();
+            if (remaining <= 0) {
+                wait.textContent = '';
+                submit.disabled = false;
+                return;
+            }
+            wait.textContent = Deneb.i18n.t('web.login.wait', 'Too many attempts. Try again in {seconds} s.')
+                .replace('{seconds}', Math.ceil(remaining / 1000));
+            setTimeout(update, Math.min(1000, remaining));
+        }
+        update();
     }).finally(function() {
-        submit.disabled = false;
+        if (!waiting) submit.disabled = false;
     });
 };
 

@@ -133,6 +133,7 @@
   "web.login.submit": "Sign in",
   "web.login.https": "Use HTTPS to sign in.",
   "web.login.failed": "Sign-in failed. Check your password and connection.",
+  "web.login.wait": "Too many attempts. Try again in {seconds} s.",
   "web.setup.subtitle": "Set up access to your printer web interface",
   "web.setup.password": "Choose a password",
   "web.setup.confirm": "Confirm password",

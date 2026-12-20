@@ -862,6 +862,32 @@ async function jobsLogin() {
     assert.equal(submit.disabled, false);
     assert.deepEqual(errors, ['web.login.failed']);
 
+    const wait = elements['login-wait'] = {};
+    app.i18n.t = (key, fallback) => key === 'web.login.wait' ? fallback : key;
+    let elapsed = 0, retries = 0, tick;
+    client.performance = {now: () => elapsed};
+    client.setTimeout = fn => { tick = fn; };
+    client.fetch = async () => {
+        retries++;
+        return {status: 429, ok: false, json: async () => ({retry_after: 15})};
+    };
+    password.value = 'test';
+    await app.signIn();
+    assert.match(app.ui.pages.login(), /id="login-wait"/);
+    assert.equal(password.value, '');
+    assert.equal(submit.disabled, true);
+    assert.match(wait.textContent, /15/);
+    password.value = 'test';
+    app.signIn();
+    elapsed = 14200;
+    tick();
+    assert.match(wait.textContent, /\b1\b/);
+    elapsed = 15000;
+    tick();
+    assert.equal(submit.disabled, false);
+    assert.equal(wait.textContent, '');
+    assert.equal(retries, 1, 'never resubmit a password when the timer expires');
+
     let posts = 0;
     const token = 'a'.repeat(63);
     client.fetch = async (url, options) => {

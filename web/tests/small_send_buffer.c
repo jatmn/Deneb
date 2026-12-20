@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "backend_zmq.h"
@@ -15,6 +16,22 @@
 #include "pending_job_file.h"
 #include "print_job_file.h"
 #include "upload_receipt.h"
+
+/* Advance only the boot clock in the Web sign-in scenario. Leave the
+ * event loop's monotonic timeouts and real-time token expiration alone. */
+int __real_clock_gettime(clockid_t, struct timespec *);
+int __wrap_clock_gettime(clockid_t id, struct timespec *now)
+{
+    FILE *file = id == CLOCK_BOOTTIME ? fopen("login-clock-ms", "r") : NULL;
+    if (!file)
+        return __real_clock_gettime(id, now);
+    long ms;
+    if (fscanf(file, "%ld", &ms) != 1)
+        _exit(1);
+    fclose(file);
+    *now = (struct timespec){ .tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000 };
+    return 0;
+}
 
 ssize_t __real_getrandom(void *, size_t, unsigned);
 ssize_t __wrap_getrandom(void *buf, size_t len, unsigned flags)

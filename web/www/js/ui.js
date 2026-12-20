@@ -749,7 +749,8 @@ Deneb.ui = {
             return '<form class="card setup-page" onsubmit="event.preventDefault(); Deneb.signIn()">' +
                 '<h1 data-i18n="web.login.submit">Sign in</h1>' +
                 '<label for="login-password" data-i18n="web.login.password">Web password</label>' +
-                '<input type="password" class="input" id="login-password" required autocomplete="current-password">' +
+                '<input type="password" class="input" id="login-password" required autocomplete="current-password" aria-describedby="login-wait">' +
+                '<div role="timer" id="login-wait"></div>' +
                 '<button type="submit" id="login-submit" class="btn-primary btn-block" data-i18n="web.login.submit">Sign in</button>' +
                 '</form>';
         },

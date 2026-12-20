@@ -249,11 +249,8 @@ void api_deneb_auth_post(const http_request_t *req, http_response_t *resp)
         return;
     }
 
-    if (!api_auth_check_password(password)) {
-        resp->status_code = 401;
-        api_http_set_body_str(resp, "{\"message\":\"Invalid password\"}");
+    if (!api_auth_check_password(password, resp))
         return;
-    }
 
     char token[64];
     if (!generate_token(token, resp))

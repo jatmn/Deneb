@@ -133,6 +133,7 @@
   "web.login.submit": "Se connecter",
   "web.login.https": "Utilisez HTTPS pour vous connecter.",
   "web.login.failed": "Échec de la connexion. Vérifiez le mot de passe et la connexion réseau.",
+  "web.login.wait": "Trop de tentatives. Réessayez dans {seconds} s.",
   "web.setup.subtitle": "Configurer l’accès à l’interface Web de l’imprimante",
   "web.setup.password": "Choisir un mot de passe",
   "web.setup.confirm": "Confirmer le mot de passe",
