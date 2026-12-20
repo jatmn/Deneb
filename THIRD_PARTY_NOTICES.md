@@ -46,6 +46,12 @@ See docs/SOURCE_PROVENANCE.md for the audited source boundary.
 - This checker runs on the build host only. It is not part of a `.deneb`
   package, the get-started image, or the printer about/legal screen.
 
+### Optional Web browser tests
+
+[Playwright and Playwright Core](docs/SOURCE_PROVENANCE.md) 1.66.1
+(Apache-2.0) drive the optional host tests. Deneb distributes neither
+the test tools nor their separately installed browser binaries.
+
 ### LVGL
 
 - Component: LVGL runtime subset
