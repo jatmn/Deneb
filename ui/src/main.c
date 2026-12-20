@@ -59,7 +59,7 @@ extern const screen_ops_t screen_digital_factory;
 extern const screen_ops_t screen_frame_lighting;
 extern const screen_ops_t screen_factory_reset;
 extern const screen_ops_t screen_about;
-extern const screen_ops_t screen_error;
+extern const screen_ops_t screen_error_example;
 extern const screen_ops_t screen_print_conflict;
 extern const screen_ops_t screen_notice;
 void frame_lighting_schedule_saved_apply(void);
@@ -316,9 +316,8 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"frame-lighting", &screen_frame_lighting, NULL, NULL, NULL},
         {"factory-reset", &screen_factory_reset, NULL, NULL, NULL},
         {"about", &screen_about, NULL, NULL, NULL},
-        {"error", &screen_error, "ER999",
-         "Example blocking printer error shown for catalog reference.",
-         "Resolve the condition, then confirm on the printer."},
+        {"error", &screen_error_example, "ER203  thermal_fault",
+         "Error:BED_MAXTEMP_ERROR", "error.bed"},
     };
 
     if (only_slug && strcmp(only_slug, "all") == 0)
