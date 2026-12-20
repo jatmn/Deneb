@@ -27,6 +27,9 @@ static int fixture_SYS_pidfd_open(pid_t pid, unsigned flags)
     return syscall(SYS_pidfd_open, pid, flags);
 }
 static int fixture_SYS_umount2(const char *path, int flags);
+static int fixture_SYS_open_tree(int fd, const char *path, unsigned flags);
+static int fixture_SYS_statx(int fd, const char *path, int flags, unsigned mask, void *result);
+static int fixture_unmount(const char *path, int flags);
 static int fixture_SYS_fsopen(const char *type, unsigned flags);
 static int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *value, int aux);
 static int fixture_SYS_fsmount(int fd, unsigned flags, unsigned attr);
@@ -43,11 +46,10 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
 #define fsync fixture_sync
 #define linkat fixture_link
 #include "../../common/print/sd_card.c"
-#undef syscall
+#define umount2 fixture_unmount
 #undef read
 #undef linkat
 #undef fsync
-#undef fstat
 #undef fstatat
 
 /* Compile the Linux executor but use only the regular-file table writer
@@ -58,6 +60,10 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
 #define P1 SD_SYS "/mmcblk0p1"
 #define P2 SD_SYS "/mmcblk0p2"
 #define CID SD_SYS "/device/cid"
+
+#undef syscall
+#undef umount2
+#undef fstat
 
 static int swap_during_write;
 static int competing_writer;
@@ -898,6 +904,71 @@ static void check_mount(void)
     assert(deneb_sd_prepare() == DENEB_SD_READY && logs);
 }
 
+static enum { BUSY_DATA, NEW_MOUNT, NEW_CARD, OCCUPIED, NO_CLONE } detach_case;
+static int detach_lock, unmounts;
+static uint64_t data_mount = 100;
+
+static int fixture_SYS_open_tree(int fd, const char *path, unsigned flags)
+{
+    struct stat st, target;
+    assert(!*path && flags == (OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | AT_EMPTY_PATH));
+    assert(!fstat(fd, &st) && !stat(SD_DATA "/deneb-logs", &target) && st.st_ino == target.st_ino);
+    return detach_case == NO_CLONE ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 0);
+}
+
+static int fixture_SYS_statx(int fd, const char *path, int flags, unsigned mask, void *result)
+{
+    struct stat data;
+    assert(!*path && flags == AT_EMPTY_PATH && mask == STATX_MNT_ID_UNIQUE);
+    assert(!fixture_stat(fd, &data) && data.st_dev == mounted);
+    *(format_statx_t *)result = (format_statx_t){.stx_mask = mask, .stx_mnt_id = data_mount};
+    return 0;
+}
+
+static int fixture_unmount(const char *path, int flags)
+{
+    assert(holds_lock(detach_lock) && flags == UMOUNT_NOFOLLOW);
+    if (++unmounts == 1) {
+        assert(!strcmp(path, SD_DATA "/deneb-logs") && logs == makedev(179, 1));
+        assert(!rename(path, volume_path[1]) && !mkdir(path, 0700));
+        logs = 0;
+        return 0;
+    }
+    assert(unmounts == 2 && !strcmp(path, SD_DATA));
+    if (detach_case == NEW_MOUNT)
+        ++data_mount; /* same device and root inode, different mount */
+    if (detach_case == NEW_CARD)
+        put(SD_SYS "/diskseq", "13");
+    if (detach_case == OCCUPIED)
+        put(SD_DATA "/deneb-logs/keep", "never cover");
+    errno = EBUSY;
+    return -1;
+}
+
+static void check_busy_detach(void)
+{
+    deneb_sd_layout_t layout;
+    for (detach_case = BUSY_DATA; detach_case <= NO_CLONE; ++detach_case) {
+        unmounts = 0;
+        assert(offer_format(&layout));
+        detach_lock = deneb_sd_format_lock();
+        assert(detach_lock >= 0 && !detach_card() && holds_lock(detach_lock));
+        assert(unmounts == (detach_case == NO_CLONE ? 0 : 2));
+        assert(!close(detach_lock) && !access(SD_DATA "/keep", F_OK));
+        if (detach_case != BUSY_DATA && detach_case != NO_CLONE) {
+            assert(!logs && !access("./volume1/log", F_OK));
+            check_split_unavailable();
+            if (detach_case == OCCUPIED)
+                assert(!unlink(SD_DATA "/deneb-logs/keep"));
+            put(SD_SYS "/diskseq", "12");
+            assert(!rename(volume_path[1], SD_DATA "/deneb-logs"));
+            logs = makedev(179, 1);
+        }
+        assert(!access(SD_DATA "/deneb-logs/log", F_OK));
+        assert(deneb_sd_prepare() == DENEB_SD_READY);
+    }
+}
+
 typedef struct {
     unsigned calls;
     bool blank, swap, fail;
@@ -962,6 +1033,7 @@ static void check_format(void)
     model_t model = {0};
     assert(!offer_format(&layout)); /* no disk sequence */
     put(SD_SYS "/diskseq", "12");
+    check_busy_detach();
     assert(!execute_layout(0, false, format_fixture, &model));
     assert(!execute_layout(0, true, format_fixture, &model)); /* partitioned */
     uint64_t token = offer_format(&layout);
