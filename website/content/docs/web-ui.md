@@ -45,6 +45,11 @@ including refusals. It does not identify a user.
   and slider changes. The switch starts off after installation or factory
   reset. It shares the touchscreen setting and survives a restart. Reopen
   Settings to see a change made on the printer.
+- **Reject jobs with G-code warnings** applies to files the printer checks
+  after you change the setting. When enabled it rejects flagged files
+  before homing or heating. Switching it off restores the usual warnings.
+  Blocked commands still stop admission. In Open Access anyone on your
+  trusted network can change this setting.
 - **Jobs** shows transfer progress, in MiB sent, and what the upload is
   doing. You can cancel while the browser is sending. The printer then
   deletes the partial file. A file that arrived just before you cancelled

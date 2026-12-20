@@ -623,6 +623,11 @@ Deneb.ui = {
                 '<button id="sound-toggle" disabled aria-pressed="false" aria-labelledby="sound-label" onclick="Deneb.saveTouchSound()"></button></div>' +
                 '<p data-i18n="web.sound.help">Play a short tone for taps, swipes and slider changes on the printer.</p>' +
                 '<p id="sound-result" role="status"></p></section>' +
+                '<section class="card" id="policy-card" hidden>' +
+                '<div class="toggle"><span id="policy-label" data-i18n="web.policy.label">Reject jobs with G-code warnings</span>' +
+                '<button id="policy-toggle" disabled aria-pressed="false" aria-labelledby="policy-label" aria-describedby="policy-help" onclick="Deneb.saveJobPolicy()"></button></div>' +
+                '<p id="policy-help" data-i18n="web.policy.help">Refuse flagged files before homing or heating. Changes apply to new checks only.</p>' +
+                '<p id="policy-result" role="status"></p></section>' +
                 '<section class="card" id="ssh-card" hidden>' +
                 '<div class="card-title">SSH</div>' +
                 '<div class="toggle">' +
