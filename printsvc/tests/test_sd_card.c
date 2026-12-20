@@ -50,6 +50,10 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
 #undef fstat
 #undef fstatat
 
+/* Compile the Linux executor but use only the regular-file table writer
+ * and the device refusal below. All SD paths are fixture-relative. */
+#include "../../common/print/sd_card_ext4.h"
+
 #define P1 SD_SYS "/mmcblk0p1"
 #define P2 SD_SYS "/mmcblk0p2"
 #define CID SD_SYS "/device/cid"
@@ -299,6 +303,34 @@ static void check_scan(void)
     assert(!close(stall[0]) && !close(stall[1]) && !close(dir));
     stalled_read = -1;
     fake_disk = 0;
+}
+
+static uint32_t le_sector(const unsigned char *p)
+{
+    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static void check_partition_table(void)
+{
+    int fd = open("fixture.mbr", O_RDWR | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0);
+    deneb_sd_info_t info = {.sectors = 31250001};
+    deneb_sd_layout_t layout;
+    assert(plan_layout(&info, &layout));
+    assert(!verify_block(fd, makedev(179, 0), 12, info.sectors));
+    assert(write_layout(fd, &layout));
+    unsigned char sector[513];
+    assert(pread(fd, sector, sizeof(sector), 0) == 512 && !close(fd));
+    assert(!memcmp(sector, "DENEBSD!", 8));
+    assert(sector[510] == 0x55 && sector[511] == 0xaa);
+    assert(sector[450] == 0x83 && sector[466] == 0x83);
+    assert(le_sector(sector + 454) == 2048 && le_sector(sector + 458) == 2097152);
+    assert(le_sector(sector + 470) == 2099200 && le_sector(sector + 474) == 29150801);
+    for (int i = 478; i < 510; ++i)
+        assert(!sector[i]);
+    struct format_context ctx = {.pin = -1, .published = -1, .lock = -1};
+    assert(!format_ext4(&ctx, SD_DETACH, 12, &layout));
+    assert(ctx.pin >= 0 && !close(ctx.pin));
 }
 
 static void check_inventory(void)
@@ -973,6 +1005,7 @@ int main(void)
         assert(!mkdir(dirs[i], 0700));
     check_scan();
     check_inventory();
+    check_partition_table();
     check_acceptance();
     check_job();
     check_replacement();

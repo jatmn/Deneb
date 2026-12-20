@@ -170,6 +170,7 @@ static bool select_split(int target, const char *cid, const char *previous, int 
     return ok;
 }
 
+#ifdef SD_INTERACTIVE
 /* A null output requests a dry run that only checks the target, sysfs and device node. A replacement
  * must never be mounted, even privately, before its explicit acceptance.
  * The caller holds the exclusive maintenance lock for any actual mounts. */
@@ -219,6 +220,7 @@ static bool select_volume(const char *cid, const char *previous, int *published)
     close(target);
     return selected;
 }
+#endif
 
 /* Undo only the mount we attached while holding the maintenance lock.
  * Resolve the pinned mount reference, never a replacement at SD_DATA. */
