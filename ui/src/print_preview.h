@@ -11,11 +11,13 @@
 #include "usb_media.h"
 #endif
 #include <fcntl.h>
+#include <linux/openat2.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 typedef struct {
@@ -25,16 +27,35 @@ typedef struct {
     bool mismatch, material_mismatch, nozzle_mismatch;
 } print_preview_t;
 
+#define USB_PRINT_PREFIX DENEB_PRINT_JOB_USB_SCAN_DIR "/"
+
+/* Anchor both listing and review to the USB owner's mount. O_NOFOLLOW
+ * alone would still follow a replaced directory on the way to the job. */
+static inline int print_open_beneath(const char *root, const char *relative, int flags)
+{
+    int dir = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0 || !*relative)
+        return dir;
+    struct open_how how = {
+        .flags = flags | O_RDONLY | O_CLOEXEC | O_NOFOLLOW,
+        .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV
+    };
+    int fd = syscall(SYS_openat2, dir, relative, &how, sizeof(how));
+    close(dir);
+    return fd;
+}
+
 /* Pin preview reads to the opened file, including the archive reader.
  * The caller must keep this descriptor open until the preview is closed. */
-static int preview_open_on_drive(const char *path, print_preview_t *p, char proc[48],
+static int preview_open_on_drive(const char *root, const char *path, print_preview_t *p, char proc[48],
                                  unsigned long long drive)
 {
     memset(p, 0, sizeof(*p));
     bool ufp = deneb_print_job_file_has_extension(path, ".ufp");
     if (!ufp && !deneb_print_job_file_has_extension(path, ".gcode"))
         return -1;
-    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    int fd = root ? print_open_beneath(root, path, O_NONBLOCK) :
+                    open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0)
         return -1;
 #ifdef DENEB_RAM_PREVIEW
@@ -70,7 +91,11 @@ fail:
 #ifndef DENEB_RAM_PREVIEW
 static inline int preview_open(const char *path, print_preview_t *p, char proc[48])
 {
-    return preview_open_on_drive(path, p, proc, 0);
+    if (!strncmp(path, USB_PRINT_PREFIX, strlen(USB_PRINT_PREFIX)) &&
+        strchr(path + strlen(USB_PRINT_PREFIX), '/'))
+        return preview_open_on_drive(DENEB_PRINT_JOB_USB_SCAN_DIR,
+                                     path + strlen(USB_PRINT_PREFIX), p, proc, 0);
+    return preview_open_on_drive(NULL, path, p, proc, 0);
 }
 
 static inline bool preview_current(const char *path, const print_preview_t *p)
