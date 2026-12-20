@@ -41,6 +41,23 @@ Deneb.motion = {
     }
 };
 
+// Reconcile queued jobs on a change of phase or reconnect. Temperature
+// and progress events must not cause a stream of history reads.
+Deneb.jobPhase = function(data) {
+    if (!data || !data.connected || data.serviceUnavailable || !data.status || data.status === 'offline')
+        return 'offline';
+    if (data.has_error || data.status === 'error') return 'error';
+    return data.native_active || data.is_printing || data.is_paused ? 'active' : 'idle';
+};
+
+Deneb.liveStatus = function(data) {
+    var previous = Deneb.jobPhase(Deneb.ui.lastStatus);
+    Deneb.ui.updateStatus(data);
+    if (Deneb.ui.currentPage !== 'jobs') return;
+    var phase = Deneb.jobPhase(data);
+    if (phase !== 'offline' && phase !== previous) Deneb.readJobs(Deneb.ui.lastStatus);
+};
+
 Deneb.init = function() {
     /* Load locale */
     Deneb.i18n.load();
@@ -61,7 +78,7 @@ Deneb.init = function() {
     /* Connect SSE for live status */
     Deneb.api.connectSSE();
     Deneb.api.onStatus(function(data) {
-        Deneb.ui.updateStatus(data);
+        Deneb.liveStatus(data);
     });
 
     /* Router */
@@ -375,7 +392,12 @@ Deneb.formatCard = function() {
 };
 
 Deneb.loadJobs = function() {
+    var snapshot = Deneb.ui.lastStatus;
     if (Deneb.network) Deneb.network.loadUpload();
+    Deneb.readJobs(snapshot);
+};
+
+Deneb.readJobs = function(snapshot) {
     // A refresh during a read needs a later snapshot. Never let replies
     // arrive out of order and restore an old pending decision.
     if (Deneb.readingJobs) {
@@ -384,6 +406,8 @@ Deneb.loadJobs = function() {
     }
     Deneb.readingJobs = true;
     Deneb.api.get('/deneb/print_jobs').then(function(data) {
+        // History is still useful if a new status superseded the current job.
+        if (Deneb.ui.lastStatus !== snapshot) data.current = null;
         Deneb.ui.updateJobsPage(data);
     }).catch(function() {
         Deneb.ui.updateJobsPage({readFailed: true});
@@ -391,7 +415,7 @@ Deneb.loadJobs = function() {
         Deneb.readingJobs = false;
         if (Deneb.refreshJobs) {
             Deneb.refreshJobs = false;
-            if (Deneb.ui.currentPage === 'jobs') Deneb.loadJobs();
+            if (Deneb.ui.currentPage === 'jobs') Deneb.readJobs(Deneb.ui.lastStatus);
         }
     });
 };

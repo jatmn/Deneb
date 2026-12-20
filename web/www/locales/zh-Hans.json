@@ -37,7 +37,7 @@
   "web.upload.invalid": "请选择小于 50 MiB 的非空 G-code 或 UFP 文件。",
   "web.upload.busy": "请等待打印机连接并空闲。",
   "web.upload.confirm": "可能会立即开始打印。打印平台已清空吗？",
-  "web.upload.accepted": "任务已接受或正在等待。请检查任务列表。",
+  "web.upload.accepted": "已收到请求。请在任务列表中查看结果。",
   "web.upload.space": "打印空间不足。请清理后重试。",
   "web.upload.not_sent": "文件未发送。",
   "web.upload.unknown": "上传未确认。请先检查任务列表再重试。",

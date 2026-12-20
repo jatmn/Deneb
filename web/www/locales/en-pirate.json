@@ -37,7 +37,7 @@
   "web.upload.invalid": "Choose a nonempty G-code or UFP file under 50 MiB.",
   "web.upload.busy": "Wait until the printer is connected and idle.",
   "web.upload.confirm": "Printing may start immediately. Is the build plate clear?",
-  "web.upload.accepted": "Job accepted or already pending. Check Jobs.",
+  "web.upload.accepted": "Request received. Check Jobs for the result.",
   "web.upload.space": "Not enough print storage. Free space before trying again.",
   "web.upload.not_sent": "File not sent.",
   "web.upload.unknown": "Upload unconfirmed. Check Jobs before trying again.",

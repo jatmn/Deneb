@@ -494,6 +494,62 @@ async function settings() {
     await app.loadSettings();
     assert.equal(fields['ssh-card'].hidden, true);
     assert.equal(fields['sd-card'].hidden, true);
+    await liveJobs(app);
+}
+
+async function liveJobs(app) {
+    const oldNetwork = app.network;
+    const replies = [];
+    const finish = () => new Promise(resolve => setImmediate(resolve));
+    app.network = {loadUpload() { assert.fail('live events must not restart upload setup'); },
+        updatePrintButtons() {}};
+    app.api = {get(url) {
+        assert.equal(url, '/deneb/print_jobs');
+        return new Promise(resolve => replies.push(resolve));
+    }};
+    const queue = fields['jobs-pending'] = element();
+    const banner = fields['jobs-fault'] = element();
+    const detail = fields['jobs-fault-detail'] = element();
+    ui.currentPage = 'jobs';
+    ui.lastStatus = idle;
+    app.liveStatus(print);
+    for (let i = 0; i < 100; i++) app.liveStatus({...print, time_left: 100 - i});
+    app.liveStatus({...print, status: 'paused', is_paused: true});
+    const error = {...idle, status: 'error', has_error: true, diagnostics: {error_detail: '<M204> line 7125'}};
+    app.liveStatus(error);
+    app.liveStatus(error);
+    assert.equal(replies.length, 1);
+    assert.equal(banner.hidden, false);
+    assert.equal(detail.textContent, '<M204> line 7125');
+    replies.shift()({current: {name: 'obsolete'}, pending: [{name: 'obsolete'}]});
+    await finish();
+    assert.equal(replies.length, 1, 'one newer snapshot after the earlier read');
+    assert.equal(queue.childNodes.length, 0, 'never restore a superseded pending decision');
+    replies.shift()({history: [{name: 'failed.gcode', state: 'error'}]});
+    await finish();
+    assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.textContent, 'failed.gcode');
+    assert.equal(queue.firstChild.getAttribute('data-i18n'), 'web.jobs.no_pending');
+    app.liveStatus({connected: false, status: 'offline'});
+    assert.ok(banner.hidden && !detail.textContent);
+    assert.equal(replies.length, 0);
+    app.liveStatus(idle);
+    replies.shift()({});
+    await finish();
+    app.liveStatus(print);
+    replies.shift()({});
+    await finish();
+    app.liveStatus({...idle, plate_waiting: true});
+    assert.equal(replies.length, 1);
+    ui.currentPage = 'about';
+    app.liveStatus(error);
+    app.liveStatus(idle);
+    replies.shift()({});
+    await finish();
+    assert.equal(replies.length, 0);
+    delete fields['jobs-fault'];
+    delete fields['jobs-fault-detail'];
+    delete fields['jobs-pending'];
+    app.network = oldNetwork;
 }
 
 /* Reformat: nothing without a supported build, one prepare per click, the
