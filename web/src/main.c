@@ -692,6 +692,10 @@ static void *save_upload_result(void *unused)
     if (upload_finish(&preparation.receipt, preparation.result)) {
         preparation.response.status_code = 503;
         api_http_set_body_str(&preparation.response, "{\"outcome\":\"unknown\"}");
+    } else if (preparation.files.reprint && preparation.result == UPLOAD_RETRYABLE) {
+        /* The saved job was refused and its reservation is reusable.
+         * A lost command reply must never be classified by HTTP status. */
+        api_http_set_body_str(&preparation.response, "{\"outcome\":\"rejected\"}");
     }
     atomic_store(&preparation.done, true);
     wake_event_loop();
