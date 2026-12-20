@@ -562,6 +562,11 @@ Deneb.readJobs = function(snapshot) {
         return;
     }
     Deneb.readingJobs = true;
+    // Only a read begun after the reply can offer the same choice again.
+    var choices = Deneb.ui.conflictChoices;
+    Object.keys(choices).forEach(function(id) {
+        if (choices[id].done) delete choices[id];
+    });
     Deneb.api.get('/deneb/print_jobs').then(function(data) {
         // History is still useful if a new status superseded the current job.
         if (Deneb.ui.lastStatus !== snapshot) data.current = null;
