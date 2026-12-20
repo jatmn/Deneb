@@ -384,6 +384,15 @@ before updating.
   <p>The Web UI is still an MVP. Connection cleanup, storage UX, security hardening, and failure recovery remain open on the <a href="https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md" target="_blank" rel="noopener noreferrer">project status board</a>.</p>
 </div>
 
+## Check the saved print settings
+
+On an installed build, `GET /api/v1/deneb/admin/profile` uses the same
+HTTPS access rules as Settings. It reads the nozzle size in millimeters
+and the material brand, type and color selected on the printer. These
+settings cannot detect which nozzle or spool is actually fitted. If the
+selected profile is unavailable, check the microSD card and the selection
+on the touchscreen before printing.
+
 ## Related
 
 - [Cura integration](/docs/cura/)

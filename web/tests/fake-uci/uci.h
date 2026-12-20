@@ -9,6 +9,8 @@
 #include <sys/stat.h>
 
 #define UCI_OK 0
+#define UCI_TYPE_STRING 1
+struct uci_option { int type; struct { const char *string; } v; };
 struct uci_element { const char *name; };
 struct uci_section {
     struct uci_element e;
@@ -20,6 +22,7 @@ struct uci_context {
     struct uci_package package;
     unsigned changes;
     const char *mode;
+    struct uci_option nozzle, material;
 };
 struct uci_ptr {
     struct uci_package *p;
@@ -44,6 +47,10 @@ static int uci_load(struct uci_context *ctx, const char *name, struct uci_packag
 {
     *out = &ctx->package;
     struct uci_section *s = (*out)->sections;
+    if (!strcmp(name, "deneb")) {
+        s[0] = (struct uci_section){{"system"}, *out, "system"};
+        return access("profile-failed", F_OK) == 0 ? -1 : UCI_OK;
+    }
     s[0] = (struct uci_section){{"radio0"}, *out, "wifi-device"};
     s[1] = (struct uci_section){{"sta"}, *out, "wifi-iface"};
     s[2] = (struct uci_section){{"other"}, *out,
@@ -60,7 +67,23 @@ static struct uci_section *uci_lookup_section(struct uci_context *ctx,
     return NULL;
 }
 
-static const char *uci_lookup_option_string(struct uci_context *ctx,
+static inline struct uci_option *uci_lookup_option(struct uci_context *ctx,
+    struct uci_section *s, const char *name)
+{
+    assert(s == &ctx->package.sections[0] && !strcmp(s->type, "system"));
+    if (access("profile-saved", F_OK)) return NULL;
+    if (!strcmp(name, "nozzle_size")) {
+        ctx->nozzle.type = UCI_TYPE_STRING;
+        ctx->nozzle.v.string = access("bad-nozzle", F_OK) ? "0.60" : "0.2";
+        return &ctx->nozzle;
+    }
+    assert(!strcmp(name, "material_guid"));
+    ctx->material.type = access("list-profile", F_OK) ? UCI_TYPE_STRING : 2;
+    ctx->material.v.string = "aa55aa55-12ab-43cd-9999-123412340000";
+    return &ctx->material;
+}
+
+static inline const char *uci_lookup_option_string(struct uci_context *ctx,
     struct uci_section *s, const char *name)
 {
     if (s != &ctx->package.sections[1]) return NULL;
@@ -71,7 +94,7 @@ static const char *uci_lookup_option_string(struct uci_context *ctx,
     return NULL;
 }
 
-static int uci_set(struct uci_context *ctx, struct uci_ptr *ptr)
+static inline int uci_set(struct uci_context *ctx, struct uci_ptr *ptr)
 {
     if (ptr->p != &ctx->package) return -1;
     if (!strcmp(ptr->option, "disabled") && !strcmp(ptr->value, "1")) {
@@ -104,7 +127,7 @@ static int uci_set(struct uci_context *ctx, struct uci_ptr *ptr)
     return UCI_OK;
 }
 
-static int uci_commit(struct uci_context *ctx, struct uci_package **p, bool overwrite)
+static inline int uci_commit(struct uci_context *ctx, struct uci_package **p, bool overwrite)
 {
     int lease = deneb_background_action_share("./tmp/deneb-maintenance.lock");
     if (lease >= 0) {

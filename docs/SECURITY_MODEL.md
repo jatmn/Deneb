@@ -248,6 +248,7 @@ administration. They also need HTTPS and a finished setup.
 | `PUT /api/v1/deneb/admin/password` | Change the SSH `root` password |
 | `PUT /api/v1/deneb/admin/wifi` | Join another Wi-Fi network. Refused during a print |
 | `GET /api/v1/deneb/admin/diagnostics` | Redacted diagnostics summary |
+| `GET /api/v1/deneb/admin/profile` | Configured nozzle size and material labels, read on the settings worker |
 | `POST /api/v1/deneb/admin/upload` | Reserve an upload key |
 | `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
 | `POST /api/v1/deneb/admin/files` | List stored G-code uploads, eight at a time |
