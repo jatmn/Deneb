@@ -51,6 +51,35 @@ function certificate(dir, shouldSucceed = true) {
     return cert;
 }
 
+// The MIPS launcher supplies the image's uclient-fetch and resolves
+// deneb.local to loopback inside its private network namespace.
+function bundledClient(client, port, identity, other, index) {
+    function fetch(host, trust) {
+        const ca = path.join(root, 'client-ca.pem');
+        fs.writeFileSync(ca, trust.toString()); // Only the public certificate.
+        const result = spawnSync(client, ['-4', '--no-proxy', '--ca-certificate=' + ca,
+            '-T', '5', '-O', '-', 'https://' + host + ':' + port + '/'],
+            { cwd: root, timeout: 8000, encoding: 'utf8' });
+        assert.ifError(result.error);
+        return result;
+    }
+
+    const page = fetch('deneb.local', identity);
+    assert.equal(page.status, 0, page.stderr);
+    assert.match(page.stderr, /Connecting to 127\.0\.0\.1:/);
+    assert.equal(page.stdout, index);
+    for (const [host, trust, reason] of [
+        ['deneb.local', other, /certificate is self-signed or not signed by a trusted CA/],
+        ['127.0.0.1', identity, /Server hostname does not match SSL certificate/],
+    ]) {
+        const refused = fetch(host, trust);
+        assert.equal(refused.status, 5, refused.stderr);
+        assert.match(refused.stderr, reason);
+        assert.equal(refused.stdout, '');
+    }
+    console.log('PASS: bundled client fetched the dashboard and rejected wrong trust and hostname');
+}
+
 async function run() {
     const helper = path.join(root, 'px5g');
     const dir = path.join(root, 'etc/deneb/tls');
@@ -288,18 +317,21 @@ touch changed
     assert.equal(peerTLS.fingerprint, displayed.replaceAll('\n', ':'));
     // The floor is lighttpd's default, which became TLS 1.3 in 1.4.77. The
     // image pins 1.4.85; an older host lighttpd may still accept TLS 1.2, so
-    // the refusal is checked only from 1.4.77.
+    // the bundled-client run always requires the refusal, regardless of version.
     const pem = fs.readFileSync(path.join(dir, 'server.pem'));
     const version = spawnSync(lighttpd, ['-v']).stdout.toString().match(/lighttpd\/(\d+)\.(\d+)\.(\d+)/);
     assert.ok(version, 'Cannot read the host lighttpd version');
     const [major, minor, patch] = version.slice(1).map(Number);
-    if (major > 1 || (major === 1 && (minor > 4 || (minor === 4 && patch >= 77)))) {
+    const client = process.env.DENEB_TEST_UCLIENT;
+    if (client || major > 1 || (major === 1 && (minor > 4 || (minor === 4 && patch >= 77)))) {
         await refuses(tlsPort, identity.toString(), { maxVersion: 'TLSv1.2' },
             { key: pem, cert: identity.toString(), maxVersion: 'TLSv1.2' }, PROTOCOL_VERSION);
     } else {
         console.log('SKIP: host lighttpd ' + version.slice(1).join('.') + ' predates the TLS 1.3 default ' +
             '(1.4.77), so the installed TLS 1.2 refusal is checked only with lighttpd 1.4.77 or later');
     }
+    if (client)
+        bundledClient(client, tlsPort, identity, other, fs.readFileSync(path.join(staged, 'index.html'), 'utf8'));
     const legacy = { minVersion: 'TLSv1', maxVersion: 'TLSv1.1', ciphers: 'DEFAULT@SECLEVEL=0' };
     await refuses(tlsPort, identity.toString(), legacy, { key: pem, cert: identity.toString(), ...legacy }, PROTOCOL_VERSION);
     const index = await request(true, '/');
