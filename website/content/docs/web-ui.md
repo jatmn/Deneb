@@ -61,6 +61,12 @@ including refusals. It does not identify a user.
   clear the build plate, choose **Print again** and confirm the filename.
   Printing can start immediately. Check Jobs before retrying after a lost
   reply. Retrying from the same browser reuses the pending request.
+  If **Resolve previous request** appears, check the printer, its history
+  and the build plate. An empty queue does not tell you whether the file
+  printed. Once you know what happened and the plate is clear, choose
+  **Resolve previous request** and confirm the filename. This clears
+  the reminder in this browser without sending a print. Choose
+  **Print again** and confirm separately to start a new copy.
   To free space,
   wait for prints and uploads to finish, choose **Delete** and confirm
   the filename. This permanently removes that copy and keeps print history.
