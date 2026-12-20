@@ -95,9 +95,14 @@ including refusals. It does not identify a user.
   when the microSD card was unavailable or refused the write. The
   [evidence record](https://github.com/jatmn/Deneb/blob/main/docs/evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md#limits)
   lists every case.
-  The touchscreen shows a notice for it; the API reports
-  it at `/api/v1/deneb/notices` and dismisses it there. The browser page
-  does not show that notice yet.
+  After setup, **Jobs** shows the interrupted print and any firmware
+  update notice. **Last saved** marks the last progress save. The print
+  may have continued after that time. If details are missing, check the
+  microSD card and choose **Refresh Jobs** before dismissing the notice.
+  **Dismiss notice** asks you to confirm. It only clears the message.
+  It never resumes the print, heats the printer or moves it. If the
+  notice changes or confirmation fails, check the printer and refresh
+  Jobs. Deneb never retries a dismissal for you.
 - **Control** offers a single 1 mm feed or retraction when the bed
   target is off and nozzle feedback matches its hot target. Confirm
   within five seconds. The control never starts heating. If the result

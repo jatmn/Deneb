@@ -211,6 +211,10 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 }
 
 /* Jobs */
+#jobs-notices { grid-column: 1 / -1; border-top: 3px solid var(--accent); }
+#notice-list:not(:empty), #notice-result:not(:empty) { margin-bottom: var(--gap); }
+#notice-list { display: grid; gap: 8px; justify-items: start; }
+#notice-list p::first-line { font-weight: 600; }
 .jobs-item:last-child { border: 0; }
 .jobs-item-main { flex: 1; min-width: 0; }
 #stored-list .jobs-item { flex-wrap: wrap; }

@@ -910,6 +910,7 @@ touch changed
     const ownerJobs = await request(true, jobs, 'GET', '', {Authorization: 'Bearer ' + token});
     assert.equal(ownerJobs.status, 200);
     assert.deepEqual(JSON.parse(ownerJobs.data).history, saved);
+    await require('./check_notices.cjs')(root, request, web, token);
     assert.doesNotMatch((await request(true, cluster)).data, /private\.gcode/);
     assert.equal((await wifi(fixture, {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await request(true, diagnostics, 'GET', '', {Authorization: 'Bearer ' + token})).status, 200);

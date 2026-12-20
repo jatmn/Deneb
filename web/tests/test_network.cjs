@@ -76,6 +76,7 @@ const context = {
             },
             get(url) {
                 if (url === '/deneb/config') return Promise.resolve({image_admin: admin});
+                if (url === '/deneb/notices') return Promise.resolve({print_interrupted: null, update: null});
                 if (url === '/deneb/admin/storage') return storage();
                 assert.equal(url, '/deneb/admin/diagnostics');
                 return Promise.resolve({schema: 1, connected: 0});
