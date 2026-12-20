@@ -19,7 +19,7 @@
 #define LOCALE_DIR      "/etc/deneb/locales"
 #endif
 #define MAX_FILE_SIZE   32768
-#define MAX_ENTRIES     416
+#define MAX_ENTRIES     448
 #define MAX_KEY_LEN     48
 #define MAX_VAL_LEN     128
 #define MAX_LANG_LEN    16
@@ -227,6 +227,21 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"error.serial", "Controller link fault. Printer state is uncertain. Check communication before sending another command."},
     {"error.storage", "Storage fault. Check the card and job file when the printer is idle."},
     {"error.other", "Record the fault and check the printer before reuse. Closing this report leaves the fault unchanged."},
+    {"error.nozzle", "Invalid nozzle temperature. Keep clear of hot parts. Have the nozzle sensor checked."},
+    {"error.heater", "Nozzle heating fault. Keep clear of hot parts. Have the heater and sensor checked."},
+    {"error.bed", "Invalid bed temperature. Keep clear of the plate. Have the bed sensor checked."},
+    {"error.z", "Z limit switch fault. Keep clear. Do not move or home the axes. Have the Z drive and switch checked."},
+    {"error.xy", "X/Y limit switch fault. Keep clear. Do not move or home the axes. Have the X/Y drives and switches checked."},
+    {"error.position", "Move outside the build volume. Keep clear. Check the printer profile and model placement before slicing again."},
+    {"error.electronics", "Controller electronics fault. Record the code and have the electronics checked before use."},
+    {"error.power", "24 V power check failed. Do not use the printer. Have the power supply checked."},
+    {"error.bed_link", "Bed communication fault. Keep clear of the plate. Have the bed electronics checked."},
+    {"error.unverified", "Controller firmware unverified. Motion is disabled. Have the installed firmware and verification record checked."},
+    {"error.command", "Command failed. Check the printer state and the requested operation or G-code before retrying."},
+    {"error.firmware", "Controller fault. Record the message and have the controller checked before use."},
+    {"error.lost", "Printer state unknown. Check the printer before sending any commands."},
+    {"error.cleared", "No fault reported"},
+    {"error.recheck", "Check the printer and job status before use. Closing this page does not resume a print."},
     {"digital_factory.unknown", "No status available"},
     {"digital_factory.last_report", "Last cloud report"},
     {"error.er_code", "ER code"},

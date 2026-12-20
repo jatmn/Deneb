@@ -542,7 +542,7 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/error.png" data-title="Error" data-caption="Blocking recovery prompt with an ER code, description, recommended action, and OK to dismiss.">
+  <a class="deneb-zoom" href="/images/screens/error.png" data-title="Error" data-caption="Status shows the current fault, a suggested check and the controller message. A recognized report also shows its UltiMaker ER code.">
     <div class="deneb-bezel">
       <img src="/images/screens/error.png" width="320" height="240" alt="Error screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -552,7 +552,8 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Error</h3>
-    <p>Blocking recovery prompt with an ER code, description, recommended action, and OK to dismiss.</p>
+    <p>Tap the fault on Status. Read the suggested check and scroll for the complete report. Recognized controller messages include the UltiMaker ER code. This example shows ER203 for an invalid bed temperature.</p>
+    <p>The page updates if the report changes. Status lost means the printer state is unknown. Even if no fault is reported, check the printer and job before use. OK closes the page without clearing a fault or resuming a print.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
