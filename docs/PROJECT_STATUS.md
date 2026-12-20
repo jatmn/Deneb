@@ -47,6 +47,9 @@ summarizes what owners can use.
   The programs, `/etc/deneb/version`, signed metadata, `build-info.json` and
   the inventory carry the same string. Test builds are named
   `0.0.0-test+COMMIT` and never order above a release (**HOST**).
+  [Build and inventory checks](../image/inventory-selftest.sh) require a
+  matching Git tag for an explicit version and verify agreement on the
+  stock recovery file hashes (**HOST**). All builds remain for developers.
   [Two clean builds](evidence/VERSION_IDENTITY_2026-12-14.md#two-runner-build-comparison)
   of one revision had the same build records but different image digests.
   Every initramfs entry matched except the per-build APK key and two APK
