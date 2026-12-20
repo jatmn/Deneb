@@ -3,6 +3,7 @@
 #include "command_format.h"
 #include "ipc_zmq.h"
 #include "job_control.h"
+#include "job_lifecycle.h"
 #include "plate.h"
 #include <inttypes.h>
 #include "pending_job.h"
@@ -526,7 +527,8 @@ static void check_thumbnails(void)
 
 static void check_plate(void)
 {
-    const char *job = "JOB<{\"file\":\"sample.gcode\"}";
+    const char *job = "JOB<{\"file\":\"sample.gcode\","
+                      "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
     char reply[256], clear[64], payload[1536], retained[128] = "";
     deneb_backend_status_state_t state;
     deneb_status_state_init(&state);
@@ -548,10 +550,19 @@ static void check_plate(void)
     assert(token && !access("settings/plate-occupied", F_OK));
     snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", token);
     assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
-    assert(!strstr(payload, "plateId"));
+    assert(!strstr(payload, "plateId") && !strstr(payload, "plateJobUuid"));
+    deneb_status_t completed = svc.status;
+    deneb_job_lifecycle_complete(&completed);
+    assert(!completed.uuid[0] && !strcmp(completed.plate_job_uuid, svc.status.uuid));
+    assert(deneb_status_serialize_payload(&completed, payload, sizeof(payload)) > 0);
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                          sizeof(retained), NULL, 40));
+    assert(state.plate_id == token && !strcmp(state.plate_job_uuid, svc.status.uuid));
+    assert(!state.uuid[0]);
     assert(deneb_printsvc_ipc_handle_frame(&svc, clear, reply, sizeof(reply)) < 0);
     assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
     assert(!svc.job_active && svc.status.plate_id == token);
+    assert(!svc.status.uuid[0] && !strcmp(svc.status.plate_job_uuid, state.plate_job_uuid));
     refuse(job);
     /* Simulate a separate service that has lost all in-memory state. */
     deneb_print_service_close(&svc);
@@ -567,6 +578,7 @@ static void check_plate(void)
     assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
                                           sizeof(retained), NULL, 42));
     assert(state.plate_id == svc.status.plate_id && state.plate_id);
+    assert(!state.plate_job_uuid[0]);
     snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", state.plate_id);
     svc.status.fault = true;
     refuse(clear);

@@ -290,6 +290,41 @@ static deneb_print_preheat_tracker_t preheat_tracker;
 static time_t current_print_start_time = 0;
 static char retained_print_filename[128];
 
+/* The service clears its active job at completion. Keep only an observed
+ * print and require the service's terminal UUID before reporting it. */
+static struct {
+    char uuid[64], name[128], cloud_job_id[96];
+    time_t started;
+    int total, left;
+    uint64_t plate_id;
+} cleanup_job;
+
+static void track_cleanup_job(const printer_state_t *curr, bool started)
+{
+    if (started && current_print_start_time > 0 && deneb_print_is_job_uuid(curr->uuid)) {
+        memset(&cleanup_job, 0, sizeof(cleanup_job));
+        cleanup_job.started = current_print_start_time;
+        memcpy(cleanup_job.uuid, curr->uuid, sizeof(cleanup_job.uuid));
+        memcpy(cleanup_job.cloud_job_id, curr->cloud_job_id, sizeof(cleanup_job.cloud_job_id));
+    }
+    if (!cleanup_job.started)
+        return;
+    if (curr->is_printing && !cleanup_job.plate_id && !strcmp(curr->uuid, cleanup_job.uuid)) {
+        /* Aborting may have already removed the display name. */
+        if (curr->filename[0])
+            memcpy(cleanup_job.name, curr->filename, sizeof(cleanup_job.name));
+        cleanup_job.total = curr->time_total;
+        cleanup_job.left = curr->time_left;
+    } else if (curr->plate_id && !strcmp(curr->plate_job_uuid, cleanup_job.uuid) &&
+               (!cleanup_job.plate_id || cleanup_job.plate_id == curr->plate_id)) {
+        cleanup_job.plate_id = curr->plate_id;
+        if (!strcmp(curr->current_req, DENEB_PRINT_REQ_COMPLETE))
+            cleanup_job.left = 0;
+    } else {
+        memset(&cleanup_job, 0, sizeof(cleanup_job));
+    }
+}
+
 static void append_print_history(const printer_state_t *prev,
                                  const char *completion_label);
 
@@ -355,6 +390,7 @@ static void log_status_transition(const printer_state_t *curr)
                 curr->current_req[0] ? curr->current_req : "unknown");
         current_print_start_time = time(NULL);
     }
+    track_cleanup_job(curr, transition.print_started);
 
     int preheat_events =
         deneb_status_state_preheat_events(curr, &preheat_tracker);
@@ -912,6 +948,7 @@ void backend_zmq_deinit(void)
 #endif
     had_previous_status = 0;
     current_print_start_time = 0;
+    memset(&cleanup_job, 0, sizeof(cleanup_job));
     if (status_sock) { zmq_close(status_sock); status_sock = NULL; }
     if (rpc_sock) { zmq_close(rpc_sock); rpc_sock = NULL; }
     if (zmq_ctx) { zmq_ctx_term(zmq_ctx); zmq_ctx = NULL; }
@@ -921,6 +958,40 @@ void backend_zmq_deinit(void)
 }
 
 #endif /* BACKEND_ZMQ_STUB */
+
+bool backend_zmq_awaiting_removal(void)
+{
+#ifdef DENEB_TEST_TRACE_PENDING
+    state.plate_id = access("occupied-plate", F_OK) == 0 ? 123456789 : 0;
+#endif
+    return state.plate_id != 0;
+}
+
+const char *backend_zmq_get_client_status_label(void)
+{
+    const char *label = backend_zmq_get_status_label();
+    return backend_zmq_awaiting_removal() && !strcmp(label, "idle") ? "printing" : label;
+}
+
+bool backend_zmq_get_cleanup_job(deneb_print_job_summary_t *summary)
+{
+#ifdef BACKEND_ZMQ_STUB
+    (void)summary;
+    return false;
+#else
+    if (!summary || !state.connected || state.has_error || !state.plate_id ||
+        state.plate_id != cleanup_job.plate_id || !cleanup_job.name[0])
+        return false;
+    /* Only the cluster GET serializer sees this as a job. Command routes
+     * continue to use the service's active job exclusively. */
+    deneb_print_job_summary_init(summary, cleanup_job.name, cleanup_job.uuid, NULL,
+                                 0, 0, 1, cleanup_job.total, cleanup_job.left, 0);
+    summary->state = "wait_cleanup";
+    summary->created_at = cleanup_job.started;
+    summary->cloud_job_id = cleanup_job.cloud_job_id;
+    return true;
+#endif
+}
 
 int backend_zmq_stop_print(const char *uuid)
 {

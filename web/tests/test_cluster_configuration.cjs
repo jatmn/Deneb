@@ -79,6 +79,23 @@ async function checkPendingActions(socketPath, tmp) {
 
     queue(1, material);
     const original = fs.readFileSync(file, 'utf8');
+    const occupied = path.join(tmp, 'occupied-plate');
+    mark(occupied);
+    const printer = await getPrinter(socketPath);
+    assert.equal(printer.status, 'printing');
+    assert.ok(!JSON.stringify(printer).includes('123456789'));
+    assert.equal(await getJson(socketPath, '/api/v1/printer/status'), 'printing');
+    assert.deepEqual(await getJson(socketPath, '/cluster-api/v1/print_jobs'), []);
+    await requestJson(socketPath, '/cluster-api/v1/print_jobs', 2000, '{}', 409, 'POST');
+    for (const verb of ['continue', 'cancel', 'resume', 'stop'])
+        assert.match((await action(verb, 409)).message, /touchscreen/);
+    await remove(guid, 409);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+    assertAbsent(path.join(tmp, 'accepted-commands'));
+    fs.unlinkSync(occupied);
+    assert.equal(await getJson(socketPath, '/api/v1/printer/status'), 'idle');
+    assert.equal((await getPrinter(socketPath)).status, 'idle');
+    assert.equal((await getJson(socketPath, '/cluster-api/v1/print_jobs'))[0].uuid, guid);
     for (const id of [fallbackGuid, '0', defaultGuid, guid + '/extra']) {
         await action('continue', 409, id);
         await action('cancel', 409, id);
