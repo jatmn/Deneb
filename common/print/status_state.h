@@ -46,6 +46,7 @@ typedef struct {
     int flow_reject;
     int job_line_number;
     uint64_t manual_id;
+    uint64_t plate_id; /* nonzero identifies the removal confirmation */
     deneb_manual_state_t manual_state;
     int time_total;
     int time_left;
