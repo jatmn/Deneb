@@ -136,6 +136,8 @@
   "web.status.job_warning": "Alerte G-code",
   "web.status.job_advice": "Impression acceptée. Vérifiez le profil de tranchage avant de réimprimer ce fichier.",
   "web.status.position": "Position",
+  "web.status.material": "Matériau",
+  "web.status.remaining": "Temps restant",
   "web.status.no_print": "Aucune impression en cours",
   "web.status.idle": "Au repos",
   "web.status.printing": "Impression",

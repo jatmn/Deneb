@@ -383,6 +383,10 @@ by side. On a phone the panels stack. Dashes mean a temperature reading
 is unavailable. If only one sensor has a reading, Status still shows it.
 The target for a missing reading stays hidden until the reading returns.
 
+During a print, **Status** shows the file's material and the estimated
+total and remaining times in hours, minutes and seconds. Dashes mean the
+job has no reading for that field. Check the loaded spool separately.
+
 For integrations, the live status stream and `GET /api/v1/printer`
 include `nozzle_temp_missing` or `bed_temp_missing` when a reading is
 unavailable. Ignore both temperatures when `connected` is false.

@@ -136,6 +136,8 @@
   "web.status.job_warning": "G-c0d3 w4rn1ng",
   "web.status.job_advice": "J0b 4cc3pt3d. Ch3ck th3 sl1c3r b3f0r3 r3pr1nt1ng.",
   "web.status.position": "Position",
+  "web.status.material": "M473r14l",
+  "web.status.remaining": "R3m41n1n6",
   "web.status.no_print": "No print active",
   "web.status.idle": "Idle",
   "web.status.printing": "Printing",

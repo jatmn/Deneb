@@ -136,6 +136,8 @@
   "web.status.job_warning": "G-Code-Warnung",
   "web.status.job_advice": "Auftrag angenommen. Vor dem nächsten Druck dieser Datei die Slicer-Einstellungen prüfen.",
   "web.status.position": "Position",
+  "web.status.material": "Material",
+  "web.status.remaining": "Verbleibend",
   "web.status.no_print": "Kein aktiver Druck",
   "web.status.idle": "Leerlauf",
   "web.status.printing": "Druck läuft",
