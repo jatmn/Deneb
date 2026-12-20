@@ -117,11 +117,20 @@ int deneb_status_state_transition_from_pair(
     transition->print_paused = !prev->is_paused && curr->is_paused;
     transition->print_ended = prev->is_printing && !curr->is_printing;
     transition->print_started = !prev->is_printing && curr->is_printing;
-    if (transition->print_ended)
-        transition->completion_label =
-            deneb_print_completion_state_label_with_req(
-                curr->has_error, prev->time_total, prev->time_left,
-                curr->current_req);
+    if (transition->print_ended) {
+        /* The service releases a stopped job to Idle and a finished one
+         * to Complete. Trust Idle over an expired estimate only when the
+         * removal record identifies this print. */
+        if (!curr->has_error && curr->plate_id && deneb_print_is_job_uuid(prev->uuid) &&
+            !strcmp(curr->plate_job_uuid, prev->uuid) &&
+            !strcmp(curr->current_req, DENEB_PRINT_REQ_IDLE))
+            transition->completion_label = "stopped";
+        else
+            transition->completion_label =
+                deneb_print_completion_state_label_with_req(
+                    curr->has_error, prev->time_total, prev->time_left,
+                    curr->current_req);
+    }
 
     return 0;
 }

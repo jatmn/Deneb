@@ -4363,6 +4363,19 @@ static void test_status_state_helpers(void)
     assert(!transition.print_started);
     assert(strcmp(transition.completion_label, "completed") == 0);
 
+    /* Only the matching plate identifies this Idle as the job's terminal
+     * state. The elapsed estimate alone cannot distinguish an abort. */
+    snprintf(prev.uuid, sizeof(prev.uuid), "11111111-2222-4333-8aaa-bbbbbbbbbbbb");
+    state.plate_id = 123;
+    snprintf(state.plate_job_uuid, sizeof(state.plate_job_uuid),
+             "22222222-2222-4333-8aaa-bbbbbbbbbbbb");
+    assert(deneb_status_state_transition_from_pair(&transition, &prev, &state) == 0);
+    assert(strcmp(transition.completion_label, "completed") == 0);
+    snprintf(state.plate_job_uuid, sizeof(state.plate_job_uuid), "%s", prev.uuid);
+    assert(deneb_status_state_transition_from_pair(&transition, &prev, &state) == 0);
+    assert(strcmp(transition.completion_label, "stopped") == 0);
+    deneb_status_state_init(&state);
+
     deneb_print_preheat_tracker_init(&preheat_tracker);
     state.bed_temp_set = 60.0f;
     state.nozzle_temp_set = 210.0f;
