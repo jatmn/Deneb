@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Exercise the actual transport adapters against a local in-process REP peer. */
 #ifdef TEST_WEB_BACKEND
+#define DENEB_PRINT_HISTORY_PATH "fixture-history.json"
 #include "print_profile.h"
 #include "print_backend_route.h"
 /* Exercise startup without ever connecting to the system print service. */
@@ -89,6 +90,68 @@ static void publish_manual_until(void *pub, deneb_manual_state_t manual_state)
 void deneb_print_profile_read_loaded_nozzle_id(char *out, size_t out_sz)
 {
     snprintf(out, out_sz, "0.4");
+}
+
+void deneb_print_profile_read_loaded_cluster_material_guid(char *out, size_t size)
+{
+    assert(size);
+    out[0] = '\0';
+}
+
+void deneb_print_profile_material_details(const char *guid, deneb_material_record_t *out)
+{
+    (void)guid;
+    memset(out, 0, sizeof(*out));
+}
+
+static void test_plate_removal(void *pub)
+{
+    const char active[] = "10001<{\"manualId\":\"9\",\"req\":\"Printing\",\"denebActive\":true,"
+        "\"file\":\"fixture.gcode\",\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\","
+        "\"cloud_job_id\":\"cloud-a\",\"Ttot\":120,\"Tleft\":15}";
+    const char complete[] = "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Complete\","
+        "\"denebActive\":false,\"plateId\":\"987654321\","
+        "\"plateJobUuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
+    const char restored[] = "10001<{\"manualId\":\"9\",\"req\":\"Idle\",\"plateId\":\"123456789\"}";
+    deneb_print_job_summary_t job;
+    publish_manual_until(pub, DENEB_MANUAL_COMPLETE);
+    publish_until(pub, active, DENEB_MANUAL_NONE);
+    backend_zmq_get_job_summary(&job);
+    assert(job.active && job.created_at > 0);
+    long long started = job.created_at;
+    publish_until(pub, complete, DENEB_MANUAL_COMPLETE);
+    publish_until(pub, complete, DENEB_MANUAL_COMPLETE);
+    assert(!backend_zmq_has_active_job());
+    assert(!strcmp(backend_zmq_get_client_status_label(), "printing"));
+    assert(backend_zmq_get_cleanup_job(&job));
+    assert(job.created_at == started && job.time_elapsed == 120 && job.started);
+    char json[2048];
+    assert(deneb_print_job_summary_format_cluster_active_response(
+        &job, "printer", "2026-01-01T00:00:00Z", json, sizeof(json)) > 0);
+    assert(strstr(json, "\"status\":\"wait_cleanup\"") && strstr(json, "fixture.gcode"));
+    assert(strstr(json, "11111111-2222-4333-8aaa-bbbbbbbbbbbb") && strstr(json, "cloud-a"));
+    assert(!strstr(json, "plateId") && !strstr(json, "987654321"));
+    state.last_update_ms -= DENEB_STATUS_STALE_MS;
+    backend_zmq_poll();
+    assert(!backend_zmq_get_cleanup_job(&job));
+    assert(!strcmp(backend_zmq_get_client_status_label(), "offline"));
+    publish_until(pub, complete, DENEB_MANUAL_COMPLETE);
+    assert(backend_zmq_get_cleanup_job(&job));
+    publish_until(pub, restored, DENEB_MANUAL_NONE);
+    assert(!backend_zmq_get_cleanup_job(&job));
+    assert(!strcmp(backend_zmq_get_client_status_label(), "printing"));
+    publish_manual_until(pub, DENEB_MANUAL_COMPLETE);
+    assert(!strcmp(backend_zmq_get_client_status_label(), "idle"));
+    assert(!backend_zmq_get_cleanup_job(&job));
+    /* A completed job after a gap may belong to another request. */
+    publish_until(pub, active, DENEB_MANUAL_NONE);
+    publish_until(pub, "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Complete\","
+        "\"denebActive\":false,\"plateId\":\"123456789\","
+        "\"plateJobUuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}", DENEB_MANUAL_COMPLETE);
+    assert(!backend_zmq_get_cleanup_job(&job));
+    assert(!strcmp(backend_zmq_get_client_status_label(), "printing"));
+    publish_manual_until(pub, DENEB_MANUAL_NONE);
+    assert(!unlink(DENEB_PRINT_HISTORY_PATH));
 }
 
 static uint64_t test_missing_readings(void *pub, uint64_t previous)
@@ -439,6 +502,7 @@ static void test_status_projects_manual_ownership(void)
     revision = test_long_status_event(pub, revision);
     test_worst_case_status_event();
     revision = test_controller_identity(pub, revision);
+    test_plate_removal(pub);
     zmq_close(status_sock);
     status_sock = NULL;
     zmq_close(pub);

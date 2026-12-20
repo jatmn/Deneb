@@ -123,6 +123,12 @@ profile directly.
 | <span class="deneb-method deneb-method-delete">DELETE</span> | `/cluster-api/v1/print_jobs/{uuid}` | Abort the matching active job or, when idle, clear the matching queue entry |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs/{uuid}/preview` | Placeholder route; currently returns HTTP 404 with an empty body (preview retrieval not yet implemented) |
 
+When Deneb asks you to remove a print, Cura and Digital Factory continue to
+show the printer as `printing`. The cluster job shows `wait_cleanup` if Deneb
+observed that job and can still identify it. After a restart, the job list
+can be empty while the plate still needs inspection. Remove the print and
+confirm on the touchscreen. Remote job controls cannot clear the plate.
+
 ### UM API v1-shaped Web Endpoints
 
 | Method | Endpoint | Purpose |

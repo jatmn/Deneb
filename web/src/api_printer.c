@@ -92,6 +92,7 @@ void api_printer_status_get(const http_request_t *req, http_response_t *resp)
     char buf[32];
     deneb_printer_status_response_t status;
     backend_zmq_get_printer_status_response(&status);
+    status.status_label = backend_zmq_get_client_status_label();
     if (deneb_printer_status_response_format_status(&status, buf,
                                                     sizeof(buf)) < 0) {
         resp->status_code = 500;
