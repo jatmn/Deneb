@@ -540,6 +540,17 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-locale-tests
         COMMAND deneb-locale-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
 
+    add_executable(deneb-font-tests tests/test_fonts.c src/app_fonts.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
+        src/fonts/deneb_font_i18n_16.c)
+    target_include_directories(deneb-font-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-font-tests PRIVATE LOCALE_DIR=".")
+    target_link_libraries(deneb-font-tests PRIVATE deneb-lvgl m pthread)
+    file(GLOB catalogs RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/locales"
+        CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.json")
+    add_test(NAME deneb-font-tests COMMAND deneb-font-tests ${catalogs}
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/locales")
+
     # Fixture certificates in a temporary directory. No network and no
     # printer path is read.
     add_executable(deneb-tls-fingerprint-tests tests/test_tls_fingerprint.c
