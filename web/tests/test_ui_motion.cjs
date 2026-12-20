@@ -235,6 +235,34 @@ for (const name of catalogs) {
     context.Deneb.i18n.strings = strings;
     ui.updateStatus(heating);
     assert.equal(fields['status-text'].textContent, strings['status.heating'], name);
+
+    ui.currentPage = 'about';
+    for (const [, key] of ui.pages.about().matchAll(/data-i18n="([^"]+)"/g)) assert.ok(strings[key], key);
+    const labels = ['about-identity', 'about-firmware', 'about-machine', 'about-pcb'];
+    for (const id of labels) {
+        assert.ok(ui.pages.about().includes('id="' + id + '"'));
+        fields[id] = {};
+    }
+    const report = {...idle, controller_identity: 'complete', machine_type: 'E2',
+        firmware: 'Apr 30 2020 12:57:04', pcb_id: 4, pcb_id_valid: true};
+    function checkAbout(data, key, ...values) {
+        ui.updateStatus(data);
+        assert.ok(strings[key], name);
+        assert.deepEqual(labels.map(id => fields[id].textContent), [strings[key], ...values], name);
+    }
+    checkAbout(report, 'web.about.complete', report.firmware, 'E2', '4');
+    // The stock controller can report the build and board without a machine type.
+    checkAbout({...report, controller_identity: 'partial', machine_type: '', pcb_id: 0},
+        'web.about.partial', report.firmware, '--', '0');
+    checkAbout({...report, controller_identity: 'partial', machine_type: '', pcb_id_valid: false},
+        'web.about.partial', report.firmware, '--', '--');
+    checkAbout({...report, controller_identity: 'unknown'}, 'web.about.unknown', '--', '--', '--');
+    for (const lost of [{connected: false}, {status: 'offline'}, {serviceUnavailable: true},
+        {status: 'error', diagnostics: {error_key: 'controller_unavailable'}}]) {
+        checkAbout(report, 'web.about.complete', report.firmware, 'E2', '4');
+        checkAbout({...report, ...lost}, 'web.status.offline', '--', '--', '--');
+    }
+    ui.currentPage = 'status';
 }
 
 // Only the visible current job changes on a status event. Count writes, not

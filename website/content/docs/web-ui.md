@@ -20,6 +20,12 @@ Anyone who can reach it can read status and version information without
 signing in. It starts off again after reboot. There are no uploads,
 Cura routes, pairing or printer controls in that preview.
 
+In **About**, **Motion controller** shows the firmware, machine type and
+PCB ID from the controller's `M115` reply. **Partial** means some fields
+are missing. **Unknown** means no identity has been reported. Unavailable
+values appear as `--`. The readings clear when the
+connection drops. **Target printer** names the model Deneb was built for.
+
 **Connection recovery has passed computer tests and still needs testing
 on the printer.** If the live connection fails or stays silent for five
 seconds, the dashboard clears the readings, requests status once and

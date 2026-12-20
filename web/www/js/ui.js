@@ -175,6 +175,7 @@ Deneb.ui = {
 
         if (this.currentPage === 'status') this.updateStatusPage(this.lastStatus);
         else if (this.currentPage === 'control') this.updateMotionState();
+        else if (this.currentPage === 'about') this.updateController(live ? data : null);
         else if (this.currentPage === 'jobs') this.updateJobsPage();
     },
 
@@ -186,6 +187,26 @@ Deneb.ui = {
 
     setDisabled: function(el, disabled) {
         if (el && el.disabled !== disabled) el.disabled = disabled;
+    },
+
+    updateController: function(data) {
+        // The RAM monitor can stay online while it reconnects to the board.
+        if (data && data.diagnostics && data.diagnostics.error_key === 'controller_unavailable')
+            data = null;
+        var identity = data && data.controller_identity;
+        var report = identity === 'complete' || identity === 'partial' ? data : {};
+        var label = !data ? Deneb.i18n.t('web.status.offline', 'Offline') :
+            identity === 'complete' ? Deneb.i18n.t('web.about.complete', 'Complete') :
+            identity === 'partial' ? Deneb.i18n.t('web.about.partial', 'Partial') :
+            Deneb.i18n.t('web.about.unknown', 'Unknown');
+        function field(value) {
+            return typeof value === 'string' && value.trim() ? value : '--';
+        }
+        this.readout('about-identity', label);
+        this.readout('about-firmware', field(report.firmware));
+        this.readout('about-machine', field(report.machine_type));
+        this.readout('about-pcb', report.pcb_id_valid === true && Number.isInteger(report.pcb_id) &&
+            report.pcb_id >= 0 && report.pcb_id <= 2147483647 ? String(report.pcb_id) : '--');
     },
 
     updateTemperatures: function(data) {
@@ -709,11 +730,19 @@ Deneb.ui = {
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.about.title">About Deneb</div>' +
                 '<dl class="about-info">' +
-                '<dt>Version</dt><dd><span id="about-version">--</span><div id="about-platform"></div></dd>' +
-                '<dt>Printer</dt><dd>Ultimaker 2+ Connect</dd>' +
-                '<dt>API</dt><dd>UltiMaker REST API v1</dd>' +
-                '<dt>License</dt><dd>MPL-2.0</dd>' +
-                '</dl></div>';
+                '<dt data-i18n="web.about.version">Version</dt><dd><span id="about-version">--</span><div id="about-platform"></div></dd>' +
+                '<dt data-i18n="web.about.printer">Target printer</dt><dd>Ultimaker 2+ Connect</dd>' +
+                '<dt data-i18n="web.about.api">API</dt><dd>UltiMaker REST API v1</dd>' +
+                '<dt data-i18n="web.about.license">License</dt><dd>MPL-2.0</dd>' +
+                '</dl></div>' +
+                '<section class="card">' +
+                '<h2 class="card-title" data-i18n="web.about.controller">Motion controller</h2>' +
+                '<dl class="about-info">' +
+                '<dt data-i18n="web.about.identity">M115 reply</dt><dd id="about-identity">--</dd>' +
+                '<dt data-i18n="web.about.firmware">Firmware</dt><dd id="about-firmware">--</dd>' +
+                '<dt data-i18n="web.about.machine">Machine type</dt><dd id="about-machine">--</dd>' +
+                '<dt data-i18n="web.about.pcb">PCB ID</dt><dd id="about-pcb">--</dd>' +
+                '</dl></section>';
         },
 
         login: function() {
