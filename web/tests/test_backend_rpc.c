@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Exercise the actual transport adapters against a local in-process REP peer. */
 #ifdef TEST_WEB_BACKEND
-#define DENEB_PRINT_HISTORY_PATH "fixture-history.json"
+#include "api_deneb.h"
 #include "print_profile.h"
 #include "../src/backend_zmq.c"
 #else
@@ -97,6 +97,70 @@ void deneb_print_profile_material_details(const char *guid, deneb_material_recor
 {
     (void)guid;
     memset(out, 0, sizeof(*out));
+}
+
+/* The Jobs handler uses this only for HTTP errors. */
+void api_http_set_body_str(http_response_t *resp, const char *str)
+{
+    resp->body = strdup(str);
+    resp->body_len = strlen(str);
+}
+
+static char *get_jobs_body(void)
+{
+    http_response_t response = {.status_code = 200};
+    api_deneb_print_jobs_get(&(http_request_t){0}, &response);
+    assert(response.status_code == 200 && response.body);
+    return response.body;
+}
+
+static void test_jobs_after_error(void *pub)
+{
+    /* A failed check releases the reservation and leaves the error on Idle. */
+    publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"PREPARE\",\"denebActive\":true,"
+                  "\"file\":\"bench.gcode\",\"source\":\"Cura\","
+                  "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", DENEB_MANUAL_NONE);
+    publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"Idle\",\"denebActive\":false,"
+                  "\"denebStopAllowed\":false,\"file\":\"none\",\"denebState\":\"idle\","
+                  "\"denebErrorKey\":\"command_fault\"}", DENEB_MANUAL_NONE);
+    char *body = get_jobs_body();
+    assert(strstr(body, "\"current\":null"));
+    assert(strstr(body, "\"pending\":[]"));
+    assert(strstr(body, "\"history\":[{\"name\":\"bench.gcode\""));
+    assert(strstr(body, "\"state\":\"error\""));
+    free(body);
+    assert(!unlink(DENEB_PRINT_HISTORY_PATH));
+    assert(state.has_error && !strcmp(state.error_key, "command_fault"));
+    assert(!backend_zmq_print_start_allowed() && !backend_zmq_manual_action_allowed());
+    assert(backend_zmq_has_active_job()); /* Shared client/command semantics. */
+
+    static const struct {
+        const char *fields;
+        bool current;
+    } faults[] = {
+        {"\"denebActive\":false,\"denebErrorKey\":\"controller_unavailable\"", false},
+        {"\"denebActive\":false,\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"", true},
+        {"\"denebActive\":false,\"source\":\"USB\"", true},
+        {"\"denebActive\":false,\"cloud_job_id\":\"cloud-a\"", true},
+        {"\"denebActive\":false,\"file\":\"fixture.gcode\"", true},
+        {"\"req\":\"Error\"", true}, /* Legacy status lacks denebActive. */
+        {"\"denebActive\":false,\"req\":\"Paused\"", true},
+        {"\"denebActive\":true,\"denebStopAllowed\":true", true}
+    };
+    for (size_t i = 0; i < sizeof(faults) / sizeof(faults[0]); ++i) {
+        char frame[256];
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"denebState\":\"error\",%s}",
+                 faults[i].fields);
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        body = get_jobs_body();
+        assert(state.has_error);
+        assert(strstr(body, faults[i].current ? "\"current\":{" : "\"current\":null"));
+        if (faults[i].current)
+            assert(strstr(body, "\"state\":\"error\""));
+        free(body);
+    }
+    publish_manual_until(pub, DENEB_MANUAL_NONE);
+    assert(!unlink(DENEB_PRINT_HISTORY_PATH));
 }
 
 static void test_plate_removal(void *pub)
@@ -413,6 +477,7 @@ static void test_status_projects_manual_ownership(void)
     test_worst_case_status_event();
     revision = test_controller_identity(pub, revision);
     test_plate_removal(pub);
+    test_jobs_after_error(pub);
     zmq_close(status_sock);
     status_sock = NULL;
     zmq_close(pub);

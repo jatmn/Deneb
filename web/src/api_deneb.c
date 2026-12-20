@@ -381,10 +381,15 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
     json_init(&w, buf, PRINT_JOBS_BODY_CAP);
     json_obj_open(&w);
 
-    /* Current job */
+    /* The shared summary treats every error as active and supplies a
+     * fallback identity. A failed file check releases the job, while a
+     * fault during a print can leave its identity even when inactive. */
     deneb_print_job_summary_t summary;
     backend_zmq_get_job_summary(&summary);
-    if (summary.active) {
+    const printer_state_t *state = backend_zmq_get_state();
+    bool has_identity = state->filename[0] || state->uuid[0] ||
+                        state->source[0] || state->cloud_job_id[0];
+    if (summary.active && (summary.started || !state->has_native_active || has_identity)) {
         char current_buf[512];
         if (deneb_print_job_summary_format_deneb_current_response(
                 &summary, current_buf, sizeof(current_buf)) < 0) {
