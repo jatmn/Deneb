@@ -117,6 +117,8 @@ int main(int argc, char **argv)
         assert(*pending && strcmp(pending, timeout) && strcmp(pending, "usb.review_pending"));
         assert((!strcmp(timeout, "USB timed out. Tap Review print.")) == english);
         assert((!strcmp(pending, "Waiting for USB to retry review...")) == english);
+        assert((!strcmp(locale_get("print.unconfirmed"), "unconfirmed")) == english);
+        assert((!strcmp(locale_get("print.failed"), "failed")) == english);
         const char *light = locale_get("frame_lighting.unknown");
         const char *save = locale_get("frame_lighting.save_unknown");
         const char *setting = locale_get("frame_lighting.setting_fmt");

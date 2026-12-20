@@ -361,6 +361,8 @@ if(DENEB_RAM_PREVIEW)
         message(FATAL_ERROR "RAM preview requires the monitor and interactive image settings")
     endif()
     target_compile_definitions(deneb-ui PRIVATE DENEB_RAM_PREVIEW)
+else()
+    target_sources(deneb-ui PRIVATE src/print_controls.c)
 endif()
 # The touchscreen owns USB mounting wherever it scans for image updates:
 # the RAM preview and the installed image.
@@ -717,6 +719,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-status-screen-tests
         tests/test_status_screen.c
+        src/print_controls.c
         src/app_fonts.c
         src/screen_mgr.c
         src/assets/deneb_logo_116.c
@@ -729,6 +732,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/print_string.c)
     target_include_directories(deneb-status-screen-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-status-screen-tests PRIVATE
+        DENEB_IMAGE_ADMIN DENEB_ACTIVITY_PATH="${CMAKE_CURRENT_BINARY_DIR}/status-activity"
         DENEB_ACTIVE_THUMB_PATH="${CMAKE_CURRENT_BINARY_DIR}/status-test-thumbnail.rgb565")
     target_link_libraries(deneb-status-screen-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-status-screen-tests COMMAND deneb-status-screen-tests)
@@ -782,6 +786,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/print_job_review.c ../common/print/sha256.c
         ../common/print/diagnostics_export.c src/screens/screen_diagnostics.c src/usb_media.c
         tests/test_screen_presentation.c tests/no_material_card.c
+        src/print_controls.c
         src/locale.c
         src/screen_mgr.c
         src/screens/screen_language.c
@@ -805,6 +810,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-screen-presentation-tests PRIVATE DENEB_IMAGE_STORAGE DENEB_USB_MEDIA)
     target_include_directories(deneb-screen-presentation-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-screen-presentation-tests PRIVATE LOCALE_DIR="."
+        DENEB_IMAGE_ADMIN DENEB_ACTIVITY_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-activity"
         DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-pending.json")
     target_compile_options(deneb-screen-presentation-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-screen-presentation-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system
@@ -817,6 +823,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-print-review-tests tests/test_print_review.c
         src/locale.c src/screen_mgr.c src/screens/screen_print_conflict.c
+        src/print_controls.c
         ../common/print/print_job_file.c ../common/print/print_job_review.c
         ../common/print/sha256.c ../common/print/print_profile.c
         ../common/print/material_catalog.c ../common/print/print_state_rules.c

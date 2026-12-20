@@ -753,9 +753,10 @@ int backend_stop_print(void)
         return 0;
 
     fprintf(stderr, "backend: stop print command requested\n");
-    if (backend_send_command(DENEB_COMMAND_VERB_ABORT, "{}") != 0) {
+    int result = backend_send_command(DENEB_COMMAND_VERB_ABORT, "{}");
+    if (result != 0) {
         deneb_print_stop_guard_clear(&stop_guard);
-        return -1;
+        return result;
     }
     return deneb_pending_job_file_clear_after_stop() == 0 ? 0 : BACKEND_STOP_QUEUE_UNCLEARED;
 }

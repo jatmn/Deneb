@@ -1,8 +1,8 @@
 ---
 title: Touchscreen
 kicker: "02 // Using Deneb"
-subtitle: "Every 320×240 screen rebuilt in native LVGL with vertical swipe scrolling, horizontal drag sliders, and direct access to status, temperature, and manual control."
-badge: "22 screens · Interactive gallery"
+subtitle: "Explore the 320×240 LVGL touchscreen, swipe through menus, and use the status, temperature and manual controls."
+badge: "Interactive gallery · Host examples"
 badgeType: info
 audience: "Printer operators"
 artifact: "deneb-ui (LVGL)"
@@ -174,6 +174,16 @@ and warns that the scan is incomplete. If it cannot mount the drive or
 read the directory, it hides the list. Neither error switches to local jobs.
 With no USB partition or an empty USB listing, a refresh can show local jobs.
 
+On **Status** and **Print from USB**, **Pause**, **Resume** and **Stop**
+report whether the printer accepted the request. **Failed** means the
+request could not be sent or the printer refused it. **Unconfirmed**
+means it may have acted. Check the printer and live status before trying
+again. Deneb never retries for you. **Stop** stays available during a
+pause or resume while live status allows it. If the nozzle target was
+off when you paused, the printer cannot resume. When the printer reports
+that it has no usable saved target, **Resume** is disabled on **Status**
+and **Print**. Use **Stop** to end that print.
+
 In the installed build, **Status** shows `-- / --` for a missing sensor
 reading and its target. **Temperature** shows `--` for the reading and
 keeps the slider setting visible to the right of the arrow. If the link
@@ -225,17 +235,33 @@ If you dismiss either notice through the API, the touchscreen closes it
 when it sees the change. Both notices have computer tests only. They have
 not been checked on the printer.
 
+## LAN requests on the installed build
+
+On **Status** (titled **Home**), tap **LAN request** within 15 seconds
+of a control attempt. After the badge disappears, open **Maintenance →
+Diagnostics** and scroll down to **LAN requests**. Both paths show up
+to five recent attempts, newest first. The RAM preview has no history page.
+
+**Denied** means an access check failed. **Routed** means the request
+reached a handler. It can still be refused. Check Status before assuming
+the printer acted. The list identifies neither the sender nor the result.
+See [what the printer records](/docs/network-security/#knowing-when-someone-used-it).
+
 ## Screen catalog
+
+These 320×240 examples come from the LVGL interface running on a computer
+with sample data. The counts cover gallery entries. Available screens and
+controls vary by build.
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (24)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (25)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (6)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (8)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (9)</button>
     <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (10)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 24 of 24</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 25 of 25</span>
 </div>
 
 <div class="deneb-catalog">
@@ -254,9 +280,9 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/status.png" data-title="Status" data-caption="Live print overview: state, nozzle and bed readings, progress, remaining time, active file, position, Pause/Resume, and Stop.">
+  <a class="deneb-zoom" href="/images/screens/status.png" data-title="Status" data-caption="On the installed build, tap the LAN request badge within 15 seconds to see recent attempts.">
     <div class="deneb-bezel">
-      <img src="/images/screens/status.png" width="320" height="240" alt="Status screen">
+      <img src="/images/screens/status.png" width="320" height="240" alt="Status screen with a yellow LAN request badge">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -264,7 +290,7 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Status</h3>
-    <p>Live print overview: state, nozzle and bed readings, progress, remaining time, active file, position, Pause/Resume, and Stop.</p>
+    <p>Check temperatures, file and progress, pause or resume, or stop a print. On the installed build, tap <strong>LAN request</strong> within 15 seconds to see recent attempts.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
@@ -422,9 +448,9 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings. The RAM preview cannot save it.">
+  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Scroll down to LAN requests on the installed build. The USB summary excludes request history, logs and settings.">
     <div class="deneb-bezel">
-      <img src="/images/screens/diagnostics.png" width="320" height="240" alt="Diagnostics screen">
+      <img src="/images/screens/diagnostics.png" width="320" height="240" alt="Diagnostics scrolled down to the LAN requests button below Save summary to USB">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -432,7 +458,21 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Diagnostics</h3>
-    <p>Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings. The RAM preview cannot save it.</p>
+    <p>On the installed build, scroll down to <strong>LAN requests</strong>. The USB summary includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes history, logs and settings. The RAM preview cannot save it.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/lan-history.png" data-title="LAN requests" data-caption="Sample attempts on the installed build, newest first. Routed means sent for processing. Check Status to see what happened.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/lan-history.png" width="320" height="240" alt="Five sample LAN requests showing age, API group, method and Routed or Denied">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>LAN requests</h3>
+    <p>View the five latest attempts from Status or Diagnostics on the installed build. <strong>Routed</strong> does not confirm that the printer acted.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -577,7 +617,7 @@ not been checked on the printer.
 </article>
 </div>
 
-<p class="deneb-empty-state" data-screen-empty hidden>No screens match that filter. Try clearing the search box or switching to All (24).</p>
+<p class="deneb-empty-state" data-screen-empty hidden>No examples match that filter. Try clearing the search box or switching to All.</p>
 
 ## Compared with stock
 

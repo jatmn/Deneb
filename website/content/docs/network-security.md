@@ -87,13 +87,21 @@ your network. Disconnect it on the touchscreen to stop this.
 
 ## Knowing when someone used it
 
-The touchscreen's Status screen shows **LAN request** for 15 seconds after
-a network request tries to change something, including requests refused
-for a missing or wrong password. It does not say who sent it or what it
-was, and it is not a log: the record behind it stays on the printer,
-holds no addresses and is cleared at every reboot. Reading the printer's
-state, saving material profiles and requests the Web server refuses
-before they reach the printer's service do not show it.
+Tap **LAN request** on Status within 15 seconds of an attempt. Later,
+open **Maintenance → Diagnostics** on the installed touchscreen and
+scroll down to **LAN requests**. You can see up to five attempts, newest
+first, with their age, API group and method (POST, PUT or DELETE).
+
+**Denied** means the request failed an access check. **Routed** means
+the printer service received it for processing. It can still refuse the
+request. Check Status before assuming a print started or stopped.
+**Cura API** identifies a group of requests that other clients can also
+send. The printer records no sender, address, filename or request data
+in this history.
+
+The local record starts over after 128 attempts and clears at reboot.
+It excludes status reads, sign-ins, material profile saves and requests
+the Web server refuses before they reach the printer service.
 
 ## Related
 
