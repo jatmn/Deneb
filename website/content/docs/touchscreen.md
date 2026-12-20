@@ -758,7 +758,10 @@ out of the USB summary and never restart the interface or stop a print.
 
 ## Network from the panel
 
-Wi-Fi and Ethernet are configured from USB files:
+On the installed developer build, finish initial setup and open **Settings
+→ Network → Set up Wi-Fi**. The [touchscreen Wi-Fi guide](/docs/wifi-setup/#set-up-wi-fi-on-the-touchscreen)
+explains how to enter the name and password and confirm WPA2 or WPA3.
+This has computer tests only. Network settings are read-only in RAM preview.
 
-- [Wi-Fi setup](/docs/wifi-setup/)
-- [Ethernet setup](/docs/ethernet-setup/)
+You can still import [Wi-Fi](/docs/wifi-setup/) and
+[Ethernet](/docs/ethernet-setup/) settings from USB.

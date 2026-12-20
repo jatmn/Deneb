@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MPL-2.0
  *
  * Network configuration screen. LVGL v9.
- * Handles both WiFi (wifi.txt) and Ethernet (eth.txt) USB import.
+ * Wi-Fi station setup and Wi-Fi / Ethernet USB import.
  */
 
 #include "screen_mgr.h"
@@ -16,6 +16,8 @@
 #include "lvgl.h"
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
 #include "admin_settings.h"
+#include "screen_setup.h"
+#include "wifi_keyboard.h"
 #include "backend_comm.h"
 #endif
 
@@ -41,8 +43,13 @@ static lv_obj_t *reset_eth_btn = NULL;
 static atomic_bool job_running;
 static lv_timer_t *import_timer;
 static lv_timer_t *wifi_toggle_timer;
-static enum { IMPORT_WIFI, IMPORT_ETH, FORGET_WIFI } network_action;
+static enum { IMPORT_WIFI, IMPORT_ETH, FORGET_WIFI, SAVE_WIFI } network_action;
 #ifdef DENEB_IMAGE_ADMIN
+static lv_obj_t *setup_wifi_btn, *wifi_panel;
+static struct {
+    char ssid[33], password[64];
+    bool sae;
+} station;
 static lv_obj_t *forget_wifi_btn;
 static char selected_ssid[WIFI_SETUP_MAX_SSID];
 #endif
@@ -83,7 +90,14 @@ static void *import_thread(void *arg)
 {
     (void)arg;
 #ifdef DENEB_IMAGE_ADMIN
-    if (network_action == FORGET_WIFI) {
+    if (network_action == SAVE_WIFI) {
+        int result = deneb_wifi_client(station.ssid, station.password, station.sae);
+        explicit_bzero(&station, sizeof(station));
+        import_result_argument[0] = '\0';
+        import_result_key = result == 0 ? "network.wifi_configured" :
+                            result == 1 ? "network.wifi_reload" :
+                            result == -2 ? "admin.unknown" : "settings.save_unconfirmed";
+    } else if (network_action == FORGET_WIFI) {
         int result = deneb_wifi_forget(selected_ssid);
         import_result_argument[0] = '\0';
         import_result_key = result == 0 ? "network.wifi_disconnected" :
@@ -109,6 +123,9 @@ static void *wifi_toggle_thread(void *arg)
 
 static bool network_busy(void)
 {
+#ifdef DENEB_IMAGE_ADMIN
+    if (wifi_panel) return true;
+#endif
     return import_timer || wifi_toggle_timer;
 }
 #endif
@@ -186,6 +203,7 @@ static void refresh_buttons(void)
         if (reset_eth_btn)
             lv_obj_add_flag(reset_eth_btn, LV_OBJ_FLAG_HIDDEN);
 #ifdef DENEB_IMAGE_ADMIN
+        if (setup_wifi_btn) lv_obj_set_hidden(setup_wifi_btn, true);
         if (forget_wifi_btn) lv_obj_set_hidden(forget_wifi_btn, true);
 #endif
         refresh_wifi_switch();
@@ -196,6 +214,7 @@ static void refresh_buttons(void)
     bool busy = network_busy();
 
 #ifdef DENEB_IMAGE_ADMIN
+    if (setup_wifi_btn) lv_obj_set_disabled(setup_wifi_btn, busy || !deneb_setup_ready());
     if (forget_wifi_btn) {
         lv_obj_set_hidden(forget_wifi_btn, !wifi_setup_is_configured());
         lv_obj_set_disabled(forget_wifi_btn, busy);
@@ -392,6 +411,111 @@ static void wifi_switch_cb(lv_event_t *e)
 }
 
 #ifdef DENEB_IMAGE_ADMIN
+/* A keyboard deletes itself before giving us its borrowed result. While
+ * the overlay is open only this page owns the input. After Save, the job
+ * slot keeps it private to the worker until the UI consumes the result. */
+static void cancel_wifi(lv_event_t *e)
+{
+    (void)e;
+    if (!wifi_panel) return;
+    lv_obj_delete(wifi_panel);
+    wifi_panel = NULL;
+    explicit_bzero(&station, sizeof(station));
+}
+
+static bool can_setup_wifi(void)
+{
+    return !network_busy() && deneb_setup_ready() && backend_manual_action_allowed() &&
+           !backend_is_stop_print_inflight();
+}
+
+static void save_wifi(lv_event_t *e)
+{
+    station.sae = lv_event_get_user_data(e) != NULL;
+    lv_obj_delete(wifi_panel);
+    wifi_panel = NULL;
+    if (can_setup_wifi()) {
+        network_action = SAVE_WIFI;
+        set_status_text(locale_get("network.wifi_turning_on"));
+        if (start_job(&import_timer, import_poll_timer_cb, import_thread, true))
+            return;
+        set_status_text(locale_get("settings.save_failed"));
+        refresh_buttons();
+    } else {
+        set_status_text(locale_get("material.busy"));
+    }
+    explicit_bzero(&station, sizeof(station));
+}
+
+static void password_done(const char *value, void *user)
+{
+    (void)user;
+    wifi_panel = NULL;
+    if (!value || strlen(value) >= sizeof(station.password) || !deneb_wifi_valid(station.ssid, value)) {
+        explicit_bzero(&station, sizeof(station));
+        if (value) set_status_text(locale_get("settings.save_failed"));
+        return;
+    }
+    memcpy(station.password, value, strlen(value) + 1);
+
+    wifi_panel = ui_create_transparent_box(lv_layer_top(), 320, 240);
+    lv_obj_set_clickable(wifi_panel, true);
+    lv_obj_set_style_bg_color(wifi_panel, lv_color_hex(UI_COLOR_BG), 0);
+    lv_obj_set_style_bg_opa(wifi_panel, LV_OPA_COVER, 0);
+    lv_obj_t *name = lv_label_create(wifi_panel);
+    lv_obj_set_width(name, 296);
+    lv_obj_set_pos(name, 12, 10);
+    lv_obj_set_style_text_font(name, &deneb_font_14, 0);
+    lv_obj_set_style_text_color(name, lv_color_hex(UI_COLOR_CYAN), 0);
+    lv_label_set_text(name, station.ssid);
+    lv_obj_t *note = lv_label_create(wifi_panel);
+    lv_obj_set_width(note, 296);
+    lv_obj_set_pos(note, 12, 55);
+    lv_obj_set_style_text_font(note, &deneb_font_14, 0);
+    lv_obj_set_style_text_color(note, lv_color_hex(UI_COLOR_TEXT), 0);
+    lv_label_set_text(note, locale_get("network.replace_wifi"));
+    lv_obj_t *cancel = ui_create_btn(wifi_panel, 296, 40, locale_get("print.cancel"),
+                                    &deneb_font_14, UI_BTN_DEFAULT, cancel_wifi, NULL, NULL);
+    lv_obj_set_pos(cancel, 12, 138);
+    for (int sae = 0; sae <= 1; sae++) {
+        char text[128];
+        const char *mode = sae ? "WPA3" : "WPA2";
+        if (locale_format_s(text, sizeof(text), "network.save_wifi_fmt", mode))
+            snprintf(text, sizeof(text), "Save %s", mode);
+        lv_obj_t *save = ui_create_btn(wifi_panel, 144, 40, text, &deneb_font_14,
+                                      UI_BTN_PRIMARY, save_wifi, (void *)(uintptr_t)sae, NULL);
+        lv_obj_set_pos(save, 12 + 152 * sae, 188);
+    }
+}
+
+static void ssid_done(const char *value, void *user)
+{
+    (void)user;
+    wifi_panel = NULL;
+    if (!value) return;
+    /* The keyboard only accepts printable ASCII, up to 32 bytes here. */
+    if (strlen(value) < sizeof(station.ssid)) {
+        memcpy(station.ssid, value, strlen(value) + 1);
+        wifi_panel = wifi_keyboard_open(lv_layer_top(), locale_get("network.password"),
+                                        true, password_done, NULL);
+    }
+    if (!wifi_panel) {
+        explicit_bzero(&station, sizeof(station));
+        set_status_text(locale_get("settings.save_failed"));
+    }
+}
+
+static void setup_wifi_cb(lv_event_t *e)
+{
+    (void)e;
+    if (!can_setup_wifi()) {
+        set_status_text(locale_get("material.busy"));
+        return;
+    }
+    wifi_panel = wifi_keyboard_open(lv_layer_top(), "SSID", false, ssid_done, NULL);
+    if (!wifi_panel) set_status_text(locale_get("settings.save_failed"));
+}
+
 static void confirm_forget(lv_event_t *e)
 {
     (void)e;
@@ -597,6 +721,11 @@ static lv_obj_t *network_create(void)
     preview_locked_row(network_screen, LV_SYMBOL_REFRESH, "network.reset_eth");
 #else
     create_wifi_switch(network_screen);
+#ifdef DENEB_IMAGE_ADMIN
+    lv_obj_add_event_cb(network_screen, cancel_wifi, LV_EVENT_CANCEL, NULL);
+    create_action_btn(network_screen, LV_SYMBOL_WIFI, UI_COLOR_CYAN,
+                      locale_get("network.setup_wifi"), setup_wifi_cb, &setup_wifi_btn);
+#endif
 
     create_action_btn(network_screen, LV_SYMBOL_WIFI, UI_COLOR_CYAN,
                       locale_get("network.import_wifi"),
@@ -631,7 +760,7 @@ static lv_obj_t *network_create(void)
 static void network_destroy(void)
 {
 #ifndef DENEB_RAM_PREVIEW
-    if (import_timer && network_action != FORGET_WIFI) {
+    if (import_timer && (network_action == IMPORT_WIFI || network_action == IMPORT_ETH)) {
         for (int i = 0; i < 30 &&
              atomic_load_explicit(&job_running, memory_order_acquire); i++)
             usleep(100000);
@@ -642,6 +771,8 @@ static void network_destroy(void)
     import_eth_btn = NULL;
     reset_eth_btn = NULL;
 #ifdef DENEB_IMAGE_ADMIN
+    cancel_wifi(NULL);
+    setup_wifi_btn = NULL;
     forget_wifi_btn = NULL;
 #endif
 #endif
