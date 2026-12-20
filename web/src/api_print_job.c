@@ -6,6 +6,7 @@
 
 #define _GNU_SOURCE
 #include "api_print_job.h"
+#include "print_spool_space.h"
 #include "api_multipart.h"
 #include "backend_zmq.h"
 #include "command_format.h"
@@ -13,7 +14,6 @@
 #include "pending_job_registration.h"
 #include "print_action_dispatch.h"
 #include "print_job_file.h"
-#include "print_job_review.h"
 #include "print_job_summary.h"
 #include "print_state_rules.h"
 
@@ -23,7 +23,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -413,9 +412,11 @@ int api_print_job_dispatch_plan(const deneb_print_action_plan_t *plan,
 
     int result = deneb_print_action_dispatch(plan, &ops);
     if (result == DENEB_PRINT_ACTION_CLEANUP_FAILED) {
-        set_message_response(resp, 200, plan->kind == DENEB_PRINT_ACTION_PLAN_ABORT ?
-            "Cancel accepted. Queue not cleared. Check job status. Do not retry." :
-            "Stop accepted. Queue not cleared. Check job status. Do not retry.");
+        resp->status_code = 200;
+        api_http_set_body_str(resp, plan->kind == DENEB_PRINT_ACTION_PLAN_ABORT ?
+            "{\"accepted\":true,\"queue_cleared\":false,\"message\":"
+            "\"Cancel accepted. Queue not cleared. Check job status. Do not retry.\"}" :
+            "{\"message\":\"Stop accepted. Queue not cleared. Check job status. Do not retry.\"}");
         return result;
     }
     if (result < 0) {
@@ -533,14 +534,7 @@ static void prepare_upload_thumbnail(int archive, api_print_upload_t *upload)
 
 int api_upload_room(int volume_fd, long long *units, unsigned long *unit)
 {
-    struct statvfs fs;
-    if (fstatvfs(volume_fd, &fs) < 0 || !fs.f_frsize)
-        return -1;
-    /* Leave at least 1 MiB for metadata after staging. */
-    long long reserve = 1 + (1024LL * 1024 - 1) / (long long)fs.f_frsize;
-    *unit = fs.f_frsize;
-    *units = (long long)fs.f_bavail - reserve;
-    return 0;
+    return deneb_print_spool_room(volume_fd, units, unit);
 }
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -714,17 +708,19 @@ void api_print_job_release_upload(const api_print_upload_t *upload)
         unlink(upload->staged_thumbnail);
 }
 
+static upload_result_t cleanup_failed(http_response_t *resp)
+{
+    set_message_response(resp, 503, "Print file cleanup failed. Check storage.");
+    return UPLOAD_RETRYABLE;
+}
+
 upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
                                   http_response_t *resp)
 {
     const deneb_print_job_upload_storage_plan_t *storage = &upload->storage;
     if (upload->reprint) {
-        /* Metadata came from this exact file. Recheck the public path
-         * after the worker handoff before using it in the native JOB. */
-        int fd = open(storage->dest_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-        bool current = fd >= 0 && deneb_print_job_identity_current(fd, &upload->original);
-        if (fd >= 0) close(fd);
-        if (!current || !backend_zmq_print_start_allowed() || backend_zmq_has_active_job() ||
+        if (!api_upload_spool_reprint_current(upload) ||
+            !backend_zmq_print_start_allowed() || backend_zmq_has_active_job() ||
             deneb_pending_job_file_state_default() != DENEB_PENDING_JOB_ABSENT) {
             set_message_response(resp, 409, "Check printer and refresh saved files");
             return UPLOAD_RETRYABLE;
@@ -769,7 +765,11 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
         uuid = generated;
     }
 
-    if (!upload->reprint && api_upload_spool_publish(upload) < 0) {
+    upload_publish_result_t published = upload->reprint ? UPLOAD_PUBLISHED :
+        api_upload_spool_publish(upload);
+    if (published == UPLOAD_ROLLBACK_FAILED)
+        return cleanup_failed(resp);
+    if (published != UPLOAD_PUBLISHED) {
 #ifdef DENEB_IMAGE_STORAGE
         set_message_response(resp, 503, "Print storage unavailable");
 #else
@@ -802,10 +802,8 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
     if (result < 0) {
         fprintf(stderr, "deneb-api: failed to register print natively for %s\n",
                 storage->dest_path);
-        if (!upload->reprint && api_upload_spool_rollback(upload) < 0) {
-            set_message_response(resp, 503, "Print file cleanup failed. Check storage.");
-            return UPLOAD_RETRYABLE;
-        }
+        if (!upload->reprint && api_upload_spool_rollback(upload) < 0)
+            return cleanup_failed(resp);
         set_message_response(resp, validation_status_code > 0 ? validation_status_code : 503,
                              validation_message[0] ? validation_message : "Failed to start print");
         return UPLOAD_RETRYABLE;

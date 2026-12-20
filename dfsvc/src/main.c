@@ -2693,23 +2693,25 @@ static void configure_zmq_context(void *ctx)
 #endif
 }
 
-/* Wait for either buffered/socket WebSocket input or a ZMQ command.
- * Returns 1 if WebSocket is readable, 0 if ZMQ or timeout woke us, -1 on error. */
-static int ws_wait_readable_or_command(ws_client_t *ws, void *sub, long timeout_ms)
+/* Handle connector intent before reading even a buffered WebSocket frame.
+ * Return 1 for cloud input, 0 for a command or timeout, -1 on error. */
+static int ws_wait_readable_or_command(ws_client_t *ws, void *sub, void *pub, long timeout_ms,
+                                       bool *want_connect, bool *connect_requested)
 {
-    if (ws->upgrade_tail_pos < ws->upgrade_tail_len ||
-        (ws->connected && mbedtls_ssl_check_pending(&ws->ssl)))
-        return 1;
-
+    bool buffered = ws->upgrade_tail_pos < ws->upgrade_tail_len ||
+                    (ws->connected && mbedtls_ssl_check_pending(&ws->ssl));
     zmq_pollitem_t items[] = {
         {sub, 0, ZMQ_POLLIN, 0},
         {NULL, ws->net.fd, ZMQ_POLLIN, 0},
     };
-    int rc = zmq_poll(items, 2, timeout_ms < 0 ? 0 : timeout_ms);
+    int rc = zmq_poll(items, 2, buffered || timeout_ms < 0 ? 0 : timeout_ms);
     if (rc < 0)
         return errno == EINTR ? 0 : -1;
-    if (rc == 0)
+    if ((items[0].revents & ZMQ_POLLIN) &&
+        poll_connector_commands(sub, pub, want_connect, connect_requested))
         return 0;
+    if (buffered)
+        return 1;
     if (items[1].revents & ZMQ_POLLERR)
         return -1;
     return (items[1].revents & ZMQ_POLLIN) ? 1 : 0;
@@ -2873,8 +2875,19 @@ int main(int argc, char **argv)
 
         bool reconnect_requested = false;
         while (!g_stop && want_connect) {
+            long wait_ms = next_connected_wait_ms(monotonic_ms(), next_status_publish,
+                                                  next_ping, last_rx, current_state,
+                                                  last_status_request);
             bool connect_requested = false;
-            poll_connector_commands(sub, pub, &want_connect, &connect_requested);
+            int ready = ws_wait_readable_or_command(&ws, sub, pub, wait_ms,
+                                                    &want_connect, &connect_requested);
+            if (ready < 0) {
+                logf_line("warn", "Digital Factory websocket wait failed state=%d",
+                          current_state);
+                break;
+            }
+            if (!want_connect || g_stop)
+                break;
             if (connect_requested) {
                 pairing_requested = true;
                 create_pair_request();
@@ -2906,16 +2919,6 @@ int main(int argc, char **argv)
             if (now - last_rx > DF_WS_PING_TIMEOUT_MS) {
                 logf_line("warn",
                           "Digital Factory websocket receive timeout state=%d",
-                          current_state);
-                break;
-            }
-            long wait_ms = next_connected_wait_ms(now, next_status_publish,
-                                                  next_ping, last_rx,
-                                                  current_state,
-                                                  last_status_request);
-            int ready = ws_wait_readable_or_command(&ws, sub, wait_ms);
-            if (ready < 0) {
-                logf_line("warn", "Digital Factory websocket wait failed state=%d",
                           current_state);
                 break;
             }

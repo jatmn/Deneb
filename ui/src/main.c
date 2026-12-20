@@ -59,7 +59,7 @@ extern const screen_ops_t screen_digital_factory;
 extern const screen_ops_t screen_frame_lighting;
 extern const screen_ops_t screen_factory_reset;
 extern const screen_ops_t screen_about;
-extern const screen_ops_t screen_error;
+extern const screen_ops_t screen_error_example;
 extern const screen_ops_t screen_print_conflict;
 extern const screen_ops_t screen_notice;
 void frame_lighting_schedule_saved_apply(void);
@@ -70,6 +70,7 @@ int print_conflict_has_pending(void);
 extern const screen_ops_t screen_print_conflict_example;
 extern const screen_ops_t screen_print_review_example;
 extern const screen_ops_t screen_notice_interrupted_example, screen_notice_update_example;
+extern const screen_ops_t screen_job_warning_example;
 extern const screen_ops_t screen_material_brand_example, screen_material_color_example;
 void screen_network_set_catalog_placeholder_mode(int enabled);
 #endif
@@ -290,6 +291,9 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 
     const screenshot_screen_t screens[] = {
         {"status", &screen_status, NULL, NULL, NULL},
+#ifndef DENEB_STATUS_ONLY
+        {"job-warning", &screen_job_warning_example, NULL, NULL, NULL},
+#endif
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
         {"print-review", &screen_print_review_example, NULL, NULL, NULL},
         {"print-conflict", &screen_print_conflict_example, NULL, NULL, NULL},
@@ -312,9 +316,8 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"frame-lighting", &screen_frame_lighting, NULL, NULL, NULL},
         {"factory-reset", &screen_factory_reset, NULL, NULL, NULL},
         {"about", &screen_about, NULL, NULL, NULL},
-        {"error", &screen_error, "ER999",
-         "Example blocking printer error shown for catalog reference.",
-         "Resolve the condition, then confirm on the printer."},
+        {"error", &screen_error_example, "ER203  thermal_fault",
+         "Error:BED_MAXTEMP_ERROR", "error.bed"},
     };
 
     if (only_slug && strcmp(only_slug, "all") == 0)
@@ -359,14 +362,25 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 
 int main(int argc, char *argv[])
 {
+    /* A malformed child request must never reach UI startup and detach
+     * a print mount held by another instance. */
+    if (argc > 1 && !strncmp(argv[1], "--web-usb-", 10)) {
+#if defined(DENEB_USB_MEDIA) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+        if (argc == 3 && !strcmp(argv[1], "--web-usb-updates") && !strcmp(argv[2], "updates"))
+            return usb_web_updates_child();
+        return usb_jobs_child(argc, argv);
+#else
+        return 4;
+#endif
+    }
 #ifdef DENEB_USB_MEDIA
     if (argc == 2 && !strcmp(argv[1], "--usb-identity"))
         return usb_identity_child();
     if (argc == 3 && !strcmp(argv[1], "--scan-usb-updates"))
         return usb_update_child(argv[2]);
 #ifdef DENEB_RAM_PREVIEW
-    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb"))
-        return usb_scan_child(argv[2], argv[3], argv[4]);
+    if ((argc == 5 || argc == 6) && !strcmp(argv[1], "--scan-usb"))
+        return usb_scan_child(argv[2], argv[3], argv[4], argv[5]);
 #else
     if (argc == 3 && !strcmp(argv[1], "--usb-export"))
         return usb_export_child(argv[2]);

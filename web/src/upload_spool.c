@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "api_print_job.h"
+#include "print_spool_space.h"
 #include "sd_card.h"
+#include "print_job_review.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -32,15 +34,9 @@ bool api_upload_spool_current(const api_print_upload_t *upload)
            same_directory(upload->spool_fd, DENEB_PRINT_JOB_SPOOL_DIR, volume.st_dev);
 }
 
-/* Called by the staging worker. Check the pinned volume in allocation units
- * to avoid overflowing a byte counter on the 32-bit target. */
 int api_upload_spool_space(const api_print_upload_t *upload, size_t bytes)
 {
-    long long units;
-    unsigned long unit;
-    if (api_upload_room(upload->volume_fd, &units, &unit))
-        return -1;
-    return units >= 0 && (unsigned long long)units >= bytes / unit + (bytes % unit != 0);
+    return deneb_print_spool_space(upload->volume_fd, bytes);
 }
 
 int api_upload_spool_stage(api_print_upload_t *upload)
@@ -70,6 +66,34 @@ int api_upload_spool_stage(api_print_upload_t *upload)
 
 #endif
 
+bool api_upload_spool_reprint_current(const api_print_upload_t *upload)
+{
+    /* The native JOB needs a public path, but the worker reviewed one
+     * entry in the locked spool. Require both to name that same entry. */
+    const char *name = upload->storage.filename;
+    char path[sizeof(upload->storage.dest_path)];
+    if (!*name || *name == '.' || strchr(name, '/') || strchr(name, '\\') ||
+        deneb_print_job_file_spool_path(name, path, sizeof(path)) ||
+        strcmp(path, upload->storage.dest_path))
+        return false;
+#ifdef DENEB_IMAGE_STORAGE
+    if (!api_upload_spool_current(upload))
+        return false;
+    int dir = upload->spool_fd;
+#else
+    int dir = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dir < 0)
+        return false;
+#endif
+    int fd = openat(dir, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+#ifndef DENEB_IMAGE_STORAGE
+    close(dir);
+#endif
+    bool current = fd >= 0 && deneb_print_job_identity_current(fd, &upload->original);
+    if (fd >= 0) close(fd);
+    return current;
+}
+
 static int destination(const api_print_upload_t *upload, const char **name)
 {
 #ifdef DENEB_IMAGE_STORAGE
@@ -97,11 +121,11 @@ int api_upload_spool_rollback(api_print_upload_t *upload)
     return -1;
 }
 
-int api_upload_spool_publish(api_print_upload_t *upload)
+upload_publish_result_t api_upload_spool_publish(api_print_upload_t *upload)
 {
 #ifdef DENEB_IMAGE_STORAGE
     if (!api_upload_spool_current(upload))
-        return -1;
+        return UPLOAD_PUBLISH_FAILED;
 #endif
     const char *name;
     int dir = destination(upload, &name);
@@ -112,16 +136,15 @@ int api_upload_spool_publish(api_print_upload_t *upload)
         if (errno != EEXIST || fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) ||
             !S_ISREG(st.st_mode) ||
             renameat2(AT_FDCWD, upload->staged_gcode, dir, name, RENAME_EXCHANGE))
-            return -1;
+            return UPLOAD_PUBLISH_FAILED;
         upload->replaced = true;
     }
 #ifdef DENEB_IMAGE_STORAGE
-    if (!api_upload_spool_current(upload)) {
-        api_upload_spool_rollback(upload);
-        return -1;
-    }
+    if (!api_upload_spool_current(upload))
+        return api_upload_spool_rollback(upload) < 0 ?
+            UPLOAD_ROLLBACK_FAILED : UPLOAD_PUBLISH_FAILED;
 #endif
-    return 0;
+    return UPLOAD_PUBLISHED;
 }
 
 void api_upload_spool_release(const api_print_upload_t *upload)
