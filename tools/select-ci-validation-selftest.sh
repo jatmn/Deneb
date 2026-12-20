@@ -413,7 +413,7 @@ if run_selector workflow_dispatch 'bad ref' >/dev/null 2>&1; then
 fi
 
 # Exercise the shell blocks from the workflow so the tests track the real gates.
-extract_step() {
+extract_step_from() {
     awk -v job_name="$1" -v step_name="$2" '
         $0 == "  " job_name ":" { job = 1; next }
         /^  [^ ]/ { job = 0 }
@@ -421,9 +421,87 @@ extract_step() {
         body && NF { exit }
         /^      - / { step = job && $0 == "      - name: " step_name; next }
         step && /^        run: \|$/ { body = 1; next }
-    ' "$SCRIPT_DIR/../.github/workflows/ci.yml" > "$3"
-    test -s "$3"
+    ' "$3" > "$4"
+    test -s "$4"
 }
+
+extract_step() {
+    extract_step_from "$1" "$2" "$SCRIPT_DIR/../.github/workflows/ci.yml" "$3"
+}
+
+# Scoped workflow_dispatch must pass string '0' (truthy in Actions expressions),
+# never numeric 0 (which is falsy and falls back to depth 2).
+grep -Fq "fetch-depth: \${{ github.event_name == 'workflow_dispatch' && inputs.base_ref != '' && '0' || 2 }}" \
+    "$SCRIPT_DIR/../.github/workflows/ci.yml"
+printf 'Scoped dispatch checkout depth expression: PASS\n'
+
+# Verify policy-validation scope covers tool inputs to printsvc source audits
+# and ignores base-only commits on the target branch during PR checks.
+policy_scope="$TMP_DIR/policy-scope.sh"
+extract_step policy-validation 'Detect policy-validation scope' "$policy_scope"
+policy_repo="$TMP_DIR/policy-repo"
+git init -q "$policy_repo"
+git -C "$policy_repo" config user.email ci-selftest@example.invalid
+git -C "$policy_repo" config user.name "Policy scope self-test"
+mkdir -p "$policy_repo/docs" "$policy_repo/tools" "$policy_repo/website/content"
+printf 'base\n' > "$policy_repo/docs/guide.md"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm base
+default_branch=$(git -C "$policy_repo" branch --show-current)
+git -C "$policy_repo" checkout -qb pr-branch
+printf 'pr docs\n' >> "$policy_repo/docs/guide.md"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm pr-docs
+git -C "$policy_repo" checkout -q "$default_branch"
+printf 'base-only site\n' > "$policy_repo/website/content/base.md"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm base-site
+# Simulate GitHub's PR merge commit (HEAD^1 = base, HEAD^2 = PR head).
+git -C "$policy_repo" merge --no-ff --no-edit -q pr-branch
+policy_out="$TMP_DIR/policy-out"
+: > "$policy_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$policy_out" bash "$policy_scope" >/dev/null)
+grep -Fxq 'needs_site_build=false' "$policy_out"
+grep -Fxq 'needs_printsvc_audits=false' "$policy_out"
+printf '#!/bin/sh\n' > "$policy_repo/tools/build-update-release.sh"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm tool-wrapper
+: > "$policy_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$policy_out" bash "$policy_scope" >/dev/null)
+grep -Fxq 'needs_printsvc_audits=true' "$policy_out"
+printf 'Policy scope tool audit and base-only delta checks: PASS\n'
+
+# Verify image audit selftest scope covers direct non-image fixture inputs.
+image_scope="$TMP_DIR/image-scope.sh"
+extract_step_from build 'Detect image audit selftest scope' \
+    "$SCRIPT_DIR/../.github/workflows/image.yml" "$image_scope"
+image_out="$TMP_DIR/image-out"
+mkdir -p "$policy_repo/printsvc/src" "$policy_repo/ui/src"
+printf '/* verifier */\n' > "$policy_repo/printsvc/src/motion_firmware_verify.c"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm verifier-only
+: > "$image_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
+grep -Fxq 'run=true' "$image_out"
+printf '#!/bin/sh\n' > "$policy_repo/tools/sample-image-services.sh"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm sample-services-only
+: > "$image_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
+grep -Fxq 'run=true' "$image_out"
+printf '#!/bin/sh\n' > "$policy_repo/tools/check-stock-recovery.sh"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm stock-recovery-only
+: > "$image_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
+grep -Fxq 'run=true' "$image_out"
+printf '/* ui screen */\n' > "$policy_repo/ui/src/screen_home.c"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm ui-screen-only
+: > "$image_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
+grep -Fxq 'run=false' "$image_out"
+printf 'Image audit selftest scope checks: PASS\n'
 
 component_gate="$TMP_DIR/native-component.sh"
 extract_step native-builds 'Validate native component' "$component_gate"

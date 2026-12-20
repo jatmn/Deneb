@@ -26,6 +26,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -50,7 +51,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && inputs.base_ref != '' && 0 || 2 }}
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && inputs.base_ref != '' && '0' || 2 }}
           filter: ${{ github.event_name == 'workflow_dispatch' && inputs.base_ref != '' && 'blob:none' || '' }}
           submodules: false
           persist-credentials: false
@@ -79,11 +80,12 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.base_ref || '' }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           diff_base=""
+          push_base=""
           needs_site_build=false
           needs_cura=false
           needs_js_lint=false
@@ -97,7 +99,9 @@ jobs:
             changed_files=$(mktemp)
             trap 'rm -f "$changed_files"' EXIT
             if [[ "$EVENT_NAME" == "pull_request" ]]; then
-              git diff --no-renames --name-only -z "$PR_BASE_SHA" "$PR_HEAD_SHA" > "$changed_files"
+              # Compare the checked-out PR merge commit to its base parent so
+              # base-only changes on the target branch do not trigger unrelated steps.
+              git diff --no-renames --name-only -z HEAD^1 HEAD > "$changed_files"
             else
               if [[ "$BASE_REF" == -* || "$BASE_REF" == *[[:space:]]* ]] ||
                  ! git check-ref-format --allow-onelevel "$BASE_REF" >/dev/null 2>&1; then
@@ -153,7 +157,7 @@ jobs:
                   ;;
               esac
               case "$path" in
-                ui/*|web/*|printsvc/*|common/*|UM2C_MODDING_CHECKLIST.md|docs/PRINTSVC_EVIDENCE_LEDGER.md|docs/PRINTSVC_INTEGRATION_AUDIT.md|tools/deneb-printsvc-native-audit.sh|tools/deneb-printsvc-integration-audit.sh|.github/workflows/ci.yml)
+                ui/*|web/*|printsvc/*|dfsvc/*|common/*|tools/*|UM2C_MODDING_CHECKLIST.md|docs/PRINTSVC_EVIDENCE_LEDGER.md|docs/PRINTSVC_INTEGRATION_AUDIT.md|.github/workflows/ci.yml)
                   needs_printsvc_audits=true
                   ;;
               esac
@@ -167,6 +171,28 @@ jobs:
             needs_dep_notices_selftest=true
             needs_security_model_selftest=true
             needs_printsvc_audits=true
+            if [[ "$EVENT_NAME" == "push" ]]; then
+              if [ -n "${BEFORE_SHA:-}" ] &&
+                 [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] &&
+                 git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+                push_base="$BEFORE_SHA"
+              fi
+              # When rapid pushes cancel an earlier CI run on the same branch,
+              # expand the push range back to the last successful CI push so
+              # whitespace and Gitleaks still cover every intermediate commit.
+              if [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
+                last_success=$(gh api \
+                  "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=push&branch=${GITHUB_REF_NAME}&status=success&per_page=1" \
+                  --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)
+                if [ -n "$last_success" ] &&
+                   git cat-file -e "${last_success}^{commit}" 2>/dev/null &&
+                   git merge-base --is-ancestor "$last_success" HEAD 2>/dev/null; then
+                  if [ -z "$push_base" ] || git merge-base --is-ancestor "$last_success" "$push_base" 2>/dev/null; then
+                    push_base="$last_success"
+                  fi
+                fi
+              fi
+            fi
           fi
 
           needs_bun=false
@@ -176,6 +202,7 @@ jobs:
 
           {
             printf 'diff_base=%s\n' "$diff_base"
+            printf 'push_base=%s\n' "$push_base"
             printf 'needs_site_build=%s\n' "$needs_site_build"
             printf 'needs_cura=%s\n' "$needs_cura"
             printf 'needs_js_lint=%s\n' "$needs_js_lint"
@@ -186,9 +213,10 @@ jobs:
             printf 'needs_security_model_selftest=%s\n' "$needs_security_model_selftest"
             printf 'needs_printsvc_audits=%s\n' "$needs_printsvc_audits"
           } >> "$GITHUB_OUTPUT"
-          printf 'Policy scope: site=%s cura=%s js=%s pullfrog=%s dep=%s dep_selftest=%s sec_selftest=%s printsvc_audits=%s\n' \
+          printf 'Policy scope: site=%s cura=%s js=%s pullfrog=%s dep=%s dep_selftest=%s sec_selftest=%s printsvc_audits=%s push_base=%s\n' \
             "$needs_site_build" "$needs_cura" "$needs_js_lint" "$needs_pullfrog" \
-            "$needs_dep_notices" "$needs_dep_notices_selftest" "$needs_security_model_selftest" "$needs_printsvc_audits"
+            "$needs_dep_notices" "$needs_dep_notices_selftest" "$needs_security_model_selftest" \
+            "$needs_printsvc_audits" "${push_base:-none}"
 
       - name: Confirm policy tools
         env:
@@ -329,23 +357,24 @@ jobs:
       - name: Check changed-file whitespace
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           DIFF_BASE_SHA: ${{ steps.scope.outputs.diff_base }}
+          PUSH_BASE_SHA: ${{ steps.scope.outputs.push_base }}
         run: |
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            diff_range="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+            if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+              diff_range="HEAD^1..HEAD"
+            else
+              diff_range="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+            fi
           elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$DIFF_BASE_SHA" ]; then
             diff_range="${DIFF_BASE_SHA}..HEAD"
           elif [ "$EVENT_NAME" = "merge_group" ]; then
             diff_range="${MERGE_BASE_SHA:?missing merge group base}..HEAD"
-          elif [ "$EVENT_NAME" = "push" ] &&
-               [ -n "$BEFORE_SHA" ] &&
-               [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] &&
-               git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            diff_range="${BEFORE_SHA}..HEAD"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BASE_SHA" ]; then
+            diff_range="${PUSH_BASE_SHA}..HEAD"
           elif git rev-parse --verify HEAD^ >/dev/null 2>&1; then
             diff_range="HEAD^..HEAD"
           else
@@ -364,11 +393,11 @@ jobs:
           GITLEAKS_VERSION: 8.30.1
           GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           DIFF_BASE_SHA: ${{ steps.scope.outputs.diff_base }}
+          PUSH_BASE_SHA: ${{ steps.scope.outputs.push_base }}
         run: |
           gitleaks_dir="$HOME/.cache/deneb-ci/gitleaks"
           if [ ! -x "$gitleaks_dir/gitleaks" ]; then
@@ -385,11 +414,8 @@ jobs:
             log_opts="${DIFF_BASE_SHA}..HEAD"
           elif [ "$EVENT_NAME" = "merge_group" ]; then
             log_opts="--diff-merges=first-parent ${MERGE_BASE_SHA:?missing merge group base}..HEAD"
-          elif [ "$EVENT_NAME" = "push" ] &&
-               [ -n "$BEFORE_SHA" ] &&
-               [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] &&
-               git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            log_opts="${BEFORE_SHA}..HEAD"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BASE_SHA" ]; then
+            log_opts="${PUSH_BASE_SHA}..HEAD"
           else
             log_opts="--all"
           fi

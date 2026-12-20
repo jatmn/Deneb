@@ -60,12 +60,14 @@ on:
       - ".github/workflows/image.yml"
   pull_request:
     # Restrict PR builds to PRs targeting main so stacked child PRs do not
-    # build until retargeted. Keep draft PRs targeting main active so
-    # merge-readiness is verified before switching to ready; omit
-    # ready_for_review and converted_to_draft to avoid cancelling and
-    # restarting an active build for the same commit on a draft/ready toggle.
+    # build until retargeted. Listen for `edited` so retargeting a stacked PR's
+    # base to main starts a build (title/body edits without changes.base are
+    # isolated into a noop concurrency group and skipped). Keep draft PRs
+    # targeting main active so merge-readiness is verified before switching to
+    # ready; omit ready_for_review and converted_to_draft to avoid cancelling
+    # and restarting an active build for the same commit on a draft/ready toggle.
     branches: [main]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
     paths:
       - "image/**"
       - "assets/branding/deneb-boot-320x240.png"
@@ -149,7 +151,15 @@ on:
 # never saves a build tree: only a build that finished and passed its checks
 # does.
 concurrency:
-  group: image-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  # Title/body edits (edited without changes.base) use a unique noop group so
+  # they never cancel a live image build on the same PR.
+  group: >-
+    image-${{ github.event_name }}-${{
+      (github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null)
+      && format('noop-{0}', github.run_id)
+      || github.event.pull_request.number
+      || github.ref
+    }}
   cancel-in-progress: true
 
 permissions:
@@ -157,6 +167,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -343,8 +354,11 @@ jobs:
               [[ -n "$path" ]] || continue
               case "$path" in
                 image/*|.github/workflows/image.yml|\
-                common/print/install_file*|common/print/image_install*|common/print/sha256.[ch]|\
-                common/lodepng/*|tools/install-file-check.c|tools/png-to-rgb565.c|\
+                printsvc/src/motion_firmware_verify.c|printsvc/macros/*.gcode|\
+                web/init/*.init|common/print/*|common/lodepng/*|\
+                motion-controller/stock/cygnus-marlin.hex|\
+                tools/sample-image-services.sh|tools/check-stock-recovery.sh|\
+                tools/install-file-check.c|tools/png-to-rgb565.c|\
                 assets/branding/*|LICENSE|LICENSES/*|REUSE.toml|notices/*|\
                 THIRD_PARTY_NOTICES.md|COMPLIANCE.md|docs/SOURCE_PROVENANCE.md)
                   run_selftests=true
