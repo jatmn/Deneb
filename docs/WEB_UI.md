@@ -300,6 +300,7 @@ system libraries. Install the optional browsers once on the host. Normal
 CTest and CI runs do not need Playwright.
 
 ```sh
+mkdir -p build/browser-tools
 npm install --prefix build/browser-tools --no-save --no-package-lock --ignore-scripts playwright@1.66.1
 build/browser-tools/node_modules/.bin/playwright install chromium firefox webkit
 ```
