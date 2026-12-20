@@ -371,6 +371,32 @@ static uint64_t test_controller_identity(void *pub, uint64_t previous)
     return previous;
 }
 
+static uint64_t test_plate_status(void *pub, uint64_t previous)
+{
+    const char *frames[] = {
+        "10001<{\"manualId\":\"9\",\"plateId\":\"9845478210356722955\"}",
+        "10001<{\"manualId\":\"9\"}"
+    };
+    for (unsigned i = 0; i < 2; i++) {
+        publish_until(pub, frames[i], DENEB_MANUAL_NONE);
+        assert(backend_zmq_print_start_allowed() == (int)i);
+        deneb_printer_status_response_t response;
+        backend_zmq_get_printer_status_response(&response);
+        char rest[DENEB_PRINTER_ROOT_CAP];
+        assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && revision > previous);
+        const char *flag = i ? "\"plate_waiting\":false" : "\"plate_waiting\":true";
+        assert(strstr(event, flag) && strstr(rest, flag));
+        assert(!strstr(event, "9845478210356722955") && !strstr(rest, "9845478210356722955"));
+        assert(!strstr(event, "plateId") && !strstr(rest, "plateId"));
+        previous = revision;
+    }
+    return previous;
+}
+
 /* SSE and polled status must show the same manual ownership the motion gate
  * enforces, from the real status subscription path. */
 static void test_status_projects_manual_ownership(void)
@@ -407,6 +433,7 @@ static void test_status_projects_manual_ownership(void)
         assert(backend_zmq_get_status_event(&len, &current_revision) == event);
         assert(current_revision == revision);
     }
+    revision = test_plate_status(pub, revision);
     revision = test_missing_readings(pub, revision);
     revision = test_job_warning(pub, revision);
     revision = test_long_status_event(pub, revision);
