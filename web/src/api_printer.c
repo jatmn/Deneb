@@ -288,7 +288,7 @@ void api_printer_material_get(const http_request_t *req, http_response_t *resp)
 static void light_target(http_response_t *resp, int scalar)
 {
     const printer_state_t *state = backend_zmq_get_state();
-    if (!state->connected || state->frame_light_pct < 0 || state->has_error) {
+    if (!state->connected || state->frame_light_pct < 0) {
         resp->status_code = 503;
         api_http_set_body_str(resp, "{\"message\":\"Light target unknown\"}");
         return;

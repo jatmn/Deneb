@@ -114,7 +114,14 @@ int backend_zmq_init(void)
     return 0;
 }
 int backend_zmq_get_fd(void) { return -1; }
-bool backend_zmq_poll(void) { return false; }
+bool backend_zmq_poll(void)
+{
+#ifdef DENEB_TEST_TRACE_PENDING
+    state.has_error = access("controller-fault", F_OK) == 0;
+    state.connected = access("controller-offline", F_OK) != 0;
+#endif
+    return false;
+}
 const printer_state_t *backend_zmq_get_state(void) { return &state; }
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
