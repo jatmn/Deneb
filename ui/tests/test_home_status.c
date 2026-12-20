@@ -100,6 +100,21 @@ int main(void)
     lv_obj_get_coords(cloud, &right);
     assert(left.x1 >= 0 && left.x2 < right.x1 && right.x2 < 320);
     assert(left.y1 >= 52 && left.y2 < 76);
+
+    /* Installed catalog captures stay synthetic on initial draw and reveal. */
+    unsigned before = lookups;
+    report = open(DF_STATUS_FILE, O_WRONLY | O_CREAT, 0600);
+    assert(report >= 0 && dprintf(report, "state=connected\n") > 0);
+    assert(!flock(report, LOCK_EX | LOCK_NB));
+    screen_mgr_replace(&screen_home_example);
+    expect_link(false);
+    assert(!strcmp(lv_label_get_text(printer), "Studio west"));
+    screen_mgr_push(&screen_network);
+    screen_mgr_pop();
+    expect_link(false);
+    assert(!strcmp(lv_label_get_text(printer), "Studio west") && lookups == before);
+    assert(!close(report) && !unlink(DF_STATUS_FILE));
+
     fb_driver_deinit();
     lv_deinit();
     assert(!chdir("..") && !rmdir(dir));
