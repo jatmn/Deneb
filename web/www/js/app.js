@@ -576,6 +576,8 @@ Deneb.signIn = function() {
     var password = document.getElementById('login-password');
     var submit = document.getElementById('login-submit');
     if (!password || !submit || submit.disabled || !password.value) return;
+    var notice = document.getElementById('login-status');
+    if (notice && notice.textContent) notice.textContent = '';
     if (window.location.protocol !== 'https:') {
         Deneb.ui.showError(Deneb.i18n.t('web.login.https', 'Use HTTPS to sign in.'));
         return;
@@ -598,15 +600,17 @@ Deneb.signIn = function() {
         }
         waiting = true;
         var deadline = performance.now() + error.retryAfter * 1000;
+        if (notice) notice.textContent = Deneb.i18n.t('web.login.paused', 'Too many attempts. Sign-in is paused.');
         function update() {
             if (submit !== document.getElementById('login-submit')) return;
             var remaining = deadline - performance.now();
             if (remaining <= 0) {
                 wait.textContent = '';
                 submit.disabled = false;
+                if (notice) notice.textContent = Deneb.i18n.t('web.login.ready', 'You can sign in again.');
                 return;
             }
-            wait.textContent = Deneb.i18n.t('web.login.wait', 'Too many attempts. Try again in {seconds} s.')
+            wait.textContent = Deneb.i18n.t('web.login.wait', 'Try again in {seconds} s.')
                 .replace('{seconds}', Math.ceil(remaining / 1000));
             setTimeout(update, Math.min(1000, remaining));
         }

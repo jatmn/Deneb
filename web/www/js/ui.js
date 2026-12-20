@@ -775,6 +775,7 @@ Deneb.ui = {
                 '<h1 data-i18n="web.login.submit">Sign in</h1>' +
                 '<label for="login-password" data-i18n="web.login.password">Web password</label>' +
                 '<input type="password" class="input" id="login-password" required autocomplete="current-password" aria-describedby="login-wait">' +
+                '<div role="status" id="login-status"></div>' +
                 '<div role="timer" id="login-wait"></div>' +
                 '<button type="submit" id="login-submit" class="btn-primary btn-block" data-i18n="web.login.submit">Sign in</button>' +
                 '</form>';
