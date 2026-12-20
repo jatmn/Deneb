@@ -399,13 +399,15 @@ Neither result proves a clean wipe, a successful boot or
 OpenWrt's normal settings backup includes UCI configuration, Dropbear
 keys and the system password file. The [Deneb settings list](files/lib/upgrade/keep.d/deneb)
 adds the setup marker, card receipt, Web sign-in settings, TLS identity,
-Web visibility link and enabled SSH startup links. Keep these archives
-private. Card files remain on the card. The controller receipt and its
-staging file stay out of the settings list. The updated system must
-verify the controller again before normal service startup.
+Web visibility link and enabled SSH startup links. It also keeps the touch
+sound preference at `/etc/deneb/touch-sound` when present and excludes
+its temporary file. A fresh install or factory reset starts silent.
+Keep these archives private. Card files remain on the card. The controller
+receipt and its staging file stay out of the settings list. The updated
+system must verify the controller again before normal service startup.
 
 The [host rehearsal](../tools/check-image-update-selftest.sh) restores
-synthetic settings with SSH both on and off. It uses the current Web
+synthetic settings with SSH and touch sounds both on and off. It uses the current Web
 switch code to read and change both saved visibility states. A release
 that moves either Web directory must migrate the saved links.
 
