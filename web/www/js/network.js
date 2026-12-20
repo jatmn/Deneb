@@ -110,7 +110,7 @@ Deneb.network = {
                 return Deneb.network.loadSpace();
             }
             if (!Array.isArray(reply.files)) throw new Error();
-            reply.files.forEach(function(file) {
+            reply.files.forEach(function(file, index) {
                 var row = Deneb.ui.createJobsItem(file.name, file.bytes.toLocaleString() + ' B', '');
                 var print = document.createElement('button');
                 print.textContent = t('print');
@@ -125,6 +125,7 @@ Deneb.network = {
                 button.onclick = function() { return Deneb.network.files(offset, file); };
                 row.replaceChild(print, row.lastChild);
                 row.appendChild(button);
+                Deneb.network.addInspection(row, card, file, index);
                 list.appendChild(row);
             });
             prev.hidden = !offset;
@@ -152,6 +153,72 @@ Deneb.network = {
         if (upload) upload.disabled = !allowed || !!this.transfer;
         var print = document.querySelectorAll('[data-reprint]');
         for (var i = 0; i < print.length; i++) print[i].disabled = !allowed;
+    },
+
+    /* Read the selected file's header only. The service still checks the
+     * current selection and the complete file when the user starts a job. */
+    addInspection: function(row, card, file, index) {
+        var button = document.createElement('button');
+        var details = document.createElement('div');
+        var t = function(key) { return Deneb.i18n.t('web.files.' + key); };
+        details.id = 'stored-info-' + index;
+        details.className = 'stored-info';
+        details.setAttribute('role', 'status');
+        button.setAttribute('aria-controls', details.id);
+        var pending;
+        function expand(open) {
+            details.hidden = !open;
+            button.textContent = t(open ? 'hide' : 'inspect');
+            button.setAttribute('aria-label', button.textContent + ' ' + file.name);
+            button.setAttribute('aria-expanded', String(open));
+        }
+        expand(false);
+        button.onclick = function() {
+            if (!details.hidden) {
+                if (pending) pending.abort();
+                pending = null;
+                details.textContent = '';
+                expand(false);
+                return;
+            }
+            if (card !== document.getElementById('stored-card') || card.hidden || card.busy ||
+                    button.isConnected === false || window.location.protocol !== 'https:') return;
+            var controller = pending = new window.AbortController();
+            var timer = setTimeout(function() { controller.abort(); }, 10000);
+            expand(true);
+            details.textContent = t('busy');
+            function current() {
+                return pending === controller && button.isConnected !== false &&
+                    card === document.getElementById('stored-card') && !card.hidden;
+            }
+            return Deneb.api.post('/deneb/admin/files/inspect', file.id + '\n' + file.name,
+                controller.signal).then(function(data) {
+                if (!current()) return;
+                if (controller.signal.aborted || !data ||
+                        typeof data.nozzle_mm !== 'string' || !/^(?:0\.(?:25|4|6|8))?$/.test(data.nozzle_mm) ||
+                        typeof data.material !== 'string' || data.material.length > 128 ||
+                        !Number.isInteger(data.print_time_seconds) || data.print_time_seconds < 0 ||
+                        data.print_time_seconds > 2147483647 ||
+                        ['inside', 'outside', 'unknown'].indexOf(data.bounds) < 0) throw Error();
+                var seconds = data.print_time_seconds;
+                var duration = seconds ? Math.floor(seconds / 3600) + ':' +
+                    String(Math.floor(seconds / 60) % 60).padStart(2, '0') + ':' +
+                    String(seconds % 60).padStart(2, '0') : '—';
+                details.textContent = [
+                    Deneb.i18n.t('web.status.nozzle') + ' · ' + (data.nozzle_mm ? data.nozzle_mm + ' mm' : '—'),
+                    Deneb.i18n.t('web.profile.material') + ' · ' + (data.material || '—'),
+                    t('estimate') + ' · ' + duration,
+                    t('bounds_' + data.bounds)
+                ].join('\n');
+            }).catch(function() {
+                if (current()) details.textContent = t('inspect_failed');
+            }).finally(function() {
+                clearTimeout(timer);
+                if (pending === controller) pending = null;
+            });
+        };
+        row.appendChild(button);
+        row.appendChild(details);
     },
 
     reprint: function(card, file) {
