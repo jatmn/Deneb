@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "sd_card.h"
+#include "sd_card_prompt.h"
 #include "background_action.h"
 #include "print_job_file.h"
 
@@ -23,6 +24,14 @@
 
 #if defined(DENEB_IMAGE_BOOT) && defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
 #define SD_INTERACTIVE
+#endif
+#ifdef DENEB_SD_EXT4
+#if !defined(DENEB_IMAGE_STORAGE) || !defined(DENEB_IMAGE_ADMIN) || defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW)
+#error The SD executor is restricted to full administration workers
+#endif
+#define DENEB_SD_FORMAT_BACKEND format_ext4
+#endif
+#if defined(SD_INTERACTIVE) || defined(DENEB_SD_EXT4)
 #include <sys/mount.h>
 #include <linux/mount.h>
 #endif
@@ -248,6 +257,27 @@ static bool writable_directory(const char *path, dev_t dev, bool optional)
     return ok;
 }
 
+/* The first eight bytes of the reserved MBR boot area distinguish a
+ * Deneb layout from an ordinary two-partition card. Never fall back to
+ * using the log partition for data after an interrupted format. */
+static int layout_marker(dev_t disk)
+{
+    int fd = open(SD_DEVICE, SD_READ);
+    if (fd < 0)
+        return -1;
+    char tag[8];
+    struct stat st;
+    bool ok = !fstat(fd, &st) && S_ISBLK(st.st_mode) && st.st_rdev == disk &&
+              read(fd, tag, sizeof(tag)) == sizeof(tag);
+    close(fd);
+    if (!ok || (!memcmp(tag, "DENEBSD", 7) && tag[7] != '1'))
+        return -1;
+    return !memcmp(tag, "DENEBSD1", 8);
+}
+
+static bool plan_layout(const deneb_sd_info_t *info, deneb_sd_layout_t *layout);
+static bool mounted_layout(const deneb_sd_info_t *info, const deneb_sd_layout_t *layout);
+
 /* Only the volume actually backing the application's paths is eligible.
  * A writable directory on the internal overlay must never pass. */
 static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
@@ -331,6 +361,12 @@ static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
         return check_blank(dir, out->sectors);
     if (!out->data_partition)
         return DENEB_SD_NO_VOLUME;
+    /* A restart between the two moves can leave just the print partition
+     * mounted, with an ordinary directory where the log mount belongs. */
+    int split = layout_marker(disk);
+    deneb_sd_layout_t layout;
+    if (split < 0 || (split && (!plan_layout(out, &layout) || !mounted_layout(out, &layout))))
+        return DENEB_SD_UNKNOWN;
     if (previous)
         return DENEB_SD_CHANGED;
     return receipt ? DENEB_SD_FIRST_USE : DENEB_SD_READY;
@@ -422,29 +458,49 @@ static bool same_volume(int fd)
            pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino;
 }
 
-static bool partition_matches(const char *path, uint64_t start, uint64_t sectors,
-                              int mounted)
+static bool partition_device(const char *path, uint64_t start, uint64_t sectors,
+                             dev_t *dev)
 {
     int dir = open(path, SD_READ | O_DIRECTORY);
     if (dir < 0)
         return false;
     field_t text;
     uint64_t n;
-    dev_t dev;
     bool ok = !field(dir, "start", text) && decimal(text, &n) && n == start &&
               !field(dir, "size", text) && decimal(text, &n) && n == sectors &&
               !field(dir, "ro", text) && !strcmp(text, "0") &&
-              read_dev(dir, &dev) && writable_fd(mounted, dev);
+              read_dev(dir, dev);
     close(dir);
     return ok;
+}
+
+static bool layout_devices(const deneb_sd_layout_t *layout, dev_t *logs, dev_t *data)
+{
+    return partition_device(SD_SYS "/mmcblk0p1", layout->log_start, layout->log_sectors, logs) &&
+           partition_device(SD_SYS "/mmcblk0p2", layout->data_start, layout->data_sectors, data) &&
+           *logs != *data;
 }
 
 static bool matches_layout(const deneb_sd_info_t *info, const deneb_sd_layout_t *layout,
                            int volume, int logs)
 {
+    dev_t log_dev, data_dev;
     return info->partitions == 2 && info->data_partition == 2 &&
-           partition_matches(SD_SYS "/mmcblk0p1", layout->log_start, layout->log_sectors, logs) &&
-           partition_matches(SD_SYS "/mmcblk0p2", layout->data_start, layout->data_sectors, volume);
+           layout_devices(layout, &log_dev, &data_dev) &&
+           writable_fd(logs, log_dev) && writable_fd(volume, data_dev);
+}
+
+static bool mounted_layout(const deneb_sd_info_t *info, const deneb_sd_layout_t *layout)
+{
+    int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
+    if (volume < 0)
+        return false;
+    int logs = openat(volume, "deneb-logs", SD_READ | O_DIRECTORY);
+    bool valid = logs >= 0 && matches_layout(info, layout, volume, logs);
+    if (logs >= 0)
+        close(logs);
+    close(volume);
+    return valid;
 }
 
 /* A separate log mount must match both partitions of the accepted card.
@@ -459,7 +515,7 @@ bool deneb_sd_log_partition_current(const deneb_sd_lease_t *lease, int logs)
            deneb_sd_lease_current(lease);
 }
 
-#ifdef SD_INTERACTIVE
+#if defined(SD_INTERACTIVE) || defined(DENEB_SD_EXT4)
 #include "sd_card_mount.h"
 #endif
 
@@ -532,28 +588,49 @@ int deneb_sd_format_lock(void)
     return deneb_background_action_exclusive(SD_LOCK);
 }
 
-/* No image build has a block-device backend: no partition writer and no
- * mkfs. Until one exists and is proven on disposable media, both screens
- * show the option as unavailable and nothing here can erase a card. */
+/* No shipping image enables the experimental executor. */
 #ifdef DENEB_SD_FORMAT_BACKEND
+#ifdef DENEB_SD_EXT4
+#include "sd_card_ext4.h"
+#else
 bool DENEB_SD_FORMAT_BACKEND(void *ctx, format_step_t step, uint64_t diskseq,
                              const deneb_sd_layout_t *layout);
+#endif
 
 bool deneb_sd_format_supported(void)
 {
+#ifdef DENEB_SD_EXT4
+    return access(SD_MKE2FS, X_OK) == 0;
+#else
     return true;
+#endif
 }
 
 uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
 {
+    if (!deneb_sd_format_supported()) {
+        format_token = 0;
+        *layout = (deneb_sd_layout_t){0};
+        return 0;
+    }
     return offer_format(layout);
 }
 
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 {
+#ifdef DENEB_SD_EXT4
+    struct format_context ctx = {.pin = -1, .published = -1, .lock = lock};
+    bool ok = execute_confirmed(token, lock, format_ext4, &ctx);
+    deneb_sd_state_t result = ok ? deneb_sd_inspect(NULL, false) : DENEB_SD_UNKNOWN;
+    finish_mount(ctx.published, result);
+    if (ctx.pin >= 0)
+        close(ctx.pin);
+    return result;
+#else
     if (!execute_confirmed(token, lock, DENEB_SD_FORMAT_BACKEND, NULL))
         return DENEB_SD_UNKNOWN;
     return deneb_sd_inspect(NULL, false);
+#endif
 }
 #else
 bool deneb_sd_format_supported(void)
@@ -579,31 +656,61 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
  * token. Runtime admission and ordinary inspection never create offers. */
 static struct {
     field_t cid, previous;
-    uint64_t token;
+    uint64_t token, reformat, diskseq;
 } offer;
 
-uint64_t deneb_sd_offer_replacement(void)
+uint64_t deneb_sd_replacement_choices(uint64_t *reformat)
 {
     static uint64_t generation;
-    offer.token = 0;
+    offer.token = offer.reformat = 0;
+#ifdef DENEB_SD_FORMAT_BACKEND
+    uint64_t end;
+    bool tracked = reformat && read_sequence(&offer.diskseq);
+#endif
     deneb_sd_state_t state = inspect(NULL, false, offer.cid, offer.previous);
 #ifdef SD_INTERACTIVE
     if (state == DENEB_SD_NO_VOLUME && select_volume(offer.cid, offer.previous, NULL))
         state = DENEB_SD_CHANGED;
 #endif
-    if (state == DENEB_SD_CHANGED) {
+    if (state == DENEB_SD_CHANGED || state == DENEB_SD_NO_VOLUME) {
         if (++generation == 0)
             ++generation;
-        offer.token = generation;
+        if (state == DENEB_SD_CHANGED)
+            offer.token = generation;
+#ifdef DENEB_SD_FORMAT_BACKEND
+        if (tracked && read_sequence(&end) && end == offer.diskseq)
+            offer.reformat = generation;
+#endif
     }
+    if (reformat)
+        *reformat = offer.reformat;
     return offer.token;
+}
+
+uint64_t deneb_sd_offer_replacement(void)
+{
+    return deneb_sd_replacement_choices(NULL);
+}
+
+bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
+{
+    if (!replacement || replacement != offer.reformat)
+        return false;
+    offer.reformat = offer.token = 0;
+#ifdef DENEB_SD_FORMAT_BACKEND
+    return format && format == format_token && offer.diskseq == proposed.diskseq &&
+           !strcmp(offer.cid, proposed.cid) && !strcmp(offer.previous, proposed.saved);
+#else
+    (void)format;
+    return false;
+#endif
 }
 
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 {
     if (!token || offer.token != token)
         return DENEB_SD_UNKNOWN;
-    offer.token = 0;
+    offer.token = offer.reformat = 0;
     int lock = deneb_background_action_exclusive(SD_LOCK);
     if (lock < 0)
         return DENEB_SD_UNKNOWN;
