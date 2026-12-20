@@ -52,6 +52,7 @@ typedef struct {
     int keep_alive;
     int prepare_print_upload;
     int catalog_read_only;
+    unsigned retry_after;      /* Seconds, zero omits the header. */
 #ifdef DENEB_IMAGE_ADMIN
     enum { ADMIN_NONE, ADMIN_BUSY, ADMIN_READ, ADMIN_RESERVE, ADMIN_STORAGE, ADMIN_RELEASE, ADMIN_SSH_ON, ADMIN_SSH_OFF,
            ADMIN_PASSWORD, ADMIN_PAIRED_PASSWORD, ADMIN_WPA2, ADMIN_WPA3,

@@ -57,6 +57,9 @@ Deneb.api = {
                         error.rejected = data.outcome === 'rejected';
                         error.outcome = typeof data.outcome === 'string' ? data.outcome : '';
                         error.pairingConsumed = error.rejected && data.pairing_consumed === true;
+                        if (path === '/deneb/auth' && r.status === 429 &&
+                                Number.isInteger(data.retry_after) && data.retry_after > 0 && data.retry_after <= 60)
+                            error.retryAfter = data.retry_after;
                         throw error;
                     }
                     return data;

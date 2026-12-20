@@ -395,6 +395,7 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
         case 404: status_text = "Not Found"; break;
         case 405: status_text = "Method Not Allowed"; break;
         case 409: status_text = "Conflict"; break;
+        case 429: status_text = "Too Many Requests"; break;
         case 500: status_text = "Internal Server Error"; break;
         case 501: status_text = "Not Implemented"; break;
         case 503: status_text = "Service Unavailable"; break;
@@ -426,6 +427,9 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
             resp->content_type[0] ? resp->content_type : "text/event-stream",
             challenge_prefix, resp->auth_challenge, challenge_end);
     } else {
+        char retry[32] = "";
+        if (resp->retry_after)
+            snprintf(retry, sizeof(retry), "Retry-After: %u\r\n", resp->retry_after);
         n = snprintf(buf, cap,
         "HTTP/1.1 %d %s\r\n"
         "Content-Type: %s\r\n"
@@ -433,7 +437,7 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
         "Connection: %s\r\n"
         "Cache-Control: no-store\r\n"
         "X-Content-Type-Options: nosniff\r\n"
-        "%s"
+        "%s%s"
         "%s%s%s"
         "\r\n",
         resp->status_code, status_text,
@@ -441,6 +445,7 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
         resp->body_len,
         resp->keep_alive ? "keep-alive" : "close",
         resp->catalog_read_only ? "X-Deneb-Material-Catalog: stock-only\r\n" : "",
+        retry,
         challenge_prefix, resp->auth_challenge, challenge_end);
     }
 

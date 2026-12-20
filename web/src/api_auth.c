@@ -54,6 +54,12 @@ static session_token_t tokens[MAX_TOKENS];
 static int token_count = 0;
 static int session_reset_pending;
 
+/* The Web UI has one shared password. Only the API event loop signs in. */
+enum { LOGIN_LIMIT = 5, LOGIN_WINDOW_MS = 60000, LOGIN_WAIT_MS = 15000 };
+static uint64_t failed_at[LOGIN_LIMIT];
+static unsigned failures;
+static uint64_t retry_at;
+
 static digest_nonce_t nonces[MAX_NONCES];
 static int nonce_count = 0;
 
@@ -424,6 +430,8 @@ static void set_password(const char *password)
 void api_auth_apply_setup(int disabled, const char *password)
 {
     if (password || disabled != api_auth_is_disabled()) {
+        failures = 0;
+        retry_at = 0;
         memset(tokens, 0, sizeof(tokens));
         token_count = 0;
         nonce_count = 0;
@@ -443,7 +451,7 @@ int api_auth_take_session_reset(void)
     return pending;
 }
 
-int api_auth_check_password(const char *password)
+static int password_matches(const char *password)
 {
     if (password_hash[0] == '\0') return 0;
     const char *hashed = crypt(password, password_hash);
@@ -454,6 +462,45 @@ int api_auth_check_password(const char *password)
     for (size_t i = 0; i < len; i++)
         diff |= (unsigned char)(hashed[i] ^ password_hash[i]);
     return diff == 0 ? 1 : 0;
+}
+
+int api_auth_check_password(const char *password, http_response_t *resp)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_BOOTTIME, &now)) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"message\":\"Sign-in unavailable\"}");
+        return 0;
+    }
+    uint64_t ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+    /* Skip the password hash during a pause. Retries never extend it. */
+    if (ms >= retry_at) {
+        if (password_matches(password)) {
+            failures = 0;
+            return 1;
+        }
+        unsigned recent = 0;
+        for (unsigned i = 0; i < failures; ++i)
+            if (ms - failed_at[i] < LOGIN_WINDOW_MS)
+                failed_at[recent++] = failed_at[i];
+        if (password_hash[0])
+            failed_at[recent++] = ms;
+        failures = recent;
+        if (failures < LOGIN_LIMIT) {
+            resp->status_code = 401;
+            api_http_set_body_str(resp, "{\"message\":\"Invalid password\"}");
+            return 0;
+        }
+        failures = 0;
+        retry_at = ms + LOGIN_WAIT_MS;
+    }
+    resp->status_code = 429;
+    resp->retry_after = (unsigned)((retry_at - ms + 999) / 1000);
+    char body[96];
+    snprintf(body, sizeof(body), "{\"message\":\"Too many failed sign-ins\",\"retry_after\":%u}",
+             resp->retry_after);
+    api_http_set_body_str(resp, body);
+    return 0;
 }
 
 int api_auth_has_password(void)

@@ -178,8 +178,13 @@ touchscreen does not show the code.
 - The Web password is stored as a SHA-256 crypt hash in
   `/etc/deneb/web-auth.conf` (mode `0600`). An MD5 Digest hash of the
   same password is stored for UltiMaker API compatibility.
-- Sign-in has no attempt limit; only the eight-connection limit slows
-  guessing. The Web password only has to be non-empty. The SSH password
+- Five failed Web sign-ins within 60 seconds pause new sign-ins for
+  15 seconds across all clients. The API counts failures in memory
+  against the single Web password. A successful sign-in, a change of
+  password or access mode, or an API restart clears them. Retries
+  during a pause return HTTP 429 without extending it. Existing
+  sessions, pairing and Cura keep working during the pause.
+- The Web password only has to be non-empty. The SSH password
   must be 8 to 63 printable ASCII characters.
 - The browser keeps the session in the HTTPS origin's local storage. The
   event stream carries it as a query parameter. Access logging is off.
@@ -360,7 +365,9 @@ Part B goal of knowing who controls the printer remotely is not met.
 - Anyone on the network using the REST API while the printer is
   unconfigured or in Open Access, and taking SSH in Open Access until the
   default password changes.
-- Password guessing: there is no attempt limit or lockout.
+- Password guessing outside the Web sign-in limit, including through
+  the separate Digest interface. Another client can trigger a pause
+  for everyone on the network.
 - A first visit to a certificate the user did not compare.
 - Programs on the printer: the loopback buses have no credentials.
 - Anyone with the Digital Factory account while the connector is paired.

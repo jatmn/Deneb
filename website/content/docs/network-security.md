@@ -64,8 +64,13 @@ feed and the saved print history need you to sign in. The password is
 only accepted over HTTPS.
 
 It does **not** protect Cura printing, material uploads or reading the
-printer's state. There is no limit on wrong password attempts. A
-sign-in lasts up to 30 days.
+printer's state. A sign-in lasts up to 30 days.
+
+Five wrong passwords within a minute pause new Web sign-ins for
+15 seconds for everyone on the network. The sign-in page counts down
+and enables **Sign in** again. Enter your password and try again.
+Trying sooner does not restart the timer. Signed-in browsers, the
+touchscreen and Cura keep working.
 
 Changing the Web password or switching to or from Open Access ends
 previous sign-ins and live status feeds. The tab that saved the setting

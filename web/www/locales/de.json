@@ -101,6 +101,7 @@
   "web.login.submit": "Anmelden",
   "web.login.https": "Verwende HTTPS zur Anmeldung.",
   "web.login.failed": "Anmeldung fehlgeschlagen. Prüfe Passwort und Verbindung.",
+  "web.login.wait": "Zu viele Versuche. In {seconds} s erneut versuchen.",
   "web.setup.subtitle": "Zugang zur Weboberfläche des Druckers einrichten",
   "web.setup.password": "Passwort wählen",
   "web.setup.confirm": "Passwort bestätigen",
