@@ -848,15 +848,27 @@ async function testThumbnailUploads() {
         const spool = path.join(root, 'spool');
         const saved = path.join(spool, 'large-preview.gcode');
         fs.mkdirSync(spool);
-        fs.writeFileSync(saved, 'earlier job\n');
-        const original = fs.statSync(saved);
-        // Deny queue registration after UFP extraction and publication.
-        fs.mkdirSync(pendingJob + '.lock');
-        const rejected = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
-        assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
-        assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
-        assert.equal(fs.statSync(saved).ino, original.ino);
-        assert.equal(fs.readFileSync(saved, 'utf8'), 'earlier job\n');
+        const original = fs.openSync(saved, 'wx');
+        try {
+            fs.writeFileSync(original, 'earlier job\n');
+            // Deny queue registration after UFP extraction and publication.
+            fs.mkdirSync(pendingJob + '.lock');
+            const rejected = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
+            assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+            assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
+            const restored = fs.openSync(saved, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+            try {
+                const before = fs.fstatSync(original, { bigint: true });
+                const after = fs.fstatSync(restored, { bigint: true });
+                assert.equal(after.dev, before.dev);
+                assert.equal(after.ino, before.ino);
+                assert.equal(fs.readFileSync(restored, 'utf8'), 'earlier job\n');
+            } finally {
+                fs.closeSync(restored);
+            }
+        } finally {
+            fs.closeSync(original);
+        }
         assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json.lock']);
         assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
         fs.rmdirSync(pendingJob + '.lock');
