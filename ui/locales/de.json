@@ -189,7 +189,7 @@
   "error.position": "Bewegung außerhalb des Bauraums. Abstand halten. Druckerprofil und Modellposition vor dem Slicen prüfen.",
   "error.electronics": "Elektronikfehler. Code notieren und Elektronik vor Gebrauch prüfen lassen.",
   "error.power": "24-V-Prüfung fehlgeschlagen. Drucker nicht benutzen. Netzteil prüfen lassen.",
-  "error.bed_link": "Verbindung zum Druckbett gestört. Abstand halten. Bettelektronik prüfen lassen.",
+  "error.sensor_link": "Temperatursensoren nicht erreichbar. Heiße Teile meiden. Sensoranschlüsse prüfen lassen.",
   "error.unverified": "Steuerungsfirmware ungeprüft. Bewegung gesperrt. Firmware und Prüfnachweis prüfen lassen.",
   "error.command": "Befehl fehlgeschlagen. Druckerstatus und angeforderten Vorgang oder G-Code vor erneutem Versuch prüfen.",
   "error.firmware": "Fehler der Steuerung. Meldung notieren und Steuerung vor Gebrauch prüfen lassen.",

@@ -189,7 +189,7 @@
   "error.position": "Beweging buiten het bouwvolume. Houd afstand. Controleer het printerprofiel en de plaatsing van het model.",
   "error.electronics": "Elektronicafout. Noteer de code en laat de elektronica controleren voor gebruik.",
   "error.power": "24V-controle mislukt. Gebruik de printer niet. Laat de voeding controleren.",
-  "error.bed_link": "Verbinding met het bed gestoord. Houd afstand en laat de elektronica van het bed controleren.",
+  "error.sensor_link": "Geen contact met temperatuursensoren. Blijf weg van hete delen. Laat de aansluitingen nakijken.",
   "error.unverified": "Controllerfirmware niet geverifieerd. Beweging geblokkeerd. Laat de firmware en de verificatie controleren.",
   "error.command": "Opdracht mislukt. Controleer de printerstatus en de opdracht of G-code voordat u het opnieuw probeert.",
   "error.firmware": "Controllerfout. Noteer de melding en laat de controller controleren voor gebruik.",

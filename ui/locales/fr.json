@@ -189,7 +189,7 @@
   "error.position": "Mouvement hors volume. Restez à distance. Vérifiez le profil et la position du modèle avant le tranchage.",
   "error.electronics": "Défaut électronique. Notez le code et faites vérifier l’électronique avant utilisation.",
   "error.power": "Échec du test 24 V. N’utilisez pas l’imprimante. Faites vérifier l’alimentation.",
-  "error.bed_link": "Liaison avec le plateau en défaut. Restez à distance. Faites vérifier l’électronique du plateau.",
+  "error.sensor_link": "Liaison des sondes perdue. Évitez les parties chaudes. Faites vérifier les connexions.",
   "error.unverified": "Micrologiciel du contrôleur non vérifié. Mouvements bloqués. Faites vérifier la version et sa validation.",
   "error.command": "Échec de la commande. Vérifiez l’état de l’imprimante et la demande ou le G-code avant de réessayer.",
   "error.firmware": "Défaut du contrôleur. Notez le message et faites vérifier le contrôleur avant utilisation.",
