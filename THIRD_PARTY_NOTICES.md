@@ -66,6 +66,13 @@ The UI build omits a redundant assertion so the software renderer can skip a
 rounded border when its mask allocation fails.
 Release packages include LVGL's MIT license notice.
 
+### Touchscreen fallback fonts
+
+The Deneb 12, 14 and 16 px bitmap subsets are derived from
+[Noto Sans CJK SC Regular 2.004](https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004)
+under the [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt).
+Copyright 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc.
+
 ### ZeroMQ / libzmq
 
 - Component: ZeroMQ C library, statically linked into `deneb-ui`

@@ -930,7 +930,19 @@ static void check_usb_review(void)
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(has_text(root(), "Parts/test.gcode") && has_text(root(), locale_get("preview.read_only")));
-    assert(!has_text(root(), locale_get("print.start")));
+    assert(!has_text(root(), locale_get("print.import")) && !has_text(root(), locale_get("print.start")));
+    screen_mgr_pop();
+    assert(!rename("usb/Parts/test.gcode", "usb/Parts/test.ufp"));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    lv_obj_send_event(lv_obj_get_child(list, 1), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(has_text(root(), "Parts/test.ufp") && has_text(root(), locale_get("print.archive")));
+    assert(!has_text(root(), locale_get("print.import")) && !has_text(root(), locale_get("print.start")));
+    assert(!rename("usb/Parts/test.ufp", "usb/Parts/test.gcode"));
     ++mount_id;
     screen_review.refresh();
     finish_scan();
@@ -1189,6 +1201,7 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     screen_mgr_pop();
     select_row(7, 6, "menu.settings");
+    assert(!has_text(root(), locale_get("settings.touch_sound")));
     select_row(9, 2, "settings.network");
     assert(has_text(root(), "Connecting to Fixture...") && has_text(root(), "not connected"));
     const char *cert_title = locale_get("network.web_cert_label");

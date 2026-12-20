@@ -51,6 +51,7 @@ cmp "$TMP_DIR/first.deneb" "$ARCHIVE"
 cmp "$TMP_DIR/first.sha256" "$ARCHIVE.sha256"
 
 tar -xOf "$ARCHIVE" manifest.txt > "$TMP_DIR/manifest"
+tar -xOf "$ARCHIVE" OFL-1.1.txt | cmp - "$REPO_ROOT/LICENSES/OFL-1.1.txt"
 grep -Fx 'date: 2024-01-01T00:00:00Z' "$TMP_DIR/manifest"
 LC_ALL=C TZ=UTC tar --numeric-owner --full-time -tvf "$ARCHIVE" > "$TMP_DIR/members"
 awk '
