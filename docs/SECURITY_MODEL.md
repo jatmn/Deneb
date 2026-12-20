@@ -165,7 +165,7 @@ touchscreen does not show the code.
 | REST printer writes | Anyone | Anyone | Session |
 | Saved print history | Refused | Anyone | Session |
 | Interrupted-print and update notices: read or dismiss | Anyone | Anyone | Session |
-| Administration: Wi-Fi, SSH on or off, diagnostics, free storage, update check, upload reservation, extruder jog, microSD reformat | Refused | Anyone | Session |
+| Administration: Wi-Fi, SSH on or off, diagnostics, free storage, saved uploads, update check, upload reservation, extruder jog, microSD reformat | Refused | Anyone | Session |
 | Set the Web password or choose Open Access | Pairing code | Pairing code | Session |
 | Change the SSH password | Refused | Pairing code | Session |
 
@@ -247,6 +247,8 @@ administration. They also need HTTPS and a finished setup.
 | `GET /api/v1/deneb/admin/diagnostics` | Redacted diagnostics summary |
 | `POST /api/v1/deneb/admin/upload` | Reserve an upload key |
 | `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
+| `POST /api/v1/deneb/admin/files` | List stored G-code uploads, eight at a time |
+| `PUT /api/v1/deneb/admin/files` | Delete a selected upload while idle |
 | `POST /api/v1/deneb/admin/jog` | Prepare a 1 mm feed or retraction |
 | `PUT /api/v1/deneb/admin/jog` | Confirm it within five seconds |
 | `POST /api/v1/deneb/admin/format` | Offer to reformat the microSD card: a one-use confirmation for 60 seconds. Refused during a print and in every build today, which has no formatter |
