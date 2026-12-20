@@ -124,6 +124,11 @@ including refusals. It does not identify a user.
   It never resumes the print, heats the printer or moves it. If the
   notice changes or confirmation fails, check the printer and refresh
   Jobs. Deneb never retries a dismissal for you.
+- In **Control → Manual Control**, choose a step of **1**, **10** or
+  **50** mm, or enter a whole number from 1 to 50 and press Tab.
+  The selected preset is underlined. Each X, Y and Z jog button
+  gives screen readers the current step. Choosing a step does not
+  move the printer.
 - **Control** offers a single 1 mm feed or retraction when the bed
   target is off and nozzle feedback matches its hot target. Confirm
   within five seconds. The control never starts heating. If the result

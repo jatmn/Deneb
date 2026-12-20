@@ -13,6 +13,40 @@ async function checkLayout(page, wide) {
     assert.ok(wide ? columns > 1 : columns === 1, 'unexpected card layout');
 }
 
+async function checkMotion(page, strings) {
+    await page.getByRole('link', { name: strings['web.nav.control'], exact: true }).click();
+    await page.getByRole('heading', { name: strings['web.control.motion'], level: 2 }).waitFor();
+    for (const direction of ['bed_up', 'bed_down']) {
+        const name = strings['web.control.build_plate'] + ' ' + strings['web.control.' + direction];
+        assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1);
+    }
+    const step = strings['web.control.step_input'];
+    const preset = (n, pressed) => page.getByRole('button', { name: step + ' ' + n, pressed, exact: true });
+    const input = page.getByRole('textbox', { name: step, exact: true });
+    const distances = () => page.getByRole('button', { name: /^[XYZ][+−]$/ }).evaluateAll(buttons =>
+        buttons.map(button => button.ariaDescribedByElements.map(el => el.textContent).join(' ')));
+    assert.equal(await preset(10, true).count(), 1);
+    assert.equal(await preset(50, false).count(), 1);
+
+    // Only edit local step sizes. Never activate a movement button.
+    await input.fill('7');
+    assert.deepEqual(await distances(), Array(6).fill(step + ' 10'));
+    await page.keyboard.press('Tab');
+    assert.deepEqual(await distances(), Array(6).fill(step + ' 7'));
+    assert.equal(await page.locator('[data-motion-step][aria-pressed=true]').count(), 0);
+    assert.ok(await preset(1, false).evaluate(el => el.matches(':focus-visible')));
+    await page.keyboard.press('Space');
+    assert.equal(await input.inputValue(), '1');
+    assert.deepEqual(await distances(), Array(6).fill(step + ' 1'));
+    assert.equal(await preset(1, true).evaluate(el =>
+        el.ownerDocument.defaultView.getComputedStyle(el).textDecorationLine), 'underline');
+    await page.keyboard.press('Tab');
+    assert.ok(await preset(10, false).evaluate(el => el.matches(':focus-visible')));
+    await page.keyboard.press('Enter');
+    assert.equal(await preset(10, true).count(), 1);
+    assert.equal(await preset(1, false).count(), 1);
+}
+
 async function checkPage(page, origin, wide) {
     const errors = [];
     page.setDefaultTimeout(5000);
@@ -55,6 +89,7 @@ async function checkPage(page, origin, wide) {
         await page.locator('#jobs-history').getByText(strings['web.jobs.result.error'], { exact: true }).waitFor();
         assert.equal(await page.locator('#jobs-current').textContent(), strings['web.jobs.no_current']);
         await checkLayout(page, wide);
+        await checkMotion(page, strings);
         assert.deepEqual(errors, []);
     }
 }
