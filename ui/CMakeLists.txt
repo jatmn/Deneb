@@ -599,6 +599,16 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-forget-wifi-tests COMMAND deneb-forget-wifi-tests)
     set_tests_properties(deneb-forget-wifi-tests PROPERTIES TIMEOUT 10)
 
+    if(NOT DENEB_RAM_PREVIEW)
+        add_executable(deneb-wifi-keyboard-tests tests/test_wifi_keyboard.c
+            src/wifi_keyboard.c src/drivers/fb_driver_stub.c src/app_fonts.c
+            src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
+        target_include_directories(deneb-wifi-keyboard-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+        target_link_options(deneb-wifi-keyboard-tests PRIVATE -Wl,--wrap=free -Wl,--wrap=lv_label_set_text)
+        target_link_libraries(deneb-wifi-keyboard-tests PRIVATE deneb-lvgl m pthread)
+        add_test(NAME deneb-wifi-keyboard-tests COMMAND deneb-wifi-keyboard-tests)
+    endif()
+
     foreach(df_test IN ITEMS deneb-digital-factory-status-tests deneb-image-digital-factory-status-tests)
         add_executable(${df_test} tests/test_digital_factory_status.c src/locale.c)
         target_include_directories(${df_test} PRIVATE ${DENEB_UI_INCLUDE_DIRS})
