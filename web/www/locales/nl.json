@@ -35,6 +35,7 @@
   "web.upload.start": "Uploaden en printen",
   "web.upload.cancel": "Upload annuleren",
   "web.upload.invalid": "Kies een niet-leeg G-code- of UFP-bestand kleiner dan 50 MiB.",
+  "web.jobs.plate_waiting": "Controleer de bouwplaat bij de printer. Bevestig op het touchscreen dat de print is verwijderd voordat u opnieuw print.",
   "web.upload.busy": "Wacht tot de printer verbonden en inactief is.",
   "web.upload.confirm": "Het printen kan direct beginnen. Is de bouwplaat vrij?",
   "web.upload.accepted": "Taak geaccepteerd of al in de wachtrij. Controleer de taken.",

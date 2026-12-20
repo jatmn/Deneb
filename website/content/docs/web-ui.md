@@ -79,6 +79,10 @@ including refusals. It does not identify a user.
   file larger than that is refused before anything is sent. A UFP file
   is unpacked on the printer, so Jobs only warns when the file itself is
   larger. The printer checks the space again when the file arrives.
+  When Status or Jobs asks you to check the build plate, confirm removal
+  at the touchscreen. The browser cannot dismiss this check. **Upload
+  and print** and **Print again** become available after the printer
+  reports that the plate is clear and it is idle.
   Use **Show files** to see saved G-code uploads and their sizes, eight
   at a time. For UFP uploads you see the extracted G-code. To reuse a file,
   clear the build plate, choose **Print again** and confirm the filename.

@@ -167,6 +167,12 @@ Deneb.ui = {
             document.getElementById('content').hidden = !!data.serviceUnavailable &&
                 (this.currentPage === 'control' || this.currentPage === 'jobs' || this.currentPage === 'status');
         }
+        var plate = document.getElementById('plate-waiting');
+        if (plate) {
+            plate.hidden = !(data.connected && data.plate_waiting);
+            if (this.currentPage === 'jobs' && Deneb.network)
+                Deneb.network.updatePrintButtons();
+        }
         var dot = document.getElementById('status-dot');
         var cls = 'status-dot ' + status;
         if (dot.className !== cls) dot.className = cls;
@@ -568,10 +574,16 @@ Deneb.ui = {
         setTimeout(function() { toast.remove(); }, 3000);
     },
 
+    plateNotice: function() {
+        return '<p class="card" role="status" id="plate-waiting" hidden data-i18n="web.jobs.plate_waiting">' +
+            'Check the build plate. Confirm removal on the touchscreen before printing again.</p>';
+    },
+
     /* Page templates */
     pages: {
         status: function() {
             return '<h1 data-i18n="web.nav.status">Status</h1>' +
+                Deneb.ui.plateNotice() +
                 (Deneb.ramPreview ? '<p>RAM preview · Read-only</p>' : '') +
                 '<section class="card" id="printer-fault" role="alert" hidden>' +
                 '<h2 class="card-title" data-i18n="web.status.error">Error</h2>' +
@@ -606,6 +618,7 @@ Deneb.ui = {
 
         jobs: function() {
             return '<h1 data-i18n="web.nav.jobs">Jobs</h1>' +
+                Deneb.ui.plateNotice() +
                 (Deneb.network ? Deneb.network.uploadControls() : '') +
                 '<div class="card jobs-current-card">' +
                 '<div class="card-title" data-i18n="web.jobs.current">Current Print Job</div>' +

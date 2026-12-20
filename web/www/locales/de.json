@@ -35,6 +35,7 @@
   "web.upload.start": "Hochladen und drucken",
   "web.upload.cancel": "Upload abbrechen",
   "web.upload.invalid": "Eine nicht leere G-Code- oder UFP-Datei unter 50 MiB auswählen.",
+  "web.jobs.plate_waiting": "Druckplatte am Drucker prüfen. Vor dem nächsten Auftrag die Entnahme am Touchscreen bestätigen.",
   "web.upload.busy": "Warten, bis der Drucker verbunden und im Leerlauf ist.",
   "web.upload.confirm": "Druck kann sofort beginnen. Ist die Bauplatte frei?",
   "web.upload.accepted": "Auftrag angenommen oder bereits vorgemerkt. Aufträge prüfen.",
