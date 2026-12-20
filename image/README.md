@@ -466,9 +466,16 @@ they check that a controller-defaults command exists, that the flash
 overlay is mounted on `/`, and that the image's password, visible Web root
 and missing setup marker will apply after the restart. Restoring the
 controller's stored settings has no established safe command, so this
-check always fails and the prompt never offers Confirm. After Confirm the
-steps keep the exclusive maintenance lock, so no job or upload can start
-before the restart. They switch SSH off and clear only Deneb's card items
+check always fails and the prompt never offers Confirm.
+
+In the host tests, after Confirm and the final checks, the touchscreen
+marks its exclusive maintenance lock in `/tmp` before switching SSH off.
+If it cannot mark the lock, no step runs. The mark blocks new prints and
+uploads even if the touchscreen process dies and starts again. A printer
+restart clears the mark. It cannot undo a partial reset, which requires
+service.
+
+After switching SSH off, the steps clear only Deneb's card items
 (`deneb-uploads`, upload receipts, print history, `deneb-materials`,
 `deneb-logs`), keeping other card files. They then clear the writable
 overlay through the filesystem. They never write a flash device. Enabling
