@@ -871,7 +871,7 @@ touch changed
     const { id, key: pairingKey } = JSON.parse(pairing.data);
     assert.ok(id && pairingKey);
     const checkCura = async () => JSON.parse((await request(true, '/api/v1/auth/check/' + id)).data).message;
-    const original = fs.readFileSync(accessFile);
+    const accessOriginal = fs.readFileSync(accessFile);
     fs.writeFileSync(path.join(root, 'short-random-read'), '');
     assertNotSaved(await pairCura(access), 'rejected');
     for (const change of [() => pairCura(access),
@@ -879,7 +879,7 @@ touch changed
         () => request(true, setup, 'POST', JSON.stringify(open), access)]) {
         fs.writeFileSync(path.join(root, 'fail-auth-file-sync'), '');
         assertNotSaved(await change(), 'rejected');
-        assert.ok(original.equals(fs.readFileSync(accessFile)));
+        assert.ok(accessOriginal.equals(fs.readFileSync(accessFile)));
         assert.equal(fs.existsSync(staging), false);
         assert.equal((await request(true, jobs)).status, 401);
         assert.equal((await request(true, jobs, 'GET', '', access)).status, 200);
