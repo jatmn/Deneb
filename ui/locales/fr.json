@@ -40,6 +40,7 @@
   "status.no_file": "Aucun fichier chargé",
   "print.no_files": "Aucun fichier imprimable trouvé",
   "print.local_incomplete": "Analyse locale incomplète",
+  "print.saved": "Impressions enregistrées",
   "print.page": "Page",
   "storage.unavailable": "Stockage indisponible. Vérifiez la carte et attendez la fin de la maintenance.",
   "print.start": "Lancer l'impression",

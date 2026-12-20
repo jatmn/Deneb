@@ -386,6 +386,8 @@ if(DENEB_IMAGE_STORAGE AND BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-cli-fixture PRIVATE DENEB_PRINTSVC_HOST_STUB)
     target_link_libraries(deneb-cli-fixture PRIVATE deneb-printsvc-core m pthread)
     set(cli_test_binary deneb-cli-fixture)
+    target_link_options(deneb-reviewed-job-tests PRIVATE
+        -Wl,--wrap=deneb_sd_acquire_ready -Wl,--wrap=deneb_sd_lease_current)
     foreach(fixture IN ITEMS deneb-printsvc-tests deneb-reviewed-job-tests deneb-cli-fixture)
         target_sources(${fixture} PRIVATE tests/job_storage_fixture.c)
         target_link_options(${fixture} PRIVATE -Wl,--wrap=deneb_sd_acquire)

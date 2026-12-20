@@ -104,6 +104,8 @@ int deneb_pending_job_file_plan_action(const deneb_pending_job_file_t *job,
 /* Serialize metadata updates across replacement of the job inode.
  * Close the returned descriptor after the mutation. Never unlink the lock. */
 int deneb_pending_job_file_lock(const char *path);
+/* Reserve an empty queue until close. Fail on unreadable records too. */
+int deneb_pending_job_file_lock_empty_default(void);
 /* Publish a complete record while holding the queue lock. Preserve claims. */
 int deneb_pending_job_file_write_locked(const char *path, const char *json, size_t len);
 int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,

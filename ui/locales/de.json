@@ -40,6 +40,7 @@
   "status.no_file": "Keine Datei geladen",
   "print.no_files": "Keine druckbaren Dateien gefunden",
   "print.local_incomplete": "Lokaler Dateiscan unvollständig",
+  "print.saved": "Gespeicherte Drucke",
   "print.page": "Seite",
   "storage.unavailable": "Speicher nicht verfügbar. Karte prüfen und Ende der Wartung abwarten.",
   "print.start": "Druck starten",

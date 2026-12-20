@@ -40,6 +40,7 @@
   "status.no_file": "Geen bestand geladen",
   "print.no_files": "Geen afdrukbare bestanden gevonden",
   "print.local_incomplete": "Lokale scan onvolledig",
+  "print.saved": "Opgeslagen prints",
   "print.page": "Pagina",
   "storage.unavailable": "Opslag niet beschikbaar. Controleer de kaart en wacht tot het onderhoud klaar is.",
   "print.start": "Start Afdruk",
