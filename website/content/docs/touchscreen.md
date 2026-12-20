@@ -518,7 +518,7 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/digital-factory.png" data-title="Digital Factory" data-caption="Connect to start pairing and show a PIN. Disconnect is available only while a cloud session can be ended.">
+  <a class="deneb-zoom" href="/images/screens/digital-factory.png" data-title="Digital Factory" data-caption="Tap Connect to request a PIN. To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.">
     <div class="deneb-bezel">
       <img src="/images/screens/digital-factory.png" width="320" height="240" alt="Digital Factory screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -528,7 +528,7 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Digital Factory</h3>
-    <p>Connect to start pairing and show a PIN. Disconnect is available only while a cloud session can be ended.</p>
+    <p>Tap Connect to request a PIN. To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -570,7 +570,8 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>About Deneb</h3>
-    <p>Image builds show the Deneb version, OpenWrt release and running Linux version. Current builds are test builds: they show <code>0.0.0-test+</code> and the commit and are never treated as newer than a release. A release will show a number such as 1.2.3. The interactive preview says Deneb RAM. The older overlay shown here lists its stock base.</p>
+    <p>Open Settings → About Deneb to see the full Deneb version, OpenWrt release and running Linux version. Long build names move to a second line so you can read the whole version at once. Swipe up for the printer ID and certifications.</p>
+    <p>Test builds show <code>0.0.0-test+</code> followed by the commit and never count as newer than a release. A release will show a number such as 1.2.3. The interactive preview says Deneb RAM. The older overlay shown here lists its stock base.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

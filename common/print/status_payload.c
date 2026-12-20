@@ -14,6 +14,7 @@ void deneb_status_payload_init(deneb_status_payload_t *payload)
     if (!payload)
         return;
     memset(payload, 0, sizeof(*payload));
+    payload->frame_light_pct = -1;
 }
 
 void deneb_status_filename_context_init(
@@ -110,6 +111,7 @@ typedef enum {
     STATUS_INT,
     STATUS_TRUTH,
     STATUS_INTERRUPTED,
+    STATUS_FRAME_LIGHT,
     STATUS_NAME,
     STATUS_MANUAL_ID,
     STATUS_MANUAL_STATE,
@@ -167,6 +169,7 @@ static const status_field_t status_fields[] = {
     FIELD("cloud_job_id", TEXT, cloud_job_id),
     FIELD("flowInflight", INT, flow_inflight),
     FIELD("denebErrorKey", ERROR_KEY, error_key),
+    SPECIAL("frameLightPct", FRAME_LIGHT),
     FIELD("jobLineNumber", INT, job_line_number),
     SPECIAL("received_faults", FAULTS),
     FIELD("topcapIsPresent", TRUTH, topcap_present),
@@ -238,6 +241,13 @@ static void parse_status_field(const status_field_t *field, const char *value,
     case STATUS_FLOAT: *(float *)target = strtof(decoded, NULL); break;
     case STATUS_INT: *(int *)target = (int)strtol(decoded, NULL, 10); break;
     case STATUS_TRUTH: *(int *)target = deneb_json_value_is_truthy(decoded); break;
+    case STATUS_FRAME_LIGHT:
+        if (*decoded && strlen(decoded) <= 3 && !decoded[strspn(decoded, "0123456789")]) {
+            int level = atoi(decoded);
+            if (level <= 100)
+                payload->frame_light_pct = level;
+        }
+        break;
     case STATUS_INTERRUPTED:
         payload->print_interrupted = deneb_json_value_is_truthy(decoded);
         payload->print_interrupted_known = payload->print_interrupted || !strcmp(decoded, "false");

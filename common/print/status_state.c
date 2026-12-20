@@ -14,8 +14,10 @@ static void copy_text(char *dst, size_t dst_sz, const char *src)
 
 void deneb_status_state_init(deneb_backend_status_state_t *state)
 {
-    if (state)
+    if (state) {
         memset(state, 0, sizeof(*state));
+        state->frame_light_pct = -1;
+    }
 }
 
 int deneb_status_state_manual_busy(const deneb_backend_status_state_t *state)
@@ -175,6 +177,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     state->bed_temp_missing = unavailable || payload.bed_temp_missing;
     state->topcap_temp_cur = payload.topcap_temp_cur;
     state->topcap_present = payload.topcap_present != 0;
+    state->frame_light_pct = payload.frame_light_pct;
     state->pos_x = payload.pos_x;
     state->pos_y = payload.pos_y;
     state->pos_z = payload.pos_z;
