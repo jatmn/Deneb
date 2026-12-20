@@ -455,6 +455,8 @@ if (( installed )); then
        [[ -n $(find "$rootfs/mnt/sda1" -mindepth 1 -print -quit) ]]; then
         fail "missing installed USB print mount"
     fi
+    [[ $(readlink "$rootfs/usr/bin/unzip") == ../../bin/busybox ]] ||
+        fail "missing installed UFP extractor"
     # wifi.txt, eth.txt and material profiles come through the touchscreen's
     # own short read-only mounts. Nothing looks for them at a shared path.
     if ! grep -aFq -- '--usb-read' "$rootfs/usr/bin/deneb-ui" ||
@@ -656,7 +658,8 @@ fi
 # 4. Installed package manifest checks.
 pkgs=$(awk '{ print $1 }' "$manifest")
 for required_pkg in ubus jsonfilter dropbear usign wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy lighttpd-mod-mbedtls px5g-mbedtls libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
-    if ! printf '%s\n' "$pkgs" | grep -Fxq "$required_pkg"; then
+    # With pipefail, grep -q can close a producer pipe before printf finishes.
+    if ! grep -Fxq "$required_pkg" <<< "$pkgs"; then
         fail "required package missing from manifest: $required_pkg"
     fi
 done

@@ -96,11 +96,24 @@ page.
 Computer tests read these values from files of both slicers. No printer
 has shown them yet.
 
-When a job reaches the printer, Deneb still refuses `G10`, `G11`, `M302`
-and malformed lines, and names the command and line. Other commands
-outside the checked set, such as `G28`, `M73` or `M204`, are sent as
-before. Deneb writes the first one and its line to the printer's system
-log. The touchscreen and Web UI do not show that warning yet.
+Before homing or heating for a print, Deneb refuses files containing
+`G10`, `G11`, `M302` or the conflicting commands `M290`, `M401`, `M405`,
+`M406` and `M407`. It reports the command and line number. For malformed
+commands it may give only the line number. Check the slicer's start and
+end G-code and profile settings, then export the job again.
+
+If the printer is configured to reject warnings, Deneb also refuses
+files with commands outside the checked set, such as `G28`, `M73` or
+`M204`, before homing or heating. It checks this policy for each new
+file. The commands listed above are always refused.
+
+In the default **Warn** mode Deneb sends those other commands and
+writes the first one and its line to the printer's system
+log. In the installed build, tap the amber **G-code** button on the
+touchscreen's **Status** page for the report during an active job. The
+job has already been accepted. The warning does not pause it. Check the
+file and your slicer settings before printing it again. The button can be
+absent when the status message is full, so keep using the offline checker.
 
 ## Why generic Marlin profiles are unsafe
 

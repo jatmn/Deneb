@@ -214,24 +214,6 @@ Also pending, left open by the
   not available
   ([record](evidence/SD_CARD_REFORMAT_2026-12-14.md#open-owner-decision)).
 
-Also pending as of 2026-12-15, from the [security model](SECURITY_MODEL.md):
-
-- **REST printer writes before the first Web setup.** Until setup chooses
-  a password or Open Access, route authentication treats the printer as
-  Open Access. Anyone who reaches HTTPS can heat, move, switch the lights
-  and start or control prints through the REST API; administration and
-  saved history are refused. The installed image starts in this state
-  ([security model](SECURITY_MODEL.md#who-may-do-what),
-  [probe](evidence/SECURITY_MODEL_2026-12-14.md#request-probes)). The
-  owner's acceptance of Open Access (Phase 4 item 10) covers a mode the
-  user chooses, not this default. The options are to accept the default
-  on a trusted LAN, or to refuse those writes until setup is finished,
-  like administration. Cura routes stay open either way (Phase 4 item 9).
-  Until the owner decides, the default is a
-  [release blocker](PROJECT_STATUS.md#known-defects-and-safety-blocks), so
-  no image is offered while it holds. The site and the model state the
-  current behavior.
-
 Also pending, from Phase 6 Part A item 2
 ([print preparation record](evidence/PRINT_PREPARATION_2026-12-14.md)):
 
@@ -285,15 +267,12 @@ Also pending, left open by the
 Also pending, from the third-party slicer work:
 
 - **Commands outside the reviewed slicer set** (Phase 6, Part B,
-  third-party slicers; 2026-12-14). Job admission now names the first
-  such command and its line in the system log, counts the rest and
-  accepts the job. It still refuses only `G10`, `G11`, `M302` and
-  malformed lines. Decide whether the touchscreen and Web UI show this
-  warning before a print starts, and whether admission refuses some of
-  these commands instead: the Connect collisions `M401`, `M290` and
-  `M405`–`M407`, homing, or settings such as `M204` that stay in
-  effect after the job. Until then admission only warns, so no job that
-  is accepted today is refused
+  third-party slicers). Admission refuses the Connect collisions `M290`,
+  `M401` and `M405`–`M407` before homing or heating. For other commands
+  it accepts outside the reviewed set, it logs the first one and its
+  line and counts the rest. Decide whether the touchscreen and Web UI
+  show this warning before a print starts, and whether to refuse homing
+  or settings such as `M204` that stay in effect after the job
   ([slicer compatibility](SLICER_COMPATIBILITY.md#job-checks-in-the-full-print-service)).
 
 Also pending, from the [interrupted-print notice](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md):
@@ -909,6 +888,11 @@ Phase 3 item 6 is step 4.
    Part B. Stock Cura must be able to save material profiles without a
    Deneb session, including when the Web UI has a password (owner decision,
    2026-12-14). These uploads may use only an already approved microSD card.
+
+   Require a Web password or an explicit choice of Open Access before
+   accepting REST printer controls or print uploads. Keep status, setup
+   and cancellation available before that choice. This leaves the Cura
+   routes open ([access rules](SECURITY_MODEL.md#who-may-do-what)).
 10. Give the image SSH as a standard feature (owner decision, 2026-12-10):
     - SSH is off after an install and after a factory reset;
     - the owner of the printer switches it on and off from the touchscreen
@@ -1141,7 +1125,7 @@ installed test.
 | Network setup from USB files, Wi-Fi and Ethernet | Built | Proven on the image's client-only network configuration |
 | Material profile import from USB | Built | Proven on the image |
 | Diagnostics: Air Manager state and fan control, build-volume temperature, redacted log export | Built in source; not installed on a tested printer | Closed in step 6; listed here so the feature list is complete |
-| Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. [Development profiles](../slicer-profiles/README.md) for PrusaSlicer and OrcaSlicer pass the offline check in [host runs](evidence/SLICER_PROFILES_2026-12-14.md). Admission logs commands outside the reviewed set and refuses only `G10`, `G11`, `M302` and malformed lines. Their jobs state the nozzle and material in the header lines of a Cura job (owner decision, 2026-12-18), read back in [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md). No print has been made and no profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, a clear report of any command Deneb does not support, and a review that shows a job's material and nozzle as it does for a Cura job |
+| Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. [Development profiles](../slicer-profiles/README.md) for PrusaSlicer and OrcaSlicer pass the offline check in [host runs](evidence/SLICER_PROFILES_2026-12-14.md). Admission refuses `G10`, `G11`, `M302`, the five Connect collisions and malformed lines. It logs other accepted commands outside the reviewed set. Their jobs state the nozzle and material in the header lines of a Cura job (owner decision, 2026-12-18), read back in [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md). No print has been made and no profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, a clear report of any command Deneb does not support, and a review that shows a job's material and nozzle as it does for a Cura job |
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
 | Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). The startup melody is not part of this row; it is on the wishlist below | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot |
 | A touchscreen setting that switches the Web UI on and off | [HOST checks](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md) cover page visibility. The owner requires Web pages on after installation. Switching them off leaves network control through the API available (step 5). | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
