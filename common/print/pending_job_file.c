@@ -323,6 +323,25 @@ static int read_job(const char *json, deneb_pending_job_file_t *job,
     return *p == ']' && !*skip_space(p + 1) ? 0 : -1;
 }
 
+int deneb_pending_job_file_review(const char *json, deneb_pending_job_file_t *job,
+                                  char id[65])
+{
+    pending_fields_t fields;
+    deneb_pending_job_file_init(job);
+    if (!json || !job || !id || read_job(json, job, &fields) ||
+        !fields.waiting_value || !deneb_pending_job_file_has_conflict(job) ||
+        !deneb_print_is_job_uuid(job->uuid) || !job->name[0] || !job->path[0])
+        return -1;
+
+    deneb_sha256_t hash;
+    uint8_t digest[32];
+    deneb_sha256_init(&hash);
+    deneb_sha256_update(&hash, (const uint8_t *)json, strlen(json));
+    deneb_sha256_final(&hash, digest);
+    deneb_sha256_hex(digest, id);
+    return 0;
+}
+
 int deneb_pending_job_file_load(const char *path,
                                 deneb_pending_job_file_t *job)
 {
