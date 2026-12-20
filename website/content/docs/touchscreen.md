@@ -179,6 +179,17 @@ read the directory, it hides the list. Neither error switches to local jobs.
 With no USB partition or an empty USB root listing, a refresh can show
 local jobs. Opening an empty folder keeps you on the USB drive.
 
+To print a previous upload on the installed build, open **Print from USB**
+and tap **Saved jobs** at the top of the list. This works without a USB
+stick. Deneb lists the G-code saved in `deneb-uploads` on the approved
+microSD card, including G-code extracted from uploaded UFP files. Choose
+a file, tap **Review print** and check the material and nozzle before
+starting. The review shows `deneb-uploads/` before the filename.
+
+Refresh stays in **Saved jobs**. If the card or file changed, refresh and
+review it again. Finish any pending upload first. Tap **Print from USB**
+in the list to return to the USB browser.
+
 In the installed build, **Status** shows `-- / --` for a missing sensor
 reading and its target. **Temperature** shows `--` for the reading and
 keeps the slider setting visible to the right of the arrow. If the link
