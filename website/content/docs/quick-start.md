@@ -68,6 +68,10 @@ Keep the original files and try another card. The current images cannot
 create this layout.
 The RAM monitor cannot accept a replacement or prepare a blank card.
 
+On builds that support formatting, **Reformat microSD** opens a red warning.
+Back up any files you need first. **Erase and format** erases the entire
+card. Choose **Cancel** to return and check the card again without erasing it.
+
 The first image will not do everything UltiMaker firmware does. Known gaps
 are UltiMaker's welcome and fault pages. After a power loss during a
 print, Deneb shows a notice and records the print as interrupted. It never

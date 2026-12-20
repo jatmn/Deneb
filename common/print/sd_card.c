@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "sd_card.h"
+#include "sd_card_prompt.h"
 #include "background_action.h"
 #include "print_job_file.h"
 
@@ -649,31 +650,61 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
  * token. Runtime admission and ordinary inspection never create offers. */
 static struct {
     field_t cid, previous;
-    uint64_t token;
+    uint64_t token, reformat, diskseq;
 } offer;
 
-uint64_t deneb_sd_offer_replacement(void)
+uint64_t deneb_sd_replacement_choices(uint64_t *reformat)
 {
     static uint64_t generation;
-    offer.token = 0;
+    offer.token = offer.reformat = 0;
+#ifdef DENEB_SD_FORMAT_BACKEND
+    uint64_t end;
+    bool tracked = reformat && read_sequence(&offer.diskseq);
+#endif
     deneb_sd_state_t state = inspect(NULL, false, offer.cid, offer.previous);
 #ifdef SD_INTERACTIVE
     if (state == DENEB_SD_NO_VOLUME && select_volume(offer.cid, offer.previous, NULL))
         state = DENEB_SD_CHANGED;
 #endif
-    if (state == DENEB_SD_CHANGED) {
+    if (state == DENEB_SD_CHANGED || state == DENEB_SD_NO_VOLUME) {
         if (++generation == 0)
             ++generation;
-        offer.token = generation;
+        if (state == DENEB_SD_CHANGED)
+            offer.token = generation;
+#ifdef DENEB_SD_FORMAT_BACKEND
+        if (tracked && read_sequence(&end) && end == offer.diskseq)
+            offer.reformat = generation;
+#endif
     }
+    if (reformat)
+        *reformat = offer.reformat;
     return offer.token;
+}
+
+uint64_t deneb_sd_offer_replacement(void)
+{
+    return deneb_sd_replacement_choices(NULL);
+}
+
+bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
+{
+    if (!replacement || replacement != offer.reformat)
+        return false;
+    offer.reformat = offer.token = 0;
+#ifdef DENEB_SD_FORMAT_BACKEND
+    return format && format == format_token && offer.diskseq == proposed.diskseq &&
+           !strcmp(offer.cid, proposed.cid) && !strcmp(offer.previous, proposed.saved);
+#else
+    (void)format;
+    return false;
+#endif
 }
 
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 {
     if (!token || offer.token != token)
         return DENEB_SD_UNKNOWN;
-    offer.token = 0;
+    offer.token = offer.reformat = 0;
     int lock = deneb_background_action_exclusive(SD_LOCK);
     if (lock < 0)
         return DENEB_SD_UNKNOWN;
