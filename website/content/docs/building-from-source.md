@@ -17,6 +17,6 @@ sidebar:
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
     <span class="deneb-hub-title">Building Deneb</span>
-    <span class="deneb-hub-desc">Early base OpenWrt image build for developers, what is in the repository today, and what is still missing.</span>
+    <span class="deneb-hub-desc">Build the developer RAM image on Linux and check its version, Git tag and recovery file hashes.</span>
   </a>
 </div>

@@ -92,6 +92,14 @@ mismatch recovery after UI/API/print-service restarts. The first pre-fix
 Cura-local `.ufp` upload is retained as negative evidence: the raw archive
 reached native print registration and produced a Marlin payload ASCII error.
 
+When the new job has the same G-code filename as a saved print, the API
+exchanges the two files atomically. The old copy stays in private staging
+until registration returns. A definite rejection restores it. If storage
+prevents restoration, the API retains the old copy in staging and reports
+a cleanup failure. An accepted or unconfirmed start keeps the new file in
+place because the print service may still need to open it. A duplicate
+pending upload never reaches the exchange.
+
 Upload registration, conflict continue/cancel, and pending-job cancel now use
 native Deneb code paths. `deneb-api` assigns a native pending-job tracker,
 writes Cura-visible pending metadata from UCI/file hints, leaves material/nozzle
@@ -99,7 +107,7 @@ conflicts waiting for user confirmation, and starts no-conflict jobs with a
 native `JOB` command. The native `deneb-printsvc` milestone still owns the final
 driver-side replacement and live validation of this flow.
 
-When the backend accepts a pending Continue or Cancel but the queue file
+When the backend accepts Continue or confirms idle for Cancel but the queue file
 cannot be updated, the action endpoint returns HTTP 200 with the message
 `Command accepted. Check job status. Do not retry.` This acknowledges
 receipt only. The API and touchscreen share a nonblocking claim on a
@@ -110,23 +118,23 @@ restart while the queue and its lock file remain. An accepted active Stop
 with a queue cleanup failure also returns HTTP 200 with a warning. Check
 the actual printer state before taking further action.
 
-A missing or invalid reply after a queued action, or an existing claim,
+A missing or invalid reply after Continue, or an existing claim,
 returns HTTP 200 with `Command unconfirmed. Check job status. Do not retry.`
 The service may already have acted. The same guard prevents duplicate
 actions. A pre-send failure or explicit rejection releases the claim.
 
-If Continue is unconfirmed and no print starts, the service may refuse
-Cancel because there is no active print to abort. The touchscreen cannot
-clear that claim. First verify the printer is idle, the original request
-has settled and the same entry is still queued. Only then can a local
-client clear the queue with `DELETE /cluster-api/v1/print_jobs/{uuid}`.
-Success returns an empty HTTP 204. **DELETE aborts a matching active print.**
-Never send it as an automatic fallback or while the outcome is uncertain.
+If Continue is unconfirmed and no print starts, verify the outcome before
+using Cancel. The touchscreen matches the displayed mismatch and Cura
+matches the UUID under the queue lock. Both ask the service to confirm
+idle with `CHECK_IDLE` before clearing the record. A busy reply returns
+HTTP 409 and a lost confirmation returns HTTP 503. Either leaves the
+record and any previous start claim intact. Check the printer and refresh
+the job list before trying Cancel again.
 
-Before clearing a queued job, the API holds the queue lock and asks the
-print service to confirm it is idle. A busy reply returns HTTP 409 and
-a missing confirmation returns HTTP 503. Both leave the entry and its
-claims intact.
+`DELETE /cluster-api/v1/print_jobs/{uuid}` also checks idle for queued
+jobs and returns an empty HTTP 204 on success. **Both cluster Cancel
+and DELETE abort a matching active print.** Never automate a retry or
+use either while the outcome is uncertain.
 
 The Web API and cluster PUT share a three-second window for suppressing
 duplicate Stop requests for the same job. A different UUID gets its own

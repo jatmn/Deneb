@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Deneb image (base retarget)
+
+# Builds stacked image-impacting PRs when their base branch is retargeted to
+# main without a new commit push. Kept separate from image.yml so title/body
+# edits (which also emit pull_request edited) never cancel or publish a skipped
+# Deneb image / build check on the same SHA.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [edited]
+    # Keep in sync with .github/workflows/image.yml and image/source-paths.txt.
+    paths:
+      - "image/**"
+      - "assets/branding/deneb-boot-320x240.png"
+      - "assets/branding/deneb-splash.rgb565.sha256"
+      - "tools/png-to-rgb565.c"
+      - "ui/**"
+      - "common/**"
+      - "printsvc/**"
+      - "web/**"
+      - "dfsvc/**"
+      - "motion-controller/stock/**"
+      - "packages/first-install/update.sh"
+      - "tools/build-first-install.sh"
+      - "tools/check-first-install.sh"
+      - "tools/fwtool-trailer.sh"
+      - "tools/prepare-image-update.sh"
+      - "tools/check-install-candidate.sh"
+      - "tools/check-image-update.sh"
+      - "tools/check-image-update-selftest.sh"
+      - "tools/check-install-layout.sh"
+      - "tools/install-file-check.c"
+      - "tools/check-stock-recovery.sh"
+      - "tools/sample-image-services.sh"
+      - "LICENSE"
+      - "LICENSES/**"
+      - "REUSE.toml"
+      - "notices/**"
+      - "THIRD_PARTY_NOTICES.md"
+      - "COMPLIANCE.md"
+      - "docs/SOURCE_PROVENANCE.md"
+      - ".gitmodules"
+      - ".github/workflows/image.yml"
+
+concurrency:
+  group: >-
+    image-retarget-${{
+      github.event.changes.base == null
+      && format('noop-{0}', github.run_id)
+      || github.event.pull_request.number
+    }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  retarget:
+    if: github.event.changes.base != null
+    uses: ./.github/workflows/image.yml
