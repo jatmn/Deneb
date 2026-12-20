@@ -250,12 +250,14 @@ target_link_options(deneb-admin-format-tests PRIVATE -Wl,--gc-sections)
 add_test(NAME deneb-admin-format-tests COMMAND deneb-admin-format-tests)
 add_executable(deneb-admin-storage-tests tests/test_admin_storage.c src/api_http.c src/api_print_job.c src/upload_spool.c
     src/json_writer.c ../common/print/print_job_file.c ../common/print/print_job_review.c
+    ../common/print/print_profile.c ../common/print/print_state_rules.c ../common/print/material_catalog.c
     ../common/print/sha256.c)
 target_include_directories(deneb-admin-storage-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-admin-storage-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE
     DENEB_PRINT_JOB_LOCAL_SCAN_DIR=".")
 target_compile_options(deneb-admin-storage-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
-target_link_options(deneb-admin-storage-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs)
+target_link_options(deneb-admin-storage-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs
+    -Wl,--wrap=deneb_print_job_file_metadata_fd)
 add_test(NAME deneb-admin-storage-tests COMMAND deneb-admin-storage-tests)
 add_executable(deneb-receipt-tests tests/test_upload_receipt.c src/upload_receipt.c)
 target_include_directories(deneb-receipt-tests PRIVATE src)
