@@ -49,6 +49,8 @@ define Package/deneb-ui/install
 	$(INSTALL_DATA) $(TOPDIR)/deneb-src/update-key.pub $(1)/usr/share/deneb/update-key.pub
 	$(if $(DENEB_FULL_ADMIN),if grep -aFq -- '--web-usb-updates' $(1)/usr/bin/deneb-ui; \
 		then touch $(1)/usr/share/deneb/usb-updates; fi)
+	$(if $(DENEB_FULL_ADMIN),if grep -aFq -- '--web-usb-versions' $(1)/usr/bin/deneb-ui; \
+		then touch $(1)/usr/share/deneb/usb-versions; fi)
 	$(if $(filter ON,$(DENEB_INSTALLED)),$(INSTALL_DIR) $(1)/mnt/sda1)
 endef
 

@@ -64,8 +64,27 @@ static bool candidate_size(const struct stat *st)
     return S_ISREG(st->st_mode) && st->st_size > 80;
 }
 
+struct scan_totals {
+    int kinds[INSTALL_FILE_KINDS];
+    char installed[INSTALL_FILE_VERSION_SIZE];
+    int newer, same, older;
+};
+
+/* Only a verified Deneb file for this board reaches here. The signed
+ * 0.0.0 of a test image is not evidence of an older release. */
+static void count_release(struct scan_totals *totals, const char *offered)
+{
+    if (!install_file_version_release(totals->installed) || !install_file_version_release(offered))
+        return;
+    switch (install_file_version_compare(totals->installed, offered)) {
+    case 1: ++totals->newer; break;
+    case 0: ++totals->same; break;
+    case -1: ++totals->older; break;
+    }
+}
+
 static int count_roots(const char *const *roots, size_t length, unsigned long long drive,
-                       struct stat *opened_roots, int *totals)
+                       struct stat *opened_roots, struct scan_totals *totals)
 {
     int count = 0, kinds = 0, remaining = UPDATE_LIMIT;
     scan_choice_count = 0;
@@ -136,9 +155,12 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
             if (kind == INSTALL_FILE_DENEB_UNVERIFIED) {
                 struct install_file_usign usign = {DENEB_USIGN, DENEB_UPDATE_KEY, false};
                 const struct install_file_verifier verifier = {install_file_usign_verify, &usign};
-                kind = install_file_classify(file, &verifier, NULL);
+                struct install_file_report report;
+                kind = install_file_classify(file, &verifier, &report);
                 if (usign.error)
                     kind = INSTALL_FILE_READ_ERROR;
+                else if (totals && kind == INSTALL_FILE_DENEB_SIGNED_VALID)
+                    count_release(totals, report.os);
             }
             close(file);
             if (!valid || kind == INSTALL_FILE_READ_ERROR) {
@@ -149,7 +171,7 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
                 ++count;
                 kinds |= 1 << kind;
                 if (totals)
-                    ++totals[kind];
+                    ++totals->kinds[kind];
                 /* Remember the first few that may be installed. */
                 if (install_choice_kind(kind) && scan_choice_count < INSTALL_CHOICES && install_choice_name(name)) {
                     struct install_choice *choice = &scan_choices[scan_choice_count++];
@@ -172,7 +194,7 @@ static int count_roots(const char *const *roots, size_t length, unsigned long lo
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
 /* A private scan for the installed Web worker. Only content verdicts
  * cross the pipe. Never return a path, drive ID or install choice. */
-int usb_web_updates_child(void)
+int usb_web_updates_child(bool versions)
 {
     int root = usb_media_import_root();
     if (root < 0)
@@ -181,18 +203,34 @@ int usb_web_updates_child(void)
     char dir[64];
     snprintf(dir, sizeof(dir), "/proc/self/fd/%d/.", root);
     const char *path = dir;
-    int totals[INSTALL_FILE_KINDS] = {0};
-    int result = drive ? count_roots(&path, 1, drive, NULL, totals) : -1;
+    struct scan_totals scan = {0};
+    if (versions)
+        install_file_read_version(DENEB_VERSION_FILE, scan.installed);
+    int result = drive ? count_roots(&path, 1, drive, NULL, &scan) : -1;
     usb_media_import_done(root);
+    const int *totals = scan.kinds;
     if (!scan_result_valid(result) || totals[INSTALL_FILE_DENEB_UNVERIFIED])
         return 1;
 
-    char reply[128];
+    /* Keep the original six-field response for older Web workers. If
+     * the running version changed during a scan, discard all ordering. */
+    char order[80] = "";
+    if (versions) {
+        char current[INSTALL_FILE_VERSION_SIZE];
+        if (!install_file_read_version(DENEB_VERSION_FILE, current) || strcmp(current, scan.installed))
+            scan.newer = scan.same = scan.older = 0;
+        int unordered = totals[INSTALL_FILE_DENEB_SIGNED_VALID] - scan.newer - scan.same - scan.older;
+        int len = snprintf(order, sizeof(order), ",\"newer\":%d,\"same\":%d,\"older\":%d,\"unordered\":%d",
+                           scan.newer, scan.same, scan.older, unordered);
+        if (len <= 0 || (size_t)len >= sizeof(order))
+            return 1;
+    }
+    char reply[192];
     int n = snprintf(reply, sizeof(reply),
-        "{\"signed\":%d,\"bad_signature\":%d,\"wrong_board\":%d,\"stock\":%d,\"raw\":%d,\"legacy\":%d}",
+        "{\"signed\":%d,\"bad_signature\":%d,\"wrong_board\":%d,\"stock\":%d,\"raw\":%d,\"legacy\":%d%s}",
         totals[INSTALL_FILE_DENEB_SIGNED_VALID], totals[INSTALL_FILE_DENEB_BAD_SIGNATURE],
         totals[INSTALL_FILE_WRONG_BOARD_OR_LAYOUT], totals[INSTALL_FILE_STOCK_ULTIMAKER],
-        totals[INSTALL_FILE_RAW_OPENWRT], totals[INSTALL_FILE_LEGACY_DENEB_PACKAGE]);
+        totals[INSTALL_FILE_RAW_OPENWRT], totals[INSTALL_FILE_LEGACY_DENEB_PACKAGE], order);
     return n <= 0 || (size_t)n >= sizeof(reply) || write(STDOUT_FILENO, reply, n) != n;
 }
 #endif
