@@ -693,7 +693,16 @@ touch changed
     assert.equal((await reprint(receipt, listed[0])).status, 409);
     assert.equal((await reprint(receipt, {...selection, name: 'link.gcode'})).status, 409);
     const savedPath = path.join(spool, selection.name);
-    const original = fs.statSync(savedPath);
+    function checkSavedPrint() {
+        const fd = fs.openSync(savedPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        try {
+            assert.equal(fs.readFileSync(fd, 'utf8'), model);
+            return fs.fstatSync(fd).ino;
+        } finally {
+            fs.closeSync(fd);
+        }
+    }
+    const originalInode = checkSavedPrint();
     fs.writeFileSync(pendingPath, 'corrupt');
     const conflict = await reprint(receipt, selection);
     assert.equal(conflict.status, 409);
@@ -707,7 +716,7 @@ touch changed
         const busy = await reprint(receipt, selection);
         assert.equal(busy.status, 503);
         assert.equal(JSON.parse(busy.data).outcome, 'rejected');
-        assert.equal(fs.statSync(savedPath).ino, original.ino);
+        assert.equal(checkSavedPrint(), originalInode);
     } finally {
         fs.closeSync(busyQueue);
     }
@@ -720,8 +729,7 @@ touch changed
     fs.unlinkSync(pendingPath);
     assert.deepEqual(JSON.parse((await reprint(receipt, selection)).data), {replayed: true, accepted: true});
     assert.equal(commands(), 'JOB\nJOB\nJOB\n');
-    assert.equal(fs.statSync(savedPath).ino, original.ino);
-    assert.equal(fs.readFileSync(savedPath, 'utf8'), model);
+    assert.equal(checkSavedPrint(), originalInode);
     // The service may already be printing in either failure case.
     for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
         const uncertain = JSON.parse((await reserve()).data).key;
