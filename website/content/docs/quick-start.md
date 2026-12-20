@@ -61,6 +61,11 @@ of at least 4 GB. We recommend 8 GB or larger. Replacing the card blocks
 printing and uploads until an accepted card is available. The development
 build checks an already mounted volume. In interactive tests you can choose
 **Use as is** in setup or the print browser for a compatible replacement.
+The interactive build recognizes a card marked with Deneb’s two-partition
+layout. It keeps the first 1 GiB partition for logs and uses the second for
+print files. If either volume fails to mount, printing stays unavailable.
+Keep the original files and try another card. The current images cannot
+create this layout.
 The RAM monitor cannot accept a replacement or prepare a blank card.
 
 The first image will not do everything UltiMaker firmware does. Known gaps

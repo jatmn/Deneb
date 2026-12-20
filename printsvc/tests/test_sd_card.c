@@ -177,20 +177,42 @@ static int fixture_SYS_fsmount(int fd, unsigned flags, unsigned attr)
 
 static int fixture_SYS_move_mount(int from, const char *src, int to, const char *dst, unsigned flags)
 {
-    assert(from >= 0 && to >= 0 && !*src && !*dst && !mounted);
+    assert(from >= 0 && to >= 0 && !*src && !*dst);
     assert(flags == (MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH));
-    assert(!rename(volume_path[candidate], SD_DATA));
-    mounted = makedev(179, candidate);
+    struct stat st, target;
+    assert(!fstat(from, &st) && !fstat(to, &target));
+    unsigned part = 0;
+    for (unsigned i = 1; i <= 2; ++i) {
+        struct stat volume;
+        if (!stat(volume_path[i], &volume) && st.st_ino == volume.st_ino)
+            part = i;
+    }
+    assert(part);
+    if (mounted) {
+        assert(mounted == makedev(179, 2) && part == 1 && !logs);
+        assert(!stat(SD_DATA "/deneb-logs", &st) && st.st_ino == target.st_ino);
+        assert(!rename(volume_path[1], SD_DATA "/deneb-logs"));
+        logs = makedev(179, 1);
+    } else {
+        assert(!stat(SD_DATA, &st) && st.st_ino == target.st_ino);
+        assert(!rename(volume_path[part], SD_DATA));
+        mounted = makedev(179, part);
+    }
     return 0;
 }
 
 static int fixture_SYS_umount2(const char *path, int flags)
 {
     struct stat pinned, current;
-    assert(flags == MNT_DETACH && mounted == makedev(179, candidate));
+    assert(flags == MNT_DETACH && mounted);
     assert(!stat(path, &pinned) && !stat(SD_DATA, &current));
     assert(pinned.st_ino == current.st_ino && pinned.st_dev == current.st_dev);
-    assert(!rename(SD_DATA, volume_path[candidate]) && !mkdir(SD_DATA, 0700));
+    if (logs) {
+        assert(!rename(SD_DATA "/deneb-logs", volume_path[1]));
+        assert(!mkdir(SD_DATA "/deneb-logs", 0700));
+        logs = 0;
+    }
+    assert(!rename(SD_DATA, volume_path[minor(mounted)]) && !mkdir(SD_DATA, 0700));
     mounted = 0;
     return 0;
 }
@@ -198,7 +220,8 @@ static int fixture_SYS_umount2(const char *path, int flags)
 static int fixture_current(int fd, const char *name, struct stat *st, int flags)
 {
     int result = fstatat(fd, name, st, flags);
-    if (!result && mounted && !strcmp(name, SD_DATA))
+    struct stat root;
+    if (!result && mounted && !stat(SD_DATA, &root) && root.st_ino == st->st_ino)
         st->st_dev = mounted;
     return result;
 }
@@ -629,6 +652,7 @@ static void check_maintenance(void)
 
 static void check_mount(void)
 {
+    fake_disk = 1;
     deneb_sd_layout_t layout;
     assert(deneb_sd_format_plan(&layout));
     assert(layout.log_sectors == 2097152 &&
@@ -696,6 +720,41 @@ static void check_mount(void)
     field_t saved;
     assert(!field(AT_FDCWD, SD_DATA "/keep", saved) && !strcmp(saved, "original"));
     assert(!receipt_field(saved) && saved[0] == 'd');
+
+    /* On restart the first partition of a Deneb card is for logs only. */
+    assert(!rename(SD_DATA, volume_path[2]) && !mkdir(SD_DATA, 0700));
+    mounted = 0;
+    assert(!unlink("./volume1/deneb-logs"));
+    put("./volume1/log", "previous boot");
+    put(P1 "/start", "2048");
+    put(P1 "/size", "2097152");
+    put(P2 "/start", "2099200");
+    put(P2 "/size", "5713300");
+    put(SD_DEVICE, "DENEBSD1");
+    assert(deneb_sd_prepare() == DENEB_SD_READY);
+    assert(mounted == makedev(179, 2) && logs == makedev(179, 1));
+    assert(!access(SD_DATA "/keep", F_OK) && !access(SD_DATA "/deneb-logs/log", F_OK));
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    assert(!deneb_sd_acquire(&lease));
+    int log_fd = openat(lease.volume, "deneb-logs", O_RDONLY | O_DIRECTORY);
+    assert(log_fd >= 0 && deneb_sd_log_partition_current(&lease, log_fd));
+    assert(!close(log_fd));
+    deneb_sd_release(&lease);
+    assert(!fixture_SYS_umount2(SD_DATA, MNT_DETACH));
+    put(P2 "/size", "5713299");
+    assert(deneb_sd_prepare() == DENEB_SD_NO_VOLUME && !mounted && !logs);
+    put(P2 "/size", "5713300");
+    put(SD_DEVICE, "DENEBSD!");
+    assert(deneb_sd_prepare() == DENEB_SD_NO_VOLUME && !mounted && !logs);
+    put(SD_DEVICE, "DENEBSD1");
+    fat_only = true;
+    assert(deneb_sd_prepare() == DENEB_SD_NO_VOLUME && !mounted && !logs);
+    fat_only = false;
+    put("./volume2/deneb-logs/keep", "never cover");
+    assert(deneb_sd_prepare() == DENEB_SD_NO_VOLUME && !mounted && !logs);
+    assert(!unlink("./volume2/deneb-logs/keep"));
+    assert(deneb_sd_prepare() == DENEB_SD_READY && logs);
+    logs = 0;
 }
 
 typedef struct {
