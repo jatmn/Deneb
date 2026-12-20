@@ -73,7 +73,16 @@ deneb_marlin_reply_t deneb_marlin_parse_reply(const char *data, size_t size)
             return unknown;
         reply.kind = DENEB_MARLIN_RESEND;
         reply.has_line = true;
-    } else if (take(&s, "echo:busy: processing"))
+    } else if (take(&s, "Error:checksum mismatch, Last Line: ") ||
+               take(&s, "Error:No Checksum with line number, Last Line: ") ||
+               take(&s, "Error:Line Number is not Last Line Number+1, Last Line: ")) {
+        if (!number(&s, REQUESTED_LINE, &reply.line))
+            return unknown;
+        reply.kind = DENEB_MARLIN_LINE_ERROR;
+        reply.has_line = true;
+    } else if (take(&s, "start"))
+        reply.kind = DENEB_MARLIN_START;
+    else if (take(&s, "echo:busy: processing"))
         reply.kind = DENEB_MARLIN_PROCESSING;
     else if (take(&s, "echo:busy: paused for user"))
         reply.kind = DENEB_MARLIN_PAUSED_USER;

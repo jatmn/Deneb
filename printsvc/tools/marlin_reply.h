@@ -15,13 +15,15 @@ typedef enum {
     DENEB_MARLIN_RESEND,
     DENEB_MARLIN_PROCESSING,
     DENEB_MARLIN_PAUSED_USER,
-    DENEB_MARLIN_PAUSED_INPUT
+    DENEB_MARLIN_PAUSED_INPUT,
+    DENEB_MARLIN_START,
+    DENEB_MARLIN_LINE_ERROR
 } deneb_marlin_reply_kind_t;
 
 typedef struct {
     deneb_marlin_reply_kind_t kind;
     bool has_line;
-    int32_t line; /* Echoed N, or the next line requested by Resend. */
+    int32_t line; /* Echoed N, requested resend, or Last Line in a queue error. */
     uint8_t planner_free, command_free; /* Both valid only for ADVANCED_OK. */
 } deneb_marlin_reply_t;
 
