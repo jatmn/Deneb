@@ -9,6 +9,7 @@
 #include "ui_theme.h"
 #include "lvgl.h"
 #include "material_browser.h"
+#include "profile_review.h"
 #ifdef DENEB_IMAGE_STORAGE
 #include "sd_card.h"
 #endif
@@ -72,6 +73,49 @@ static void show_profile(unsigned i, bool card_lost)
                           card_lost ? "\n" : "", card_lost ? locale_get("storage.unavailable") : "");
 }
 
+/* Import completion can reload the catalog, freeing and reordering its
+ * entries while this page is hidden. Never save through a remembered row. */
+static deneb_material_record_t candidate;
+static unsigned candidate_index;
+static char candidate_color[56];
+
+static void apply_material(lv_event_t *event)
+{
+    (void)event;
+    screen_mgr_pop();
+    unsigned i = candidate_index;
+    deneb_material_guid_t loaded;
+    deneb_print_profile_read_loaded_material_guid(loaded, sizeof(loaded));
+    int result = MATERIAL_STALE;
+    if (browser.depth == 2 && browser_row(&browser, i) &&
+        !compare_material(&browser.entries[i], &candidate) &&
+        browser.entries[i].version == candidate.version && !strcasecmp(current_guid, loaded))
+        result = browser_save(&candidate, current_guid);
+    if (result < 0) {
+        showing_notice = true;
+        lv_obj_set_hidden(status_label, false);
+        lv_label_set_text(status_label, locale_get(browser_save_error_key(result)));
+        if (result == MATERIAL_STALE) {
+            snprintf(current_guid, sizeof(current_guid), "%s", loaded);
+            browser_load(&browser);
+            show_choices();
+        } else {
+            lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
+        }
+        return;
+    }
+    show_profile(i, result == MATERIAL_SAVED_CARD_LOST);
+    show_choices();
+}
+
+static lv_obj_t *material_review_create(void)
+{
+    char description[144];
+    snprintf(description, sizeof(description), "%s\n%s\n%s",
+             candidate.brand, candidate.type, candidate_color);
+    return profile_review("material.set", description, apply_material);
+}
+
 static void choose(lv_event_t *event)
 {
     unsigned i = (unsigned)(uintptr_t)lv_event_get_user_data(event);
@@ -83,22 +127,14 @@ static void choose(lv_event_t *event)
         show_choices();
         return;
     }
-    const deneb_material_record_t *entry = &browser.entries[i];
-    int result = browser_save(entry, current_guid);
-    if (result < 0) {
-        showing_notice = true;
-        lv_obj_set_hidden(status_label, false);
-        lv_label_set_text(status_label, locale_get(browser_save_error_key(result)));
-        if (result == MATERIAL_STALE) {
-            browser_load(&browser);
-            show_choices();
-        } else {
-            lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
-        }
-        return;
-    }
-    show_profile(i, result == MATERIAL_SAVED_CARD_LOST);
-    show_choices();
+    static const screen_ops_t review = {
+        .name = "confirm.title", .create = material_review_create, .show_back = true
+    };
+    candidate_index = i;
+    candidate = browser.entries[i];
+    char numbered[56];
+    snprintf(candidate_color, sizeof(candidate_color), "%s", color_label(i, numbered, sizeof(numbered)));
+    screen_mgr_push(&review);
 }
 
 static void go_up(lv_event_t *e)

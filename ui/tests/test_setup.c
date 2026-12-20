@@ -481,6 +481,18 @@ static void interrupt_retry(mode_t type)
     assert(S_ISREG(st.st_mode) && !(st.st_mode & 07777) && !setup_complete());
 }
 
+static void review_nozzle(lv_obj_t *button, bool confirm)
+{
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "confirm.title"));
+    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *details = lv_obj_get_child(lv_obj_get_child(page, 1), 0);
+    assert(!strcmp(lv_label_get_text(details), "0.6 mm"));
+    assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
+    lv_obj_send_event(lv_obj_get_child(page, confirm ? -1 : -2), LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "settings.nozzle_size"));
+}
+
 static void test_setup(void)
 {
     check_message("microSD");
@@ -594,23 +606,39 @@ static void test_setup(void)
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_t *button = lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2);
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    review_nozzle(button, false);
+    assert(!strcmp(lv_label_get_text(label), "0.4 mm"));
+    review_nozzle(button, true);
     assert(!strcmp(lv_label_get_text(label), "Save failed"));
     assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("fail-commit"));
     int writer = open(".uci/deneb", O_RDWR | O_CLOEXEC);
     assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    review_nozzle(button, true);
     assert(!strcmp(lv_label_get_text(label), "Save failed"));
     assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
     assert(!close(writer));
     FILE *shared = fopen(".uci/deneb", "w");
     assert(shared && fputs("another writer", shared) >= 0 && !fclose(shared));
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    review_nozzle(button, true);
     assert(!strcmp(lv_label_get_text(label), "Save failed"));
     assert(!unlink(".uci/deneb") && !rmdir(".uci"));
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    review_nozzle(button, true);
     assert(!strcmp(lv_label_get_text(label), "0.6 mm"));
+    /* Another writer changed the setting during review. Do not overwrite it. */
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    FILE *changed = fopen("deneb.system.nozzle_size", "w");
+    assert(changed && fputs("0.8\n", changed) >= 0 && !fclose(changed));
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), -1), -1),
+                      LV_EVENT_CLICKED, NULL);
+    char live[8];
+    deneb_print_profile_read_loaded_nozzle_size(live, sizeof(live));
+    assert(!strcmp(live, "0.8") && !strcmp(lv_label_get_text(label), "Save failed"));
+    assert(!unlink("deneb.system.nozzle_size"));
+    screen_mgr_pop();
+    screen_mgr_push(&screen_nozzle_size);
+    nozzle = lv_obj_get_child(lv_screen_active(), -1);
+    review_nozzle(lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2), true);
     screen_mgr_pop();
     assert(access("deneb.frame_light", F_OK) < 0 && errno == ENOENT);
     assert(access(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY, F_OK) < 0 && errno == ENOENT);
