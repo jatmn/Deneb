@@ -14,6 +14,10 @@
 #include "ui_theme.h"
 #include "preview_menu.h"
 #include "lvgl.h"
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+#include "admin_settings.h"
+#include "backend_comm.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,7 +41,11 @@ static lv_obj_t *reset_eth_btn = NULL;
 static atomic_bool job_running;
 static lv_timer_t *import_timer;
 static lv_timer_t *wifi_toggle_timer;
-static bool import_is_eth;
+static enum { IMPORT_WIFI, IMPORT_ETH, FORGET_WIFI } network_action;
+#ifdef DENEB_IMAGE_ADMIN
+static lv_obj_t *forget_wifi_btn;
+static char selected_ssid[WIFI_SETUP_MAX_SSID];
+#endif
 static const char *import_result_key;
 static char import_result_argument[WIFI_SETUP_MAX_SSID];
 static bool wifi_toggle_enable;
@@ -58,9 +66,12 @@ static void set_status_text(const char *text)
     if (!status_label)
         return;
     lv_label_set_text(status_label, text ? text : "");
-    if (text && text[0])
+    if (text && text[0]) {
         lv_obj_remove_flag(status_label, LV_OBJ_FLAG_HIDDEN);
-    else
+#ifdef DENEB_IMAGE_ADMIN
+        lv_obj_scroll_to_view(status_label, LV_ANIM_OFF);
+#endif
+    } else
         lv_obj_add_flag(status_label, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -71,9 +82,19 @@ static void set_status_text(const char *text)
 static void *import_thread(void *arg)
 {
     (void)arg;
-    import_result_key = import_is_eth ?
-        eth_setup_import(import_result_argument, sizeof(import_result_argument)) :
-        wifi_setup_import(import_result_argument, sizeof(import_result_argument));
+#ifdef DENEB_IMAGE_ADMIN
+    if (network_action == FORGET_WIFI) {
+        int result = deneb_wifi_forget(selected_ssid);
+        import_result_argument[0] = '\0';
+        import_result_key = result == 0 ? "network.wifi_disconnected" :
+                            result == 1 ? "network.forget_reload" : "network.forget_failed";
+    } else
+#endif
+    {
+        import_result_key = network_action == IMPORT_ETH ?
+            eth_setup_import(import_result_argument, sizeof(import_result_argument)) :
+            wifi_setup_import(import_result_argument, sizeof(import_result_argument));
+    }
     atomic_store_explicit(&job_running, false, memory_order_release);
     return NULL;
 }
@@ -164,6 +185,9 @@ static void refresh_buttons(void)
     if (catalog_placeholder_mode) {
         if (reset_eth_btn)
             lv_obj_add_flag(reset_eth_btn, LV_OBJ_FLAG_HIDDEN);
+#ifdef DENEB_IMAGE_ADMIN
+        if (forget_wifi_btn) lv_obj_set_hidden(forget_wifi_btn, true);
+#endif
         refresh_wifi_switch();
         return;
     }
@@ -171,6 +195,12 @@ static void refresh_buttons(void)
     int eth_static = eth_setup_is_static();
     bool busy = network_busy();
 
+#ifdef DENEB_IMAGE_ADMIN
+    if (forget_wifi_btn) {
+        lv_obj_set_hidden(forget_wifi_btn, !wifi_setup_is_configured());
+        lv_obj_set_disabled(forget_wifi_btn, busy);
+    }
+#endif
     if (reset_eth_btn) {
         if (eth_static)
             lv_obj_remove_flag(reset_eth_btn, LV_OBJ_FLAG_HIDDEN);
@@ -289,7 +319,7 @@ static void import_wifi_cb(lv_event_t *e)
     }
 #endif
     set_status_text(locale_get("network.importing"));
-    import_is_eth = false;
+    network_action = IMPORT_WIFI;
     if (!start_job(&import_timer, import_poll_timer_cb, import_thread, false))
         set_status_text(locale_get("network.import_start_failed"));
 }
@@ -318,7 +348,7 @@ static void import_eth_cb(lv_event_t *e)
     }
 #endif
     set_status_text(locale_get("network.importing_eth"));
-    import_is_eth = true;
+    network_action = IMPORT_ETH;
     if (!start_job(&import_timer, import_poll_timer_cb, import_thread, false))
         set_status_text(locale_get("network.import_start_failed"));
 }
@@ -326,6 +356,7 @@ static void import_eth_cb(lv_event_t *e)
 static void reset_eth_cb(lv_event_t *e)
 {
     (void)e;
+    if (network_busy()) return;
     eth_setup_clear();
     set_status_text(locale_get("network.eth_reset"));
     refresh_eth_status();
@@ -360,9 +391,63 @@ static void wifi_switch_cb(lv_event_t *e)
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* Screen create/destroy                                               */
-/* ------------------------------------------------------------------ */
+#ifdef DENEB_IMAGE_ADMIN
+static void confirm_forget(lv_event_t *e)
+{
+    (void)e;
+    screen_mgr_pop();
+    if (network_busy() || !backend_manual_action_allowed() || backend_is_stop_print_inflight()) {
+        set_status_text(locale_get("install.busy"));
+        return;
+    }
+    network_action = FORGET_WIFI;
+    set_status_text(locale_get("network.wifi_turning_off"));
+    if (!start_job(&import_timer, import_poll_timer_cb, import_thread, true)) {
+        set_status_text(locale_get("network.forget_failed"));
+        refresh_buttons();
+    }
+}
+
+static void cancel_forget(lv_event_t *e)
+{
+    (void)e;
+    screen_mgr_pop();
+}
+
+static lv_obj_t *forget_create(void)
+{
+    lv_obj_t *page = ui_create_screen(8, 8, true);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(page, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *name = lv_label_create(page);
+    lv_obj_set_width(name, 296);
+    lv_obj_set_style_text_color(name, lv_color_hex(UI_COLOR_CYAN), 0);
+    lv_label_set_text(name, selected_ssid);
+    lv_obj_t *note = lv_label_create(page);
+    lv_obj_set_width(note, 296);
+    lv_obj_set_style_text_font(note, &deneb_font_12, 0);
+    lv_label_set_text(note, locale_get("network.forget_note"));
+    ui_create_btn(page, 296, 38, locale_get("print.cancel"), &deneb_font_14,
+                  UI_BTN_DEFAULT, cancel_forget, NULL, NULL);
+    ui_create_btn(page, 296, 38, locale_get("network.disconnect_wifi"), &deneb_font_14,
+                  UI_BTN_DANGER, confirm_forget, NULL, NULL);
+    return page;
+}
+
+static void forget_wifi_cb(lv_event_t *e)
+{
+    (void)e;
+    static const screen_ops_t confirm = {
+        .name = "settings.network", .create = forget_create, .show_back = true
+    };
+    if (network_busy()) return;
+    net_read_command(selected_ssid, sizeof(selected_ssid), "uci -q get wireless.sta.ssid 2>/dev/null");
+    if (selected_ssid[0])
+        screen_mgr_push(&confirm);
+    else
+        set_status_text(locale_get("network.wifi_no_config"));
+}
+#endif
 
 #endif
 static void create_status_row(lv_obj_t *parent, const char *label_text,
@@ -522,6 +607,10 @@ static lv_obj_t *network_create(void)
     create_action_btn(network_screen, LV_SYMBOL_REFRESH, UI_COLOR_TEXT_DIM,
                       locale_get("network.reset_eth"),
                       reset_eth_cb, &reset_eth_btn);
+#ifdef DENEB_IMAGE_ADMIN
+    create_action_btn(network_screen, LV_SYMBOL_TRASH, UI_COLOR_DANGER,
+                      locale_get("network.disconnect_wifi"), forget_wifi_cb, &forget_wifi_btn);
+#endif
 
     status_label = lv_label_create(network_screen);
     lv_label_set_text(status_label, "");
@@ -542,7 +631,7 @@ static lv_obj_t *network_create(void)
 static void network_destroy(void)
 {
 #ifndef DENEB_RAM_PREVIEW
-    if (import_timer) {
+    if (import_timer && network_action != FORGET_WIFI) {
         for (int i = 0; i < 30 &&
              atomic_load_explicit(&job_running, memory_order_acquire); i++)
             usleep(100000);
@@ -552,6 +641,9 @@ static void network_destroy(void)
     import_wifi_btn = NULL;
     import_eth_btn = NULL;
     reset_eth_btn = NULL;
+#ifdef DENEB_IMAGE_ADMIN
+    forget_wifi_btn = NULL;
+#endif
 #endif
     network_screen = NULL;
     hostname_label = NULL;
