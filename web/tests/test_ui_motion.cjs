@@ -61,19 +61,25 @@ assert.equal(fields['status-text'].textContent, 'paused');
 assert.equal(fields['motion-pos-x'].textContent, '13.0');
 context.window = {scrollTo() {}};
 context.Deneb.i18n.apply = () => {};
-fields.content = {};
+let pageFocus = 0;
+fields.content = {
+    querySelector: selector => selector === 'h1' ? {} : null,
+    focus() { pageFocus++; }
+};
 ui.setTrustedStaticHtml = (content, html) => {
     assert.equal(content, fields.content);
     assert.match(html, /id="motion-pos-x"/);
     fields['motion-pos-x'] = {};
 };
 ui.showPage('control');
+assert.equal(pageFocus, 1);
 assert.equal(fields['motion-pos-x'].textContent, '14.0');
 assert.equal(jog.disabled, true);
 const running = {...idle, status: 'printing', is_printing: true, pos_x: 14, progress: 0.4,
     filename: 'prior.gcode', time_left: 120, nozzle_temp_cur: 190, nozzle_temp_set: 195};
 const stale = {...running, connected: false};
 ui.updateStatus(running);
+assert.equal(pageFocus, 1, 'telemetry must leave focus alone');
 assert.ok(!fields['pause-print-btn'].disabled && fields['resume-print-btn'].disabled);
 ui.updateStatus(stale);
 assert.equal(fields['motion-pos-x'].textContent, '--');
@@ -111,6 +117,10 @@ assert.equal(fields['abort-print-btn'].disabled, false, 'keep the existing Stop 
 ui.updateStatus({status: 'offline', connected: false, serviceUnavailable: true});
 assert.equal(fields.content.hidden, true);
 assert.equal(fields['connection-help'].hidden, false);
+let helpFocused = false;
+fields['connection-link'] = {focus() { helpFocused = true; }};
+ui.focusPage();
+assert.equal(helpFocused, true);
 ui.updateStatus(idle);
 assert.equal(fields.content.hidden, false);
 assert.equal(fields['connection-help'].hidden, true);
@@ -699,6 +709,7 @@ async function language() {
     const i18n = context.Deneb.i18n;
     const select = fields['lang-select'] = {};
     const label = {getAttribute: () => 'web.nav.settings'};
+    fields['page-heading'] = label;
     context.document.documentElement = {};
     context.document.querySelectorAll = selector => selector === '[data-i18n]' ? [label] : [];
     let stored;
@@ -713,6 +724,7 @@ async function language() {
     await first;
     assert.deepEqual(stored, ['deneb_lang', 'fr']);
     assert.equal(label.textContent, 'Réglages');
+    assert.equal(context.document.title, 'Réglages · Deneb');
     assert.equal(context.document.documentElement.lang, 'fr');
     assert.equal(select.value, 'fr');
     select.value = '';
@@ -745,6 +757,14 @@ async function previewNavigation() {
     await Promise.resolve();
     assert.equal(preview.window.location.hash, '#/jobs');
     assert.deepEqual(links.filter(link => !link.removed).map(link => link.dataset.page), ['status', 'about']);
+    assert.equal(pages.at(-1), 'status');
+    preview.Deneb.ramPreview = false;
+    for (const hash of ['#/unavailable', '#/constructor', '#/__proto__']) {
+        preview.window.location.hash = hash;
+        preview.Deneb.route();
+        assert.equal(pages.pop(), 'status');
+    }
+    preview.Deneb.ramPreview = true;
     const labels = {'about-version': {}, 'about-platform': {}};
     preview.document.getElementById = id => labels[id];
     let version = {deneb_version: 'abc123', image_platform: 'OpenWrt test / Linux 6'};
