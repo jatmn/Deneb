@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Host API fixture only. Reject any write outside the two image sections.
- * A successful commit records only the encryption mode in the test directory. */
+/* Host fixtures only. Reject any write outside the two image sections.
+ * Record only the encryption mode or removal in the test directory. */
 #ifndef DENEB_TEST_UCI_H
 #define DENEB_TEST_UCI_H
 #include <assert.h>
@@ -67,12 +67,26 @@ static const char *uci_lookup_option_string(struct uci_context *ctx,
     if (!strcmp(name, "mode")) return access("wrong-mode", F_OK) == 0 ? "ap" : "sta";
     if (!strcmp(name, "device")) return "radio0";
     if (!strcmp(name, "network")) return "wwan";
+    if (!strcmp(name, "ssid")) return "Test ' station";
     return NULL;
 }
 
 static int uci_set(struct uci_context *ctx, struct uci_ptr *ptr)
 {
-    if (ptr->p != &ctx->package || !ptr->value[0]) return -1;
+    if (ptr->p != &ctx->package) return -1;
+    if (!strcmp(ptr->option, "disabled") && !strcmp(ptr->value, "1")) {
+        ctx->changes |= ptr->s == &ctx->package.sections[0] ? 32 : 64;
+        return UCI_OK;
+    }
+    if (!ptr->value[0]) {
+        if (ptr->s != &ctx->package.sections[1]) return -1;
+        if (!strcmp(ptr->option, "ssid")) ctx->changes |= 128;
+        else if (!strcmp(ptr->option, "key")) ctx->changes |= 256;
+        else if (!strcmp(ptr->option, "encryption")) ctx->changes |= 512;
+        else return -1;
+        ctx->mode = "removed";
+        return UCI_OK;
+    }
     if (!strcmp(ptr->option, "disabled") && !strcmp(ptr->value, "0")) {
         ctx->changes |= ptr->s == &ctx->package.sections[0] ? 1 : 2;
     } else if (ptr->s != &ctx->package.sections[1]) {
@@ -97,7 +111,7 @@ static int uci_commit(struct uci_context *ctx, struct uci_package **p, bool over
         close(lease);
         return -1;
     }
-    if (overwrite || *p != &ctx->package || ctx->changes != 31 ||
+    if (overwrite || *p != &ctx->package || (ctx->changes != 31 && ctx->changes != (31 << 5)) ||
         !access("fail-commit", F_OK)) return -1;
     if (!access("missing-wireless", F_OK)) return UCI_OK;
     /* Model a replacement inode with wider permissions. Never write keys. */
