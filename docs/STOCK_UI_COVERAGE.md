@@ -153,9 +153,9 @@ navigation or safety-related actions.
    check for a newer release by itself; it gets a "Check for update" button
    that looks only when pressed (owner decision, 2026-12-10;
    [roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware),
-   item 3). It is built with host tests, but no image includes it until the
-   owner names the release source and how its answer is trusted
-   ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)).
+   item 3). The [installed developer build](../image/README.md#installed-service-filesystem)
+   can opt in with `--release-check`. The manual stable version lookup
+   has host tests and stays off by default.
 
 2. Network configuration
 

@@ -134,7 +134,7 @@ if(DENEB_SD_EXT4)
     target_compile_definitions(deneb-api PRIVATE DENEB_SD_EXT4)
 endif()
 # The owner has not named the release source or how its answer is trusted
-# (roadmap Open Owner Decisions). No image sets this.
+# for public builds. Installed developer builds can opt in with --release-check.
 option(DENEB_RELEASE_CHECK "Check for update route for the Web UI" OFF)
 if(DENEB_RAM_PREVIEW)
     if(NOT DENEB_IMAGE_ADMIN)
@@ -443,7 +443,8 @@ if(NODE_EXECUTABLE)
             target_compile_definitions(deneb-admin-pages-fixture PRIVATE DENEB_ADMIN_ROOT="." TEST_PANEL_FINGERPRINT)
             add_test(NAME deneb-image-https-tests COMMAND "${NODE_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/tests/test_image_https.cjs"
-                "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}" "" "$<TARGET_FILE:deneb-admin-pages-fixture>")
+                "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}" "" "$<TARGET_FILE:deneb-admin-pages-fixture>"
+                "$<BOOL:${DENEB_RELEASE_CHECK}>")
             set_tests_properties(deneb-image-https-tests PROPERTIES TIMEOUT 35)
             add_test(NAME deneb-image-routes-tests COMMAND "${NODE_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/tests/test_image_routes.cjs"

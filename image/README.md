@@ -231,6 +231,18 @@ build, audits and settings rehearsal without uploading the filesystem or
 generating the RAM image inventory. This profile permits a host toolchain
 cache and requires a fresh target build.
 
+Add `--release-check` to `--installed-rootfs` or `--installed-layout` to
+include **Check for update** in touchscreen and HTTPS Web Settings. It is
+off by default. All RAM profiles reject the flag. Check `release_check=1`
+in `build-metadata.txt` for an opted-in build.
+
+Each press requests `https://deneb3d.dev/firmware/stable.txt` once. The
+connector verifies the site's certificate and hostname. A reply of
+`none` means the site lists no stable version. A numbered build can
+compare versions. A test build can display a stable version but cannot
+order it against its own commit. The check sends no printer identity or
+credentials and never fetches or installs firmware.
+
 The build checks the raw kernel and compiled printer device tree separately
 in the work directory. The installed layout requires Ethernet and the
 switch, plus a fixed controller reset output on GPIO 17 that starts low
