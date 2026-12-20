@@ -289,6 +289,54 @@ static uint64_t test_controller_identity(void *pub, uint64_t previous)
 
 /* SSE and polled status must show the same manual ownership the motion gate
  * enforces, from the real status subscription path. */
+static void test_cluster_faults(void *pub)
+{
+    static const struct {
+        const char *key, *detail, *code, *er;
+    } reports[] = {
+        {"thermal_fault", "EXTRUDER_MINTEMP_ERROR:0", "UM2C_EXTRUDER_TEMP_ERROR", "ER201"},
+        {"thermal_fault", "HEATER_ERROR:0", "UM2C_HEATER_ERROR", "ER202"},
+        {"thermal_fault", "BED_MAXTEMP_ERROR", "UM2C_BED_MAXTEMP_ERROR", "ER203"},
+        {"endstop_fault", "Z_ENDSTOP_ERROR", "UM2C_Z_ENDSTOP_ERROR", "ER204"},
+        {"endstop_fault", "XY_ENDSTOP_ERROR", "UM2C_XY_ENDSTOP_ERROR", "ER205"},
+        {"marlin_fault", "POSITION_ERROR", "UM2C_POSITION_ERROR", "ER206"},
+        {"serial_fault", "SERIAL_INPUT_TIMEOUT", "UM2C_SERIAL_INPUT_TIMEOUT", "ER207"},
+        {"marlin_fault", "I2C_COMM_ERROR", "UM2C_I2C_COMM_ERROR", "ER208"},
+        {"marlin_fault", "PCB INIT: POWERFAIL", "UM2C_PCB_INIT", "ER209"},
+        {"marlin_fault", "24V power check failed", "UM2C_POWER_CHECK_FAILED", "ER210"},
+        {"marlin_fault", "I2C_BED_COMM_ERROR", "UM2C_I2C_BED_COMM_ERROR", "ER211"},
+    };
+    const char *pattern = "10001<{\"manualId\":\"9\",\"manualState\":0,"
+                          "\"denebErrorKey\":\"%s\",\"denebErrorDetail\":\"Error: %s: private\"}";
+    char frame[256], previous[37] = "";
+    for (size_t i = 0; i < sizeof(reports) / sizeof(reports[0]); ++i) {
+        snprintf(frame, sizeof(frame), pattern, reports[i].key, reports[i].detail);
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        const backend_cluster_fault_t *fault = backend_zmq_get_cluster_fault();
+        assert(fault && !strcmp(fault->code, reports[i].code));
+        assert(!strncmp(fault->message, reports[i].er, 5) && !strstr(fault->message, "private"));
+        assert(deneb_print_is_job_uuid(fault->uuid) && strcmp(fault->uuid, previous));
+        assert(*fault->timestamp && !fault->timestamp[strspn(fault->timestamp, "0123456789")]);
+        memcpy(previous, fault->uuid, sizeof(previous));
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        assert(!strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
+    }
+    /* No intervening cluster GET is needed to observe a recovery. */
+    publish_manual_until(pub, DENEB_MANUAL_NONE);
+    assert(!backend_zmq_get_cluster_fault());
+    publish_until(pub, frame, DENEB_MANUAL_NONE);
+    assert(strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
+    state.last_update_ms -= DENEB_STATUS_STALE_MS;
+    backend_zmq_poll();
+    assert(!backend_zmq_get_cluster_fault());
+    snprintf(frame, sizeof(frame), pattern, "command_fault", "BED_MAXTEMP_ERROR");
+    publish_until(pub, frame, DENEB_MANUAL_NONE);
+    assert(!backend_zmq_get_cluster_fault());
+    snprintf(frame, sizeof(frame), pattern, "thermal_fault", "BED_MAXTEMP_ERROR_EXTRA");
+    publish_until(pub, frame, DENEB_MANUAL_NONE);
+    assert(!backend_zmq_get_cluster_fault());
+}
+
 static void test_status_projects_manual_ownership(void)
 {
     backend_route = deneb_print_backend_route_detect();
@@ -303,6 +351,7 @@ static void test_status_projects_manual_ownership(void)
         DENEB_MANUAL_RUNNING, DENEB_MANUAL_CANCELLING, DENEB_MANUAL_COMPLETE};
     uint64_t revision = 0;
     assert(!status_event);
+    test_cluster_faults(pub);
     publish_manual_until(pub, states[0]);
     assert(!status_event); /* Receiving status without an SSE consumer is lazy. */
     for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); ++i) {
