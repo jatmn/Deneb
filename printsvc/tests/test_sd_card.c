@@ -437,13 +437,17 @@ static void check_inventory(void)
     assert(!unlink(SD_SYS "p2"));
     assert(!symlink("../../devices/mmcblk0/mmcblk0p2", SD_SYS "p2"));
     deneb_sd_info_t info;
+    fake_disk = 1;
     assert(deneb_sd_inspect(&info, true) == DENEB_SD_FIRST_USE);
     assert(info.partitions == 2 && info.data_partition == 2 && info.sectors == 7812500);
+    fake_disk = 0;
+    assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN); /* cannot verify the marker */
     assert(access(SD_RECEIPT, F_OK) < 0);
 }
 
 static void check_acceptance(void)
 {
+    fake_disk = 1;
     deneb_sd_lease_t background = DENEB_SD_LEASE_INIT;
     assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_UNAVAILABLE);
     assert(background.volume == -1 && background.lock == -1);
@@ -755,9 +759,16 @@ static void check_maintenance(void)
     assert(!deneb_background_action_running(SD_LOCK));
 }
 
+static void check_split_unavailable(void)
+{
+    deneb_sd_lease_t lease;
+    assert(deneb_sd_prepare() != DENEB_SD_READY);
+    assert(deneb_sd_acquire_ready(&lease) == DENEB_SD_LEASE_UNAVAILABLE);
+    assert(lease.lock == -1 && lease.volume == -1);
+}
+
 static void check_mount(void)
 {
-    fake_disk = 1;
     deneb_sd_layout_t layout;
     assert(deneb_sd_format_plan(&layout));
     assert(layout.log_sectors == 2097152 &&
@@ -826,20 +837,46 @@ static void check_mount(void)
     assert(!field(AT_FDCWD, SD_DATA "/keep", saved) && !strcmp(saved, "original"));
     assert(!receipt_field(saved) && saved[0] == 'd');
 
+    /* Matching geometry alone does not turn a reused card into a split card. */
+    put(P1 "/start", "2048");
+    put(P1 "/size", "2097152");
+    put(P2 "/start", "2099200");
+    put(P2 "/size", "5713300");
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    assert(deneb_sd_prepare() == DENEB_SD_READY);
+    assert(!deneb_sd_acquire_ready(&lease));
+    deneb_sd_release(&lease);
+
+    /* A restart between the two moves leaves deneb-logs on the print volume. */
+    put(SD_DEVICE, "DENEBSD1");
+    check_split_unavailable();
+    logs = makedev(8, 1);
+    check_split_unavailable();
+    logs = 0;
+    assert(!unlink(SD_RECEIPT));
+    check_split_unavailable();
+    assert(access(SD_RECEIPT, F_OK) < 0);
+    mounted = makedev(179, 1);
+    check_split_unavailable();
+
     /* On restart the first partition of a Deneb card is for logs only. */
     assert(!rename(SD_DATA, volume_path[2]) && !mkdir(SD_DATA, 0700));
     mounted = 0;
     assert(!unlink("./volume1/deneb-logs"));
     put("./volume1/log", "previous boot");
-    put(P1 "/start", "2048");
-    put(P1 "/size", "2097152");
-    put(P2 "/start", "2099200");
-    put(P2 "/size", "5713300");
-    put(SD_DEVICE, "DENEBSD1");
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     assert(mounted == makedev(179, 2) && logs == makedev(179, 1));
     assert(!access(SD_DATA "/keep", F_OK) && !access(SD_DATA "/deneb-logs/log", F_OK));
-    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    assert(deneb_sd_prepare() == DENEB_SD_READY);
+    assert(!deneb_sd_acquire_ready(&lease));
+    put(P1 "/ro", "1");
+    assert(!deneb_sd_lease_current(&lease));
+    deneb_sd_release(&lease);
+    check_split_unavailable();
+    put(P1 "/ro", "0");
+    put(SD_DEVICE, "DENEBSD!");
+    check_split_unavailable();
+    put(SD_DEVICE, "DENEBSD1");
     assert(!deneb_sd_acquire(&lease));
     int log_fd = openat(lease.volume, "deneb-logs", O_RDONLY | O_DIRECTORY);
     assert(log_fd >= 0 && deneb_sd_log_partition_current(&lease, log_fd));
@@ -859,7 +896,6 @@ static void check_mount(void)
     assert(deneb_sd_prepare() == DENEB_SD_NO_VOLUME && !mounted && !logs);
     assert(!unlink("./volume2/deneb-logs/keep"));
     assert(deneb_sd_prepare() == DENEB_SD_READY && logs);
-    logs = 0;
 }
 
 typedef struct {
@@ -891,7 +927,7 @@ static bool format_fixture(void *ctx, format_step_t step, uint64_t diskseq,
             return false;
         if (mounted) {
             assert(!rename(SD_DATA, "./old-volume") && !mkdir(SD_DATA, 0700));
-            mounted = 0;
+            mounted = logs = 0;
         }
         break;
     case SD_PARTITION:
@@ -910,6 +946,7 @@ static bool format_fixture(void *ctx, format_step_t step, uint64_t diskseq,
         assert(!mkdir("./data-fs", 0700) && !mkdir("./data-fs/deneb-uploads", 0700));
         break;
     case SD_MOUNT_BOTH:
+        put(SD_DEVICE, "DENEBSD1");
         assert(!rename("./data-fs", SD_DATA));
         assert(!rename("./log-fs", SD_DATA "/deneb-logs"));
         mounted = makedev(179, 2);
